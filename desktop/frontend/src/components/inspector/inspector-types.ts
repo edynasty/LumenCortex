@@ -7,9 +7,9 @@ export type InspectorPolicy = "read-only" | "workspace" | "full";
 // min(grant, ceiling)). `label` is the agent's display name, used in the reason a grant is disabled.
 export type PolicyCeiling = { policy: AgentPolicy; label: string };
 
-// The panes the inspector shows (Demo "Lumen Glass" thread panel): Task · Files · Terminal ·
-// Window · Checks · Run. The runtime event list and the debug shell are sections of Run.
-export type InspectorTab = "task" | "files" | "terminal" | "window" | "checks" | "run";
+// The panes the inspector shows (Demo "Lumen Glass" thread panel): Task · Files · Window ·
+// Checks · Run. The terminal is not one of them: it is the bottom panel of the window shell. The runtime event list and the debug shell are sections of Run.
+export type InspectorTab = "task" | "files" | "window" | "checks" | "run";
 
 // Every string the inspector chrome and its panes show; copy itself lives in app-copy.ts.
 export type InspectorLabels = Omit<
@@ -19,7 +19,6 @@ export type InspectorLabels = Omit<
   | "task"
   | "files"
   | "terminal"
-  | "terminalStarting"
   | "windowTab"
   | "checks"
   | "run"

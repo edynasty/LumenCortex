@@ -26,6 +26,8 @@
 .lc-window.is-compact, .lc-window.is-welcome { --main-start: 0px; --main-end: 0px; }
 .lc-window.is-resizing { transition: none; cursor: col-resize; user-select: none; }
 .lc-window.is-resizing * { cursor: col-resize !important; }
+.lc-window.is-resizing-row { transition: none; cursor: row-resize; user-select: none; }
+.lc-window.is-resizing-row * { cursor: row-resize !important; }
 
 :root[data-chrome="mac-inset"] { --toolbar-h: 52px; }
 :root[data-chrome="mac-inset"] .toolbar-lead { padding-left: 84px; width: max(132px, calc(var(--rail-w) + var(--sidebar-current))); }
@@ -57,6 +59,16 @@
 
 /* —— Body —— */
 .window-body { position: relative; display: flex; flex: 1; min-height: 0; padding: 0 var(--pane-gap) var(--pane-gap) 0; }
+
+/* —— Work area: the main pane and inspector side by side, the bottom panel (terminal) under both —— */
+.work-area { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--pane-gap); }
+.work-top { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* The dock keeps the user's height but never takes the main pane's last 160px. */
+.bottom-dock { position: relative; flex: none; height: var(--terminal-h); max-height: calc(100% - 160px); min-height: 0; display: flex; flex-direction: column; }
+.bottom-dock[hidden] { display: none; }
+.bottom-pane { flex: 1; }
+.is-compact .work-area { gap: 0; }
+.is-compact .bottom-pane { border-radius: 0; box-shadow: none; }
 
 /* —— Rail —— */
 .rail { display: flex; flex-direction: column; justify-content: space-between; align-items: center; width: var(--rail-w); flex: none; padding: 4px 0 6px; }

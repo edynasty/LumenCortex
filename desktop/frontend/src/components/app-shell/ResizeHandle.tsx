@@ -1,15 +1,15 @@
 /*
  * Pane resize handle (an ARIA window splitter). Drag, arrow keys (Shift = larger steps),
  * Home/End, double-click to reset. Dragging well past the minimum collapses the pane, the
- * way macOS split views do.
+ * way macOS split views do. `top` is the splitter above a bottom panel: it resizes by height.
  */
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 const COLLAPSE_SLOP = 72;
 
 export function ResizeHandle({ side, width, min, max, initial, label, onResize, onCollapse, onDragChange }: {
-  /** Which edge of the pane the handle sits on: `end` for a left pane, `start` for a right pane. */
-  side: "start" | "end";
+  /** Which edge of the pane the handle sits on: `end` for a left pane, `start` for a right pane, `top` for a bottom panel. */
+  side: "start" | "end" | "top";
   width: number;
   min: number;
   max: number;
@@ -19,9 +19,10 @@ export function ResizeHandle({ side, width, min, max, initial, label, onResize, 
   onCollapse?: () => void;
   onDragChange?: (dragging: boolean) => void;
 }) {
-  const start = useRef<{ x: number; width: number; scale: number } | null>(null);
+  const start = useRef<{ at: number; width: number; scale: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const clamp = (w: number) => Math.round(Math.min(max, Math.max(min, w)));
+  const vertical = side === "top";
   const direction = side === "end" ? 1 : -1;
 
   const setDrag = (value: boolean) => {
@@ -34,14 +35,14 @@ export function ResizeHandle({ side, width, min, max, initial, label, onResize, 
     const el = event.currentTarget;
     // The Demo may scale the window to fit; convert screen pixels back to layout pixels.
     const scale = el.getBoundingClientRect().height / Math.max(1, el.offsetHeight) || 1;
-    start.current = { x: event.clientX, width, scale };
+    start.current = { at: vertical ? event.clientY : event.clientX, width, scale };
     el.setPointerCapture(event.pointerId);
     setDrag(true);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const s = start.current;
     if (!s) return;
-    const next = s.width + ((event.clientX - s.x) / s.scale) * direction;
+    const next = s.width + (((vertical ? event.clientY : event.clientX) - s.at) / s.scale) * direction;
     if (onCollapse && next < min - COLLAPSE_SLOP) {
       start.current = null;
       setDrag(false);
@@ -57,8 +58,8 @@ export function ResizeHandle({ side, width, min, max, initial, label, onResize, 
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 48 : 12;
-    const grow = side === "end" ? "ArrowRight" : "ArrowLeft";
-    const shrink = side === "end" ? "ArrowLeft" : "ArrowRight";
+    const grow = vertical ? "ArrowUp" : side === "end" ? "ArrowRight" : "ArrowLeft";
+    const shrink = vertical ? "ArrowDown" : side === "end" ? "ArrowLeft" : "ArrowRight";
     const next = event.key === grow ? width + step : event.key === shrink ? width - step
       : event.key === "Home" ? min : event.key === "End" ? max : event.key === "Enter" ? initial : null;
     if (next === null) return;
@@ -69,7 +70,7 @@ export function ResizeHandle({ side, width, min, max, initial, label, onResize, 
   return (
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={vertical ? "horizontal" : "vertical"}
       aria-label={label}
       aria-valuenow={width}
       aria-valuemin={min}

@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, initialLayoutPreference, useLayoutPreference } from "./layout-preference";
+import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, initialLayoutPreference, useLayoutPreference } from "./layout-preference";
 
 describe("layout preference", () => {
   beforeEach(() => localStorage.clear());
@@ -10,6 +10,7 @@ describe("layout preference", () => {
       sidebarCollapsed: false,
       sidebarWidth: SIDEBAR_WIDTH.initial,
       inspectorWidth: INSPECTOR_WIDTH.initial,
+      terminalHeight: TERMINAL_HEIGHT.initial,
     });
   });
 
@@ -19,16 +20,20 @@ describe("layout preference", () => {
   });
 
   it("clamps stored widths and ignores corrupt values", () => {
-    localStorage.setItem("lcx-layout", JSON.stringify({ sidebarWidth: 9999, inspectorWidth: "wide" }));
-    expect(initialLayoutPreference()).toMatchObject({ sidebarWidth: SIDEBAR_WIDTH.max, inspectorWidth: INSPECTOR_WIDTH.initial });
+    localStorage.setItem("lcx-layout", JSON.stringify({ sidebarWidth: 9999, inspectorWidth: "wide", terminalHeight: 20 }));
+    expect(initialLayoutPreference()).toMatchObject({
+      sidebarWidth: SIDEBAR_WIDTH.max,
+      inspectorWidth: INSPECTOR_WIDTH.initial,
+      terminalHeight: TERMINAL_HEIGHT.min,
+    });
     localStorage.setItem("lcx-layout", "{not json");
     expect(initialLayoutPreference().sidebarWidth).toBe(SIDEBAR_WIDTH.initial);
   });
 
   it("persists changes and restores them on the next launch", () => {
     const { result } = renderHook(() => useLayoutPreference());
-    act(() => result.current[1]({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360 }));
-    expect(initialLayoutPreference()).toEqual({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360 });
+    act(() => result.current[1]({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, terminalHeight: 320 }));
+    expect(initialLayoutPreference()).toEqual({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, terminalHeight: 320 });
     expect(localStorage.getItem("lcx-sidebar-collapsed")).toBeNull();
   });
 });

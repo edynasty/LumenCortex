@@ -132,6 +132,86 @@ test.describe("window shell", () => {
     await expect(page.locator(".drawer-end[role=dialog][aria-modal=true]")).toBeVisible();
   });
 
+  test("the inspector's tab strip fits at its narrowest width in both languages", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const locale of ["zh-CN", "en"]) {
+      await page.goto(`/visual.html?locale=${locale}`);
+      await page.locator(".lc-window").waitFor();
+      await page.keyboard.press("ControlOrMeta+i");
+      const inspector = page.locator(".inspector");
+      await expect(inspector).toBeVisible();
+      await page.getByRole("separator", { name: /检查器|inspector/i }).focus();
+      await page.keyboard.press("Home");
+      await expect.poll(async () => Math.round((await inspector.boundingBox())!.width), locale).toBe(280);
+      const problems = await page.evaluate(() => {
+        const box = document.querySelector(".inspector")!.getBoundingClientRect();
+        const head = document.querySelector(".inspector-head")!;
+        const close = head.querySelector(":scope > .icon-btn")!.getBoundingClientRect();
+        const tabs = [...head.querySelectorAll(".segmented button")].map((b) => b.getBoundingClientRect());
+        const out: string[] = [];
+        if (head.scrollWidth > head.clientWidth + 1) out.push("header scrolls");
+        if (tabs.some((t) => t.right > box.right + 1 || t.left < box.left - 1)) out.push("a tab leaves the pane");
+        if (tabs.some((t) => t.right > close.left)) out.push("a tab runs under the close button");
+        return out;
+      });
+      expect(problems, `inspector header @${locale}`).toEqual([]);
+    }
+  });
+
+  test("Control+` opens the terminal under the chat and the inspector, and closes it again", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(page.locator(".inspector")).toBeVisible();
+    await expect(page.locator(".bottom-dock")).toHaveCount(0); // nothing mounted before the first open
+
+    await page.keyboard.press("Control+Backquote");
+    const dock = page.locator(".bottom-dock");
+    await expect(dock).toBeVisible();
+    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+    const geometry = await page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const dockBox = rect(".bottom-dock");
+      return {
+        mainBottom: rect(".main-pane").bottom,
+        inspectorBottom: rect(".inspector").bottom,
+        dockTop: dockBox.top,
+        dockLeft: dockBox.left,
+        mainLeft: rect(".main-pane").left,
+        dockRight: dockBox.right,
+        inspectorRight: rect(".inspector").right,
+      };
+    });
+    expect(geometry.dockTop, "dock under the main pane").toBeGreaterThanOrEqual(geometry.mainBottom);
+    expect(geometry.dockTop, "dock under the inspector").toBeGreaterThanOrEqual(geometry.inspectorBottom);
+    expect(Math.round(geometry.dockLeft)).toBe(Math.round(geometry.mainLeft));
+    expect(Math.round(geometry.dockRight)).toBe(Math.round(geometry.inspectorRight));
+
+    // The key still works while the terminal has focus: a terminal would normally swallow it.
+    await page.keyboard.press("Control+Backquote");
+    await expect(dock).toBeHidden();
+    await page.keyboard.press("Control+Backquote");
+    await expect(dock).toBeVisible();
+    await dock.getByRole("button", { name: /^Close terminal|^关闭终端/ }).click();
+    await expect(dock).toBeHidden();
+  });
+
+  test("the terminal dock resizes from its top edge", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("Control+Backquote");
+    await expect(page.locator(".xterm-helper-textarea")).toBeFocused(); // the lazy chunk has loaded and taken focus
+    const handle = page.getByRole("separator", { name: /Resize terminal|调整终端高度/ });
+    await expect(handle).toHaveAttribute("aria-orientation", "horizontal");
+    const initial = Number(await handle.getAttribute("aria-valuenow"));
+    await handle.focus();
+    await page.keyboard.press("ArrowUp"); // up grows a bottom panel
+    await expect(handle).toHaveAttribute("aria-valuenow", String(initial + 12));
+    await page.keyboard.press("Home");
+    const min = Number(await handle.getAttribute("aria-valuemin"));
+    await expect(handle).toHaveAttribute("aria-valuenow", String(min));
+    expect(Math.round((await page.locator(".bottom-dock").boundingBox())!.height)).toBe(min);
+  });
+
   test("the shell has one polite live region and a running thread carries its label beside the A1 glyph", async ({ page }) => {
     await open(page);
     await expect(page.locator(".lc-window > [role=status][aria-live=polite]")).toHaveCount(1);

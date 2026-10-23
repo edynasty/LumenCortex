@@ -16,9 +16,6 @@ import { TaskStatePanel } from "./TaskStatePanel";
 import { WindowPane } from "./WindowPane";
 import type { InspectorLabels, InspectorPolicy, InspectorTab, PolicyCeiling } from "./inspector-types";
 
-// xterm and its CSS load as their own chunk, only after the terminal tab is first opened.
-const TerminalPanel = lazy(() => import("./TerminalPanel"));
-
 type Props = {
   tab: InspectorTab;
   events: RuntimeEvent[];
@@ -148,9 +145,6 @@ export function WorkspaceInspector({
         />
       }
       filesPanel={<FilesPanel workspace={workspace} workspaceOpen={workspaceOpen} labels={labels} />}
-      terminalPanel={
-        <TerminalPanel workspace={workspace} workspaceOpen={workspaceOpen} visible={tab === "terminal"} labels={labels} />
-      }
       windowPanel={
         <WindowPane
           sessionId={selectedSessionId}

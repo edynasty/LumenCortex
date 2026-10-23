@@ -105,8 +105,9 @@ resolved theme's `--bg-window` through the Wails runtime, so the native colour c
 
 ## Inspector file tree and terminal
 
-The inspector's Files tab is a real directory tree of the open workspace, and the Terminal tab is a
-real login shell in it. Neither reads the filesystem in the frontend.
+The inspector's Files tab is a real directory tree of the open workspace. The terminal is a real
+login shell in it, shown as the window shell's bottom panel (VS Code-style) under both the main pane
+and the inspector, not as an inspector tab. Neither reads the filesystem in the frontend.
 
 - Core's repository service owns the listing: `ListDir(ctx, relative)` returns one level with each
   entry's name, workspace-relative path, kind (`dir`/`file`/`symlink`) and size, directories first
@@ -124,8 +125,12 @@ real login shell in it. Neither reads the filesystem in the frontend.
   `terminal:output` event, because pty bytes are not always valid UTF-8; `terminal:exit` carries the
   exit code. The app closes every shell on shutdown and when the workspace changes.
 - The frontend keeps the xterm chunk out of the main bundle (`@xterm/xterm` + `@xterm/addon-fit`
-  load on the first visit to the tab), themes it from the CSS tokens, fits it on resize, and keeps
-  it mounted across inspector tab switches so a running command is not killed.
+  load the first time the panel opens) and themes it from the CSS tokens. `AppShell` owns the
+  panel: Control+\` (and the toolbar button) toggles it, the key is handled in the capture phase so a
+  focused terminal does not swallow it, opening focuses the terminal and closing returns focus to
+  where it was, a top-edge splitter (`ResizeHandle side="top"`, height persisted in the layout
+  preference, 140-640 px) resizes it, and it stays mounted while hidden so a running command is not
+  killed.
 
 ## Frontend architecture
 

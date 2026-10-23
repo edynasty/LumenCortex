@@ -13,7 +13,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, type LayoutPreference } from "../../lib/layout-preference";
+import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, type LayoutPreference } from "../../lib/layout-preference";
 import { onMenuCommand } from "../../lib/bridge";
 import { menuOwnsKey } from "../../lib/native-menu";
 import { Drawer } from "../primitives/Drawer";
@@ -43,6 +43,15 @@ type Props = {
   onInspectorOpenChange: (open: boolean) => void;
   sidebarDrawerOpen: boolean;
   onSidebarDrawerOpenChange: (open: boolean) => void;
+  /**
+   * The bottom panel (the terminal), full width under the main pane and the inspector. Null until it
+   * is first opened, then kept mounted while hidden so a running shell survives; Control+` toggles it.
+   */
+  bottom?: ReactNode;
+  bottomOpen: boolean;
+  onBottomOpenChange: (open: boolean) => void;
+  bottomLabel: string;
+  resizeBottomLabel: string;
   /** Shown in the toolbar lead while the sidebar (and its New thread row) is hidden. */
   onNewThread?: () => void;
   toolbar: (size: ShellSize) => ReactNode;
@@ -77,6 +86,11 @@ export function AppShell({
   onInspectorOpenChange,
   sidebarDrawerOpen,
   onSidebarDrawerOpenChange,
+  bottom,
+  bottomOpen,
+  onBottomOpenChange,
+  bottomLabel,
+  resizeBottomLabel,
   onNewThread,
   toolbar,
   children,
@@ -85,6 +99,7 @@ export function AppShell({
 }: Props) {
   const [ref, width] = useWindowWidth();
   const [resizing, setResizing] = useState(false);
+  const [resizingRow, setResizingRow] = useState(false);
 
   const compact = width < COMPACT_MAX;
   const size: ShellSize = { compact, narrow: width < NARROW_MAX };
@@ -116,8 +131,8 @@ export function AppShell({
     else onSidebarDrawerOpenChange(!sidebarDrawerOpen);
   };
 
-  const stateRef = useRef({ toggleSidebar, inspectorAvailable: Boolean(inspector), inspectorOpen, onInspectorOpenChange });
-  stateRef.current = { toggleSidebar, inspectorAvailable: Boolean(inspector), inspectorOpen, onInspectorOpenChange };
+  const stateRef = useRef({ toggleSidebar, inspectorAvailable: Boolean(inspector), inspectorOpen, onInspectorOpenChange, bottomOpen, onBottomOpenChange });
+  stateRef.current = { toggleSidebar, inspectorAvailable: Boolean(inspector), inspectorOpen, onInspectorOpenChange, bottomOpen, onBottomOpenChange };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -135,6 +150,19 @@ export function AppShell({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+  // Control+` toggles the terminal, as in VS Code. It is a capture listener so it runs before
+  // xterm's own key handling: a focused terminal would otherwise send the key to the shell.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (event.key !== "`" && event.code !== "Backquote") return;
+      event.preventDefault();
+      event.stopPropagation();
+      stateRef.current.onBottomOpenChange(!stateRef.current.bottomOpen);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
   useEffect(() => onMenuCommand((command) => {
     if (command === "toggle-sidebar") stateRef.current.toggleSidebar();
   }), []);
@@ -144,6 +172,7 @@ export function AppShell({
     "--sidebar-w": `${sidebarW}px`,
     "--inspector-current": `${inspectorInline ? inspectorW : 0}px`,
     "--inspector-w": `${inspectorW}px`,
+    "--terminal-h": `${layout.terminalHeight}px`,
   } as CSSProperties;
 
   const classes = [
@@ -152,6 +181,7 @@ export function AppShell({
     inspectorInline ? "has-inspector" : "",
     compact ? "is-compact" : "",
     resizing ? "is-resizing" : "",
+    resizingRow ? "is-resizing-row" : "",
   ].filter(Boolean).join(" ");
 
   return (
@@ -193,24 +223,45 @@ export function AppShell({
           </div>
         )}
 
-        <main className="sheet main-pane">{children}</main>
+        <div className="work-area">
+          <div className="work-top">
+            <main className="sheet main-pane">{children}</main>
 
-        <div className="inspector-slot" aria-hidden={!inspectorInline}>
-          {inspectorInline && (
-            <>
-              <ResizeHandle
-                side="start"
-                width={inspectorW}
-                min={INSPECTOR_WIDTH.min}
-                max={inspectorMax}
-                initial={INSPECTOR_WIDTH.initial}
-                label={labels.resizeInspector}
-                onResize={(inspectorWidth) => onLayoutChange({ ...layout, inspectorWidth })}
-                onCollapse={() => onInspectorOpenChange(false)}
-                onDragChange={setResizing}
-              />
-              <div className="inspector-frame">{inspector}</div>
-            </>
+            <div className="inspector-slot" aria-hidden={!inspectorInline}>
+              {inspectorInline && (
+                <>
+                  <ResizeHandle
+                    side="start"
+                    width={inspectorW}
+                    min={INSPECTOR_WIDTH.min}
+                    max={inspectorMax}
+                    initial={INSPECTOR_WIDTH.initial}
+                    label={labels.resizeInspector}
+                    onResize={(inspectorWidth) => onLayoutChange({ ...layout, inspectorWidth })}
+                    onCollapse={() => onInspectorOpenChange(false)}
+                    onDragChange={setResizing}
+                  />
+                  <div className="inspector-frame">{inspector}</div>
+                </>
+              )}
+            </div>
+          </div>
+          {bottom != null && (
+            <section className="bottom-dock" hidden={!bottomOpen} aria-label={bottomLabel}>
+              {bottomOpen && (
+                <ResizeHandle
+                  side="top"
+                  width={layout.terminalHeight}
+                  min={TERMINAL_HEIGHT.min}
+                  max={TERMINAL_HEIGHT.max}
+                  initial={TERMINAL_HEIGHT.initial}
+                  label={resizeBottomLabel}
+                  onResize={(terminalHeight) => onLayoutChange({ ...layout, terminalHeight })}
+                  onDragChange={setResizingRow}
+                />
+              )}
+              <div className="sheet bottom-pane">{bottom}</div>
+            </section>
           )}
         </div>
 

@@ -1,4 +1,4 @@
-import type { FormEvent, ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "../components/app-shell/AppShell";
 import { Rail } from "../components/app-shell/Rail";
 import { WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
@@ -6,6 +6,8 @@ import type { InspectorTab, PolicyCeiling } from "../components/inspector/inspec
 import { WorkspaceInspector } from "../components/inspector/WorkspaceInspector";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
 import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
+// xterm and its CSS load as their own chunk, only after the terminal is first opened.
+const TerminalPanel = lazy(() => import("../components/inspector/TerminalPanel"));
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
 import type {
@@ -116,6 +118,24 @@ export function WorkspaceChrome(props: Props) {
   const inspectorAvailable = route.kind === "thread" || route.kind === "new-task";
   const closeDrawer = () => props.onSidebarDrawerOpenChange(false);
   const announcement = useRunAnnouncement(props.groups);
+
+  // The terminal is mounted on first open and then kept (hidden when closed), so closing the panel
+  // does not kill a running command. Closing returns focus to where it was before opening.
+  const [terminalOpen, setTerminalOpenState] = useState(false);
+  const [terminalMounted, setTerminalMounted] = useState(false);
+  const focusBeforeTerminal = useRef<HTMLElement | null>(null);
+  const setTerminalOpen = (open: boolean) => {
+    if (open) {
+      const active = document.activeElement;
+      focusBeforeTerminal.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      setTerminalMounted(true);
+    } else {
+      const back = focusBeforeTerminal.current;
+      focusBeforeTerminal.current = null;
+      if (back?.isConnected) requestAnimationFrame(() => back.focus());
+    }
+    setTerminalOpenState(open);
+  };
 
   const models = configuredModels.map((item) => ({
     value: item.ref,
@@ -245,6 +265,21 @@ export function WorkspaceChrome(props: Props) {
       inspector={inspector}
       inspectorOpen={props.inspectorOpen}
       onInspectorOpenChange={props.onInspectorOpenChange}
+      bottom={terminalMounted ? (
+        <Suspense fallback={<p className="tp-pane-muted files-note">{labels.terminalStarting}</p>}>
+          <TerminalPanel
+            workspace={props.workspace}
+            workspaceOpen={Boolean(props.workspace)}
+            visible={terminalOpen}
+            onClose={() => setTerminalOpen(false)}
+            labels={labels}
+          />
+        </Suspense>
+      ) : null}
+      bottomOpen={terminalOpen}
+      onBottomOpenChange={setTerminalOpen}
+      bottomLabel={labels.terminal}
+      resizeBottomLabel={labels.resizeTerminal}
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onNewThread={page === "threads" ? props.onNewTask : undefined}
@@ -259,6 +294,7 @@ export function WorkspaceChrome(props: Props) {
           busy={props.busy}
           inspectorAvailable={inspectorAvailable}
           inspectorOpen={props.inspectorOpen}
+          terminalOpen={terminalOpen}
           labels={labels}
           onSetRoute={props.onSetRoute}
           onCleanupWorktree={props.onCleanupWorktree}
@@ -266,6 +302,7 @@ export function WorkspaceChrome(props: Props) {
           onStartAgent={props.onStartAgent}
           onOpenPalette={props.onOpenPalette}
           onToggleInspector={() => props.onInspectorOpenChange(!props.inspectorOpen)}
+          onToggleTerminal={() => setTerminalOpen(!terminalOpen)}
         />
       )}
     >

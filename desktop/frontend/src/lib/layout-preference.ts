@@ -5,10 +5,12 @@ export type LayoutPreference = {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   inspectorWidth: number;
+  terminalHeight: number;
 };
 
 export const SIDEBAR_WIDTH = { min: 216, max: 380, initial: 264 };
 export const INSPECTOR_WIDTH = { min: 280, max: 440, initial: 320 };
+export const TERMINAL_HEIGHT = { min: 140, max: 640, initial: 280 };
 
 const STORAGE_KEY = "lcx-layout";
 // Pre-Lumen-Glass key; read once so an existing collapse choice survives the upgrade.
@@ -33,6 +35,7 @@ export function initialLayoutPreference(): LayoutPreference {
       : localStorage.getItem(LEGACY_COLLAPSED_KEY) === "1",
     sidebarWidth: width(stored.sidebarWidth, SIDEBAR_WIDTH),
     inspectorWidth: width(stored.inspectorWidth, INSPECTOR_WIDTH),
+    terminalHeight: width(stored.terminalHeight, TERMINAL_HEIGHT),
   };
 }
 

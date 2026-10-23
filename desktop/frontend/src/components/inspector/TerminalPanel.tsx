@@ -11,9 +11,11 @@ type Props = {
   // The open workspace; the shell restarts in the new directory when it changes.
   workspace: string;
   workspaceOpen: boolean;
-  // The terminal stays mounted while another inspector tab is shown, so a running command
-  // survives a look at Task or Checks; it is refitted when it becomes visible again.
+  // The bottom panel stays mounted while it is hidden, so a running command survives closing it;
+  // it is refitted and focused when it is shown again.
   visible: boolean;
+  /** Hides the panel; the shell keeps running. */
+  onClose: () => void;
   labels: AppCopy;
 };
 
@@ -45,7 +47,7 @@ function decodeBase64(value: string): Uint8Array {
 
 // TerminalPanel is a real login shell in the workspace, drawn by xterm (terminal.go on the Go
 // side). One shell per workspace; "new terminal" restarts it; unmount closes it.
-export default function TerminalPanel({ workspace, workspaceOpen, visible, labels }: Props) {
+export default function TerminalPanel({ workspace, workspaceOpen, visible, onClose, labels }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -129,7 +131,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, label
   }, []);
 
   // Start the shell (and restart it when the workspace changes or "new terminal" is pressed).
-  // Switching inspector tabs only hides the pane, so it never restarts the shell.
+  // Hiding the panel never restarts the shell.
   useEffect(() => {
     const terminal = terminalRef.current;
     const previous = idRef.current;
@@ -162,7 +164,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, label
     };
   }, [workspace, workspaceOpen, generation, fit]);
 
-  // The pane outlives tab switches; closing it (or the app window) closes the shell.
+  // The pane outlives hiding the panel; unmounting it (or closing the app window) closes the shell.
   useEffect(
     () => () => {
       const id = idRef.current;
@@ -172,7 +174,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, label
     []
   );
 
-  // Refit whenever the pane is shown or the inspector is resized.
+  // Refit whenever the panel is shown or resized.
   useEffect(() => {
     if (!visible) return;
     const host = hostRef.current;
@@ -190,7 +192,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, label
 
   return (
     <div className="terminal-pane">
-      <header className="pane-head">
+      <header className="terminal-head">
         <h4>{labels.terminal}</h4>
         <span className="toolbar-spacer" />
         <IconButton
@@ -199,6 +201,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, label
           icon={<Icon name="refresh" size={13} />}
           onClick={() => setGeneration((value) => value + 1)}
         />
+        <IconButton size="sm" label={`${labels.terminalClose} ⌃\``} icon={<Icon name="close" size={14} />} onClick={onClose} />
       </header>
       {status === "starting" ? <p className="tp-pane-muted files-note">{labels.terminalStarting}</p> : null}
       {status === "exited" ? (

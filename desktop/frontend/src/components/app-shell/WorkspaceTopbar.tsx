@@ -21,6 +21,7 @@ type Props = {
   busy: boolean;
   inspectorAvailable: boolean;
   inspectorOpen: boolean;
+  terminalOpen: boolean;
   labels: AppCopy;
   onSetRoute: (route: WorkspaceRoute) => void;
   onCleanupWorktree: () => void;
@@ -28,6 +29,7 @@ type Props = {
   onStartAgent: () => void;
   onOpenPalette: () => void;
   onToggleInspector: () => void;
+  onToggleTerminal: () => void;
 };
 
 function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: {
@@ -86,6 +88,7 @@ export function WorkspaceTopbar({
   busy,
   inspectorAvailable,
   inspectorOpen,
+  terminalOpen,
   labels,
   onSetRoute,
   onCleanupWorktree,
@@ -93,6 +96,7 @@ export function WorkspaceTopbar({
   onStartAgent,
   onOpenPalette,
   onToggleInspector,
+  onToggleTerminal,
 }: Props) {
   const { compact, narrow } = size;
   const threadRoute = (route.kind === "thread" || route.kind === "review") && current;
@@ -165,6 +169,7 @@ export function WorkspaceTopbar({
       )}
       <div className="toolbar-actions no-drag">
         <IconButton icon={<Icon name="search" />} label={`${labels.commandPalette} ⌘K`} aria-keyshortcuts="Meta+K Control+K" onClick={onOpenPalette} />
+        <IconButton icon={<Icon name="shell" />} label={`${labels.terminalToggle} ⌃\``} active={terminalOpen} aria-keyshortcuts="Control+Backquote" onClick={onToggleTerminal} />
         {inspectorAvailable && (
           <IconButton icon={<Icon name="panel" />} label={`${labels.inspector} ⌘I`} active={inspectorOpen} aria-keyshortcuts="Meta+I Control+I" onClick={onToggleInspector} />
         )}
