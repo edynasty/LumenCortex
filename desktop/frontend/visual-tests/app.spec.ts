@@ -464,6 +464,19 @@ test.describe("layout at real window widths", () => {
     }
   });
 
+  test("a thread row's menu stays inside the sidebar instead of being clipped on its left", async ({ page }) => {
+    await open(page);
+    const row = page.locator(".sidebar .thread-row-wrap").first();
+    await row.hover();
+    await row.locator(".thread-row-menu").click();
+    const menu = row.locator(".thread-row-popover");
+    await expect(menu).toBeVisible();
+    const box = (await menu.boundingBox())!;
+    const side = (await page.locator(".sidebar").boundingBox())!;
+    expect(box.x, "menu left edge vs sidebar").toBeGreaterThanOrEqual(side.x);
+    expect(box.x + box.width, "menu right edge vs sidebar").toBeLessThanOrEqual(side.x + side.width + 1);
+  });
+
   test("removing a recent project leaves no x showing on the row that takes its place", async ({ page }) => {
     await open(page);
     await page.locator(".project-button").click();

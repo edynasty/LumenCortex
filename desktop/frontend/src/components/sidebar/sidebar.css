@@ -8,7 +8,9 @@
 .thread-row-wrap.is-menu-open .thread-row-menu { opacity: 1; }
 .thread-row-wrap:hover .thread-row-time,
 .thread-row-wrap.is-menu-open .thread-row-time { visibility: hidden; }
-.thread-row-popover { top: 34px; width: 200px; }
+/* .popover's 240px min-width would beat the 200px width and push the right-aligned menu past the
+   sidebar's left edge, where the slot clips it; the menu must fit the narrowest sidebar. */
+.thread-row-popover { top: 34px; width: 200px; min-width: 0; }
 .group-attention .section-label { color: var(--warn); }
 
 .core-dot.is-ready { background: var(--fg-4); box-shadow: 0 0 0 3px var(--surface-control); }
