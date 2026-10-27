@@ -4,7 +4,7 @@ import { runtimeNotice } from "./runtime-notice";
 import { isRunHeldError, isRunningElsewhere, kindLabel, sessionCause } from "./session-status";
 
 const kinds = [
-  "cancelled", "max_steps", "empty_response", "provider:availability", "stale_run_recovered",
+  "cancelled", "max_steps", "empty_response", "output_limit", "provider:availability", "stale_run_recovered",
   "workflow_gate",
   "provider:auth", "provider:bad_request", "provider:capacity", "window_overflow",
   "transcript_unpaired", "config", "storage", "panic",

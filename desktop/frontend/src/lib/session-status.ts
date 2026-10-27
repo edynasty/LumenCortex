@@ -27,7 +27,7 @@ export function isRunningElsewhere(status: string | undefined, activeHere: boole
 }
 
 type KindCopyKey =
-  | "kindCancelled" | "kindMaxSteps" | "kindEmptyResponse" | "kindProviderAvailability" | "kindStaleRunRecovered"
+  | "kindCancelled" | "kindMaxSteps" | "kindEmptyResponse" | "kindOutputLimit" | "kindProviderAvailability" | "kindStaleRunRecovered"
   | "kindWorkflowGate" | "kindProviderAuth" | "kindProviderBadRequest" | "kindProviderCapacity"
   | "kindWindowOverflow" | "kindTranscriptUnpaired" | "kindConfig" | "kindStorage" | "kindPanic";
 type KindCopy = Record<KindCopyKey, string>;
@@ -36,6 +36,7 @@ const kindKeys: Record<string, KindCopyKey> = {
   cancelled: "kindCancelled",
   max_steps: "kindMaxSteps",
   empty_response: "kindEmptyResponse",
+  output_limit: "kindOutputLimit",
   "provider:availability": "kindProviderAvailability",
   stale_run_recovered: "kindStaleRunRecovered",
   workflow_gate: "kindWorkflowGate",
