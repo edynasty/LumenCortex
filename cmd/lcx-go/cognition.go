@@ -25,6 +25,8 @@ const (
 // background maintenance never races defer engine.Close() / stopCognition(). When
 // AutoMaintain (LCX_COGNITION_AUTO=1) is requested, executeAgentRun runs a bounded
 // MaintainCognition pass synchronously before engine.Close().
+// The setting is an explicit Run posture (SOL-CR-004): Runtime admission resolves it
+// against durable enablement, never a separate CLI state read.
 type cliCognitionConfig struct {
 	Enabled      bool
 	AutoMaintain bool
@@ -85,10 +87,21 @@ func cognitionConfigFromEnv() (cliCognitionConfig, error) {
 	}, nil
 }
 
-// prepareAgentCognition enables cognition after agent setup, or checks opt-out before setup.
-// EnableCognition is durable per project database (no disable API in Cognitive Core v1.0).
-// A disabled invocation refuses already-enabled state; this separate check does not
-// provide an atomic guarantee against activation by another process (SOL-CR-004).
+// cognitionMode maps the CLI setting to the explicit per-Run posture passed to
+// Runtime admission. Enabled and disabled are both explicit; there is no CLI-side
+// decision and no best-effort opt-out (SOL-CR-004).
+func (c cliCognitionConfig) cognitionMode() lcx.CognitionMode {
+	if c.Enabled {
+		return lcx.CognitionEnabled
+	}
+	return lcx.CognitionDisabled
+}
+
+// prepareAgentCognition commits durable EnableCognition after the agent session exists,
+// and, for a disabled invocation, applies a compatibility preflight: an already-observed
+// durable enablement cannot be undone (no disable API), so refusing before setup is sound
+// but not the guarantee. An enable that lands after this read is rejected atomically by
+// Runtime admission, which owns the Run's posture (SOL-CR-004).
 func prepareAgentCognition(ctx context.Context, engine *lcx.Engine, cfg cliCognitionConfig, command string) error {
 	if cfg.Enabled {
 		if err := engine.EnableCognition(ctx); err != nil {
@@ -106,7 +119,24 @@ func prepareAgentCognition(ctx context.Context, engine *lcx.Engine, cfg cliCogni
 	return fmt.Errorf("%s: LCX_COGNITION=0 refused because persistent cognition is already enabled in workspace database %s; use a fresh XDG_STATE_HOME or run with cognition enabled", command, engine.Health().Database)
 }
 
-func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, agentOpts lcx.AgentOptions, cfg cliCognitionConfig) error {
+// cognitionPostureError reports a rejected Run posture. ErrCognitionPostureConflict means
+// durable enablement won the admission against an explicit disabled request, so the
+// user-facing refusal keeps the LCX_COGNITION=0 explanation the CLI always printed.
+func cognitionPostureError(engine *lcx.Engine, command string, cfg cliCognitionConfig, err error) error {
+	if cfg.Enabled || !errors.Is(err, lcx.ErrCognitionPostureConflict) {
+		return fmt.Errorf("%s cognition: %w", command, err)
+	}
+	return fmt.Errorf("%s: LCX_COGNITION=0 refused because persistent cognition is already enabled in workspace database %s; use a fresh XDG_STATE_HOME or run with cognition enabled: %w", command, engine.Health().Database, err)
+}
+
+// executeAgentRun runs one agent invocation under the posture it was admitted with.
+// command names the invocation for errors; unstartedSession is true only for a session
+// this invocation created and has not started, so admission cleanup cannot discard a
+// resumed or already-running session.
+func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, agentOpts lcx.AgentOptions, cfg cliCognitionConfig, command string, unstartedSession bool) error {
+	// Runtime admission, before Reconcile, constraints, auto-effort and models, resolves
+	// this explicit mode against durable enablement and binds it to the Run.
+	agentOpts.Cognition = cfg.cognitionMode()
 	// RunAgent's deadline context ends with that call. Keep the host's same
 	// absolute deadline in force for the synchronous secondary maintenance pass.
 	if agentOpts.Deadline != nil {
@@ -115,6 +145,20 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 		defer cancel()
 	}
 	result, err := engine.RunAgent(ctx, sessionID, agentOpts)
+	if errors.Is(err, lcx.ErrCognitionPostureConflict) {
+		err = cognitionPostureError(engine, command, cfg, err)
+		if unstartedSession {
+			// Runtime rejected admission before any run started. Cleanup is bounded and
+			// cancellation-proof; DiscardUnstartedSession refuses a session another
+			// person started, and a resumed session never reaches this branch.
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_, cleanupErr := engine.DiscardUnstartedSession(cleanupCtx, sessionID, lcx.WorktreeCleanup{})
+			cancel()
+			if cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("agent admission cleanup (session=%s): %w", sessionID, cleanupErr))
+			}
+		}
+	}
 	if cfg.Enabled && cfg.AutoMaintain && ctx.Err() == nil && (result.Status == "completed" || result.Status == "failed") {
 		if report, maintErr := engine.MaintainCognition(ctx); maintErr != nil && !errors.Is(maintErr, lcx.ErrCognitionDisabled) {
 			fmt.Fprintf(os.Stderr, "lcx-go: cognitive maintenance warning (session=%s): %v\n", report.MaintenanceSessionID, maintErr)

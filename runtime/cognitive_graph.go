@@ -50,6 +50,9 @@ func (e *Engine) CognitiveScopeFor(ctx context.Context, sessionID, kind string) 
 }
 
 func (e *Engine) cognitiveReader(ctx context.Context, id string) (knowledge.Reader, error) {
+	if !cognitionReadAllowed(ctx) {
+		return knowledge.Reader{}, ErrRunCognitionDisabled
+	}
 	workspace := e.workspace
 	runID := ""
 	if id != "" {

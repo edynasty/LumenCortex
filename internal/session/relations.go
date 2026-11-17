@@ -212,7 +212,11 @@ WHERE session_id = ?
     SELECT MAX(seq) FROM session_checkpoints
     WHERE session_id = ? AND reason = 'agent.start'
   ), -1)
-`, sessionID, sessionID, sessionID)
+  AND seq <> COALESCE((
+    SELECT MAX(seq) FROM session_checkpoints
+    WHERE session_id = ? AND reason = 'agent.admission'
+  ), -1)
+`, sessionID, sessionID, sessionID, sessionID)
 	return err
 }
 

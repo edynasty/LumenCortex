@@ -134,6 +134,9 @@ func (s *Store) ExperienceConsumerForRun(ctx context.Context, id, runID string) 
 }
 
 func experienceSource(ctx context.Context, conn *sql.Conn, id string, terminal bool) (knowledge.SourceRef, string, error) {
+	if err := requireRunCognition(ctx, conn, id); err != nil {
+		return knowledge.SourceRef{}, "", err
+	}
 	var ref knowledge.SourceRef
 	if _, fenced, err := sessionFence(ctx, conn, id); err != nil {
 		return ref, "", err

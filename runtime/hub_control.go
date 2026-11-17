@@ -604,6 +604,7 @@ func (s *RunSupervisor) hubRetry(ctx context.Context, c HubCommand) (HubCommandR
 	opts := prior.opts
 	opts.Input = ""
 	opts.subagents, opts.tasks, opts.ownerRun = nil, nil, nil
+	opts.admission, opts.parentAdmission = nil, nil
 	opts.Debug = nil
 	if _, err := s.Start(ctx, c.SessionID, opts); err != nil {
 		return rejectedHub(c, err), err
@@ -721,6 +722,7 @@ func (s *RunSupervisor) rememberRun(sessionID, runID string, opts AgentOptions) 
 		return
 	}
 	opts.subagents, opts.tasks, opts.ownerRun = nil, nil, nil
+	opts.admission, opts.parentAdmission = nil, nil
 	opts.Debug = nil
 	s.mu.Lock()
 	defer s.mu.Unlock()

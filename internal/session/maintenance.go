@@ -76,12 +76,15 @@ type MaintenanceSource struct {
 	CreatedAt time.Time
 }
 
-// EnsureMaintenanceState creates the project's maintenance row when there is none, which turns on
-// source tracking: from now on a terminal run advances the dirty revision. An existing row is kept.
+// EnsureMaintenanceState creates the project's persistent activation row. Its
+// write transaction serializes with Run admission; already-admitted Runs keep
+// their posture. An existing row is kept.
 func (s *Store) EnsureMaintenanceState(ctx context.Context, projectID, policy string, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO maintenance_state(id, project_id, policy_version, updated_at)
-		VALUES(1, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, projectID, policy, stamp(now))
-	return err
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `INSERT INTO maintenance_state(id, project_id, policy_version, updated_at)
+			VALUES(1, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, projectID, policy, stamp(now))
+		return err
+	})
 }
 
 // ReadMaintenanceState returns the project's maintenance row, ErrMaintenanceOff when there is none.
@@ -902,7 +905,9 @@ func (s *Store) SessionPurpose(ctx context.Context, sessionID string) (string, e
 func enqueueSourceChange(ctx context.Context, conn querier, sessionID string, now time.Time) error {
 	var on int
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM maintenance_state WHERE id = 1)
-		AND EXISTS(SELECT 1 FROM sessions WHERE id = ? AND status IN ('completed','failed'))`, sessionID).Scan(&on); err != nil || on == 0 {
+		AND EXISTS(SELECT 1 FROM sessions WHERE id = ? AND status IN ('completed','failed'))
+		AND COALESCE((SELECT json_extract(json,'$.cognition.enabled') FROM session_checkpoints
+			WHERE session_id=? AND reason='agent.start' ORDER BY seq DESC LIMIT 1),1)`, sessionID, sessionID).Scan(&on); err != nil || on == 0 {
 		return err
 	}
 	var (

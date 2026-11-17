@@ -93,7 +93,7 @@ func NewRunSupervisor(engine *Engine) (*RunSupervisor, error) {
 
 // Start begins an agent run and returns once its goroutine has started.
 //
-//	take the run lock → Reconcile → validate → Start transaction (opts.Input, identity, running) → loop
+//	take run lock → admit posture → Reconcile → validate → execution Start → loop
 //
 // When another Engine (in this process or another) holds the session's run lock,
 // including this supervisor's own active run, Start returns ErrRunHeld and writes
@@ -130,6 +130,10 @@ func (s *RunSupervisor) Start(
 		}
 	}()
 	if err := ctx.Err(); err != nil {
+		_ = lock.Release()
+		return SessionInfo{}, err
+	}
+	if opts, err = s.engine.admitCognitionRun(ctx, sessionID, opts); err != nil {
 		_ = lock.Release()
 		return SessionInfo{}, err
 	}

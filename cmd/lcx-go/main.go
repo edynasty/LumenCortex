@@ -132,6 +132,8 @@ func run() error {
 			return err
 		}
 		if !cogCfg.Enabled {
+			// Compatibility fast path only; Runtime admission refuses a concurrent
+			// enable that lands after this read.
 			if err := prepareAgentCognition(ctx, engine, cogCfg, "agent"); err != nil {
 				return err
 			}
@@ -158,7 +160,9 @@ func run() error {
 				return err
 			}
 		}
-		return executeAgentRun(ctx, engine, h.ID, agentOpts, cogCfg)
+		// The session is this invocation's and no run has started: a rejected Run
+		// posture may discard it. A disabled posture travels to Runtime admission.
+		return executeAgentRun(ctx, engine, h.ID, agentOpts, cogCfg, "agent", true)
 	case "resume":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go resume <session-id>")
@@ -177,7 +181,8 @@ func run() error {
 			return err
 		}
 		// The session runs on its pinned model; the Engine reads it from the session row.
-		return executeAgentRun(ctx, engine, args[1], agentOpts, cogCfg)
+		// A host resume is a fresh admission, never a copy of the stopped Run's posture.
+		return executeAgentRun(ctx, engine, args[1], agentOpts, cogCfg, "resume", false)
 	case "delivery-verify":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go delivery-verify <session-id>")
