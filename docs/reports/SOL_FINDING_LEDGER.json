@@ -28,7 +28,7 @@
       "fix": "Parse cognition runtime options only for agent/resume and state-changing cognition enable/maintain commands; retain strict rejection on those commands",
       "fix_commit": "aac9971ff53e6c3582494671a969592b87f20d94",
       "self_verification": "PASS: go test -count=1 -v ./cmd/lcx-go/... and go test -race -count=1 -v ./cmd/lcx-go/...; focused green in green_cli_boundaries_final.log",
-      "independent_verification": "PENDING",
+      "independent_verification": "UNAVAILABLE_PROVIDER_503; no source inspection or test execution",
       "status": "SELF_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_VERIFICATION"
     },
     {
@@ -45,7 +45,7 @@
       "fix": "Check opt-out before creation; enable only after successful NewSession; on enable failure delete only the newly-created unstarted session via public bounded privacy cleanup",
       "fix_commit": "aac9971ff53e6c3582494671a969592b87f20d94",
       "self_verification": "PASS: go test -count=1 -v ./cmd/lcx-go/... and go test -race -count=1 -v ./cmd/lcx-go/...; focused green in green_cli_boundaries_final.log",
-      "independent_verification": "PENDING",
+      "independent_verification": "UNAVAILABLE_PROVIDER_503; no source inspection or test execution",
       "status": "SELF_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_VERIFICATION"
     },
     {
@@ -62,7 +62,7 @@
       "fix": "Derive the same absolute deadline in executeAgentRun so it covers task and secondary pass; preserve original result and warning/lease failure settlement",
       "fix_commit": "aac9971ff53e6c3582494671a969592b87f20d94",
       "self_verification": "PASS: go test -count=1 -v ./cmd/lcx-go/... and go test -race -count=1 -v ./cmd/lcx-go/...; focused green in green_cli_boundaries_final.log",
-      "independent_verification": "PENDING",
+      "independent_verification": "UNAVAILABLE_PROVIDER_503; no source inspection or test execution",
       "status": "SELF_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_VERIFICATION"
     },
     {
@@ -79,7 +79,7 @@
       "fix": null,
       "fix_commit": null,
       "self_verification": "REPRODUCED; CLI-only changes cannot safely preserve Runtime source/settlement semantics",
-      "independent_verification": "PENDING_TARGETED_REVIEW",
+      "independent_verification": "NOT_RUN; Owner decision and Runtime-level scope block",
       "status": "OWNER_DECISION_SCOPE_BLOCKED"
     }
   ],
@@ -101,6 +101,14 @@
     {"id": "F3", "conclusion": "closed by ec29272; argument guards have red/green coverage"},
     {"id": "F4", "conclusion": "closed by ec29272; strict error assertions and subprocess coverage added"}
   ],
+  "independent_verification_attempts": {
+    "status": "UNAVAILABLE",
+    "evidence": "bench/evidence/cognitive-tb2-runtime-sol-review-20261117/INDEPENDENT_VERIFICATION_ATTEMPTS.json",
+    "actual_model": "local-anthropic/combo/claude-opus-5-5",
+    "resolved_model_is_fallback": false,
+    "failure": "Both reviewer jobs terminated before source inspection/test execution after retry exhaustion on 503 No available accounts",
+    "independent_pass_granted": false
+  },
   "verification": {
     "cli_normal": "PASS",
     "cli_race": "PASS",
@@ -112,6 +120,6 @@
     "core_vet": "PASS",
     "core_full_test": "INCOMPLETE_DEFAULT_PACKAGE_TIMEOUT_runtime_600.782s; current test had run about 0.16s; no confirmed SQLite defect",
     "artifact_rebuild": "PASS_BYTE_IDENTICAL_TO_CARBON_SHA256_2e532b156053e0a7de710ef19fa3179b846edfd6f9b29416d40f2ac3b9698a76",
-    "independent_verification": "PENDING"
+    "independent_verification": "UNAVAILABLE_PROVIDER_503"
   }
 }

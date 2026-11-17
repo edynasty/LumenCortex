@@ -149,6 +149,12 @@ Core 的 Cognitive schema 顺序是 migration `0014`–`0017`，`PRAGMA user_ver
 
 发现者拥有并实施了 SOL-CR-001–003 的修复；在独立 reviewer 完成前，这些修复只标记 `SELF_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_VERIFICATION`，不自授 Independent PASS。
 
+### 独立验证状态
+
+本轮启动了两个不共享修复文件的 `reviewer` 验证 job：`CliBoundaryVerifier` 负责 SOL-CR-001/002，`MaintBoundaryVerifier` 负责 SOL-CR-003。两者都在源码读取和测试启动前，由实际路由 `local-anthropic/combo/claude-opus-5-5` 连续重试后收到 `503 No available accounts: no available accounts` 并终止。没有独立审查结论、没有独立测试结果，也没有 reviewer 修改源文件；失败回执见证据目录的 `INDEPENDENT_VERIFICATION_ATTEMPTS.json`。运行元数据确认两者 `resolvedModelIsFallback=false`；没有成功执行的模型审查，不能称作 Opus 独立 PASS。
+
+因此 SOL-CR-001–003 的状态仍是“自验证完成、独立验证未完成”，不是独立 PASS 或独立 FAIL。该限制是 reviewer 账户可用性问题，不是对修复正确性的额外证据。
+
 ## 10. 验证记录
 
 通过：
@@ -201,3 +207,5 @@ Core 的 Cognitive schema 顺序是 migration `0014`–`0017`，`PRAGMA user_ver
 - Cross-process counterexample: `bench/evidence/cognitive-tb2-runtime-sol-review-20261117/sol_optout_counterexample_test.go`
 - Stage C wire/DB evidence：`bench/evidence/cognitive-tb2-runtime-integration-audit-20261117/stage-c1-inspection.json`、`stage-c-container-cognitive-events.json`
 - Artifact rebuild：`bench/evidence/cognitive-tb2-runtime-sol-review-20261117/logs/carbon_artifact_rebuild.log`、`build/carbon_artifact_comparison.sha256`
+- Artifact/SQLite inspection receipt：`bench/evidence/cognitive-tb2-runtime-sol-review-20261117/TB2_ARTIFACT_INSPECTION.json`
+- 独立验证失败回执：`bench/evidence/cognitive-tb2-runtime-sol-review-20261117/INDEPENDENT_VERIFICATION_ATTEMPTS.json`
