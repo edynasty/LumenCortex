@@ -116,7 +116,7 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 	return printRunResult(result, err)
 }
 
-func runCognitionCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
+func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCognitionConfig, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("cognition: %s", cognitionUsage)
 	}
@@ -137,6 +137,9 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, args []string)
 		if len(args) != 1 {
 			return fmt.Errorf("usage: lcx-go cognition enable")
 		}
+		if !cfg.Enabled {
+			return fmt.Errorf("cognition enable: refused when LCX_COGNITION=0")
+		}
 		if err := engine.EnableCognition(ctx); err != nil {
 			return fmt.Errorf("cognition enable: %w", err)
 		}
@@ -148,6 +151,9 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, args []string)
 	case "maintain":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: lcx-go cognition maintain")
+		}
+		if !cfg.Enabled {
+			return fmt.Errorf("cognition maintain: refused when LCX_COGNITION=0")
 		}
 		report, err := engine.MaintainCognition(ctx)
 		if err != nil {
@@ -198,19 +204,19 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, args []string)
 		}
 		return printJSON(out)
 	case "context-graph":
-		if len(args) != 2 {
+		if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
 			return fmt.Errorf("usage: lcx-go cognition context-graph <session-id>")
 		}
-		out, err := engine.GetContextGraph(ctx, args[1])
+		out, err := engine.GetContextGraph(ctx, strings.TrimSpace(args[1]))
 		if err != nil {
 			return fmt.Errorf("cognition context-graph: %w", err)
 		}
 		return printJSON(out)
 	case "scope":
-		if len(args) != 3 {
+		if len(args) != 3 || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[2]) == "" {
 			return fmt.Errorf("usage: lcx-go cognition scope <session-id> <project|workspace|session|reader|source>")
 		}
-		out, err := engine.CognitiveScopeFor(ctx, args[1], args[2])
+		out, err := engine.CognitiveScopeFor(ctx, strings.TrimSpace(args[1]), strings.TrimSpace(args[2]))
 		if err != nil {
 			return fmt.Errorf("cognition scope: %w", err)
 		}
@@ -221,32 +227,53 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, args []string)
 }
 
 func parseCognitionAssessArgs(args []string) (sessionID, query string, ids []string, err error) {
+	var sessionSeen, querySeen bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--session":
-			if i+1 >= len(args) {
+			if sessionSeen {
+				return "", "", nil, fmt.Errorf("duplicate --session; %s", cognitionAssessUsage)
+			}
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
 				return "", "", nil, fmt.Errorf("--session needs a value; %s", cognitionAssessUsage)
 			}
 			sessionID = args[i+1]
+			sessionSeen = true
 			i++
 		case strings.HasPrefix(arg, "--session="):
+			if sessionSeen {
+				return "", "", nil, fmt.Errorf("duplicate --session; %s", cognitionAssessUsage)
+			}
 			sessionID = strings.TrimPrefix(arg, "--session=")
+			if strings.HasPrefix(sessionID, "-") {
+				return "", "", nil, fmt.Errorf("--session needs a valid session id; %s", cognitionAssessUsage)
+			}
+			sessionSeen = true
 		case arg == "--query":
+			if querySeen {
+				return "", "", nil, fmt.Errorf("duplicate --query; %s", cognitionAssessUsage)
+			}
 			if i+1 >= len(args) {
 				return "", "", nil, fmt.Errorf("--query needs a value; %s", cognitionAssessUsage)
 			}
 			query = args[i+1]
+			querySeen = true
 			i++
 		case strings.HasPrefix(arg, "--query="):
+			if querySeen {
+				return "", "", nil, fmt.Errorf("duplicate --query; %s", cognitionAssessUsage)
+			}
 			query = strings.TrimPrefix(arg, "--query=")
+			querySeen = true
 		case strings.HasPrefix(arg, "-"):
 			return "", "", nil, fmt.Errorf("unknown flag %q; %s", arg, cognitionAssessUsage)
 		default:
 			ids = append(ids, arg)
 		}
 	}
-	if strings.TrimSpace(sessionID) == "" {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
 		return "", "", nil, fmt.Errorf("--session is required; %s", cognitionAssessUsage)
 	}
 	return sessionID, query, ids, nil
@@ -254,27 +281,40 @@ func parseCognitionAssessArgs(args []string) (sessionID, query string, ids []str
 
 func parseCognitionExperienceArgs(args []string) (sessionID, expID string, version int64, err error) {
 	var pos []string
+	var sessionSeen bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--session":
-			if i+1 >= len(args) {
+			if sessionSeen {
+				return "", "", 0, fmt.Errorf("duplicate --session; %s", cognitionExpUsage)
+			}
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
 				return "", "", 0, fmt.Errorf("--session needs a value; %s", cognitionExpUsage)
 			}
 			sessionID = args[i+1]
+			sessionSeen = true
 			i++
 		case strings.HasPrefix(arg, "--session="):
+			if sessionSeen {
+				return "", "", 0, fmt.Errorf("duplicate --session; %s", cognitionExpUsage)
+			}
 			sessionID = strings.TrimPrefix(arg, "--session=")
+			if strings.HasPrefix(sessionID, "-") {
+				return "", "", 0, fmt.Errorf("--session needs a valid session id; %s", cognitionExpUsage)
+			}
+			sessionSeen = true
 		case strings.HasPrefix(arg, "-"):
 			return "", "", 0, fmt.Errorf("unknown flag %q; %s", arg, cognitionExpUsage)
 		default:
 			pos = append(pos, arg)
 		}
 	}
-	if strings.TrimSpace(sessionID) == "" || len(pos) < 1 || len(pos) > 2 {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || len(pos) < 1 || len(pos) > 2 || strings.TrimSpace(pos[0]) == "" {
 		return "", "", 0, errors.New(cognitionExpUsage)
 	}
-	expID = pos[0]
+	expID = strings.TrimSpace(pos[0])
 	if len(pos) == 2 {
 		v, parseErr := strconv.ParseInt(pos[1], 10, 64)
 		if parseErr != nil || v < 0 {
@@ -288,24 +328,37 @@ func parseCognitionExperienceArgs(args []string) (sessionID, expID string, versi
 func parseCognitionRecallExpArgs(args []string) (sessionID, query string, limit int, err error) {
 	limit = 8
 	var pos []string
+	var sessionSeen bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--session":
-			if i+1 >= len(args) {
+			if sessionSeen {
+				return "", "", 0, fmt.Errorf("duplicate --session; %s", cognitionRecallExpUsage)
+			}
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
 				return "", "", 0, fmt.Errorf("--session needs a value; %s", cognitionRecallExpUsage)
 			}
 			sessionID = args[i+1]
+			sessionSeen = true
 			i++
 		case strings.HasPrefix(arg, "--session="):
+			if sessionSeen {
+				return "", "", 0, fmt.Errorf("duplicate --session; %s", cognitionRecallExpUsage)
+			}
 			sessionID = strings.TrimPrefix(arg, "--session=")
+			if strings.HasPrefix(sessionID, "-") {
+				return "", "", 0, fmt.Errorf("--session needs a valid session id; %s", cognitionRecallExpUsage)
+			}
+			sessionSeen = true
 		case strings.HasPrefix(arg, "-"):
 			return "", "", 0, fmt.Errorf("unknown flag %q; %s", arg, cognitionRecallExpUsage)
 		default:
 			pos = append(pos, arg)
 		}
 	}
-	if strings.TrimSpace(sessionID) == "" || len(pos) < 1 || len(pos) > 2 {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || len(pos) < 1 || len(pos) > 2 {
 		return "", "", 0, errors.New(cognitionRecallExpUsage)
 	}
 	query = pos[0]

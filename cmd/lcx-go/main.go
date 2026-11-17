@@ -64,7 +64,7 @@ func run() error {
 	case "eval":
 		return runEvalCommand(ctx, engine, args[1:])
 	case "cognition":
-		return runCognitionCommand(ctx, engine, args[1:])
+		return runCognitionCommand(ctx, engine, cogCfg, args[1:])
 	case "session-new":
 		parsed, err := parseAgentCommandArgs(args[1:])
 		if err != nil {
@@ -148,6 +148,9 @@ func run() error {
 		}
 		agentOpts, err := agentOptionsFromEnv()
 		if err != nil {
+			return err
+		}
+		if _, _, err := engine.Session(ctx, args[1]); err != nil {
 			return err
 		}
 		if err := prepareAgentCognition(ctx, engine, cogCfg, "resume"); err != nil {

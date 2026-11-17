@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -282,8 +283,11 @@ func globalFor32K(url string) string {
 	  "model": "local/m",
 	  "providers": {"local": {
 	    "settings": {"baseURL": %q, "apiKey": "{env:LOCAL_TEST_KEY}", "headers": {"X-Org": "acme"}},
-	    "models": {"m": {"modelID": "upstream-model", "limit": {"context": 32000, "output": 1000},
-	      "reasoning": {"format": "reasoning-effort", "efforts": ["low", "high"]}}}
+	    "models": {
+	      "m": {"modelID": "upstream-model", "limit": {"context": 32000, "output": 1000},
+	        "reasoning": {"format": "reasoning-effort", "efforts": ["low", "high"]}},
+	      "maint": {"modelID": "upstream-maintainer", "limit": {"context": 32000, "output": 1000}}
+	    }
 	  }}
 	}`, url)
 }
@@ -356,11 +360,32 @@ func TestCognitionEnvAndArgsFailClosed(t *testing.T) {
 	if _, _, _, err := parseCognitionAssessArgs([]string{"--query", "hello"}); err == nil {
 		t.Fatal("expected assess without --session to fail")
 	}
+	if _, _, _, err := parseCognitionAssessArgs([]string{"--session", "s1", "--session", "s2"}); err == nil {
+		t.Fatal("expected duplicate --session in assess to fail")
+	}
+	if _, _, _, err := parseCognitionAssessArgs([]string{"--session", "s1", "--query", "q1", "--query", "q2"}); err == nil {
+		t.Fatal("expected duplicate --query in assess to fail")
+	}
+	if _, _, _, err := parseCognitionAssessArgs([]string{"--session", "--query", "q1"}); err == nil {
+		t.Fatal("expected flag-as-value --session --query in assess to fail")
+	}
 	if _, _, _, err := parseCognitionExperienceArgs([]string{"exp_1"}); err == nil {
 		t.Fatal("expected experience without --session to fail")
 	}
+	if _, _, _, err := parseCognitionExperienceArgs([]string{"--session", "s1", "--session", "s2", "exp_1"}); err == nil {
+		t.Fatal("expected duplicate --session in experience to fail")
+	}
+	if _, _, _, err := parseCognitionExperienceArgs([]string{"--session", "--bad", "exp_1"}); err == nil {
+		t.Fatal("expected flag-as-value --session in experience to fail")
+	}
 	if _, _, _, err := parseCognitionExperienceArgs([]string{"--session", "s1", "exp_1", "-1"}); err == nil {
 		t.Fatal("expected negative experience version to fail")
+	}
+	if _, _, _, err := parseCognitionRecallExpArgs([]string{"--session", "s1", "--session", "s2", "query"}); err == nil {
+		t.Fatal("expected duplicate --session in recall-experiences to fail")
+	}
+	if _, _, _, err := parseCognitionRecallExpArgs([]string{"--session", "--bad", "query"}); err == nil {
+		t.Fatal("expected flag-as-value --session in recall-experiences to fail")
 	}
 	if _, _, _, err := parseCognitionRecallExpArgs([]string{"--session", "s1", "query", "99"}); err == nil {
 		t.Fatal("expected out-of-range recall limit to fail")
@@ -417,6 +442,22 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 		}
 	}
 
+	// 1b. Reviewer F1 & F2 regressions on an un-enabled workspace DB:
+	// - LCX_COGNITION=0 `cognition enable` must fail closed without writing maintenance_state.
+	// - `resume no-such-session` (default LCX_COGNITION=true) must fail closed on missing session before writing maintenance_state.
+	if _, enErr, err := runCLISubprocess(t, ws, map[string]string{"LCX_COGNITION": "0"}, "cognition", "enable"); err == nil || !strings.Contains(enErr, "LCX_COGNITION=0") {
+		t.Fatalf("expected LCX_COGNITION=0 cognition enable to fail closed, got err=%v stderr=%s", err, enErr)
+	}
+	if n := countTableRows(t, db, "maintenance_state"); n != 0 {
+		t.Fatalf("LCX_COGNITION=0 cognition enable mutated maintenance_state: %d", n)
+	}
+	if _, resMissingErr, err := runCLISubprocess(t, ws, nil, "resume", "session_nonexistent_id"); err == nil {
+		t.Fatalf("expected resume missing session to fail, stderr=%s", resMissingErr)
+	}
+	if n := countTableRows(t, db, "maintenance_state"); n != 0 {
+		t.Fatalf("refused resume missing session mutated maintenance_state on un-enabled DB: %d", n)
+	}
+
 	// 2. Enable cognition via a default agent run.
 	out2, errOut2, err := runCLISubprocess(t, ws, nil, "agent", "enable cognition")
 	if err != nil {
@@ -446,6 +487,13 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 	}
 	if _, resumeRefusal, err := runCLISubprocess(t, ws, map[string]string{"LCX_COGNITION": "0"}, "resume", cogRes.SessionID); err == nil || !strings.Contains(resumeRefusal, "LCX_COGNITION=0 refused") {
 		t.Fatalf("expected resume with LCX_COGNITION=0 on enabled DB to fail closed, got err=%v stderr=%s", err, resumeRefusal)
+	}
+	reqsBeforeMaintRefusal := len(srv.requests())
+	if _, maintRefusal, err := runCLISubprocess(t, ws, map[string]string{"LCX_COGNITION": "0"}, "cognition", "maintain"); err == nil || !strings.Contains(maintRefusal, "LCX_COGNITION=0") {
+		t.Fatalf("expected cognition maintain with LCX_COGNITION=0 to fail closed, got err=%v stderr=%s", err, maintRefusal)
+	}
+	if len(srv.requests()) != reqsBeforeMaintRefusal {
+		t.Fatal("refused LCX_COGNITION=0 cognition maintain sent a model request")
 	}
 }
 
@@ -516,6 +564,12 @@ func TestCLICognitionSingleSessionLifecycleAndAuditSubcommands(t *testing.T) {
 	}
 
 	// Verify official CLI read-only audit subcommands (no SQLite bypass required).
+	if _, emptyScopeErr, err := runCLISubprocess(t, ws, nil, "cognition", "scope", "", "project"); err == nil {
+		t.Fatalf("expected cognition scope with empty session id to fail closed, stderr=%s", emptyScopeErr)
+	}
+	if _, emptyCgErr, err := runCLISubprocess(t, ws, nil, "cognition", "context-graph", "   "); err == nil {
+		t.Fatalf("expected cognition context-graph with blank session id to fail closed, stderr=%s", emptyCgErr)
+	}
 	for _, kind := range []string{"project", "workspace", "session", "reader", "source"} {
 		scopeOut, scopeErr, err := runCLISubprocess(t, ws, nil, "cognition", "scope", res.SessionID, kind)
 		if err != nil {
@@ -558,6 +612,23 @@ func TestCLICognitionSingleSessionLifecycleAndAuditSubcommands(t *testing.T) {
 	}
 	if expNode.Experience.Origin.Source.SessionID != res.SessionID || expNode.Experience.Origin.Source.RunID == "" {
 		t.Fatalf("missing provenance on extracted experience: %+v", expNode.Experience.Origin)
+	}
+	expVerOut, expVerErr, err := runCLISubprocess(t, ws, nil, "cognition", "experience", "--session="+res.SessionID, expNodeID, strconv.FormatInt(expNode.Version, 10))
+	if err != nil {
+		t.Fatalf("cognition experience with explicit version: %v stderr=%s", err, expVerErr)
+	}
+	var expVerNode lcx.CognitiveNode
+	if err := json.Unmarshal([]byte(expVerOut), &expVerNode); err != nil || expVerNode.ID != expNodeID || expVerNode.Version != expNode.Version {
+		t.Fatalf("unexpected explicit-version experience node: %s err=%v", expVerOut, err)
+	}
+
+	assessOut, assessErr, err := runCLISubprocess(t, ws, nil, "cognition", "assess", "--session", res.SessionID, "--query", "verify README", expNodeID)
+	if err != nil {
+		t.Fatalf("cognition assess: %v stderr=%s", err, assessErr)
+	}
+	var assessed lcx.CognitiveAssessment
+	if err := json.Unmarshal([]byte(assessOut), &assessed); err != nil || assessed.Recommendation == "" {
+		t.Fatalf("invalid cognition assess output: %s err=%v", assessOut, err)
 	}
 
 	recallOut, recallErr, err := runCLISubprocess(t, ws, nil, "cognition", "recall-experiences", "--session", res.SessionID, "verify README", "5")
@@ -606,12 +677,27 @@ func TestCLICognitionSynchronousAutoMaintainWithoutShutdownRace(t *testing.T) {
 
 	// CC-TB2-002B regression: LCX_COGNITION_AUTO=1 runs MaintainCognition synchronously before
 	// engine.Close(), so it never races stopCognition() and commits cursorRevision == dirtyRevision.
-	out, errOut, err := runCLISubprocess(t, ws, map[string]string{"LCX_COGNITION_AUTO": "1"}, "agent", "summarize readme")
+	// Also verify LCX_COGNITION_MAINTAINER, LCX_COGNITION_MAX_STEPS, and LCX_COGNITION_TIMEOUT route
+	// the maintainer pass to the configured maintainer model rather than the default agent model.
+	maintEnv := map[string]string{
+		"LCX_COGNITION_AUTO":       "1",
+		"LCX_COGNITION_MAINTAINER": "local/maint",
+		"LCX_COGNITION_MAX_STEPS":  "4",
+		"LCX_COGNITION_TIMEOUT":    "30s",
+	}
+	out, errOut, err := runCLISubprocess(t, ws, maintEnv, "agent", "summarize readme")
 	if err != nil {
 		t.Fatalf("agent with LCX_COGNITION_AUTO=1: %v\nout=%s\nstderr=%s", err, out, errOut)
 	}
-	if len(srv.requests()) != 2 {
-		t.Fatalf("expected 2 requests (1 agent + 1 synchronous maintainer), got %d", len(srv.requests()))
+	reqs := srv.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("expected 2 requests (1 agent + 1 synchronous maintainer), got %d", len(reqs))
+	}
+	if gotAgentModel, _ := reqs[0].Body["model"].(string); gotAgentModel != "upstream-model" {
+		t.Fatalf("expected main agent model upstream-model, got %q", gotAgentModel)
+	}
+	if gotMaintModel, _ := reqs[1].Body["model"].(string); gotMaintModel != "upstream-maintainer" {
+		t.Fatalf("expected maintainer model upstream-maintainer from LCX_COGNITION_MAINTAINER, got %q", gotMaintModel)
 	}
 
 	statusOut, statusErr, err := runCLISubprocess(t, ws, nil, "cognition", "status")
@@ -632,6 +718,18 @@ func TestCLICognitionSynchronousAutoMaintainWithoutShutdownRace(t *testing.T) {
 	readOut, _, err := runCLISubprocess(t, ws, nil, "cognition", "read")
 	if err != nil || !strings.Contains(readOut, "kc_") {
 		t.Fatalf("expected kc_* candidate from synchronous auto-maintain, got out=%s err=%v", readOut, err)
+	}
+	var listView struct {
+		Candidates []struct {
+			ID string `json:"id"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(readOut), &listView); err != nil || len(listView.Candidates) == 0 || !strings.HasPrefix(listView.Candidates[0].ID, "kc_") {
+		t.Fatalf("decode cognition read list: %v out=%s", err, readOut)
+	}
+	singleReadOut, singleReadErr, err := runCLISubprocess(t, ws, nil, "cognition", "read", listView.Candidates[0].ID)
+	if err != nil || !strings.Contains(singleReadOut, listView.Candidates[0].ID) || !strings.Contains(singleReadOut, "README.md documents the scratch repository.") {
+		t.Fatalf("cognition read <kc_id> failed: err=%v out=%s stderr=%s", err, singleReadOut, singleReadErr)
 	}
 
 	// Verify main run is unaffected even if the synchronous maintainer fails (HTTP 400).
@@ -936,7 +1034,12 @@ func TestCLICognitionCrossSessionClosedLoopNegativeLearningIsolationAndRecovery(
 	// (a) Interrupted origin (HTTP 500 -> StatusInterrupted) extracts 0 nodes.
 	dbRO, _ := openWorkspaceDB(t, ws, true)
 	distinctBefore := 0
-	_ = dbRO.QueryRow(`SELECT COUNT(DISTINCT id) FROM cognition_nodes WHERE kind='experience'`).Scan(&distinctBefore)
+	if err := dbRO.QueryRow(`SELECT COUNT(DISTINCT id) FROM cognition_nodes WHERE kind='experience'`).Scan(&distinctBefore); err != nil {
+		t.Fatal(err)
+	}
+	if distinctBefore != 2 {
+		t.Fatalf("expected distinctBefore=2 before interrupted origin test, got %d", distinctBefore)
+	}
 	badInterruptedProp := originProposal1
 	badInterruptedProp.ProblemPattern = "interrupted origin pattern"
 	baseReqCount = len(srv.requests())
@@ -946,11 +1049,21 @@ func TestCLICognitionCrossSessionClosedLoopNegativeLearningIsolationAndRecovery(
 		}
 		return sseReply{StatusCode: http.StatusInternalServerError}
 	})
-	if _, _, err := runCLISubprocess(t, ws, nil, "agent", "interrupted origin"); err == nil {
+	intOut, intErrOut, err := runCLISubprocess(t, ws, nil, "agent", "interrupted origin")
+	if err == nil {
 		t.Fatal("expected interrupted origin CLI run to return non-zero")
 	}
+	var intRes lcx.AgentResult
+	if err := json.Unmarshal([]byte(intOut), &intRes); err != nil || intRes.Status != "interrupted" {
+		t.Fatalf("expected Status=interrupted on HTTP 500, got out=%s stderr=%s err=%v", intOut, intErrOut, err)
+	}
+	if gotDelta := len(srv.requests()) - baseReqCount; gotDelta < 2 {
+		t.Fatalf("expected propose_experience step + HTTP 500 step (>=2 requests), got %d", gotDelta)
+	}
 	distinctAfterInterrupt := 0
-	_ = dbRO.QueryRow(`SELECT COUNT(DISTINCT id) FROM cognition_nodes WHERE kind='experience'`).Scan(&distinctAfterInterrupt)
+	if err := dbRO.QueryRow(`SELECT COUNT(DISTINCT id) FROM cognition_nodes WHERE kind='experience'`).Scan(&distinctAfterInterrupt); err != nil {
+		t.Fatal(err)
+	}
 	if distinctAfterInterrupt != distinctBefore {
 		t.Fatalf("interrupted origin extracted experience node: before=%d after=%d", distinctBefore, distinctAfterInterrupt)
 	}
@@ -1147,7 +1260,12 @@ func TestCLICognitionCrossSessionClosedLoopNegativeLearningIsolationAndRecovery(
 	if err := dbRO.QueryRow(`SELECT COUNT(*) FROM derived_origins WHERE session_id = ? AND kind = 'execution'`, pendingSess.ID).Scan(&execBefore); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Remove(filepath.Join(ws, "build", "reused2"))
+	if execBefore != 2 {
+		t.Fatalf("expected 2 recorded executions (apply_experience + write_file callback) before crash recovery, got %d", execBefore)
+	}
+	if err := os.Remove(filepath.Join(ws, "build", "reused2")); err != nil {
+		t.Fatalf("expected build/reused2 to exist from apply_experience before trigger fault: %v", err)
+	}
 
 	// Reopen Engine via `cognition status` -> recoverCognitiveRuns settles pending application to "unknown" without replaying write_file.
 	if _, errOut, err := runCLISubprocess(t, ws, nil, "cognition", "status"); err != nil {
