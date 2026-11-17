@@ -40,7 +40,11 @@ func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "db" {
 		return runDBCommand(ctx, lcx.Options{Workspace: workspace}, os.Args[2:])
 	}
-	engine, err := lcx.OpenContext(ctx, lcx.Options{Workspace: workspace, ProviderFactory: providerFactory, Eval: evalOptionsFromEnv()})
+	cogCfg, err := cognitionConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	engine, err := lcx.OpenContext(ctx, lcx.Options{Workspace: workspace, ProviderFactory: providerFactory, Eval: evalOptionsFromEnv(), Cognition: cogCfg.Options})
 	if err != nil {
 		return err
 	}
@@ -59,6 +63,8 @@ func run() error {
 	switch args[0] {
 	case "eval":
 		return runEvalCommand(ctx, engine, args[1:])
+	case "cognition":
+		return runCognitionCommand(ctx, engine, args[1:])
 	case "session-new":
 		parsed, err := parseAgentCommandArgs(args[1:])
 		if err != nil {
@@ -116,6 +122,13 @@ func run() error {
 		if err := preflight(workspace, os.Stderr, true); err != nil {
 			return err
 		}
+		agentOpts, err := agentOptionsFromEnv()
+		if err != nil {
+			return err
+		}
+		if err := prepareAgentCognition(ctx, engine, cogCfg, "agent"); err != nil {
+			return err
+		}
 		h, err := engine.NewSession(ctx, lcx.SessionOptions{Goal: parsed.Goal})
 		if err != nil {
 			return err
@@ -125,11 +138,7 @@ func run() error {
 				return err
 			}
 		}
-		agentOpts, err := agentOptionsFromEnv()
-		if err != nil {
-			return err
-		}
-		return printRunResult(engine.RunAgent(ctx, h.ID, agentOpts))
+		return executeAgentRun(ctx, engine, h.ID, agentOpts, cogCfg)
 	case "resume":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go resume <session-id>")
@@ -141,8 +150,11 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if err := prepareAgentCognition(ctx, engine, cogCfg, "resume"); err != nil {
+			return err
+		}
 		// The session runs on its pinned model; the Engine reads it from the session row.
-		return printRunResult(engine.RunAgent(ctx, args[1], agentOpts))
+		return executeAgentRun(ctx, engine, args[1], agentOpts, cogCfg)
 	case "delivery-verify":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go delivery-verify <session-id>")
@@ -228,7 +240,7 @@ func run() error {
 	case "checks":
 		return runChecksCommand(ctx, engine, os.Stdout, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q (preview commands: health, session-new, sessions, session-delete, shell, agent, resume, delivery-verify, governor, approve, worktree, skills, agents, import, plugins, checks, eval)", args[0])
+		return fmt.Errorf("unknown command %q (preview commands: health, session-new, sessions, session-delete, shell, agent, resume, delivery-verify, governor, approve, worktree, skills, agents, import, plugins, checks, cognition, eval)", args[0])
 	}
 }
 
