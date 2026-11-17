@@ -905,9 +905,12 @@ func (s *Store) SessionPurpose(ctx context.Context, sessionID string) (string, e
 func enqueueSourceChange(ctx context.Context, conn querier, sessionID string, now time.Time) error {
 	var on int
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM maintenance_state WHERE id = 1)
-		AND EXISTS(SELECT 1 FROM sessions WHERE id = ? AND status IN ('completed','failed'))
-		AND COALESCE((SELECT json_extract(json,'$.cognition.enabled') FROM session_checkpoints
-			WHERE session_id=? AND reason='agent.start' ORDER BY seq DESC LIMIT 1),1)`, sessionID, sessionID).Scan(&on); err != nil || on == 0 {
+		AND EXISTS(SELECT 1 FROM sessions WHERE id = ? AND status IN ('completed','failed'))`, sessionID).Scan(&on); err != nil || on == 0 {
+		return err
+	}
+	// Ineligible legacy rows need no Run checkpoint. Keep this check separate:
+	// SQLite resolves every referenced table before evaluating SQL predicates.
+	if allowed, err := runCognitionAllowed(ctx, conn, sessionID); err != nil || !allowed {
 		return err
 	}
 	var (
