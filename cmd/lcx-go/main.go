@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -40,9 +41,14 @@ func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "db" {
 		return runDBCommand(ctx, lcx.Options{Workspace: workspace}, os.Args[2:])
 	}
-	cogCfg, err := cognitionConfigFromEnv()
-	if err != nil {
-		return err
+	args := os.Args[1:]
+	var cogCfg cliCognitionConfig
+	if len(args) > 0 && (args[0] == "agent" || args[0] == "resume" ||
+		(args[0] == "cognition" && len(args) > 1 && (args[1] == "enable" || args[1] == "maintain"))) {
+		cogCfg, err = cognitionConfigFromEnv()
+		if err != nil {
+			return err
+		}
 	}
 	engine, err := lcx.OpenContext(ctx, lcx.Options{Workspace: workspace, ProviderFactory: providerFactory, Eval: evalOptionsFromEnv(), Cognition: cogCfg.Options})
 	if err != nil {
@@ -56,7 +62,6 @@ func run() error {
 		defer stopEvents()
 	}
 
-	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "health" {
 		return printJSON(engine.Health())
 	}
@@ -126,8 +131,10 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if err := prepareAgentCognition(ctx, engine, cogCfg, "agent"); err != nil {
-			return err
+		if !cogCfg.Enabled {
+			if err := prepareAgentCognition(ctx, engine, cogCfg, "agent"); err != nil {
+				return err
+			}
 		}
 		h, err := engine.NewSession(ctx, lcx.SessionOptions{Goal: parsed.Goal})
 		if err != nil {
@@ -135,6 +142,19 @@ func run() error {
 		}
 		if parsed.Worktree {
 			if _, err := engine.AttachWorktree(ctx, h.ID, parsed.Base); err != nil {
+				return err
+			}
+		}
+		if cogCfg.Enabled {
+			if err := prepareAgentCognition(ctx, engine, cogCfg, "agent"); err != nil {
+				// Only this invocation's new, unstarted session is rolled back.
+				// Cancellation must not strand it; cleanup failures stay observable.
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				_, cleanupErr := engine.DeleteSession(cleanupCtx, h.ID, lcx.WorktreeCleanup{})
+				cancel()
+				if cleanupErr != nil {
+					return errors.Join(err, fmt.Errorf("agent initialization cleanup (session=%s): %w", h.ID, cleanupErr))
+				}
 				return err
 			}
 		}

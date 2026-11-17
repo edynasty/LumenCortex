@@ -100,6 +100,24 @@ go run ./cmd/lcx-go agent "inspect this repository and fix the failing tests"
 
 The Agent command requires a configured Go provider/model. Provider configuration is documented in [Go provider configuration](docs/go-provider.md). The CLI identifies its current command surface as a preview; Core `main` itself is not a new SemVer release.
 
+`agent` and `resume` enable Cognition by default, durably in the workspace database.
+On a fresh database, `LCX_COGNITION=0` keeps the non-cognitive tool catalog; on an
+already-enabled database it refuses the run rather than disable stored Cognition.
+This is not a reversible per-run toggle or an atomic cross-process opt-out
+guarantee. `cognition status` reports the durable state. A separate state directory
+isolates new external state, but does not migrate or override a legacy in-workspace
+database selected by the existing state-location rules.
+
+Experience proposals are finalized by the ordinary Runtime. Semantic candidate
+maintenance is separate and opt-in: use `cognition maintain` or
+`LCX_COGNITION_AUTO=1` for one synchronous post-run pass. That pass inherits
+`LCX_DEADLINE`, preserves the original Agent result on maintenance failure, and
+leaves unprocessed sources pending. Health, inspection and session deletion ignore
+unrelated `LCX_COGNITION*` settings. Host-approved checks are still required for
+verified Experience reuse; enabling tools alone does not establish learning gain.
+See the [Sol review](docs/reports/SOL_INDEPENDENT_COGNITIVE_RUNTIME_REVIEW.md) for
+the confirmed concurrency boundary and evidence limits.
+
 ## Development and validation
 
 Use Go tests and Go runtime evidence for production acceptance:

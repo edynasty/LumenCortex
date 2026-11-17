@@ -85,10 +85,10 @@ func cognitionConfigFromEnv() (cliCognitionConfig, error) {
 	}, nil
 }
 
-// prepareAgentCognition enforces the requested cognition posture before any new session is created.
-// EnableCognition is durable per project database (no disable API in Cognitive Core v1.0); therefore,
-// if a caller explicitly requests LCX_COGNITION=0 on a workspace database where persistent cognition
-// was already enabled, we fail closed instead of silently offering the 35-tool cognitive catalog.
+// prepareAgentCognition enables cognition after agent setup, or checks opt-out before setup.
+// EnableCognition is durable per project database (no disable API in Cognitive Core v1.0).
+// A disabled invocation refuses already-enabled state; this separate check does not
+// provide an atomic guarantee against activation by another process (SOL-CR-004).
 func prepareAgentCognition(ctx context.Context, engine *lcx.Engine, cfg cliCognitionConfig, command string) error {
 	if cfg.Enabled {
 		if err := engine.EnableCognition(ctx); err != nil {
@@ -107,6 +107,13 @@ func prepareAgentCognition(ctx context.Context, engine *lcx.Engine, cfg cliCogni
 }
 
 func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, agentOpts lcx.AgentOptions, cfg cliCognitionConfig) error {
+	// RunAgent's deadline context ends with that call. Keep the host's same
+	// absolute deadline in force for the synchronous secondary maintenance pass.
+	if agentOpts.Deadline != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, *agentOpts.Deadline)
+		defer cancel()
+	}
 	result, err := engine.RunAgent(ctx, sessionID, agentOpts)
 	if cfg.Enabled && cfg.AutoMaintain && ctx.Err() == nil && (result.Status == "completed" || result.Status == "failed") {
 		if report, maintErr := engine.MaintainCognition(ctx); maintErr != nil && !errors.Is(maintErr, lcx.ErrCognitionDisabled) {
