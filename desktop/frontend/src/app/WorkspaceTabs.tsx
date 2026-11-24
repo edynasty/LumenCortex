@@ -16,10 +16,11 @@ type Props = {
   running: boolean;
   workspace: string;
   labels: AppCopy;
+  onNew: () => void;
 };
 
 /** The main pane's tab strip, wired to the workbench store. */
-export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, running, workspace, labels }: Props) {
+export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, running, workspace, labels, onNew }: Props) {
   const views = tabViews({ tabs: state.tabs, groups, sessions, selectedSessionId, running, workspace, labels }).map((view) =>
     view.running ? { ...view, runningMark: <LumenIndicator size={14} /> } : view,
   );
@@ -31,6 +32,8 @@ export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, runn
       activeId={state.activeTabId}
       panelId="workbench-panel"
       canReopen={state.closed.length > 0}
+      onNew={onNew}
+      newLabel={labels.newTask}
       labels={{
         tabs: labels.tabsLabel,
         close: labels.tabClose,

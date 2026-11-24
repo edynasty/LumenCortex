@@ -1,34 +1,31 @@
 /*
- * Workbench tab strip. Colours, radii, spacing, type and durations come from tokens; the only
- * literals are hairlines and the strip/tab sizes, which are tokens too (styles/tokens.css).
+ * Workbench tabs in the window's title row. Colours, radii, spacing, type and durations come from
+ * tokens; the tab's height and width bounds are tokens too (styles/tokens.css). The list scrolls; the
+ * "+" and the all-tabs button stay outside it.
  */
 .tabstrip {
-  display: flex; align-items: center; gap: var(--sp-1); flex: none;
-  height: var(--tabstrip-h); padding: 0 var(--sp-4); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0;
 }
 .tabstrip > .icon-btn { flex: none; }
 
 .tabstrip-list {
-  display: flex; align-items: stretch; flex: 1; min-width: 0; height: 100%;
+  display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0; height: 100%;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
 .tabstrip-list::-webkit-scrollbar { display: none; }
 
 .tab {
-  position: relative; display: flex; align-items: center; gap: var(--sp-2); align-self: center;
-  flex: 0 1 var(--tab-max-w); min-width: var(--tab-min-w); max-width: var(--tab-max-w); height: var(--tab-h);
-  padding: 0 var(--sp-2) 0 var(--sp-3); border-radius: var(--r-sm);
+  position: relative; display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 var(--tab-max-w);
+  min-width: var(--tab-min-w); max-width: var(--tab-max-w); height: var(--tab-h);
+  padding: 0 var(--sp-2) 0 var(--sp-3); border-radius: var(--r-md);
   color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
   transition: background var(--dur-fast), color var(--dur-fast);
   animation: fade-in var(--dur-fast) var(--ease-standard);
 }
 .tab.is-pinned { flex: none; }
 .tab:hover { background: var(--state-hover); color: var(--fg-2); }
-.tab.is-active { background: var(--state-selected); color: var(--fg); }
-.tab.is-active::after {
-  content: ""; position: absolute; left: var(--sp-2); right: var(--sp-2); bottom: 0; height: 2px;
-  border-radius: var(--r-pill); background: var(--accent);
-}
+/* Active: a filled pill with medium weight and a close glyph always visible. No underline. */
+.tab.is-active { background: var(--surface-control); color: var(--fg); font-weight: var(--weight-medium); }
 .tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 .tab-icon { position: relative; display: inline-flex; flex: none; }

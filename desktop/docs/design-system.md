@@ -63,13 +63,13 @@ The thresholds are `INSPECTOR_DOCK_MIN`, `SIDEBAR_DOCK_MIN` and `COMPACT_MAX` in
 
 | Token | Value | Use |
 |---|---:|---|
-| `--r-xs` | 4 | tags, tiny inline buttons |
-| `--r-sm` | 6 | compact controls, rows inside a control |
-| `--r-md` | 8 | buttons, inputs, list rows |
-| `--r-lg` | 10 | cards |
-| `--r-xl` | 14 | composer, popovers, menus, message bubble, toast |
-| `--r-pane` | 12 | window panes and drawers |
-| `--r-sheet` | 16 | modal sheet, dialogs |
+| `--r-xs` | 6 | tags, tiny inline buttons |
+| `--r-sm` | 8 | compact controls, rows inside a control |
+| `--r-md` | 10 | buttons, inputs, list rows, tabs in the title row |
+| `--r-lg` | 14 | cards |
+| `--r-xl` | 18 | composer, popovers, menus, message bubble, toast |
+| `--r-pane` | 16 | window panes and drawers |
+| `--r-sheet` | 20 | modal sheet, dialogs |
 | `--r-pill` | 999 | status pills, badges, round send button, meters |
 
 Avoid pills unless representing status or compact metadata.

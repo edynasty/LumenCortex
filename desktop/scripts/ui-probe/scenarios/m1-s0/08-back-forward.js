@@ -1,6 +1,6 @@
 // @screenshot changes-view
 // AC-N-01, AC-N-02: Conversation → Changes pushes history on this tab only; Back / Forward walk it and go inert at the ends.
-const radios = () => probe.qa('.toolbar-actions [role="radiogroup"] [role="radio"]');
+const radios = () => probe.qa('.page-bar-actions [role="radiogroup"] [role="radio"]');
 const view = () => radios().findIndex((el) => el.getAttribute("aria-checked") === "true");
 const nav = () => probe.qa(".toolbar-nav .icon-btn").map((el) => el.getAttribute("aria-disabled") === "true");
 const start = { view: view(), nav: nav() };

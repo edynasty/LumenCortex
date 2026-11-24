@@ -81,7 +81,7 @@ async function toolbarOnOneLine(page: Page) {
   const toolbar = page.locator(".lc-window > .toolbar");
   const height = (await toolbar.boundingBox())!.height;
   const overflowing = await toolbar.evaluate((t) =>
-    [...t.querySelectorAll<HTMLElement>("button, .toolbar-title")].filter((e) => {
+    [...t.querySelectorAll<HTMLElement>("button, .tabstrip")].filter((e) => {
       const r = e.getBoundingClientRect();
       const tr = t.getBoundingClientRect();
       return r.height > 0 && (r.top < tr.top - 1 || r.bottom > tr.bottom + 1);
@@ -1403,27 +1403,31 @@ test.describe("tabs", () => {
         await page.setViewportSize({ width, height: 900 });
         await page.waitForTimeout(150);
         const metrics = await page.evaluate(() => {
-          const strip = document.querySelector<HTMLElement>(".tabstrip")!;
+          const toolbar = document.querySelector<HTMLElement>(".lc-window > .toolbar")!;
           const list = document.querySelector<HTMLElement>(".tabstrip-list")!;
           const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
           const minWidth = parseFloat(getComputedStyle(tabs[1]).minWidth);
           const active = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
           const listRect = list.getBoundingClientRect();
           const activeRect = active.getBoundingClientRect();
-          const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tabstrip-h"));
+          const toolbarRect = toolbar.getBoundingClientRect();
           return {
-            stripHeight: strip.getBoundingClientRect().height,
-            tokenHeight: token,
+            toolbarHeight: toolbarRect.height,
+            toolbarToken: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--toolbar-h")),
+            tabsInToolbar: tabs.every((el) => toolbar.contains(el)),
             lineHeights: tabs.map((el) => el.getBoundingClientRect().top),
             narrow: tabs.filter((el) => el.getBoundingClientRect().width + 0.5 < minWidth).length,
             activeInside: activeRect.left >= listRect.left - 0.5 && activeRect.right <= listRect.right + 0.5,
             listOverflows: list.scrollWidth > list.clientWidth,
+            newButton: Boolean(document.querySelector('.tabstrip-new[aria-label="New thread"], .tabstrip-new[aria-label="新对话"]')),
             allTabsButton: Boolean(document.querySelector('button[aria-label="All tabs"], button[aria-label="全部标签页"]')),
             overflowsWidth: document.documentElement.scrollWidth > document.documentElement.clientWidth,
           };
         });
-        expect(metrics.stripHeight, `strip height at ${width}`).toBeCloseTo(metrics.tokenHeight, 0);
+        expect(metrics.toolbarHeight, `toolbar stays one line at ${width}`).toBeLessThanOrEqual(metrics.toolbarToken + 8);
+        expect(metrics.tabsInToolbar, `tabs sit in the title row at ${width}`).toBe(true);
         expect(new Set(metrics.lineHeights.map((top) => Math.round(top))).size, `one line at ${width}`).toBeLessThanOrEqual(2);
+        expect(metrics.newButton, `the + button is visible at ${width}`).toBe(true);
         expect(metrics.narrow, `no tab narrower than min-width at ${width}`).toBe(0);
         expect(metrics.activeInside, `active tab inside the strip at ${width}`).toBe(true);
         expect(metrics.allTabsButton, `all-tabs button shown exactly when the list overflows, at ${width}`).toBe(metrics.listOverflows);

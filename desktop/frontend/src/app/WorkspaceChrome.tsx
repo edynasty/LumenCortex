@@ -4,6 +4,7 @@ import type { ShellActions } from "../components/app-shell/AppShell";
 import { AppShell } from "../components/app-shell/AppShell";
 import { Rail } from "../components/app-shell/Rail";
 import { WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
+import { PageBar } from "../components/app-shell/PageBar";
 import type { InspectorTab, PolicyCeiling } from "../components/inspector/inspector-types";
 import { WorkspaceInspector } from "../components/inspector/WorkspaceInspector";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
@@ -121,6 +122,8 @@ type Props = {
 
 export function WorkspaceChrome(props: Props) {
   const { route, current, labels, configuredModels, workbenchState } = props;
+  const threadRoute = route.kind === "thread" || route.kind === "review";
+  const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent };
   const tab = activeTab(workbenchState);
   const page = routePage(route);
   const inspectorAvailable = route.kind === "thread" || route.kind === "new-task";
@@ -280,8 +283,12 @@ export function WorkspaceChrome(props: Props) {
           running={props.running}
           workspace={props.workspace}
           labels={labels}
+          onNew={props.onNewTask}
         />
       }
+      pageBar={(size) => threadRoute && current ? (
+        <PageBar {...pageBarProps} route={route} size={size} current={current} parent={props.parent} />
+      ) : null}
       panelLabelledBy={`tab-${workbenchState.activeTabId}`}
       overlayPage={props.workspace !== "" && route.kind === "settings"}
       overlays={props.overlays}
@@ -312,23 +319,13 @@ export function WorkspaceChrome(props: Props) {
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onNewThread={page === "threads" ? props.onNewTask : undefined}
-      toolbar={(size) => (
+      toolbar={(_size, tabs) => (
         <WorkspaceTopbar
-          route={route}
-          size={size}
-          current={current}
-          parent={props.parent}
-          runtime={props.runtime}
-          running={props.running}
-          busy={props.busy}
+          tabs={tabs}
           inspectorAvailable={inspectorAvailable}
           inspectorOpen={props.inspectorOpen}
           terminalOpen={terminalOpen}
           labels={labels}
-          onSetRoute={props.onSetRoute}
-          onCleanupWorktree={props.onCleanupWorktree}
-          onCancelAgent={props.onCancelAgent}
-          onStartAgent={props.onStartAgent}
           onOpenPalette={props.onOpenPalette}
           onToggleInspector={() => props.onInspectorOpenChange(!props.inspectorOpen)}
           onToggleTerminal={() => setTerminalOpen(!terminalOpen)}

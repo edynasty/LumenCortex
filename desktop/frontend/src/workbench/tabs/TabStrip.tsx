@@ -53,6 +53,9 @@ type Props = {
   onPin: (id: string) => void;
   onUnpin: (id: string) => void;
   onReopen: () => void;
+  /** The trailing "+" in the title row: a new thread. Omitted where there is no new-thread action. */
+  onNew?: () => void;
+  newLabel?: string;
 };
 
 type Point = { x: number; y: number };
@@ -62,7 +65,7 @@ const PINNED_TITLE_CHARS = 8;
 
 export function TabStrip({
   tabs, activeId, panelId, canReopen, labels,
-  onActivate, onClose, onCloseOthers, onCloseToRight, onCloseAll, onPin, onUnpin, onReopen,
+  onActivate, onClose, onCloseOthers, onCloseToRight, onCloseAll, onPin, onUnpin, onReopen, onNew, newLabel,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [overflowing, setOverflowing] = useState(false);
@@ -239,6 +242,14 @@ export function TabStrip({
           );
         })}
       </div>
+      {onNew && (
+        <IconButton
+          className="tabstrip-new no-drag"
+          icon={<Icon name="newThread" />}
+          label={newLabel ?? "New"}
+          onClick={onNew}
+        />
+      )}
       {overflowing && (
         <IconButton
           icon={<Icon name="list" />}

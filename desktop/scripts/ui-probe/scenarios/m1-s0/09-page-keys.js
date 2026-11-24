@@ -16,7 +16,7 @@ probe.keyUp("Control");
 await probe.sleep(100);
 out.afterCycle = selected();
 out.back = probe.key("Meta+BracketLeft", document.body);     // A was on Changes: back to Conversation
-const radios = () => probe.qa('.toolbar-actions [role="radiogroup"] [role="radio"]');
+const radios = () => probe.qa('.page-bar-actions [role="radiogroup"] [role="radio"]');
 await probe.wait(() => radios()[0].getAttribute("aria-checked") === "true", { label: "⌘[" });
 out.cmd7 = probe.key("Meta+7", document.body);          // no seventh tab: the key is left alone
 out.unbound = probe.key("Meta+y", document.body);

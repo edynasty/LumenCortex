@@ -27,7 +27,7 @@
 .execution-tasks-head strong { color: var(--fg-3); font-size: var(--text-2xs); font-weight: var(--weight-semibold); }
 .execution-tasks-count {
   display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 5px;
-  border-radius: 8px; background: var(--surface-sunken); color: var(--fg-3);
+  border-radius: var(--r-sm); background: var(--surface-sunken); color: var(--fg-3);
   font-size: var(--text-3xs); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums;
 }
 .execution-tasks-head .btn { margin-left: auto; }
