@@ -9,7 +9,7 @@
 
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
-| 1 Application Shell | PARTIAL | PARTIAL | PASS（已实现部分） | PENDING | PASS（截至已实现部分） | PENDING | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
+| 1 Application Shell | PARTIAL（S3–S5 未设计） | PARTIAL（S0–S2、R1 / R2 已实现） | PASS（已实现部分） | PARTIAL（S0、S2、R1 / R2 经探针通过；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
 | 2 Agents Workspace | PENDING | PENDING | — | — | — | — | 未开始 |
 | 3 IDE Workspace | PENDING | PENDING | — | — | — | — | 未开始；编辑与保存 BLOCKED 于 `CORE-REQ-02` |
 | 4 Debugger | PENDING | PENDING | — | — | — | — | 未开始。适配层与面板已存在于旧 Harness 分支：[审计](harness-integration/AUDIT.md) · [整合计划](harness-integration/PLAN.md)；发布 BLOCKED 于 Core 发版（`OD-01`） |
@@ -20,9 +20,10 @@
 
 | 切片 | 内容 | 状态 |
 |---|---|---|
-| S0 | Tab Manager、每 Tab 的导航历史、统一键位与命令、原生菜单、活动栏按钮、切换项目确认（原 "Phase 1"） | 已实现并提交；打包应用验收 PENDING |
-| S1 | 打包应用内的验收探针（验收基础设施） | 进行中 |
-| S2 | 设置作为 Tab；只读的快捷键列表 | 设计完成，待实现 |
+| S0 | Tab Manager、每 Tab 的导航历史、统一键位与命令、原生菜单、活动栏按钮、切换项目确认（原 "Phase 1"） | 已实现；探针验收 26 / 26 |
+| S1 | 打包应用内的验收探针（验收基础设施） | 已实现 |
+| S2 | 设置作为 Tab；只读的快捷键列表 | 已实现；探针验收 8 / 8 |
+| R1 / R2 | Owner 反馈：Tab 移入标题行、对话控件移到页面栏、圆角加大 | 已实现；探针回归通过；观感待 Owner 确认 |
 | S3 | Agents / IDE 模式切换；按模式的 Tab 集与布局；活动栏视图集；侧栏视图容器；面板宿主；状态栏 | 待设计 |
 | S4 | 命令面板与快速打开；工作区布局（按项目保存、重置）；`F6` 区域循环；Tab 拖动 | 待设计 |
 | S5 | Shell 范围的动效与视觉统一 | 待设计 |
