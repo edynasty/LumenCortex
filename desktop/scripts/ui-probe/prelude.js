@@ -115,6 +115,29 @@ if (!window.probe) {
     api: window.go?.main?.App,
     theme: () => document.documentElement.dataset.theme,
     lang: () => document.documentElement.lang,
+    // The title row (docs/desktop-2.0/DESIGN_SYSTEM.md §3): its height, how far any control's centre is
+    // from the row's centre, the control heights, and the longest run of window-draggable pixels on the
+    // centre line right of the tab strip, with the client point in its middle.
+    titleRow: () => {
+      const row = q(".lc-window > .toolbar");
+      const box = row.getBoundingClientRect();
+      const y = box.top + box.height / 2;
+      const controls = Array.from(row.querySelectorAll("button, [role='tab']")).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+      const strip = row.querySelector(".tabstrip").getBoundingClientRect();
+      let best = { length: 0, start: 0 };
+      let run = 0;
+      for (let x = Math.ceil(strip.right); x < box.right; x += 1) {
+        const target = document.elementFromPoint(x, y);
+        run = target instanceof HTMLElement && getComputedStyle(target).getPropertyValue("--wails-draggable").trim() === "drag" ? run + 1 : 0;
+        if (run > best.length) best = { length: run, start: x - run + 1 };
+      }
+      return {
+        height: box.height,
+        maxCentreOffset: Math.max(...controls.map((r) => Math.abs(r.top + r.height / 2 - y))),
+        controlHeights: [...new Set(controls.map((r) => r.height))],
+        drag: { length: best.length, x: best.start + best.length / 2, y },
+      };
+    },
   };
 }
 "prelude-ready";

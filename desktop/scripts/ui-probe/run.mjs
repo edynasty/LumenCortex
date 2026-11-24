@@ -166,16 +166,28 @@ async function renderingGate(timeoutMs = 10000) {
   throw new Error(RENDER_GATE_MESSAGE);
 }
 
-// Top-right of the main screen's visible area, computed in the page so the menu bar and Dock are respected.
-async function anchorWindow() {
-  const answer = await runScript(`
-    const w = window.outerWidth, h = window.outerHeight;
-    return { x: screen.availLeft + screen.availWidth - w - 16, y: screen.availTop + 40, hasFocus: document.hasFocus() };
-  `, 5000);
+// Where the window sits. "parked": all but its left 16pt beyond the right edge of the main screen's
+// visible area, out of the owner's way; a sliver on a screen keeps WebKit rendering, a window entirely
+// off-screen counts as occluded. "shown": the top-right of that area, fully on screen, only while a
+// step's real mouse input runs (runNative). Wails' WindowSetPosition is relative to the visible area.
+// The width comes from the window server: WKWebView reports window.outerWidth as 0.
+async function placeWindow(mode) {
+  const answer = await runScript(`return { inner: innerWidth, hasFocus: document.hasFocus(),
+    page: { x: screen.availLeft, y: screen.availTop, width: screen.availWidth, height: screen.availHeight } };`, 5000);
   if (!answer.ok) throw new Error(answer.error);
-  const place = answer.value;
-  await runScript(`await probe.api.ProbeMove(${Math.round(place.x)}, ${Math.round(place.y)}); return true;`, 5000);
-  report.hasFocus = place.hasFocus;
+  const { inner, hasFocus, page } = answer.value;
+  let area = page;
+  let width = inner;
+  if (cleanup.nativeTool) {
+    const native = (argv) => { try { return JSON.parse(spawnSync(cleanup.nativeTool, argv, { encoding: "utf8" }).stdout); } catch { return {}; } };
+    area = native(["screen"]).visible ?? area;
+    width = native(["bounds", String(cleanup.appPid)]).window?.width ?? width;
+  }
+  const place = { x: mode === "shown" ? Math.max(0, area.width - width - 16) : area.width - 16, y: 24 };
+  await runScript(`await probe.api.ProbeMove(${Math.round(place.x)}, ${place.y}); return true;`, 5000);
+  await new Promise((r) => setTimeout(r, 150));
+  report.hasFocus ??= hasFocus;
+  report.screen = area;
   return place;
 }
 async function waitReady(timeoutMs = 30000) {
@@ -207,6 +219,53 @@ function screenshot(name) {
   }
 }
 
+// The page's own rendering from WebKit (ProbeSnapshot): needs no screen-recording permission and no other
+// window can cover it, but it shows the web content only, not the native traffic lights.
+async function webSnapshot(name) {
+  const path = join(dirs.artifacts, `${name}.web.png`);
+  try {
+    const answer = await runScript(`await probe.api.ProbeSnapshot(${JSON.stringify(path)}); return true;`, 15000);
+    if (!answer.ok) return { path: null, note: `snapshot failed: ${String(answer.error).split("\n")[0]}` };
+    const size = existsSync(path) ? statSync(path).size : 0;
+    return size > 0 ? { path, bytes: size } : { path: null, note: "empty snapshot" };
+  } catch (err) {
+    return { path: null, note: `snapshot failed: ${String(err.message || err).split("\n")[0]}` };
+  }
+}
+
+// A step may return { native: [...] }: real input the runner then performs through the window server
+// (native-input.swift), so AppKit is in the path. Its results are the following steps' __NATIVE__.
+// Mouse input needs the window on screen: it is shown for the duration and parked again afterwards. A
+// real press activates the app, as a person's would; afterwards the app hands activation back.
+async function runNative(requests) {
+  if (!cleanup.nativeTool) throw new Error(`native input unavailable: ${report.nativeToolError ?? "not built"}`);
+  const mouse = requests.some((request) => request.action === "click" || request.action === "drag");
+  const results = [];
+  if (mouse) await placeWindow("shown");
+  try {
+    for (const request of requests) {
+      const pid = String(cleanup.appPid);
+      let argv;
+      if (request.action === "drag") argv = ["drag", pid, ...[request.x, request.y, request.dx, request.dy].map(String)];
+      else if (request.action === "click") argv = ["click", pid, String(request.x), String(request.y)];
+      else if (request.action === "key") argv = ["key", pid, request.key, (request.modifiers ?? []).join(",")];
+      else if (request.action === "bounds") argv = ["bounds", pid];
+      else throw new Error(`unknown native action ${request.action}`);
+      const out = spawnSync(cleanup.nativeTool, argv, { encoding: "utf8" });
+      let result;
+      try { result = JSON.parse(out.stdout); } catch { result = { ok: false, error: (out.stderr || "no output").trim() }; }
+      if (!result.ok) throw new Error(`native ${request.action} failed: ${result.error}${result.coveredBy ? ` (covered by ${result.coveredBy})` : ""}`);
+      results.push({ request, ...result });
+    }
+  } finally {
+    if (mouse) {
+      await runScript("await probe.api.ProbeDeactivate(); return true;", 5000).catch(() => undefined);
+      await placeWindow("parked").catch(() => undefined);
+    }
+  }
+  return results;
+}
+
 function directives(text) {
   const out = { screenshot: null, timeout: 15000, reload: false, restart: false };
   for (const line of text.split("\n")) {
@@ -231,6 +290,10 @@ async function main() {
   const compiled = spawnSync("/usr/bin/swiftc", [join(here, "window-id.swift"), "-o", tool], { encoding: "utf8" });
   if (compiled.status === 0) cleanup.windowTool = tool;
   else report.windowToolError = (compiled.stderr || "").split("\n").slice(0, 3).join(" ");
+  const nativeTool = join(runDir, "native-input");
+  const nativeBuilt = spawnSync("/usr/bin/swiftc", [join(here, "native-input.swift"), "-o", nativeTool], { encoding: "utf8" });
+  if (nativeBuilt.status === 0) cleanup.nativeTool = nativeTool;
+  else report.nativeToolError = (nativeBuilt.stderr || "").split("\n").slice(0, 3).join(" ");
 
   const projectPath = setupProject(dirs.project, "fixture");
   const project2Path = setupProject(dirs.project2, "fixture 2");
@@ -271,9 +334,9 @@ async function main() {
     cleanup.app = pid;
     await waitReady();
     await runScript(prelude(), 5000);
-    // Keep the window on top (it is never activated) and anchored, then require real rendering.
+    // Keep the window on top (it is never activated) and parked, then require real rendering.
     await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
-    await anchorWindow();
+    await placeWindow("parked");
     await renderingGate();
     return pid;
   }
@@ -283,11 +346,13 @@ async function main() {
   log("ready", `pid ${cleanup.appPid}`, "rendering ok");
 
   const steps = readdirSync(scenarioDir).filter((f) => /^\d+-.*\.js$/.test(f)).sort();
+  let lastNative = null;
   for (const file of steps) {
     const raw = readFileSync(join(scenarioDir, file), "utf8");
     const dir = directives(raw);
     const id = file.replace(/\.js$/, "");
-    const body = raw.replaceAll("__PROJECT2__", JSON.stringify(project2Path)).replaceAll("__PROJECT__", JSON.stringify(projectPath));
+    const body = raw.replaceAll("__PROJECT2__", JSON.stringify(project2Path)).replaceAll("__PROJECT__", JSON.stringify(projectPath))
+      .replaceAll("__NATIVE__", JSON.stringify(lastNative));
     const t0 = Date.now();
     const entry = { id, ok: false, durationMs: 0, value: null, screenshot: null };
     try {
@@ -299,9 +364,17 @@ async function main() {
       if (answer.value && typeof answer.value === "object" && answer.value.pass === false) {
         throw new Error("step returned pass: false");
       }
+      if (answer.value && typeof answer.value === "object" && Array.isArray(answer.value.native)) {
+        entry.native = await runNative(answer.value.native);
+        lastNative = entry.native;
+      }
       entry.ok = true;
       assertAppRunning(`during ${id}`);
-      if (dir.screenshot) entry.screenshot = screenshot(`${id.split("-")[0]}-${dir.screenshot}`);
+      if (dir.screenshot) {
+        const name = `${id.split("-")[0]}-${dir.screenshot}`;
+        entry.screenshot = screenshot(name);
+        entry.snapshot = await webSnapshot(name);
+      }
       if (dir.restart) {
         const from = cleanup.appPid;
         const t0r = Date.now();
@@ -315,13 +388,14 @@ async function main() {
         await waitReady();
         await runScript(prelude(), 5000);
         await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
-        await anchorWindow();
+        await placeWindow("parked");
         await renderingGate();
       }
     } catch (err) {
       entry.durationMs = Date.now() - t0;
       entry.error = String(err.message || err);
       entry.failureScreenshot = screenshot(`${id}-failure`);
+      entry.failureSnapshot = await webSnapshot(`${id}-failure`);
       report.steps.push(entry);
       throw err;
     }
@@ -334,7 +408,7 @@ async function main() {
 function writeReports() {
   report.finishedAt = new Date().toISOString();
   writeFileSync(join(dirs.artifacts, "report.json"), JSON.stringify(report, null, 2) + "\n");
-  const rows = report.steps.map((s) => `| ${s.id} | ${s.ok ? "ok" : "FAIL"} | ${s.durationMs} | ${s.screenshot?.path ?? s.screenshot?.note ?? "-"} | ${s.error ? s.error.split("\n")[0] : ""} |`);
+  const rows = report.steps.map((s) => `| ${s.id} | ${s.ok ? "ok" : "FAIL"} | ${s.durationMs} | ${s.screenshot?.path ?? s.screenshot?.note ?? "-"} | ${s.snapshot?.path ?? s.snapshot?.note ?? "-"} | ${s.error ? s.error.split("\n")[0] : ""} |`);
   const md = [
     `# UI probe report: ${basename(scenarioDir)}`,
     "",
@@ -346,8 +420,8 @@ function writeReports() {
     `- document.hasFocus(): ${report.hasFocus === null ? "unknown" : report.hasFocus} (the app is not the active app; focus-gated rendering may differ)`,
     `- run directory: \`${report.runDir}\``,
     "",
-    "| step | result | ms | screenshot | error |",
-    "|---|---|---|---|---|",
+    "| step | result | ms | window capture | web snapshot | error |",
+    "|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
