@@ -25,8 +25,8 @@ const (
 	ClassCancelled ErrorClass = "cancelled"
 )
 
-// Reason refines an availability failure for logs and the run's final error; the runtime branches on
-// Class only. Adapters set it from what they observed, never from model output.
+// Reason refines a provider failure for logs and the run's final error; the runtime branches on Class
+// and adapters set Reason only from what they observed, never from model output.
 type Reason string
 
 const (
@@ -47,13 +47,15 @@ const (
 	// ReasonMalformedResponse: a 2xx body that is not a valid response (bad JSON, tool-call delimiters
 	// leaked into text).
 	ReasonMalformedResponse Reason = "malformed_response"
+	// ReasonCacheUnsupported: a structured HTTP 400 rejected explicit cache markers.
+	ReasonCacheUnsupported Reason = "cache_parameter_unsupported"
 )
 
 // ProviderError is what an adapter returns for every failed Complete. One Complete is one HTTP
 // attempt: the agent loop owns retrying, so every attempt is admitted, recorded and logged.
 type ProviderError struct {
 	Class ErrorClass
-	// Reason refines Class (set for availability; may be empty otherwise).
+	// Reason refines Class when an adapter has a specific observed reason.
 	Reason Reason
 	// Status is the HTTP status of the failed attempt, 0 when there was none (transport, stream).
 	Status int

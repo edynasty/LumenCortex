@@ -508,6 +508,7 @@ func (s ProviderSettings) MarshalJSON() ([]byte, error) {
 type Model struct {
 	Name        string      `json:"name,omitempty"`
 	ModelID     string      `json:"modelID,omitempty"`
+	PromptCache string      `json:"promptCache,omitempty"`
 	Limit       *Limit      `json:"limit,omitempty"`
 	Reasoning   *Reasoning  `json:"reasoning,omitempty"`
 	ToolCalling *bool       `json:"toolCalling,omitempty"`

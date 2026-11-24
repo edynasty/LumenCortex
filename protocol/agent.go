@@ -129,12 +129,13 @@ type Usage struct {
 }
 
 type ProviderRequest struct {
-	Messages        []Message  `json:"messages"`
-	Tools           []ToolSpec `json:"tools,omitempty"`
-	ToolChoice      string     `json:"toolChoice,omitempty"`
-	Temperature     *float64   `json:"temperature,omitempty"`
-	MaxTokens       int        `json:"maxTokens,omitempty"`
-	ReasoningEffort string     `json:"reasoningEffort,omitempty"`
+	Messages           []Message  `json:"messages"`
+	Tools              []ToolSpec `json:"tools,omitempty"`
+	ToolChoice         string     `json:"toolChoice,omitempty"`
+	Temperature        *float64   `json:"temperature,omitempty"`
+	MaxTokens          int        `json:"maxTokens,omitempty"`
+	ReasoningEffort    string     `json:"reasoningEffort,omitempty"`
+	DisablePromptCache bool       `json:"-"`
 	// Echo is aligned with Messages: Echo[i], when not zero, goes back with Messages[i]. It is nil or
 	// as long as Messages. Only the loop fills it, and only for the current turn's assistant
 	// messages produced by the model the request goes to (design §4.6).

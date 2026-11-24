@@ -204,10 +204,11 @@ func ClassifyWithJudge(ctx context.Context, p protocol.Provider, supported []con
 	judgeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	response, err := p.Complete(judgeCtx, protocol.ProviderRequest{
-		Messages:        AutoJudgeMessages(input, prevUser, lastAssistant),
-		Temperature:     &autoJudgeTemperature,
-		MaxTokens:       autoJudgeMaxTokens,
-		ReasoningEffort: JudgeEffort(supported),
+		Messages:           AutoJudgeMessages(input, prevUser, lastAssistant),
+		Temperature:        &autoJudgeTemperature,
+		MaxTokens:          autoJudgeMaxTokens,
+		ReasoningEffort:    JudgeEffort(supported),
+		DisablePromptCache: true,
 	})
 	if err != nil {
 		if ctx.Err() != nil {

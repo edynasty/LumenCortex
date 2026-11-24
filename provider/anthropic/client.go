@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,8 @@ type Config struct {
 	// encoding, config.ReasoningAdaptive is adaptive thinking. Any other value is refused when a
 	// request is built.
 	ReasoningFormat string
+	// PromptCache is the explicit off/5m/1h cache policy for this client.
+	PromptCache string
 	// RequestTimeout caps each HTTP attempt from send to the last byte; 0 means no cap.
 	RequestTimeout time.Duration
 	// IdleTimeout ends an attempt that receives nothing for this long: before the headers and
@@ -56,6 +59,7 @@ type Client struct {
 	maxResponseBytes int64
 	maxTokensDefault int
 	reasoningFormat  string
+	cacheTTL         string
 	requestTimeout   time.Duration
 	idleTimeout      time.Duration
 	// secrets are the credential values this client sends, redacted from every error text built
@@ -80,10 +84,11 @@ func (e *TimeoutError) Error() string {
 var ErrNoEndpoint = errors.New("provider has no endpoint or baseURL: set providers.<id>.settings.baseURL or endpoint")
 
 type HTTPError struct {
-	StatusCode int
-	Status     string
-	Body       string
-	RetryAfter time.Duration
+	StatusCode       int
+	Status           string
+	Body             string
+	RetryAfter       time.Duration
+	cacheUnsupported bool
 }
 
 func (e *HTTPError) Error() string {
@@ -118,6 +123,10 @@ func New(cfg Config) (*Client, error) {
 	if maxResponseBytes <= 0 {
 		maxResponseBytes = defaultMaxResponseBytes
 	}
+	cacheTTL, err := normalizeCacheTTL(cfg.PromptCache)
+	if err != nil {
+		return nil, err
+	}
 	maxTokensDefault := cfg.MaxTokensDefault
 	headers := map[string]string{}
 	for key, value := range cfg.Headers {
@@ -133,6 +142,7 @@ func New(cfg Config) (*Client, error) {
 		maxResponseBytes: maxResponseBytes,
 		maxTokensDefault: maxTokensDefault,
 		reasoningFormat:  strings.TrimSpace(cfg.ReasoningFormat),
+		cacheTTL:         cacheTTL,
 		requestTimeout:   cfg.RequestTimeout,
 		idleTimeout:      cfg.IdleTimeout,
 		secrets:          errorSecrets(cfg.APIKey, headers),
@@ -198,6 +208,23 @@ var capacityMarkers = []string{
 	"context_length_exceeded", "maximum context length", "context length exceeded", "too many tokens",
 }
 
+var cacheUnsupportedMessage = regexp.MustCompile(`^(?:(?:tools\.[0-9]+|system\.[0-9]+|messages\.[0-9]+\.content\.[0-9]+)\.cache_control(?:\.ttl)?: (?:extra inputs are not permitted|unknown field|field not supported)|cache_control is not supported)$`)
+
+func cacheUnsupportedBody(body string) bool {
+	var envelope struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(body), &envelope) != nil ||
+		envelope.Type != "error" || envelope.Error.Type != "invalid_request_error" {
+		return false
+	}
+	return cacheUnsupportedMessage.MatchString(strings.ToLower(strings.TrimSpace(envelope.Error.Message)))
+}
+
 // classify maps one failed attempt to a class and a reason (design §4.5, in this order):
 //
 //  1. the run context is done → cancelled;
@@ -226,6 +253,8 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 		switch {
 		case code == http.StatusRequestEntityTooLarge:
 			out.Class = protocol.ClassCapacity
+		case code == http.StatusBadRequest && httpErr.cacheUnsupported:
+			out.Class, out.Reason = protocol.ClassBadRequest, protocol.ReasonCacheUnsupported
 		case code == http.StatusBadRequest && containsAny(body, capacityMarkers):
 			out.Class = protocol.ClassCapacity
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
@@ -339,6 +368,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	if err != nil {
 		return protocol.ProviderResponse{}, err
 	}
+	marked := !req.DisablePromptCache && c.cacheTTL != "" && markCache(&wireReq, c.cacheTTL)
 	body, err := json.Marshal(wireReq)
 	if err != nil {
 		return protocol.ProviderResponse{}, &badRequestError{err}
@@ -396,7 +426,13 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	defer resp.Body.Close()
 	touch()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp))
+		httpErr := c.readHTTPError(resp)
+		var typed *HTTPError
+		if marked && errors.As(httpErr, &typed) &&
+			typed.StatusCode == http.StatusBadRequest && cacheUnsupportedBody(typed.Body) {
+			typed.cacheUnsupported = true
+		}
+		return protocol.ProviderResponse{}, timeoutOr(httpErr)
 	}
 	reader := activityReader{r: resp.Body, touch: touch}
 	var out protocol.ProviderResponse

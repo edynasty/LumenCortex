@@ -269,6 +269,9 @@ func mergeModel(base, ws Model) Model {
 	if ws.ModelID != "" {
 		out.ModelID = ws.ModelID
 	}
+	if ws.PromptCache != "" {
+		out.PromptCache = ws.PromptCache
+	}
 	if ws.Limit != nil {
 		l := Limit{}
 		if out.Limit != nil {

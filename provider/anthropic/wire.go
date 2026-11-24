@@ -85,9 +85,10 @@ type wireMessage struct {
 }
 
 type wireTool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	InputSchema map[string]any `json:"input_schema"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description,omitempty"`
+	InputSchema  map[string]any `json:"input_schema"`
+	CacheControl *cacheControl  `json:"cache_control,omitempty"`
 }
 
 // thinkingConfig is the thinking parameter: budget_tokens for the budget encoding (type enabled),
@@ -121,8 +122,9 @@ type toolResultBlock struct {
 }
 
 type systemBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type         string        `json:"type"`
+	Text         string        `json:"text"`
+	CacheControl *cacheControl `json:"cache_control,omitempty"`
 }
 
 // requestFromProtocol builds the Messages API request. defaultMaxTokens is the max_tokens sent

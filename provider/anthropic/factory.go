@@ -42,6 +42,7 @@ func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 		DisableStreaming: o.DisableStreaming,
 		MaxTokensDefault: m.Output,
 		ReasoningFormat:  m.ReasoningFormat,
+		PromptCache:      m.PromptCache,
 		RequestTimeout:   m.RequestTimeout,
 		IdleTimeout:      m.IdleTimeout,
 	})

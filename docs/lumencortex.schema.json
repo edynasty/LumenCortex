@@ -494,6 +494,11 @@
             }
           }
         },
+        "promptCache": {
+          "description": "Explicit Anthropic prompt-cache capability opt-in for this declared model or endpoint. Absent or off sends no cache markers. 5m uses Anthropic's default ephemeral TTL; 1h requests the premium one-hour TTL. No endpoint hostname is inferred.",
+          "type": "string",
+          "enum": ["off", "5m", "1h"]
+        },
         "toolCalling": {
           "description": "Whether the model accepts tool specs. Agent runs always send tools, so models with false are never chosen as session, subagent or failover model. Default true.",
           "type": "boolean"

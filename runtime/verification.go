@@ -429,7 +429,8 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 			{Role: "system", Content: reviewSystemPrompt},
 			{Role: "user", Content: string(payload)},
 		},
-		MaxTokens: 2048,
+		MaxTokens:          2048,
+		DisablePromptCache: true,
 	}
 	reviewInput := reviewInputEstimate(req)
 	timeout := r.timeout

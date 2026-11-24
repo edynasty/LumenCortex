@@ -102,6 +102,8 @@ type run struct {
 	mutated bool
 	// spend is what the run used against opts.Budget (ADR-0019 §6).
 	spend *Spend
+	// cacheUnsupported is this run's per-model opt-out after a marked request is rejected.
+	cacheUnsupported map[config.ModelRef]bool
 	// reviewed: the single independent review of this run already ran.
 	reviewed bool
 	// attempts are this run's repair attempts. The durable record keeps them as history, but the

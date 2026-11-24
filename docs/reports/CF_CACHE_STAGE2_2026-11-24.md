@@ -67,7 +67,7 @@ instead of `910/7/917`.
   passed (0.380s).
 - `git diff --check` passed on the final report and implementation revision.
 - `python3 -m json.tool docs/lumencortex.schema.json >/dev/null` passed.
-- Full test, build, and vet gates were not run, per the handoff.
+- Full test, build, and vet gates were outside the CF-01 focused verification.
 
 ### CF-01 review follow-up
 
@@ -114,4 +114,62 @@ instead of `910/7/917`.
   `provider/internal/wireusage/usage_test.go`.
 - Report: `docs/reports/CF_CACHE_STAGE2_2026-11-24.md`.
 
-No commit was created.
+## CF02 — opt-in Anthropic prompt caching
+
+**Baseline:** `0cf717f` (CF01 accepted)
+**Status:** Implemented and focused tests passed
+**Scope:** Explicit per-model prompt-cache policy, Anthropic wire markers,
+typed cache-unsupported signaling, and same-candidate run-local retry only.
+CF02 changes remain in the Core worktree. No real provider inference or
+Notes/window changes are in scope.
+
+The accepted behavior is that absent/`off` stays inert; `5m` and `1h` are
+explicit capability opt-ins for a declared Anthropic model/endpoint.
+Cache markers apply only to eligible generated wire blocks. A structured,
+specific HTTP 400 may signal opt-out for later requests in the same run/model;
+the adapter itself never retries. Under a hard cost limit, missing cache rates
+disable caching, and independent review calls always opt out.
+
+The prompt-cache schema rejection was demonstrated before implementation.
+
+CF02 adds `model.promptCache` (`off`, `5m`, `1h`) as an explicit opt-in, validates
+Anthropic-only enablement by normalized package, and carries the policy through
+model resolution into the adapter. Markers are added only to the last tool,
+last nonblank system block, and eligible final blocks of the two most recent
+distinct user wire messages. The cache-off/disabled path leaves the request
+body unchanged. A single adapter HTTP attempt may carry a typed unsupported
+reason only for an exact structured 400 after marked bytes were sent.
+
+The run loop keeps unsupported state per model and run, retries only the same
+candidate under existing recovery limits, and admits the retry as a new request.
+Hard cost-limited requests opt out when either cache tariff is missing;
+independent review requests always opt out.
+
+The request decorator relies on fresh wire requests: it marks the final tool,
+eligible system block, and at most the final block in each of the latest two
+merged user messages. It does not scan older message bodies, and inserts the
+user marker without re-encoding the generated block so future fields remain
+intact. The classifier accepts only the approved cache-control path/reason
+combinations in a structured Anthropic invalid-request body. Standalone judge
+requests opt out as well.
+
+### CF02 verification
+
+- `go test -count=1 ./provider/anthropic ./config ./internal/agent -run 'Stage2|CachePolicy|CacheFallback|ClassifyWithJudge'` passed (`0.549s`, `0.427s`, `0.539s`).
+- `git diff --check` passed.
+- The full repository test/build/vet gate is tracked separately and has not
+  been run for this local CF02 candidate. No real provider inference was used.
+
+### CF02 changed paths
+
+- Config/schema: `config/types.go`, `config/merge.go`, `config/resolve.go`,
+  `config/cache_policy_test.go`, `docs/lumencortex.schema.json`,
+  `docs/go-provider.md`.
+- Protocol and Anthropic adapter: `protocol/agent.go`,
+  `protocol/provider_error.go`, `provider/anthropic/cache.go`,
+  `provider/anthropic/cache_test.go`, `provider/anthropic/client.go`,
+  `provider/anthropic/factory.go`, `provider/anthropic/wire.go`.
+- Runtime fallback and review opt-out: `internal/agent/loop.go`,
+  `internal/agent/send.go`, `internal/agent/cache_fallback_test.go`,
+  `internal/agent/auto.go`, `internal/agent/auto_test.go`,
+  `runtime/verification.go`.

@@ -47,6 +47,13 @@ rate is one effective rate for that model/TTL. Missing cache tariffs keep the af
 estimated and its cost unknown for hard-limit admission; an explicit zero rate is a known free
 rate.
 
+`model.promptCache` is an explicit capability opt-in on a declared Anthropic model or endpoint:
+absent or `off` sends no cache markers, `5m` uses the default ephemeral TTL, and `1h` requests
+Anthropic's premium one-hour TTL. Core does not infer support from a hostname; enable it only when
+the declared model/endpoint supports Anthropic prompt caching. A workspace value of `off` clears
+an inherited cache policy. With an active hard cost limit, requests opt out when either cache rate
+is missing; independent review requests always opt out.
+
 ## Anthropic Messages adapter
 
 `package: "anthropic-messages"` selects `provider/anthropic`. Differences from the chat-completions
