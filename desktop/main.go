@@ -27,7 +27,7 @@ func main() {
 	// The menu bar is macOS-only; the frontend replaces it with the app language through SetMenuLocale.
 	var appMenu *menu.Menu
 	if runtime.GOOS == "darwin" {
-		appMenu = buildMenu(defaultMenuLocale, app.emitMenuCommand, app.hideWindow)
+		appMenu = buildMenu(defaultMenuLocale, app.emitMenuCommand)
 	}
 	if err := wails.Run(&options.App{
 		Title:            "LumenCortex",

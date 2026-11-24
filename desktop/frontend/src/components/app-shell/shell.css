@@ -81,14 +81,15 @@
 .rail-plugins { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 9px; }
 .rail-plugins::before { content: ""; position: absolute; top: 0; left: 6px; right: 6px; height: 1px; background: var(--line); }
 .rail-btn {
-  position: relative; display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+  position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
   border: none; border-radius: var(--r-lg); background: transparent; color: var(--fg-3);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
 .rail-btn:hover { background: var(--state-hover); color: var(--fg); }
 .rail-btn.is-active { background: var(--state-selected); color: var(--accent-fg); }
 .rail-btn.is-active::before {
-  content: ""; position: absolute; left: -8px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent);
+  /* The rail is 52px and the button 40px: the marker sits on the window's edge, 6px left of the button. */
+  content: ""; position: absolute; left: -6px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent);
 }
 /* Counts only where something needs you; everything else is a quiet dot. */
 .rail-badge { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg-window); }

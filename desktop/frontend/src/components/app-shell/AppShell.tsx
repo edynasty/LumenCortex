@@ -11,11 +11,9 @@
  * Below INSPECTOR_DOCK_MIN the inspector is a drawer, below SIDEBAR_DOCK_MIN the sidebar too,
  * and below COMPACT_MAX the rail moves into the sidebar drawer.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, type LayoutPreference } from "../../lib/layout-preference";
-import { onMenuCommand } from "../../lib/bridge";
-import { menuOwnsKey } from "../../lib/native-menu";
 import { Drawer } from "../primitives/Drawer";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -30,6 +28,9 @@ const RAIL_W = 52;
 const MAIN_MIN = 460;
 
 export type ShellSize = { compact: boolean; narrow: boolean };
+
+/** What the keymap can do to the window shell. `toggleInspector` does nothing without an inspector. */
+export type ShellActions = { toggleSidebar(): void; toggleInspector(): void; toggleBottom(): void; inspectorAvailable: boolean };
 
 type Props = {
   labels: AppCopy;
@@ -64,6 +65,8 @@ type Props = {
   tabs?: ReactNode;
   /** Id of the tab the page belongs to; names the tab panel. */
   panelLabelledBy?: string;
+  /** Set on every render so the keymap can drive the shell; cleared on unmount. */
+  actionsRef?: MutableRefObject<ShellActions | null>;
 };
 
 function useWindowWidth() {
@@ -102,6 +105,7 @@ export function AppShell({
   announcement,
   tabs,
   panelLabelledBy,
+  actionsRef,
 }: Props) {
   const [ref, width] = useWindowWidth();
   const [resizing, setResizing] = useState(false);
@@ -137,41 +141,21 @@ export function AppShell({
     else onSidebarDrawerOpenChange(!sidebarDrawerOpen);
   };
 
-  const stateRef = useRef({ toggleSidebar, inspectorAvailable: Boolean(inspector), inspectorOpen, onInspectorOpenChange, bottomOpen, onBottomOpenChange });
-  stateRef.current = { toggleSidebar, inspectorAvailable: Boolean(inspector), inspectorOpen, onInspectorOpenChange, bottomOpen, onBottomOpenChange };
+  const toggleInspector = () => {
+    if (inspector) onInspectorOpenChange(!inspectorOpen);
+  };
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      const key = event.key.toLowerCase();
-      if (menuOwnsKey(key)) return;
-      const current = stateRef.current;
-      if (key === "b") {
-        event.preventDefault();
-        current.toggleSidebar();
-      } else if (key === "i" && current.inspectorAvailable) {
-        event.preventDefault();
-        current.onInspectorOpenChange(!current.inspectorOpen);
-      }
+    if (!actionsRef) return;
+    actionsRef.current = {
+      toggleSidebar,
+      toggleInspector,
+      toggleBottom: () => onBottomOpenChange(!bottomOpen),
+      inspectorAvailable: Boolean(inspector),
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-  // Control+` toggles the terminal, as in VS Code. It is a capture listener so it runs before
-  // xterm's own key handling: a focused terminal would otherwise send the key to the shell.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      if (event.key !== "`" && event.code !== "Backquote") return;
-      event.preventDefault();
-      event.stopPropagation();
-      stateRef.current.onBottomOpenChange(!stateRef.current.bottomOpen);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, []);
-  useEffect(() => onMenuCommand((command) => {
-    if (command === "toggle-sidebar") stateRef.current.toggleSidebar();
-  }), []);
+  });
+  useEffect(() => () => {
+    if (actionsRef) actionsRef.current = null;
+  }, [actionsRef]);
 
   const style = {
     "--sidebar-current": `${sidebarInline ? sidebarW : 0}px`,

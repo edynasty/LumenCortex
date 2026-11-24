@@ -6,6 +6,7 @@ import { TabStrip } from "../workbench/tabs/TabStrip";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
 import { tabViews } from "./tab-views";
+import { reopenValid } from "./hooks/useWorkbenchRoute";
 
 type Props = {
   state: WorkbenchState;
@@ -49,7 +50,7 @@ export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, runn
       onCloseAll={() => workbench.dispatch({ type: "closeAll" })}
       onPin={(tabId) => workbench.dispatch({ type: "pin", tabId })}
       onUnpin={(tabId) => workbench.dispatch({ type: "unpin", tabId })}
-      onReopen={() => workbench.dispatch({ type: "reopen", valid: (ref) => ref.kind !== "session" || sessionIds.has(ref.key) })}
+      onReopen={() => workbench.dispatch({ type: "reopen", valid: reopenValid(sessionIds) })}
     />
   );
 }

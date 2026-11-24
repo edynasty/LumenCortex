@@ -1,9 +1,11 @@
-import { bridge } from "./bridge";
+import { bridge, type MenuCommand } from "./bridge";
 import type { Locale } from "./i18n/app-copy";
+import type { CommandId } from "../workbench/commands/default-keybindings";
 
-// macOS owns ⌘K, ⌘,, ⌘N and ⌘B through the native menu bar (menu.go). While it is installed the
-// webview's own key handlers for those keys stand down, so a command fires exactly once; in a
-// browser, or when the bridge reports no native menu, they keep working.
+// macOS shows the window's commands in the native menu bar (menu.go), and each item carries the same
+// accelerator as its keymap row. While that menu is installed the webview does not handle those keys
+// itself, so a command fires once; in a browser, or when the bridge reports no native menu, the keymap
+// listener handles them.
 let installed = false;
 
 export function nativeMenuInstalled(): boolean {
@@ -19,7 +21,16 @@ export async function installNativeMenu(locale: Locale): Promise<void> {
   }
 }
 
-/** The key a native menu command owns, so handlers can stand down for it. */
-export function menuOwnsKey(key: string): boolean {
-  return installed && (key === "k" || key === "," || key === "n" || key === "b");
+/** The keymap command a menu item runs. */
+export function menuCommandId(command: MenuCommand): CommandId {
+  switch (command) {
+    case "new-thread": return "session.new";
+    case "new-tab": return "workbench.tab.new";
+    case "close-tab": return "workbench.tab.close";
+    case "reopen-tab": return "workbench.tab.reopenClosed";
+    case "settings": return "app.settings";
+    case "palette": return "workbench.palette.commands";
+    case "toggle-sidebar": return "workbench.view.toggleSidebar";
+    case "toggle-panel": return "workbench.view.togglePanel";
+  }
 }

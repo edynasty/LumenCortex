@@ -1,5 +1,4 @@
-import type { FormEvent, Ref } from "react";
-import { Welcome } from "../components/app-shell/Welcome";
+import { useRef, type FormEvent, type Ref } from "react";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import type { OmpImportSheet } from "./hooks/useWorkspaceController";
 import type { RuntimeState, SidebarGroup } from "../components/sidebar/Sidebar";
@@ -24,6 +23,9 @@ import { useWorkspacePages } from "./useWorkspacePages";
 import { useWorkspaceCommands, type SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import type { WorkbenchState } from "../workbench/store/types";
+import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
+import type { ShellActions } from "../components/app-shell/AppShell";
+import { WorkspaceWelcome } from "./WorkspaceWelcome";
 
 type Props = {
   route: WorkspaceRoute;
@@ -85,6 +87,7 @@ type Props = {
   ompImport: OmpImportSheet;
   textareaRef: Ref<HTMLTextAreaElement>;
   workbenchState: WorkbenchState;
+  projectSwitch: ProjectSwitchConfirm;
   onSetRoute: (route: WorkspaceRoute) => void;
   onLayoutChange: (layout: LayoutPreference) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
@@ -143,7 +146,9 @@ export function WorkspaceView(props: Props) {
   // The Run pane is capped by the same agent the composer names (ADR-0009), so both agree.
   const selectedAgent = props.agents.selected;
 
-  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands(props);
+  // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
+  const shell = useRef<ShellActions | null>(null);
+  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, shell });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages({
     ...props,
@@ -154,6 +159,7 @@ export function WorkspaceView(props: Props) {
 
   const overlays = (
     <WorkspaceLayers
+      projectSwitch={props.projectSwitch}
       settings={settings}
       paletteOpen={props.paletteOpen}
       paletteActions={paletteActions}
@@ -190,28 +196,24 @@ export function WorkspaceView(props: Props) {
 
   if (!workspace) {
     return (
-      <div className="lc-window is-welcome">
-        <header className="toolbar drag-region"><div className="toolbar-lead" /></header>
-        <Welcome
-          labels={labels}
-          recentProjects={props.recentProjects}
-          missingProjects={props.missingProjects}
-          onRemoveRecentProject={props.onRemoveRecentProject}
-          busy={props.busy}
-          online={props.runtimeState !== "offline"}
-          onPickWorkspace={props.onPickWorkspace}
-          onOpenWorkspace={props.onOpenWorkspace}
-        />
-        {overlays}
-      </div>
+      <WorkspaceWelcome
+        labels={labels}
+        recentProjects={props.recentProjects}
+        missingProjects={props.missingProjects}
+        onRemoveRecentProject={props.onRemoveRecentProject}
+        busy={props.busy}
+        online={props.runtimeState !== "offline"}
+        onPickWorkspace={props.onPickWorkspace}
+        onOpenWorkspace={props.onOpenWorkspace}
+        overlays={overlays}
+      />
     );
   }
 
-  const attention = groups.find((group) => group.key === "attention")?.sessions.length ?? 0;
-  const worktrees = props.sessions.filter((session) => sessionRuntime(session, workspace).kind === "worktree").length;
 
   return (
     <WorkspaceChrome
+      shell={shell}
       pageSidebar={page.sidebar}
       route={route}
       current={current}
@@ -225,8 +227,6 @@ export function WorkspaceView(props: Props) {
       missingProjects={props.missingProjects}
       onRemoveRecentProject={props.onRemoveRecentProject}
       selectedSessionId={props.selectedSessionId}
-      attention={attention}
-      worktrees={worktrees}
       plugins={plugins.catalog?.plugins ?? []}
       health={props.health}
       pressure={props.pressure}

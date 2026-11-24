@@ -53,10 +53,10 @@ describe("Rail", () => {
     localStorage.clear();
   });
 
-  it("offers the Plugins page on ⌘5", () => {
+  it("offers the Plugins page", () => {
     renderRail();
     const button = screen.getByRole("button", { name: labels.pluginsPage });
-    expect(button).toHaveAttribute("title", `${labels.pluginsPage} ⌘5`);
+    expect(button).not.toHaveAttribute("title");
     expect(button.querySelector("svg")).toHaveClass("lucide-puzzle");
   });
 
@@ -65,7 +65,9 @@ describe("Rail", () => {
     const props = renderRail({ plugins: [ompPlugin, quietPlugin] });
 
     const entry = screen.getByRole("button", { name: labels.pluginEntryImport });
-    expect(entry).toHaveAttribute("title", `${labels.pluginEntryImport} · OMP session import`);
+    expect(entry).not.toHaveAttribute("title");
+    // The bubble repeats the control's name, so it is hidden from assistive technology.
+    expect(entry.parentElement!.querySelector(".desktop-tooltip-content")).toHaveAttribute("aria-hidden", "true");
     // The manifest's semantic icon name becomes the import glyph, not the generic puzzle.
     expect(entry.querySelector("svg")).toHaveClass("lucide-file-input");
     await user.click(entry);

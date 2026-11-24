@@ -26,12 +26,11 @@ func accelerator(item *menu.MenuItem) string {
 	return keys.Stringify(item.Accelerator, "darwin")
 }
 
-// The menu bar is App (system), File, Edit (system), View, Window (system); the custom items carry
-// the shortcuts the webview used to own, and choosing one emits exactly its command.
+// The menu bar is App (system), File, Edit (system), View, Window (system). Every custom item emits
+// exactly its command, and none of them calls the window directly.
 func TestMenuStructureAndCommands(t *testing.T) {
 	var emitted []string
-	hidden := 0
-	m := buildMenu("en", func(c string) { emitted = append(emitted, c) }, func() { hidden++ })
+	m := buildMenu("en", func(c string) { emitted = append(emitted, c) })
 
 	var top []string
 	for _, item := range m.Items {
@@ -59,30 +58,36 @@ func TestMenuStructureAndCommands(t *testing.T) {
 			}
 			before := len(emitted)
 			item.Click(&menu.CallbackData{MenuItem: item})
-			command := ""
-			if len(emitted) > before {
-				command = emitted[len(emitted)-1]
+			if len(emitted) != before+1 {
+				t.Fatalf("%q emitted %d commands, want exactly one", item.Label, len(emitted)-before)
 			}
-			got = append(got, entry{item.Label, accelerator(item), command})
+			got = append(got, entry{item.Label, accelerator(item), emitted[len(emitted)-1]})
 		}
 	}
 	want := []entry{
 		{"New Thread", "Cmd+N", menuCommandNewThread},
+		{"New Tab", "Cmd+T", menuCommandNewTab},
+		{"Close Tab", "Cmd+W", menuCommandCloseTab},
+		{"Reopen Closed Tab", "Cmd+Shift+T", menuCommandReopenTab},
 		{"Settings…", "Cmd+,", menuCommandSettings},
-		{"Hide Window", "Cmd+W", ""},
 		{"Command Palette", "Cmd+K", menuCommandPalette},
 		{"Toggle Sidebar", "Cmd+B", menuCommandToggleSidebar},
+		{"Toggle Panel", "Cmd+J", menuCommandTogglePanel},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("items = %+v\nwant   %+v", got, want)
 	}
-	if hidden != 1 {
-		t.Fatalf("Hide Window ran hideWindow %d times, want once and without emitting a command", hidden)
+}
+
+// The shortcut of the reopen item is spelled exactly as the menu bar draws it.
+func TestReopenTabAcceleratorString(t *testing.T) {
+	if got := keys.Stringify(keys.Combo("t", keys.CmdOrCtrlKey, keys.ShiftKey), "darwin"); got != "Cmd+Shift+T" {
+		t.Fatalf("keys.Stringify(⇧⌘T) = %q, want %q", got, "Cmd+Shift+T")
 	}
 }
 
 func TestMenuFollowsTheAppLanguage(t *testing.T) {
-	m := buildMenu("zh-CN", func(string) {}, func() {})
+	m := buildMenu("zh-CN", func(string) {})
 	subMenu(t, m, "文件")
 	subMenu(t, m, "视图")
 	// Anything that is not English is the default language.

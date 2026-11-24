@@ -7,12 +7,14 @@ LumenCortex Desktop uses a stable three-zone desktop layout:
 ```text
 ┌──────────────────┬─────────────────────────────────┬────────────────────────┐
 │ Sidebar          │ Primary Workspace               │ Context Inspector      │
-│ Project/Threads  │ Task / Conversation / Review    │ Activity / Run /       │
-│                  │                                 │ Provider / Terminal    │
+│ Project/Threads  │ [New thread][Thread A][Page] ←  │ Activity / Run /       │
+│                  │ tabs · one shown at a time      │ Provider / Terminal    │
+│                  │ Task / Conversation / Review    │                        │
 └──────────────────┴─────────────────────────────────┴────────────────────────┘
 ```
 
-The primary workspace always has visual priority.
+The primary workspace always has visual priority. It is tabbed: a tab is a view of a thread or a
+page, never the thread itself (closing a tab does not close, stop or delete anything).
 
 ## 2. Navigation hierarchy
 
@@ -30,10 +32,10 @@ The primary workspace always has visual priority.
 7. Runtime state
 
 ### Primary Workspace
-Modes:
-- New Task
-- Thread
-- Review
+Tabs:
+- New Task (permanent first tab)
+- Thread, with its Conversation and Review (Changes) views
+- Pages: Source Control, Context, Agents, Plugins
 
 Future modes:
 - Project actions
@@ -154,13 +156,14 @@ Review
 Current Wails app may use internal React state instead of URL routing initially, but state boundaries should behave like routes:
 
 - selectedProject
-- selectedThread
-- workspaceMode: new-task | thread | review
+- open tabs: their order, pinning, the active tab and each tab's own history
+  (the selected thread and the workspace mode are those of the active tab)
 - inspectorTab
 - sidebarOpen
 - inspectorOpen
 
-These are transient UI navigation states.
+These are UI navigation states. The open tabs are saved per project on this machine and restored
+with it; the rest is transient.
 
 Durable entities stay in Core/backend.
 

@@ -11,6 +11,9 @@ import { useHiddenPluginIds } from "../../lib/rail-plugins";
 import type { PluginInfo } from "../../types";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
+import { Tooltip } from "../primitives/Tooltip";
+import { keysFor } from "../../workbench/commands/default-keybindings";
+import { chordLabel } from "../../workbench/commands/keymap";
 
 type Props = {
   page: WorkspacePage;
@@ -29,13 +32,14 @@ type Props = {
 
 export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels, onNavigate, onOpenSettings, onOpenImport }: Props) {
   const pinned = railPlugins(plugins, useHiddenPluginIds(), labels);
-  const items: { page: WorkspacePage; icon: IconName; label: string; hint: string; count?: number; dot?: boolean }[] = [
-    { page: "threads", icon: "discussion", label: labels.threadsPage, hint: `${labels.threadsPage} ⌘1`, count: attention },
-    { page: "context", icon: "context", label: labels.contextPage, hint: `${labels.contextPage} ⌘2` },
-    { page: "scm", icon: "worktree", label: labels.sourceControl, hint: `${labels.sourceControl} ⌘3`, dot: worktrees > 0 },
-    { page: "agents", icon: "agents", label: labels.agentsPage, hint: `${labels.agentsPage} ⌘4` },
-    { page: "plugins", icon: "plugin", label: labels.pluginsPage, hint: `${labels.pluginsPage} ⌘5` },
+  const items: { page: WorkspacePage; icon: IconName; label: string; count?: number; dot?: boolean }[] = [
+    { page: "threads", icon: "discussion", label: labels.threadsPage, count: attention },
+    { page: "context", icon: "context", label: labels.contextPage },
+    { page: "scm", icon: "worktree", label: labels.sourceControl, dot: worktrees > 0 },
+    { page: "agents", icon: "agents", label: labels.agentsPage },
+    { page: "plugins", icon: "plugin", label: labels.pluginsPage },
   ];
+  const settingsChord = keysFor("app.settings")[0];
   return (
     <nav className="rail" aria-label={labels.mainNav}>
       <div className="rail-top">
@@ -43,49 +47,50 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
           {items.map((item) => {
             const active = page === item.page && !settingsOpen;
             return (
-              <button
-                key={item.page}
-                type="button"
-                className={`rail-btn ${active ? "is-active" : ""}`}
-                aria-current={active ? "page" : undefined}
-                aria-label={item.count ? `${item.label} (${item.count})` : item.label}
-                title={item.hint}
-                onClick={() => onNavigate(item.page)}
-              >
-                <Icon name={item.icon} size={19} />
-                {item.count ? <span className="rail-badge is-count" aria-hidden>{item.count > 9 ? "9+" : item.count}</span> : null}
-                {!item.count && item.dot ? <span className="rail-badge is-dot" aria-hidden /> : null}
-              </button>
+              <Tooltip key={item.page} side="right" decorative label={item.label}>
+                <button
+                  type="button"
+                  className={`rail-btn ${active ? "is-active" : ""}`}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={item.count ? `${item.label} (${item.count})` : item.label}
+                  onClick={() => onNavigate(item.page)}
+                >
+                  <Icon name={item.icon} size={19} />
+                  {item.count ? <span className="rail-badge is-count" aria-hidden>{item.count > 9 ? "9+" : item.count}</span> : null}
+                  {!item.count && item.dot ? <span className="rail-badge is-dot" aria-hidden /> : null}
+                </button>
+              </Tooltip>
             );
           })}
         </div>
         {pinned.length > 0 && (
           <div className="rail-plugins" role="group" aria-label={labels.pluginRail}>
             {pinned.map((entry) => (
-              <button
-                key={entry.plugin.manifest.id}
-                type="button"
-                className="rail-btn"
-                aria-label={entry.title}
-                title={`${entry.title} · ${entry.plugin.manifest.name}`}
-                onClick={() => onOpenImport(entry.sourceId)}
-              >
-                <Icon name={pluginIcon(entry.plugin.manifest.icon)} size={19} />
-              </button>
+              <Tooltip key={entry.plugin.manifest.id} side="right" decorative label={entry.title}>
+                <button
+                  type="button"
+                  className="rail-btn"
+                  aria-label={entry.title}
+                  onClick={() => onOpenImport(entry.sourceId)}
+                >
+                  <Icon name={pluginIcon(entry.plugin.manifest.icon)} size={19} />
+                </button>
+              </Tooltip>
             ))}
           </div>
         )}
       </div>
       <div className="rail-bottom">
-        <button
-          type="button"
-          className={`rail-btn ${settingsOpen ? "is-active" : ""}`}
-          aria-label={labels.settings}
-          title={`${labels.settings} ⌘,`}
-          onClick={onOpenSettings}
-        >
-          <Icon name="settings" size={19} />
-        </button>
+        <Tooltip side="right" decorative label={settingsChord ? `${labels.settings} ${chordLabel(settingsChord)}` : labels.settings}>
+          <button
+            type="button"
+            className={`rail-btn ${settingsOpen ? "is-active" : ""}`}
+            aria-label={labels.settings}
+            onClick={onOpenSettings}
+          >
+            <Icon name="settings" size={19} />
+          </button>
+        </Tooltip>
       </div>
     </nav>
   );

@@ -4,6 +4,8 @@
  * stays a route/props assembly rather than a second render tree.
  */
 import type { PaletteAction } from "../components/app-shell/CommandPalette";
+import { ProjectSwitchDialog } from "./ProjectSwitchDialog";
+import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import { CommandPalette } from "../components/app-shell/CommandPalette";
 import { OmpImportDialog } from "../components/omp/OmpImportDialog";
 import type { PluginCatalogController } from "../components/plugins/usePluginCatalog";
@@ -20,6 +22,7 @@ import type { WorkspaceRoute } from "./workspace-route";
 import { WorkspaceOverlays } from "./WorkspaceOverlays";
 
 type Props = {
+  projectSwitch: ProjectSwitchConfirm;
   settings: SettingsState;
   paletteOpen: boolean;
   paletteActions: PaletteAction[];
@@ -90,6 +93,7 @@ export function WorkspaceLayers(props: Props) {
           onClose={() => props.onPaletteOpenChange(false)}
         />
       )}
+      <ProjectSwitchDialog confirm={props.projectSwitch} labels={labels} />
       <WorkspaceOverlays
         worktreeCleanupTarget={props.worktreeCleanupTarget}
         error={presentError(labels, props.error)}

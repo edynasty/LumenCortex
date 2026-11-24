@@ -1,6 +1,9 @@
+import { createRef } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../lib/i18n/app-copy";
+import type { ShellActions } from "../components/app-shell/AppShell";
+import { bridge } from "../lib/bridge";
 import { initialState } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
@@ -14,16 +17,21 @@ afterEach(() => {
   workbench.load("");
 });
 
-function setup(error: string, workbenchState = initialState()) {
+function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions) {
   const onSetRoute = vi.fn();
+  const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
+  shell.current = shellActions ?? null;
   const onMigrateSubagentModel = vi.fn();
   const onOpenWorkspace = vi.fn();
   const onPickWorkspace = vi.fn();
   const onClearError = vi.fn();
+  const onPaletteOpenChange = vi.fn();
   const { result } = renderHook(() => useWorkspaceCommands({
     route: { kind: "new-task" },
     selectedSessionId: "",
     workbenchState,
+    sessions: [],
+    shell,
     workspace: "/repo",
     locale: "en",
     labels: t,
@@ -31,7 +39,7 @@ function setup(error: string, workbenchState = initialState()) {
     paletteOpen: false,
     onSetRoute,
     onSettingsChange: vi.fn(),
-    onPaletteOpenChange: vi.fn(),
+    onPaletteOpenChange,
     onNewTask: vi.fn(),
     onPickWorkspace,
     onLocaleChange: vi.fn(),
@@ -43,7 +51,7 @@ function setup(error: string, workbenchState = initialState()) {
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -88,21 +96,122 @@ describe("rail navigation", () => {
   });
 });
 
-describe("the rail's Plugins page", () => {
-  it("offers it in the palette on ⌘5 and navigates to it", () => {
-    const { result, onSetRoute } = setup("");
-    const action = result.current.paletteActions.find((item) => item.id === "page-plugins");
-    expect(action?.keys).toBe("⌘5");
-    expect(action?.label).toBe(t.pluginsPage);
-    action?.run();
-    expect(onSetRoute).toHaveBeenCalledWith({ kind: "plugins" });
+function openTabs(...keys: string[]) {
+  for (const key of keys) workbench.dispatch({ type: "open", ref: { kind: "thread", key } });
+}
+
+function tabIdOf(key: string) {
+  return workbench.getState().tabs.find((tab) => tab.ref.key === key)!.id;
+}
+
+describe("the keymap's commands", () => {
+  it("palette and Settings run even while a modal layer is open", () => {
+    const { result, onPaletteOpenChange } = setup("");
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+    try {
+      expect(result.current.run("workbench.palette.commands")).toBe(true);
+      expect(onPaletteOpenChange).toHaveBeenCalled();
+      expect(result.current.run("workbench.tab.close")).toBe(false);
+    } finally {
+      dialog.remove();
+    }
   });
 
-  it("handles ⌘5 in the global keydown handler", () => {
-    const { onSetRoute } = setup("");
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "5", metaKey: true }));
-    });
-    expect(onSetRoute).toHaveBeenCalledWith({ kind: "plugins" });
+  it("⌘W on the permanent tab hides the window and closes nothing", () => {
+    const hide = vi.spyOn(bridge, "hideWindow").mockResolvedValue(undefined);
+    const { result } = setup("");
+    expect(result.current.run("workbench.tab.close")).toBe(true);
+    expect(hide).toHaveBeenCalledTimes(1);
+    expect(workbench.getState().tabs).toHaveLength(1);
+    hide.mockRestore();
+  });
+
+  it("⌘W closes the active thread tab", () => {
+    workbench.load("commands-close");
+    openTabs("a", "b");
+    const { result } = setup("", workbench.getState());
+    expect(result.current.run("workbench.tab.close")).toBe(true);
+    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+  });
+
+  it("reopen restores the closed tab, and reports false when nothing comes back", () => {
+    workbench.load("commands-reopen");
+    openTabs("a");
+    workbench.dispatch({ type: "close", tabId: tabIdOf("a") });
+    const { result, shell } = setup("", workbench.getState());
+    expect(shell.current).toBeNull();
+    expect(result.current.run("workbench.tab.reopenClosed")).toBe(true);
+    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+    expect(result.current.run("workbench.tab.reopenClosed")).toBe(false);
+  });
+
+  it("goTo returns false for a tab that does not exist", () => {
+    workbench.load("commands-goto");
+    openTabs("a");
+    const { result } = setup("", workbench.getState());
+    expect(result.current.run("workbench.tab.goTo.3")).toBe(false);
+    expect(result.current.run("workbench.tab.goTo.2")).toBe(true);
+    expect(workbench.getState().activeTabId).toBe(tabIdOf("a"));
+  });
+
+  it("next and previous need two tabs and wrap around", () => {
+    workbench.load("commands-step");
+    const { result } = setup("", workbench.getState());
+    expect(result.current.run("workbench.tab.next")).toBe(false);
+    openTabs("a", "b");
+    // Active is b, the last tab: next wraps to home, and previous from home wraps back through b to a.
+    expect(result.current.run("workbench.tab.next")).toBe(true);
+    expect(workbench.getState().activeTabId).toBe("t1");
+    expect(result.current.run("workbench.tab.previous")).toBe(true);
+    expect(result.current.run("workbench.tab.previous")).toBe(true);
+    expect(workbench.getState().activeTabId).toBe(tabIdOf("a"));
+  });
+
+  it("the view commands need a shell, and toggleAuxiliary needs an inspector", () => {
+    const toggleSidebar = vi.fn();
+    const toggleInspector = vi.fn();
+    const toggleBottom = vi.fn();
+    const { result, shell } = setup("", initialState(), { toggleSidebar, toggleInspector, toggleBottom, inspectorAvailable: false });
+    expect(shell.current).not.toBeNull();
+    expect(result.current.run("workbench.view.toggleSidebar")).toBe(true);
+    expect(toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(result.current.run("workbench.view.togglePanel")).toBe(true);
+    expect(toggleBottom).toHaveBeenCalledTimes(1);
+    expect(result.current.run("workbench.view.toggleAuxiliary")).toBe(false);
+    expect(toggleInspector).not.toHaveBeenCalled();
+  });
+
+  it("the view commands report false with no shell mounted", () => {
+    const { result } = setup("");
+    expect(result.current.run("workbench.view.toggleSidebar")).toBe(false);
+    expect(result.current.run("workbench.view.togglePanel")).toBe(false);
+  });
+
+  it("⌘W during a modal layer does not close a tab", () => {
+    workbench.load("commands-overlay");
+    openTabs("a");
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+    try {
+      const { result } = setup("", workbench.getState());
+      expect(result.current.run("workbench.tab.close")).toBe(false);
+      expect(workbench.getState().tabs).toHaveLength(2);
+    } finally {
+      dialog.remove();
+    }
+  });
+
+  it("menu commands run the mapped command", () => {
+    workbench.load("commands-menu");
+    openTabs("a");
+    const { result, onSetRoute } = setup("", workbench.getState());
+    expect(result.current.run("workbench.tab.close")).toBe(true);
+    expect(onSetRoute).not.toHaveBeenCalled();
+    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual([""]);
   });
 });

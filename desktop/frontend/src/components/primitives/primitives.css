@@ -95,6 +95,11 @@
   opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out);
 }
 .desktop-tooltip:hover .desktop-tooltip-content, .desktop-tooltip:focus-within .desktop-tooltip-content { opacity: 1; }
+/* To the right of a control on the rail: vertically centred, 8px away, and it does not take the layout. */
+.desktop-tooltip.is-right { display: flex; }
+.desktop-tooltip.is-right > .desktop-tooltip-content {
+  top: 50%; bottom: auto; left: calc(100% + 8px); transform: translateY(-50%); white-space: nowrap;
+}
 
 /* —— Status dot —— */
 .desktop-status { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--text-xs); }

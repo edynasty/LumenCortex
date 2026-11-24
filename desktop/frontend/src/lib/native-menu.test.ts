@@ -1,25 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MenuCommand } from "./bridge";
+import { DEFAULT_KEYBINDINGS } from "../workbench/commands/default-keybindings";
 
 const setMenuLocale = vi.fn();
 vi.mock("./bridge", () => ({ bridge: { setMenuLocale: (locale: string) => setMenuLocale(locale) } }));
 
-import { installNativeMenu, menuOwnsKey, nativeMenuInstalled } from "./native-menu";
+import { installNativeMenu, menuCommandId, nativeMenuInstalled } from "./native-menu";
 
-describe("native menu stand-down", () => {
+const MENU_COMMANDS: MenuCommand[] = [
+  "new-thread", "new-tab", "close-tab", "reopen-tab", "settings", "palette", "toggle-sidebar", "toggle-panel",
+];
+
+describe("native menu installation", () => {
   afterEach(() => setMenuLocale.mockReset());
 
-  it("owns exactly the menu's keys, and only while Go reports a native menu", async () => {
+  it("reports installed only while Go reports a native menu", async () => {
     setMenuLocale.mockResolvedValue(false);
     await installNativeMenu("zh-CN");
     expect(nativeMenuInstalled()).toBe(false);
-    for (const key of ["k", ",", "n", "b"]) expect(menuOwnsKey(key)).toBe(false);
 
     setMenuLocale.mockResolvedValue(true);
     await installNativeMenu("en");
     expect(setMenuLocale).toHaveBeenLastCalledWith("en");
-    for (const key of ["k", ",", "n", "b"]) expect(menuOwnsKey(key)).toBe(true);
-    // Keys the menu does not own (⌘I, ⌘1-4) stay with the webview.
-    for (const key of ["i", "1", "2", "3", "4"]) expect(menuOwnsKey(key)).toBe(false);
+    expect(nativeMenuInstalled()).toBe(true);
   });
 
   it("a failing bridge call leaves the webview handling its keys", async () => {
@@ -28,6 +31,20 @@ describe("native menu stand-down", () => {
     setMenuLocale.mockRejectedValue(new Error("no bridge"));
     await installNativeMenu("en");
     expect(nativeMenuInstalled()).toBe(false);
-    expect(menuOwnsKey("k")).toBe(false);
+  });
+});
+
+describe("menu commands and the keymap", () => {
+  it("maps every menu command to a keymap command", () => {
+    expect(MENU_COMMANDS.map(menuCommandId)).toEqual([
+      "session.new", "workbench.tab.new", "workbench.tab.close", "workbench.tab.reopenClosed",
+      "app.settings", "workbench.palette.commands", "workbench.view.toggleSidebar", "workbench.view.togglePanel",
+    ]);
+  });
+
+  it("agrees with the native rows of the keymap in both directions", () => {
+    const native = new Set(DEFAULT_KEYBINDINGS.filter((row) => row.native).map((row) => row.command));
+    const fromMenu = new Set(MENU_COMMANDS.map(menuCommandId));
+    expect([...native].sort()).toEqual([...fromMenu].sort());
   });
 });

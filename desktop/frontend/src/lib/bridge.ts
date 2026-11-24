@@ -180,6 +180,7 @@ export type AppAPI = {
   MigrateSubagentModel(): Promise<SubagentModelMigration>;
   TitleBarDoubleClick(): Promise<void>;
   SetMenuLocale(locale: string): Promise<boolean>;
+  HideWindow(): Promise<void>;
 };
 
 declare global {
@@ -322,7 +323,8 @@ export const bridge = {
   sessionCheckpoints: (sessionId: string, limit = 20) => api().GetSessionCheckpoints(sessionId, limit),
   titleBarDoubleClick: () => api().TitleBarDoubleClick(),
   /** Rebuilds the native menu bar in the app language; true when a native menu is installed. */
-  setMenuLocale: (locale: string) => api().SetMenuLocale(locale)
+  setMenuLocale: (locale: string) => api().SetMenuLocale(locale),
+  hideWindow: () => api().HideWindow()
 };
 
 /** The native window's background, shown wherever the webview has not painted (launch, live resize). */
@@ -331,7 +333,7 @@ export function setWindowBackground(r: number, g: number, b: number): void {
 }
 
 /** Commands the native menu bar sends: see menu.go. */
-export type MenuCommand = "new-thread" | "settings" | "palette" | "toggle-sidebar";
+export type MenuCommand = "new-thread" | "new-tab" | "close-tab" | "reopen-tab" | "settings" | "palette" | "toggle-sidebar" | "toggle-panel";
 
 export function onMenuCommand(callback: (command: MenuCommand) => void): () => void {
   const eventsOn = window.runtime?.EventsOn;

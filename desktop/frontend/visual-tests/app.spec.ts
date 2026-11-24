@@ -1467,3 +1467,165 @@ test.describe("tabs under increased contrast", () => {
     });
   }
 });
+
+const hideCalls = (page: Page) => page.evaluate(() => (window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0);
+const openCalls = (page: Page) => page.evaluate(() => (window as unknown as { __lcxOpenWorkspaceCalls?: number }).__lcxOpenWorkspaceCalls ?? 0);
+
+test.describe("keymap, rail and project switch", () => {
+  test("⌘W closes the active thread tab; with only the permanent tab it hides the window and keeps the tab", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("tab")).toHaveCount(1);
+    expect(await hideCalls(page)).toBe(0);
+
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("tab")).toHaveCount(1);
+    expect(await hideCalls(page)).toBe(1);
+  });
+
+  test("⇧⌘T reopens the closed tab; Control+Tab returns to the previously used tab", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await openTabThread(page, "Session tags migration");
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("tab")).toHaveCount(2);
+    await page.keyboard.press("ControlOrMeta+Shift+t");
+    await expect(page.getByRole("tab")).toHaveCount(3);
+
+    // The two most recent tabs swap: Control held, Tab, release.
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.keyboard.down("Control");
+    await page.keyboard.press("Tab");
+    await page.keyboard.up("Control");
+    await expect(activeTab(page)).toHaveAccessibleName(/^Session tags migration/);
+  });
+
+  test("⌘2 activates the second tab; ⌘[ and ⌘] go back and forward through the thread's history", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.keyboard.press("ControlOrMeta+2");
+    await expect(activeTab(page)).toHaveAccessibleName(/^Upgrade SQLite driver/);
+
+    await page.getByRole("radio", { name: /Changes|变更/ }).click();
+    await page.keyboard.press("ControlOrMeta+[");
+    await expect(page.getByRole("radio", { name: /Conversation|对话/ })).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("ControlOrMeta+]");
+    await expect(page.getByRole("radio", { name: /Changes|变更/ })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("with the palette open ⌘W does not close a tab", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.getByRole("dialog", { name: /Command palette/ })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("tab")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+  });
+
+  test("with the terminal focused ⌘1 does not switch tabs, and ⌃` still closes the panel", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.keyboard.press("Control+Backquote");
+    const dock = page.locator(".bottom-dock");
+    await expect(dock).toBeVisible();
+    await dock.locator(".xterm").click();
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest(".xterm")))).toBe(true);
+
+    await page.keyboard.press("ControlOrMeta+1");
+    await expect(activeTab(page)).toHaveAccessibleName(/^Upgrade SQLite driver/);
+    await page.keyboard.press("Control+Backquote");
+    await expect(dock).toBeHidden();
+  });
+
+  test("a rail tooltip sits to the right of its button inside the window; rail buttons are 40 × 40", async ({ page }) => {
+    await open(page);
+    const button = page.getByRole("button", { name: /^Threads/ });
+    const box = await button.boundingBox();
+    expect(box && [box.width, box.height]).toEqual([40, 40]);
+    await button.hover();
+    await page.waitForTimeout(200);
+    const bubble = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".rail .desktop-tooltip.is-right .desktop-tooltip-content")!;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, opacity: getComputedStyle(el).opacity, width: window.innerWidth };
+    });
+    expect(bubble.opacity).toBe("1");
+    expect(bubble.left).toBeGreaterThanOrEqual(box!.x + box!.width);
+    expect(bubble.right).toBeLessThanOrEqual(bubble.width);
+  });
+
+  test("clicking the current page's rail button collapses the sidebar, and clicking again restores it", async ({ page }) => {
+    await open(page);
+    const threads = page.getByRole("button", { name: /^Threads/ });
+    await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
+    await threads.click();
+    await expect(page.locator(".lc-window")).toHaveClass(/no-sidebar/);
+    await threads.click();
+    await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
+  });
+
+  test("switching to another project asks first when a thread is running; cancel keeps everything, confirm switches", async ({ page }) => {
+    await open(page);
+    await page.locator(".project-button").click();
+    const runtime = page.locator(".project-menu-item").filter({ hasText: "runtime" }).first();
+
+    await runtime.click();
+    const dialog = page.getByRole("dialog", { name: /Switching projects will stop 1 running/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await openCalls(page)).toBe(0);
+    await expect(page.locator(".project-button .project-name")).toHaveText(/lumencortex/i);
+
+    await page.locator(".project-button").click();
+    await page.locator(".project-menu-item").filter({ hasText: "runtime" }).first().click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Stop and switch" }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => openCalls(page)).toBe(1);
+  });
+});
+
+test.describe("rail tooltip in the compact drawer, and ⌘W behind Settings", () => {
+  for (const mode of ["hover", "focus"] as const) {
+    test(`at 560px the rail tooltip is visible inside the drawer on ${mode}`, async ({ page }) => {
+      await open(page, "", 560);
+      await page.getByRole("button", { name: /Toggle sidebar/ }).click();
+      const drawer = page.locator(".drawer").first();
+      await expect(drawer).toBeVisible();
+      const threads = drawer.getByRole("button", { name: /^Threads/ });
+      if (mode === "hover") await threads.hover();
+      else await threads.focus();
+      await page.waitForTimeout(200);
+      const geometry = await page.evaluate(() => {
+        const bubble = document.querySelector<HTMLElement>(".drawer .desktop-tooltip.is-right .desktop-tooltip-content")!;
+        const drawerEl = document.querySelector<HTMLElement>(".drawer")!;
+        const b = bubble.getBoundingClientRect();
+        const d = drawerEl.getBoundingClientRect();
+        return { opacity: getComputedStyle(bubble).opacity, b: [b.left, b.top, b.right, b.bottom], d: [d.left, d.top, d.right, d.bottom], vw: window.innerWidth, vh: window.innerHeight };
+      });
+      expect(geometry.opacity, `bubble visible on ${mode}`).toBe("1");
+      const [bl, bt, br, bb] = geometry.b;
+      const [dl, dt, dr, db] = geometry.d;
+      expect(bl >= dl && br <= dr && bt >= dt && bb <= db, `bubble inside the drawer on ${mode}: ${JSON.stringify(geometry)}`).toBe(true);
+      expect(br <= geometry.vw && bb <= geometry.vh).toBe(true);
+    });
+  }
+
+  test("with the Settings sheet open ⌘W closes no tab and hides nothing; closing the sheet makes it work again", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.getByRole("button", { name: /^Settings/ }).first().click();
+    await expect(page.getByRole("dialog", { name: /Settings/ }).first()).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("tab")).toHaveCount(2);
+    expect(await hideCalls(page)).toBe(0);
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: /Settings/ }).first()).toBeHidden();
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("tab")).toHaveCount(1);
+  });
+});

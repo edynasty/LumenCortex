@@ -240,10 +240,18 @@ export function visualApp(projectOpen: boolean): AppAPI {
   let open = projectOpen;
   return {
     ...visualAppStub(),
+    // ⌘W with no tab to close asks the window to hide; tests read the count to see the call happened.
+    HideWindow: async () => { (window as unknown as { __lcxHideWindowCalls: number }).__lcxHideWindowCalls = ((window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0) + 1; },
     PickWorkspace: async () => { open = true; return state(open); },
     // A recent entry under a removed folder is reported missing, so the greyed row can be seen.
     MissingDirectories: async (paths) => paths.filter((path) => path.includes("/Archive/")),
-    OpenWorkspace: async () => { open = true; return state(open); },
+    // Counted so a test can see whether a project switch was performed or cancelled.
+    OpenWorkspace: async () => {
+      open = true;
+      const w = window as unknown as { __lcxOpenWorkspaceCalls?: number };
+      w.__lcxOpenWorkspaceCalls = (w.__lcxOpenWorkspaceCalls ?? 0) + 1;
+      return state(open);
+    },
     GetState: async () => state(open),
     ListSessions: async (limit, offset) => sessions.slice(offset, offset + limit),
     GetSession: async (id) => find(id),

@@ -9,6 +9,7 @@ import { useLSPController } from "./app/hooks/useLSPController";
 import { useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
 import { useSessionRuntimeState } from "./app/hooks/useSessionRuntimeState";
+import { useProjectSwitch } from "./app/hooks/useProjectSwitch";
 import { useComposerDraft } from "./app/hooks/useComposerDraft";
 import { closeSessionTabs, useWorkbenchRoute } from "./app/hooks/useWorkbenchRoute";
 import { useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
@@ -49,6 +50,21 @@ export default function App() {
     pickWorkspace: pickWorkspaceState,
     openWorkspace: openWorkspaceState,
   } = useWorkspaceController({ setError });
+  // The switch resets the project's per-window state; a running thread asks first (useProjectSwitch).
+  const projectSwitch = useProjectSwitch({
+    activeRuns: state.activeRuns.length,
+    pick: pickWorkspaceState,
+    open: openWorkspaceState,
+    onSwitched: () => {
+      resetModelChoice();
+      resetSessionRuntime();
+      clearContextPaths();
+      setRuntimeKind("local");
+      clearEvents();
+      setInspectorOpen(false);
+      setSidebarDrawerOpen(false);
+    },
+  });
   const { route, setRoute, selectedSessionId: selected, workbenchState } = useWorkbenchRoute({ workspace: state.workspace, sessions: state.sessions });
   const [goal, setGoal] = useComposerDraft(selected);
 
@@ -200,24 +216,6 @@ export default function App() {
     resetSessionRuntime,
   });
 
-  function afterWorkspaceChanged() {
-    resetModelChoice();
-    resetSessionRuntime();
-    clearContextPaths();
-    setRuntimeKind("local");
-    clearEvents();
-    setInspectorOpen(false);
-    setSidebarDrawerOpen(false);
-  }
-
-  async function pickWorkspace() {
-    if (await pickWorkspaceState()) afterWorkspaceChanged();
-  }
-
-  async function openWorkspace(path: string) {
-    if (await openWorkspaceState(path)) afterWorkspaceChanged();
-  }
-
   function newTask() {
     resetModelChoice();
     setRoute({ kind: "new-task" });
@@ -298,8 +296,9 @@ export default function App() {
       onWorktreeCleanupTargetChange={setWorktreeCleanupTarget}
       onWorktreeCleanupCompleted={(deletedSessionIds) => void completeWorktreeCleanup(deletedSessionIds)}
       onNewTask={newTask}
-      onPickWorkspace={pickWorkspace}
-      onOpenWorkspace={openWorkspace}
+      onPickWorkspace={projectSwitch.pickWorkspace}
+      onOpenWorkspace={projectSwitch.openWorkspace}
+      projectSwitch={projectSwitch.confirm}
       onRenameSession={(sessionId, title) => void updateSessionUI(sessionId, { title })}
       onPinSession={(sessionId, pinned) => void updateSessionUI(sessionId, { pinned })}
       onArchiveSession={(sessionId, archived) => void updateSessionUI(sessionId, { archived })}

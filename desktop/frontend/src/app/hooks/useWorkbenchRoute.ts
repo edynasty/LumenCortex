@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { activeTab, currentPosition, findTab } from "../../workbench/store/reducer";
 import { useWorkbenchState, workbench } from "../../workbench/store/store";
-import type { WorkbenchState } from "../../workbench/store/types";
+import type { ResourceRef, WorkbenchState } from "../../workbench/store/types";
 import type { Session } from "../../types";
 import { knownRef, routeTarget, tabRoute } from "../route-tabs";
 import { routeSessionId, type WorkspaceRoute } from "../workspace-route";
@@ -54,6 +54,14 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
   }, [workspace]);
 
   return { route, setRoute, selectedSessionId: routeSessionId(route), workbenchState };
+}
+
+/**
+ * Which closed tabs may come back: a thread deleted since it was closed does not. The tab strip and the
+ * reopen shortcut both use this rule.
+ */
+export function reopenValid(sessionIds: ReadonlySet<string>): (ref: ResourceRef) => boolean {
+  return (ref) => ref.kind !== "session" || sessionIds.has(ref.key);
 }
 
 /** Removed threads: a deleted thread leaves no tab behind; an archived one is closed, so it can be reopened. */

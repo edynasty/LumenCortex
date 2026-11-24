@@ -81,8 +81,8 @@ Go/Core owns execution state.
 
 Only transient presentation state:
 
-- selected thread,
-- current workspace view,
+- open tabs, the active tab and each tab's history (the workbench store, section 7); the selected
+  thread and the current workspace view are derived from the active tab,
 - sidebar open/closed,
 - inspector open/tab,
 - form drafts,
@@ -201,6 +201,19 @@ Use:
 
 A global frontend store should only be introduced when multiple independent views need coordinated transient state that cannot be expressed cleanly through current ownership.
 
+That condition is met by tabs: the tab strip, the toolbar's Back/Forward, the rail, the command
+palette, the native menu and the key handler all read and change the same open-tab state. It lives
+in one module-level store, `frontend/src/workbench/store` (a pure reducer with checked invariants,
+`useSyncExternalStore`, no added dependency). Its rules:
+
+- It holds presentation state only: which resources have tabs, in what order, which is active, each
+  tab's position history, and recently closed tabs. A resource is an opaque `{ kind, key }`; the
+  store knows nothing about threads, Core or the bridge (an architecture test enforces the imports).
+- It is saved per project in `localStorage` (`lcx-workbench:v1:<project>`), size-capped and strictly
+  validated on read; it never contains messages, file contents, drafts or credentials.
+- It is not a second source of truth for anything Core owns: a tab that names a thread Core no
+  longer has is dropped on restore or shown as unavailable.
+
 ## 8. Navigation model
 
 Current:
@@ -221,6 +234,15 @@ WorkspaceRoute
 This does not require React Router immediately.
 
 It does require an explicit discriminated navigation state before Review and Extensions are added.
+
+Implemented as `WorkspaceRoute` (`frontend/src/app/workspace-route.ts`). Since tabs, the route is
+not stored on its own: it is derived from the workbench store's active tab, and setting a route
+opens or focuses the tab that shows it (`frontend/src/app/route-tabs.ts`,
+`frontend/src/app/hooks/useWorkbenchRoute.ts`). Code that reads or sets the route is unchanged.
+
+Key handling follows the same shape: one listener resolves keys against a table of bindings with
+context conditions (`frontend/src/workbench/commands`), and every command — from a key, the native
+menu or the palette — runs through one function.
 
 ## 9. Event model
 

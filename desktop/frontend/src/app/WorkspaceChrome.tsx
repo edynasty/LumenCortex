@@ -1,4 +1,6 @@
-import { lazy, Suspense, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from "react";
+import { sessionRuntime } from "../lib/session-runtime";
+import type { ShellActions } from "../components/app-shell/AppShell";
 import { AppShell } from "../components/app-shell/AppShell";
 import { Rail } from "../components/app-shell/Rail";
 import { WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
@@ -49,8 +51,7 @@ type Props = {
   missingProjects: string[];
   onRemoveRecentProject: (path: string) => void;
   selectedSessionId: string;
-  attention: number;
-  worktrees: number;
+  shell: MutableRefObject<ShellActions | null>;
   /** Core's plugins, for the rail's pinned entries. */
   plugins: PluginInfo[];
   health?: Health;
@@ -123,6 +124,8 @@ export function WorkspaceChrome(props: Props) {
   const tab = activeTab(workbenchState);
   const page = routePage(route);
   const inspectorAvailable = route.kind === "thread" || route.kind === "new-task";
+  const attention = props.groups.find((group) => group.key === "attention")?.sessions.length ?? 0;
+  const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
   const closeDrawer = () => props.onSidebarDrawerOpenChange(false);
   const announcement = useRunAnnouncement(props.groups);
 
@@ -157,11 +160,16 @@ export function WorkspaceChrome(props: Props) {
     <Rail
       page={page}
       settingsOpen={props.settingsOpen}
-      attention={props.attention}
-      worktrees={props.worktrees}
+      attention={attention}
+      worktrees={worktrees}
       plugins={props.plugins}
       labels={labels}
       onNavigate={(next) => {
+        // The current page's own button folds the sidebar, as the rail's second click does in most apps.
+        if (next === page && !props.settingsOpen) {
+          props.shell.current?.toggleSidebar();
+          return;
+        }
         closeDrawer();
         props.onNavigate(next);
       }}
@@ -262,6 +270,7 @@ export function WorkspaceChrome(props: Props) {
 
   return (
     <AppShell
+      actionsRef={props.shell}
       tabs={
         <WorkspaceTabs
           state={workbenchState}
