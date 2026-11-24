@@ -79,12 +79,16 @@ P1 与 P2 不依赖任何 Core 变更，可以立即开始。Core 的三条轨�
 
 **入口条件**：`OD-09`、`OD-11`、`OD-14` 已决定（或按 [LC_DESKTOP_OPEN_DECISIONS.md](LC_DESKTOP_OPEN_DECISIONS.md) 记录的默认值执行）。
 
-**范围**：只有 Agents 模式；一个 Tab 组；不显示模式切换控件。数据模型按完整设计实现（含模式与多组），界面只暴露本阶段的部分。
+**范围**：只有 Agents 模式；一个 Tab 组；不显示模式切换控件。
+
+**数据模型按阶段增量实现，而不是一次建全。** P1 的工作台状态是 `AR-03` 的单组、单模式子集：`{ tabs, activeTabId, mru, closed }`，Tab 为 `{ id, ref, pinned, history, cursor }`。`groups`（P2）、`preview` / `codeHistory` / `mode` / `layouts`（P4）在用到它们的阶段加入，持久化版本号随之递增并带一次迁移（旧形状是新形状的严格子集）。理由：仓库规范禁止为将来预留未使用的抽象（Desktop `AGENTS.md`："remove abandoned scaffolding"）；没有界面使用的状态无法被验收。相应地，`G-05`（布局按项目 × 按模式保存）推迟到 P4，P1 沿用现有的全局布局偏好。
+
+**P1 中页面的过渡形态。** 现有的五个页面在 P1 都成为 Tab：对话、新对话（固定的首位 Tab，即现有的新建任务页；P2 扩充为首页）、上下文、源代码管理、Agent、插件。源代码管理在 IDE 模式出现（P4）之前留在 Agents 模式；活动栏在 P1 保持现有的五个页面入口，其含义变为"聚焦该页面最近使用的 Tab"。
 
 | # | 工作项 | 交付物 | 对应 |
 |---|---|---|---|
-| P1-1 | 工作台 Store | `workbench/store`：状态类型、Reducer、不变量、选择器、`useSyncExternalStore` 钩子；单元测试覆盖 I1–I11 | `AR-03`、`G-24`–`G-27` |
-| P1-2 | 持久化与恢复 | 按项目保存；容量上限；恢复时校验资源；从 `lcx-layout` 一次性迁移 | `AR-03`、`G-30`、`G-05` |
+| P1-1 | 工作台 Store | `workbench/store`：状态类型、Reducer、不变量、选择器、`useSyncExternalStore` 钩子；单元测试覆盖本阶段子集的全部不变量，含一个随机动作序列测试 | `AR-03`、`G-24`–`G-27` |
+| P1-2 | 持久化与恢复 | 按项目保存；容量上限；恢复时校验资源 | `AR-03`、`G-30` |
 | P1-3 | 命令与键位 | 命令注册表、带上下文的键位表、单一 `keydown` 监听器；现有两处监听器并入 | `AR-04`、`G-32` |
 | P1-4 | 资源种类 | `home`、`session`、`review`、`page`、`settings` 的描述符；现有页面接入 | 交互规格 §6.2、§2.3 |
 | P1-5 | Tab 条 | `TabStrip`、`TabItem`、溢出菜单、上下文菜单、键盘模型、固定、最近关闭 | 交互规格 §6；`G-24`、`G-25` |
