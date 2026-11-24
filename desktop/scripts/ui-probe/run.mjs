@@ -18,7 +18,7 @@ const appBundle = resolve(flag("--app") ?? join(repo, "build/probe/LumenCortex D
 const keep = has("--keep");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const runDir = resolve(flag("--out") ?? `/tmp/lcx-ui-probe/${stamp}`);
-const dirs = { home: join(runDir, "home"), project: join(runDir, "project"), probe: join(runDir, "probe"), artifacts: join(runDir, "artifacts") };
+const dirs = { home: join(runDir, "home"), project: join(runDir, "project"), project2: join(runDir, "project2"), probe: join(runDir, "probe"), artifacts: join(runDir, "artifacts") };
 const started = Date.now();
 const log = (...m) => console.error(`[probe ${((Date.now() - started) / 1000).toFixed(1)}s]`, ...m);
 
@@ -30,25 +30,25 @@ function sh(cmd, argv, opts = {}) {
   return execFileSync(cmd, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }).trim();
 }
 
-function setupProject() {
-  mkdirSync(join(dirs.project, "src/lib"), { recursive: true });
-  mkdirSync(join(dirs.project, "docs"), { recursive: true });
+function setupProject(root = dirs.project, label = "fixture") {
+  mkdirSync(join(root, "src/lib"), { recursive: true });
+  mkdirSync(join(root, "docs"), { recursive: true });
   const files = {
     "README.md": "# Fixture project\n\nDeterministic content for the UI probe.\n",
     "src/app.ts": "export const app = () => 'probe';\n",
     "src/lib/util.ts": "export const add = (a: number, b: number) => a + b;\n",
     "docs/notes.md": "Notes for the probe fixture.\n",
   };
-  for (const [name, body] of Object.entries(files)) writeFileSync(join(dirs.project, name), body);
-  const git = (...a) => sh("git", ["-C", dirs.project, ...a]);
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(root, name), body);
+  const git = (...a) => sh("git", ["-C", root, ...a]);
   git("init", "-q", "-b", "main");
   git("config", "user.email", "probe@example.invalid");
   git("config", "user.name", "UI Probe");
   git("add", ".");
-  git("commit", "-q", "-m", "fixture");
-  writeFileSync(join(dirs.project, "src/app.ts"), "export const app = () => 'probe changed';\n");
-  writeFileSync(join(dirs.project, "scratch.txt"), "untracked\n");
-  return realpathSafe(dirs.project);
+  git("commit", "-q", "-m", label);
+  writeFileSync(join(root, "src/app.ts"), "export const app = () => 'probe changed';\n");
+  writeFileSync(join(root, "scratch.txt"), "untracked\n");
+  return realpathSafe(root);
 }
 
 function realpathSafe(p) {
@@ -84,6 +84,20 @@ function findAppPid(launchedAt) {
   return null;
 }
 
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+// The app exiting on its own (a crash or a quit) ends the run: nothing after that point is evidence.
+function assertAppRunning(context) {
+  if (cleanup.appPid && !alive(cleanup.appPid)) {
+    const stderr = existsSync(join(dirs.artifacts, "app.stderr"))
+      ? readFileSync(join(dirs.artifacts, "app.stderr"), "utf8").split("\n").slice(-40).join("\n")
+      : "(no stderr)";
+    throw new Error(`the app exited on its own (pid ${cleanup.appPid}) ${context}\n--- last 40 lines of app.stderr ---\n${stderr}`);
+  }
+}
+
 function stopPid(pid) {
   if (!pid) return;
   try { process.kill(pid, "SIGTERM"); } catch { return; }
@@ -93,6 +107,19 @@ function stopPid(pid) {
     spawnSync("/bin/sleep", ["0.2"]);
   }
   try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+}
+
+// Quits the app the runner started: SIGTERM, wait up to 5 s for it to exit, then SIGKILL.
+async function stopApp() {
+  const pid = cleanup.appPid;
+  if (!pid) return;
+  try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+  const until = Date.now() + 5000;
+  while (Date.now() < until && alive(pid)) await new Promise((r) => setTimeout(r, 200));
+  if (alive(pid)) {
+    try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  }
+  cleanup.appPid = null;
 }
 
 // Scripts are dropped into inbox/ and their results read from outbox/. A script that runs before the
@@ -181,13 +208,14 @@ function screenshot(name) {
 }
 
 function directives(text) {
-  const out = { screenshot: null, timeout: 15000, reload: false };
+  const out = { screenshot: null, timeout: 15000, reload: false, restart: false };
   for (const line of text.split("\n")) {
     const m = line.match(/^\/\/\s*@(\w+)\s*(.*)$/);
     if (!m) continue;
     if (m[1] === "screenshot") out.screenshot = m[2].trim();
     if (m[1] === "timeout") out.timeout = Number(m[2]);
     if (m[1] === "reload") out.reload = true;
+    if (m[1] === "restart") out.restart = true;
   }
   return out;
 }
@@ -204,8 +232,10 @@ async function main() {
   if (compiled.status === 0) cleanup.windowTool = tool;
   else report.windowToolError = (compiled.stderr || "").split("\n").slice(0, 3).join(" ");
 
-  const projectPath = setupProject();
+  const projectPath = setupProject(dirs.project, "fixture");
+  const project2Path = setupProject(dirs.project2, "fixture 2");
   report.projectPath = projectPath;
+  report.project2Path = project2Path;
 
   const fake = await startFakeModel({ logFile: join(dirs.artifacts, "fake-model.log") });
   cleanup.fake = fake;
@@ -216,32 +246,40 @@ async function main() {
   report.bundleVersion = JSON.parse(bundleVersion);
   report.macos = sh("/usr/bin/sw_vers", ["-productVersion"]);
 
-  const launchedAt = Date.now();
-  sh("/usr/bin/open", [
-    "-g", "-n", "-a", appBundle,
-    "--env", `HOME=${dirs.home}`,
-    "--env", `CFFIXED_USER_HOME=${dirs.home}`,
-    "--env", `XDG_CONFIG_HOME=${join(dirs.home, ".config")}`,
-    "--env", `LCX_UI_PROBE_DIR=${dirs.probe}`,
-    "--env", "LCX_PROBE_API_KEY=probe-only-not-a-secret",
-    "--stdout", join(dirs.artifacts, "app.stdout"),
-    "--stderr", join(dirs.artifacts, "app.stderr"),
-  ]);
-  log("launched", basename(appBundle));
-  cleanup.appPid = null;
-  for (let i = 0; i < 60 && !cleanup.appPid; i++) {
-    cleanup.appPid = findAppPid(launchedAt);
-    if (!cleanup.appPid) await new Promise((r) => setTimeout(r, 250));
+  // Launches the bundle with the isolated environment and waits until it renders. Used for the first
+  // start and again after every @restart, always with the same home, projects and probe directory.
+  async function launchApp(label) {
+    const launchedAt = Date.now();
+    sh("/usr/bin/open", [
+      "-g", "-n", "-a", appBundle,
+      "--env", `HOME=${dirs.home}`,
+      "--env", `CFFIXED_USER_HOME=${dirs.home}`,
+      "--env", `XDG_CONFIG_HOME=${join(dirs.home, ".config")}`,
+      "--env", `LCX_UI_PROBE_DIR=${dirs.probe}`,
+      "--env", "LCX_PROBE_API_KEY=probe-only-not-a-secret",
+      "--stdout", join(dirs.artifacts, "app.stdout"),
+      "--stderr", join(dirs.artifacts, "app.stderr"),
+    ]);
+    log(label, basename(appBundle));
+    let pid = null;
+    for (let i = 0; i < 60 && !pid; i++) {
+      pid = findAppPid(launchedAt);
+      if (!pid) await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!pid) throw new Error("could not find the launched app's PID");
+    cleanup.appPid = pid;
+    cleanup.app = pid;
+    await waitReady();
+    await runScript(prelude(), 5000);
+    // Keep the window on top (it is never activated) and anchored, then require real rendering.
+    await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
+    await anchorWindow();
+    await renderingGate();
+    return pid;
   }
-  if (!cleanup.appPid) throw new Error("could not find the launched app's PID");
-  report.appPid = cleanup.appPid;
-  cleanup.app = cleanup.appPid;
-  await waitReady();
-  await runScript(prelude(), 5000);
-  // Keep the window on top (it is never activated) and anchored, then require real rendering.
-  await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
-  await anchorWindow();
-  await renderingGate();
+
+  report.appPid = await launchApp("launched");
+  report.restarts = [];
   log("ready", `pid ${cleanup.appPid}`, "rendering ok");
 
   const steps = readdirSync(scenarioDir).filter((f) => /^\d+-.*\.js$/.test(f)).sort();
@@ -249,10 +287,11 @@ async function main() {
     const raw = readFileSync(join(scenarioDir, file), "utf8");
     const dir = directives(raw);
     const id = file.replace(/\.js$/, "");
-    const body = raw.replaceAll("__PROJECT__", JSON.stringify(projectPath));
+    const body = raw.replaceAll("__PROJECT2__", JSON.stringify(project2Path)).replaceAll("__PROJECT__", JSON.stringify(projectPath));
     const t0 = Date.now();
     const entry = { id, ok: false, durationMs: 0, value: null, screenshot: null };
     try {
+      assertAppRunning(`before ${id}`);
       const answer = await runScript(body, dir.timeout);
       entry.durationMs = Date.now() - t0;
       if (!answer.ok) throw new Error(answer.error);
@@ -261,7 +300,17 @@ async function main() {
         throw new Error("step returned pass: false");
       }
       entry.ok = true;
+      assertAppRunning(`during ${id}`);
       if (dir.screenshot) entry.screenshot = screenshot(`${id.split("-")[0]}-${dir.screenshot}`);
+      if (dir.restart) {
+        const from = cleanup.appPid;
+        const t0r = Date.now();
+        await stopApp();
+        const pid = await launchApp("restarted");
+        const restart = { fromPid: from, toPid: pid, seconds: (Date.now() - t0r) / 1000, afterStep: id };
+        report.restarts.push(restart);
+        log("restart", `pid ${from} -> ${pid}`, `${restart.seconds.toFixed(1)}s`);
+      }
       if (dir.reload) {
         await waitReady();
         await runScript(prelude(), 5000);
