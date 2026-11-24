@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
 import type {
   Message,
@@ -11,6 +11,9 @@ import type {
 
 const MESSAGE_PAGE_SIZE = 100;
 const MAX_LOADED_MESSAGES = 500;
+const NO_MESSAGES: Message[] = [];
+const NO_SUBAGENTS: SubagentNode[] = [];
+const NO_CHECKPOINTS: SessionCheckpoint[] = [];
 
 function mergeMessages(current: Message[], incoming: Message[]): Message[] {
   const bySeq = new Map<number, Message>();
@@ -36,14 +39,23 @@ export function useSessionRuntimeState({
   const [workflowSummary, setWorkflowSummary] = useState<WorkflowSummary | null>(null);
   const [subagents, setSubagents] = useState<SubagentNode[]>([]);
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
+  // The session the loaded data belongs to: until it matches the selection, the previous thread's
+  // data is not shown, so a tab switch never flashes another thread's messages.
+  const [dataSessionId, setDataSessionId] = useState("");
+  // Async reads check the selection they were made for before writing: a tab switch may land first.
+  const selectedRef = useRef(selectedSessionId);
+  selectedRef.current = selectedSessionId;
 
   useEffect(() => {
+    // A request still in flight for the previous thread must not leave the new one looking busy.
+    setLoadingOlder(false);
     if (!selectedSessionId) {
       setMessages([]);
       setAtLatest(true);
       setWorkflowSummary(null);
       setSubagents([]);
       setCheckpoints([]);
+      setDataSessionId("");
       return;
     }
 
@@ -60,6 +72,7 @@ export function useSessionRuntimeState({
       setWorkflowSummary(summary);
       setSubagents(nextSubagents);
       setCheckpoints(nextCheckpoints);
+      setDataSessionId(selectedSessionId);
     }).catch(() => undefined);
 
     return () => {
@@ -89,12 +102,13 @@ export function useSessionRuntimeState({
       bridge.subagentTree(sessionId),
       bridge.sessionCheckpoints(sessionId, 20),
     ]);
-    if (sessionId === selectedSessionId) {
+    if (selectedRef.current === sessionId) {
       setMessages(page.messages);
       setAtLatest(true);
       setWorkflowSummary(summary);
       setSubagents(nextSubagents);
       setCheckpoints(nextCheckpoints);
+      setDataSessionId(sessionId);
     }
     setWorkspaceState((current) => ({
       ...current,
@@ -103,13 +117,15 @@ export function useSessionRuntimeState({
   }, [selectedSessionId, setWorkspaceState]);
 
   const loadOlder = useCallback(async () => {
-    if (!selectedSessionId || loadingOlder || messages.length === 0) return;
+    if (!selectedSessionId || loadingOlder || messages.length === 0 || dataSessionId !== selectedSessionId) return;
     const before = messages[0].seq;
     if (before <= 0) return;
 
     setLoadingOlder(true);
     try {
       const page = await bridge.messagePage(selectedSessionId, before, MESSAGE_PAGE_SIZE);
+      if (selectedRef.current !== selectedSessionId) return;
+      setDataSessionId(selectedSessionId);
       setMessages((current) => {
         const merged = mergeMessages(page.messages, current);
         if (merged.length > MAX_LOADED_MESSAGES) {
@@ -119,28 +135,32 @@ export function useSessionRuntimeState({
         return merged;
       });
     } catch (err) {
-      setError(String(err));
+      if (selectedRef.current === selectedSessionId) setError(String(err));
     } finally {
-      setLoadingOlder(false);
+      if (selectedRef.current === selectedSessionId) setLoadingOlder(false);
     }
-  }, [loadingOlder, messages, selectedSessionId, setError]);
+  }, [dataSessionId, loadingOlder, messages, selectedSessionId, setError]);
 
   const jumpToLatest = useCallback(async () => {
     if (!selectedSessionId) return;
     setLoadingOlder(true);
     try {
       const page = await bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE);
+      if (selectedRef.current !== selectedSessionId) return;
       setMessages(page.messages);
       setAtLatest(true);
+      setDataSessionId(selectedSessionId);
     } catch (err) {
-      setError(String(err));
+      if (selectedRef.current === selectedSessionId) setError(String(err));
     } finally {
-      setLoadingOlder(false);
+      if (selectedRef.current === selectedSessionId) setLoadingOlder(false);
     }
   }, [selectedSessionId, setError]);
 
   const handleRuntimeEvent = useCallback((event: RuntimeEvent) => {
-    if (!selectedSessionId || event.sessionId !== selectedSessionId) return;
+    // Data still held from the previous thread must not be merged with this thread's events.
+    const stale = dataSessionId !== "" && dataSessionId !== selectedSessionId;
+    if (!selectedSessionId || event.sessionId !== selectedSessionId || stale) return;
 
     if (
       event.type === "subagent.spawned" ||
@@ -176,15 +196,16 @@ export function useSessionRuntimeState({
         setWorkflowSummary(summary);
       }).catch(() => undefined);
     }
-  }, [atLatest, selectedSessionId]);
+  }, [atLatest, dataSessionId, selectedSessionId]);
 
+  const shown = dataSessionId === selectedSessionId;
   return {
-    messages,
-    atLatest,
+    messages: shown ? messages : NO_MESSAGES,
+    atLatest: shown ? atLatest : true,
     loadingOlder,
-    workflowSummary,
-    subagents,
-    checkpoints,
+    workflowSummary: shown ? workflowSummary : null,
+    subagents: shown ? subagents : NO_SUBAGENTS,
+    checkpoints: shown ? checkpoints : NO_CHECKPOINTS,
     refreshCurrent,
     loadOlder,
     jumpToLatest,

@@ -249,6 +249,22 @@ describe("reopen", () => {
     expect(reduce(after, { type: "reopen" })).toBe(after);
   });
 
+  it("discards entries that the valid predicate rejects, even when nothing is reopened", () => {
+    const before = run({ type: "open", ref: A }, { type: "open", ref: B }, { type: "close", tabId: "t2" }, { type: "close", tabId: "t3" });
+    const after = reduce(before, { type: "reopen", valid: () => false });
+    expect(checkInvariants(after)).toEqual([]);
+    expect(after.closed.map((entry) => entry.tab.ref.key)).toEqual([]);
+    expect(keys(after)).toEqual([""]);
+    expect(reduce(after, { type: "reopen", valid: () => false })).toBe(after);
+  });
+
+  it("reopens the most recent entry that the valid predicate accepts", () => {
+    const before = run({ type: "open", ref: A }, { type: "open", ref: B }, { type: "close", tabId: "t2" }, { type: "close", tabId: "t3" });
+    const after = apply(before, { type: "reopen", valid: (ref) => ref.key !== "b" });
+    expect(keys(after)).toEqual(["", "a"]);
+    expect(after.closed).toEqual([]);
+  });
+
   it("clamps the restored position behind pinned tabs", () => {
     const state = run(
       { type: "open", ref: A },

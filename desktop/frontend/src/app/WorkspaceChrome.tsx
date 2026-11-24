@@ -24,6 +24,10 @@ import type {
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import { pickerPlaceholder, type ConfiguredModelOption } from "./model-selection";
 import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { WorkspaceTabs } from "./WorkspaceTabs";
+import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
+import { workbench } from "../workbench/store/store";
+import type { WorkbenchState } from "../workbench/store/types";
 
 type Policy = "read-only" | "workspace" | "full";
 
@@ -110,10 +114,13 @@ type Props = {
   onCleanupWorktree: () => void;
   onCancelAgent: () => void;
   onStartAgent: () => void;
+  workbenchState: WorkbenchState;
+  sessions: Session[];
 };
 
 export function WorkspaceChrome(props: Props) {
-  const { route, current, labels, configuredModels } = props;
+  const { route, current, labels, configuredModels, workbenchState } = props;
+  const tab = activeTab(workbenchState);
   const page = routePage(route);
   const inspectorAvailable = route.kind === "thread" || route.kind === "new-task";
   const closeDrawer = () => props.onSidebarDrawerOpenChange(false);
@@ -255,6 +262,18 @@ export function WorkspaceChrome(props: Props) {
 
   return (
     <AppShell
+      tabs={
+        <WorkspaceTabs
+          state={workbenchState}
+          groups={props.groups}
+          sessions={props.sessions}
+          selectedSessionId={props.selectedSessionId}
+          running={props.running}
+          workspace={props.workspace}
+          labels={labels}
+        />
+      }
+      panelLabelledBy={`tab-${workbenchState.activeTabId}`}
       overlays={props.overlays}
       announcement={announcement}
       labels={labels}
@@ -303,6 +322,10 @@ export function WorkspaceChrome(props: Props) {
           onOpenPalette={props.onOpenPalette}
           onToggleInspector={() => props.onInspectorOpenChange(!props.inspectorOpen)}
           onToggleTerminal={() => setTerminalOpen(!terminalOpen)}
+          canGoBack={canGoBack(tab)}
+          canGoForward={canGoForward(tab)}
+          onBack={() => workbench.dispatch({ type: "back" })}
+          onForward={() => workbench.dispatch({ type: "forward" })}
         />
       )}
     >

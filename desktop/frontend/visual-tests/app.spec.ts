@@ -8,6 +8,7 @@
  *
  * Geometry is measured with reduced motion so transitions cannot race the measurement.
  */
+import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const WIDTHS = [1568, 1440, 1180, 820, 560] as const;
@@ -33,7 +34,7 @@ async function openThread(page: Page, title: string) {
   const row = page.locator(".sidebar").getByText(title, { exact: true }).first();
   if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
   await row.click();
-  await expect(page.locator(".toolbar-title")).toContainText(title);
+  await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText(title);
 }
 
 /** Text cut off without an ellipsis: an overflow-hidden element whose own text is wider than its box. */
@@ -98,7 +99,7 @@ test.describe("window shell", () => {
     await nav(page).getByRole("button", { name: /^Source Control/ }).click();
     await expect(nav(page).getByRole("button", { name: /^Source Control/ })).toHaveAttribute("aria-current", "page");
     await nav(page).getByRole("button", { name: /^Threads/ }).click();
-    await expect(page.locator(".toolbar-title")).toContainText("Provider settings refactor");
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Provider settings refactor");
   });
 
   test("sidebar collapses, restores and resizes within bounds", async ({ page }) => {
@@ -367,7 +368,7 @@ test.describe("window shell", () => {
     expect(state.content).not.toContain("none");
     expect(state.overscroll).toBe("contain");
     // Titles are usually Chinese: no negative tracking (docs/frontend-development-standard.md).
-    const tracking = await page.evaluate(() => [".toolbar-title h1", ".task-intro h1"].map((selector) => {
+    const tracking = await page.evaluate(() => [".tab.is-active", ".task-intro h1"].map((selector) => {
       const el = document.querySelector(selector);
       return el ? parseFloat(getComputedStyle(el).letterSpacing) || 0 : null;
     }));
@@ -1207,7 +1208,7 @@ test.describe("OMP session import", () => {
     await expect(sheet.locator(".omp-preview-imported")).toContainText("This session was imported already");
     await sheet.getByRole("button", { name: "Open", exact: true }).click();
     await expect(sheet).toBeHidden();
-    await expect(page.locator(".toolbar-title")).toContainText("Migration notes");
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Migration notes");
     await expect(page.locator(".notice-line").filter({ hasText: "OMP notice" })).toBeVisible();
     await expect(page.locator(".notice-line").filter({ hasText: "History imported from another runtime" })).toBeVisible();
 
@@ -1219,7 +1220,7 @@ test.describe("OMP session import", () => {
     await sheet.getByRole("button", { name: "Import", exact: true }).click();
 
     await expect(sheet).toBeHidden();
-    await expect(page.locator(".toolbar-title")).toContainText("Fix the parser bug");
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Fix the parser bug");
     await expect(page.locator(".notice-line").filter({ hasText: "History imported from another runtime" })).toBeVisible();
   });
 
@@ -1241,7 +1242,7 @@ test.describe("plugins", () => {
   test("the Plugins page lists Core's plugins and runs their entry", async ({ page }) => {
     await open(page);
     await goToPage(page, /^Plugins/);
-    await expect(page.locator(".toolbar-title")).toContainText("Plugins");
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Plugins");
 
     const sidebar = page.locator(".sidebar");
     await expect(sidebar.getByRole("button", { name: /OMP session import/ })).toBeVisible();
@@ -1290,4 +1291,179 @@ test.describe("plugins", () => {
     await expect(sheet.getByText("darwin/arm64")).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Copy version info" })).toBeVisible();
   });
+});
+
+const TAB = (page: Page, title: RegExp) => page.getByRole("tab", { name: title });
+const activeTab = (page: Page) => page.locator('[role="tab"][aria-selected="true"]');
+
+async function openTabThread(page: Page, title: string) {
+  await openThread(page, title);
+  await expect(TAB(page, new RegExp(`^${title}`))).toHaveAttribute("aria-selected", "true");
+}
+
+test.describe("tabs", () => {
+  test("opening threads adds one tab each; re-opening a thread focuses its tab", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await openTabThread(page, "Session tags migration");
+    await openTabThread(page, "Migration notes");
+    await expect(page.getByRole("tab")).toHaveCount(4);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await expect(page.getByRole("tab")).toHaveCount(4);
+  });
+
+  test("closing the active tab focuses the most recently used one and keeps the thread listed", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await openTabThread(page, "Session tags migration");
+    await openTabThread(page, "Migration notes");
+    await TAB(page, /^Migration notes/).click();
+    await TAB(page, /^Migration notes/).focus();
+    await page.keyboard.press("Delete");
+    await expect(activeTab(page)).toHaveAccessibleName(/^Session tags migration/);
+    await expect(page.locator(".sidebar").getByText("Migration notes", { exact: true }).first()).toBeVisible();
+  });
+
+  test("Conversation, Changes, then Back and Forward move through the history with correct disabled states", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    const back = page.getByRole("button", { name: "Back" });
+    const forward = page.getByRole("button", { name: "Forward" });
+    await expect(back).toHaveAttribute("aria-disabled", "true");
+    await expect(forward).toHaveAttribute("aria-disabled", "true");
+
+    await page.getByRole("radio", { name: /Changes|变更/ }).click();
+    await expect(back).toHaveAttribute("aria-disabled", "false");
+    await expect(forward).toHaveAttribute("aria-disabled", "true");
+
+    await back.click();
+    await expect(page.getByRole("radio", { name: /Conversation|对话/ })).toHaveAttribute("aria-checked", "true");
+    await expect(forward).toHaveAttribute("aria-disabled", "false");
+
+    await forward.click();
+    await expect(page.getByRole("radio", { name: /Changes|变更/ })).toHaveAttribute("aria-checked", "true");
+    await expect(forward).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("pin, close others, close all and reopen behave on the tab's context menu", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await openTabThread(page, "Session tags migration");
+    await openTabThread(page, "Migration notes");
+
+    await TAB(page, /^Migration notes/).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pin tab" }).click();
+    await expect(TAB(page, /^Migration notes/).locator(".tab-pin")).toBeVisible();
+
+    await TAB(page, /^Session tags migration/).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Close other tabs" }).click();
+    await expect(page.getByRole("tab")).toHaveCount(3);
+    await expect(TAB(page, /^Migration notes/)).toBeVisible();
+    await expect(TAB(page, /^Session tags migration/)).toBeVisible();
+    await expect(page.getByRole("tab").first()).toHaveAccessibleName(/^New thread/);
+
+    await TAB(page, /^Session tags migration/).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Close all tabs" }).click();
+    await expect(page.getByRole("tab")).toHaveCount(2);
+    await expect(TAB(page, /^Migration notes/)).toBeVisible();
+
+    await TAB(page, /^Migration notes/).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Reopen closed tab" }).click();
+    await expect(page.getByRole("tab")).toHaveCount(3);
+  });
+
+  test("tabs and the active tab persist across a reload of the same project", async ({ page }) => {
+    await open(page, "tabs=keep");
+    await openTabThread(page, "Upgrade SQLite driver");
+    await openTabThread(page, "Session tags migration");
+    // Saves are debounced (300 ms); let the last change reach storage before the reload.
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.locator(".lc-window").waitFor();
+    await expect(page.getByRole("tab")).toHaveCount(3);
+    await expect(activeTab(page)).toHaveAccessibleName(/^Session tags migration/);
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`eight tabs fit the strip at every width in the ${theme} theme`, async ({ page }) => {
+      mkdirSync("/tmp/lc-redesign/shots", { recursive: true });
+      await open(page, `theme=${theme}`);
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await openTabThread(page, "Upgrade SQLite driver");
+      await openTabThread(page, "Session tags migration");
+      await openTabThread(page, "Migration notes");
+      for (const name of [/^Context/, /^Source Control/, /^Agents/, /^Plugins/]) {
+        await nav(page).getByRole("button", { name }).click();
+      }
+      await expect(page.getByRole("tab")).toHaveCount(8);
+
+      for (const width of [1440, 1180, 820, 560] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(150);
+        const metrics = await page.evaluate(() => {
+          const strip = document.querySelector<HTMLElement>(".tabstrip")!;
+          const list = document.querySelector<HTMLElement>(".tabstrip-list")!;
+          const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
+          const minWidth = parseFloat(getComputedStyle(tabs[1]).minWidth);
+          const active = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+          const listRect = list.getBoundingClientRect();
+          const activeRect = active.getBoundingClientRect();
+          const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tabstrip-h"));
+          return {
+            stripHeight: strip.getBoundingClientRect().height,
+            tokenHeight: token,
+            lineHeights: tabs.map((el) => el.getBoundingClientRect().top),
+            narrow: tabs.filter((el) => el.getBoundingClientRect().width + 0.5 < minWidth).length,
+            activeInside: activeRect.left >= listRect.left - 0.5 && activeRect.right <= listRect.right + 0.5,
+            listOverflows: list.scrollWidth > list.clientWidth,
+            allTabsButton: Boolean(document.querySelector('button[aria-label="All tabs"], button[aria-label="全部标签页"]')),
+            overflowsWidth: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          };
+        });
+        expect(metrics.stripHeight, `strip height at ${width}`).toBeCloseTo(metrics.tokenHeight, 0);
+        expect(new Set(metrics.lineHeights.map((top) => Math.round(top))).size, `one line at ${width}`).toBeLessThanOrEqual(2);
+        expect(metrics.narrow, `no tab narrower than min-width at ${width}`).toBe(0);
+        expect(metrics.activeInside, `active tab inside the strip at ${width}`).toBe(true);
+        expect(metrics.allTabsButton, `all-tabs button shown exactly when the list overflows, at ${width}`).toBe(metrics.listOverflows);
+        expect(metrics.overflowsWidth, `no horizontal page scroll at ${width}`).toBe(false);
+        await page.screenshot({ path: `/tmp/lc-redesign/shots/tabs-${theme}-${width}.png`, clip: { x: 0, y: 0, width, height: 120 } });
+      }
+    });
+  }
+});
+
+test.describe("tabs under increased contrast", () => {
+  for (const theme of ["light", "dark"] as const) {
+    test(`the active tab is marked without colour and its text holds 4.5:1 in the ${theme} theme`, async ({ page }) => {
+      await open(page, `theme=${theme}`);
+      await openTabThread(page, "Upgrade SQLite driver");
+      await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
+      await page.waitForTimeout(150);
+      const measured = await page.evaluate(() => {
+        const rgb = (value: string): [number, number, number] => {
+          const parts = value.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+          return [parts[0], parts[1], parts[2]];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a: [number, number, number], b: [number, number, number]) => {
+          const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+          return (x + 0.05) / (y + 0.05);
+        };
+        const pane = rgb(getComputedStyle(document.querySelector(".main-pane")!).backgroundColor);
+        const active = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+        const inactive = document.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!;
+        return {
+          activeShadow: getComputedStyle(active).boxShadow,
+          activeRatio: ratio(rgb(getComputedStyle(active.querySelector(".tab-title")!).color), pane),
+          inactiveRatio: ratio(rgb(getComputedStyle(inactive.querySelector(".tab-title")!).color), pane),
+        };
+      });
+      expect(measured.activeShadow, "the active tab has an outline that needs no colour").not.toBe("none");
+      expect(measured.activeRatio, "active tab text against the pane").toBeGreaterThanOrEqual(4.5);
+      expect(measured.inactiveRatio, "inactive tab text against the pane").toBeGreaterThanOrEqual(4.5);
+    });
+  }
 });

@@ -10,7 +10,10 @@ import type { InspectorTab } from "../components/inspector/inspector-types";
 import { installNativeMenu, menuOwnsKey } from "../lib/native-menu";
 import { onMenuCommand } from "../lib/bridge";
 import { errorRecoveryKind } from "./error-recovery";
-import type { WorkspacePage, WorkspaceRoute } from "./workspace-route";
+import { workbench } from "../workbench/store/store";
+import type { WorkbenchState } from "../workbench/store/types";
+import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { tabRoute } from "./route-tabs";
 
 /** Settings sheet state: `mounted` stays true after the first open so unsaved edits survive. */
 export type SettingsState = { open: boolean; pane: SettingsPane; mounted: boolean };
@@ -19,8 +22,7 @@ type Input = {
   route: WorkspaceRoute;
   current?: Session;
   selectedSessionId: string;
-  /** Ids of the loaded sessions: a deleted thread is not reopened. */
-  sessionIds: ReadonlySet<string>;
+  workbenchState: WorkbenchState;
   workspace: string;
   locale: Locale;
   labels: AppCopy;
@@ -42,6 +44,12 @@ type Input = {
   onInspectorOpenChange: (open: boolean) => void;
 };
 
+function pageDefaultRoute(page: WorkspacePage): WorkspaceRoute {
+  if (page === "threads") return { kind: "new-task" };
+  if (page === "scm") return { kind: "scm", checkout: "main" };
+  return { kind: page };
+}
+
 /**
  * Page navigation, the Settings sheet, the command palette's actions and the app shortcuts
  * (⌘K palette, ⌘, settings, ⌘N new thread, ⌘1–5 pages) and the error toast's recovery action.
@@ -56,27 +64,19 @@ export function useWorkspaceCommands(input: Input) {
   };
   const closeSettings = () => input.onSettingsChange({ ...settings, open: false });
 
-  // Each rail page reopens what it last showed: the Threads page its thread, Source Control its checkout.
-  const lastThread = useRef("");
-  if (input.selectedSessionId) lastThread.current = input.selectedSessionId;
-  if (lastThread.current && !input.sessionIds.has(lastThread.current)) lastThread.current = "";
-  const lastCheckout = useRef<"main" | string>("main");
-  if (route.kind === "scm") lastCheckout.current = route.checkout;
-  if (lastCheckout.current !== "main" && !input.sessionIds.has(lastCheckout.current)) lastCheckout.current = "main";
-
+  // A rail page focuses the most recently used tab that shows it, so each page reopens what it last
+  // showed (a thread, a checkout); without one, the page's default route opens in a tab.
   const navigate = (page: WorkspacePage) => {
     if (settings.open) closeSettings();
-    if (page === "threads") {
-      input.onSetRoute(lastThread.current ? { kind: "thread", sessionId: lastThread.current } : { kind: "new-task" });
-    } else if (page === "scm") {
-      input.onSetRoute({ kind: "scm", checkout: lastCheckout.current });
-    } else if (page === "agents") {
-      input.onSetRoute({ kind: "agents" });
-    } else if (page === "plugins") {
-      input.onSetRoute({ kind: "plugins" });
-    } else {
-      input.onSetRoute({ kind: "context" });
+    const { mru, tabs } = input.workbenchState;
+    for (const id of mru) {
+      const tab = tabs.find((item) => item.id === id);
+      if (tab && routePage(tabRoute(tab)) === page) {
+        workbench.dispatch({ type: "activate", tabId: tab.id });
+        return;
+      }
     }
+    input.onSetRoute(pageDefaultRoute(page));
   };
 
   const darkNow = typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";

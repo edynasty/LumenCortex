@@ -1,4 +1,4 @@
-import { useMemo, type FormEvent, type Ref } from "react";
+import type { FormEvent, Ref } from "react";
 import { Welcome } from "../components/app-shell/Welcome";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import type { OmpImportSheet } from "./hooks/useWorkspaceController";
@@ -23,6 +23,7 @@ import { WorkspaceRouteContent } from "./WorkspaceRouteContent";
 import { useWorkspacePages } from "./useWorkspacePages";
 import { useWorkspaceCommands, type SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
+import type { WorkbenchState } from "../workbench/store/types";
 
 type Props = {
   route: WorkspaceRoute;
@@ -83,6 +84,7 @@ type Props = {
   error: string;
   ompImport: OmpImportSheet;
   textareaRef: Ref<HTMLTextAreaElement>;
+  workbenchState: WorkbenchState;
   onSetRoute: (route: WorkspaceRoute) => void;
   onLayoutChange: (layout: LayoutPreference) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
@@ -138,11 +140,10 @@ type Props = {
 
 export function WorkspaceView(props: Props) {
   const { route, current, labels, workspace, groups, settings, error } = props;
-  const sessionIds = useMemo(() => new Set(props.sessions.map((session) => session.id)), [props.sessions]);
   // The Run pane is capped by the same agent the composer names (ADR-0009), so both agree.
   const selectedAgent = props.agents.selected;
 
-  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, sessionIds });
+  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands(props);
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages({
     ...props,
@@ -256,6 +257,8 @@ export function WorkspaceView(props: Props) {
       overlays={overlays}
       onSetRoute={props.onSetRoute}
       onNavigate={navigate}
+      workbenchState={props.workbenchState}
+      sessions={props.sessions}
       onLayoutChange={props.onLayoutChange}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onInspectorOpenChange={props.onInspectorOpenChange}

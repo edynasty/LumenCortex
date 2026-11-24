@@ -1,5 +1,5 @@
-/* Title and page actions in the toolbar's main segment (right of the rail + sidebar lead). */
-import { useState } from "react";
+/* Navigation, thread context and page actions in the toolbar's main segment (right of the rail + sidebar lead). */
+import { useState, type ReactNode } from "react";
 import type { WorkspaceRoute } from "../../app/workspace-route";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { sessionUI } from "../../lib/session-ui";
@@ -30,6 +30,10 @@ type Props = {
   onOpenPalette: () => void;
   onToggleInspector: () => void;
   onToggleTerminal: () => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onBack: () => void;
+  onForward: () => void;
 };
 
 function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: {
@@ -97,19 +101,17 @@ export function WorkspaceTopbar({
   onOpenPalette,
   onToggleInspector,
   onToggleTerminal,
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward,
 }: Props) {
   const { compact, narrow } = size;
   const threadRoute = (route.kind === "thread" || route.kind === "review") && current;
 
-  let title;
-  if (route.kind === "context") {
-    title = <h1>{labels.contextPage}</h1>;
-  } else if (route.kind === "scm") {
-    title = <h1>{labels.sourceControl}</h1>;
-  } else if (route.kind === "plugins") {
-    title = <h1>{labels.pluginsPage}</h1>;
-  } else if (threadRoute) {
-    const threadTitle = sessionUI(current).title;
+  // The tab carries the page or thread title; the toolbar adds only what the tab does not show.
+  let title: ReactNode = null;
+  if (threadRoute) {
     title = (
       <>
         {parent && (
@@ -120,7 +122,6 @@ export function WorkspaceTopbar({
             {!compact && <Icon name="expand" size={13} className="toolbar-crumb-sep" />}
           </>
         )}
-        <h1 title={threadTitle}>{threadTitle}</h1>
         {!compact && (
           <WorktreePill
             runtime={runtime}
@@ -133,8 +134,6 @@ export function WorkspaceTopbar({
         )}
       </>
     );
-  } else {
-    title = <h1 className="is-quiet">{labels.newTask}</h1>;
   }
 
   const startable = threadRoute && !running && (current.status === "created" || current.status === "interrupted");
@@ -142,6 +141,26 @@ export function WorkspaceTopbar({
 
   return (
     <div className="toolbar-main">
+      <div className="toolbar-nav no-drag">
+        <IconButton
+          icon={<Icon name="back" />}
+          label={labels.navBack}
+          aria-disabled={!canGoBack}
+          className={canGoBack ? "" : "is-inert"}
+          onClick={() => {
+            if (canGoBack) onBack();
+          }}
+        />
+        <IconButton
+          icon={<Icon name="forward" />}
+          label={labels.navForward}
+          aria-disabled={!canGoForward}
+          className={canGoForward ? "" : "is-inert"}
+          onClick={() => {
+            if (canGoForward) onForward();
+          }}
+        />
+      </div>
       <div className="toolbar-title">{title}</div>
       {threadRoute && (
         <div className="toolbar-actions no-drag">

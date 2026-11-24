@@ -22,7 +22,7 @@ const session = {
 
 function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions>[0]> = {}) {
   const setWorkspaceState = vi.fn();
-  const setRoute = vi.fn();
+  const closeSessionTabs = vi.fn();
   const setBusy = vi.fn();
   const setError = vi.fn();
   const setWorktreeCleanupTarget = vi.fn();
@@ -34,7 +34,7 @@ function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions
     busy: false,
     command: " git status --short ",
     setWorkspaceState,
-    setRoute,
+    closeSessionTabs,
     setBusy,
     setError,
     setWorktreeCleanupTarget,
@@ -47,7 +47,7 @@ function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions
     ...hook,
     spies: {
       setWorkspaceState,
-      setRoute,
+      closeSessionTabs,
       setBusy,
       setError,
       setWorktreeCleanupTarget,
@@ -89,9 +89,20 @@ describe("useSessionMaintenanceActions", () => {
     });
 
     expect(spies.setWorktreeCleanupTarget).toHaveBeenCalledWith(null);
-    expect(spies.setRoute).toHaveBeenCalledWith({ kind: "new-task" });
+    expect(spies.closeSessionTabs).toHaveBeenCalledWith(["parent-1", "session-1"], "deleted");
     expect(spies.resetSessionRuntime).toHaveBeenCalled();
     expect(spies.setWorkspaceState).toHaveBeenCalledWith(expect.objectContaining({ workspace: "/repo" }));
+  });
+
+  it("keeps the runtime of a thread that is not selected when it was deleted", async () => {
+    const { result, spies } = setup({ selectedSessionId: "session-2" });
+
+    await act(async () => {
+      await result.current.completeWorktreeCleanup(["session-1"]);
+    });
+
+    expect(spies.closeSessionTabs).toHaveBeenCalledWith(["session-1"], "deleted");
+    expect(spies.resetSessionRuntime).not.toHaveBeenCalled();
   });
 
   it("stays on the thread after its worktree was removed", async () => {
@@ -101,7 +112,7 @@ describe("useSessionMaintenanceActions", () => {
       await result.current.completeWorktreeCleanup([]);
     });
 
-    expect(spies.setRoute).not.toHaveBeenCalled();
+    expect(spies.closeSessionTabs).toHaveBeenCalledWith([], "deleted");
     expect(spies.resetSessionRuntime).not.toHaveBeenCalled();
     expect(spies.setWorkspaceState).toHaveBeenCalledWith(expect.objectContaining({ workspace: "/repo" }));
   });
@@ -114,7 +125,19 @@ describe("useSessionMaintenanceActions", () => {
       await result.current.updateSessionUI("session-1", { archived: true });
     });
 
-    expect(spies.setRoute).toHaveBeenCalledWith({ kind: "new-task" });
+    expect(spies.closeSessionTabs).toHaveBeenCalledWith(["session-1"], "archived");
     expect(spies.resetSessionRuntime).toHaveBeenCalled();
+  });
+
+  it("closes the tab of an archived thread that is not selected, without resetting the runtime", async () => {
+    mocks.updateSessionUI.mockResolvedValue({ ...session, id: "session-2", archived: true });
+    const { result, spies } = setup();
+
+    await act(async () => {
+      await result.current.updateSessionUI("session-2", { archived: true });
+    });
+
+    expect(spies.closeSessionTabs).toHaveBeenCalledWith(["session-2"], "archived");
+    expect(spies.resetSessionRuntime).not.toHaveBeenCalled();
   });
 });

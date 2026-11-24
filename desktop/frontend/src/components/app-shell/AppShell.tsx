@@ -60,6 +60,10 @@ type Props = {
   overlays?: ReactNode;
   /** Run started, waiting at a gate, or ended: spoken through the one polite live region. */
   announcement?: string;
+  /** The workbench tab strip, above the page. */
+  tabs?: ReactNode;
+  /** Id of the tab the page belongs to; names the tab panel. */
+  panelLabelledBy?: string;
 };
 
 function useWindowWidth() {
@@ -96,6 +100,8 @@ export function AppShell({
   children,
   overlays,
   announcement,
+  tabs,
+  panelLabelledBy,
 }: Props) {
   const [ref, width] = useWindowWidth();
   const [resizing, setResizing] = useState(false);
@@ -225,7 +231,12 @@ export function AppShell({
 
         <div className="work-area">
           <div className="work-top">
-            <main className="sheet main-pane">{children}</main>
+            <main className="sheet main-pane">
+              {tabs}
+              <div className="main-content" id="workbench-panel" role="tabpanel" aria-labelledby={panelLabelledBy}>
+                {children}
+              </div>
+            </main>
 
             <div className="inspector-slot" aria-hidden={!inspectorInline}>
               {inspectorInline && (

@@ -7,13 +7,17 @@ import { visualEvents } from "./visual/fixture-data";
 import "./app-styles";
 
 // Visual QA entry: the production App over the in-memory Core in visual/app-stub.ts.
-// ?locale=en|zh-CN  ?theme=light|dark  ?project=none (welcome)  ?sidebar=collapsed
+// ?locale=en|zh-CN  ?theme=light|dark  ?project=none (welcome)  ?sidebar=collapsed  ?tabs=keep (keep workbench tabs across loads)
 const params = new URLSearchParams(window.location.search);
 // Each load starts from a clean preference state so screenshots are deterministic. The rail's
-// plugin visibility is the one preference a test reloads to verify it persisted, so it survives.
-const railPlugins = localStorage.getItem("lcx-rail-plugins");
+// plugin visibility survives always; a project's workbench tabs survive only with ?tabs=keep, the
+// flag a test that reloads to verify tab persistence opens with.
+const keepTabs = params.get("tabs") === "keep";
+const kept = Object.keys(localStorage)
+  .filter((key) => key === "lcx-rail-plugins" || (keepTabs && key.startsWith("lcx-workbench:")))
+  .map((key) => [key, localStorage.getItem(key)!] as const);
 localStorage.clear();
-if (railPlugins) localStorage.setItem("lcx-rail-plugins", railPlugins);
+for (const [key, value] of kept) localStorage.setItem(key, value);
 localStorage.setItem("lcx-locale", params.get("locale") === "en" ? "en" : "zh-CN");
 const theme = params.get("theme");
 if (theme === "light" || theme === "dark") localStorage.setItem("lcx-theme", theme);

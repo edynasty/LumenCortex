@@ -9,13 +9,14 @@ import { useLSPController } from "./app/hooks/useLSPController";
 import { useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
 import { useSessionRuntimeState } from "./app/hooks/useSessionRuntimeState";
+import { useComposerDraft } from "./app/hooks/useComposerDraft";
+import { closeSessionTabs, useWorkbenchRoute } from "./app/hooks/useWorkbenchRoute";
 import { useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
 import { executableModels, modelOptions } from "./app/model-selection";
 import { useComposerPreferences } from "./app/hooks/useComposerPreferences";
 import { useComposerAgents } from "./app/hooks/useComposerAgents";
 import { useComposerModelControls } from "./app/hooks/useComposerModelControls";
 import { buildSidebarGroups } from "./app/presentation-model";
-import { routeSessionId, type WorkspaceRoute } from "./app/workspace-route";
 import { copy, initialLocale, type Locale } from "./lib/i18n/app-copy";
 import { sessionRuntime } from "./lib/session-runtime";
 import { sessionUI } from "./lib/session-ui";
@@ -29,9 +30,6 @@ export default function App() {
   const [themePreference, setThemePreference] = useThemePreference();
   const [layout, setLayout] = useLayoutPreference();
   const t = copy[locale];
-  const [route, setRoute] = useState<WorkspaceRoute>({ kind: "new-task" });
-  const selected = routeSessionId(route);
-  const [goal, setGoal] = useState("");
   const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
   const [maxSteps, setMaxSteps] = useState(24);
   const [command, setCommand] = useState("git status --short");
@@ -51,6 +49,8 @@ export default function App() {
     pickWorkspace: pickWorkspaceState,
     openWorkspace: openWorkspaceState,
   } = useWorkspaceController({ setError });
+  const { route, setRoute, selectedSessionId: selected, workbenchState } = useWorkbenchRoute({ workspace: state.workspace, sessions: state.sessions });
+  const [goal, setGoal] = useComposerDraft(selected);
 
   const {
     paths: contextPaths, pickFiles: pickContextFiles, pickDirectory: pickContextDirectory,
@@ -192,7 +192,7 @@ export default function App() {
     busy,
     command,
     setWorkspaceState: setState,
-    setRoute,
+    closeSessionTabs,
     setBusy,
     setError,
     setWorktreeCleanupTarget,
@@ -202,7 +202,6 @@ export default function App() {
 
   function afterWorkspaceChanged() {
     resetModelChoice();
-    setRoute({ kind: "new-task" });
     resetSessionRuntime();
     clearContextPaths();
     setRuntimeKind("local");
@@ -223,7 +222,6 @@ export default function App() {
     resetModelChoice();
     setRoute({ kind: "new-task" });
     resetSessionRuntime();
-    setGoal("");
     clearContextPaths();
     setRuntimeKind("local");
     setInspectorOpen(false);
@@ -234,6 +232,7 @@ export default function App() {
   return (
     <WorkspaceView
       route={route}
+      workbenchState={workbenchState}
       current={current}
       parent={parent}
       runtime={currentRuntime}

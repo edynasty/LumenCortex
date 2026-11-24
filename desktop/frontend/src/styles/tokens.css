@@ -65,6 +65,10 @@
 
   /* —— Layout —— */
   --toolbar-h: 48px;
+  --tabstrip-h: 34px;
+  --tab-h: var(--ctl-md);
+  --tab-min-w: 96px;
+  --tab-max-w: 200px;
   --rail-w: 52px;
   --sidebar-w: 264px;
   --inspector-w: 320px;

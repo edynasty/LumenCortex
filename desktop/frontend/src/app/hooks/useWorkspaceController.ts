@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { bridge } from "../../lib/bridge";
 import { coreErrorKey } from "../../lib/core-errors";
 import type { WorkspaceRoute } from "../workspace-route";
@@ -262,7 +263,9 @@ export function useOmpImportSheet({ workspace, setWorkspaceState, setError, rese
     setOpen(false);
     resetSessionRuntime();
     try {
-      setWorkspaceState(await bridge.state());
+      // The session list commits before the route: a tab for a thread must never render without it.
+      const next = await bridge.state();
+      flushSync(() => setWorkspaceState(next));
     } catch (err) {
       setError(String(err));
     }

@@ -64,15 +64,16 @@ describe("frontend architecture", () => {
     expect([...new Set(offenders)]).toEqual([]);
   });
 
-  it("keeps the workbench store and keymap free of the bridge and UI", () => {
+  it("keeps the workbench free of the bridge, the app and UI components beyond primitives", () => {
     const src = path.resolve(process.cwd(), "src");
-    const offenders = ["workbench/store", "workbench/commands"]
-      .flatMap((dir) => walk(path.join(src, dir)))
+    const offenders = walk(path.join(src, "workbench"))
       .filter((file) => !/\.test\.tsx?$/.test(file))
       .flatMap((file) => {
         const specifiers = [...fs.readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]);
+        const inUI = (spec: string) => spec.includes("/components/") || spec.startsWith("../../components");
         return specifiers
-          .filter((spec) => spec.includes("lib/bridge") || spec.includes("/app/") || spec.includes("/components/") || spec.startsWith("../../app") || spec.startsWith("../../components"))
+          .filter((spec) => spec.includes("lib/bridge") || spec.includes("/app/") || spec.startsWith("../../app")
+            || (inUI(spec) && !spec.includes("components/primitives/")))
           .map((spec) => `${path.relative(src, file)}: ${spec}`);
       });
     expect(offenders).toEqual([]);

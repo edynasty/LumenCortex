@@ -43,7 +43,7 @@ export type WorkbenchAction =
   | { type: "closeOthers"; tabId: string }
   | { type: "closeToRight"; tabId: string }
   | { type: "closeAll" }
-  | { type: "reopen" }
+  | { type: "reopen"; valid?: (ref: ResourceRef) => boolean }
   | { type: "pin"; tabId: string }
   | { type: "unpin"; tabId: string }
   | { type: "move"; tabId: string; toIndex: number }

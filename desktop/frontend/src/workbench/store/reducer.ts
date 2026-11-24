@@ -117,7 +117,7 @@ export function reduce(state: WorkbenchState, action: WorkbenchAction): Workbenc
     case "closeAll":
       return removeTabs(state, idsWhere(state, (tab) => !tab.pinned), true);
     case "reopen":
-      return reopen(state);
+      return reopen(state, action.valid);
     case "pin":
       return setPinned(state, action.tabId, true);
     case "unpin":
@@ -243,12 +243,13 @@ function closeToRight(state: WorkbenchState, tabId: string): WorkbenchState {
   return right.has(state.activeTabId) ? activate(next, tabId, true) : next;
 }
 
-function reopen(state: WorkbenchState): WorkbenchState {
+function reopen(state: WorkbenchState, valid?: (ref: ResourceRef) => boolean): WorkbenchState {
   const closed = [...state.closed];
   let discarded = false;
   let picked: ClosedTab | undefined;
   for (let entry = closed.pop(); entry !== undefined; entry = closed.pop()) {
-    if (findTab(state, entry.tab.ref)) {
+    // A thread deleted since it was closed must not come back, so it is discarded like an open duplicate.
+    if (findTab(state, entry.tab.ref) || valid?.(entry.tab.ref) === false) {
       discarded = true;
       continue;
     }

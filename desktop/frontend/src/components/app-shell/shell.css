@@ -55,6 +55,9 @@
 .toolbar-crumb:hover { background: var(--state-hover); color: var(--fg); }
 .toolbar-crumb-sep { flex: none; color: var(--fg-4); margin: 0 -4px; }
 .toolbar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+/* Back and Forward stay in place when unavailable: focusable and labelled, but inert and muted. */
+.toolbar-nav { display: flex; align-items: center; gap: 2px; flex: none; }
+.toolbar-nav .icon-btn.is-inert, .toolbar-nav .icon-btn.is-inert:hover { color: var(--fg-4); background: none; cursor: default; }
 .toolbar-actions + .toolbar-actions { gap: 2px; }
 
 /* —— Body —— */
@@ -167,6 +170,8 @@
   background: linear-gradient(90deg, transparent, var(--edge-highlight) 20%, var(--edge-highlight) 80%, transparent);
 }
 .main-pane { flex: 1; animation: fade-in var(--dur-base) var(--ease-standard); }
+/* The page sits under the tab strip; it lays out as the pane's children did before tabs. */
+.main-content { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .no-sidebar .main-pane { margin-left: 0; }
 
 .inspector-slot { position: relative; flex: none; width: var(--inspector-current); overflow: hidden; display: flex; justify-content: flex-end; }

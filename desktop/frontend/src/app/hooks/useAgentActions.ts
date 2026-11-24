@@ -1,6 +1,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
 import { bridge } from "../../lib/bridge";
+import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
 import type { WorkspaceRoute } from "../workspace-route";
 
@@ -101,10 +102,11 @@ export function useAgentActions({
     setError("");
     try {
       const session = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
-      setWorkspaceState((current) => ({
+      // The session list commits before the route: a tab for a thread must never render without it.
+      flushSync(() => setWorkspaceState((current) => ({
         ...current,
         sessions: [session, ...current.sessions.filter((item) => item.id !== session.id)],
-      }));
+      })));
       setRoute({ kind: "thread", sessionId: session.id });
       resetSessionRuntime();
       setGoal("");

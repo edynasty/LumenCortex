@@ -1,0 +1,128 @@
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
+
+function items(run: () => void = vi.fn()): ContextMenuItem[] {
+  return [
+    { id: "close", label: "Close", icon: "close", keys: "⌘W", run },
+    { kind: "separator" },
+    { id: "pin", label: "Pin", run, disabled: true },
+    { id: "rename", label: "Rename", run },
+    { id: "all", label: "All tabs", checked: true, run },
+  ];
+}
+
+function Harness({ run, onClose }: { run: () => void; onClose?: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Opener</button>
+      <ContextMenu
+        open={open}
+        at={{ x: 10, y: 10 }}
+        label="Tab menu"
+        items={items(run)}
+        onClose={() => {
+          onClose?.();
+          setOpen(false);
+        }}
+      />
+    </>
+  );
+}
+
+async function renderOpen(run: () => void = vi.fn(), onClose?: () => void) {
+  render(<Harness run={run} onClose={onClose} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Opener" }));
+  return user;
+}
+
+describe("ContextMenu", () => {
+  it("moves focus to the first enabled item on open and back to the opener on close", async () => {
+    const user = userEvent.setup();
+    render(<Harness run={vi.fn()} />);
+    const opener = screen.getByRole("button", { name: "Opener" });
+    opener.focus();
+    await user.click(opener);
+    expect(screen.getByRole("menuitem", { name: /^Close/ })).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(opener).toHaveFocus();
+  });
+
+  it("wraps arrow navigation and skips disabled items and separators", async () => {
+    const user = await renderOpen();
+    const menu = screen.getByRole("menu", { name: "Tab menu" });
+    expect(menu.querySelectorAll('[role="separator"]')[0]).not.toHaveAttribute("tabindex");
+
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: /^Close/ })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("menuitem", { name: /^Close/ })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveFocus();
+  });
+
+  it("marks a checked item with aria-checked", async () => {
+    await renderOpen();
+    expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("runs the item and closes on Enter", async () => {
+    const run = vi.fn();
+    const onClose = vi.fn();
+    const user = await renderOpen(run, onClose);
+    await user.keyboard("{Enter}");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("runs the item on Space", async () => {
+    const run = vi.fn();
+    const user = await renderOpen(run);
+    await user.keyboard(" ");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape and on Tab", async () => {
+    const user = await renderOpen();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Opener" }));
+    await user.keyboard("{Tab}");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes on a press outside the menu but not on a press inside it", async () => {
+    await renderOpen();
+    fireEvent.pointerDown(screen.getByRole("menu", { name: "Tab menu" }));
+    expect(screen.getByRole("menu", { name: "Tab menu" })).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+
+  it("renders the shortcut hint and the danger modifier", () => {
+    render(
+      <ContextMenu
+        open
+        at={{ x: 0, y: 0 }}
+        label="Tab menu"
+        items={[{ id: "close", label: "Close", keys: "⌘W", danger: true, run: vi.fn() }]}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("menuitem", { name: "Close ⌘W" })).toHaveClass("is-danger");
+  });
+});

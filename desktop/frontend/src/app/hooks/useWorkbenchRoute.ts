@@ -1,0 +1,69 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
+import { activeTab, currentPosition, findTab } from "../../workbench/store/reducer";
+import { useWorkbenchState, workbench } from "../../workbench/store/store";
+import type { WorkbenchState } from "../../workbench/store/types";
+import type { Session } from "../../types";
+import { knownRef, routeTarget, tabRoute } from "../route-tabs";
+import { routeSessionId, type WorkspaceRoute } from "../workspace-route";
+
+type Input = { workspace: string; sessions: Session[] };
+
+/**
+ * The main pane's route, derived from the active tab of the workbench. Setting a route opens or
+ * focuses the tab that shows it; the tabs of each project are saved and restored with it.
+ */
+export function useWorkbenchRoute({ workspace, sessions }: Input): {
+  route: WorkspaceRoute;
+  setRoute: Dispatch<SetStateAction<WorkspaceRoute>>;
+  selectedSessionId: string;
+  workbenchState: WorkbenchState;
+} {
+  const workbenchState = useWorkbenchState();
+  const active = activeTab(workbenchState);
+  const { kind, key } = active.ref;
+  const view = currentPosition(active).view;
+  // The memo keys are the only fields tabRoute reads, so the route object changes only when it does.
+  const route = useMemo(() => tabRoute(active), [kind, key, view]);
+
+  const setRoute = useCallback<Dispatch<SetStateAction<WorkspaceRoute>>>((next) => {
+    const state = workbench.getState();
+    const resolved = typeof next === "function" ? next(tabRoute(activeTab(state))) : next;
+    const { ref, position } = routeTarget(resolved);
+    // A thread that already has a tab is focused as it was left (Changes stays Changes).
+    const existing = findTab(state, ref);
+    if (resolved.kind === "thread" && existing && existing.id !== state.activeTabId) {
+      workbench.dispatch({ type: "activate", tabId: existing.id });
+    } else {
+      workbench.dispatch({ type: "open", ref, position });
+    }
+  }, []);
+
+  // A restored tab whose thread is not in the session list is dropped. The list is Core's most recent
+  // page, so a thread older than it is dropped too (a known limit). The drop runs once per project
+  // load, never on later session-list changes: a session created just now is routed to before the
+  // list contains it.
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  useLayoutEffect(() => {
+    workbench.load(workspace);
+    const sessionIds = new Set(sessionsRef.current.map((session) => session.id));
+    workbench.dispatch({
+      type: "drop",
+      match: (ref) => !knownRef(ref) || (ref.kind === "session" && !sessionIds.has(ref.key)),
+    });
+  }, [workspace]);
+
+  return { route, setRoute, selectedSessionId: routeSessionId(route), workbenchState };
+}
+
+/** Removed threads: a deleted thread leaves no tab behind; an archived one is closed, so it can be reopened. */
+export function closeSessionTabs(sessionIds: string[], mode: "deleted" | "archived") {
+  if (mode === "deleted") {
+    workbench.dispatch({ type: "drop", match: (ref) => ref.kind === "session" && sessionIds.includes(ref.key) });
+    return;
+  }
+  for (const sessionId of sessionIds) {
+    const tab = findTab(workbench.getState(), { kind: "session", key: sessionId });
+    if (tab) workbench.dispatch({ type: "close", tabId: tab.id });
+  }
+}

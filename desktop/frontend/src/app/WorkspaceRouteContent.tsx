@@ -7,6 +7,9 @@ import { ModelFallbackNotice } from "../components/thread/ModelFallbackNotice";
 import { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { ConfigWarnings } from "../components/config/ConfigWarnings";
+import { ThreadUnavailable } from "./ThreadUnavailable";
+import { activeTab } from "../workbench/store/reducer";
+import { workbench } from "../workbench/store/store";
 import type {
   AgentEffort,
   AgentPolicy,
@@ -191,6 +194,12 @@ export function WorkspaceRouteContent({
         onSendInstruction={onSendReviewInstruction}
       />
     );
+  }
+
+  // A thread tab with no thread behind it is a state of its own, not the new-thread composer.
+  if (!current && (route.kind === "thread" || route.kind === "review")) {
+    // The tab that shows the missing thread is the active one; closing it is a store action.
+    return <ThreadUnavailable labels={labels} onClose={() => workbench.dispatch({ type: "close", tabId: activeTab(workbench.getState()).id })} />;
   }
 
   if (!current) {

@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../lib/i18n/app-copy";
+import { initialState } from "../workbench/store/reducer";
+import { workbench } from "../workbench/store/store";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
 
 const t = copy.en;
@@ -8,7 +10,11 @@ const t = copy.en;
 const retired =
   'Error: invalid configuration: /home/lumencortex.json: subagentModel is retired: set "agents": {"explore": {"models": [{"model": "<ref>"}]}, "worker": {"models": [{"model": "<ref>"}]}} instead';
 
-function setup(error: string) {
+afterEach(() => {
+  workbench.load("");
+});
+
+function setup(error: string, workbenchState = initialState()) {
   const onSetRoute = vi.fn();
   const onMigrateSubagentModel = vi.fn();
   const onOpenWorkspace = vi.fn();
@@ -17,7 +23,7 @@ function setup(error: string) {
   const { result } = renderHook(() => useWorkspaceCommands({
     route: { kind: "new-task" },
     selectedSessionId: "",
-    sessionIds: new Set<string>(),
+    workbenchState,
     workspace: "/repo",
     locale: "en",
     labels: t,
@@ -54,6 +60,31 @@ describe("the subagentModel migration prompt", () => {
   it("offers no migrate action for any other configuration error", () => {
     const { result } = setup("Error: invalid configuration: /home/lumencortex.json: model \"a/b\" is not defined");
     expect(result.current.recovery?.label).toBe(t.providerConfig);
+  });
+});
+
+describe("rail navigation", () => {
+  it("focuses the most recently used tab that shows the page", () => {
+    workbench.load("commands-test");
+    workbench.dispatch({ type: "open", ref: { kind: "page", key: "context" } });
+    workbench.dispatch({ type: "open", ref: { kind: "session", key: "s1" } });
+    workbench.dispatch({ type: "open", ref: { kind: "page", key: "context" } });
+    workbench.dispatch({ type: "open", ref: { kind: "session", key: "s2" } });
+    const contextId = workbench.getState().tabs.find((tab) => tab.ref.key === "context")!.id;
+    const { result, onSetRoute } = setup("", workbench.getState());
+    // Session tabs are more recent in mru, but they do not show the context page, so the context tab wins.
+    act(() => result.current.navigate("context"));
+    expect(workbench.getState().activeTabId).toBe(contextId);
+    expect(onSetRoute).not.toHaveBeenCalled();
+  });
+
+  it("opens the page's default route when no tab shows it", () => {
+    workbench.load("commands-test");
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => result.current.navigate("scm"));
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "scm", checkout: "main" });
+    act(() => result.current.navigate("agents"));
+    expect(onSetRoute).toHaveBeenLastCalledWith({ kind: "agents" });
   });
 });
 

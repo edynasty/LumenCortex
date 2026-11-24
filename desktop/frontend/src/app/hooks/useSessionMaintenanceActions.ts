@@ -2,14 +2,14 @@ import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
 import type { SessionUIPatch, WorkspaceState } from "../../types";
 import type { WorktreeCleanupTarget } from "../../components/worktree/WorktreeCleanupDialog";
-import type { WorkspaceRoute } from "../workspace-route";
 
 type Options = {
   selectedSessionId: string;
   busy: boolean;
   command: string;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
-  setRoute: Dispatch<SetStateAction<WorkspaceRoute>>;
+  /** Closes or drops the open tabs of threads that were deleted or archived. */
+  closeSessionTabs: (sessionIds: string[], mode: "deleted" | "archived") => void;
   setBusy: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string>>;
   setWorktreeCleanupTarget: Dispatch<SetStateAction<WorktreeCleanupTarget | null>>;
@@ -22,7 +22,7 @@ export function useSessionMaintenanceActions({
   busy,
   command,
   setWorkspaceState,
-  setRoute,
+  closeSessionTabs,
   setBusy,
   setError,
   setWorktreeCleanupTarget,
@@ -48,8 +48,8 @@ export function useSessionMaintenanceActions({
   // The session list and every runtime binding are reloaded from Core.
   async function completeWorktreeCleanup(deletedSessionIds: string[]) {
     setWorktreeCleanupTarget(null);
+    closeSessionTabs(deletedSessionIds, "deleted");
     if (deletedSessionIds.includes(selectedSessionId)) {
-      setRoute({ kind: "new-task" });
       resetSessionRuntime();
     }
     try {
@@ -67,9 +67,9 @@ export function useSessionMaintenanceActions({
         ...current,
         sessions: current.sessions.map((session) => session.id === updated.id ? updated : session),
       }));
-      if (patch.archived === true && selectedSessionId === sessionId) {
-        setRoute({ kind: "new-task" });
-        resetSessionRuntime();
+      if (patch.archived === true) {
+        closeSessionTabs([sessionId], "archived");
+        if (selectedSessionId === sessionId) resetSessionRuntime();
       }
     } catch (err) {
       setError(String(err));

@@ -1,0 +1,55 @@
+import { LumenIndicator } from "../components/brand/A1Mark";
+import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { AppCopy } from "../lib/i18n/app-copy";
+import type { Session } from "../types";
+import { TabStrip } from "../workbench/tabs/TabStrip";
+import { workbench } from "../workbench/store/store";
+import type { WorkbenchState } from "../workbench/store/types";
+import { tabViews } from "./tab-views";
+
+type Props = {
+  state: WorkbenchState;
+  groups: SidebarGroup[];
+  sessions: Session[];
+  selectedSessionId: string;
+  running: boolean;
+  workspace: string;
+  labels: AppCopy;
+};
+
+/** The main pane's tab strip, wired to the workbench store. */
+export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, running, workspace, labels }: Props) {
+  const views = tabViews({ tabs: state.tabs, groups, sessions, selectedSessionId, running, workspace, labels }).map((view) =>
+    view.running ? { ...view, runningMark: <LumenIndicator size={14} /> } : view,
+  );
+  const sessionIds = new Set(sessions.map((session) => session.id));
+  // A thread deleted since it was closed must not come back.
+  return (
+    <TabStrip
+      tabs={views}
+      activeId={state.activeTabId}
+      panelId="workbench-panel"
+      canReopen={state.closed.length > 0}
+      labels={{
+        tabs: labels.tabsLabel,
+        close: labels.tabClose,
+        closeOthers: labels.tabCloseOthers,
+        closeToRight: labels.tabCloseToRight,
+        closeAll: labels.tabCloseAll,
+        pin: labels.tabPin,
+        unpin: labels.tabUnpin,
+        pinned: labels.tabPinned,
+        reopenClosed: labels.tabReopenClosed,
+        allTabs: labels.tabAllTabs,
+      }}
+      onActivate={(tabId) => workbench.dispatch({ type: "activate", tabId })}
+      onClose={(tabId) => workbench.dispatch({ type: "close", tabId })}
+      onCloseOthers={(tabId) => workbench.dispatch({ type: "closeOthers", tabId })}
+      onCloseToRight={(tabId) => workbench.dispatch({ type: "closeToRight", tabId })}
+      onCloseAll={() => workbench.dispatch({ type: "closeAll" })}
+      onPin={(tabId) => workbench.dispatch({ type: "pin", tabId })}
+      onUnpin={(tabId) => workbench.dispatch({ type: "unpin", tabId })}
+      onReopen={() => workbench.dispatch({ type: "reopen", valid: (ref) => ref.kind !== "session" || sessionIds.has(ref.key) })}
+    />
+  );
+}
