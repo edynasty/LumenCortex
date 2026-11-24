@@ -1,0 +1,333 @@
+// UI probe runner: launches a packaged probe build in the background with an isolated home, drives it
+// through the in-app probe inbox, takes window screenshots, and always shuts down what it started.
+// Node >= 22, standard library only. See README.md.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, renameSync, copyFileSync } from "node:fs";
+import { dirname, join, resolve, basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startFakeModel } from "./fake-model.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "../..");
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const has = (name) => args.includes(name);
+
+const scenarioDir = resolve(flag("--scenario") ?? join(here, "scenarios/smoke"));
+const appBundle = resolve(flag("--app") ?? join(repo, "build/probe/LumenCortex Desktop Probe.app"));
+const keep = has("--keep");
+const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const runDir = resolve(flag("--out") ?? `/tmp/lcx-ui-probe/${stamp}`);
+const dirs = { home: join(runDir, "home"), project: join(runDir, "project"), probe: join(runDir, "probe"), artifacts: join(runDir, "artifacts") };
+const started = Date.now();
+const log = (...m) => console.error(`[probe ${((Date.now() - started) / 1000).toFixed(1)}s]`, ...m);
+
+const cleanup = { app: null, fake: null, appPid: null };
+const report = { scenario: scenarioDir, bundle: appBundle, runDir, startedAt: new Date(started).toISOString(), steps: [], screenshots: "unknown", rendering: null, hasFocus: null };
+const RENDER_GATE_MESSAGE = "probe window is not being rendered (occluded or hidden); screenshots would not show the app";
+
+function sh(cmd, argv, opts = {}) {
+  return execFileSync(cmd, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }).trim();
+}
+
+function setupProject() {
+  mkdirSync(join(dirs.project, "src/lib"), { recursive: true });
+  mkdirSync(join(dirs.project, "docs"), { recursive: true });
+  const files = {
+    "README.md": "# Fixture project\n\nDeterministic content for the UI probe.\n",
+    "src/app.ts": "export const app = () => 'probe';\n",
+    "src/lib/util.ts": "export const add = (a: number, b: number) => a + b;\n",
+    "docs/notes.md": "Notes for the probe fixture.\n",
+  };
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(dirs.project, name), body);
+  const git = (...a) => sh("git", ["-C", dirs.project, ...a]);
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "probe@example.invalid");
+  git("config", "user.name", "UI Probe");
+  git("add", ".");
+  git("commit", "-q", "-m", "fixture");
+  writeFileSync(join(dirs.project, "src/app.ts"), "export const app = () => 'probe changed';\n");
+  writeFileSync(join(dirs.project, "scratch.txt"), "untracked\n");
+  return realpathSafe(dirs.project);
+}
+
+function realpathSafe(p) {
+  return sh("/usr/bin/python3", ["-c", "import os,sys;print(os.path.realpath(sys.argv[1]))", p]);
+}
+
+function writeConfig(modelBaseURL) {
+  const configDir = join(dirs.home, ".config/lumencortex");
+  mkdirSync(configDir, { recursive: true });
+  const config = {
+    $schema: "https://example.invalid/lumencortex.schema.json",
+    model: "probe/model",
+    providers: {
+      probe: {
+        name: "Probe",
+        package: "openai-compatible",
+        settings: { baseURL: `${modelBaseURL}/v1`, apiKey: "{env:LCX_PROBE_API_KEY}", timeoutSeconds: 30 },
+        models: { model: { name: "Probe model", modelID: "probe-model", limit: { context: 8000, output: 1000 } } },
+      },
+    },
+  };
+  writeFileSync(join(configDir, "lumencortex.json"), JSON.stringify(config, null, 2) + "\n");
+}
+
+function findAppPid(launchedAt) {
+  const out = spawnSync("/bin/ps", ["-axo", "pid=,lstart=,command="], { encoding: "utf8" }).stdout;
+  for (const line of out.split("\n")) {
+    if (!line.includes(`${appBundle}/Contents/MacOS/`)) continue;
+    const pid = Number(line.trim().split(/\s+/)[0]);
+    const lstart = Date.parse(line.trim().split(/\s+/).slice(1, 6).join(" "));
+    if (pid && (Number.isNaN(lstart) || lstart >= launchedAt - 2000)) return pid;
+  }
+  return null;
+}
+
+function stopPid(pid) {
+  if (!pid) return;
+  try { process.kill(pid, "SIGTERM"); } catch { return; }
+  const until = Date.now() + 3000;
+  while (Date.now() < until) {
+    try { process.kill(pid, 0); } catch { return; }
+    spawnSync("/bin/sleep", ["0.2"]);
+  }
+  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+}
+
+// Scripts are dropped into inbox/ and their results read from outbox/. A script that runs before the
+// page is ready is lost, so readiness retries with fresh ids until an answer arrives.
+let counter = 0;
+function runScript(body, timeoutMs) {
+  const id = `s${String(++counter).padStart(4, "0")}-${Date.now()}`;
+  const inbox = join(dirs.probe, "inbox", `${id}.js`);
+  writeFileSync(`${inbox}.tmp`, body);
+  renameSync(`${inbox}.tmp`, inbox);
+  const result = join(dirs.probe, "outbox", `${id}.json`);
+  const until = Date.now() + timeoutMs;
+  return new Promise((resolveResult, reject) => {
+    const poll = () => {
+      if (existsSync(result)) {
+        try { return resolveResult(JSON.parse(readFileSync(result, "utf8"))); } catch { /* partial, retry */ }
+      }
+      if (Date.now() > until) return reject(new Error(`no answer from the app within ${timeoutMs} ms`));
+      setTimeout(poll, 100);
+    };
+    poll();
+  });
+}
+
+// A window that is hidden or occluded runs no frames, so nothing it draws is evidence. The gate runs
+// before every scenario step set, and again after every reload, and the run stops if it fails.
+async function renderingGate(timeoutMs = 10000) {
+  const until = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < until) {
+    try {
+      const answer = await runScript("return await probe.rendered();", 3000);
+      if (answer.ok) {
+        last = answer.value;
+        if (last.visibility === "visible" && last.raf === true) {
+          report.rendering = { ok: true, ...last, at: new Date().toISOString() };
+          return;
+        }
+      }
+    } catch { /* retry */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  report.rendering = { ok: false, ...(last ?? {}), at: new Date().toISOString() };
+  throw new Error(RENDER_GATE_MESSAGE);
+}
+
+// Top-right of the main screen's visible area, computed in the page so the menu bar and Dock are respected.
+async function anchorWindow() {
+  const answer = await runScript(`
+    const w = window.outerWidth, h = window.outerHeight;
+    return { x: screen.availLeft + screen.availWidth - w - 16, y: screen.availTop + 40, hasFocus: document.hasFocus() };
+  `, 5000);
+  if (!answer.ok) throw new Error(answer.error);
+  const place = answer.value;
+  await runScript(`await probe.api.ProbeMove(${Math.round(place.x)}, ${Math.round(place.y)}); return true;`, 5000);
+  report.hasFocus = place.hasFocus;
+  return place;
+}
+async function waitReady(timeoutMs = 30000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    try {
+      const answer = await runScript("return typeof window.go !== 'undefined';", 2000);
+      if (answer.ok && answer.value === true) return;
+    } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error("the app did not become ready within 30 s");
+}
+
+function prelude() {
+  return readFileSync(join(here, "prelude.js"), "utf8");
+}
+
+function screenshot(name) {
+  const path = join(dirs.artifacts, `${name}.png`);
+  try {
+    if (!cleanup.windowTool) return { path: null, note: "window tool unavailable" };
+    const id = sh(cleanup.windowTool, [String(cleanup.appPid)]);
+    sh("/usr/sbin/screencapture", ["-x", "-o", `-l${id}`, path]);
+    const size = existsSync(path) ? statSync(path).size : 0;
+    return size > 0 ? { path, bytes: size } : { path: null, note: "empty capture" };
+  } catch (err) {
+    return { path: null, note: `capture failed: ${String(err.message || err).split("\n")[0]}` };
+  }
+}
+
+function directives(text) {
+  const out = { screenshot: null, timeout: 15000, reload: false };
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\/\/\s*@(\w+)\s*(.*)$/);
+    if (!m) continue;
+    if (m[1] === "screenshot") out.screenshot = m[2].trim();
+    if (m[1] === "timeout") out.timeout = Number(m[2]);
+    if (m[1] === "reload") out.reload = true;
+  }
+  return out;
+}
+
+async function main() {
+  mkdirSync(dirs.artifacts, { recursive: true });
+  mkdirSync(join(dirs.probe), { recursive: true });
+  mkdirSync(dirs.home, { recursive: true });
+  if (!existsSync(join(appBundle, "Contents/MacOS"))) throw new Error(`no app bundle at ${appBundle}`);
+
+  // Window tool: compiled once per run from scripts/ui-probe/window-id.swift.
+  const tool = join(runDir, "window-id");
+  const compiled = spawnSync("/usr/bin/swiftc", [join(here, "window-id.swift"), "-o", tool], { encoding: "utf8" });
+  if (compiled.status === 0) cleanup.windowTool = tool;
+  else report.windowToolError = (compiled.stderr || "").split("\n").slice(0, 3).join(" ");
+
+  const projectPath = setupProject();
+  report.projectPath = projectPath;
+
+  const fake = await startFakeModel({ logFile: join(dirs.artifacts, "fake-model.log") });
+  cleanup.fake = fake;
+  writeConfig(`http://127.0.0.1:${fake.port}`);
+  report.fakeModelPort = fake.port;
+
+  const bundleVersion = sh(join(appBundle, "Contents/MacOS/LumenCortex"), ["--version"]);
+  report.bundleVersion = JSON.parse(bundleVersion);
+  report.macos = sh("/usr/bin/sw_vers", ["-productVersion"]);
+
+  const launchedAt = Date.now();
+  sh("/usr/bin/open", [
+    "-g", "-n", "-a", appBundle,
+    "--env", `HOME=${dirs.home}`,
+    "--env", `CFFIXED_USER_HOME=${dirs.home}`,
+    "--env", `XDG_CONFIG_HOME=${join(dirs.home, ".config")}`,
+    "--env", `LCX_UI_PROBE_DIR=${dirs.probe}`,
+    "--env", "LCX_PROBE_API_KEY=probe-only-not-a-secret",
+    "--stdout", join(dirs.artifacts, "app.stdout"),
+    "--stderr", join(dirs.artifacts, "app.stderr"),
+  ]);
+  log("launched", basename(appBundle));
+  cleanup.appPid = null;
+  for (let i = 0; i < 60 && !cleanup.appPid; i++) {
+    cleanup.appPid = findAppPid(launchedAt);
+    if (!cleanup.appPid) await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!cleanup.appPid) throw new Error("could not find the launched app's PID");
+  report.appPid = cleanup.appPid;
+  cleanup.app = cleanup.appPid;
+  await waitReady();
+  await runScript(prelude(), 5000);
+  // Keep the window on top (it is never activated) and anchored, then require real rendering.
+  await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
+  await anchorWindow();
+  await renderingGate();
+  log("ready", `pid ${cleanup.appPid}`, "rendering ok");
+
+  const steps = readdirSync(scenarioDir).filter((f) => /^\d+-.*\.js$/.test(f)).sort();
+  for (const file of steps) {
+    const raw = readFileSync(join(scenarioDir, file), "utf8");
+    const dir = directives(raw);
+    const id = file.replace(/\.js$/, "");
+    const body = raw.replaceAll("__PROJECT__", JSON.stringify(projectPath));
+    const t0 = Date.now();
+    const entry = { id, ok: false, durationMs: 0, value: null, screenshot: null };
+    try {
+      const answer = await runScript(body, dir.timeout);
+      entry.durationMs = Date.now() - t0;
+      if (!answer.ok) throw new Error(answer.error);
+      entry.value = answer.value;
+      if (answer.value && typeof answer.value === "object" && answer.value.pass === false) {
+        throw new Error("step returned pass: false");
+      }
+      entry.ok = true;
+      if (dir.screenshot) entry.screenshot = screenshot(`${id.split("-")[0]}-${dir.screenshot}`);
+      if (dir.reload) {
+        await waitReady();
+        await runScript(prelude(), 5000);
+        await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
+        await anchorWindow();
+        await renderingGate();
+      }
+    } catch (err) {
+      entry.durationMs = Date.now() - t0;
+      entry.error = String(err.message || err);
+      entry.failureScreenshot = screenshot(`${id}-failure`);
+      report.steps.push(entry);
+      throw err;
+    }
+    report.steps.push(entry);
+    log("step", id, entry.ok ? "ok" : "FAILED");
+  }
+  report.result = "pass";
+}
+
+function writeReports() {
+  report.finishedAt = new Date().toISOString();
+  writeFileSync(join(dirs.artifacts, "report.json"), JSON.stringify(report, null, 2) + "\n");
+  const rows = report.steps.map((s) => `| ${s.id} | ${s.ok ? "ok" : "FAIL"} | ${s.durationMs} | ${s.screenshot?.path ?? s.screenshot?.note ?? "-"} | ${s.error ? s.error.split("\n")[0] : ""} |`);
+  const md = [
+    `# UI probe report: ${basename(scenarioDir)}`,
+    "",
+    `- result: **${report.result ?? "fail"}**`,
+    `- bundle: \`${report.bundle}\``,
+    `- bundle version: \`${report.bundleVersion ? JSON.stringify(report.bundleVersion) : "unknown"}\``,
+    `- macOS: ${report.macos ?? "unknown"}`,
+    `- rendering gate: ${report.rendering ? `${report.rendering.ok ? "ok" : "FAILED"} (visibility ${report.rendering.visibility}, raf ${report.rendering.raf})` : "not reached"}`,
+    `- document.hasFocus(): ${report.hasFocus === null ? "unknown" : report.hasFocus} (the app is not the active app; focus-gated rendering may differ)`,
+    `- run directory: \`${report.runDir}\``,
+    "",
+    "| step | result | ms | screenshot | error |",
+    "|---|---|---|---|---|",
+    ...rows,
+    "",
+  ].join("\n");
+  writeFileSync(join(dirs.artifacts, "report.md"), md);
+}
+
+async function shutdown() {
+  if (cleanup.appPid) stopPid(cleanup.appPid);
+  if (cleanup.fake) await cleanup.fake.close().catch(() => undefined);
+  if (!keep) {
+    rmSync(dirs.home, { recursive: true, force: true });
+    rmSync(dirs.project, { recursive: true, force: true });
+  }
+}
+
+let failed = false;
+const onSignal = () => { failed = true; shutdown().finally(() => process.exit(130)); };
+process.on("SIGINT", onSignal);
+process.on("SIGTERM", onSignal);
+
+try {
+  await main();
+} catch (err) {
+  failed = true;
+  report.error = String(err.message || err);
+  log("FAILED:", report.error);
+} finally {
+  writeReports();
+  await shutdown();
+  log(failed ? "run failed" : "run passed", "artifacts:", dirs.artifacts);
+  process.exitCode = failed ? 1 : 0;
+}

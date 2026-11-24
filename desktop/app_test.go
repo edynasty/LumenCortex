@@ -77,6 +77,10 @@ func TestBridgeDeclaresExactlyTheBoundAppMethods(t *testing.T) {
 	}
 	var names []string
 	for name := range bound {
+		// Probe methods exist only in UI probe builds and are never part of the production bridge.
+		if probeBuild && strings.HasPrefix(name, "Probe") {
+			continue
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)

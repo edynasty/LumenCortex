@@ -15,6 +15,7 @@ frontend/dist/*
 
 # Generated build and release artifacts (scripts/build-macos.sh, scripts/release-candidate.sh)
 build/local/
+build/probe/
 build/candidates/
 build/releases/
 

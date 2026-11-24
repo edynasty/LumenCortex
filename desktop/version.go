@@ -43,6 +43,8 @@ type buildInfo struct {
 	GoVersion          string `json:"goVersion"`
 	GoOS               string `json:"goos"`
 	GoArch             string `json:"goarch"`
+
+	Probe bool `json:"probe,omitempty"`
 }
 
 // currentBuildInfo reports the versions compiled into this binary. The Core module version comes
@@ -61,6 +63,7 @@ func currentBuildInfo() buildInfo {
 		GoVersion:          runtime.Version(),
 		GoOS:               runtime.GOOS,
 		GoArch:             runtime.GOARCH,
+		Probe:              probeBuild,
 	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {

@@ -89,16 +89,20 @@ version_fields="$(
 import json, sys
 info = json.load(sys.stdin)
 print("\t".join(str(info.get(key, "")) for key in
-      ("appVersion", "commit", "coreVersion", "coreRuntimeVersion", "goVersion")))
+      ("appVersion", "commit", "coreVersion", "coreRuntimeVersion", "goVersion")) + "\t" + ("probe" if info.get("probe") is True else "normal"))
 ' 2>/dev/null
 )" || fail "bundled binary --version did not print the expected JSON: $version_json"
-IFS=$'\t' read -r binary_version binary_commit core_version core_runtime go_version <<<"$version_fields"
+IFS=$'\t' read -r binary_version binary_commit core_version core_runtime go_version build_kind <<<"$version_fields"
 [[ "$binary_version" == "$short_version" ]] ||
   fail "binary reports appVersion '$binary_version' but Info.plist says '$short_version'"
 [[ -n "$binary_commit" ]] || fail "binary --version reports no commit"
 [[ -n "$core_version" ]] || fail "binary --version reports no Core module version"
 [[ -n "$core_runtime" ]] || fail "binary --version reports no Core runtime version"
 [[ -n "$go_version" ]] || fail "binary --version reports no Go version"
+# A UI probe build drives the app from outside; it must never pass as a normal build or a release.
+if [[ "$build_kind" == "probe" && "${LCX_ALLOW_PROBE_BUNDLE:-0}" != "1" ]]; then
+  fail "bundle is a UI probe build (--version reports probe: true); refusing it unless LCX_ALLOW_PROBE_BUNDLE=1 is set"
+fi
 
 self_check_json="$("$binary" --self-check 2>/dev/null)" || fail "bundled binary --self-check failed: $self_check_json"
 self_check_ok="$(
@@ -117,4 +121,5 @@ printf '    executable: Contents/MacOS/%s\n' "$executable"
 printf '    architecture: %s\n' "$archs"
 printf '    commit: %s\n' "$binary_commit"
 printf '    core: %s (runtime %s)\n' "$core_version" "$core_runtime"
+printf '    build: %s\n' "$build_kind"
 printf '    self-check: ok\n'

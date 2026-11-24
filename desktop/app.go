@@ -37,6 +37,7 @@ func NewApp() *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.startUIProbe(ctx)
 }
 
 func (a *App) shutdown(context.Context) {
