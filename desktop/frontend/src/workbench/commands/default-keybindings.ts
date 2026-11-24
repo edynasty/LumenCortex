@@ -1,0 +1,66 @@
+import type { Keybinding } from "./keymap";
+
+export type CommandId =
+  | "workbench.palette.commands"
+  | "app.settings"
+  | "session.new"
+  | "workbench.tab.new"
+  | "workbench.tab.close"
+  | "workbench.tab.reopenClosed"
+  | "workbench.tab.nextRecent"
+  | "workbench.tab.previousRecent"
+  | "workbench.tab.next"
+  | "workbench.tab.previous"
+  | "workbench.tab.goTo.1"
+  | "workbench.tab.goTo.2"
+  | "workbench.tab.goTo.3"
+  | "workbench.tab.goTo.4"
+  | "workbench.tab.goTo.5"
+  | "workbench.tab.goTo.6"
+  | "workbench.tab.goTo.7"
+  | "workbench.tab.goTo.8"
+  | "workbench.tab.goToLast"
+  | "workbench.navigate.back"
+  | "workbench.navigate.forward"
+  | "workbench.view.toggleSidebar"
+  | "workbench.view.toggleAuxiliary"
+  | "workbench.view.togglePanel"
+  // Run from menus only; no default key.
+  | "workbench.tab.closeOthers"
+  | "workbench.tab.closeToRight"
+  | "workbench.tab.closeAll"
+  | "workbench.tab.pin"
+  | "workbench.tab.unpin";
+
+export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })[] = [
+  { key: "mod+k", command: "workbench.palette.commands", native: true, inTerminal: true },
+  { key: "shift+mod+p", command: "workbench.palette.commands" },
+  { key: "mod+,", command: "app.settings", native: true, inTerminal: true },
+  { key: "mod+n", command: "session.new", when: "hasProject", native: true, inTerminal: true },
+  { key: "mod+t", command: "workbench.tab.new", when: "hasProject", native: true, inTerminal: true },
+  { key: "mod+w", command: "workbench.tab.close", native: true, inTerminal: true },
+  { key: "shift+mod+t", command: "workbench.tab.reopenClosed", when: "hasProject", native: true, inTerminal: true },
+  { key: "ctrl+tab", command: "workbench.tab.nextRecent", when: "hasProject" },
+  { key: "ctrl+shift+tab", command: "workbench.tab.previousRecent", when: "hasProject" },
+  { key: "alt+cmd+right", command: "workbench.tab.next", when: "hasProject && !inputFocus" },
+  { key: "alt+cmd+left", command: "workbench.tab.previous", when: "hasProject && !inputFocus" },
+  { key: "mod+1", command: "workbench.tab.goTo.1", when: "hasProject" },
+  { key: "mod+2", command: "workbench.tab.goTo.2", when: "hasProject" },
+  { key: "mod+3", command: "workbench.tab.goTo.3", when: "hasProject" },
+  { key: "mod+4", command: "workbench.tab.goTo.4", when: "hasProject" },
+  { key: "mod+5", command: "workbench.tab.goTo.5", when: "hasProject" },
+  { key: "mod+6", command: "workbench.tab.goTo.6", when: "hasProject" },
+  { key: "mod+7", command: "workbench.tab.goTo.7", when: "hasProject" },
+  { key: "mod+8", command: "workbench.tab.goTo.8", when: "hasProject" },
+  { key: "mod+9", command: "workbench.tab.goToLast", when: "hasProject" },
+  { key: "mod+[", command: "workbench.navigate.back", when: "hasProject" },
+  { key: "mod+]", command: "workbench.navigate.forward", when: "hasProject" },
+  { key: "mod+b", command: "workbench.view.toggleSidebar", native: true, inTerminal: true },
+  { key: "mod+i", command: "workbench.view.toggleAuxiliary", when: "inspectorAvailable" },
+  { key: "mod+j", command: "workbench.view.togglePanel", when: "hasProject", native: true, inTerminal: true },
+  { key: "ctrl+`", command: "workbench.view.togglePanel", when: "hasProject", inTerminal: true },
+];
+
+export function keysFor(command: CommandId, bindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): string[] {
+  return bindings.filter((binding) => binding.command === command).map((binding) => binding.key);
+}

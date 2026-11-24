@@ -1,0 +1,454 @@
+import { describe, expect, it } from "vitest";
+import {
+  activeTab,
+  canGoBack,
+  canGoForward,
+  checkInvariants,
+  currentPosition,
+  findTab,
+  initialState,
+  isHome,
+  reduce,
+} from "./reducer";
+import { CLOSED_MAX, HISTORY_MAX, HOME_REF, type ResourceRef, type WorkbenchAction, type WorkbenchState } from "./types";
+
+const A: ResourceRef = { kind: "thread", key: "a" };
+const B: ResourceRef = { kind: "thread", key: "b" };
+const C: ResourceRef = { kind: "thread", key: "c" };
+const X: ResourceRef = { kind: "file", key: "x" };
+
+function apply(state: WorkbenchState, ...actions: WorkbenchAction[]): WorkbenchState {
+  let next = state;
+  for (const action of actions) {
+    next = reduce(next, action);
+    expect(checkInvariants(next)).toEqual([]);
+  }
+  return next;
+}
+
+function run(...actions: WorkbenchAction[]): WorkbenchState {
+  return apply(initialState(), ...actions);
+}
+
+const keys = (state: WorkbenchState) => state.tabs.map((tab) => tab.ref.key);
+const idOf = (state: WorkbenchState, ref: ResourceRef) => findTab(state, ref)?.id ?? "";
+
+describe("initialState", () => {
+  it("starts with only the home tab, active and most recently used", () => {
+    const state = initialState();
+    expect(state).toEqual({
+      version: 1,
+      tabs: [{ id: "t1", ref: HOME_REF, pinned: false, history: [{}], cursor: 0 }],
+      activeTabId: "t1",
+      mru: ["t1"],
+      closed: [],
+      nextId: 2,
+    });
+    expect(checkInvariants(state)).toEqual([]);
+  });
+});
+
+describe("open", () => {
+  it("focuses an existing tab instead of duplicating it", () => {
+    const opened = run({ type: "open", ref: A });
+    const again = apply(opened, { type: "open", ref: B }, { type: "open", ref: A });
+    expect(keys(again)).toEqual(["", "a", "b"]);
+    expect(again.activeTabId).toBe(idOf(again, A));
+  });
+
+  it("background open leaves the active tab unchanged and puts the new tab second in mru", () => {
+    const state = run({ type: "open", ref: A }, { type: "open", ref: B, background: true });
+    expect(activeTab(state).ref).toEqual(A);
+    expect(state.mru[1]).toBe(idOf(state, B));
+  });
+
+  it("returns the same state when reopening the active tab without a position", () => {
+    const state = run({ type: "open", ref: A });
+    expect(reduce(state, { type: "open", ref: A })).toBe(state);
+  });
+
+  it("navigates an existing tab when a different position is given", () => {
+    const state = run({ type: "open", ref: A }, { type: "open", ref: A, position: { view: "changes" } });
+    expect(findTab(state, A)?.history.map((p) => p.view)).toEqual([undefined, "changes"]);
+  });
+
+  it("opening home activates it", () => {
+    const state = run({ type: "open", ref: A }, { type: "open", ref: HOME_REF });
+    expect(activeTab(state).ref).toEqual(HOME_REF);
+  });
+});
+
+describe("navigate, back and forward", () => {
+  it("returns the same state for navigating to the current position", () => {
+    const state = run({ type: "open", ref: A, position: { view: "x" } });
+    expect(reduce(state, { type: "navigate", position: { view: "x" } })).toBe(state);
+  });
+
+  it("truncates forward history on navigate after back", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "navigate", position: { view: "x" } },
+      { type: "navigate", position: { view: "y" } },
+      { type: "back" },
+      { type: "navigate", position: { view: "z" } },
+    );
+    const tab = activeTab(state);
+    expect(tab.history.map((p) => p.view)).toEqual([undefined, "x", "z"]);
+    expect(tab.cursor).toBe(2);
+    expect(canGoForward(tab)).toBe(false);
+  });
+
+  it("caps history at HISTORY_MAX, dropping the oldest entries", () => {
+    const actions: WorkbenchAction[] = [{ type: "open", ref: A }];
+    for (let i = 0; i < HISTORY_MAX + 10; i++) actions.push({ type: "navigate", position: { view: `v${i}` } });
+    const tab = activeTab(run(...actions));
+    expect(tab.history).toHaveLength(HISTORY_MAX);
+    expect(tab.cursor).toBe(HISTORY_MAX - 1);
+    expect(currentPosition(tab).view).toBe(`v${HISTORY_MAX + 9}`);
+  });
+
+  it("moves the cursor within bounds and is a no-op at the ends", () => {
+    const state = run({ type: "open", ref: A }, { type: "navigate", position: { view: "x" } });
+    const back = reduce(state, { type: "back" });
+    expect(canGoBack(activeTab(back))).toBe(false);
+    expect(reduce(back, { type: "back" })).toBe(back);
+    expect(reduce(back, { type: "forward" })).toEqual(state);
+    expect(reduce(state, { type: "forward" })).toBe(state);
+  });
+});
+
+describe("activate", () => {
+  it("ignores unknown tabs", () => {
+    const state = run();
+    expect(reduce(state, { type: "activate", tabId: "t99" })).toBe(state);
+  });
+
+  it("returns the same state when already active and first in mru", () => {
+    const state = run({ type: "open", ref: A });
+    expect(reduce(state, { type: "activate", tabId: idOf(state, A) })).toBe(state);
+  });
+
+  it("with commit false changes the active tab but not mru", () => {
+    const state = run({ type: "open", ref: A }, { type: "open", ref: B });
+    const cycling = apply(state, { type: "activate", tabId: "t1", commit: false });
+    expect(cycling.activeTabId).toBe("t1");
+    expect(cycling.mru).toEqual(state.mru);
+    expect(apply(cycling, { type: "activate", tabId: "t1" }).mru[0]).toBe("t1");
+  });
+});
+
+describe("close", () => {
+  it("refuses to close home", () => {
+    const state = run();
+    expect(reduce(state, { type: "close", tabId: "t1" })).toBe(state);
+  });
+
+  it("activates the most recently used remaining tab, not the neighbour", () => {
+    // Order: home t1, A t2, B t3, C t4. Focus runs C, B, A, then A is closed; the neighbour is B.
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "activate", tabId: "t2" },
+      { type: "close", tabId: "t2" },
+    );
+    expect(activeTab(state).ref).toEqual(C);
+  });
+
+  it("records the tab and its index in closed, trimmed to CLOSED_MAX", () => {
+    const state = run({ type: "open", ref: A }, { type: "close", tabId: "t2" });
+    expect(state.closed).toEqual([{ tab: expect.objectContaining({ id: "t2", ref: A }), index: 1 }]);
+  });
+
+  it("lets a pinned tab be closed explicitly", () => {
+    const state = run({ type: "open", ref: A }, { type: "pin", tabId: "t2" }, { type: "close", tabId: "t2" });
+    expect(keys(state)).toEqual([""]);
+  });
+});
+
+describe("closeOthers, closeToRight and closeAll", () => {
+  it("closeOthers keeps home, pinned tabs and the target, and activates the target", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "pin", tabId: "t3" },
+      { type: "open", ref: C },
+      { type: "closeOthers", tabId: "t4" },
+    );
+    expect(keys(state)).toEqual(["", "b", "c"]);
+    expect(activeTab(state).ref).toEqual(C);
+  });
+
+  it("closeOthers records closed tabs in display order, so the rightmost is the most recent", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "closeOthers", tabId: "t4" },
+    );
+    expect(state.closed.map((entry) => entry.tab.ref.key)).toEqual(["a", "b"]);
+  });
+
+  it("closeOthers returns the same state when nothing is left to close and the target is active", () => {
+    const state = run({ type: "open", ref: A });
+    expect(reduce(state, { type: "closeOthers", tabId: "t2" })).toBe(state);
+  });
+
+  it("closeToRight closes only unpinned tabs after the target", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "pin", tabId: "t4" },
+      { type: "closeToRight", tabId: "t2" },
+    );
+    expect(keys(state)).toEqual(["", "c", "a"]);
+  });
+
+  it("closeAll keeps home and pinned tabs and falls back to the mru survivor", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "pin", tabId: "t3" },
+      { type: "closeAll" },
+    );
+    expect(keys(state)).toEqual(["", "b"]);
+    expect(activeTab(state).ref).toEqual(B);
+  });
+
+  it("closeAll is a no-op when only home and pinned tabs are open", () => {
+    const state = run();
+    expect(reduce(state, { type: "closeAll" })).toBe(state);
+  });
+});
+
+describe("reopen", () => {
+  it("restores the closed tabs in their original order with new ids", () => {
+    const closed = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "close", tabId: "t2" },
+      { type: "close", tabId: "t3" },
+      { type: "close", tabId: "t4" },
+    );
+    const reopened = apply(closed, { type: "reopen" }, { type: "reopen" }, { type: "reopen" });
+    expect(keys(reopened)).toEqual(["", "a", "b", "c"]);
+    expect(closed.closed).toHaveLength(3);
+    expect(reopened.closed).toEqual([]);
+    expect(idOf(reopened, A)).not.toBe("t2");
+    expect(activeTab(reopened).ref).toEqual(A);
+  });
+
+  it("discards entries whose ref is open again and returns no-op when nothing else is left", () => {
+    const before = run({ type: "open", ref: A }, { type: "close", tabId: "t2" }, { type: "open", ref: A });
+    const after = reduce(before, { type: "reopen" });
+    expect(after.closed).toEqual([]);
+    expect(after.tabs).toBe(before.tabs);
+    expect(reduce(after, { type: "reopen" })).toBe(after);
+  });
+
+  it("clamps the restored position behind pinned tabs", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "close", tabId: "t2" },
+      { type: "pin", tabId: "t3" },
+      { type: "open", ref: C },
+      { type: "reopen" },
+    );
+    expect(keys(state)).toEqual(["", "b", "a", "c"]);
+    expect(state.tabs[1].pinned).toBe(true);
+  });
+});
+
+describe("pin and unpin", () => {
+  it("keeps pinned tabs in the pinned block, appended in pin order", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "pin", tabId: "t4" },
+      { type: "pin", tabId: "t3" },
+    );
+    expect(keys(state)).toEqual(["", "c", "b", "a"]);
+  });
+
+  it("unpin moves the tab to the start of the unpinned block", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "pin", tabId: "t4" },
+      { type: "pin", tabId: "t3" },
+      { type: "unpin", tabId: "t4" },
+    );
+    expect(keys(state)).toEqual(["", "b", "c", "a"]);
+  });
+
+  it("ignores home, unknown ids and no-op changes", () => {
+    const state = run({ type: "open", ref: A }, { type: "pin", tabId: "t2" });
+    expect(reduce(state, { type: "pin", tabId: "t1" })).toBe(state);
+    expect(reduce(state, { type: "pin", tabId: "t99" })).toBe(state);
+    expect(reduce(state, { type: "unpin", tabId: "t2" })).not.toBe(state);
+    expect(reduce(state, { type: "pin", tabId: "t2" })).toBe(state);
+  });
+});
+
+describe("move", () => {
+  it("clamps to the tab's own block and never moves home", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "open", ref: C },
+      { type: "pin", tabId: "t3" },
+    );
+    expect(reduce(state, { type: "move", tabId: "t3", toIndex: 5 })).toBe(state);
+    const moved = apply(state, { type: "move", tabId: "t4", toIndex: 0 });
+    expect(keys(moved)).toEqual(["", "b", "c", "a"]);
+    expect(reduce(moved, { type: "move", tabId: "t1", toIndex: 3 })).toBe(moved);
+  });
+
+  it("moves a pinned tab within the pinned block only", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "pin", tabId: "t2" },
+      { type: "pin", tabId: "t3" },
+      { type: "move", tabId: "t3", toIndex: 0 },
+    );
+    expect(keys(state)).toEqual(["", "b", "a"]);
+  });
+});
+
+describe("drop", () => {
+  it("removes matching tabs without recording them and purges closed entries", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: B },
+      { type: "close", tabId: "t2" },
+      { type: "drop", match: (ref) => ref.key === "a" },
+    );
+    expect(keys(state)).toEqual(["", "b"]);
+    expect(state.closed).toEqual([]);
+  });
+
+  it("moves the active tab to the mru survivor and never removes home", () => {
+    const state = run({ type: "open", ref: A }, { type: "drop", match: () => true });
+    expect(keys(state)).toEqual([""]);
+    expect(isHome(activeTab(state))).toBe(true);
+  });
+
+  it("returns the same state when nothing matches", () => {
+    const state = run({ type: "open", ref: A });
+    expect(reduce(state, { type: "drop", match: (ref) => ref.key === "zzz" })).toBe(state);
+  });
+});
+
+describe("hydrate", () => {
+  it("replaces the state with a valid one", () => {
+    const other = run({ type: "open", ref: X });
+    expect(run({ type: "hydrate", state: other })).toBe(other);
+  });
+
+  it("rejects an invalid state", () => {
+    const state = run({ type: "open", ref: A });
+    const invalid = { ...initialState(), activeTabId: "nope" };
+    expect(reduce(state, { type: "hydrate", state: invalid })).toBe(state);
+  });
+});
+
+describe("invariants and caps", () => {
+  it("caps closed at CLOSED_MAX", () => {
+    const actions: WorkbenchAction[] = [];
+    for (let i = 0; i < CLOSED_MAX + 5; i++) {
+      actions.push({ type: "open", ref: { kind: "thread", key: `n${i}` } });
+    }
+    actions.push({ type: "closeAll" });
+    const state = run(...actions);
+    expect(state.closed).toHaveLength(CLOSED_MAX);
+    expect(state.closed[CLOSED_MAX - 1].tab.ref.key).toBe(`n${CLOSED_MAX + 4}`);
+  });
+
+  it("reports each violated invariant", () => {
+    const broken: WorkbenchState = {
+      ...initialState(),
+      activeTabId: "t9",
+      mru: ["t1", "t1"],
+      nextId: 1,
+    };
+    const errors = checkInvariants(broken);
+    expect(errors.some((e) => e.startsWith("INV-4"))).toBe(true);
+    expect(errors.some((e) => e.startsWith("INV-5"))).toBe(true);
+    expect(errors.some((e) => e.startsWith("INV-8"))).toBe(true);
+  });
+});
+
+describe("randomized actions", () => {
+  // mulberry32: a tiny seeded PRNG so a failing sequence can be replayed.
+  function mulberry32(seed: number) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  it("keeps every invariant across 2000 random actions", () => {
+    const rnd = mulberry32(20261124);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)];
+    const refs: ResourceRef[] = [A, B, X, HOME_REF, ...["p", "q", "r", "s"].map((key) => ({ kind: "session", key }))];
+    const types = [
+      "open", "navigate", "back", "forward", "activate", "close", "closeOthers", "closeToRight",
+      "closeAll", "reopen", "pin", "unpin", "move", "drop", "hydrate",
+    ] as const;
+
+    let state = initialState();
+    for (let step = 0; step < 2000; step++) {
+      // Mostly a tab that is open right now (ids only grow, so a fixed pool would soon miss them all).
+      const tabId = rnd() < 0.9 ? pick(state.tabs).id : "t0";
+      const position = pick([{}, { view: "a" }, { view: "b", anchor: "x" }]);
+      const dropKey = pick(["a", "x", ""]);
+      const action: WorkbenchAction = (() => {
+        switch (pick(types)) {
+          case "open":
+            return { type: "open", ref: pick(refs), position, background: rnd() < 0.3 };
+          case "navigate":
+            return { type: "navigate", position, tabId: rnd() < 0.5 ? tabId : undefined };
+          case "back":
+            return { type: "back", tabId: rnd() < 0.5 ? tabId : undefined };
+          case "forward":
+            return { type: "forward", tabId: rnd() < 0.5 ? tabId : undefined };
+          case "activate":
+            return { type: "activate", tabId, commit: rnd() < 0.7 };
+          case "close":
+            return { type: "close", tabId };
+          case "closeOthers":
+            return { type: "closeOthers", tabId };
+          case "closeToRight":
+            return { type: "closeToRight", tabId };
+          case "closeAll":
+            return { type: "closeAll" };
+          case "reopen":
+            return { type: "reopen" };
+          case "pin":
+            return { type: "pin", tabId };
+          case "unpin":
+            return { type: "unpin", tabId };
+          case "move":
+            return { type: "move", tabId, toIndex: rnd() < 0.05 ? Number.NaN : Math.floor(rnd() * 12) - 2 };
+          case "drop":
+            return { type: "drop", match: (ref: ResourceRef) => ref.key === dropKey };
+          case "hydrate":
+            return { type: "hydrate", state: pick([initialState(), { ...initialState(), activeTabId: "nope" }]) };
+        }
+      })();
+      state = reduce(state, action);
+      expect(checkInvariants(state), `after step ${step}: ${JSON.stringify(action)}`).toEqual([]);
+    }
+  });
+});

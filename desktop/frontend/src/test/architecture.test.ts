@@ -63,4 +63,18 @@ describe("frontend architecture", () => {
     ]);
     expect([...new Set(offenders)]).toEqual([]);
   });
+
+  it("keeps the workbench store and keymap free of the bridge and UI", () => {
+    const src = path.resolve(process.cwd(), "src");
+    const offenders = ["workbench/store", "workbench/commands"]
+      .flatMap((dir) => walk(path.join(src, dir)))
+      .filter((file) => !/\.test\.tsx?$/.test(file))
+      .flatMap((file) => {
+        const specifiers = [...fs.readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]);
+        return specifiers
+          .filter((spec) => spec.includes("lib/bridge") || spec.includes("/app/") || spec.includes("/components/") || spec.startsWith("../../app") || spec.startsWith("../../components"))
+          .map((spec) => `${path.relative(src, file)}: ${spec}`);
+      });
+    expect(offenders).toEqual([]);
+  });
 });
