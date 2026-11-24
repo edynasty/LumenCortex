@@ -163,6 +163,6 @@ describe("the welcome screen (no project) keeps Settings as a sheet", () => {
     await userEvent.click(screen.getByRole("button", { name: "run-settings" }));
     expect(await screen.findByRole("dialog", { name: labels.settings })).toBeVisible();
     expect(screen.queryByRole("region", { name: labels.settings })).toBeNull();
-    expect(workbench.getState().tabs.some((tab) => tab.ref.kind === "settings")).toBe(false);
+    expect(workbench.getState().agents.tabs.some((tab) => tab.ref.kind === "settings")).toBe(false);
   });
 });

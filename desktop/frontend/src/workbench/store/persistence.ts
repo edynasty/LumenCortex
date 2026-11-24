@@ -1,7 +1,10 @@
+import { IDE_VIEWS, initialIde } from "./ide-reducer";
 import { checkInvariants } from "./reducer";
-import type { Position, Tab, WorkbenchState } from "./types";
+import type { AgentsState, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, Tab, WorkbenchMode, WorkbenchState } from "./types";
 
-export const STORAGE_PREFIX = "lcx-workbench:v1:";
+export const STORAGE_PREFIX = "lcx-workbench:v2:";
+/** Version 1 (Agents tabs only). Read once per project, migrated, then removed. */
+export const LEGACY_STORAGE_PREFIX = "lcx-workbench:v1:";
 export const STORAGE_MAX_CHARS = 256 * 1024;
 export const PERSISTED_HISTORY = 20;
 
@@ -12,27 +15,37 @@ export function storageKey(project: string): string {
   return STORAGE_PREFIX + project;
 }
 
+export function legacyStorageKey(project: string): string {
+  return LEGACY_STORAGE_PREFIX + project;
+}
+
 /** JSON text for storage, within STORAGE_MAX_CHARS. The result always deserializes. */
 export function serialize(state: WorkbenchState): string {
-  let next: WorkbenchState = { ...state, tabs: state.tabs.map(windowHistory) };
+  let next: WorkbenchState = { ...state, agents: { ...state.agents, tabs: state.agents.tabs.map(windowHistory) } };
   let json = JSON.stringify(next);
-  const apply = (candidate: WorkbenchState) => {
-    next = candidate;
-    json = JSON.stringify(candidate);
+  const apply = (agents: AgentsState, ide: IdeState = next.ide) => {
+    next = { ...next, agents, ide };
+    json = JSON.stringify(next);
   };
   const fits = () => json.length <= STORAGE_MAX_CHARS;
+  const agents = () => next.agents;
 
-  if (!fits()) apply({ ...next, closed: [] });
-  if (!fits()) apply({ ...next, tabs: next.tabs.map((tab) => ({ ...tab, history: [currentOf(tab)], cursor: 0 })) });
-  // Only the active tab and home survive the last two stages, so the output is bounded.
-  const activeId = state.activeTabId;
+  if (!fits()) apply({ ...agents(), closed: [] });
+  if (!fits()) apply(agents(), { ...next.ide, groups: next.ide.groups.map((group) => ({ ...group, editors: group.editors.map((editor) => ({ ...editor, position: {} })) })) });
+  if (!fits()) apply({ ...agents(), tabs: agents().tabs.map((tab) => ({ ...tab, history: [currentOf(tab)], cursor: 0 })) });
+  // Only the active tab and home survive the next two stages, so the output is bounded.
+  const activeId = state.agents.activeTabId;
   if (!fits()) apply(dropFromEnd(next, (tab) => !tab.pinned && tab.id !== activeId));
   if (!fits()) apply(dropFromEnd(next, (tab) => tab.id !== activeId));
-  if (!fits()) apply({ ...next, tabs: next.tabs.map((tab) => ({ ...tab, history: [{}], cursor: 0 })) });
+  if (!fits()) apply(agents(), { ...initialIde(), view: next.ide.view });
+  if (!fits()) apply({ ...agents(), tabs: agents().tabs.map((tab) => ({ ...tab, history: [{}], cursor: 0 })) });
   return json;
 }
 
-/** A valid state, or null when the text is missing, malformed, of another version or invalid. */
+/**
+ * A valid state, or null when the text is missing, malformed, of an unknown version or invalid.
+ * Version 1 becomes the Agents workspace of version 2, in front, beside an empty IDE.
+ */
 export function deserialize(raw: string | null): WorkbenchState | null {
   if (raw === null) return null;
   let value: unknown;
@@ -41,28 +54,19 @@ export function deserialize(raw: string | null): WorkbenchState | null {
   } catch {
     return null;
   }
-  if (!isRecord(value) || value.version !== 1) return null;
+  if (!isRecord(value)) return null;
 
-  const { tabs, activeTabId, mru, closed, nextId } = value;
-  if (!Array.isArray(tabs) || typeof activeTabId !== "string" || !Array.isArray(mru) || !Array.isArray(closed)) {
-    return null;
+  let state: WorkbenchState | null = null;
+  if (value.version === 1) {
+    const agents = parseAgents(value);
+    state = agents && { version: 2, mode: "agents", agents, ide: initialIde() };
+  } else if (value.version === 2) {
+    const mode = parseMode(value.mode);
+    const agents = isRecord(value.agents) ? parseAgents(value.agents) : null;
+    const ide = isRecord(value.ide) ? parseIde(value.ide) : null;
+    state = mode && agents && ide && { version: 2, mode, agents, ide };
   }
-  if (typeof nextId !== "number" || !Number.isInteger(nextId)) return null;
-
-  const parsedTabs = parseList(tabs, parseTab);
-  const parsedMru = parseList(mru, (id) => (typeof id === "string" ? id : null));
-  const parsedClosed = parseList(closed, parseClosed);
-  if (!parsedTabs || !parsedMru || !parsedClosed) return null;
-
-  const state: WorkbenchState = {
-    version: 1,
-    tabs: parsedTabs,
-    activeTabId,
-    mru: parsedMru,
-    closed: parsedClosed,
-    nextId,
-  };
-  return checkInvariants(state).length === 0 ? state : null;
+  return state && checkInvariants(state).length === 0 ? state : null;
 }
 
 function windowHistory(tab: Tab): Tab {
@@ -75,21 +79,24 @@ function currentOf(tab: Tab): Position {
   return tab.history[tab.cursor] ?? {};
 }
 
-function dropFromEnd(state: WorkbenchState, removable: (tab: Tab) => boolean): WorkbenchState {
+function dropFromEnd(state: WorkbenchState, removable: (tab: Tab) => boolean): AgentsState {
   let current = state;
   let json = JSON.stringify(current);
   // Walk from the end so earlier indexes stay valid; index 0 is home and is never removed.
-  for (let i = current.tabs.length - 1; i >= 1 && json.length > STORAGE_MAX_CHARS; i--) {
-    const tab = current.tabs[i];
+  for (let i = current.agents.tabs.length - 1; i >= 1 && json.length > STORAGE_MAX_CHARS; i--) {
+    const tab = current.agents.tabs[i];
     if (!removable(tab)) continue;
     current = {
       ...current,
-      tabs: current.tabs.filter((other) => other.id !== tab.id),
-      mru: current.mru.filter((id) => id !== tab.id),
+      agents: {
+        ...current.agents,
+        tabs: current.agents.tabs.filter((other) => other.id !== tab.id),
+        mru: current.agents.mru.filter((id) => id !== tab.id),
+      },
     };
     json = JSON.stringify(current);
   }
-  return current;
+  return current.agents;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -104,6 +111,57 @@ function parseList<T>(items: unknown[], parse: (item: unknown) => T | null): T[]
     out.push(parsed);
   }
   return out;
+}
+
+function parseMode(value: unknown): WorkbenchMode | null {
+  return value === "agents" || value === "ide" ? value : null;
+}
+
+function parseId(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function parseAgents(value: Record<string, unknown>): AgentsState | null {
+  const { tabs, activeTabId, mru, closed, nextId } = value;
+  if (!Array.isArray(tabs) || typeof activeTabId !== "string" || !Array.isArray(mru) || !Array.isArray(closed)) {
+    return null;
+  }
+  if (typeof nextId !== "number" || !Number.isInteger(nextId)) return null;
+
+  const parsedTabs = parseList(tabs, parseTab);
+  const parsedMru = parseList(mru, parseId);
+  const parsedClosed = parseList(closed, parseClosed);
+  if (!parsedTabs || !parsedMru || !parsedClosed) return null;
+  return { tabs: parsedTabs, activeTabId, mru: parsedMru, closed: parsedClosed, nextId };
+}
+
+function parseIde(value: Record<string, unknown>): IdeState | null {
+  const { view, groups, activeGroupId, nextId } = value;
+  if (!IDE_VIEWS.includes(view as IdeView) || !Array.isArray(groups) || typeof activeGroupId !== "string") return null;
+  if (typeof nextId !== "number" || !Number.isInteger(nextId)) return null;
+  const parsedGroups = parseList(groups, parseGroup);
+  if (!parsedGroups) return null;
+  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId };
+}
+
+function parseGroup(value: unknown): EditorGroup | null {
+  if (!isRecord(value)) return null;
+  const { id, editors, activeEditorId, mru } = value;
+  if (typeof id !== "string" || !Array.isArray(editors) || !Array.isArray(mru)) return null;
+  if (activeEditorId !== null && typeof activeEditorId !== "string") return null;
+  const parsedEditors = parseList(editors, parseEditor);
+  const parsedMru = parseList(mru, parseId);
+  if (!parsedEditors || !parsedMru) return null;
+  return { id, editors: parsedEditors, activeEditorId, mru: parsedMru };
+}
+
+function parseEditor(value: unknown): Editor | null {
+  if (!isRecord(value)) return null;
+  const { id, ref, preview } = value;
+  const position = parsePosition(value.position);
+  if (typeof id !== "string" || typeof preview !== "boolean" || !position) return null;
+  if (!isRecord(ref) || typeof ref.kind !== "string" || typeof ref.key !== "string") return null;
+  return { id, ref: { kind: ref.kind, key: ref.key }, preview, position };
 }
 
 function parsePosition(value: unknown): Position | null {
@@ -129,7 +187,7 @@ function parseTab(value: unknown): Tab | null {
   return { id, pinned, ref: { kind: ref.kind, key: ref.key }, history: positions, cursor };
 }
 
-function parseClosed(value: unknown): { tab: Tab; index: number } | null {
+function parseClosed(value: unknown): ClosedTab | null {
   if (!isRecord(value)) return null;
   const tab = parseTab(value.tab);
   const { index } = value;

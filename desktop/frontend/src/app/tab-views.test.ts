@@ -95,7 +95,7 @@ describe("tabViews", () => {
 describe("the settings tab", () => {
   it("is titled Settings with the settings icon, closable and pinnable", () => {
     const state = reduce(initialState(), { type: "open", ref: { kind: "settings", key: "" }, position: { view: "models" } });
-    const [, view] = tabViews({ tabs: state.tabs, groups: [], sessions: [], selectedSessionId: "", running: false, workspace: "", labels: copy.en });
+    const [, view] = tabViews({ tabs: state.agents.tabs, groups: [], sessions: [], selectedSessionId: "", running: false, workspace: "", labels: copy.en });
     expect(view).toMatchObject({ title: copy.en.settings, icon: "settings", closable: true, pinned: false });
   });
 });

@@ -83,7 +83,7 @@ export function useWorkspaceCommands(input: Input) {
       input.onSettingsChange({ open: true, pane: pane ?? settings.pane, mounted: true });
       return;
     }
-    const existing = input.workbenchState.tabs.find((tab) => tab.ref.kind === "settings");
+    const existing = input.workbenchState.agents.tabs.find((tab) => tab.ref.kind === "settings");
     if (existing && pane === undefined) {
       workbench.dispatch({ type: "activate", tabId: existing.id });
       return;
@@ -96,7 +96,7 @@ export function useWorkspaceCommands(input: Input) {
   // showed (a thread, a checkout); without one, the page's default route opens in a tab.
   const navigate = (page: WorkspacePage) => {
     if (settings.open) closeSettings();
-    const { mru, tabs } = input.workbenchState;
+    const { mru, tabs } = input.workbenchState.agents;
     for (const id of mru) {
       const tab = tabs.find((item) => item.id === id);
       if (tab && routePage(tabRoute(tab)) === page) {
@@ -120,7 +120,7 @@ export function useWorkspaceCommands(input: Input) {
     return chord ? chordLabel(chord) : undefined;
   };
   const sessionIds = useMemo(() => new Set(input.sessions.map((session) => session.id)), [input.sessions]);
-  const active = activeTab(input.workbenchState);
+  const active = activeTab(input.workbenchState.agents);
   const paletteActions: PaletteAction[] = [
     ...(workspace ? [action("new", "newThread", labels.newTask, input.onNewTask, hint("session.new"))] : []),
     action("open-project", "projectOpen", labels.openProjectEllipsis, input.onPickWorkspace),
@@ -134,7 +134,7 @@ export function useWorkspaceCommands(input: Input) {
     ...(workspace && active.ref.kind !== "home"
       ? [action("close-tab", "close", labels.tabClose, () => execute("workbench.tab.close"), hint("workbench.tab.close"))]
       : []),
-    ...(workspace && input.workbenchState.closed.length > 0
+    ...(workspace && input.workbenchState.agents.closed.length > 0
       ? [action("reopen-tab", "history", labels.tabReopenClosed, () => execute("workbench.tab.reopenClosed"), hint("workbench.tab.reopenClosed"))]
       : []),
     ...(workspace && canGoBack(active)
@@ -181,8 +181,8 @@ export function useWorkspaceCommands(input: Input) {
 
   const execute = (command: CommandId): boolean => {
     const state = workbench.getState();
-    const { tabs } = state;
-    const current_ = activeTab(state);
+    const { tabs } = state.agents;
+    const current_ = activeTab(state.agents);
     const activeIndex = tabs.findIndex((tab) => tab.id === current_.id);
     const hasProject = Boolean(workspace);
     const shell = input.shell.current;
@@ -221,7 +221,7 @@ export function useWorkspaceCommands(input: Input) {
       case "workbench.tab.reopenClosed": {
         const before = tabs.length;
         workbench.dispatch({ type: "reopen", valid: reopenValid(sessionIds) });
-        return workbench.getState().tabs.length > before;
+        return workbench.getState().agents.tabs.length > before;
       }
       case "workbench.tab.next":
         return step(1);

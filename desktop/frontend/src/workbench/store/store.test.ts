@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { storageKey } from "./persistence";
+import { legacyStorageKey, serialize, storageKey } from "./persistence";
 import { createWorkbenchStore } from "./store";
-import { initialState } from "./reducer";
+import { initialState, reduce } from "./reducer";
 import type { ResourceRef } from "./types";
 
 const A: ResourceRef = { kind: "thread", key: "a" };
@@ -15,7 +15,7 @@ function fakeStorage(initial: Record<string, string> = {}) {
   return {
     map,
     setItem,
-    storage: { getItem: (key: string) => map.get(key) ?? null, setItem },
+    storage: { getItem: (key: string) => map.get(key) ?? null, setItem, removeItem: (key: string) => void map.delete(key) },
   };
 }
 
@@ -88,7 +88,7 @@ describe("createWorkbenchStore", () => {
     expect(store.project()).toBe("q");
 
     store.load("p");
-    expect(store.getState().tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+    expect(store.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
   });
 
   it("reloads a saved project through a new store", () => {
@@ -115,13 +115,48 @@ describe("createWorkbenchStore", () => {
     const getItem = vi.fn(fake.storage.getItem);
     const store = createWorkbenchStore({ storage: { getItem, setItem: fake.setItem } });
     store.load("p");
+    const readsForP = getItem.mock.calls.length;
     store.load("");
     store.dispatch({ type: "open", ref: A });
     store.flush();
     vi.advanceTimersByTime(1000);
     expect(fake.setItem).not.toHaveBeenCalled();
-    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(getItem).toHaveBeenCalledTimes(readsForP);
     expect(store.getState()).not.toEqual(initialState());
+  });
+
+  it("migrates a version 1 save on load and removes it once version 2 is written", () => {
+    const legacy = JSON.stringify({ version: 1, ...initialState().agents, tabs: [...initialState().agents.tabs, { id: "t2", ref: A, pinned: false, history: [{}], cursor: 0 }], mru: ["t2", "t1"], activeTabId: "t2", nextId: 3 });
+    const fake = fakeStorage({ [legacyStorageKey("p")]: legacy });
+    const store = createWorkbenchStore({ storage: fake.storage });
+    store.load("p");
+    expect(store.getState().mode).toBe("agents");
+    expect(store.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+    store.dispatch({ type: "setMode", mode: "ide" });
+    store.flush();
+    expect(fake.map.has(storageKey("p"))).toBe(true);
+    expect(fake.map.has(legacyStorageKey("p"))).toBe(false);
+  });
+
+  it("prefers the version 2 save over a leftover version 1 save", () => {
+    const v2 = serialize(reduce(initialState(), { type: "setMode", mode: "ide" }));
+    const v1 = JSON.stringify({ version: 1, ...reduce(initialState(), { type: "open", ref: A }).agents });
+    const store = createWorkbenchStore({ storage: fakeStorage({ [storageKey("p")]: v2, [legacyStorageKey("p")]: v1 }).storage });
+    store.load("p");
+    expect(store.getState().mode).toBe("ide");
+    expect(store.getState().agents.tabs).toHaveLength(1);
+  });
+
+  it("restores each project's own mode", () => {
+    const fake = fakeStorage();
+    const first = createWorkbenchStore({ storage: fake.storage });
+    first.load("p");
+    first.dispatch({ type: "setMode", mode: "ide" });
+    first.load("q");
+    expect(first.getState().mode).toBe("agents");
+    const second = createWorkbenchStore({ storage: fake.storage });
+    second.load("p");
+    expect(second.getState().mode).toBe("ide");
   });
 
   it("loading the same project again is a no-op", () => {
@@ -147,7 +182,7 @@ describe("createWorkbenchStore", () => {
     expect(store.getState()).toEqual(initialState());
 
     store.dispatch({ type: "open", ref: A });
-    expect(store.getState().tabs).toHaveLength(2);
+    expect(store.getState().agents.tabs).toHaveLength(2);
     expect(() => store.flush()).not.toThrow();
     expect(() => vi.advanceTimersByTime(10)).not.toThrow();
   });

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { deserialize, serialize, storageKey } from "./persistence";
+import { deserialize, legacyStorageKey, serialize, storageKey } from "./persistence";
 import { initialState, reduce } from "./reducer";
 import type { WorkbenchAction, WorkbenchState } from "./types";
 
@@ -14,7 +14,7 @@ export type WorkbenchStore = {
   project(): string;
 };
 
-type KeyValueStorage = Pick<Storage, "getItem" | "setItem">;
+type KeyValueStorage = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 function browserStorage(): KeyValueStorage | undefined {
   try {
@@ -43,6 +43,9 @@ export function createWorkbenchStore(options: { storage?: KeyValueStorage; saveD
     dirty = false;
     try {
       storage.setItem(storageKey(project), serialize(state));
+      // The version 1 copy was migrated on load; once version 2 is stored it is only dead weight
+      // against the origin's storage quota.
+      storage.removeItem?.(legacyStorageKey(project));
     } catch {
       // Quota or privacy failures must not break editing; the in-memory state keeps working.
     }
@@ -50,7 +53,9 @@ export function createWorkbenchStore(options: { storage?: KeyValueStorage; saveD
 
   function read(name: string): WorkbenchState {
     try {
-      return deserialize(storage?.getItem(storageKey(name)) ?? null) ?? initialState();
+      return deserialize(storage?.getItem(storageKey(name)) ?? null)
+        ?? deserialize(storage?.getItem(legacyStorageKey(name)) ?? null)
+        ?? initialState();
     } catch {
       return initialState();
     }

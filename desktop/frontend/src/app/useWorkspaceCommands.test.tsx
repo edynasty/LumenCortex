@@ -79,11 +79,11 @@ describe("rail navigation", () => {
     workbench.dispatch({ type: "open", ref: { kind: "session", key: "s1" } });
     workbench.dispatch({ type: "open", ref: { kind: "page", key: "context" } });
     workbench.dispatch({ type: "open", ref: { kind: "session", key: "s2" } });
-    const contextId = workbench.getState().tabs.find((tab) => tab.ref.key === "context")!.id;
+    const contextId = workbench.getState().agents.tabs.find((tab) => tab.ref.key === "context")!.id;
     const { result, onSetRoute } = setup("", workbench.getState());
     // Session tabs are more recent in mru, but they do not show the context page, so the context tab wins.
     act(() => result.current.navigate("context"));
-    expect(workbench.getState().activeTabId).toBe(contextId);
+    expect(workbench.getState().agents.activeTabId).toBe(contextId);
     expect(onSetRoute).not.toHaveBeenCalled();
   });
 
@@ -102,7 +102,7 @@ function openTabs(...keys: string[]) {
 }
 
 function tabIdOf(key: string) {
-  return workbench.getState().tabs.find((tab) => tab.ref.key === key)!.id;
+  return workbench.getState().agents.tabs.find((tab) => tab.ref.key === key)!.id;
 }
 
 describe("the keymap's commands", () => {
@@ -126,7 +126,7 @@ describe("the keymap's commands", () => {
     const { result } = setup("");
     expect(result.current.run("workbench.tab.close")).toBe(true);
     expect(hide).toHaveBeenCalledTimes(1);
-    expect(workbench.getState().tabs).toHaveLength(1);
+    expect(workbench.getState().agents.tabs).toHaveLength(1);
     hide.mockRestore();
   });
 
@@ -135,7 +135,7 @@ describe("the keymap's commands", () => {
     openTabs("a", "b");
     const { result } = setup("", workbench.getState());
     expect(result.current.run("workbench.tab.close")).toBe(true);
-    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+    expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
   });
 
   it("reopen restores the closed tab, and reports false when nothing comes back", () => {
@@ -145,7 +145,7 @@ describe("the keymap's commands", () => {
     const { result, shell } = setup("", workbench.getState());
     expect(shell.current).toBeNull();
     expect(result.current.run("workbench.tab.reopenClosed")).toBe(true);
-    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+    expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
     expect(result.current.run("workbench.tab.reopenClosed")).toBe(false);
   });
 
@@ -155,7 +155,7 @@ describe("the keymap's commands", () => {
     const { result } = setup("", workbench.getState());
     expect(result.current.run("workbench.tab.goTo.3")).toBe(false);
     expect(result.current.run("workbench.tab.goTo.2")).toBe(true);
-    expect(workbench.getState().activeTabId).toBe(tabIdOf("a"));
+    expect(workbench.getState().agents.activeTabId).toBe(tabIdOf("a"));
   });
 
   it("next and previous need two tabs and wrap around", () => {
@@ -165,10 +165,10 @@ describe("the keymap's commands", () => {
     openTabs("a", "b");
     // Active is b, the last tab: next wraps to home, and previous from home wraps back through b to a.
     expect(result.current.run("workbench.tab.next")).toBe(true);
-    expect(workbench.getState().activeTabId).toBe("t1");
+    expect(workbench.getState().agents.activeTabId).toBe("t1");
     expect(result.current.run("workbench.tab.previous")).toBe(true);
     expect(result.current.run("workbench.tab.previous")).toBe(true);
-    expect(workbench.getState().activeTabId).toBe(tabIdOf("a"));
+    expect(workbench.getState().agents.activeTabId).toBe(tabIdOf("a"));
   });
 
   it("the view commands need a shell, and toggleAuxiliary needs an inspector", () => {
@@ -201,7 +201,7 @@ describe("the keymap's commands", () => {
     try {
       const { result } = setup("", workbench.getState());
       expect(result.current.run("workbench.tab.close")).toBe(false);
-      expect(workbench.getState().tabs).toHaveLength(2);
+      expect(workbench.getState().agents.tabs).toHaveLength(2);
     } finally {
       dialog.remove();
     }
@@ -213,12 +213,12 @@ describe("the keymap's commands", () => {
     const { result, onSetRoute } = setup("", workbench.getState());
     expect(result.current.run("workbench.tab.close")).toBe(true);
     expect(onSetRoute).not.toHaveBeenCalled();
-    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual([""]);
+    expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual([""]);
   });
 });
 
 describe("opening Settings", () => {
-  const settingsTab = () => workbench.getState().tabs.find((tab) => tab.ref.kind === "settings");
+  const settingsTab = () => workbench.getState().agents.tabs.find((tab) => tab.ref.kind === "settings");
 
   it("with a project, no pane focuses an existing settings tab without navigating", () => {
     workbench.load("settings-focus");
@@ -227,7 +227,7 @@ describe("opening Settings", () => {
     const { result, onSetRoute } = setup("", workbench.getState());
     act(() => result.current.openSettings());
     expect(onSetRoute).not.toHaveBeenCalled();
-    expect(workbench.getState().activeTabId).toBe(settingsTab()!.id);
+    expect(workbench.getState().agents.activeTabId).toBe(settingsTab()!.id);
   });
 
   it("with a project and no existing tab, no pane opens the tab on General", () => {

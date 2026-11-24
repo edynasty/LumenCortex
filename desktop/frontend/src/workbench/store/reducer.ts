@@ -1,9 +1,12 @@
+import { checkIdeInvariants, initialIde, reduceIde } from "./ide-reducer";
 import {
   CLOSED_MAX,
   HISTORY_MAX,
   HOME_REF,
   sameRef,
   samePosition,
+  type AgentsAction,
+  type AgentsState,
   type ClosedTab,
   type Position,
   type ResourceRef,
@@ -13,8 +16,11 @@ import {
 } from "./types";
 
 export function initialState(): WorkbenchState {
+  return { version: 2, mode: "agents", agents: initialAgents(), ide: initialIde() };
+}
+
+export function initialAgents(): AgentsState {
   return {
-    version: 1,
     tabs: [{ id: "t1", ref: { ...HOME_REF }, pinned: false, history: [{}], cursor: 0 }],
     activeTabId: "t1",
     mru: ["t1"],
@@ -24,6 +30,13 @@ export function initialState(): WorkbenchState {
 }
 
 export function checkInvariants(state: WorkbenchState): string[] {
+  const errors: string[] = [];
+  if (state.version !== 2) errors.push(`MODE-1: version ${String(state.version)}`);
+  if (state.mode !== "agents" && state.mode !== "ide") errors.push(`MODE-1: unknown mode ${String(state.mode)}`);
+  return [...errors, ...checkAgentsInvariants(state.agents), ...checkIdeInvariants(state.ide)];
+}
+
+export function checkAgentsInvariants(state: AgentsState): string[] {
   const errors: string[] = [];
   const { tabs } = state;
   const ids = tabs.map((tab) => tab.id);
@@ -72,7 +85,7 @@ export function checkInvariants(state: WorkbenchState): string[] {
   return errors;
 }
 
-export function activeTab(state: WorkbenchState): Tab {
+export function activeTab(state: AgentsState): Tab {
   return findById(state, state.activeTabId) ?? state.tabs[0];
 }
 
@@ -80,7 +93,7 @@ export function currentPosition(tab: Tab): Position {
   return tab.history[tab.cursor] ?? {};
 }
 
-export function findTab(state: WorkbenchState, ref: ResourceRef): Tab | undefined {
+export function findTab(state: AgentsState, ref: ResourceRef): Tab | undefined {
   return state.tabs.find((tab) => sameRef(tab.ref, ref));
 }
 
@@ -96,7 +109,33 @@ export function isHome(tab: Tab): boolean {
   return sameRef(tab.ref, HOME_REF);
 }
 
+/**
+ * The workbench reducer. Each action changes one workspace: Agents actions the tabs, IDE actions the
+ * editor groups, `setMode` only the mode. An unchanged workspace keeps its object identity.
+ */
 export function reduce(state: WorkbenchState, action: WorkbenchAction): WorkbenchState {
+  switch (action.type) {
+    case "setMode":
+      return (action.mode === "agents" || action.mode === "ide") && action.mode !== state.mode ? { ...state, mode: action.mode } : state;
+    case "hydrate":
+      return checkInvariants(action.state).length === 0 ? action.state : state;
+    case "ideView":
+    case "ideOpen":
+    case "ideActivate":
+    case "ideKeep":
+    case "ideClose":
+    case "ideDrop": {
+      const ide = reduceIde(state.ide, action);
+      return ide === state.ide ? state : { ...state, ide };
+    }
+    default: {
+      const agents = reduceAgents(state.agents, action);
+      return agents === state.agents ? state : { ...state, agents };
+    }
+  }
+}
+
+export function reduceAgents(state: AgentsState, action: AgentsAction): AgentsState {
   switch (action.type) {
     case "open":
       return open(state, action.ref, action.position, action.background === true);
@@ -126,29 +165,27 @@ export function reduce(state: WorkbenchState, action: WorkbenchAction): Workbenc
       return move(state, action.tabId, action.toIndex);
     case "drop":
       return drop(state, action.match);
-    case "hydrate":
-      return checkInvariants(action.state).length === 0 ? action.state : state;
   }
 }
 
-function findById(state: WorkbenchState, id: string): Tab | undefined {
+function findById(state: AgentsState, id: string): Tab | undefined {
   return state.tabs.find((tab) => tab.id === id);
 }
 
-function replaceTab(state: WorkbenchState, next: Tab): WorkbenchState {
+function replaceTab(state: AgentsState, next: Tab): AgentsState {
   return { ...state, tabs: state.tabs.map((tab) => (tab.id === next.id ? next : tab)) };
 }
 
-function idsWhere(state: WorkbenchState, predicate: (tab: Tab) => boolean): Set<string> {
+function idsWhere(state: AgentsState, predicate: (tab: Tab) => boolean): Set<string> {
   return new Set(state.tabs.filter((tab) => !isHome(tab) && predicate(tab)).map((tab) => tab.id));
 }
 
 function open(
-  state: WorkbenchState,
+  state: AgentsState,
   ref: ResourceRef,
   position: Position | undefined,
   background: boolean,
-): WorkbenchState {
+): AgentsState {
   const existing = findTab(state, ref);
   if (existing) {
     const focused = background ? state : activate(state, existing.id, true);
@@ -174,7 +211,7 @@ function open(
   };
 }
 
-function navigate(state: WorkbenchState, position: Position, tabId?: string): WorkbenchState {
+function navigate(state: AgentsState, position: Position, tabId?: string): AgentsState {
   const tab = tabId === undefined ? activeTab(state) : findById(state, tabId);
   if (!tab || samePosition(position, currentPosition(tab))) return state;
 
@@ -183,7 +220,7 @@ function navigate(state: WorkbenchState, position: Position, tabId?: string): Wo
   return replaceTab(state, { ...tab, history, cursor: history.length - 1 });
 }
 
-function step(state: WorkbenchState, tabId: string | undefined, delta: -1 | 1): WorkbenchState {
+function step(state: AgentsState, tabId: string | undefined, delta: -1 | 1): AgentsState {
   const tab = tabId === undefined ? activeTab(state) : findById(state, tabId);
   if (!tab) return state;
   const cursor = tab.cursor + delta;
@@ -191,7 +228,7 @@ function step(state: WorkbenchState, tabId: string | undefined, delta: -1 | 1): 
   return replaceTab(state, { ...tab, cursor });
 }
 
-function activate(state: WorkbenchState, tabId: string, commit: boolean): WorkbenchState {
+function activate(state: AgentsState, tabId: string, commit: boolean): AgentsState {
   if (!findById(state, tabId)) return state;
   const mru = commit ? [tabId, ...state.mru.filter((id) => id !== tabId)] : state.mru;
   if (state.activeTabId === tabId && mru.every((id, i) => id === state.mru[i])) return state;
@@ -202,7 +239,7 @@ function activate(state: WorkbenchState, tabId: string, commit: boolean): Workbe
  * The one place tabs leave the workbench. Home is never removed. Recorded tabs keep their display
  * index so reopen can put them back; the active tab falls back to the most recently used survivor.
  */
-function removeTabs(state: WorkbenchState, ids: ReadonlySet<string>, record: boolean): WorkbenchState {
+function removeTabs(state: AgentsState, ids: ReadonlySet<string>, record: boolean): AgentsState {
   const removed: ClosedTab[] = [];
   const tabs: Tab[] = [];
   state.tabs.forEach((tab, index) => {
@@ -227,13 +264,13 @@ function trimClosed(entries: ClosedTab[]): ClosedTab[] {
   return entries.length > CLOSED_MAX ? entries.slice(entries.length - CLOSED_MAX) : entries;
 }
 
-function closeOthers(state: WorkbenchState, tabId: string): WorkbenchState {
+function closeOthers(state: AgentsState, tabId: string): AgentsState {
   if (!findById(state, tabId)) return state;
   const others = idsWhere(state, (tab) => !tab.pinned && tab.id !== tabId);
   return activate(removeTabs(state, others, true), tabId, true);
 }
 
-function closeToRight(state: WorkbenchState, tabId: string): WorkbenchState {
+function closeToRight(state: AgentsState, tabId: string): AgentsState {
   const index = state.tabs.findIndex((tab) => tab.id === tabId);
   if (index === -1) return state;
   const right = new Set(
@@ -243,7 +280,7 @@ function closeToRight(state: WorkbenchState, tabId: string): WorkbenchState {
   return right.has(state.activeTabId) ? activate(next, tabId, true) : next;
 }
 
-function reopen(state: WorkbenchState, valid?: (ref: ResourceRef) => boolean): WorkbenchState {
+function reopen(state: AgentsState, valid?: (ref: ResourceRef) => boolean): AgentsState {
   const closed = [...state.closed];
   let discarded = false;
   let picked: ClosedTab | undefined;
@@ -272,7 +309,7 @@ function reopen(state: WorkbenchState, valid?: (ref: ResourceRef) => boolean): W
   };
 }
 
-function setPinned(state: WorkbenchState, tabId: string, pinned: boolean): WorkbenchState {
+function setPinned(state: AgentsState, tabId: string, pinned: boolean): AgentsState {
   const tab = findById(state, tabId);
   if (!tab || isHome(tab) || tab.pinned === pinned) return state;
   // Pinning appends to the pinned block and unpinning prepends to the unpinned block; both
@@ -282,7 +319,7 @@ function setPinned(state: WorkbenchState, tabId: string, pinned: boolean): Workb
   return { ...state, tabs: [...rest.slice(0, at), { ...tab, pinned }, ...rest.slice(at)] };
 }
 
-function move(state: WorkbenchState, tabId: string, toIndex: number): WorkbenchState {
+function move(state: AgentsState, tabId: string, toIndex: number): AgentsState {
   const tab = findById(state, tabId);
   if (!tab || isHome(tab) || !Number.isFinite(toIndex)) return state;
   const rest = state.tabs.filter((other) => other.id !== tabId);
@@ -294,7 +331,7 @@ function move(state: WorkbenchState, tabId: string, toIndex: number): WorkbenchS
   return { ...state, tabs };
 }
 
-function drop(state: WorkbenchState, match: (ref: ResourceRef) => boolean): WorkbenchState {
+function drop(state: AgentsState, match: (ref: ResourceRef) => boolean): AgentsState {
   const ids = idsWhere(state, (tab) => match(tab.ref));
   const closed = state.closed.filter((entry) => !match(entry.tab.ref));
   const closedChanged = closed.length !== state.closed.length;

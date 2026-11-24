@@ -36,7 +36,7 @@ describe("useWorkbenchRoute", () => {
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
 
     expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1" });
-    expect(result.current.workbenchState.tabs).toHaveLength(2);
+    expect(result.current.workbenchState.agents.tabs).toHaveLength(2);
   });
 
   it("pushes history when the active thread switches to Changes and back", () => {
@@ -59,7 +59,7 @@ describe("useWorkbenchRoute", () => {
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
 
     expect(result.current.route).toEqual({ kind: "review", sessionId: "s1" });
-    expect(result.current.workbenchState.tabs.filter((tab) => tab.ref.key === "s1")).toHaveLength(1);
+    expect(result.current.workbenchState.agents.tabs.filter((tab) => tab.ref.key === "s1")).toHaveLength(1);
   });
 
   it("resolves a state updater against the current route", () => {
@@ -90,7 +90,7 @@ describe("useWorkbenchRoute", () => {
 
     rerender({ workspace: "/a", sessions: [session("s1")] });
 
-    expect(result.current.workbenchState.tabs.map((tab) => tab.ref.key)).toEqual(["", "s1"]);
+    expect(result.current.workbenchState.agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "s1"]);
   });
 
   it("keeps the tab of a session created after the project loaded", () => {
@@ -108,11 +108,11 @@ describe("useWorkbenchRoute", () => {
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s2" }));
 
     act(() => closeSessionTabs(["s1"], "archived"));
-    expect(workbench.getState().closed.map((entry) => entry.tab.ref.key)).toEqual(["s1"]);
+    expect(workbench.getState().agents.closed.map((entry) => entry.tab.ref.key)).toEqual(["s1"]);
 
     act(() => closeSessionTabs(["s2"], "deleted"));
-    expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual([""]);
-    expect(workbench.getState().closed.map((entry) => entry.tab.ref.key)).toEqual(["s1"]);
+    expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual([""]);
+    expect(workbench.getState().agents.closed.map((entry) => entry.tab.ref.key)).toEqual(["s1"]);
   });
 });
 
@@ -124,7 +124,7 @@ describe("a new thread's tab opens only once the session list contains it", () =
     function Harness() {
       const [sessions, setSessions] = useState<Session[]>([session("s1")]);
       const { workbenchState, setRoute } = useWorkbenchRoute({ workspace: "/a", sessions });
-      const active = activeTab(workbenchState);
+      const active = activeTab(workbenchState.agents);
       seen.push({ active: active.ref.key, kind: active.ref.kind, sessionIds: sessions.map((item) => item.id) });
       api.setSessions = setSessions;
       api.setRoute = setRoute;

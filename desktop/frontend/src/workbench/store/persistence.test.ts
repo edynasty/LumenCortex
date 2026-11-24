@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { PERSISTED_HISTORY, STORAGE_MAX_CHARS, deserialize, serialize, storageKey } from "./persistence";
+import { initialIde } from "./ide-reducer";
+import { PERSISTED_HISTORY, STORAGE_MAX_CHARS, deserialize, legacyStorageKey, serialize, storageKey } from "./persistence";
 import { activeTab, checkInvariants, currentPosition, findTab, initialState, reduce } from "./reducer";
 import { HOME_REF, type ResourceRef, type WorkbenchAction, type WorkbenchState } from "./types";
 
 const A: ResourceRef = { kind: "thread", key: "a" };
 const B: ResourceRef = { kind: "thread", key: "b" };
+const F: ResourceRef = { kind: "file", key: "src/main.ts" };
 
 function apply(state: WorkbenchState, ...actions: WorkbenchAction[]): WorkbenchState {
   return actions.reduce((current, action) => reduce(current, action), state);
@@ -16,20 +18,24 @@ function sample(): WorkbenchState {
     { type: "open", ref: A },
     { type: "open", ref: B, position: { view: "changes", anchor: "L10" } },
     { type: "pin", tabId: "t3" },
+    { type: "ideOpen", ref: F, preview: true, position: { anchor: "L3" } },
+    { type: "ideView", view: "scm" },
+    { type: "setMode", mode: "ide" },
   );
 }
 
-const keys = (state: WorkbenchState | null) => state?.tabs.map((tab) => tab.ref.key);
+const keys = (state: WorkbenchState | null) => state?.agents.tabs.map((tab) => tab.ref.key);
 const big = (char: string, size: number) => char.repeat(size);
 
-describe("storageKey", () => {
-  it("prefixes the project name", () => {
-    expect(storageKey("demo")).toBe("lcx-workbench:v1:demo");
+describe("storage keys", () => {
+  it("prefix the project name with the schema version", () => {
+    expect(storageKey("demo")).toBe("lcx-workbench:v2:demo");
+    expect(legacyStorageKey("demo")).toBe("lcx-workbench:v1:demo");
   });
 });
 
 describe("round trip", () => {
-  it("serializes and deserializes an equal state", () => {
+  it("serializes and deserializes an equal state, mode and IDE included", () => {
     const state = sample();
     expect(deserialize(serialize(state))).toEqual(state);
   });
@@ -41,9 +47,22 @@ describe("round trip", () => {
     const state = apply(initialState(), ...actions);
     const restored = deserialize(serialize(state));
     expect(restored).not.toBeNull();
-    const tab = activeTab(restored!);
+    const tab = activeTab(restored!.agents);
     expect(tab.history).toHaveLength(PERSISTED_HISTORY);
     expect(currentPosition(tab).view).toBe("v19");
+  });
+});
+
+describe("version 1", () => {
+  it("becomes the Agents workspace, in front, beside an empty IDE", () => {
+    const agents = apply(initialState(), { type: "open", ref: A }, { type: "open", ref: B }).agents;
+    const legacy = JSON.stringify({ version: 1, ...agents });
+    expect(deserialize(legacy)).toEqual({ version: 2, mode: "agents", agents, ide: initialIde() });
+  });
+
+  it("is rejected when its tabs are invalid", () => {
+    const agents = apply(initialState(), { type: "open", ref: A }).agents;
+    expect(deserialize(JSON.stringify({ version: 1, ...agents, activeTabId: "t9" }))).toBeNull();
   });
 });
 
@@ -58,8 +77,15 @@ describe("size degradation", () => {
     const json = serialize(state);
     expect(json.length).toBeLessThanOrEqual(STORAGE_MAX_CHARS);
     const restored = deserialize(json);
-    expect(restored?.closed).toEqual([]);
+    expect(restored?.agents.closed).toEqual([]);
     expect(keys(restored)).toEqual([""]);
+  });
+
+  it("forgets editor positions before touching any tab", () => {
+    const state = apply(initialState(), { type: "open", ref: A }, { type: "ideOpen", ref: F, position: { anchor: big("p", 300_000) } });
+    const restored = deserialize(serialize(state));
+    expect(keys(restored)).toEqual(["", "a"]);
+    expect(restored?.ide.groups[0].editors.map((editor) => [editor.ref.key, editor.position])).toEqual([[F.key, {}]]);
   });
 
   it("collapses every tab's history to its current position", () => {
@@ -67,7 +93,7 @@ describe("size degradation", () => {
     for (let i = 0; i < 19; i++) actions.push({ type: "navigate", position: { anchor: `a${i}` + big("z", 14_000) } });
     const restored = deserialize(serialize(apply(initialState(), ...actions)));
     expect(restored).not.toBeNull();
-    const tab = findTab(restored!, A)!;
+    const tab = findTab(restored!.agents, A)!;
     expect(tab.history).toHaveLength(1);
     expect(currentPosition(tab).anchor?.startsWith("a18")).toBe(true);
   });
@@ -91,7 +117,7 @@ describe("size degradation", () => {
     let state = initialState();
     for (const key of ["p1", "p2", "p3"]) {
       state = apply(state, { type: "open", ref: { kind: "thread", key }, position: { anchor: big("p", 100_000) } });
-      state = apply(state, { type: "pin", tabId: activeTab(state).id });
+      state = apply(state, { type: "pin", tabId: activeTab(state.agents).id });
     }
     const json = serialize(state);
     expect(json.length).toBeLessThanOrEqual(STORAGE_MAX_CHARS);
@@ -105,38 +131,46 @@ describe("size degradation", () => {
     expect(json.length).toBeLessThanOrEqual(STORAGE_MAX_CHARS);
     const restored = deserialize(json);
     expect(keys(restored)).toEqual(["", "a"]);
-    expect(findTab(restored!, A)?.history).toEqual([{}]);
+    expect(findTab(restored!.agents, A)?.history).toEqual([{}]);
   });
 });
 
 describe("deserialize", () => {
-  function fromJson(mutate: (value: Record<string, unknown>) => void): string {
-    const value = JSON.parse(serialize(sample())) as Record<string, unknown>;
+  function fromJson(mutate: (value: { version: unknown; mode: unknown; agents: Record<string, unknown>; ide: Record<string, unknown> } & Record<string, unknown>) => void): string {
+    const value = JSON.parse(serialize(sample()));
     mutate(value);
     return JSON.stringify(value);
   }
 
-  it("returns null for null, non-JSON and a wrong version", () => {
+  it("returns null for null, non-JSON and an unknown version", () => {
     expect(deserialize(null)).toBeNull();
     expect(deserialize("{not json")).toBeNull();
-    expect(deserialize(fromJson((v) => (v.version = 2)))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.version = 3)))).toBeNull();
+  });
+
+  it("returns null for an unknown mode or a missing workspace", () => {
+    expect(deserialize(fromJson((v) => (v.mode = "editor")))).toBeNull();
+    expect(deserialize(fromJson((v) => delete (v as Record<string, unknown>).ide))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.agents = [] as unknown as Record<string, unknown>)))).toBeNull();
   });
 
   it("returns null for wrong field types", () => {
-    expect(deserialize(fromJson((v) => (v.tabs = "nope")))).toBeNull();
-    expect(deserialize(fromJson((v) => (v.mru = [1, 2])))).toBeNull();
-    expect(deserialize(fromJson((v) => (v.nextId = "9")))).toBeNull();
-    expect(deserialize(fromJson((v) => (v.tabs = [{ ...(v.tabs as object[])[0], pinned: "yes" }])))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.agents.tabs = "nope")))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.agents.mru = [1, 2])))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.agents.nextId = "9")))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.agents.tabs = [{ ...(v.agents.tabs as object[])[0], pinned: "yes" }])))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.ide.view = "outline")))).toBeNull();
+    expect(deserialize(fromJson((v) => (v.ide.groups = [{ id: "g1", editors: [{ id: "e2", ref: F, preview: "no", position: {} }], activeEditorId: "e2", mru: ["e2"] }])))).toBeNull();
   });
 
   it("returns null for an extra home tab", () => {
     expect(
       deserialize(
         fromJson((v) => {
-          const tabs = v.tabs as Record<string, unknown>[];
-          v.tabs = [...tabs, { id: "t9", ref: HOME_REF, pinned: false, history: [{}], cursor: 0 }];
-          v.mru = [...(v.mru as string[]), "t9"];
-          v.nextId = 10;
+          const tabs = v.agents.tabs as Record<string, unknown>[];
+          v.agents.tabs = [...tabs, { id: "t9", ref: HOME_REF, pinned: false, history: [{}], cursor: 0 }];
+          v.agents.mru = [...(v.agents.mru as string[]), "t9"];
+          v.agents.nextId = 10;
         }),
       ),
     ).toBeNull();
@@ -146,15 +180,16 @@ describe("deserialize", () => {
     expect(
       deserialize(
         fromJson((v) => {
-          const tabs = v.tabs as Record<string, unknown>[];
-          v.tabs = tabs.map((tab) => ({ ...tab, cursor: 5 }));
+          const tabs = v.agents.tabs as Record<string, unknown>[];
+          v.agents.tabs = tabs.map((tab) => ({ ...tab, cursor: 5 }));
         }),
       ),
     ).toBeNull();
   });
 
-  it("returns null when mru is not a permutation of the tab ids", () => {
-    expect(deserialize(fromJson((v) => (v.mru = ["t1", "t1", "t3"])))).toBeNull();
+  it("returns null when an mru is not a permutation of its ids", () => {
+    expect(deserialize(fromJson((v) => (v.agents.mru = ["t1", "t1", "t3"])))).toBeNull();
+    expect(deserialize(fromJson((v) => ((v.ide.groups as Record<string, unknown>[])[0].mru = [])))).toBeNull();
   });
 
   it("drops unknown extra properties and returns a valid state", () => {
@@ -162,7 +197,8 @@ describe("deserialize", () => {
     const restored = deserialize(
       fromJson((v) => {
         v.extra = "x";
-        (v.tabs as Record<string, unknown>[]).forEach((tab) => (tab.note = 1));
+        (v.agents.tabs as Record<string, unknown>[]).forEach((tab) => (tab.note = 1));
+        (v.ide.groups as Record<string, unknown>[]).forEach((group) => (group.note = 1));
       }),
     );
     expect(restored).toEqual(state);

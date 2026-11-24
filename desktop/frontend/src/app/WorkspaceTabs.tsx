@@ -6,12 +6,12 @@ import { TabStrip } from "../workbench/tabs/TabStrip";
 import { keysFor } from "../workbench/commands/default-keybindings";
 import { chordLabel } from "../workbench/commands/keymap";
 import { workbench } from "../workbench/store/store";
-import type { WorkbenchState } from "../workbench/store/types";
+import type { AgentsState } from "../workbench/store/types";
 import { tabViews } from "./tab-views";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
 
 type Props = {
-  state: WorkbenchState;
+  state: AgentsState;
   groups: SidebarGroup[];
   sessions: Session[];
   selectedSessionId: string;
@@ -21,7 +21,7 @@ type Props = {
   onNew: () => void;
 };
 
-/** The main pane's tab strip, wired to the workbench store. */
+/** The Agents workspace's title-row tab strip, wired to the workbench store. */
 export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, running, workspace, labels, onNew }: Props) {
   const chord = keysFor("workbench.tab.new")[0];
   const newLabel = chord ? `${labels.newTask} ${chordLabel(chord)}` : labels.newTask;

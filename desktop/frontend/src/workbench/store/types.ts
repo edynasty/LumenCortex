@@ -1,4 +1,11 @@
-/** What a tab shows. The workbench treats it as opaque: `kind` + `key` is the identity. */
+/**
+ * The two workspaces over one project (docs/desktop-2.0/DESIGN_DECISIONS.md RC-CHG-03, RC-KEEP-01):
+ * Agents (sessions, tasks, review) and IDE (files, editors, terminal, debug). They share Core, the
+ * project, sessions and settings; each keeps its own tabs, layout and navigation.
+ */
+export type WorkbenchMode = "agents" | "ide";
+
+/** What a tab or editor shows. The workbench treats it as opaque: `kind` + `key` is the identity. */
 export type ResourceRef = { kind: string; key: string };
 
 /** Where inside the resource: a view (e.g. a thread's "changes") and an optional anchor. */
@@ -16,8 +23,8 @@ export type Tab = {
 
 export type ClosedTab = { tab: Tab; index: number };
 
-export type WorkbenchState = {
-  version: 1;
+/** The Agents workspace: the title-row tabs (sessions and pages). Version 1 stored exactly this. */
+export type AgentsState = {
   /** Display order: the home tab, then pinned tabs, then the rest. */
   tabs: Tab[];
   activeTabId: string;
@@ -29,11 +36,58 @@ export type WorkbenchState = {
   nextId: number;
 };
 
+/** The IDE's side bar views, one per activity bar entry. */
+export type IdeView = "explorer" | "search" | "scm" | "debug";
+
+/**
+ * An open editor in an IDE editor group. A preview editor (a single click in a list) is replaced by
+ * the next preview opened in its group; opening it for real, or keeping it, makes it permanent.
+ */
+export type Editor = {
+  id: string;
+  ref: ResourceRef;
+  preview: boolean;
+  /** Where the editor was last asked to reveal (a line, a hunk). */
+  position: Position;
+};
+
+export type EditorGroup = {
+  id: string;
+  /** Display order; one editor per resource within a group (another group may show it too). */
+  editors: Editor[];
+  /** null exactly when the group is empty. */
+  activeEditorId: string | null;
+  /** Every editor id of the group exactly once, most recently used first. */
+  mru: string[];
+};
+
+/** The IDE workspace: its side bar view and its editor groups. File tabs live here, not in the title row. */
+export type IdeState = {
+  view: IdeView;
+  /** At least one group. */
+  groups: EditorGroup[];
+  activeGroupId: string;
+  /** Source of editor and group ids ("e1", "g1", …). */
+  nextId: number;
+};
+
+/**
+ * One project's workbench: which workspace is in front and each workspace's own state. Switching mode
+ * changes only `mode`; neither side's tabs, editors or history move.
+ */
+export type WorkbenchState = {
+  version: 2;
+  mode: WorkbenchMode;
+  agents: AgentsState;
+  ide: IdeState;
+};
+
 export const HOME_REF: ResourceRef = { kind: "home", key: "" };
 export const HISTORY_MAX = 50;
 export const CLOSED_MAX = 20;
 
-export type WorkbenchAction =
+/** Actions on the Agents tabs. They apply whichever mode is in front. */
+export type AgentsAction =
   | { type: "open"; ref: ResourceRef; position?: Position; background?: boolean }
   | { type: "navigate"; position: Position; tabId?: string }
   | { type: "back"; tabId?: string }
@@ -47,7 +101,27 @@ export type WorkbenchAction =
   | { type: "pin"; tabId: string }
   | { type: "unpin"; tabId: string }
   | { type: "move"; tabId: string; toIndex: number }
-  | { type: "drop"; match: (ref: ResourceRef) => boolean }
+  | { type: "drop"; match: (ref: ResourceRef) => boolean };
+
+/** Actions on the IDE's side bar and editor groups. */
+export type IdeAction =
+  | { type: "ideView"; view: IdeView }
+  /**
+   * Opens `ref` in the active group (or `groupId`), or brings its editor there forward. `preview`
+   * defaults to false; a permanent open makes an existing preview editor permanent.
+   */
+  | { type: "ideOpen"; ref: ResourceRef; preview?: boolean; position?: Position; groupId?: string }
+  | { type: "ideActivate"; editorId: string }
+  /** Makes a preview editor permanent. */
+  | { type: "ideKeep"; editorId: string }
+  | { type: "ideClose"; editorId: string }
+  /** Removes matching editors (a deleted file, a gone session) without asking. */
+  | { type: "ideDrop"; match: (ref: ResourceRef) => boolean };
+
+export type WorkbenchAction =
+  | AgentsAction
+  | IdeAction
+  | { type: "setMode"; mode: WorkbenchMode }
   | { type: "hydrate"; state: WorkbenchState };
 
 export function sameRef(a: ResourceRef, b: ResourceRef): boolean {

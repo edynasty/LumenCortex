@@ -201,7 +201,7 @@ export function WorkspaceRouteContent({
   // A thread tab with no thread behind it is a state of its own, not the new-thread composer.
   if (!current && (route.kind === "thread" || route.kind === "review")) {
     // The tab that shows the missing thread is the active one; closing it is a store action.
-    return <ThreadUnavailable labels={labels} onClose={() => workbench.dispatch({ type: "close", tabId: activeTab(workbench.getState()).id })} />;
+    return <ThreadUnavailable labels={labels} onClose={() => workbench.dispatch({ type: "close", tabId: activeTab(workbench.getState().agents).id })} />;
   }
 
   if (!current) {

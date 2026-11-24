@@ -106,22 +106,22 @@ describe("useKeybindings", () => {
   it("Control+Tab twice then releasing Control lands on the third most recent tab and commits the order", () => {
     openTabs("a", "b");
     // mru after the opens: b, a, home. Active is b.
-    const b = workbench.getState().activeTabId;
-    const aId = workbench.getState().tabs.find((tab) => tab.ref.key === "a")!.id;
+    const b = workbench.getState().agents.activeTabId;
+    const aId = workbench.getState().agents.tabs.find((tab) => tab.ref.key === "a")!.id;
     setup();
     press({ key: "Tab", ctrlKey: true });
     press({ key: "Tab", ctrlKey: true });
-    expect(workbench.getState().activeTabId).toBe("t1");
+    expect(workbench.getState().agents.activeTabId).toBe("t1");
     release("Control");
-    expect(workbench.getState().activeTabId).toBe("t1");
-    expect(workbench.getState().mru[0]).toBe("t1");
-    expect(workbench.getState().mru[1]).toBe(b);
-    expect(workbench.getState().mru[2]).toBe(aId);
+    expect(workbench.getState().agents.activeTabId).toBe("t1");
+    expect(workbench.getState().agents.mru[0]).toBe("t1");
+    expect(workbench.getState().agents.mru[1]).toBe(b);
+    expect(workbench.getState().agents.mru[2]).toBe(aId);
   });
 
   it("Control+Tab changes nothing while a modal layer is open, and cycles again once it closes", () => {
     openTabs("a", "b");
-    const before = workbench.getState().activeTabId;
+    const before = workbench.getState().agents.activeTabId;
     setup();
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
@@ -129,10 +129,10 @@ describe("useKeybindings", () => {
     document.body.append(dialog);
     const blocked = press({ key: "Tab", ctrlKey: true });
     expect(blocked.defaultPrevented).toBe(false);
-    expect(workbench.getState().activeTabId).toBe(before);
+    expect(workbench.getState().agents.activeTabId).toBe(before);
     dialog.remove();
     expect(press({ key: "Tab", ctrlKey: true }).defaultPrevented).toBe(true);
-    expect(workbench.getState().activeTabId).not.toBe(before);
+    expect(workbench.getState().agents.activeTabId).not.toBe(before);
     release("Control");
   });
 
@@ -148,7 +148,7 @@ describe("useKeybindings", () => {
       press({ key: "Tab", ctrlKey: true });
       window.dispatchEvent(new Event("blur"));
     });
-    expect(workbench.getState().mru[0]).toBe(workbench.getState().activeTabId);
+    expect(workbench.getState().agents.mru[0]).toBe(workbench.getState().agents.activeTabId);
   });
 });
 

@@ -20,7 +20,7 @@ const routes: WorkspaceRoute[] = [
 function tabFor(route: WorkspaceRoute): Tab {
   const { ref, position } = routeTarget(route);
   const state = reduce(initialState(), { type: "open", ref, position });
-  return state.tabs.find((tab) => tab.ref.kind === ref.kind && tab.ref.key === ref.key) ?? state.tabs[0];
+  return state.agents.tabs.find((tab) => tab.ref.kind === ref.kind && tab.ref.key === ref.key) ?? state.agents.tabs[0];
 }
 
 describe("routeTarget and tabRoute", () => {
@@ -32,7 +32,7 @@ describe("routeTarget and tabRoute", () => {
     const { ref } = routeTarget({ kind: "settings", pane: "models" });
     const opened = reduce(initialState(), { type: "open", ref, position: { view: "models" } });
     const state = reduce(opened, { type: "navigate", position: { view: "bogus" } });
-    expect(tabRoute(state.tabs.find((tab) => tab.ref.kind === "settings")!)).toEqual({ kind: "settings", pane: "general" });
+    expect(tabRoute(state.agents.tabs.find((tab) => tab.ref.kind === "settings")!)).toEqual({ kind: "settings", pane: "general" });
   });
 
   it("accepts the settings ref only with an empty key", () => {

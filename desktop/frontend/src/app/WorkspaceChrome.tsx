@@ -124,7 +124,7 @@ export function WorkspaceChrome(props: Props) {
   const { route, current, labels, configuredModels, workbenchState } = props;
   const threadRoute = route.kind === "thread" || route.kind === "review";
   const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent };
-  const tab = activeTab(workbenchState);
+  const tab = activeTab(workbenchState.agents);
   const page = routePage(route);
   const inspectorAvailable = route.kind === "thread" || route.kind === "new-task";
   const attention = props.groups.find((group) => group.key === "attention")?.sessions.length ?? 0;
@@ -276,7 +276,7 @@ export function WorkspaceChrome(props: Props) {
       actionsRef={props.shell}
       tabs={
         <WorkspaceTabs
-          state={workbenchState}
+          state={workbenchState.agents}
           groups={props.groups}
           sessions={props.sessions}
           selectedSessionId={props.selectedSessionId}
@@ -289,7 +289,7 @@ export function WorkspaceChrome(props: Props) {
       pageBar={(size) => threadRoute && current ? (
         <PageBar {...pageBarProps} route={route} size={size} current={current} parent={props.parent} />
       ) : null}
-      panelLabelledBy={`tab-${workbenchState.activeTabId}`}
+      panelLabelledBy={`tab-${workbenchState.agents.activeTabId}`}
       overlayPage={props.workspace !== "" && route.kind === "settings"}
       overlays={props.overlays}
       announcement={announcement}

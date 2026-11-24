@@ -53,7 +53,7 @@ export function useKeybindings(input: {
       workbench.dispatch({ type: "activate", tabId, commit: true });
     };
     const stepCycle = (command: "workbench.tab.nextRecent" | "workbench.tab.previousRecent") => {
-      const { tabs, mru } = workbench.getState();
+      const { tabs, mru } = workbench.getState().agents;
       if (tabs.length < 2) return false;
       const step = command === "workbench.tab.nextRecent" ? 1 : -1;
       if (!cycle) cycle = { order: [...mru], index: step === 1 ? 1 : mru.length - 1 };

@@ -19,14 +19,14 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
   workbenchState: WorkbenchState;
 } {
   const workbenchState = useWorkbenchState();
-  const active = activeTab(workbenchState);
+  const active = activeTab(workbenchState.agents);
   const { kind, key } = active.ref;
   const view = currentPosition(active).view;
   // The memo keys are the only fields tabRoute reads, so the route object changes only when it does.
   const route = useMemo(() => tabRoute(active), [kind, key, view]);
 
   const setRoute = useCallback<Dispatch<SetStateAction<WorkspaceRoute>>>((next) => {
-    const state = workbench.getState();
+    const state = workbench.getState().agents;
     const resolved = typeof next === "function" ? next(tabRoute(activeTab(state))) : next;
     const { ref, position } = routeTarget(resolved);
     // A thread that already has a tab is focused as it was left (Changes stays Changes).
@@ -71,7 +71,7 @@ export function closeSessionTabs(sessionIds: string[], mode: "deleted" | "archiv
     return;
   }
   for (const sessionId of sessionIds) {
-    const tab = findTab(workbench.getState(), { kind: "session", key: sessionId });
+    const tab = findTab(workbench.getState().agents, { kind: "session", key: sessionId });
     if (tab) workbench.dispatch({ type: "close", tabId: tab.id });
   }
 }
