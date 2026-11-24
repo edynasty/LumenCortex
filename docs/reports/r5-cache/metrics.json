@@ -1,0 +1,297 @@
+{
+  "all": {
+    "actual": {
+      "cached": 3817600,
+      "input": 4468489,
+      "known_denominator": 4456419,
+      "mean_input": 43383.388349514564,
+      "missing_input": 12070,
+      "pct": 85.43380100074097,
+      "reference_usd": "0.18713115",
+      "uncached": 650889
+    },
+    "missing": 2,
+    "n": 103,
+    "output": 130075,
+    "reference_after": {
+      "cached": 3040797,
+      "input": 3250301,
+      "known_denominator": 3250301,
+      "mean_input": 31556.320388349515,
+      "missing_input": 0,
+      "pct": 93.55432004605112,
+      "reference_usd": "0.118592991",
+      "uncached": 209504
+    },
+    "reference_before": {
+      "cached": 2793757,
+      "input": 3250327,
+      "known_denominator": 3250327,
+      "mean_input": 31556.572815533982,
+      "missing_input": 0,
+      "pct": 85.95310564137085,
+      "reference_usd": "0.154911771",
+      "uncached": 456570
+    }
+  },
+  "empirical_sensitivity": {
+    "cached": 4181120,
+    "conservative_pct": 93.56953386432875,
+    "input": 4468463,
+    "uncached": 287343
+  },
+  "groups": {
+    "append": {
+      "actual": {
+        "cached": 3784832,
+        "input": 4050686,
+        "known_denominator": 4050686,
+        "mean_input": 43555.76344086022,
+        "missing_input": 0,
+        "pct": 93.43681539373824,
+        "reference_usd": "0.126815196",
+        "uncached": 265854
+      },
+      "missing": 0,
+      "n": 93,
+      "output": 125971,
+      "reference_after": {
+        "cached": 2760465,
+        "input": 2941217,
+        "known_denominator": 2941217,
+        "mean_input": 31625.989247311827,
+        "missing_input": 0,
+        "pct": 93.85451668476009,
+        "reference_usd": "0.110976795",
+        "uncached": 180752
+      },
+      "reference_before": {
+        "cached": 2759543,
+        "input": 2940295,
+        "known_denominator": 2940295,
+        "mean_input": 31616.075268817203,
+        "missing_input": 0,
+        "pct": 93.85258962110944,
+        "reference_usd": "0.110974029",
+        "uncached": 180752
+      }
+    },
+    "first": {
+      "actual": {
+        "cached": 8192,
+        "input": 23972,
+        "known_denominator": 11902,
+        "mean_input": 5993.0,
+        "missing_input": 12070,
+        "pct": 34.173202069080595,
+        "reference_usd": "0.002654976",
+        "uncached": 15780
+      },
+      "missing": 2,
+      "n": 4,
+      "output": 439,
+      "reference_after": {
+        "cached": 0,
+        "input": 23988,
+        "known_denominator": 23988,
+        "mean_input": 5997.0,
+        "missing_input": 0,
+        "pct": 0.0,
+        "reference_usd": "0.0038616",
+        "uncached": 23988
+      },
+      "reference_before": {
+        "cached": 0,
+        "input": 23872,
+        "known_denominator": 23872,
+        "mean_input": 5968.0,
+        "missing_input": 0,
+        "pct": 0.0,
+        "reference_usd": "0.0038442",
+        "uncached": 23872
+      }
+    },
+    "task_state": {
+      "actual": {
+        "cached": 24576,
+        "input": 393831,
+        "known_denominator": 393831,
+        "mean_input": 65638.5,
+        "missing_input": 0,
+        "pct": 6.240240102988338,
+        "reference_usd": "0.057660978",
+        "uncached": 369255
+      },
+      "missing": 0,
+      "n": 6,
+      "output": 3665,
+      "reference_after": {
+        "cached": 280332,
+        "input": 285096,
+        "known_denominator": 285096,
+        "mean_input": 47516.0,
+        "missing_input": 0,
+        "pct": 98.32898392120549,
+        "reference_usd": "0.003754596",
+        "uncached": 4764
+      },
+      "reference_before": {
+        "cached": 34214,
+        "input": 286160,
+        "known_denominator": 286160,
+        "mean_input": 47693.333333333336,
+        "missing_input": 0,
+        "pct": 11.956248252725748,
+        "reference_usd": "0.040093542",
+        "uncached": 251946
+      }
+    }
+  },
+  "transitions": {
+    "append": 93,
+    "first": 4,
+    "task_state": 6
+  },
+  "trials": {
+    "configure-git-webserver__v9puTDD": {
+      "actual": {
+        "cached": 1128320,
+        "input": 1289462,
+        "known_denominator": 1289462,
+        "mean_input": 36841.77142857143,
+        "missing_input": 0,
+        "pct": 87.5031602327172,
+        "reference_usd": "0.04972566",
+        "uncached": 161142
+      },
+      "missing": 0,
+      "n": 35,
+      "output": 36949,
+      "reference_after": {
+        "cached": 772235,
+        "input": 813461,
+        "known_denominator": 813461,
+        "mean_input": 23241.742857142857,
+        "missing_input": 0,
+        "pct": 94.93202501410639,
+        "reference_usd": "0.030670005",
+        "uncached": 41226
+      },
+      "reference_before": {
+        "cached": 709144,
+        "input": 813783,
+        "known_denominator": 813783,
+        "mean_input": 23250.942857142858,
+        "missing_input": 0,
+        "pct": 87.14165815702712,
+        "reference_usd": "0.039992682",
+        "uncached": 104639
+      }
+    },
+    "pytorch-model-cli__iMgmaEq": {
+      "actual": {
+        "cached": 788352,
+        "input": 938587,
+        "known_denominator": 938587,
+        "mean_input": 34762.48148148148,
+        "missing_input": 0,
+        "pct": 83.99349234540858,
+        "reference_usd": "0.038513106",
+        "uncached": 150235
+      },
+      "missing": 0,
+      "n": 27,
+      "output": 22688,
+      "reference_after": {
+        "cached": 731325,
+        "input": 776800,
+        "known_denominator": 776800,
+        "mean_input": 28770.37037037037,
+        "missing_input": 0,
+        "pct": 94.14585478887744,
+        "reference_usd": "0.022628025",
+        "uncached": 45475
+      },
+      "reference_before": {
+        "cached": 656966,
+        "input": 776877,
+        "known_denominator": 776877,
+        "mean_input": 28773.222222222223,
+        "missing_input": 0,
+        "pct": 84.56499548834628,
+        "reference_usd": "0.033570348",
+        "uncached": 119911
+      }
+    },
+    "raman-fitting__iDqkVWh": {
+      "actual": {
+        "cached": 950272,
+        "input": 1122797,
+        "known_denominator": 1116770,
+        "mean_input": 53466.52380952381,
+        "missing_input": 6027,
+        "pct": 84.63435509713688,
+        "reference_usd": "0.058352766",
+        "uncached": 172525
+      },
+      "missing": 1,
+      "n": 21,
+      "output": 49372,
+      "reference_after": {
+        "cached": 604724,
+        "input": 654425,
+        "known_denominator": 654425,
+        "mean_input": 31163.095238095237,
+        "missing_input": 0,
+        "pct": 92.40539404821025,
+        "reference_usd": "0.038892522",
+        "uncached": 49701
+      },
+      "reference_before": {
+        "cached": 562242,
+        "input": 654248,
+        "known_denominator": 654248,
+        "mean_input": 31154.666666666668,
+        "missing_input": 0,
+        "pct": 85.9371369878089,
+        "reference_usd": "0.045110826",
+        "uncached": 92006
+      }
+    },
+    "sanitize-git-repo__8Au4ooJ": {
+      "actual": {
+        "cached": 950656,
+        "input": 1117643,
+        "known_denominator": 1111600,
+        "mean_input": 55882.15,
+        "missing_input": 6043,
+        "pct": 85.05900363532899,
+        "reference_usd": "0.040539618",
+        "uncached": 166987
+      },
+      "missing": 1,
+      "n": 20,
+      "output": 21066,
+      "reference_after": {
+        "cached": 932513,
+        "input": 1005615,
+        "known_denominator": 1005615,
+        "mean_input": 50280.75,
+        "missing_input": 0,
+        "pct": 92.73061758227553,
+        "reference_usd": "0.026402439",
+        "uncached": 73102
+      },
+      "reference_before": {
+        "cached": 865405,
+        "input": 1005419,
+        "known_denominator": 1005419,
+        "mean_input": 50270.95,
+        "missing_input": 0,
+        "pct": 86.0740646436958,
+        "reference_usd": "0.036237915",
+        "uncached": 140014
+      }
+    }
+  }
+}

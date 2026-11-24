@@ -1,0 +1,157 @@
+package agent
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/window"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// Overlay-only evidence check. Run independently of the normal test suite;
+// there is no provider, restoration of private echo or writable session store.
+func TestR5FrozenReceiptProjection(t *testing.T) {
+	root, ledger := os.Getenv("R5_COHORT"), os.Getenv("R5_REDACTED")
+	f, err := os.Open(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	scan := bufio.NewScanner(f)
+	count := 0
+	for scan.Scan() {
+		var row struct {
+			Trial   string
+			Step    int
+			ID      string `json:"request_id"`
+			EnvID   string `json:"envelope_id"`
+			Version int    `json:"state_version"`
+			Before  string `json:"state_sha256"`
+			After   string `json:"after_state_sha256"`
+		}
+		if err := json.Unmarshal(scan.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(fmt.Sprintf("%s/%02d", row.Trial, row.Step), func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			matches, err := filepath.Glob(filepath.Join(root, "jobs", filepath.Base(root), row.Trial, "agent/state/lumencortex/workspaces/*/lumencortex.db"))
+			must(err)
+			if len(matches) != 1 {
+				t.Fatal("expected one session database")
+			}
+			if st, err := os.Stat(matches[0] + "-wal"); !(os.IsNotExist(err) || (err == nil && st.Size() == 0)) {
+				t.Fatal("immutable replay requires settled WAL")
+			}
+			u := url.URL{Scheme: "file", Path: matches[0], RawQuery: "mode=ro&immutable=1"}
+			db, err := sql.Open("sqlite3", u.String())
+			must(err)
+			defer db.Close()
+			var session, goal string
+			var first, last int64
+			must(db.QueryRow("SELECT s.id,s.goal,e.first_seq,e.last_seq FROM request_envelopes e JOIN sessions s ON s.id=e.session_id WHERE e.request_id=? AND e.step=? AND e.attempt=0 AND e.state='answered'", row.EnvID, row.Step).Scan(&session, &goal, &first, &last))
+			var raw []byte
+			if row.Version != 0 {
+				must(db.QueryRow("SELECT json FROM task_states WHERE session_id=? AND version=?", session, row.Version).Scan(&raw))
+			}
+			state, err := taskstate.Decode(int64(row.Version), raw)
+			must(err)
+			rs, err := db.Query("SELECT seq,json FROM session_messages WHERE session_id=? AND seq BETWEEN ? AND ? ORDER BY seq", session, first, last)
+			must(err)
+			var transcript []window.Entry
+			for rs.Next() {
+				var e window.Entry
+				must(rs.Scan(&e.Seq, &raw))
+				must(json.Unmarshal(raw, &e.Msg))
+				transcript = append(transcript, e)
+			}
+			must(rs.Err())
+			must(rs.Close())
+			trace := filepath.Join(root, "execution/trace", row.Trial)
+			raw, err = os.ReadFile(filepath.Join(trace, "attempts", row.ID+".json"))
+			must(err)
+			var attempt struct {
+				Request struct{ Blob string } `json:"request_ref"`
+			}
+			must(json.Unmarshal(raw, &attempt))
+			raw, err = os.ReadFile(filepath.Join(trace, attempt.Request.Blob))
+			must(err)
+			var body struct {
+				Messages []struct{ Role, Content string }
+				Tools    []struct{ Function protocol.ToolSpec }
+			}
+			must(json.Unmarshal(raw, &body))
+			block := taskstate.RenderBlock(goal, state, nil)
+			hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+			if hash(block.Text) != row.Before || block.Text != body.Messages[1].Content {
+				t.Fatal("durable state did not reconstruct original wire state")
+			}
+			canonical := canonicalStepInput{
+				SystemPrompt: body.Messages[0].Content, State: protocol.Message{Role: "user", Content: block.Text},
+				StateRefs: block.ItemRefs, ReceiptBase: block.ReceiptBase,
+			}
+			for _, tool := range body.Tools {
+				source := "builtin"
+				if isTaskToolForR5(tool.Function.Name) {
+					source = "task"
+				}
+				canonical.IncludedTools = append(canonical.IncludedTools, StepTool{Spec: tool.Function, Included: true, Source: source})
+			}
+			// Wire tools lack local-only permission metadata; not a re-estimate of the
+			// archived allocator or spend. Validate the selection and the actual state.
+			c := Candidate{Ref: "local/deepseek-v4.1-flash", Context: 600000, Output: config.DefaultOutput, ToolCalling: true}
+			p, _, err := projectCandidate(&run{ts: state}, c, Model{ProviderPkg: config.PackageOpenAICompatible}, Options{}, canonical, transcript, repairContext{}, -1)
+			must(err)
+			got := p.Window
+			if p.Mode != ModeFull || !p.ReceiptNotes || got.FirstSeq != first || got.LastSeq != last || got.Dropped != 0 ||
+				len(got.Messages) != len(body.Messages) || len(p.Tools) != len(body.Tools) ||
+				got.Messages[0].Content != body.Messages[0].Content || hash(got.Messages[1].Content) != row.After {
+				t.Fatal("actual candidate disagrees with recorded prefix simulation")
+			}
+			for i, e := range transcript {
+				if !reflect.DeepEqual(e.Msg, got.Messages[2+i]) {
+					t.Fatal("candidate changed a historical row")
+				}
+			}
+			if row.Step == 1 {
+				control := canonical
+				control.SystemPrompt += "\nSynthetic fixed-prefix negative control."
+				q, _, err := projectCandidate(&run{ts: state}, c, Model{ProviderPkg: config.PackageOpenAICompatible}, Options{}, control, transcript, repairContext{}, -1)
+				must(err)
+				if hash(q.Window.Messages[0].Content) == hash(got.Messages[0].Content) ||
+					!reflect.DeepEqual(q.Window.Messages[1:], got.Messages[1:]) || !reflect.DeepEqual(p.Tools, q.Tools) {
+					t.Fatal("changing the fixed system segment did not isolate its digest")
+				}
+			}
+		})
+		count++
+	}
+	if err := scan.Err(); err != nil || count != 103 {
+		t.Fatal("incomplete replay")
+	}
+}
+
+func isTaskToolForR5(name string) bool {
+	for _, spec := range taskToolSpecs(true) {
+		if spec.Name == name {
+			return true
+		}
+	}
+	return false
+}
