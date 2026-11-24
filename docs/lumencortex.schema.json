@@ -513,13 +513,15 @@
           }
         },
         "cost": {
-          "description": "List price in US dollars per million tokens, used by run budgets (ADR-0019 §6). Cache discounts are not modelled. Absent → the model's cost is unknown: runs report it as such and a run with costLimitUsd does not send to it.",
+          "description": "Effective list rates in US dollars per million tokens for this configured model and cache TTL, used by run budgets (ADR-0019 §6). Each configured cacheRead or cacheWrite value is the single effective rate for that model/TTL. If this object is absent, all model cost is unknown; if an optional cache rate is absent, that reported cache category is unpriced and estimated.",
           "type": "object",
           "additionalProperties": false,
           "required": ["input", "output"],
           "properties": {
-            "input": { "description": "USD per million input (prompt) tokens.", "type": "number", "minimum": 0 },
-            "output": { "description": "USD per million output (completion) tokens.", "type": "number", "minimum": 0 }
+            "input": { "description": "USD per million ordinary input (prompt) tokens.", "type": "number", "minimum": 0 },
+            "output": { "description": "USD per million output (completion) tokens.", "type": "number", "minimum": 0 },
+            "cacheRead": { "description": "Optional effective USD per million cached input tokens read for this model and configured cache TTL.", "type": "number", "minimum": 0 },
+            "cacheWrite": { "description": "Optional effective USD per million input tokens written to cache for this model and configured cache TTL.", "type": "number", "minimum": 0 }
           }
         }
       }

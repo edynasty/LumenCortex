@@ -1018,7 +1018,7 @@ func (l *Loop) send(
 			l.Health.Success(cand.Ref)
 			l.emit("llm.complete", sessionID, map[string]any{
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
-				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i,
+				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 			})
 			if down.failures > 0 {
 				l.emit("provider.recovered", sessionID, map[string]any{

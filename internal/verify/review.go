@@ -74,11 +74,13 @@ type ReviewResult struct {
 	RequestID string          `json:"requestId,omitempty"`
 	Model     string          `json:"model,omitempty"`
 	Usage     protocol.Usage  `json:"usage"`
-	// CostUSD is the review's list-price cost; CostKnown is false when the model has no price, so an
-	// unknown cost is never reported as zero.
-	CostUSD   float64   `json:"costUsd,omitempty"`
-	CostKnown bool      `json:"costKnown,omitempty"`
-	At        time.Time `json:"at,omitempty"`
+	// CostUSD is the review's list-price charge or estimate. CostKnown marks an exact price;
+	// otherwise a positive value is estimated and zero remains unknown.
+	CostUSD   float64 `json:"costUsd,omitempty"`
+	CostKnown bool    `json:"costKnown,omitempty"`
+	// CostUnpriced reports a cache category without a configured rate.
+	CostUnpriced bool      `json:"-"`
+	At           time.Time `json:"at,omitempty"`
 }
 
 // Blocking reports whether a finding must be fixed before the task can be accepted.

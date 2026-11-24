@@ -149,18 +149,20 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		var total int64
 		if normalized.RequestID != "" {
 			if usage != nil {
+				usage.Requests++
 				addUsage(usage, normalized.Usage)
 			}
 			r.spend.ModelRequests++
-			total = normalized.Usage.TotalTokens
-			if total == 0 {
-				total = normalized.Usage.PromptTokens + normalized.Usage.CompletionTokens
-			}
-			r.spend.KnownTokens += total
+			total = r.spend.recordTokens(normalized.Usage, reviewInput, 0)
 			if normalized.CostKnown {
 				r.spend.KnownCostUSD += normalized.CostUSD
 			} else {
-				r.spend.UnknownCostRequests++
+				if normalized.CostUSD > 0 {
+					r.spend.EstimatedCostUSD += normalized.CostUSD
+				}
+				if normalized.CostUSD <= 0 || normalized.CostUnpriced {
+					r.spend.UnknownCostRequests++
+				}
 			}
 		}
 		gateIn.Semantic = append(gateIn.Semantic, normalized.Verdict())

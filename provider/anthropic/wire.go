@@ -29,8 +29,6 @@
 //     implement would otherwise be silently ignored, sending a request the model rejects.
 //   - a protocol tool row has no success flag, so tool_result blocks carry the result text only:
 //     is_error is omitted rather than guessed, and the text (which states failures) says it anyway.
-//   - prompt caching usage (cache_creation_input_tokens, cache_read_input_tokens) has no protocol
-//     Usage field; it is dropped, not remapped onto unrelated fields.
 package anthropic
 
 import (
@@ -44,6 +42,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/provider/internal/wireusage"
 )
 
 // echoThinking is the Echo kind that carries thinking blocks; its data is the JSON array of
@@ -384,19 +383,14 @@ type messagesResponse struct {
 	Usage      responseUsage     `json:"usage"`
 }
 
-type responseUsage struct {
-	InputTokens              int64 `json:"input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-}
+type responseUsage wireusage.Anthropic
 
 func (u responseUsage) toProtocol() protocol.Usage {
-	return protocol.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      u.InputTokens + u.OutputTokens,
-	}
+	return wireusage.Anthropic(u).Usage()
+}
+
+func (u *responseUsage) update(v responseUsage) {
+	(*wireusage.Anthropic)(u).Update(wireusage.Anthropic(v))
 }
 
 // responseToProtocol converts one response: text blocks concatenate, tool_use blocks become tool
@@ -562,9 +556,7 @@ func (b *streamBuilder) apply(event streamEvent) error {
 	switch event.Type {
 	case "message_start":
 		if event.Message != nil {
-			b.usage.InputTokens = event.Message.Usage.InputTokens
-			b.usage.CacheCreationInputTokens = event.Message.Usage.CacheCreationInputTokens
-			b.usage.CacheReadInputTokens = event.Message.Usage.CacheReadInputTokens
+			b.usage.update(event.Message.Usage)
 		}
 	case "content_block_start":
 		block := b.block(event.Index)
@@ -644,7 +636,7 @@ func (b *streamBuilder) apply(event streamEvent) error {
 			}
 		}
 		if event.Usage != nil {
-			b.usage.OutputTokens = event.Usage.OutputTokens
+			b.usage.update(*event.Usage)
 		}
 	case "message_stop", "ping":
 		// message_stop ends the stream (the reader stops on it); ping is a keepalive.

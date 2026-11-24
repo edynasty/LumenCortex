@@ -239,10 +239,7 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	if m.Modalities != nil && len(m.Modalities.Input) > 0 {
 		out.InputModalities = slices.Clone(m.Modalities.Input)
 	}
-	if m.Cost != nil {
-		c := *m.Cost
-		out.Cost = &c
-	}
+	out.Cost = m.Cost.clone()
 	if m.Profile != nil {
 		profile := *m.Profile
 		if profile.Budget != nil {

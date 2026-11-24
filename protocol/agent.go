@@ -121,10 +121,11 @@ type ToolOutput struct {
 }
 
 type Usage struct {
-	PromptTokens     int64 `json:"promptTokens"`
-	CompletionTokens int64 `json:"completionTokens"`
-	TotalTokens      int64 `json:"totalTokens"`
-	Requests         int64 `json:"requests"`
+	PromptTokens     int64       `json:"promptTokens"`
+	CompletionTokens int64       `json:"completionTokens"`
+	TotalTokens      int64       `json:"totalTokens"`
+	Requests         int64       `json:"requests"`
+	InputUsage       *InputUsage `json:"inputUsage,omitempty"`
 }
 
 type ProviderRequest struct {

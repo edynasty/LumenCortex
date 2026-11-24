@@ -10,6 +10,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // The Agent Hub is a control plane, not a second runtime (AGENT_HUB_ARCHITECTURE §3): it projects the
@@ -81,11 +82,12 @@ var testHookHubCommandApplied func(HubCommand)
 // HubSpend is the session's recorded usage. Core does not persist a price per request, so the cost is
 // reported as unknown instead of estimated here (ADR-0019 §6).
 type HubSpend struct {
-	Requests         int64 `json:"requests"`
-	PromptTokens     int64 `json:"promptTokens"`
-	CompletionTokens int64 `json:"completionTokens"`
-	TotalTokens      int64 `json:"totalTokens"`
-	CostKnown        bool  `json:"costKnown"`
+	Requests         int64                `json:"requests"`
+	PromptTokens     int64                `json:"promptTokens"`
+	CompletionTokens int64                `json:"completionTokens"`
+	TotalTokens      int64                `json:"totalTokens"`
+	InputUsage       *protocol.InputUsage `json:"inputUsage,omitempty"`
+	CostKnown        bool                 `json:"costKnown"`
 }
 
 // HubTool is the tool a run is executing now.
@@ -693,17 +695,12 @@ func sessionUsage(row session.Session) *HubSpend {
 	if len(row.Usage) == 0 {
 		return nil
 	}
-	var usage struct {
-		PromptTokens     int64 `json:"promptTokens"`
-		CompletionTokens int64 `json:"completionTokens"`
-		TotalTokens      int64 `json:"totalTokens"`
-		Requests         int64 `json:"requests"`
-	}
+	var usage protocol.Usage
 	if err := json.Unmarshal(row.Usage, &usage); err != nil {
 		return nil
 	}
 	return &HubSpend{Requests: usage.Requests, PromptTokens: usage.PromptTokens,
-		CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}
+		CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens, InputUsage: usage.InputUsage}
 }
 
 // trackedRun returns the Engine's live run record of the session, nil when none.

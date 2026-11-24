@@ -431,6 +431,7 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		},
 		MaxTokens: 2048,
 	}
+	reviewInput := reviewInputEstimate(req)
 	timeout := r.timeout
 	if timeout <= 0 || timeout > reviewTimeout {
 		timeout = reviewTimeout
@@ -447,10 +448,12 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 	elapsed := time.Since(started)
 	result := verify.ReviewResult{Source: verify.SourceIndependent, RequestID: requestID, Model: string(ref), At: time.Now().UTC()}
 	result.Usage = response.Usage
-	if resolved.Cost != nil {
-		result.CostKnown = true
-		result.CostUSD = float64(response.Usage.PromptTokens)*resolved.Cost.Input/1e6 +
-			float64(response.Usage.CompletionTokens)*resolved.Cost.Output/1e6
+	if callErr == nil && resolved.Cost != nil {
+		result.CostUSD, result.CostKnown = resolved.Cost.PriceUsage(response.Usage, reviewInput, 0)
+		if b := response.Usage.InputUsage; b != nil {
+			result.CostUnpriced = (b.Read.Tokens > 0 && resolved.Cost.CacheRead == nil) ||
+				(b.Write.Tokens > 0 && resolved.Cost.CacheWrite == nil)
+		}
 	}
 	if callErr != nil {
 		// The request was admitted and may have been delivered: it is settled unknown, never failed.
@@ -467,7 +470,7 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		return result, parseErr
 	}
 	parsed.Source, parsed.RequestID, parsed.Model, parsed.Usage, parsed.At = result.Source, result.RequestID, result.Model, result.Usage, result.At
-	parsed.CostUSD, parsed.CostKnown = result.CostUSD, result.CostKnown
+	parsed.CostUSD, parsed.CostKnown, parsed.CostUnpriced = result.CostUSD, result.CostKnown, result.CostUnpriced
 	if err := r.settle(requestID, session.RequestAnswered, "", nil); err != nil {
 		return result, err
 	}

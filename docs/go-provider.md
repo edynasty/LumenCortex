@@ -31,6 +31,22 @@ The provider is designed for long-running agent sessions:
 
 Provider response size is bounded independently from Session history. Session history remains SQLite-backed and the Agent Loop only loads its recent working window.
 
+Provider usage preserves ordinary input, cache-read and cache-write buckets alongside inclusive
+prompt, completion and total tokens. Cache tokens are not added to an inclusive prompt total a
+second time. OpenAI-compatible responses accept `prompt_cache_hit_tokens`,
+`prompt_cache_miss_tokens` and `prompt_tokens_details.cached_tokens`; the detailed cached-token
+field is an alias for hits, an absent side of a complete split is derived from the prompt total,
+and contradictory or malformed cache counters are marked invalid. Anthropic Messages usage
+preserves `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` as disjoint
+input buckets; its normalized prompt total is their sum. Stream counters merge cumulatively by
+field.
+
+Model `cost` configures effective USD-per-million rates for ordinary input and output, with
+optional `cacheRead` and `cacheWrite` rates for the configured model/cache TTL. A configured cache
+rate is one effective rate for that model/TTL. Missing cache tariffs keep the affected request
+estimated and its cost unknown for hard-limit admission; an explicit zero rate is a known free
+rate.
+
 ## Anthropic Messages adapter
 
 `package: "anthropic-messages"` selects `provider/anthropic`. Differences from the chat-completions
@@ -63,8 +79,6 @@ adapter, all inside the adapter:
   `anthropic-thinking`) and are resent byte for byte on the current turn's assistant rows, only
   within the active tool flow. They are run memory: never a row, step record, event, log line or
   recovery state (design §4.6);
-- prompt caching usage (`cache_creation_input_tokens`, `cache_read_input_tokens`) has no protocol
-  `Usage` field and is dropped;
 - errors map to the same classes as the chat-completions adapter: 401/403 auth, 400 with a capacity
   marker or 413 capacity, 408/409/429/5xx/529 availability, anything else bad request; a mid-stream
   `error` event classifies by its error type; no credential the adapter sends appears in an error text

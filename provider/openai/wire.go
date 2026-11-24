@@ -11,6 +11,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/provider/internal/wireusage"
 )
 
 type chatRequest struct {
@@ -82,11 +83,7 @@ type choice struct {
 	FinishReason string      `json:"finish_reason"`
 }
 
-type wireUsage struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	TotalTokens      int64 `json:"total_tokens"`
-}
+type wireUsage = wireusage.OpenAI
 
 type streamResponse struct {
 	Choices []streamChoice `json:"choices"`
@@ -242,12 +239,8 @@ func (r chatResponse) toProtocol(echo string) (protocol.ProviderResponse, error)
 	return protocol.ProviderResponse{
 		Message:      message,
 		FinishReason: r.Choices[0].FinishReason,
-		Usage: protocol.Usage{
-			PromptTokens:     r.Usage.PromptTokens,
-			CompletionTokens: r.Usage.CompletionTokens,
-			TotalTokens:      r.Usage.TotalTokens,
-		},
-		Echo: responseEcho(echo, r.Choices[0].Message.ReasoningContent),
+		Usage:        r.Usage.Usage(),
+		Echo:         responseEcho(echo, r.Choices[0].Message.ReasoningContent),
 	}, nil
 }
 
@@ -291,7 +284,7 @@ func (b *streamBuilder) apply(event streamResponse) error {
 		return &streamError{*event.Error}
 	}
 	if event.Usage != nil {
-		b.usage = *event.Usage
+		b.usage.Update(*event.Usage)
 	}
 	for _, choice := range event.Choices {
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
@@ -375,12 +368,8 @@ func (b *streamBuilder) result(echo string) protocol.ProviderResponse {
 	return protocol.ProviderResponse{
 		Message:      message,
 		FinishReason: b.finishReason,
-		Usage: protocol.Usage{
-			PromptTokens:     b.usage.PromptTokens,
-			CompletionTokens: b.usage.CompletionTokens,
-			TotalTokens:      b.usage.TotalTokens,
-		},
-		Echo: responseEcho(echo, b.reasoning.String()),
+		Usage:        b.usage.Usage(),
+		Echo:         responseEcho(echo, b.reasoning.String()),
 	}
 }
 

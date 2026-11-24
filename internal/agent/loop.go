@@ -1172,13 +1172,7 @@ func containsTool(specs []protocol.ToolSpec, name string) bool {
 }
 
 func addUsage(total *protocol.Usage, value protocol.Usage) {
-	total.PromptTokens += value.PromptTokens
-	total.CompletionTokens += value.CompletionTokens
-	if value.TotalTokens > 0 {
-		total.TotalTokens += value.TotalTokens
-	} else {
-		total.TotalTokens += value.PromptTokens + value.CompletionTokens
-	}
+	total.AccumulateTokens(value)
 }
 
 func filterDeniedTools(specs []protocol.ToolSpec, deny []string) []protocol.ToolSpec {
