@@ -64,6 +64,19 @@ describe("frontend architecture", () => {
     expect([...new Set(offenders)]).toEqual([]);
   });
 
+  // Radii come from the scale in tokens.css (docs/desktop-2.0/DESIGN_SYSTEM.md §4). Geometry that is
+  // not a rounded corner stays literal: 0, a circle (50%), inherit, and hairline markers up to 2px.
+  it("rounds corners only with radius tokens", () => {
+    const src = path.resolve(process.cwd(), "src");
+    const allowed = /^(var\(--r-[\w-]+\)|0|50%|inherit|[0-2]px)$/;
+    const offenders = walk(src, /\.css$/)
+      .filter((file) => !file.endsWith(path.join("styles", "tokens.css")))
+      .flatMap((file) => [...fs.readFileSync(file, "utf8").matchAll(/border(?:-[a-z]+)*-radius\s*:\s*([^;}]+)/g)]
+        .filter((m) => !m[1].trim().split(/\s+/).every((part) => allowed.test(part)))
+        .map((m) => `${path.relative(src, file)}: ${m[0].trim()}`));
+    expect(offenders).toEqual([]);
+  });
+
   it("keeps the workbench free of the bridge, the app and UI components beyond primitives", () => {
     const src = path.resolve(process.cwd(), "src");
     const offenders = walk(path.join(src, "workbench"))

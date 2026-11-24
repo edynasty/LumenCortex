@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TabStrip, type TabStripLabels, type TabView } from "./TabStrip";
 
 const labels: TabStripLabels = {
@@ -14,6 +14,8 @@ const labels: TabStripLabels = {
   pinned: "Pinned",
   reopenClosed: "Reopen closed tab",
   allTabs: "All tabs",
+  moveLeft: "Move left",
+  moveRight: "Move right",
 };
 
 const tabs: TabView[] = [
@@ -98,6 +100,15 @@ describe("TabStrip pointer", () => {
     const { onActivate } = renderStrip();
     await userEvent.click(tab("New thread"));
     expect(onActivate).toHaveBeenCalledWith("t1");
+  });
+
+  it("activates on the press, before the button comes up, and not on a secondary or ⌃ press", () => {
+    const { onActivate } = renderStrip();
+    pointer(tab("Source Control"), "pointerdown", 10);
+    expect(onActivate).toHaveBeenCalledWith("t3");
+    pointer(tab("Migration notes"), "pointerdown", 10, 20, { button: 2 });
+    pointer(tab("Migration notes"), "pointerdown", 10, 20, { ctrlKey: true });
+    expect(onActivate).toHaveBeenCalledTimes(1);
   });
 
   it("closes a closable tab on middle click, but not the permanent tab", () => {
@@ -229,5 +240,124 @@ describe("TabStrip overflow", () => {
     expect(within(menu).getByRole("menuitemradio", { name: "Fix parser" })).toHaveAttribute("aria-checked", "true");
     await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Migration notes" }));
     expect(onActivate).toHaveBeenCalledWith("t4");
+  });
+});
+
+// A pointer event as WKWebView sends it; jsdom has no PointerEvent, and React reads pointerId and
+// isPrimary off the event.
+function pointer(target: Element, type: string, x: number, y = 20, init: MouseEventInit = {}) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...init });
+  Object.defineProperty(event, "pointerId", { value: 1 });
+  Object.defineProperty(event, "isPrimary", { value: true });
+  fireEvent(target, event);
+}
+
+describe("TabStrip reordering", () => {
+  // The store's order: the permanent tab, the pinned tabs, the rest. Each tab is 100 wide with a 4px gap.
+  const ordered: TabView[] = [
+    { id: "home", title: "New thread", icon: "newThread", pinned: false, closable: false },
+    { id: "p", title: "Pinned notes", icon: "discussion", pinned: true, closable: true },
+    { id: "a", title: "Alpha", icon: "discussion", pinned: false, closable: true },
+    { id: "b", title: "Bravo", icon: "discussion", pinned: false, closable: true },
+    { id: "c", title: "Charlie", icon: "discussion", pinned: false, closable: true },
+  ];
+  let captured: Element | null = null;
+
+  function setup(overrides: Partial<Parameters<typeof TabStrip>[0]> = {}) {
+    const onMove = vi.fn();
+    const callbacks = renderStrip({ tabs: ordered, activeId: "a", onMove, ...overrides });
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    screen.getByRole("tablist").getBoundingClientRect = () => rect(0, 0, 600, 40);
+    ordered.forEach((view, i) => {
+      tab(view.title).getBoundingClientRect = () => rect(i * 104, 6, 100, 28);
+    });
+    return { ...callbacks, onMove };
+  }
+
+  beforeEach(() => {
+    Element.prototype.setPointerCapture = function setPointerCapture(this: Element) { captured = this; };
+    Element.prototype.releasePointerCapture = function releasePointerCapture() { captured = null; };
+    Element.prototype.hasPointerCapture = function hasPointerCapture(this: Element) { return captured === this; };
+  });
+  afterEach(() => {
+    captured = null;
+  });
+
+  it("drags a tab past a neighbour's centre and lands it there, marking the place while it moves", () => {
+    const { onMove } = setup();
+    const alpha = tab("Alpha");
+    pointer(alpha, "pointerdown", 258);
+    expect(captured).toBe(alpha);
+    pointer(alpha, "pointermove", 263);
+    pointer(alpha, "pointermove", 420);
+    expect(alpha).toHaveClass("is-dragging");
+    expect(alpha.style.transform).toBe("translateX(162px)");
+    const drop = document.querySelector<HTMLElement>(".tab-drop")!;
+    expect(drop.hidden).toBe(false);
+    expect(drop.style.transform).toBe("translateX(414px)");
+    pointer(alpha, "pointerup", 420);
+    expect(onMove).toHaveBeenCalledWith("a", 3);
+    expect(alpha.style.transform).toBe("");
+    expect(drop.hidden).toBe(true);
+    expect(captured).toBeNull();
+  });
+
+  it("treats a press that travels 4px or less as a click", () => {
+    const { onMove, onActivate } = setup();
+    pointer(tab("Charlie"), "pointerdown", 466);
+    pointer(tab("Charlie"), "pointermove", 470);
+    pointer(tab("Charlie"), "pointerup", 470);
+    expect(onActivate).toHaveBeenCalledWith("c");
+    expect(onMove).not.toHaveBeenCalled();
+    expect(tab("Charlie")).not.toHaveClass("is-dragging");
+  });
+
+  it("keeps pinned tabs ahead of the rest and the permanent tab in place", () => {
+    const { onMove } = setup();
+    const pinned = tab("Pinned notes");
+    pointer(pinned, "pointerdown", 154);
+    pointer(pinned, "pointermove", 520);
+    expect(document.querySelector<HTMLElement>(".tab-drop")!.hidden).toBe(true);
+    pointer(pinned, "pointerup", 520);
+    pointer(tab("New thread"), "pointerdown", 50);
+    pointer(tab("New thread"), "pointermove", 400);
+    pointer(tab("New thread"), "pointerup", 400);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("puts the tab back on Escape, and on a release well below the strip", () => {
+    const { onMove } = setup();
+    const alpha = tab("Alpha");
+    pointer(alpha, "pointerdown", 258);
+    pointer(alpha, "pointermove", 420);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(alpha.style.transform).toBe("");
+    expect(alpha).not.toHaveClass("is-dragging");
+    pointer(alpha, "pointerup", 420);
+    pointer(alpha, "pointerdown", 258);
+    pointer(alpha, "pointermove", 420, 20);
+    pointer(alpha, "pointermove", 420, 90);
+    expect(document.querySelector<HTMLElement>(".tab-drop")!.hidden).toBe(true);
+    pointer(alpha, "pointerup", 420, 90);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("moves the focused tab with ⌥⇧← and ⌥⇧→ within its group, and offers the same in the menu", async () => {
+    const { onMove } = setup();
+    tab("Alpha").focus();
+    const user = userEvent.setup();
+    await user.keyboard("{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}");
+    expect(onMove).not.toHaveBeenCalled();
+    await user.keyboard("{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}");
+    expect(onMove).toHaveBeenCalledWith("a", 3);
+
+    fireEvent.contextMenu(tab("Bravo"), { clientX: 0, clientY: 0 });
+    const menu = screen.getByRole("menu", { name: "Tabs" });
+    expect(within(menu).getByRole("menuitem", { name: /Move left/ })).toHaveTextContent("⌥⇧←");
+    await userEvent.click(within(menu).getByRole("menuitem", { name: /Move right/ }));
+    expect(onMove).toHaveBeenLastCalledWith("b", 4);
+    fireEvent.contextMenu(tab("Alpha"), { clientX: 0, clientY: 0 });
+    expect(screen.queryByRole("menuitem", { name: /Move left/ })).toBeNull();
   });
 });

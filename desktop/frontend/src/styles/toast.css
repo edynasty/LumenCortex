@@ -10,7 +10,7 @@
   width: min(560px, calc(var(--toast-span) - 32px));
   display: grid; grid-template-columns: auto minmax(0, 1fr) var(--ctl-sm); gap: 10px; align-items: start;
   padding: 10px 10px 10px 14px; transform: translateX(-50%);
-  border-radius: var(--r-xl); background: var(--surface-float-solid); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--bad-line);
+  border-radius: var(--r-float); background: var(--surface-float-solid); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--bad-line);
   color: var(--fg); font-size: var(--text-xs); line-height: 1.5;
   animation: toast-in var(--dur-base) var(--ease-out);
 }

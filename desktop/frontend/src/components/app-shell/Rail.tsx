@@ -55,7 +55,7 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
                   aria-label={item.count ? `${item.label} (${item.count})` : item.label}
                   onClick={() => onNavigate(item.page)}
                 >
-                  <Icon name={item.icon} size={19} />
+                  <Icon name={item.icon} size={18} />
                   {item.count ? <span className="rail-badge is-count" aria-hidden>{item.count > 9 ? "9+" : item.count}</span> : null}
                   {!item.count && item.dot ? <span className="rail-badge is-dot" aria-hidden /> : null}
                 </button>
@@ -73,7 +73,7 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
                   aria-label={entry.title}
                   onClick={() => onOpenImport(entry.sourceId)}
                 >
-                  <Icon name={pluginIcon(entry.plugin.manifest.icon)} size={19} />
+                  <Icon name={pluginIcon(entry.plugin.manifest.icon)} size={18} />
                 </button>
               </Tooltip>
             ))}
@@ -88,7 +88,7 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
             aria-label={labels.settings}
             onClick={onOpenSettings}
           >
-            <Icon name="settings" size={19} />
+            <Icon name="settings" size={18} />
           </button>
         </Tooltip>
       </div>

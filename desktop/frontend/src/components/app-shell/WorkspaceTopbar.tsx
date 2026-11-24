@@ -1,8 +1,46 @@
-/* The title row's main segment: Back and Forward, the tabs, a drag spacer, and the palette, terminal and activity-panel buttons. */
+/*
+ * The title row's two workspace segments. TitleNav (Back and Forward) goes at the end of the row's
+ * lead, right before the tabs; WorkspaceTopbar is the rest: the tabs, the drag spacer, and the
+ * palette, terminal and activity-panel buttons.
+ */
 import type { ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
+
+type NavProps = {
+  labels: AppCopy;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onBack: () => void;
+  onForward: () => void;
+};
+
+/** Back and Forward. They stay in place when unavailable: focusable and labelled, but inert and muted. */
+export function TitleNav({ labels, canGoBack, canGoForward, onBack, onForward }: NavProps) {
+  return (
+    <div className="toolbar-nav no-drag">
+      <IconButton
+        icon={<Icon name="back" />}
+        label={labels.navBack}
+        aria-disabled={!canGoBack}
+        className={canGoBack ? "" : "is-inert"}
+        onClick={() => {
+          if (canGoBack) onBack();
+        }}
+      />
+      <IconButton
+        icon={<Icon name="forward" />}
+        label={labels.navForward}
+        aria-disabled={!canGoForward}
+        className={canGoForward ? "" : "is-inert"}
+        onClick={() => {
+          if (canGoForward) onForward();
+        }}
+      />
+    </div>
+  );
+}
 
 type Props = {
   tabs?: ReactNode;
@@ -13,10 +51,6 @@ type Props = {
   onOpenPalette: () => void;
   onToggleInspector: () => void;
   onToggleTerminal: () => void;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  onBack: () => void;
-  onForward: () => void;
 };
 
 export function WorkspaceTopbar({
@@ -28,33 +62,9 @@ export function WorkspaceTopbar({
   onOpenPalette,
   onToggleInspector,
   onToggleTerminal,
-  canGoBack,
-  canGoForward,
-  onBack,
-  onForward,
 }: Props) {
   return (
     <div className="toolbar-main">
-      <div className="toolbar-nav no-drag">
-        <IconButton
-          icon={<Icon name="back" />}
-          label={labels.navBack}
-          aria-disabled={!canGoBack}
-          className={canGoBack ? "" : "is-inert"}
-          onClick={() => {
-            if (canGoBack) onBack();
-          }}
-        />
-        <IconButton
-          icon={<Icon name="forward" />}
-          label={labels.navForward}
-          aria-disabled={!canGoForward}
-          className={canGoForward ? "" : "is-inert"}
-          onClick={() => {
-            if (canGoForward) onForward();
-          }}
-        />
-      </div>
       {tabs}
       <div className="toolbar-spacer" aria-hidden="true" />
       <div className="toolbar-actions no-drag">

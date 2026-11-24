@@ -1549,11 +1549,11 @@ test.describe("keymap, rail and project switch", () => {
     await expect(dock).toBeHidden();
   });
 
-  test("a rail tooltip sits to the right of its button inside the window; rail buttons are 40 × 40", async ({ page }) => {
+  test("a rail tooltip sits to the right of its button inside the window; rail buttons are 36 × 36", async ({ page }) => {
     await open(page);
     const button = page.getByRole("button", { name: /^Threads/ });
     const box = await button.boundingBox();
-    expect(box && [box.width, box.height]).toEqual([40, 40]);
+    expect(box && [box.width, box.height]).toEqual([36, 36]);
     await button.hover();
     await page.waitForTimeout(200);
     const bubble = await page.evaluate(() => {

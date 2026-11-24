@@ -1,13 +1,14 @@
 /*
- * Window shell: unified toolbar, global rail, contextual sidebar, main pane, inspector, drawers.
+ * Window shell: title row, global rail, contextual sidebar, main pane, inspector, drawers.
  *
- * The toolbar lead is exactly as wide as rail + sidebar, so the title always starts over the
- * main pane. `--sidebar-current` / `--inspector-current` are registered lengths: one
- * transition on the window animates the slot, the toolbar lead and the pane together.
+ * The title row's lead holds the window-level controls; while the sidebar is docked it is at least
+ * as wide as rail + sidebar, so the tabs start exactly over the main pane. `--sidebar-current` /
+ * `--inspector-current` are registered lengths: one transition on the window animates the slot,
+ * the title-row lead and the pane together.
  *
- * In the macOS app the native traffic lights float over the toolbar lead (main.go uses
- * TitleBarHiddenInset); `html[data-chrome="mac-inset"]` reserves their space and matches the
- * taller unified-toolbar height so they sit centred.
+ * In the macOS app the native traffic lights float over the lead. main.go uses TitleBarHiddenInset
+ * and titlebar_darwin.go switches that toolbar to the compact style, which centres the lights on
+ * y = 20, the middle of the 40px row; `html[data-chrome="mac-inset"]` reserves their 0–72px.
  */
 @property --sidebar-current { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @property --inspector-current { syntax: "<length>"; inherits: true; initial-value: 0px; }
@@ -29,24 +30,31 @@
 .lc-window.is-resizing-row { transition: none; cursor: row-resize; user-select: none; }
 .lc-window.is-resizing-row * { cursor: row-resize !important; }
 
-:root[data-chrome="mac-inset"] { --toolbar-h: 52px; }
-:root[data-chrome="mac-inset"] .toolbar-lead { padding-left: 84px; width: auto; }
+/* macOS: the traffic lights occupy x 12–72; the first control starts at 80. */
+:root[data-chrome="mac-inset"] .toolbar-lead { padding-left: 80px; }
 
-/* —— Toolbar —— */
+/* —— Title row —— */
 .toolbar { display: flex; align-items: center; height: var(--toolbar-h); flex: none; position: relative; z-index: 4; }
-/* The lead holds the sidebar toggle and, while the sidebar is hidden, New thread. It no longer reserves the
-   rail and sidebar width: the tabs follow the navigation buttons directly, as in Devin. */
+/* Every control in the row is --ctl-title tall, so all of them share the traffic lights' centre line. */
+.toolbar .icon-btn { width: var(--ctl-title); height: var(--ctl-title); }
+/* The lead: sidebar toggle, New thread while the sidebar is hidden, then Back and Forward pushed to its
+   end. Its minimum width is the main pane's left edge, so with the sidebar docked the tabs line up with
+   the pane (as in Devin); with the sidebar hidden the lead is only as wide as its controls. */
 .toolbar-lead {
-  display: flex; align-items: center; gap: 4px; flex: none; height: 100%; width: auto; padding-left: 14px;
+  display: flex; align-items: center; gap: var(--sp-1); flex: none; height: 100%;
+  min-width: var(--main-start); padding: 0 var(--sp-1) 0 var(--sp-3);
 }
-.toolbar-lead > .icon-btn { flex: none; }
-.toolbar-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; height: 100%; padding: 0 10px 0 18px; }
-/* The title row's draggable spacer: the window drags from here, not from the tabs or buttons. */
-.toolbar-spacer { flex: 1; min-width: 0; height: 100%; }
-/* The page bar sits at the top of a thread's page: 40 high, one hairline below, the page's own surface. */
+.toolbar-lead > * { flex: none; }
+.toolbar-lead > .toolbar-nav { margin-left: auto; }
+.toolbar-main { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-width: 0; height: 100%; padding-right: var(--pane-gap); }
+/* The title row's drag zone: the window drags from here, not from tabs or buttons. It never shrinks
+   below --drag-reserve; the tab list scrolls (and the all-tabs button appears) first. */
+.toolbar-spacer { flex: 1 0 var(--drag-reserve); min-width: var(--drag-reserve); height: 100%; }
+@container window (max-width: 879px) { .toolbar { --drag-reserve: 48px; } }
+/* The page bar sits at the top of a thread's page: --page-bar-h high, one hairline below, the page's own surface. */
 .page-bar {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex: none;
-  height: 40px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--line);
+  height: var(--page-bar-h); padding: 0 var(--sp-3) 0 var(--sp-4); border-bottom: 1px solid var(--line);
 }
 .page-bar-lead, .page-bar-actions { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .page-bar-lead { flex: 1; }
@@ -86,15 +94,15 @@
 .rail-plugins { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 9px; }
 .rail-plugins::before { content: ""; position: absolute; top: 0; left: 6px; right: 6px; height: 1px; background: var(--line); }
 .rail-btn {
-  position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
-  border: none; border-radius: var(--r-lg); background: transparent; color: var(--fg-3);
+  position: relative; display: grid; place-items: center; width: var(--ctl-rail); height: var(--ctl-rail); padding: 0;
+  border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-3);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
 .rail-btn:hover { background: var(--state-hover); color: var(--fg); }
 .rail-btn.is-active { background: var(--state-selected); color: var(--accent-fg); }
 .rail-btn.is-active::before {
-  /* The rail is 52px and the button 40px: the marker sits on the window's edge, 6px left of the button. */
-  content: ""; position: absolute; left: -6px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent);
+  /* The rail is 52px and the button 36px: the marker sits on the window's edge, 8px left of the button. */
+  content: ""; position: absolute; left: -8px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent);
 }
 /* Counts only where something needs you; everything else is a quiet dot. */
 .rail-badge { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg-window); }
@@ -211,14 +219,10 @@
 .is-compact .window-body { padding: 0; }
 .is-compact .main-pane { border-radius: 0; box-shadow: none; }
 .is-compact .main-pane::before { display: none; }
-.is-compact .toolbar-lead { width: auto; padding-left: 12px; }
-:root[data-chrome="mac-inset"] .is-compact .toolbar-lead { width: auto; padding-left: 84px; }
-.is-compact .toolbar-main { padding-left: 6px; gap: 6px; }
 .is-compact .drawer { top: 0; bottom: 0; border-radius: 0 var(--r-pane) var(--r-pane) 0; }
 .is-compact .drawer-start { left: 0; }
 
 /* —— Welcome (no project) —— */
-.lc-window.is-welcome .toolbar-lead { width: auto; }
 .lc-window.is-welcome .main-pane { background: transparent; box-shadow: none; }
 .lc-window.is-welcome .main-pane::before { display: none; }
 

@@ -3,7 +3,7 @@ import { sessionRuntime } from "../lib/session-runtime";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { AppShell } from "../components/app-shell/AppShell";
 import { Rail } from "../components/app-shell/Rail";
-import { WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
+import { TitleNav, WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
 import { PageBar } from "../components/app-shell/PageBar";
 import type { InspectorTab, PolicyCeiling } from "../components/inspector/inspector-types";
 import { WorkspaceInspector } from "../components/inspector/WorkspaceInspector";
@@ -319,6 +319,15 @@ export function WorkspaceChrome(props: Props) {
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onNewThread={page === "threads" ? props.onNewTask : undefined}
+      lead={
+        <TitleNav
+          labels={labels}
+          canGoBack={canGoBack(tab)}
+          canGoForward={canGoForward(tab)}
+          onBack={() => workbench.dispatch({ type: "back" })}
+          onForward={() => workbench.dispatch({ type: "forward" })}
+        />
+      }
       toolbar={(_size, tabs) => (
         <WorkspaceTopbar
           tabs={tabs}
@@ -329,10 +338,6 @@ export function WorkspaceChrome(props: Props) {
           onOpenPalette={props.onOpenPalette}
           onToggleInspector={() => props.onInspectorOpenChange(!props.inspectorOpen)}
           onToggleTerminal={() => setTerminalOpen(!terminalOpen)}
-          canGoBack={canGoBack(tab)}
-          canGoForward={canGoForward(tab)}
-          onBack={() => workbench.dispatch({ type: "back" })}
-          onForward={() => workbench.dispatch({ type: "forward" })}
         />
       )}
     >

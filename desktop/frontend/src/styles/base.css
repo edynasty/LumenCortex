@@ -152,7 +152,7 @@ code, .mono, kbd, pre { font-family: var(--font-mono); }
 .popover-anchor { position: relative; display: inline-flex; min-width: 0; }
 .popover {
   position: absolute; z-index: var(--z-popover); min-width: 240px; max-width: min(420px, calc(100vw - 24px)); padding: 6px;
-  background: var(--surface-float); border-radius: var(--r-xl); box-shadow: var(--shadow-float);
+  background: var(--surface-float); border-radius: var(--r-float); box-shadow: var(--shadow-float);
   backdrop-filter: blur(var(--blur-float)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur-float)) saturate(140%);
   animation: pop-in var(--dur-base) var(--ease-out);
 }

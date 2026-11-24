@@ -10,5 +10,5 @@ return {
   tabs, lang: probe.lang(), theme: probe.theme(), workspace: state.workspace, paneOpacity: opacity,
   railButton: probe.rect(".rail-btn"),
   pass: tabs.length === 1 && tabs[0].selected && probe.lang() === "zh-CN" && opacity === "1"
-    && probe.rect(".rail-btn").width === 40 && probe.rect(".rail-btn").height === 40,
+    && probe.rect(".rail-btn").width === 36 && probe.rect(".rail-btn").height === 36,
 };

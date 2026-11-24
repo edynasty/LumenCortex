@@ -157,7 +157,8 @@ func (a *App) ProbeFloat(on bool) {
 	wailsruntime.WindowSetAlwaysOnTop(a.ctx, on)
 }
 
-// ProbeInfo identifies a probe process to the runner.
+// ProbeInfo identifies a probe process to the runner. titlebarStyle is compactTitlebarState: 1 means
+// the compact title bar was in place before the window first appeared.
 func (a *App) ProbeInfo() map[string]any {
-	return map[string]any{"probe": true, "pid": os.Getpid(), "dir": probeDir}
+	return map[string]any{"probe": true, "pid": os.Getpid(), "dir": probeDir, "titlebarStyle": compactTitlebarState()}
 }

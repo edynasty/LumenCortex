@@ -40,21 +40,23 @@
   --sp-6: 24px;
   --sp-8: 32px;
 
-  /* —— Radii: controls < rows < cards < panes < sheets —— */
-  --r-xs: 6px;
-  --r-sm: 8px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 18px;
-  --r-pane: 16px;
-  --r-sheet: 20px;
+  /* —— Radii: by control height, then by layer (docs/desktop-2.0/DESIGN_SYSTEM.md §4) —— */
+  --r-xs: 4px;    /* checkboxes, inline marks, 22px close glyphs */
+  --r-sm: 6px;    /* buttons and menu rows up to 24px */
+  --r-md: 8px;    /* 28–32px controls: tabs, buttons, fields, list rows */
+  --r-lg: 12px;   /* cards, floating surfaces, panes */
+  --r-xl: 16px;   /* composer, sheets, dialogs */
+  --r-pane: var(--r-lg);
+  --r-sheet: var(--r-xl);
   --r-pill: 999px;
 
   /* —— Control heights —— */
-  /* Semantic shape: a card is --r-card, a row or control inside one is --r-inset; a side-by-side
-     field (input, select) is --ctl-field tall; an icon-only button is --ctl-icon, or --ctl-icon-lg
-     in the toolbar and rail. Pick these, not the raw scale. */
+  /* Semantic shape: a card is --r-card, a menu, popover or toast is --r-float, a row or control
+     inside one is --r-inset; a side-by-side field (input, select) is --ctl-field tall; an icon-only
+     button is --ctl-icon, or --ctl-icon-lg in the rail, or --ctl-title in the title row. Pick these,
+     not the raw scale. */
   --r-card: var(--r-lg);
+  --r-float: var(--r-lg);
   --r-inset: var(--r-sm);
   --ctl-field: var(--ctl-md);
   --ctl-icon: var(--ctl-sm);
@@ -64,14 +66,24 @@
   --ctl-md: 30px;
 
   /* —— Layout —— */
-  --toolbar-h: 48px;
-  --tab-h: 28px;
+  /* The title row is 40: on macOS the compact unified toolbar centres the traffic lights at y = 20
+     (titlebar_darwin.go). Everything in it is --ctl-title tall, so it shares one centre line. */
+  --toolbar-h: 40px;
+  --ctl-title: 28px;
+  /* Activity bar (rail) buttons; their icons are 18px. */
+  --ctl-rail: 36px;
+  /* The title row always keeps this much empty, draggable space; tabs scroll before it shrinks. */
+  --drag-reserve: 96px;
+  --page-bar-h: 36px;
+  --tab-h: var(--ctl-title);
   --tab-min-w: 96px;
   --tab-max-w: 200px;
   --rail-w: 52px;
   --sidebar-w: 264px;
   --inspector-w: 320px;
-  --pane-gap: 8px;
+  /* The main pane is a framed sheet on the window's ground, this far from the right and bottom edges
+     and from the inspector and bottom panel beside it. */
+  --pane-gap: 6px;
   --reading-w: 760px;
 
   /* —— Motion —— */
@@ -142,6 +154,8 @@
   --accent-pressed: #3d84ec;
   --accent-fg: #8cbcff;
   --accent-soft: rgba(77, 151, 255, 0.14);
+  /* Where a dragged item will land: a 2px line. */
+  --drop-indicator: var(--accent);
   --accent-line: rgba(102, 168, 255, 0.36);
   --accent-gradient: linear-gradient(180deg, #3172de 0%, #2563cc 100%);
 
@@ -228,6 +242,7 @@
   --accent-pressed: #1556bb;
   --accent-fg: #1857c0;
   --accent-soft: rgba(35, 112, 230, 0.10);
+  --drop-indicator: var(--accent);
   --accent-line: rgba(35, 112, 230, 0.30);
   --accent-gradient: linear-gradient(180deg, #2f6fd9 0%, #1d5fd0 100%);
 

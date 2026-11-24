@@ -1,13 +1,14 @@
 /*
- * Application window. One unified toolbar spans the window (the native traffic lights sit in its
- * lead, see main.go TitleBarHiddenInset); below it the global rail, the contextual sidebar, the
- * main pane and the inspector sit side by side.
+ * Application window. The title row spans the window (the native traffic lights sit in its lead, see
+ * titlebar_darwin.go); below it the global rail, the contextual sidebar, the main pane and the
+ * inspector sit side by side.
  *
- *   ┌ toolbar: (traffic lights) [sidebar]  │ title · runtime            [actions] [inspector] ┐
- *   │ rail │ sidebar (resizable)           │ main pane (glass sheet)    │ inspector (sheet)    │
+ *   ┌ title row: (traffic lights) [sidebar] [lead: mode · back/forward] │ tabs   ⟨drag⟩  [actions] ┐
+ *   │ rail │ sidebar (resizable)                                        │ main pane │ inspector     │
  *
- * Collapse is an animated width change of registered custom properties (shell.css), so the
- * toolbar lead, the sidebar slot and the panes move together and nothing remounts.
+ * While the sidebar is docked the lead is as wide as rail + sidebar, so the tabs start over the main
+ * pane. Collapse is an animated width change of registered custom properties (shell.css), so the
+ * lead, the sidebar slot and the panes move together and nothing remounts.
  * Below INSPECTOR_DOCK_MIN the inspector is a drawer, below SIDEBAR_DOCK_MIN the sidebar too,
  * and below COMPACT_MAX the rail moves into the sidebar drawer.
  */
@@ -55,6 +56,8 @@ type Props = {
   resizeBottomLabel: string;
   /** Shown in the toolbar lead while the sidebar (and its New thread row) is hidden. */
   onNewThread?: () => void;
+  /** The rest of the title row's lead after the sidebar controls: the mode switch, Back and Forward. */
+  lead?: ReactNode;
   toolbar: (size: ShellSize, tabs?: ReactNode) => ReactNode;
   children: ReactNode;
   /** Settings sheet, palette and dialogs: inside the window so the window container sizes them. */
@@ -103,6 +106,7 @@ export function AppShell({
   bottomLabel,
   resizeBottomLabel,
   onNewThread,
+  lead,
   toolbar,
   children,
   overlays,
@@ -194,6 +198,7 @@ export function AppShell({
           {!sidebarInline && onNewThread && (
             <IconButton icon={<Icon name="newThread" />} label={`${labels.newTask} ⌘N`} onClick={onNewThread} />
           )}
+          {lead}
         </div>
         {toolbar(size, tabs)}
       </header>

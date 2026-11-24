@@ -49,6 +49,8 @@ export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, runn
         pinned: labels.tabPinned,
         reopenClosed: labels.tabReopenClosed,
         allTabs: labels.tabAllTabs,
+        moveLeft: labels.tabMoveLeft,
+        moveRight: labels.tabMoveRight,
       }}
       onActivate={(tabId) => workbench.dispatch({ type: "activate", tabId })}
       onClose={(tabId) => workbench.dispatch({ type: "close", tabId })}
@@ -58,6 +60,7 @@ export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, runn
       onPin={(tabId) => workbench.dispatch({ type: "pin", tabId })}
       onUnpin={(tabId) => workbench.dispatch({ type: "unpin", tabId })}
       onReopen={() => workbench.dispatch({ type: "reopen", valid: reopenValid(sessionIds) })}
+      onMove={(tabId, toIndex) => workbench.dispatch({ type: "move", tabId, toIndex })}
     />
   );
 }

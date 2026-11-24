@@ -7,6 +7,7 @@ import { ContextMenu, type ContextMenuItem } from "../../components/primitives/C
 import { Icon } from "../../components/primitives/Icon";
 import { IconButton } from "../../components/primitives/IconButton";
 import type { IconName } from "../../components/primitives/icons";
+import { useTabReorder } from "./useTabReorder";
 import "./tabs.css";
 
 export type TabView = {
@@ -36,6 +37,8 @@ export type TabStripLabels = {
   pinned: string;
   reopenClosed: string;
   allTabs: string;
+  moveLeft: string;
+  moveRight: string;
 };
 
 type Props = {
@@ -53,6 +56,8 @@ type Props = {
   onPin: (id: string) => void;
   onUnpin: (id: string) => void;
   onReopen: () => void;
+  /** Moves a tab to `toIndex` among the other tabs (the store's move). Omitted: tabs keep their order. */
+  onMove?: (id: string, toIndex: number) => void;
   /** The trailing "+" in the title row: a new thread. Omitted where there is no new-thread action. */
   onNew?: () => void;
   newLabel?: string;
@@ -62,24 +67,57 @@ type Point = { x: number; y: number };
 
 // A pinned tab keeps its place in the strip, so its title is shortened to fit.
 const PINNED_TITLE_CHARS = 8;
+// Moving the focused tab one place; the same keys move a line in JetBrains IDEs, turned sideways.
+const MOVE_KEYS = { left: "⌥⇧←", right: "⌥⇧→" };
 
 export function TabStrip({
   tabs, activeId, panelId, canReopen, labels,
-  onActivate, onClose, onCloseOthers, onCloseToRight, onCloseAll, onPin, onUnpin, onReopen, onNew, newLabel,
+  onActivate, onClose, onCloseOthers, onCloseToRight, onCloseAll, onPin, onUnpin, onReopen, onMove, newLabel, onNew,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [overflowing, setOverflowing] = useState(false);
+  // Which ends of the scrolled list hide tabs; that end fades (tabs.css).
+  const [clip, setClip] = useState({ start: false, end: false });
   const [tabMenu, setTabMenu] = useState<{ id: string; at: Point } | null>(null);
   const [allTabsAt, setAllTabsAt] = useState<Point | null>(null);
   // Set by a key that closes or activates from inside the strip; the active tab takes focus after the update.
   const focusActive = useRef(false);
+
+  // Where a tab may go, counted among the other tabs: the permanent tab stays first, pinned tabs stay
+  // together after it, the rest follow. The store's move() enforces the same rule.
+  const moveRange = (id: string): readonly [number, number] | null => {
+    const tab = tabs.find((other) => other.id === id);
+    if (!tab?.closable) return null;
+    const others = tabs.filter((other) => other.id !== id);
+    const fixed = others.filter((other) => !other.closable).length;
+    const pinned = others.filter((other) => other.pinned).length;
+    return tab.pinned ? [fixed, fixed + pinned] : [fixed + pinned, others.length];
+  };
+  const reorder = useTabReorder(listRef, moveRange, onMove && ((id, toIndex) => {
+    focusActive.current = true;
+    onMove(id, toIndex);
+  }));
+  const moveBy = (tab: TabView, index: number, step: -1 | 1): (() => void) | null => {
+    const range = onMove ? moveRange(tab.id) : null;
+    const to = index + step;
+    if (!onMove || !range || to < range[0] || to > range[1]) return null;
+    return () => {
+      focusActive.current = true;
+      onMove(tab.id, to);
+    };
+  };
 
   const revealActive = useCallback(() => {
     listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, []);
   const measure = useCallback(() => {
     const list = listRef.current;
-    if (list) setOverflowing(list.scrollWidth > list.clientWidth);
+    if (!list) return;
+    const over = list.scrollWidth > list.clientWidth;
+    setOverflowing(over);
+    const start = over && list.scrollLeft > 1;
+    const end = over && list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+    setClip((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
   }, []);
   useLayoutEffect(measure, [tabs, measure]);
   useLayoutEffect(() => {
@@ -130,6 +168,10 @@ export function TabStrip({
           ? { id: "unpin", label: labels.unpin, icon: "pin" as const, run: () => onUnpin(tab.id) }
           : { id: "pin", label: labels.pin, icon: "pin" as const, run: () => onPin(tab.id) }]
         : [],
+      [
+        ...[moveBy(tab, index, -1)].flatMap((run) => (run ? [{ id: "moveLeft", label: labels.moveLeft, keys: MOVE_KEYS.left, run }] : [])),
+        ...[moveBy(tab, index, 1)].flatMap((run) => (run ? [{ id: "moveRight", label: labels.moveRight, keys: MOVE_KEYS.right, run }] : [])),
+      ],
       canReopen ? [{ id: "reopen", label: labels.reopenClosed, icon: "history" as const, run: onReopen }] : [],
     ];
     return groups
@@ -155,6 +197,11 @@ export function TabStrip({
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
       setTabMenu({ id: tab.id, at: { x: rect.left, y: rect.bottom } });
+      return;
+    }
+    if (event.altKey && event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      moveBy(tab, index, event.key === "ArrowRight" ? 1 : -1)?.();
       return;
     }
     switch (event.key) {
@@ -184,7 +231,14 @@ export function TabStrip({
 
   return (
     <div className="tabstrip">
-      <div ref={listRef} className="tabstrip-list" role="tablist" aria-label={labels.tabs} aria-orientation="horizontal">
+      <div
+        ref={listRef}
+        className={`tabstrip-list${clip.start ? " is-clipped-start" : ""}${clip.end ? " is-clipped-end" : ""}${reorder.draggingId ? " is-reordering" : ""}`}
+        role="tablist"
+        aria-label={labels.tabs}
+        aria-orientation="horizontal"
+        onScroll={measure}
+      >
         {tabs.map((tab, index) => {
           const active = tab.id === activeId;
           const shortTitle = tab.pinned && [...tab.title].length > PINNED_TITLE_CHARS
@@ -201,7 +255,15 @@ export function TabStrip({
               aria-label={name}
               tabIndex={active ? 0 : -1}
               title={tab.title}
-              className={`tab${active ? " is-active" : ""}${tab.pinned ? " is-pinned" : ""}`}
+              className={`tab${active ? " is-active" : ""}${tab.pinned ? " is-pinned" : tab.closable ? " is-closable" : ""}${reorder.draggingId === tab.id ? " is-dragging" : ""}`}
+              // A press activates, as in Safari, Chrome and VS Code, then may become a drag (useTabReorder).
+              // The click that follows changes nothing; it remains for assistive technology's press.
+              onPointerDown={(event) => {
+                if (event.button !== 0 || event.ctrlKey) return;
+                onActivate(tab.id);
+                reorder.press(event, tab.id);
+              }}
+              {...reorder.handlers}
               onClick={() => onActivate(tab.id)}
               onMouseDown={(event) => {
                 // A middle press closes the tab; the browser's autoscroll on that press is not wanted.
@@ -229,8 +291,9 @@ export function TabStrip({
                 <span
                   className="tab-close"
                   aria-hidden="true"
+                  // The glyph closes; a press on it neither activates the tab underneath nor starts a drag.
+                  onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
-                    // The glyph closes; it must not also activate the tab underneath it.
                     event.stopPropagation();
                     onClose(tab.id);
                   }}
@@ -241,6 +304,7 @@ export function TabStrip({
             </div>
           );
         })}
+        <div ref={reorder.dropRef} className="tab-drop" aria-hidden="true" hidden />
       </div>
       {onNew && (
         <IconButton
