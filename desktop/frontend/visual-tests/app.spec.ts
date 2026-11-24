@@ -1326,6 +1326,33 @@ test.describe("tabs", () => {
     await expect(page.locator(".sidebar").getByText("Migration notes", { exact: true }).first()).toBeVisible();
   });
 
+  // The strip is content-sized, so with a few tabs the drag reserve sits to its right rather than the
+  // list's own right edge being a scroll edge: a release past the last tab must still reach the end.
+  test("a tab dragged past the last tab lands at the end when the strip does not scroll", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await openTabThread(page, "Session tags migration");
+    await openTabThread(page, "Migration notes");
+    const strip = await page.evaluate(() => {
+      const list = document.querySelector<HTMLElement>(".tabstrip-list")!;
+      const box = list.getBoundingClientRect();
+      return { scrolls: list.scrollWidth > list.clientWidth, right: box.right };
+    });
+    expect(strip.scrolls, "the strip has room, so this is not the list's own scroll edge").toBe(false);
+    const titles = () => page.getByRole("tab").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+    const before = await titles();
+    expect(before).toHaveLength(4);
+    const box = (await TAB(page, /^Session tags migration/).boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(strip.right + 40, y, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    expect(await titles()).toEqual([before[0], before[1], before[3], before[2]]);
+    await expect(activeTab(page)).toHaveAccessibleName(/^Session tags migration/);
+  });
+
   test("Conversation, Changes, then Back and Forward move through the history with correct disabled states", async ({ page }) => {
     await open(page);
     await openTabThread(page, "Upgrade SQLite driver");

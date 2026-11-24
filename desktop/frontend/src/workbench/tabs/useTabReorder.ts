@@ -68,10 +68,14 @@ export function useTabReorder(
     if (!d || !list) return;
     const box = list.getBoundingClientRect();
     const slot = d.left - (list.scrollLeft - d.scroll);
-    const left = Math.max(box.left, Math.min(d.x - d.grab, box.right - d.width));
+    // Where the pointer would put the tab. The tab itself stays inside the list, but the place it lands
+    // follows the pointer: the list is as wide as its tabs, so clamping the landing place too would
+    // reach the last tab's own centre and never pass it, and the last place would be un-droppable.
+    const wanted = d.x - d.grab;
+    const left = Math.max(box.left, Math.min(wanted, box.right - d.width));
     d.el.style.transform = `translateX(${left - slot}px)`;
 
-    const centre = left + d.width / 2;
+    const centre = wanted + d.width / 2;
     const rects = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'))
       .filter((el) => el !== d.el)
       .map((el) => el.getBoundingClientRect());

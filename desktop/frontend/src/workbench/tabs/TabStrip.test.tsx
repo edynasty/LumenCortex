@@ -303,6 +303,23 @@ describe("TabStrip reordering", () => {
     expect(captured).toBeNull();
   });
 
+  // In the window the list is content-sized: its right edge is the last tab's right edge (the drag
+  // reserve sits to the right of the strip, not inside the list). A release after the last tab must
+  // still reach the end of the strip's own order.
+  it("reaches the last place when the strip is exactly as wide as its tabs", () => {
+    const { onMove } = setup();
+    screen.getByRole("tablist").getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 516, height: 40, right: 516, bottom: 40, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    const alpha = tab("Alpha");
+    pointer(alpha, "pointerdown", 258);
+    pointer(alpha, "pointermove", 600);
+    expect(alpha.style.transform).toBe("translateX(208px)");
+    expect(document.querySelector<HTMLElement>(".tab-drop")!.hidden).toBe(false);
+    pointer(alpha, "pointerup", 600);
+    expect(onMove).toHaveBeenCalledWith("a", 4);
+  });
+
   it("treats a press that travels 4px or less as a click", () => {
     const { onMove, onActivate } = setup();
     pointer(tab("Charlie"), "pointerdown", 466);
