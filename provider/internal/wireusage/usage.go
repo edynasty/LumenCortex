@@ -58,6 +58,10 @@ type openAIDetails struct {
 
 func (d *openAIDetails) UnmarshalJSON(raw []byte) error {
 	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		d.Cached = counter{state: 'n'}
+		return nil
+	}
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		d.Cached = counter{state: '?'}
 		return nil
@@ -98,10 +102,14 @@ func (u OpenAI) Usage() protocol.Usage {
 		} else if m.Known == 1 && h.Known == 0 {
 			h = protocol.TokenBucket{Tokens: in.Tokens - m.Tokens, Known: 1, Derived: 1}
 		}
-	} else if u.Input.state == 0 && h.Known+m.Known == 2 && !conflict {
+	} else if !conflict {
+		// A reported hit or miss alone is still observed input, not a full
+		// denominator. Only a complete consistent split reconstructs the total.
 		v.PromptTokens = h.Tokens + m.Tokens
 		v.TotalTokens = max(v.TotalTokens, v.PromptTokens+out.Tokens)
-		b.CompleteInputs = 1
+		if (u.Input.state == 0 || u.Input.state == 'n') && h.Known+m.Known == 2 {
+			b.CompleteInputs = 1
+		}
 	}
 	if conflict {
 		b.Read, b.Ordinary = protocol.TokenBucket{Invalid: 1}, protocol.TokenBucket{Invalid: 1}

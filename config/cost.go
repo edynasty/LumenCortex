@@ -36,10 +36,7 @@ func (c Cost) MaxInputRate() float64 {
 func (c Cost) PriceUsage(u protocol.Usage, input, output int) (usd float64, exact bool) {
 	b := u.InputUsage
 	in, out := u.PromptTokens, u.CompletionTokens
-	if (b != nil && b.ReportedTotals == 1 && (b.CompleteInputs == 0 || b.CompleteOutputs == 0)) ||
-		(b == nil && in+out == 0 && u.TotalTokens > 0) {
-		// A complete total with no complete split already covers both sides.
-		// Charging local estimates in addition would count the same tokens twice.
+	if b == nil && in+out == 0 && u.TotalTokens > 0 {
 		return float64(u.TotalTokens) * max(c.MaxInputRate(), c.Output) / 1e6, false
 	}
 	if b == nil {
@@ -61,12 +58,28 @@ func (c Cost) PriceUsage(u protocol.Usage, input, output int) (usd float64, exac
 		}
 		return cost / 1e6, true
 	}
-	if (b == nil && in == 0) || (b != nil && b.CompleteInputs == 0) {
+	if (b == nil && in == 0) || (b != nil && b.ReportedTotals == 0 && b.CompleteInputs == 0) {
 		in = max(in, int64(input))
 	}
-	if (b == nil && out == 0) || (b != nil && b.CompleteOutputs == 0) {
+	if (b == nil && out == 0) || (b != nil && b.ReportedTotals == 0 && b.CompleteOutputs == 0) {
 		out = max(out, int64(output))
 	}
+	inputCost := float64(in) * c.MaxInputRate()
+	if b != nil && b.Ordinary.Tokens+b.Read.Tokens+b.Write.Tokens <= in {
+		// Incomplete usage is estimated, but charge the portions we can
+		// identify at their applicable rates rather than repricing them all.
+		rest := in - b.Ordinary.Tokens
+		inputCost = float64(b.Ordinary.Tokens) * c.Input
+		if c.CacheRead != nil {
+			inputCost += float64(b.Read.Tokens) * (*c.CacheRead)
+			rest -= b.Read.Tokens
+		}
+		if c.CacheWrite != nil {
+			inputCost += float64(b.Write.Tokens) * (*c.CacheWrite)
+			rest -= b.Write.Tokens
+		}
+		inputCost += float64(rest) * c.MaxInputRate()
+	}
 	unattributed := max(int64(0), u.TotalTokens-in-out)
-	return (float64(in)*c.MaxInputRate() + float64(out)*c.Output + float64(unattributed)*max(c.MaxInputRate(), c.Output)) / 1e6, false
+	return (inputCost + float64(out)*c.Output + float64(unattributed)*max(c.MaxInputRate(), c.Output)) / 1e6, false
 }
