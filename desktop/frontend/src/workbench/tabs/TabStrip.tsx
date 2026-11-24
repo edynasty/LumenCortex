@@ -245,13 +245,14 @@ export function TabStrip({
       {onNew && (
         <IconButton
           className="tabstrip-new no-drag"
-          icon={<Icon name="newThread" />}
+          icon={<Icon name="plus" />}
           label={newLabel ?? "New"}
           onClick={onNew}
         />
       )}
       {overflowing && (
         <IconButton
+          className="no-drag"
           icon={<Icon name="list" />}
           label={labels.allTabs}
           aria-haspopup="menu"

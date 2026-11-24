@@ -1415,17 +1415,21 @@ test.describe("tabs", () => {
             toolbarHeight: toolbarRect.height,
             toolbarToken: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--toolbar-h")),
             tabsInToolbar: tabs.every((el) => toolbar.contains(el)),
+            tabDrag: getComputedStyle(tabs[0]).getPropertyValue("--wails-draggable").trim(),
+            spacerDrag: getComputedStyle(document.querySelector<HTMLElement>(".toolbar-spacer")!).getPropertyValue("--wails-draggable").trim(),
             lineHeights: tabs.map((el) => el.getBoundingClientRect().top),
             narrow: tabs.filter((el) => el.getBoundingClientRect().width + 0.5 < minWidth).length,
             activeInside: activeRect.left >= listRect.left - 0.5 && activeRect.right <= listRect.right + 0.5,
             listOverflows: list.scrollWidth > list.clientWidth,
-            newButton: Boolean(document.querySelector('.tabstrip-new[aria-label="New thread"], .tabstrip-new[aria-label="新对话"]')),
+            newButton: Boolean(document.querySelector('.tabstrip-new[aria-label^="New thread"], .tabstrip-new[aria-label^="新对话"]')),
             allTabsButton: Boolean(document.querySelector('button[aria-label="All tabs"], button[aria-label="全部标签页"]')),
             overflowsWidth: document.documentElement.scrollWidth > document.documentElement.clientWidth,
           };
         });
         expect(metrics.toolbarHeight, `toolbar stays one line at ${width}`).toBeLessThanOrEqual(metrics.toolbarToken + 8);
         expect(metrics.tabsInToolbar, `tabs sit in the title row at ${width}`).toBe(true);
+        expect(metrics.tabDrag, `tabs are not draggable at ${width}`).toBe("no-drag");
+        expect(metrics.spacerDrag, `the spacer after the tabs is draggable at ${width}`).toBe("drag");
         expect(new Set(metrics.lineHeights.map((top) => Math.round(top))).size, `one line at ${width}`).toBeLessThanOrEqual(2);
         expect(metrics.newButton, `the + button is visible at ${width}`).toBe(true);
         expect(metrics.narrow, `no tab narrower than min-width at ${width}`).toBe(0);

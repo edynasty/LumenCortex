@@ -7,6 +7,7 @@
   display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0;
 }
 .tabstrip > .icon-btn { flex: none; }
+.tabstrip-list, .tabstrip > .icon-btn { --wails-draggable: no-drag; }
 
 .tabstrip-list {
   display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0; height: 100%;
@@ -14,15 +15,22 @@
 }
 .tabstrip-list::-webkit-scrollbar { display: none; }
 
+/* A tab is as wide as its icon, title and close glyph, within the token bounds. It shrinks toward the
+   minimum only when the row runs out of room; the active tab keeps enough of its title to read. */
 .tab {
-  position: relative; display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 var(--tab-max-w);
-  min-width: var(--tab-min-w); max-width: var(--tab-max-w); height: var(--tab-h);
+  position: relative; display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 auto;
+  min-width: min(var(--tab-min-w), max-content); max-width: var(--tab-max-w); height: var(--tab-h);
+  --wails-draggable: no-drag;
   padding: 0 var(--sp-2) 0 var(--sp-3); border-radius: var(--r-md);
   color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
   transition: background var(--dur-fast), color var(--dur-fast);
   animation: fade-in var(--dur-fast) var(--ease-standard);
 }
 .tab.is-pinned { flex: none; }
+/* The active tab sizes to its title but never drops below icon + about four characters + close. */
+.tab.is-active { min-width: 104px; }
+/* Compact window: the tab minimum drops to 80px, the design's compact bound. */
+.is-compact .tabstrip { --tab-min-w: 80px; }
 .tab:hover { background: var(--state-hover); color: var(--fg-2); }
 /* Active: a filled pill with medium weight and a close glyph always visible. No underline. */
 .tab.is-active { background: var(--surface-control); color: var(--fg); font-weight: var(--weight-medium); }

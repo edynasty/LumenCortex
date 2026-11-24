@@ -3,6 +3,8 @@ import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
 import { TabStrip } from "../workbench/tabs/TabStrip";
+import { keysFor } from "../workbench/commands/default-keybindings";
+import { chordLabel } from "../workbench/commands/keymap";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
 import { tabViews } from "./tab-views";
@@ -21,6 +23,8 @@ type Props = {
 
 /** The main pane's tab strip, wired to the workbench store. */
 export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, running, workspace, labels, onNew }: Props) {
+  const chord = keysFor("workbench.tab.new")[0];
+  const newLabel = chord ? `${labels.newTask} ${chordLabel(chord)}` : labels.newTask;
   const views = tabViews({ tabs: state.tabs, groups, sessions, selectedSessionId, running, workspace, labels }).map((view) =>
     view.running ? { ...view, runningMark: <LumenIndicator size={14} /> } : view,
   );
@@ -33,7 +37,7 @@ export function WorkspaceTabs({ state, groups, sessions, selectedSessionId, runn
       panelId="workbench-panel"
       canReopen={state.closed.length > 0}
       onNew={onNew}
-      newLabel={labels.newTask}
+      newLabel={newLabel}
       labels={{
         tabs: labels.tabsLabel,
         close: labels.tabClose,
