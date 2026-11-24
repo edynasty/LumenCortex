@@ -51,9 +51,9 @@ const (
 	scopeSession = "session"
 )
 
-// PromptLayer is one piece of a run's prompt with its provenance. Text is exactly what the layer
-// contributes, label included, so a host that concatenates the included layers of one kind of
-// message rebuilds the request the run sends. Text is empty when the layer is not included.
+// PromptLayer is one canonical piece of a run's prompt with its provenance. Text is exactly what the
+// layer contributes, label included, before any candidate-specific request projection. Text is empty
+// when the layer is not included.
 type PromptLayer struct {
 	// Kind is the layer's role (LayerBuiltin, LayerGlobalInstructions, ...).
 	Kind string `json:"kind"`
@@ -68,7 +68,7 @@ type PromptLayer struct {
 	Reason string `json:"reason,omitempty"`
 	// Bytes is the layer's contribution to the prompt: len(Text), 0 when not included.
 	Bytes int `json:"bytes"`
-	// Text is the layer as the model receives it.
+	// Text is the canonical layer text, not a candidate-specific wire trace.
 	Text string `json:"text,omitempty"`
 	// Truncated reports that the source is larger than the layer's limit and only its beginning is
 	// included.
@@ -117,7 +117,7 @@ type EffectivePromptRequest struct {
 	EvalEnabled bool `json:"evalEnabled,omitempty"`
 }
 
-// EffectivePromptResult is the prompt a run of the request would send, layer by layer and tool by
+// EffectivePromptResult is the canonical prompt view for the request, layer by layer and tool by
 // tool. It is what the host shows; it is never a second implementation of the prompt.
 type EffectivePromptResult struct {
 	// Workspace is the Engine workspace the project inputs are read from.
@@ -449,11 +449,11 @@ func snapshottedSkillIDs(items []skills.SnapshottedSkill) []string {
 	return ids
 }
 
-// EffectivePrompt reports the prompt a run of req would send: the layers of its system prefix, the
-// Task State block, and every tool its step could offer with the filter that withholds each one. It
-// describes the run, it does not start one: it takes no run lock, reconciles nothing, resolves no
-// automatic effort, builds no provider client and writes no row. It reads configuration, the
-// instruction files, the skill registry and the session's Task State.
+// EffectivePrompt reports the canonical prompt view for a run of req: the layers of its system
+// prefix, the Task State block, and every tool its step could offer with the filter that withholds
+// each one. It describes the run, it does not start one: it takes no run lock, reconciles nothing,
+// resolves no automatic effort, builds no provider client and writes no row. It reads configuration,
+// the instruction files, the skill registry and the session's Task State.
 func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest) (EffectivePromptResult, error) {
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
@@ -582,6 +582,10 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 			Name: tool.Spec.Name, Permission: tool.Spec.Permission, Source: tool.Source,
 			Included: tool.Included, Reason: tool.Reason,
 		})
+		if sessionID != "" && !req.Interactive && wf == nil && tool.Included &&
+			tool.Source == "task" && tool.Spec.Name == "note_write" {
+			result.Warnings = append(result.Warnings, "Task State is the canonical view. A full task request may reference matching agent notes in note_write results instead of repeating them in that layer.")
+		}
 	}
 	return result, nil
 }

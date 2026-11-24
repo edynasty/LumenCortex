@@ -332,6 +332,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			Layers:        opts.SystemLayers,
 			Instructions:  opts.Instructions,
 			State:         protocol.Message{Role: "user", Content: renderedState.Text},
+			ReceiptBase:   renderedState.ReceiptBase,
 			StateRefs:     renderedState.ItemRefs,
 			IncludedTools: includedTools,
 		}

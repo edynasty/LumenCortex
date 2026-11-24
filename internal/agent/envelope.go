@@ -28,8 +28,13 @@ import (
 
 // projectionVersion identifies the rule that turns a candidate projection into refs.
 // Version 2 records terminal-sealed lossless ModelRef chunks first, proj:mode, transmitted system
-// layers, ts:v<version>, and rendered-only Task State ItemRefs (ADR-0024 §10).
-const projectionVersion = 2
+// layers, ts:v<version>, and rendered-only Task State ItemRefs (ADR-0024 §10). Version 3 marks a
+// full-task request whose notes suffix is represented by validated note_write receipts, without an
+// additional reference slot.
+const (
+	projectionVersion        = 2
+	receiptProjectionVersion = 3
+)
 
 // MaxModelRefChunks is the proven upper bound on chunks produced by EncodeEnvelopeModelRef for any
 // valid UTF-8 provider/model within 64B + 1B + 192B = 257B raw / <= 769B escaped (RC33-F03).
@@ -385,6 +390,7 @@ func (l *Loop) admit(
 	renderedStateRefs []string,
 	built window.Result,
 	specs []protocol.ToolSpec,
+	receiptNotes bool,
 ) (string, bool, *ExitCause) {
 	id, err := newRequestID()
 	if err != nil {
@@ -403,12 +409,16 @@ func (l *Loop) admit(
 		return "", false, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: err}
 	}
 	first, last := built.FirstSeq, built.LastSeq
+	version := projectionVersion
+	if receiptNotes {
+		version = receiptProjectionVersion
+	}
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
 		Refs:              requestRefs(modelRefs, opts, sentLayers, mode, taskStateVersion, renderedStateRefs),
 		ToolSpecsDigest:   toolSpecsDigest(specs),
-		ProjectionVersion: projectionVersion,
+		ProjectionVersion: version,
 		LineageComplete:   true,
 	}
 	env, err := l.Store.AdmitRequest(ctx, adm)

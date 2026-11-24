@@ -347,6 +347,48 @@ func TestEffectivePromptReportsWithheldTools(t *testing.T) {
 	}
 }
 
+func TestEffectivePromptWarnsWhenTaskNotesMayUseVisibleReceipts(t *testing.T) {
+	const warning = "Task State is the canonical view. A full task request may reference matching agent notes in note_write results instead of repeating them in that layer."
+	f := newPromptFixture(t, true)
+	handle := newTestSession(t, f.engine, "continue the task")
+
+	report, err := f.engine.EffectivePrompt(context.Background(), EffectivePromptRequest{
+		SessionID: handle.ID, Policy: "full",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(report.Warnings, warning) {
+		t.Fatalf("task prompt warnings=%v, want %q", report.Warnings, warning)
+	}
+
+	report, err = f.engine.EffectivePrompt(context.Background(), EffectivePromptRequest{
+		SessionID: handle.ID, Policy: "full", Interactive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(report.Warnings, warning) {
+		t.Fatalf("conversation prompt unexpectedly warns: %v", report.Warnings)
+	}
+
+	report, err = f.engine.EffectivePrompt(context.Background(), EffectivePromptRequest{
+		SessionID: handle.ID, Policy: "full", ToolDenylist: []string{"note_write"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(report.Warnings, warning) {
+		t.Fatalf("denied note_write unexpectedly warns: %v", report.Warnings)
+	}
+	for _, tool := range report.Tools {
+		if tool.Name == "note_write" && !tool.Included {
+			return
+		}
+	}
+	t.Fatal("denied prompt did not report note_write as withheld")
+}
+
 // EffectivePrompt describes a run, it does not start one: no session row, no transcript row, no
 // Task State version and no file is written, and it works with no session at all.
 func TestEffectivePromptWritesNothing(t *testing.T) {

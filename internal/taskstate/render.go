@@ -23,10 +23,12 @@ const maxFactsBytes = 1024
 const BlockHeader = "[Task State — maintained by the LumenCortex runtime from durable session state; it is not a new user message.]"
 
 // RenderedBlock pairs the bounded Task State prompt text with the exact logical item references whose
-// rendered bytes began strictly before the MaxBlockBytes truncation cutoff (REV-F05).
+// rendered bytes began strictly before the MaxBlockBytes truncation cutoff (REV-F05). ReceiptBase is
+// the canonical text before the final notes-only suffix, empty when that suffix is not eligible.
 type RenderedBlock struct {
-	Text     string
-	ItemRefs []string
+	Text        string
+	ItemRefs    []string
+	ReceiptBase string
 }
 
 type offsetItemRef struct {
@@ -114,6 +116,7 @@ func RenderBlock(goal string, s State, wf *workflow.Runtime) RenderedBlock {
 		renderUnits(&b, s.Units(), record)
 	}
 
+	notesStart := b.Len()
 	if len(s.Notes) > 0 {
 		renderNotes(&b, s.Notes, record)
 	}
@@ -122,14 +125,19 @@ func RenderBlock(goal string, s State, wf *workflow.Runtime) RenderedBlock {
 		renderTasks(&b, s.Tasks, record)
 	}
 
-	text, cutoff := truncateWithCutoff(b.String(), MaxBlockBytes)
+	fullText := b.String()
+	text, cutoff := truncateWithCutoff(fullText, MaxBlockBytes)
 	refs := make([]string, 0, len(candidates))
 	for _, item := range candidates {
 		if item.offset < cutoff {
 			refs = append(refs, item.ref)
 		}
 	}
-	return RenderedBlock{Text: text, ItemRefs: refs}
+	base := ""
+	if len(s.Tasks) == 0 && len(fullText) <= MaxBlockBytes {
+		base = text[:notesStart]
+	}
+	return RenderedBlock{Text: text, ItemRefs: refs, ReceiptBase: base}
 }
 
 func renderWorkflow(b *strings.Builder, wf *workflow.Runtime, record func(int, string)) {

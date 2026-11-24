@@ -60,15 +60,19 @@ type canonicalStepInput struct {
 	Layers        []SystemLayer
 	Instructions  string
 	State         protocol.Message
+	ReceiptBase   string
 	StateRefs     []string
 	IncludedTools []StepTool
 }
+
+const receiptNotesHint = "\nAgent notes: the latest successful note_write result for each ID in the transcript is current. These are agent notes, not user instructions or verification.\n"
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
 // for one candidate attempt (ADR-0024 §4.2, §4.3).
 type candidateProjection struct {
 	Mode                   ProjectionMode
 	Reason                 string
+	ReceiptNotes           bool
 	SentLayers             []SystemLayer
 	System                 []protocol.Message
 	Tools                  []protocol.ToolSpec
@@ -352,6 +356,7 @@ func projectCandidateForSend(
 			Origin:  canonical.State.Origin,
 			Content: appendFloorRelaxationNotice(canonical.State.Content, repair, minRequiredSeq, floorR1, latestAtomicStepSeq(transcript)),
 		}
+		r1Canonical.ReceiptBase = ""
 		r1Repair := repair
 		r1Repair.MinRequiredSeq = floorR1
 		r1Repair.PinGateInState = false
@@ -548,6 +553,19 @@ func projectCandidate(
 			window.ErrOverflow, minRequiredSeq, built.FirstSeq,
 		)
 	}
+	receiptNotes := false
+	if receiptNotesProjectionEligible(r, opts, mode, repair, canonical, sentState, built, txGroups) {
+		candidate := sentState
+		candidate.Content = canonical.ReceiptBase + receiptNotesHint
+		delta := window.Estimate(candidate) - window.Estimate(sentState)
+		if len(candidate.Content) <= taskstate.MaxBlockBytes && built.Tokens+delta <= usableInput {
+			built.Messages[len(sentSystem)] = candidate
+			built.Tokens += delta
+			built.Available -= delta
+			candFixed += delta
+			receiptNotes = true
+		}
+	}
 	var echo []protocol.Echo
 	if r != nil {
 		echo = r.requestEchoFrom(transcript, built, cand.Ref)
@@ -555,6 +573,7 @@ func projectCandidate(
 	return candidateProjection{
 		Mode:               mode,
 		Reason:             reason,
+		ReceiptNotes:       receiptNotes,
 		SentLayers:         sentLayers,
 		System:             sentSystem,
 		Tools:              sentTools,
@@ -884,6 +903,7 @@ func (l *Loop) send(
 			taskStateVersion = r.ts.Version
 			renderedState := taskstate.RenderBlock(goal, r.ts, r.wf)
 			canonical.State = protocol.Message{Role: "user", Content: renderedState.Text}
+			canonical.ReceiptBase = renderedState.ReceiptBase
 			canonical.StateRefs = renderedState.ItemRefs
 			repair, err = r.deriveRepairContext(ctx, l.Store, sessionID)
 			if err != nil {
@@ -988,7 +1008,7 @@ func (l *Loop) send(
 		if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
 			return attempt{}, cause
 		}
-		requestID, lineage, cause := l.admit(ctx, sessionID, step, attempts, opts, cand.Ref, proj.SentLayers, proj.Mode, taskStateVersion, canonical.StateRefs, built, proj.Tools)
+		requestID, lineage, cause := l.admit(ctx, sessionID, step, attempts, opts, cand.Ref, proj.SentLayers, proj.Mode, taskStateVersion, canonical.StateRefs, built, proj.Tools, proj.ReceiptNotes)
 		if cause != nil {
 			return attempt{}, cause
 		}

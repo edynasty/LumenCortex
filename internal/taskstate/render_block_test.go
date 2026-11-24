@@ -126,3 +126,33 @@ func TestRenderBlockExposesOnlyRenderedItemsBeforeCutoff(t *testing.T) {
 		t.Fatalf("truncated tail task leaked into ItemRefs: %v", rbHuge.ItemRefs)
 	}
 }
+
+func TestRenderBlockReceiptBaseRequiresCompleteNotesOnlySuffix(t *testing.T) {
+	base := RenderBlock("goal", State{}, nil)
+	if base.ReceiptBase != base.Text {
+		t.Fatalf("empty-notes receipt base = %q, want full block %q", base.ReceiptBase, base.Text)
+	}
+
+	state := State{Notes: []Note{{ID: "n1", Text: "verified fact", By: ByAgent}}}
+	rendered := RenderBlock("goal", state, nil)
+	if rendered.ReceiptBase != base.Text || !strings.HasPrefix(rendered.Text, rendered.ReceiptBase) {
+		t.Fatalf("receipt base = %q, want canonical pre-notes block %q", rendered.ReceiptBase, base.Text)
+	}
+	if !strings.HasPrefix(rendered.Text[len(rendered.ReceiptBase):], "\nNotes (") {
+		t.Fatalf("receipt base suffix is not the rendered notes section: %q", rendered.Text[len(rendered.ReceiptBase):])
+	}
+
+	state.Tasks = []Task{{ID: "task-1", Objective: "work"}}
+	if got := RenderBlock("goal", state, nil).ReceiptBase; got != "" {
+		t.Fatalf("receipt base with task suffix = %q, want empty", got)
+	}
+
+	refs := make([]Reference, 64)
+	for i := range refs {
+		refs[i] = Reference{ID: fmt.Sprintf("ref-%d", i), Kind: RefPath, Target: strings.Repeat("x", 900), State: RefIncluded}
+	}
+	truncated := RenderBlock("goal", State{References: refs}, nil)
+	if len(truncated.Text) != MaxBlockBytes || truncated.ReceiptBase != "" {
+		t.Fatalf("truncated block bytes=%d receipt base=%q", len(truncated.Text), truncated.ReceiptBase)
+	}
+}
