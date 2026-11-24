@@ -12,13 +12,17 @@ static int lcxCompactTitlebarState = 0;
 
 // Wails names its unified toolbar "wails.toolbar" (TitleBarHiddenInset). Giving that window the
 // compact toolbar style centres the traffic lights at y = 20, the middle of the 40 pt title row.
+// Toolbar styles exist from macOS 11; Wails builds for 10.13, where the window keeps its taller
+// toolbar rather than failing on a selector that does not exist (review R3 observation 1).
 static void lcxApplyCompactTitlebar(void) {
-	for (NSWindow *window in [NSApp windows]) {
-		if (![[[window toolbar] identifier] isEqualToString:@"wails.toolbar"]) continue;
-		if ([window toolbarStyle] == NSWindowToolbarStyleUnifiedCompact) continue;
-		BOOL visible = [window isVisible];
-		[window setToolbarStyle:NSWindowToolbarStyleUnifiedCompact];
-		if (lcxCompactTitlebarState == 0) lcxCompactTitlebarState = visible ? 2 : 1;
+	if (@available(macOS 11.0, *)) {
+		for (NSWindow *window in [NSApp windows]) {
+			if (![[[window toolbar] identifier] isEqualToString:@"wails.toolbar"]) continue;
+			if ([window toolbarStyle] == NSWindowToolbarStyleUnifiedCompact) continue;
+			BOOL visible = [window isVisible];
+			[window setToolbarStyle:NSWindowToolbarStyleUnifiedCompact];
+			if (lcxCompactTitlebarState == 0) lcxCompactTitlebarState = visible ? 2 : 1;
+		}
 	}
 }
 
