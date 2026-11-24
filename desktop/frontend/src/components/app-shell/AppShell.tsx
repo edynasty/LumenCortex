@@ -65,6 +65,8 @@ type Props = {
   tabs?: ReactNode;
   /** Id of the tab the page belongs to; names the tab panel. */
   panelLabelledBy?: string;
+  /** The settings host is the visible page; the route content stays mounted, hidden. */
+  overlayPage?: boolean;
   /** Set on every render so the keymap can drive the shell; cleared on unmount. */
   actionsRef?: MutableRefObject<ShellActions | null>;
 };
@@ -106,6 +108,7 @@ export function AppShell({
   tabs,
   panelLabelledBy,
   actionsRef,
+  overlayPage = false,
 }: Props) {
   const [ref, width] = useWindowWidth();
   const [resizing, setResizing] = useState(false);
@@ -218,7 +221,8 @@ export function AppShell({
             <main className="sheet main-pane">
               {tabs}
               <div className="main-content" id="workbench-panel" role="tabpanel" aria-labelledby={panelLabelledBy}>
-                {children}
+                <div id="workbench-settings-host" className="settings-host" hidden={!overlayPage} />
+                <div className="route-content" hidden={overlayPage}>{children}</div>
               </div>
             </main>
 

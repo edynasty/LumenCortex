@@ -249,7 +249,7 @@ test.describe("window shell", () => {
     await page.keyboard.type("Models");
     await page.keyboard.press("Enter");
     await expect(palette).toBeHidden();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   });
 
   test("a 300-column diff line is readable by scrolling, in unified and split views", async ({ page }) => {
@@ -390,10 +390,12 @@ test.describe("window shell", () => {
     await expect(palette).toBeHidden();
 
     await emit("settings");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    await expect(page.locator(".settings-nav-item.is-selected")).toBeFocused(); // the focus trap is armed
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    // The Settings tab is not a modal: Escape leaves it open (the tab closes with ⌘W, not Escape).
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    await emit("close-tab");
+    await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
 
     await emit("toggle-sidebar");
     await expect(page.locator(".sidebar")).toBeHidden();
@@ -1059,7 +1061,7 @@ async function openProviderPane(page: Page) {
   await page.keyboard.type("Models");
   await page.keyboard.press("Enter");
   await expect(palette).toBeHidden();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Models & providers" })).toBeVisible();
   await page.locator(".provider-row").filter({ hasText: "DeepSeek" }).click();
   await expect(page.getByText("Reads environment variable DEEPSEEK_API_KEY (not set)")).toBeVisible();
@@ -1072,7 +1074,7 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
       await openThread(page, "Provider settings refactor");
       await openProviderPane(page);
 
-      const pane = page.getByRole("dialog", { name: "Settings" });
+      const pane = page.getByRole("region", { name: "Settings" });
       // ONE API key field shows the env reference as visible text; no source radio group.
       await expect(pane.getByRole("radiogroup", { name: "Source" })).toHaveCount(0);
       await expect(pane.getByRole("textbox", { name: "API key" })).toHaveValue("$" + "{DEEPSEEK_API_KEY}");
@@ -1092,7 +1094,7 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type("Settings");
     await page.keyboard.press("Enter");
-    const pane = page.getByRole("dialog", { name: "Settings" });
+    const pane = page.getByRole("region", { name: "Settings" });
     await pane.getByRole("button", { name: /MCP servers/ }).click();
     await pane.getByRole("button", { name: "Add server" }).first().click();
     const heights = await pane.evaluate((root) => {
@@ -1110,7 +1112,7 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
     await open(page, "", 1180);
     await openThread(page, "Provider settings refactor");
     await openProviderPane(page);
-    const pane = page.getByRole("dialog", { name: "Settings" });
+    const pane = page.getByRole("region", { name: "Settings" });
     const field = pane.getByRole("textbox", { name: "API key" });
 
     // A literal goes through masked; the value leaves with the save call.
@@ -1167,7 +1169,7 @@ test.describe("skills pane: discovered sources and conflicts", () => {
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type("Settings");
     await page.keyboard.press("Enter");
-    const pane = page.getByRole("dialog", { name: "Settings" });
+    const pane = page.getByRole("region", { name: "Settings" });
     await pane.getByRole("button", { name: "Skills", exact: true }).click();
 
     const list = pane.locator(".skill-list");
@@ -1282,7 +1284,7 @@ test.describe("plugins", () => {
     await expect(nav(page)).not.toContainText("v0.1.0");
 
     await nav(page).getByRole("button", { name: /^Settings/ }).click();
-    const sheet = page.locator(".settings-sheet");
+    const sheet = page.getByRole("region", { name: "Settings" });
     await expect(sheet).toBeVisible();
     await sheet.getByRole("button", { name: /^About/ }).click();
     await expect(sheet.getByText("Desktop version")).toBeVisible();
@@ -1618,14 +1620,93 @@ test.describe("rail tooltip in the compact drawer, and ⌘W behind Settings", ()
     await open(page);
     await openTabThread(page, "Upgrade SQLite driver");
     await page.getByRole("button", { name: /^Settings/ }).first().click();
-    await expect(page.getByRole("dialog", { name: /Settings/ }).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: /Settings/ }).first()).toBeVisible();
     await page.keyboard.press("ControlOrMeta+w");
     await expect(page.getByRole("tab")).toHaveCount(2);
     expect(await hideCalls(page)).toBe(0);
 
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: /Settings/ }).first()).toBeHidden();
+    await expect(page.getByRole("region", { name: /Settings/ }).first()).toBeHidden();
     await page.keyboard.press("ControlOrMeta+w");
     await expect(page.getByRole("tab")).toHaveCount(1);
   });
+});
+
+const settingsRegion = (page: Page) => page.getByRole("region", { name: "Settings" });
+const settingsTabs = (page: Page) => page.getByRole("tab", { name: /^(Settings|设置)/ });
+
+test.describe("settings tab", () => {
+  test("⌘, opens a Settings tab, a second press focuses it without adding one", async ({ page }) => {
+    await open(page);
+    await openTabThread(page, "Upgrade SQLite driver");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsRegion(page)).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    const count = await page.getByRole("tab").count();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.getByRole("tab")).toHaveCount(count);
+    await expect(settingsTabs(page)).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("pane switches push history and Back returns to the previous pane", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsRegion(page).locator(".settings-nav-item.is-selected")).toContainText(/General|通用/);
+    await settingsRegion(page).locator(".settings-nav-item", { hasText: /^(Models|模型)/ }).click();
+    await expect(settingsRegion(page).locator(".settings-nav-item.is-selected")).toContainText(/Models|模型/);
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(settingsRegion(page).locator(".settings-nav-item.is-selected")).toContainText(/General|通用/);
+  });
+
+  test("the palette's Models entry navigates the existing Settings tab", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    await settingsRegion(page).locator(".settings-nav-item", { hasText: /^(Tool permissions|工具权限)/ }).click();
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("Models");
+    await page.keyboard.press("Enter");
+    await expect(settingsRegion(page).locator(".settings-nav-item.is-selected")).toContainText(/Models|模型/);
+    await expect(page.getByRole("tab", { name: /^(Settings|设置)/ })).toHaveCount(1);
+  });
+
+  test("⌘W closes the settings tab; reopening it keeps an unsaved provider edit", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    const field = settingsRegion(page).getByRole("spinbutton").first();
+    await field.fill("9");
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(settingsTabs(page)).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsRegion(page).getByRole("spinbutton").first()).toHaveValue("9");
+  });
+
+  test("the Keyboard shortcuts pane lists ⌘W for Close tab", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    await settingsRegion(page).locator(".settings-nav-item", { hasText: /^(Keyboard shortcuts|快捷键)/ }).click();
+    const row = settingsRegion(page).locator("tr").filter({ hasText: /^(Close tab|关闭标签页)/ });
+    await expect(row).toContainText("⌘W");
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    for (const width of [1440, 1180, 820, 560] as const) {
+      test(`Settings tab at ${width}px in the ${theme} theme: no horizontal scroll, nav collapses at 560, screenshot`, async ({ page }) => {
+        mkdirSync("/tmp/lc-redesign/shots", { recursive: true });
+        await open(page, `theme=${theme}`, width);
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(settingsRegion(page)).toBeVisible();
+        const metrics = await page.evaluate(() => {
+          const scroll = document.querySelector<HTMLElement>(".settings-page .settings-scroll");
+          const nav = document.querySelector<HTMLElement>(".settings-page .settings-nav");
+          return {
+            overflow: (scroll?.scrollWidth ?? 0) > (scroll?.clientWidth ?? 0),
+            navWidth: nav?.getBoundingClientRect().width ?? 0,
+          };
+        });
+        expect(metrics.overflow, `no horizontal scroll at ${width}`).toBe(false);
+        if (width === 560) expect(metrics.navWidth, "nav collapses to icons").toBeLessThanOrEqual(64);
+        await page.screenshot({ path: `/tmp/lc-redesign/shots/settings-tab-${theme}-${width}.png` });
+      });
+    }
+  }
 });

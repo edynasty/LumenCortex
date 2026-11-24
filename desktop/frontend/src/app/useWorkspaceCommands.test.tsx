@@ -17,8 +17,9 @@ afterEach(() => {
   workbench.load("");
 });
 
-function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions) {
+function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo") {
   const onSetRoute = vi.fn();
+  const onSettingsChange = vi.fn();
   const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
   shell.current = shellActions ?? null;
   const onMigrateSubagentModel = vi.fn();
@@ -32,13 +33,13 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     workbenchState,
     sessions: [],
     shell,
-    workspace: "/repo",
+    workspace,
     locale: "en",
     labels: t,
     settings: { open: false, pane: "general", mounted: false },
     paletteOpen: false,
     onSetRoute,
-    onSettingsChange: vi.fn(),
+    onSettingsChange,
     onPaletteOpenChange,
     onNewTask: vi.fn(),
     onPickWorkspace,
@@ -51,7 +52,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -215,3 +216,40 @@ describe("the keymap's commands", () => {
     expect(workbench.getState().tabs.map((tab) => tab.ref.key)).toEqual([""]);
   });
 });
+
+describe("opening Settings", () => {
+  const settingsTab = () => workbench.getState().tabs.find((tab) => tab.ref.kind === "settings");
+
+  it("with a project, no pane focuses an existing settings tab without navigating", () => {
+    workbench.load("settings-focus");
+    workbench.dispatch({ type: "open", ref: { kind: "settings", key: "" }, position: { view: "models" } });
+    workbench.dispatch({ type: "open", ref: { kind: "session", key: "s1" } });
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => result.current.openSettings());
+    expect(onSetRoute).not.toHaveBeenCalled();
+    expect(workbench.getState().activeTabId).toBe(settingsTab()!.id);
+  });
+
+  it("with a project and no existing tab, no pane opens the tab on General", () => {
+    workbench.load("settings-open");
+    const { result, onSetRoute, onSettingsChange } = setup("", workbench.getState());
+    act(() => result.current.openSettings());
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "settings", pane: "general" });
+    expect(onSettingsChange).not.toHaveBeenCalled();
+  });
+
+  it("with a project, a pane navigates the settings tab to that pane", () => {
+    workbench.load("settings-pane");
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => result.current.openSettings("models"));
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "settings", pane: "models" });
+  });
+
+  it("without a project the sheet opens on the given pane, as before", () => {
+    const { result, onSetRoute, onSettingsChange } = setup("", initialState(), undefined, "");
+    act(() => result.current.openSettings("models"));
+    expect(onSettingsChange).toHaveBeenCalledWith({ open: true, pane: "models", mounted: true });
+    expect(onSetRoute).not.toHaveBeenCalled();
+  });
+});
+

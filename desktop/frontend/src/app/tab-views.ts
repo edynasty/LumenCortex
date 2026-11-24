@@ -9,7 +9,7 @@ import type { Tab } from "../workbench/store/types";
 
 export type TabViewLabels = Pick<
   AppCopy,
-  "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "agentsPage" | "pluginsPage"
+  "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "agentsPage" | "pluginsPage" | "settings"
 >;
 
 type Input = {
@@ -36,6 +36,9 @@ export function tabViews({ tabs, groups, sessions, selectedSessionId, running, w
     const base = { id: tab.id, pinned: tab.pinned };
     if (tab.ref.kind === "home") {
       return { ...base, title: labels.newTask, icon: "newThread", closable: false };
+    }
+    if (tab.ref.kind === "settings") {
+      return { ...base, title: labels.settings, icon: "settings", closable: true };
     }
     if (tab.ref.kind === "page") {
       const page = PAGES[tab.ref.key];

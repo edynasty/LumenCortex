@@ -127,6 +127,17 @@
 | 实现中发现并修复 | 后台窗口被遮挡时不渲染，截图无效 → 置顶 + 渲染检查（见验证文档 §5） |
 | 已知限制 | 合成事件不经过 AppKit；窗口不是活动窗口。见验证文档 §4 |
 
-## 5. S2 及之后的切片
+## 5. S2：设置作为 Tab（已实现；打包应用验收未完成）
+
+| 项 | 内容 |
+|---|---|
+| 新增 | `frontend/src/components/settings/SettingsView.tsx`（导航 + 面板，Sheet 与 Tab 两种宿主共用）、`frontend/src/components/settings/ShortcutsPane.tsx`（只读的快捷键列表）、`frontend/src/app/command-titles.ts`（每个命令的标题与类别，穷举）、对应测试、`scripts/ui-probe/scenarios/m1-s2/` |
+| 修改 | `frontend/src/components/settings/SettingsSheet.tsx`（变为薄的 Sheet 外壳）、`frontend/src/app/WorkspaceLayers.tsx`（经 Portal 把设置页渲染进主区，并保持挂载）、`frontend/src/app/workspace-route.ts`、`route-tabs.ts`、`tab-views.ts`、`useWorkspaceCommands.ts`、`WorkspaceRouteContent.tsx`、`WorkspaceChrome.tsx`、`WorkspaceView.tsx`、`frontend/src/components/app-shell/AppShell.tsx`、样式、文案、`docs/interaction-spec.md` §14 |
+| 自动化测试 | `tsc` 通过；Vitest 93 个文件 / 621 个测试通过；Go `build` / `vet` / `test` 通过；Playwright 视觉测试上一次全量为 130 通过（之后只增删了测试代码，未重跑全量） |
+| 打包应用验收 | **未完成。** `m1-s2` 场景的步骤 01–06 通过（欢迎页上设置仍是 Sheet；打开项目后设置是 Tab、面板切换与后退、快捷键面板）；**步骤 07（经菜单命令关闭设置 Tab 再重新打开）失败，原因未定位**；步骤 08（560 宽）未执行 |
+| 未验证 | 重启后设置 Tab 及其面板的恢复；Provider / 扩展面板在 Tab 宿主里的宽度是否不窄于 Sheet |
+| 已知的设计差异（待写回设计文档） | 欢迎页在视觉测试桩里无法到达（桩会自动重新打开最近的项目），因此 Sheet 宿主没有视觉测试，由 Vitest 与探针证据代替；760 px 的内容列上限不作用于 Provider 布局 |
+
+## 6. 之后的切片
 
 （随实现补充。）

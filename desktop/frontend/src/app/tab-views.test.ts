@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import { copy } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
+import { initialState, reduce } from "../workbench/store/reducer";
 import type { Tab } from "../workbench/store/types";
 import { tabViews } from "./tab-views";
 
@@ -88,5 +89,13 @@ describe("tabViews", () => {
       [labels.pluginsPage, "plugin"],
     ]);
     expect(views[3].pinned).toBe(true);
+  });
+});
+
+describe("the settings tab", () => {
+  it("is titled Settings with the settings icon, closable and pinnable", () => {
+    const state = reduce(initialState(), { type: "open", ref: { kind: "settings", key: "" }, position: { view: "models" } });
+    const [, view] = tabViews({ tabs: state.tabs, groups: [], sessions: [], selectedSessionId: "", running: false, workspace: "", labels: copy.en });
+    expect(view).toMatchObject({ title: copy.en.settings, icon: "settings", closable: true, pinned: false });
   });
 });

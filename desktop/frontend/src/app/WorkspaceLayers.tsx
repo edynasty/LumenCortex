@@ -20,8 +20,12 @@ import type { OmpImportSheet } from "./hooks/useWorkspaceController";
 import type { SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import { WorkspaceOverlays } from "./WorkspaceOverlays";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { SettingsView } from "../components/settings/SettingsView";
 
 type Props = {
+  route: WorkspaceRoute;
   projectSwitch: ProjectSwitchConfirm;
   settings: SettingsState;
   paletteOpen: boolean;
@@ -59,8 +63,52 @@ type Props = {
 
 export function WorkspaceLayers(props: Props) {
   const { settings, labels } = props;
+  // The settings tab is mounted from its first open in this project and stays mounted while the project is
+  // open (hidden when another tab is active), so unsaved edits survive closing and reopening it. Switching
+  // projects remounts it (the key), as the sheet's contents belong to the previous project.
+  const settingsPane = props.route.kind === "settings" ? props.route.pane : null;
+  const [opened, setOpened] = useState(false);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  // Only a real project change resets the tab; the first render keeps what the route effects set.
+  const workspaceSeen = useRef(props.workspace);
+  useEffect(() => {
+    if (workspaceSeen.current === props.workspace) return;
+    workspaceSeen.current = props.workspace;
+    setOpened(settingsPane !== null);
+    setHost(null);
+  }, [props.workspace, settingsPane]);
+  useEffect(() => {
+    if (settingsPane) setOpened(true);
+  }, [settingsPane]);
+  useEffect(() => {
+    if (opened && !host) setHost(document.getElementById("workbench-settings-host"));
+  }, [opened, host]);
   return (
     <>
+      {opened && props.workspace && host && createPortal(
+        <SettingsView
+          key={props.workspace}
+          host="tab"
+          pane={settingsPane ?? "general"}
+          locale={props.locale}
+          labels={labels}
+          themePreference={props.themePreference}
+          workspace={props.workspace}
+          config={props.config}
+          trusting={props.trusting}
+          health={props.health}
+          plugins={props.plugins}
+          sessionId={props.sessionId}
+          runtime={props.runtime}
+          onPaneChange={(pane) => props.onSetRoute({ kind: "settings", pane })}
+          onLocaleChange={props.onLocaleChange}
+          onThemePreferenceChange={props.onThemePreferenceChange}
+          onTrust={props.onTrust}
+          onConfigChanged={props.onConfigChanged}
+          onError={props.onError}
+        />,
+        host,
+      )}
       {settings.mounted && (
         <SettingsSheet
           open={settings.open}

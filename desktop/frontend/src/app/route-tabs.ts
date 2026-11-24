@@ -1,8 +1,10 @@
 import { currentPosition } from "../workbench/store/reducer";
 import { HOME_REF, type Position, type ResourceRef, type Tab } from "../workbench/store/types";
+import type { SettingsPane } from "../components/settings/SettingsSheet";
 import type { WorkspaceRoute } from "./workspace-route";
 
 const PAGE_KEYS = ["scm", "context", "agents", "plugins"];
+const PANES: SettingsPane[] = ["general", "models", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
 
 /** Where a route lives in the workbench: the tab's resource and the position inside it. */
 export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position: Position } {
@@ -19,6 +21,8 @@ export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position
     case "agents":
     case "plugins":
       return { ref: { kind: "page", key: route.kind }, position: {} };
+    case "settings":
+      return { ref: { kind: "settings", key: "" }, position: { view: route.pane } };
   }
 }
 
@@ -30,6 +34,10 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
     return currentPosition(tab).view === "changes"
       ? { kind: "review", sessionId: ref.key }
       : { kind: "thread", sessionId: ref.key };
+  }
+  if (ref.kind === "settings") {
+    const view = currentPosition(tab).view as SettingsPane | undefined;
+    return { kind: "settings", pane: view && PANES.includes(view) ? view : "general" };
   }
   switch (ref.key) {
     case "scm": {
@@ -48,6 +56,7 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
 /** A ref this version of the app can show; anything else (say, from a newer build) is not restored. */
 export function knownRef(ref: ResourceRef): boolean {
   if (ref.kind === "home") return ref.key === "";
+  if (ref.kind === "settings") return ref.key === "";
   if (ref.kind === "session") return ref.key !== "";
   return ref.kind === "page" && PAGE_KEYS.includes(ref.key);
 }

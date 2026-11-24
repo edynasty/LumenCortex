@@ -159,6 +159,7 @@ export function WorkspaceView(props: Props) {
 
   const overlays = (
     <WorkspaceLayers
+      route={route}
       projectSwitch={props.projectSwitch}
       settings={settings}
       paletteOpen={props.paletteOpen}
@@ -234,7 +235,7 @@ export function WorkspaceView(props: Props) {
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       inspectorOpen={props.inspectorOpen}
       inspectorTab={props.inspectorTab}
-      settingsOpen={settings.open}
+      settingsOpen={props.workspace ? route.kind === "settings" : settings.open}
       events={props.events}
       modelRef={props.modelRef}
       configuredModels={props.configuredModels}
@@ -263,7 +264,7 @@ export function WorkspaceView(props: Props) {
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onInspectorOpenChange={props.onInspectorOpenChange}
       onInspectorTabChange={props.onInspectorTabChange}
-      onOpenSettings={() => openSettings(settings.pane)}
+      onOpenSettings={() => openSettings()}
       onOpenProviders={() => openSettings("models")}
       onOpenPalette={() => props.onPaletteOpenChange(true)}
       onNewTask={props.onNewTask}

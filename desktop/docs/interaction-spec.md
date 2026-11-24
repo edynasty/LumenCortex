@@ -275,6 +275,8 @@ of what is implemented.
 ### What a tab is
 - A tab is a view: a thread, or one of the pages (Source Control, Context, Agents, Plugins). The first
   tab is the permanent New thread tab; it cannot be closed, pinned or moved.
+- Settings is a tab while a project is open; it is a sheet on the welcome screen, where no project exists.
+  The settings tab keeps its unsaved edits while the project stays open, including after it is closed.
 - A resource has at most one tab. Opening a thread from the sidebar, the palette, a subagent link or
   an import focuses its tab if it has one (as it was left, Changes stays Changes) and opens one otherwise.
 - Closing a tab is not an action on the thread: a running thread keeps running, stays in the sidebar

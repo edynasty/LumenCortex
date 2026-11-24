@@ -161,6 +161,8 @@ export function WorkspaceRouteContent({
   const configNotice = <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
 
   if (route.kind === "scm" || route.kind === "context" || route.kind === "plugins") return <>{pageContent}</>;
+  // The settings tab is shown by the settings host in the shell (WorkspaceLayers), not here.
+  if (route.kind === "settings") return null;
 
   if (route.kind === "agents") {
     return (

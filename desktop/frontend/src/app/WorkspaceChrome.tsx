@@ -283,6 +283,7 @@ export function WorkspaceChrome(props: Props) {
         />
       }
       panelLabelledBy={`tab-${workbenchState.activeTabId}`}
+      overlayPage={props.workspace !== "" && route.kind === "settings"}
       overlays={props.overlays}
       announcement={announcement}
       labels={labels}

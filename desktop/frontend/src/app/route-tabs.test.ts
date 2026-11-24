@@ -13,6 +13,8 @@ const routes: WorkspaceRoute[] = [
   { kind: "context" },
   { kind: "agents" },
   { kind: "plugins" },
+  { kind: "settings", pane: "general" },
+  { kind: "settings", pane: "models" },
 ];
 
 function tabFor(route: WorkspaceRoute): Tab {
@@ -24,6 +26,18 @@ function tabFor(route: WorkspaceRoute): Tab {
 describe("routeTarget and tabRoute", () => {
   it.each(routes.map((route) => [JSON.stringify(route), route] as const))("round-trips %s through a tab", (_, route) => {
     expect(tabRoute(tabFor(route))).toEqual(route);
+  });
+
+  it("maps an unknown settings pane in a tab back to the general pane", () => {
+    const { ref } = routeTarget({ kind: "settings", pane: "models" });
+    const opened = reduce(initialState(), { type: "open", ref, position: { view: "models" } });
+    const state = reduce(opened, { type: "navigate", position: { view: "bogus" } });
+    expect(tabRoute(state.tabs.find((tab) => tab.ref.kind === "settings")!)).toEqual({ kind: "settings", pane: "general" });
+  });
+
+  it("accepts the settings ref only with an empty key", () => {
+    expect(knownRef({ kind: "settings", key: "" })).toBe(true);
+    expect(knownRef({ kind: "settings", key: "x" })).toBe(false);
   });
 
   it("maps the new-task route to the home ref", () => {

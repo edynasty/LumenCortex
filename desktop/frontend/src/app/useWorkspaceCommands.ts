@@ -74,9 +74,21 @@ function dispatchChanged(action: WorkbenchAction): boolean {
 export function useWorkspaceCommands(input: Input) {
   const { route, current, workspace, labels, settings } = input;
 
-  const openSettings = (pane: SettingsPane) => {
+  // With a project open Settings is a tab in the main pane; the sheet remains on the welcome screen.
+  // Without a pane, an open settings tab is only focused (it keeps the pane it was on); with one, the tab
+  // navigates to that pane (history +1). Without a project the sheet opens on the given pane.
+  const openSettings = (pane?: SettingsPane) => {
     input.onPaletteOpenChange(false);
-    input.onSettingsChange({ open: true, pane, mounted: true });
+    if (!input.workspace) {
+      input.onSettingsChange({ open: true, pane: pane ?? settings.pane, mounted: true });
+      return;
+    }
+    const existing = input.workbenchState.tabs.find((tab) => tab.ref.kind === "settings");
+    if (existing && pane === undefined) {
+      workbench.dispatch({ type: "activate", tabId: existing.id });
+      return;
+    }
+    input.onSetRoute({ kind: "settings", pane: pane ?? "general" });
   };
   const closeSettings = () => input.onSettingsChange({ ...settings, open: false });
 
