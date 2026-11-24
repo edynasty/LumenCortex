@@ -24,6 +24,11 @@ import (
 )
 
 type AgentOptions struct {
+	// Cognition is resolved once at Runtime admission, before preparation can
+	// execute checks or call a model. Zero inherits persistent activation.
+	Cognition       CognitionMode `json:"cognition,omitempty"`
+	admission       *session.RunAdmission
+	parentAdmission *session.RunAdmission
 	// Input is a user message appended to the session's transcript under the run
 	// lock, after Reconcile. It is the only way a host adds to an existing
 	// transcript.
@@ -148,6 +153,7 @@ func childEvalGrant(parent AgentOptions) (bool, string, time.Duration) {
 }
 
 func inheritChildExecution(child, parent AgentOptions) AgentOptions {
+	child.parentAdmission = parent.admission
 	child.MaxSteps, child.MaxToolCallsPerStep = parent.MaxSteps, parent.MaxToolCallsPerStep
 	child.DeadlineReserveSeconds = parent.DeadlineReserveSeconds
 	child.Retry = cloneRetry(parent.Retry)
@@ -214,6 +220,9 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 	if err := ctx.Err(); err != nil {
 		return AgentResult{}, err
 	}
+	if opts, err = e.admitCognitionRun(ctx, sessionID, opts); err != nil {
+		return AgentResult{}, err
+	}
 	if opts, err = e.constrainChild(ctx, sessionID, opts); err != nil {
 		return AgentResult{}, err
 	}
@@ -244,6 +253,7 @@ type preparedRun struct {
 	// runID identifies this Start's run; parentSessionID is the child's parent, "" for a thread.
 	runID           string
 	parentSessionID string
+	admission       session.RunAdmission
 	// evalEnabled reports that this run could have opened execution kernels: its owner is closed on
 	// an abnormal end or when the run is a child.
 	evalEnabled bool
@@ -259,6 +269,7 @@ type preparedRun struct {
 
 // execute runs under the caller's tracked lifetime, including preparation and owned cleanup.
 func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
+	ctx = withCognitionRun(ctx, r.admission.Enabled)
 	result, err := r.loop.Run(ctx, r.sessionID, r.loopOpts)
 	// Terminal observers also run after cancellation, under a separate bounded context.
 	observeEnd := func(event LifecycleEvent) {
@@ -354,30 +365,29 @@ func newRunID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// prepareRun is the Start sequence after the run lock is held:
+// prepareRun follows the short durable posture admission under the run lock:
 //
-//	Reconcile → run id → validate and build → one transaction (Input, identity, running)
+//	admit posture → Reconcile → validate and build → atomic execution Start
 //
-// Everything that can reject the Start happens before the transaction, and the
-// transaction is atomic, so a rejected or failed Start leaves no new transcript
-// row and the session row as it was. The loop starts on a session that is already
-// running.
-//
-// The run's identity (runID) is drawn right after Reconcile and before anything that can call a model
-// (the Auto-effort judge): a fresh 128-bit random value per Start, kept in memory and passed to the
-// loop as agent.Options.RunID. It is never written to sessions; request and execution rows carry it
-// as a nullable column, and a restart, a takeover or a new Start is a new run.
+// A failed preparation can leave a body-free agent.admission checkpoint, but no
+// new transcript or session outcome. Only BeginRun commits agent.start and
+// exposes the new Run as a cognitive source. The admission's random Run ID is
+// already fixed before preparation can invoke a check or auto-effort judge.
 func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOptions) (prepared *preparedRun, err error) {
 	if err := e.events.persistenceError(); err != nil {
 		return nil, err
 	}
+	if opts.admission == nil {
+		opts, err = e.admitCognitionRun(ctx, sessionID, opts)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	runID, err := newRunID()
-	if err != nil {
-		return nil, err
-	}
+	runID := opts.admission.RunID
+	ctx = withCognitionRun(ctx, opts.admission.Enabled)
 	debugControl, err := agent.NewDebugControl(runID, opts.Debug, func(snapshot agent.DebugSnapshot) {
 		e.events.publish("debug.agent.state", sessionID, map[string]any{"runId": runID, "status": snapshot.State, "phase": snapshot.Boundary.Event, "step": snapshot.Boundary.Step, "toolCallId": snapshot.Boundary.ToolCallID, "name": snapshot.Boundary.Tool, "reason": snapshot.Reason})
 		// A pause is durable state: the Hub shows interrupted(paused) after a restart instead of guessing.
@@ -413,11 +423,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if maintenance != opts.maintenance {
 		return nil, errors.New("a maintenance session runs only as cognitive maintenance, and maintenance only on one")
 	}
-	_, cognitionErr := e.store.ReadMaintenanceState(ctx)
-	if cognitionErr != nil && !errors.Is(cognitionErr, session.ErrMaintenanceOff) {
-		return nil, cognitionErr
-	}
-	cognitionOn := cognitionErr == nil
+	cognitionOn := opts.admission.Enabled
 	delegation, err := normalizeDelegation(opts.Delegation)
 	if err != nil {
 		return nil, err
@@ -763,10 +769,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			knowledgeSources = sources
 		}
 	}
-	// Start's one durable write: Input, the session model identity, the Start's Task State version, the
-	// started run's checkpoint and the running transition commit together or not at all (§3.2). Nothing
-	// above it wrote to the session or its transcript.
-	start := session.RunStart{RunID: runID, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
+	// Execution Start atomically binds the admission, Input, identity and Task
+	// State to the running transition. The earlier body-free admission alone is
+	// never a started/source Run.
+	start := session.RunStart{RunID: runID, Admission: opts.admission, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
 	// The working notebooks of the session (ADR-0020) become one short index row in this Start: their
 	// titles, versions and sections, never a body. A session without notebooks gets no row.
 	if infos, err := e.store.ListNotebooks(ctx, sessionID); err != nil {
@@ -847,6 +853,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		delivery:        pendingDelivery,
 		loopOpts:        loopOpts,
 		runID:           runID,
+		admission:       *opts.admission,
 		parentSessionID: opts.parentSessionID,
 		cognitionSource: cognitionOn && opts.parentSessionID == "" && !maintenance,
 		experienceTools: cognitionOn && !maintenance,

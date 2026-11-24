@@ -29,6 +29,9 @@ const sourceRunSQL = `COALESCE((SELECT json_extract(json,'$.runId') FROM session
 func (s *Store) CognitiveSource(ctx context.Context, id string) (knowledge.SourceRef, error) {
 	var ref knowledge.SourceRef
 	err := s.readCognition(ctx, func(conn *sql.Conn) error {
+		if err := requireRunCognition(ctx, conn, id); err != nil {
+			return err
+		}
 		if _, fenced, err := sessionFence(ctx, conn, id); err != nil {
 			return err
 		} else if fenced {

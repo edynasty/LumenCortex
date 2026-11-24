@@ -17,6 +17,9 @@ type RunStart struct {
 	// checkpoint in the same transaction so sourceRunSQL resolves a started run even if it fails
 	// before admitting its first main model request.
 	RunID string
+	// Admission is the immutable posture fixed before checks/model preparation.
+	// nil keeps internal legacy callers compatible by resolving inside BeginRun.
+	Admission *RunAdmission
 	// Input is appended as the next user row when non-nil. Without it, a transcript whose newest row
 	// is not a user row gets a runtime resume row instead, so a turn never spans runs (design §3.2, §4.6).
 	Input *protocol.Message
@@ -112,6 +115,45 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	} else if fenced {
 		return Session{}, nil, fmt.Errorf("%w: revoked before the Start committed", ErrFenced)
 	}
+	admission := RunAdmission{SessionID: sessionID, RunID: start.RunID}
+	if start.Admission != nil {
+		admission = *start.Admission
+		if err := checkRunAdmission(ctx, conn, sessionID, start.RunID, admission); err != nil {
+			return Session{}, nil, err
+		}
+	} else {
+		var err error
+		admission.Enabled, err = resolveCognition(ctx, conn, CognitionInherit)
+		if err != nil {
+			return Session{}, nil, err
+		}
+	}
+	runAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if start.RunID != "" {
+		var cpSeq int64
+		if err := conn.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(seq), -1) + 1 FROM session_checkpoints WHERE session_id = ?`,
+			sessionID,
+		).Scan(&cpSeq); err != nil {
+			return Session{}, nil, err
+		}
+		cpRaw, err := json.Marshal(struct {
+			RunID     string       `json:"runId"`
+			Cognition RunAdmission `json:"cognition"`
+		}{start.RunID, admission})
+		if err != nil {
+			return Session{}, nil, err
+		}
+		if _, err := conn.ExecContext(ctx,
+			`INSERT INTO session_checkpoints(session_id, seq, at, reason, json) VALUES(?, ?, ?, 'agent.start', ?)`,
+			sessionID, cpSeq, runAt, string(cpRaw),
+		); err != nil {
+			return Session{}, nil, err
+		}
+		if err := pruneCheckpoints(ctx, conn, sessionID); err != nil {
+			return Session{}, nil, err
+		}
+	}
 	for _, id := range start.NoticeSources {
 		if err := sessionExists(ctx, conn, id); err != nil {
 			return Session{}, nil, err
@@ -169,7 +211,6 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		}
 		next++
 	}
-	runAt := time.Now().UTC().Format(time.RFC3339Nano)
 	sets := `status = 'running', final = NULL, error_json = NULL, updated_at = ?`
 	args := []any{runAt}
 	if start.Provider != nil {
@@ -194,28 +235,6 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	}
 	if start.TaskState != nil {
 		if _, err := putTaskState(ctx, conn, sessionID, *start.TaskState); err != nil {
-			return Session{}, nil, err
-		}
-	}
-	if start.RunID != "" {
-		var cpSeq int64
-		if err := conn.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(seq), -1) + 1 FROM session_checkpoints WHERE session_id = ?`,
-			sessionID,
-		).Scan(&cpSeq); err != nil {
-			return Session{}, nil, err
-		}
-		cpRaw, err := json.Marshal(map[string]string{"runId": start.RunID})
-		if err != nil {
-			return Session{}, nil, err
-		}
-		if _, err := conn.ExecContext(ctx,
-			`INSERT INTO session_checkpoints(session_id, seq, at, reason, json) VALUES(?, ?, ?, 'agent.start', ?)`,
-			sessionID, cpSeq, runAt, string(cpRaw),
-		); err != nil {
-			return Session{}, nil, err
-		}
-		if err := pruneCheckpoints(ctx, conn, sessionID); err != nil {
 			return Session{}, nil, err
 		}
 	}

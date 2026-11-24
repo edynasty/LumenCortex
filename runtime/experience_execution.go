@@ -329,6 +329,14 @@ type CognitionCompletion struct {
 
 func (e *Engine) finalizeCognitiveRun(ctx context.Context, id string) CognitionCompletion {
 	report := CognitionCompletion{}
+	allowed, err := e.store.RunCognitionAllowed(ctx, id)
+	if err != nil {
+		report.Errors = append(report.Errors, err.Error())
+		return report
+	}
+	if !allowed {
+		return report
+	}
 	if err := e.store.RecoverExperienceApplications(ctx, id, e.now()); err != nil {
 		report.Errors = append(report.Errors, err.Error())
 		return report

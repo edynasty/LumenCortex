@@ -539,6 +539,10 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 // being truncated it fails with ErrDeletionPending; either way the deletion stays pending. A nil error
 // means every local copy in the database files is gone.
 func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup) (DeleteSessionResult, error) {
+	return e.deleteSession(ctx, sessionID, opts, false)
+}
+
+func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool) (DeleteSessionResult, error) {
 	// A pending deletion is resumed first: its last batches remove the session rows, so the root may
 	// be gone while the file still owes its rebuild.
 	pending, err := e.store.PendingPrivacyDeletion(ctx, sessionID)
@@ -565,6 +569,11 @@ func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts Workt
 			errs = append(errs, held.Release())
 		}
 		return errors.Join(errs...)
+	}
+	if unstartedOnly {
+		if err := e.store.CheckUnstartedSession(ctx, sessionID); err != nil {
+			return DeleteSessionResult{}, errors.Join(err, releaseAll())
+		}
 	}
 	children, childLocks, dependents, err := e.temporaryDescendants(ctx, sessionID)
 	locks = append(locks, childLocks...)
