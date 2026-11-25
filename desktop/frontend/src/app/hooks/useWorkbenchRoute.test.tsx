@@ -82,15 +82,18 @@ describe("useWorkbenchRoute", () => {
     expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1" });
   });
 
-  it("drops a restored tab whose session is not in the session list", () => {
+  it("drops a restored tab whose session is not in the session list, in the Agents tabs and in the Agent panel", () => {
     const { result, rerender } = setup({ workspace: "/a", sessions: [session("s1"), session("s2")] });
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s2" }));
+    act(() => workbench.dispatch({ type: "chatOpen", sessionId: "s1" }));
+    act(() => workbench.dispatch({ type: "chatOpen", sessionId: "s2" }));
     rerender({ workspace: "/b", sessions: [] });
 
     rerender({ workspace: "/a", sessions: [session("s1")] });
 
     expect(result.current.workbenchState.agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "s1"]);
+    expect(result.current.workbenchState.ide.chat.sessions).toEqual(["s1"]);
   });
 
   it("keeps the tab of a session created after the project loaded", () => {
@@ -102,17 +105,21 @@ describe("useWorkbenchRoute", () => {
     expect(result.current.route).toEqual({ kind: "thread", sessionId: "created-now" });
   });
 
-  it("closes an archived thread's tab and drops a deleted thread's tab without recording it", () => {
+  it("closes an archived thread's tab and drops a deleted thread's tab without recording it; the Agent panel lets both go", () => {
     const { result } = setup({ workspace: "/a", sessions: [session("s1"), session("s2")] });
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s2" }));
+    act(() => workbench.dispatch({ type: "chatOpen", sessionId: "s1" }));
+    act(() => workbench.dispatch({ type: "chatOpen", sessionId: "s2" }));
 
     act(() => closeSessionTabs(["s1"], "archived"));
     expect(workbench.getState().agents.closed.map((entry) => entry.tab.ref.key)).toEqual(["s1"]);
+    expect(workbench.getState().ide.chat.sessions).toEqual(["s2"]);
 
     act(() => closeSessionTabs(["s2"], "deleted"));
     expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual([""]);
     expect(workbench.getState().agents.closed.map((entry) => entry.tab.ref.key)).toEqual(["s1"]);
+    expect(workbench.getState().ide.chat.sessions).toEqual([]);
   });
 });
 

@@ -37,9 +37,11 @@ async function openInPanel(page: Page, title: string) {
 test("the IDE opens with the Agent panel beside the editors, and a conversation chosen there stays in the IDE", async ({ page }) => {
   await open(page);
   await toIde(page);
-  // Docked in the window's right-hand column, on a new conversation.
+  // Docked in the window's right-hand column, on a new conversation, without taking the keyboard: the
+  // composer there does not focus itself as the Agents home's does (DESIGN.md §3.3).
   await expect(page.locator(".inspector-slot .agent-panel")).toBeVisible();
   await expect(newConversation(page)).toBeVisible();
+  await expect(newConversation(page)).not.toBeFocused();
 
   await openInPanel(page, "Session tags migration");
   await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
@@ -50,7 +52,7 @@ test("the IDE opens with the Agent panel beside the editors, and a conversation 
   await expect(page.locator(".lc-window > .toolbar").getByRole("tab", { name: /Session tags migration/ })).toHaveCount(0);
 });
 
-test("the terminal opens under the editors: the panel keeps its height and its composer at the bottom", async ({ page }) => {
+test("the terminal opens under the editors and grows there: the panel keeps its height and its composer at the bottom", async ({ page }) => {
   await open(page);
   await toIde(page);
   await openInPanel(page, "Provider settings refactor");
@@ -64,6 +66,17 @@ test("the terminal opens under the editors: the panel keeps its height and its c
   expect(after).toEqual(before);
   expect(Math.round(dock.x + dock.width)).toBe(Math.round(editors.x + editors.width));
   expect(dock.x + dock.width).toBeLessThan(after.x);
+
+  // Dragged taller by its separator, the terminal takes the editors' height, never the panel's.
+  const grip = (await page.getByRole("separator", { name: "Resize terminal" }).boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 120, { steps: 6 });
+  await page.mouse.up();
+  const taller = (await box(".bottom-dock"))!;
+  expect(taller.height).toBeGreaterThan(dock.height + 100);
+  expect((await box(".agent-panel"))!).toEqual(before);
+  expect(Math.round((await box(".main-pane"))!.height)).toBe(Math.round(editors.height - (taller.height - dock.height)));
 });
 
 test("a switch leaves the panel's conversation as it was: no Core reads, the same tabs, the draft", async ({ page }) => {
