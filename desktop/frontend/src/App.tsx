@@ -18,6 +18,7 @@ import { useComposerPreferences } from "./app/hooks/useComposerPreferences";
 import { useComposerAgents } from "./app/hooks/useComposerAgents";
 import { useComposerModelControls } from "./app/hooks/useComposerModelControls";
 import { buildSidebarGroups } from "./app/presentation-model";
+import { bridge } from "./lib/bridge";
 import { copy, initialLocale, type Locale } from "./lib/i18n/app-copy";
 import { sessionRuntime } from "./lib/session-runtime";
 import { sessionUI } from "./lib/session-ui";
@@ -53,6 +54,7 @@ export default function App() {
   // The switch resets the project's per-window state; a running thread asks first (useProjectSwitch).
   const projectSwitch = useProjectSwitch({
     activeRuns: state.activeRuns.length,
+    countActiveRuns: () => bridge.state().then((current) => current.activeRuns.length),
     pick: pickWorkspaceState,
     open: openWorkspaceState,
     onSwitched: () => {
