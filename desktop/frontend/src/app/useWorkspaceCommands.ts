@@ -181,7 +181,9 @@ export function useWorkspaceCommands(input: Input) {
         input.onSetRoute({ kind: "review", sessionId: current.id });
       })]
       : []),
-    action("settings", "settings", labels.settings, () => openSettings("general"), hint("app.settings")),
+    // "Settings" brings an open Settings tab forward on its pane (a first open lands on General);
+    // an entry that names a pane goes to that pane.
+    action("settings", "settings", labels.settings, () => openSettings(), hint("app.settings")),
     action("models", "model", labels.settingsModels, () => openSettings("models")),
     action("theme", darkNow ? "light" : "dark", labels.paletteToggleTheme, () => input.onThemePreferenceChange(darkNow ? "light" : "dark")),
     action("language", "language", labels.paletteSwitchLanguage, () => input.onLocaleChange(input.locale === "zh-CN" ? "en" : "zh-CN")),
@@ -260,7 +262,7 @@ export function useWorkspaceCommands(input: Input) {
         input.onPaletteOpenChange(!input.paletteOpen);
         return true;
       case "app.settings":
-        openSettings("general");
+        openSettings();
         return true;
       case "session.new":
       case "workbench.tab.new":

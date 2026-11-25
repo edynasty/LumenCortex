@@ -253,6 +253,47 @@ describe("opening Settings", () => {
     expect(onSetRoute).toHaveBeenCalledWith({ kind: "settings", pane: "models" });
   });
 
+  // M1S3-IR-O10: ⌘, (app.settings, also the native menu) and the palette's "Settings" bring an open
+  // Settings tab forward on the pane it was on; only an entry that names a pane switches panes.
+  it("⌘, and the palette's Settings bring an open settings tab forward on its current pane", () => {
+    workbench.load("settings-keep-pane");
+    workbench.dispatch({ type: "open", ref: { kind: "settings", key: "" }, position: { view: "permissions" } });
+    workbench.dispatch({ type: "open", ref: { kind: "session", key: "s1" } });
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => { result.current.run("app.settings"); });
+    expect(onSetRoute).not.toHaveBeenCalled();
+    expect(workbench.getState().agents.activeTabId).toBe(settingsTab()!.id);
+
+    workbench.dispatch({ type: "open", ref: { kind: "session", key: "s1" } });
+    act(() => result.current.paletteActions.find((item) => item.id === "settings")!.run());
+    expect(onSetRoute).not.toHaveBeenCalled();
+    expect(workbench.getState().agents.activeTabId).toBe(settingsTab()!.id);
+    expect(settingsTab()!.history[settingsTab()!.cursor]).toEqual({ view: "permissions" });
+
+    act(() => result.current.paletteActions.find((item) => item.id === "models")!.run());
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "settings", pane: "models" });
+  });
+
+  it("⌘, with no settings tab yet opens one on General", () => {
+    workbench.load("settings-first-open");
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => { result.current.run("app.settings"); });
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "settings", pane: "general" });
+  });
+
+  it("⌘, in the IDE brings the settings editor forward on its current pane", () => {
+    workbench.load("settings-ide");
+    workbench.dispatch({ type: "setMode", mode: "ide" });
+    workbench.dispatch({ type: "ideOpen", ref: { kind: "settings", key: "" }, position: { view: "shortcuts" } });
+    workbench.dispatch({ type: "ideOpen", ref: { kind: "file", key: "src/a.ts" } });
+    const { result } = setup("", workbench.getState());
+    act(() => { result.current.run("app.settings"); });
+    const group = workbench.getState().ide.groups[0];
+    const active = group.editors.find((editor) => editor.id === group.activeEditorId)!;
+    expect(active.ref.kind).toBe("settings");
+    expect(active.position).toEqual({ view: "shortcuts" });
+  });
+
   it("without a project the sheet opens on the given pane, as before", () => {
     const { result, onSetRoute, onSettingsChange } = setup("", initialState(), undefined, "");
     act(() => result.current.openSettings("models"));
