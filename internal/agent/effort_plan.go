@@ -1,0 +1,133 @@
+package agent
+
+import (
+	"fmt"
+	"math"
+	"slices"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// effortPlanInput is what one request's reasoning effort and output are planned from.
+type effortPlanInput struct {
+	ref       config.ModelRef
+	def       config.Effort
+	override  config.Effort
+	ceiling   config.Effort
+	efforts   []config.Effort
+	taskState int64
+	// planner reports the output a legacy budget effort needs; nil, or a planner that reports no requirement
+	// for "", leaves the request on the historical plan.
+	planner protocol.EffortOutputPlanner
+	// explicit is the run's max_tokens (0 for none); limit is the model's configured limit.output when limitSet.
+	explicit int
+	limit    int
+	limitSet bool
+	// reserve is the output the request starts from: OutputBudget(explicit, candidate).
+	reserve int
+	// maxTokens is what a request sends when its effort is not planned.
+	maxTokens int
+	// input is the request's estimated input tokens; budget, spend and price are the run's limits and usage.
+	input  int
+	budget config.Budget
+	spend  *Spend
+	price  *config.Cost
+}
+
+// planEffortOutput decides the reasoning effort a request sends and the max_tokens it reserves. A
+// provider that reports the output a legacy budget effort needs gets a plan that never lowers an explicit or
+// default effort: it is refused when its minimum output does not fit. Only an auto effort is lowered, and only
+// among the levels that fit the output the request can reserve. Other providers keep the historical plan.
+func planEffortOutput(in effortPlanInput) (config.Effort, int, Decision, *ExitCause) {
+	if in.planner == nil {
+		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
+		return sent, in.maxTokens, decision, nil
+	}
+	if _, legacy := in.planner.MinimumOutputForEffort(""); !legacy {
+		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
+		return sent, in.maxTokens, decision, nil
+	}
+	if in.explicit > 0 && in.limitSet && in.explicit > in.limit {
+		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("max_tokens %d is above the configured output limit %d of model %s", in.explicit, in.limit, in.ref))
+		return "", 0, Decision{}, &cause
+	}
+	capacity, cause := runBudgetCap(in)
+	if cause != nil {
+		return "", 0, Decision{}, cause
+	}
+	if in.override == "" && in.ceiling != "" {
+		return planAutoEffort(in, capacity)
+	}
+	requested := in.override
+	if requested == "" {
+		requested = in.def
+	}
+	if requested != "" && len(in.efforts) > 0 && !slices.Contains(in.efforts, requested) {
+		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %s is not among the efforts model %s advertises %v", requested, in.ref, in.efforts))
+		return "", 0, Decision{}, &cause
+	}
+	need, known := in.planner.MinimumOutputForEffort(string(requested))
+	if !known {
+		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %q has no planned output for model %s", requested, in.ref))
+		return "", 0, Decision{}, &cause
+	}
+	if need > capacity {
+		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %s needs %d output tokens but this request reserves %d for model %s: lower the effort or raise max_tokens",
+			requested, need, capacity, in.ref))
+		return "", 0, Decision{}, &cause
+	}
+	sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
+	return sent, capacity, decision, nil
+}
+
+// planAutoEffort lowers an auto effort to the levels at or below its ceiling that fit the output the
+// request reserves. The eligible levels are the decision's input, so a replay sees the same set.
+func planAutoEffort(in effortPlanInput, capacity int) (config.Effort, int, Decision, *ExitCause) {
+	candidates := in.efforts
+	if len(candidates) == 0 {
+		candidates = config.EffortLevels()
+	}
+	ceiling := effortIndex(in.ceiling)
+	var eligible []config.Effort
+	for _, level := range candidates {
+		if ceiling >= 0 && effortIndex(level) > ceiling {
+			continue
+		}
+		if need, known := in.planner.MinimumOutputForEffort(string(level)); known && need <= capacity {
+			eligible = append(eligible, level)
+		}
+	}
+	if len(eligible) == 0 {
+		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("no reasoning effort at or below the auto ceiling %s fits the %d output tokens this request reserves for model %s: check the configured output, run budget, advertised efforts and auto ceiling",
+			in.ceiling, capacity, in.ref))
+		return "", 0, Decision{}, &cause
+	}
+	sent, decision := EffortDecision(in.def, "", in.taskState, eligible, in.ceiling)
+	return sent, capacity, decision, nil
+}
+
+// runBudgetCap is the output a request may reserve: the reserve, reduced by what the run's token and cost limits
+// still admit once the request's input is charged. The input is estimated at the highest configured input rate
+// with no cache rebate, so the reduction never assumes a cheaper request than the one that is sent.
+func runBudgetCap(in effortPlanInput) (int, *ExitCause) {
+	capacity := float64(in.reserve)
+	if in.budget.TokenBudget > 0 {
+		room := in.budget.TokenBudget - in.spend.tokens() - int64(in.input)
+		capacity = math.Min(capacity, float64(room))
+		if capacity < 1 {
+			return 0, budgetExit(KindBudgetTokens, "the run has no tokens left for %s's output: it used %d tokens and the request's input needs about %d more; the budget is %d",
+				in.ref, in.spend.tokens(), in.input, in.budget.TokenBudget)
+		}
+	}
+	if in.budget.CostLimitUSD > 0 && in.price != nil && in.price.Output > 0 {
+		inputCost := float64(in.input) * in.price.MaxInputRate() / 1e6
+		room := (in.budget.CostLimitUSD - in.spend.cost() - inputCost) * 1e6 / in.price.Output
+		capacity = math.Min(capacity, room)
+		if capacity < 1 {
+			return 0, budgetExit(KindBudgetCost, "the run has no cost left for %s's output: it cost $%.4f and the request's input costs about $%.4f more; the limit is $%.4f",
+				in.ref, in.spend.cost(), inputCost, in.budget.CostLimitUSD)
+		}
+	}
+	return int(capacity), nil
+}

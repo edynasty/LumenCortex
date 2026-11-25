@@ -171,3 +171,9 @@ type Provider interface {
 	Complete(context.Context, ProviderRequest) (ProviderResponse, error)
 	Model() string
 }
+
+// EffortOutputPlanner is implemented by a provider that knows the output tokens a reasoning effort needs.
+// known is false when the provider cannot say, so the caller plans no output for that effort.
+type EffortOutputPlanner interface {
+	MinimumOutputForEffort(effort string) (tokens int, known bool)
+}

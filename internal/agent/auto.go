@@ -33,6 +33,10 @@ const (
 	AutoFallbackUnparsable = "unparsable"
 	// AutoFallbackError: a judge request failed for a reason with no provider class.
 	AutoFallbackError = "error"
+	// AutoFallbackOutputLimit: the judge model cannot take the judge request's output, so no request is sent.
+	AutoFallbackOutputLimit = "judge_output_limit"
+	// AutoFallbackRunBudget: the run has a numeric budget a judge request would not be metered against.
+	AutoFallbackRunBudget = "judge_run_budget"
 
 	// AutoReasonCancelled is the settlement reason of a judge request the run's own cancellation
 	// ended. The request was admitted before the call, so it may have been delivered: its envelope
@@ -46,7 +50,8 @@ const (
 const AutoContextLimit = 2000
 
 const (
-	autoJudgeMaxTokens = 64
+	// AutoJudgeMaxTokens is the fixed output of a judge request.
+	AutoJudgeMaxTokens = 64
 	// autoJudgePrompt states the rubric over five coarse levels of config's ladder; ClampEffort
 	// then fits the capped level to the model's reasoning.efforts (e.g. high to xhigh).
 	autoJudgePrompt = `You classify how much reasoning effort a coding-agent turn needs.
@@ -194,6 +199,20 @@ func JudgeEffort(supported []config.Effort) string {
 	return ""
 }
 
+// JudgeOutputFits reports whether a judge request fits the output its model takes: the fixed judge output
+// against the model's configured limit, and the minimum output of the judge's effort when the provider states it.
+func JudgeOutputFits(p protocol.Provider, configured config.ResolvedModel) bool {
+	if configured.OutputSet && configured.Output < AutoJudgeMaxTokens {
+		return false
+	}
+	planner, ok := p.(protocol.EffortOutputPlanner)
+	if !ok {
+		return true
+	}
+	need, known := planner.MinimumOutputForEffort(JudgeEffort(configured.Efforts))
+	return !known || need <= AutoJudgeMaxTokens
+}
+
 // ClassifyWithJudge makes one non-streaming, tool-less request and reads the level from the reply.
 // A returned error is only the run's own cancellation; every other failure is reported as a
 // fallback class with source heuristic left to the caller. The reply itself is not returned.
@@ -206,7 +225,7 @@ func ClassifyWithJudge(ctx context.Context, p protocol.Provider, supported []con
 	response, err := p.Complete(judgeCtx, protocol.ProviderRequest{
 		Messages:           AutoJudgeMessages(input, prevUser, lastAssistant),
 		Temperature:        &autoJudgeTemperature,
-		MaxTokens:          autoJudgeMaxTokens,
+		MaxTokens:          AutoJudgeMaxTokens,
 		ReasoningEffort:    JudgeEffort(supported),
 		DisablePromptCache: true,
 	})

@@ -67,8 +67,12 @@ adapter, all inside the adapter:
   become `tool_use` blocks. A protocol tool row carries no success flag, so `is_error` is omitted
   rather than guessed - the result text states failures;
 - `max_tokens` is required by the API, so it is always sent: the run's value, else the model's
-  `limit.output`, else 4096. A run's value above a configured `limit.output` is refused as
-  `bad_request` before any request is sent; the unconfigured 4096 default is not treated as a limit;
+  `limit.output`, else 4096. A run's value above a configured `limit.output` is refused before sending.
+  For a legacy budget-encoded model the runtime plans the output from the effort: an explicit or default
+  effort is refused when its minimum output (budget + 1024) does not fit; an `auto` effort is lowered only
+  among the levels that fit the output the request reserves, and the run's token and cost limits reduce
+  that reserve (never raise it). An auto judge is skipped, with its reason recorded, when the run has a
+  numeric budget or the judge model cannot take its 64-token output;
 - thinking is encoded by the model's `reasoning.format`, because the accepted encoding is a property
   of the model and not of a family of models (ADR-0004 amendment, 2026-10-22):
   - `""` (the package default, and what a model that declares no format resolves to) is the budget

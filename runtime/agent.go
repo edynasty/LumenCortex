@@ -639,8 +639,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			candidateEfforts[ref] = agent.CandidateEffort{Default: e}
 		}
 	}
+	budget := runBudget(plan.resolved.Profile, execution.Budget, opts.Budget)
 	if plan.needsAuto(opts.Effort) {
-		auto, err := e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto)
+		auto, err := e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -699,16 +700,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		if loopOpts.MaxToolCallsPerStep == 0 && profile.MaxToolCallsPerStep > 0 {
 			loopOpts.MaxToolCallsPerStep = profile.MaxToolCallsPerStep
 		}
-		if profile.Budget != nil {
-			loopOpts.Budget = *profile.Budget
-		}
 	}
-	if global := execution.Budget; global != nil {
-		loopOpts.Budget = *global
-	}
-	if opts.Budget != nil {
-		loopOpts.Budget = loopOpts.Budget.Over(*opts.Budget)
-	}
+	loopOpts.Budget = budget
 	var retry config.Retry
 	if global := execution.Retry; global != nil {
 		retry = *global
@@ -879,7 +872,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 				if point.Event == "AfterModelCall" {
 					e.renewHeldLeases(sessionID)
 				}
-				return debugControl.Boundary(ctx, point, func() error { return e.runtimeEventAccess(ctx, sessionID) })
+				err := debugControl.Boundary(ctx, point, func() error { return e.runtimeEventAccess(ctx, sessionID) })
+				if errors.Is(err, agent.ErrDebugPersistence) {
+					e.events.publish("hub.state.error", sessionID, map[string]any{"phase": "pause", "runId": runID, "error": "pause persistence failed"})
+				}
+				return err
 			},
 			Emit: func(event agent.Event) {
 				e.events.publish(event.Type, event.SessionID, event.Data)
@@ -1239,4 +1236,20 @@ func cloneRetry(r *config.Retry) *config.Retry {
 	}
 	copy := *r
 	return &copy
+}
+
+// runBudget is a run's effective budget (ADR-0019 §6): the session profile's, replaced by the global file's,
+// then overridden field by field by the host's.
+func runBudget(profile *config.ModelProfile, global *config.Budget, over *config.Budget) config.Budget {
+	var budget config.Budget
+	if profile != nil && profile.Budget != nil {
+		budget = *profile.Budget
+	}
+	if global != nil {
+		budget = *global
+	}
+	if over != nil {
+		budget = budget.Over(*over)
+	}
+	return budget
 }

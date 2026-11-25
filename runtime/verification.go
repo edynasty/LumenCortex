@@ -439,6 +439,9 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 		MaxTokens:          2048,
 		DisablePromptCache: true,
 	}
+	if resolved.OutputSet {
+		request.MaxTokens = min(request.MaxTokens, resolved.Output)
+	}
 	reviewInput := reviewInputEstimate(req)
 	timeout := r.timeout
 	if timeout <= 0 || timeout > reviewTimeout {

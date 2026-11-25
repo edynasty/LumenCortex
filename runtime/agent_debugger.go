@@ -62,5 +62,9 @@ func (e *Engine) ControlAgentDebug(ctx context.Context, command AgentDebugComman
 		run.cancel()
 		return control.Snapshot(), nil
 	}
-	return control.Command(command.Revision, command.Action, command.Breakpoints)
+	snapshot, err := control.Command(command.Revision, command.Action, command.Breakpoints)
+	if errors.Is(err, agent.ErrDebugPersistence) {
+		e.events.publish("hub.state.error", command.SessionID, map[string]any{"phase": "resume", "runId": command.RunID, "error": "resume persistence failed"})
+	}
+	return snapshot, err
 }

@@ -55,7 +55,7 @@ type autoTurn struct {
 // A judge request is a model request: it is admitted before it is sent and its outcome is settled on
 // its envelope (ADR-0018). Only the judge paths write, and only to request_envelopes: the session row
 // and the transcript are written by BeginRun alone.
-func (e *Engine) resolveAutoEffort(ctx context.Context, sessionID, runID, input string, auto *autoPlan) (autoResolution, error) {
+func (e *Engine) resolveAutoEffort(ctx context.Context, sessionID, runID, input string, auto *autoPlan, budget config.Budget) (autoResolution, error) {
 	rows, err := e.store.RecentMessages(ctx, sessionID, 500)
 	if err != nil {
 		return autoResolution{}, err
@@ -84,6 +84,12 @@ func (e *Engine) resolveAutoEffort(ctx context.Context, sessionID, runID, input 
 		if client, buildErr := e.providerFactory(auto.judge); buildErr == nil {
 			judge = client
 			fallback = ""
+			// A judge the run cannot meter or the model cannot answer is not sent: the heuristic decides.
+			if budget.MaxModelRequests > 0 || budget.TokenBudget > 0 || budget.CostLimitUSD > 0 {
+				judge, fallback = nil, agent.AutoFallbackRunBudget
+			} else if !agent.JudgeOutputFits(client, auto.judge) {
+				judge, fallback = nil, agent.AutoFallbackOutputLimit
+			}
 		}
 	}
 	level, source := config.Effort(""), ""

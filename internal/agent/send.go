@@ -986,31 +986,41 @@ func (l *Loop) send(
 		if proj.FloorRelaxed && proj.FloorRelaxedDecision != nil {
 			*decisions = append(*decisions, *proj.FloorRelaxedDecision)
 		}
+		// Every attempt (failover and capacity retries included) is a new request the budget admits
+		// before its envelope exists (ADR-0019 §6), and before its effort and output are planned.
+		if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
+			return attempt{}, cause
+		}
 		def, ceiling := opts.EffortDefault, opts.EffortAutoCeiling
 		if ce, ok := opts.CandidateEfforts[cand.Ref]; ok {
 			def, ceiling = ce.Default, ce.AutoCeiling
 		}
-		sent, effortDecision := EffortDecision(def, opts.Effort, taskStateVersion, m.Efforts, ceiling)
-		*decisions = append(*decisions, effortDecision)
 		// max_tokens is what the caller asked for, else what the model's configuration says, else
 		// nothing: the effective default only reserves capacity (D4). It is never scaled by effort.
 		maxTokens := opts.MaxTokens
 		if maxTokens <= 0 && m.OutputSet {
 			maxTokens = m.Output
 		}
+		planner, _ := m.Client.(protocol.EffortOutputPlanner)
+		sent, reserved, effortDecision, cause := planEffortOutput(effortPlanInput{
+			ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: m.Efforts,
+			taskState: taskStateVersion, planner: planner,
+			explicit: opts.MaxTokens, limit: m.Output, limitSet: m.OutputSet,
+			reserve: OutputBudget(opts.MaxTokens, cand), maxTokens: maxTokens,
+			input: built.Tokens, budget: opts.Budget, spend: r.spend, price: m.Price,
+		})
+		if cause != nil {
+			return attempt{}, cause
+		}
+		*decisions = append(*decisions, effortDecision)
 		req := protocol.ProviderRequest{
 			Messages: built.Messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
-			MaxTokens: maxTokens, ReasoningEffort: string(sent),
+			MaxTokens: reserved, ReasoningEffort: string(sent),
 			Echo: proj.Echo,
 		}
 		req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
 			(opts.Budget.CostLimitUSD > 0 &&
 				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
-		// Every attempt (failover and capacity retries included) is a new request the budget admits
-		// before its envelope exists (ADR-0019 §6).
-		if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
-			return attempt{}, cause
-		}
 		requestID, lineage, cause := l.admit(ctx, sessionID, step, attempts, opts, cand.Ref, proj.SentLayers, proj.Mode, taskStateVersion, canonical.StateRefs, built, proj.Tools, proj.ReceiptNotes)
 		if cause != nil {
 			return attempt{}, cause

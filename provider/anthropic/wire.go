@@ -55,6 +55,9 @@ const echoThinking = "anthropic-thinking"
 // override it.
 const defaultAnthropicVersion = "2023-06-01"
 
+// thinkingOutputReserve is the output a budget request keeps beyond its thinking budget.
+const thinkingOutputReserve = 1024
+
 // thinkingBudgets maps the provider-neutral effort levels to thinking budget tokens.
 var thinkingBudgets = map[string]int{
 	"minimal": 1024,
@@ -343,6 +346,24 @@ func adaptiveThinking(effort string) (*thinkingConfig, *outputConfig) {
 	}
 }
 
+// MinimumOutputForEffort is the max_tokens a budget request at effort needs: the budget plus the output
+// reserve, or one token when no thinking is sent. An adaptive model and an unknown level need none that
+// can be stated, so they are not known.
+func (c *Client) MinimumOutputForEffort(effort string) (int, bool) {
+	if format, err := normalizeReasoningFormat(c.reasoningFormat); err != nil || format != "" {
+		return 0, false
+	}
+	level := strings.ToLower(strings.TrimSpace(effort))
+	if level == "" || level == "none" {
+		return 1, true
+	}
+	budget, ok := thinkingBudgets[level]
+	if !ok {
+		return 0, false
+	}
+	return budget + thinkingOutputReserve, true
+}
+
 // thinkingBudget maps a reasoning effort to a thinking budget within maxTokens. An effort that asks for
 // no thinking gives 0. An unknown effort, or a max_tokens that cannot hold the budget plus 1024 output
 // tokens, is a bad request: the budget is never clamped and max_tokens is never raised.
@@ -355,8 +376,8 @@ func thinkingBudget(effort string, maxTokens int) (int, error) {
 	if !ok {
 		return 0, &badRequestError{fmt.Errorf("unsupported budget thinking effort %q", level)}
 	}
-	if maxTokens < budget+1024 {
-		return 0, &badRequestError{fmt.Errorf("effort %s needs %d thinking tokens plus 1024 output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, maxTokens)}
+	if maxTokens < budget+thinkingOutputReserve {
+		return 0, &badRequestError{fmt.Errorf("effort %s needs %d thinking tokens plus %d output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, thinkingOutputReserve, maxTokens)}
 	}
 	return budget, nil
 }

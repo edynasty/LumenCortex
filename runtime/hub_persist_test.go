@@ -48,13 +48,20 @@ func TestHubRefusedPauseNotReported(t *testing.T) {
 		done <- err
 	}()
 	var runErr error
+	refusals := 0
+	observe := func(ev Event) {
+		if advertisesPause(ev) {
+			t.Fatalf("a refused pause was advertised: %s %s", ev.Type, ev.Data)
+		}
+		if ev.Type == "hub.state.error" {
+			refusals++
+		}
+	}
 wait:
 	for {
 		select {
 		case ev := <-events:
-			if advertisesPause(ev) {
-				t.Fatalf("a refused pause was advertised: %s %s", ev.Type, ev.Data)
-			}
+			observe(ev)
 		case runErr = <-done:
 			break wait
 		case <-ctx.Done():
@@ -64,12 +71,13 @@ wait:
 	for drained := false; !drained; {
 		select {
 		case ev := <-events:
-			if advertisesPause(ev) {
-				t.Fatalf("a refused pause was advertised: %s %s", ev.Type, ev.Data)
-			}
+			observe(ev)
 		default:
 			drained = true
 		}
+	}
+	if refusals == 0 {
+		t.Fatal("a refused pause was not reported as hub.state.error")
 	}
 	if result.Status != agent.StatusFailed {
 		t.Fatalf("run status = %q (err %v), want %q", result.Status, runErr, agent.StatusFailed)
