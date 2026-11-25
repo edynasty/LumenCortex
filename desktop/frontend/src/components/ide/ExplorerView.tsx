@@ -70,9 +70,12 @@ export function ExplorerView({ workspace, visible, activePath, decorations, labe
   const [menu, setMenu] = useState<{ x: number; y: number; entry: DirEntry } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
 
-  // Auto reveal: opening an editor opens the folders above its file.
+  // Auto reveal: opening an editor opens the folders above its file, once per editor that becomes
+  // active (deferred while the view is hidden). Showing the view again leaves folded folders folded.
+  const revealed = useRef<string | null>(null);
   useEffect(() => {
-    if (!visible || !activePath) return;
+    if (!visible || !activePath || revealed.current === activePath) return;
+    revealed.current = activePath;
     for (const dir of ancestors(activePath)) setExpanded(dir, true);
   }, [visible, activePath, setExpanded]);
 
