@@ -113,6 +113,7 @@ func TestFromModelCarriesTheReasoningFormat(t *testing.T) {
 		}
 		req := request()
 		req.ReasoningEffort = effort
+		req.MaxTokens = 9216
 		_, err = client.Complete(context.Background(), req)
 		return err
 	}

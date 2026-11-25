@@ -1,15 +1,18 @@
 package anthropic
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// Effort maps to the thinking parameter: none and empty omit it, low/medium/high/max map to
-// budgets clamped to max_tokens minus 1024, a max_tokens below 2048 leaves no legal budget, and
-// while thinking is on temperature is dropped and a forced tool_choice is downgraded to auto.
+// Effort maps to the thinking parameter: none and empty omit it, and low/medium/high/max map to budgets
+// that max_tokens must hold with 1024 output tokens. An insufficient max_tokens is a bad_request, never a
+// clamp or a silent drop. While thinking is on temperature is dropped and a forced tool_choice is
+// downgraded to auto.
 func TestThinkingMapping(t *testing.T) {
 	base := func(effort string, temp *float64, choice string) protocol.ProviderRequest {
 		return protocol.ProviderRequest{
@@ -17,7 +20,7 @@ func TestThinkingMapping(t *testing.T) {
 			ReasoningEffort: effort,
 			Temperature:     temp,
 			ToolChoice:      choice,
-			MaxTokens:       8192,
+			MaxTokens:       9216,
 		}
 	}
 	cases := []struct {
@@ -25,21 +28,35 @@ func TestThinkingMapping(t *testing.T) {
 		maxTokens   int
 		wantPresent bool
 		wantBudget  int
+		wantErr     bool
 	}{
-		{"", 8192, false, 0},
-		{"none", 8192, false, 0},
-		{"low", 8192, true, 1024},
-		{"medium", 8192, true, 4096},
-		{"high", 8192, true, 8192 - 1024},
-		{"max", 65536, true, 16384},
-		{"low", 2048, true, 1024},
-		{"low", 2047, false, 0},
-		{"high", 1024, false, 0},
+		{"", 8192, false, 0, false},
+		{"none", 8192, false, 0, false},
+		{"low", 2048, true, 1024, false},
+		{"minimal", 2048, true, 1024, false},
+		{"low", 2047, false, 0, true},
+		{"medium", 5120, true, 4096, false},
+		{"medium", 5119, false, 0, true},
+		{"high", 9216, true, 8192, false},
+		{"high", 9215, false, 0, true},
+		{"high", 8192, false, 0, true},
+		{"high", 4096, false, 0, true},
+		{"max", 17408, true, 16384, false},
+		{"max", 17407, false, 0, true},
+		{"max", 65536, true, 16384, false},
+		{"max", 4096, false, 0, true},
 	}
 	for _, c := range cases {
 		req := base(c.effort, nil, "")
 		req.MaxTokens = c.maxTokens
 		body, err := wireBody(t, req, 4096)
+		if c.wantErr {
+			var bad *badRequestError
+			if !errors.As(err, &bad) || classify(context.Background(), err).Class != protocol.ClassBadRequest {
+				t.Fatalf("effort %s max %d: err=%v, want a bad_request", c.effort, c.maxTokens, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("effort %s: %v", c.effort, err)
 		}

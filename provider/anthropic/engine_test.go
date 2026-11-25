@@ -129,7 +129,7 @@ func TestEngineRunThroughFakeAnthropic(t *testing.T) {
 		"model": "fake/claude",
 		"providers": {"fake": {"package": "anthropic-messages",
 			"settings": {"baseURL": %q, "apiKey": "{env:FAKE_ANTHROPIC_KEY}"},
-			"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": 8192}}}}}
+			"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": 9216}}}}}
 	}`, api.URL)
 	if err := os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestEngineRunThroughFakeAnthropic(t *testing.T) {
 	if !strings.Contains(first, `"system"`) || !strings.Contains(first, `"read_file"`) {
 		t.Fatalf("first request: %s", first)
 	}
-	if !strings.Contains(first, `"thinking":{"type":"enabled","budget_tokens":7168}`) {
+	if !strings.Contains(first, `"thinking":{"type":"enabled","budget_tokens":8192}`) {
 		t.Fatalf("first request thinking: %s", first)
 	}
 	// The second request carries the tool_result of the executed read_file and the thinking echo,

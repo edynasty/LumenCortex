@@ -25,7 +25,8 @@ type Options struct {
 // {secret:NAME} references.
 //
 // The model's resolved Output is the max_tokens the adapter sends when a request carries none
-// (the API requires the field); with no configured limit that is config.DefaultOutput. Its
+// (the API requires the field); with no configured limit that is config.DefaultOutput. A configured
+// limit.output also refuses, before anything is sent, a request that asks for more. Its
 // resolved ReasoningFormat selects the thinking encoding: the budget default, or adaptive.
 func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 	key, err := m.ResolveAPIKey(o.Credentials)
@@ -47,6 +48,9 @@ func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("model %s (provider %s): %w", m.Ref, m.ProviderID, err)
+	}
+	if m.OutputSet {
+		client.outputLimit = m.Output
 	}
 	return client, nil
 }

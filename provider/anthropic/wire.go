@@ -16,9 +16,11 @@
 //   - format "" (the package default, also what a model that declares no format resolves to) is the
 //     budget encoding: reasoning effort maps to the thinking parameter. none or empty omits it;
 //     minimal and low, medium, high, xhigh and max map to budgets of 1024, 4096, 8192, 12288 and
-//     16384 tokens, clamped to max_tokens minus 1024. A max_tokens below 2048 leaves no legal
-//     budget, so thinking is omitted. While thinking is on the adapter omits temperature (the API
-//     allows only 1) and downgrades tool_choice to auto (the API allows only auto or none).
+//     16384 tokens. The request's max_tokens must hold the budget plus 1024 output tokens: an
+//     insufficient max_tokens is refused as a bad_request before anything is sent, never clamped
+//     or silently run without thinking, and max_tokens is never raised. While thinking is on the
+//     adapter omits temperature (the API allows only 1) and downgrades tool_choice to auto (the
+//     API allows only auto or none).
 //   - format "adaptive" is adaptive thinking, for models that refuse the budget encoding: low,
 //     medium, high, xhigh and max become output_config.effort with thinking type adaptive; none,
 //     an empty effort or an unknown level (minimal) send neither parameter, so the model decides
@@ -63,9 +65,6 @@ var thinkingBudgets = map[string]int{
 	"xhigh":   12288,
 	"max":     16384,
 }
-
-// minThinkingBudget is the smallest budget the API accepts.
-const minThinkingBudget = 1024
 
 type messagesRequest struct {
 	Model        string          `json:"model"`
@@ -242,7 +241,11 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 		// level is sent.
 		downgradeChoice()
 	default: // the budget encoding, the package default
-		if budget, ok := thinkingBudget(req.ReasoningEffort, maxTokens); ok {
+		budget, err := thinkingBudget(req.ReasoningEffort, maxTokens)
+		if err != nil {
+			return messagesRequest{}, err
+		}
+		if budget > 0 {
 			out.Thinking = &thinkingConfig{Type: "enabled", BudgetTokens: budget}
 			// The API allows only temperature 1 while thinking; the request's temperature is
 			// dropped instead of silently sending a value that would be refused.
@@ -339,26 +342,22 @@ func adaptiveThinking(effort string) (*thinkingConfig, *outputConfig) {
 	}
 }
 
-// thinkingBudget maps a reasoning effort to a thinking budget within maxTokens. ok is false when
-// the effort asks for no thinking or the max_tokens leaves no legal budget.
-func thinkingBudget(effort string, maxTokens int) (int, bool) {
-	effort = strings.ToLower(strings.TrimSpace(effort))
-	switch effort {
-	case "", "none":
-		return 0, false
-	case "minimal", "low", "medium", "high", "xhigh", "max":
-		budget := thinkingBudgets[effort]
-		if budget > maxTokens-minThinkingBudget {
-			budget = maxTokens - minThinkingBudget
-		}
-		if budget < minThinkingBudget {
-			return 0, false
-		}
-		return budget, true
-	default:
-		// The runtime validates efforts; an unknown one reaching the adapter changes nothing.
-		return 0, false
+// thinkingBudget maps a reasoning effort to a thinking budget within maxTokens. An effort that asks for
+// no thinking gives 0. An unknown effort, or a max_tokens that cannot hold the budget plus 1024 output
+// tokens, is a bad request: the budget is never clamped and max_tokens is never raised.
+func thinkingBudget(effort string, maxTokens int) (int, error) {
+	level := strings.ToLower(strings.TrimSpace(effort))
+	if level == "" || level == "none" {
+		return 0, nil
 	}
+	budget, ok := thinkingBudgets[level]
+	if !ok {
+		return 0, &badRequestError{fmt.Errorf("unsupported budget thinking effort %q", level)}
+	}
+	if maxTokens < budget+1024 {
+		return 0, &badRequestError{fmt.Errorf("effort %s needs %d thinking tokens plus 1024 output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, maxTokens)}
+	}
+	return budget, nil
 }
 
 func echoAt(echo []protocol.Echo, i int) protocol.Echo {

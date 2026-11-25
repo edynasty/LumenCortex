@@ -40,7 +40,7 @@ type block struct {
 // and no thinking block is sent.
 func TestProjectedHistoryIsAWellFormedConversation(t *testing.T) {
 	for _, format := range []string{"", config.ReasoningAdaptive} {
-		wire, err := requestFromProtocol("claude-test", projectedHistory(), false, 4096, format)
+		wire, err := requestFromProtocol("claude-test", projectedHistory(), false, 9216, format)
 		if err != nil {
 			t.Fatalf("format %q: %v", format, err)
 		}

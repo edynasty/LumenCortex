@@ -61,6 +61,9 @@ type Client struct {
 	// secrets are the credential values this client sends, redacted from every error text built
 	// from what the server returned.
 	secrets []string
+	// outputLimit is the model's configured limit.output, 0 when unconfigured: a request asking for
+	// more is refused before it is sent, and the unconfigured default is never treated as a limit.
+	outputLimit int
 }
 
 // TimeoutError reports an attempt that outlived its request or idle timeout. It deliberately has
@@ -335,6 +338,9 @@ func (a activityReader) Read(p []byte) (int, error) {
 }
 
 func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	if c.outputLimit > 0 && req.MaxTokens > c.outputLimit {
+		return protocol.ProviderResponse{}, &badRequestError{fmt.Errorf("request max_tokens %d exceeds the model's configured output limit %d", req.MaxTokens, c.outputLimit)}
+	}
 	wireReq, err := requestFromProtocol(c.model, req, c.stream, c.maxTokensDefault, c.reasoningFormat)
 	if err != nil {
 		return protocol.ProviderResponse{}, err

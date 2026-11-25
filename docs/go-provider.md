@@ -44,13 +44,16 @@ adapter, all inside the adapter:
   become `tool_use` blocks. A protocol tool row carries no success flag, so `is_error` is omitted
   rather than guessed - the result text states failures;
 - `max_tokens` is required by the API, so it is always sent: the run's value, else the model's
-  `limit.output`, else 4096;
+  `limit.output`, else 4096. A run's value above a configured `limit.output` is refused as
+  `bad_request` before any request is sent; the unconfigured 4096 default is not treated as a limit;
 - thinking is encoded by the model's `reasoning.format`, because the accepted encoding is a property
   of the model and not of a family of models (ADR-0004 amendment, 2026-10-22):
   - `""` (the package default, and what a model that declares no format resolves to) is the budget
     encoding: reasoning effort maps to the `thinking` parameter (minimal/low/medium/high/xhigh/max =
-    1024/1024/4096/8192/12288/16384 budget tokens, clamped to `max_tokens` - 1024; none omits it; a
-    `max_tokens` below 2048 leaves no legal budget and thinking is omitted). While thinking is on,
+    1024/1024/4096/8192/12288/16384 budget tokens; none or empty omits it. The request's `max_tokens`
+    must be at least budget + 1024, else the request is refused as `bad_request` before it is sent:
+    the budget is never clamped, thinking is never silently dropped, and `max_tokens` is never raised.
+    For example high needs 9216 and low needs 2048). While thinking is on,
     `temperature` is dropped and a forced `tool_choice` is downgraded to `auto`, as the API requires;
   - `"adaptive"` is adaptive thinking, for models that refuse the budget encoding: low/medium/high/xhigh/max
     are sent as `output_config: {effort}` with `thinking: {type: "adaptive"}`; none, an empty effort

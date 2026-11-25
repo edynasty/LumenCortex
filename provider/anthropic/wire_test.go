@@ -259,7 +259,7 @@ func TestRequestRefusesImpossibleConversations(t *testing.T) {
 
 // budgetRequest is the request the golden below pins: budget-format thinking with everything else
 // the adapter can send (system, thinking echo, tool_use, tool_result, tools, a forced tool choice,
-// a temperature and a max_tokens that clamps the budget).
+// a temperature and a max_tokens that holds the budget plus 1024 output tokens).
 func budgetRequest() protocol.ProviderRequest {
 	temperature := 0.2
 	return protocol.ProviderRequest{
@@ -277,17 +277,16 @@ func budgetRequest() protocol.ProviderRequest {
 		}}},
 		ToolChoice:      "required",
 		Temperature:     &temperature,
-		MaxTokens:       4096,
+		MaxTokens:       9216,
 		ReasoningEffort: "high",
 		Echo: []protocol.Echo{{}, {}, protocol.NewEcho(echoThinking,
 			[]byte(`[{"type":"thinking","thinking":"hm","signature":"sig"}]`), 4)},
 	}
 }
 
-// budgetGolden is the exact body budgetRequest produces. It was captured from the adapter before
-// adaptive thinking was added: the default reasoning format is the budget encoding, and a model
-// that declares no format must keep sending the same bytes.
-const budgetGolden = `{"model":"claude-test","max_tokens":4096,"system":"you are careful","messages":[{"role":"user","content":[{"type":"text","text":"fix the test"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"sig"},{"type":"text","text":"running it"},{"type":"tool_use","id":"call-1","name":"shell","input":{"command":"go test ./..."}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"FAIL"},{"type":"text","text":"try again"}]}],"tools":[{"name":"shell","description":"run a command","input_schema":{"properties":{"command":{"type":"string"}},"type":"object"}}],"tool_choice":{"type":"auto"},"thinking":{"type":"enabled","budget_tokens":3072}}`
+// budgetGolden is the exact valid body budgetRequest produces: the budget encoding with max_tokens
+// holding the 8192 budget plus 1024 output tokens. A model that declares no format sends these bytes.
+const budgetGolden = `{"model":"claude-test","max_tokens":9216,"system":"you are careful","messages":[{"role":"user","content":[{"type":"text","text":"fix the test"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"sig"},{"type":"text","text":"running it"},{"type":"tool_use","id":"call-1","name":"shell","input":{"command":"go test ./..."}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"FAIL"},{"type":"text","text":"try again"}]}],"tools":[{"name":"shell","description":"run a command","input_schema":{"properties":{"command":{"type":"string"}},"type":"object"}}],"tool_choice":{"type":"auto"},"thinking":{"type":"enabled","budget_tokens":8192}}`
 
 // The budget format is byte-for-byte what earlier builds sent, streamed and not: the adaptive
 // support must not reorder, rename or drop a field of an existing request.
@@ -303,8 +302,8 @@ func TestBudgetFormatRequestBytesUnchanged(t *testing.T) {
 		}
 		want := budgetGolden
 		if stream {
-			want = strings.Replace(want, `"thinking":{"type":"enabled","budget_tokens":3072}`,
-				`"thinking":{"type":"enabled","budget_tokens":3072},"stream":true`, 1)
+			want = strings.Replace(want, `"thinking":{"type":"enabled","budget_tokens":8192}`,
+				`"thinking":{"type":"enabled","budget_tokens":8192},"stream":true`, 1)
 		}
 		if string(raw) != want {
 			t.Fatalf("stream=%v: budget request changed:\n got %s\nwant %s", stream, raw, want)
@@ -378,10 +377,10 @@ func TestAdaptiveReasoningFormat(t *testing.T) {
 	body := mustBody(t, protocol.ProviderRequest{
 		Messages:        []protocol.Message{{Role: "user", Content: "hi"}},
 		ReasoningEffort: "high",
+		MaxTokens:       9216,
 	}, 4096)
 	thinking := body["thinking"].(map[string]any)
-	// 8192 clamped to max_tokens - 1024.
-	if thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(3072) {
+	if thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(8192) {
 		t.Fatalf("budget thinking=%v", thinking)
 	}
 	if _, sent := body["output_config"]; sent {
@@ -416,13 +415,13 @@ func TestUnimplementedReasoningFormatIsRefused(t *testing.T) {
 func TestThinkingBudgetFollowsTheLadder(t *testing.T) {
 	previous := 0
 	for _, level := range config.EffortLevels()[1:] {
-		budget, ok := thinkingBudget(string(level), 64000)
-		if !ok || budget < previous {
-			t.Fatalf("%s: budget=%d ok=%v, previous=%d", level, budget, ok, previous)
+		budget, err := thinkingBudget(string(level), 64000)
+		if err != nil || budget < previous {
+			t.Fatalf("%s: budget=%d err=%v, previous=%d", level, budget, err, previous)
 		}
 		previous = budget
 	}
-	if _, ok := thinkingBudget("none", 64000); ok {
+	if budget, err := thinkingBudget("none", 64000); err != nil || budget != 0 {
 		t.Fatal("none must send no thinking")
 	}
 }
