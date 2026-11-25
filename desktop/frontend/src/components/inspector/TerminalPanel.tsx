@@ -55,6 +55,9 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, focus
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef("");
+  // The size Core last accepted for the shell (`id:colsxrows`). Showing the panel again (a workspace
+  // switch) refits without changing the size, and must not ask Core for anything.
+  const sentSizeRef = useRef("");
   const [status, setStatus] = useState<Status>("idle");
   const [exitCode, setExitCode] = useState(0);
   const [error, setError] = useState("");
@@ -71,7 +74,12 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, focus
       return;
     }
     const id = idRef.current;
-    if (id) void bridge.terminalResize(id, terminal.cols, terminal.rows).catch(() => undefined);
+    const size = `${id}:${terminal.cols}x${terminal.rows}`;
+    if (!id || size === sentSizeRef.current) return;
+    sentSizeRef.current = size;
+    void bridge.terminalResize(id, terminal.cols, terminal.rows).catch(() => {
+      if (sentSizeRef.current === size) sentSizeRef.current = "";
+    });
   }, []);
 
   // One xterm instance for the pane's life; it is only created once the terminal is shown.
@@ -146,14 +154,17 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, focus
     setStatus("starting");
     setError("");
     fit();
+    const cols = terminal.cols || 80;
+    const rows = terminal.rows || 24;
     void bridge
-      .terminalStart("", terminal.cols || 80, terminal.rows || 24)
+      .terminalStart("", cols, rows)
       .then((id) => {
         if (cancelled) {
           void bridge.terminalClose(id).catch(() => undefined);
           return;
         }
         idRef.current = id;
+        sentSizeRef.current = `${id}:${cols}x${rows}`;
         setStatus("running");
         fit();
       })

@@ -31,7 +31,21 @@ localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project")
 const app = visualApp(params.get("project") !== "none");
 // ?menu=native pretends the macOS menu bar is installed: the webview's own ⌘K ⌘, ⌘N ⌘B stand down.
 if (params.get("menu") === "native") app.SetMenuLocale = async () => true;
-Object.defineProperty(window, "go", { configurable: true, value: { main: { App: app } } });
+// Every call the App makes into Core, by method name, in order (window.__lcxCalls), so a test can see
+// what an action asked of Core, a workspace switch for one (it must ask nothing).
+const calls: string[] = [];
+Object.defineProperty(window, "__lcxCalls", { configurable: true, value: calls });
+const logged = new Proxy(app, {
+  get(target, name, receiver) {
+    const value = Reflect.get(target, name, receiver);
+    if (typeof value !== "function" || typeof name !== "string") return value;
+    return (...args: unknown[]) => {
+      calls.push(name);
+      return value.apply(target, args);
+    };
+  },
+});
+Object.defineProperty(window, "go", { configurable: true, value: { main: { App: logged } } });
 // Runtime events arrive once, shortly after start, to whichever listeners are subscribed then
 // (the app resubscribes when its handlers change, as with the real Wails runtime).
 const listeners = new Map<string, Set<(event: unknown) => void>>();

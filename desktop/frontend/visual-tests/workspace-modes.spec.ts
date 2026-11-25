@@ -65,6 +65,42 @@ test("a switch keeps the Agents composer's draft and focus, and the one terminal
   await expect(composer).toBeFocused();
 });
 
+test("a switch asks nothing of Core: a running thread, its runtime and the terminal are left alone", async ({ page }) => {
+  await open(page);
+  const calls = () => page.evaluate(() => (window as unknown as { __lcxCalls: string[] }).__lcxCalls.splice(0));
+  // A running thread in front and the terminal open: what a switch could stop, restart or resend.
+  await page.locator(".sidebar .thread-row", { hasText: "Provider settings refactor" }).click();
+  await expect(page.locator(".sidebar .thread-row.is-selected")).toContainText("Provider settings refactor");
+  await page.keyboard.press("Control+Backquote");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.waitForTimeout(300);
+  await calls();
+  // The IDE's first appearance reads what its views show (files, Git status); once, and only reads.
+  await page.keyboard.press("Control+Meta+2");
+  await expect(explorer(page)).toBeVisible();
+  await page.keyboard.press("Control+Meta+1");
+  await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(300);
+  const firstVisit = await calls();
+  expect(firstVisit.filter((name) => /^(Start|Continue|Cancel|Stop|Retry|Approve|Apply|Remove|Delete|Open)/.test(name)), "writes on the first visit").toEqual([]);
+
+  for (let round = 0; round < 3; round++) {
+    await page.keyboard.press("Control+Meta+2");
+    await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+    await segment(page, "Agents").click();
+    await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
+  }
+  await page.waitForTimeout(300);
+  expect(await calls(), "Core calls made by switching back and forth").toEqual([]);
+  await expect(page.locator(".sidebar .thread-row.is-selected .lumen-indicator")).toBeVisible();
+
+  // A real size change still reaches the shell, and once: the panel 48px taller has more rows.
+  await page.getByRole("separator", { name: "Resize terminal" }).focus();
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.waitForTimeout(300);
+  expect(await calls(), "Core calls made by a taller terminal").toEqual(["TerminalResize"]);
+});
+
 test("the caret the window opened with comes back: the composer's first-paint focus survives a round trip", async ({ page }) => {
   // Normal motion here; the test above runs with reduced motion, where the arriving workspace must be
   // focusable in the same frame it is shown.
