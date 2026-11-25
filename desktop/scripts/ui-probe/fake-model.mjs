@@ -1,6 +1,7 @@
 // Local OpenAI-compatible chat-completions server for UI probe runs. No network, no paid model:
-// the reply is chosen by the last user message. "[slow]" streams ~40 chunks 250 ms apart; anything
-// else streams three chunks at once. Requests are logged, never their content.
+// the reply is chosen by the last user message. "[slow]" streams ~40 chunks 250 ms apart; "[fail]"
+// answers 400 after 3 s (a request error the client does not retry, so the run fails while the probe
+// looks elsewhere); anything else streams three chunks at once. Requests are logged, never their content.
 import http from "node:http";
 import { appendFileSync } from "node:fs";
 
@@ -19,6 +20,13 @@ export function startFakeModel({ logFile }) {
       ? last.content
       : (last?.content ?? []).map((part) => part.text ?? "").join("");
     appendFileSync(logFile, `${new Date().toISOString()} model=${request.model} messages=${messages.length} stream=${Boolean(request.stream)}\n`);
+    if (text.includes("[fail]")) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      if (res.destroyed) return;
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "probe failure", type: "invalid_request_error", code: "probe_fail" } }));
+      return;
+    }
     const id = `chatcmpl-probe-${Date.now()}`;
     const chunk = (delta, finish = null) => ({
       id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: request.model,

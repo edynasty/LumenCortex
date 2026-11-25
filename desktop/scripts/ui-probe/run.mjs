@@ -166,29 +166,20 @@ async function renderingGate(timeoutMs = 10000) {
   throw new Error(RENDER_GATE_MESSAGE);
 }
 
-// Where the window sits. "parked": all but its left 16pt beyond the right edge of the main screen's
-// visible area, out of the owner's way; a sliver on a screen keeps WebKit rendering, a window entirely
-// off-screen counts as occluded. "shown": the top-right of that area, fully on screen, only while a
-// step's real mouse input runs (runNative). Wails' WindowSetPosition is relative to the visible area.
-// The width comes from the window server: WKWebView reports window.outerWidth as 0.
+// Where the window sits; the app places it by the global layout of every display (ProbePlace), since
+// Wails' WindowSetPosition is relative to whichever display the window is on. "parked": only its left
+// 16pt on a display, at the right edge of the rightmost one, and the pointer passes through it, so it
+// stays out of the owner's way with any arrangement of displays; a sliver on a screen keeps WebKit
+// rendering, a window wholly off-screen counts as occluded. "shown": the top-right of the menu-bar
+// display, taking clicks, only while a step's real mouse input runs (runNative).
 async function placeWindow(mode) {
-  const answer = await runScript(`return { inner: innerWidth, hasFocus: document.hasFocus(),
-    page: { x: screen.availLeft, y: screen.availTop, width: screen.availWidth, height: screen.availHeight } };`, 5000);
+  const answer = await runScript(`const frame = await probe.api.ProbePlace(${mode === "shown"});
+    return { frame, hasFocus: document.hasFocus() };`, 5000);
   if (!answer.ok) throw new Error(answer.error);
-  const { inner, hasFocus, page } = answer.value;
-  let area = page;
-  let width = inner;
-  if (cleanup.nativeTool) {
-    const native = (argv) => { try { return JSON.parse(spawnSync(cleanup.nativeTool, argv, { encoding: "utf8" }).stdout); } catch { return {}; } };
-    area = native(["screen"]).visible ?? area;
-    width = native(["bounds", String(cleanup.appPid)]).window?.width ?? width;
-  }
-  const place = { x: mode === "shown" ? Math.max(0, area.width - width - 16) : area.width - 16, y: 24 };
-  await runScript(`await probe.api.ProbeMove(${Math.round(place.x)}, ${place.y}); return true;`, 5000);
   await new Promise((r) => setTimeout(r, 150));
-  report.hasFocus ??= hasFocus;
-  report.screen = area;
-  return place;
+  report.hasFocus ??= answer.value.hasFocus;
+  report.window = { ...answer.value.frame, mode };
+  return answer.value.frame;
 }
 async function waitReady(timeoutMs = 30000) {
   const until = Date.now() + timeoutMs;
@@ -364,17 +355,19 @@ async function main() {
       if (answer.value && typeof answer.value === "object" && answer.value.pass === false) {
         throw new Error("step returned pass: false");
       }
+      // The capture shows the state the step checked, so it comes before the step's native input, which
+      // is the next step's transition.
+      if (dir.screenshot) {
+        const name = `${id.split("-")[0]}-${dir.screenshot}`;
+        entry.screenshot = screenshot(name);
+        entry.snapshot = await webSnapshot(name);
+      }
       if (answer.value && typeof answer.value === "object" && Array.isArray(answer.value.native)) {
         entry.native = await runNative(answer.value.native);
         lastNative = entry.native;
       }
       entry.ok = true;
       assertAppRunning(`during ${id}`);
-      if (dir.screenshot) {
-        const name = `${id.split("-")[0]}-${dir.screenshot}`;
-        entry.screenshot = screenshot(name);
-        entry.snapshot = await webSnapshot(name);
-      }
       if (dir.restart) {
         const from = cleanup.appPid;
         const t0r = Date.now();

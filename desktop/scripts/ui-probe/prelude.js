@@ -117,13 +117,17 @@ if (!window.probe) {
     lang: () => document.documentElement.lang,
     // The title row (docs/desktop-2.0/DESIGN_SYSTEM.md §3): its height, how far any control's centre is
     // from the row's centre, the control heights, and the longest run of window-draggable pixels on the
-    // centre line right of the tab strip, with the client point in its middle.
+    // centre line right of the tab strip (with the IDE in front, which has no tabs there: right of the
+    // lead), with the client point in its middle. The workspace switch is one control, its 28px groove;
+    // the 24px segments inside it count for the centre line only.
     titleRow: () => {
       const row = q(".lc-window > .toolbar");
       const box = row.getBoundingClientRect();
       const y = box.top + box.height / 2;
-      const controls = Array.from(row.querySelectorAll("button, [role='tab']")).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-      const strip = row.querySelector(".tabstrip").getBoundingClientRect();
+      const visible = (selector) => Array.from(row.querySelectorAll(selector)).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+      const controls = visible("button:not([role='radio']), [role='tab'], [role='radiogroup']");
+      const centred = [...controls, ...visible("[role='radio']")];
+      const strip = (row.querySelector(".tabstrip") ?? row.querySelector(".toolbar-lead")).getBoundingClientRect();
       let best = { length: 0, start: 0 };
       let run = 0;
       for (let x = Math.ceil(strip.right); x < box.right; x += 1) {
@@ -133,7 +137,7 @@ if (!window.probe) {
       }
       return {
         height: box.height,
-        maxCentreOffset: Math.max(...controls.map((r) => Math.abs(r.top + r.height / 2 - y))),
+        maxCentreOffset: Math.max(...centred.map((r) => Math.abs(r.top + r.height / 2 - y))),
         controlHeights: [...new Set(controls.map((r) => r.height))],
         drag: { length: best.length, x: best.start + best.length / 2, y },
       };

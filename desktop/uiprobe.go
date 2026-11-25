@@ -87,14 +87,15 @@ func drainProbeInbox(dir string, exec func(id, js string)) error {
 
 // probeWrap runs a script body as the body of an async function and reports its value, or its error,
 // through ProbeReport. The body is inserted verbatim; the newline keeps a trailing line comment from
-// swallowing the closing brackets.
+// swallowing the closing brackets. JavaScriptCore's Error.stack holds only the frames, not the message,
+// so an error is reported as its message followed by its stack.
 func probeWrap(id, body string) string {
 	idJSON, _ := json.Marshal(id)
 	return fmt.Sprintf(`(async () => {
   const report = (o) => window.go.main.App.ProbeReport(%s, JSON.stringify(o));
   try { const value = await (async () => { %s
 })(); await report({ ok: true, value: value === undefined ? null : value }); }
-  catch (e) { await report({ ok: false, error: String((e && e.stack) || e) }); }
+  catch (e) { await report({ ok: false, error: e instanceof Error ? (e.stack ? e.message + "\n" + e.stack : e.message) : String(e) }); }
 })();`, idJSON, body)
 }
 
@@ -132,20 +133,12 @@ func (a *App) ProbeMenuCommand(name string) {
 	a.emitMenuCommand(name)
 }
 
-// ProbeWindow sizes the window. It does not move it: the runner anchors it with ProbeMove.
+// ProbeWindow sizes the window. It does not move it: the runner places it with ProbePlace.
 func (a *App) ProbeWindow(width, height int) {
 	if a.ctx == nil {
 		return
 	}
 	wailsruntime.WindowSetSize(a.ctx, width, height)
-}
-
-// ProbeMove places the window's top-left corner at (x, y) in screen coordinates.
-func (a *App) ProbeMove(x, y int) {
-	if a.ctx == nil {
-		return
-	}
-	wailsruntime.WindowSetPosition(a.ctx, x, y)
 }
 
 // ProbeFloat keeps the window above the owner's windows. A window behind them is occluded and WebKit

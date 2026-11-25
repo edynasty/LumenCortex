@@ -11,3 +11,8 @@ func (a *App) ProbeSnapshot(path string) error {
 
 // ProbeDeactivate has nothing to hand back outside macOS.
 func (a *App) ProbeDeactivate() {}
+
+// ProbePlace needs AppKit's display layout; probe builds exist for macOS only.
+func (a *App) ProbePlace(shown bool) (map[string]float64, error) {
+	return nil, fmt.Errorf("window placement is only available in the macOS probe build")
+}

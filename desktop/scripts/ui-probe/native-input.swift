@@ -58,8 +58,8 @@ func topLeft(_ frame: CGRect) -> CGRect {
 
 // Who would receive a press at the point. The Accessibility hit test asks the window server; where it
 // has no answer (the title row: AppKit's titlebar view does not implement it), the frontmost window
-// containing the point decides, skipping the Dock's click-through full-screen overlay (layer 20) and the
-// menu bar layers (24 and up).
+// containing the point decides, skipping the Dock's windows (by owner: its click-through full-screen
+// overlay sits at layer 20, among ordinary layers) and the menu bar layers (24 and up).
 func receiver(at point: CGPoint) -> (pid: Int32, name: String)? {
     var element: AXUIElement?
     var pid: pid_t = 0
@@ -101,12 +101,7 @@ func restoreCursor(_ cursor: CGPoint) {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { emit(["ok": false, "error": "usage: native-input screen|bounds|click|drag|key ..."]) }
-
-if command == "screen" {
-    guard let main = NSScreen.main ?? NSScreen.screens.first else { emit(["ok": false, "error": "no screen"]) }
-    emit(["ok": true, "visible": describe(topLeft(main.visibleFrame)), "frame": describe(topLeft(main.frame)), "scale": main.backingScaleFactor])
-}
+guard let command = args.first else { emit(["ok": false, "error": "usage: native-input bounds|click|drag|key ..."]) }
 
 guard args.count >= 2, let pid = Int32(args[1]) else { emit(["ok": false, "error": "usage: native-input \(command) <pid> ..."]) }
 guard CGPreflightPostEventAccess() else {
