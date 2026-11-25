@@ -13,6 +13,7 @@ for (const type of ["pointerdown", "mousedown", "mouseup"]) {
 }
 return {
   win, inner: [innerWidth, innerHeight], drag: row.drag,
-  native: [{ action: "drag", x: row.drag.x, y: row.drag.y, dx: -160, dy: 90 }],
+  // Vertical part small: see m1-s3/03-ide-front.js (macOS holds a dragged window's edge at the Dock).
+  native: [{ action: "drag", x: row.drag.x, y: row.drag.y, dx: -160, dy: 20 }],
   pass: win.width === innerWidth && win.height === innerHeight && row.drag.length >= 96,
 };

@@ -35,7 +35,7 @@ describe("DEFAULT_KEYBINDINGS", () => {
 
   it("marks exactly the menu-owned chords as native", () => {
     const native = DEFAULT_KEYBINDINGS.filter((binding) => binding.native).map((binding) => binding.key).sort();
-    expect(native).toEqual(["mod+,", "mod+b", "mod+j", "mod+k", "mod+n", "mod+t", "mod+w", "shift+mod+t"].sort());
+    expect(native).toEqual(["ctrl+cmd+1", "ctrl+cmd+2", "mod+,", "mod+b", "mod+j", "mod+k", "mod+n", "mod+p", "mod+t", "mod+w", "shift+mod+t"].sort());
   });
 });
 

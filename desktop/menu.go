@@ -25,6 +25,9 @@ const (
 	menuCommandPalette       = "palette"
 	menuCommandToggleSidebar = "toggle-sidebar"
 	menuCommandTogglePanel   = "toggle-panel"
+	menuCommandModeAgents    = "mode-agents"
+	menuCommandModeIDE       = "mode-ide"
+	menuCommandQuickOpen     = "quick-open"
 
 	defaultMenuLocale = "zh-CN"
 )
@@ -34,21 +37,28 @@ const (
 // app language.
 type menuLabels struct {
 	file, newThread, newTab, closeTab, reopenTab, settings string
-	view, palette, toggleSidebar, togglePanel              string
+	view, palette, quickOpen, toggleSidebar, togglePanel   string
+	modeAgents, modeIDE                                    string
 }
 
+// The workspace names stay "Agents" and "IDE" in both languages: in Chinese, 智能体 already names the
+// agent configuration page, and the two entries must not be confused (docs/desktop-2.0 RC-CHG-03).
 func menuLabelsFor(locale string) menuLabels {
 	if locale == "en" {
 		return menuLabels{
 			file: "File", newThread: "New Thread", newTab: "New Tab", closeTab: "Close Tab",
 			reopenTab: "Reopen Closed Tab", settings: "Settings…",
-			view: "View", palette: "Command Palette", toggleSidebar: "Toggle Sidebar", togglePanel: "Toggle Panel",
+			view: "View", palette: "Command Palette", quickOpen: "Go to File…",
+			toggleSidebar: "Toggle Sidebar", togglePanel: "Toggle Panel",
+			modeAgents: "Agents View", modeIDE: "IDE View",
 		}
 	}
 	return menuLabels{
 		file: "文件", newThread: "新建对话", newTab: "新建标签页", closeTab: "关闭标签页",
 		reopenTab: "重新打开已关闭的标签页", settings: "设置…",
-		view: "视图", palette: "命令面板", toggleSidebar: "切换侧栏", togglePanel: "切换面板",
+		view: "视图", palette: "命令面板", quickOpen: "转到文件…",
+		toggleSidebar: "切换侧栏", togglePanel: "切换面板",
+		modeAgents: "Agents 视图", modeIDE: "IDE 视图",
 	}
 }
 
@@ -70,7 +80,12 @@ func buildMenu(locale string, emit func(command string)) *menu.Menu {
 	file.AddText(l.settings, keys.CmdOrCtrl(","), command(menuCommandSettings))
 
 	view := menu.NewMenu()
+	view.AddText(l.modeAgents, keys.Combo("1", keys.ControlKey, keys.CmdOrCtrlKey), command(menuCommandModeAgents))
+	view.AddText(l.modeIDE, keys.Combo("2", keys.ControlKey, keys.CmdOrCtrlKey), command(menuCommandModeIDE))
+	view.AddSeparator()
 	view.AddText(l.palette, keys.CmdOrCtrl("k"), command(menuCommandPalette))
+	view.AddText(l.quickOpen, keys.CmdOrCtrl("p"), command(menuCommandQuickOpen))
+	view.AddSeparator()
 	view.AddText(l.toggleSidebar, keys.CmdOrCtrl("b"), command(menuCommandToggleSidebar))
 	view.AddText(l.togglePanel, keys.CmdOrCtrl("j"), command(menuCommandTogglePanel))
 

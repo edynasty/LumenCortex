@@ -1,0 +1,196 @@
+/*
+ * The IDE workspace (docs/desktop-2.0/module-1-shell/DESIGN.md §6): side bar views, editor groups,
+ * editor tabs, editors and the title row's command center. It uses the shell's furniture (the rail,
+ * the sidebar frame, the main sheet) and the Agents side's row metrics: 24px tree rows at --r-sm,
+ * 28px tabs at --r-md, hairlines rather than boxes. Git state is a letter plus a tone, never a tone alone.
+ */
+
+/* —— Side bar: every view the person has opened stays mounted; the others are hidden, not removed —— */
+.ide-sidebar { position: relative; height: 100%; min-width: 0; }
+.ide-sidebar-view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 8px 0 4px; }
+.ide-sidebar-view.is-away { visibility: hidden; pointer-events: none; }
+.ide-sidebar-view:not(.is-away) { animation: fade-in var(--dur-fast) var(--ease-standard); }
+
+.ide-view { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.ide-view-head { display: flex; align-items: center; gap: var(--sp-2); height: 32px; flex: none; padding: 0 0 0 8px; }
+.ide-view-head h2 {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--fg-3); letter-spacing: 0.04em; text-transform: uppercase;
+}
+.ide-view-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.ide-view-note { padding: 6px 8px; font-size: var(--text-xs); line-height: 1.5; color: var(--fg-3); }
+.ide-view-note.is-error { color: var(--bad); }
+
+/* Git tones: the letter carries the meaning; the tone repeats it. */
+.ide-change-letter { flex: none; width: 14px; font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: var(--weight-semibold); text-align: center; }
+.is-modified > .ide-change-letter, .is-modified .ide-tree-name { color: var(--warn); }
+.is-added > .ide-change-letter, .is-untracked > .ide-change-letter, .is-added .ide-tree-name, .is-untracked .ide-tree-name { color: var(--ok); }
+.is-deleted > .ide-change-letter, .is-conflict > .ide-change-letter, .is-conflict .ide-tree-name { color: var(--bad); }
+.is-renamed > .ide-change-letter, .is-renamed .ide-tree-name { color: var(--info); }
+.is-deleted .ide-tree-name, .is-deleted .ide-scm-name { text-decoration: line-through; color: var(--fg-3); }
+.ide-count {
+  flex: none; min-width: 18px; height: 16px; padding: 0 5px; margin-left: auto; border-radius: var(--r-pill);
+  background: var(--surface-control); color: var(--fg-2); font-size: var(--text-3xs); font-weight: var(--weight-medium);
+  line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
+}
+
+/* —— Explorer —— */
+.ide-tree { flex: 1; min-height: 0; overflow: auto; padding: 0 0 12px; scrollbar-gutter: stable; }
+.ide-tree:focus { outline: none; }
+.ide-tree-row {
+  display: flex; align-items: center; gap: 5px; height: 24px; padding-right: 6px; border-radius: var(--r-sm);
+  color: var(--fg-2); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
+}
+.ide-tree-row:hover { background: var(--state-hover); }
+.ide-tree-row.is-active { background: var(--state-selected); color: var(--fg); }
+.ide-tree-row:focus { outline: none; }
+.ide-tree-row:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.ide-tree-chevron { flex: none; width: 12px; color: var(--fg-4); }
+.ide-tree-glyph { flex: none; color: var(--fg-3); }
+.ide-tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ide-tree-dot { flex: none; width: 6px; height: 6px; margin: 0 4px; border-radius: 50%; background: var(--warn); }
+.ide-tree-note { padding-top: 3px; padding-bottom: 3px; font-size: var(--text-xs); color: var(--fg-3); }
+.ide-tree-note.is-error { color: var(--bad); }
+
+/* —— Search —— */
+.ide-search-field { margin: 0 2px 6px; }
+.ide-search-scope {
+  display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 2px 6px; padding: 0 2px 0 8px;
+  border-radius: var(--r-sm); background: var(--accent-soft); color: var(--fg-2); font-size: var(--text-xs);
+}
+.ide-search-scope > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ide-search-results { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; scrollbar-gutter: stable; }
+.ide-search-file-head, .ide-search-match {
+  display: flex; align-items: center; width: 100%; border: none; border-radius: var(--r-sm); background: transparent; text-align: left;
+}
+.ide-search-file-head { gap: 6px; height: 24px; padding: 0 6px 0 4px; color: var(--fg-2); font-size: var(--text-sm); }
+.ide-search-file-head > svg { flex: none; color: var(--fg-4); }
+.ide-search-file-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: var(--weight-medium); }
+.ide-search-file-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); }
+.ide-search-match { gap: 8px; min-height: 22px; padding: 2px 6px 2px 22px; color: var(--fg-2); font-size: var(--text-xs); }
+.ide-search-file-head:hover, .ide-search-match:hover { background: var(--state-hover); }
+.ide-search-line { flex: none; min-width: 22px; color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-3xs); text-align: right; font-variant-numeric: tabular-nums; }
+.ide-search-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--font-mono); font-size: var(--text-2xs); }
+.ide-search-text mark { border-radius: 2px; background: var(--warn-soft); color: var(--fg); box-shadow: inset 0 0 0 0.5px var(--warn); }
+
+/* —— Source Control —— */
+.ide-scm-commit { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 0 2px 8px; }
+/* The app's field (.input) at the side bar's density: two lines, no resize grip in a narrow column. */
+.ide-scm-commit .input { min-height: 52px; padding: 6px 9px; resize: none; font-size: var(--text-sm); }
+.ide-scm-commit .btn { justify-content: center; width: 100%; }
+.ide-scm-list { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; scrollbar-gutter: stable; }
+.ide-scm-section + .ide-scm-section { margin-top: 6px; }
+.ide-scm-section-head {
+  display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px 0 8px;
+  font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--fg-3); letter-spacing: 0.04em; text-transform: uppercase;
+}
+.ide-scm-row { display: flex; align-items: center; gap: 2px; height: 26px; padding-right: 4px; border-radius: var(--r-sm); }
+.ide-scm-row:hover { background: var(--state-hover); }
+.ide-scm-row.is-active { background: var(--state-selected); }
+.ide-scm-open {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 8px;
+  border: none; border-radius: var(--r-sm); background: transparent; color: var(--fg-2); font-size: var(--text-sm); text-align: left;
+}
+.ide-scm-row.is-active .ide-scm-open { color: var(--fg); }
+.ide-scm-name { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ide-scm-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); }
+/* Row actions appear on hover or keyboard focus; the letter never moves. */
+.ide-scm-actions { display: flex; align-items: center; flex: none; opacity: 0; transition: opacity var(--dur-fast); }
+.ide-scm-row:hover .ide-scm-actions, .ide-scm-row:focus-within .ide-scm-actions { opacity: 1; }
+
+/* —— Editor groups —— */
+.ide-editor-area { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.ide-group { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.ide-group + .ide-group { border-left: 1px solid var(--line); }
+.ide-group-body { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+
+/* Editor tabs: the title row's tab language one level down (28px, --r-md, raised active tab). */
+.ide-tabs { display: flex; align-items: center; flex: none; height: var(--page-bar-h); padding: 0 var(--sp-2); border-bottom: 1px solid var(--line); }
+.ide-tabs-list { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
+.ide-tabs-list::-webkit-scrollbar { display: none; }
+.ide-tab {
+  display: flex; align-items: center; gap: 6px; flex: none; max-width: var(--tab-max-w); height: var(--tab-h); padding: 0 3px 0 var(--sp-2);
+  border-radius: var(--r-md); color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.ide-tab:hover { background: var(--state-hover); color: var(--fg-2); }
+.ide-tab.is-active, .ide-tab.is-active:hover {
+  background: var(--surface-content-solid); color: var(--fg); font-weight: var(--weight-medium);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong), var(--shadow-control);
+}
+.ide-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* A preview tab (VS Code): italic until it is kept. */
+.ide-tab.is-preview .ide-tab-title { font-style: italic; }
+.ide-tab-icon { flex: none; color: var(--fg-3); }
+.ide-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ide-tab-close {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--ctl-xs); height: var(--ctl-xs);
+  border-radius: var(--r-xs); color: var(--fg-3); opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+}
+.ide-tab:hover .ide-tab-close, .ide-tab:focus-visible .ide-tab-close, .ide-tab.is-active .ide-tab-close { opacity: 1; }
+.ide-tab-close:hover { background: var(--state-pressed); color: var(--fg); }
+
+/* —— Editors —— */
+.ide-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.ide-editor-head { display: flex; align-items: center; gap: var(--sp-2); flex: none; height: 32px; padding: 0 var(--sp-2) 0 14px; border-bottom: 1px solid var(--line); }
+.ide-crumbs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--fg-3); font-size: var(--text-xs); }
+.ide-crumbs > span { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.ide-crumbs > span.is-leaf { color: var(--fg); font-weight: var(--weight-medium); }
+.ide-crumb-sep { color: var(--fg-4); }
+.ide-crumbs > .ide-crumb-line { margin-left: var(--sp-2); font-variant-numeric: tabular-nums; }
+.ide-editor-scope {
+  flex: none; height: 18px; padding: 0 6px; border-radius: var(--r-xs); background: var(--surface-control);
+  color: var(--fg-2); font-size: var(--text-3xs); font-weight: var(--weight-medium); line-height: 18px;
+}
+.ide-editor-actions { display: flex; align-items: center; gap: var(--sp-1); flex: none; margin-left: auto; }
+.ide-editor > .review-diff-viewer, .ide-editor > .diff-viewer { flex: 1; min-height: 0; }
+
+/* What an editor cannot show yet, and why, with what works now. */
+.ide-blocked {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); flex: 1;
+  padding: var(--sp-8) var(--sp-6); text-align: center;
+}
+.ide-blocked h3 { color: var(--fg); font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.ide-blocked p { max-width: 460px; color: var(--fg-3); font-size: var(--text-sm); line-height: 1.6; }
+.ide-blocked-glyph { color: var(--fg-4); }
+.ide-blocked-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.ide-view .ide-blocked { justify-content: flex-start; padding: var(--sp-6) var(--sp-3); }
+.ide-view .ide-blocked p { font-size: var(--text-xs); }
+
+/* No editor: the IDE's own mark and its starting keys, as VS Code's watermark. */
+.ide-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-4); flex: 1;
+  padding: var(--sp-8) var(--sp-6); color: var(--fg-3); text-align: center;
+}
+.ide-empty-mark { color: var(--fg-4); }
+.ide-empty h3 { color: var(--fg-2); font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.ide-empty p { max-width: 380px; font-size: var(--text-sm); line-height: 1.6; }
+.ide-watermark { display: grid; grid-template-columns: auto auto; align-items: center; gap: var(--sp-2) var(--sp-5); margin: 0; font-size: var(--text-sm); }
+.ide-watermark > div { display: contents; }
+.ide-watermark dt { color: var(--fg-3); text-align: right; }
+.ide-watermark dd { display: flex; margin: 0; }
+
+/* Settings as an IDE editor: the one Settings view moves into this slot (app/settings-host.ts). */
+.ide-settings-slot, .settings-mount { display: flex; flex: 1; min-width: 0; min-height: 0; }
+
+/* —— Title row (IDE): the command center between two drag zones —— */
+.ide-topbar-lead { flex: 1 1 0; min-width: var(--sp-2); height: 100%; }
+.command-center {
+  display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 420px; min-width: 150px; height: var(--ctl-title);
+  padding: 0 5px 0 10px; border: none; border-radius: var(--r-md); background: var(--surface-control);
+  box-shadow: inset 0 0 0 0.5px var(--line); color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.command-center:hover { background: var(--surface-control-hover); color: var(--fg-2); }
+.command-center > svg { flex: none; }
+.command-center-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: var(--weight-medium); }
+.command-center-target { flex: none; color: var(--fg-3); font-size: var(--text-xs); }
+.command-center .kbd { margin-left: auto; }
+@container window (max-width: 879px) { .command-center-target { display: none; } }
+
+@media (prefers-contrast: more) {
+  .ide-tab { color: var(--fg-2); }
+  .ide-tab.is-active, .ide-tab.is-active:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .command-center { box-shadow: inset 0 0 0 1px var(--line-strong); }
+}

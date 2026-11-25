@@ -1,14 +1,15 @@
 /*
  * The IDE workspace's editor groups (docs/desktop-2.0/DESIGN_DECISIONS.md RC-CHG-04): VS Code's model.
  * Each group has its own editors, active editor and most-recently-used order; one preview editor at
- * most per group; an emptied group closes unless it is the last one.
+ * most per group; an emptied group closes unless it is the last one. Closed editors are remembered,
+ * most recent last, so ⇧⌘T can bring them back.
  */
-import { sameRef, samePosition, type Editor, type EditorGroup, type IdeAction, type IdeState, type IdeView, type Position, type ResourceRef } from "./types";
+import { CLOSED_MAX, sameRef, samePosition, type ClosedEditor, type Editor, type EditorGroup, type IdeAction, type IdeState, type IdeView, type Position, type ResourceRef } from "./types";
 
 export const IDE_VIEWS: readonly IdeView[] = ["explorer", "search", "scm", "debug"];
 
 export function initialIde(): IdeState {
-  return { view: "explorer", groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }], activeGroupId: "g1", nextId: 2 };
+  return { view: "explorer", groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }], activeGroupId: "g1", nextId: 2, closed: [] };
 }
 
 export function checkIdeInvariants(ide: IdeState): string[] {
@@ -43,6 +44,7 @@ export function checkIdeInvariants(ide: IdeState): string[] {
     if (!match) errors.push(`IDE-6: malformed id ${id}`);
     else if (Number(match[1]) >= ide.nextId) errors.push(`IDE-6: nextId ${ide.nextId} not above ${id}`);
   }
+  if (ide.closed.length > CLOSED_MAX) errors.push(`IDE-7: closed has ${ide.closed.length} entries`);
   return errors;
 }
 
@@ -62,13 +64,18 @@ export function reduceIde(ide: IdeState, action: IdeAction): IdeState {
     case "ideOpen":
       return open(ide, action.ref, action.preview === true, action.position, action.groupId);
     case "ideActivate":
-      return activate(ide, action.editorId);
+      return activate(ide, action.editorId, action.commit !== false);
     case "ideKeep":
       return keep(ide, action.editorId);
     case "ideClose":
-      return removeEditors(ide, (editor) => editor.id === action.editorId);
-    case "ideDrop":
-      return removeEditors(ide, (editor) => action.match(editor.ref));
+      return removeEditors(ide, (editor) => editor.id === action.editorId, true);
+    case "ideReopen":
+      return reopen(ide);
+    case "ideDrop": {
+      const next = removeEditors(ide, (editor) => action.match(editor.ref), false);
+      const closed = next.closed.filter((entry) => !action.match(entry.ref));
+      return closed.length === next.closed.length ? next : { ...next, closed };
+    }
   }
 }
 
@@ -118,9 +125,14 @@ function open(ide: IdeState, ref: ResourceRef, preview: boolean, position: Posit
   return { ...replaceGroup(ide, next), activeGroupId: group.id, nextId: ide.nextId + 1 };
 }
 
-function activate(ide: IdeState, editorId: string): IdeState {
+/** `commit: false` shows the editor without reordering the group's MRU (a Control+Tab cycle in progress). */
+function activate(ide: IdeState, editorId: string, commit: boolean): IdeState {
   const group = groupOf(ide, editorId);
   if (!group) return ide;
+  if (!commit) {
+    if (group.activeEditorId === editorId && ide.activeGroupId === group.id) return ide;
+    return { ...replaceGroup(ide, { ...group, activeEditorId: editorId }), activeGroupId: group.id };
+  }
   if (group.activeEditorId === editorId && group.mru[0] === editorId && ide.activeGroupId === group.id) return ide;
   return { ...replaceGroup(ide, focus(group, editorId)), activeGroupId: group.id };
 }
@@ -132,12 +144,20 @@ function keep(ide: IdeState, editorId: string): IdeState {
   return replaceGroup(ide, { ...group, editors: group.editors.map((candidate) => (candidate.id === editorId ? { ...candidate, preview: false } : candidate)) });
 }
 
-/** The one place editors leave. A group's active editor falls back to its most recently used survivor. */
-function removeEditors(ide: IdeState, remove: (editor: Editor) => boolean): IdeState {
+/**
+ * The one place editors leave. A group's active editor falls back to its most recently used survivor.
+ * `record` remembers the removed editors for ideReopen.
+ */
+function removeEditors(ide: IdeState, remove: (editor: Editor) => boolean, record: boolean): IdeState {
+  const removed: ClosedEditor[] = [];
   let changed = false;
   const groups: EditorGroup[] = [];
   for (const group of ide.groups) {
-    const editors = group.editors.filter((editor) => !remove(editor));
+    const editors = group.editors.filter((editor) => {
+      if (!remove(editor)) return true;
+      removed.push({ ref: { ...editor.ref }, position: { ...editor.position } });
+      return false;
+    });
     if (editors.length === group.editors.length) {
       groups.push(group);
       continue;
@@ -157,5 +177,17 @@ function removeEditors(ide: IdeState, remove: (editor: Editor) => boolean): IdeS
     const before = ide.groups.slice(0, index).reverse().find((group) => kept.some((survivor) => survivor.id === group.id));
     activeGroupId = before?.id ?? kept[0].id;
   }
-  return { ...ide, groups: kept, activeGroupId };
+  const closed = record ? [...ide.closed, ...removed].slice(-CLOSED_MAX) : ide.closed;
+  return { ...ide, groups: kept, activeGroupId, closed };
+}
+
+/** Pops closed editors until one is not open anywhere, and opens that one; open duplicates are discarded. */
+function reopen(ide: IdeState): IdeState {
+  const closed = [...ide.closed];
+  for (let entry = closed.pop(); entry !== undefined; entry = closed.pop()) {
+    const { ref } = entry;
+    if (ide.groups.some((group) => group.editors.some((editor) => sameRef(editor.ref, ref)))) continue;
+    return open({ ...ide, closed }, ref, false, entry.position, undefined);
+  }
+  return ide.closed.length === 0 ? ide : { ...ide, closed };
 }

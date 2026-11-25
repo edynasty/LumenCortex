@@ -3,8 +3,8 @@
  * titlebar_darwin.go); below it the global rail, the contextual sidebar, the main pane and the
  * inspector sit side by side.
  *
- *   ┌ title row: (traffic lights) [sidebar] [lead: mode · back/forward] │ tabs   ⟨drag⟩  [actions] ┐
- *   │ rail │ sidebar (resizable)                                        │ main pane │ inspector     │
+ *   ┌ title row: (traffic lights) [sidebar] [mode] [lead: back/forward] │ tabs   ⟨drag⟩  [actions] ┐
+ *   │ rail │ sidebar (resizable)                                          │ main pane │ inspector   │
  *
  * While the sidebar is docked the lead is as wide as rail + sidebar, so the tabs start over the main
  * pane. Collapse is an animated width change of registered custom properties (shell.css), so the
@@ -37,8 +37,20 @@ type Props = {
   labels: AppCopy;
   layout: LayoutPreference;
   onLayoutChange: (layout: LayoutPreference) => void;
-  rail: ReactNode;
-  sidebar: ReactNode;
+  /**
+   * Whose layout `layout` is (the workspace in front). When it changes, the sidebar and inspector take
+   * their new widths at once: a workspace switch is not a resize (docs/desktop-2.0/LC_DESKTOP_MOTION_SPEC.md §3.2).
+   */
+  layoutScope?: string;
+  /** The activity rail; a function gets whether the sidebar is showing (its views mark themselves only then). */
+  rail: ReactNode | ((sidebarOpen: boolean) => ReactNode);
+  /** The sidebar's content; a function gets whether the sidebar is showing. */
+  sidebar: ReactNode | ((sidebarOpen: boolean) => ReactNode);
+  /**
+   * Bumped to show a hidden sidebar (unfold the docked one, or open the drawer). Handled after the
+   * render it arrives with, so it acts on the layout of the workspace that asked.
+   */
+  sidebarRevealRequest?: number;
   /** Present when the page has an inspector; the toolbar toggle and ⌘I only exist then. */
   inspector?: ReactNode;
   inspectorOpen: boolean;
@@ -54,10 +66,13 @@ type Props = {
   onBottomOpenChange: (open: boolean) => void;
   bottomLabel: string;
   resizeBottomLabel: string;
-  /** Shown in the toolbar lead while the sidebar (and its New thread row) is hidden. */
-  onNewThread?: () => void;
-  /** The rest of the title row's lead after the sidebar controls: the mode switch, Back and Forward. */
-  lead?: ReactNode;
+  /**
+   * The workspace switch, right after the sidebar toggle (DESIGN_DECISIONS.md RC-CHG-03). The lead holds
+   * window-scope controls only, so with the sidebar docked it fits over the rail and even the narrowest
+   * sidebar, and the workspace's own row (`toolbar`) starts at the main pane's edge. New thread is the
+   * "+" after the tabs at every width, not a lead button too (LC-D11).
+   */
+  modeSwitch?: (size: ShellSize) => ReactNode;
   toolbar: (size: ShellSize, tabs?: ReactNode) => ReactNode;
   children: ReactNode;
   /** Settings sheet, palette and dialogs: inside the window so the window container sizes them. */
@@ -68,7 +83,7 @@ type Props = {
   tabs?: ReactNode;
   /** The page bar of a thread page, above its content; nothing for other tabs. */
   pageBar?: (size: ShellSize) => ReactNode;
-  /** Id of the tab the page belongs to; names the tab panel. */
+  /** Id of the tab the page belongs to; names the tab panel. Without one the content is not a tab panel. */
   panelLabelledBy?: string;
   /** The settings host is the visible page; the route content stays mounted, hidden. */
   overlayPage?: boolean;
@@ -93,8 +108,10 @@ export function AppShell({
   labels,
   layout,
   onLayoutChange,
+  layoutScope = "",
   rail,
   sidebar,
+  sidebarRevealRequest = 0,
   inspector,
   inspectorOpen: inspectorRequested,
   onInspectorOpenChange,
@@ -105,8 +122,7 @@ export function AppShell({
   onBottomOpenChange,
   bottomLabel,
   resizeBottomLabel,
-  onNewThread,
-  lead,
+  modeSwitch,
   toolbar,
   children,
   overlays,
@@ -120,6 +136,16 @@ export function AppShell({
   const [ref, width] = useWindowWidth();
   const [resizing, setResizing] = useState(false);
   const [resizingRow, setResizingRow] = useState(false);
+  // One commit with transitions off when the layout's owner changes: styles are flushed while the class
+  // is on, so the slots take their new widths without a transition, then the class goes. Removing it
+  // changes no width, so nothing animates afterwards either.
+  const [snapScope, setSnapScope] = useState(layoutScope);
+  const snapping = snapScope !== layoutScope;
+  useLayoutEffect(() => {
+    if (!snapping) return;
+    if (ref.current) getComputedStyle(ref.current).getPropertyValue("--sidebar-current");
+    setSnapScope(layoutScope);
+  }, [snapping, layoutScope]);
 
   const compact = width < COMPACT_MAX;
   const size: ShellSize = { compact, narrow: width < NARROW_MAX };
@@ -150,6 +176,17 @@ export function AppShell({
     if (sidebarDocks) onLayoutChange({ ...layout, sidebarCollapsed: !layout.sidebarCollapsed });
     else onSidebarDrawerOpenChange(!sidebarDrawerOpen);
   };
+  // Only a new request acts: the value it arrives with on mount, or after a remount, is not one.
+  const revealSeen = useRef(sidebarRevealRequest);
+  useEffect(() => {
+    if (revealSeen.current === sidebarRevealRequest) return;
+    revealSeen.current = sidebarRevealRequest;
+    if (sidebarDocks) {
+      if (layout.sidebarCollapsed) onLayoutChange({ ...layout, sidebarCollapsed: false });
+    } else if (!sidebarDrawerOpen) {
+      onSidebarDrawerOpenChange(true);
+    }
+  }, [sidebarRevealRequest]);
 
   const toggleInspector = () => {
     if (inspector) onInspectorOpenChange(!inspectorOpen);
@@ -182,7 +219,10 @@ export function AppShell({
     compact ? "is-compact" : "",
     resizing ? "is-resizing" : "",
     resizingRow ? "is-resizing-row" : "",
+    snapping ? "is-snapping" : "",
   ].filter(Boolean).join(" ");
+  const railNode = typeof rail === "function" ? rail(sidebarOpen) : rail;
+  const sidebarNode = typeof sidebar === "function" ? sidebar(sidebarOpen) : sidebar;
 
   return (
     <div ref={ref} className={classes} style={style}>
@@ -195,19 +235,16 @@ export function AppShell({
             aria-keyshortcuts="Meta+B Control+B"
             onClick={toggleSidebar}
           />
-          {!sidebarInline && onNewThread && (
-            <IconButton icon={<Icon name="newThread" />} label={`${labels.newTask} ⌘N`} onClick={onNewThread} />
-          )}
-          {lead}
+          {modeSwitch?.(size)}
         </div>
         {toolbar(size, tabs)}
       </header>
 
       <div className="window-body">
-        {!compact && rail}
+        {!compact && railNode}
         {sidebarDocks && (
           <div className="sidebar-slot" aria-hidden={!sidebarInline}>
-            <div className="sidebar-frame">{sidebar}</div>
+            <div className="sidebar-frame">{sidebarNode}</div>
             {sidebarInline && (
               <ResizeHandle
                 side="end"
@@ -228,7 +265,7 @@ export function AppShell({
           <div className="work-top">
             <main className="sheet main-pane">
               {pageBar?.(size)}
-              <div className="main-content" id="workbench-panel" role="tabpanel" aria-labelledby={panelLabelledBy}>
+              <div className="main-content" id="workbench-panel" role={panelLabelledBy ? "tabpanel" : undefined} aria-labelledby={panelLabelledBy}>
                 <div id="workbench-settings-host" className="settings-host" hidden={!overlayPage} />
                 <div className="route-content" hidden={overlayPage}>{children}</div>
               </div>
@@ -279,8 +316,8 @@ export function AppShell({
           closeLabel={labels.close}
           onOpenChange={onSidebarDrawerOpenChange}
         >
-          {compact && rail}
-          {sidebar}
+          {compact && railNode}
+          {sidebarNode}
         </Drawer>
         <Drawer
           open={!inspectorDocks && inspectorOpen}

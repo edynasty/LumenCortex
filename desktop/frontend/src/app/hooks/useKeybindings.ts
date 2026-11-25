@@ -2,7 +2,9 @@ import { useEffect, useRef } from "react";
 import { nativeMenuInstalled } from "../../lib/native-menu";
 import { DEFAULT_KEYBINDINGS, type CommandId } from "../../workbench/commands/default-keybindings";
 import { eventChord, resolveKeybinding, type KeyContext } from "../../workbench/commands/keymap";
+import { ideCycleOrder } from "../../workbench/ide/ide-commands";
 import { workbench } from "../../workbench/store/store";
+import type { WorkbenchMode } from "../../workbench/store/types";
 
 /**
  * Whether a modal layer is open. Closed layers stay in the DOM (a hidden Settings sheet, a Dialog or
@@ -30,12 +32,14 @@ export function keyContext(hasProject: boolean, inspectorAvailable: boolean, doc
   };
 }
 
-type CycleState = { order: string[]; index: number } | null;
+/** A Control+Tab cycle in progress: over the Agents tabs or the IDE's active editor group. */
+type CycleState = { mode: WorkbenchMode; order: string[]; index: number } | null;
 
 /**
  * The one keydown listener for app shortcuts. It runs in the capture phase so it sees ⌃` before xterm
- * does, and resolves the chord against the keymap table. Control+Tab cycles tabs by recent use: the
- * cycle commits when Control is released.
+ * does, and resolves the chord against the keymap table. Control+Tab cycles by recent use (the Agents
+ * tabs, or in the IDE the active group's editors, as VS Code does): the cycle commits when Control is
+ * released.
  */
 export function useKeybindings(input: {
   context: () => KeyContext;
@@ -46,19 +50,25 @@ export function useKeybindings(input: {
 
   useEffect(() => {
     let cycle: CycleState = null;
+    const show = (mode: WorkbenchMode, id: string, commit: boolean) => workbench.dispatch(mode === "ide"
+      ? { type: "ideActivate", editorId: id, commit }
+      : { type: "activate", tabId: id, commit });
     const commitCycle = () => {
       if (!cycle) return;
-      const tabId = cycle.order[cycle.index];
+      const { mode, order, index } = cycle;
       cycle = null;
-      workbench.dispatch({ type: "activate", tabId, commit: true });
+      show(mode, order[index], true);
     };
     const stepCycle = (command: "workbench.tab.nextRecent" | "workbench.tab.previousRecent") => {
-      const { tabs, mru } = workbench.getState().agents;
-      if (tabs.length < 2) return false;
+      const state = workbench.getState();
+      // A switch of workspace mid-cycle ends the old cycle where it stood.
+      if (cycle && cycle.mode !== state.mode) commitCycle();
+      const order = state.mode === "ide" ? ideCycleOrder(state.ide) : state.agents.mru;
+      if (order.length < 2) return false;
       const step = command === "workbench.tab.nextRecent" ? 1 : -1;
-      if (!cycle) cycle = { order: [...mru], index: step === 1 ? 1 : mru.length - 1 };
+      if (!cycle) cycle = { mode: state.mode, order: [...order], index: step === 1 ? 1 : order.length - 1 };
       else cycle.index = (cycle.index + step + cycle.order.length) % cycle.order.length;
-      workbench.dispatch({ type: "activate", tabId: cycle.order[cycle.index], commit: false });
+      show(cycle.mode, cycle.order[cycle.index], false);
       return true;
     };
 

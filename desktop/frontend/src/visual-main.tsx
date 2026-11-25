@@ -21,9 +21,13 @@ for (const [key, value] of kept) localStorage.setItem(key, value);
 localStorage.setItem("lcx-locale", params.get("locale") === "en" ? "en" : "zh-CN");
 const theme = params.get("theme");
 if (theme === "light" || theme === "dark") localStorage.setItem("lcx-theme", theme);
-if (params.get("sidebar") === "collapsed") localStorage.setItem("lcx-layout", JSON.stringify({ collapsed: true }));
-// The Archive entry is reported missing by the stub, so the greyed recent row is visible.
-localStorage.setItem("lcx-recent-projects", JSON.stringify(["/Users/demo/Projects/lumencortex", "/Users/demo/Projects/runtime", "/Users/demo/Archive/old-prototype", "/Users/demo/Projects/payments-api"]));
+if (params.get("sidebar") === "collapsed") localStorage.setItem("lcx-layout", JSON.stringify({ sidebarCollapsed: true }));
+// The Archive entry is reported missing by the stub, so the greyed recent row is visible. With
+// ?project=none it comes first: the project last worked in has been removed, so the app's launch
+// reopen fails quietly and the welcome screen stays, as it does in the real app.
+const recent = ["/Users/demo/Projects/lumencortex", "/Users/demo/Projects/runtime", "/Users/demo/Archive/old-prototype", "/Users/demo/Projects/payments-api"];
+const gone = recent.filter((path) => path.includes("/Archive/"));
+localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project") === "none" ? [...gone, ...recent.filter((path) => !gone.includes(path))] : recent));
 const app = visualApp(params.get("project") !== "none");
 // ?menu=native pretends the macOS menu bar is installed: the webview's own ⌘K ⌘, ⌘N ⌘B stand down.
 if (params.get("menu") === "native") app.SetMenuLocale = async () => true;

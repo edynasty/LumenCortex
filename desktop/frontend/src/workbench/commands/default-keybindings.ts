@@ -25,6 +25,13 @@ export type CommandId =
   | "workbench.view.toggleSidebar"
   | "workbench.view.toggleAuxiliary"
   | "workbench.view.togglePanel"
+  | "workbench.mode.agents"
+  | "workbench.mode.ide"
+  | "ide.quickOpen"
+  | "ide.view.explorer"
+  | "ide.view.search"
+  | "ide.view.scm"
+  | "ide.view.debug"
   // Run from menus only; no default key.
   | "workbench.tab.closeOthers"
   | "workbench.tab.closeToRight"
@@ -59,6 +66,15 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   { key: "mod+i", command: "workbench.view.toggleAuxiliary", when: "inspectorAvailable" },
   { key: "mod+j", command: "workbench.view.togglePanel", when: "hasProject", native: true, inTerminal: true },
   { key: "ctrl+`", command: "workbench.view.togglePanel", when: "hasProject", inTerminal: true },
+  // The two workspaces (DESIGN_DECISIONS.md LC-D05: ⌘E already means "use selection for find").
+  { key: "ctrl+cmd+1", command: "workbench.mode.agents", when: "hasProject", native: true, inTerminal: true },
+  { key: "ctrl+cmd+2", command: "workbench.mode.ide", when: "hasProject", native: true, inTerminal: true },
+  // VS Code's keys for the IDE's views and quick open; each brings the IDE to the front.
+  { key: "mod+p", command: "ide.quickOpen", when: "hasProject", native: true, inTerminal: true },
+  { key: "shift+mod+e", command: "ide.view.explorer", when: "hasProject" },
+  { key: "shift+mod+f", command: "ide.view.search", when: "hasProject" },
+  { key: "ctrl+shift+g", command: "ide.view.scm", when: "hasProject" },
+  { key: "shift+mod+d", command: "ide.view.debug", when: "hasProject" },
 ];
 
 export function keysFor(command: CommandId, bindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): string[] {

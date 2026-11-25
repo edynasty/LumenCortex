@@ -61,6 +61,9 @@ export type EditorGroup = {
   mru: string[];
 };
 
+/** A closed editor, enough to reopen it where it was looking. */
+export type ClosedEditor = { ref: ResourceRef; position: Position };
+
 /** The IDE workspace: its side bar view and its editor groups. File tabs live here, not in the title row. */
 export type IdeState = {
   view: IdeView;
@@ -69,6 +72,8 @@ export type IdeState = {
   activeGroupId: string;
   /** Source of editor and group ids ("e1", "g1", …). */
   nextId: number;
+  /** Recently closed editors, most recent last; at most CLOSED_MAX. */
+  closed: ClosedEditor[];
 };
 
 /**
@@ -111,11 +116,15 @@ export type IdeAction =
    * defaults to false; a permanent open makes an existing preview editor permanent.
    */
   | { type: "ideOpen"; ref: ResourceRef; preview?: boolean; position?: Position; groupId?: string }
-  | { type: "ideActivate"; editorId: string }
+  /** `commit: false` (a Control+Tab cycle in progress) leaves the group's most-recently-used order alone. */
+  | { type: "ideActivate"; editorId: string; commit?: boolean }
   /** Makes a preview editor permanent. */
   | { type: "ideKeep"; editorId: string }
+  /** Closes an editor; it can come back with ideReopen. */
   | { type: "ideClose"; editorId: string }
-  /** Removes matching editors (a deleted file, a gone session) without asking. */
+  /** Reopens the editor closed last that is not open anywhere, in the active group, as a permanent editor. */
+  | { type: "ideReopen" }
+  /** Removes matching editors (a deleted file, a gone session) without asking; they cannot be reopened. */
   | { type: "ideDrop"; match: (ref: ResourceRef) => boolean };
 
 export type WorkbenchAction =

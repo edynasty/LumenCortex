@@ -5,7 +5,7 @@ import { coreErrorKey } from "../../lib/core-errors";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import type { ThemePreference } from "../../lib/theme";
 import type { AgentConcurrency, ConfigState, Health } from "../../types";
-import { AppIcon, BrandMark, LumenIndicator } from "../brand/A1Mark";
+import { AppIcon, BrandMark } from "../brand/A1Mark";
 import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
@@ -255,7 +255,7 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
         <div className="icon-specimens">
           <figure><AppIcon size={128} /><figcaption>128</figcaption></figure>
           <figure className="small"><AppIcon size={64} /><AppIcon size={32} /><AppIcon size={16} /><figcaption>64 · 32 · 16</figcaption></figure>
-          <figure className="small mark"><BrandMark size={48} variant="glass" /><BrandMark size={20} /><LumenIndicator size={20} /><figcaption>glass · flat · running</figcaption></figure>
+          <figure className="small mark"><BrandMark size={48} variant="glass" /><BrandMark size={20} /><figcaption>glass · flat</figcaption></figure>
         </div>
       </section>
     </div>

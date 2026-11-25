@@ -1,22 +1,22 @@
 import { useRef, type FormEvent, type Ref } from "react";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import type { OmpImportSheet } from "./hooks/useWorkspaceController";
-import type { RuntimeState, SidebarGroup } from "../components/sidebar/Sidebar";
+import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
-import { sessionRuntime } from "../lib/session-runtime";
+import { useIdeController } from "./hooks/useIdeController";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
 import type { ThemePreference } from "../lib/theme";
 import type {
-  AgentEffort, AgentPolicy, ConfigState, Delegation, Health, LSPDiagnostic, LSPStatus, Message,
-  RuntimeEvent, RuntimeKind, Session, SessionCheckpoint, SessionRuntime,
-  SubagentNode, WorkflowSummary,
+  AgentEffort, AgentPolicy, ConfigState, Delegation, Health, LSPDiagnostic, LSPStatus, Message, RuntimeEvent,
+  RuntimeKind, Session, SessionCheckpoint, SessionRuntime, SubagentNode, WorkflowSummary,
 } from "../types";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { ConfiguredModelOption, ModelPickerOption } from "./model-selection";
 import { agentName } from "./agent-catalog";
 import { WorkspaceChrome } from "./WorkspaceChrome";
+import { AgentsInspector } from "./AgentsInspector";
 import { WorkspaceLayers } from "./WorkspaceLayers";
 import { WorkspaceRouteContent } from "./WorkspaceRouteContent";
 import { useWorkspacePages } from "./useWorkspacePages";
@@ -43,7 +43,6 @@ type Props = {
   missingProjects: string[];
   onRemoveRecentProject: (path: string) => void;
   selectedSessionId: string;
-  runtimeState: RuntimeState;
   health?: Health;
   pressure: number;
   layout: LayoutPreference;
@@ -148,7 +147,8 @@ export function WorkspaceView(props: Props) {
 
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
-  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, shell });
+  const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
+  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, shell, ide });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages({
     ...props,
@@ -160,6 +160,8 @@ export function WorkspaceView(props: Props) {
   const overlays = (
     <WorkspaceLayers
       route={route}
+      workbenchState={props.workbenchState}
+      quickOpen={ide.quickOpen}
       projectSwitch={props.projectSwitch}
       settings={settings}
       paletteOpen={props.paletteOpen}
@@ -203,7 +205,6 @@ export function WorkspaceView(props: Props) {
         missingProjects={props.missingProjects}
         onRemoveRecentProject={props.onRemoveRecentProject}
         busy={props.busy}
-        online={props.runtimeState !== "offline"}
         onPickWorkspace={props.onPickWorkspace}
         onOpenWorkspace={props.onOpenWorkspace}
         overlays={overlays}
@@ -211,10 +212,10 @@ export function WorkspaceView(props: Props) {
     );
   }
 
-
   return (
     <WorkspaceChrome
       shell={shell}
+      ide={ide}
       pageSidebar={page.sidebar}
       route={route}
       current={current}
@@ -229,32 +230,20 @@ export function WorkspaceView(props: Props) {
       onRemoveRecentProject={props.onRemoveRecentProject}
       selectedSessionId={props.selectedSessionId}
       plugins={plugins.catalog?.plugins ?? []}
-      health={props.health}
-      pressure={props.pressure}
       layout={props.layout}
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       inspectorOpen={props.inspectorOpen}
-      inspectorTab={props.inspectorTab}
+      inspector={(
+        <AgentsInspector
+          {...props}
+          agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
+          configKey={props.config.globalDigest}
+          onOpenProviders={() => openSettings("models")}
+        />
+      )}
       settingsOpen={props.workspace ? route.kind === "settings" : settings.open}
-      events={props.events}
-      modelRef={props.modelRef}
-      configuredModels={props.configuredModels}
-      policy={props.policy}
-      agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
-      maxSteps={props.maxSteps}
-      command={props.command}
-      lspCommand={props.lspCommand}
-      lspArgs={props.lspArgs}
-      lspLanguage={props.lspLanguage}
-      lspStatus={props.lspStatus}
-      lspDiagnosticPath={props.lspDiagnosticPath}
-      lspDiagnostics={props.lspDiagnostics}
-      subagents={props.subagents}
-      checkpoints={props.checkpoints}
       running={props.running}
       busy={props.busy}
-      configKey={props.config.globalDigest}
-      trusting={props.trusting}
       overlays={overlays}
       onSetRoute={props.onSetRoute}
       onNavigate={navigate}
@@ -263,9 +252,7 @@ export function WorkspaceView(props: Props) {
       onLayoutChange={props.onLayoutChange}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onInspectorOpenChange={props.onInspectorOpenChange}
-      onInspectorTabChange={props.onInspectorTabChange}
       onOpenSettings={() => openSettings()}
-      onOpenProviders={() => openSettings("models")}
       onOpenPalette={() => props.onPaletteOpenChange(true)}
       onNewTask={props.onNewTask}
       onOpenImport={(sourceId) => props.ompImport.openFor(sourceId)}
@@ -275,20 +262,6 @@ export function WorkspaceView(props: Props) {
       onPinSession={props.onPinSession}
       onArchiveSession={props.onArchiveSession}
       onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId })}
-      onModelChange={props.onModelChange}
-      onPolicyChange={props.onPolicyChange}
-      onMaxStepsChange={props.onMaxStepsChange}
-      onCommandChange={props.onCommandChange}
-      onLSPCommandChange={props.onLSPCommandChange}
-      onLSPArgsChange={props.onLSPArgsChange}
-      onLSPLanguageChange={props.onLSPLanguageChange}
-      onLSPDiagnosticPathChange={props.onLSPDiagnosticPathChange}
-      onRefreshLSPDiagnostics={props.onRefreshLSPDiagnostics}
-      onStartLSP={props.onStartLSP}
-      onStopLSP={props.onStopLSP}
-      onOpenSubagent={props.onOpenSubagent}
-      onRunShell={props.onRunShell}
-      onTrustWorkspace={props.onTrustWorkspace}
       onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id })}
       onCancelAgent={props.onCancelAgent}
       onStartAgent={props.onStartAgent}

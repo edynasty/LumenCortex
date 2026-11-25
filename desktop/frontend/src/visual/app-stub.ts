@@ -14,7 +14,9 @@ import {
   visualImportSources,
   visualOMPPreview,
   visualOMPSessions,
+  visualFindFiles,
   visualPlugins,
+  visualSearchText,
   workspace,
 } from "./fixture-data";
 import { taskSession, taskThreadMessages, visualTaskList, visualTaskTree } from "./task-fixture";
@@ -189,6 +191,8 @@ const gateSummary: WorkflowSummary = {
   facts: {},
 };
 
+// The project checkout's status. Staging moves a file between git's index and worktree columns, so a
+// view that re-reads the status after an action (the IDE's Source Control) sees what git would report.
 const mainStatus: GitStatus = {
   files: [
     { path: "docs/architecture.md", index: "M", worktree: " " },
@@ -196,6 +200,14 @@ const mainStatus: GitStatus = {
     { path: "notes/release-checklist.md", index: "?", worktree: "?" },
   ],
 };
+
+function setStaged(path: string, staged: boolean) {
+  mainStatus.files = mainStatus.files.map((file) => {
+    if (file.path !== path) return file;
+    if (staged) return file.worktree === "?" ? { ...file, index: "A", worktree: " " } : file.worktree === " " ? file : { ...file, index: file.worktree, worktree: " " };
+    return file.index === "A" ? { ...file, index: "?", worktree: "?" } : file.index === " " ? file : { ...file, index: " ", worktree: file.index };
+  });
+}
 
 function runtimeOf(sessionId: string): SessionRuntime {
   if (sessionId === session.id) return runtime;
@@ -245,8 +257,10 @@ export function visualApp(projectOpen: boolean): AppAPI {
     PickWorkspace: async () => { open = true; return state(open); },
     // A recent entry under a removed folder is reported missing, so the greyed row can be seen.
     MissingDirectories: async (paths) => paths.filter((path) => path.includes("/Archive/")),
-    // Counted so a test can see whether a project switch was performed or cancelled.
-    OpenWorkspace: async () => {
+    // Counted so a test can see whether a project switch was performed or cancelled. A folder that
+    // is gone fails to open, as Go's OpenWorkspace does.
+    OpenWorkspace: async (path) => {
+      if (path.includes("/Archive/")) throw new Error(`open workspace: ${path}: no such file or directory`);
       open = true;
       const w = window as unknown as { __lcxOpenWorkspaceCalls?: number };
       w.__lcxOpenWorkspaceCalls = (w.__lcxOpenWorkspaceCalls ?? 0) + 1;
@@ -318,15 +332,22 @@ export function visualApp(projectOpen: boolean): AppAPI {
         return { id: note.id, by: note.by, text: note.text, cites, stale: cites.some((cite) => cite.stale) };
       });
     },
-    SearchText: async () => ({ matches: [], truncated: false, engine: "visual" }),
-    FindFiles: async () => ({ paths: [], truncated: false }),
-    GitStatus: async () => mainStatus,
+    SearchText: async (query, path, limit) => visualSearchText(query, path, limit),
+    FindFiles: async (pattern, path, limit) => visualFindFiles(pattern, path, limit),
+    // A fresh object per answer, as the bridge's JSON decoding gives the app.
+    GitStatus: async () => ({ files: mainStatus.files }),
     GitDiff: async (path, staged) => {
       const content = `diff --git a/${path} b/${path}\n@@ -1,3 +1,3 @@\n-old line\n+new line\n context\n`;
       return { path, content, bytes: content.length, truncated: false, staged };
     },
-    GitStage: async () => ok("Staged"),
-    GitUnstage: async () => ok("Unstaged"),
+    GitStage: async (path) => {
+      setStaged(path, true);
+      return ok("Staged");
+    },
+    GitUnstage: async (path) => {
+      setStaged(path, false);
+      return ok("Unstaged");
+    },
     GitRevert: async () => ok("Reverted"),
     GitCommit: async () => ok("[main 1a2b3c4] Update docs"),
     GitPush: async () => ok("Everything up-to-date"),

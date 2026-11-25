@@ -4,7 +4,8 @@ import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 
 export type ContextMenuItem =
-  | { kind?: "item"; id: string; label: string; icon?: IconName; keys?: string; danger?: boolean; disabled?: boolean; checked?: boolean; run: () => void }
+  // `checked` makes the item one choice of several (menuitemradio); with `toggle` it is an on/off item of its own (menuitemcheckbox).
+  | { kind?: "item"; id: string; label: string; icon?: IconName; keys?: string; danger?: boolean; disabled?: boolean; checked?: boolean; toggle?: boolean; run: () => void }
   | { kind: "separator" };
 
 type Props = {
@@ -15,7 +16,7 @@ type Props = {
   onClose: () => void;
 };
 
-const ENABLED_ITEM = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
+const ENABLED_ITEM = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
 
 /**
  * A menu at a point in the viewport (a right-click, or a key on an element). It closes at once when
@@ -124,7 +125,7 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
         <button
           key={item.id}
           type="button"
-          role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+          role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
           aria-checked={item.checked}
           disabled={item.disabled}
           className={`menu-item ${item.danger ? "is-danger" : ""}`}

@@ -11,7 +11,6 @@ type Props = {
   missingProjects: string[];
   onRemoveRecentProject: (path: string) => void;
   busy: boolean;
-  online: boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
 };
@@ -20,7 +19,7 @@ function basename(path: string) {
   return path.replace(/\\/g, "/").split("/").filter(Boolean).pop() || path;
 }
 
-export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecentProject, busy, online, onPickWorkspace, onOpenWorkspace }: Props) {
+export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecentProject, busy, onPickWorkspace, onOpenWorkspace }: Props) {
   return (
     <div className="welcome">
       <div className="welcome-card">
@@ -62,10 +61,6 @@ export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecen
             })}
           </div>
         )}
-        <p className="welcome-foot">
-          <span className={`core-dot ${online ? "" : "is-ready"}`} aria-hidden />
-          {labels.welcomeCore}
-        </p>
       </div>
     </div>
   );

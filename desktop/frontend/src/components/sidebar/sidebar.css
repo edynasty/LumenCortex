@@ -13,8 +13,6 @@
 .thread-row-popover { top: 34px; width: 200px; min-width: 0; }
 .group-attention .section-label { color: var(--warn); }
 
-.core-dot.is-ready { background: var(--fg-4); box-shadow: 0 0 0 3px var(--surface-control); }
-
 /* — Project switcher menu: portaled to the body (ProjectMenu), so the sidebar cannot clip it.
      Width follows content (never the trigger); names wrap, paths middle-ellipsize with the
      full text in the item's hover tooltip. — */

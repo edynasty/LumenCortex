@@ -12,8 +12,11 @@ type Props = {
   workspace: string;
   workspaceOpen: boolean;
   // The bottom panel stays mounted while it is hidden, so a running command survives closing it;
-  // it is refitted and focused when it is shown again.
+  // it is refitted when it is shown again.
   visible: boolean;
+  /** Bumped when the person opens the panel: the terminal takes the keyboard. A workspace switch that
+   *  reveals an already open panel does not bump it, so it does not steal focus. */
+  focusRequest: number;
   /** Hides the panel; the shell keeps running. */
   onClose: () => void;
   labels: AppCopy;
@@ -47,7 +50,7 @@ function decodeBase64(value: string): Uint8Array {
 
 // TerminalPanel is a real login shell in the workspace, drawn by xterm (terminal.go on the Go
 // side). One shell per workspace; "new terminal" restarts it; unmount closes it.
-export default function TerminalPanel({ workspace, workspaceOpen, visible, onClose, labels }: Props) {
+export default function TerminalPanel({ workspace, workspaceOpen, visible, focusRequest, onClose, labels }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -180,11 +183,14 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, onClo
     const host = hostRef.current;
     if (!host) return;
     fit();
-    terminalRef.current?.focus();
     const observer = new ResizeObserver(() => fit());
     observer.observe(host);
     return () => observer.disconnect();
   }, [visible, fit]);
+
+  useEffect(() => {
+    if (focusRequest > 0 && visible) terminalRef.current?.focus();
+  }, [focusRequest]);
 
   if (!workspaceOpen) {
     return <p className="tp-pane-muted files-note">{labels.terminalNoWorkspace}</p>;

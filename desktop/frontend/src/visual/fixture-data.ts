@@ -10,8 +10,11 @@ import type {
   CredentialStatus,
   DirListing,
   EffectivePrompt,
+  FileResult,
   ProviderCatalog,
   RuntimeEvent,
+  SearchMatch,
+  SearchResult,
   Session,
   SessionCheckpoint,
   SessionRuntime,
@@ -611,6 +614,60 @@ const visualDirs: Record<string, DirListing> = {
 /** The visual harness's Core listing: the fixture tree, an empty directory for anything else. */
 export function visualDirListing(path: string): DirListing {
   return visualDirs[path] ?? { path, entries: [], truncated: false };
+}
+
+/** Every non-directory entry under `path`, in the order Core's walk visits them (names byte-ordered). */
+function visualFiles(path: string): string[] {
+  const entries = [...(visualDirs[path]?.entries ?? [])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return entries.flatMap((entry) => (entry.kind === "dir" ? visualFiles(entry.path) : [entry.path]));
+}
+
+/** Go's filepath.Match over one name: `*`, `?`, `[…]` classes and `\` escapes; nothing crosses a `/`. */
+function globPattern(pattern: string): RegExp {
+  const literal = (ch: string) => ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  let source = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    const close = ch === "[" ? pattern.indexOf("]", i + 1) : -1;
+    if (ch === "\\" && i + 1 < pattern.length) source += literal(pattern[++i]);
+    else if (ch === "*") source += "[^/]*";
+    else if (ch === "?") source += "[^/]";
+    else if (close > i + 1) {
+      source += `[${pattern.slice(i + 1, close).replace(/\\/g, "\\\\")}]`;
+      i = close;
+    } else source += literal(ch);
+  }
+  return new RegExp(`^${source}$`);
+}
+
+/** Core's FindFiles over the fixture tree: the pattern matches a file's name, or its path when it has a `/`. */
+export function visualFindFiles(pattern: string, path: string, limit: number): FileResult {
+  const match = globPattern(pattern.trim() || "*");
+  const found = visualFiles(path).filter((file) => match.test(file.slice(file.lastIndexOf("/") + 1)) || (pattern.includes("/") && match.test(file)));
+  return { paths: found.slice(0, limit), truncated: found.length > limit };
+}
+
+/** Lines of the fixture files, for text search: what `rg --fixed-strings` would find in them. */
+const visualFileLines: Record<string, Record<number, string>> = {
+  "README.md": { 1: "# LumenCortex Desktop", 12: "Run the desktop app with `wails dev` from the repository root." },
+  "go.mod": { 1: "module github.com/demo/lumencortex" },
+  "internal/backend/runtime.go": { 42: "func (b *Backend) StartRuntime(ctx context.Context) error {", 57: "\treturn b.runtime.Start(ctx) // the runtime owns its own goroutines" },
+  "internal/backend/worktree.go": { 88: "// Worktree cleanup keeps the branch until the handoff is verified." },
+  "frontend/src/App.tsx": { 17: "export default function App() {" },
+};
+
+/** Core's SearchText over the fixture lines: case-sensitive, fixed strings, under `path`. */
+export function visualSearchText(query: string, path: string, limit: number): SearchResult {
+  const text = query.trim();
+  const matches: SearchMatch[] = [];
+  for (const [file, lines] of Object.entries(visualFileLines)) {
+    if (path && file !== path && !file.startsWith(`${path}/`)) continue;
+    for (const [line, content] of Object.entries(lines)) {
+      const column = content.indexOf(text);
+      if (text && column >= 0) matches.push({ path: file, line: Number(line), column: column + 1, text: content });
+    }
+  }
+  return { matches: matches.slice(0, limit), truncated: matches.length > limit, engine: "visual" };
 }
 
 /** Core answers for the configuration, Git, MCP, skills, Task State and checks surfaces. */

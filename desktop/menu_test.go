@@ -70,7 +70,10 @@ func TestMenuStructureAndCommands(t *testing.T) {
 		{"Close Tab", "Cmd+W", menuCommandCloseTab},
 		{"Reopen Closed Tab", "Cmd+Shift+T", menuCommandReopenTab},
 		{"Settings…", "Cmd+,", menuCommandSettings},
+		{"Agents View", "Ctrl+Cmd+1", menuCommandModeAgents},
+		{"IDE View", "Ctrl+Cmd+2", menuCommandModeIDE},
 		{"Command Palette", "Cmd+K", menuCommandPalette},
+		{"Go to File…", "Cmd+P", menuCommandQuickOpen},
 		{"Toggle Sidebar", "Cmd+B", menuCommandToggleSidebar},
 		{"Toggle Panel", "Cmd+J", menuCommandTogglePanel},
 	}

@@ -1,12 +1,14 @@
 /*
- * The window-level layers over any route: the Settings sheet, the command palette, the OMP import
- * dialog, the worktree cleanup dialog and the error toast. Kept out of WorkspaceView so that file
- * stays a route/props assembly rather than a second render tree.
+ * The window-level layers over any route: Settings (the project's view, and the sheet on the welcome
+ * screen), the command palette, Go to File, the OMP import dialog, the worktree cleanup dialog and the
+ * error toast. Kept out of WorkspaceView so that file stays a route/props assembly rather than a second
+ * render tree.
  */
 import type { PaletteAction } from "../components/app-shell/CommandPalette";
 import { ProjectSwitchDialog } from "./ProjectSwitchDialog";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import { CommandPalette } from "../components/app-shell/CommandPalette";
+import { QuickOpen } from "../components/ide/QuickOpen";
 import { OmpImportDialog } from "../components/omp/OmpImportDialog";
 import type { PluginCatalogController } from "../components/plugins/usePluginCatalog";
 import { SettingsSheet, type SettingsPane } from "../components/settings/SettingsSheet";
@@ -16,20 +18,30 @@ import { presentError } from "../lib/error-presentation";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { ThemePreference } from "../lib/theme";
 import type { ConfigState, Health, SessionRuntime } from "../types";
+import { SETTINGS_REF } from "../workbench/ide/resources";
+import { workbench } from "../workbench/store/store";
+import type { WorkbenchState } from "../workbench/store/types";
+import { activeEditor } from "../workbench/store/ide-reducer";
 import type { OmpImportSheet } from "./hooks/useWorkspaceController";
+import { settingsPaneOf } from "./route-tabs";
+import { setIdeSettingsWanted, settingsMount } from "./settings-host";
 import type { SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import { WorkspaceOverlays } from "./WorkspaceOverlays";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SettingsView } from "../components/settings/SettingsView";
 
 type Props = {
   route: WorkspaceRoute;
+  /** Which workspace is in front and the IDE's editors: Settings is an IDE editor there (RC-KEEP-02). */
+  workbenchState: WorkbenchState;
   projectSwitch: ProjectSwitchConfirm;
   settings: SettingsState;
   paletteOpen: boolean;
   paletteActions: PaletteAction[];
+  /** Go to File (⌘P): open while set; `recent` is the IDE's recently used files. */
+  quickOpen: { open: boolean; recent: string[]; onOpen: (path: string) => void; onClose: () => void };
   groups: SidebarGroup[];
   error: string;
   recovery?: { label: string; run: () => void };
@@ -62,34 +74,35 @@ type Props = {
 };
 
 export function WorkspaceLayers(props: Props) {
-  const { settings, labels } = props;
-  // The settings tab is mounted from its first open in this project and stays mounted while the project is
-  // open (hidden when another tab is active), so unsaved edits survive closing and reopening it. Switching
-  // projects remounts it (the key), as the sheet's contents belong to the previous project.
+  const { settings, labels, workbenchState } = props;
+  // Settings in a project is one view, mounted from its first open and kept while the project is open
+  // (hidden when no host shows it), so unsaved edits survive closing and reopening it in either
+  // workspace. Switching projects remounts it (the key): the contents belong to the previous project.
   const settingsPane = props.route.kind === "settings" ? props.route.pane : null;
+  const ideSettings = workbenchState.ide.groups.flatMap((group) => group.editors).find((editor) => editor.ref.kind === "settings");
+  const ideActive = activeEditor(workbenchState.ide);
+  const ideShowing = workbenchState.mode === "ide" && ideActive?.ref.kind === "settings";
+  const pane = ideShowing ? settingsPaneOf(ideActive.position.view) : settingsPane ?? "general";
   const [opened, setOpened] = useState(false);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  // Only a real project change resets the tab; the first render keeps what the route effects set.
+  // Only a real project change resets the view; the first render keeps what the route effects set.
   const workspaceSeen = useRef(props.workspace);
   useEffect(() => {
     if (workspaceSeen.current === props.workspace) return;
     workspaceSeen.current = props.workspace;
-    setOpened(settingsPane !== null);
-    setHost(null);
-  }, [props.workspace, settingsPane]);
+    setOpened(settingsPane !== null || ideSettings !== undefined);
+  }, [props.workspace, settingsPane, ideSettings]);
   useEffect(() => {
-    if (settingsPane) setOpened(true);
-  }, [settingsPane]);
-  useEffect(() => {
-    if (opened && !host) setHost(document.getElementById("workbench-settings-host"));
-  }, [opened, host]);
+    if (settingsPane || ideSettings) setOpened(true);
+  }, [settingsPane, ideSettings]);
+  // Every render: the host elements come and go with the shell and the IDE's active editor.
+  useLayoutEffect(() => setIdeSettingsWanted(ideShowing));
   return (
     <>
-      {opened && props.workspace && host && createPortal(
+      {opened && props.workspace && createPortal(
         <SettingsView
           key={props.workspace}
           host="tab"
-          pane={settingsPane ?? "general"}
+          pane={pane}
           locale={props.locale}
           labels={labels}
           themePreference={props.themePreference}
@@ -100,14 +113,16 @@ export function WorkspaceLayers(props: Props) {
           plugins={props.plugins}
           sessionId={props.sessionId}
           runtime={props.runtime}
-          onPaneChange={(pane) => props.onSetRoute({ kind: "settings", pane })}
+          onPaneChange={(next) => ideShowing
+            ? workbench.dispatch({ type: "ideOpen", ref: SETTINGS_REF, position: { view: next } })
+            : props.onSetRoute({ kind: "settings", pane: next })}
           onLocaleChange={props.onLocaleChange}
           onThemePreferenceChange={props.onThemePreferenceChange}
           onTrust={props.onTrust}
           onConfigChanged={props.onConfigChanged}
           onError={props.onError}
         />,
-        host,
+        settingsMount(),
       )}
       {settings.mounted && (
         <SettingsSheet
@@ -137,9 +152,16 @@ export function WorkspaceLayers(props: Props) {
           labels={labels}
           groups={props.groups}
           actions={props.paletteActions}
-          onOpenThread={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
+          onOpenThread={(sessionId) => {
+            // A thread lives in the Agents workspace: opening one from the IDE brings Agents forward.
+            workbench.dispatch({ type: "setMode", mode: "agents" });
+            props.onSetRoute({ kind: "thread", sessionId });
+          }}
           onClose={() => props.onPaletteOpenChange(false)}
         />
+      )}
+      {props.quickOpen.open && props.workspace && (
+        <QuickOpen labels={labels} recent={props.quickOpen.recent} onOpen={props.quickOpen.onOpen} onClose={props.quickOpen.onClose} />
       )}
       <ProjectSwitchDialog confirm={props.projectSwitch} labels={labels} />
       <WorkspaceOverlays

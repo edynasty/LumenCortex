@@ -425,8 +425,15 @@ test.describe("window shell", () => {
 
   test("welcome shows the A1 mark and opens a project", async ({ page }) => {
     await open(page, "project=none");
-    await expect(page.getByRole("img", { name: "LumenCortex" }).first()).toBeVisible();
+    const welcome = page.locator(".welcome-card");
+    await expect(welcome).toBeVisible();
+    await expect(welcome.getByRole("img", { name: "LumenCortex" })).toBeVisible();
     await expect(page.locator(".lc-window").getByText(/^LC$/)).toHaveCount(0);
+    // The project last worked in is gone: the launch reopen failed quietly and its row is greyed.
+    await expect(welcome.locator(".welcome-project-row.is-missing")).toHaveCount(1);
+    await welcome.getByRole("button", { name: /^lumencortex / }).click();
+    await expect(page.locator(".lc-window.is-welcome")).toHaveCount(0);
+    await expect(page.getByRole("tablist")).toBeVisible();
   });
 });
 

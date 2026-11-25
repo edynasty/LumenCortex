@@ -100,6 +100,7 @@ describe("ideClose and ideDrop", () => {
       ],
       activeGroupId: "g1",
       nextId: 6,
+      closed: [],
     };
     expect(checkIdeInvariants(two)).toEqual([]);
     const closed = reduceIde(two, { type: "ideClose", editorId: "e2" });
@@ -112,6 +113,42 @@ describe("ideClose and ideDrop", () => {
   });
 });
 
+describe("ideReopen", () => {
+  it("reopens the editor closed last, permanent, at the position it was showing", () => {
+    let state = run({ type: "ideOpen", ref: A }, { type: "ideOpen", ref: B, preview: true, position: { anchor: "L7" } });
+    state = reduceIde(state, { type: "ideClose", editorId: idOf(state, B) });
+    expect(state.closed).toEqual([{ ref: B, position: { anchor: "L7" } }]);
+    const reopened = reduceIde(state, { type: "ideReopen" });
+    expect(checkIdeInvariants(reopened)).toEqual([]);
+    expect(editorKeys(reopened)).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(activeEditor(reopened)?.position).toEqual({ anchor: "L7" });
+    expect(reopened.closed).toEqual([]);
+  });
+
+  it("skips entries already open again, and does nothing with none left", () => {
+    let state = run({ type: "ideOpen", ref: A }, { type: "ideOpen", ref: B });
+    state = reduceIde(state, { type: "ideClose", editorId: idOf(state, A) });
+    state = reduceIde(state, { type: "ideClose", editorId: idOf(state, B) });
+    state = reduceIde(state, { type: "ideOpen", ref: B });
+    // B was closed last but is open again: A comes back, and the B entry is used up.
+    const reopened = reduceIde(state, { type: "ideReopen" });
+    expect(editorKeys(reopened)).toEqual(["src/b.ts", "src/a.ts"]);
+    expect(reopened.closed).toEqual([]);
+    expect(reduceIde(reopened, { type: "ideReopen" })).toBe(reopened);
+  });
+
+  it("forgets dropped resources and keeps at most CLOSED_MAX entries", () => {
+    let state = initialIde();
+    for (let i = 0; i < 25; i += 1) {
+      state = reduceIde(state, { type: "ideOpen", ref: fileRef(`f${i}`) });
+      state = reduceIde(state, { type: "ideClose", editorId: activeGroup(state).activeEditorId! });
+    }
+    expect(state.closed.map((entry) => entry.ref.key)).toEqual(Array.from({ length: 20 }, (_, i) => `f${i + 5}`));
+    const dropped = reduceIde(state, { type: "ideDrop", match: (ref) => ref.key === "f24" });
+    expect(dropped.closed.at(-1)?.ref.key).toBe("f23");
+  });
+});
+
 describe("checkIdeInvariants", () => {
   it("reports each broken rule", () => {
     const broken: IdeState = {
@@ -119,9 +156,10 @@ describe("checkIdeInvariants", () => {
       groups: [{ id: "g1", editors: [{ id: "e2", ref: A, preview: true, position: {} }, { id: "e3", ref: A, preview: true, position: {} }], activeEditorId: null, mru: ["e2"] }],
       activeGroupId: "g9",
       nextId: 3,
+      closed: Array.from({ length: 21 }, () => ({ ref: A, position: {} })),
     };
     const errors = checkIdeInvariants(broken);
-    for (const rule of ["IDE-2", "IDE-3", "IDE-4", "IDE-5", "IDE-6"]) {
+    for (const rule of ["IDE-2", "IDE-3", "IDE-4", "IDE-5", "IDE-6", "IDE-7"]) {
       expect(errors.some((error) => error.startsWith(rule)), rule).toBe(true);
     }
   });

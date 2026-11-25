@@ -1,0 +1,226 @@
+/**
+ * The Agents and IDE workspaces (docs/desktop-2.0/module-1-shell/DESIGN.md §6): one window, both
+ * workspaces mounted, the switch in the title row. Runs the real App over the in-memory Core in
+ * src/visual/app-stub.ts, whose project checkout has a small file tree, lines to search and a Git
+ * status that staging changes, and reaches everything the way a person does: the switch, its keys,
+ * the activity bar, the trees and lists, the editor tabs.
+ */
+import { expect, test, type Page } from "@playwright/test";
+
+async function open(page: Page, width = 1440, { motion = false } = {}) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({ reducedMotion: motion ? "no-preference" : "reduce" });
+  await page.goto("/visual.html?locale=en");
+  await page.locator(".lc-window").waitFor();
+  await page.waitForTimeout(150);
+}
+
+const segment = (page: Page, name: "Agents" | "IDE") =>
+  page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: new RegExp(`^${name}\\b`) });
+
+async function toIde(page: Page) {
+  await segment(page, "IDE").click();
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+}
+
+const editorTabs = (page: Page) => page.getByRole("tablist", { name: "Open editors" });
+const explorer = (page: Page) => page.getByRole("tree", { name: "Explorer" });
+
+test("a switch keeps the Agents composer's draft and focus, and the one terminal, in both workspaces", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Control+Backquote");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  // A remounted terminal is a new xterm element: this mark would be gone, and so would the shell.
+  await page.locator(".xterm").evaluate((element) => {
+    (element as HTMLElement).dataset.probe = "first-shell";
+  });
+
+  const composer = page.getByRole("textbox", { name: /Describe a coding task/, includeHidden: true });
+  await composer.fill("Draft that must survive the switch");
+  await page.keyboard.press("Control+Meta+2");
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("navigation", { name: "IDE views" })).toBeVisible();
+  await expect(composer).toBeHidden();
+  // The IDE remembers its own panel state: closed until opened here; then it is the same shell.
+  await expect(page.locator(".bottom-dock")).toBeHidden();
+  await page.locator(".lc-window > .toolbar").getByRole("button", { name: /^Terminal/ }).click();
+  await expect(page.locator(".xterm")).toHaveAttribute("data-probe", "first-shell");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.keyboard.press("Control+Backquote");
+  await expect(page.locator(".bottom-dock")).toBeHidden();
+
+  await explorer(page).getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await page.keyboard.press("Control+Meta+1");
+  await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
+  await expect(composer).toBeVisible();
+  await expect(composer).toHaveValue("Draft that must survive the switch");
+  await expect(page.locator(".xterm")).toHaveAttribute("data-probe", "first-shell");
+  await expect(page.locator(".bottom-dock")).toBeVisible();
+  await composer.focus();
+
+  // Out and back with the keyboard from the composer: focus comes back to it, not to the window.
+  await page.keyboard.press("Control+Meta+2");
+  await expect(editorTabs(page).getByRole("tab", { name: "README.md, Preview" })).toBeVisible();
+  await page.keyboard.press("Control+Meta+1");
+  await expect(composer).toBeFocused();
+});
+
+test("the caret the window opened with comes back: the composer's first-paint focus survives a round trip", async ({ page }) => {
+  // Normal motion here; the test above runs with reduced motion, where the arriving workspace must be
+  // focusable in the same frame it is shown.
+  await open(page, 1440, { motion: true });
+  const composer = page.getByRole("textbox", { name: /Describe a coding task/, includeHidden: true });
+  await expect(composer).toBeFocused();
+  await page.keyboard.type("typed before any switch");
+  await page.keyboard.press("Control+Meta+2");
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Control+Meta+1");
+  await expect(composer).toBeFocused();
+  await page.keyboard.type(", and after it");
+  await expect(composer).toHaveValue("typed before any switch, and after it");
+});
+
+test("each workspace keeps its own sidebar: folding the IDE's side bar leaves the Agents sidebar open", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
+  // VS Code's activity bar: the current view's own button folds the side bar.
+  await page.getByRole("navigation", { name: "IDE views" }).getByRole("button", { name: /^Explorer/ }).click();
+  await expect(page.locator(".lc-window")).toHaveClass(/no-sidebar/);
+
+  await segment(page, "Agents").click();
+  await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
+  await expect(page.locator(".sidebar").getByText("Upgrade SQLite driver", { exact: true })).toBeVisible();
+
+  await segment(page, "IDE").click();
+  await expect(page.locator(".lc-window")).toHaveClass(/no-sidebar/);
+  // Another view's key unfolds it on that view.
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
+  await expect(page.getByRole("textbox", { name: "Search the project" })).toBeFocused();
+});
+
+test("a switch gives the sidebar the other workspace's width at once instead of animating it", async ({ page }) => {
+  await open(page, 1440, { motion: true });
+  await toIde(page);
+  const handle = page.getByRole("separator", { name: "Resize sidebar" });
+  await handle.focus();
+  // Two large steps: 264 → 360, inside the 380 maximum.
+  for (let i = 0; i < 2; i += 1) await page.keyboard.press("Shift+ArrowRight");
+  const slotWidth = () => page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<number>();
+    requestAnimationFrame(() => resolve(document.querySelector<HTMLElement>(".sidebar-slot")!.getBoundingClientRect().width));
+    return promise;
+  });
+  await page.waitForTimeout(400); // the keyboard resize itself animates; let it land
+  expect(await slotWidth()).toBe(360);
+
+  await segment(page, "Agents").click();
+  expect(await slotWidth(), "the Agents width in the first frame after the switch").toBe(264);
+  await segment(page, "IDE").click();
+  expect(await slotWidth(), "the IDE width in the first frame after the switch").toBe(360);
+});
+
+for (const width of [1440, 560]) {
+  test(`@${width}: the other workspace's segment counts what waits there, in words and a shape`, async ({ page }) => {
+    await open(page, width);
+    // The fixture's sidebar lists one thread waiting for approval and one that failed.
+    await expect(segment(page, "IDE")).toHaveAccessibleName("IDE");
+    await expect(page.locator(".mode-pulse")).toHaveCount(0);
+    await toIde(page);
+    const agents = segment(page, "Agents");
+    await expect(agents).toHaveAccessibleName("Agents, 2 waiting: 1 needs approval, 1 failed");
+    await expect(agents.locator(".mode-pulse")).toHaveText("2");
+    await expect(agents.locator(".mode-pulse")).toHaveClass(/is-approval/);
+    if (width >= 880) await expect(agents.locator(".mode-pulse svg")).toHaveCount(1);
+  });
+}
+
+test("Explorer: a click previews a file, another click replaces it, a double-click keeps it; ⌘W and ⇧⌘T act on editors", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  const tree = explorer(page);
+  await tree.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await expect(editorTabs(page).getByRole("tab", { name: "README.md, Preview" })).toBeVisible();
+  // Core v0.1.4 cannot read project files (CORE-REQ-02): the editor says so instead of showing nothing.
+  await expect(page.getByRole("heading", { name: "File contents are not available yet" })).toBeVisible();
+
+  await tree.getByRole("treeitem", { name: "go.mod", exact: true }).click();
+  await expect(editorTabs(page).getByRole("tab")).toHaveCount(1);
+  await expect(editorTabs(page).getByRole("tab", { name: "go.mod, Preview" })).toBeVisible();
+  await tree.getByRole("treeitem", { name: "go.mod", exact: true }).dblclick();
+  await expect(editorTabs(page).getByRole("tab", { name: "go.mod", exact: true })).toBeVisible();
+
+  await tree.getByRole("treeitem", { name: "internal", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "backend", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "runtime.go", exact: true }).click();
+  await expect(editorTabs(page).getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("navigation", { name: "internal/backend/runtime.go" })).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+w");
+  await expect(editorTabs(page).getByRole("tab")).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+w");
+  await expect(page.getByRole("heading", { name: "No editor is open" })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0)).toBe(0);
+  await page.keyboard.press("ControlOrMeta+Shift+t");
+  await expect(editorTabs(page).getByRole("tab", { name: "go.mod", exact: true })).toBeVisible();
+});
+
+test("Search finds text, groups it by file and opens a result at its line", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  const input = page.getByRole("textbox", { name: "Search the project" });
+  await expect(input).toBeFocused();
+  await input.fill("Runtime");
+  await input.press("Enter");
+  const view = page.getByRole("region", { name: "Search" });
+  await expect(view.getByText("1 result in 1 file")).toBeVisible();
+  await view.getByTitle("internal/backend/runtime.go:42").click();
+  await expect(editorTabs(page).getByRole("tab", { name: "runtime.go, internal/backend, Preview" })).toBeVisible();
+  await expect(page.getByText("Line 42", { exact: true })).toBeVisible();
+});
+
+test("Source Control stages and unstages from the lists and opens a change as a diff", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await page.keyboard.press("Control+Shift+g");
+  const view = page.getByRole("region", { name: "Source Control" });
+  await expect(view.getByRole("group", { name: "Staged Changes (1)" })).toBeVisible();
+  await expect(view.getByRole("group", { name: "Changes (2)" })).toBeVisible();
+
+  const row = view.getByRole("group", { name: /^Changes/ }).locator(".ide-scm-row").filter({ has: page.getByTitle("frontend/src/styles/tokens.css") });
+  await row.hover();
+  await row.getByRole("button", { name: "Stage" }).click();
+  // No optimistic update: the lists change because Core's status changed.
+  await expect(view.getByRole("group", { name: "Staged Changes (2)" })).toBeVisible();
+  await expect(view.getByRole("group", { name: "Changes (1)" })).toBeVisible();
+
+  const staged = view.getByRole("group", { name: /^Staged Changes/ }).locator(".ide-scm-row").filter({ has: page.getByTitle("frontend/src/styles/tokens.css") });
+  await staged.hover();
+  await staged.getByRole("button", { name: "Unstage" }).click();
+  await expect(view.getByRole("group", { name: "Changes (2)" })).toBeVisible();
+
+  await view.getByTitle("docs/architecture.md").click();
+  await expect(editorTabs(page).getByRole("tab", { name: /^architecture\.md \(Index\)/ })).toBeVisible();
+  await expect(page.locator(".ide-group").getByText("new line").first()).toBeVisible();
+});
+
+test("Go to File works from the Agents workspace and brings the IDE forward with the file open", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("ControlOrMeta+p");
+  const dialog = page.getByRole("dialog", { name: "Go to File" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.type("worktree");
+  await expect(dialog.getByRole("option", { name: /worktree\.go/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+  await expect(editorTabs(page).getByRole("tab", { name: "worktree.go, internal/backend" })).toBeVisible();
+
+  // In the IDE the command center names what the IDE works on and opens the same search.
+  const center = page.getByRole("button", { name: /^Go to File: lumencortex/ });
+  await expect(center).toContainText("Project checkout");
+  await center.click();
+  await expect(dialog).toBeVisible();
+});

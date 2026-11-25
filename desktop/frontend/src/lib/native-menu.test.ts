@@ -9,6 +9,7 @@ import { installNativeMenu, menuCommandId, nativeMenuInstalled } from "./native-
 
 const MENU_COMMANDS: MenuCommand[] = [
   "new-thread", "new-tab", "close-tab", "reopen-tab", "settings", "palette", "toggle-sidebar", "toggle-panel",
+  "mode-agents", "mode-ide", "quick-open",
 ];
 
 describe("native menu installation", () => {
@@ -39,6 +40,7 @@ describe("menu commands and the keymap", () => {
     expect(MENU_COMMANDS.map(menuCommandId)).toEqual([
       "session.new", "workbench.tab.new", "workbench.tab.close", "workbench.tab.reopenClosed",
       "app.settings", "workbench.palette.commands", "workbench.view.toggleSidebar", "workbench.view.togglePanel",
+      "workbench.mode.agents", "workbench.mode.ide", "ide.quickOpen",
     ]);
   });
 

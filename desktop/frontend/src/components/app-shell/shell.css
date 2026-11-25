@@ -29,6 +29,8 @@
 .lc-window.is-resizing * { cursor: col-resize !important; }
 .lc-window.is-resizing-row { transition: none; cursor: row-resize; user-select: none; }
 .lc-window.is-resizing-row * { cursor: row-resize !important; }
+/* A workspace switch: the slots take the new workspace's widths at once (AppShell `layoutScope`). */
+.lc-window.is-snapping { transition: none; }
 
 /* macOS: the traffic lights occupy x 12–72; the first control starts at 80. */
 :root[data-chrome="mac-inset"] .toolbar-lead { padding-left: 80px; }
@@ -37,15 +39,16 @@
 .toolbar { display: flex; align-items: center; height: var(--toolbar-h); flex: none; position: relative; z-index: 4; }
 /* Every control in the row is --ctl-title tall, so all of them share the traffic lights' centre line. */
 .toolbar .icon-btn { width: var(--ctl-title); height: var(--ctl-title); }
-/* The lead: sidebar toggle, New thread while the sidebar is hidden, then Back and Forward pushed to its
-   end. Its minimum width is the main pane's left edge, so with the sidebar docked the tabs line up with
-   the pane (as in Devin); with the sidebar hidden the lead is only as wide as its controls. */
+/* The lead: window-scope controls only, the sidebar toggle and the workspace switch (and New thread
+   while the sidebar is hidden). Its minimum width is the main pane's left edge, so with the sidebar
+   docked the workspace's row (Back and Forward, then the tabs) starts over the pane; with the sidebar
+   hidden the lead is only as wide as its controls. Toggle and switch need 264px with the macOS inset,
+   less than the rail plus the narrowest docked sidebar (52 + 216). */
 .toolbar-lead {
   display: flex; align-items: center; gap: var(--sp-1); flex: none; height: 100%;
   min-width: var(--main-start); padding: 0 var(--sp-1) 0 var(--sp-3);
 }
 .toolbar-lead > * { flex: none; }
-.toolbar-lead > .toolbar-nav { margin-left: auto; }
 .toolbar-main { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-width: 0; height: 100%; padding-right: var(--pane-gap); }
 /* The title row's drag zone: the window drags from here, not from tabs or buttons. It never shrinks
    below --drag-reserve; the tab list scrolls (and the all-tabs button appears) first. */
@@ -114,7 +117,9 @@
 
 /* —— Sidebar slot (docked) —— */
 .sidebar-slot { position: relative; flex: none; width: var(--sidebar-current); overflow: hidden; }
-.sidebar-frame { width: var(--sidebar-w); height: 100%; transition: opacity var(--dur-base) var(--ease-standard), visibility 0s; }
+/* A flex column: the sidebar's content is a ModeStack (flex: 1), whose two layers are positioned over
+   it, so it takes the frame's height only from a flex parent (the drawer is one too). */
+.sidebar-frame { display: flex; flex-direction: column; width: var(--sidebar-w); height: 100%; transition: opacity var(--dur-base) var(--ease-standard), visibility 0s; }
 .no-sidebar .sidebar-frame { opacity: 0; visibility: hidden; transition: opacity var(--dur-fast), visibility 0s linear var(--dur-panel); }
 .sidebar-slot .resize-handle { right: -1px; }
 
@@ -170,8 +175,6 @@
 .thread-row-runtime { display: inline-flex; align-items: center; gap: 3px; min-width: 0; color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-3xs); }
 .thread-row-runtime > svg { flex: none; }
 .thread-row-runtime > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.core-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; box-shadow: 0 0 0 3px var(--ok-soft); }
 
 /* —— Sheets: the two glass surfaces (main pane, inspector) share one material. —— */
 .sheet {

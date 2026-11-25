@@ -7,6 +7,6 @@ const row = probe.titleRow();
 const inactive = { moved: drag.moved, activeBefore: drag.activeBefore, activeAfter: drag.activeAfter, events: window.__r3.events.splice(0) };
 return {
   inactive,
-  native: [{ action: "click", x: row.drag.x, y: row.drag.y }, { action: "drag", x: row.drag.x, y: row.drag.y, dx: -160, dy: 90 }],
+  native: [{ action: "click", x: row.drag.x, y: row.drag.y }, { action: "drag", x: row.drag.x, y: row.drag.y, dx: -160, dy: 20 }],
   pass: JSON.stringify(probe.tabs()) === JSON.stringify(window.__r3.tabs),
 };

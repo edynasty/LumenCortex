@@ -283,9 +283,15 @@
   --shadow-sheet: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 24px 60px -18px rgba(20, 40, 80, 0.30);
 }
 
+/* Reduce motion: every state change lands at once. Transitions are cut to 0s, not 1ms: the catch-all
+   also reaches elements with no transition of their own, whose transition-property is the initial
+   `all`, so a 1ms duration would give each of them a one-frame transition on every property,
+   `visibility` too, and a view shown and focused in the same frame (a workspace switch) would still be
+   hidden when focus() runs, leaving the keyboard on <body>. Delays (the token durations, 1ms) still
+   order a hide after its fade. */
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-instant: 1ms; --dur-fast: 1ms; --dur-base: 1ms; --dur-panel: 1ms; --dur-page: 1ms; }
-  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 
 /* macOS Accessibility > Display > Increase contrast: solid surfaces and stronger lines, nothing else. */

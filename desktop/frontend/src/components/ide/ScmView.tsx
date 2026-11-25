@@ -1,0 +1,178 @@
+/*
+ * The IDE's Source Control: the project checkout's changes as VS Code lists them (Staged Changes,
+ * Changes), a commit box, and per-file Stage / Unstage / Revert / Open File. Every action is Core's
+ * (the same calls as the Source Control page's checkout view) and is followed by a fresh status;
+ * nothing is optimistic. A row opens that change's diff editor.
+ */
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Button } from "../primitives/Button";
+import { Dialog } from "../primitives/Dialog";
+import { Icon } from "../primitives/Icon";
+import { IconButton } from "../primitives/IconButton";
+import { bridge } from "../../lib/bridge";
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { Change } from "../../workbench/ide/git-status";
+import { baseName } from "../../workbench/ide/resources";
+import type { CheckoutStatus } from "./useCheckoutStatus";
+
+type Props = {
+  checkout: CheckoutStatus;
+  labels: AppCopy;
+  focusRequest: number;
+  /** The active diff editor's change: marked in the list. */
+  activeChange: { path: string; scope: Change["scope"] } | null;
+  onOpenChange: (change: Change, preview: boolean) => void;
+  onOpenFile: (path: string) => void;
+};
+
+export function ScmView({ checkout, labels, focusRequest, activeChange, onOpenChange, onOpenFile }: Props) {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [revert, setRevert] = useState<Change | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const { staged, unstaged } = checkout.changes;
+
+  useEffect(() => {
+    if (focusRequest > 0) box.current?.focus();
+  }, [focusRequest]);
+
+  const act = async (run: () => Promise<unknown>, after?: () => void) => {
+    setBusy(true);
+    try {
+      await run();
+      setError("");
+      after?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      await checkout.refresh();
+      setBusy(false);
+    }
+  };
+
+  const canCommit = staged.length > 0 && message.trim() !== "" && !busy;
+  const commit = () => {
+    if (canCommit) void act(() => bridge.gitCommit(message.trim()), () => setMessage(""));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      commit();
+    }
+  };
+
+  const section = (title: string, changes: Change[]) => (
+    <div className="ide-scm-section" role="group" aria-label={`${title} (${changes.length})`}>
+      <div className="ide-scm-section-head">
+        <span>{title}</span>
+        <span className="ide-count">{changes.length}</span>
+      </div>
+      {changes.map((change) => {
+        const dir = change.path.slice(0, Math.max(0, change.path.lastIndexOf("/")));
+        const active = activeChange?.path === change.path && activeChange.scope === change.scope;
+        const deleted = change.tone === "deleted";
+        return (
+          <div key={`${change.scope}:${change.path}`} className={`ide-scm-row is-${change.tone}${active ? " is-active" : ""}`}>
+            <button
+              type="button"
+              className="ide-scm-open"
+              title={change.path}
+              aria-current={active ? "true" : undefined}
+              onClick={() => onOpenChange(change, true)}
+              onDoubleClick={() => onOpenChange(change, false)}
+            >
+              <Icon name="file" size={14} className="ide-tree-glyph" />
+              <span className="ide-scm-name">{baseName(change.path)}</span>
+              {dir ? <span className="ide-scm-dir">{dir}</span> : null}
+            </button>
+            <span className="ide-scm-actions">
+              {!deleted ? (
+                <IconButton size="sm" label={labels.ideOpenFile} icon={<Icon name="open" size={13} />} onClick={() => onOpenFile(change.path)} />
+              ) : null}
+              {change.scope === "worktree" && change.tone !== "conflict" ? (
+                <IconButton size="sm" label={labels.revert} icon={<Icon name="revert" size={13} />} disabled={busy} onClick={() => setRevert(change)} />
+              ) : null}
+              {change.scope === "worktree" ? (
+                <IconButton size="sm" label={labels.stage} icon={<Icon name="plus" size={13} />} disabled={busy} onClick={() => void act(() => bridge.gitStage(change.path))} />
+              ) : (
+                <IconButton size="sm" label={labels.unstage} icon={<Icon name="minus" size={13} />} disabled={busy} onClick={() => void act(() => bridge.gitUnstage(change.path))} />
+              )}
+            </span>
+            <span className="ide-change-letter">{change.letter}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <section className="ide-view" aria-label={labels.sourceControl}>
+      <header className="ide-view-head">
+        <h2>{labels.sourceControl}</h2>
+        <span className="ide-view-actions">
+          <IconButton size="sm" label={labels.filesRefresh} icon={<Icon name="refresh" size={14} />} disabled={busy} onClick={() => void checkout.refresh()} />
+        </span>
+      </header>
+      {checkout.error ? (
+        <p className="ide-view-note is-error" role="alert">{labels.scmCheckoutReadError}</p>
+      ) : (
+        <>
+          <div className="ide-scm-commit">
+            <textarea
+              ref={box}
+              className="input"
+              rows={2}
+              value={message}
+              placeholder={labels.commitPlaceholder}
+              aria-label={labels.commitPlaceholder}
+              onChange={(event) => setMessage(event.target.value)}
+              onKeyDown={onKeyDown}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Icon name="commit" size={13} />}
+              disabled={!canCommit}
+              title={staged.length === 0 ? labels.ideScmCommitDisabled : "⌘↩"}
+              onClick={commit}
+            >
+              {labels.commit}
+            </Button>
+          </div>
+          {error ? <p className="ide-view-note is-error" role="alert">{error}</p> : null}
+          {checkout.status && staged.length === 0 && unstaged.length === 0 ? (
+            <p className="ide-view-note">{labels.ideScmClean}</p>
+          ) : null}
+          {!checkout.status && checkout.loading ? <p className="ide-view-note">{labels.filesLoading}</p> : null}
+          <div className="ide-scm-list" aria-busy={busy || checkout.loading}>
+            {staged.length > 0 ? section(labels.ideScmStaged, staged) : null}
+            {unstaged.length > 0 ? section(labels.ideScmChanges, unstaged) : null}
+          </div>
+        </>
+      )}
+      <Dialog
+        open={revert !== null}
+        title={labels.revertTitle}
+        description={revert?.tone === "untracked" ? labels.revertUntrackedBody : labels.revertBody}
+        closeLabel={labels.cancel}
+        onOpenChange={(open) => { if (!open) setRevert(null); }}
+        footer={
+          <>
+            <Button onClick={() => setRevert(null)}>{labels.cancel}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const target = revert;
+                setRevert(null);
+                if (target) void act(() => bridge.gitRevert(target.path));
+              }}
+            >
+              {labels.revert}
+            </Button>
+          </>
+        }
+      />
+    </section>
+  );
+}

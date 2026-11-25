@@ -36,6 +36,13 @@ export function commandTitle(id: CommandId, labels: AppCopy): string {
     case "workbench.tab.closeAll": return labels.tabCloseAll;
     case "workbench.tab.pin": return labels.tabPin;
     case "workbench.tab.unpin": return labels.tabUnpin;
+    case "workbench.mode.agents": return labels.modeAgentsView;
+    case "workbench.mode.ide": return labels.modeIdeView;
+    case "ide.quickOpen": return labels.ideQuickOpen;
+    case "ide.view.explorer": return labels.ideExplorer;
+    case "ide.view.search": return labels.ideSearch;
+    case "ide.view.scm": return labels.sourceControl;
+    case "ide.view.debug": return labels.ideDebug;
     default: {
       const exhaustive: never = id;
       return exhaustive;
@@ -74,10 +81,17 @@ export function commandCategory(id: CommandId): CommandCategory {
       return "tabs";
     case "workbench.navigate.back":
     case "workbench.navigate.forward":
+    case "ide.quickOpen":
       return "navigation";
     case "workbench.view.toggleSidebar":
     case "workbench.view.toggleAuxiliary":
     case "workbench.view.togglePanel":
+    case "workbench.mode.agents":
+    case "workbench.mode.ide":
+    case "ide.view.explorer":
+    case "ide.view.search":
+    case "ide.view.scm":
+    case "ide.view.debug":
       return "view";
     default: {
       const exhaustive: never = id;

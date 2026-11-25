@@ -15,7 +15,10 @@ import {
   Bookmark,
   BookOpen,
   Bot,
+  BotMessageSquare,
   Brain,
+  Bug,
+  BugPlay,
   Check,
   ChevronDown,
   ChevronRight,
@@ -27,6 +30,7 @@ import {
   CirclePause,
   CircleSlash,
   ClipboardList,
+  CodeXml,
   Command,
   Copy,
   Cpu,
@@ -34,6 +38,7 @@ import {
   Eye,
   FileArchive,
   FileCode2,
+  FileDiff,
   FileImage,
   FileInput,
   FileJson,
@@ -41,6 +46,7 @@ import {
   FilePen,
   FilePlus2,
   FileText,
+  Files,
   FlaskConical,
   Folder,
   FolderOpen,
@@ -68,6 +74,7 @@ import {
   ListTodo,
   Lock,
   MessagesSquare,
+  Minus,
   Monitor,
   Moon,
   Network,
@@ -108,6 +115,15 @@ export const Icons = {
   // navigation & chrome
   sidebar: PanelLeft,
   panel: PanelRight,
+  // the two workspaces (ModeSwitch) and the IDE's activity bar views
+  modeAgents: BotMessageSquare,
+  modeIde: CodeXml,
+  explorer: Files,
+  debug: BugPlay,
+  /** An editor showing one file's Git changes. */
+  diff: FileDiff,
+  /** Unstage (the counterpart of `plus` = stage). */
+  minus: Minus,
   context: Library,
   newThread: SquarePen,
   search: Search,
@@ -188,6 +204,8 @@ export const Icons = {
   interrupted: CirclePause,
   idle: CircleDashed,
   gate: Hand,
+  /** A debug session stopped where it needs the person (Focus Pulse). */
+  breakpoint: Bug,
   checkmark: Check,
   copy: Copy,
 

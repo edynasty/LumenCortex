@@ -333,7 +333,9 @@ export function setWindowBackground(r: number, g: number, b: number): void {
 }
 
 /** Commands the native menu bar sends: see menu.go. */
-export type MenuCommand = "new-thread" | "new-tab" | "close-tab" | "reopen-tab" | "settings" | "palette" | "toggle-sidebar" | "toggle-panel";
+export type MenuCommand =
+  | "new-thread" | "new-tab" | "close-tab" | "reopen-tab" | "settings"
+  | "palette" | "toggle-sidebar" | "toggle-panel" | "mode-agents" | "mode-ide" | "quick-open";
 
 export function onMenuCommand(callback: (command: MenuCommand) => void): () => void {
   const eventsOn = window.runtime?.EventsOn;

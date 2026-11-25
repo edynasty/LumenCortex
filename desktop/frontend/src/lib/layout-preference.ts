@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
+import type { WorkbenchMode } from "../workbench/store/types";
 
-// Pane geometry the user chose. UI preference only: no session or workspace data.
+// Pane geometry the user chose. UI preference only: no session or workspace data. Each workspace keeps
+// its own (docs/desktop-2.0/DESIGN_DECISIONS.md RC-KEEP-01): folding the IDE's side bar leaves the
+// Agents sidebar as it was.
 export type LayoutPreference = {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
@@ -12,7 +15,8 @@ export const SIDEBAR_WIDTH = { min: 216, max: 380, initial: 264 };
 export const INSPECTOR_WIDTH = { min: 280, max: 440, initial: 320 };
 export const TERMINAL_HEIGHT = { min: 140, max: 640, initial: 280 };
 
-const STORAGE_KEY = "lcx-layout";
+// The Agents key predates the IDE and is kept as it was, so no saved layout is lost.
+const STORAGE_KEYS: Record<WorkbenchMode, string> = { agents: "lcx-layout", ide: "lcx-layout-ide" };
 // Pre-Lumen-Glass key; read once so an existing collapse choice survives the upgrade.
 const LEGACY_COLLAPSED_KEY = "lcx-sidebar-collapsed";
 
@@ -22,30 +26,30 @@ function width(value: unknown, bounds: { min: number; max: number; initial: numb
     : bounds.initial;
 }
 
-export function initialLayoutPreference(): LayoutPreference {
+export function initialLayoutPreference(mode: WorkbenchMode = "agents"): LayoutPreference {
   let stored: Partial<LayoutPreference> = {};
   try {
-    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") ?? {};
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEYS[mode]) || "{}") ?? {};
   } catch {
     stored = {};
   }
   return {
     sidebarCollapsed: typeof stored.sidebarCollapsed === "boolean"
       ? stored.sidebarCollapsed
-      : localStorage.getItem(LEGACY_COLLAPSED_KEY) === "1",
+      : mode === "agents" && localStorage.getItem(LEGACY_COLLAPSED_KEY) === "1",
     sidebarWidth: width(stored.sidebarWidth, SIDEBAR_WIDTH),
     inspectorWidth: width(stored.inspectorWidth, INSPECTOR_WIDTH),
     terminalHeight: width(stored.terminalHeight, TERMINAL_HEIGHT),
   };
 }
 
-export function useLayoutPreference() {
-  const [layout, setLayout] = useState(initialLayoutPreference);
+export function useLayoutPreference(mode: WorkbenchMode = "agents") {
+  const [layout, setLayout] = useState(() => initialLayoutPreference(mode));
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
-    localStorage.removeItem(LEGACY_COLLAPSED_KEY);
-  }, [layout]);
+    localStorage.setItem(STORAGE_KEYS[mode], JSON.stringify(layout));
+    if (mode === "agents") localStorage.removeItem(LEGACY_COLLAPSED_KEY);
+  }, [layout, mode]);
 
   return [layout, setLayout] as const;
 }

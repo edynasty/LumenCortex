@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { bridge } from "../../lib/bridge";
-import type { DirEntry, DirListing } from "../../types";
+import { copyText } from "../../lib/clipboard";
+import { useDirTree } from "../../lib/useDirTree";
+import type { DirEntry } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import type { IconName } from "../primitives/icons";
@@ -12,15 +14,6 @@ type Props = {
   workspaceOpen: boolean;
   labels: AppCopy;
 };
-
-type LoadState = {
-  listings: Record<string, DirListing>;
-  loading: Record<string, boolean>;
-  errors: Record<string, string>;
-  expanded: Record<string, boolean>;
-};
-
-const emptyState: LoadState = { listings: {}, loading: {}, errors: {}, expanded: {} };
 
 const IMAGE_EXTENSIONS: Record<string, true> = { png: true, jpg: true, jpeg: true, gif: true, svg: true, webp: true, ico: true, bmp: true, tif: true, tiff: true, avif: true };
 const ARCHIVE_EXTENSIONS: Record<string, true> = { zip: true, tar: true, gz: true, tgz: true, bz2: true, xz: true, "7z": true, rar: true, dmg: true };
@@ -40,86 +33,24 @@ export function fileGlyph(entry: DirEntry): IconName {
   return "file";
 }
 
-/** Copies text; the Clipboard API is missing in some webviews and in jsdom. */
-async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  document.execCommand("copy");
-  document.body.removeChild(area);
-}
-
 // FilesPanel is the inspector's file tree: one Core listing per expanded directory, loaded when
 // the directory is first opened, with a refresh that reloads the root and every open branch.
 export function FilesPanel({ workspace, workspaceOpen, labels }: Props) {
-  const [state, setState] = useState<LoadState>(emptyState);
+  const state = useDirTree(workspace, workspaceOpen);
+  const { toggle } = state;
   const [copied, setCopied] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
   const copiedTimer = useRef<number | undefined>(undefined);
-
-  const load = useCallback(async (path: string) => {
-    setState((current) => ({ ...current, loading: { ...current.loading, [path]: true } }));
-    try {
-      const listing = await bridge.listDir(path);
-      setState((current) => {
-        const errors = { ...current.errors };
-        delete errors[path];
-        return { ...current, listings: { ...current.listings, [path]: listing }, errors, loading: { ...current.loading, [path]: false } };
-      });
-    } catch (error) {
-      setState((current) => ({
-        ...current,
-        loading: { ...current.loading, [path]: false },
-        errors: { ...current.errors, [path]: error instanceof Error ? error.message : String(error) },
-      }));
-    }
-  }, []);
-
-  // A new workspace starts from an empty tree.
-  useEffect(() => {
-    setState(emptyState);
-  }, [workspace]);
-
-  // One listing per directory that is shown: the root, plus every open directory. A directory is
-  // read the first time it is opened and kept until a refresh clears the cache; a failed read is
-  // not retried until then, so an unreadable directory cannot spin.
-  useEffect(() => {
-    if (!workspaceOpen) return;
-    const wanted = ["", ...Object.keys(state.expanded).filter((path) => state.expanded[path])];
-    for (const path of wanted) {
-      if (!state.listings[path] && !state.loading[path] && !state.errors[path]) void load(path);
-    }
-  }, [workspaceOpen, state.expanded, state.listings, state.loading, state.errors, load]);
-
-  // Refresh drops the cache and keeps the open branches; the effect above reads them again.
-  useEffect(() => {
-    if (refreshKey === 0) return;
-    setState((current) => ({ ...current, listings: {}, loading: {}, errors: {} }));
-  }, [refreshKey]);
 
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
-  const toggle = useCallback((path: string) => {
-    setState((current) => ({ ...current, expanded: { ...current.expanded, [path]: !current.expanded[path] } }));
-  }, []);
-
   const copy = async (path: string) => {
-    try {
-      await copyText(path);
-      setCopied(path);
-      window.clearTimeout(copiedTimer.current);
-      copiedTimer.current = window.setTimeout(() => setCopied(""), 1500);
-    } catch {
+    if (!(await copyText(path))) {
       setCopied("");
+      return;
     }
+    setCopied(path);
+    window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopied(""), 1500);
   };
 
   const reveal = (path: string) => {
@@ -199,7 +130,7 @@ export function FilesPanel({ workspace, workspaceOpen, labels }: Props) {
           size="sm"
           label={labels.filesRefresh}
           icon={<Icon name="refresh" size={13} />}
-          onClick={() => setRefreshKey((key) => key + 1)}
+          onClick={state.refresh}
         />
       </header>
       {rootError ? <p className="tp-pane-error">{`${labels.filesError}: ${rootError}`}</p> : null}

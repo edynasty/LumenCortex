@@ -35,6 +35,7 @@ type Props = {
     revert: string;
     revertTitle: string;
     revertBody: string;
+    revertUntrackedBody: string;
     cancel: string;
     commit: string;
     commitPlaceholder: string;
@@ -300,7 +301,7 @@ export function ReviewWorkspace({ sessionId, runtime, agentBusy, agentRunning, o
       <Dialog
         open={revertOpen}
         title={labels.revertTitle}
-        description={labels.revertBody}
+        description={review.selectedFile?.index === "?" && review.selectedFile.worktree === "?" ? labels.revertUntrackedBody : labels.revertBody}
         closeLabel={labels.cancel}
         onOpenChange={setRevertOpen}
         footer={

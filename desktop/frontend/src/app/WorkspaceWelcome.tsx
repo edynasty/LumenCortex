@@ -8,7 +8,6 @@ type Props = {
   missingProjects: string[];
   onRemoveRecentProject: (path: string) => void;
   busy: boolean;
-  online: boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
   overlays: ReactNode;
@@ -25,7 +24,6 @@ export function WorkspaceWelcome(props: Props) {
         missingProjects={props.missingProjects}
         onRemoveRecentProject={props.onRemoveRecentProject}
         busy={props.busy}
-        online={props.online}
         onPickWorkspace={props.onPickWorkspace}
         onOpenWorkspace={props.onOpenWorkspace}
       />

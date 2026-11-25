@@ -1,0 +1,65 @@
+/*
+ * The mode switch (ModeSwitch.tsx; docs/desktop-2.0/DESIGN_SYSTEM.md §6). A 28pt groove holding two
+ * 24pt segments; the thumb is the active tab's material (content surface, hairline, control shadow),
+ * so the one raised object in each title-row cluster means "this one is current". Inner radius =
+ * outer radius − inset (8 − 2 = 6).
+ */
+.mode-switch {
+  --thumb-x: 0px;
+  --thumb-w: 0px;
+  position: relative; display: inline-flex; align-items: center; flex: none;
+  height: var(--ctl-title); padding: 2px; border-radius: var(--r-md);
+  background: var(--surface-sunken); box-shadow: inset 0 0 0 0.5px var(--line);
+}
+.mode-switch-thumb {
+  position: absolute; top: 2px; left: 0; width: var(--thumb-w); height: calc(var(--ctl-title) - 4px);
+  transform: translateX(var(--thumb-x)); border-radius: var(--r-sm); pointer-events: none;
+  background: var(--surface-content-solid);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong), var(--shadow-control);
+}
+/* Slides between segments once placed; no slide from the left edge on first paint. Interruptible: a
+   second switch mid-slide retargets from wherever the thumb is. */
+.mode-switch.is-ready .mode-switch-thumb {
+  transition: transform var(--dur-base) var(--ease-standard), width var(--dur-base) var(--ease-standard);
+}
+
+.mode-seg {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px;
+  height: calc(var(--ctl-title) - 4px); padding: 0 10px 0 8px; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default;
+  transition: color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+}
+.mode-seg[aria-checked="true"] { color: var(--fg); font-weight: var(--weight-medium); }
+.mode-seg[aria-checked="false"]:hover { color: var(--fg-2); background: var(--state-hover); }
+.mode-seg[aria-checked="false"]:active { background: var(--state-pressed); }
+.mode-seg:focus-visible { outline-offset: 0; }
+.mode-seg-label { line-height: 1; }
+
+.mode-switch.is-compact .mode-seg { width: calc(var(--ctl-title) - 2px); padding: 0; justify-content: center; }
+
+/* Focus Pulse on the other mode's segment: count + the most urgent item's shape, a soft fill of its
+   semantic colour. Static; it marks an arrival once (is-fresh) and never repeats. */
+.mode-pulse {
+  display: inline-flex; align-items: center; gap: 2px; height: 16px; margin-right: -4px; padding: 0 5px 0 4px;
+  border-radius: var(--r-pill); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums; line-height: 1;
+}
+.mode-pulse.is-approval, .mode-pulse.is-blocked, .mode-pulse.is-breakpoint { background: var(--warn-soft); color: var(--warn); box-shadow: inset 0 0 0 0.5px var(--warn-line); }
+.mode-pulse.is-failed { background: var(--bad-soft); color: var(--bad); box-shadow: inset 0 0 0 0.5px var(--bad-line); }
+.mode-pulse.is-ready { background: var(--ok-soft); color: var(--ok); box-shadow: inset 0 0 0 0.5px var(--ok-line); }
+/* Icon-only segments: the count rides on the icon's corner, as the rail's counts do. */
+.mode-switch.is-compact .mode-pulse {
+  position: absolute; top: -4px; right: -5px; min-width: 14px; height: 14px; margin: 0; padding: 0 3px; justify-content: center;
+}
+.mode-pulse.is-fresh { animation: mode-pulse-arrive var(--dur-page) var(--ease-out) 1; }
+@keyframes mode-pulse-arrive {
+  from { transform: scale(0.6); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  to { transform: scale(1); }
+}
+
+@media (prefers-contrast: more) {
+  .mode-switch { box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .mode-switch-thumb { box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .mode-seg[aria-checked="false"] { color: var(--fg-2); }
+}

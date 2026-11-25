@@ -26,8 +26,6 @@ export type SidebarGroup = {
   sessions: SidebarThread[];
 };
 
-export type RuntimeState = "ready" | "online" | "offline";
-
 type SwitcherProps = {
   workspace: string;
   recentProjects: string[];

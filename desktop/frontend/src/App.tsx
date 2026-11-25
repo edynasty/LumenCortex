@@ -243,7 +243,6 @@ export default function App() {
       recentProjects={recentProjects}
       missingProjects={missingProjects} onRemoveRecentProject={removeRecentProject}
       selectedSessionId={selected}
-      runtimeState={health ? "online" : state.workspace ? "offline" : "ready"}
       health={health}
       pressure={pressure}
       layout={layout}

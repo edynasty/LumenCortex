@@ -1,5 +1,6 @@
 // @screenshot r3-zh-light-1440-collapsed
-// With the sidebar collapsed the tabs follow Back and Forward in the title row's lead.
+// With the sidebar collapsed Back and Forward follow the lead (sidebar toggle, workspace switch) and the
+// tabs follow them.
 probe.click(probe.q('.toolbar-lead button[aria-keyshortcuts^="Meta+B"]'));
 await probe.wait(() => probe.q(".lc-window").classList.contains("no-sidebar"), { label: "sidebar collapsed" });
 await probe.settle();

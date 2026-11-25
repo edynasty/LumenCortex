@@ -1,6 +1,6 @@
 import { IDE_VIEWS, initialIde } from "./ide-reducer";
 import { checkInvariants } from "./reducer";
-import type { AgentsState, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, Tab, WorkbenchMode, WorkbenchState } from "./types";
+import type { AgentsState, ClosedEditor, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, Tab, WorkbenchMode, WorkbenchState } from "./types";
 
 export const STORAGE_PREFIX = "lcx-workbench:v2:";
 /** Version 1 (Agents tabs only). Read once per project, migrated, then removed. */
@@ -30,7 +30,7 @@ export function serialize(state: WorkbenchState): string {
   const fits = () => json.length <= STORAGE_MAX_CHARS;
   const agents = () => next.agents;
 
-  if (!fits()) apply({ ...agents(), closed: [] });
+  if (!fits()) apply({ ...agents(), closed: [] }, { ...next.ide, closed: [] });
   if (!fits()) apply(agents(), { ...next.ide, groups: next.ide.groups.map((group) => ({ ...group, editors: group.editors.map((editor) => ({ ...editor, position: {} })) })) });
   if (!fits()) apply({ ...agents(), tabs: agents().tabs.map((tab) => ({ ...tab, history: [currentOf(tab)], cursor: 0 })) });
   // Only the active tab and home survive the next two stages, so the output is bounded.
@@ -140,8 +140,18 @@ function parseIde(value: Record<string, unknown>): IdeState | null {
   if (!IDE_VIEWS.includes(view as IdeView) || !Array.isArray(groups) || typeof activeGroupId !== "string") return null;
   if (typeof nextId !== "number" || !Number.isInteger(nextId)) return null;
   const parsedGroups = parseList(groups, parseGroup);
-  if (!parsedGroups) return null;
-  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId };
+  // Saved before closed editors were remembered: none.
+  const closed = value.closed === undefined ? [] : Array.isArray(value.closed) ? parseList(value.closed, parseClosedEditor) : null;
+  if (!parsedGroups || !closed) return null;
+  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId, closed };
+}
+
+function parseClosedEditor(value: unknown): ClosedEditor | null {
+  if (!isRecord(value)) return null;
+  const { ref } = value;
+  const position = parsePosition(value.position);
+  if (!position || !isRecord(ref) || typeof ref.kind !== "string" || typeof ref.key !== "string") return null;
+  return { ref: { kind: ref.kind, key: ref.key }, position };
 }
 
 function parseGroup(value: unknown): EditorGroup | null {

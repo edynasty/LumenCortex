@@ -32,5 +32,8 @@ export function menuCommandId(command: MenuCommand): CommandId {
     case "palette": return "workbench.palette.commands";
     case "toggle-sidebar": return "workbench.view.toggleSidebar";
     case "toggle-panel": return "workbench.view.togglePanel";
+    case "mode-agents": return "workbench.mode.agents";
+    case "mode-ide": return "workbench.mode.ide";
+    case "quick-open": return "ide.quickOpen";
   }
 }

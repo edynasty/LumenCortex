@@ -15,5 +15,5 @@ return {
     { action: "click", x: row.drag.x, y: row.drag.y },
     { action: "drag", x: box.left + box.width / 2, y: box.top + box.height / 2, dx: -120, dy: 70 },
   ],
-  pass: drag.activeBefore && Math.abs(drag.moved.dx + 160) <= 2 && Math.abs(drag.moved.dy - 90) <= 2 && tabsSame,
+  pass: drag.activeBefore && Math.abs(drag.moved.dx + 160) <= 2 && Math.abs(drag.moved.dy - 20) <= 2 && tabsSame,
 };

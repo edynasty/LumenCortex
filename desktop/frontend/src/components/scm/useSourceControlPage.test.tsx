@@ -125,7 +125,8 @@ describe("useSourceControlPage", () => {
     expect(screen.getByText("tokens.css")).toBeInTheDocument();
     // Once for the sidebar's change count, once for the changes view's file list.
     expect(mocks.gitStatus).toHaveBeenCalledTimes(2);
-    expect(mocks.gitDiff).toHaveBeenCalledWith("docs/architecture.md", false);
+    // The diff is read in an effect after the selection renders; under load it lands a tick later.
+    await waitFor(() => expect(mocks.gitDiff).toHaveBeenCalledWith("docs/architecture.md", false));
   });
   it("keeps worktree read failures on Source Control and allows retry", async () => {
     mocks.inspectSessionWorktree.mockRejectedValueOnce(new Error("temporary inspection failure"));

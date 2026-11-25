@@ -4,6 +4,9 @@ import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../lib/i18n/app-copy";
 import type { ConfigState } from "../types";
+import { SETTINGS_REF } from "../workbench/ide/resources";
+import { initialState, reduce } from "../workbench/store/reducer";
+import { setIdeSettingsSlot } from "./settings-host";
 import { WorkspaceLayers } from "./WorkspaceLayers";
 import type { WorkspaceRoute } from "./workspace-route";
 
@@ -46,6 +49,8 @@ type Props = ComponentProps<typeof WorkspaceLayers>;
 function layers(overrides: Partial<Props>): Props {
   return {
     route: { kind: "settings", pane: "general" },
+    workbenchState: initialState(),
+    quickOpen: { open: false, recent: [], onOpen: vi.fn(), onClose: vi.fn() },
     projectSwitch: { open: false, runs: 0, proceed: vi.fn(), cancel: vi.fn() },
     settings: { open: false, pane: "general", mounted: false },
     paletteOpen: false,
@@ -113,6 +118,34 @@ describe("the settings tab keeps unsaved edits while the project is open", () =>
     rerender(<WorkspaceLayers {...layers({ workspace: "/other", config: { ...config, workspace: "/other" } as ConfigState, route: { kind: "settings", pane: "general" } as WorkspaceRoute })} />);
     const other = within(host).getByRole("region", { name: labels.settings });
     expect((within(other).getAllByRole("spinbutton")[0] as HTMLInputElement).value).toBe("4");
+  });
+
+  it("moves the same view, draft included, into the IDE's settings editor and back", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<WorkspaceLayers {...layers({})} />);
+    const page = await waitFor(() => within(host).getByRole("region", { name: labels.settings }));
+    const field = within(page).getAllByRole("spinbutton")[0] as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, "9");
+
+    // The IDE in front with its settings editor active: the view moves into that editor, not a copy.
+    const slot = document.createElement("div");
+    document.body.append(slot);
+    setIdeSettingsSlot(slot);
+    try {
+      const ide = reduce(reduce(initialState(), { type: "ideOpen", ref: SETTINGS_REF, position: { view: "general" } }), { type: "setMode", mode: "ide" });
+      rerender(<WorkspaceLayers {...layers({ route: { kind: "new-task" }, workbenchState: ide })} />);
+      expect(slot.contains(field)).toBe(true);
+      expect(field.value).toBe("9");
+
+      // Agents in front again: the same element is back in the tab's host.
+      rerender(<WorkspaceLayers {...layers({ workbenchState: reduce(ide, { type: "setMode", mode: "agents" }) })} />);
+      expect(host.contains(field)).toBe(true);
+      expect(field.value).toBe("9");
+    } finally {
+      setIdeSettingsSlot(null);
+      slot.remove();
+    }
   });
 });
 

@@ -13,7 +13,12 @@ import { bridge, onMenuCommand } from "../lib/bridge";
 import { errorRecoveryKind } from "./error-recovery";
 import { workbench } from "../workbench/store/store";
 import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
-import type { WorkbenchAction, WorkbenchState } from "../workbench/store/types";
+import { activeEditor } from "../workbench/store/ide-reducer";
+import type { IdeView, WorkbenchAction, WorkbenchState } from "../workbench/store/types";
+import { ideTabCommand, type IdeCommandEffect } from "../workbench/ide/ide-commands";
+import { SETTINGS_REF } from "../workbench/ide/resources";
+import { focusEditorGroup } from "../components/ide/EditorArea";
+import type { IdeController } from "./hooks/useIdeController";
 import { keysFor, type CommandId } from "../workbench/commands/default-keybindings";
 import { chordLabel } from "../workbench/commands/keymap";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
@@ -28,6 +33,8 @@ type Input = {
   route: WorkspaceRoute;
   current?: Session;
   selectedSessionId: string;
+  /** The IDE workspace's actions: its views, Go to File. */
+  ide: IdeController;
   workbenchState: WorkbenchState;
   sessions: Session[];
   /** The window shell's actions (sidebar, inspector, bottom panel), set by AppShell while mounted. */
@@ -74,13 +81,18 @@ function dispatchChanged(action: WorkbenchAction): boolean {
 export function useWorkspaceCommands(input: Input) {
   const { route, current, workspace, labels, settings } = input;
 
-  // With a project open Settings is a tab in the main pane; the sheet remains on the welcome screen.
-  // Without a pane, an open settings tab is only focused (it keeps the pane it was on); with one, the tab
-  // navigates to that pane (history +1). Without a project the sheet opens on the given pane.
+  // With a project open Settings is a tab in the main pane (an editor when the IDE is in front); the
+  // sheet remains on the welcome screen. Without a pane, an open settings tab is only focused (it keeps
+  // the pane it was on); with one, the tab navigates to that pane (history +1). Without a project the
+  // sheet opens on the given pane.
   const openSettings = (pane?: SettingsPane) => {
     input.onPaletteOpenChange(false);
     if (!input.workspace) {
       input.onSettingsChange({ open: true, pane: pane ?? settings.pane, mounted: true });
+      return;
+    }
+    if (workbench.getState().mode === "ide") {
+      workbench.dispatch({ type: "ideOpen", ref: SETTINGS_REF, position: pane ? { view: pane } : undefined });
       return;
     }
     const existing = input.workbenchState.agents.tabs.find((tab) => tab.ref.kind === "settings");
@@ -93,9 +105,11 @@ export function useWorkspaceCommands(input: Input) {
   const closeSettings = () => input.onSettingsChange({ ...settings, open: false });
 
   // A rail page focuses the most recently used tab that shows it, so each page reopens what it last
-  // showed (a thread, a checkout); without one, the page's default route opens in a tab.
+  // showed (a thread, a checkout); without one, the page's default route opens in a tab. The pages are
+  // the Agents workspace's, so reaching one from the IDE brings Agents to the front.
   const navigate = (page: WorkspacePage) => {
     if (settings.open) closeSettings();
+    workbench.dispatch({ type: "setMode", mode: "agents" });
     const { mru, tabs } = input.workbenchState.agents;
     for (const id of mru) {
       const tab = tabs.find((item) => item.id === id);
@@ -121,30 +135,47 @@ export function useWorkspaceCommands(input: Input) {
   };
   const sessionIds = useMemo(() => new Set(input.sessions.map((session) => session.id)), [input.sessions]);
   const active = activeTab(input.workbenchState.agents);
+  const { ide: ideState } = input.workbenchState;
+  const inIde = input.workbenchState.mode === "ide";
+  // The tab entries follow the workspace in front: in the IDE they are about its editors.
+  const canCloseTab = inIde ? activeEditor(ideState) !== undefined : active.ref.kind !== "home";
+  const canReopenTab = inIde ? ideState.closed.length > 0 : input.workbenchState.agents.closed.length > 0;
+  const ideEntry = (label: string) => `${labels.modeIde}: ${label}`;
   const paletteActions: PaletteAction[] = [
-    ...(workspace ? [action("new", "newThread", labels.newTask, input.onNewTask, hint("session.new"))] : []),
+    ...(workspace ? [action("new", "newThread", labels.newTask, () => execute("session.new"), hint("session.new"))] : []),
     action("open-project", "projectOpen", labels.openProjectEllipsis, input.onPickWorkspace),
     ...(workspace ? [
+      inIde
+        ? action("mode-agents", "modeAgents", labels.modeAgentsView, () => execute("workbench.mode.agents"), hint("workbench.mode.agents"))
+        : action("mode-ide", "modeIde", labels.modeIdeView, () => execute("workbench.mode.ide"), hint("workbench.mode.ide")),
+      action("quick-open", "file", labels.ideQuickOpen, () => execute("ide.quickOpen"), hint("ide.quickOpen")),
       action("page-threads", "discussion", labels.threadsPage, () => navigate("threads")),
       action("page-context", "context", labels.contextPage, () => navigate("context")),
       action("page-scm", "worktree", labels.sourceControl, () => navigate("scm")),
       action("page-agents", "agents", labels.agentsPage, () => navigate("agents")),
       action("page-plugins", "plugin", labels.pluginsPage, () => navigate("plugins")),
+      action("ide-explorer", "explorer", ideEntry(labels.ideExplorer), () => execute("ide.view.explorer"), hint("ide.view.explorer")),
+      action("ide-search", "search", ideEntry(labels.ideSearch), () => execute("ide.view.search"), hint("ide.view.search")),
+      action("ide-scm", "worktree", ideEntry(labels.sourceControl), () => execute("ide.view.scm"), hint("ide.view.scm")),
+      action("ide-debug", "debug", ideEntry(labels.ideDebug), () => execute("ide.view.debug"), hint("ide.view.debug")),
     ] : []),
-    ...(workspace && active.ref.kind !== "home"
+    ...(workspace && canCloseTab
       ? [action("close-tab", "close", labels.tabClose, () => execute("workbench.tab.close"), hint("workbench.tab.close"))]
       : []),
-    ...(workspace && input.workbenchState.agents.closed.length > 0
+    ...(workspace && canReopenTab
       ? [action("reopen-tab", "history", labels.tabReopenClosed, () => execute("workbench.tab.reopenClosed"), hint("workbench.tab.reopenClosed"))]
       : []),
-    ...(workspace && canGoBack(active)
+    ...(workspace && !inIde && canGoBack(active)
       ? [action("back", "back", labels.navBack, () => execute("workbench.navigate.back"), hint("workbench.navigate.back"))]
       : []),
-    ...(workspace && canGoForward(active)
+    ...(workspace && !inIde && canGoForward(active)
       ? [action("forward", "forward", labels.navForward, () => execute("workbench.navigate.forward"), hint("workbench.navigate.forward"))]
       : []),
     ...(current && route.kind === "thread"
-      ? [action("changes", "changes", labels.changesView, () => input.onSetRoute({ kind: "review", sessionId: current.id }))]
+      ? [action("changes", "changes", labels.changesView, () => {
+        workbench.dispatch({ type: "setMode", mode: "agents" });
+        input.onSetRoute({ kind: "review", sessionId: current.id });
+      })]
       : []),
     action("settings", "settings", labels.settings, () => openSettings("general"), hint("app.settings")),
     action("models", "model", labels.settingsModels, () => openSettings("models")),
@@ -179,12 +210,29 @@ export function useWorkspaceCommands(input: Input) {
     },
   } : undefined;
 
+  const applyIdeEffect = (effect: IdeCommandEffect): boolean => {
+    switch (effect.kind) {
+      case "pass":
+        return false;
+      case "hideWindow":
+        void bridge.hideWindow().catch(() => undefined);
+        return true;
+      case "apply":
+        if (effect.action) workbench.dispatch(effect.action);
+        if (effect.focusGroup) focusEditorGroup(effect.focusGroup);
+        return true;
+    }
+  };
+
   const execute = (command: CommandId): boolean => {
     const state = workbench.getState();
+    const hasProject = Boolean(workspace);
+    // While the IDE is in front the tab commands are about its editors (workbench/ide/ide-commands.ts).
+    const ideEffect = hasProject && state.mode === "ide" ? ideTabCommand(state.ide, command) : null;
+    if (ideEffect) return applyIdeEffect(ideEffect);
     const { tabs } = state.agents;
     const current_ = activeTab(state.agents);
     const activeIndex = tabs.findIndex((tab) => tab.id === current_.id);
-    const hasProject = Boolean(workspace);
     const shell = input.shell.current;
     const goTo = (index: number) => {
       const target = tabs[index];
@@ -197,6 +245,11 @@ export function useWorkspaceCommands(input: Input) {
       return goTo((activeIndex + delta + tabs.length) % tabs.length);
     };
     const onActive = (action: (tabId: string) => WorkbenchAction) => current_ ? dispatchChanged(action(current_.id)) : false;
+    const showView = (view: IdeView) => {
+      if (!hasProject) return false;
+      input.ide.showView(view);
+      return true;
+    };
 
     switch (command) {
       case "workbench.palette.commands":
@@ -208,8 +261,24 @@ export function useWorkspaceCommands(input: Input) {
       case "session.new":
       case "workbench.tab.new":
         if (!hasProject) return false;
+        // Tasks live in the Agents workspace.
+        workbench.dispatch({ type: "setMode", mode: "agents" });
         input.onNewTask();
         return true;
+      case "workbench.mode.agents":
+      case "workbench.mode.ide":
+        if (!hasProject) return false;
+        workbench.dispatch({ type: "setMode", mode: command === "workbench.mode.ide" ? "ide" : "agents" });
+        return true;
+      case "ide.quickOpen":
+        if (!hasProject) return false;
+        input.onPaletteOpenChange(false);
+        input.ide.openQuickOpen();
+        return true;
+      case "ide.view.explorer": return showView("explorer");
+      case "ide.view.search": return showView("search");
+      case "ide.view.scm": return showView("scm");
+      case "ide.view.debug": return showView("debug");
       case "workbench.tab.close":
         // A tab that cannot close (the permanent one) is the window's ⌘W: hide it, never quit.
         if (current_.ref.kind !== "home") {

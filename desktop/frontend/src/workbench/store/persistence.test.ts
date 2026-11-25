@@ -40,6 +40,17 @@ describe("round trip", () => {
     expect(deserialize(serialize(state))).toEqual(state);
   });
 
+  it("keeps the IDE's closed editors, and reads a state saved before they were kept as having none", () => {
+    const state = apply(sample(), { type: "ideOpen", ref: B }, { type: "ideClose", editorId: "e3" });
+    expect(state.ide.closed).toEqual([{ ref: B, position: {} }]);
+    expect(deserialize(serialize(state))).toEqual(state);
+    const older = JSON.parse(serialize(state)) as { ide: Record<string, unknown> };
+    delete older.ide.closed;
+    expect(deserialize(JSON.stringify(older))?.ide.closed).toEqual([]);
+    older.ide.closed = [{ ref: B }];
+    expect(deserialize(JSON.stringify(older))).toBeNull();
+  });
+
   it("keeps the cursor on the same position when history is windowed", () => {
     const actions: WorkbenchAction[] = [{ type: "open", ref: A }];
     for (let i = 0; i < 30; i++) actions.push({ type: "navigate", position: { view: `v${i}` } });

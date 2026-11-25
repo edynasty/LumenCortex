@@ -7,6 +7,7 @@ import { bridge } from "../lib/bridge";
 import { initialState } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
+import type { IdeController } from "./hooks/useIdeController";
 
 const t = copy.en;
 
@@ -18,6 +19,8 @@ afterEach(() => {
 });
 
 function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo") {
+  const ide = { showView: vi.fn(), openQuickOpen: vi.fn() };
+  const onNewTask = vi.fn();
   const onSetRoute = vi.fn();
   const onSettingsChange = vi.fn();
   const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
@@ -30,6 +33,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
   const { result } = renderHook(() => useWorkspaceCommands({
     route: { kind: "new-task" },
     selectedSessionId: "",
+    ide: ide as unknown as IdeController,
     workbenchState,
     sessions: [],
     shell,
@@ -41,7 +45,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onSetRoute,
     onSettingsChange,
     onPaletteOpenChange,
-    onNewTask: vi.fn(),
+    onNewTask,
     onPickWorkspace,
     onLocaleChange: vi.fn(),
     onThemePreferenceChange: vi.fn(),
@@ -52,7 +56,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, onNewTask };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -253,3 +257,74 @@ describe("opening Settings", () => {
   });
 });
 
+describe("while the IDE is in front", () => {
+  const file = (key: string) => ({ kind: "file", key });
+  const ideKeys = () => workbench.getState().ide.groups[0].editors.map((editor) => editor.ref.key);
+
+  function ideWith(project: string, ...files: string[]) {
+    workbench.load(project);
+    openTabs("a");
+    for (const key of files) workbench.dispatch({ type: "ideOpen", ref: file(key) });
+    workbench.dispatch({ type: "setMode", mode: "ide" });
+  }
+
+  it("⌘W closes the active editor and leaves the Agents tabs alone; ⇧⌘T brings it back", () => {
+    ideWith("ide-close", "src/a.ts", "src/b.ts");
+    const { result } = setup("", workbench.getState());
+    expect(result.current.run("workbench.tab.close")).toBe(true);
+    expect(ideKeys()).toEqual(["src/a.ts"]);
+    expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+    expect(result.current.run("workbench.tab.reopenClosed")).toBe(true);
+    expect(ideKeys()).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(result.current.run("workbench.tab.reopenClosed")).toBe(false);
+  });
+
+  it("⌘W with no editor open hides the window", () => {
+    const hide = vi.spyOn(bridge, "hideWindow").mockResolvedValue(undefined);
+    ideWith("ide-empty");
+    const { result } = setup("", workbench.getState());
+    expect(result.current.run("workbench.tab.close")).toBe(true);
+    expect(hide).toHaveBeenCalledTimes(1);
+    expect(workbench.getState().agents.tabs).toHaveLength(2);
+    hide.mockRestore();
+  });
+
+  it("history and Agents-only tab keys are not handled, so they reach the focused control", () => {
+    ideWith("ide-pass", "src/a.ts");
+    const before = workbench.getState();
+    const { result } = setup("", before);
+    for (const command of ["workbench.navigate.back", "workbench.tab.goToLast", "workbench.tab.goTo.2"] as const) {
+      expect(result.current.run(command)).toBe(false);
+    }
+    expect(workbench.getState()).toBe(before);
+  });
+
+  it("a new task brings the Agents workspace forward", () => {
+    ideWith("ide-new");
+    const { result, onNewTask } = setup("", workbench.getState());
+    expect(result.current.run("session.new")).toBe(true);
+    expect(onNewTask).toHaveBeenCalledTimes(1);
+    expect(workbench.getState().mode).toBe("agents");
+  });
+
+  it("Settings opens as an editor in the active group, not as an Agents tab", () => {
+    ideWith("ide-settings", "src/a.ts");
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => result.current.openSettings("models"));
+    expect(onSetRoute).not.toHaveBeenCalled();
+    const editor = workbench.getState().ide.groups[0].editors.find((candidate) => candidate.ref.kind === "settings");
+    expect(editor?.position).toEqual({ view: "models" });
+    expect(workbench.getState().agents.tabs.some((tab) => tab.ref.kind === "settings")).toBe(false);
+  });
+
+  it("the view keys need a project and reach the IDE's views", () => {
+    const { result, ide } = setup("", initialState(), undefined, "");
+    expect(result.current.run("ide.view.search")).toBe(false);
+    const withProject = setup("");
+    expect(withProject.result.current.run("ide.view.search")).toBe(true);
+    expect(withProject.ide.showView).toHaveBeenCalledWith("search");
+    expect(withProject.result.current.run("ide.quickOpen")).toBe(true);
+    expect(withProject.ide.openQuickOpen).toHaveBeenCalledTimes(1);
+    expect(ide.showView).not.toHaveBeenCalled();
+  });
+});

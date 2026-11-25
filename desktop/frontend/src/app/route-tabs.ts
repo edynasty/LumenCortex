@@ -6,6 +6,11 @@ import type { WorkspaceRoute } from "./workspace-route";
 const PAGE_KEYS = ["scm", "context", "agents", "plugins"];
 const PANES: SettingsPane[] = ["general", "models", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
 
+/** A saved settings position's pane; anything unknown (say, from a newer build) is General. */
+export function settingsPaneOf(view: string | undefined): SettingsPane {
+  return view && (PANES as string[]).includes(view) ? (view as SettingsPane) : "general";
+}
+
 /** Where a route lives in the workbench: the tab's resource and the position inside it. */
 export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position: Position } {
   switch (route.kind) {
@@ -35,10 +40,7 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
       ? { kind: "review", sessionId: ref.key }
       : { kind: "thread", sessionId: ref.key };
   }
-  if (ref.kind === "settings") {
-    const view = currentPosition(tab).view as SettingsPane | undefined;
-    return { kind: "settings", pane: view && PANES.includes(view) ? view : "general" };
-  }
+  if (ref.kind === "settings") return { kind: "settings", pane: settingsPaneOf(currentPosition(tab).view) };
   switch (ref.key) {
     case "scm": {
       const checkout = currentPosition(tab).view;

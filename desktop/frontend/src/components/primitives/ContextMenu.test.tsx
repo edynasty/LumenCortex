@@ -78,6 +78,27 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveAttribute("aria-checked", "true");
   });
 
+  it("gives on/off items checkbox semantics, focuses them on open and moves between them with the arrows", async () => {
+    render(
+      <ContextMenu
+        open
+        at={{ x: 10, y: 10 }}
+        label="More"
+        items={[
+          { id: "terminal", label: "Terminal", checked: true, toggle: true, run: vi.fn() },
+          { id: "panel", label: "Activity panel", checked: false, toggle: true, run: vi.fn() },
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    const terminal = screen.getByRole("menuitemcheckbox", { name: "Terminal" });
+    expect(terminal).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Activity panel" })).toHaveAttribute("aria-checked", "false");
+    expect(terminal).toHaveFocus();
+    await userEvent.setup().keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Activity panel" })).toHaveFocus();
+  });
+
   it("runs the item and closes on Enter", async () => {
     const run = vi.fn();
     const onClose = vi.fn();

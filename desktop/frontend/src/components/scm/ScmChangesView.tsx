@@ -199,7 +199,7 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
       <Dialog
         open={revertTarget !== null}
         title={labels.revertTitle}
-        description={labels.revertBody}
+        description={review.status.files.some((file) => file.path === revertTarget && file.index === "?" && file.worktree === "?") ? labels.revertUntrackedBody : labels.revertBody}
         closeLabel={labels.cancel}
         onOpenChange={(open) => { if (!open) setRevertTarget(null); }}
         footer={

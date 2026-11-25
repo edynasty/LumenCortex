@@ -39,6 +39,7 @@ export function WorkspaceReviewRoute({
         revert: labels.revert,
         revertTitle: labels.revertTitle,
         revertBody: labels.revertBody,
+        revertUntrackedBody: labels.revertUntrackedBody,
         cancel: labels.cancel,
         commit: labels.commit,
         commitPlaceholder: labels.commitPlaceholder,

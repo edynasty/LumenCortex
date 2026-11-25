@@ -1,0 +1,103 @@
+/*
+ * The IDE's side bar: the activity bar's four views. A view is mounted the first time it is shown and
+ * then kept, hidden while another view is current, so the Explorer's open folders, a typed search and
+ * a half-written commit message are all where the person left them. A request to move the keyboard
+ * into a view waits until the side bar is actually on screen (it may be unfolding, or the IDE coming
+ * forward in the same moment), then is handed to that view once.
+ */
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../primitives/Icon";
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import { editorPath, parseDiffKey } from "../../workbench/ide/resources";
+import { activeEditor } from "../../workbench/store/ide-reducer";
+import type { IdeState, IdeView } from "../../workbench/store/types";
+import type { IdeController } from "../../app/hooks/useIdeController";
+import { ideViewLabel } from "./ActivityBar";
+import { ExplorerView } from "./ExplorerView";
+import { ScmView } from "./ScmView";
+import { SearchView } from "./SearchView";
+import "./ide.css";
+
+type Props = {
+  workspace: string;
+  state: IdeState;
+  ide: IdeController;
+  /** The IDE is in front and its side bar is showing. */
+  shown: boolean;
+  labels: AppCopy;
+};
+
+const NO_REQUESTS: Record<IdeView, number> = { explorer: 0, search: 0, scm: 0, debug: 0 };
+
+export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
+  const { view } = state;
+  const [seen, setSeen] = useState<ReadonlySet<IdeView>>(() => new Set([view]));
+  if (!seen.has(view)) setSeen(new Set([...seen, view]));
+
+  const [requests, setRequests] = useState(NO_REQUESTS);
+  const handled = useRef(0);
+  const ask = ide.focusAsk;
+  useEffect(() => {
+    if (!shown || !ask || ask.seq === handled.current) return;
+    handled.current = ask.seq;
+    setRequests((current) => ({ ...current, [ask.view]: current[ask.view] + 1 }));
+  }, [shown, ask]);
+
+  const editor = activeEditor(state);
+  const activePath = editor ? editorPath(editor.ref) : null;
+  const diff = editor?.ref.kind === "diff" ? parseDiffKey(editor.ref.key) : null;
+
+  const pane = (which: IdeView, content: JSX.Element) =>
+    seen.has(which) ? (
+      <div key={which} className={`ide-sidebar-view${which === view ? "" : " is-away"}`} {...(which === view ? {} : { inert: "" })}>
+        {content}
+      </div>
+    ) : null;
+
+  return (
+    <div className="ide-sidebar" aria-label={ideViewLabel(view, labels)}>
+      {pane("explorer", (
+        <ExplorerView
+          workspace={workspace}
+          visible={shown && view === "explorer"}
+          activePath={activePath}
+          decorations={ide.checkout.decorations}
+          labels={labels}
+          focusRequest={requests.explorer}
+          onOpen={ide.openFile}
+          onOpenChanges={(change) => ide.openChange(change, false)}
+        />
+      ))}
+      {pane("search", (
+        <SearchView
+          workspace={workspace}
+          labels={labels}
+          focusRequest={requests.search}
+          scope={ide.searchScope}
+          onScopeChange={ide.setSearchScope}
+          onOpenMatch={(path, line, preview) => ide.openFile(path, preview, line)}
+        />
+      ))}
+      {pane("scm", (
+        <ScmView
+          checkout={ide.checkout}
+          labels={labels}
+          focusRequest={requests.scm}
+          activeChange={diff}
+          onOpenChange={ide.openChange}
+          onOpenFile={(path) => ide.openFile(path, false)}
+        />
+      ))}
+      {pane("debug", (
+        <section className="ide-view" aria-label={labels.ideDebug}>
+          <div className="ide-view-head"><h2>{labels.ideDebug}</h2></div>
+          <div className="ide-blocked" role="note">
+            <Icon name="debug" size={20} className="ide-blocked-glyph" />
+            <h3>{labels.ideDebugUnavailable}</h3>
+            <p>{labels.ideDebugUnavailableBody}</p>
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
