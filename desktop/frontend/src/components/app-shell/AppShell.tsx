@@ -29,10 +29,17 @@ import "./shell.css";
 export const INSPECTOR_DOCK_MIN = 1240;
 /** The IDE's Agent panel docks in narrower windows than the inspector: it is how the IDE talks to agents. */
 export const AGENT_PANEL_DOCK_MIN = 1024;
+/**
+ * The IDE's main pane (the editors) gets narrower than the Agents one before a column gives way, as in
+ * VS Code: docked at 1024 beside the narrowest sidebar, the panel leaves the editors 424px.
+ */
+export const IDE_MAIN_MIN = 400;
 export const SIDEBAR_DOCK_MIN = 880;
 export const COMPACT_MAX = 640;
 const NARROW_MAX = 1100;
 const RAIL_W = 52;
+/** --pane-gap (tokens.css): the window body's right inset, and the gap before a docked right-hand column. */
+const PANE_GAP = 6;
 const MAIN_MIN = 460;
 
 export type ShellSize = { compact: boolean; narrow: boolean };
@@ -169,14 +176,17 @@ export function AppShell({
   const sidebarInline = sidebarDocks && sidebarOpen;
   const inspectorInline = column.inline;
 
-  // The sidebar gives way before the main pane does.
-  const inspectorReserved = inspectorInline ? layout.inspectorWidth : 0;
-  const sidebarMax = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, width - RAIL_W - inspectorReserved - MAIN_MIN));
+  // The width the panes share: the window less the rail and the body's right inset (none in a compact
+  // window). A docked right-hand column brings its own gap. The sidebar gives way before the main pane does.
+  const mainMin = spec.mainMin ?? MAIN_MIN;
+  const panes = width - RAIL_W - (compact ? 0 : PANE_GAP);
+  const inspectorReserved = inspectorInline ? PANE_GAP + layout.inspectorWidth : 0;
+  const sidebarMax = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, panes - inspectorReserved - mainMin));
   const sidebarW = Math.min(layout.sidebarWidth, sidebarMax);
-  const inspectorMax = Math.max(spec.bounds.min, Math.min(spec.bounds.max, width - RAIL_W - (sidebarInline ? sidebarW : 0) - MAIN_MIN));
+  const inspectorMax = Math.max(spec.bounds.min, Math.min(spec.bounds.max, panes - PANE_GAP - (sidebarInline ? sidebarW : 0) - mainMin));
   const inspectorW = Math.min(layout.inspectorWidth, inspectorMax);
   const kept = keptInspector?.open && width >= keptInspector.spec.dockMin
-    ? { ...keptInspector, width: Math.max(keptInspector.spec.bounds.min, Math.min(keptInspector.spec.bounds.max, width - RAIL_W - MAIN_MIN, keptInspector.width)) }
+    ? { ...keptInspector, width: Math.max(keptInspector.spec.bounds.min, Math.min(keptInspector.spec.bounds.max, panes - PANE_GAP - (keptInspector.spec.mainMin ?? MAIN_MIN), keptInspector.width)) }
     : undefined;
   // Docking again dismisses a sidebar drawer. Only the transition matters, so the callback (a new
   // identity every render) is deliberately not a dependency.

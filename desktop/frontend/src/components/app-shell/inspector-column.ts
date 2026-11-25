@@ -20,6 +20,11 @@ export type InspectorSpec = {
    * Without it (the Agents inspector) leaving the docked range closes the column.
    */
   remembered?: boolean;
+  /**
+   * The narrowest the workspace's main pane gets, beside this column or a widened sidebar: the
+   * workspace's own minimum. Without it, AppShell's default (the Agents thread and its composer).
+   */
+  mainMin?: number;
 };
 
 type Input = {
