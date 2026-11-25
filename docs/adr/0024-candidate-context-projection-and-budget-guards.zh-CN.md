@@ -80,7 +80,7 @@ LumenCortex 采纳 **方案 F2**——基于当步标量预算的无状态二元
 - `config` 强制校验 UTF-8 字节上限 `MaxProviderIDBytes = 64`、`MaxModelKeyBytes = 192`（原始 `<= 257B`，转义后 `<= 769B`）。
 - `EncodeEnvelopeModelRef` 输出单条 `model:<escaped>`（`<= 90B`）或按完整 UTF-8 码点切分、以唯一末片终结符 `model~<K-1>.~` 收尾的有序分片 `model~0~..model~9.~`（严格证明 $2 \le K \le 10$）；`DecodeEnvelopeModelRef` 离线无配置还原并在缺失末片时返回 `ErrIncompleteModelRefChunks`，覆盖 `PurposeMain`、`PurposeAutoEffort` 与 `PurposeReview`（含失败/未知信封）。
 - `PurposeMain` `requestRefs`（`projectionVersion = 2`）严格按优先级排列：**P0** `ModelRef`（`<=10` 永不截断）、**P1** `proj:mode:<full|compact>`（`1`）、**P2** `sys:*`（实发 `SentLayers`，`<=5`）、**P3** `ts:v<ver>`（`1`）、**P4** `taskstate.RenderBlock.ItemRefs`（仅含 `startByteOffset < cutoff` 实渲项，剩余 `111` 槽位）。超 `128` 条仅截断 P4 尾部并诚实置 `LineageComplete = false`；`128 × 96B` 序列化上限为 `12,673B < 16,384B`。
-- `projectionVersion = 3`（2026-11-24，`f5f2443`）标记 Task State 块以 Note 回执说明行代替 Notes 列表的 `PurposeMain` 请求（ADR-0010 决策 1「Receipt projection」）。顺序、槽位与上限同版本 2，P4 仍为规范 `taskstate.RenderBlock.ItemRefs`：此时每个 `ts:note:<id>` 指向的 Note 文本经由 `[FirstSeq, LastSeq]`（自 seq 0 起）内的 `note_write` 结果行到达模型，而不在块内。已按版本 2 记录的信封含义不变。
+- `projectionVersion = 3`（2026-11-24，`f5f2443`）标记 Task State 块以 Note 回执说明行结尾、不含 Notes 列表的 `PurposeMain` 请求（ADR-0010「回执投影」）。顺序、槽位与上限同版本 2，P4 仍为规范 `taskstate.RenderBlock.ItemRefs`：此时每个 `ts:note:<id>` 指向的 Note 文本经由 `[FirstSeq, LastSeq]`（自 seq 0 起）内的 `note_write` 结果行到达模型，而不在块内。没有 Note 的线程没有 `ts:note:*` 引用，其版本 3 请求的块内只有该说明行。已按版本 2 记录的信封含义不变。
 
 ## 11. 确定性 `Resume` 与五级重放边界
 
