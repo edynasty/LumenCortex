@@ -116,7 +116,9 @@ export function ScmView({ checkout, labels, focusRequest, activeChange, onOpenCh
       </header>
       {checkout.error ? (
         <p className="ide-view-note is-error" role="alert">{labels.scmCheckoutReadError}</p>
-      ) : (
+      ) : null}
+      {checkout.stale ? <p className="ide-view-note ide-scm-stale">{labels.ideScmStale}</p> : null}
+      {checkout.error && !checkout.status ? null : (
         <>
           <div className="ide-scm-commit">
             <textarea

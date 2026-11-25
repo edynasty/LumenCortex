@@ -4,9 +4,11 @@ import type { GitStatus } from "../../types";
 import { decorations, splitChanges } from "../../workbench/ide/git-status";
 
 export type CheckoutStatus = {
-  /** Null until the first answer for this project. */
+  /** Null until the first good answer for this project; a failed re-read keeps the last good one. */
   status: GitStatus | null;
   error: string;
+  /** The last read failed and `status` is the one read before it (VS Code keeps showing it). */
+  stale: boolean;
   loading: boolean;
   /** Bumped by every answer, so a view showing one file's changes can read them again. */
   revision: number;
@@ -19,7 +21,8 @@ export type CheckoutStatus = {
  * The project checkout's Git status for the IDE (Source Control, Explorer decorations, the activity
  * bar's count). Read from Core the first time the IDE is shown for a project, again whenever the
  * window regains focus while the IDE is in front (another tool may have changed the checkout), and
- * after each Source Control action. Nothing polls.
+ * after each Source Control action. Nothing polls. A failed re-read keeps the last good status and
+ * marks it stale; another project starts empty, so one checkout's status never shows over another.
  */
 export function useCheckoutStatus(workspace: string, enabled: boolean): CheckoutStatus {
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -39,7 +42,6 @@ export function useCheckoutStatus(workspace: string, enabled: boolean): Checkout
       setError("");
     } catch (err) {
       if (request !== latest.current) return;
-      setStatus(null);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (request === latest.current) {
@@ -71,5 +73,6 @@ export function useCheckoutStatus(workspace: string, enabled: boolean): Checkout
   const files = status?.files;
   const changes = useMemo(() => splitChanges(files ?? []), [files]);
   const marks = useMemo(() => decorations(files ?? []), [files]);
-  return { status, error, loading, revision, changes, decorations: marks, refresh };
+  const stale = status !== null && error !== "";
+  return { status, error, stale, loading, revision, changes, decorations: marks, refresh };
 }
