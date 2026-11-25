@@ -9,6 +9,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -63,7 +65,10 @@ func fableWireMode(t *testing.T, label, goal string, w fableWire) string {
 		}
 		return fableCanonical
 	}
-	if rendered.ReceiptBase == "" || block != rendered.ReceiptBase+receiptNotesHint {
+	// The receipt block is derived here, not read from RenderedBlock.ReceiptBase: the canonical text up
+	// to its notes list, which must be whole and its last section, then the hint.
+	base, _, _ := strings.Cut(rendered.Text, "\nNotes (")
+	if len(w.durable.Tasks) != 0 || strings.HasSuffix(rendered.Text, "…[truncated]") || block != base+receiptNotesHint {
 		t.Fatalf("%s: Task State block is neither canonical nor the receipt projection.\nsent:\n%s\ncanonical:\n%s", label, block, rendered.Text)
 	}
 	latest := map[string]taskstate.Note{}
@@ -184,6 +189,34 @@ func fableRun(t *testing.T, s *fableScript, loop *Loop, opts Options) Result {
 		t.Fatalf("Run() error = %v", err)
 	}
 	return result
+}
+
+// A thread without notes whose transcript has no successful note_write result uses the receipt
+// projection as well: the block ends with the line and has no notes list, and the envelope has no
+// note ref. A refused note_write does not change that.
+func TestFableProbeThreadWithoutNotes(t *testing.T) {
+	s := &fableScript{store: newState("fable-no-notes")}
+	s.respond = func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		switch n {
+		case 1:
+			return shellCall("s1"), nil
+		case 2:
+			return fableCalls(call("w1", toolNoteWrite, `{"text":""}`)), nil
+		default:
+			return answerOf("done"), nil
+		}
+	}
+	fableRun(t, s, &Loop{}, Options{MaxSteps: 5})
+	modes := fableModes(t, "goal", s.wires)
+	fableWantModes(t, modes, fableReceipt, fableReceipt, fableReceipt)
+	fableEnvelopes(t, s.store, modes, s.wires)
+	refused := false
+	for _, m := range s.wires[2].req.Messages {
+		refused = refused || m.Role == "tool" && m.ToolCallID == "w1" && strings.HasPrefix(m.Content, `{"error":`)
+	}
+	if !refused || len(s.store.ts.Notes) != 0 {
+		t.Fatalf("note_write refused = %t, durable notes = %+v", refused, s.store.ts.Notes)
+	}
 }
 
 // A rewrite by id keeps the receipt projection: the newest receipt of the id is the current note.
@@ -341,13 +374,8 @@ func TestFableProbeFailedWritesDoNotShadowTheCurrentNote(t *testing.T) {
 		}
 	}
 	fableRun(t, s, &Loop{}, Options{MaxSteps: 6})
-	for _, m := range s.store.messages {
-		if m.Role == "tool" && m.Name == toolNoteWrite {
-			t.Logf("note_write result %s: %s", m.ToolCallID, m.Content)
-		}
-	}
 	modes := fableModes(t, "goal", s.wires)
-	t.Logf("modes = %v", modes)
+	fableWantModes(t, modes, fableReceipt, fableReceipt, fableReceipt, fableReceipt)
 	fableEnvelopes(t, s.store, modes, s.wires)
 	if got := s.store.ts.Notes; len(got) != 1 || got[0].Text != "kept" {
 		t.Fatalf("durable notes = %+v", got)
@@ -456,13 +484,8 @@ func TestFableProbeHookFeedbackOnReceipt(t *testing.T) {
 		}
 	}
 	fableRun(t, s, &Loop{Hooks: registry}, Options{MaxSteps: 5})
-	for _, m := range s.store.messages {
-		if m.Role == "tool" && m.Name == toolNoteWrite {
-			t.Logf("note_write result: %s", m.Content)
-		}
-	}
 	modes := fableModes(t, "goal", s.wires)
-	t.Logf("modes = %v", modes)
+	fableWantModes(t, modes, fableReceipt, fableCanonical, fableCanonical)
 	fableEnvelopes(t, s.store, modes, s.wires)
 }
 
@@ -665,33 +688,26 @@ func TestFableProbeSecondRunOnTheSameThread(t *testing.T) {
 		fableWantModes(t, modes, fableCanonical, fableCanonical)
 	})
 	t.Run("receipt row withheld by a revocation", func(t *testing.T) {
-		store := newState("fable-second-withheld")
-		var receiptSeq int64 = -1
-		wires, modes := fableSecondRun(t, store, func() {
-			for seq, m := range store.messages {
-				if m.Role == "tool" && m.Name == toolNoteWrite {
-					receiptSeq = int64(seq)
+		wires, modes := fableSecondRunWithheld(t, newState("fable-second-withheld"))
+		fableWantModes(t, modes, fableCanonical, fableCanonical)
+		sent := false
+		for _, m := range wires[0].req.Messages {
+			if m.Role == "tool" && m.ToolCallID == "w1" {
+				sent = true
+				if m.Content != window.WithheldContent {
+					t.Fatalf("withheld receipt row was sent with its content: %q", m.Content)
 				}
 			}
-		}, Options{})
-		_ = wires
-		_ = modes
-		if receiptSeq < 0 {
-			t.Fatal("no receipt row")
 		}
-		store2 := newState("fable-second-withheld-2")
-		var seq2 int64 = -1
-		wires2, modes2 := fableSecondRunWithheld(t, store2, &seq2)
-		fableWantModes(t, modes2, fableCanonical, fableCanonical)
-		for _, m := range wires2[0].req.Messages {
-			if m.Role == "tool" && m.ToolCallID == "w1" && !strings.Contains(m.Content, "Withheld") {
-				t.Fatalf("withheld receipt row was sent with its content: %q", m.Content)
-			}
+		if !sent {
+			t.Fatal("the withheld receipt row is not in the request")
 		}
 	})
 }
 
-func fableSecondRunWithheld(t *testing.T, store *memoryStore, receiptSeq *int64) ([]fableWire, []string) {
+// fableSecondRunWithheld runs a first run that writes a note, then a second run on the same thread
+// with the first run's receipt row withheld.
+func fableSecondRunWithheld(t *testing.T, store *memoryStore) ([]fableWire, []string) {
 	t.Helper()
 	first := &fableScript{store: store}
 	first.respond = func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
@@ -704,14 +720,18 @@ func fableSecondRunWithheld(t *testing.T, store *memoryStore, receiptSeq *int64)
 	}
 	fableRun(t, first, &Loop{}, Options{MaxSteps: 5})
 	store.mu.Lock()
+	receiptSeq := int64(-1)
 	for seq, m := range store.messages {
 		if m.Role == "tool" && m.Name == toolNoteWrite {
-			*receiptSeq = int64(seq)
+			receiptSeq = int64(seq)
 		}
 	}
 	store.state.Status = "running"
 	store.messages = append(store.messages, protocol.Message{Role: "user", Content: "continue"})
 	store.mu.Unlock()
+	if receiptSeq < 0 {
+		t.Fatal("the first run stored no note_write result")
+	}
 	second := &fableScript{store: store}
 	second.respond = func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		if n == 1 {
@@ -719,7 +739,7 @@ func fableSecondRunWithheld(t *testing.T, store *memoryStore, receiptSeq *int64)
 		}
 		return answerOf("second run done"), nil
 	}
-	fableRun(t, second, &Loop{}, Options{MaxSteps: 4, Withheld: []int64{*receiptSeq}})
+	fableRun(t, second, &Loop{}, Options{MaxSteps: 4, Withheld: []int64{receiptSeq}})
 	return second.wires, fableModes(t, "goal", second.wires)
 }
 
@@ -801,8 +821,8 @@ func TestFableProbeForgedReceiptTextIsNotANote(t *testing.T) {
 	}
 }
 
-// Two calls with one id in one assistant message: whatever the loop does with them, every request
-// expresses the durable notes.
+// Two calls with one id in one assistant message: the window refuses the transcript when the next
+// request is projected, so the receipt projection is never evaluated on it and nothing more is sent.
 func TestFableProbeDuplicateToolCallID(t *testing.T) {
 	s := &fableScript{store: newState("fable-dup")}
 	s.respond = func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
@@ -815,15 +835,12 @@ func TestFableProbeDuplicateToolCallID(t *testing.T) {
 			return answerOf("done"), nil
 		}
 	}
-	if loop := (&Loop{Models: testModels(s.provider()), Store: s.store, Tools: fakeTools{}}); true {
-		result, err := loop.Run(context.Background(), "fable-dup", Options{Session: testRef, MaxSteps: 5})
-		t.Logf("result = %+v err = %v", result, err)
+	loop := &Loop{Models: testModels(s.provider()), Store: s.store, Tools: fakeTools{}}
+	_, err := loop.Run(context.Background(), "fable-dup", Options{Session: testRef, MaxSteps: 5})
+	if !errors.Is(err, window.ErrUnpaired) || len(s.wires) != 1 {
+		t.Fatalf("run error = %v after %d requests, want an unpaired call after one request", err, len(s.wires))
 	}
-	for _, m := range s.store.messages {
-		t.Logf("row role=%s origin=%q call=%s content=%.120s", m.Role, m.Origin, m.ToolCallID, m.Content)
-	}
-	modes := fableModes(t, "goal", s.wires)
-	t.Logf("modes = %v notes = %+v", modes, s.store.ts.Notes)
+	fableModes(t, "goal", s.wires)
 }
 
 // A Task State write that fails ends the run: the note is not durable and nothing more is sent.

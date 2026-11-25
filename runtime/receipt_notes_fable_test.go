@@ -72,7 +72,10 @@ func fableRuntimeMode(t *testing.T, label, goal string, w fableRuntimeWire) stri
 	if block == rendered.Text {
 		return "canonical"
 	}
-	if rendered.ReceiptBase == "" || block != rendered.ReceiptBase+fableReceiptHint {
+	// The receipt block is derived here, not read from RenderedBlock.ReceiptBase: the canonical text up
+	// to its notes list, which must be whole and its last section, then the hint.
+	base, _, _ := strings.Cut(rendered.Text, "\nNotes (")
+	if len(w.durable.Tasks) != 0 || strings.HasSuffix(rendered.Text, "…[truncated]") || block != base+fableReceiptHint {
 		t.Fatalf("%s: Task State block is neither canonical nor the receipt projection.\nsent:\n%s\ncanonical:\n%s", label, block, rendered.Text)
 	}
 	latest := map[string]taskstate.Note{}
