@@ -2,11 +2,12 @@
  * The workbench's tab strip. It knows nothing about threads or Core: the app maps its resources onto
  * TabView and wires the callbacks to the workbench store.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../components/primitives/ContextMenu";
 import { Icon } from "../../components/primitives/Icon";
 import { IconButton } from "../../components/primitives/IconButton";
 import type { IconName } from "../../components/primitives/icons";
+import { useTabListScroll } from "./useTabListScroll";
 import { useTabReorder } from "./useTabReorder";
 import "./tabs.css";
 
@@ -75,9 +76,7 @@ export function TabStrip({
   onActivate, onClose, onCloseOthers, onCloseToRight, onCloseAll, onPin, onUnpin, onReopen, onMove, newLabel, onNew,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
-  const [overflowing, setOverflowing] = useState(false);
-  // Which ends of the scrolled list hide tabs; that end fades (tabs.css).
-  const [clip, setClip] = useState({ start: false, end: false });
+  const { overflowing, clip, measure } = useTabListScroll(listRef, tabs, activeId);
   const [tabMenu, setTabMenu] = useState<{ id: string; at: Point } | null>(null);
   const [allTabsAt, setAllTabsAt] = useState<Point | null>(null);
   // Set by a key that closes or activates from inside the strip; the active tab takes focus after the update.
@@ -106,33 +105,6 @@ export function TabStrip({
       onMove(tab.id, to);
     };
   };
-
-  const revealActive = useCallback(() => {
-    listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, []);
-  const measure = useCallback(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const over = list.scrollWidth > list.clientWidth;
-    setOverflowing(over);
-    const start = over && list.scrollLeft > 1;
-    const end = over && list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
-    setClip((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
-  }, []);
-  useLayoutEffect(measure, [tabs, measure]);
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list || typeof ResizeObserver === "undefined") return;
-    // A resize can push the active tab out of view, so it is brought back in as the list changes size.
-    const observer = new ResizeObserver(() => {
-      measure();
-      revealActive();
-    });
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [measure, revealActive]);
-
-  useEffect(revealActive, [activeId, revealActive]);
 
   useEffect(() => {
     if (!focusActive.current) return;

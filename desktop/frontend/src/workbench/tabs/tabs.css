@@ -12,21 +12,27 @@
 .tabstrip-list {
   position: relative; display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0; height: 100%;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  /* How far the edge fade reaches. TabStrip reveals the active tab clear of it (revealOffset). */
+  --tab-fade: var(--sp-6);
 }
 .tabstrip-list::-webkit-scrollbar { display: none; }
 /* A scrolled list fades out at the edge that has more tabs beyond it, so a cut tab reads as "more". */
-.tabstrip-list.is-clipped-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--sp-6)); mask-image: linear-gradient(to right, transparent, #000 var(--sp-6)); }
-.tabstrip-list.is-clipped-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--sp-6)); mask-image: linear-gradient(to left, transparent, #000 var(--sp-6)); }
+.tabstrip-list.is-clipped-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade)); mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade)); }
+.tabstrip-list.is-clipped-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--tab-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--tab-fade)); }
 .tabstrip-list.is-clipped-start.is-clipped-end {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--sp-6), #000 calc(100% - var(--sp-6)), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 var(--sp-6), #000 calc(100% - var(--sp-6)), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade), #000 calc(100% - var(--tab-fade)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade), #000 calc(100% - var(--tab-fade)), transparent);
 }
 
-/* A tab is as wide as its icon, title and close glyph, within the token bounds. It shrinks toward the
-   minimum only when the row runs out of room; the active tab keeps enough of its title to read. */
+/* A tab is as wide as its icon, title and close glyph, within the token bounds. When the row runs out of
+   room every tab shrinks toward the minimum, and the list scrolls only once they are all there; the
+   active tab keeps enough of its title to read. The minimum is a plain length, so a tab with a very
+   short title is widened to it: min(…, max-content) is invalid (math functions take no intrinsic
+   sizes; WebKit has no calc-size()), and a dropped min-width leaves min-width: auto, the whole title,
+   which kept every inactive tab from shrinking and squeezed only the active one. */
 .tab {
   position: relative; display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 auto;
-  min-width: min(var(--tab-min-w), max-content); max-width: var(--tab-max-w); height: var(--tab-h);
+  min-width: var(--tab-min-w); max-width: var(--tab-max-w); height: var(--tab-h);
   --wails-draggable: no-drag;
   padding: 0 var(--sp-2); border-radius: var(--r-md);
   color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
