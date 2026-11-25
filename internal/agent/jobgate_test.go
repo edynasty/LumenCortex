@@ -136,20 +136,21 @@ func TestJobGateObeysExplicitStepLimit(t *testing.T) {
 	}
 }
 
-// The job view failing is not a reason to keep the run open: the jobs are cancelled at the run's end
-// anyway, so the answer completes.
-func TestJobGateLookupFailureDoesNotBlock(t *testing.T) {
+// An unreadable job state cannot certify completion: the run fails with the lookup error, sends no second
+// request and writes no correction, because the run owns no proof that its jobs are finished.
+func TestJobGateUnreadableStateCannotCertifyCompletion(t *testing.T) {
 	store := newState("je")
-	jobs := &scriptedJobs{err: errors.New("database is locked")}
+	injected := errors.New("database is locked")
+	jobs := &scriptedJobs{err: injected}
 	provider := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		return answer("done"), nil
 	}}
 	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: okTools(), Jobs: jobs}).Run(context.Background(), "je",
 		Options{Session: testRef, MaxSteps: 3, RunID: "run-e"})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, injected) {
+		t.Fatalf("err = %v, want the injected lookup error", err)
 	}
-	assertExit(t, store, result, StatusCompleted, "")
+	assertExit(t, store, result, StatusFailed, KindStorage)
 	if provider.n != 1 || len(blockedRows(store)) != 0 {
 		t.Fatalf("requests=%d corrections=%d, want 1 and 0", provider.n, len(blockedRows(store)))
 	}

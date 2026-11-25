@@ -157,10 +157,12 @@ stateDiagram-v2
   `<state>/jobs/<job_id>/`, bounded memory per job, readable while the job runs. The database holds byte
   counts only. Retention: finished jobs older than `execution.jobRetentionDays` are deleted with their
   files; files whose row is gone (a deleted session) are removed.
-- A run's active jobs: the completion gate refuses a final answer while the run still has queued or running
-  jobs (correction names them: wait, read or cancel), at most twice per run, so a job that never ends cannot
-  loop the run; a failed lookup does not block. When the run ends, however it ends (completed after those
-  refusals included), its remaining active jobs are cancelled (reason `run_ended`, event `jobs.run_ended`):
+- A run's active jobs: the completion gate refuses a final answer on every attempt while the run still has
+  queued or running jobs (the correction names the controls the step offers: wait, status or cancel). There
+  is no two-refusal bypass: a job that never ends is bounded only by the host's step limit, the run deadline
+  and cancellation. A job state that cannot be read is not a certificate that the run owns no jobs: the run
+  fails with the lookup error (`storage`) and no correction is sent. When the run ends, however it ends,
+  its remaining active jobs are cancelled (reason `run_ended`, event `jobs.run_ended`):
   no job outlives the run that wanted it unobserved. Host and schedule jobs are not tied to a run and are
   never cancelled by a run's end. Engine close cancels the jobs it runs.
 - Resume: a run whose session has queued, running or `outcome_unknown` jobs gets one runtime user row
@@ -269,8 +271,9 @@ bounded experiments; deliver a verified result before the deadline reserve; long
 jobs; change approach after a repeated failure; check files, commands and jobs before answering, and say
 what is not done. The runtime enforces what can be enforced (deadline, budget, the jobs gate, the
 repeated-failure hint of the Task State, `max_steps`); the prompt carries the rest. No gate loops a run
-without bound: the jobs gate stops after two refusals, and the workflow, work-unit and check corrections
-are bounded by `max_steps`, the deadline and the budget.
+without bound: the jobs gate refuses every final answer while a job is active and never lapses, so the
+workflow, work-unit, check and job corrections are bounded by `max_steps`, the deadline, cancellation and the
+budget.
 
 ### Engine API (consumed by Desktop)
 

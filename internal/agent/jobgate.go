@@ -41,18 +41,19 @@ func jobControlAction(specs []protocol.ToolSpec) string {
 }
 
 // jobsCorrection reports unfinished owned resources. Repeated final answers never bypass the gate;
-// only the host's explicit controls or the model waiting/cancelling the jobs end this obligation.
-func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64, opts Options, specs []protocol.ToolSpec) string {
+// only the host's explicit controls or the model waiting/cancelling the jobs end this obligation. A job
+// state that cannot be read is an error, never a certificate that the run owns no jobs.
+func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64, opts Options, specs []protocol.ToolSpec) (string, error) {
 	if l.Jobs == nil || opts.RunID == "" {
-		return ""
+		return "", nil
 	}
 	active, err := l.Jobs.ActiveJobs(ctx, opts.RunID)
 	if err != nil {
 		l.emit("jobs.gate_error", sessionID, map[string]any{"step": step, "error": err.Error()})
-		return ""
+		return "", fmt.Errorf("checking active background jobs: %w", err)
 	}
 	if len(active) == 0 {
-		return ""
+		return "", nil
 	}
 	ids := make([]string, 0, len(active))
 	names := make([]string, 0, len(active))
@@ -67,5 +68,5 @@ func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64,
 	l.emit("jobs.blocked_final", sessionID, map[string]any{"step": step, "jobs": ids})
 	return fmt.Sprintf("Completion refused: %d background job(s) this run started are still queued or running (%s). "+
 		"%s Jobs still active when the run ends are cancelled.",
-		len(active), strings.Join(names, "; "), jobControlAction(specs))
+		len(active), strings.Join(names, "; "), jobControlAction(specs)), nil
 }
