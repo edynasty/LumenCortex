@@ -3,7 +3,8 @@
  * then kept, hidden while another view is current, so the Explorer's open folders, a typed search and
  * a half-written commit message are all where the person left them. A request to move the keyboard
  * into a view waits until the side bar is actually on screen (it may be unfolding, or the IDE coming
- * forward in the same moment), then is handed to that view once.
+ * forward in the same moment), then is handed to that view once. Each view names itself (a labelled
+ * section); the container is plain layout.
  */
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../primitives/Icon";
@@ -12,7 +13,6 @@ import { editorPath, parseDiffKey } from "../../workbench/ide/resources";
 import { activeEditor } from "../../workbench/store/ide-reducer";
 import type { IdeState, IdeView } from "../../workbench/store/types";
 import type { IdeController } from "../../app/hooks/useIdeController";
-import { ideViewLabel } from "./ActivityBar";
 import { ExplorerView } from "./ExplorerView";
 import { ScmView } from "./ScmView";
 import { SearchView } from "./SearchView";
@@ -55,7 +55,7 @@ export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
     ) : null;
 
   return (
-    <div className="ide-sidebar" aria-label={ideViewLabel(view, labels)}>
+    <div className="ide-sidebar">
       {pane("explorer", (
         <ExplorerView
           workspace={workspace}
