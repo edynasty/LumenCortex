@@ -3,12 +3,11 @@ import { composeFollowUpInput } from "../agent-config";
 import { bridge } from "../../lib/bridge";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
-import type { WorkspaceRoute } from "../workspace-route";
 
 type Options = {
   selectedSessionId: string;
+  /** The open thread; undefined for a new conversation, whose submit creates one. */
   currentSession?: Session;
-  route: WorkspaceRoute;
   running: boolean;
   busy: boolean;
   workspace: string;
@@ -19,13 +18,18 @@ type Options = {
   runtimeKind: RuntimeKind;
   getAgentConfig: () => AgentConfig;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
-  setRoute: Dispatch<SetStateAction<WorkspaceRoute>>;
+  /**
+   * A new conversation has become this thread: show it where the conversation was (the Agents route,
+   * or the IDE's Agent panel). Called after the session list contains it.
+   */
+  onCreated: (sessionId: string) => void;
+  /** Review feedback went to this thread: show its conversation. */
+  onReviewSent: (sessionId: string) => void;
   setGoal: Dispatch<SetStateAction<string>>;
   clearContextPaths: () => void;
   setRuntimeKind: Dispatch<SetStateAction<RuntimeKind>>;
   setBusy: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string>>;
-  setInspectorOpen: Dispatch<SetStateAction<boolean>>;
   refreshCurrent: (sessionId?: string) => Promise<void>;
   resetSessionRuntime: () => void;
   replaceWorkflowSummary: (summary: WorkflowSummary | null) => void;
@@ -34,7 +38,6 @@ type Options = {
 export function useAgentActions({
   selectedSessionId,
   currentSession,
-  route,
   running,
   busy,
   workspace,
@@ -44,13 +47,13 @@ export function useAgentActions({
   runtimeKind,
   getAgentConfig,
   setWorkspaceState,
-  setRoute,
+  onCreated,
+  onReviewSent,
   setGoal,
   clearContextPaths,
   setRuntimeKind,
   setBusy,
   setError,
-  setInspectorOpen,
   refreshCurrent,
   resetSessionRuntime,
   replaceWorkflowSummary,
@@ -78,7 +81,7 @@ export function useAgentActions({
     const task = goal.trim();
     if (!task || !workspace || busy) return;
 
-    if (route.kind === "thread" && currentSession) {
+    if (currentSession) {
       if (running) return;
       setBusy(true);
       setError("");
@@ -102,12 +105,13 @@ export function useAgentActions({
     setError("");
     try {
       const session = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
-      // The session list commits before the route: a tab for a thread must never render without it.
+      // The session list commits before the conversation moves to it: a tab for a thread must never
+      // render without it.
       flushSync(() => setWorkspaceState((current) => ({
         ...current,
         sessions: [session, ...current.sessions.filter((item) => item.id !== session.id)],
       })));
-      setRoute({ kind: "thread", sessionId: session.id });
+      onCreated(session.id);
       resetSessionRuntime();
       setGoal("");
       clearContextPaths();
@@ -201,8 +205,7 @@ export function useAgentActions({
       ].join("\n");
       await bridge.continueAgent(currentSession.id, prompt, getAgentConfig());
       setWorkspaceState(await bridge.state());
-      setRoute({ kind: "thread", sessionId: currentSession.id });
-      setInspectorOpen(false);
+      onReviewSent(currentSession.id);
       await refreshCurrent(currentSession.id);
     } catch (err) {
       setError(String(err));

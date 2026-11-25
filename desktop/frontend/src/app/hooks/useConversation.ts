@@ -1,0 +1,151 @@
+/*
+ * One conversation as a composer shows it (docs/desktop-2.0/module-3-ide/DESIGN.md §3.4): an open
+ * thread or a new conversation, with its Core data (messages, workflow, subagents, checkpoints), its
+ * composer (draft, attachments, environment, agent, model, effort) and its actions. The Agents
+ * workspace and the IDE's Agent panel each hold one. Both read the same Core session, share the
+ * window's drafts, agent catalog and permission, and keep their own agent, model and attachments, so
+ * each composer sends what it shows.
+ */
+import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import { sessionRuntime } from "../../lib/session-runtime";
+import { sessionUI } from "../../lib/session-ui";
+import type { AgentPolicy, ConfigState, RuntimeKind, Session, SessionRuntime, WorkspaceState } from "../../types";
+import { buildAgentConfig } from "../agent-config";
+import type { AgentCatalogController } from "./useAgentCatalog";
+import { useAgentActions } from "./useAgentActions";
+import { useComposerAgents } from "./useComposerAgents";
+import { useComposerDraft, type ComposerDrafts } from "./useComposerDraft";
+import { useComposerModelControls } from "./useComposerModelControls";
+import { useContextAttachments } from "./useContextAttachments";
+import { useSessionRuntimeState } from "./useSessionRuntimeState";
+
+type Options = {
+  /** The thread shown, or "" for a new conversation. */
+  sessionId: string;
+  /** Where a new conversation's unsent text is kept; a thread's is kept under its id. */
+  newDraftKey: string;
+  workspace: string;
+  sessions: Session[];
+  activeRunIds: ReadonlySet<string>;
+  config: ConfigState;
+  catalog: AgentCatalogController;
+  drafts: ComposerDrafts;
+  /** The window's permission and remembered model (useComposerPreferences). */
+  policy: AgentPolicy;
+  preferredModel?: string;
+  rememberModel: (ref: string) => void;
+  maxSteps: number;
+  labels: AppCopy;
+  /** Whether an action of this composer is in flight. */
+  busy: boolean;
+  setBusy: Dispatch<SetStateAction<boolean>>;
+  setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
+  setError: Dispatch<SetStateAction<string>>;
+  /** A new conversation has become a thread: show it here. */
+  onCreated: (sessionId: string) => void;
+  /** Review feedback went to the thread: show its conversation. */
+  onReviewSent: (sessionId: string) => void;
+};
+
+export function useConversation(options: Options) {
+  const { sessionId, workspace, sessions, config, catalog, labels, busy, setBusy, setWorkspaceState, setError } = options;
+  const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
+  const running = sessionId ? options.activeRunIds.has(sessionId) : false;
+  const runtime = useMemo<SessionRuntime>(
+    () => (session ? sessionRuntime(session, workspace) : { kind: "local", path: workspace }),
+    [session, workspace],
+  );
+
+  const [goal, setGoal] = useComposerDraft(options.drafts, sessionId || options.newDraftKey);
+  const attachments = useContextAttachments({ workspace, setError });
+  const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
+  const data = useSessionRuntimeState({ selectedSessionId: sessionId, setWorkspaceState, setError });
+  const { agent, modelRef, selectModel, resetModelChoice, agentModelRef } = useComposerAgents({
+    catalog, config, session, sessionId, preferred: options.preferredModel,
+  });
+  const models = useComposerModelControls({ config, session, labels, selectModel, modelRef, onModelChosen: options.rememberModel });
+
+  const actions = useAgentActions({
+    selectedSessionId: sessionId,
+    currentSession: session,
+    running,
+    busy,
+    workspace,
+    goal,
+    contextPaths: attachments.paths,
+    contextLabel: labels.followUpContext,
+    runtimeKind,
+    // The turn names the agent and carries the user's grant; a child keeps Core's pin, so none is sent.
+    getAgentConfig: () => buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
+      session ? sessionUI(session).delegation : "none", agent.composerAgent.locked ? undefined : agent.agentId, models.effectiveEffort),
+    setWorkspaceState,
+    onCreated: options.onCreated,
+    onReviewSent: options.onReviewSent,
+    setGoal,
+    clearContextPaths: attachments.clear,
+    setRuntimeKind,
+    setBusy,
+    setError,
+    refreshCurrent: data.refreshCurrent,
+    resetSessionRuntime: data.reset,
+    replaceWorkflowSummary: data.replaceWorkflowSummary,
+  });
+
+  /** Back to a clean composer (a new task, another project); the drafts stay. */
+  const resetData = data.reset;
+  const clearAttachments = attachments.clear;
+  const resetComposer = useCallback(() => {
+    resetModelChoice();
+    resetData();
+    clearAttachments();
+    setRuntimeKind("local");
+  }, [clearAttachments, resetData, resetModelChoice]);
+
+  return {
+    sessionId,
+    session,
+    running,
+    busy,
+    runtime,
+    goal,
+    setGoal,
+    contextPaths: attachments.paths,
+    pickContextFiles: attachments.pickFiles,
+    pickContextFolder: attachments.pickDirectory,
+    removeContextPath: attachments.remove,
+    runtimeKind,
+    setRuntimeKind,
+    /** The composer's agent chip; `selectedAgent` caps the Run pane like it caps the turn (ADR-0009). */
+    agent: agent.composerAgent,
+    selectedAgent: agent.selected,
+    modelRef,
+    pickerModels: models.pickerModels,
+    recentModelRefs: models.recentModelRefs,
+    effort: models.effectiveEffort,
+    effortOptions: models.effortOptions,
+    selectModel: models.selectModelFromPicker,
+    setEffort: models.setEffort,
+    messages: data.messages,
+    atLatest: data.atLatest,
+    loadingOlder: data.loadingOlder,
+    workflowSummary: data.workflowSummary,
+    subagents: data.subagents,
+    checkpoints: data.checkpoints,
+    refresh: data.refreshCurrent,
+    loadOlder: data.loadOlder,
+    jumpToLatest: data.jumpToLatest,
+    handleRuntimeEvent: data.handleRuntimeEvent,
+    /** Drops the loaded thread data only (its thread was deleted or archived); the composer stays. */
+    resetData,
+    submit: actions.submitTask,
+    start: actions.startAgent,
+    cancel: actions.cancelAgent,
+    approveGate: actions.approveGate,
+    retry: actions.retryCurrent,
+    sendReviewInstruction: actions.sendReviewInstruction,
+    resetComposer,
+  };
+}
+
+export type Conversation = ReturnType<typeof useConversation>;

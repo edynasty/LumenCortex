@@ -1,0 +1,43 @@
+/*
+ * The IDE's Agent panel (docs/desktop-2.0/module-3-ide/DESIGN.md §3): a sheet in the right-hand
+ * column. The head is as tall as the editor tab row beside it (--page-bar-h) and its tabs are the
+ * title row's tabs (tabs.css); below it, the Agents workspace's conversation, set for a side column.
+ */
+.agent-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.agent-panel-head {
+  display: flex; align-items: center; gap: var(--sp-1); flex: none; height: var(--page-bar-h);
+  padding: 0 var(--sp-1) 0 var(--sp-2); border-bottom: 1px solid var(--line);
+}
+.agent-panel-actions { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+.agent-panel-body { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.agent-panel-conversation { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+
+/* A thread: tighter gutters and a smaller title; the reading width is the panel's own. */
+.agent-panel .ledger { padding: 16px 14px 28px; gap: 14px; }
+.agent-panel .composer-dock { padding: 0 10px 10px; }
+.agent-panel .composer-dock .composer { max-width: none; }
+.agent-panel .task-intro h1 { font-size: var(--text-lg); }
+
+/* A new conversation: heading and recent conversations at the top, the composer where a thread docks
+   its own, so starting the conversation does not move it. */
+.agent-panel .new-thread-center { flex: 1 0 auto; max-width: none; margin: 0; padding: 28px 10px 10px; }
+.agent-panel .new-thread-mark { width: 28px; height: 28px; margin-bottom: 12px; }
+.agent-panel .new-thread-center h2 { font-size: var(--text-lg); }
+.agent-panel .new-thread-sub { margin: 6px auto 20px; }
+.agent-panel .new-thread-center > .composer { margin-top: auto; }
+.agent-panel .new-thread > .config-warnings { width: calc(100% - 20px); margin-top: 10px; }
+
+.agent-panel-recent { display: grid; gap: var(--sp-1); width: 100%; margin: 0 0 var(--sp-4); }
+.agent-panel-recent h3 {
+  margin: 0; padding: 0 var(--sp-2); color: var(--fg-3); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
+}
+.agent-panel-recent ul { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.agent-panel-recent button {
+  display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; min-height: var(--ctl-md); padding: 5px var(--sp-2);
+  border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-2); font-size: var(--text-sm); text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.agent-panel-recent button:hover { background: var(--state-hover); color: var(--fg); }
+.agent-panel-recent button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.agent-panel-recent-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-panel-recent-detail { flex: none; color: var(--fg-3); font-size: var(--text-2xs); }

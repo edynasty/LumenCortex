@@ -1,20 +1,23 @@
 /*
  * The project window: the Agents and IDE workspaces in one shell (docs/desktop-2.0/module-1-shell/
  * DESIGN.md §6). The furniture stays put (the rail column, the sidebar frame, the main sheet, the
- * bottom panel); a mode switch swaps what is in it. Both workspaces' sidebar bodies and main content
- * are stacked (ModeStack), so the one behind keeps its scroll, typed text and running work. The rail,
- * the title row and the layout (sidebar, inspector, panel) belong to the workspace in front; the
- * terminal is one per window and each workspace remembers whether its panel is open.
+ * right-hand column, the bottom panel); a mode switch swaps what is in it. Both workspaces' sidebar
+ * bodies and main content are stacked (ModeStack), so the one behind keeps its scroll, typed text and
+ * running work. The rail, the title row and the layout (sidebar, right column, panel) belong to the
+ * workspace in front: the right column is the inspector in Agents and the Agent panel in the IDE
+ * (module-3-ide/DESIGN.md §3). The terminal is one per window and each workspace remembers whether its
+ * panel is open.
  */
 import { lazy, Suspense, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import { sessionRuntime } from "../lib/session-runtime";
 import type { ShellActions } from "../components/app-shell/AppShell";
-import { AppShell } from "../components/app-shell/AppShell";
+import { AGENT_PANEL_DOCK_MIN, AppShell, INSPECTOR_DOCK_MIN } from "../components/app-shell/AppShell";
+import type { InspectorSpec } from "../components/app-shell/inspector-column";
 import { Rail } from "../components/app-shell/Rail";
 import { TitleNav, WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
 import { PageBar } from "../components/app-shell/PageBar";
 import { ActivityBar } from "../components/ide/ActivityBar";
-import { EditorArea } from "../components/ide/EditorArea";
+import { EditorArea, focusEditorGroup } from "../components/ide/EditorArea";
 import { IdeSideBar } from "../components/ide/IdeSideBar";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
@@ -22,7 +25,7 @@ import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
 // xterm and its CSS load as their own chunk, only after the terminal is first opened.
 const TerminalPanel = lazy(() => import("../components/inspector/TerminalPanel"));
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
-import type { LayoutPreference } from "../lib/layout-preference";
+import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, type LayoutPreference } from "../lib/layout-preference";
 import type { PluginInfo, Session, SessionRuntime } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
@@ -67,6 +70,8 @@ export type WorkspaceChromeProps = {
   inspectorOpen: boolean;
   /** The Agents workspace's inspector (AgentsInspector); shown on the thread and new-task pages. */
   inspector: ReactNode;
+  /** The IDE workspace's Agent panel (AgentPanel): its right-hand column. */
+  agentPanel: ReactNode;
   settingsOpen: boolean;
   running: boolean;
   busy: boolean;
@@ -105,13 +110,32 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent };
   const tab = activeTab(workbenchState.agents);
   const page = routePage(route);
-  const inspectorAvailable = agents && (route.kind === "thread" || route.kind === "new-task");
+  // The Agents pages with an inspector; the inspector's toggle and ⌘I exist only on them.
+  const agentsInspectorPage = route.kind === "thread" || route.kind === "new-task";
+  const inspectorAvailable = agents && agentsInspectorPage;
   const attentionGroup = props.groups.find((group) => group.key === "attention");
   const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
   const closeDrawer = () => props.onSidebarDrawerOpenChange(false);
   const announcement = useRunAnnouncement(props.groups);
   const terminal = useTerminalDock(mode);
   useModeFocus(mode);
+  const chat = workbenchState.ide.chat;
+  // The panel's open state is remembered per project (`ide.chat.open`); in a window too narrow to dock
+  // it, it opens as a drawer only when asked for (InspectorSpec.remembered).
+  const agentPanelSpec = useMemo<InspectorSpec>(
+    () => ({ bounds: AGENT_PANEL_WIDTH, dockMin: AGENT_PANEL_DOCK_MIN, label: labels.agentPanel, resizeLabel: labels.resizeAgentPanel, remembered: true }),
+    [labels],
+  );
+  const agentsInspectorSpec = useMemo<InspectorSpec>(
+    () => ({ bounds: INSPECTOR_WIDTH, dockMin: INSPECTOR_DOCK_MIN, label: labels.inspector, resizeLabel: labels.resizeInspector }),
+    [labels],
+  );
+  // Closing the docked panel while it holds the keyboard hands it to the editor, as VS Code does.
+  const setAgentPanelOpen = (open: boolean) => {
+    const inside = !open && document.activeElement?.closest(".agent-panel") != null;
+    workbench.dispatch({ type: "chatPanel", open });
+    if (inside) focusEditorGroup(workbenchState.ide.activeGroupId);
+  };
 
   // The IDE's side is mounted the first time it comes forward, in that same render (no empty frame).
   const [ideSeen, setIdeSeen] = useState(mode === "ide");
@@ -235,9 +259,15 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           ide={ideSeen ? <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} shown={!agents && sidebarOpen} labels={labels} /> : null}
         />
       )}
-      inspector={inspectorAvailable ? props.inspector : undefined}
-      inspectorOpen={props.inspectorOpen}
-      onInspectorOpenChange={props.onInspectorOpenChange}
+      inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : props.agentPanel}
+      inspectorSpec={agents ? agentsInspectorSpec : agentPanelSpec}
+      inspectorOpen={agents ? props.inspectorOpen : chat.open}
+      onInspectorOpenChange={agents ? props.onInspectorOpenChange : setAgentPanelOpen}
+      // The other workspace's column stays mounted behind (InspectorFrame): a switch back remounts and
+      // re-reads nothing. The IDE's only once it has been in front.
+      keptInspector={agents
+        ? (ideSeen ? { mode: "ide", node: props.agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: agentPanelSpec } : undefined)
+        : { mode: "agents", node: props.inspector, open: agentsInspectorPage && props.inspectorOpen, width: props.layout.inspectorWidth, spec: agentsInspectorSpec }}
       bottom={terminal.mounted ? (
         <Suspense fallback={<p className="tp-pane-muted files-note">{labels.terminalStarting}</p>}>
           <TerminalPanel
@@ -267,7 +297,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           onChange={(next) => workbench.dispatch({ type: "setMode", mode: next })}
         />
       )}
-      toolbar={(size, tabs) => (agents ? (
+      toolbar={(size, tabs, inspectorShowing) => (agents ? (
         <WorkspaceTopbar
           compact={size.compact}
           nav={(
@@ -292,10 +322,12 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <IdeTopbar
           workspace={props.workspace}
           terminalOpen={terminal.open}
+          agentPanelOpen={inspectorShowing}
           labels={labels}
           onQuickOpen={ide.openQuickOpen}
           onOpenPalette={props.onOpenPalette}
           onToggleTerminal={() => terminal.setOpen(!terminal.open)}
+          onToggleAgentPanel={() => props.shell.current?.toggleInspector()}
         />
       ))}
     >

@@ -51,6 +51,20 @@ describe("round trip", () => {
     expect(deserialize(JSON.stringify(older))).toBeNull();
   });
 
+  it("keeps the Agent panel's conversations and open state, reads a state saved before the panel as an open new conversation, and rejects a broken one", () => {
+    const state = apply(sample(), { type: "chatOpen", sessionId: "s1" }, { type: "chatOpen", sessionId: "s2" }, { type: "chatOpen", sessionId: "s1" }, { type: "chatPanel", open: false });
+    expect(deserialize(serialize(state))?.ide.chat).toEqual({ sessions: ["s1", "s2"], active: "s1", open: false });
+    const older = JSON.parse(serialize(state)) as { ide: Record<string, unknown> };
+    delete older.ide.chat;
+    expect(deserialize(JSON.stringify(older))?.ide.chat).toEqual({ sessions: [], active: "", open: true });
+    older.ide.chat = { sessions: ["s1"], active: "s9", open: true };
+    expect(deserialize(JSON.stringify(older))).toBeNull();
+    older.ide.chat = { sessions: [1], active: "", open: true };
+    expect(deserialize(JSON.stringify(older))).toBeNull();
+    older.ide.chat = { sessions: ["s1"], active: "s1" };
+    expect(deserialize(JSON.stringify(older))).toBeNull();
+  });
+
   it("keeps the cursor on the same position when history is windowed", () => {
     const actions: WorkbenchAction[] = [{ type: "open", ref: A }];
     for (let i = 0; i < 30; i++) actions.push({ type: "navigate", position: { view: `v${i}` } });

@@ -8,13 +8,12 @@ import { useIdeController } from "./hooks/useIdeController";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
 import type { ThemePreference } from "../lib/theme";
-import type {
-  AgentEffort, AgentPolicy, ConfigState, Delegation, Health, LSPDiagnostic, LSPStatus, Message, RuntimeEvent,
-  RuntimeKind, Session, SessionCheckpoint, SessionRuntime, SubagentNode, WorkflowSummary,
-} from "../types";
+import type { AgentPolicy, ConfigState, Delegation, Health, LSPDiagnostic, LSPStatus, RuntimeEvent, Session } from "../types";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
-import type { ConfiguredModelOption, ModelPickerOption } from "./model-selection";
+import type { Conversation } from "./hooks/useConversation";
+import type { ConfiguredModelOption } from "./model-selection";
 import { agentName } from "./agent-catalog";
+import { AgentPanel } from "./AgentPanel";
 import { WorkspaceChrome } from "./WorkspaceChrome";
 import { AgentsInspector } from "./AgentsInspector";
 import { WorkspaceLayers } from "./WorkspaceLayers";
@@ -23,20 +22,24 @@ import { useWorkspacePages } from "./useWorkspacePages";
 import { useWorkspaceCommands, type SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import type { WorkbenchState } from "../workbench/store/types";
+import { workbench } from "../workbench/store/store";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
 
 type Props = {
   route: WorkspaceRoute;
-  current?: Session;
+  /** The Agents workspace's conversation: its open thread, or a new one. */
+  conversation: Conversation;
+  /** The IDE Agent panel's conversation (docs/desktop-2.0/module-3-ide/DESIGN.md §3). */
+  panel: Conversation;
   parent?: Session;
-  runtime: SessionRuntime;
   locale: Locale;
   labels: AppCopy;
   themePreference: ThemePreference;
   workspace: string;
   sessions: Session[];
+  activeRunIds: ReadonlySet<string>;
   groups: SidebarGroup[];
   recentProjects: string[];
   /** Recent projects whose directory no longer exists; greyed and removable. */
@@ -51,20 +54,15 @@ type Props = {
   inspectorTab: InspectorTab;
   settings: SettingsState;
   paletteOpen: boolean;
+  /** The Agents conversation's runtime events; the panel's are `panelEvents`. */
   events: RuntimeEvent[];
+  panelEvents: RuntimeEvent[];
   config: ConfigState;
-  agents: AgentCatalogController;
+  catalog: AgentCatalogController;
   trusting: boolean;
-  modelRef: string;
   configuredModels: ConfiguredModelOption[];
-  pickerModels: ModelPickerOption[];
-  recentModelRefs: string[];
-  effort?: AgentEffort;
-  effortOptions: string[];
   maxSteps: number;
-  contextPaths: string[];
   policy: AgentPolicy;
-  runtimeKind: RuntimeKind;
   command: string;
   lspCommand: string;
   lspArgs: string;
@@ -72,19 +70,12 @@ type Props = {
   lspStatus: LSPStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
-  messages: Message[];
-  messageAtLatest: boolean;
-  messageLoadingOlder: boolean;
-  running: boolean;
   busy: boolean;
-  goal: string;
-  workflowSummary: WorkflowSummary | null;
-  subagents: SubagentNode[];
-  checkpoints: SessionCheckpoint[];
   worktreeCleanupTarget: WorktreeCleanupTarget | null;
   error: string;
   ompImport: OmpImportSheet;
   textareaRef: Ref<HTMLTextAreaElement>;
+  panelTextareaRef: Ref<HTMLTextAreaElement>;
   workbenchState: WorkbenchState;
   projectSwitch: ProjectSwitchConfirm;
   onSetRoute: (route: WorkspaceRoute) => void;
@@ -97,6 +88,8 @@ type Props = {
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onWorktreeCleanupCompleted: (deletedSessionIds: string[]) => void;
   onNewTask: () => void;
+  onNewPanelConversation: () => void;
+  onAskAgent: () => boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
   onRenameSession: (sessionId: string, title: string) => void;
@@ -107,12 +100,9 @@ type Props = {
   onConfigChanged: () => void;
   onTrustWorkspace: () => void;
   onMigrateSubagentModel: () => void;
-  onModelChange: (value: string) => void;
-  onEffortChange: (effort: AgentEffort | undefined) => void;
   onError: (message: string) => void;
   onClearError: () => void;
   onPolicyChange: (value: AgentPolicy) => void;
-  onRuntimeChange: (value: RuntimeKind) => void;
   onMaxStepsChange: (value: number) => void;
   onCommandChange: (value: string) => void;
   onLSPCommandChange: (value: string) => void;
@@ -124,31 +114,19 @@ type Props = {
   onStopLSP: () => void;
   onOpenSubagent: (sessionId: string) => void;
   onRunShell: (event: FormEvent<HTMLFormElement>) => void;
-  onGoalChange: (value: string) => void;
-  onPickContextFiles: () => void;
-  onPickContextFolder: () => void;
-  onRemoveContextPath: (path: string) => void;
-  onApproveGate: (gateId: string) => void;
-  onLoadOlderMessages: () => void;
-  onJumpToLatest: () => void;
-  onCancelAgent: () => void;
-  onRetry: () => void;
-  onStartAgent: () => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  onSendReviewInstruction: (path: string, instruction: string) => Promise<void>;
-  onRefreshThread: (sessionId: string) => Promise<void>;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
 };
 
 export function WorkspaceView(props: Props) {
-  const { route, current, labels, workspace, groups, settings, error } = props;
+  const { route, conversation: c, labels, workspace, groups, settings, error } = props;
+  const current = c.session;
   // The Run pane is capped by the same agent the composer names (ADR-0009), so both agree.
-  const selectedAgent = props.agents.selected;
+  const selectedAgent = c.selectedAgent;
 
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
-  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, shell, ide });
+  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages({
     ...props,
@@ -156,6 +134,17 @@ export function WorkspaceView(props: Props) {
     onOpenImport: (sourceId) => props.ompImport.openFor(sourceId),
     onOpenPluginSettings: () => openSettings("plugins"),
   });
+  const openProviders = () => openSettings("models");
+  // A thread chosen while the IDE is in front opens in its Agent panel (module-3-ide/DESIGN.md §3.4); in
+  // Agents, as a tab.
+  const openThread = (sessionId: string) => {
+    if (workbench.getState().mode !== "ide") {
+      props.onSetRoute({ kind: "thread", sessionId });
+      return;
+    }
+    shell.current?.revealInspector();
+    workbench.dispatch({ type: "chatOpen", sessionId });
+  };
 
   const overlays = (
     <WorkspaceLayers
@@ -178,7 +167,7 @@ export function WorkspaceView(props: Props) {
       health={props.health}
       plugins={plugins}
       sessionId={current?.id || ""}
-      runtime={props.runtime}
+      runtime={c.runtime}
       ompImport={props.ompImport}
       worktreeCleanupTarget={props.worktreeCleanupTarget}
       onSettingsChange={props.onSettingsChange}
@@ -191,6 +180,7 @@ export function WorkspaceView(props: Props) {
       onError={props.onError}
       onPaletteOpenChange={props.onPaletteOpenChange}
       onSetRoute={props.onSetRoute}
+      onOpenThread={openThread}
       onWorktreeCleanupTargetChange={props.onWorktreeCleanupTargetChange}
       onWorktreeCleanupCompleted={props.onWorktreeCleanupCompleted}
       onClearError={props.onClearError}
@@ -220,7 +210,7 @@ export function WorkspaceView(props: Props) {
       route={route}
       current={current}
       parent={props.parent}
-      runtime={props.runtime}
+      runtime={c.runtime}
       locale={props.locale}
       labels={labels}
       workspace={workspace}
@@ -236,13 +226,46 @@ export function WorkspaceView(props: Props) {
       inspector={(
         <AgentsInspector
           {...props}
+          modelRef={c.modelRef}
+          subagents={c.subagents}
+          checkpoints={c.checkpoints}
+          running={c.running}
+          onModelChange={c.selectModel}
           agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
           configKey={props.config.globalDigest}
-          onOpenProviders={() => openSettings("models")}
+          onOpenProviders={openProviders}
+        />
+      )}
+      agentPanel={(
+        <AgentPanel
+          chat={props.workbenchState.ide.chat}
+          conversation={props.panel}
+          groups={groups}
+          sessions={props.sessions}
+          activeRunIds={props.activeRunIds}
+          workspace={workspace}
+          locale={props.locale}
+          labels={labels}
+          config={props.config}
+          trusting={props.trusting}
+          policy={props.policy}
+          events={props.panelEvents}
+          textareaRef={props.panelTextareaRef}
+          onTrustWorkspace={props.onTrustWorkspace}
+          onPolicyChange={props.onPolicyChange}
+          onPickWorkspace={props.onPickWorkspace}
+          onOpenProviders={openProviders}
+          onDelegationChange={props.onDelegationChange}
+          onNew={props.onNewPanelConversation}
+          onClosePanel={() => shell.current?.hideInspector()}
+          onOpenInAgents={(sessionId) => {
+            workbench.dispatch({ type: "setMode", mode: "agents" });
+            props.onSetRoute({ kind: "thread", sessionId });
+          }}
         />
       )}
       settingsOpen={props.workspace ? route.kind === "settings" : settings.open}
-      running={props.running}
+      running={c.running}
       busy={props.busy}
       overlays={overlays}
       onSetRoute={props.onSetRoute}
@@ -263,57 +286,25 @@ export function WorkspaceView(props: Props) {
       onArchiveSession={props.onArchiveSession}
       onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId })}
       onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id })}
-      onCancelAgent={props.onCancelAgent}
-      onStartAgent={props.onStartAgent}
+      onCancelAgent={() => void c.cancel()}
+      onStartAgent={() => void c.start()}
     >
       <WorkspaceRouteContent
         pageContent={page.content}
         route={route}
-        current={current}
-        runtime={props.runtime}
+        conversation={c}
         labels={labels}
         workspace={workspace}
         config={props.config}
-        agents={props.agents}
+        agents={props.catalog}
         trusting={props.trusting}
-        modelRef={props.modelRef}
-        pickerModels={props.pickerModels}
-        recentModelRefs={props.recentModelRefs}
-        agent={props.agents.composerAgent}
-        effort={props.effort}
-        effortOptions={props.effortOptions}
-        contextPaths={props.contextPaths}
         policy={props.policy}
-        runtimeKind={props.runtimeKind}
-        goal={props.goal}
-        busy={props.busy}
-        messages={props.messages}
-        messageAtLatest={props.messageAtLatest}
-        messageLoadingOlder={props.messageLoadingOlder}
-        running={props.running}
-        workflowSummary={props.workflowSummary}
-        subagents={props.subagents}
         textareaRef={props.textareaRef}
-        onTrustWorkspace={props.onTrustWorkspace}
-        onModelChange={props.onModelChange}
-        onEffortChange={props.onEffortChange}
-        onGoalChange={props.onGoalChange}
-        onPickContextFiles={props.onPickContextFiles}
-        onPickContextFolder={props.onPickContextFolder}
-        onRemoveContextPath={props.onRemoveContextPath}
-        onPolicyChange={props.onPolicyChange}
-        onRuntimeChange={props.onRuntimeChange}
-        onPickWorkspace={props.onPickWorkspace}
-        onOpenProviders={() => openSettings("models")}
-        onApproveGate={props.onApproveGate}
-        onLoadOlderMessages={props.onLoadOlderMessages}
-        onJumpToLatest={props.onJumpToLatest}
-        onCancel={props.onCancelAgent}
-        onRetry={props.onRetry}
-        onSubmit={props.onSubmit}
-        onSendReviewInstruction={props.onSendReviewInstruction}
         events={props.events}
-        onRefreshThread={props.onRefreshThread}
+        onTrustWorkspace={props.onTrustWorkspace}
+        onPolicyChange={props.onPolicyChange}
+        onPickWorkspace={props.onPickWorkspace}
+        onOpenProviders={openProviders}
         onOpenSession={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
         onDelegationChange={props.onDelegationChange}
       />

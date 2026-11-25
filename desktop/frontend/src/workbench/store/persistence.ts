@@ -1,6 +1,6 @@
-import { IDE_VIEWS, initialIde } from "./ide-reducer";
+import { IDE_VIEWS, initialChat, initialIde } from "./ide-reducer";
 import { checkInvariants } from "./reducer";
-import type { AgentsState, ClosedEditor, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, Tab, WorkbenchMode, WorkbenchState } from "./types";
+import type { AgentsState, ChatState, ClosedEditor, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, Tab, WorkbenchMode, WorkbenchState } from "./types";
 
 export const STORAGE_PREFIX = "lcx-workbench:v2:";
 /** Version 1 (Agents tabs only). Read once per project, migrated, then removed. */
@@ -142,8 +142,16 @@ function parseIde(value: Record<string, unknown>): IdeState | null {
   const parsedGroups = parseList(groups, parseGroup);
   // Saved before closed editors were remembered: none.
   const closed = value.closed === undefined ? [] : Array.isArray(value.closed) ? parseList(value.closed, parseClosedEditor) : null;
-  if (!parsedGroups || !closed) return null;
-  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId, closed };
+  // Saved before the Agent panel existed: no conversations.
+  const chat = value.chat === undefined ? initialChat() : parseChat(value.chat);
+  if (!parsedGroups || !closed || !chat) return null;
+  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId, closed, chat };
+}
+
+function parseChat(value: unknown): ChatState | null {
+  if (!isRecord(value) || !Array.isArray(value.sessions) || typeof value.active !== "string" || typeof value.open !== "boolean") return null;
+  const sessions = parseList(value.sessions, parseId);
+  return sessions && { sessions, active: value.active, open: value.open };
 }
 
 function parseClosedEditor(value: unknown): ClosedEditor | null {

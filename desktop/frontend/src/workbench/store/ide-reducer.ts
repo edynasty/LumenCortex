@@ -4,12 +4,17 @@
  * most per group; an emptied group closes unless it is the last one. Closed editors are remembered,
  * most recent last, so ⇧⌘T can bring them back.
  */
-import { CLOSED_MAX, sameRef, samePosition, type ClosedEditor, type Editor, type EditorGroup, type IdeAction, type IdeState, type IdeView, type Position, type ResourceRef } from "./types";
+import { CHAT_MAX, CLOSED_MAX, sameRef, samePosition, type ChatState, type ClosedEditor, type Editor, type EditorGroup, type IdeAction, type IdeState, type IdeView, type Position, type ResourceRef } from "./types";
 
 export const IDE_VIEWS: readonly IdeView[] = ["explorer", "search", "scm", "debug"];
 
+/** No conversation tabs, a new conversation in front, the panel open (docs/desktop-2.0/module-3-ide/DESIGN.md §3.1). */
+export function initialChat(): ChatState {
+  return { sessions: [], active: "", open: true };
+}
+
 export function initialIde(): IdeState {
-  return { view: "explorer", groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }], activeGroupId: "g1", nextId: 2, closed: [] };
+  return { view: "explorer", groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }], activeGroupId: "g1", nextId: 2, closed: [], chat: initialChat() };
 }
 
 export function checkIdeInvariants(ide: IdeState): string[] {
@@ -45,6 +50,10 @@ export function checkIdeInvariants(ide: IdeState): string[] {
     else if (Number(match[1]) >= ide.nextId) errors.push(`IDE-6: nextId ${ide.nextId} not above ${id}`);
   }
   if (ide.closed.length > CLOSED_MAX) errors.push(`IDE-7: closed has ${ide.closed.length} entries`);
+  const { sessions, active } = ide.chat;
+  if (sessions.length > CHAT_MAX) errors.push(`IDE-8: chat has ${sessions.length} conversations`);
+  if (sessions.some((id) => id === "") || new Set(sessions).size !== sessions.length) errors.push("IDE-8: chat sessions are not distinct ids");
+  if (active !== "" && !sessions.includes(active)) errors.push(`IDE-8: chat active ${active} is not open`);
   return errors;
 }
 
@@ -76,7 +85,37 @@ export function reduceIde(ide: IdeState, action: IdeAction): IdeState {
       const closed = next.closed.filter((entry) => !action.match(entry.ref));
       return closed.length === next.closed.length ? next : { ...next, closed };
     }
+    case "chatOpen":
+      return withChat(ide, chatOpen(ide.chat, action.sessionId));
+    case "chatClose":
+      return withChat(ide, chatRemove(ide.chat, (id) => id === action.sessionId));
+    case "chatDrop":
+      return withChat(ide, chatRemove(ide.chat, action.match));
+    case "chatPanel":
+      return withChat(ide, ide.chat.open === action.open ? ide.chat : { ...ide.chat, open: action.open });
   }
+}
+
+function withChat(ide: IdeState, chat: ChatState): IdeState {
+  return chat === ide.chat ? ide : { ...ide, chat };
+}
+
+function chatOpen(chat: ChatState, sessionId: string): ChatState {
+  if (sessionId === "" || chat.sessions.includes(sessionId)) {
+    return chat.active === sessionId && chat.open ? chat : { ...chat, active: sessionId, open: true };
+  }
+  return { sessions: [...chat.sessions, sessionId].slice(-CHAT_MAX), active: sessionId, open: true };
+}
+
+/** The active conversation, when removed, hands over to its right neighbour, else its left, else a new conversation. */
+function chatRemove(chat: ChatState, remove: (sessionId: string) => boolean): ChatState {
+  const sessions = chat.sessions.filter((id) => !remove(id));
+  if (sessions.length === chat.sessions.length) return chat;
+  if (chat.active === "" || sessions.includes(chat.active)) return { ...chat, sessions };
+  const at = chat.sessions.indexOf(chat.active);
+  const right = chat.sessions.slice(at + 1).find((id) => sessions.includes(id));
+  const left = chat.sessions.slice(0, at).reverse().find((id) => sessions.includes(id));
+  return { ...chat, sessions, active: right ?? left ?? "" };
 }
 
 function groupOf(ide: IdeState, editorId: string): EditorGroup | undefined {

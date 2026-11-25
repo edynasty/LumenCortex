@@ -1,0 +1,204 @@
+/*
+ * One conversation on screen: a new conversation's composer, a thread with its composer, or the notice
+ * for a thread that is gone. The Agents workspace shows it in the main pane ("page"); the IDE shows it
+ * in the Agent panel ("panel", docs/desktop-2.0/module-3-ide/DESIGN.md §3.3), set for a side column.
+ * Both are the same components over the same Core session.
+ */
+import type { ReactNode, Ref } from "react";
+import { NewTaskComposer } from "../components/composer/NewTaskComposer";
+import type { ComposerCopy } from "../components/composer/Composer";
+import { ConfigWarnings } from "../components/config/ConfigWarnings";
+import { ModelFallbackNotice } from "../components/thread/ModelFallbackNotice";
+import { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
+import type { AppCopy } from "../lib/i18n/app-copy";
+import { isRunningElsewhere, kindLabel, sessionCause } from "../lib/session-status";
+import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../types";
+import { agentName } from "./agent-catalog";
+import type { Conversation } from "./hooks/useConversation";
+import { composerModelOptions, pickerPlaceholder } from "./model-selection";
+import { sessionStatusLabel, threadWorkspaceLabels } from "./presentation-model";
+import { ThreadTasksLayer } from "./ThreadTasksLayer";
+import { ThreadUnavailable } from "./ThreadUnavailable";
+
+type Props = {
+  conversation: Conversation;
+  variant: "page" | "panel";
+  labels: AppCopy;
+  workspace: string;
+  config: ConfigState;
+  trusting: boolean;
+  policy: AgentPolicy;
+  /** The window's runtime events for this conversation's thread. */
+  events: RuntimeEvent[];
+  textareaRef: Ref<HTMLTextAreaElement>;
+  /** A new conversation's heading; `{project}` is the project's name. */
+  newTitle: string;
+  newSubtitle: string;
+  /** Between a new conversation's subtitle and its composer (the panel's recent conversations). */
+  newShortcuts?: ReactNode;
+  onTrustWorkspace: () => void;
+  onPolicyChange: (policy: AgentPolicy) => void;
+  onPickWorkspace: () => void;
+  onOpenProviders: () => void;
+  onOpenSession: (sessionId: string) => void;
+  onDelegationChange: (sessionId: string, delegation: Delegation) => void;
+  /** Closes what shows a thread that is gone (its tab). */
+  onCloseUnavailable: () => void;
+};
+
+function basename(path: string) {
+  return path.replace(/\\/g, "/").split("/").filter(Boolean).pop() || path;
+}
+
+export function ConversationView({
+  conversation: c,
+  variant,
+  labels,
+  workspace,
+  config,
+  trusting,
+  policy,
+  events,
+  textareaRef,
+  newTitle,
+  newSubtitle,
+  newShortcuts,
+  onTrustWorkspace,
+  onPolicyChange,
+  onPickWorkspace,
+  onOpenProviders,
+  onOpenSession,
+  onDelegationChange,
+  onCloseUnavailable,
+}: Props) {
+  const composerModels = composerModelOptions(c.pickerModels, labels);
+  const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
+  const current = c.session;
+  // A chosen model the session is not pinned to yet is sent on the next turn; mark it pending.
+  const modelPending = Boolean(current && c.modelRef !== current.modelRef);
+  // The panel's new conversation has a shorter prompt of its own: the column is narrow, and the two
+  // composers in one window are told apart by name.
+  const composerCopy: ComposerCopy = Object.assign(
+    {},
+    labels,
+    { noModels: modelPlaceholder },
+    variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
+  );
+  const configNotice = <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
+
+  // A thread tab with no thread behind it is a state of its own, not the new-conversation composer.
+  if (c.sessionId && !current) return <ThreadUnavailable labels={labels} onClose={onCloseUnavailable} />;
+
+  if (!current) {
+    return (
+      <NewTaskComposer
+        title={workspace ? newTitle : labels.buildTitle}
+        subtitle={newSubtitle}
+        shortcuts={newShortcuts}
+        autoFocus={variant === "page"}
+        copy={composerCopy}
+        workspace={workspace}
+        workspaceName={workspace ? basename(workspace) : ""}
+        modelRef={c.modelRef}
+        models={composerModels}
+        recentModelRefs={c.recentModelRefs}
+        effort={c.effort}
+        effortOptions={c.effortOptions}
+        agent={c.agent}
+        policy={policy}
+        contextPaths={c.contextPaths}
+        runtime={c.runtimeKind}
+        notice={configNotice}
+        goal={c.goal}
+        busy={c.busy}
+        textareaRef={textareaRef}
+        onGoalChange={c.setGoal}
+        onModelChange={c.selectModel}
+        onEffortChange={c.setEffort}
+        onPickContextFiles={c.pickContextFiles}
+        onPickContextFolder={c.pickContextFolder}
+        onRemoveContextPath={c.removeContextPath}
+        onPolicyChange={onPolicyChange}
+        onRuntimeChange={c.setRuntimeKind}
+        onPickWorkspace={onPickWorkspace}
+        onOpenProviders={onOpenProviders}
+        onSubmit={c.submit}
+      />
+    );
+  }
+
+  // kind is detail under the durable status; only statuses that carry a cause show it.
+  const cause = sessionCause(current);
+  const statusDetail =
+    !c.running && cause?.kind && ["interrupted", "waiting_gate", "failed"].includes(current.status)
+      ? kindLabel(labels, cause.kind)
+      : "";
+
+  const threadAgent = c.agent.agents.find((entry) => entry.id === c.agent.selectedId);
+  return (
+    <ThreadTasksLayer
+      key={current.id}
+      session={current}
+      events={events}
+      subagents={c.subagents}
+      messages={c.messages}
+      running={c.running}
+      busy={c.busy}
+      labels={labels}
+      onRefreshThread={c.refresh}
+      onOpenSession={onOpenSession}
+      onDelegationChange={onDelegationChange}
+      delegationCeiling={threadAgent?.delegation ?? "isolated"}
+      delegationCappedReason={threadAgent ? labels.agentCapsControls.replace("{agent}", agentName(threadAgent, labels)) : undefined}
+    >
+      {(extras) => (
+        <ThreadWorkspace
+          {...extras}
+          session={current}
+          runtime={c.runtime}
+          messages={c.messages}
+          hasOlderMessages={c.messages.length > 0 && c.messages[0].seq > 0}
+          historicalMessages={!c.atLatest}
+          loadingOlderMessages={c.loadingOlder}
+          running={c.running}
+          statusLabel={sessionStatusLabel(labels, current.status, c.running)}
+          statusDetail={statusDetail}
+          runningElsewhere={isRunningElsewhere(current.status, c.running)}
+          workspaceName={basename(workspace)}
+          workspacePath={workspace}
+          modelRef={c.modelRef}
+          models={composerModels}
+          modelPending={modelPending}
+          recentModelRefs={c.recentModelRefs}
+          onOpenProviders={onOpenProviders}
+          effort={c.effort}
+          effortOptions={c.effortOptions}
+          agent={c.agent}
+          policy={policy}
+          onPolicyChange={onPolicyChange}
+          onEffortChange={c.setEffort}
+          onPickContextFiles={c.pickContextFiles}
+          onPickContextFolder={c.pickContextFolder}
+          onRemoveContextPath={c.removeContextPath}
+          contextPaths={c.contextPaths}
+          notice={<>{configNotice}<ModelFallbackNotice events={events} sessionId={current.id} labels={labels} /></>}
+          goal={c.goal}
+          busy={c.busy}
+          workflowSummary={c.workflowSummary}
+          activeSubagents={c.subagents.filter((node) => node.active).length}
+          textareaRef={textareaRef}
+          labels={threadWorkspaceLabels(labels, modelPlaceholder)}
+          composerLabels={composerCopy}
+          onGoalChange={c.setGoal}
+          onModelChange={c.selectModel}
+          onApproveGate={(gateId) => void c.approveGate(gateId)}
+          onLoadOlderMessages={() => void c.loadOlder()}
+          onJumpToLatest={() => void c.jumpToLatest()}
+          onCancel={() => void c.cancel()}
+          onRetry={() => void c.retry()}
+          onSubmit={c.submit}
+        />
+      )}
+    </ThreadTasksLayer>
+  );
+}

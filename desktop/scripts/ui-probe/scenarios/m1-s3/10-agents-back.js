@@ -6,8 +6,9 @@
 // own with the whole reply; the failed run is in "needs attention", so the pulse left the switch (it shows
 // only on the segment not in front). Then the IDE comes forward again with a real ⌃⌘2.
 const [key] = __NATIVE__;
+// The sidebar's and the main content's stacks; the right-hand column has views of its own (InspectorFrame).
 const front = (mode) => {
-  const views = probe.qa(`[data-mode-view="${mode}"]`);
+  const views = probe.qa(`.mode-stack > [data-mode-view="${mode}"]`);
   return views.length === 2 && views.every((el) => !el.classList.contains("is-away"));
 };
 await probe.wait(() => front("agents"), { timeout: 5000, label: "Agents in front" });

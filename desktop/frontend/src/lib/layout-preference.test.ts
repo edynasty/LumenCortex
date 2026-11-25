@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, initialLayoutPreference, useLayoutPreference } from "./layout-preference";
+import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, initialLayoutPreference, useLayoutPreference } from "./layout-preference";
 
 describe("layout preference", () => {
   beforeEach(() => localStorage.clear());
@@ -35,5 +35,17 @@ describe("layout preference", () => {
     act(() => result.current[1]({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, terminalHeight: 320 }));
     expect(initialLayoutPreference()).toEqual({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, terminalHeight: 320 });
     expect(localStorage.getItem("lcx-sidebar-collapsed")).toBeNull();
+  });
+
+  it("gives the IDE's Agent panel its own width range and drops the retired IDE layout", () => {
+    // A panel wider than the Agents inspector may be is kept, and the v1 IDE layout (whose right
+    // column was never chosen) does not narrow the panel to the inspector's default.
+    localStorage.setItem("lcx-layout-ide", JSON.stringify({ inspectorWidth: INSPECTOR_WIDTH.initial }));
+    expect(initialLayoutPreference("ide").inspectorWidth).toBe(AGENT_PANEL_WIDTH.initial);
+    const { result } = renderHook(() => useLayoutPreference("ide"));
+    act(() => result.current[1]({ ...result.current[0], inspectorWidth: 640 }));
+    expect(initialLayoutPreference("ide").inspectorWidth).toBe(640);
+    expect(initialLayoutPreference().inspectorWidth).toBe(INSPECTOR_WIDTH.initial);
+    expect(localStorage.getItem("lcx-layout-ide")).toBeNull();
   });
 });

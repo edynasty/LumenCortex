@@ -54,8 +54,9 @@ type Props = {
   onCloseOthers: (id: string) => void;
   onCloseToRight: (id: string) => void;
   onCloseAll: () => void;
-  onPin: (id: string) => void;
-  onUnpin: (id: string) => void;
+  /** Pinning; omitted where tabs cannot be pinned (the IDE's Agent panel). */
+  onPin?: (id: string) => void;
+  onUnpin?: (id: string) => void;
   onReopen: () => void;
   /** Moves a tab to `toIndex` among the other tabs (the store's move). Omitted: tabs keep their order. */
   onMove?: (id: string, toIndex: number) => void;
@@ -135,7 +136,7 @@ export function TabStrip({
         ...(tabs.some(closesInBulk)
           ? [{ id: "closeAll", label: labels.closeAll, run: run(onCloseAll) }] : []),
       ],
-      tab.closable
+      tab.closable && onPin && onUnpin
         ? [tab.pinned
           ? { id: "unpin", label: labels.unpin, icon: "pin" as const, run: () => onUnpin(tab.id) }
           : { id: "pin", label: labels.pin, icon: "pin" as const, run: () => onPin(tab.id) }]

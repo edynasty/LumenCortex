@@ -1,0 +1,134 @@
+/**
+ * The IDE's Agent panel (docs/desktop-2.0/module-3-ide/DESIGN.md §3, DESIGN_DECISIONS.md LC-D12): the
+ * IDE workspace's right-hand column, showing a conversation of the same Core session the Agents
+ * workspace shows, with tabs of its own. Runs the real App over the in-memory Core in
+ * src/visual/app-stub.ts and reaches everything the way a person does: keys, the panel's own buttons.
+ */
+import { expect, test, type Page } from "@playwright/test";
+
+async function open(page: Page, width = 1440, query = "") {
+  await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`/visual.html?locale=en${query}`);
+  await page.locator(".lc-window").waitFor();
+  await page.waitForTimeout(150);
+}
+
+const segment = (page: Page, name: "Agents" | "IDE") =>
+  page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: new RegExp(`^${name}\\b`) });
+
+async function toIde(page: Page) {
+  await page.keyboard.press("Control+Meta+2");
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+}
+
+const panel = (page: Page) => page.locator(".agent-panel");
+const panelTabs = (page: Page) => panel(page).getByRole("tab");
+const newConversation = (page: Page) => panel(page).getByRole("textbox", { name: "Ask the agent or hand over a task" });
+const calls = (page: Page) => page.evaluate(() => (window as unknown as { __lcxCalls: string[] }).__lcxCalls.splice(0));
+
+/** Opens a conversation in the panel from its Recent menu. */
+async function openInPanel(page: Page, title: string) {
+  await panel(page).getByRole("button", { name: "Recent conversations" }).click();
+  await page.getByRole("menuitemradio", { name: new RegExp(title) }).click();
+  await expect(panelTabs(page).filter({ hasText: title })).toHaveAttribute("aria-selected", "true");
+}
+
+test("the IDE opens with the Agent panel beside the editors, and a conversation chosen there stays in the IDE", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  // Docked in the window's right-hand column, on a new conversation.
+  await expect(page.locator(".inspector-slot .agent-panel")).toBeVisible();
+  await expect(newConversation(page)).toBeVisible();
+
+  await openInPanel(page, "Session tags migration");
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+  await expect(panel(page).getByRole("textbox", { name: "Start another task" })).toBeVisible();
+
+  // The panel's tabs are its own: the Agents title row did not gain one.
+  await page.keyboard.press("Control+Meta+1");
+  await expect(page.locator(".lc-window > .toolbar").getByRole("tab", { name: /Session tags migration/ })).toHaveCount(0);
+});
+
+test("the terminal opens under the editors: the panel keeps its height and its composer at the bottom", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await openInPanel(page, "Provider settings refactor");
+  const box = (selector: string) => page.locator(selector).first().boundingBox();
+  const before = (await box(".agent-panel"))!;
+  await page.keyboard.press("Control+Backquote");
+  await expect(page.locator(".bottom-dock")).toBeVisible();
+  const after = (await box(".agent-panel"))!;
+  const dock = (await box(".bottom-dock"))!;
+  const editors = (await box(".main-pane"))!;
+  expect(after).toEqual(before);
+  expect(Math.round(dock.x + dock.width)).toBe(Math.round(editors.x + editors.width));
+  expect(dock.x + dock.width).toBeLessThan(after.x);
+});
+
+test("a switch leaves the panel's conversation as it was: no Core reads, the same tabs, the draft", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await openInPanel(page, "Provider settings refactor");
+  const composer = panel(page).getByRole("textbox", { name: "Start another task", includeHidden: true });
+  await composer.fill("draft typed in the panel");
+  await page.waitForTimeout(300);
+  await calls(page);
+
+  for (let round = 0; round < 3; round++) {
+    await page.keyboard.press("Control+Meta+1");
+    await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
+    await toIde(page);
+  }
+  await page.waitForTimeout(300);
+  // A remounted conversation would read its task state, messages and workflow again.
+  expect(await calls(page), "Core calls made by switching back and forth").toEqual([]);
+  await expect(composer).toHaveValue("draft typed in the panel");
+  await expect(panelTabs(page).filter({ hasText: "Provider settings refactor" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("⌘L puts the caret in the panel's composer; Escape in an empty composer hands it back to the editor", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(newConversation(page)).toBeFocused();
+
+  // Escape keeps the caret while there is text (an input method's marked text is text too).
+  await page.keyboard.type("x");
+  await page.keyboard.press("Escape");
+  await expect(newConversation(page)).toBeFocused();
+  await page.keyboard.press("Backspace");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-ide-group]").first()).toBeFocused();
+});
+
+test("⌘I and ⌥⌘B close and reopen the panel, and the IDE remembers it closed", async ({ page }) => {
+  await open(page, 1440, "&tabs=keep");
+  await toIde(page);
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(panel(page)).toBeHidden();
+  await page.keyboard.press("Alt+ControlOrMeta+b");
+  await expect(panel(page)).toBeVisible();
+  await page.locator(".lc-window > .toolbar").getByRole("button", { name: /^Agent panel/ }).click();
+  await expect(panel(page)).toBeHidden();
+
+  await open(page, 1440, "&tabs=keep");
+  await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+  await expect(panel(page)).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(panel(page)).toBeVisible();
+});
+
+test("a window too narrow to dock keeps the panel closed until ⌘L opens it as a drawer", async ({ page }) => {
+  await open(page, 768);
+  await toIde(page);
+  await expect(panel(page)).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(page.locator(".drawer .agent-panel")).toBeVisible();
+  await expect(newConversation(page)).toBeFocused();
+  // In a drawer, Escape is the drawer's: it closes.
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+});

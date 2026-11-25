@@ -5,7 +5,8 @@ import type { IconName } from "./icons";
 
 export type ContextMenuItem =
   // `checked` makes the item one choice of several (menuitemradio); with `toggle` it is an on/off item of its own (menuitemcheckbox).
-  | { kind?: "item"; id: string; label: string; icon?: IconName; keys?: string; danger?: boolean; disabled?: boolean; checked?: boolean; toggle?: boolean; run: () => void }
+  // `detail` is a quiet second line under the label (a thread's status and time).
+  | { kind?: "item"; id: string; label: string; detail?: string; icon?: IconName; keys?: string; danger?: boolean; disabled?: boolean; checked?: boolean; toggle?: boolean; run: () => void }
   | { kind: "separator" };
 
 type Props = {
@@ -135,7 +136,7 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
           }}
         >
           {item.icon && <Icon name={item.icon} size={14} />}
-          <span className="menu-item-body"><span>{item.label}</span></span>
+          <span className="menu-item-body"><span>{item.label}</span>{item.detail && <span className="menu-item-sub">{item.detail}</span>}</span>
           {item.keys && <kbd className="kbd">{item.keys}</kbd>}
         </button>
       ))}

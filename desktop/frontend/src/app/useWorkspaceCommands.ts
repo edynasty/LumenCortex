@@ -48,6 +48,10 @@ type Input = {
   onSettingsChange: (settings: SettingsState) => void;
   onPaletteOpenChange: (open: boolean) => void;
   onNewTask: () => void;
+  /** A new conversation in the IDE's Agent panel (module-3-ide/DESIGN.md §3.4); the caller shows the panel. */
+  onNewPanelConversation: () => void;
+  /** Puts the keyboard in the composer of the workspace in front; false when there is none to take it. */
+  onAskAgent: () => boolean;
   onPickWorkspace: () => void;
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
@@ -261,10 +265,18 @@ export function useWorkspaceCommands(input: Input) {
       case "session.new":
       case "workbench.tab.new":
         if (!hasProject) return false;
-        // Tasks live in the Agents workspace.
-        workbench.dispatch({ type: "setMode", mode: "agents" });
-        input.onNewTask();
+        // While the IDE is in front a new conversation opens in its Agent panel; otherwise it is a new tab in Agents.
+        if (state.mode === "ide") {
+          shell?.revealInspector();
+          input.onNewPanelConversation();
+        } else {
+          input.onNewTask();
+        }
         return true;
+      case "agent.ask":
+        if (!hasProject) return false;
+        if (state.mode === "ide") shell?.revealInspector();
+        return input.onAskAgent();
       case "workbench.mode.agents":
       case "workbench.mode.ide":
         if (!hasProject) return false;

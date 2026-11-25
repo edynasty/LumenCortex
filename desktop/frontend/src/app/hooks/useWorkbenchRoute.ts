@@ -38,10 +38,10 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
     }
   }, []);
 
-  // A restored tab whose thread is not in the session list is dropped. The list is Core's most recent
-  // page, so a thread older than it is dropped too (a known limit). The drop runs once per project
-  // load, never on later session-list changes: a session created just now is routed to before the
-  // list contains it.
+  // A restored tab whose thread is not in the session list is dropped, in the Agents tabs and in the
+  // IDE's Agent panel. The list is Core's most recent page, so a thread older than it is dropped too (a
+  // known limit). The drop runs once per project load, never on later session-list changes: a session
+  // created just now is routed to before the list contains it.
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   useLayoutEffect(() => {
@@ -51,6 +51,7 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
       type: "drop",
       match: (ref) => !knownRef(ref) || (ref.kind === "session" && !sessionIds.has(ref.key)),
     });
+    workbench.dispatch({ type: "chatDrop", match: (sessionId) => !sessionIds.has(sessionId) });
   }, [workspace]);
 
   return { route, setRoute, selectedSessionId: routeSessionId(route), workbenchState };
@@ -64,8 +65,12 @@ export function reopenValid(sessionIds: ReadonlySet<string>): (ref: ResourceRef)
   return (ref) => ref.kind !== "session" || sessionIds.has(ref.key);
 }
 
-/** Removed threads: a deleted thread leaves no tab behind; an archived one is closed, so it can be reopened. */
+/**
+ * Removed threads: a deleted thread leaves no tab behind; an archived one is closed, so it can be reopened.
+ * The Agent panel keeps no closed conversations, so both leave it.
+ */
 export function closeSessionTabs(sessionIds: string[], mode: "deleted" | "archived") {
+  workbench.dispatch({ type: "chatDrop", match: (sessionId) => sessionIds.includes(sessionId) });
   if (mode === "deleted") {
     workbench.dispatch({ type: "drop", match: (ref) => ref.kind === "session" && sessionIds.includes(ref.key) });
     return;

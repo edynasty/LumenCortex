@@ -21,6 +21,8 @@ afterEach(() => {
 function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo") {
   const ide = { showView: vi.fn(), openQuickOpen: vi.fn() };
   const onNewTask = vi.fn();
+  const onNewPanelConversation = vi.fn();
+  const onAskAgent = vi.fn(() => true);
   const onSetRoute = vi.fn();
   const onSettingsChange = vi.fn();
   const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
@@ -46,6 +48,8 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onSettingsChange,
     onPaletteOpenChange,
     onNewTask,
+    onNewPanelConversation,
+    onAskAgent,
     onPickWorkspace,
     onLocaleChange: vi.fn(),
     onThemePreferenceChange: vi.fn(),
@@ -56,7 +60,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, onNewTask };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, onNewTask, onNewPanelConversation, onAskAgent };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -179,7 +183,7 @@ describe("the keymap's commands", () => {
     const toggleSidebar = vi.fn();
     const toggleInspector = vi.fn();
     const toggleBottom = vi.fn();
-    const { result, shell } = setup("", initialState(), { toggleSidebar, toggleInspector, toggleBottom, inspectorAvailable: false });
+    const { result, shell } = setup("", initialState(), { toggleSidebar, toggleInspector, revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom, inspectorAvailable: false });
     expect(shell.current).not.toBeNull();
     expect(result.current.run("workbench.view.toggleSidebar")).toBe(true);
     expect(toggleSidebar).toHaveBeenCalledTimes(1);
@@ -299,12 +303,30 @@ describe("while the IDE is in front", () => {
     expect(workbench.getState()).toBe(before);
   });
 
-  it("a new task brings the Agents workspace forward", () => {
+  it("a new conversation opens in the Agent panel and the IDE stays in front (module-3-ide §3.4)", () => {
     ideWith("ide-new");
-    const { result, onNewTask } = setup("", workbench.getState());
-    expect(result.current.run("session.new")).toBe(true);
-    expect(onNewTask).toHaveBeenCalledTimes(1);
-    expect(workbench.getState().mode).toBe("agents");
+    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), inspectorAvailable: true };
+    const { result, onNewTask, onNewPanelConversation } = setup("", workbench.getState(), shellActions);
+    for (const command of ["session.new", "workbench.tab.new"] as const) {
+      expect(result.current.run(command)).toBe(true);
+    }
+    expect(onNewPanelConversation).toHaveBeenCalledTimes(2);
+    expect(shellActions.revealInspector).toHaveBeenCalledTimes(2);
+    expect(onNewTask).not.toHaveBeenCalled();
+    expect(workbench.getState().mode).toBe("ide");
+  });
+
+  it("Ask Agent shows the panel in the IDE and only focuses the composer in Agents", () => {
+    ideWith("ide-ask");
+    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), inspectorAvailable: true };
+    const { result, onAskAgent } = setup("", workbench.getState(), shellActions);
+    expect(result.current.run("agent.ask")).toBe(true);
+    expect(shellActions.revealInspector).toHaveBeenCalledTimes(1);
+    workbench.dispatch({ type: "setMode", mode: "agents" });
+    expect(result.current.run("agent.ask")).toBe(true);
+    expect(shellActions.revealInspector).toHaveBeenCalledTimes(1);
+    expect(onAskAgent).toHaveBeenCalledTimes(2);
+    expect(setup("", initialState(), shellActions, "").result.current.run("agent.ask")).toBe(false);
   });
 
   it("Settings opens as an editor in the active group, not as an Agents tab", () => {

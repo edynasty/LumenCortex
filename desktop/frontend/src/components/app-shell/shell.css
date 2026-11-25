@@ -79,14 +79,16 @@
 /* —— Body —— */
 .window-body { position: relative; display: flex; flex: 1; min-height: 0; padding: 0 var(--pane-gap) var(--pane-gap) 0; }
 
-/* —— Work area: the main pane and inspector side by side, the bottom panel (terminal) under both —— */
-.work-area { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--pane-gap); }
-.work-top { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* —— Work area: the main column (the main pane over the bottom panel) beside the right-hand column,
+   which runs the full height: a conversation in it keeps its length and its composer at the bottom
+   when the terminal opens (VS Code's default panel alignment; DESIGN_DECISIONS.md LC-D14) —— */
+.work-area { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.work-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--pane-gap); }
 /* The dock keeps the user's height but never takes the main pane's last 160px. */
 .bottom-dock { position: relative; flex: none; height: var(--terminal-h); max-height: calc(100% - 160px); min-height: 0; display: flex; flex-direction: column; }
 .bottom-dock[hidden] { display: none; }
 .bottom-pane { flex: 1; }
-.is-compact .work-area { gap: 0; }
+.is-compact .work-main { gap: 0; }
 .is-compact .bottom-pane { border-radius: 0; box-shadow: none; }
 
 /* —— Rail —— */
@@ -195,8 +197,11 @@
 
 .inspector-slot { position: relative; flex: none; width: var(--inspector-current); overflow: hidden; display: flex; justify-content: flex-end; }
 .has-inspector .inspector-slot { margin-left: var(--pane-gap); }
-.inspector-frame { width: var(--inspector-w); flex: none; height: 100%; display: flex; }
-.inspector-frame > * { flex: 1; min-width: 0; }
+.inspector-frame { position: relative; width: var(--inspector-w); flex: none; height: 100%; display: flex; }
+/* A column's content in its workspace's box; the box of the workspace behind is kept, hidden, at its own width. */
+.inspector-view { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.inspector-view > * { flex: 1; min-width: 0; }
+.inspector-view.is-away { position: absolute; top: 0; right: 0; bottom: 0; flex: none; visibility: hidden; pointer-events: none; }
 .inspector-slot .resize-handle { left: -5px; }
 
 /* —— Drawers (narrow windows) —— */

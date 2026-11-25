@@ -25,13 +25,13 @@ const baseSession = {
 
 function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]> = {}) {
   const setWorkspaceState = vi.fn();
-  const setRoute = vi.fn();
+  const onCreated = vi.fn();
+  const onReviewSent = vi.fn();
   const setGoal = vi.fn();
   const clearContextPaths = vi.fn();
   const setRuntimeKind = vi.fn();
   const setBusy = vi.fn();
   const setError = vi.fn();
-  const setInspectorOpen = vi.fn();
   const refreshCurrent = vi.fn().mockResolvedValue(undefined);
   const resetSessionRuntime = vi.fn();
   const replaceWorkflowSummary = vi.fn();
@@ -39,7 +39,6 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
   const options: Parameters<typeof useAgentActions>[0] = {
     selectedSessionId: "session-1",
     currentSession: baseSession,
-    route: { kind: "thread", sessionId: "session-1" },
     running: false,
     busy: false,
     workspace: "/repo",
@@ -53,13 +52,13 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
       maxSteps: 24,
     }),
     setWorkspaceState,
-    setRoute,
+    onCreated,
+    onReviewSent,
     setGoal,
     clearContextPaths,
     setRuntimeKind,
     setBusy,
     setError,
-    setInspectorOpen,
     refreshCurrent,
     resetSessionRuntime,
     replaceWorkflowSummary,
@@ -71,13 +70,13 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     ...hook,
     spies: {
       setWorkspaceState,
-      setRoute,
+      onCreated,
+      onReviewSent,
       setGoal,
       clearContextPaths,
       setRuntimeKind,
       setBusy,
       setError,
-      setInspectorOpen,
       refreshCurrent,
       resetSessionRuntime,
       replaceWorkflowSummary,
@@ -129,7 +128,7 @@ describe("useAgentActions", () => {
     });
 
     const { result, spies } = renderActions({
-      route: { kind: "new-task" },
+      selectedSessionId: "",
       currentSession: undefined,
       goal: "new task",
       runtimeKind: "worktree",
@@ -145,7 +144,9 @@ describe("useAgentActions", () => {
       "worktree",
       "HEAD",
     );
-    expect(spies.setRoute).toHaveBeenCalledWith({ kind: "thread", sessionId: "session-new" });
+    expect(spies.onCreated).toHaveBeenCalledWith("session-new");
+    // The thread is in the session list before the conversation moves to it.
+    expect(spies.setWorkspaceState.mock.invocationCallOrder[0]).toBeLessThan(spies.onCreated.mock.invocationCallOrder[0]);
     expect(spies.resetSessionRuntime).toHaveBeenCalled();
     expect(spies.clearContextPaths).toHaveBeenCalled();
     expect(spies.setRuntimeKind).toHaveBeenCalledWith("local");
@@ -166,5 +167,17 @@ describe("useAgentActions", () => {
     expect(spies.replaceWorkflowSummary).toHaveBeenCalledWith({ pendingGates: [] });
     expect(mocks.startAgent).toHaveBeenCalledWith("session-1", expect.any(Object));
     expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
+  });
+
+  it("sends review feedback to the thread and shows its conversation", async () => {
+    mocks.continueAgent.mockResolvedValue(undefined);
+    const { result, spies } = renderActions();
+
+    await act(async () => {
+      await result.current.sendReviewInstruction("src/a.ts", "Rename the helper.");
+    });
+
+    expect(mocks.continueAgent).toHaveBeenCalledWith("session-1", expect.stringContaining("Review feedback for src/a.ts:"), expect.any(Object));
+    expect(spies.onReviewSent).toHaveBeenCalledWith("session-1");
   });
 });

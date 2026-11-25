@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeEditor, activeGroup, checkIdeInvariants, initialIde, reduceIde } from "./ide-reducer";
-import type { IdeAction, IdeState, ResourceRef } from "./types";
+import { activeEditor, activeGroup, checkIdeInvariants, initialChat, initialIde, reduceIde } from "./ide-reducer";
+import { CHAT_MAX, type IdeAction, type IdeState, type ResourceRef } from "./types";
 
 const fileRef = (key: string): ResourceRef => ({ kind: "file", key });
 const A = fileRef("src/a.ts");
@@ -101,6 +101,7 @@ describe("ideClose and ideDrop", () => {
       activeGroupId: "g1",
       nextId: 6,
       closed: [],
+      chat: initialChat(),
     };
     expect(checkIdeInvariants(two)).toEqual([]);
     const closed = reduceIde(two, { type: "ideClose", editorId: "e2" });
@@ -157,10 +158,80 @@ describe("checkIdeInvariants", () => {
       activeGroupId: "g9",
       nextId: 3,
       closed: Array.from({ length: 21 }, () => ({ ref: A, position: {} })),
+      chat: { sessions: ["s1", "s1", ""], active: "s9", open: true },
     };
     const errors = checkIdeInvariants(broken);
-    for (const rule of ["IDE-2", "IDE-3", "IDE-4", "IDE-5", "IDE-6", "IDE-7"]) {
+    for (const rule of ["IDE-2", "IDE-3", "IDE-4", "IDE-5", "IDE-6", "IDE-7", "IDE-8"]) {
       expect(errors.some((error) => error.startsWith(rule)), rule).toBe(true);
     }
+  });
+});
+
+describe("Agent panel conversations", () => {
+  const chat = (state: IdeState) => [state.chat.sessions.join(","), state.chat.active];
+
+  it("starts open on a new conversation with no tabs", () => {
+    expect(chat(initialIde())).toEqual(["", ""]);
+    expect(initialIde().chat.open).toBe(true);
+  });
+
+  it("closes and opens the panel without touching its conversations; showing a conversation opens it", () => {
+    let state = run({ type: "chatOpen", sessionId: "a" }, { type: "chatPanel", open: false });
+    expect([...chat(state), state.chat.open]).toEqual(["a", "a", false]);
+    expect(reduceIde(state, { type: "chatPanel", open: false })).toBe(state);
+    state = reduceIde(state, { type: "chatOpen", sessionId: "a" });
+    expect([...chat(state), state.chat.open]).toEqual(["a", "a", true]);
+    state = reduceIde(reduceIde(state, { type: "chatPanel", open: false }), { type: "chatOpen", sessionId: "" });
+    expect([...chat(state), state.chat.open]).toEqual(["a", "", true]);
+    // Closing a tab or dropping a session leaves a closed panel closed.
+    state = reduceIde(reduceIde(state, { type: "chatPanel", open: false }), { type: "chatClose", sessionId: "a" });
+    expect([...chat(state), state.chat.open]).toEqual(["", "", false]);
+  });
+
+  it("opens a session at the end and brings an open one forward without moving it", () => {
+    let state = run({ type: "chatOpen", sessionId: "a" }, { type: "chatOpen", sessionId: "b" });
+    expect(chat(state)).toEqual(["a,b", "b"]);
+    state = reduceIde(state, { type: "chatOpen", sessionId: "a" });
+    expect(chat(state)).toEqual(["a,b", "a"]);
+    // A new conversation keeps the tabs; reopening the same state changes nothing.
+    state = reduceIde(state, { type: "chatOpen", sessionId: "" });
+    expect(chat(state)).toEqual(["a,b", ""]);
+    expect(reduceIde(state, { type: "chatOpen", sessionId: "" })).toBe(state);
+  });
+
+  it("lets the first tab give way once CHAT_MAX are open", () => {
+    const ids = Array.from({ length: CHAT_MAX + 1 }, (_, i) => `s${i}`);
+    const state = run(...ids.map((sessionId): IdeAction => ({ type: "chatOpen", sessionId })));
+    expect(state.chat.sessions).toEqual(ids.slice(1));
+    expect(state.chat.active).toBe(`s${CHAT_MAX}`);
+  });
+
+  it("hands the front to the right neighbour, else the left, else a new conversation", () => {
+    let state = run(
+      { type: "chatOpen", sessionId: "a" },
+      { type: "chatOpen", sessionId: "b" },
+      { type: "chatOpen", sessionId: "c" },
+      { type: "chatOpen", sessionId: "b" },
+    );
+    state = reduceIde(state, { type: "chatClose", sessionId: "b" });
+    expect(chat(state)).toEqual(["a,c", "c"]);
+    state = reduceIde(state, { type: "chatClose", sessionId: "c" });
+    expect(chat(state)).toEqual(["a", "a"]);
+    state = reduceIde(state, { type: "chatClose", sessionId: "a" });
+    expect(chat(state)).toEqual(["", ""]);
+    expect(reduceIde(state, { type: "chatClose", sessionId: "a" })).toBe(state);
+  });
+
+  it("drops gone sessions, moving the front past every dropped one", () => {
+    let state = run(
+      { type: "chatOpen", sessionId: "a" },
+      { type: "chatOpen", sessionId: "b" },
+      { type: "chatOpen", sessionId: "c" },
+      { type: "chatOpen", sessionId: "d" },
+      { type: "chatOpen", sessionId: "b" },
+    );
+    state = reduceIde(state, { type: "chatDrop", match: (id) => id === "b" || id === "c" });
+    expect(chat(state)).toEqual(["a,d", "d"]);
+    expect(checkIdeInvariants(state)).toEqual([]);
   });
 });

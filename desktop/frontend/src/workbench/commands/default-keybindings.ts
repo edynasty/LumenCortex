@@ -32,6 +32,7 @@ export type CommandId =
   | "ide.view.search"
   | "ide.view.scm"
   | "ide.view.debug"
+  | "agent.ask"
   // Run from menus only; no default key.
   | "workbench.tab.closeOthers"
   | "workbench.tab.closeToRight"
@@ -64,6 +65,8 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   { key: "mod+]", command: "workbench.navigate.forward", when: "hasProject" },
   { key: "mod+b", command: "workbench.view.toggleSidebar", native: true, inTerminal: true },
   { key: "mod+i", command: "workbench.view.toggleAuxiliary", when: "inspectorAvailable" },
+  // VS Code's "Toggle Secondary Side Bar": the right-hand column, the IDE's Agent panel.
+  { key: "alt+mod+b", command: "workbench.view.toggleAuxiliary", when: "inspectorAvailable", inTerminal: true },
   { key: "mod+j", command: "workbench.view.togglePanel", when: "hasProject", native: true, inTerminal: true },
   { key: "ctrl+`", command: "workbench.view.togglePanel", when: "hasProject", inTerminal: true },
   // The two workspaces (DESIGN_DECISIONS.md LC-D05: ⌘E already means "use selection for find").
@@ -75,6 +78,8 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   { key: "shift+mod+f", command: "ide.view.search", when: "hasProject" },
   { key: "ctrl+shift+g", command: "ide.view.scm", when: "hasProject" },
   { key: "shift+mod+d", command: "ide.view.debug", when: "hasProject" },
+  // Ask Agent (module-3-ide/DESIGN.md §3.5): the Agent panel's composer in the IDE, the thread's in Agents.
+  { key: "mod+l", command: "agent.ask", when: "hasProject", inTerminal: true },
 ];
 
 export function keysFor(command: CommandId, bindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): string[] {

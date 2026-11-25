@@ -1,16 +1,18 @@
 /*
  * Application window. The title row spans the window (the native traffic lights sit in its lead, see
- * titlebar_darwin.go); below it the global rail, the contextual sidebar, the main pane and the
- * inspector sit side by side.
+ * titlebar_darwin.go); below it the global rail, the contextual sidebar, the main column and the
+ * right-hand column (the Agents inspector, the IDE's Agent panel) sit side by side. The bottom panel
+ * (the terminal) is under the main pane only; the right-hand column runs the full height.
  *
  *   ┌ title row: (traffic lights) [sidebar] [mode] [lead: back/forward] │ tabs   ⟨drag⟩  [actions] ┐
- *   │ rail │ sidebar (resizable)                                          │ main pane │ inspector   │
+ *   │ rail │ sidebar (resizable)                                          │ main pane    │ right     │
+ *   │      │                                                              │ bottom panel │ column    │
  *
  * While the sidebar is docked the lead is as wide as rail + sidebar, so the tabs start over the main
  * pane. Collapse is an animated width change of registered custom properties (shell.css), so the
  * lead, the sidebar slot and the panes move together and nothing remounts.
- * Below INSPECTOR_DOCK_MIN the inspector is a drawer, below SIDEBAR_DOCK_MIN the sidebar too,
- * and below COMPACT_MAX the rail moves into the sidebar drawer.
+ * Below its spec's dock width the right-hand column is a drawer (inspector-column.ts), below
+ * SIDEBAR_DOCK_MIN the sidebar too, and below COMPACT_MAX the rail moves into the sidebar drawer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
@@ -18,10 +20,15 @@ import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, type LayoutPreference 
 import { Drawer } from "../primitives/Drawer";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
+import { useInspectorColumn, type InspectorSpec } from "./inspector-column";
+import { InspectorFrame, InspectorViewBox, type KeptInspector } from "./InspectorFrame";
 import { ResizeHandle } from "./ResizeHandle";
+import { useWindowWidth } from "./useWindowWidth";
 import "./shell.css";
 
 export const INSPECTOR_DOCK_MIN = 1240;
+/** The IDE's Agent panel docks in narrower windows than the inspector: it is how the IDE talks to agents. */
+export const AGENT_PANEL_DOCK_MIN = 1024;
 export const SIDEBAR_DOCK_MIN = 880;
 export const COMPACT_MAX = 640;
 const NARROW_MAX = 1100;
@@ -30,8 +37,19 @@ const MAIN_MIN = 460;
 
 export type ShellSize = { compact: boolean; narrow: boolean };
 
-/** What the keymap can do to the window shell. `toggleInspector` does nothing without an inspector. */
-export type ShellActions = { toggleSidebar(): void; toggleInspector(): void; toggleBottom(): void; inspectorAvailable: boolean };
+/**
+ * What the keymap can do to the window shell; the inspector actions do nothing without an inspector.
+ * `revealInspector` shows the right-hand column wherever it lives (docked, or a drawer in a narrow
+ * window); `hideInspector` hides it.
+ */
+export type ShellActions = {
+  toggleSidebar(): void;
+  toggleInspector(): void;
+  revealInspector(): void;
+  hideInspector(): void;
+  toggleBottom(): void;
+  inspectorAvailable: boolean;
+};
 
 type Props = {
   labels: AppCopy;
@@ -53,6 +71,9 @@ type Props = {
   sidebarRevealRequest?: number;
   /** Present when the page has an inspector; the toolbar toggle and ⌘I only exist then. */
   inspector?: ReactNode;
+  inspectorSpec?: InspectorSpec;
+  /** The other workspace's right-hand column, kept mounted behind this one (InspectorFrame). */
+  keptInspector?: KeptInspector;
   inspectorOpen: boolean;
   onInspectorOpenChange: (open: boolean) => void;
   sidebarDrawerOpen: boolean;
@@ -73,7 +94,8 @@ type Props = {
    * "+" after the tabs at every width, not a lead button too (LC-D11).
    */
   modeSwitch?: (size: ShellSize) => ReactNode;
-  toolbar: (size: ShellSize, tabs?: ReactNode) => ReactNode;
+  /** The window's own row; `inspectorShowing` is whether the right-hand column is on screen (docked or a drawer). */
+  toolbar: (size: ShellSize, tabs: ReactNode | undefined, inspectorShowing: boolean) => ReactNode;
   children: ReactNode;
   /** Settings sheet, palette and dialogs: inside the window so the window container sizes them. */
   overlays?: ReactNode;
@@ -91,19 +113,6 @@ type Props = {
   actionsRef?: MutableRefObject<ShellActions | null>;
 };
 
-function useWindowWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
 export function AppShell({
   labels,
   layout,
@@ -113,6 +122,8 @@ export function AppShell({
   sidebar,
   sidebarRevealRequest = 0,
   inspector,
+  inspectorSpec,
+  keptInspector,
   inspectorOpen: inspectorRequested,
   onInspectorOpenChange,
   sidebarDrawerOpen,
@@ -149,25 +160,26 @@ export function AppShell({
 
   const compact = width < COMPACT_MAX;
   const size: ShellSize = { compact, narrow: width < NARROW_MAX };
+  const spec = inspectorSpec ?? { bounds: INSPECTOR_WIDTH, dockMin: INSPECTOR_DOCK_MIN, label: labels.inspector, resizeLabel: labels.resizeInspector };
+  const column = useInspectorColumn({
+    available: Boolean(inspector), spec, requested: inspectorRequested, onOpenChange: onInspectorOpenChange, width, scope: layoutScope,
+  });
   const sidebarDocks = width >= SIDEBAR_DOCK_MIN;
-  const inspectorDocks = width >= INSPECTOR_DOCK_MIN;
-  const inspectorOpen = inspectorRequested && Boolean(inspector);
   const sidebarOpen = sidebarDocks ? !layout.sidebarCollapsed : sidebarDrawerOpen;
   const sidebarInline = sidebarDocks && sidebarOpen;
-  const inspectorInline = inspectorDocks && inspectorOpen;
+  const inspectorInline = column.inline;
 
   // The sidebar gives way before the main pane does.
   const inspectorReserved = inspectorInline ? layout.inspectorWidth : 0;
   const sidebarMax = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, width - RAIL_W - inspectorReserved - MAIN_MIN));
   const sidebarW = Math.min(layout.sidebarWidth, sidebarMax);
-  const inspectorMax = Math.max(INSPECTOR_WIDTH.min, Math.min(INSPECTOR_WIDTH.max, width - RAIL_W - (sidebarInline ? sidebarW : 0) - MAIN_MIN));
+  const inspectorMax = Math.max(spec.bounds.min, Math.min(spec.bounds.max, width - RAIL_W - (sidebarInline ? sidebarW : 0) - MAIN_MIN));
   const inspectorW = Math.min(layout.inspectorWidth, inspectorMax);
-  // Leaving the docked range closes the inspector rather than covering the content with a drawer,
-  // and docking again dismisses a sidebar drawer. Only the transitions matter, so the callbacks
-  // (new identities every render) are deliberately not dependencies.
-  useEffect(() => {
-    if (!inspectorDocks) onInspectorOpenChange(false);
-  }, [inspectorDocks]);
+  const kept = keptInspector?.open && width >= keptInspector.spec.dockMin
+    ? { ...keptInspector, width: Math.max(keptInspector.spec.bounds.min, Math.min(keptInspector.spec.bounds.max, width - RAIL_W - MAIN_MIN, keptInspector.width)) }
+    : undefined;
+  // Docking again dismisses a sidebar drawer. Only the transition matters, so the callback (a new
+  // identity every render) is deliberately not a dependency.
   useEffect(() => {
     if (sidebarDocks) onSidebarDrawerOpenChange(false);
   }, [sidebarDocks]);
@@ -188,14 +200,13 @@ export function AppShell({
     }
   }, [sidebarRevealRequest]);
 
-  const toggleInspector = () => {
-    if (inspector) onInspectorOpenChange(!inspectorOpen);
-  };
   useEffect(() => {
     if (!actionsRef) return;
     actionsRef.current = {
       toggleSidebar,
-      toggleInspector,
+      toggleInspector: () => column.setShowing(!column.showing),
+      revealInspector: () => column.setShowing(true),
+      hideInspector: () => column.setShowing(false),
       toggleBottom: () => onBottomOpenChange(!bottomOpen),
       inspectorAvailable: Boolean(inspector),
     };
@@ -237,7 +248,7 @@ export function AppShell({
           />
           {modeSwitch?.(size)}
         </div>
-        {toolbar(size, tabs)}
+        {toolbar(size, tabs, column.showing)}
       </header>
 
       <div className="window-body">
@@ -262,7 +273,7 @@ export function AppShell({
         )}
 
         <div className="work-area">
-          <div className="work-top">
+          <div className="work-main">
             <main className="sheet main-pane">
               {pageBar?.(size)}
               <div className="main-content" id="workbench-panel" role={panelLabelledBy ? "tabpanel" : undefined} aria-labelledby={panelLabelledBy}>
@@ -270,43 +281,41 @@ export function AppShell({
                 <div className="route-content" hidden={overlayPage}>{children}</div>
               </div>
             </main>
-
-            <div className="inspector-slot" aria-hidden={!inspectorInline}>
-              {inspectorInline && (
-                <>
+            {bottom != null && (
+              <section className="bottom-dock" hidden={!bottomOpen} aria-label={bottomLabel}>
+                {bottomOpen && (
                   <ResizeHandle
-                    side="start"
-                    width={inspectorW}
-                    min={INSPECTOR_WIDTH.min}
-                    max={inspectorMax}
-                    initial={INSPECTOR_WIDTH.initial}
-                    label={labels.resizeInspector}
-                    onResize={(inspectorWidth) => onLayoutChange({ ...layout, inspectorWidth })}
-                    onCollapse={() => onInspectorOpenChange(false)}
-                    onDragChange={setResizing}
+                    side="top"
+                    width={layout.terminalHeight}
+                    min={TERMINAL_HEIGHT.min}
+                    max={TERMINAL_HEIGHT.max}
+                    initial={TERMINAL_HEIGHT.initial}
+                    label={resizeBottomLabel}
+                    onResize={(terminalHeight) => onLayoutChange({ ...layout, terminalHeight })}
+                    onDragChange={setResizingRow}
                   />
-                  <div className="inspector-frame">{inspector}</div>
-                </>
-              )}
-            </div>
+                )}
+                <div className="sheet bottom-pane">{bottom}</div>
+              </section>
+            )}
           </div>
-          {bottom != null && (
-            <section className="bottom-dock" hidden={!bottomOpen} aria-label={bottomLabel}>
-              {bottomOpen && (
-                <ResizeHandle
-                  side="top"
-                  width={layout.terminalHeight}
-                  min={TERMINAL_HEIGHT.min}
-                  max={TERMINAL_HEIGHT.max}
-                  initial={TERMINAL_HEIGHT.initial}
-                  label={resizeBottomLabel}
-                  onResize={(terminalHeight) => onLayoutChange({ ...layout, terminalHeight })}
-                  onDragChange={setResizingRow}
-                />
-              )}
-              <div className="sheet bottom-pane">{bottom}</div>
-            </section>
-          )}
+
+          <div className="inspector-slot" aria-hidden={!inspectorInline}>
+            {inspectorInline && (
+              <ResizeHandle
+                side="start"
+                width={inspectorW}
+                min={spec.bounds.min}
+                max={inspectorMax}
+                initial={spec.bounds.initial}
+                label={spec.resizeLabel}
+                onResize={(inspectorWidth) => onLayoutChange({ ...layout, inspectorWidth })}
+                onCollapse={() => onInspectorOpenChange(false)}
+                onDragChange={setResizing}
+              />
+            )}
+            <InspectorFrame front={inspectorInline ? { mode: layoutScope, node: inspector } : undefined} kept={kept} />
+          </div>
         </div>
 
         <Drawer
@@ -320,13 +329,13 @@ export function AppShell({
           {sidebarNode}
         </Drawer>
         <Drawer
-          open={!inspectorDocks && inspectorOpen}
+          open={column.drawerOpen}
           side="right"
-          label={labels.inspector}
+          label={spec.label}
           closeLabel={labels.close}
-          onOpenChange={onInspectorOpenChange}
+          onOpenChange={column.setShowing}
         >
-          {inspector}
+          <InspectorViewBox mode={layoutScope}>{inspector}</InspectorViewBox>
         </Drawer>
       </div>
       {overlays}

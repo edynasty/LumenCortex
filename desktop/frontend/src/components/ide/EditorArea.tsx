@@ -102,7 +102,9 @@ function ActiveEditor({ editor, workspace, ide, labels }: { editor: Editor; work
   );
 }
 
+// The empty editor's keys, as in VS Code and Devin; Ask Agent first, it is what the IDE adds.
 const WATERMARK: { command: CommandId; label: (labels: AppCopy) => string }[] = [
+  { command: "agent.ask", label: (labels) => labels.askAgent },
   { command: "ide.quickOpen", label: (labels) => labels.ideQuickOpen },
   { command: "ide.view.search", label: (labels) => labels.ideSearch },
   { command: "ide.view.explorer", label: (labels) => labels.ideExplorer },

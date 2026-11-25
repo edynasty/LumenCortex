@@ -90,7 +90,7 @@ export function LabTitleRow({ height, lights, mode, tabs = SAMPLE_TABS, active =
             {!ide && <TitleNav labels={labels} canGoBack canGoForward={false} onBack={() => undefined} onForward={() => undefined} />}
           </div>
           {ide ? (
-            <IdeTopbar workspace="/Users/me/LumenCortex-Desktop" terminalOpen={false} labels={labels} onQuickOpen={() => undefined} onOpenPalette={() => undefined} onToggleTerminal={() => undefined} />
+            <IdeTopbar workspace="/Users/me/LumenCortex-Desktop" terminalOpen={false} agentPanelOpen labels={labels} onQuickOpen={() => undefined} onOpenPalette={() => undefined} onToggleTerminal={() => undefined} onToggleAgentPanel={() => undefined} />
           ) : (
           <div className="toolbar-main">
             <TabStrip

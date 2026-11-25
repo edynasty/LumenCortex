@@ -64,7 +64,21 @@ export type EditorGroup = {
 /** A closed editor, enough to reopen it where it was looking. */
 export type ClosedEditor = { ref: ResourceRef; position: Position };
 
-/** The IDE workspace: its side bar view and its editor groups. File tabs live here, not in the title row. */
+/**
+ * The IDE's Agent panel (docs/desktop-2.0/module-3-ide/DESIGN.md §3): its own conversation tabs,
+ * independent of the Agents title-row tabs. A conversation is a Core session; the panel only
+ * remembers which ones it shows and whether it is open.
+ */
+export type ChatState = {
+  /** Session ids in display order, each once; at most CHAT_MAX. */
+  sessions: string[];
+  /** The conversation in front: one of `sessions`, or "" for a new conversation. */
+  active: string;
+  /** Whether the panel is docked beside the editors (a window too narrow to dock shows it as a drawer, on request). */
+  open: boolean;
+};
+
+/** The IDE workspace: its side bar view, its editor groups and its Agent panel. File tabs live here, not in the title row. */
 export type IdeState = {
   view: IdeView;
   /** At least one group. */
@@ -74,6 +88,7 @@ export type IdeState = {
   nextId: number;
   /** Recently closed editors, most recent last; at most CLOSED_MAX. */
   closed: ClosedEditor[];
+  chat: ChatState;
 };
 
 /**
@@ -90,6 +105,7 @@ export type WorkbenchState = {
 export const HOME_REF: ResourceRef = { kind: "home", key: "" };
 export const HISTORY_MAX = 50;
 export const CLOSED_MAX = 20;
+export const CHAT_MAX = 8;
 
 /** Actions on the Agents tabs. They apply whichever mode is in front. */
 export type AgentsAction =
@@ -125,7 +141,18 @@ export type IdeAction =
   /** Reopens the editor closed last that is not open anywhere, in the active group, as a permanent editor. */
   | { type: "ideReopen" }
   /** Removes matching editors (a deleted file, a gone session) without asking; they cannot be reopened. */
-  | { type: "ideDrop"; match: (ref: ResourceRef) => boolean };
+  | { type: "ideDrop"; match: (ref: ResourceRef) => boolean }
+  /**
+   * Shows a session in the Agent panel and opens the panel: its tab comes forward, or a new one opens
+   * at the end. With CHAT_MAX tabs open, the first one gives way. An empty id is a new conversation.
+   */
+  | { type: "chatOpen"; sessionId: string }
+  /** Closes a conversation tab; the one to its right comes forward, else the one to its left, else a new conversation. */
+  | { type: "chatClose"; sessionId: string }
+  /** Removes matching conversations (deleted or unknown sessions). */
+  | { type: "chatDrop"; match: (sessionId: string) => boolean }
+  /** Opens or closes the panel; its conversations stay as they are. */
+  | { type: "chatPanel"; open: boolean };
 
 export type WorkbenchAction =
   | AgentsAction

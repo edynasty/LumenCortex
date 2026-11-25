@@ -68,6 +68,8 @@ type Props = {
   onError: (message: string) => void;
   onPaletteOpenChange: (open: boolean) => void;
   onSetRoute: (route: WorkspaceRoute) => void;
+  /** Opens a thread chosen in the palette: a tab in Agents, the Agent panel in the IDE (WorkspaceView). */
+  onOpenThread: (sessionId: string) => void;
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onWorktreeCleanupCompleted: (deletedSessionIds: string[]) => void;
   onClearError: () => void;
@@ -152,11 +154,7 @@ export function WorkspaceLayers(props: Props) {
           labels={labels}
           groups={props.groups}
           actions={props.paletteActions}
-          onOpenThread={(sessionId) => {
-            // A thread lives in the Agents workspace: opening one from the IDE brings Agents forward.
-            workbench.dispatch({ type: "setMode", mode: "agents" });
-            props.onSetRoute({ kind: "thread", sessionId });
-          }}
+          onOpenThread={props.onOpenThread}
           onClose={() => props.onPaletteOpenChange(false)}
         />
       )}

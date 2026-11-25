@@ -125,7 +125,11 @@ export function reduce(state: WorkbenchState, action: WorkbenchAction): Workbenc
     case "ideKeep":
     case "ideClose":
     case "ideReopen":
-    case "ideDrop": {
+    case "ideDrop":
+    case "chatOpen":
+    case "chatClose":
+    case "chatDrop":
+    case "chatPanel": {
       const ide = reduceIde(state.ide, action);
       return ide === state.ide ? state : { ...state, ide };
     }

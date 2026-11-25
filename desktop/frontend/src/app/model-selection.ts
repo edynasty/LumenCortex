@@ -165,6 +165,19 @@ export function pickerPlaceholder(
   return labels.modelUnavailable.replace("{ref}", modelRef);
 }
 
+/** The picker's rows as a composer shows them: a missing provider key warns, the configured default is marked. */
+export function composerModelOptions(
+  options: ModelPickerOption[],
+  labels: { missingProviderKey: string; defaultModel: string },
+): (ModelPickerOption & { value: string; badge?: string; badgeTone: "default" | "warning" })[] {
+  return options.map((item) => ({
+    ...item,
+    value: item.ref,
+    badge: item.missingSecret ? labels.missingProviderKey : item.isDefault ? labels.defaultModel : undefined,
+    badgeTone: item.missingSecret ? "warning" as const : "default" as const,
+  }));
+}
+
 // The user's intentional choice, valid for one route (a session id, or "" for a new task).
 export type ExplicitModel = { scope: string; ref: string };
 

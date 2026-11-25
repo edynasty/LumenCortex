@@ -160,7 +160,7 @@ test.describe("window shell", () => {
     }
   });
 
-  test("Control+` opens the terminal under the chat and the inspector, and closes it again", async ({ page }) => {
+  test("Control+` opens the terminal under the chat, beside the full-height inspector, and closes it again", async ({ page }) => {
     await open(page);
     await page.keyboard.press("ControlOrMeta+i");
     await expect(page.locator(".inspector")).toBeVisible();
@@ -173,20 +173,22 @@ test.describe("window shell", () => {
     const geometry = await page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const dockBox = rect(".bottom-dock");
+      const main = rect(".main-pane");
+      const inspector = rect(".inspector");
       return {
-        mainBottom: rect(".main-pane").bottom,
-        inspectorBottom: rect(".inspector").bottom,
-        dockTop: dockBox.top,
-        dockLeft: dockBox.left,
-        mainLeft: rect(".main-pane").left,
-        dockRight: dockBox.right,
-        inspectorRight: rect(".inspector").right,
+        mainBottom: main.bottom, mainLeft: main.left, mainRight: main.right, mainTop: main.top,
+        dockTop: dockBox.top, dockLeft: dockBox.left, dockRight: dockBox.right, dockBottom: dockBox.bottom,
+        inspectorTop: inspector.top, inspectorBottom: inspector.bottom, inspectorLeft: inspector.left,
       };
     });
+    // VS Code's default panel alignment (DESIGN_DECISIONS.md LC-D14): the panel spans the main pane,
+    // and the right-hand column keeps the full height.
     expect(geometry.dockTop, "dock under the main pane").toBeGreaterThanOrEqual(geometry.mainBottom);
-    expect(geometry.dockTop, "dock under the inspector").toBeGreaterThanOrEqual(geometry.inspectorBottom);
     expect(Math.round(geometry.dockLeft)).toBe(Math.round(geometry.mainLeft));
-    expect(Math.round(geometry.dockRight)).toBe(Math.round(geometry.inspectorRight));
+    expect(Math.round(geometry.dockRight)).toBe(Math.round(geometry.mainRight));
+    expect(geometry.inspectorLeft, "inspector beside the dock").toBeGreaterThan(geometry.dockRight);
+    expect(Math.round(geometry.inspectorTop)).toBe(Math.round(geometry.mainTop));
+    expect(Math.round(geometry.inspectorBottom)).toBe(Math.round(geometry.dockBottom));
 
     // The key still works while the terminal has focus: a terminal would normally swallow it.
     await page.keyboard.press("Control+Backquote");

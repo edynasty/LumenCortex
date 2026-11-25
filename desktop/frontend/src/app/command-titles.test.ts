@@ -12,6 +12,7 @@ const ALL_COMMANDS: CommandId[] = [
   "workbench.view.toggleSidebar", "workbench.view.toggleAuxiliary", "workbench.view.togglePanel",
   "workbench.tab.closeOthers", "workbench.tab.closeToRight", "workbench.tab.closeAll", "workbench.tab.pin", "workbench.tab.unpin",
   "workbench.mode.agents", "workbench.mode.ide", "ide.quickOpen", "ide.view.explorer", "ide.view.search", "ide.view.scm", "ide.view.debug",
+  "agent.ask",
 ];
 
 describe("command titles and categories", () => {

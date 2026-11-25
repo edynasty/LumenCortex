@@ -14,6 +14,10 @@ type Props = {
   /** Title template; `{project}` is replaced with the open workspace's name. */
   title: string;
   subtitle: string;
+  /** Between the subtitle and the composer (the IDE's Agent panel lists recent conversations there). */
+  shortcuts?: React.ReactNode;
+  /** Focus the composer on mount; the IDE's Agent panel does not take focus from the editor. Default true. */
+  autoFocus?: boolean;
   copy: ComposerCopy;
   workspace: string;
   workspaceName: string;
@@ -51,6 +55,8 @@ type Props = {
 export function NewTaskComposer({
   title,
   subtitle,
+  shortcuts,
+  autoFocus = true,
   copy,
   workspace,
   workspaceName,
@@ -89,6 +95,7 @@ export function NewTaskComposer({
         <BrandMark size={34} className="new-thread-mark" />
         <h2>{heading}</h2>
         <p className="new-thread-sub">{subtitle}</p>
+        {shortcuts}
 
         <Composer
           variant="new"
@@ -97,7 +104,7 @@ export function NewTaskComposer({
           onValueChange={onGoalChange}
           onSubmit={onSubmit}
           textareaRef={textareaRef}
-          autoFocus
+          autoFocus={autoFocus}
           busy={busy}
           canSubmit={canSubmit}
           contextPaths={contextPaths}

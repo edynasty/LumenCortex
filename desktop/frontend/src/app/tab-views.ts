@@ -5,7 +5,7 @@ import { sessionRuntime } from "../lib/session-runtime";
 import { sessionUI } from "../lib/session-ui";
 import type { Session } from "../types";
 import type { TabView } from "../workbench/tabs/TabStrip";
-import type { Tab } from "../workbench/store/types";
+import type { ChatState, Tab } from "../workbench/store/types";
 
 export type TabViewLabels = Pick<
   AppCopy,
@@ -44,31 +44,77 @@ export function tabViews({ tabs, groups, sessions, selectedSessionId, running, w
       const page = PAGES[tab.ref.key];
       return { ...base, title: page ? page.title(labels) : labels.tabUnavailable, icon: page?.icon ?? "discussion", closable: true };
     }
-
     const sessionId = tab.ref.key;
-    const entry = entries.find((item) => item.session.id === sessionId);
-    if (entry) {
-      return {
-        ...base,
-        title: entry.title,
-        icon: entry.runtime.kind === "worktree" ? "worktree" : "discussion",
-        closable: true,
-        running: entry.active,
-        attention: entry.attentionTone,
-        status: entry.statusLabel,
-      };
-    }
-    // Subagent threads are not in the sidebar groups, so they are looked up in the session list.
-    const session = sessions.find((item) => item.id === sessionId);
-    if (session) {
-      return {
-        ...base,
-        title: sessionUI(session).title,
-        icon: sessionRuntime(session, workspace).kind === "worktree" ? "worktree" : "discussion",
-        closable: true,
-        running: running && session.id === selectedSessionId,
-      };
-    }
-    return { ...base, title: labels.tabUnavailable, icon: "discussion", closable: true };
+    return { ...base, ...sessionTab(sessionId, entries, sessions, workspace, labels, (id) => running && id === selectedSessionId) };
   });
+}
+
+type SessionTab = Pick<TabView, "title" | "icon" | "closable" | "running" | "attention" | "status">;
+
+/**
+ * A thread's tab: from its sidebar entry when it has one (title, run state, attention), else from the
+ * session list (subagent threads are not in the sidebar groups), else unavailable.
+ */
+function sessionTab(
+  sessionId: string,
+  entries: SidebarGroup["sessions"],
+  sessions: Session[],
+  workspace: string,
+  labels: TabViewLabels,
+  childRunning: (sessionId: string) => boolean,
+): SessionTab {
+  const entry = entries.find((item) => item.session.id === sessionId);
+  if (entry) {
+    return {
+      title: entry.title,
+      icon: entry.runtime.kind === "worktree" ? "worktree" : "discussion",
+      closable: true,
+      running: entry.active,
+      attention: entry.attentionTone,
+      status: entry.statusLabel,
+    };
+  }
+  const session = sessions.find((item) => item.id === sessionId);
+  if (session) {
+    return {
+      title: sessionUI(session).title,
+      icon: sessionRuntime(session, workspace).kind === "worktree" ? "worktree" : "discussion",
+      closable: true,
+      running: childRunning(session.id),
+    };
+  }
+  return { title: labels.tabUnavailable, icon: "discussion", closable: true };
+}
+
+// A session's tab is "chat-<id>"; the new conversation's id has a colon, which no session id has.
+const CHAT_PREFIX = "chat-";
+export const CHAT_NEW_TAB = "chat:new";
+/** The Agent panel's tab id for a conversation; the new conversation's is CHAT_NEW_TAB. */
+export const chatTabId = (sessionId: string) => (sessionId ? `${CHAT_PREFIX}${sessionId}` : CHAT_NEW_TAB);
+/** The session a panel tab shows; "" for the new conversation. */
+export const chatSessionId = (tabId: string) => (tabId.startsWith(CHAT_PREFIX) ? tabId.slice(CHAT_PREFIX.length) : "");
+
+type ChatInput = {
+  chat: ChatState;
+  groups: SidebarGroup[];
+  sessions: Session[];
+  activeRunIds: ReadonlySet<string>;
+  workspace: string;
+  labels: TabViewLabels;
+};
+
+/**
+ * The IDE Agent panel's tabs (docs/desktop-2.0/module-3-ide/DESIGN.md §3.2): its conversations, then
+ * the new conversation while it is in front. The new conversation closes only when there is another
+ * tab to show.
+ */
+export function chatTabViews({ chat, groups, sessions, activeRunIds, workspace, labels }: ChatInput): TabView[] {
+  const entries = groups.flatMap((group) => group.sessions);
+  const views = chat.sessions.map((sessionId): TabView => ({
+    id: chatTabId(sessionId),
+    pinned: false,
+    ...sessionTab(sessionId, entries, sessions, workspace, labels, (id) => activeRunIds.has(id)),
+  }));
+  if (chat.active !== "") return views;
+  return [...views, { id: CHAT_NEW_TAB, title: labels.newTask, icon: "newThread", pinned: false, closable: views.length > 0 }];
 }

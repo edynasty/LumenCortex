@@ -1,30 +1,32 @@
 import type { ConfigState, Session } from "../../types";
 import { sessionUI } from "../../lib/session-ui";
-import { useAgentCatalog } from "./useAgentCatalog";
+import type { AgentCatalogController } from "./useAgentCatalog";
+import { useAgentSelection } from "./useAgentSelection";
 import { useModelSelection } from "./useModelSelection";
 
 type Options = {
+  /** The window's agent catalog. */
+  catalog: AgentCatalogController;
   config: Pick<ConfigState, "model">;
-  /** The open thread, or undefined on the new-task route. */
+  /** The open thread, or undefined for a new conversation. */
   session: Session | undefined;
   sessionId: string;
   /** The model the user last chose, already checked against the configured models. */
   preferred?: string;
-  workspace: string;
 };
 
 /**
- * The composer's agent and model wiring. The catalog's selection is what Core will run, and the
- * model chip shows the same resolution (internal/agent/policy.go ResolveModelRef): the user's pick,
- * the thread's pin, the selected agent's first model, then the configured default. A child thread
- * keeps the agent Core pinned, so it is shown and never sent.
+ * A composer's agent and model wiring. The selection is what Core will run, and the model chip shows
+ * the same resolution (internal/agent/policy.go ResolveModelRef): the user's pick, the thread's pin,
+ * the selected agent's first model, then the configured default. A child thread keeps the agent Core
+ * pinned, so it is shown and never sent.
  */
-export function useComposerAgents({ config, session, sessionId, preferred, workspace }: Options) {
-  const agents = useAgentCatalog({
+export function useComposerAgents({ catalog, config, session, sessionId, preferred }: Options) {
+  const agent = useAgentSelection({
+    catalog,
     sessionId,
     pinnedAgent: session?.agent,
     isChild: Boolean(session && sessionUI(session).parentSessionId),
-    workspace,
     onAgentSelected: () => resetModelChoice(),
   });
   const { modelRef, selectModel, resetModelChoice, agentModelRef } = useModelSelection({
@@ -32,8 +34,8 @@ export function useComposerAgents({ config, session, sessionId, preferred, works
     session,
     sessionId,
     preferred,
-    agentFirst: agents.selected?.models?.[0]?.model,
-    agentSwitched: Boolean(session?.agent && session.agent !== agents.agentId),
+    agentFirst: agent.selected?.models?.[0]?.model,
+    agentSwitched: Boolean(session?.agent && session.agent !== agent.agentId),
   });
-  return { agents, modelRef, selectModel, resetModelChoice, agentModelRef };
+  return { agent, modelRef, selectModel, resetModelChoice, agentModelRef };
 }
