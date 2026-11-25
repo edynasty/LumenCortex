@@ -2,8 +2,10 @@ package anthropic_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -104,5 +106,111 @@ func TestEngineAutoBudgetAdmission(t *testing.T) {
 	defer server.mu.Unlock()
 	if n := len(server.bodies); n != 1 {
 		t.Fatalf("the refused explicit run reached the server: %d requests", n)
+	}
+}
+
+// CARBON-F01: An adaptive model whose configured limit.output is below the caller's explicit MaxTokens must
+// be refused before request admission and spend recording; otherwise the unsent local badRequestError is
+// recorded as a billed model request with estimated tokens/cost and an unknown request envelope.
+func TestEngineAdaptiveConfiguredOutputLimitRefusesWithoutMetering(t *testing.T) {
+	server := &fakeAnthropic{}
+	api := httptest.NewServer(server.handler(t))
+	defer api.Close()
+
+	xdg := t.TempDir()
+	stateHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	t.Setenv("FAKE_ANTHROPIC_KEY", "fake-key-value")
+	if err := os.MkdirAll(filepath.Join(xdg, "lumencortex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := fmt.Sprintf(`{
+		"model": "fake/adaptive",
+		"providers": {"fake": {"package": "anthropic-messages",
+			"settings": {"baseURL": %q, "apiKey": "{env:FAKE_ANTHROPIC_KEY}"},
+			"models": {
+				"adaptive": {"modelID": "claude-adaptive", "limit": {"context": 32000, "output": 4096},
+					"cost": {"input": 3, "output": 15},
+					"reasoning": {"format": "adaptive", "efforts": ["low", "medium", "high", "max"]}},
+				"adaptive_unset": {"modelID": "claude-adaptive", "limit": {"context": 32000},
+					"cost": {"input": 3, "output": 15},
+					"reasoning": {"format": "adaptive", "efforts": ["low", "medium", "high", "max"]}}
+			}}}
+	}`, api.URL)
+	if err := os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := runtime.Open(runtime.Options{Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+
+	handle, err := engine.NewSession(context.Background(), runtime.SessionOptions{Goal: "check adaptive cap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, runErr := engine.RunAgent(context.Background(), handle.ID, runtime.AgentOptions{
+		Interactive: true, MaxSteps: 2, MaxTokens: 8192, Effort: config.EffortHigh,
+	})
+	if runErr == nil && result.Status == "completed" {
+		t.Fatalf("adaptive run exceeding configured limit.output succeeded: %+v", result)
+	}
+	if result.Usage.Requests != 0 {
+		t.Fatalf("local pre-HTTP refusal recorded Usage.Requests = %d, want 0", result.Usage.Requests)
+	}
+	if result.Spend.ModelRequests != 0 || result.Spend.KnownTokens != 0 || result.Spend.EstimatedTokens != 0 ||
+		result.Spend.KnownCostUSD != 0 || result.Spend.EstimatedCostUSD != 0 || result.Spend.UnknownCostRequests != 0 {
+		t.Fatalf("local pre-HTTP refusal polluted Spend: %+v", result.Spend)
+	}
+	server.mu.Lock()
+	hits := len(server.bodies)
+	server.mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("refused adaptive run reached HTTP transport %d times", hits)
+	}
+	var envelopes int
+	_ = filepath.WalkDir(stateHome, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || filepath.Ext(path) != ".db" {
+			return nil
+		}
+		db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+		if err != nil {
+			return nil
+		}
+		defer db.Close()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM request_envelopes WHERE session_id = ?`, handle.ID).Scan(&n); err == nil {
+			envelopes += n
+		}
+		return nil
+	})
+	if envelopes != 0 {
+		t.Fatalf("local pre-HTTP refusal persisted %d request_envelopes, want 0", envelopes)
+	}
+
+	// Control: a model with no configured limit.output keeps DefaultOutput as default only, not a cap.
+	server.mu.Lock()
+	server.script = []string{
+		sseResponse(
+			`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`,
+			`{"type":"message_stop"}`,
+		),
+	}
+	server.mu.Unlock()
+	unsetHandle, err := engine.NewSession(context.Background(), runtime.SessionOptions{Goal: "adaptive unset cap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsetResult, unsetErr := engine.RunAgent(context.Background(), unsetHandle.ID, runtime.AgentOptions{
+		ModelRef: "fake/adaptive_unset", Interactive: true, MaxSteps: 2, MaxTokens: 8192, Effort: config.EffortHigh,
+	})
+	if unsetErr != nil || unsetResult.Status != "completed" {
+		t.Fatalf("adaptive unconfigured limit failed: result=%+v err=%v", unsetResult, unsetErr)
 	}
 }

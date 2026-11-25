@@ -35,22 +35,23 @@ type effortPlanInput struct {
 	price  *config.Cost
 }
 
-// planEffortOutput decides the reasoning effort a request sends and the max_tokens it reserves. A
-// provider that reports the output a legacy budget effort needs gets a plan that never lowers an explicit or
-// default effort: it is refused when its minimum output does not fit. Only an auto effort is lowered, and only
-// among the levels that fit the output the request can reserve. Other providers keep the historical plan.
+// planEffortOutput decides the reasoning effort a request sends and the max_tokens it reserves. Any
+// provider that enforces a configured limit.output refuses an explicit max_tokens above it here, before
+// admission. A provider that reports the output a legacy budget effort needs also gets a plan that never
+// lowers an explicit or default effort: it is refused when its minimum output does not fit, while an auto
+// effort is lowered among the levels that fit. Other providers keep the historical plan.
 func planEffortOutput(in effortPlanInput) (config.Effort, int, Decision, *ExitCause) {
 	if in.planner == nil {
-		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
-		return sent, in.maxTokens, decision, nil
-	}
-	if _, legacy := in.planner.MinimumOutputForEffort(""); !legacy {
 		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
 		return sent, in.maxTokens, decision, nil
 	}
 	if in.explicit > 0 && in.limitSet && in.explicit > in.limit {
 		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("max_tokens %d is above the configured output limit %d of model %s", in.explicit, in.limit, in.ref))
 		return "", 0, Decision{}, &cause
+	}
+	if _, legacy := in.planner.MinimumOutputForEffort(""); !legacy {
+		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
+		return sent, in.maxTokens, decision, nil
 	}
 	capacity, cause := runBudgetCap(in)
 	if cause != nil {

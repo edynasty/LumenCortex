@@ -104,6 +104,25 @@ func TestPlanEffortOutputAdaptiveUnchanged(t *testing.T) {
 	}
 }
 
+// A configured limit.output still rejects explicit max_tokens above it on an adaptive model before admission,
+// while an unconfigured DefaultOutput (limitSet=false) imposes no cap.
+func TestPlanEffortOutputAdaptiveConfiguredOutputLimitRefusal(t *testing.T) {
+	capped := withExplicit(legacyPlanInput(config.EffortHigh, "", 4096), 8192, 4096, true)
+	capped.planner = adaptivePlanner{}
+	capped.maxTokens = 8192
+	if _, _, _, cause := planEffortOutput(capped); cause == nil || cause.Kind != KindProviderBadRequest {
+		t.Fatalf("adaptive capped cause = %+v, want %s", cause, KindProviderBadRequest)
+	}
+
+	unset := withExplicit(legacyPlanInput(config.EffortHigh, "", 4096), 8192, config.DefaultOutput, false)
+	unset.planner = adaptivePlanner{}
+	unset.maxTokens = 8192
+	sent, reserved, _, cause := planEffortOutput(unset)
+	if cause != nil || sent != config.EffortHigh || reserved != 8192 {
+		t.Fatalf("adaptive unconfigured = (%q, %d, %+v), want (high, 8192, nil)", sent, reserved, cause)
+	}
+}
+
 // The auto decision records the eligible levels it read, and replays to the same effort.
 func TestPlanEffortOutputAutoDecisionReplays(t *testing.T) {
 	_, _, decision, cause := planEffortOutput(legacyPlanInput("", config.EffortHigh, 4096))
