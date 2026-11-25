@@ -409,7 +409,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			// Background jobs the run started come first: their results may be what the rest of the gate
 			// needs (ADR-0019 §3).
-			jobsCorrection := l.jobsCorrection(ctx, sessionID, step, opts)
+			jobsCorrection := l.jobsCorrection(ctx, sessionID, step, opts, specs)
 			var correction string
 			// decided are the required checks this completion already decided: the verification gate
 			// reuses them, so a check is never run twice for one proposal.

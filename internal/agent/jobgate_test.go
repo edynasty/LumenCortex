@@ -30,6 +30,21 @@ func (j *scriptedJobs) ActiveJobs(_ context.Context, runID string) ([]ActiveJob,
 	return j.answers[len(j.answers)-1], nil
 }
 
+// specTools offers the named tools and runs them through scriptTools, so a test chooses the job controls a
+// step offers.
+type specTools struct {
+	*scriptTools
+	names []string
+}
+
+func (t specTools) Specs([]string) []protocol.ToolSpec {
+	out := make([]protocol.ToolSpec, 0, len(t.names))
+	for _, name := range t.names {
+		out = append(out, protocol.ToolSpec{Name: name})
+	}
+	return out
+}
+
 // A final answer while the run's job is running is refused with a correction naming the job; once the
 // job has ended the next answer completes the run.
 func TestJobGateRefusesFinalWhileARunJobIsActive(t *testing.T) {
@@ -41,7 +56,8 @@ func TestJobGateRefusesFinalWhileARunJobIsActive(t *testing.T) {
 	provider := &funcProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		return answer("done"), nil
 	}}
-	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: okTools(), Jobs: jobs}).Run(context.Background(), "jg",
+	tools := specTools{scriptTools: okTools(), names: []string{"bash", "job_wait"}}
+	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: tools, Jobs: jobs}).Run(context.Background(), "jg",
 		Options{Session: testRef, MaxSteps: 5, RunID: "run-j"})
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +69,52 @@ func TestJobGateRefusesFinalWhileARunJobIsActive(t *testing.T) {
 	}
 	if provider.n != 2 || jobs.runIDs[0] != "run-j" {
 		t.Fatalf("requests=%d runIDs=%v, want 2 requests asked for run-j", provider.n, jobs.runIDs)
+	}
+}
+
+// A step whose job controls are partly or wholly denied names only the controls it offers, the final answer
+// stays refused while the scripted job runs, and the run completes once the job leaves the active state.
+func TestJobGateNamesOnlyOfferedJobControls(t *testing.T) {
+	cases := []struct {
+		name     string
+		denied   []string
+		want     string
+		unwanted []string
+	}{
+		{"wait denied", []string{"job_wait"}, "Use job_status to check for a state change.", []string{"Use job_wait"}},
+		{"wait and status denied", []string{"job_wait", "job_status"}, "Use job_cancel only for a job no longer needed.", []string{"Use job_wait", "Use job_status"}},
+		{"no control denied", []string{"job_wait", "job_status", "job_cancel"}, "No wait, status, or cancel action is offered in this step. The job may still finish independently.", []string{"Use job_wait", "Use job_status", "Use job_cancel"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			store := newState("jn")
+			running := []ActiveJob{{ID: "job_1", State: "running", Command: "make test"}}
+			jobs := &scriptedJobs{answers: [][]ActiveJob{running, running, nil}}
+			provider := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return answer("done"), nil
+			}}
+			tools := specTools{scriptTools: okTools(), names: []string{"bash", "job_wait", "job_status", "job_cancel"}}
+			result, err := (&Loop{Models: testModels(provider), Store: store, Tools: tools, Jobs: jobs}).Run(context.Background(), "jn",
+				Options{Session: testRef, MaxSteps: 6, RunID: "run-n", ToolDenylist: c.denied})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertExit(t, store, result, StatusCompleted, "")
+			blocked := blockedRows(store)
+			if provider.n != 3 || len(blocked) != 2 {
+				t.Fatalf("requests=%d corrections=%d, want 3 requests and 2 refusals", provider.n, len(blocked))
+			}
+			for _, correction := range blocked {
+				if !strings.Contains(correction, c.want) || !strings.Contains(correction, "job_1 running: make test") {
+					t.Fatalf("correction = %q, want %q naming job_1", correction, c.want)
+				}
+				for _, phrase := range c.unwanted {
+					if strings.Contains(correction, phrase) {
+						t.Fatalf("correction offers a denied control: %q", correction)
+					}
+				}
+			}
+		})
 	}
 }
 

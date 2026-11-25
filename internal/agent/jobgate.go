@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // RunJobs is the run's view of the background jobs it started (ADR-0019 §3).
@@ -19,9 +21,28 @@ type ActiveJob struct {
 	Command string
 }
 
+// jobControlAction names the job control this step actually offers, so the refusal never asks for a tool
+// the model cannot call.
+func jobControlAction(specs []protocol.ToolSpec) string {
+	var action []string
+	switch {
+	case containsTool(specs, "job_wait"):
+		action = append(action, "Use job_wait to collect the result.")
+	case containsTool(specs, "job_status"):
+		action = append(action, "Use job_status to check for a state change.")
+	}
+	if containsTool(specs, "job_cancel") {
+		action = append(action, "Use job_cancel only for a job no longer needed.")
+	}
+	if len(action) == 0 {
+		return "No wait, status, or cancel action is offered in this step. The job may still finish independently."
+	}
+	return strings.Join(action, " ")
+}
+
 // jobsCorrection reports unfinished owned resources. Repeated final answers never bypass the gate;
 // only the host's explicit controls or the model waiting/cancelling the jobs end this obligation.
-func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64, opts Options) string {
+func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64, opts Options, specs []protocol.ToolSpec) string {
 	if l.Jobs == nil || opts.RunID == "" {
 		return ""
 	}
@@ -45,7 +66,6 @@ func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64,
 	}
 	l.emit("jobs.blocked_final", sessionID, map[string]any{"step": step, "jobs": ids})
 	return fmt.Sprintf("Completion refused: %d background job(s) this run started are still queued or running (%s). "+
-		"Wait for them with job_wait and check their results, or cancel the ones you no longer need with job_cancel, "+
-		"before you give the final answer. Jobs still active when the run ends are cancelled.",
-		len(active), strings.Join(names, "; "))
+		"%s Jobs still active when the run ends are cancelled.",
+		len(active), strings.Join(names, "; "), jobControlAction(specs))
 }
