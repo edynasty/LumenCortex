@@ -14,6 +14,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -457,11 +458,35 @@ func TestCognitionWorkUnitFailureDifferentCheck(t *testing.T) {
 	command := "test \"$(cat " + quoteCheckPath(external) + ")\" = 8080"
 	checks := fmt.Sprintf(`{"port":{"kind":"test","command":%q,"required":false},"other":{"kind":"test","command":%q,"required":false}}`, command, command)
 	f, id := workUnitFreshnessChecks(t, checks)
+	// The reader's wall clock is the test's: the freshness window is decided by these instants, not by machine time.
+	var readerWall atomic.Pointer[time.Time]
+	f.engine.clock = func() time.Time {
+		if at := readerWall.Load(); at != nil {
+			return *at
+		}
+		return time.Now().UTC()
+	}
 	x := startFreshnessRun(t, f.engine)
 	if x.read(t, id).Applicability != knowledge.Current {
 		t.Fatal("X never established current")
 	}
-	old := f.observations(t, id)[0]
+	var old session.ObservationRecord
+	for _, o := range f.observations(t, id) {
+		if o.SessionID == x.id && o.Outcome == evaluator.StatusPassed {
+			old = o
+		}
+	}
+	if old.CreatedAt.IsZero() {
+		t.Fatal("X recorded no passed observation")
+	}
+	setReaderWall := func(offset time.Duration) {
+		at := old.CreatedAt.Add(offset)
+		readerWall.Store(&at)
+	}
+	setReaderWall(time.Second)
+	if v := x.read(t, id); v.Applicability != knowledge.Current {
+		t.Fatalf("X not current at its fresh time: %+v", v)
+	}
 	y := startFreshnessRun(t, f.engine)
 	writeFile(t, external, "9090\n")
 	prepareFreshnessUnit(t, y, "unrelated", "other")
@@ -471,8 +496,13 @@ func TestCognitionWorkUnitFailureDifferentCheck(t *testing.T) {
 		failed.Fingerprint != old.Fingerprint || failed.ApprovalEpoch != old.ApprovalEpoch || failed.SpecDigest == old.SpecDigest {
 		t.Fatalf("unrelated check must differ by its definition, not fingerprint/approval: %+v versus %+v", failed, old)
 	}
+	setReaderWall(time.Second)
 	if v := x.read(t, id); v.Applicability != knowledge.Current {
 		t.Errorf("different check invalidated X: %+v", v)
+	}
+	setReaderWall(knowledge.RunReuseWindow + time.Second)
+	if v := x.read(t, id); v.Applicability != knowledge.Unknown {
+		t.Errorf("X stayed current past its run window: %+v", v)
 	}
 	y.tool(t, "cancel", "work_unit_update", `{"id":"unrelated","status":"cancelled"}`)
 	y.finish(t)
