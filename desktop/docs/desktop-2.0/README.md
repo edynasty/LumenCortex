@@ -5,13 +5,13 @@
 
 ## 0. 进度
 
-状态位的含义见 §0.2。**任何一位不是 PASS 的模块都不算完成。**
+状态位的含义见 §0.2。**任何一位不是 PASS 的模块都不算完成。** 阶段、下一步与 Owner 决定见 [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md)；逐条验收状态见 [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md)。
 
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
-| 1 Application Shell | PARTIAL（S3–S5 未设计） | PARTIAL（S0–S2、R1 / R2 已实现） | PASS（已实现部分） | PARTIAL（S0、S2、R1 / R2 经探针通过；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
+| 1 Application Shell | PARTIAL（S0–S3、R1–R3 已设计；S2-R、S4、S5 只有 [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) 中的裁决） | PARTIAL（S0–S3、R1–R3 已实现；S2-R、S4、S5 未做） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-r3` 16 / 16、`m1-s3` 13 / 13；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3 审核 PASS WITH FIXES；S3 审核进行中） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
 | 2 Agents Workspace | PENDING | PENDING | — | — | — | — | 未开始 |
-| 3 IDE Workspace | PENDING | PENDING | — | — | — | — | 未开始；编辑与保存 BLOCKED 于 `CORE-REQ-02` |
+| 3 IDE Workspace | PARTIAL（Agent 面板 `LC-D12`、终端几何 `LC-D14` 已设计；VS Code 工作台 `LC-D13` 待 V1–V8 准入） | PARTIAL（Agent 面板与终端几何已实现） | PASS（已实现部分） | PARTIAL（探针 `m3-panel` 14 / 14） | PASS（截至已实现部分） | PENDING | [设计](module-3-ide/DESIGN.md) · [实现](module-3-ide/IMPLEMENTATION.md) · [验收](module-3-ide/ACCEPTANCE.md)；文件读写 BLOCKED 于 `CORE-REQ-02`（等待 Owner 在 A / B / C 中选择） |
 | 4 Debugger | PENDING | PENDING | — | — | — | — | 未开始。适配层与面板已存在于旧 Harness 分支：[审计](harness-integration/AUDIT.md) · [整合计划](harness-integration/PLAN.md)；发布 BLOCKED 于 Core 发版（`OD-01`） |
 | 5 Cognitive Workspace | PENDING | PENDING | — | — | — | — | 未开始；多数能力 BLOCKED 于 Core 发版（`OD-01`） |
 | 6 Visual Polish | PENDING | PENDING | — | — | — | — | 未开始（各模块内随做随对齐，最后统一收口） |
@@ -20,13 +20,15 @@
 
 | 切片 | 内容 | 状态 |
 |---|---|---|
-| S0 | Tab Manager、每 Tab 的导航历史、统一键位与命令、原生菜单、活动栏按钮、切换项目确认（原 "Phase 1"） | 已实现；探针验收 26 / 26 |
-| S1 | 打包应用内的验收探针（验收基础设施） | 已实现 |
-| S2 | 设置作为 Tab；只读的快捷键列表 | 已实现；探针验收 8 / 8 |
-| R1 / R2 | Owner 反馈：Tab 移入标题行、对话控件移到页面栏、圆角加大 | 已实现；探针回归通过；观感待 Owner 确认 |
-| S3 | Agents / IDE 模式切换；按模式的 Tab 集与布局；活动栏视图集；侧栏视图容器；面板宿主；状态栏 | 待设计 |
-| S4 | 命令面板与快速打开；工作区布局（按项目保存、重置）；`F6` 区域循环；Tab 拖动 | 待设计 |
-| S5 | Shell 范围的动效与视觉统一 | 待设计 |
+| S0 | Tab Manager、每 Tab 的导航历史、统一键位与命令、原生菜单、活动栏按钮、切换项目确认（原 "Phase 1"） | 已实现；探针 26 / 26 |
+| S1 | 打包应用内的验收探针（验收基础设施）；R3 起可发送真实输入 | 已实现 |
+| S2 | 设置作为 Tab；只读的快捷键列表 | 已实现；探针 8 / 8 |
+| R1 / R2 | Owner 反馈：Tab 移入标题行、对话控件移到页面栏、圆角加大 | 已实现；几何由 R3 取代 |
+| R3 | 标题行 40pt 与 28px 控件、Tab 几何、拖动保留区（`CARBON-F01`）、活动指示（`LC-D10`）、宽度优先级（`LC-D11`） | 已实现；探针 16 / 16；独立审核 PASS WITH FIXES |
+| S3 | Agents / IDE 模式切换；Store v2；按模式的 Tab 集与布局；活动栏视图集；侧栏视图容器；面板宿主；Focus Pulse | 已实现；探针 13 / 13；独立审核进行中 |
+| S2-R | 设置重构（注册表、搜索、草稿、作用域，`RC-CHG-05`）与智能体配置移出活动栏（`RC-DEL-03`） | 已裁决，未实现 |
+| S4 | 命令面板提供者、`F6` 区域循环、布局重置、All Tabs 过滤与关闭锁宽（Tab 拖动已在 R3 完成） | 已裁决，未实现 |
+| S5 | Shell 范围的动效与视觉统一 | token、流光环、模式切换已实现；逐项核对未做 |
 
 ### 0.2 状态位
 
@@ -45,11 +47,21 @@
 
 | 文档 | 内容 |
 |---|---|
+| [DESIGN_MASTER.md](DESIGN_MASTER.md) | 顶层设计：产品定义、原则、窗口结构、15 个页面的现状、LC 独有能力、视觉与动效摘要、架构边界 |
+| [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) | Carbon 26 项建议与认知方向的逐项裁决；主设计师的决定 `LC-D01…` |
+| [CARBON_INTEGRATION_RECORD.md](CARBON_INTEGRATION_RECORD.md) | Carbon 评审的来源、整合方式与客观 Finding；原文在 [reviews/carbon/](reviews/carbon/README.md) |
+| [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | Token、组件状态、圆角、尺寸、主题 |
+| [LC_DESKTOP_MOTION_SPEC.md](LC_DESKTOP_MOTION_SPEC.md) | 动效规格（即 Owner 要求的 MOTION_SPEC，持续更新，不另建） |
+| [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | 六个阶段的当前状态、下一步、阻塞与需要 Owner 决定的事 |
+| [FEATURE_TRACEABILITY_MATRIX.md](FEATURE_TRACEABILITY_MATRIX.md) | Owner 任务书 → 裁决 → 切片 → 实现 → 证据 |
+| [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md) | 145 条验收条目的状态快照；条目定义在 [LC_DESKTOP_ACCEPTANCE_CRITERIA.md](LC_DESKTOP_ACCEPTANCE_CRITERIA.md) |
 | `module-N-*/DESIGN.md` | 该模块的设计：现状核对、Devin 对照、逐切片的详细设计、与基线规格不同之处及原因、修订记录 |
 | `module-N-*/IMPLEMENTATION.md` | 变更文件、提交、测试结果、验证环境、已知问题、未完成项 |
 | `module-N-*/ACCEPTANCE.md` | 验收条目、执行方式、每次执行的结果与证据 |
 | [REVIEW_LEDGER.md](REVIEW_LEDGER.md) | 独立审核的发现台账（编号、严重度、发现者、修复提交、复核人、状态） |
-| [verification/UI_PROBE.md](verification/UI_PROBE.md) | 打包应用验收的方法、能证明什么、不能证明什么 |
+| [design-lab/](design-lab/README.md)、`module-*/screenshots/` | 设计比较板（2 倍）与生产界面整窗截图（夹具数据，已标注） |
+| [research/](research/DEVIN_AX_MEASUREMENTS.md) | Devin 本机的辅助功能读数（只读测量）与所用工具 |
+| [verification/UI_PROBE.md](verification/UI_PROBE.md)、[verification/runs/](verification/runs/README.md) | 打包应用验收的方法、能证明什么、不能证明什么；保留在仓库里的运行报告 |
 | [harness-integration/](harness-integration/) | 旧 Harness 集成分支的独立审计与整合计划 |
 | 下文 §1–§8 及同目录的 13 份 `DEVIN_*` / `LC_DESKTOP_*` 文档 | 2026-11-24 的调研、审计与**基线规格**。模块设计以它为起点；二者不一致时，以模块的 `DESIGN.md`（更晚、且经过实现校验）为准，并在其中写明差异 |
 

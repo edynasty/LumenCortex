@@ -1,0 +1,90 @@
+# Desktop 2.0 实施路线
+
+> 本文是**当前**路线：Owner 的六个阶段、每个阶段的范围与出口、现在的位置、下一步、阻塞与需要 Owner 决定的事。
+> 文件级的拆分与依赖仍以 2026-11-24 的基线计划 [LC_DESKTOP_IMPLEMENTATION_PLAN.md](LC_DESKTOP_IMPLEMENTATION_PLAN.md) 为参考；**注意两份文档的 P 编号不同**（对照见 §4）。[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) 中的"阶段"一律指本文的编号。
+> 每个模块内部按"设计 → 原型 → 实现 → 验证 → 修订 → 文档 → 提交"闭环；阶段之间不等待全部设计完成。
+
+## 1. 阶段与状态
+
+状态位见 [README.md](README.md) §0.2：DESIGN_COMPLETE、PROTOTYPE_COMPLETE、IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED、MANUAL_UAT_REQUIRED、DOCUMENTATION_COMMITTED、INDEPENDENT_REVIEW_PENDING / PASSED。
+
+| 阶段 | 内容 | 状态（2026-11-25） |
+|---|---|---|
+| P1 设计融合 | 读 Carbon 全部文档；26 项 + 认知方向裁决；统一设计；必要的视觉实验；Carbon 客观 Finding 核实 | DESIGN_COMPLETE、PROTOTYPE_COMPLETE（标题行、Tab、模式开关、活动指示的设计实验）、DOCUMENTATION_COMMITTED |
+| P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | 进行中，见 §2 |
+| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 未开始 |
+| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分提前交付，见 §3 |
+| P5 调试与认知（模块 4、5） | DAP、Agent 调试器、运行时事件、Context X-Ray、记忆、证据、WriteLease 协作 | 未开始；多数 CORE_DEPENDENCY_BLOCKED（`OD-01`） |
+| P6 全局精修（模块 6） | 视觉一致性、动效、快捷键、响应式、无障碍、性能、真实 macOS 验收 | 未开始（各模块随做随对齐） |
+
+## 2. P2 模块 1 收尾：逐项
+
+| Owner 列出的项 | 切片 | 状态 | 提交 |
+|---|---|---|---|
+| 原生标题栏 | R3 | 已实现；打包应用验收（几何、真实拖动） | `a97bda4`、`72486be` |
+| Mode Selector | S3 | 已实现；切换由按键、菜单、命令面板发起时由朗读区播报（`AC-S-01`） | `806288f`、`9c6fd5d` |
+| Agents / IDE Mode Controller | S3 | 已实现（Store v2 + `ModeStack` + `useModeFocus`）；切换零 Core 调用（打包应用计数） | `7187ec2`、`806288f`、`8194097` |
+| Tab 投影与拖动 | R3 | 已实现（指针拖动、键盘、菜单） | `a97bda4`、`dcf214b`、`e5c23dc` |
+| Activity Bar | S0 / S3 | IDE 活动栏已实现；Agents 活动栏的配置入口移出（`RC-DEL-03`）**未做** | `806288f` |
+| Sidebar Host | S3 | 已实现（每个工作区自己的侧栏内容与宽度） | `806288f`、`8faa33e` |
+| Panel Host | S3 / 模块 3 | 已实现：一个窗口一个终端，每个工作区记住开合；终端只在主区之下，右侧栏通高（`LC-D14`） | `806288f`、`2cce87c` |
+| Command Palette | S4 | 1.x 命令面板 + IDE `⌘P`；提供者、`F6` 区域循环、布局重置**未做** | `f052ed9`（`↩` 执行列表显示的那一行） |
+| Settings | S2 / S2-R | Tab / Sheet 双宿主已实现；注册表、搜索、草稿与未保存标记、作用域、智能体分页（`RC-CHG-05`）**未做** | `5b9d7e1` |
+| Motion System | S5 | token、流光环、模式切换与侧栏规则已实现；逐项核对与 WKWebView 实测收口**未做** | `0c431d9`、`806288f` |
+| 布局持久化 | S3 / S4 | 按工作区保存已实现（含 IDE 的 Agent 面板）；"重置布局"**未做** | `806288f`、`2cce87c` |
+| Focus Pulse 基础设施 | S3 | 已实现（聚合 + 分段徽标）；独立审核发现一次模式切换会重播"新到达"动画（`M1S3-IR-F01`），发现者已在审核分支修复，待摘入；列表与就地审批属于 P3 | `806288f`；审核分支 `0efc826` |
+| All Tabs 过滤、关闭时锁宽 | S4 | **未做**（`RC-ENH-01`） | — |
+| 宽度覆盖 560 / 768 / 1024 / 1440 / 宽屏 | 验收 | Chromium：560、820、1180、1440、1568；Agent 面板的停靠阈值 1024 与 900 的抽屉（模块 3）。768、1024（Agents）、宽屏（≥ 1920）**未系统覆盖** | — |
+
+P2 的出口：上表全部实现；[module-1-shell/ACCEPTANCE.md](module-1-shell/ACCEPTANCE.md) 的条目在打包应用里执行并留证；依赖 AppKit 的项列入 MANUAL_UAT_REQUIRED 并附复现步骤；独立审核通过（[REVIEW_LEDGER.md](REVIEW_LEDGER.md)）。
+
+### 2.1 P2 剩余工作的顺序
+
+1. 宽度覆盖（768 / 1024 / 宽屏，两套主题、两个工作区）：Chromium 测试 + 打包应用步骤。先做，因为它约束 S2-R 与 S4 的布局。
+2. 摘入 S3 独立审核的修复，交另一名审核者复核（含 R3 审核遗留的 FIXED 项）。
+3. S2-R 设置重构（`RC-CHG-05`）+ `RC-DEL-03`（智能体配置进设置、活动栏只留工作入口）。
+4. S4：命令面板提供者、`F6` / `⇧F6`、布局重置、All Tabs 过滤与关闭锁宽。
+5. S5：Shell 范围的动效逐项核对（[LC_DESKTOP_MOTION_SPEC.md](LC_DESKTOP_MOTION_SPEC.md) §3.1–§3.5）与 WKWebView 实测。
+6. 模块 1 独立复核关闭，进入 P3。
+
+## 3. P4 IDE 工作区：已提前交付的部分
+
+Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提前到 P2 之内完成，因为它纠正的是两个工作区之间的基本逻辑（IDE 里看不到、也指挥不了 Agent）。
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 资源管理器、搜索、源代码管理、差异、编辑器组（只读） | 已实现（模块 1 S3）；手写部件**不再加新功能**，等 VS Code 工作台替换 | 探针 `m1-s3`（13 / 13） |
+| Agent 面板（`LC-D12`）：自己的会话 Tab、同一个 Core 会话、Composer、`⌘L` / `⌥⌘B`、窄窗抽屉、按项目保存 | 已实现 | `2cce87c`、`c0d01ed`；Chromium `ide-agent-panel.spec.ts`；探针 `m3-panel`（14 / 14）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) |
+| 终端几何（`LC-D14`） | 已实现 | 同上（`AC-I-27`） |
+| 编辑器工作台复用 VS Code（`LC-D13`） | 方向已定；隔离入口的 V1–V8 准入验证**未做**（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.3） | — |
+| 文件内容的读取与编辑、WriteLease、CAS | BLOCKED：`CORE-REQ-02`，等待 Owner 在 §5 的 A / B / C 中选择 | — |
+| 工作树系留、引用总线的引用芯片、状态栏、底部面板的多分页 | 设计完成；随 VS Code 工作台实现，不手写 | — |
+
+## 4. 与基线计划的编号对照
+
+| 本文 | 基线计划（LC_DESKTOP_IMPLEMENTATION_PLAN.md） |
+|---|---|
+| P1 设计融合 | P0 决策与实验（部分） |
+| P2 模块 1 收尾 | P1 工作台基础；P4 IDE-0 只读浏览的外壳部分 |
+| P3 Agents 工作区 | P2 Agents 工作区 |
+| P4 IDE 工作区 | P4 IDE-0、P5 IDE-1 编辑、P6 的 LSP 部分 |
+| P5 调试与认知 | P3 Core 升级与事件桥 v2、P6 的调试部分 |
+| P6 全局精修 | P7 打磨与验收 |
+
+## 5. 阻塞与需要 Owner 决定的事
+
+| 事项 | 影响 | 需要谁 | 现在怎么做 |
+|---|---|---|---|
+| `CORE-REQ-02` 宿主文件读写 | IDE 打开与编辑文件、资源管理器的增删改、WriteLease 共编 | Owner 选择（2026-11-25 已提出，尚未答复）：**A（推荐）** 在 Core 功能分支实现宿主文件**读取**（限定在工作区内、4 MiB 上限、返回修订号，为以后 CAS / WriteLease 写入做准备），Desktop 开发分支用 `replace` 指向该确切提交开发；不发版、不打 Tag、不动 Core `main`；写入另行授权。**B** Desktop 的 Go 层临时自己读文件——会复制 Core 的路径约束，违反"Desktop 不复制 Core 逻辑"，不推荐。**C** 暂不做，编辑器继续显示原因 | IDE 文件编辑器明确说明原因；只读与 Git 能力照常可用 |
+| `OD-01` Core 发版与升级钉住版本 | P5 的大部分（WriteLease、调试、X-Ray、Hub、`VerifyDelivery`）；Harness 分支界面的发布 | Owner（本轮明确不授权发版） | 界面按真实能力显示；允许在独立环境用精确 Core 提交做兼容实验，不发版、不打 Tag、不改 Core `main` |
+| `CORE-REQ-06` 未保存缓冲区覆盖层（LSP） | 未保存缓冲区的基础 LSP 同步（2.0 目标，`RC-DEF-02`） | Core | 先交付磁盘态的跳转、引用、诊断 |
+| `LC-D13` VS Code 工作台准入 | P4 编辑器；取代原 `OD-05`（CodeMirror 6 隔离实验） | 主设计师按 V1–V8 结果裁决；新增依赖按 Desktop `AGENTS.md` 记录理由 | 隔离入口 `frontend/vscode-probe/`，不进生产包；不通过则回到 Owner 讨论替代方案 |
+| 系统通知（`RC-ENH-04`） | P3 / P6 | 原型验证 ad-hoc 签名下的授权行为 | PROTOTYPE_REQUIRED |
+| `CARBON-F02` | `docs/design-system.md` 的圆角表与代码不一致 | Carbon（发现者） | 前置条件（R3 token 修改已提交，`a97bda4`）已满足，等待 Carbon 修复 |
+
+## 6. 修订记录
+
+| 日期 | 修订 |
+|---|---|
+| 2026-11-25 | 建立本文：Owner 六阶段、模块 1 收尾逐项状态与剩余顺序、与基线计划的编号对照、阻塞 |
+| 2026-11-25 | 同步 Owner 的 IDE 修正（`LC-D12`–`LC-D14`）与模块 3 已交付部分（§3）；`OD-05` 由 `LC-D13` 取代；`CORE-REQ-02` 的 A / B / C 选项落库（§5）；`AC-S-01` 播报、`M1S3-IR-F01`、宽度覆盖的现状 |
