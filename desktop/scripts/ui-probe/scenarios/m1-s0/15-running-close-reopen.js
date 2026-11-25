@@ -12,12 +12,15 @@ await probe.wait(async () => (await probe.api.GetState()).activeRuns.some((r) =>
 const tab = probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("[slow] probe long run"));
 const runningMark = Boolean(tab.querySelector(".lumen-indicator"));
 // LC-D10: the activity rings on screen (the tab's, the sidebar row's, the thread's own) turn in step in
-// WebKit, at one angle, and they move unless the system asks for reduced motion.
+// WebKit, at one angle, and they move unless the system asks for reduced motion. "One angle" allows 2°:
+// the angles are read one ring at a time, and one run of the step read 49° / 50° / 50° and, 150 ms
+// later, 95° / 95° / 95°. A ring that is not pinned to the timeline is off by an arbitrary angle.
 await probe.wait(() => probe.qa(".lumen-indicator").filter((el) => el.getClientRects().length > 0).length >= 2, { label: "two rings" });
 const ringAngles = () => probe.qa(".lumen-indicator").filter((el) => el.getClientRects().length > 0).map((el) => {
   const m = new DOMMatrix(getComputedStyle(el).transform);
   return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
 });
+const inStep = (angles) => angles.length >= 2 && angles.every((angle) => Math.abs(((angle - angles[0] + 540) % 360) - 180) <= 2);
 const rings = ringAngles();
 await probe.sleep(150);
 const ringsLater = ringAngles();
@@ -38,5 +41,5 @@ await probe.settle();
 return {
   runningMark, rings, ringsLater, reducedMotion, dialogs, stillRunning, rowWhileRunning, finished, replyTail: (probe.text(".msg-assistant") || "").slice(-24),
   pass: runningMark && dialogs === 0 && stillRunning && finished === "completed"
-    && rings.length >= 2 && new Set(rings).size === 1 && new Set(ringsLater).size === 1 && (reducedMotion || rings[0] !== ringsLater[0]),
+    && inStep(rings) && inStep(ringsLater) && (reducedMotion || rings[0] !== ringsLater[0]),
 };

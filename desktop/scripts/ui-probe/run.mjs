@@ -302,6 +302,8 @@ async function main() {
 
   // Launches the bundle with the isolated environment and waits until it renders. Used for the first
   // start and again after every @restart, always with the same home, projects and probe directory.
+  // `open` passes this process's environment on, so a ZDOTDIR set here would send the terminal's zsh to
+  // the owner's startup files whatever HOME says: it is pointed at the isolated home too.
   async function launchApp(label) {
     const launchedAt = Date.now();
     sh("/usr/bin/open", [
@@ -309,6 +311,7 @@ async function main() {
       "--env", `HOME=${dirs.home}`,
       "--env", `CFFIXED_USER_HOME=${dirs.home}`,
       "--env", `XDG_CONFIG_HOME=${join(dirs.home, ".config")}`,
+      "--env", `ZDOTDIR=${dirs.home}`,
       "--env", `LCX_UI_PROBE_DIR=${dirs.probe}`,
       "--env", "LCX_PROBE_API_KEY=probe-only-not-a-secret",
       "--stdout", join(dirs.artifacts, "app.stdout"),

@@ -18,16 +18,23 @@ are always kept). Results: `<run>/artifacts/report.md` and `report.json`.
 - Scripts execute in the real WKWebView and results come back through the bound Go method.
 - The app reads only the isolated configuration (the one probe model), with no paid model call: the
   configured provider is a local fake OpenAI-compatible server.
-- Window screenshots of the packaged app.
+- Window screenshots of the packaged app: the web view's own rendering (`ProbeSnapshot`), and a window capture when screen recording is allowed and the window is on screen.
+- Real input through the window server, for steps that ask for it (below): AppKit's menu key equivalents, title-row window dragging, tab drags, activation.
 
 ## Step files
 
 A step is `NN-name.js`, run in order, as the body of an async function. Directives in its leading comments:
 
-- `// @screenshot <name>`: after the step succeeds, the window is captured to `artifacts/<NN>-<name>.png`.
+- `// @screenshot <name>`: after the step succeeds, the window is captured to `artifacts/<NN>-<name>.png` and the web view's own rendering to `artifacts/<NN>-<name>.web.png`.
 - `// @timeout <ms>`: step timeout, default 15000.
 - `// @reload`: the step reloads the page; the runner waits for readiness, re-injects the prelude and runs the rendering gate before the next step.
 - `// @restart`: after the step succeeds the runner quits the app (SIGTERM, then SIGKILL after 5 s), launches the same bundle again with the same environment, home, projects and probe directory, and runs the readiness and rendering gates. The fake model keeps running. The old and new pids and the seconds taken are recorded in `report.json` under `restarts`.
+
+A step may return `{ native: [...] }`: real input the runner performs after the step with `native-input.swift`
+(`{ action: "key", key, modifiers }`, `{ action: "click", x, y }`, `{ action: "drag", x, y, dx, dy }`,
+`{ action: "bounds" }`; points are window points, which are the page's client coordinates). The results reach
+the next step as `__NATIVE__`. Needs the Accessibility (post-event) permission for the process running the
+runner.
 
 Tokens substituted in step files, JSON-encoded:
 
@@ -38,12 +45,17 @@ If the app exits on its own during a run (a crash or a quit), the run fails and 
 
 ## What it does not prove
 
-- **Key events are not real.** Real key equivalents cannot be posted without Accessibility permission.
-  `probe.key(...)` dispatches DOM `KeyboardEvent`s inside the page, and `probe.menu(name)` calls the same
-  Go path a native menu item takes after AppKit. Native key equivalents of the menu bar are not exercised.
-- Pointer events are synthetic DOM events, not hardware input.
-- Screenshots need screen-capture permission for this process; if capture fails the step records why.
-- **The probe window is not the active window.** `document.hasFocus()` is false (recorded in the report). Focus rings and anything gated on window focus may not render as they do in real use.
+- **`probe.key(...)` and `probe.click(...)` are synthetic DOM events** inside the page; `probe.menu(name)` calls
+  the Go path a native menu item takes after AppKit. Only `native` input goes through AppKit.
+- **`native` keys skip the HID layer.** They are posted to the app's process, so AppKit matches menu key
+  equivalents and the web view gets the rest, but global shortcuts of the system or other apps, and input
+  methods, are not in the path. Native mouse events do go through the HID event tap (and are refused unless
+  the press would reach the app's own window).
+- Window captures need screen-recording permission for the process running the runner; without it (the
+  case on 2026-11-25) every capture fails and the WebKit snapshot is the record.
+- **The probe window is usually not the active window.** `document.hasFocus()` is false (recorded in the report)
+  and native keys arrive with the app inactive; a native mouse press activates it and the runner hands
+  activation back afterwards. Anything gated on window focus may differ from real use.
 
 ## Isolation
 
@@ -52,6 +64,8 @@ Core's configuration: `GlobalDir` is `$XDG_CONFIG_HOME/lumencortex` (see Core `c
 owner's `~/.config/lumencortex` is not read. It does not isolate WebKit storage by itself: the probe build's
 bundle identifier (`com.wails.lumencortex-desktop.probe`) keys its WebKit and cache data, and with
 `HOME` changed that data lands under `<run>/home/Library/`. The probe's own credential store lives in the
-isolated config directory. Projects are a throwaway fixture under `<run>/project/`.
+isolated config directory. Projects are a throwaway fixture under `<run>/project/`. `open` passes the runner's
+environment on, so `ZDOTDIR` is pointed at the isolated home as well: otherwise the terminal's zsh runs the
+owner's startup files whatever `HOME` says.
 
 The API key is an environment reference (`{env:LCX_PROBE_API_KEY}`), because the schema rejects literal keys.
