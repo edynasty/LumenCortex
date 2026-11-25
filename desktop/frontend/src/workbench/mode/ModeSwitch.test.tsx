@@ -118,4 +118,40 @@ describe("ModeSwitch", () => {
     expect(region.closest('[role="radiogroup"]')).toBeNull();
     outside.remove();
   });
+
+  // An item handled while the arrival mark is still on must not leave the mark on for good: the badge
+  // would then replay the arrival every time it is shown again (each switch back to the other mode).
+  it("clears the arrival mark even when the set shrinks or changes while it is on", () => {
+    vi.useFakeTimers();
+    const onChange = vi.fn();
+    const view = (pulse: ModePulse | null, mode: WorkbenchMode = "ide") => <ModeSwitch mode={mode} labels={labels} onChange={onChange} pulse={{ agents: pulse }} />;
+    const { rerender } = render(view(waiting("a1")));
+    const badge = () => document.querySelector(".mode-pulse");
+    rerender(view(waiting("a1", "a2")));
+    expect(badge()).toHaveClass("is-fresh");
+    act(() => vi.advanceTimersByTime(100));
+    rerender(view(waiting("a2")));
+    act(() => vi.advanceTimersByTime(500));
+    expect(badge()).not.toHaveClass("is-fresh");
+
+    rerender(view(waiting("a2", "a3")));
+    expect(badge()).toHaveClass("is-fresh");
+    act(() => vi.advanceTimersByTime(100));
+    rerender(view(waiting("a2", "f1")));
+    act(() => vi.advanceTimersByTime(500));
+    expect(badge()).not.toHaveClass("is-fresh");
+  });
+
+  // A switch shows the other segment's badge again; nothing arrived, so nothing is marked.
+  it("does not mark an arrival when a switch brings the badge back with the same waiting set", () => {
+    const onChange = vi.fn();
+    const view = (mode: WorkbenchMode) => <ModeSwitch mode={mode} labels={labels} onChange={onChange} pulse={{ agents: waiting("a1", "f1") }} />;
+    const { rerender } = render(view("ide"));
+    const badge = () => document.querySelector(".mode-pulse");
+    expect(badge()).not.toHaveClass("is-fresh");
+    rerender(view("agents"));
+    expect(badge()).toBeNull();
+    rerender(view("ide"));
+    expect(badge()).not.toHaveClass("is-fresh");
+  });
 });

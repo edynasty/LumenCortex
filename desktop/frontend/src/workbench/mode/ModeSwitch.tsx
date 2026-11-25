@@ -56,7 +56,9 @@ export type ModeSwitchProps = {
 export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keyshortcuts = {}, pulse = {}, onChange }: ModeSwitchProps) {
   const groupRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
-  const fresh = useArrival(pulse[mode === "agents" ? "ide" : "agents"] ?? null);
+  // Followed per mode, whichever is in front: a switch shows the other segment's badge, which is not
+  // an arrival (feeding one tracker "the other mode's pulse" read every switch back as one).
+  const fresh: Record<WorkbenchMode, boolean> = { agents: useArrival(pulse.agents ?? null), ide: useArrival(pulse.ide ?? null) };
   const [spoken, setSpoken] = useState("");
   const shown = useRef(mode);
 
@@ -147,7 +149,7 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
               <Icon name={MODE_ICON[item]} size={16} />
               {!compact && <span className="mode-seg-label">{name}</span>}
               {waiting && (
-                <span className={`mode-pulse is-${waiting.top}${fresh ? " is-fresh" : ""}`} aria-hidden="true">
+                <span className={`mode-pulse is-${waiting.top}${fresh[item] ? " is-fresh" : ""}`} aria-hidden="true">
                   {!compact && <Icon name={PULSE_ICON[waiting.top]} size={12} />}
                   {waiting.total > 99 ? "99+" : waiting.total}
                 </span>
@@ -168,6 +170,10 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
 function useArrival(pulse: ModePulse | null): boolean {
   const seen = useRef<{ signature: string; total: number } | null>(null);
   const [fresh, setFresh] = useState(false);
+  // Outlives a later change of the set: an item handled while the mark is on must not cancel its
+  // removal, or the mark stays and every later showing of the badge replays the arrival.
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const signature = pulse?.signature ?? "";
   const total = pulse?.total ?? 0;
   useEffect(() => {
@@ -176,8 +182,8 @@ function useArrival(pulse: ModePulse | null): boolean {
     // The first value is the state the person sees on arrival, not a change.
     if (!before || signature === before.signature || total <= before.total) return;
     setFresh(true);
-    const timer = setTimeout(() => setFresh(false), 400);
-    return () => clearTimeout(timer);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setFresh(false), 400);
   }, [signature, total]);
   return fresh;
 }
