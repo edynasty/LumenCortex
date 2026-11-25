@@ -3,7 +3,8 @@ import { flushSync } from "react-dom";
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Session } from "../../types";
-import { activeTab } from "../../workbench/store/reducer";
+import { activeTab, initialState, reduce } from "../../workbench/store/reducer";
+import { serialize, storageKey } from "../../workbench/store/persistence";
 import { workbench } from "../../workbench/store/store";
 import type { WorkspaceRoute } from "../workspace-route";
 import { closeSessionTabs, useWorkbenchRoute } from "./useWorkbenchRoute";
@@ -94,6 +95,19 @@ describe("useWorkbenchRoute", () => {
 
     expect(result.current.workbenchState.agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "s1"]);
     expect(result.current.workbenchState.ide.chat.sessions).toEqual(["s1"]);
+  });
+
+  // resources.ts knownIdeRef: a saved editor of a kind the IDE cannot show is dropped on load, as an
+  // unknown saved tab is (it would otherwise open as a file editor named after its key).
+  it("drops a restored IDE editor of a kind the IDE cannot show and keeps the others", () => {
+    let saved = reduce(initialState(), { type: "ideOpen", ref: { kind: "file", key: "src/a.ts" } });
+    saved = reduce(saved, { type: "ideOpen", ref: { kind: "session", key: "s1" } });
+    localStorage.setItem(storageKey("/a"), serialize(saved));
+
+    const { result } = setup({ workspace: "/a", sessions: [session("s1")] });
+
+    const editors = result.current.workbenchState.ide.groups.flatMap((group) => group.editors);
+    expect(editors.map((editor) => `${editor.ref.kind}:${editor.ref.key}`)).toEqual(["file:src/a.ts"]);
   });
 
   it("keeps the tab of a session created after the project loaded", () => {

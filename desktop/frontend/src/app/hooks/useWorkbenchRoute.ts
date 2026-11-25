@@ -4,6 +4,7 @@ import { useWorkbenchState, workbench } from "../../workbench/store/store";
 import type { ResourceRef, WorkbenchState } from "../../workbench/store/types";
 import type { Session } from "../../types";
 import { knownRef, routeTarget, tabRoute } from "../route-tabs";
+import { knownIdeRef } from "../../workbench/ide/resources";
 import { routeSessionId, type WorkspaceRoute } from "../workspace-route";
 
 type Input = { workspace: string; sessions: Session[] };
@@ -52,6 +53,8 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
       match: (ref) => !knownRef(ref) || (ref.kind === "session" && !sessionIds.has(ref.key)),
     });
     workbench.dispatch({ type: "chatDrop", match: (sessionId) => !sessionIds.has(sessionId) });
+    // The IDE's editors by the same rule: a saved editor the IDE cannot show is dropped.
+    workbench.dispatch({ type: "ideDrop", match: (ref) => !knownIdeRef(ref) });
   }, [workspace]);
 
   return { route, setRoute, selectedSessionId: routeSessionId(route), workbenchState };
