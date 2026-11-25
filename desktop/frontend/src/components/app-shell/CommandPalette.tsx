@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
 import { Modal } from "../primitives/Modal";
+import { useListCursor } from "../primitives/useListCursor";
 import type { SidebarGroup } from "../sidebar/Sidebar";
 
 const PALETTE_THREADS = 8;
@@ -19,7 +20,6 @@ type Props = {
 
 export function CommandPalette({ labels, groups, actions, onOpenThread, onClose }: Props) {
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
   const list = useRef<HTMLDivElement>(null);
 
   const sections = useMemo(() => {
@@ -42,7 +42,7 @@ export function CommandPalette({ labels, groups, actions, onOpenThread, onClose 
   }, [actions, groups, labels, onOpenThread, query]);
 
   const flat = sections.flatMap((section) => section.entries);
-  useEffect(() => setCursor(0), [query]);
+  const { cursor, step, pointerMove } = useListCursor(flat.length, query);
   useEffect(() => {
     list.current?.querySelector(".is-cursor")?.scrollIntoView?.({ block: "nearest" });
   }, [cursor]);
@@ -55,10 +55,10 @@ export function CommandPalette({ labels, groups, actions, onOpenThread, onClose 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setCursor((value) => Math.min(flat.length - 1, value + 1));
+      step(1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setCursor((value) => Math.max(0, value - 1));
+      step(-1);
     } else if (event.key === "Enter" && flat[cursor]) {
       event.preventDefault();
       run(flat[cursor]);
@@ -99,7 +99,7 @@ export function CommandPalette({ labels, groups, actions, onOpenThread, onClose 
                   tabIndex={-1}
                   aria-selected={cursor === index}
                   className={`palette-row ${cursor === index ? "is-cursor" : ""}`}
-                  onMouseEnter={() => setCursor(index)}
+                  onMouseMove={pointerMove(index)}
                   onClick={() => run(entry)}
                 >
                   <span className="palette-glyph">{entry.icon}</span>

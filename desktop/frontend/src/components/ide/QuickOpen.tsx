@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { fileGlyph } from "../inspector/FilesPanel";
 import { Icon } from "../primitives/Icon";
 import { Modal } from "../primitives/Modal";
+import { useListCursor } from "../primitives/useListCursor";
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { namePattern, rankPaths } from "../../workbench/ide/quick-open";
@@ -30,7 +31,6 @@ export function QuickOpen({ labels, recent, onOpen, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState("");
-  const [cursor, setCursor] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const latest = useRef(0);
 
@@ -60,7 +60,7 @@ export function QuickOpen({ labels, recent, onOpen, onClose }: Props) {
   }, [pattern, query]);
 
   const paths = useMemo(() => (pattern ? found?.paths ?? [] : recent.slice(0, SHOWN)), [pattern, found, recent]);
-  useEffect(() => setCursor(0), [paths]);
+  const { cursor, step, pointerMove } = useListCursor(paths.length, paths);
   useEffect(() => {
     list.current?.querySelector(".is-cursor")?.scrollIntoView?.({ block: "nearest" });
   }, [cursor]);
@@ -75,10 +75,10 @@ export function QuickOpen({ labels, recent, onOpen, onClose }: Props) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setCursor((value) => Math.min(paths.length - 1, value + 1));
+      step(1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setCursor((value) => Math.max(0, value - 1));
+      step(-1);
     } else if (event.key === "Enter") {
       event.preventDefault();
       open(paths[cursor]);
@@ -120,7 +120,7 @@ export function QuickOpen({ labels, recent, onOpen, onClose }: Props) {
               aria-selected={index === cursor}
               tabIndex={-1}
               className={`palette-row${index === cursor ? " is-cursor" : ""}`}
-              onMouseMove={() => setCursor(index)}
+              onMouseMove={pointerMove(index)}
               onClick={() => open(path)}
             >
               <span className="palette-glyph"><Icon name={fileGlyph({ name: baseName(path), path, kind: "file" })} size={15} /></span>
