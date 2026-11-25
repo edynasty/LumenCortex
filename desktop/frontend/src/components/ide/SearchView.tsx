@@ -103,6 +103,17 @@ export function SearchView({ workspace, labels, focusRequest, scope, onScopeChan
   const runRef = useRef(run);
   runRef.current = run;
 
+  // Results belong to the scope they were searched in, and the chip names the current one: a scope
+  // change drops the shown results and any answer still on its way (a search as you type re-runs).
+  const scopeSeen = useRef(scope);
+  useEffect(() => {
+    if (scopeSeen.current === scope) return;
+    scopeSeen.current = scope;
+    latest.current += 1;
+    setResult(null);
+    setError("");
+    setLoading(false);
+  }, [scope]);
   // As you type: after a pause, once there is enough to look for. A new project clears the results.
   useEffect(() => {
     if (query.trim().length < MIN_TYPED) return;
