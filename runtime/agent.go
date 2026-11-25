@@ -1223,7 +1223,7 @@ func citeIn(workspace string) func(context.Context, []string) ([]taskstate.Cite,
 		cites := make([]taskstate.Cite, 0, len(paths))
 		for _, p := range paths {
 			if blobs[p] == "" {
-				return nil, fmt.Errorf("cited path %q is not a file in this workspace", p)
+				return nil, fmt.Errorf("cannot verify cited path %q: Git must be available and able to hash a regular workspace file of at most %d bytes; no citation recorded", p, repository.MaxBlobFileBytes)
 			}
 			cites = append(cites, taskstate.Cite{Path: p, Blob: blobs[p]})
 		}
