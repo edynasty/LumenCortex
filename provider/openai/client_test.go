@@ -140,7 +140,7 @@ func TestReasoningWireFormats(t *testing.T) {
 		t.Fatalf("deepseek none=%#v", deepseek)
 	}
 	// DeepSeek accepts none, low, high and max: the levels between fold onto them.
-	for effort, want := range map[string]string{"minimal": "low", "medium": "high", "xhigh": "max", "max": "max"} {
+	for effort, want := range map[string]string{"minimal": "low", "medium": "high", "xhigh": "high", "max": "max"} {
 		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
 		if got.ReasoningEffort != want || got.Thinking == nil || got.Thinking.Type != "enabled" {
 			t.Fatalf("deepseek %s=%#v, want %q", effort, got, want)

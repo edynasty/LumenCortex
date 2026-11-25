@@ -306,7 +306,7 @@ One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both
   plus the request value `auto`. A model's `reasoning.efforts` lists the levels its endpoint accepts
   and `ClampEffort` fits every request to it. `reasoning-object` and `reasoning-effort` send the
   level verbatim (`reasoning-effort` sends nothing for none; before 0.1.2 it sent max as high);
-  `deepseek` folds minimal to low, medium to high and xhigh to max.
+  `deepseek` folds minimal to low, medium and xhigh to high.
   The check runs on the merged catalog, so a trusted workspace that changes the package a global
   model's format is checked against is caught as well.
 - `config.Save(path, file, expectedDigest)` validates against the schema, takes a per-file lock, compares the file's digest with `expectedDigest` (`config.ErrConflict`), writes a temporary file and renames it. The digest comes from `Document.Digest` of `ReadDocument`/`Config.Global()`/`Config.Workspace()`; `""` means the file did not exist.

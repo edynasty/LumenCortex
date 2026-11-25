@@ -397,10 +397,8 @@ func applyReasoning(out *chatRequest, format, effort string) {
 			return
 		case config.EffortMinimal:
 			effort = string(config.EffortLow)
-		case config.EffortMedium:
+		case config.EffortMedium, config.EffortXHigh:
 			effort = string(config.EffortHigh)
-		case config.EffortXHigh:
-			effort = string(config.EffortMax)
 		}
 		out.ReasoningEffort = effort
 		out.Thinking = &thinkingOptions{Type: "enabled"}
