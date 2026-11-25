@@ -111,6 +111,13 @@ type EffectivePromptRequest struct {
 	ToolDenylist  []string `json:"toolDenylist,omitempty"`
 	// Interactive marks a conversation turn, whose base prompt differs from a task run's.
 	Interactive bool `json:"interactive,omitempty"`
+	// SystemPrompt is the host's base prompt, as Options.SystemPrompt: it replaces the default base
+	// prompt, and a child run still has its own.
+	SystemPrompt string `json:"systemPrompt,omitempty"`
+	// Verification and Review are the host's options, as Options.Verification and Options.Review. They
+	// decide whether claim_write is offered.
+	Verification *VerificationOptions `json:"verification,omitempty"`
+	Review       *ReviewOptions       `json:"review,omitempty"`
 	// Subagents reports that the host starts the run through RunSupervisor.Start, which offers the
 	// subagent tools and, with delegation isolated, start_task. A child run has neither.
 	Subagents   bool `json:"subagents,omitempty"`
@@ -510,7 +517,10 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	policy, delegation = grant.Policy, grant.Delegation
 
 	interactive := req.Interactive && !child
-	base := agent.SystemPrompt(interactive, policyAuthority(policy))
+	base := req.SystemPrompt
+	if base == "" {
+		base = agent.SystemPrompt(interactive, policyAuthority(policy))
+	}
 	if child {
 		// A child's launch fixes its prompt, not the host and not the default (ADR-0009 A4).
 		if childKind == RelationExecution {
@@ -559,6 +569,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	if wf != nil {
 		allowlist = wf.EffectiveAllowlist(allowlist)
 	}
+	reviewEnabled := req.Review != nil && req.Review.Enabled
 	tools, err := e.promptTools(ctx, workspace, policy, child, eff.Trusted, sessionID, req.Subagents, eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible))
 	if err != nil {
 		return EffectivePromptResult{}, err
@@ -575,6 +586,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		Allowlist: allowlist, Denylist: protocol.CanonicalToolNames(req.ToolDenylist),
 		Delegation: delegation, Tasks: req.Subagents && !child,
 		TaskAgents: eff.DelegationAgents(config.AgentInfo.TaskEligible),
+		Claims:     verificationVerifierWanted(req.Verification, reviewEnabled) || reviewEnabled,
 	})
 	result.Tools = make([]PromptTool, 0, len(stepTools))
 	for _, tool := range stepTools {

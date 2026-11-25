@@ -121,6 +121,16 @@ type CapabilityQuery struct {
 	Denylist []string
 	// Capability keeps only entries of that semantic capability.
 	Capability string
+	// Verification and Review are the host's options for the run the catalog describes; claim_write is
+	// listed only when that run would offer it.
+	Verification *VerificationOptions
+	Review       *ReviewOptions
+}
+
+// offersClaims reports whether the run the query describes is offered claim_write.
+func (q CapabilityQuery) offersClaims() bool {
+	review := q.Review != nil && q.Review.Enabled
+	return review || verificationVerifierWanted(q.Verification, review)
 }
 
 // Capabilities lists every tool a run could be offered in the query's workspace, without starting a
@@ -137,7 +147,7 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 		denied[protocol.CanonicalToolName(strings.TrimSpace(name))] = true
 	}
 	out := make([]Capability, 0, 32)
-	builtin, err := e.builtinCapabilities(workspace, query.SessionID, denied)
+	builtin, err := e.builtinCapabilities(workspace, query.SessionID, denied, query.offersClaims())
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +179,8 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 // builtinCapabilities lists the tools compiled into Core: every tool a run could be offered that is
 // neither a language-server nor an MCP tool (coreTools), start_task included. They are always
 // available; the run's policy and grants decide whether a step sees one.
-func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[string]bool) ([]Capability, error) {
-	tools, err := e.coreTools(workspace, sessionID, true)
+func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[string]bool, claims bool) ([]Capability, error) {
+	tools, err := e.coreTools(workspace, sessionID, true, claims)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +223,7 @@ func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[str
 // adds the task tools, so the catalog and the schema cost are the run's own list and cannot drift from
 // it. delegation adds start_task, which only an isolated delegation grant offers. It is the full
 // policy's list; nothing is started.
-func (e *Engine) coreTools(workspace, sessionID string, delegation bool) ([]protocol.ToolSpec, error) {
+func (e *Engine) coreTools(workspace, sessionID string, delegation, claims bool) ([]protocol.ToolSpec, error) {
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return nil, err
@@ -226,7 +236,7 @@ func (e *Engine) coreTools(workspace, sessionID string, delegation bool) ([]prot
 	if err != nil {
 		return nil, err
 	}
-	in := agent.StepToolsInput{TaskAgents: eff.DelegationAgents(config.AgentInfo.TaskEligible)}
+	in := agent.StepToolsInput{TaskAgents: eff.DelegationAgents(config.AgentInfo.TaskEligible), Claims: claims}
 	if delegation {
 		in.Delegation, in.Tasks = agent.DelegationIsolated, true
 	}
@@ -667,7 +677,7 @@ func (e *Engine) ToolSchemaCost(ctx context.Context, query CapabilityQuery) (Too
 		return ToolSchemaCost{}, err
 	}
 	cost := ToolSchemaCost{MCPBytes: map[string]int{}, MCPTools: map[string]int{}}
-	builtin, err := e.coreTools(workspace, query.SessionID, false)
+	builtin, err := e.coreTools(workspace, query.SessionID, false, query.offersClaims())
 	if err != nil {
 		return ToolSchemaCost{}, err
 	}

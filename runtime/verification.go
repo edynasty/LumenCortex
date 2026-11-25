@@ -372,6 +372,13 @@ type ReviewOptions struct {
 	Model config.ModelRef `json:"model,omitempty"`
 }
 
+// verificationVerifierWanted reports whether a run with these host options gets a verifier, and so
+// offers claim_write. A run with only an enabled review and no verification options is wanted by
+// the caller's review flag instead.
+func verificationVerifierWanted(v *VerificationOptions, review bool) bool {
+	return v != nil && (v.RequireSemantic || v.RequireIndependent || v.Review || review)
+}
+
 // providerReviewer is the real provider path of the independent review: one read-only request in a
 // fresh context, admitted and settled like any other model request, with its usage and cost
 // reported. It never shares the run's transcript.

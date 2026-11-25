@@ -717,8 +717,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	loopOpts.Recovery = agent.RecoveryFrom(retry)
 	reviewEnabled := opts.Review != nil && opts.Review.Enabled
-	verificationWanted := opts.Verification != nil && (opts.Verification.RequireSemantic ||
-		opts.Verification.RequireIndependent || opts.Verification.Review || reviewEnabled)
+	verificationWanted := verificationVerifierWanted(opts.Verification, reviewEnabled)
 	if opts.Verification != nil {
 		loopOpts.Verification = agent.VerificationOptions{
 			RequireSemantic:    opts.Verification.RequireSemantic,
