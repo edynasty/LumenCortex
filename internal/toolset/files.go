@@ -44,7 +44,14 @@ func (s *Set) readFile(_ context.Context, args map[string]any, _ func(protocol.T
 	if !complete {
 		raw = raw[:editing.MaxFileBytes]
 	}
-	anchors := boolArg(args, "anchors")
+	requested, explicit := args["anchors"].(bool)
+	_, hasStart := args["start_line"]
+	_, hasEnd := args["end_line"]
+	ranged := hasStart || hasEnd
+	if explicit && !requested && ranged {
+		return protocol.ToolResult{}, errors.New("start_line and end_line show anchored rows; drop anchors=false or set anchors=true")
+	}
+	anchors := requested || ranged
 	startLine := intArg(args, "start_line", 0)
 	endLine := intArg(args, "end_line", 0)
 	if !anchors {
@@ -165,6 +172,20 @@ func (s *Set) replaceFile(ctx context.Context, args map[string]any, _ func(proto
 	if len(raw) > maxEditBytes {
 		return protocol.ToolResult{}, errors.New("replace target exceeds 4 MiB limit")
 	}
+	current := editing.RevOf(raw)
+	expected := stringArg(args, "base_rev")
+	if expected == "" {
+		var reread bool
+		expected, reread = s.edit.ReplacementReadRev(s.actor(), file)
+		if reread {
+			return s.editOutcome(&editing.Error{Code: editing.CodeUnknownRev, Path: rel, CurrentRev: current,
+				Detail: "read history is unavailable; reread this file before replacing it"})
+		}
+	}
+	if expected != "" && expected != current {
+		return s.editOutcome(&editing.Error{Code: editing.CodeConflict, Path: rel, Rev: expected, CurrentRev: current,
+			Detail: "file changed; reread before replacing"})
+	}
 	old := fmt.Sprint(args["old_text"])
 	next := fmt.Sprint(args["new_text"])
 	if old == "" {
@@ -173,10 +194,10 @@ func (s *Set) replaceFile(ctx context.Context, args map[string]any, _ func(proto
 	source := string(raw)
 	first := strings.Index(source, old)
 	if first < 0 {
-		return protocol.ToolResult{}, errors.New("old_text not found")
+		return protocol.ToolResult{}, errors.New("old_text not found; reread the current text including whitespace")
 	}
-	if strings.Index(source[first+len(old):], old) >= 0 {
-		return protocol.ToolResult{}, errors.New("old_text is ambiguous")
+	if strings.LastIndex(source, old) != first {
+		return protocol.ToolResult{}, errors.New("old_text is ambiguous; include more surrounding text")
 	}
 	splices := []editing.Splice{{Start: first, End: first + len(old), Text: next}}
 	result, receipt, err := s.commitPlan(ctx, editing.Plan{
@@ -184,7 +205,7 @@ func (s *Set) replaceFile(ctx context.Context, args map[string]any, _ func(proto
 		Host:  s,
 		Tool:  "replace_in_file",
 		Changes: []editing.FileChange{{
-			Path: file, BaseRev: editing.RevOf(raw), Splices: splices,
+			Path: file, BaseRev: current, Splices: splices,
 		}},
 	})
 	if err != nil {

@@ -672,6 +672,16 @@ func (e *Engine) LatestRev(actor Actor, path string) string {
 	return snap.Rev
 }
 
+// ReplacementReadRev returns the revision of the session's latest view of path, and whether that view was
+// invalidated or lost, so a whole-file change must read it again before it is computed.
+func (e *Engine) ReplacementReadRev(actor Actor, path string) (string, bool) {
+	snap, reread := e.snaps.writeView(actor.Session, canonicalPath(path))
+	if snap == nil {
+		return "", reread
+	}
+	return snap.Rev, reread
+}
+
 // prepare reads a file, enforces its preconditions, and computes the planned bytes.
 func (e *Engine) prepare(host Host, p *prepared, plan Plan) error {
 	change := p.change
