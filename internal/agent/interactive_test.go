@@ -292,10 +292,15 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 			t.Fatal(err)
 		}
 		system := provider.seen[0].Messages[0]
-		task := strings.Contains(system.Content, "Use tools until the requested outcome is achieved and verified")
+		task := strings.Contains(system.Content, "Work until the requested outcome is achieved and verified")
 		turn := strings.Contains(system.Content, "Your reply ends this turn, not the task")
 		if system.Role != "system" || task == interactive || turn != interactive {
 			t.Fatalf("interactive=%v system prompt: %q", interactive, system.Content)
+		}
+		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check"} {
+			if strings.Count(system.Content, text) != 1 {
+				t.Errorf("interactive=%v: expected %q once", interactive, text)
+			}
 		}
 	}
 }

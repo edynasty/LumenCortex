@@ -905,11 +905,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 func policyAuthority(policy string) string {
 	switch policy {
 	case toolset.PolicyFull:
-		return "This run can read and edit files in the workspace and run commands with bash."
+		return "Full policy permits workspace changes and command execution, subject to the tools offered and applicable approvals."
 	case toolset.PolicyWorkspace:
-		return "This run can read and edit files in the workspace; it cannot run commands."
+		return "Workspace policy permits workspace changes; it does not grant shell execution."
 	default:
-		return "This run is read-only: it can read, search and inspect the workspace, read Skills, use MCP tools marked read-only, and record notes and plan work units; it cannot change project files or run commands. Describe a needed change instead of making it."
+		return "This run is read-only: it cannot change project files or run commands. Describe a needed change instead of making it. Permitted session-state updates do not grant workspace writes."
 	}
 }
 
