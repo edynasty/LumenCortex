@@ -13,17 +13,18 @@ export function useTerminalDock(mode: WorkbenchMode) {
   const [open, setOpenState] = useState<Record<WorkbenchMode, boolean>>({ agents: false, ide: false });
   const [mounted, setMounted] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
-  const focusBefore = useRef<HTMLElement | null>(null);
+  // Per workspace, like the open state: each closes its own panel back to where it opened it.
+  const focusBefore = useRef<Partial<Record<WorkbenchMode, HTMLElement>>>({});
 
   const setOpen = (next: boolean) => {
     if (next) {
       const active = document.activeElement;
-      focusBefore.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      focusBefore.current[mode] = active instanceof HTMLElement && active !== document.body ? active : undefined;
       setMounted(true);
       setFocusRequest((value) => value + 1);
     } else {
-      const back = focusBefore.current;
-      focusBefore.current = null;
+      const back = focusBefore.current[mode];
+      focusBefore.current[mode] = undefined;
       if (back?.isConnected) requestAnimationFrame(() => back.focus());
     }
     setOpenState((state) => (state[mode] === next ? state : { ...state, [mode]: next }));
