@@ -213,13 +213,31 @@ test.describe("window shell", () => {
     expect(Math.round((await page.locator(".bottom-dock").boundingBox())!.height)).toBe(min);
   });
 
-  test("the shell has one polite live region and a running thread carries its label beside the A1 glyph", async ({ page }) => {
+  test("the shell has one polite live region and a running thread carries its label beside the activity ring", async ({ page }) => {
     await open(page);
     await expect(page.locator(".lc-window > [role=status][aria-live=polite]")).toHaveCount(1);
     const running = page.locator(".thread-row", { has: page.locator(".lumen-indicator") }).first();
     await expect(running).toBeVisible();
     await expect(running.locator(".thread-row-status")).toHaveText(/\S/);
     await expect(page.locator(".shimmer, .spin, .thread-progress-bar")).toHaveCount(0);
+  });
+
+  test("activity rings that mounted at different times turn in step", async ({ page }) => {
+    await open(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForTimeout(500);
+    // The sidebar row's ring has been turning for a while; opening the thread mounts the tab's and the
+    // thread's own rings now, part of a turn later.
+    await openThread(page, "Provider settings refactor");
+    await expect(page.locator('[role="tab"][aria-selected="true"] .lumen-indicator')).toHaveCount(1);
+    const angles = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".lumen-indicator")]
+      .filter((el) => el.getClientRects().length > 0)
+      .map((el) => {
+        const m = new DOMMatrix(getComputedStyle(el).transform);
+        return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
+      }));
+    expect(angles.length, "the row's, the tab's and the thread's rings").toBeGreaterThanOrEqual(3);
+    expect(new Set(angles).size, `angles ${angles.join(", ")}`).toBe(1);
   });
 
   test("a dismissed drawer plays its exit, stays inert, and returns focus at once", async ({ page }) => {

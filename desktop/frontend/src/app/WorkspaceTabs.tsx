@@ -1,4 +1,4 @@
-import { LumenIndicator } from "../components/brand/A1Mark";
+import { LumenIndicator } from "../components/primitives/LumenIndicator";
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { Session } from "../types";

@@ -94,20 +94,27 @@ have an enter motion only. Reduced motion collapses every duration to 1 ms.
 ### Running
 
 Allowed:
-- the A1 turn (`.lumen-indicator`) as the single agent-running glyph, always beside a text label
-  (status text, "Work" title, task state). It holds still under reduced motion; the label carries the state,
+- the light ring (`LumenIndicator`, `.lumen-indicator`; Desktop 2.0 `DESIGN_DECISIONS.md` LC-D10) as the one
+  activity glyph: a ring of radius 10 on the icon grid, a 16 % track and a 300° tail fading behind a round
+  head, the size and stroke of the done / failed / interrupted status icons it replaces in place, so the
+  outline never jumps when a state changes. Accent while an agent runs, neutral while content loads,
 - subtle determinate progress when real progress exists.
+
+The ring:
+- one turn every 1.2 s, linear, infinite; only the wrapper's `transform` animates (compositor, the SVG is
+  never repainted),
+- every ring is pinned to the document timeline's origin, so the tab, the sidebar row and the thread's own
+  rings turn in step whenever each mounted (packaged app, `m1-s0/15`: three rings at the same angle twice),
+- always beside a text label (status text, "Work" title, task state, "Loading…"), which carries the state;
+  the ring is hidden from assistive technology,
+- holds still under reduced motion.
 
 Not allowed:
 - fake progress bars,
 - large spinners in the main conversation,
 - pulsing entire cards,
-- infinite glowing borders.
-
-The loading dots (`LoadingState`, content loading only, never agent activity):
-- duration: about 1000–1200 ms,
-- opacity/translate only,
-- static at 60 % opacity when reduced motion is enabled.
+- infinite glowing borders,
+- chat-style typing dots for loading (they read as "someone is typing").
 
 ### Tool execution
 

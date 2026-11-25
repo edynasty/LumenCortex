@@ -117,7 +117,7 @@
 | 卡片状态图标变化 | 颜色 | `--dur-fast` | — |
 | 列表行选中 | 背景色 | `--dur-fast` | — |
 | 批量条替换过滤条 | `opacity` 交叉 | `--dur-fast` | 高度相同，不位移 |
-| 运行指示 | 现有 `.lumen-indicator`（`a1-turn`） | 现有 | 始终配文字；减少动态效果下静止 |
+| 运行指示 | 流光环 `LumenIndicator`：外层 `transform: rotate` 1 圈 | 1.2s · 线性 · 无限 | 所有实例对齐文档时间线、同相转动；始终配文字；减少动态效果下静止（`DESIGN_DECISIONS.md` LC-D10，2026-11-25 取代 A1 三分转） |
 | 排队消息出现 / 移除 | `opacity` | `--dur-fast` | — |
 | "回到最新"按钮 | `opacity` + `translateY(4px)` | `--dur-base` 进 / `--dur-fast` 出 | — |
 

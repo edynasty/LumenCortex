@@ -1,7 +1,7 @@
 /* Thread row: title + time on line one, durable status + where it runs on line two. */
 import { useState } from "react";
 import type { Session, SessionRuntime } from "../../types";
-import { LumenIndicator } from "../brand/A1Mark";
+import { LumenIndicator } from "../primitives/LumenIndicator";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";

@@ -11,6 +11,17 @@ const session = await probe.wait(async () => (await probe.api.GetState()).sessio
 await probe.wait(async () => (await probe.api.GetState()).activeRuns.some((r) => r.sessionId === session.id), { timeout: 10000, label: "run active" });
 const tab = probe.qa('[role="tab"]').find((el) => el.getAttribute("aria-label").startsWith("[slow] probe long run"));
 const runningMark = Boolean(tab.querySelector(".lumen-indicator"));
+// LC-D10: the activity rings on screen (the tab's, the sidebar row's, the thread's own) turn in step in
+// WebKit, at one angle, and they move unless the system asks for reduced motion.
+await probe.wait(() => probe.qa(".lumen-indicator").filter((el) => el.getClientRects().length > 0).length >= 2, { label: "two rings" });
+const ringAngles = () => probe.qa(".lumen-indicator").filter((el) => el.getClientRects().length > 0).map((el) => {
+  const m = new DOMMatrix(getComputedStyle(el).transform);
+  return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
+});
+const rings = ringAngles();
+await probe.sleep(150);
+const ringsLater = ringAngles();
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 probe.click(tab.querySelector(".tab-close"));
 await probe.wait(() => !probe.tabs().some((t) => t.title.startsWith("[slow] probe long run")), { label: "tab closed" });
 const dialogs = probe.qa('[role="dialog"]').filter((el) => !el.closest("[hidden]")).length;
@@ -25,6 +36,7 @@ await probe.wait(() => probe.tabs().find((t) => t.selected)?.title.startsWith("[
 await probe.wait(() => (probe.text(".msg-assistant") || "").includes("part 39"), { timeout: 15000, label: "the whole reply" });
 await probe.settle();
 return {
-  runningMark, dialogs, stillRunning, rowWhileRunning, finished, replyTail: (probe.text(".msg-assistant") || "").slice(-24),
-  pass: runningMark && dialogs === 0 && stillRunning && finished === "completed",
+  runningMark, rings, ringsLater, reducedMotion, dialogs, stillRunning, rowWhileRunning, finished, replyTail: (probe.text(".msg-assistant") || "").slice(-24),
+  pass: runningMark && dialogs === 0 && stillRunning && finished === "completed"
+    && rings.length >= 2 && new Set(rings).size === 1 && new Set(ringsLater).size === 1 && (reducedMotion || rings[0] !== ringsLater[0]),
 };

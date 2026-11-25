@@ -221,9 +221,13 @@ code, .mono, kbd, pre { font-family: var(--font-mono); }
 /* ————————————————————————— Status glyphs ————————————————————————— */
 .status-glyph { flex: none; }
 .status-glyph.is-running { color: var(--accent-fg); }
-/* A1 running indicator: turns a third at a time, rests between turns. Reduced motion holds it still. */
-.lumen-indicator { flex: none; transform-origin: 50% 55%; animation: a1-turn 2.4s var(--ease-standard) infinite; }
-@keyframes a1-turn { 0%, 30% { transform: rotate(0); } 50%, 63% { transform: rotate(120deg); } 83%, 100% { transform: rotate(240deg); } }
+/* The activity ring (components/primitives/LumenIndicator.tsx): one turn in 1.2s at an even speed, so it
+   reads as continuous activity and never as a fault. The component starts every ring's animation at the
+   timeline origin; reduced motion holds it still and the label beside it carries the state. */
+.lumen-indicator { display: inline-flex; flex: none; color: var(--accent); animation: lumen-turn 1.2s linear infinite; }
+.lumen-indicator.is-neutral { color: var(--fg-3); }
+.lumen-indicator > svg { display: block; }
+@keyframes lumen-turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .lumen-indicator { animation: none; } }
 .status-glyph.is-elsewhere { color: var(--fg-3); }
 .status-glyph.is-gate { color: var(--warn); }

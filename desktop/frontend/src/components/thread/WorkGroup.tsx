@@ -3,7 +3,7 @@ import type { Message } from "../../types";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
 import { PathLabel } from "../primitives/PathLabel";
-import { LumenIndicator } from "../brand/A1Mark";
+import { LumenIndicator } from "../primitives/LumenIndicator";
 
 type WorkLabels = {
   workTitle: string;

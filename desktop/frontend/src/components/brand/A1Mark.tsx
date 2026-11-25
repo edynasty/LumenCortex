@@ -6,7 +6,7 @@
  * the glass material is the approved artwork itself cut to that silhouette (a1-glass.png).
  * Both share one viewBox, so the flat and glass renderings line up exactly.
  *
- *  - `flat`  — the silhouette in the accent gradient: crisp at 14–28 px (UI glyph, indicator).
+ *  - `flat`  — the silhouette in the accent gradient: crisp at 14–28 px (UI glyph).
  *  - `glass` — the approved material: brand moments ≥ 32 px (welcome, about, app icon tile).
  *
  * This is a Demo-grade asset, not the production icon: a production master needs hand-built
@@ -46,11 +46,6 @@ export function BrandMark({ size = 20, className, title, variant = size >= 32 ? 
       )}
     </svg>
   );
-}
-
-/** Running indicator: the flat mark turning in thirds (stills under reduced motion). */
-export function LumenIndicator({ size = 14, className, title }: Omit<MarkProps, "variant">) {
-  return <BrandMark size={size} title={title} variant="flat" className={`lumen-indicator ${className ?? ""}`} />;
 }
 
 /** App icon preview: the macOS tile with the approved glass mark. */

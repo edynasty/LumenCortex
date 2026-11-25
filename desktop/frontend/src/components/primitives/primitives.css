@@ -80,11 +80,6 @@
 .desktop-empty-icon { color: var(--fg-4); margin-bottom: 2px; }
 .desktop-empty-state strong { color: var(--fg-2); font-size: var(--text-md); font-weight: var(--weight-semibold); }
 .desktop-empty-state p { max-width: 380px; margin: 0; font-size: var(--text-xs); line-height: 1.55; }
-.desktop-loading-dots { display: inline-flex; align-items: center; gap: 3px; }
-.desktop-loading-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: loading-dot 1.2s infinite ease-in-out; }
-.desktop-loading-dots i:nth-child(2) { animation-delay: .14s; }
-.desktop-loading-dots i:nth-child(3) { animation-delay: .28s; }
-@keyframes loading-dot { 0%, 80%, 100% { opacity: .3; transform: none; } 40% { opacity: 1; transform: translateY(-2px); } }
 
 /* —— Tooltip —— */
 .desktop-tooltip { position: relative; display: inline-flex; }
@@ -108,7 +103,3 @@
 .desktop-status.warning i { background: var(--warn); }
 .desktop-status.danger i { background: var(--bad); }
 .desktop-status.info i { background: var(--accent); }
-
-@media (prefers-reduced-motion: reduce) {
-  .desktop-loading-dots i { animation: none; opacity: .6; }
-}

@@ -1,5 +1,5 @@
 import { Bot, CircleDot, ListChecks, ShieldCheck } from "lucide-react";
-import { LumenIndicator } from "../brand/A1Mark";
+import { LumenIndicator } from "../primitives/LumenIndicator";
 import type { WorkflowSummary } from "../../types";
 
 type Props = {

@@ -3,7 +3,7 @@ import type { TaskNotice } from "../../app/hooks/useThreadTasks";
 import { findNode, runningNodes, taskPhase, verification, type TaskPhase, type Verification } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { SubagentNode, TaskResult, ThreadTask } from "../../types";
-import { LumenIndicator } from "../brand/A1Mark";
+import { LumenIndicator } from "../primitives/LumenIndicator";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";

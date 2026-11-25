@@ -282,7 +282,7 @@ export function ThreadWorkspace({
 
             {!messages.length && (
               running
-                ? <LoadingState compact label={labels.running} />
+                ? <LoadingState compact tone="accent" label={labels.running} />
                 : <EmptyState compact title={labels.noMessages} />
             )}
           </section>
