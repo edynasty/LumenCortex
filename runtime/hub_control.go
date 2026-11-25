@@ -735,39 +735,43 @@ func (s *RunSupervisor) rememberRun(sessionID, runID string, opts AgentOptions) 
 	s.lastRuns[sessionID] = hubRunRecord{runID: runID, opts: opts}
 }
 
-// noteDebugState projects a pause into durable state and the event stream: paused is persisted so a
-// restart shows interrupted(paused), and the events let a subscriber follow the transitions without
-// polling the snapshot.
-func (e *Engine) noteDebugState(sessionID, runID string, snapshot agent.DebugSnapshot) {
+// persistDebugState stores a run's pause or resume before the debug control publishes it, so a refused
+// write is never reported. It touches only the store: the control calls it under its own lock.
+func (e *Engine) persistDebugState(sessionID, runID string, snapshot agent.DebugSnapshot) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	switch snapshot.State {
 	case "paused":
-		err := e.store.RecordRunPause(ctx, session.RunPause{
+		return e.store.RecordRunPause(ctx, session.RunPause{
 			SessionID: sessionID, RunID: runID, Reason: snapshot.Reason,
 			Boundary: snapshot.Boundary.Event, Step: snapshot.Boundary.Step,
 		})
-		if err != nil {
-			e.events.publish("hub.state.error", sessionID, map[string]any{"phase": "pause", "error": err.Error()})
-			return
-		}
+	case "running":
+		return e.store.ClearRunPause(ctx, sessionID)
+	}
+	return nil
+}
+
+// noteDebugState publishes a stored transition to the event stream. A run that ends clears its pause row,
+// except when the process or the run's supervisor is shutting down, where the row is what lets the reopened
+// Engine report interrupted(paused).
+func (e *Engine) noteDebugState(sessionID, runID string, snapshot agent.DebugSnapshot) {
+	switch snapshot.State {
+	case "paused":
 		e.events.publish("agent.paused", sessionID, map[string]any{
 			"runId": runID, "reason": snapshot.Reason, "boundary": snapshot.Boundary.Event,
 			"step": snapshot.Boundary.Step, "revision": snapshot.Revision,
 		})
-	case "running", "closed":
-		// A resume clears the pause. A run that ends clears it too — except when the process or the
-		// run's supervisor is shutting down, where the pause row is what lets the reopened Engine report
-		// interrupted(paused).
-		if snapshot.State == "closed" && e.shuttingDown(sessionID) {
+	case "running":
+		e.events.publish("agent.resumed", sessionID, map[string]any{"runId": runID, "revision": snapshot.Revision})
+	case "closed":
+		if e.shuttingDown(sessionID) {
 			return
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
 		if err := e.store.ClearRunPause(ctx, sessionID); err != nil {
 			e.events.publish("hub.state.error", sessionID, map[string]any{"phase": "resume", "error": err.Error()})
-			return
-		}
-		if snapshot.State == "running" {
-			e.events.publish("agent.resumed", sessionID, map[string]any{"runId": runID, "revision": snapshot.Revision})
 		}
 	}
 }

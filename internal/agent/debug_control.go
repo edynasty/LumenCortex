@@ -47,6 +47,7 @@ type DebugSnapshot struct {
 
 var ErrDebugStale = errors.New("debug control is stale; refresh the run snapshot")
 var ErrDebugState = errors.New("debug command is not valid in the current state")
+var ErrDebugPersistence = errors.New("debug state could not be persisted")
 
 func ValidDebugEvent(event string) bool {
 	switch event {
@@ -92,6 +93,9 @@ type DebugControl struct {
 	mode          string
 	emit          func(DebugSnapshot)
 	pendingReason string
+	// Persist stores a pause or a resume before it is published. It is set once, before the control is
+	// shared, and must not call back into DebugControl: it runs under the control's lock.
+	Persist func(DebugSnapshot) error
 }
 
 func NewDebugControl(runID string, opts *DebugOptions, emit func(DebugSnapshot)) (*DebugControl, error) {
@@ -124,6 +128,22 @@ func (d *DebugControl) wakeLocked() {
 	d.snapshot.Revision++
 }
 
+// pauseLocked makes the current boundary a pause and stores it before anyone can observe it. On a refused
+// store the previous state is restored, so nothing reports a pause that was not kept.
+func (d *DebugControl) pauseLocked(reason string) error {
+	prevState, prevReason, prevMode := d.snapshot.State, d.snapshot.Reason, d.mode
+	d.snapshot.State, d.snapshot.Reason, d.mode = "paused", reason, ""
+	if d.Persist != nil {
+		next := d.snapshotLocked()
+		next.Revision = d.snapshot.Revision + 1
+		if err := d.Persist(next); err != nil {
+			d.snapshot.State, d.snapshot.Reason, d.mode = prevState, prevReason, prevMode
+			return fmt.Errorf("%w: persist debug pause: %w", ErrDebugPersistence, err)
+		}
+	}
+	return nil
+}
+
 // Command is called only after the Engine has validated live ownership and fences.
 func (d *DebugControl) Command(revision uint64, action string, breakpoints []DebugBreakpoint) (DebugSnapshot, error) {
 	var copied []DebugBreakpoint
@@ -154,9 +174,19 @@ func (d *DebugControl) Command(revision uint64, action string, breakpoints []Deb
 			d.mu.Unlock()
 			return DebugSnapshot{}, ErrDebugState
 		}
+		prevReason, prevMode := d.snapshot.Reason, d.mode
 		d.snapshot.State = "running"
 		d.snapshot.Reason = ""
 		d.mode = action
+		if d.Persist != nil {
+			next := d.snapshotLocked()
+			next.Revision = d.snapshot.Revision + 1
+			if err := d.Persist(next); err != nil {
+				d.snapshot.State, d.snapshot.Reason, d.mode = "paused", prevReason, prevMode
+				d.mu.Unlock()
+				return DebugSnapshot{}, fmt.Errorf("%w: persist debug resume: %w", ErrDebugPersistence, err)
+			}
+		}
 	case "breakpoints":
 		d.snapshot.Breakpoints = copied
 	default:
@@ -285,9 +315,10 @@ func (d *DebugControl) Boundary(ctx context.Context, p DebugBoundary, recheck fu
 		d.mu.Unlock()
 		return ErrDebugState
 	}
-	d.snapshot.State = "paused"
-	d.snapshot.Reason = reason
-	d.mode = ""
+	if err := d.pauseLocked(reason); err != nil {
+		d.mu.Unlock()
+		return err
+	}
 	d.wakeLocked()
 	s := d.snapshotLocked()
 	d.mu.Unlock()
@@ -299,8 +330,18 @@ func (d *DebugControl) Boundary(ctx context.Context, p DebugBoundary, recheck fu
 		state := d.snapshot.State
 		changed := d.changed
 		if state == "pause_requested" {
-			d.snapshot.State = "paused"
-			state = "paused"
+			// A pause requested after a resume is a new pause of this boundary: it is stored before it is shown.
+			if err := d.pauseLocked("pause"); err != nil {
+				d.mu.Unlock()
+				return err
+			}
+			d.wakeLocked()
+			s := d.snapshotLocked()
+			d.mu.Unlock()
+			if d.emit != nil {
+				d.emit(s)
+			}
+			continue
 		}
 		d.mu.Unlock()
 		if state == "closed" {
@@ -345,6 +386,9 @@ func (l *Loop) debugBoundary(ctx context.Context, p DebugBoundary) error {
 func debugFailureExit(err error) ExitCause {
 	if errors.Is(err, session.ErrFenced) {
 		return *storeExit(err)
+	}
+	if errors.Is(err, ErrDebugPersistence) {
+		return ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 	}
 	return ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err}
 }

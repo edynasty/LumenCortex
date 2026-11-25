@@ -390,13 +390,14 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	ctx = withCognitionRun(ctx, opts.admission.Enabled)
 	debugControl, err := agent.NewDebugControl(runID, opts.Debug, func(snapshot agent.DebugSnapshot) {
 		e.events.publish("debug.agent.state", sessionID, map[string]any{"runId": runID, "status": snapshot.State, "phase": snapshot.Boundary.Event, "step": snapshot.Boundary.Step, "toolCallId": snapshot.Boundary.ToolCallID, "name": snapshot.Boundary.Tool, "reason": snapshot.Reason})
-		// A pause is durable state: the Hub shows interrupted(paused) after a restart instead of guessing.
-		if snapshot.State == "paused" || snapshot.State == "running" || snapshot.State == "closed" {
-			e.noteDebugState(sessionID, runID, snapshot)
-		}
+		e.noteDebugState(sessionID, runID, snapshot)
 	})
 	if err != nil {
 		return nil, err
+	}
+	// A pause is durable state, stored before it is shown: the Hub shows interrupted(paused) after a restart.
+	debugControl.Persist = func(snapshot agent.DebugSnapshot) error {
+		return e.persistDebugState(sessionID, runID, snapshot)
 	}
 	// The events the loop publishes carry no run id; the diagnostics bridge attaches this one so a
 	// trace can group them by run (diagnostics.go).
