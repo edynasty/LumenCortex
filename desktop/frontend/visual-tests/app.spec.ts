@@ -1096,7 +1096,8 @@ test.describe("Core-backed interactions", () => {
     // Switching pages closed the drawer; open it again to reach the checkout list.
     await page.getByRole("button", { name: /Toggle sidebar/ }).click();
     await page.locator(".scm-row").filter({ hasText: "lumencortex/demo" }).click();
-    await expect(page.locator(".drawer")).toHaveCount(0);
+    // Closed: the sidebar drawer keeps its contents, hidden.
+    await expect(page.locator(".drawer:visible")).toHaveCount(0);
     await expect(page.locator(".main-pane h2")).toContainText("lumencortex/demo");
   });
 });

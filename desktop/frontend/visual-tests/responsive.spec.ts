@@ -35,14 +35,14 @@ async function agentsThread(page: Page) {
   if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
   await row.click();
   await expect(page.locator('.lc-window > .toolbar [role="tab"][aria-selected="true"]')).toContainText("Provider settings refactor");
-  // A sidebar drawer closes on its own once a thread is chosen; the docked one stays.
-  await expect(page.locator(".drawer.drawer-start")).toHaveCount(0);
+  // A sidebar drawer closes on its own once a thread is chosen (it stays mounted, hidden); the docked one stays.
+  await expect(page.locator(".drawer.drawer-start")).toBeHidden();
   // The panel is closed until asked for; ⌘I asks. Below its threshold it opens as a drawer, closed again here.
   await page.keyboard.press("ControlOrMeta+i");
   if (page.viewportSize()!.width < DOCK_MIN.agents) {
     await expect(page.locator(".drawer.drawer-end")).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator(".drawer")).toHaveCount(0);
+    await expect(page.locator(".drawer:visible")).toHaveCount(0);
   }
 }
 /** A file open in the editor beside the Agent panel (open by default): the IDE state with the most columns. */
@@ -96,7 +96,8 @@ function measure(page: Page) {
       main: box(main),
       mainScroll: main instanceof HTMLElement ? { content: main.querySelector<HTMLElement>(".main-content")!.scrollWidth, width: main.querySelector<HTMLElement>(".main-content")!.clientWidth } : null,
       right: box(document.querySelector(".inspector-slot")),
-      drawers: document.querySelectorAll(".drawer").length,
+      // A closed sidebar drawer keeps its contents, hidden; only an open drawer counts.
+      drawers: document.querySelectorAll(".drawer:not([hidden])").length,
       clipped,
     };
   });

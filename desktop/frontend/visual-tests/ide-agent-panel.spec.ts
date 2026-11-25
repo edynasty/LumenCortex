@@ -145,3 +145,17 @@ test("a window too narrow to dock keeps the panel closed until ⌘L opens it as 
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeHidden();
 });
+
+// M1S3-IR-O5: the right-hand drawer unmounts when closed, and loses nothing the person typed: the
+// unsent draft lives in the window's conversation state (App.tsx useConversation), not in the panel.
+test("a closed Agent panel drawer keeps the unsent draft for when ⌘L opens it again", async ({ page }) => {
+  await open(page, 768);
+  await toIde(page);
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(newConversation(page)).toBeFocused();
+  await newConversation(page).fill("half a request for the agent");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".drawer-end")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(newConversation(page)).toHaveValue("half a request for the agent");
+});

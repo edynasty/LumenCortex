@@ -222,6 +222,8 @@
 .scrim[data-state="closed"] { pointer-events: none; animation: fade-out var(--dur-fast) var(--ease-in) forwards; }
 .drawer-start[data-state="closed"] { pointer-events: none; animation: drawer-start-out var(--dur-fast) var(--ease-in) forwards; }
 .drawer-end[data-state="closed"] { pointer-events: none; animation: drawer-end-out var(--dur-fast) var(--ease-in) forwards; }
+/* A drawer that keeps its contents (Drawer keepMounted) while closed. */
+.drawer[hidden] { display: none; }
 
 /* —— Compact window (< 640) —— */
 .is-compact .window-body { padding: 0; }

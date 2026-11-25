@@ -263,3 +263,27 @@ test("Go to File works from the Agents workspace and brings the IDE forward with
   await center.click();
   await expect(dialog).toBeVisible();
 });
+
+// M1S3-IR-O5: below the dock width the side bar is a drawer that keeps its contents once shown, so
+// the IDE's views keep their state across closing and reopening it; the side bar is never mounted
+// twice (docked and in a drawer) at once.
+test("@820: the side bar drawer keeps a typed search across closing and reopening", async ({ page }) => {
+  await open(page, 820);
+  await toIde(page);
+  const toggle = page.getByRole("button", { name: /^Toggle sidebar/ });
+  const drawer = page.locator(".drawer-start");
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  await expect(drawer).toHaveAttribute("data-state", "open");
+  const input = page.getByRole("textbox", { name: "Search the project" });
+  await expect(input).toBeFocused();
+  await input.fill("Runtime");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(page.locator(".ide-sidebar")).toHaveCount(1);
+
+  await toggle.click();
+  await expect(drawer).toHaveAttribute("data-state", "open");
+  await expect(input).toHaveValue("Runtime");
+  await expect(page.locator(".ide-sidebar")).toHaveCount(1);
+});
+

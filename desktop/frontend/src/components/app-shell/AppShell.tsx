@@ -309,16 +309,22 @@ export function AppShell({
           </div>
         </div>
 
-        <Drawer
-          open={!sidebarDocks && sidebarOpen}
-          side="left"
-          label={labels.sidebar}
-          closeLabel={labels.close}
-          onOpenChange={onSidebarDrawerOpenChange}
-        >
-          {compact && railNode}
-          {sidebarNode}
-        </Drawer>
+        {/* Below the dock width the sidebar lives in a drawer that keeps it mounted once shown, so its
+            views keep their state across closing and reopening. Crossing the dock width moves it
+            between the drawer and the docked slot (a remount); it is never in both at once. */}
+        {!sidebarDocks && (
+          <Drawer
+            open={sidebarOpen}
+            side="left"
+            label={labels.sidebar}
+            closeLabel={labels.close}
+            keepMounted
+            onOpenChange={onSidebarDrawerOpenChange}
+          >
+            {compact && railNode}
+            {sidebarNode}
+          </Drawer>
+        )}
         <Drawer
           open={column.drawerOpen}
           side="right"
