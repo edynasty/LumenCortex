@@ -585,6 +585,26 @@ test.describe("layout at real window widths", () => {
     expect(box.x + box.width, "menu right edge vs sidebar").toBeLessThanOrEqual(side.x + side.width + 1);
   });
 
+  test("thread rows span the list and stack one per line, however short their titles", async ({ page }) => {
+    await open(page);
+    // Titles of a word or two (a first message like "hi") must not shrink a row to its text, or let two
+    // rows share a line: the selection and hover fill the full row, the menu button sits at its end.
+    const rows = await page.evaluate(() => {
+      const group = [...document.querySelectorAll<HTMLElement>(".sidebar .thread-group")]
+        .find((section) => section.querySelectorAll(".thread-row-wrap").length >= 2)!;
+      const wraps = [...group.querySelectorAll<HTMLElement>(".thread-row-wrap")].slice(0, 2);
+      wraps.forEach((wrap, index) => { wrap.querySelector(".thread-row-title")!.textContent = index ? "b" : "a"; });
+      return wraps.map((wrap) => {
+        const box = wrap.getBoundingClientRect();
+        const list = group.getBoundingClientRect();
+        return { left: box.left - list.left, right: list.right - box.right, top: box.top };
+      });
+    });
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row, "row edges vs its group").toMatchObject({ left: 0, right: 0 });
+    expect(rows[1].top, "second row below the first").toBeGreaterThan(rows[0].top);
+  });
+
   test("removing a recent project leaves no x showing on the row that takes its place", async ({ page }) => {
     await open(page);
     await page.locator(".project-button").click();

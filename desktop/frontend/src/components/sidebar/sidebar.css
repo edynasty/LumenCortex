@@ -1,5 +1,7 @@
 /* Threads sidebar additions to the shell's sidebar rules (app-shell/shell.css). */
-.thread-row-wrap { position: relative; }
+/* The wrapper is also the menu's .popover-anchor, which is inline-flex for chips and pickers; a row is
+   a block, so every row spans the list whatever its title's length and the selection fills it. */
+.thread-row-wrap { position: relative; display: block; }
 .thread-row-wrap .thread-row { width: 100%; }
 /* The row menu appears on hover/focus and replaces the time, so the title never loses width. */
 .thread-row-menu { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--surface-content-solid); box-shadow: var(--shadow-control); }
