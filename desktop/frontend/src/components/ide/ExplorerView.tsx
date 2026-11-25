@@ -84,6 +84,13 @@ export function ExplorerView({ workspace, visible, activePath, decorations, labe
     const row = treeRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
     (row ?? treeRef.current)?.focus();
   }, [focusRequest]);
+  // The tree held the keyboard while it had no rows (a focus request before the listing came): hand
+  // it to the tab-stop row once there is one.
+  useEffect(() => {
+    const list = treeRef.current;
+    if (!list || document.activeElement !== list) return;
+    list.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus();
+  }, [entries]);
 
   const tabStop = entries.some((row) => row.entry.path === focused)
     ? focused
@@ -164,7 +171,7 @@ export function ExplorerView({ workspace, visible, activePath, decorations, labe
       {rootError ? <p className="ide-view-note is-error" role="alert">{`${labels.filesError}: ${rootError}`}</p> : null}
       {tree.loading[""] && !root ? <p className="ide-view-note">{labels.filesLoading}</p> : null}
       {root && root.entries.length === 0 ? <p className="ide-view-note">{labels.filesEmpty}</p> : null}
-      <div ref={treeRef} className="ide-tree" role="tree" aria-label={labels.ideExplorer} onKeyDown={onKeyDown}>
+      <div ref={treeRef} className="ide-tree" role="tree" aria-label={labels.ideExplorer} tabIndex={-1} onKeyDown={onKeyDown}>
         {rows.map((row) => {
           const indent = { paddingLeft: 6 + row.depth * 12 };
           if (row.kind === "note") {

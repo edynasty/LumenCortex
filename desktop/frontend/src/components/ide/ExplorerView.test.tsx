@@ -54,4 +54,22 @@ describe("ExplorerView", () => {
     await flush();
     expect(folder()).toHaveAttribute("aria-expanded", "true");
   });
+
+  // ⇧⌘E hands the view one focus request. Before the root listing has arrived (or when it is empty
+  // or unreadable) there is no row yet; the tree itself takes the keyboard rather than losing it.
+  it("takes the keyboard on a focus request that arrives before any row", async () => {
+    mocks.listDir.mockReturnValue(new Promise(() => {}));
+    const { rerender } = render(view(true, null));
+    rerender(view(true, null, 1));
+    expect(screen.getByRole("tree", { name: labels.ideExplorer })).toHaveFocus();
+  });
+
+  it("passes the keyboard on to the first row when the listing arrives", async () => {
+    let resolve: (listing: DirListing) => void = () => {};
+    mocks.listDir.mockImplementation((path: string) => (path === "" ? new Promise<DirListing>((r) => { resolve = r; }) : Promise.resolve(LISTINGS[path])));
+    const { rerender } = render(view(true, null));
+    rerender(view(true, null, 1));
+    await act(async () => resolve(LISTINGS[""]));
+    expect(folder()).toHaveFocus();
+  });
 });
