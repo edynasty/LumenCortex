@@ -8,7 +8,8 @@
 |---|---|
 | 生成 | `cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/screens.lab.ts` |
 | 环境 | Chromium，1 倍像素（整窗图保持体积小；2 倍的局部见 [设计实验](../../design-lab/README.md)），`reducedMotion: reduce`，中文界面，`chrome=mac-inset`（为 macOS 交通灯留出位置；交通灯本身不在网页里，图中是空位） |
-| 不是 | WKWebView 截图。打包应用的截图随每次探针运行生成在运行目录里（`/tmp/lcx-ui-probe/<场景>/artifacts/`），不入库；验收记录写明运行与结果 |
+| 不是 | WKWebView 截图。打包应用的 WebKit 快照随探针运行生成在运行目录里；验收记录引用的那些复制在 [verification/runs/](../../verification/runs/README.md) |
+| 重新生成 | 2026-11-25 在 `LC-D12` / `LC-D14` 之后重新生成：IDE 的三组图右侧多了 Agent 面板（新对话），终端只在编辑器区之下；Agents 与欢迎页的图与之前逐字节相同 |
 
 | 文件 | 页面 | 宽 × 高 | 主题 | 状态 |
 |---|---|---|---|---|

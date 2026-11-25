@@ -1,12 +1,12 @@
 # 打包应用验收：UI 探针
 
-> 状态：已落地并跑通冒烟场景（模块 1 切片 S1）。模块验收场景随各切片加入 `scripts/ui-probe/scenarios/`。
+> 状态：已落地并跑通冒烟场景（模块 1 切片 S1）；R3（2026-11-24）起支持 WebKit 快照与经窗口服务器的真实输入。模块验收场景随各切片加入 `scripts/ui-probe/scenarios/`；验收引用的运行报告复制在 [runs/](runs/README.md)。
 
 ## 1. 为什么需要它
 
 Owner 的要求：每个模块必须在打包后的应用里做真实的视觉与交互验收，自动化测试不能代替。现有的视觉测试运行在 Chromium 里、对着桩数据，证明不了 WKWebView 中的表现，也证明不了真实 Go 适配层与真实 Core 的行为。
 
-而执行本任务的进程在这台机器上没有辅助功能权限，也不能向其它进程发送键盘鼠标事件，只能截屏。所以采用"在应用内部执行验收脚本 + 从外部截取窗口"的方式。
+S1 时执行本任务的进程没有辅助功能权限，不能向其它进程发送键盘鼠标事件，只能截屏，所以采用"在应用内部执行验收脚本 + 从外部截取窗口"的方式。R3 起该进程有了发送事件的权限（`CGPreflightPostEventAccess` 为真）：步骤可以请运行器经窗口服务器发送真实的鼠标与按键（§4），截图以 WebKit 快照为准（§5）。
 
 ## 2. 构成
 
@@ -16,6 +16,8 @@ Owner 的要求：每个模块必须在打包后的应用里做真实的视觉�
 | 探针构建 | `scripts/build-probe-macos.sh` → `build/probe/` | 带标记构建一个独立标识（`…lumencortex-desktop.probe`）的应用包；`scripts/verify-macos-bundle.sh` 默认拒绝探针包，防止它被当成正式构建 |
 | 运行器 | `scripts/ui-probe/run.mjs` | 建立隔离的 HOME、夹具项目、本地假模型；后台启动应用；按顺序执行场景步骤；截取窗口；收尾并写报告 |
 | 场景 | `scripts/ui-probe/scenarios/<模块>-<切片>/` | 每步一个脚本文件：操作界面、读取状态、返回可断言的结果 |
+| 真实输入 | `scripts/ui-probe/native-input.swift`（运行器每次运行时编译） | 步骤返回 `native` 时由运行器执行：鼠标事件经 HID 事件入口发送，按下前做命中测试，落点不在应用窗口上就拒绝执行；按键以 `CGEvent` 投递给应用进程（`postToPid`） |
+| WebKit 快照 | 探针构建的 `ProbeSnapshot` | WKWebView 自己渲染页面（`takeSnapshot`）：不需要屏幕录制权限，窗口被遮挡或停放在屏幕外也能用；只有网页内容，没有交通灯 |
 
 ## 3. 隔离
 
@@ -25,12 +27,13 @@ Owner 的要求：每个模块必须在打包后的应用里做真实的视觉�
 
 | 能证明 | 不能证明 |
 |---|---|
-| 真实 WKWebView 中的布局、样式、主题、字体、动效的静态结果（截图） | 真实键盘事件经系统菜单加速键的路径；输入法；系统级快捷键拦截 |
-| 真实 Go 适配层 + 真实 Core 的端到端行为（创建会话、运行、消息、持久化、重启恢复） | 真实（付费）模型下的行为 |
-| 前端对菜单命令的处理；网页层的键位解析（合成按键） | VoiceOver 的实际朗读；Dock 交互 |
-| 多次启动之间的状态恢复 | 帧率与输入延迟（需要专门的测量，见 `AC-M-04`） |
+| 真实 WKWebView 中的布局、样式、主题、字体（快照） | 按键经 HID 层的路径：系统或其它应用的全局快捷键是否抢键（探针的按键直接投递给应用进程） |
+| 真实 Go 适配层 + 真实 Core 的端到端行为（创建会话、运行、消息、持久化、重启恢复） | 输入法组字 |
+| 经 AppKit 的真实按键：菜单快捷键的匹配，交给 WKWebView 的按键与应用的键位（步骤返回 `native`） | 真实（付费）模型下的行为 |
+| 真实鼠标：标题行拖动窗口、按在 Tab 上不拖动窗口、Tab 拖动重排、点击激活应用 | VoiceOver 的实际朗读；Dock 交互；触控板手势 |
+| 多次启动之间的状态恢复（真实退出并重启进程） | 帧率与输入延迟（需要专门的测量，见 `AC-M-04`） |
 
-探针里的点击与按键是在页面内合成的事件。它们走的是与真实操作相同的 React 事件处理与应用键位监听，但不经过 AppKit。凡依赖 AppKit 的行为，一律标为 OWNER_CHECK，不标 PASS。
+`probe.click`、`probe.key` 等辅助函数是页面内合成的事件，走与真实操作相同的 React 事件处理与应用键位监听，但不经过 AppKit。步骤返回 `native` 时，运行器在该步骤之后发送真实事件，结果作为下一步的 `__NATIVE__`。验收记录里凡依赖 AppKit 的行为，只有经 `native` 执行过的才标 PASS，并写明"真实按键 / 真实鼠标"；其余仍是 OWNER_CHECK。按键投递时应用通常不是活动应用（报告里 `active: false`），真实鼠标按下会激活应用，运行器随后交还激活（`ProbeDeactivate`）。
 
 ## 5. 使用
 
@@ -44,7 +47,8 @@ node scripts/ui-probe/run.mjs --scenario scripts/ui-probe/scenarios/smoke
 |---|---|
 | 运行目录 | 默认 `/tmp/lcx-ui-probe/<时间戳>/`：`home/`（隔离的 HOME）、`project/`（夹具 Git 项目）、`probe/`（收件 / 发件目录）、`artifacts/`（截图、`report.md`、`report.json`、应用的标准输出） |
 | 场景 | 目录下按文件名顺序执行的 `NN-名称.js`；每个文件是一个异步函数的函数体，用 `window.probe` 的辅助函数操作界面，`return` 一个可序列化的结果；返回对象里 `pass === false`、抛出异常或超时都算失败，运行器随即截图并停止 |
-| 指令（文件开头的注释） | `// @screenshot <名>`：步骤成功后截取窗口；`// @timeout <毫秒>`；`// @reload`：该步骤会重新加载页面，运行器随后重新等待就绪并注入辅助函数 |
+| 指令（文件开头的注释） | `// @screenshot <名>`：步骤成功后截取窗口并写 WebKit 快照；`// @timeout <毫秒>`；`// @reload`：该步骤会重新加载页面，运行器随后重新等待就绪并注入辅助函数；`// @restart`：步骤成功后退出应用并用同一环境重新启动 |
+| 真实输入 | 步骤返回 `{ native: [{ action: "key", key, modifiers }, { action: "click" / "drag", x, y, dx, dy }, { action: "bounds" }] }`；坐标是窗口内的点（即页面坐标） |
 | 辅助函数 | 查询（`q`、`qa`、`text`、`rect`、`tabs`）、合成操作（`click`、`rightClick`、`type`、`key`、`keyUp`）、等待（`wait`、`sleep`、`settle`）、应用入口（`api` 即绑定的 Go 方法、`menu` 触发菜单命令、`resize` 调整窗口）、渲染检查（`rendered`） |
 | 假模型 | 本地 OpenAI 兼容服务：最后一条用户消息含 `[slow]` 时约 10 秒的流式回复，否则立即回复三段。只记录请求的时间与条数，不记录内容 |
 
@@ -67,3 +71,11 @@ node scripts/ui-probe/run.mjs --scenario scripts/ui-probe/scenarios/smoke
 | 收尾 | 应用与假模型按 PID 结束；运行目录里的 `home/`、`project/` 被删除 |
 
 没有验证的：钥匙串等不随 `HOME` 变化的系统服务（探针不使用凭据库）。
+
+### 6.1 2026-11-25 补充：继承的环境
+
+| 检查 | 结果 |
+|---|---|
+| 终端 Shell 的启动文件 | `open` 把运行器进程的环境带给应用。运行器所在的环境设置了 `ZDOTDIR`（指向 Owner 的主目录），探针终端里的 zsh 因此执行了 Owner 的 `~/.zshenv`，`HOME` 已隔离也没用（`M3-L02`，`m3-panel/08` 的快照可见该文件的报错与 jenv 的输出）。运行器现在把 `ZDOTDIR` 也指向隔离的主目录；修复后同一步骤的终端只显示系统默认的提示符（[runs/](runs/README.md) 中 12:47 与 13:07 两次 `m3-panel` 运行） |
+| 其它继承的环境变量 | 如 `SSH_AUTH_SOCK`、`GIT_*` 仍随 `open` 传入应用及其终端。场景不使用 ssh，也不执行交互式 git，没有处理 |
+| 系统权限 | 2026-11-25 检查执行进程：发送事件（`CGPreflightPostEventAccess`）与辅助功能（`AXIsProcessTrusted`）为真，屏幕录制（`CGPreflightScreenCaptureAccess`）为假（11-24 时为真）。`screencapture` 因此在当天的运行里都失败（报告记有失败的命令）；WebKit 快照不需要该权限，不受影响 |
