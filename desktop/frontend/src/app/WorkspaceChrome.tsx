@@ -11,7 +11,8 @@
 import { lazy, Suspense, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import { sessionRuntime } from "../lib/session-runtime";
 import type { ShellActions } from "../components/app-shell/AppShell";
-import { AGENT_PANEL_DOCK_MIN, AppShell, IDE_MAIN_MIN, INSPECTOR_DOCK_MIN } from "../components/app-shell/AppShell";
+import { AGENT_PANEL_DOCK_MIN, AppShell, INSPECTOR_DOCK_MIN } from "../components/app-shell/AppShell";
+import { IDE_MAIN_MIN } from "../components/app-shell/pane-widths";
 import type { InspectorSpec } from "../components/app-shell/inspector-column";
 import { Rail } from "../components/app-shell/Rail";
 import { TitleNav, WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
