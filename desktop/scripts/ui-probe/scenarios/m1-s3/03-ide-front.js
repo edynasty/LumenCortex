@@ -30,11 +30,12 @@ const files = probe.qa('.ide-tree [role="treeitem"]').map((el) => el.getAttribut
 const centre = probe.text(".command-center");
 const row = probe.titleRow();
 return {
-  key, checked, agentsAway, slowRunning, files, centre, row,
+  key, checked, agentsAway, slowRunning, files, centre, row, spoken: window.__s3.spoken.slice(),
   // The vertical part stays small: a 900pt window nearly fills a 1080p display's visible frame and macOS
   // holds a dragged window's edge at the Dock, so a larger one measures the screen, not the app (a first
   // run on 2026-11-25 moved 59 of 80).
   native: [{ action: "click", x: row.drag.x, y: row.drag.y }, { action: "drag", x: row.drag.x, y: row.drag.y, dx: -140, dy: 20 }],
   pass: checked === "ide" && agentsAway && slowRunning && files.includes("README.md") && files.includes("scratch.txt")
-    && row.height === 40 && row.maxCentreOffset <= 0.5 && row.controlHeights.length === 1 && row.controlHeights[0] === 28 && row.drag.length >= 96,
+    && row.height === 40 && row.maxCentreOffset <= 0.5 && row.controlHeights.length === 1 && row.controlHeights[0] === 28 && row.drag.length >= 96
+    && /IDE/.test(window.__s3.spoken[0] ?? ""),
 };

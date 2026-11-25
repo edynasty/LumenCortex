@@ -25,6 +25,7 @@ const MODE_LABELS: ModeSwitchLabels = {
   agents: labels.modeAgents,
   ide: labels.modeIde,
   pulse: (pulse) => labels.modePulse(pulse.total, Object.entries(pulse.counts).filter(([, n]) => n > 0).map(([kind, n]) => `${n} ${KIND_WORDS[kind as PulseKind]}`).join("，")),
+  views: { agents: labels.modeAgentsView, ide: labels.modeIdeView },
 };
 const agentsWaiting = summarizePulse([
   { id: "s1", kind: "approval", mode: "agents", title: "会话标签迁移" },

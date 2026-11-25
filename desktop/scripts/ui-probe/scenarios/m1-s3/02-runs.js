@@ -23,6 +23,10 @@ window.__s3 = { slow: slow.id, failing: failing.id, starts: 0, tabs: titleTabs()
 const app = window.go.main.App;
 const start = app.TerminalStart;
 app.TerminalStart = (...args) => { window.__s3.starts += 1; return start(...args); };
+// Every text the mode switch's live region takes from here on: a switch made with the keys is spoken.
+const region = probe.q(".lc-window > .toolbar .mode-switch + [role='status']");
+window.__s3.spoken = [];
+new MutationObserver(() => window.__s3.spoken.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
 return {
   slow: slow.id, failing: failing.id, tabs: window.__s3.tabs,
   focusInComposer: document.activeElement === probe.q(".new-thread textarea"),

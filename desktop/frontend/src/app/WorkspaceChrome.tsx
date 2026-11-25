@@ -290,7 +290,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <ModeSwitch
           mode={mode}
           compact={size.narrow}
-          labels={{ group: labels.modeGroup, agents: labels.modeAgents, ide: labels.modeIde, pulse: pulseText }}
+          labels={{ group: labels.modeGroup, agents: labels.modeAgents, ide: labels.modeIde, pulse: pulseText, views: { agents: labels.modeAgentsView, ide: labels.modeIdeView } }}
           shortcuts={{ agents: shortcut("workbench.mode.agents"), ide: shortcut("workbench.mode.ide") }}
           keyshortcuts={{ agents: "Control+Meta+1", ide: "Control+Meta+2" }}
           pulse={{ agents: agentsPulse }}

@@ -26,8 +26,9 @@ const pulseOnSwitch = probe.qa(".mode-switch .mode-pulse").length;
 const attention = probe.qa(".thread-row").filter((el) => (el.getAttribute("aria-label") || "").startsWith("[fail] S3 pulse source")).length;
 return {
   key, draft, focusInComposer, tabs, tabsBefore: window.__s3.tabs, sameTerminal, starts: window.__s3.starts,
-  slow: slow.status, failing: failing.status, pulseOnSwitch, attention,
+  slow: slow.status, failing: failing.status, pulseOnSwitch, attention, spoken: window.__s3.spoken.slice(),
   native: [{ action: "key", key: "2", modifiers: ["ctrl", "cmd"] }],
   pass: draft === "S3 draft that survives the switch" && focusInComposer && JSON.stringify(tabs) === JSON.stringify(window.__s3.tabs)
-    && sameTerminal && window.__s3.starts === 1 && slow.status === "completed" && failing.status === "failed" && pulseOnSwitch === 0,
+    && sameTerminal && window.__s3.starts === 1 && slow.status === "completed" && failing.status === "failed" && pulseOnSwitch === 0
+    && window.__s3.spoken.some((text) => /Agents/.test(text)),
 };

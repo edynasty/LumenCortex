@@ -10,6 +10,7 @@ const labels: ModeSwitchLabels = {
   agents: "Agents",
   ide: "IDE",
   pulse: (pulse) => `${pulse.total} waiting`,
+  views: { agents: "Agents View", ide: "IDE View" },
 };
 
 const waiting = (...ids: string[]): ModePulse | null =>
@@ -89,5 +90,32 @@ describe("ModeSwitch", () => {
     expect(badge()).not.toHaveClass("is-fresh");
     rerender(view(waiting("a2")));
     expect(badge()).not.toHaveClass("is-fresh");
+  });
+
+  it("speaks a switch made elsewhere once, and leaves one made on the switch to the radio", () => {
+    vi.useFakeTimers();
+    const onChange = vi.fn();
+    const outside = document.body.appendChild(document.createElement("button"));
+    const view = (mode: WorkbenchMode) => <ModeSwitch mode={mode} labels={labels} onChange={onChange} />;
+    const { rerender } = render(view("agents"));
+    const region = screen.getByRole("status");
+    // The workspace the window opens on is not news.
+    expect(region).toHaveTextContent(/^$/);
+    // ⌃⌘2 with the caret in the workspace: the region names the one coming forward.
+    outside.focus();
+    rerender(view("ide"));
+    expect(region).toHaveTextContent(/^IDE View$/);
+    // Back on the switch itself, before that text has cleared: the radio's change of state says it,
+    // and the region empties, so naming the IDE again straight after is still a change of text.
+    screen.getByRole("radio", { name: "Agents" }).focus();
+    rerender(view("agents"));
+    expect(region).toHaveTextContent(/^$/);
+    outside.focus();
+    rerender(view("ide"));
+    expect(region).toHaveTextContent(/^IDE View$/);
+    act(() => vi.advanceTimersByTime(4000));
+    expect(region).toHaveTextContent(/^$/);
+    expect(region.closest('[role="radiogroup"]')).toBeNull();
+    outside.remove();
   });
 });

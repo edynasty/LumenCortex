@@ -39,6 +39,8 @@ test("a switch keeps the Agents composer's draft and focus, and the one terminal
   await composer.fill("Draft that must survive the switch");
   await page.keyboard.press("Control+Meta+2");
   await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+  // Made from the composer, the switch is spoken: the caret lands in the IDE, which does not say so.
+  await expect(page.locator(".lc-window > .toolbar [role='status']")).toHaveText("IDE View");
   await expect(page.getByRole("navigation", { name: "IDE views" })).toBeVisible();
   await expect(composer).toBeHidden();
   // The IDE remembers its own panel state: closed until opened here; then it is the same shell.
@@ -52,6 +54,7 @@ test("a switch keeps the Agents composer's draft and focus, and the one terminal
   await explorer(page).getByRole("treeitem", { name: "README.md", exact: true }).click();
   await page.keyboard.press("Control+Meta+1");
   await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".lc-window > .toolbar [role='status']")).toHaveText("Agents View");
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue("Draft that must survive the switch");
   await expect(page.locator(".xterm")).toHaveAttribute("data-probe", "first-shell");
