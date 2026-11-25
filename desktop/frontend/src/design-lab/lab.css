@@ -1,0 +1,119 @@
+/*
+ * Design lab only (design-lab.html). Page furniture, the drawn traffic lights and guides, the token
+ * overrides that turn the shipped title row into a candidate, and the two candidates LC does not ship.
+ */
+html, body, #root { overflow: auto; }
+.lab { display: flex; flex-direction: column; gap: var(--sp-8); padding: var(--sp-6); min-width: max-content; color: var(--fg); }
+
+.lab-plate { display: flex; flex-direction: column; gap: var(--sp-5); }
+.lab-plate-head h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.lab-plate-head p { max-width: 1100px; margin: var(--sp-1) 0 0; color: var(--fg-2); font-size: var(--text-sm); line-height: var(--leading-read); }
+
+.lab-specimen { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0; }
+.lab-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); max-width: 1100px; color: var(--fg-2); font-size: var(--text-xs); }
+.lab-caption b { color: var(--fg); font-weight: var(--weight-medium); }
+.lab-delta { font-family: var(--font-mono); color: var(--ok); }
+.lab-delta.is-off { color: var(--bad); }
+
+/* A window cut to its title row and the top of the sheet below, on the real window ground. */
+.lab-window {
+  container: window / inline-size;
+  position: relative; overflow: hidden; border-radius: var(--r-lg);
+  background: var(--bg-ground); background-color: var(--bg-window);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+}
+.lab-window .toolbar-lead.lab-lead { padding-left: 80px; }
+.lab-sheet {
+  height: var(--sp-6); margin: 0 var(--pane-gap) 0 var(--sp-2);
+  border-radius: var(--r-pane) var(--r-pane) 0 0; background: var(--surface-content); box-shadow: var(--shadow-pane);
+}
+.lab-sheet.is-tall { height: 88px; }
+.lab-reserve { background: repeating-linear-gradient(135deg, transparent 0 5px, var(--accent-soft) 5px 6px); }
+
+/* The native traffic lights, 12pt discs on a 23pt pitch, where AppKit draws them (LIGHTS). */
+.lab-lights { position: absolute; display: flex; gap: 9px; padding: 1px; pointer-events: none; z-index: 5; }
+.lab-lights i { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
+.lab-lights i:nth-child(1) { background: #ff5f57; }
+.lab-lights i:nth-child(2) { background: #febc2e; }
+.lab-lights i:nth-child(3) { background: #28c840; }
+
+.lab-guide { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed; pointer-events: none; z-index: 6; }
+.lab-guide.is-controls { border-color: var(--accent); }
+.lab-guide.is-lights { border-color: var(--bad); }
+
+/* —— Tab shape candidates: the shipped strip with one token changed —— */
+.lab-tab-pill { --r-md: var(--r-pill); }
+.lab-tab-compact { --r-md: var(--r-sm); }
+
+/* R2 as it shipped at 74b6c44: radius scale 6/8/10/14/18, no reserve, the active tab only a fill. */
+.lab-r2 {
+  --r-lab-r2-tab: 10px; --r-lab-r2-glyph: 6px;
+  --tab-min-w: 96px;
+}
+.lab-r2 .tab { border-radius: var(--r-lab-r2-tab); padding-left: var(--sp-3); }
+.lab-r2 .tab-close { border-radius: var(--r-lab-r2-glyph); }
+.lab-r2 .tab.is-active, .lab-r2 .tab.is-active:hover { background: var(--surface-control); box-shadow: none; }
+.lab-r2 .toolbar-spacer { flex: 1; min-width: 0; }
+
+/* —— Tab states: one tab per strip, a caption under each —— */
+.lab-variant { display: flex; flex-direction: column; gap: var(--sp-3); }
+.lab-states { display: flex; flex-wrap: wrap; gap: var(--sp-4); width: 1100px; padding: var(--sp-3) var(--sp-4); box-sizing: border-box; }
+.lab-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); margin: 0; }
+.lab-state-strip { height: var(--ctl-title); display: flex; }
+.lab-state figcaption { color: var(--fg-3); font-size: var(--text-2xs); }
+
+/* —— Mode candidate A: Devin's dropdown, measured 84×28; menu rows 172×30 —— */
+.lab-dropdown { position: relative; display: inline-flex; flex: none; }
+.lab-dropdown-btn {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: var(--sp-1);
+  width: 84px; height: var(--ctl-title); padding: 0 var(--sp-2) 0 10px; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--fg); font: inherit; font-size: var(--text-sm);
+}
+.lab-dropdown-btn:hover, .lab-dropdown-btn[aria-expanded="true"] { background: var(--state-hover); }
+.lab-dropdown-menu {
+  position: absolute; top: 32px; left: 0; z-index: 20; display: flex; flex-direction: column; width: 180px; padding: var(--sp-1);
+  border-radius: var(--r-float); background: var(--surface-float-solid); box-shadow: var(--shadow-float); font-size: var(--text-sm);
+}
+.lab-dropdown-menu > span { display: flex; align-items: center; gap: var(--sp-2); height: 30px; padding: 0 var(--sp-2); border-radius: var(--r-sm); color: var(--fg); }
+.lab-dropdown-menu > span.is-checked { background: var(--state-hover); }
+.lab-dropdown-gap { width: 14px; }
+
+/* —— Mode candidate B: Carbon's segments, 116×26, accent selection, a 6px static dot —— */
+.lab-carbon {
+  display: inline-flex; flex: none; width: 116px; height: var(--ctl-sm); padding: 2px; box-sizing: border-box;
+  border-radius: var(--r-sm); background: var(--surface-sunken); font-size: var(--text-xs);
+}
+.lab-carbon > span { position: relative; display: inline-flex; flex: 1; align-items: center; justify-content: center; border-radius: var(--r-xs); color: var(--fg-3); }
+.lab-carbon > span.is-on { background: var(--accent); color: var(--fg-on-accent); font-weight: var(--weight-medium); }
+.lab-carbon-dot { position: absolute; top: 3px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+
+/* —— Activity indicator candidates (ActivityLab.tsx) —— */
+.lab-ind { display: inline-flex; flex: none; align-items: center; justify-content: center; }
+.lab-ind > svg { display: block; overflow: visible; }
+.lab-ind.is-turning { animation: lab-turn 1.2s linear infinite; }
+.lab-ind-aperture.is-turning { animation: lab-turn 0.8s steps(8) infinite; }
+@keyframes lab-turn { to { transform: rotate(1turn); } }
+/* The A1 turn as it shipped until LC-D10 (base.css then): a third of a turn at a time, about 50% 55%. */
+.lab-a1 { display: inline-flex; flex: none; }
+.lab-a1 > svg { transform-origin: 50% 55%; transform: rotate(var(--lab-turn)); }
+.lab-a1.is-turning > svg { animation: lab-a1-turn 2.4s var(--ease-standard) infinite; }
+@keyframes lab-a1-turn { 0%, 30% { transform: rotate(0); } 50%, 63% { transform: rotate(120deg); } 83%, 100% { transform: rotate(240deg); } }
+/* The three dots LoadingState showed until LC-D10. */
+.lab-dots { display: inline-flex; align-items: center; gap: 3px; color: var(--fg-3); }
+.lab-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .6; }
+
+.lab-activity-matrix { display: grid; grid-template-columns: 300px repeat(5, 64px) auto; align-items: center; row-gap: var(--sp-3); column-gap: var(--sp-2); }
+.lab-activity-row { display: contents; }
+.lab-activity-col { color: var(--fg-3); font-size: var(--text-2xs); font-family: var(--font-mono); }
+.lab-activity-name { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-xs); }
+.lab-activity-name small { color: var(--fg-3); font-size: var(--text-2xs); }
+.lab-activity-cell { display: flex; align-items: center; height: 52px; }
+.lab-activity-phases { display: flex; align-items: center; gap: var(--sp-3); }
+
+.lab-activity-contexts { display: flex; flex-direction: column; gap: var(--sp-4); }
+.lab-activity-context { display: grid; grid-template-columns: 120px auto auto; align-items: start; gap: var(--sp-3); margin: 0; }
+.lab-activity-context figcaption { padding-top: var(--sp-3); font-size: var(--text-xs); }
+.lab-activity-context .lab-states { flex-wrap: nowrap; width: auto; }
+.lab-activity-rows { display: flex; flex-direction: column; gap: 2px; width: 300px; padding: var(--sp-2); box-sizing: border-box; }
+.lab-activity-inline { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-2) 8px 0; }
+.lab-activity-load { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--fg-2); font-size: var(--text-sm); }
