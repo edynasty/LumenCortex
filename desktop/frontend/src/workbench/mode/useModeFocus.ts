@@ -39,7 +39,11 @@ export function useModeFocus(mode: WorkbenchMode): void {
       || active.closest("[hidden]") !== null;
     if (!stranded) return;
     const remembered = last.current[mode];
-    if (remembered?.isConnected && remembered.closest(`[data-mode-view="${mode}"]`)) {
+    // Only a place still on screen: a folded side bar (AppShell marks its slot aria-hidden) keeps its
+    // elements focusable through the fold's transition, and focus there would be lost a moment later.
+    const shown = remembered?.isConnected && remembered.closest(`[data-mode-view="${mode}"]`)
+      && !remembered.closest('[aria-hidden="true"], [hidden], [inert]');
+    if (remembered && shown) {
       remembered.focus({ preventScroll: true });
       if (document.activeElement === remembered) return;
     }
