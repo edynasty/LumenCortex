@@ -165,7 +165,7 @@ func TestResponseToProtocol(t *testing.T) {
 	if out.FinishReason != "tool_calls" {
 		t.Fatalf("finish=%q", out.FinishReason)
 	}
-	if out.Usage.PromptTokens != 11 || out.Usage.CompletionTokens != 7 || out.Usage.TotalTokens != 18 {
+	if out.Usage.PromptTokens != 19 || out.Usage.CompletionTokens != 7 || out.Usage.TotalTokens != 26 {
 		t.Fatalf("usage=%+v", out.Usage)
 	}
 	if out.Echo.IsZero() || out.Echo.Kind() != echoThinking {

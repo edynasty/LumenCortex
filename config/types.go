@@ -508,6 +508,7 @@ func (s ProviderSettings) MarshalJSON() ([]byte, error) {
 type Model struct {
 	Name        string      `json:"name,omitempty"`
 	ModelID     string      `json:"modelID,omitempty"`
+	PromptCache string      `json:"promptCache,omitempty"`
 	Limit       *Limit      `json:"limit,omitempty"`
 	Reasoning   *Reasoning  `json:"reasoning,omitempty"`
 	ToolCalling *bool       `json:"toolCalling,omitempty"`
@@ -548,11 +549,13 @@ func ValidPresentation(v string) bool {
 }
 
 // Cost is a model's list price in US dollars per million tokens (ADR-0019 §6). It prices a run's
-// usage at list price: provider cache discounts are not modelled. A model with none has an unknown
-// cost.
+// usage at configured rates, not an actual bill. Optional cache tariffs apply
+// to this model/endpoint and its configured retention policy.
 type Cost struct {
-	Input  float64 `json:"input"`
-	Output float64 `json:"output"`
+	Input      float64  `json:"input"`
+	Output     float64  `json:"output"`
+	CacheRead  *float64 `json:"cacheRead,omitempty"`
+	CacheWrite *float64 `json:"cacheWrite,omitempty"`
 }
 
 // Limit holds the token limits used by the context window builder.

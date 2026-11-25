@@ -24,6 +24,8 @@ type ResolvedModel struct {
 	ModelName    string
 	// ModelID is the upstream id sent in the request's model field.
 	ModelID string
+	// PromptCache is the explicit per-model cache policy, if configured.
+	PromptCache string
 	// Package is the provider's wire protocol, normalized (NormalizePackage): it selects the
 	// adapter the provider package dispatcher builds.
 	Package  string
@@ -197,10 +199,14 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	if err != nil {
 		return ResolvedModel{}, err
 	}
+	if m.PromptCache != "" && m.PromptCache != "off" && prov.Package != PackageAnthropicMessages {
+		return ResolvedModel{}, fmt.Errorf("%w: model %s configures promptCache for non-Anthropic provider package %q",
+			ErrInvalidConfig, ref, prov.Package)
+	}
 
 	out := ResolvedModel{
 		Ref: ref, ProviderID: pid, ProviderName: prov.Name,
-		ModelKey: key, ModelName: orDefault(m.Name, key), ModelID: orDefault(m.ModelID, key),
+		ModelKey: key, ModelName: orDefault(m.Name, key), ModelID: orDefault(m.ModelID, key), PromptCache: m.PromptCache,
 		Context: DefaultContext, Output: DefaultOutput,
 		ReasoningFormat: defaultReasoningFormat(prov.Package), ToolCalling: true,
 		InputModalities: []string{"text"},
@@ -239,10 +245,7 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	if m.Modalities != nil && len(m.Modalities.Input) > 0 {
 		out.InputModalities = slices.Clone(m.Modalities.Input)
 	}
-	if m.Cost != nil {
-		c := *m.Cost
-		out.Cost = &c
-	}
+	out.Cost = m.Cost.clone()
 	if m.Profile != nil {
 		profile := *m.Profile
 		if profile.Budget != nil {

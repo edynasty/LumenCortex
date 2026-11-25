@@ -30,6 +30,9 @@ func TestProviderReviewerKeepsUsageOnRejectedResponse(t *testing.T) {
 			if result.Model != string(ref) || result.RequestID == "" || result.Usage.TotalTokens != 30 || result.Usage.PromptTokens != 23 {
 				t.Fatalf("lost admitted request evidence: %+v", result)
 			}
+			if result.CostKnown || result.CostUSD != 0 {
+				t.Fatalf("failed/unpriced review cost was treated as known: %+v", result)
+			}
 		})
 	}
 }

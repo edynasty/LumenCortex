@@ -11,11 +11,9 @@ import (
 // ErrBudgetExhausted is the error of a run its budget stopped (ADR-0019 §6).
 var ErrBudgetExhausted = errors.New("run budget exhausted")
 
-// Spend is what one run used against its budget (ADR-0019 §6). Tokens and dollars are split by how
-// they are known: Known from the provider's usage; Estimated from the request's own token estimate
-// when a response carried no usage or a request failed after it was sent (its billing is not
-// reported); dollars of a request to a model with no configured price are not added anywhere and the
-// request is counted in UnknownCostRequests, so an unknown cost is never shown as zero.
+// Spend is what one run used against its budget (ADR-0019 §6). Known tokens come from provider
+// usage; estimates fill missing or incomplete usage. Exact and estimated prices are reported
+// separately, while unpriced requests are counted in UnknownCostRequests.
 type Spend struct {
 	ToolCalls           int     `json:"toolCalls"`
 	ModelRequests       int     `json:"modelRequests"`
@@ -65,7 +63,11 @@ func (s *Spend) admitRequest(b config.Budget, m Model, input int) *ExitCause {
 			return budgetExit(KindBudgetCost, "model %s has no configured cost, so the run's cost limit of $%.4f cannot admit it; set the model's cost or remove the limit",
 				m.Ref, b.CostLimitUSD)
 		}
-		next := float64(input) * m.Price.Input / 1e6
+		if s.UnknownCostRequests > 0 {
+			return budgetExit(KindBudgetCost, "the run has %d request(s) with unknown cost, so its cost limit of $%.4f cannot admit another request",
+				s.UnknownCostRequests, b.CostLimitUSD)
+		}
+		next := float64(input) * m.Price.MaxInputRate() / 1e6
 		if s.cost()+next > b.CostLimitUSD {
 			return budgetExit(KindBudgetCost, "the run cost $%.4f ($%.4f known, $%.4f estimated) and the next request's input costs about $%.4f; the limit is $%.4f",
 				s.cost(), s.KnownCostUSD, s.EstimatedCostUSD, next, b.CostLimitUSD)
@@ -74,40 +76,44 @@ func (s *Spend) admitRequest(b config.Budget, m Model, input int) *ExitCause {
 	return nil
 }
 
-// record settles one sent request to m. usage is the provider's (zero for a failed request or a
-// response that reported none); input and output are the request's and the reply's estimated tokens,
-// used only when usage is missing.
+// record settles one sent request to m. input and output fill missing or incomplete usage.
 func (s *Spend) record(m Model, usage protocol.Usage, input, output int) {
 	s.ModelRequests++
-	in, out := usage.PromptTokens, usage.CompletionTokens
-	known := in > 0 || out > 0 || usage.TotalTokens > 0
-	if known {
-		total := usage.TotalTokens
-		if total < in+out {
-			total = in + out
-		}
-		s.KnownTokens += total
-		if in+out == 0 {
-			// Only a total was reported: price all of it at the higher of the two rates.
-			in = total
-			if m.Price != nil && m.Price.Output > m.Price.Input {
-				in, out = 0, total
-			}
-		}
-	} else {
-		in, out = int64(input), int64(output)
-		s.EstimatedTokens += in + out
-	}
+	s.recordTokens(usage, input, output)
 	if m.Price == nil {
 		s.UnknownCostRequests++
 		return
 	}
-	cost := float64(in)*m.Price.Input/1e6 + float64(out)*m.Price.Output/1e6
-	if known {
+	cost, exact := m.Price.PriceUsage(usage, input, output)
+	if exact {
 		s.KnownCostUSD += cost
 	} else {
 		s.EstimatedCostUSD += cost
 	}
+	if b := usage.InputUsage; b != nil &&
+		((b.Read.Tokens > 0 && m.Price.CacheRead == nil) ||
+			(b.Write.Tokens > 0 && m.Price.CacheWrite == nil)) {
+		s.UnknownCostRequests++
+	}
+}
+
+func (s *Spend) recordTokens(usage protocol.Usage, input, output int) int64 {
+	in, out := usage.PromptTokens, usage.CompletionTokens
+	reported := max(usage.TotalTokens, in+out)
+	s.KnownTokens += reported
+	if usage.InputUsage == nil {
+		if reported == 0 {
+			s.EstimatedTokens += max(int64(0), int64(input)) + max(int64(0), int64(output))
+		}
+	} else if usage.InputUsage.ReportedTotals == 0 {
+		if usage.InputUsage.CompleteInputs == 0 {
+			s.EstimatedTokens += max(int64(0), int64(input)-in)
+		}
+		if usage.InputUsage.CompleteOutputs == 0 {
+			s.EstimatedTokens += max(int64(0), int64(output)-out)
+		}
+	}
+	return reported
 }
 
 // warn reports, once per run, whether the cost warning is due: known and estimated cost reached it, or

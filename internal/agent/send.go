@@ -1003,6 +1003,9 @@ func (l *Loop) send(
 			MaxTokens: maxTokens, ReasoningEffort: string(sent),
 			Echo: proj.Echo,
 		}
+		req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
+			(opts.Budget.CostLimitUSD > 0 &&
+				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
 		// Every attempt (failover and capacity retries included) is a new request the budget admits
 		// before its envelope exists (ADR-0019 §6).
 		if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
@@ -1038,7 +1041,7 @@ func (l *Loop) send(
 			l.Health.Success(cand.Ref)
 			l.emit("llm.complete", sessionID, map[string]any{
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
-				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i,
+				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 			})
 			if down.failures > 0 {
 				l.emit("provider.recovered", sessionID, map[string]any{
@@ -1061,6 +1064,27 @@ func (l *Loop) send(
 		if class == protocol.ClassCancelled {
 			cause := exitFor(class, ctx.Err())
 			return attempt{}, &cause
+		}
+		var providerErr *protocol.ProviderError
+		if class == protocol.ClassBadRequest && !req.DisablePromptCache &&
+			errors.As(err, &providerErr) && providerErr.Status == 400 &&
+			providerErr.Reason == protocol.ReasonCacheUnsupported {
+			start := down.start
+			if start.IsZero() {
+				start = started
+			}
+			deadline, _ := ctx.Deadline()
+			if ctx.Err() == nil && opts.Recovery.stopFor(i, 0, start, time.Now(), deadline, down.retries) == "" {
+				if r.cacheUnsupported == nil {
+					r.cacheUnsupported = make(map[config.ModelRef]bool)
+				}
+				r.cacheUnsupported[cand.Ref] = true
+				pendingRetry = true
+				l.emit("provider.cache_fallback", sessionID, map[string]any{
+					"step": step, "modelRef": cand.Ref, "candidateIndex": i,
+				})
+				continue
+			}
 		}
 		if class == protocol.ClassAvailability {
 			l.Health.Fail(cand.Ref, retryAfter(err))

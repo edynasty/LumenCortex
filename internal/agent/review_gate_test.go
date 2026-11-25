@@ -11,13 +11,15 @@ import (
 )
 
 type resultReviewer struct {
-	result verify.ReviewResult
-	err    error
-	calls  int
+	result  verify.ReviewResult
+	err     error
+	calls   int
+	request verify.ReviewRequest
 }
 
-func (r *resultReviewer) Review(context.Context, verify.ReviewRequest) (verify.ReviewResult, error) {
+func (r *resultReviewer) Review(_ context.Context, req verify.ReviewRequest) (verify.ReviewResult, error) {
 	r.calls++
+	r.request = req
 	return r.result, r.err
 }
 

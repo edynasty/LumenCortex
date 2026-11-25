@@ -99,6 +99,8 @@ type run struct {
 	mutated bool
 	// spend is what the run used against opts.Budget (ADR-0019 §6).
 	spend *Spend
+	// cacheUnsupported is this run's per-model opt-out after a marked request is rejected.
+	cacheUnsupported map[config.ModelRef]bool
 	// reviewed: the single independent review of this run already ran.
 	reviewed bool
 	// attempts are this run's repair attempts. The durable record keeps them as history, but the
@@ -1170,13 +1172,7 @@ func containsTool(specs []protocol.ToolSpec, name string) bool {
 }
 
 func addUsage(total *protocol.Usage, value protocol.Usage) {
-	total.PromptTokens += value.PromptTokens
-	total.CompletionTokens += value.CompletionTokens
-	if value.TotalTokens > 0 {
-		total.TotalTokens += value.TotalTokens
-	} else {
-		total.TotalTokens += value.PromptTokens + value.CompletionTokens
-	}
+	total.AccumulateTokens(value)
 }
 
 func filterDeniedTools(specs []protocol.ToolSpec, deny []string) []protocol.ToolSpec {

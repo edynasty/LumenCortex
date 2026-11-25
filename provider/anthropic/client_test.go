@@ -168,7 +168,7 @@ func TestStreamingAssembly(t *testing.T) {
 	if response.FinishReason != "tool_calls" {
 		t.Fatalf("finish=%q", response.FinishReason)
 	}
-	if response.Usage.PromptTokens != 25 || response.Usage.CompletionTokens != 13 || response.Usage.TotalTokens != 38 {
+	if response.Usage.PromptTokens != 29 || response.Usage.CompletionTokens != 13 || response.Usage.TotalTokens != 42 {
 		t.Fatalf("usage=%+v", response.Usage)
 	}
 	if response.Echo.Kind() != echoThinking {

@@ -82,7 +82,8 @@ func TestClassifyWithJudge(t *testing.T) {
 	if err != nil || level != config.EffortHigh || source != AutoSourceJudge || fallback != "" {
 		t.Fatalf("level=%q source=%q fallback=%q err=%v", level, source, fallback, err)
 	}
-	if len(p.last.Tools) != 0 || len(p.last.Messages) != 2 || p.last.ReasoningEffort != "none" {
+	if len(p.last.Tools) != 0 || len(p.last.Messages) != 2 || p.last.ReasoningEffort != "none" ||
+		!p.last.DisablePromptCache {
 		t.Fatalf("judge request = %+v", p.last)
 	}
 	if p.last.Temperature == nil || *p.last.Temperature != 0 {

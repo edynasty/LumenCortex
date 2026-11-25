@@ -269,6 +269,9 @@ func mergeModel(base, ws Model) Model {
 	if ws.ModelID != "" {
 		out.ModelID = ws.ModelID
 	}
+	if ws.PromptCache != "" {
+		out.PromptCache = ws.PromptCache
+	}
 	if ws.Limit != nil {
 		l := Limit{}
 		if out.Limit != nil {
@@ -306,8 +309,7 @@ func mergeModel(base, ws Model) Model {
 		out.Modalities = &Modalities{Input: slices.Clone(ws.Modalities.Input)}
 	}
 	if ws.Cost != nil {
-		c := *ws.Cost
-		out.Cost = &c
+		out.Cost = ws.Cost.clone()
 	}
 	if ws.Profile != nil {
 		p := *ws.Profile
@@ -432,10 +434,7 @@ func cloneModel(m Model) Model {
 	if m.Modalities != nil {
 		out.Modalities = &Modalities{Input: slices.Clone(m.Modalities.Input)}
 	}
-	if m.Cost != nil {
-		c := *m.Cost
-		out.Cost = &c
-	}
+	out.Cost = m.Cost.clone()
 	if m.Profile != nil {
 		p := *m.Profile
 		if m.Profile.Budget != nil {
