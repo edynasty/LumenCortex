@@ -4,6 +4,7 @@ import type {
   CheckResult,
   ChecksInfo,
   Health,
+  LSPServerStatus,
   LSPStatus,
   Message,
   ConfigState,
@@ -423,6 +424,43 @@ export const lspStatus: LSPStatus = {
   pendingRequests: 0,
   diagnostics: 2,
 };
+
+// Core's built-in catalogue as a workspace sees it: one server woken by the agent, the rest not started
+// or without their command on PATH.
+export const lspServers: LSPServerStatus[] = [
+  {
+    language: "go",
+    name: "gopls",
+    command: "gopls",
+    root: workspace,
+    state: "stopped",
+  },
+  {
+    language: "typescript",
+    name: "typescript-language-server",
+    command: "typescript-language-server",
+    root: workspace,
+    state: "idle",
+    pid: 42117,
+    startedAt: "2026-10-21T08:12:04.000Z",
+    lastUsedAt: "2026-10-21T08:40:31.000Z",
+  },
+  {
+    language: "python",
+    name: "pyright",
+    command: "pyright-langserver",
+    root: workspace,
+    state: "unavailable",
+    lastError: "server command not found: pyright-langserver",
+  },
+  {
+    language: "rust",
+    name: "rust-analyzer",
+    command: "rust-analyzer",
+    root: workspace,
+    state: "stopped",
+  },
+];
 
 export const subagents: SubagentNode[] = [{
   sessionId: "subagent-1",

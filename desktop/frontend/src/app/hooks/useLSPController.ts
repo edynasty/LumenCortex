@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
 import { splitCommandArgs } from "../../lib/command-line";
-import type { LSPDiagnostic, LSPStatus } from "../../types";
-
-const stoppedStatus = (): LSPStatus => ({
-  running: false,
-  pendingRequests: 0,
-  diagnostics: 0,
-});
+import { lspServerLive, noLSPStatus, type LSPWorkspaceStatus } from "../../lib/lsp-status";
+import type { LSPDiagnostic } from "../../types";
 
 type Options = {
   workspace: string;
@@ -27,7 +22,7 @@ export function useLSPController({
   const [command, setCommand] = useState(() => localStorage.getItem("lcx-lsp-command") || "gopls");
   const [args, setArgs] = useState(() => localStorage.getItem("lcx-lsp-args") || "");
   const [language, setLanguage] = useState(() => localStorage.getItem("lcx-lsp-language") || "go");
-  const [status, setStatus] = useState<LSPStatus>(stoppedStatus);
+  const [status, setStatus] = useState<LSPWorkspaceStatus>(noLSPStatus);
   const [diagnosticPath, setDiagnosticPath] = useState("");
   const [diagnostics, setDiagnostics] = useState<LSPDiagnostic[]>([]);
 
@@ -39,13 +34,14 @@ export function useLSPController({
 
   const refreshStatus = useCallback(async () => {
     if (!workspace) {
-      setStatus(stoppedStatus());
+      setStatus(noLSPStatus());
       return;
     }
     try {
-      setStatus(await bridge.lspStatus(selectedSessionId || ""));
-    } catch {
-      setStatus(stoppedStatus());
+      setStatus({ servers: await bridge.lspStatus(selectedSessionId || ""), error: "" });
+    } catch (err) {
+      // A failed read is shown as such, not as a workspace without servers.
+      setStatus({ servers: [], error: String(err) });
     }
   }, [selectedSessionId, workspace]);
 
@@ -59,19 +55,20 @@ export function useLSPController({
     setBusy(true);
     setError("");
     try {
-      const next = await bridge.startLSP(selectedSessionId || "", {
+      await bridge.startLSP(selectedSessionId || "", {
         name: command.trim(),
         command: command.trim(),
         args: splitCommandArgs(args),
         languageId: language.trim() || undefined,
       });
-      setStatus(next);
+      // Core answers with the started server alone; the panel shows every server of the workspace.
+      await refreshStatus();
     } catch (err) {
       setError(String(err));
     } finally {
       setBusy(false);
     }
-  }, [args, busy, command, language, selectedSessionId, setBusy, setError, workspace]);
+  }, [args, busy, command, language, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
   const stop = useCallback(async () => {
     if (!workspace || busy) return;
@@ -87,8 +84,12 @@ export function useLSPController({
     }
   }, [busy, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
+  // A host's diagnostics request starts the file's server on demand, so no server needs a process
+  // first. A workspace whose catalogue lists none has nothing that could serve the file.
+  const hasServers = status.servers.length > 0;
+
   const refreshDiagnostics = useCallback(async () => {
-    if (!workspace || !status.running || !diagnosticPath.trim() || busy) return;
+    if (!workspace || !hasServers || !diagnosticPath.trim() || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -100,7 +101,7 @@ export function useLSPController({
     } finally {
       setBusy(false);
     }
-  }, [busy, diagnosticPath, refreshStatus, selectedSessionId, setBusy, setError, status.running, workspace]);
+  }, [busy, diagnosticPath, hasServers, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
   return {
     command,

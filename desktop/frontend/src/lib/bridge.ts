@@ -11,6 +11,7 @@ import type {
   GitStatus,
   LSPConfig,
   LSPDiagnostic,
+  LSPServerStatus,
   LSPStatus,
   MCPAgentTool,
   MCPConfig,
@@ -147,7 +148,7 @@ export type AppAPI = {
   RunShell(sessionId: string, command: string): Promise<ShellResult>;
   StartLSP(sessionId: string, config: LSPConfig): Promise<LSPStatus>;
   StopLSP(sessionId: string): Promise<void>;
-  GetLSPStatus(sessionId: string): Promise<LSPStatus>;
+  GetLSPStatus(sessionId: string): Promise<LSPServerStatus[]>;
   GetLSPDiagnostics(sessionId: string, path: string): Promise<LSPDiagnostic[]>;
   GetMCPConfigs(): Promise<MCPConfig[]>;
   GetMCPConfigsScope(scope: MCPConfigScope): Promise<MCPConfig[]>;

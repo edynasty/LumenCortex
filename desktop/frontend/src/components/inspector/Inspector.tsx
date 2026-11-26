@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
-import type { LSPDiagnostic, LSPStatus, RuntimeEvent, SubagentNode } from "../../types";
+import type { LSPWorkspaceStatus } from "../../lib/lsp-status";
+import type { LSPDiagnostic, RuntimeEvent, SubagentNode } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
@@ -20,7 +21,7 @@ type Props = {
   lspCommand: string;
   lspArgs: string;
   lspLanguage: string;
-  lspStatus: LSPStatus;
+  lspStatus: LSPWorkspaceStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
   subagents: SubagentNode[];

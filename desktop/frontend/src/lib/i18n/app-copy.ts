@@ -775,12 +775,23 @@ export const copy = {
     lspArgs: "参数",
     lspLanguage: "Language ID",
     lspStart: "启动 LSP",
-    lspStop: "停止 LSP",
+    lspStop: "停止全部服务器",
     lspRunning: "运行中",
     lspStopped: "未运行",
     lspPid: "PID",
     lspPending: "请求中",
-    lspDiagnostics: "诊断",
+    lspNoServers: "这个工作区没有语言服务器：在下方填写命令启动一个，或在全局 lumencortex.json 的 lsp.servers 中配置。",
+    lspServerStarted: "启动时间",
+    lspLastUsed: "最近使用",
+    lspStateLabel: (state: string) => {
+      switch (state) {
+        case "running": return "处理中";
+        case "idle": return "空闲";
+        case "stopped": return "未启动";
+        case "unavailable": return "不可用";
+        default: return state;
+      }
+    },
     lspLastError: "最近错误",
     lspDiagnosticPath: "诊断文件",
     lspDiagnosticRefresh: "刷新诊断",
@@ -1990,12 +2001,23 @@ export const copy = {
     lspArgs: "Arguments",
     lspLanguage: "Language ID",
     lspStart: "Start LSP",
-    lspStop: "Stop LSP",
+    lspStop: "Stop all servers",
     lspRunning: "Running",
     lspStopped: "Stopped",
     lspPid: "PID",
     lspPending: "Pending",
-    lspDiagnostics: "Diagnostics",
+    lspNoServers: "No language servers for this workspace: start one below, or configure lsp.servers in the global lumencortex.json.",
+    lspServerStarted: "Started",
+    lspLastUsed: "Last used",
+    lspStateLabel: (state: string) => {
+      switch (state) {
+        case "running": return "Busy";
+        case "idle": return "Idle";
+        case "stopped": return "Not started";
+        case "unavailable": return "Unavailable";
+        default: return state;
+      }
+    },
     lspLastError: "Last error",
     lspDiagnosticPath: "Diagnostic file",
     lspDiagnosticRefresh: "Refresh diagnostics",

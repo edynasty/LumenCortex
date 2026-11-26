@@ -428,7 +428,7 @@ func (a *App) StopLSP(sessionID string) error {
 	return a.backend.StopLSP(context.Background(), sessionID)
 }
 
-func (a *App) GetLSPStatus(sessionID string) (backend.LSPStatus, error) {
+func (a *App) GetLSPStatus(sessionID string) ([]backend.LSPServerStatus, error) {
 	return a.backend.LSPStatus(context.Background(), sessionID)
 }
 

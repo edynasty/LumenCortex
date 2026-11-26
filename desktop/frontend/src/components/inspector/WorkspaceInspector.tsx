@@ -1,9 +1,9 @@
 import { lazy, type FormEvent } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { LSPWorkspaceStatus } from "../../lib/lsp-status";
 import type {
   Health,
   LSPDiagnostic,
-  LSPStatus,
   RuntimeEvent,
   SessionCheckpoint,
   SubagentNode,
@@ -33,7 +33,7 @@ type Props = {
   lspCommand: string;
   lspArgs: string;
   lspLanguage: string;
-  lspStatus: LSPStatus;
+  lspStatus: LSPWorkspaceStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
   subagents: SubagentNode[];

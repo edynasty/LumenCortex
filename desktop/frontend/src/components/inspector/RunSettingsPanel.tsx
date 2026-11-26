@@ -1,5 +1,6 @@
 import type { ChangeEvent, FormEvent } from "react";
-import type { LSPDiagnostic, LSPStatus, RuntimeEvent, SubagentNode } from "../../types";
+import type { LSPWorkspaceStatus } from "../../lib/lsp-status";
+import type { LSPDiagnostic, RuntimeEvent, SubagentNode } from "../../types";
 import { DesktopSelect, type SelectOption } from "../primitives/Select";
 import { LSPSettingsPanel } from "./LSPSettingsPanel";
 import { MilestoneList } from "./MilestoneList";
@@ -52,11 +53,11 @@ export type RunSettingsLabels = Pick<
   | "lspLanguage"
   | "lspStart"
   | "lspStop"
-  | "lspRunning"
-  | "lspStopped"
+  | "lspNoServers"
+  | "lspStateLabel"
   | "lspPid"
-  | "lspPending"
-  | "lspDiagnostics"
+  | "lspServerStarted"
+  | "lspLastUsed"
   | "lspDiagnosticPath"
   | "lspDiagnosticRefresh"
   | "lspNoDiagnostics"
@@ -91,7 +92,7 @@ type Props = {
   lspCommand: string;
   lspArgs: string;
   lspLanguage: string;
-  lspStatus: LSPStatus;
+  lspStatus: LSPWorkspaceStatus;
   lspDiagnosticPath: string;
   lspDiagnostics: LSPDiagnostic[];
   subagents: SubagentNode[];

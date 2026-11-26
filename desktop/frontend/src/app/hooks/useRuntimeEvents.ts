@@ -33,9 +33,10 @@ export function useRuntimeEvents({
       bridge.state().then(setWorkspaceState).catch(() => undefined);
     }
 
+    // Core reports each server's lifecycle (started, ready, idle_stop, crashed, evicted, unavailable,
+    // stopped) for the whole workspace; any of them changes a listed server's state.
     if (
-      event.type === "lsp.started" ||
-      event.type === "lsp.stopped" ||
+      event.type.startsWith("lsp.") ||
       (event.type === "tool.end" && event.sessionId === selectedSessionId)
     ) {
       void refreshLSPStatus();

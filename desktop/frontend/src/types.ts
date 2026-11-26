@@ -111,6 +111,7 @@ export type LSPConfig = {
   workspace?: string;
 };
 
+// LSPStatus is the one server a host's explicit start (StartLSP) reports.
 export type LSPStatus = {
   running: boolean;
   name?: string;
@@ -118,6 +119,22 @@ export type LSPStatus = {
   pid?: number;
   pendingRequests: number;
   diagnostics: number;
+  lastError?: string;
+};
+
+// LSPServerStatus is one language server of the workspace's catalogue (GetLSPStatus lists them all).
+// Core starts a server on demand, so a listed server reads "stopped" until an lsp_* call or a start
+// wakes it; "idle" is a live process with no request in flight, "running" one handling a request,
+// "unavailable" one whose command is not on PATH. Timestamps are RFC 3339 strings.
+export type LSPServerStatus = {
+  language: string;
+  name?: string;
+  command?: string;
+  root: string;
+  state: string;
+  pid?: number;
+  startedAt?: string;
+  lastUsedAt?: string;
   lastError?: string;
 };
 

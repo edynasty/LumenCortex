@@ -1,6 +1,7 @@
 import type { ChangeEvent } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { LSPDiagnostic, LSPStatus } from "../../types";
+import { lspServerLive, type LSPWorkspaceStatus } from "../../lib/lsp-status";
+import type { LSPDiagnostic } from "../../types";
 import { InspectorSection } from "./Section";
 
 export type LSPSettingsLabels = Pick<
@@ -11,11 +12,11 @@ export type LSPSettingsLabels = Pick<
   | "lspLanguage"
   | "lspStart"
   | "lspStop"
-  | "lspRunning"
-  | "lspStopped"
+  | "lspNoServers"
+  | "lspStateLabel"
   | "lspPid"
-  | "lspPending"
-  | "lspDiagnostics"
+  | "lspServerStarted"
+  | "lspLastUsed"
   | "lspDiagnosticPath"
   | "lspDiagnosticRefresh"
   | "lspNoDiagnostics"
@@ -30,7 +31,7 @@ type Props = {
   command: string;
   args: string;
   language: string;
-  status: LSPStatus;
+  status: LSPWorkspaceStatus;
   diagnosticPath: string;
   diagnostics: LSPDiagnostic[];
   busy: boolean;
@@ -44,6 +45,18 @@ type Props = {
   onStart: () => void;
   onStop: () => void;
 };
+
+// A server's time as a clock reading, the full date and time on hover; a time Core did not report
+// (a server that has no process) reads as "—".
+function LSPTime({ value }: { value?: string }) {
+  const time = value ? new Date(value) : null;
+  if (!time || Number.isNaN(time.getTime())) return <dd>—</dd>;
+  return (
+    <dd title={time.toLocaleString()}>
+      {new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(time)}
+    </dd>
+  );
+}
 
 export function LSPSettingsPanel({
   command,
@@ -63,22 +76,48 @@ export function LSPSettingsPanel({
   onStart,
   onStop,
 }: Props) {
+  // Core lists every server of the workspace. Stopping needs one with a process; a file's diagnostics
+  // only need a listed server, since the request starts that file's server on demand.
+  const hasLiveServer = status.servers.some(lspServerLive);
+  const hasServers = status.servers.length > 0;
   return (
-    <InspectorSection
-      title={labels.lsp}
-      action={
-        <span className={`lsp-status ${status.running ? "running" : "stopped"}`}>
-          {status.running ? labels.lspRunning : labels.lspStopped}
-        </span>
-      }
-    >
+    <InspectorSection title={labels.lsp}>
+      <div className="lsp-server-list">
+        {status.error ? (
+          <p className="lsp-error"><strong>{labels.lspLastError}</strong> {status.error}</p>
+        ) : status.servers.length === 0 ? (
+          <p className="lsp-empty">{labels.lspNoServers}</p>
+        ) : status.servers.map((server) => {
+          const live = lspServerLive(server);
+          return (
+            <div className="lsp-server" key={`${server.language}:${server.root}`}>
+              <div className="lsp-server-head">
+                <strong title={server.command}>{server.name || server.language}</strong>
+                {server.name && server.name !== server.language ? <code className="mono">{server.language}</code> : null}
+                <span className={`lsp-status ${live ? "running" : "stopped"}`}>{labels.lspStateLabel(server.state)}</span>
+              </div>
+              {live ? (
+                <dl className="lsp-stats">
+                  <div><dt>{labels.lspPid}</dt><dd>{server.pid || "—"}</dd></div>
+                  <div><dt>{labels.lspServerStarted}</dt><LSPTime value={server.startedAt} /></div>
+                  <div><dt>{labels.lspLastUsed}</dt><LSPTime value={server.lastUsedAt} /></div>
+                </dl>
+              ) : null}
+              {server.lastError ? (
+                <p className="lsp-error"><strong>{labels.lspLastError}</strong> {server.lastError}</p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
       <label className="field">
         <span className="field-label">{labels.lspCommand}</span>
         <input
           className="input mono"
           value={command}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onCommandChange(event.target.value)}
-          disabled={status.running}
+          disabled={busy}
         />
       </label>
 
@@ -88,7 +127,7 @@ export function LSPSettingsPanel({
           className="input mono"
           value={args}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onArgsChange(event.target.value)}
-          disabled={status.running}
+          disabled={busy}
         />
       </label>
 
@@ -98,15 +137,28 @@ export function LSPSettingsPanel({
           className="input mono"
           value={language}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onLanguageChange(event.target.value)}
-          disabled={status.running}
+          disabled={busy}
         />
       </label>
 
-      <dl className="lsp-stats">
-        <div><dt>{labels.lspPid}</dt><dd>{status.pid || "—"}</dd></div>
-        <div><dt>{labels.lspPending}</dt><dd>{status.pendingRequests ?? 0}</dd></div>
-        <div><dt>{labels.lspDiagnostics}</dt><dd>{status.diagnostics ?? 0}</dd></div>
-      </dl>
+      <div className="lsp-actions">
+        <button
+          className="btn btn-sm btn-secondary"
+          type="button"
+          disabled={busy || !workspaceOpen || !command.trim()}
+          onClick={onStart}
+        >
+          {labels.lspStart}
+        </button>
+        <button
+          className="btn btn-sm btn-secondary"
+          type="button"
+          disabled={busy || !workspaceOpen || !hasLiveServer}
+          onClick={onStop}
+        >
+          {labels.lspStop}
+        </button>
+      </div>
 
       <label className="field">
         <span className="field-label">{labels.lspDiagnosticPath}</span>
@@ -115,14 +167,14 @@ export function LSPSettingsPanel({
           value={diagnosticPath}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onDiagnosticPathChange(event.target.value)}
           placeholder="frontend/src/App.tsx"
-          disabled={!status.running}
+          disabled={!workspaceOpen || !hasServers}
         />
       </label>
 
       <button
         className="btn btn-sm btn-secondary"
         type="button"
-        disabled={busy || !status.running || !diagnosticPath.trim()}
+        disabled={busy || !workspaceOpen || !hasServers || !diagnosticPath.trim()}
         onClick={onRefreshDiagnostics}
       >
         {labels.lspDiagnosticRefresh}
@@ -150,19 +202,6 @@ export function LSPSettingsPanel({
           )}
         </div>
       )}
-
-      {status.lastError && (
-        <p className="lsp-error"><strong>{labels.lspLastError}</strong> {status.lastError}</p>
-      )}
-
-      <button
-        className="btn btn-sm btn-secondary"
-        type="button"
-        disabled={busy || !workspaceOpen || (!status.running && !command.trim())}
-        onClick={status.running ? onStop : onStart}
-      >
-        {status.running ? labels.lspStop : labels.lspStart}
-      </button>
     </InspectorSection>
   );
 }
