@@ -214,3 +214,100 @@ func TestEngineAdaptiveConfiguredOutputLimitRefusesWithoutMetering(t *testing.T)
 		t.Fatalf("adaptive unconfigured limit failed: result=%+v err=%v", unsetResult, unsetErr)
 	}
 }
+
+// A model's reasoning.efforts lists the levels its endpoint accepts and every request is fitted to it
+// (docs/go-provider.md): the lowest listed level not below the request, else the highest listed one. On a
+// legacy budget model the fitted level is the one whose output is planned, so a level the model does not
+// list is sent as the fitted level's budget and never ends the run by itself. A fitted level the configured
+// output cannot hold is refused before any request, and nothing is accounted.
+func TestEngineLegacyEffortOutsideTheListIsFitted(t *testing.T) {
+	cases := []struct {
+		name       string
+		def        string
+		output     int
+		efforts    string
+		effort     config.Effort
+		wantBudget int // 0: the run is refused before any request
+	}{
+		{name: "explicit max above the list", output: 20000, efforts: `["low", "medium", "high"]`, effort: config.EffortMax, wantBudget: 8192},
+		{name: "explicit minimal below the list", output: 20000, efforts: `["low", "medium", "high"]`, effort: config.EffortMinimal, wantBudget: 1024},
+		{name: "explicit medium between the listed levels", output: 20000, efforts: `["low", "high"]`, effort: config.EffortMedium, wantBudget: 8192},
+		{name: "configured default above the list", def: `"effort": {"default": "max"},`, output: 20000, efforts: `["low", "medium", "high"]`, wantBudget: 8192},
+		{name: "fitted level the output cannot hold", output: 4096, efforts: `["low", "high"]`, effort: config.EffortMedium},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server := &fakeAnthropic{}
+			if c.wantBudget > 0 {
+				server.script = []string{sseResponse(
+					`{"type":"message_start","message":{"usage":{"input_tokens":40}}}`,
+					`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+					`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done"}}`,
+					`{"type":"content_block_stop","index":0}`,
+					`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`,
+					`{"type":"message_stop"}`,
+				)}
+			}
+			api := httptest.NewServer(server.handler(t))
+			defer api.Close()
+
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("FAKE_ANTHROPIC_KEY", "fake-key-value")
+			if err := os.MkdirAll(filepath.Join(xdg, "lumencortex"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			doc := fmt.Sprintf(`{
+				"model": "fake/claude", %s
+				"providers": {"fake": {"package": "anthropic-messages",
+					"settings": {"baseURL": %q, "apiKey": "{env:FAKE_ANTHROPIC_KEY}"},
+					"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": %d},
+						"reasoning": {"efforts": %s}}}}}
+			}`, c.def, api.URL, c.output, c.efforts)
+			if err := os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			engine, err := runtime.Open(runtime.Options{Workspace: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close()
+			handle, err := engine.NewSession(context.Background(), runtime.SessionOptions{Goal: "say done"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, runErr := engine.RunAgent(context.Background(), handle.ID, runtime.AgentOptions{Interactive: true, MaxSteps: 2, Effort: c.effort})
+			server.mu.Lock()
+			bodies := append([]string(nil), server.bodies...)
+			server.mu.Unlock()
+
+			if c.wantBudget == 0 {
+				if runErr == nil && result.Status == "completed" {
+					t.Fatal("a fitted effort the configured output cannot hold was run")
+				}
+				if len(bodies) != 0 || result.Usage.Requests != 0 || result.Spend.ModelRequests != 0 {
+					t.Fatalf("the refused run sent %d request(s) and accounted usage.requests=%d spend=%+v, want none",
+						len(bodies), result.Usage.Requests, result.Spend)
+				}
+				return
+			}
+			if runErr != nil || result.Status != "completed" || len(bodies) != 1 {
+				t.Fatalf("the run ended %q after %d request(s): %v", result.Status, len(bodies), runErr)
+			}
+			var sent struct {
+				MaxTokens int `json:"max_tokens"`
+				Thinking  struct {
+					Type         string `json:"type"`
+					BudgetTokens int    `json:"budget_tokens"`
+				} `json:"thinking"`
+			}
+			if err := json.Unmarshal([]byte(bodies[0]), &sent); err != nil {
+				t.Fatal(err)
+			}
+			if sent.MaxTokens != c.output || sent.Thinking.Type != "enabled" || sent.Thinking.BudgetTokens != c.wantBudget {
+				t.Fatalf("request max_tokens=%d thinking=%+v, want %d and an enabled budget of %d", sent.MaxTokens, sent.Thinking, c.output, c.wantBudget)
+			}
+		})
+	}
+}

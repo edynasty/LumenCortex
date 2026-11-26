@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -36,11 +35,12 @@ type effortPlanInput struct {
 
 // planEffortOutput decides the reasoning effort a request sends and the max_tokens it reserves. Any
 // provider that enforces a configured limit.output refuses an explicit max_tokens above it here, before
-// admission. A provider that reports the output a legacy budget effort needs also gets a plan that never
-// lowers an explicit or default effort: it is refused when its minimum output does not fit, while an auto
-// effort is lowered among the levels that fit. An effort the request's own reserve cannot hold is a bad
-// request; one that only the run's remaining token or cost budget cannot hold ends the run as that budget
-// does. Other providers keep the historical plan.
+// admission. A provider that reports the output a legacy budget effort needs also gets its output planned
+// for the level the request sends: an explicit or default effort is fitted to the model's reasoning.efforts
+// as on every model (ClampEffort) and is never lowered to fit the output, so it is refused when the fitted
+// level's minimum output does not fit, while an auto effort is lowered among the levels that fit. An effort
+// the request's own reserve cannot hold is a bad request; one that only the run's remaining token or cost
+// budget cannot hold ends the run as that budget does. Other providers keep the historical plan.
 func planEffortOutput(in effortPlanInput) (config.Effort, int, Decision, *ExitCause) {
 	if in.planner == nil {
 		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
@@ -65,24 +65,24 @@ func planEffortOutput(in effortPlanInput) (config.Effort, int, Decision, *ExitCa
 	if requested == "" {
 		requested = in.def
 	}
-	if requested != "" && len(in.efforts) > 0 && !slices.Contains(in.efforts, requested) {
-		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %s is not among the efforts model %s advertises %v", requested, in.ref, in.efforts))
-		return "", 0, Decision{}, &cause
-	}
-	need, known := in.planner.MinimumOutputForEffort(string(requested))
+	sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
+	need, known := in.planner.MinimumOutputForEffort(string(sent))
 	if !known {
-		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %q has no planned output for model %s", requested, in.ref))
+		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %q has no planned output for model %s", sent, in.ref))
 		return "", 0, Decision{}, &cause
 	}
 	if need > capacity {
+		level := string(sent)
+		if sent != "" && sent != requested {
+			level = fmt.Sprintf("%s (fitted from %s)", sent, requested)
+		}
 		if need <= in.reserve {
-			return "", 0, Decision{}, budgetShortfall(in, bound, capacity, fmt.Sprintf("reasoning effort %s needs %d", requested, need))
+			return "", 0, Decision{}, budgetShortfall(in, bound, capacity, fmt.Sprintf("reasoning effort %s needs %d", level, need))
 		}
 		cause := exitFor(protocol.ClassBadRequest, fmt.Errorf("reasoning effort %s needs %d output tokens but this request reserves %d for model %s: lower the effort or raise max_tokens",
-			requested, need, in.reserve, in.ref))
+			level, need, in.reserve, in.ref))
 		return "", 0, Decision{}, &cause
 	}
-	sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
 	return sent, capacity, decision, nil
 }
 

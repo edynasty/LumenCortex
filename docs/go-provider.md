@@ -68,14 +68,15 @@ adapter, all inside the adapter:
   rather than guessed - the result text states failures;
 - `max_tokens` is required by the API, so it is always sent: the run's value, else the model's
   `limit.output`, else 4096. A run's value above a configured `limit.output` is refused before sending.
-  For a legacy budget-encoded model the runtime plans the output from the effort: an explicit or default
-  effort is refused when its minimum output (budget + 1024) does not fit; an `auto` effort is lowered only
-  among the levels that fit the output the request reserves, and the run's token and cost limits reduce
-  that reserve (never raise it). An effort the request's own output cannot hold is a `bad_request`; when
-  that output holds it and only the run's remaining token or cost budget does not, the request is not
-  sent and the run ends `interrupted` with `budget:tokens` or `budget:cost` (ADR-0019 §6). An auto judge
-  is skipped, with its reason recorded, when the run has a numeric budget or the judge model cannot take
-  its 64-token output;
+  For a legacy budget-encoded model the runtime plans the output from the effort the request sends. An
+  explicit or default effort is fitted to the model's `reasoning.efforts` like every request (`ClampEffort`)
+  and refused when the fitted level's minimum output (budget + 1024) does not fit: it is never lowered to
+  make it fit. An `auto` effort is lowered only among the levels that fit the output the request reserves,
+  and the run's token and cost limits reduce that reserve (never raise it). An effort the request's own
+  output cannot hold is a `bad_request`; when that output holds it and only the run's remaining token or
+  cost budget does not, the request is not sent and the run ends `interrupted` with `budget:tokens` or
+  `budget:cost` (ADR-0019 §6). An auto judge is skipped, with its reason recorded, when the run has a
+  numeric budget or the judge model cannot take its 64-token output;
 - thinking is encoded by the model's `reasoning.format`, because the accepted encoding is a property
   of the model and not of a family of models (ADR-0004 amendment, 2026-10-22):
   - `""` (the package default, and what a model that declares no format resolves to) is the budget
