@@ -243,6 +243,10 @@ The runtime controls admission, never the model:
   the request count, `spent tokens + the request's estimated input` against `tokenBudget`, and with a cost
   limit `spent cost + estimated input cost`, and a price for the model at all. A refused request is not
   sent; the run ends `interrupted` with `budget:model_requests`, `budget:tokens` or `budget:cost`.
+- Output of a legacy budget-encoded model (`docs/go-provider.md`): what the run's token and cost limits
+  leave after the request's input caps the `max_tokens` the request reserves. A request whose reasoning
+  effort the model's own output holds and that cap does not is refused like any other request the budget
+  refuses: it is not sent and the run ends `interrupted` with `budget:tokens` or `budget:cost`.
 - Tool calls: a reply's calls past the remaining allowance are neither stored nor run (event
   `tools.deferred`, reason `budget:tool_calls`), so the transcript stays paired; once the allowance is used,
   the run ends `budget:tool_calls` before its next request (a reply could only ask for tools it may not run).

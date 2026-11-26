@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -59,6 +60,13 @@ func TestPlanEffortOutputForLegacyBudgets(t *testing.T) {
 		{name: "run tokens limit auto", in: withRunTokens(legacyPlanInput("", config.EffortHigh, 9216), 3000, 1000), wantEffort: config.EffortNone, wantMax: 2000},
 		{name: "exhausted run tokens refuse without output", in: withRunTokens(legacyPlanInput("", config.EffortHigh, 9216), 1000, 1000), wantKind: KindBudgetTokens},
 		{name: "run cost limits auto", in: withRunCost(legacyPlanInput("", config.EffortHigh, 9216), 0.0031, 1000), wantEffort: config.EffortNone, wantMax: 1049},
+		// The model's output holds the effort and only the run's remaining budget does not.
+		{name: "run tokens cannot hold explicit high", in: withRunTokens(legacyPlanInput(config.EffortHigh, "", 16384), 9000, 1000), wantKind: KindBudgetTokens},
+		{name: "run cost cannot hold explicit high", in: withRunCost(legacyPlanInput(config.EffortHigh, "", 16384), 0.011, 1000), wantKind: KindBudgetCost},
+		{name: "the tighter run limit names the stop: cost", in: withRunTokensAndCost(legacyPlanInput(config.EffortHigh, "", 16384), 9000, 0.011, 1000), wantKind: KindBudgetCost},
+		{name: "the tighter run limit names the stop: tokens", in: withRunTokensAndCost(legacyPlanInput(config.EffortHigh, "", 16384), 4000, 0.011, 1000), wantKind: KindBudgetTokens},
+		{name: "run tokens cannot hold any listed auto level", in: withEfforts(withRunTokens(legacyPlanInput("", config.EffortHigh, 9216), 2500, 1000), []config.Effort{config.EffortLow, config.EffortHigh}), wantKind: KindBudgetTokens},
+		{name: "neither the output nor the run tokens hold explicit high", in: withRunTokens(legacyPlanInput(config.EffortHigh, "", 4096), 3000, 1000), wantKind: KindProviderBadRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -141,6 +149,54 @@ func TestPlanEffortOutputAutoDecisionReplays(t *testing.T) {
 	}
 }
 
+// plannedProvider is a legacy budget-encoded model at the loop: it answers as its funcProvider does and
+// reports the output each effort needs.
+type plannedProvider struct {
+	*funcProvider
+	legacyPlanner
+}
+
+// A run budget that leaves less output than the effort needs, on a model whose own output holds that
+// effort, stops the run as a budget does (ADR-0019 §6): interrupted with the budget's kind, never a failed
+// bad request, and the request that is not sent is not accounted.
+func TestRunBudgetThatCannotHoldTheEffortIsABudgetStop(t *testing.T) {
+	cacheRate := 1.0
+	cases := []struct {
+		name    string
+		opts    Options
+		efforts []config.Effort
+		price   *config.Cost
+		sent    int
+		kind    string
+	}{
+		// Every request settles 21000 tokens: two leave under 8000 of the 50000, below high's 9216.
+		{name: "explicit effort and token budget", opts: Options{Effort: config.EffortHigh, Budget: config.Budget{TokenBudget: 50_000}}, sent: 2, kind: KindBudgetTokens},
+		{name: "default effort and token budget", opts: Options{EffortDefault: config.EffortHigh, Budget: config.Budget{TokenBudget: 50_000}}, sent: 2, kind: KindBudgetTokens},
+		// Two leave under 2000 of the 44000, below low's 2048, the lowest level the model lists.
+		{name: "auto effort and token budget", opts: Options{EffortDefault: config.EffortHigh, EffortAutoCeiling: config.EffortHigh, Budget: config.Budget{TokenBudget: 44_000}},
+			efforts: []config.Effort{config.EffortLow, config.EffortHigh}, sent: 2, kind: KindBudgetTokens},
+		// $1/M input and $10/M output: a request costs $0.03, and four leave about $0.08 of the $0.20,
+		// which buys under 8000 output tokens.
+		{name: "explicit effort and cost limit", opts: Options{Effort: config.EffortHigh, Budget: config.Budget{CostLimitUSD: 0.20}},
+			price: &config.Cost{Input: 1, Output: 10, CacheRead: &cacheRate, CacheWrite: &cacheRate}, sent: 4, kind: KindBudgetCost},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			provider := plannedProvider{funcProvider: toolCallsWith(protocol.Usage{PromptTokens: 20_000, CompletionTokens: 1_000, TotalTokens: 21_000})}
+			model := testModel(testRef, provider)
+			model.Output, model.OutputSet, model.Price, model.Efforts = 16_384, true, c.price, c.efforts
+			store := newState("plan")
+			c.opts.Session, c.opts.MaxSteps = testRef, 10
+			result, err := (&Loop{Models: map[config.ModelRef]Model{testRef: model}, Store: store, Tools: okTools()}).Run(context.Background(), "plan", c.opts)
+			assertBudgetExit(t, store, result, err, c.kind)
+			if provider.n != c.sent || result.Spend.ModelRequests != c.sent || int(result.Usage.Requests) != c.sent || len(store.requests) != c.sent {
+				t.Fatalf("requests=%d spend=%+v usage.requests=%d envelopes=%d, want %d of each",
+					provider.n, result.Spend, result.Usage.Requests, len(store.requests), c.sent)
+			}
+		})
+	}
+}
+
 func withExplicit(in effortPlanInput, explicit, limit int, limitSet bool) effortPlanInput {
 	in.explicit, in.limit, in.limitSet = explicit, limit, limitSet
 	return in
@@ -161,6 +217,12 @@ func withRunCost(in effortPlanInput, limit float64, input int) effortPlanInput {
 	in.budget = config.Budget{CostLimitUSD: limit}
 	in.input = input
 	in.price = &config.Cost{Input: 1, Output: 2}
+	return in
+}
+
+func withRunTokensAndCost(in effortPlanInput, tokens int64, cost float64, input int) effortPlanInput {
+	in = withRunCost(in, cost, input)
+	in.budget.TokenBudget = tokens
 	return in
 }
 
