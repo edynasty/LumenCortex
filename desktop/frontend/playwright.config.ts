@@ -13,6 +13,8 @@ export default defineConfig({
     colorScheme: "light",
     reducedMotion: "reduce",
     screenshot: "only-on-failure",
+    // A failure that does not reproduce (M1-L10) still leaves its trace: npx playwright show-trace <zip>.
+    trace: "retain-on-failure",
   },
   webServer: {
     command: "npm run dev",

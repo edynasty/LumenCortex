@@ -1759,6 +1759,17 @@ test.describe("settings tab", () => {
     await expect(page.getByRole("tab", { name: /^(Settings|设置)/ })).toHaveCount(1);
   });
 
+  // RC-DEL-03: the agent catalog left the activity bar for Settings; the home composer's agent menu
+  // reaches it in one step.
+  test("the composer's Manage agents… opens the Settings tab on Agents", async ({ page }) => {
+    await open(page);
+    await page.locator(".new-thread").getByRole("button", { name: /^Agent:/ }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Manage agents…" }).click();
+    // The title row's tab: the Agents pane has a Settings tab of its own (an agent's settings).
+    await expect(page.locator(".lc-window > .toolbar").getByRole("tab", { name: /^Settings/ })).toHaveAttribute("aria-selected", "true");
+    await expect(settingsRegion(page).locator(".settings-nav-item.is-selected")).toContainText(/^Agents/);
+  });
+
   // M1-L10: a pane mounts only while shown; its unsaved edit lives in the draft store (module-1-shell
   // DESIGN §7.3), so no remount, close or host move can drop it.
   test("an unsaved concurrency edit survives a pane switch, ⌘W and reopening, and the IDE host", async ({ page }) => {
@@ -1795,6 +1806,36 @@ test.describe("settings tab", () => {
     await expect(settingsRegion(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0);
     await page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: /^Agents\b/ }).click();
     await expect(settingsTabs(page)).toHaveAccessibleName("Settings");
+  });
+
+  // AC-G-03 names the model pane: the provider form is a draft editor of its own, wired to the same
+  // DraftStore. A reopened Settings tab starts on General; the mark says where the edit is.
+  test("an unsaved provider form survives a pane switch and closing the Settings tab (AC-G-03)", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    const region = settingsRegion(page);
+    const item = (name: RegExp) => region.locator(".settings-nav-item", { hasText: name });
+    await item(/^Models/).click();
+    await region.getByRole("button", { name: "Edit", exact: true }).first().click();
+    await region.getByLabel(/^Display name/).fill("Anthropic EU");
+    await expect(item(/^Models/).getByRole("img", { name: "Unsaved changes" })).toBeVisible();
+
+    await item(/^General/).click();
+    await expect(region.locator(".provider-form")).toHaveCount(0);
+    await item(/^Models/).click();
+    await expect(region.getByLabel(/^Display name/)).toHaveValue("Anthropic EU");
+
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(settingsTabs(page)).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsTabs(page)).toHaveAccessibleName("Settings, Unsaved changes");
+    await item(/^Models/).click();
+    await expect(region.getByLabel(/^Display name/)).toHaveValue("Anthropic EU");
+
+    // Cancel is the form's Discard: the draft and every mark go.
+    await region.locator(".provider-form .draft-bar").getByRole("button", { name: "Cancel" }).click();
+    await expect(settingsTabs(page)).toHaveAccessibleName("Settings");
+    await expect(region.getByRole("img", { name: "Unsaved changes" })).toHaveCount(0);
   });
 
   test("a form opened below the fold comes into view with its first field focused, clear of its save bar", async ({ page }) => {
