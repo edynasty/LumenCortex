@@ -73,31 +73,61 @@ static NSWindow *lcxMainWindow(void) {
 }
 
 // Places the app's window by the global layout of every display, in AppKit coordinates (origin at the
-// bottom-left of the menu-bar display). Parked: only the window's left 16pt is on a display, at the
-// right edge of the rightmost one, and the pointer passes through the window; the sliver keeps WebKit
-// rendering (a window wholly off every display counts as occluded). Shown: the top-right of the
-// menu-bar display's visible area, taking clicks. Writes the frame with a top-left origin (as the
-// window server and the native input tool use) to out[0..3]. Returns 0, 1 no window, 2 timed out.
-static int lcxPlaceWindow(int shown, double *out) {
+// bottom-left of the menu-bar display). Parked: a 16pt sliver of the window is on display `display`
+// counted from the right (0 is the rightmost), at its right edge or else its left edge, whichever has
+// no other display beyond it, and the pointer passes through the window. The sliver keeps WebKit
+// rendering (a window wholly off every display counts as occluded); the rest of the window must be on
+// no display, because the window server puts a window on the display holding most of it, and a display
+// showing another app's full-screen Space hides it. Shown: the top-right of the menu-bar display's
+// visible area, taking clicks. Writes the frame with a top-left origin (as the window server and the
+// native input tool use) to out[0..3] and the number of displays to out[4]. Returns 0, 1 no window,
+// 2 timed out, 3 no such display, 4 the display has displays beyond both edges (the window stays put).
+static int lcxPlaceWindow(int shown, int display, double *out) {
 	dispatch_semaphore_t done = dispatch_semaphore_create(0);
 	__block int result = 1;
 	__block NSRect placed = NSZeroRect;
 	__block CGFloat top = 0;
+	__block NSUInteger count = 0;
 	dispatch_async(dispatch_get_main_queue(), ^{
 		NSWindow *window = lcxMainWindow();
 		NSArray<NSScreen *> *screens = [NSScreen screens];
-		if (window != nil && [screens count] > 0) {
+		count = [screens count];
+		if (window != nil && count > 0) {
 			NSRect frame = [window frame];
 			NSPoint corner;
 			if (shown) {
 				NSRect area = [screens[0] visibleFrame];
 				corner = NSMakePoint(MAX(NSMinX(area), NSMaxX(area) - NSWidth(frame) - 16), NSMaxY(area) - 24);
 			} else {
-				NSScreen *rightmost = screens[0];
-				for (NSScreen *screen in screens) {
-					if (NSMaxX([screen frame]) > NSMaxX([rightmost frame])) rightmost = screen;
+				NSArray<NSScreen *> *byRight = [screens sortedArrayUsingComparator:^NSComparisonResult(NSScreen *a, NSScreen *b) {
+					CGFloat ra = NSMaxX([a frame]), rb = NSMaxX([b frame]);
+					return ra > rb ? NSOrderedAscending : ra < rb ? NSOrderedDescending : NSOrderedSame;
+				}];
+				if (display < 0 || (NSUInteger)display >= count) {
+					result = 3;
+					dispatch_semaphore_signal(done);
+					return;
 				}
-				corner = NSMakePoint(NSMaxX([rightmost frame]) - 16, NSMaxY([rightmost visibleFrame]) - 24);
+				NSScreen *target = byRight[display];
+				CGFloat topY = NSMaxY([target visibleFrame]) - 24;
+				CGFloat edges[2] = { NSMaxX([target frame]) - 16, NSMinX([target frame]) - NSWidth(frame) + 16 };
+				BOOL found = NO;
+				for (int i = 0; i < 2 && !found; i++) {
+					NSRect candidate = NSMakeRect(edges[i], topY - NSHeight(frame), NSWidth(frame), NSHeight(frame));
+					BOOL clear = YES;
+					for (NSScreen *screen in screens) {
+						if (screen != target && NSIntersectsRect(candidate, [screen frame])) clear = NO;
+					}
+					if (clear) {
+						corner = NSMakePoint(edges[i], topY);
+						found = YES;
+					}
+				}
+				if (!found) {
+					result = 4;
+					dispatch_semaphore_signal(done);
+					return;
+				}
 			}
 			[window setIgnoresMouseEvents:!shown];
 			[window setFrameTopLeftPoint:corner];
@@ -113,6 +143,7 @@ static int lcxPlaceWindow(int shown, double *out) {
 	out[1] = top - NSMaxY(placed);
 	out[2] = NSWidth(placed);
 	out[3] = NSHeight(placed);
+	out[4] = (double)count;
 	return result;
 }
 */
@@ -122,6 +153,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -158,20 +190,51 @@ func (a *App) ProbeDeactivate() {
 	C.lcxDeactivate()
 }
 
-// ProbePlace parks the window out of the owner's way, or shows it for a step's real mouse input
-// (lcxPlaceWindow). It returns the window's frame in global coordinates with a top-left origin.
-func (a *App) ProbePlace(shown bool) (map[string]float64, error) {
-	var frame [4]C.double
+// parkedOn is the display the window was last parked on, plus one; 0 while it is shown or before it is
+// first placed. Wails' resize keeps the window's top-left corner, so a window parked by its right-hand
+// sliver on a display's left edge is wholly off every display once it narrows. On 2026-11-26 such a
+// window still rendered for the 2 s checked, but the runner's premise is a sliver on screen, so repark
+// puts it back after every resize (ProbeWindow).
+var parkedOn atomic.Int32
+
+// ProbePlace parks the window out of the owner's way on display `display` counted from the right, or
+// shows it for a step's real mouse input (lcxPlaceWindow). It returns the window's frame in global
+// coordinates with a top-left origin and how many displays there are; for a display with displays
+// beyond both edges, only the count and noEdge (the window was not moved).
+func (a *App) ProbePlace(shown bool, display int) (map[string]float64, error) {
+	var frame [5]C.double
 	flag := C.int(0)
 	if shown {
 		flag = 1
 	}
-	switch C.lcxPlaceWindow(flag, &frame[0]) {
+	switch C.lcxPlaceWindow(flag, C.int(display), &frame[0]) {
 	case 0:
-		return map[string]float64{"x": float64(frame[0]), "y": float64(frame[1]), "width": float64(frame[2]), "height": float64(frame[3])}, nil
+		if shown {
+			parkedOn.Store(0)
+		} else {
+			parkedOn.Store(int32(display) + 1)
+		}
+		return map[string]float64{
+			"x": float64(frame[0]), "y": float64(frame[1]), "width": float64(frame[2]), "height": float64(frame[3]),
+			"displays": float64(frame[4]),
+		}, nil
+	case 4:
+		return map[string]float64{"displays": float64(frame[4]), "noEdge": 1}, nil
 	case 1:
 		return nil, fmt.Errorf("place: no window")
+	case 3:
+		return nil, fmt.Errorf("place: no display %d", display)
 	default:
 		return nil, fmt.Errorf("place: timed out")
 	}
+}
+
+// repark parks the window again on the display it was parked on, after a resize.
+func repark() {
+	display := parkedOn.Load() - 1
+	if display < 0 {
+		return
+	}
+	var frame [5]C.double
+	C.lcxPlaceWindow(0, C.int(display), &frame[0])
 }

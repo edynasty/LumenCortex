@@ -168,18 +168,43 @@ async function renderingGate(timeoutMs = 10000) {
 
 // Where the window sits; the app places it by the global layout of every display (ProbePlace), since
 // Wails' WindowSetPosition is relative to whichever display the window is on. "parked": only its left
-// 16pt on a display, at the right edge of the rightmost one, and the pointer passes through it, so it
-// stays out of the owner's way with any arrangement of displays; a sliver on a screen keeps WebKit
-// rendering, a window wholly off-screen counts as occluded. "shown": the top-right of the menu-bar
-// display, taking clicks, only while a step's real mouse input runs (runNative).
-async function placeWindow(mode) {
-  const answer = await runScript(`const frame = await probe.api.ProbePlace(${mode === "shown"});
+// 16pt on a display, at the right edge of one (the rightmost that renders, see parkRendering), and the
+// pointer passes through it, so it stays out of the owner's way with any arrangement of displays; a
+// sliver on a screen keeps WebKit rendering, a window wholly off-screen counts as occluded. "shown": the
+// top-right of the menu-bar display, taking clicks, only while a step's real mouse input runs (runNative).
+let parkedDisplay = 0;
+async function placeWindow(mode, display = parkedDisplay) {
+  const answer = await runScript(`const frame = await probe.api.ProbePlace(${mode === "shown"}, ${display});
     return { frame, hasFocus: document.hasFocus() };`, 5000);
   if (!answer.ok) throw new Error(answer.error);
   await new Promise((r) => setTimeout(r, 150));
   report.hasFocus ??= answer.value.hasFocus;
-  report.window = { ...answer.value.frame, mode };
+  report.window = { ...answer.value.frame, mode, ...(mode === "parked" ? { display } : {}) };
   return answer.value.frame;
+}
+
+// Parks the window on the first display, rightmost first, where it renders, and requires rendering. A
+// display that shows another app's full-screen Space hides a window parked there, so the sliver moves
+// to the next display (on its free edge, see ProbePlace); each attempt that did not render is kept in
+// the report.
+async function parkRendering() {
+  for (let display = 0; ; display += 1) {
+    const frame = await placeWindow("parked", display);
+    const last = display + 1 >= frame.displays;
+    if (frame.noEdge) {
+      (report.parkAttempts ??= []).push({ display, noEdge: true });
+      if (last) throw new Error(RENDER_GATE_MESSAGE);
+      continue;
+    }
+    try {
+      await renderingGate(last ? 10000 : 3000);
+      parkedDisplay = display;
+      return;
+    } catch (err) {
+      (report.parkAttempts ??= []).push({ display, window: report.window, rendering: report.rendering });
+      if (last) throw err;
+    }
+  }
 }
 async function waitReady(timeoutMs = 30000) {
   const until = Date.now() + timeoutMs;
@@ -330,8 +355,7 @@ async function main() {
     await runScript(prelude(), 5000);
     // Keep the window on top (it is never activated) and parked, then require real rendering.
     await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
-    await placeWindow("parked");
-    await renderingGate();
+    await parkRendering();
     return pid;
   }
 
@@ -384,8 +408,7 @@ async function main() {
         await waitReady();
         await runScript(prelude(), 5000);
         await runScript("await probe.api.ProbeFloat(true); return true;", 5000);
-        await placeWindow("parked");
-        await renderingGate();
+        await parkRendering();
       }
     } catch (err) {
       entry.durationMs = Date.now() - t0;

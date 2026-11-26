@@ -133,12 +133,14 @@ func (a *App) ProbeMenuCommand(name string) {
 	a.emitMenuCommand(name)
 }
 
-// ProbeWindow sizes the window. It does not move it: the runner places it with ProbePlace.
+// ProbeWindow sizes the window, then parks it again where the runner parked it (repark): the runner
+// places it with ProbePlace.
 func (a *App) ProbeWindow(width, height int) {
 	if a.ctx == nil {
 		return
 	}
 	wailsruntime.WindowSetSize(a.ctx, width, height)
+	repark()
 }
 
 // ProbeFloat keeps the window above the owner's windows. A window behind them is occluded and WebKit
