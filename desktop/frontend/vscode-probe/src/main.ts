@@ -4,7 +4,7 @@
 
 import "../../src/styles/tokens.css";
 import "./probe.css";
-import type { ProbeApi, ProbeBridge } from "./types";
+import type { LedgerEntry, ProbeApi, ProbeBridge } from "./types";
 
 type WorkerRecord = {
   url: string;
@@ -35,7 +35,7 @@ const probeState: ProbeState = {
   navigation: { domContentLoaded: null, loadEnd: null },
 };
 
-const ledger: ProbeApi["ledger"][number][] = [];
+const ledger: LedgerEntry[] = [];
 const errors: ErrorRecord[] = [];
 const workers: WorkerRecord[] = [];
 const network: NetworkRecord[] = [];
@@ -271,6 +271,8 @@ async function startProbe(projectPath: string | null | undefined): Promise<unkno
     }
   }
 
+  // Dynamic import is the measured behavior here: V3 requires the workbench to load only on first
+  // IDE entry, so the chunk boundary must stay at runtime.
   const module = await import("./workbench");
   probeState.workbenchImportedAt = performance.now();
   workbench = module as unknown as WorkbenchModule;
@@ -362,7 +364,8 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-function appendLedger(entry: ProbeApi["ledger"][number]): void {
+function appendLedger(entry: LedgerEntry): void {
+  entry.seq = ledger.length + 1;
   ledger.push(entry);
   if (!els.hud().hidden) renderHud();
 }
