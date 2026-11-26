@@ -256,13 +256,14 @@ The runtime controls admission, never the model:
   `tools.deferred`, reason `budget:tool_calls`), so the transcript stays paired; once the allowance is used,
   the run ends `budget:tool_calls` before its next request (a reply could only ask for tools it may not run).
 
-Spend is settled per sent request and split three ways (`agent.Spend`, returned in `AgentResult.spend`,
-event `budget.spend` at every exit, `budget.warning` once):
+Spend is settled per sent request and split three ways (`agent.Spend`, returned in `AgentResult.spend`;
+event `budget.spend` at the exit of a run that sent a request or started a tool call; event `budget.warning`
+once, when a settled request, the run's own or its independent review, makes the cost warning due):
 
 | | source |
 |---|---|
 | known | the provider's usage. Its cost is known when the usage is complete and every category it reports has a rate: ordinary input, cache read, cache write and output are each priced at the model's rate. Usage without a category split has a known cost only on a model with no cache rate, at its `input` and `output` rates |
-| estimated | what the usage does not state, filled from the runtime's own token estimates of the request and its reply: a response with no usage or an incomplete one, or a request that failed after it was sent (it may be billed). Its cost is an estimate: categories the usage does state keep their configured rates, the rest of the input is priced at the highest configured input rate, and tokens reported only in a total at the higher of that rate and the output rate |
+| estimated | what the usage does not state, filled from the runtime's own token estimates of the request and its reply: a response with no usage or an incomplete one, or a request that failed after it was sent (it may be billed). Its cost is an estimate: categories the usage does state keep their configured rates, the rest of the input is priced at the highest configured input rate (all of the input is, when the stated categories exceed it), and tokens reported only in a total at the higher of that rate and the output rate |
 | unknown | a request to a model with no cost (its tokens are counted, its dollars are not); a response that reports cache-read or cache-write tokens the model has no rate for (those tokens are estimated at the highest configured input rate); and an independent review request that failed after it was sent (its tokens are estimated, its dollars are not). `unknownCostRequests` counts each. A cost limit refuses a model with no cost outright and admits no further request once the run has an unknown cost; a cost warning reports it |
 
 Overshoot: a request already sent is settled whatever its reply costs, so the last admitted request may
