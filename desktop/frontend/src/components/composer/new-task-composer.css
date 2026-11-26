@@ -6,8 +6,10 @@
   width: 100%; max-width: 720px; margin: auto; padding: 32px 28px 56px;
 }
 .new-thread-mark { color: var(--fg); margin: 0 auto 18px; }
+/* A page title, not display: the display size is the welcome card's product name alone (DESIGN_SYSTEM §7,
+   RC-DEL-03). The composer below is what the page is for; the question does not compete with it. */
 .new-thread-center h2 {
-  text-align: center; font-family: var(--font-display); font-size: var(--text-display); font-weight: 600; line-height: 1.25; color: var(--fg);
+  text-align: center; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; line-height: 1.25; color: var(--fg);
 }
 .new-thread-sub { margin: 10px auto 26px; max-width: 520px; text-align: center; color: var(--fg-3); font-size: var(--text-sm); line-height: 1.6; }
 .new-thread .composer { max-width: none; }
@@ -17,7 +19,6 @@
 
 @media (max-width: 820px) {
   .new-thread-center { padding: 24px 16px 40px; }
-  .new-thread-center h2 { font-size: var(--text-xl); }
   .new-thread > .config-warnings { width: calc(100% - 32px); }
 }
 
