@@ -234,19 +234,24 @@ without commands or payloads.
 `costLimitUsd`; the run's deadline (§2) is its runtime limit. The global file's `execution.budget` bounds
 every run (child runs included); a run's `AgentOptions.Budget` (CLI: `LCX_MAX_TOOL_CALLS`,
 `LCX_MAX_MODEL_REQUESTS`, `LCX_TOKEN_BUDGET`, `LCX_COST_WARNING_USD`, `LCX_COST_LIMIT_USD`) overrides it field
-by field. Prices are the model's `cost` (`{input, output}` USD per million tokens, list price; cache
-discounts are not modelled).
+by field. Prices are the model's `cost`: `input` and `output` in USD per million tokens and, for cached
+input, the optional `cacheRead` and `cacheWrite` rates (`docs/go-provider.md`). They are configured list
+prices, never a bill, and a cache rate that is not configured is unknown, not zero (the cost model of
+commits `0cf717f` and `4b7a354`, 2026-11-24; this section amended 2026-11-26).
 
 The runtime controls admission, never the model:
 
 - Before every request attempt (failover and capacity retries included), before its envelope exists:
   the request count, `spent tokens + the request's estimated input` against `tokenBudget`, and with a cost
-  limit `spent cost + estimated input cost`, and a price for the model at all. A refused request is not
-  sent; the run ends `interrupted` with `budget:model_requests`, `budget:tokens` or `budget:cost`.
+  limit a price for the model at all, no earlier request of the run with an unknown cost, and
+  `spent cost + estimated input cost` at the highest configured input rate (`input`, `cacheRead`,
+  `cacheWrite`), never at an assumed cache hit. A refused request is not sent; the run ends `interrupted`
+  with `budget:model_requests`, `budget:tokens` or `budget:cost`.
 - Output of a legacy budget-encoded model (`docs/go-provider.md`): what the run's token and cost limits
   leave after the request's input caps the `max_tokens` the request reserves. A request whose reasoning
-  effort the model's own output holds and that cap does not is refused like any other request the budget
-  refuses: it is not sent and the run ends `interrupted` with `budget:tokens` or `budget:cost`.
+  effort its own reserve holds (the run's `max_tokens`, else the model's output) and that cap does not is
+  refused like any other request the budget refuses: it is not sent and the run ends `interrupted` with
+  `budget:tokens` or `budget:cost`.
 - Tool calls: a reply's calls past the remaining allowance are neither stored nor run (event
   `tools.deferred`, reason `budget:tool_calls`), so the transcript stays paired; once the allowance is used,
   the run ends `budget:tool_calls` before its next request (a reply could only ask for tools it may not run).
@@ -256,9 +261,9 @@ event `budget.spend` at every exit, `budget.warning` once):
 
 | | source |
 |---|---|
-| known | the provider's usage, priced at the model's cost |
-| estimated | the request's own token estimate when a response carried no usage, or a request failed after it was sent (it may be billed); priced at the model's cost |
-| unknown | a request to a model with no cost: its tokens are counted, its dollars are not, and `unknownCostRequests` counts it. A cost limit refuses such a model outright; a cost warning reports it |
+| known | the provider's usage. Its cost is known when the usage is complete and every category it reports has a rate: ordinary input, cache read, cache write and output are each priced at the model's rate. Usage without a category split has a known cost only on a model with no cache rate, at its `input` and `output` rates |
+| estimated | what the usage does not state, filled from the runtime's own token estimates of the request and its reply: a response with no usage or an incomplete one, or a request that failed after it was sent (it may be billed). Its cost is an estimate: categories the usage does state keep their configured rates, the rest of the input is priced at the highest configured input rate, and tokens reported only in a total at the higher of that rate and the output rate |
+| unknown | a request to a model with no cost (its tokens are counted, its dollars are not); a response that reports cache-read or cache-write tokens the model has no rate for (those tokens are estimated at the highest configured input rate); and an independent review request that failed after it was sent (its tokens are estimated, its dollars are not). `unknownCostRequests` counts each. A cost limit refuses a model with no cost outright and admits no further request once the run has an unknown cost; a cost warning reports it |
 
 Overshoot: a request already sent is settled whatever its reply costs, so the last admitted request may
 take spend past `tokenBudget` or `costLimitUsd` by its output (at most the request's `max_tokens`), and a
