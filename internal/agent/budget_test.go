@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -141,6 +142,69 @@ func TestBudgetCostWarningAndLimit(t *testing.T) {
 	}
 	if warnings != 1 || spends != 1 {
 		t.Fatalf("budget.warning=%d budget.spend=%d, want 1 each", warnings, spends)
+	}
+}
+
+// The independent review is settled like the run's own requests: a cost warning it makes due is
+// reported when it is settled, once, because the run may end without settling another request.
+func TestBudgetCostWarningIsReportedWhenTheReviewMakesItDue(t *testing.T) {
+	// $1 per million input and $2 per million output: 10 in + 10 out is $0.00003, and 400k in + 100k out
+	// is $0.60, past the warning by itself.
+	small := protocol.Usage{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20}
+	large := protocol.Usage{PromptTokens: 400_000, CompletionTokens: 100_000, TotalTokens: 500_000}
+	priced := verify.ReviewResult{Passed: true, Source: verify.SourceIndependent, RequestID: "review-1", CostKnown: true, CostUSD: 0.75}
+	unpriced := verify.ReviewResult{Passed: true, Source: verify.SourceIndependent, RequestID: "review-1"}
+	failed := verify.ReviewResult{Source: verify.SourceIndependent, RequestID: "review-1"}
+	for _, test := range []struct {
+		name    string
+		usage   protocol.Usage
+		budget  config.Budget
+		review  verify.ReviewResult
+		err     error
+		unknown int
+		kind    string
+	}{
+		{"its known cost reaches the warning", small, config.Budget{CostWarningUSD: 0.5}, priced, nil, 0, ""},
+		{"its cost is unknown", small, config.Budget{CostWarningUSD: 0.5}, unpriced, nil, 1, ""},
+		{"it failed after it was sent and the cost limit admits no further request", small, config.Budget{CostWarningUSD: 0.5, CostLimitUSD: 1},
+			failed, errors.New("the provider failed after the request was sent"), 1, KindBudgetCost},
+		{"the run's own request reported the warning before it", large, config.Budget{CostWarningUSD: 0.5}, priced, nil, 0, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newRunningStore("review-warning")
+			provider := &scriptedProvider{responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "done"}, Usage: test.usage}}}
+			model := testModel(testRef, provider)
+			model.Price = &config.Cost{Input: 1, Output: 2}
+			reviewer := &resultReviewer{result: test.review, err: test.err}
+			var warnings, spends int
+			var warned map[string]any
+			emit := func(e Event) {
+				switch e.Type {
+				case "budget.warning":
+					warnings++
+					warned = e.Data
+				case "budget.spend":
+					spends++
+				}
+			}
+			result, err := (&Loop{Models: map[config.ModelRef]Model{testRef: model}, Store: store, Tools: fakeTools{}, Reviewer: reviewer, Emit: emit}).Run(
+				context.Background(), "review-warning", Options{Session: testRef, MaxSteps: 5, Budget: test.budget,
+					Verification: VerificationOptions{Review: true, MaxRepairs: 1}})
+			if test.kind != "" {
+				assertBudgetExit(t, store, result, err, test.kind)
+			} else if err != nil || result.Status != StatusCompleted {
+				t.Fatalf("result=%+v err=%v, want a completed run", result, err)
+			}
+			if reviewer.calls != 1 || result.Spend.ModelRequests != 2 || result.Spend.UnknownCostRequests != test.unknown {
+				t.Fatalf("reviews=%d spend=%+v, want one review settled beside one request", reviewer.calls, result.Spend)
+			}
+			if warnings != 1 || spends != 1 {
+				t.Fatalf("budget.warning=%d budget.spend=%d, want 1 each", warnings, spends)
+			}
+			if warned["unknownCostRequests"] != test.unknown {
+				t.Fatalf("budget.warning reported %v unknown-cost requests, want %d", warned["unknownCostRequests"], test.unknown)
+			}
+		})
 	}
 }
 

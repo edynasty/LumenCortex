@@ -164,6 +164,9 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 					r.spend.UnknownCostRequests++
 				}
 			}
+			// The review is settled here; a cost warning it makes due is reported now, because the run
+			// may end without settling another request.
+			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 		}
 		gateIn.Semantic = append(gateIn.Semantic, normalized.Verdict())
 		result = verify.Evaluate(gateIn, time.Now().UTC())
