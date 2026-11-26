@@ -1,10 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { AgentCatalog, AgentEntry } from "../../types";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
+import { draftStore } from "../settings/draft-store";
 import { AgentsPage } from "./AgentsPage";
 
 const mocks = vi.hoisted(() => ({ effectivePrompt: vi.fn() }));
@@ -90,6 +91,10 @@ function renderPage(
 }
 
 describe("AgentsPage", () => {
+  beforeEach(() => {
+    draftStore.reset();
+  });
+
   it("lists the four built-ins with a badge and a custom agent", () => {
     renderPage([...builtins, reviewer]);
     const list = screen.getByRole("list", { name: t.agentsSelectHint });
@@ -122,9 +127,9 @@ describe("AgentsPage", () => {
     const instructions = within(editor).getByRole("textbox", { name: new RegExp(t.agentsInstructions) });
     await user.clear(instructions);
     await user.type(instructions, "Name the regression first.");
-    expect(within(editor).getByText(t.agentsUnsaved)).toBeInTheDocument();
+    expect(within(editor).getByText(t.draftUnsaved)).toBeInTheDocument();
 
-    await user.click(within(editor).getByRole("button", { name: t.agentsSave }));
+    await user.click(within(editor).getByRole("button", { name: t.save }));
     expect(agentsController.save).toHaveBeenCalledWith(expect.objectContaining({
       id: "reviewer",
       instructions: "Name the regression first.",
@@ -172,7 +177,7 @@ describe("AgentsPage", () => {
     const editor = screen.getByRole("region", { name: "Code reviewer" });
 
     await user.click(within(editor).getByRole("button", { name: `${t.agentsModelDown} 1` }));
-    await user.click(within(editor).getByRole("button", { name: t.agentsSave }));
+    await user.click(within(editor).getByRole("button", { name: t.save }));
     expect(agentsController.save).toHaveBeenCalledWith(expect.objectContaining({
       models: [{ model: "openai/gpt-5.6-mini", effort: "low" }, { model: "openai/gpt-5.6" }],
     }));
@@ -186,8 +191,9 @@ describe("AgentsPage", () => {
     const name = within(editor).getByDisplayValue("Code reviewer");
     await user.clear(name);
     await user.type(name, "ask");
-    await user.click(within(editor).getByRole("button", { name: t.agentsSave }));
-    expect(screen.getByRole("alert")).toHaveTextContent(t.agentNameTaken);
+    // The save bar names the problem and keeps Save off, so nothing is written.
+    expect(within(editor).getByRole("status")).toHaveTextContent(t.agentNameTaken);
+    expect(within(editor).getByRole("button", { name: t.save })).toBeDisabled();
     expect(agentsController.save).not.toHaveBeenCalled();
   });
 
@@ -208,9 +214,25 @@ describe("AgentsPage", () => {
     const editor = screen.getByRole("region", { name: "Code reviewer" });
     await user.type(within(editor).getByRole("textbox", { name: new RegExp(t.agentsInstructions) }), " more");
     await user.click(screen.getByRole("button", { name: new RegExp(`^${t.agentAskName}`) }));
-    expect(screen.getByText(new RegExp(t.agentsDirtyTitle))).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: t.agentsDirtyStay }));
+    expect(screen.getByText(t.draftSwitchPrompt)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: t.draftKeepEditing }));
     expect(screen.getByRole("region", { name: "Code reviewer" })).toBeInTheDocument();
+  });
+
+  it("reopens on the agent with unsaved edits after the page was unmounted", async () => {
+    const user = userEvent.setup();
+    renderPage([...builtins, reviewer]);
+    await user.click(screen.getByRole("button", { name: /Code reviewer/ }));
+    const instructions = within(screen.getByRole("region", { name: "Code reviewer" }))
+      .getByRole("textbox", { name: new RegExp(t.agentsInstructions) });
+    await user.type(instructions, " Then the fix.");
+    // Another settings pane was shown, or the tab closed: the page goes away with its state.
+    cleanup();
+
+    renderPage([...builtins, reviewer]);
+    const editor = screen.getByRole("region", { name: "Code reviewer" });
+    expect(within(editor).getByDisplayValue("Lead with the risk. Then the fix.")).toBeInTheDocument();
+    expect(within(editor).getByText(t.draftUnsaved)).toBeInTheDocument();
   });
 
   it("reports what the agents.json import skipped", () => {
@@ -288,7 +310,7 @@ describe("AgentsPage", () => {
     await user.click(screen.getByRole("button", { name: /Local helper/ }));
     const editor = screen.getByRole("region", { name: "Local helper" });
     expect(within(editor).getByText(t.agentsWorkspaceLocked)).toBeInTheDocument();
-    expect(within(editor).getByRole("button", { name: t.agentsSave })).toBeDisabled();
+    expect(within(editor).queryByRole("button", { name: t.save })).toBeNull();
   });
 
   it("disables every field of a workspace definition, so nothing can become dirty", async () => {
@@ -307,8 +329,8 @@ describe("AgentsPage", () => {
     expect(within(editor).getByRole("button", { name: new RegExp(`^${t.agentsModels} 1`) })).toBeDisabled();
     expect(within(editor).getByRole("button", { name: `${t.agentsModelUp} 1` })).toBeDisabled();
     expect(within(editor).getByRole("button", { name: t.agentsModelAdd })).toBeDisabled();
-    expect(within(editor).getByRole("button", { name: t.agentsSave })).toBeDisabled();
-    expect(within(editor).queryByText(t.agentsUnsaved)).toBeNull();
+    expect(within(editor).queryByRole("button", { name: t.save })).toBeNull();
+    expect(within(editor).queryByText(t.draftUnsaved)).toBeNull();
   });
 
   it("locks delegation and refuses a full policy for an agent that can be delegated to", async () => {
@@ -337,7 +359,7 @@ describe("AgentsPage", () => {
     await user.click(screen.getByRole("button", { name: /Code reviewer/ }));
     const editor = screen.getByRole("region", { name: "Code reviewer" });
     await user.type(within(editor).getByRole("textbox", { name: new RegExp(t.agentsInstructions) }), " more");
-    await user.click(within(editor).getByRole("button", { name: t.agentsSave }));
+    await user.click(within(editor).getByRole("button", { name: t.save }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(t.errConflict);
   });
@@ -361,7 +383,7 @@ describe("AgentsPage", () => {
     expect(within(editor).getByDisplayValue("Lead with the risk.")).toBeInTheDocument();
     expect(agentsController.save).not.toHaveBeenCalled();
 
-    await user.click(within(editor).getByRole("button", { name: t.agentsSave }));
+    await user.click(within(editor).getByRole("button", { name: t.save }));
     expect(agentsController.save).toHaveBeenCalledWith(expect.objectContaining({
       id: "", name: "Code reviewer 2", use: "both", policy: "read-only",
     }));
@@ -378,9 +400,9 @@ describe("AgentsPage", () => {
     await user.click(screen.getByRole("button", { name: t.agentsPresetsOpen }));
     const panel = await screen.findByRole("region", { name: t.agentsPresetsTitle });
     await user.click(within(panel).getByRole("button", { name: /Sonic/ }));
-    expect(screen.getByText(new RegExp(t.agentsDirtyTitle))).toBeInTheDocument();
+    expect(screen.getByText(t.draftSwitchPrompt)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: t.agentsDirtyDiscard }));
+    await user.click(screen.getByRole("button", { name: t.draftDiscardAndSwitch }));
     expect(screen.getByRole("region", { name: t.agentsNew })).toBeInTheDocument();
     expect(screen.getByDisplayValue("Sonic")).toBeInTheDocument();
   });

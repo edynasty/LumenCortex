@@ -1,11 +1,9 @@
-import { useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { ModelForm, ProviderForm } from "./ProviderForms";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { effortLabel } from "./provider-reasoning";
-import { emptyProvider } from "./provider-settings-model";
 import { ProviderCredentialSection } from "./ProviderCredentialSection";
 import type { ProviderSettingsController } from "./useProviderSettingsController";
 
@@ -24,35 +22,70 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
     catalog,
     saving,
     providers,
+    selectedProvider,
+    selectProvider,
     editingProvider,
-    setEditingProvider,
-    providerDraft,
-    setProviderDraft,
     editingModel,
-    setEditingModel,
-    modelDraft,
-    setModelDraft,
     reasoningFormats,
     reasoningEfforts,
     modelError,
     setDeleteTarget,
     providerAction,
     providerNotice,
+    pending,
+    pendingIn,
     startAddProvider,
     startEditProvider,
-    commitProvider,
     startAddModel,
     startEditModel,
-    commitModel,
     setDefaultModel,
     testConnection,
     discoverModels,
   } = controller;
 
-  const [selectedId, setSelectedId] = useState("");
-  const selected = providers.find(([providerId]) => providerId === selectedId) ?? providers[0];
+  const selected = providers.find(([providerId]) => providerId === selectedProvider) ?? providers[0];
   const [selectedProviderId, provider] = selected ?? ["", undefined];
   const models = Object.entries(provider?.models || {}).sort(([a], [b]) => a.localeCompare(b));
+  // A provider or model removed elsewhere while its form held unsaved edits keeps its form, shown as
+  // a new entry, so the edits stay reachable.
+  const orphanProvider = editingProvider !== null && editingProvider !== "new" && !catalog.providers[editingProvider];
+  const orphanModel = Boolean(editingModel?.modelId) && !provider?.models?.[editingModel?.modelId ?? ""];
+
+  const providerForm = (
+    <ProviderForm
+      // The form keeps refused key text of its own; another provider starts without it.
+      key={editingProvider ?? ""}
+      t={t}
+      labels={labels}
+      draft={controller.providerDraft}
+      onChange={controller.setProviderDraft}
+      dirty={controller.providerDirty}
+      saving={saving}
+      problem={controller.providerProblem}
+      pending={pendingIn === "provider" ? pending : null}
+      onSave={controller.commitProvider}
+      onCancel={controller.closeProvider}
+      reveal={controller.reveal?.form === "provider" ? controller.reveal.seq : 0}
+    />
+  );
+  const modelForm = (
+    <ModelForm
+      t={t}
+      labels={labels}
+      formats={reasoningFormats}
+      efforts={reasoningEfforts}
+      error={modelError}
+      draft={controller.modelDraft}
+      onChange={controller.setModelDraft}
+      dirty={controller.modelDirty}
+      saving={saving}
+      problem={controller.modelProblem}
+      pending={pendingIn === "model" ? pending : null}
+      onSave={controller.commitModel}
+      onCancel={controller.closeModel}
+      reveal={controller.reveal?.form === "model" ? controller.reveal.seq : 0}
+    />
+  );
 
   return (
     <div className="provider-layout">
@@ -61,11 +94,8 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
           <li key={providerId}>
             <button
               type="button"
-              className={`provider-row ${selectedProviderId === providerId && editingProvider !== "new" ? "is-selected" : ""}`}
-              onClick={() => {
-                setSelectedId(providerId);
-                setEditingProvider(null);
-              }}
+              className={`provider-row ${selectedProviderId === providerId && editingProvider !== "new" && !orphanProvider ? "is-selected" : ""}`}
+              onClick={() => selectProvider(providerId)}
             >
               <span className="provider-row-name">{entry.name || providerId}</span>
               <span className="provider-row-sub mono">
@@ -77,7 +107,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
         <li>
           <button
             type="button"
-            className={`provider-row is-add ${editingProvider === "new" ? "is-selected" : ""}`}
+            className={`provider-row is-add ${editingProvider === "new" || orphanProvider ? "is-selected" : ""}`}
             onClick={() => startAddProvider()}
           >
             <Icon name="create" size={14} />
@@ -87,18 +117,8 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
       </ul>
 
       <div className="provider-editor">
-        {editingProvider === "new" ? (
-          <ProviderForm
-            t={t}
-            draft={providerDraft}
-            onChange={setProviderDraft}
-            onSave={() => void commitProvider()}
-            onCancel={() => {
-              setEditingProvider(null);
-              setProviderDraft(emptyProvider);
-            }}
-            saving={saving}
-          />
+        {editingProvider === "new" || orphanProvider ? (
+          providerForm
         ) : !provider ? (
           <div className="provider-empty">
             <Icon name="model" size={22} />
@@ -143,7 +163,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                   size="sm"
                   aria-label={t.edit}
                   title={t.edit}
-                  onClick={() => startEditProvider(selectedProviderId, provider)}
+                  onClick={() => startEditProvider(selectedProviderId)}
                 >
                   <Icon name="edit" size={13} />
                 </Button>
@@ -176,17 +196,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
             />
 
             {editingProvider === selectedProviderId ? (
-              <ProviderForm
-                t={t}
-                draft={providerDraft}
-                onChange={setProviderDraft}
-                onSave={() => void commitProvider()}
-                onCancel={() => {
-                  setEditingProvider(null);
-                  setProviderDraft(emptyProvider);
-                }}
-                saving={saving}
-              />
+              providerForm
             ) : (
               <>
                 <h5 className="subhead">{t.models}</h5>
@@ -200,18 +210,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                     return (
                       <li className="provider-model-row" key={modelId}>
                         {editing ? (
-                          <ModelForm
-                            t={t}
-                            labels={labels}
-                            formats={reasoningFormats}
-                            efforts={reasoningEfforts}
-                            error={modelError}
-                            draft={modelDraft}
-                            onChange={setModelDraft}
-                            onSave={() => void commitModel()}
-                            onCancel={() => setEditingModel(null)}
-                            saving={saving}
-                          />
+                          modelForm
                         ) : (
                           <>
                             <div className="provider-model-row-head">
@@ -239,7 +238,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                                 className="is-row-end is-danger"
                                 aria-label={t.edit}
                                 title={t.edit}
-                                onClick={() => startEditModel(selectedProviderId, modelId, model)}
+                                onClick={() => startEditModel(selectedProviderId, modelId)}
                               >
                                 <Icon name="edit" size={13} />
                               </Button>
@@ -290,20 +289,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
 
                 {!models.length && !editingModel && <p className="provider-no-models">{t.noModels}</p>}
 
-                {editingModel?.providerId === selectedProviderId && !editingModel.modelId && (
-                  <ModelForm
-                    t={t}
-                    labels={labels}
-                    formats={reasoningFormats}
-                    efforts={reasoningEfforts}
-                    error={modelError}
-                    draft={modelDraft}
-                    onChange={setModelDraft}
-                    onSave={() => void commitModel()}
-                    onCancel={() => setEditingModel(null)}
-                    saving={saving}
-                  />
-                )}
+                {editingModel?.providerId === selectedProviderId && (!editingModel.modelId || orphanModel) && modelForm}
 
                 <button className="provider-add-model" type="button" onClick={() => startAddModel(selectedProviderId)}>
                   <Icon name="create" size={13} />

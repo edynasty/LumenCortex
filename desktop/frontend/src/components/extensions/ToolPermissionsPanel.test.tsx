@@ -1,6 +1,9 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import { draftBarLabels } from "../settings/DraftBar";
+import { draftStore } from "../settings/draft-store";
 import { ToolPermissionsPanel } from "./ToolPermissionsPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -22,12 +25,14 @@ const labels = {
   other: "Other",
   enabled: "Enabled",
   disabled: "Disabled",
-  save: "Save",
+  draftBar: draftBarLabels(copy.en),
+  effect: copy.en.effectNextRun,
   empty: "No tools",
 };
 
 describe("ToolPermissionsPanel", () => {
   beforeEach(() => {
+    draftStore.reset();
     mocks.toolPermissions.mockReset();
     mocks.saveToolPermissions.mockReset();
     mocks.toolPermissions.mockResolvedValue({ disabled: [] });

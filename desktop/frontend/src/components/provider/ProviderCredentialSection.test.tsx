@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigState, CredentialStatus, ProviderCatalogDocument } from "../../types";
+import { draftStore } from "../settings/draft-store";
 import { ProviderSettingsPanel } from "./ProviderSettingsPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -84,8 +85,15 @@ function expectKeyNowhereInDom() {
   }
 }
 
+/** A key is saved by its own action: no settings draft (the panel has no project here) ever holds it. */
+function expectKeyInNoDraft() {
+  const drafts = draftStore.editors("").map((editor) => draftStore.get("", editor));
+  expect(JSON.stringify(drafts)).not.toContain(KEY);
+}
+
 describe("ProviderCredentialSection (through the panel)", () => {
   beforeEach(() => {
+    draftStore.reset();
     localStorage.clear();
     mocks.providerCatalogScope.mockReset();
     mocks.saveProviderCatalogScope.mockReset();
@@ -146,6 +154,7 @@ describe("ProviderCredentialSection (through the panel)", () => {
     fireEvent.change(field, { target: { value: KEY } });
     // A literal stays masked (type=password) while it is the field's value.
     expect(field).toHaveAttribute("type", "password");
+    expectKeyInNoDraft();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(mocks.saveProviderCredential).toHaveBeenCalledWith("global", "deepseek", KEY));

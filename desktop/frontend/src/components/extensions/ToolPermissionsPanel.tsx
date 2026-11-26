@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import type { MCPAgentTool, ToolPermissions } from "../../types";
-import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { DraftBar, type DraftBarLabels } from "../settings/DraftBar";
+import { useDraft } from "../settings/draft-store";
 
 type Labels = {
   title: string;
@@ -14,8 +15,10 @@ type Labels = {
   other: string;
   enabled: string;
   disabled: string;
-  save: string;
   empty: string;
+  draftBar: DraftBarLabels;
+  /** When a saved change applies. */
+  effect: string;
 };
 
 type Props = {
@@ -60,25 +63,31 @@ const subagentTools: ToolEntry[] = [
   ["wait_subagent", "Wait for a child agent result"],
 ].map(([name, description]) => ({ name, description, category: "subagents" as const }));
 
-/** Permissions pane: Demo settings-sheet style — intro, per-category setting lists with switches. */
+const NO_PERMISSIONS: ToolPermissions = { disabled: [] };
+
+const samePermissions = (a: ToolPermissions, b: ToolPermissions) =>
+  [...a.disabled].sort().join("\n") === [...b.disabled].sort().join("\n");
+
+/**
+ * Permissions pane: Demo settings-sheet style — intro, per-category setting lists with switches. The
+ * switches edit a draft over Core's file (one per project), so a change survives a pane switch until it
+ * is saved or discarded in the bar at the end.
+ */
 export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: Props) {
-  const [permissions, setPermissions] = useState<ToolPermissions>({ disabled: [] });
-  const [saved, setSaved] = useState<ToolPermissions>({ disabled: [] });
+  const [saved, setSaved] = useState<ToolPermissions>(NO_PERMISSIONS);
+  const draft = useDraft({ project: workspace, editor: "permissions", target: "project", baseline: saved, equals: samePermissions });
+  const permissions = draft.value;
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!workspace) {
-      setPermissions({ disabled: [] });
-      setSaved({ disabled: [] });
+      setSaved(NO_PERMISSIONS);
       return;
     }
     let cancelled = false;
     bridge.toolPermissions()
       .then((value) => {
-        if (!cancelled) {
-          setPermissions(value);
-          setSaved(value);
-        }
+        if (!cancelled) setSaved(value);
       })
       .catch((err) => {
         if (!cancelled) onError(String(err));
@@ -109,14 +118,9 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
   }, [mcpTools, permissions.disabled]);
 
   const disabled = useMemo(() => new Set(permissions.disabled), [permissions.disabled]);
-  const dirty = useMemo(() => {
-    const left = [...permissions.disabled].sort().join("\n");
-    const right = [...saved.disabled].sort().join("\n");
-    return left !== right;
-  }, [permissions.disabled, saved.disabled]);
 
   function toggle(name: string) {
-    setPermissions((current) => {
+    draft.set((current) => {
       const next = new Set(current.disabled);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -125,14 +129,15 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
   }
 
   async function save() {
-    if (!workspace || busy || !dirty) return;
+    if (!workspace || busy || !draft.dirty) return false;
     setBusy(true);
     try {
-      const next = await bridge.saveToolPermissions(permissions);
-      setPermissions(next);
-      setSaved(next);
+      // The new baseline equals the draft, which then clears itself.
+      setSaved(await bridge.saveToolPermissions(permissions));
+      return true;
     } catch (err) {
       onError(String(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -148,13 +153,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
 
   return (
     <>
-      <div className="pane-toolbar">
-        <p className="pane-intro">{labels.description}</p>
-        <span className="toolbar-spacer" />
-        <Button variant="primary" size="sm" disabled={busy || !dirty} onClick={() => void save()}>
-          {labels.save}
-        </Button>
-      </div>
+      <p className="pane-intro">{labels.description}</p>
 
       {!entries.length ? (
         <div className="empty-state">
@@ -194,6 +193,16 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
             </section>
           );
         })
+      )}
+      {workspace && (
+        <DraftBar
+          labels={labels.draftBar}
+          dirty={draft.dirty}
+          saving={busy}
+          effect={labels.effect}
+          onSave={save}
+          onDiscard={draft.discard}
+        />
       )}
     </>
   );

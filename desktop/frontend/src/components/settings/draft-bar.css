@@ -1,0 +1,30 @@
+/*
+ * The settings editors' save bar (docs/desktop-2.0/module-1-shell/DESIGN.md §7.4): in flow at the end of
+ * its editor, stuck to the scroll area's bottom edge while the editor runs past it. The background is
+ * opaque so scrolled fields never show through; an editor drawn as a card sets --draft-bar-bg to its own
+ * surface. A sticky box stops at the scroll area's padding edge, so the offset takes back the area's end
+ * padding (--scroll-end-pad, set by the scroll area): the bar meets the visible edge and no field shows
+ * in a strip below it.
+ */
+.draft-bar {
+  position: sticky; bottom: calc(-1 * var(--scroll-end-pad, 0px)); z-index: 1;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3);
+  min-height: 44px; margin-top: var(--sp-1); padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line);
+  background: var(--draft-bar-bg, var(--surface-content-solid));
+}
+.draft-bar-status { display: inline-flex; align-items: center; min-width: 0; flex: 1 1 200px; font-size: var(--text-xs); color: var(--fg-3); }
+.draft-bar-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.45; animation: draft-bar-in var(--dur-fast) var(--ease-standard); }
+.draft-bar.is-dirty .draft-bar-text { color: var(--fg-2); }
+.draft-bar-text.is-invalid { color: var(--bad); }
+.draft-bar-text.is-saved { color: var(--fg-3); }
+.draft-bar-text.is-saved svg { color: var(--ok); flex: none; }
+.draft-bar-dot { flex: none; width: 7px; height: 7px; border-radius: var(--r-pill); background: var(--fg-2); }
+.draft-bar-warn { flex: none; color: var(--warn); }
+.draft-bar-text.is-invalid .draft-bar-warn { color: var(--bad); }
+.draft-bar-actions { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; margin-left: auto; }
+.draft-bar.is-asking { box-shadow: inset 0 1px 0 var(--warn-line); border-top-color: transparent; }
+.draft-bar.is-asking .draft-bar-status { color: var(--fg-2); gap: 6px; }
+
+@keyframes draft-bar-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .draft-bar-text { animation: none; } }

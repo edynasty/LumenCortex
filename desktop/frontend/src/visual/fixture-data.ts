@@ -272,6 +272,14 @@ export const visualConfigState: ConfigState = {
   },
 };
 
+// Core writes saved limits to the global file, so a reload returns them; the object changes only on a
+// save, as Core's reply would.
+let configState = visualConfigState;
+export function visualSaveConcurrency(limits: ConfigState["concurrency"]["current"]): ConfigState {
+  configState = { ...configState, concurrency: { ...configState.concurrency, current: { ...limits } } };
+  return configState;
+}
+
 // The visual harness's effective prompt: the shape Core returns for a trusted workspace with one
 // project instruction file, one skill and a read-only grant.
 export const visualEffectivePrompt: EffectivePrompt = {
@@ -673,7 +681,7 @@ export function visualSearchText(query: string, path: string, limit: number): Se
 /** Core answers for the configuration, Git, MCP, skills, Task State and checks surfaces. */
 export function visualAppStub() {
   return {
-    GetConfigState: async () => visualConfigState,
+    GetConfigState: async () => configState,
     GetReasoningFormats: async (pkg: string) => visualReasoningFormats(pkg),
     // Core's rule: adaptive thinking accepts low … max, every other format the whole ladder.
     GetReasoningEfforts: async (pkg: string) => ({

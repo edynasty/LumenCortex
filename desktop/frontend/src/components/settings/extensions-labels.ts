@@ -1,5 +1,6 @@
 import type { ExtensionsLabels, SkillLabels } from "../extensions/extensions-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { draftBarLabels } from "./DraftBar";
 
 /** Maps the app copy onto the MCP / Skills / Permissions panes' labels. */
 export function extensionsLabels(labels: AppCopy): ExtensionsLabels {
@@ -16,7 +17,12 @@ export function extensionsLabels(labels: AppCopy): ExtensionsLabels {
     protocol: labels.mcpProtocol,
     legacy: labels.mcpLegacy,
     modern: labels.mcpModern,
-    save: labels.save,
+    draftBar: draftBarLabels(labels),
+    effectNextRun: labels.effectNextRun,
+    effectMcpNextStart: labels.effectMcpNextStart,
+    effectMcpStopped: labels.effectMcpStopped,
+    mcpIdRequired: labels.mcpIdRequired,
+    mcpCommandRequired: labels.mcpCommandRequired,
     delete: labels.delete,
     deleteTitle: labels.mcpDeleteTitle,
     deleteBody: labels.mcpDeleteBody,
@@ -78,6 +84,8 @@ export function extensionsLabels(labels: AppCopy): ExtensionsLabels {
     skillNotLoaded: labels.skillNotLoaded,
     skillId: labels.skillId,
     skillContent: labels.skillContent,
+    skillIdRequired: labels.skillIdRequired,
+    skillContentRequired: labels.skillContentRequired,
     skillSaveAsCopy: labels.skillSaveAsCopy,
     skillSaveAsCopyTitle: labels.skillSaveAsCopyTitle,
     skillSaveAsCopyBody: labels.skillSaveAsCopyBody,
@@ -117,7 +125,10 @@ export function skillLabels(labels: ExtensionsLabels): SkillLabels {
     disabled: labels.disabled,
     id: labels.skillId,
     content: labels.skillContent,
-    save: labels.save,
+    draftBar: labels.draftBar,
+    effect: labels.effectNextRun,
+    idRequired: labels.skillIdRequired,
+    contentRequired: labels.skillContentRequired,
     saveAsCopy: labels.skillSaveAsCopy,
     saveAsCopyTitle: labels.skillSaveAsCopyTitle,
     saveAsCopyBody: labels.skillSaveAsCopyBody,

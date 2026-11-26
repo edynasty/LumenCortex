@@ -1,7 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
 import type { MCPConfig } from "../../types";
+import { draftBarLabels } from "../settings/DraftBar";
+import { draftStore } from "../settings/draft-store";
 import { ExtensionsWorkspace, type ExtensionsTab } from "./ExtensionsWorkspace";
 
 const mocks = vi.hoisted(() => ({
@@ -36,7 +39,14 @@ const labels = {
   protocol: "Protocol",
   legacy: "Legacy",
   modern: "Modern",
-  save: "Save",
+  draftBar: draftBarLabels(copy.en),
+  effectNextRun: copy.en.effectNextRun,
+  effectMcpNextStart: copy.en.effectMcpNextStart,
+  effectMcpStopped: copy.en.effectMcpStopped,
+  mcpIdRequired: copy.en.mcpIdRequired,
+  mcpCommandRequired: copy.en.mcpCommandRequired,
+  skillIdRequired: copy.en.skillIdRequired,
+  skillContentRequired: copy.en.skillContentRequired,
   delete: "Delete",
   deleteTitle: "Delete server?",
   deleteBody: "Delete it",
@@ -138,10 +148,12 @@ function configureScopes(options?: {
     ...global.filter((item) => !projectById.has(item.id)),
     ...project,
   ];
+  // Each read returns new objects, as the Wails bridge decodes a fresh JSON reply per call.
+  const fresh = (items: MCPConfig[]) => items.map((item) => structuredClone(item));
   mocks.mcpConfigsScope.mockImplementation(async (scope: string) => {
-    if (scope === "global") return global;
-    if (scope === "project") return project;
-    return effective;
+    if (scope === "global") return fresh(global);
+    if (scope === "project") return fresh(project);
+    return fresh(effective);
   });
 }
 
@@ -167,6 +179,7 @@ function renderWorkspace(
 
 describe("ExtensionsWorkspace", () => {
   beforeEach(() => {
+    draftStore.reset();
     for (const mock of Object.values(mocks)) mock.mockReset();
     configureScopes();
     mocks.mcpStatuses.mockResolvedValue([]);
@@ -228,6 +241,27 @@ describe("ExtensionsWorkspace", () => {
         })
       )
     );
+  });
+
+  // M1-L10: Start, Stop and Refresh tools re-read the configs; an unsaved form must not be overwritten.
+  it("keeps an unsaved form across a start, and says a saved running server was stopped", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+    await screen.findByDisplayValue("helper-server");
+    await user.type(screen.getByLabelText("Arguments"), "--verbose");
+
+    mocks.mcpStatuses.mockResolvedValue([{ id: "helper", protocolMode: "legacy", running: true, pendingRequests: 0, tools: 1 }]);
+    await user.click(screen.getByRole("button", { name: "Start server" }));
+    expect(await screen.findByRole("button", { name: "Stop server" })).toBeInTheDocument();
+    expect(mocks.mcpConfigsScope.mock.calls.length).toBeGreaterThan(3);
+    expect(screen.getByLabelText("Arguments")).toHaveValue("--verbose");
+    const bar = document.querySelector<HTMLElement>(".draft-bar")!;
+    expect(within(bar).getByRole("status")).toHaveTextContent(copy.en.draftUnsaved);
+
+    await user.click(within(bar).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveMCPConfigScope).toHaveBeenCalledWith("project", expect.objectContaining({ args: ["--verbose"] })));
+    // Core stops the running instance when its entry is saved: the bar says so instead of "applied".
+    expect(await within(bar).findByText(new RegExp(copy.en.effectMcpStopped))).toBeInTheDocument();
   });
 
   it("persists disabled tool permissions from the permissions tab", async () => {

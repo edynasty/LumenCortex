@@ -1,8 +1,10 @@
+import { useEffect, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { ReasoningEffortChoices } from "../../types";
-import { Button } from "../primitives/Button";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DesktopSelect } from "../primitives/Select";
+import { DraftBar, draftBarLabels } from "../settings/DraftBar";
+import type { PendingSwitch } from "../settings/draft-store";
 import type { ProviderLocale } from "./provider-copy";
 import { providerCopy } from "./provider-copy";
 import {
@@ -10,26 +12,63 @@ import {
 } from "./provider-reasoning";
 import { envNameValid, type ModelDraft, type ProviderDraft } from "./provider-settings-model";
 
+/** What both forms' save bars take: the draft's state, its actions and a pending switch. */
+type BarProps = {
+  // The bar's labels and the effect note come from the app copy.
+  labels: AppCopy;
+  dirty: boolean;
+  saving: boolean;
+  /** Why the draft cannot be saved. */
+  problem?: string;
+  pending: PendingSwitch | null;
+  onSave: () => Promise<boolean>;
+  /** Discards the draft and closes the form. */
+  onCancel: () => void;
+  /** Grows each time the user opens this form (Edit, Add); 0 while it is only shown again. */
+  reveal: number;
+};
+
+/**
+ * A form the user opens is brought into view with its first field focused: it may open below the fold,
+ * where its save bar, stuck to the scroll area's bottom, would cover its first row. A form shown again
+ * on a remount (its draft restored) stays where it is and leaves the focus alone.
+ */
+function useReveal(reveal: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const form = ref.current;
+    if (!reveal || !form) return;
+    form.scrollIntoView?.({ block: "nearest" });
+    form.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled)")?.focus({ preventScroll: true });
+  }, [reveal]);
+  return ref;
+}
+
 export function ProviderForm({
   t,
   draft,
   onChange,
+  labels,
+  dirty,
+  saving,
+  problem,
+  pending,
   onSave,
   onCancel,
-  saving,
-}: {
+  reveal,
+}: BarProps & {
   t: (typeof providerCopy)[ProviderLocale];
   draft: ProviderDraft;
   onChange: (draft: ProviderDraft) => void;
-  onSave: () => void;
-  onCancel: () => void;
-  saving: boolean;
 }) {
+  const formRef = useReveal(reveal);
   const anthropic = draft.package === "anthropic-messages";
-  // A literal key pasted into the env-name field: refused before anything is saved.
-  const envInvalid = !envNameValid(draft.apiKey);
+  // Text that is not an env name (a pasted key, most likely) stays in this field: the draft outlives
+  // the form, so it keeps the last valid name and no key ever reaches it (DESIGN §7.3). It is refused.
+  const [rawKey, setRawKey] = useState<string | null>(null);
+  const envInvalid = rawKey !== null;
   return (
-    <div className="provider-form">
+    <div ref={formRef} className="provider-form">
       <div className="form-grid">
         <label className="field">
           <span className="field-label">{t.providerId}</span>
@@ -66,8 +105,16 @@ export function ProviderForm({
           <span className="field-label">{t.apiKey}</span>
           <input
             className={`input mono${envInvalid ? " is-invalid" : ""}`}
-            value={draft.apiKey}
-            onChange={(event) => onChange({ ...draft, apiKey: event.target.value })}
+            value={rawKey ?? draft.apiKey}
+            onChange={(event) => {
+              const text = event.target.value;
+              if (!envNameValid(text)) {
+                setRawKey(text);
+                return;
+              }
+              setRawKey(null);
+              onChange({ ...draft, apiKey: text });
+            }}
             placeholder={t.apiKeyPlaceholder}
             autoComplete="off"
             aria-invalid={envInvalid || undefined}
@@ -79,10 +126,19 @@ export function ProviderForm({
           )}
         </label>
       </div>
-      <div className="editor-actions">
-        <Button variant="secondary" size="sm" onClick={onCancel}>{t.cancel}</Button>
-        <Button variant="primary" size="sm" disabled={saving || envInvalid} onClick={onSave}>{t.save}</Button>
-      </div>
+      <DraftBar
+        labels={draftBarLabels(labels)}
+        dirty={dirty}
+        saving={saving}
+        // The typed text is not in the draft, so saving now would keep the old name. The field says
+        // why; the bar only points at it, so the sentence is neither shown nor announced twice.
+        invalid={envInvalid ? t.invalidEnvNameFix : problem}
+        effect={labels.effectNextRun}
+        closes
+        onSave={onSave}
+        onDiscard={onCancel}
+        pending={pending}
+      />
     </div>
   );
 }
@@ -95,27 +151,28 @@ export function ModelForm({
   error,
   draft,
   onChange,
+  dirty,
+  saving,
+  problem,
+  pending,
   onSave,
   onCancel,
-  saving,
-}: {
+  reveal,
+}: BarProps & {
   t: (typeof providerCopy)[ProviderLocale];
-  // The effort levels' names come from the app copy, so a level is never spelled twice.
-  labels: AppCopy;
   // Core's values for this provider's package: the format choices and the level list. Never a
-  // hard-coded list here.
+  // hard-coded list here. The effort levels' names come from the app copy, so a level is never
+  // spelled twice.
   formats: string[];
   efforts: ReasoningEffortChoices;
   // Core's refusal, shown where the edit happened instead of only in the app's error banner.
   error?: string;
   draft: ModelDraft;
   onChange: (draft: ModelDraft) => void;
-  onSave: () => void;
-  onCancel: () => void;
-  saving: boolean;
 }) {
+  const formRef = useReveal(reveal);
   return (
-    <div className="provider-model-form">
+    <div ref={formRef} className="provider-model-form">
       <div className="form-grid">
         <label className="field">
           <span className="field-label">{t.modelId}</span>
@@ -173,10 +230,17 @@ export function ModelForm({
         </div>
       </div>
       {error && <p className="field-help is-error" role="alert">{error}</p>}
-      <div className="editor-actions">
-        <Button variant="secondary" size="sm" onClick={onCancel}>{t.cancel}</Button>
-        <Button variant="primary" size="sm" disabled={saving} onClick={onSave}>{t.save}</Button>
-      </div>
+      <DraftBar
+        labels={draftBarLabels(labels)}
+        dirty={dirty}
+        saving={saving}
+        invalid={problem}
+        effect={labels.effectNextRun}
+        closes
+        onSave={onSave}
+        onDiscard={onCancel}
+        pending={pending}
+      />
     </div>
   );
 }

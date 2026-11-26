@@ -130,6 +130,12 @@
 }
 .ide-tab:hover .ide-tab-close, .ide-tab:focus-visible .ide-tab-close, .ide-tab.is-active .ide-tab-close { opacity: 1; }
 .ide-tab-close:hover { background: var(--state-pressed); color: var(--fg); }
+/* Unsaved edits (module-1-shell DESIGN §7.5): the dot stands in for the close glyph until hover or
+   keyboard focus, as in the title row (tabs.css). */
+.ide-tab-close.is-unsaved { opacity: 1; }
+.ide-tab-close.is-unsaved > svg, .ide-tab:is(:hover, :focus-visible) .ide-tab-close.is-unsaved > .draft-mark { display: none; }
+.ide-tab:is(:hover, :focus-visible) .ide-tab-close.is-unsaved > svg { display: block; }
+.ide-tab-close > .draft-mark { margin: 0; }
 
 /* —— Editors —— */
 .ide-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }

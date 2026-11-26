@@ -23,6 +23,8 @@ export type TabView = {
   /** The running mark itself; the strip stays free of the app's components. */
   runningMark?: ReactNode;
   attention?: "warning" | "danger";
+  /** Unsaved edits: a dot in the close glyph's place until hover or keyboard focus. */
+  unsaved?: boolean;
   /** Spoken after the title, e.g. "运行中". */
   status?: string;
 };
@@ -227,7 +229,8 @@ export function TabStrip({
               aria-controls={panelId}
               aria-label={name}
               tabIndex={active ? 0 : -1}
-              title={tab.title}
+              // Hover turns the unsaved dot into the close glyph, so the tooltip still says it.
+              title={tab.unsaved && tab.status ? `${tab.title} · ${tab.status}` : tab.title}
               className={`tab${active ? " is-active" : ""}${tab.pinned ? " is-pinned" : tab.closable ? " is-closable" : ""}${reorder.draggingId === tab.id ? " is-dragging" : ""}`}
               // A press activates, as in Safari, Chrome and VS Code, then may become a drag (useTabReorder).
               // The click that follows changes nothing; it remains for assistive technology's press.
@@ -259,10 +262,11 @@ export function TabStrip({
               </span>
               <span className="tab-title">{shortTitle}</span>
               {tab.pinned ? (
-                <Icon name="pin" size={12} className="tab-pin" />
+                // A pinned tab has no close glyph: the unsaved dot takes the pin's place.
+                tab.unsaved ? <span className="draft-mark tab-unsaved" /> : <Icon name="pin" size={12} className="tab-pin" />
               ) : tab.closable ? (
                 <span
-                  className="tab-close"
+                  className={`tab-close${tab.unsaved ? " is-unsaved" : ""}`}
                   aria-hidden="true"
                   // The glyph closes; a press on it neither activates the tab underneath nor starts a drag.
                   onPointerDown={(event) => event.stopPropagation()}
@@ -271,6 +275,7 @@ export function TabStrip({
                     onClose(tab.id);
                   }}
                 >
+                  {tab.unsaved && <span className="draft-mark tab-unsaved" />}
                   <Icon name="close" size={12} />
                 </span>
               ) : null}

@@ -1,9 +1,10 @@
 import type { ComponentProps } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
+import { draftStore } from "./draft-store";
 import { SettingsSheet } from "./SettingsSheet";
 
 vi.mock("../provider/ProviderSettingsPanel", () => ({
@@ -55,23 +56,33 @@ const baseProps: ComponentProps<typeof SettingsSheet> = {
   onError: noop,
 };
 
-describe("SettingsSheet provider keepalive", () => {
-  it("keeps an unsaved provider draft across pane switches and closing the sheet", async () => {
+describe("SettingsSheet drafts", () => {
+  beforeEach(() => {
+    draftStore.reset();
+  });
+
+  // M1-L10: a pane mounts only while shown, so its unsaved edit lives in the draft store.
+  it("keeps an unsaved edit across pane switches and closing the sheet, and marks its pane", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(<SettingsSheet {...baseProps} />);
+    const { rerender } = render(<SettingsSheet {...baseProps} pane="general" />);
+    const agents = screen.getByRole("spinbutton", { name: copy.en.settingsMaxAgents });
+    await user.clear(agents);
+    await user.type(agents, "6");
 
-    const draft = screen.getByRole("textbox", { name: "Provider draft" });
-    await user.type(draft, "unsaved-provider");
-
-    rerender(<SettingsSheet {...baseProps} pane="general" />);
-    expect(draft).not.toBeVisible();
-    expect(screen.getByRole("radiogroup", { name: "Appearance" })).toBeVisible();
+    rerender(<SettingsSheet {...baseProps} pane="models" />);
+    expect(screen.queryByRole("spinbutton", { name: copy.en.settingsMaxAgents })).toBeNull();
+    // The unsaved mark is a shape with a spoken name, not a colour alone.
+    const general = screen.getByRole("button", { name: new RegExp(`^${copy.en.settingsGeneral}`) });
+    expect(within(general).getByRole("img", { name: copy.en.draftUnsaved })).toBeInTheDocument();
+    const models = screen.getByRole("button", { name: new RegExp(`^${copy.en.settingsModels}`) });
+    expect(within(models).queryByRole("img", { name: copy.en.draftUnsaved })).toBeNull();
 
     rerender(<SettingsSheet {...baseProps} open={false} />);
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
 
-    rerender(<SettingsSheet {...baseProps} />);
-    expect(screen.getByRole("textbox", { name: "Provider draft" })).toHaveValue("unsaved-provider");
+    rerender(<SettingsSheet {...baseProps} pane="general" />);
+    expect(screen.getByRole("spinbutton", { name: copy.en.settingsMaxAgents })).toHaveValue(6);
+    expect(screen.getByRole("status")).toHaveTextContent(copy.en.draftUnsaved);
   });
 
   it("closes on Escape", async () => {

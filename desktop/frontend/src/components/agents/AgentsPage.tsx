@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { AgentEntry } from "../../types";
 import { coreErrorKey } from "../../lib/core-errors";
 import {
   AGENT_LIMITS, agentName, copyAgentName, emptyAgent, pendingAgentImportNotice, sameAgentDraft, validateAgentDraft,
@@ -9,6 +8,8 @@ import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import { useAgentPresets } from "../../app/hooks/useAgentPresets";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { DraftBar, draftBarLabels } from "../settings/DraftBar";
+import { draftStore, useDraft, useSwitchGuard } from "../settings/draft-store";
 import { AgentEditor, type AgentPromptContext } from "./AgentEditor";
 import type { AgentModelOption } from "./AgentModelList";
 import { AgentPresetPicker } from "./AgentPresetPicker";
@@ -29,25 +30,36 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The draft target of a new agent (a catalog id is never empty). */
+const NEW = "";
+/** A switch whose target is not known in advance: with any draft, the save bar asks first. */
+const CHANGED = "\u0000";
+
 /**
  * Agents page: Core's merged catalog (the four built-ins first) and the editor for the selected
  * agent. Built-ins keep their name, description, use and ceilings; their instructions, effort and
  * models are editable. A workspace definition is shown read-only, because this page writes the
- * global file. A dirty editor guards every selection change with an inline confirm, and the result
- * of the one-time agents.json import is reported here rather than dropped.
+ * global file. The editor is a draft over the catalog entry (docs/desktop-2.0/module-1-shell/DESIGN.md
+ * §7.3): it outlives the page, and a selection change with unsaved edits asks first in the save bar.
+ * The result of the one-time agents.json import is reported here rather than dropped.
  */
 export function AgentsPage({ labels, agents, models, recentModelRefs, effortOptions, onOpenProviders, prompt }: Props) {
-  const first = agents.agents[0];
-  const [selectedId, setSelectedId] = useState<string | null>(first?.id ?? null);
-  const [draft, setDraft] = useState<AgentEntry>(() => first ?? emptyAgent());
-  const [baseline, setBaseline] = useState<AgentEntry>(() => first ?? emptyAgent());
-  const [creating, setCreating] = useState(false);
-  const [pending, setPending] = useState<string | null | undefined>(undefined);
+  const workspace = prompt.workspace;
+  // Reopened with unsaved edits: the editor opens on the agent they were made to.
+  const [restored] = useState(() => draftStore.get(workspace, "agent")?.target);
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    restored === undefined ? agents.agents[0]?.id ?? null : restored === NEW ? null : restored);
+  const [creating, setCreating] = useState(restored === NEW);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const dirty = useMemo(() => !sameAgentDraft(draft, baseline), [baseline, draft]);
+  const target = creating ? NEW : selectedId ?? NEW;
+  const baseline = (!creating && agents.agents.find((agent) => agent.id === selectedId)) || emptyAgent();
+  const draft = useDraft({ project: workspace, editor: "agent", target, baseline, equals: sameAgentDraft });
+  const guard = useSwitchGuard(draft);
+  const value = draft.value;
+  const dirty = draft.dirty && draft.target === target;
   const custom = agents.agents.filter((agent) => !agent.builtin).length;
   // One-time notice: only when the import changed something and the user has not dismissed it.
   const importNotice = pendingAgentImportNotice(agents.importResult);
@@ -64,64 +76,35 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     }
   }
 
+  // A preset becomes an unsaved new agent: the user still reviews and saves it.
   const presets = useAgentPresets({
     loadPresets: agents.presets,
     agents: agents.agents,
-    dirty,
-    onDraft: (next) => {
-      setSelectedId(null);
-      setDraft(next);
-      setBaseline(next);
-      setCreating(true);
-      setPending(undefined);
-      setDeleteConfirm(false);
-      setError("");
-    },
-    onDirty: () => setPending(null),
+    onDraft: (next) => guard.request(CHANGED, () => {
+      draftStore.set(workspace, "agent", { target: NEW, value: next });
+      open(null);
+    }),
   });
 
-  // A save or delete elsewhere (another pane, a reload) refreshes an editor that has no local edits.
+  // The catalog loaded after the page, or the selected agent went away (deleted elsewhere): select the
+  // first. An agent whose unsaved edits are in the draft stays shown, so the edits do not vanish.
   useEffect(() => {
-    if (dirty || creating || !selectedId) return;
-    const current = agents.agents.find((agent) => agent.id === selectedId);
-    if (current && !sameAgentDraft(current, baseline)) {
-      setDraft(current);
-      setBaseline(current);
-    }
-  }, [agents.agents, baseline, creating, dirty, selectedId]);
+    if (creating) return;
+    if (selectedId !== null && agents.agents.some((agent) => agent.id === selectedId)) return;
+    if (selectedId !== null && draftStore.get(workspace, "agent")?.target === selectedId) return;
+    const first = agents.agents[0]?.id ?? null;
+    if (first !== selectedId) setSelectedId(first);
+  }, [agents.agents, creating, selectedId, workspace]);
 
-  function load(agent: AgentEntry) {
-    setSelectedId(agent.id);
-    setDraft(agent);
-    setBaseline(agent);
-    setCreating(false);
-    setPending(undefined);
+  function open(id: string | null) {
+    setSelectedId(id);
+    setCreating(id === null);
     setDeleteConfirm(false);
     setError("");
   }
 
-  function open(id: string | null) {
-    if (id === null) {
-      const fresh = emptyAgent();
-      setSelectedId(null);
-      setDraft(fresh);
-      setBaseline(fresh);
-      setCreating(true);
-      setPending(undefined);
-      setDeleteConfirm(false);
-      setError("");
-      return;
-    }
-    const agent = agents.agents.find((item) => item.id === id);
-    if (agent) load(agent);
-  }
-
   function requestOpen(id: string | null) {
-    if (dirty) {
-      setPending(id);
-      return;
-    }
-    open(id);
+    guard.request(id ?? NEW, () => open(id));
   }
 
   // A conflict means the hook reloaded the catalog: the copy says so instead of the raw sentinel.
@@ -131,41 +114,45 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   }
 
   async function save() {
-    const problem = validateAgentDraft(draft, agents.agents, labels);
+    const problem = validateAgentDraft(value, agents.agents, labels);
     if (problem) {
       setError(problem);
-      return;
+      return false;
     }
     setSaving(true);
     setError("");
     try {
       const next = await agents.save({
-        ...draft,
-        name: draft.name.trim(),
-        description: draft.description?.trim(),
-        instructions: draft.instructions,
-        effort: draft.effort || undefined,
-        models: draft.models?.length ? draft.models : null,
+        ...value,
+        name: value.name.trim(),
+        description: value.description?.trim(),
+        instructions: value.instructions,
+        effort: value.effort || undefined,
+        models: value.models?.length ? value.models : null,
       });
-      const saved = draft.id
-        ? next.agents.find((agent) => agent.id === draft.id)
-        : next.agents.find((agent) => !agent.builtin && agent.name === draft.name.trim());
-      if (saved) load(saved);
-      else setBaseline(draft);
+      const saved = value.id
+        ? next.agents.find((agent) => agent.id === value.id)
+        : next.agents.find((agent) => !agent.builtin && agent.name === value.name.trim());
+      // Core may store a normalised entry (trimmed text), so the draft is cleared rather than caught up.
+      draft.discard();
+      if (saved) open(saved.id);
+      return true;
     } catch (failure) {
       setError(failureText(failure));
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
   async function remove() {
-    if (!draft.id) return;
+    if (!value.id) return;
     setSaving(true);
     try {
-      const next = await agents.remove(draft.id);
+      const next = await agents.remove(value.id);
+      draft.discard();
       const fallback = next.agents.find((agent) => agent.id === "agent") ?? next.agents[0];
-      if (fallback) load(fallback);
+      if (fallback) open(fallback.id);
     } catch (failure) {
       setError(failureText(failure));
     } finally {
@@ -174,15 +161,15 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   }
 
   async function reset() {
-    if (!draft.id) return;
+    if (!value.id) return;
     setSaving(true);
     try {
       // A built-in's override is removed by saving it empty; Core then has nothing to override.
-      const next = await agents.save({
-        ...draft, instructions: "", effort: undefined, models: null,
+      await agents.save({
+        ...value, instructions: "", effort: undefined, models: null,
       });
-      const current = next.agents.find((agent) => agent.id === draft.id);
-      if (current) load(current);
+      draft.discard();
+      setError("");
     } catch (failure) {
       setError(failureText(failure));
     } finally {
@@ -190,17 +177,19 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     }
   }
 
+  // The copy takes the form as shown, unsaved edits included; they then live in the copy.
   async function duplicate() {
     setSaving(true);
     setError("");
     try {
-      const name = copyAgentName(draft, agents.agents, labels);
+      const name = copyAgentName(value, agents.agents, labels);
       const next = await agents.save({
-        ...draft, id: "", name, builtin: false, source: "global",
-        instructions: draft.instructions, models: draft.models,
+        ...value, id: "", name, builtin: false, source: "global",
+        instructions: value.instructions, models: value.models,
       });
       const copy = next.agents.find((agent) => !agent.builtin && agent.name === name);
-      if (copy) load(copy);
+      draft.discard();
+      if (copy) open(copy.id);
     } catch (failure) {
       setError(failureText(failure));
     } finally {
@@ -314,31 +303,38 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
 
         <AgentEditor
           labels={labels}
-          draft={draft}
+          draft={value}
           prompt={prompt}
           creating={creating}
           dirty={dirty}
           saving={saving}
           error={error}
           deleteConfirm={deleteConfirm}
-          pending={pending}
           models={models}
           recentModelRefs={recentModelRefs}
           effortOptions={effortOptions}
           onOpenProviders={onOpenProviders}
-          onChange={setDraft}
-          onSave={() => void save()}
-          onDiscard={() => { setDraft(baseline); setError(""); }}
+          onChange={(next) => draft.set(next)}
           onDuplicate={() => void duplicate()}
           onReset={() => void reset()}
           onDeleteRequest={() => setDeleteConfirm(true)}
           onDeleteConfirm={() => void remove()}
           onDeleteCancel={() => setDeleteConfirm(false)}
-          onPendingDiscard={() => {
-            if (presets.hasPending) presets.discardPending();
-            else if (pending !== undefined) open(pending);
-          }}
-          onPendingStay={() => { presets.keepEditing(); setPending(undefined); }}
+          bar={value.editable && (
+            <DraftBar
+              labels={draftBarLabels(labels)}
+              dirty={dirty}
+              saving={saving}
+              invalid={dirty ? validateAgentDraft(value, agents.agents, labels) || undefined : undefined}
+              effect={labels.effectNextRun}
+              onSave={save}
+              onDiscard={() => {
+                draft.discard();
+                setError("");
+              }}
+              pending={guard.pending}
+            />
+          )}
         />
       </div>
     </div>

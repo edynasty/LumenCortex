@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useMemo, useState, type ChangeEvent } from "react";
 import { bridge } from "../../lib/bridge";
 import { buildRows, useBuildInfo, versionSummary } from "../../lib/build-info";
 import { coreErrorKey } from "../../lib/core-errors";
@@ -10,10 +10,14 @@ import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
+import { DraftBar, draftBarLabels } from "./DraftBar";
+import { useDraft } from "./draft-store";
 
-export function GeneralPane({ locale, labels, themePreference, config, onLocaleChange, onThemePreferenceChange, onOpenModels, onConfigChanged, onError }: {
+export function GeneralPane({ locale, labels, workspace, themePreference, config, onLocaleChange, onThemePreferenceChange, onOpenModels, onConfigChanged, onError }: {
   locale: Locale;
   labels: AppCopy;
+  /** The project Settings belongs to: drafts are kept per project. */
+  workspace: string;
   themePreference: ThemePreference;
   config: ConfigState;
   onLocaleChange: (locale: Locale) => void;
@@ -64,69 +68,81 @@ export function GeneralPane({ locale, labels, themePreference, config, onLocaleC
           </span>
         </div>
       </section>
-      <ConcurrencySection labels={labels} config={config} onConfigChanged={onConfigChanged} onError={onError} />
+      <ConcurrencySection labels={labels} workspace={workspace} config={config} onConfigChanged={onConfigChanged} onError={onError} />
     </div>
   );
 }
 
 const fill = (template: string, value: number) => template.replace("{value}", String(value));
 
+type ConcurrencyTexts = Record<keyof AgentConcurrency, string>;
+const CONCURRENCY_KEYS: (keyof AgentConcurrency)[] = ["maxAgents", "maxChildrenPerParent"];
+const sameTexts = (a: ConcurrencyTexts, b: ConcurrencyTexts) =>
+  a.maxAgents === b.maxAgents && a.maxChildrenPerParent === b.maxChildrenPerParent;
+const textsOf = (value: AgentConcurrency): ConcurrencyTexts =>
+  ({ maxAgents: String(value.maxAgents), maxChildrenPerParent: String(value.maxChildrenPerParent) });
+
 // Agent concurrency lives in the global lumencortex.json (ADR-0008). Core reads it at every run
 // start, so a saved change applies to the next agent without reopening the project.
-export function ConcurrencySection({ labels, config, onConfigChanged, onError }: {
+export function ConcurrencySection({ labels, workspace, config, onConfigChanged, onError }: {
   labels: AppCopy;
+  workspace: string;
   config: ConfigState;
   onConfigChanged: () => void;
   onError: (message: string) => void;
 }) {
   const state = config.concurrency;
+  const { maxAgents, maxChildrenPerParent } = state.current;
+  const baseline = useMemo(() => textsOf({ maxAgents, maxChildrenPerParent }), [maxAgents, maxChildrenPerParent]);
   // The draft keeps the typed text, so a field can be cleared and retyped; it is clamped on blur.
-  const [draft, setDraft] = useState<Record<keyof AgentConcurrency, string> | null>(null);
+  const draft = useDraft({ project: workspace, editor: "concurrency", target: "global", baseline, equals: sameTexts });
   const [saving, setSaving] = useState(false);
-  const currentAgents = state.current.maxAgents;
-  const currentChildren = state.current.maxChildrenPerParent;
-  // A reloaded configuration (this save, or another window's) replaces the draft.
-  useEffect(() => setDraft(null), [currentAgents, currentChildren]);
   // The placeholder before Core's first answer has no bounds to edit against.
   if (state.max.maxAgents < 1) return null;
 
-  const keys: (keyof AgentConcurrency)[] = ["maxAgents", "maxChildrenPerParent"];
-  const text = (key: keyof AgentConcurrency) => (draft ? draft[key] : String(state.current[key]));
+  const texts = draft.value;
+  const label = (key: keyof AgentConcurrency) => (key === "maxAgents" ? labels.settingsMaxAgents : labels.settingsMaxChildren);
   const valid = (key: keyof AgentConcurrency) => {
-    const n = Number(text(key));
-    return text(key).trim() !== "" && Number.isInteger(n) && n >= 1 && n <= state.max[key];
+    const raw = texts[key].trim();
+    const n = Number(raw);
+    return raw !== "" && Number.isInteger(n) && n >= 1 && n <= state.max[key];
   };
-  const allValid = keys.every(valid);
-  const value: AgentConcurrency = { maxAgents: Number(text("maxAgents")), maxChildrenPerParent: Number(text("maxChildrenPerParent")) };
-  const same = (a: AgentConcurrency, b: AgentConcurrency) =>
-    a.maxAgents === b.maxAgents && a.maxChildrenPerParent === b.maxChildrenPerParent;
-  const texts = () => ({ maxAgents: text("maxAgents"), maxChildrenPerParent: text("maxChildrenPerParent") });
-  const change = (key: keyof AgentConcurrency) => (event: ChangeEvent<HTMLInputElement>) =>
-    setDraft({ ...texts(), [key]: event.target.value });
-  const clamp = (key: keyof AgentConcurrency) => () => {
-    const raw = text(key).trim();
+  const invalidKey = CONCURRENCY_KEYS.find((key) => !valid(key));
+  const invalid = invalidKey
+    ? labels.settingsConcurrencyRange.replace("{field}", label(invalidKey)).replace("{max}", String(state.max[invalidKey]))
+    : undefined;
+  const defaults = textsOf(state.default);
+  const change = (key: keyof AgentConcurrency) => (event: ChangeEvent<HTMLInputElement>) => {
+    const text = event.target.value;
+    draft.set((current) => ({ ...current, [key]: text }));
+  };
+  const clamp = (key: keyof AgentConcurrency) => () => draft.set((current) => {
+    const raw = current[key].trim();
     const n = Math.round(Number(raw));
     const next = raw === "" || !Number.isFinite(n) ? state.current[key] : Math.min(Math.max(n, 1), state.max[key]);
-    setDraft({ ...texts(), [key]: String(next) });
-  };
+    return { ...current, [key]: String(next) };
+  });
   const save = async () => {
     setSaving(true);
     try {
-      await bridge.saveConcurrency(config.globalDigest, value);
+      await bridge.saveConcurrency(config.globalDigest, { maxAgents: Number(texts.maxAgents), maxChildrenPerParent: Number(texts.maxChildrenPerParent) });
+      // The reloaded configuration catches up with the draft, which then clears itself.
       onConfigChanged();
+      return true;
     } catch (err) {
       const message = String(err);
       // Core wrote nothing on a conflict: reload so the user decides against the current file.
       if (coreErrorKey(message) === "conflict") onConfigChanged();
       onError(message);
+      return false;
     } finally {
       setSaving(false);
     }
   };
-  const row = (key: keyof AgentConcurrency, label: string, hint: string) => (
+  const row = (key: keyof AgentConcurrency, hint: string) => (
     <label className="setting-row">
       <span className="setting-list-main">
-        <span>{label}</span>
+        <span>{label(key)}</span>
         <span className="pane-hint">{fill(hint, state.default[key])}</span>
       </span>
       <input
@@ -135,9 +151,9 @@ export function ConcurrencySection({ labels, config, onConfigChanged, onError }:
         min={1}
         max={state.max[key]}
         step={1}
-        aria-label={label}
+        aria-label={label(key)}
         aria-invalid={!valid(key)}
-        value={text(key)}
+        value={texts[key]}
         onChange={change(key)}
         onBlur={clamp(key)}
       />
@@ -147,22 +163,20 @@ export function ConcurrencySection({ labels, config, onConfigChanged, onError }:
   return (
     <section className="pane-section" aria-labelledby="settings-concurrency">
       <h4 id="settings-concurrency">{labels.settingsConcurrency}</h4>
-      {row("maxAgents", labels.settingsMaxAgents, labels.settingsMaxAgentsHint)}
-      {row("maxChildrenPerParent", labels.settingsMaxChildren, labels.settingsMaxChildrenHint)}
+      {row("maxAgents", labels.settingsMaxAgentsHint)}
+      {row("maxChildrenPerParent", labels.settingsMaxChildrenHint)}
       <p className="pane-hint">{labels.settingsConcurrencyNote}</p>
-      <div className="editor-actions">
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={saving || (allValid && same(value, state.default))}
-          onClick={() => setDraft({ maxAgents: String(state.default.maxAgents), maxChildrenPerParent: String(state.default.maxChildrenPerParent) })}
-        >
-          {labels.settingsConcurrencyDefaults}
-        </Button>
-        <Button size="sm" variant="primary" disabled={saving || !allValid || same(value, state.current)} onClick={() => void save()}>
-          {labels.save}
-        </Button>
-      </div>
+      <DraftBar
+        labels={draftBarLabels(labels)}
+        dirty={draft.dirty}
+        saving={saving}
+        invalid={invalid}
+        effect={labels.effectNextRun}
+        onSave={save}
+        onDiscard={draft.discard}
+        onRestoreDefaults={() => draft.set(defaults)}
+        restoreDisabled={sameTexts(texts, defaults)}
+      />
     </section>
   );
 }

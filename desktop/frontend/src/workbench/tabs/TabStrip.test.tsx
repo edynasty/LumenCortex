@@ -93,6 +93,24 @@ describe("TabStrip roles and names", () => {
     expect(tab("Very long pinned thread").querySelector(".tab-title")).toHaveTextContent("Very lon…");
     expect(tab("Very long pinned thread")).toHaveAccessibleName("Very long pinned thread, Pinned");
   });
+
+  it("puts the unsaved dot in the close slot (or the pin's place) and names it in the name and tooltip", async () => {
+    const settings = { id: "t6", title: "Settings", icon: "settings" as const, closable: true, unsaved: true, status: "Unsaved changes" };
+    const { onClose } = renderStrip({ tabs: [tabs[0], { ...settings, pinned: false }, { ...settings, id: "t7", title: "Pinned settings", pinned: true }] });
+    const open = tab("Settings");
+    expect(open).toHaveAccessibleName("Settings, Unsaved changes");
+    expect(open).toHaveAttribute("title", "Settings · Unsaved changes");
+    // The dot and the glyph share the slot: CSS shows the glyph on hover or keyboard focus, and the
+    // slot still closes the tab.
+    const slot = open.querySelector(".tab-close.is-unsaved")!;
+    expect(slot.querySelector(".draft-mark")).not.toBeNull();
+    await userEvent.click(slot);
+    expect(onClose).toHaveBeenCalledWith("t6");
+    const pinned = tab("Pinned settings");
+    expect(pinned).toHaveAccessibleName("Pinned settings, Unsaved changes, Pinned");
+    expect(pinned.querySelector(".tab-pin")).toBeNull();
+    expect(pinned.querySelector(".draft-mark")).not.toBeNull();
+  });
 });
 
 describe("TabStrip pointer", () => {

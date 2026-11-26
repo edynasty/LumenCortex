@@ -116,6 +116,12 @@ code, .mono, kbd, pre { font-family: var(--font-mono); }
 .chip-caret { color: var(--fg-4); flex: none; opacity: .55; }
 .chip-sep { width: 1px; height: 12px; margin: 0 2px; background: var(--line-strong); flex: none; }
 
+/* Unsaved-edits mark (module-1-shell DESIGN §7.5): a dot after the label, with "Unsaved" for screen
+   readers and as the tooltip; never colour alone, the save bar says it in words. Neutral, as in editor
+   tabs and macOS's document-edited close button: --warn is "needs attention" (a tab's attention dot,
+   DESIGN_SYSTEM §6), which an unsaved edit is not. */
+.draft-mark { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: var(--r-pill); background: var(--fg-2); }
+
 /* ————————————————————————— Segmented ————————————————————————— */
 .segmented {
   display: inline-flex; flex: none; gap: 2px; padding: 2px;

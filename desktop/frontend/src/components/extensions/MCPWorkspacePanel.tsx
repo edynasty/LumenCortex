@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { MCPProtocolMode } from "../../types";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
@@ -8,6 +7,7 @@ import { DesktopSelect } from "../primitives/Select";
 import type { ExtensionsLabels } from "./extensions-types";
 import { MCPToolList } from "./MCPToolList";
 import type { MCPWorkspaceController } from "./useMCPWorkspaceController";
+import { DraftBar } from "../settings/DraftBar";
 
 type Props = {
   workspace: string;
@@ -27,24 +27,28 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
     scope,
     setScope,
     selectedId,
-    setSelectedId,
-    draft,
-    setDraft,
-    argsText,
-    setArgsText,
+    creating,
+    select,
+    beginNew,
+    form,
+    setForm,
+    dirty,
+    discard,
+    pending,
     busy,
     deleteOpen,
     setDeleteOpen,
+    selectedConfig,
     selectedScopedConfig,
     inherited,
     statusById,
     selectedStatus,
     selectedTools,
+    selectedOverrides,
     selectedScope,
     selectedBlocked,
     startRefused,
     clearStartRefused,
-    beginNew,
     saveConfig,
     deleteConfig,
     toggleServer,
@@ -52,20 +56,9 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
     setToolPermission,
   } = controller;
 
-  // "Add server" clears the selection; track that intent so an empty catalogue still
-  // switches the editor column from the empty state to the creation form.
-  const [creating, setCreating] = useState(false);
-  const startNew = () => {
-    beginNew();
-    setCreating(true);
-  };
-  const select = (id: string) => {
-    setSelectedId(id);
-    setCreating(false);
-  };
-
   const running = Boolean(selectedStatus?.running);
   const showEditor = Boolean(selectedId) || creating || configs.length > 0;
+  const invalid = !form.id.trim() ? labels.mcpIdRequired : !form.command.trim() ? labels.mcpCommandRequired : undefined;
 
   return (
     <>
@@ -121,7 +114,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
             <button
               type="button"
               className={`provider-row is-add ${!selectedId && creating ? "is-selected" : ""}`}
-              onClick={startNew}
+              onClick={beginNew}
             >
               <Icon name="plus" size={14} />
               {labels.addServer}
@@ -134,7 +127,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
             <Icon name="mcp" size={22} />
             <h3>{labels.noServers}</h3>
             <p>{labels.noAutoStart}</p>
-            <Button variant="secondary" size="sm" icon={<Icon name="plus" size={14} />} onClick={startNew}>
+            <Button variant="secondary" size="sm" icon={<Icon name="plus" size={14} />} onClick={beginNew}>
               {labels.addServer}
             </Button>
           </div>
@@ -169,33 +162,33 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                 <span className="field-label">{labels.serverId}</span>
                 <input
                   className="input mono"
-                  value={draft.id}
+                  value={form.id}
                   disabled={Boolean(selectedId)}
-                  onChange={(event) => setDraft((current) => ({ ...current, id: event.target.value }))}
+                  onChange={(event) => setForm((current) => ({ ...current, id: event.target.value }))}
                 />
               </label>
               <label className="field">
                 <span className="field-label">{labels.serverName}</span>
                 <input
                   className="input"
-                  value={draft.name || ""}
-                  onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
+                  value={form.name}
+                  onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
                 />
               </label>
               <label className="field span-2">
                 <span className="field-label">{labels.command}</span>
                 <input
                   className="input mono"
-                  value={draft.command}
-                  onChange={(event) => setDraft((current) => ({ ...current, command: event.target.value }))}
+                  value={form.command}
+                  onChange={(event) => setForm((current) => ({ ...current, command: event.target.value }))}
                 />
               </label>
               <label className="field span-2">
                 <span className="field-label">{labels.args}</span>
                 <input
                   className="input mono"
-                  value={argsText}
-                  onChange={(event) => setArgsText(event.target.value)}
+                  value={form.argsText}
+                  onChange={(event) => setForm((current) => ({ ...current, argsText: event.target.value }))}
                 />
               </label>
               <label className="field">
@@ -204,9 +197,9 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                   type="button"
                   className="switch"
                   role="switch"
-                  aria-checked={!draft.disabled}
+                  aria-checked={!form.disabled}
                   aria-label={labels.enabled}
-                  onClick={() => setDraft((current) => ({ ...current, disabled: !current.disabled }))}
+                  onClick={() => setForm((current) => ({ ...current, disabled: !current.disabled }))}
                 >
                   <span />
                 </button>
@@ -215,13 +208,13 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                 <span className="field-label">{labels.protocol}</span>
                 <DesktopSelect
                   ariaLabel={labels.protocol}
-                  value={draft.protocolMode || "legacy"}
+                  value={form.protocolMode}
                   placeholder={labels.legacy}
                   options={[
                     { value: "legacy", label: labels.legacy },
                     { value: "modern", label: labels.modern },
                   ]}
-                  onChange={(value) => setDraft((current) => ({
+                  onChange={(value) => setForm((current) => ({
                     ...current,
                     protocolMode: value as MCPProtocolMode,
                   }))}
@@ -229,23 +222,26 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
               </label>
             </div>
 
-            <footer className="editor-actions">
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={busy || !workspace || !draft.id.trim() || !draft.command.trim()}
-                onClick={() => void saveConfig()}
-              >
-                {labels.save}
-              </Button>
-            </footer>
+            {workspace && (
+              <DraftBar
+                labels={labels.draftBar}
+                dirty={dirty}
+                saving={busy}
+                invalid={invalid}
+                // Core stops a running instance when its entry is saved (Core internal/mcp/registry.go).
+                effect={running ? labels.effectMcpStopped : labels.effectMcpNextStart}
+                onSave={saveConfig}
+                onDiscard={discard}
+                pending={pending}
+              />
+            )}
 
             {selectedId ? (
               <>
                 <h5 className="subhead">{running ? labels.running : labels.stopped}</h5>
                 <div className="extensions-runtime-row">
                   <span className={`badge ${running ? "tone-ok" : ""} mono`}>
-                    {selectedStatus?.protocolVersion || draft.protocolMode || "legacy"}
+                    {selectedStatus?.protocolVersion || selectedConfig?.protocolMode || "legacy"}
                   </span>
                   <span className="toolbar-spacer" />
                   {running && (
@@ -264,8 +260,9 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                     size="sm"
                     icon={<Icon name={running ? "stop" : "send"} size={13} />}
                     // A project server that was started while the workspace was trusted keeps running
-                    // after trust is withdrawn, so Stop stays available; only Start is refused.
-                    disabled={busy || (!running && (Boolean(draft.disabled) || selectedBlocked))}
+                    // after trust is withdrawn, so Stop stays available; only Start is refused. Core starts
+                    // the saved entry, so an unsaved switch in the form does not decide this.
+                    disabled={busy || (!running && (Boolean(selectedConfig?.disabled) || selectedBlocked))}
                     title={!running && selectedBlocked ? labels.trustRequired : undefined}
                     onClick={() => void toggleServer()}
                   >
@@ -308,7 +305,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                 <MCPToolList
                   labels={labels}
                   tools={selectedTools}
-                  overrides={draft.tools || {}}
+                  overrides={selectedOverrides}
                   scope={selectedScope}
                   trusted={trusted}
                   busy={busy}

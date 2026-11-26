@@ -5,6 +5,7 @@ import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
+import { DraftBar, draftBarLabels } from "../settings/DraftBar";
 import { ProviderCatalogList } from "./ProviderCatalogList";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { providerPresets } from "./provider-presets";
@@ -45,10 +46,11 @@ export function ProviderSettingsPanel({
     saving,
     advancedOpen,
     setAdvancedOpen,
-    advancedJSON,
-    setAdvancedJSON,
+    advancedText,
+    setAdvancedText,
     advancedDirty,
-    setAdvancedDirty,
+    advancedStale,
+    discardAdvanced,
     deleteTarget,
     setDeleteTarget,
     startAddProvider,
@@ -56,6 +58,7 @@ export function ProviderSettingsPanel({
     removeModel,
     saveAdvancedJSON,
   } = controller;
+  const labels = copy[locale];
 
   return (
     <div className="pane">
@@ -106,15 +109,12 @@ export function ProviderSettingsPanel({
               type="button"
               className="provider-advanced-toggle"
               aria-expanded={advancedOpen}
-              onClick={() => {
-                setAdvancedOpen((value) => !value);
-                if (!advancedOpen && !advancedDirty) {
-                  setAdvancedJSON(JSON.stringify(controller.catalog, null, 2));
-                }
-              }}
+              onClick={() => setAdvancedOpen((value) => !value)}
             >
               <Icon name={advancedOpen ? "collapse" : "expand"} size={14} />
               {t.advanced}
+              {/* Folded with unsaved edits: the mark stays on the toggle. */}
+              {!advancedOpen && advancedDirty && <span className="draft-mark" role="img" aria-label={labels.draftUnsaved} title={labels.draftUnsaved} />}
             </button>
 
             {advancedOpen && (
@@ -122,19 +122,21 @@ export function ProviderSettingsPanel({
                 <p>{t.advancedHint}</p>
                 <textarea
                   aria-label={t.advanced}
-                  value={advancedJSON}
-                  onChange={(event) => {
-                    setAdvancedJSON(event.target.value);
-                    setAdvancedDirty(true);
-                  }}
+                  value={advancedText}
+                  onChange={(event) => setAdvancedText(event.target.value)}
                   spellCheck={false}
                 />
-                <div className="provider-advanced-footer">
-                  <span>{t.inherited}</span>
-                  <Button variant="secondary" size="sm" disabled={!advancedDirty || saving} onClick={() => void saveAdvancedJSON()}>
-                    {t.saveJson}
-                  </Button>
-                </div>
+                <p className="pane-hint">{t.inherited}</p>
+                <DraftBar
+                  labels={draftBarLabels(labels)}
+                  dirty={advancedDirty}
+                  saving={saving}
+                  invalid={advancedStale ? t.advancedStale : undefined}
+                  effect={labels.effectNextRun}
+                  onSave={saveAdvancedJSON}
+                  onDiscard={discardAdvanced}
+                  pending={controller.pendingIn === "advanced" ? controller.pending : null}
+                />
               </div>
             )}
           </div>

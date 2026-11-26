@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { joinCommandArgs, splitCommandArgs } from "../../lib/command-line";
 import { coreErrorKey } from "../../lib/core-errors";
@@ -11,6 +11,7 @@ import type {
   MCPStatus,
   MCPToolPermission,
 } from "../../types";
+import { draftStore, sameDraft, useDraft, useSwitchGuard, type PendingSwitch } from "../settings/draft-store";
 
 type Options = {
   workspace: string;
@@ -23,27 +24,48 @@ type Options = {
 /** global | project — the writable config layers (not "effective"). */
 export type MCPEditScope = MCPDefinedScope;
 
-/** The MCP pane's controller: scope, layered configs, draft, runtime state and actions. */
+/** What the server form edits; everything else (tool overrides, workspace) comes from Core at save. */
+export type MCPForm = {
+  id: string;
+  name: string;
+  command: string;
+  /** The arguments as typed: split into a list only when saved. */
+  argsText: string;
+  disabled: boolean;
+  protocolMode: MCPProtocolMode;
+};
+
+/** The MCP pane's controller: scope, layered configs, the form's draft, runtime state and actions. */
 export type MCPWorkspaceController = {
   configs: MCPConfig[];
   projectConfigs: MCPConfig[];
   scope: MCPEditScope;
-  setScope: (next: MCPEditScope) => void;
   tools: MCPAgentTool[];
   selectedId: string;
-  setSelectedId: (id: string) => void;
-  draft: MCPConfig;
-  setDraft: (updater: (current: MCPConfig) => MCPConfig) => void;
-  argsText: string;
-  setArgsText: (value: string) => void;
+  /** "Add server" with nothing selected: the form creates a server. */
+  creating: boolean;
+  /** Changes the scope, the selection or starts a new server; with unsaved edits the save bar asks first. */
+  setScope: (next: MCPEditScope) => void;
+  select: (id: string) => void;
+  beginNew: () => void;
+  /** The form: the draft while there is one about the shown server, else the saved entry. */
+  form: MCPForm;
+  setForm: (updater: (current: MCPForm) => MCPForm) => void;
+  dirty: boolean;
+  discard: () => void;
+  pending: PendingSwitch | null;
   busy: boolean;
   deleteOpen: boolean;
   setDeleteOpen: (open: boolean) => void;
+  /** The selected entry as Core lists it in the edited scope, else the effective one. */
+  selectedConfig: MCPConfig | undefined;
   selectedScopedConfig: MCPConfig | undefined;
   inherited: boolean;
   statusById: Map<string, MCPStatus>;
   selectedStatus: MCPStatus | undefined;
   selectedTools: MCPAgentTool[];
+  /** The permission overrides saved in the file the selected entry comes from. */
+  selectedOverrides: NonNullable<MCPConfig["tools"]>;
   /** The file the selected entry is defined in; undefined while nothing is selected. */
   selectedScope: MCPDefinedScope | undefined;
   /** The selected entry belongs to the project file of an untrusted workspace (ADR-0013). */
@@ -51,8 +73,8 @@ export type MCPWorkspaceController = {
   /** Core refused a start for trust after the pane had rendered (a race); cleared on the next action. */
   startRefused: boolean;
   clearStartRefused: () => void;
-  beginNew: () => void;
-  saveConfig: () => Promise<void>;
+  /** Resolves true when Core took the form. */
+  saveConfig: () => Promise<boolean>;
   deleteConfig: () => Promise<void>;
   toggleServer: () => Promise<void>;
   refreshTools: () => Promise<void>;
@@ -60,14 +82,29 @@ export type MCPWorkspaceController = {
   setToolPermission: (toolName: string, permission: MCPToolPermission | null) => Promise<void>;
 };
 
-const emptyConfig = (): MCPConfig => ({
-  id: "",
-  name: "",
-  command: "",
-  args: [],
-  protocolMode: "legacy",
-  disabled: false,
-});
+const NEW_FORM: MCPForm = { id: "", name: "", command: "", argsText: "", disabled: false, protocolMode: "legacy" };
+
+function formOf(config: MCPConfig | undefined): MCPForm {
+  if (!config) return NEW_FORM;
+  return {
+    id: config.id,
+    name: config.name ?? "",
+    command: config.command,
+    argsText: joinCommandArgs(config.args),
+    disabled: Boolean(config.disabled),
+    protocolMode: config.protocolMode || "legacy",
+  };
+}
+
+/** A draft's target: the scope it is saved into and the server ("" for a new one). */
+const targetOf = (scope: MCPEditScope, id: string) => `${scope}:${id}`;
+
+function parseTarget(target: string | undefined): { scope: MCPEditScope; id: string } | undefined {
+  if (!target) return undefined;
+  const at = target.indexOf(":");
+  const scope = target.slice(0, at);
+  return scope === "global" || scope === "project" ? { scope, id: target.slice(at + 1) } : undefined;
+}
 
 /** Where a listed entry is defined: Core's scope, or membership in the project layer. */
 function definedScope(config: MCPConfig | undefined, projectConfigs: MCPConfig[]): MCPDefinedScope | undefined {
@@ -77,18 +114,21 @@ function definedScope(config: MCPConfig | undefined, projectConfigs: MCPConfig[]
 }
 
 export function useMCPWorkspaceController({ workspace, sessionId, trusted, onError }: Options): MCPWorkspaceController {
+  // Reopened with unsaved edits: the form opens where they were made.
+  const [restored] = useState(() => parseTarget(draftStore.get(workspace, "mcp")?.target));
   const [configs, setConfigs] = useState<MCPConfig[]>([]);
   const [globalConfigs, setGlobalConfigs] = useState<MCPConfig[]>([]);
   const [projectConfigs, setProjectConfigs] = useState<MCPConfig[]>([]);
-  const [scope, setScope] = useState<Exclude<MCPConfigScope, "effective">>("project");
+  const [scope, setScopeState] = useState<Exclude<MCPConfigScope, "effective">>(restored?.scope ?? "project");
   const [statuses, setStatuses] = useState<MCPStatus[]>([]);
   const [tools, setTools] = useState<MCPAgentTool[]>([]);
-  const [selectedId, setSelectedId] = useState("");
-  const [draft, setDraft] = useState<MCPConfig>(emptyConfig);
-  const [argsText, setArgsText] = useState("");
+  const [selectedId, setSelectedId] = useState(restored?.id ?? "");
+  const [creating, setCreating] = useState(restored !== undefined && restored.id === "");
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [startRefused, setStartRefused] = useState(false);
+  const creatingRef = useRef(creating);
+  creatingRef.current = creating;
 
   // Trust is a dependency: listing and tool exposure both change when the user trusts the workspace.
   const refresh = useCallback(async () => {
@@ -114,7 +154,10 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
       setStatuses(nextStatuses);
       setTools(nextTools);
       setSelectedId((current) => {
+        if (current === "" && creatingRef.current) return "";
         if (current && nextConfigs.some((config) => config.id === current)) return current;
+        // A server that went away while the form holds unsaved edits for it stays shown: saving recreates it.
+        if (current && parseTarget(draftStore.get(workspace, "mcp")?.target)?.id === current) return current;
         return nextConfigs[0]?.id || "";
       });
     } catch (err) {
@@ -135,18 +178,15 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   const scopeConfigs = scope === "global" ? globalConfigs : projectConfigs;
   const selectedEffectiveConfig = configs.find((item) => item.id === selectedId);
   const selectedScopedConfig = scopeConfigs.find((item) => item.id === selectedId);
+  const selectedConfig = selectedScopedConfig || selectedEffectiveConfig;
   const inherited = Boolean(selectedId && selectedEffectiveConfig && !selectedScopedConfig);
 
-  useEffect(() => {
-    const config = selectedScopedConfig || selectedEffectiveConfig;
-    if (!config) {
-      setDraft(emptyConfig());
-      setArgsText("");
-      return;
-    }
-    setDraft({ ...config, args: [...(config.args || [])], tools: { ...(config.tools || {}) } });
-    setArgsText(joinCommandArgs(config.args));
-  }, [selectedEffectiveConfig, selectedScopedConfig, scope]);
+  // The form is a draft over the saved entry: a refresh (start, stop, tool refresh, an override) gives
+  // new config objects but the same values, so unsaved edits stay (M1-L10).
+  const baseline = useMemo(() => formOf(selectedConfig), [selectedConfig]);
+  const draft = useDraft({ project: workspace, editor: "mcp", target: targetOf(scope, selectedId), baseline, equals: sameDraft });
+  const guard = useSwitchGuard(draft);
+  const form = draft.value;
 
   const statusById = useMemo(
     () => new Map(statuses.map((status) => [status.id, status])),
@@ -162,31 +202,55 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   const selectedBlocked = Boolean(
     selectedEffectiveConfig?.blockedByTrust || (selectedScope === "project" && !trusted),
   );
+  // The entry setToolPermission writes: the one in the file the server is defined in.
+  const overridesEntry = (selectedScope === "global" ? globalConfigs : projectConfigs)
+    .find((item) => item.id === selectedId) || selectedEffectiveConfig;
+
+  function select(id: string) {
+    guard.request(targetOf(scope, id), () => {
+      setSelectedId(id);
+      setCreating(false);
+    });
+  }
 
   function beginNew() {
-    setSelectedId("");
-    setDraft(emptyConfig());
-    setArgsText("");
+    guard.request(targetOf(scope, ""), () => {
+      setSelectedId("");
+      setCreating(true);
+    });
+  }
+
+  function setScope(next: MCPEditScope) {
+    guard.request(targetOf(next, selectedId), () => setScopeState(next));
   }
 
   async function saveConfig() {
-    const id = draft.id.trim();
-    const command = draft.command.trim();
-    if (!id || !command || busy) return;
+    const id = form.id.trim();
+    const command = form.command.trim();
+    if (!id || !command || busy) return false;
+    // Fields the form does not edit (tool overrides, workspace) are taken from Core's current entry,
+    // so an override saved while the form was dirty is not written back over.
+    const { scope: _scope, blockedByTrust: _blocked, ...rest } = selectedConfig ?? { id, command };
     setBusy(true);
     try {
       await bridge.saveMCPConfigScope(scope, {
-        ...draft,
+        ...rest,
         id,
-        name: draft.name?.trim() || undefined,
+        name: form.name.trim() || undefined,
         command,
-        args: splitCommandArgs(argsText),
-        protocolMode: (draft.protocolMode || "legacy") as MCPProtocolMode,
+        args: splitCommandArgs(form.argsText),
+        protocolMode: form.protocolMode,
+        disabled: form.disabled,
       });
       await refresh();
+      // Core may store a normalised form (trimmed name), so the draft is cleared rather than caught up.
+      draft.discard();
       setSelectedId(id);
+      setCreating(false);
+      return true;
     } catch (err) {
       onError(String(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -198,6 +262,7 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
     try {
       await bridge.deleteMCPConfigScope(scope, selectedId);
       setDeleteOpen(false);
+      draft.discard();
       setSelectedId("");
       await refresh();
     } catch (err) {
@@ -249,10 +314,10 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
 
   // The override goes through the ordinary config save into LC's own mcp.json of the file the entry
   // came from; Core decides whether it takes effect (a project override needs a trusted workspace).
+  // It is an immediate action: the form's draft is not part of it.
   async function setToolPermission(toolName: string, permission: MCPToolPermission | null) {
     if (!selectedId || !selectedScope || busy) return;
-    const entry = (selectedScope === "global" ? globalConfigs : projectConfigs)
-      .find((item) => item.id === selectedId) || selectedEffectiveConfig;
+    const entry = overridesEntry;
     if (!entry) return;
     const nextTools = { ...(entry.tools || {}) };
     if (permission) nextTools[toolName] = { permission };
@@ -276,27 +341,31 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
     configs,
     projectConfigs,
     scope,
-    setScope,
     tools,
     selectedId,
-    setSelectedId,
-    draft,
-    setDraft,
-    argsText,
-    setArgsText,
+    creating,
+    setScope,
+    select,
+    beginNew,
+    form,
+    setForm: draft.set,
+    dirty: draft.dirty && draft.target === targetOf(scope, selectedId),
+    discard: draft.discard,
+    pending: guard.pending,
     busy,
     deleteOpen,
     setDeleteOpen,
+    selectedConfig,
     selectedScopedConfig,
     inherited,
     statusById,
     selectedStatus,
     selectedTools,
+    selectedOverrides: overridesEntry?.tools || {},
     selectedScope,
     selectedBlocked,
     startRefused,
     clearStartRefused: () => setStartRefused(false),
-    beginNew,
     saveConfig,
     deleteConfig,
     toggleServer,

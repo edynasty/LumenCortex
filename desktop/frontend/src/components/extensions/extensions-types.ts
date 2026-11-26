@@ -1,3 +1,5 @@
+import type { DraftBarLabels } from "../settings/DraftBar";
+
 /** Labels of the Skills pane: discovery (source, scope, links), conflicts and the editor. */
 export type SkillLabels = {
   title: string;
@@ -15,7 +17,11 @@ export type SkillLabels = {
   disabled: string;
   id: string;
   content: string;
-  save: string;
+  draftBar: DraftBarLabels;
+  /** When a saved skill reaches runs. */
+  effect: string;
+  idRequired: string;
+  contentRequired: string;
   saveAsCopy: string;
   saveAsCopyTitle: string;
   saveAsCopyBody: string;
@@ -55,7 +61,12 @@ export type ExtensionsLabels = {
   protocol: string;
   legacy: string;
   modern: string;
-  save: string;
+  draftBar: DraftBarLabels;
+  effectNextRun: string;
+  effectMcpNextStart: string;
+  effectMcpStopped: string;
+  mcpIdRequired: string;
+  mcpCommandRequired: string;
   delete: string;
   deleteTitle: string;
   deleteBody: string;
@@ -119,6 +130,8 @@ export type ExtensionsLabels = {
   skillNotLoaded: string;
   skillId: string;
   skillContent: string;
+  skillIdRequired: string;
+  skillContentRequired: string;
   skillSaveAsCopy: string;
   skillSaveAsCopyTitle: string;
   skillSaveAsCopyBody: string;

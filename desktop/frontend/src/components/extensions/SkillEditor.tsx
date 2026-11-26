@@ -1,8 +1,10 @@
+import type { ReactNode } from "react";
 import type { Skill } from "../../types";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
 import type { SkillLabels } from "./extensions-types";
+import type { SkillForm } from "./useSkillsController";
 
 type Props = {
   labels: SkillLabels;
@@ -11,8 +13,10 @@ type Props = {
   /** The selected row is a shadowed duplicate or a broken link: details only, no body or actions. */
   blocked: boolean;
   trusted: boolean;
-  content: string;
-  draftId: string;
+  /** The id (a new skill only) and the body: the draft while there is one, else Core's. */
+  form: SkillForm;
+  /** The body is still loading: the field stays read-only so nothing is typed over a placeholder. */
+  loading: boolean;
   busy: boolean;
   enabled: boolean;
   /** Core writes this skill: LumenCortex's own root, not a link. */
@@ -20,12 +24,12 @@ type Props = {
   canToggle: boolean;
   deleteOpen: boolean;
   copyOpen: boolean;
-  onContent: (value: string) => void;
-  onDraftId: (value: string) => void;
+  onForm: (updater: (current: SkillForm) => SkillForm) => void;
   onToggle: () => void;
   onDeleteOpen: (open: boolean) => void;
   onCopyOpen: (open: boolean) => void;
-  onSave: () => void;
+  /** The save bar of an editable or new skill. */
+  bar: ReactNode;
   onSaveAsCopy: () => void;
   onDelete: () => void;
 };
@@ -40,25 +44,23 @@ export function SkillEditor({
   selected,
   blocked,
   trusted,
-  content,
-  draftId,
+  form,
+  loading,
   busy,
   enabled,
   editable,
   canToggle,
   deleteOpen,
   copyOpen,
-  onContent,
-  onDraftId,
+  onForm,
   onToggle,
   onDeleteOpen,
   onCopyOpen,
-  onSave,
+  bar,
   onSaveAsCopy,
   onDelete,
 }: Props) {
-  const id = (selected?.id ?? draftId).trim();
-  const readOnlyBody = Boolean(selected && !editable);
+  const readOnlyBody = Boolean(selected && !editable) || loading;
 
   return (
     <div className="extensions-editor">
@@ -146,9 +148,12 @@ export function SkillEditor({
             <span className="field-label">{labels.id}</span>
             <input
               className="input mono"
-              value={selected?.id ?? draftId}
+              value={selected?.id ?? form.id}
               disabled={Boolean(selected)}
-              onChange={(event) => onDraftId(event.target.value)}
+              onChange={(event) => {
+                const id = event.target.value;
+                onForm((current) => ({ ...current, id }));
+              }}
               placeholder="java-backend"
             />
           </label>
@@ -156,28 +161,26 @@ export function SkillEditor({
             <span className="field-label">{labels.content}</span>
             <textarea
               className={`input extensions-content ${readOnlyBody ? "is-readonly" : ""}`.trim()}
-              value={content}
+              value={form.content}
               readOnly={readOnlyBody}
-              onChange={(event) => onContent(event.target.value)}
+              aria-busy={loading || undefined}
+              onChange={(event) => {
+                const content = event.target.value;
+                onForm((current) => ({ ...current, content }));
+              }}
               spellCheck={false}
             />
           </label>
         </div>
       )}
 
-      {!blocked && (
+      {!blocked && (selected && !editable ? (
         <footer className="editor-actions">
-          {selected && !editable ? (
-            <Button variant="primary" size="sm" disabled={busy || !content.trim()} onClick={() => onCopyOpen(true)}>
-              {labels.saveAsCopy}
-            </Button>
-          ) : (
-            <Button variant="primary" size="sm" disabled={busy || !id || !content.trim()} onClick={onSave}>
-              {labels.save}
-            </Button>
-          )}
+          <Button variant="primary" size="sm" disabled={busy || loading || !form.content.trim()} onClick={() => onCopyOpen(true)}>
+            {labels.saveAsCopy}
+          </Button>
         </footer>
-      )}
+      ) : bar)}
 
       <Dialog
         open={copyOpen}

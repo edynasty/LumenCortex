@@ -14,6 +14,7 @@ import { parseDiffKey, positionLine } from "../../workbench/ide/resources";
 import { workbench } from "../../workbench/store/store";
 import type { Editor, EditorGroup, IdeState } from "../../workbench/store/types";
 import { Icon } from "../primitives/Icon";
+import { useUnsavedPanes } from "../settings/unsaved-panes";
 import { DiffEditor, FileEditor } from "./editors";
 import { EditorTabs } from "./EditorTabs";
 import "./ide.css";
@@ -31,18 +32,25 @@ export function focusEditorGroup(groupId: string): void {
 }
 
 export function EditorArea({ workspace, state, ide, labels }: Props) {
+  const settingsUnsaved = useUnsavedPanes(workspace).size > 0;
   return (
     <div className="ide-editor-area">
       {state.groups.map((group) => (
-        <Group key={group.id} group={group} workspace={workspace} ide={ide} labels={labels} />
+        <Group key={group.id} group={group} workspace={workspace} ide={ide} labels={labels} settingsUnsaved={settingsUnsaved} />
       ))}
     </div>
   );
 }
 
-function Group({ group, workspace, ide, labels }: { group: EditorGroup; workspace: string; ide: IdeController; labels: AppCopy }) {
+const NONE: ReadonlySet<string> = new Set();
+
+type GroupProps = { group: EditorGroup; workspace: string; ide: IdeController; labels: AppCopy; settingsUnsaved: boolean };
+
+function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
   const panelId = `ide-group-${group.id}`;
   const active = group.editors.find((editor) => editor.id === group.activeEditorId);
+  // Settings is the IDE's only editor that holds unsaved edits until files can be written.
+  const unsaved = settingsUnsaved ? new Set(group.editors.filter((editor) => editor.ref.kind === "settings").map((editor) => editor.id)) : NONE;
   return (
     <section className="ide-group" aria-label={labels.ideEditorTabs}>
       {group.editors.length > 0 ? (
@@ -50,6 +58,7 @@ function Group({ group, workspace, ide, labels }: { group: EditorGroup; workspac
           group={group}
           labels={labels}
           panelId={panelId}
+          unsaved={unsaved}
           onActivate={(editorId) => workbench.dispatch({ type: "ideActivate", editorId })}
           onClose={(editorId) => workbench.dispatch({ type: "ideClose", editorId })}
           onKeep={(editorId) => workbench.dispatch({ type: "ideKeep", editorId })}

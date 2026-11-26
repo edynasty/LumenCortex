@@ -28,7 +28,7 @@
 .provider-add-model:hover { background: var(--state-hover); color: var(--fg); }
 
 /* Inline forms inside the editor column (creation, edits); fields use base.css .field/.input. */
-.provider-form, .provider-model-form { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-sunken); }
+.provider-form, .provider-model-form { --draft-bar-bg: linear-gradient(var(--surface-sunken), var(--surface-sunken)), var(--surface-content-solid); display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-sunken); }
 .provider-model-list .provider-model-form { box-shadow: none; background: transparent; }
 
 /* A model's accepted effort levels: a checkbox per Core level, in Core's order. */
@@ -45,8 +45,6 @@
 .provider-advanced-body p { margin: 0; color: var(--fg-3); font-size: var(--text-2xs); line-height: 1.5; }
 .provider-advanced-body textarea { width: 100%; min-height: 240px; padding: 10px 11px; resize: vertical; border: none; border-radius: var(--r-md); outline: 0; background: var(--surface-code); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-2); font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.55; tab-size: 2; }
 .provider-advanced-body textarea:focus { box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 0 3px var(--accent-soft); }
-.provider-advanced-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.provider-advanced-footer span { color: var(--fg-3); font-size: var(--text-2xs); }
 
 @media (prefers-reduced-motion: reduce) {
   .provider-add-model, .provider-advanced-toggle { transition: none; }

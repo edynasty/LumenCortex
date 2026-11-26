@@ -44,12 +44,14 @@ type Props = {
   labels: AppCopy;
   /** Id of the element the tabs control (the content region). */
   panelId: string;
+  /** Editors with unsaved edits (today Settings while it holds a draft): a dot in the close slot. */
+  unsaved: ReadonlySet<string>;
   onActivate: (editorId: string) => void;
   onClose: (editorId: string) => void;
   onKeep: (editorId: string) => void;
 };
 
-export function EditorTabs({ group, labels, panelId, onActivate, onClose, onKeep }: Props) {
+export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClose, onKeep }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const focusActive = useRef(false);
@@ -140,6 +142,8 @@ export function EditorTabs({ group, labels, panelId, onActivate, onClose, onKeep
           const active = editor.id === activeEditorId;
           const { title, detail, icon } = editorTitle(editor, labels);
           const path = editorPath(editor.ref);
+          const dirty = unsaved.has(editor.id);
+          const tooltip = path ?? title;
           return (
             <div
               key={editor.id}
@@ -147,9 +151,10 @@ export function EditorTabs({ group, labels, panelId, onActivate, onClose, onKeep
               role="tab"
               aria-selected={active}
               aria-controls={panelId}
-              aria-label={[title, detail, editor.preview ? labels.idePreviewShort : ""].filter(Boolean).join(", ")}
+              aria-label={[title, detail, dirty ? labels.draftUnsaved : "", editor.preview ? labels.idePreviewShort : ""].filter(Boolean).join(", ")}
               tabIndex={active ? 0 : -1}
-              title={editor.preview ? `${path ?? title}\n${labels.idePreview}` : path ?? title}
+              // Hover turns the unsaved dot into the close glyph, so the tooltip still says it.
+              title={[dirty ? `${tooltip} · ${labels.draftUnsaved}` : tooltip, editor.preview ? labels.idePreview : ""].filter(Boolean).join("\n")}
               className={`ide-tab${active ? " is-active" : ""}${editor.preview ? " is-preview" : ""}`}
               onClick={() => onActivate(editor.id)}
               onDoubleClick={() => onKeep(editor.id)}
@@ -170,13 +175,14 @@ export function EditorTabs({ group, labels, panelId, onActivate, onClose, onKeep
               <Icon name={icon} size={14} className="ide-tab-icon" />
               <span className="ide-tab-title">{title}</span>
               <span
-                className="ide-tab-close"
+                className={`ide-tab-close${dirty ? " is-unsaved" : ""}`}
                 aria-hidden="true"
                 onClick={(event) => {
                   event.stopPropagation();
                   onClose(editor.id);
                 }}
               >
+                {dirty && <span className="draft-mark" />}
                 <Icon name="close" size={12} />
               </span>
             </div>

@@ -1,7 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
 import type { Skill } from "../../types";
+import { draftBarLabels } from "../settings/DraftBar";
+import { draftStore } from "../settings/draft-store";
 import type { SkillLabels } from "./extensions-types";
 import { SkillsPanel } from "./SkillsPanel";
 
@@ -32,7 +35,10 @@ const labels: SkillLabels = {
   disabled: "Disabled",
   id: "Skill ID",
   content: "SKILL.md content",
-  save: "Save",
+  draftBar: draftBarLabels(copy.en),
+  effect: copy.en.effectNextRun,
+  idRequired: copy.en.skillIdRequired,
+  contentRequired: copy.en.skillContentRequired,
   saveAsCopy: "Save as LumenCortex copy",
   saveAsCopyTitle: "Save as a LumenCortex copy?",
   saveAsCopyBody: "It shadows the original.",
@@ -156,6 +162,7 @@ async function showScope(name: string) {
 
 describe("SkillsPanel", () => {
   beforeEach(() => {
+    draftStore.reset();
     for (const mock of Object.values(mocks)) mock.mockReset();
     setupScopes({ global: [lcGlobal, agentsLinked] });
     mocks.skillContent.mockResolvedValue("---\nname: Go Runtime\n---\n\n# Instructions\n");

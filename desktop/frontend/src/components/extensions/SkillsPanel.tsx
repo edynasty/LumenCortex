@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
+import { DraftBar } from "../settings/DraftBar";
 import type { SkillLabels } from "./extensions-types";
 import { SkillEditor } from "./SkillEditor";
 import { SkillList } from "./SkillList";
@@ -26,13 +26,16 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
     view,
     setView,
     selectedKey,
-    setSelectedKey,
+    select,
     selected,
+    creating,
     blocked,
-    draftId,
-    setDraftId,
-    content,
-    setContent,
+    form,
+    setForm,
+    dirty,
+    discard,
+    pending,
+    loading,
     busy,
     deleteOpen,
     setDeleteOpen,
@@ -48,25 +51,10 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
     toggleEnabled,
   } = useSkillsController({ workspace, trusted, onError });
 
-  // "Add skill" clears the selection; track that intent so an empty catalogue still
-  // switches the editor column from the empty state to the creation form.
-  const [creating, setCreating] = useState(false);
-  const startNew = () => {
-    beginNew();
-    setCreating(true);
-  };
-  const select = (key: string) => {
-    setSelectedKey(key);
-    setCreating(false);
-  };
-  const changeView = (next: typeof view) => {
-    setView(next);
-    setCreating(false);
-  };
-
   const showEditor = Boolean(selected) || creating;
   const isNew = creating && !selected;
   const hint = view === "global" ? labels.globalHint : view === "project" ? labels.projectHint : labels.effectiveHint;
+  const invalid = isNew && !form.id.trim() ? labels.idRequired : !form.content.trim() ? labels.contentRequired : undefined;
 
   return (
     <>
@@ -74,7 +62,7 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
         <SegmentedControl
           ariaLabel={labels.title}
           value={view}
-          onChange={changeView}
+          onChange={setView}
           options={[
             { value: "global", label: labels.globalScope, title: labels.globalScope },
             { value: "project", label: labels.projectScope, title: labels.projectScope },
@@ -94,7 +82,7 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
       <div className="provider-layout skill-layout">
         <SkillList
           skills={skills}
-          selectedKey={selectedKey}
+          selectedKey={creating ? "" : selectedKey}
           labels={labels}
           trusted={trusted}
           onSelect={select}
@@ -104,7 +92,7 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
                 <button
                   type="button"
                   className={`provider-row is-add ${isNew ? "is-selected" : ""}`}
-                  onClick={startNew}
+                  onClick={beginNew}
                 >
                   <Icon name="plus" size={14} />
                   {labels.add}
@@ -119,7 +107,7 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
             <Icon name="skill" size={22} />
             <h3>{skills.length === 0 ? labels.empty : labels.select}</h3>
             {view !== "effective" && (
-              <Button variant="secondary" size="sm" icon={<Icon name="plus" size={14} />} onClick={startNew}>
+              <Button variant="secondary" size="sm" icon={<Icon name="plus" size={14} />} onClick={beginNew}>
                 {labels.add}
               </Button>
             )}
@@ -127,28 +115,35 @@ export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
         ) : (
           <SkillEditor
             labels={labels}
-            selected={selected}
+            selected={isNew ? null : selected}
             blocked={blocked}
             trusted={trusted}
-            content={content}
-            draftId={draftId}
+            form={form}
+            loading={loading}
             busy={busy}
             enabled={selected?.enabled ?? true}
             editable={editable}
             canToggle={canToggle}
             deleteOpen={deleteOpen}
             copyOpen={copyOpen}
-            onContent={setContent}
-            onDraftId={setDraftId}
+            onForm={setForm}
             onToggle={() => void toggleEnabled()}
             onDeleteOpen={setDeleteOpen}
             onCopyOpen={setCopyOpen}
-            onSave={() => {
-              setCreating(false);
-              void save();
-            }}
             onSaveAsCopy={() => void saveAsCopy()}
             onDelete={() => void remove()}
+            bar={
+              <DraftBar
+                labels={labels.draftBar}
+                dirty={dirty}
+                saving={busy}
+                invalid={invalid}
+                effect={labels.effect}
+                onSave={save}
+                onDiscard={discard}
+                pending={pending}
+              />
+            }
           />
         )}
       </div>

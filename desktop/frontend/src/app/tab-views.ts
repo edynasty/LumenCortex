@@ -9,7 +9,7 @@ import type { ChatState, Tab } from "../workbench/store/types";
 
 export type TabViewLabels = Pick<
   AppCopy,
-  "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "agentsPage" | "pluginsPage" | "settings"
+  "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "agentsPage" | "pluginsPage" | "settings" | "draftUnsaved"
 >;
 
 type Input = {
@@ -19,6 +19,8 @@ type Input = {
   selectedSessionId: string;
   running: boolean;
   workspace: string;
+  /** Settings holds an unsaved edit for this project (module-1-shell DESIGN §7.5). */
+  settingsUnsaved?: boolean;
   labels: TabViewLabels;
 };
 
@@ -30,7 +32,7 @@ const PAGES: Record<string, { title: (labels: TabViewLabels) => string; icon: Ic
 };
 
 /** What each open tab shows in the strip: the thread's title and state, or the page's name. */
-export function tabViews({ tabs, groups, sessions, selectedSessionId, running, workspace, labels }: Input): TabView[] {
+export function tabViews({ tabs, groups, sessions, selectedSessionId, running, workspace, settingsUnsaved = false, labels }: Input): TabView[] {
   const entries = groups.flatMap((group) => group.sessions);
   return tabs.map((tab): TabView => {
     const base = { id: tab.id, pinned: tab.pinned };
@@ -38,7 +40,8 @@ export function tabViews({ tabs, groups, sessions, selectedSessionId, running, w
       return { ...base, title: labels.newTask, icon: "newThread", closable: false };
     }
     if (tab.ref.kind === "settings") {
-      return { ...base, title: labels.settings, icon: "settings", closable: true };
+      const unsaved = settingsUnsaved ? { unsaved: true, status: labels.draftUnsaved } : {};
+      return { ...base, title: labels.settings, icon: "settings", closable: true, ...unsaved };
     }
     if (tab.ref.kind === "page") {
       const page = PAGES[tab.ref.key];

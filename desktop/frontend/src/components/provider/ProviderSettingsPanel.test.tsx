@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigState, ProviderCatalogDocument, ProviderCatalogScope } from "../../types";
+import { draftStore } from "../settings/draft-store";
 import { ProviderSettingsPanel } from "./ProviderSettingsPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -63,6 +64,7 @@ function renderPanel(overrides: { workspace?: string; config?: ConfigState; onEr
 
 describe("ProviderSettingsPanel", () => {
   beforeEach(() => {
+    draftStore.reset();
     localStorage.clear();
     mocks.providerCatalogScope.mockReset();
     mocks.saveProviderCatalogScope.mockReset();
@@ -267,5 +269,8 @@ describe("ProviderSettingsPanel", () => {
     expect(screen.getByText(/may only contain letters, digits and underscores/)).toBeInTheDocument();
     expect(envField).toHaveAttribute("aria-invalid", "true");
     expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
+    // The draft outlives the form, so the pasted text never enters it (DESIGN §7.3).
+    const drafts = draftStore.editors("").map((editor) => draftStore.get("", editor));
+    expect(JSON.stringify(drafts)).not.toContain("NEVER-PRINT");
   });
 });

@@ -40,7 +40,7 @@ export const providerCopy = {
     noModels: "还没有模型",
     advanced: "高级配置 JSON",
     advancedHint: "常规配置请使用上面的图形界面；只有需要批量编辑时才使用 JSON。",
-    saveJson: "保存 JSON",
+    advancedStale: "开始编辑后文件已变化，保存会覆盖那次修改。放弃后可看到最新内容。",
     inherited: "当前运行时会合并全局配置和项目覆盖。",
     deleteProviderConfirm: "删除这个 Provider 及其模型？",
     deleteModelConfirm: "删除这个模型？",
@@ -63,6 +63,7 @@ export const providerCopy = {
     ,anthropicEndpointPlaceholder: "https://api.anthropic.com/v1/messages"
     ,endpointDefaultAnthropic: "留空时使用 baseURL + /v1/messages。"
     ,invalidEnvName: "API Key 环境变量名只能包含字母、数字和下划线，且以字母或下划线开头；不能直接粘贴密钥。"
+    ,invalidEnvNameFix: "修正 API Key 环境变量名后才能保存。"
     ,apiKeySection: "API Key"
     ,keySaved: "已保存在本机"
     ,keyEnvSet: "读取环境变量 {name}（已设置）"
@@ -124,7 +125,7 @@ export const providerCopy = {
     noModels: "No models yet",
     advanced: "Advanced JSON",
     advancedHint: "Use the graphical controls above for normal editing. JSON is intended for bulk or advanced edits.",
-    saveJson: "Save JSON",
+    advancedStale: "The file changed after you began editing; saving would overwrite that change. Discard to see the current file.",
     inherited: "Runtime uses the merged result of global settings and project overrides.",
     deleteProviderConfirm: "Delete this provider and all of its models?",
     deleteModelConfirm: "Delete this model?",
@@ -147,6 +148,7 @@ export const providerCopy = {
     ,anthropicEndpointPlaceholder: "https://api.anthropic.com/v1/messages"
     ,endpointDefaultAnthropic: "Defaults to baseURL + /v1/messages when empty."
     ,invalidEnvName: "The API key environment variable name may only contain letters, digits and underscores and must start with a letter or underscore; pasting a literal key is not supported."
+    ,invalidEnvNameFix: "Fix the API key variable name to save."
     ,apiKeySection: "API key"
     ,keySaved: "Saved locally"
     ,keyEnvSet: "Reads environment variable {name} (set)"

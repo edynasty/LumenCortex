@@ -1752,15 +1752,83 @@ test.describe("settings tab", () => {
     await expect(page.getByRole("tab", { name: /^(Settings|设置)/ })).toHaveCount(1);
   });
 
-  test("⌘W closes the settings tab; reopening it keeps an unsaved provider edit", async ({ page }) => {
+  // M1-L10: a pane mounts only while shown; its unsaved edit lives in the draft store (module-1-shell
+  // DESIGN §7.3), so no remount, close or host move can drop it.
+  test("an unsaved concurrency edit survives a pane switch, ⌘W and reopening, and the IDE host", async ({ page }) => {
     await open(page);
     await page.keyboard.press("ControlOrMeta+,");
-    const field = settingsRegion(page).getByRole("spinbutton").first();
-    await field.fill("9");
+    const region = settingsRegion(page);
+    const item = (name: RegExp) => region.locator(".settings-nav-item", { hasText: name });
+    await region.getByRole("spinbutton").first().fill("9");
+    await expect(region.locator(".draft-bar")).toContainText("Unsaved changes");
+    await expect(settingsTabs(page)).toHaveAccessibleName("Settings, Unsaved changes");
+
+    await item(/^Models/).click();
+    await expect(item(/^General/).getByRole("img", { name: "Unsaved changes" })).toBeVisible();
+    await expect(item(/^Models/).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0);
+    await item(/^General/).click();
+    await expect(region.getByRole("spinbutton").first()).toHaveValue("9");
+
     await page.keyboard.press("ControlOrMeta+w");
     await expect(settingsTabs(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     await expect(settingsRegion(page).getByRole("spinbutton").first()).toHaveValue("9");
+
+    // The IDE shows the same Settings as one of its editors: the edit and its marks come along.
+    await page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: /^IDE\b/ }).click();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsRegion(page).getByRole("spinbutton").first()).toHaveValue("9");
+    await expect(settingsRegion(page).locator(".draft-bar")).toContainText("Unsaved changes");
+    const editorTab = page.getByRole("tablist", { name: "Open editors" }).getByRole("tab", { name: /^Settings/ });
+    await expect(editorTab).toHaveAccessibleName("Settings, Unsaved changes");
+
+    // Saved: every mark goes, in both workspaces.
+    await settingsRegion(page).locator(".draft-bar").getByRole("button", { name: "Save" }).click();
+    await expect(editorTab).toHaveAccessibleName("Settings");
+    await expect(settingsRegion(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0);
+    await page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: /^Agents\b/ }).click();
+    await expect(settingsTabs(page)).toHaveAccessibleName("Settings");
+  });
+
+  test("a form opened below the fold comes into view with its first field focused, clear of its save bar", async ({ page }) => {
+    await open(page, "", 1180);
+    await page.setViewportSize({ width: 1180, height: 640 });
+    await openProviderPane(page);
+    await settingsRegion(page).getByRole("button", { name: "Edit", exact: true }).first().click();
+    const form = settingsRegion(page).locator(".provider-form");
+    await expect(form.locator("input").first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.type(" renamed");
+    await expect(form.locator(".draft-bar")).toContainText("Unsaved changes");
+    const geometry = await page.evaluate(() => {
+      const scroll = document.querySelector<HTMLElement>(".settings-page .settings-scroll")!;
+      const top = scroll.getBoundingClientRect().top + scroll.clientTop;
+      const bar = document.querySelector<HTMLElement>(".provider-form .draft-bar")!.getBoundingClientRect();
+      const field = (document.activeElement as HTMLElement).getBoundingClientRect();
+      return { top, edge: top + scroll.clientHeight, barTop: bar.top, barBottom: bar.bottom, fieldTop: field.top, fieldBottom: field.bottom };
+    });
+    expect(geometry.fieldTop).toBeGreaterThanOrEqual(geometry.top);
+    expect(geometry.fieldBottom).toBeLessThanOrEqual(geometry.barTop);
+    expect(geometry.barBottom).toBeLessThanOrEqual(geometry.edge + 0.5);
+  });
+
+  test("a save bar stuck to the bottom meets the scroll area's visible edge, with nothing showing below it", async ({ page }) => {
+    await open(page, "", 1180);
+    await page.setViewportSize({ width: 1180, height: 640 });
+    await openProviderPane(page);
+    await settingsRegion(page).getByRole("button", { name: "Edit", exact: true }).first().click();
+    await settingsRegion(page).locator(".provider-form input").nth(1).fill("DeepSeek renamed");
+    // The form starts 120px down the scroll area, so it runs past the bottom and its bar sticks.
+    const geometry = await page.evaluate(() => {
+      const scroll = document.querySelector<HTMLElement>(".settings-page .settings-scroll")!;
+      const form = document.querySelector<HTMLElement>(".provider-form")!;
+      scroll.scrollTop += form.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 120;
+      const edge = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
+      const bar = document.querySelector<HTMLElement>(".provider-form .draft-bar")!.getBoundingClientRect();
+      return { edge, bar: bar.bottom, runsPast: form.getBoundingClientRect().bottom > edge };
+    });
+    expect(geometry.runsPast).toBe(true);
+    expect(Math.abs(geometry.bar - geometry.edge), `bar bottom ${geometry.bar} vs edge ${geometry.edge}`).toBeLessThanOrEqual(1);
   });
 
   test("the Keyboard shortcuts pane lists ⌘W for Close tab", async ({ page }) => {

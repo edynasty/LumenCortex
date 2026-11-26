@@ -16,6 +16,7 @@ import {
   visualOMPSessions,
   visualFindFiles,
   visualPlugins,
+  visualSaveConcurrency,
   visualSearchText,
   workspace,
 } from "./fixture-data";
@@ -309,7 +310,7 @@ export function visualApp(projectOpen: boolean): AppAPI {
     },
     RecentMessages: async (id, limit) => (transcripts[id] ?? []).slice(-limit),
     TrustWorkspace: async () => visualAppStub().GetConfigState(),
-    SaveConcurrency: async () => visualAppStub().GetConfigState(),
+    SaveConcurrency: async (_digest, limits) => visualSaveConcurrency(limits),
     StartAgent: async (id, cfg) => replace(pinModel({ ...find(id) }, cfg, "running")),
     ContinueAgent: async (id, content, cfg) => {
       const rows = transcripts[id] ?? [];

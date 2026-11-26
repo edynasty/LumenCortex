@@ -97,5 +97,14 @@ describe("the settings tab", () => {
     const state = reduce(initialState(), { type: "open", ref: { kind: "settings", key: "" }, position: { view: "models" } });
     const [, view] = tabViews({ tabs: state.agents.tabs, groups: [], sessions: [], selectedSessionId: "", running: false, workspace: "", labels: copy.en });
     expect(view).toMatchObject({ title: copy.en.settings, icon: "settings", closable: true, pinned: false });
+    expect(view.unsaved).toBeUndefined();
+  });
+
+  it("is marked, and says so after its title, while Settings holds an unsaved edit", () => {
+    const state = reduce(initialState(), { type: "open", ref: { kind: "settings", key: "" }, position: { view: "general" } });
+    const views = tabViews({ tabs: state.agents.tabs, groups: [], sessions: [], selectedSessionId: "", running: false, workspace: "/repo", settingsUnsaved: true, labels: copy.en });
+    expect(views[1]).toMatchObject({ unsaved: true, status: copy.en.draftUnsaved });
+    // Only the Settings tab: the permanent new-thread tab is never marked.
+    expect(views[0].unsaved).toBeUndefined();
   });
 });

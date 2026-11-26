@@ -89,6 +89,12 @@
 .tab:focus-visible .tab-close,
 .tab.is-active .tab-close { opacity: 1; }
 .tab-close:hover { background: var(--state-pressed); color: var(--fg); }
+/* Unsaved edits (module-1-shell DESIGN §7.5): the dot stands in for the close glyph until hover or
+   keyboard focus, as in editors; a pinned tab shows it in the pin's place. */
+.tab-close.is-unsaved { opacity: 1; }
+.tab-close.is-unsaved > svg, .tab:is(:hover, :focus-visible) .tab-close.is-unsaved > .draft-mark { display: none; }
+.tab:is(:hover, :focus-visible) .tab-close.is-unsaved > svg { display: block; }
+.tab-unsaved { margin: 0; }
 
 @media (prefers-contrast: more) {
   .tab { color: var(--fg-2); }

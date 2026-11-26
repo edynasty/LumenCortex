@@ -2,7 +2,8 @@
  * Settings: the product's real configuration surfaces (appearance, the provider/model catalogue, tool
  * permissions, MCP servers, skills, plugins, workspace trust, keyboard shortcuts and identity). One view
  * with two hosts: the sheet over the welcome screen, and a tab in the main pane while a project is open.
- * The view stays mounted after its first open so unsaved provider and extension edits survive.
+ * A pane mounts only while shown; its unsaved edits live in the draft store (module-1-shell DESIGN §7.3),
+ * so they survive pane switches, closing Settings and moving between the Agents and IDE hosts.
  */
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import type { ThemePreference } from "../../lib/theme";
@@ -16,6 +17,7 @@ import { ProviderSettingsPanel } from "../provider/ProviderSettingsPanel";
 import { extensionsLabels } from "./extensions-labels";
 import { PluginsList } from "./PluginsPane";
 import { AboutPane, GeneralPane, WorkspacePane } from "./SettingsPanes";
+import { useUnsavedPanes } from "./unsaved-panes";
 import { ShortcutsPane, type ShortcutGroup } from "./ShortcutsPane";
 import { commandCategory, commandTitle } from "../../app/command-titles";
 import { DEFAULT_KEYBINDINGS, keysFor, type CommandId } from "../../workbench/commands/default-keybindings";
@@ -83,24 +85,30 @@ export function SettingsView(props: SettingsViewProps) {
   const { pane, labels, workspace } = props;
   const title = labels[NAV.find((item) => item.pane === pane)!.label] as string;
   const extensionsTab = pane === "permissions" || pane === "mcp" || pane === "skills" ? pane : null;
+  const unsaved = useUnsavedPanes(workspace);
 
   return (
     <div className={props.host === "tab" ? "settings-page" : "settings-view"} role={props.host === "tab" ? "region" : undefined} aria-label={props.host === "tab" ? labels.settings : undefined}>
       <nav className="settings-nav" aria-label={labels.settings}>
         <h2>{labels.settings}</h2>
-        {NAV.map((item) => (
-          <button
-            key={item.pane}
-            type="button"
-            className={`settings-nav-item ${pane === item.pane ? "is-selected" : ""}`}
-            aria-current={pane === item.pane ? "page" : undefined}
-            title={labels[item.label] as string}
-            onClick={() => props.onPaneChange(item.pane)}
-          >
-            <Icon name={item.icon} size={15} />
-            {labels[item.label] as string}
-          </button>
-        ))}
+        {NAV.map((item) => {
+          const label = labels[item.label] as string;
+          const dirty = unsaved.has(item.pane);
+          return (
+            <button
+              key={item.pane}
+              type="button"
+              className={`settings-nav-item ${pane === item.pane ? "is-selected" : ""}`}
+              aria-current={pane === item.pane ? "page" : undefined}
+              title={dirty ? `${label} · ${labels.draftUnsaved}` : label}
+              onClick={() => props.onPaneChange(item.pane)}
+            >
+              <Icon name={item.icon} size={15} />
+              {label}
+              {dirty && <span className="draft-mark" role="img" aria-label={labels.draftUnsaved} />}
+            </button>
+          );
+        })}
       </nav>
       <div className="settings-content">
         <header className="settings-head">
@@ -112,6 +120,7 @@ export function SettingsView(props: SettingsViewProps) {
             <GeneralPane
               locale={props.locale}
               labels={labels}
+              workspace={workspace}
               themePreference={props.themePreference}
               config={props.config}
               onLocaleChange={props.onLocaleChange}
@@ -121,10 +130,9 @@ export function SettingsView(props: SettingsViewProps) {
               onError={props.onError}
             />
           )}
-          {/* Mounted once opened and hidden on other panes: unsaved provider edits survive pane switches.
-              The global catalog needs no project (Core reads the global file alone); the project scope
+          {/* The global catalogue needs no project (Core reads the global file alone); the project scope
               inside the panel stays disabled until one is open. */}
-          <div hidden={pane !== "models"}>
+          {pane === "models" && (
             <ProviderSettingsPanel
               locale={props.locale}
               workspace={workspace}
@@ -134,7 +142,7 @@ export function SettingsView(props: SettingsViewProps) {
               onConfigChanged={props.onConfigChanged}
               onError={props.onError}
             />
-          </div>
+          )}
           {extensionsTab && (workspace ? (
             <ExtensionsWorkspace
               tab={extensionsTab}

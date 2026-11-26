@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { AgentDelegation, AgentEffort, AgentEntry, AgentModelItem, AgentPolicy, AgentUse } from "../../types";
 import { AGENT_LIMITS, agentName, utf8Bytes } from "../../app/agent-catalog";
@@ -27,25 +27,23 @@ export type AgentEditorProps = {
   draft: AgentEntry;
   prompt: AgentPromptContext;
   creating: boolean;
+  /** Unsaved edits: the effective prompt then describes the saved agent, not the form. */
   dirty: boolean;
   saving: boolean;
   error: string;
   deleteConfirm: boolean;
-  pending: string | null | undefined;
   models: AgentModelOption[];
   recentModelRefs: string[];
   effortOptions: string[];
   onOpenProviders: () => void;
   onChange: (next: AgentEntry) => void;
-  onSave: () => void;
-  onDiscard: () => void;
   onDuplicate: () => void;
   onReset: () => void;
   onDeleteRequest: () => void;
   onDeleteConfirm: () => void;
   onDeleteCancel: () => void;
-  onPendingDiscard: () => void;
-  onPendingStay: () => void;
+  /** The save bar, ending the editor on both of its tabs. */
+  bar: ReactNode;
 };
 
 /**
@@ -54,9 +52,8 @@ export type AgentEditorProps = {
  * workspace definition is read-only here: this page writes the global lumincortex.json.
  */
 export function AgentEditor({
-  labels, draft, prompt, creating, dirty, saving, error, deleteConfirm, pending, models, recentModelRefs, effortOptions,
-  onOpenProviders, onChange, onSave, onDiscard, onDuplicate, onReset,
-  onDeleteRequest, onDeleteConfirm, onDeleteCancel, onPendingDiscard, onPendingStay,
+  labels, draft, prompt, creating, dirty, saving, error, deleteConfirm, models, recentModelRefs, effortOptions,
+  onOpenProviders, onChange, onDuplicate, onReset, onDeleteRequest, onDeleteConfirm, onDeleteCancel, bar,
 }: AgentEditorProps) {
   // The editor's two views: the settings form, and the prompt Core would send for this agent.
   const [tab, setTab] = useState<"settings" | "prompt">("settings");
@@ -110,7 +107,6 @@ export function AgentEditor({
       <div className="agents-editor-head">
         <div className="agents-editor-title">
           <strong>{title}</strong>
-          {dirty && <span className="agents-dirty">{labels.agentsUnsaved}</span>}
         </div>
         <div className="agents-editor-actions">
           <Button size="sm" variant="ghost" disabled={saving || creating || !draft.editable} onClick={onDuplicate}>
@@ -176,14 +172,6 @@ export function AgentEditor({
               <span>{labels.agentsDeleteBody}</span>
               <Button size="sm" variant="danger" disabled={saving} onClick={onDeleteConfirm}>{labels.agentsDeleteConfirm}</Button>
               <Button size="sm" variant="ghost" onClick={onDeleteCancel}>{labels.agentsDeleteCancel}</Button>
-            </div>
-          )}
-
-          {pending !== undefined && (
-            <div className="agents-inline-confirm" role="alert">
-              <span><strong>{labels.agentsDirtyTitle}</strong> {labels.agentsDirtyBody}</span>
-              <Button size="sm" variant="primary" onClick={onPendingDiscard}>{labels.agentsDirtyDiscard}</Button>
-              <Button size="sm" variant="ghost" onClick={onPendingStay}>{labels.agentsDirtyStay}</Button>
             </div>
           )}
 
@@ -298,17 +286,9 @@ export function AgentEditor({
           />
 
           {error && <p className="agents-error" role="alert"><Icon name="failed" size={13} /><span>{error}</span></p>}
-
-          <footer className="agents-editor-foot">
-            <Button variant="primary" size="sm" disabled={(!dirty && !creating) || saving || !draft.editable} onClick={onSave}>
-              {saving ? labels.agentsSaving : labels.agentsSave}
-            </Button>
-            <Button variant="ghost" size="sm" disabled={!dirty || saving} onClick={onDiscard}>
-              {labels.agentsDiscard}
-            </Button>
-          </footer>
         </>
       )}
+      {bar}
     </section>
   );
 }
