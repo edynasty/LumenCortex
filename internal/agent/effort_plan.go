@@ -38,9 +38,11 @@ type effortPlanInput struct {
 // admission. A provider that reports the output a legacy budget effort needs also gets its output planned
 // for the level the request sends: an explicit or default effort is fitted to the model's reasoning.efforts
 // as on every model (ClampEffort) and is never lowered to fit the output, so it is refused when the fitted
-// level's minimum output does not fit, while an auto effort is lowered among the levels that fit. An effort
-// the request's own reserve cannot hold is a bad request; one that only the run's remaining token or cost
-// budget cannot hold ends the run as that budget does. Other providers keep the historical plan.
+// level's minimum output does not fit, while an auto effort is lowered among the levels that fit. A list
+// with no level at or below the auto ceiling has no auto level: the request carries no reasoning parameter,
+// as on every model, and is planned as the request without thinking that it is. An effort the request's
+// own reserve cannot hold is a bad request; one that only the run's remaining token or cost budget cannot
+// hold ends the run as that budget does. Other providers keep the historical plan.
 func planEffortOutput(in effortPlanInput) (config.Effort, int, Decision, *ExitCause) {
 	if in.planner == nil {
 		sent, decision := EffortDecision(in.def, in.override, in.taskState, in.efforts, in.ceiling)
@@ -58,7 +60,9 @@ func planEffortOutput(in effortPlanInput) (config.Effort, int, Decision, *ExitCa
 	if cause != nil {
 		return "", 0, Decision{}, cause
 	}
-	if in.override == "" && in.ceiling != "" {
+	// An auto effort is lowered among the listed levels at or below its ceiling. A list with none of them
+	// is not planned there: EffortDecision sends no reasoning parameter for it (effort.auto_unavailable).
+	if in.override == "" && in.ceiling != "" && (len(in.efforts) == 0 || effortAtOrBelow(in.efforts, in.ceiling)) {
 		return planAutoEffort(in, capacity, bound)
 	}
 	requested := in.override

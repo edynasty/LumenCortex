@@ -157,6 +157,48 @@ func TestPlanEffortOutputAutoDecisionReplays(t *testing.T) {
 	}
 }
 
+// A model whose reasoning.efforts lists no level at or below the auto ceiling has no auto level to send, so
+// the request carries no reasoning parameter (rule effort.auto_unavailable, docs/go-provider.md). A legacy
+// budget model plans it as the request without thinking that it is: it is sent, and the run's budget still
+// reduces what it reserves and still refuses it when nothing is left.
+func TestPlanAutoEffortWithNoListedLevelUnderTheCeilingSendsNoReasoning(t *testing.T) {
+	above := []config.Effort{config.EffortXHigh, config.EffortMax}
+	cases := []struct {
+		name     string
+		in       effortPlanInput
+		wantMax  int
+		wantKind string
+	}{
+		{name: "every listed level is above the ceiling", in: withEfforts(legacyPlanInput("", config.EffortHigh, 20000), above), wantMax: 20000},
+		{name: "a low ceiling under a list that starts at medium", in: withDefault(withEfforts(legacyPlanInput("", config.EffortLow, 4096), []config.Effort{config.EffortMedium, config.EffortHigh}), config.EffortLow), wantMax: 4096},
+		{name: "the run tokens still reduce the reserve", in: withRunTokens(withEfforts(legacyPlanInput("", config.EffortHigh, 20000), above), 3000, 1000), wantMax: 2000},
+		{name: "exhausted run tokens still stop the run", in: withRunTokens(withEfforts(legacyPlanInput("", config.EffortHigh, 20000), above), 1000, 1000), wantKind: KindBudgetTokens},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sent, reserved, decision, cause := planEffortOutput(c.in)
+			if c.wantKind != "" {
+				if cause == nil || cause.Kind != c.wantKind {
+					t.Fatalf("cause = %+v, want kind %s", cause, c.wantKind)
+				}
+				return
+			}
+			if cause != nil {
+				t.Fatalf("cause = %+v, want a request without a reasoning parameter", cause)
+			}
+			if sent != "" || reserved != c.wantMax {
+				t.Fatalf("plan = %q at %d, want no reasoning parameter at %d", sent, reserved, c.wantMax)
+			}
+			if decision.Kind != DecisionEffort || decision.Rule != RuleEffortAutoUnavailable {
+				t.Fatalf("decision = %s/%s, want %s/%s", decision.Kind, decision.Rule, DecisionEffort, RuleEffortAutoUnavailable)
+			}
+			if err := ReplayDecision(decision); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+		})
+	}
+}
+
 // plannedProvider is a legacy budget-encoded model at the loop: it answers as its funcProvider does and
 // reports the output each effort needs.
 type plannedProvider struct {

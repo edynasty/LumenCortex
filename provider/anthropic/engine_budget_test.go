@@ -311,3 +311,77 @@ func TestEngineLegacyEffortOutsideTheListIsFitted(t *testing.T) {
 		})
 	}
 }
+
+// effort.auto.max bounds the level auto resolves, and a model whose reasoning.efforts lists nothing at or
+// below it has no auto level: the request carries no reasoning parameter (docs/go-provider.md, rule
+// effort.auto_unavailable). On a legacy budget model that is a request without thinking, sent with the
+// output the model is configured for; it never ends the run before its first request.
+func TestEngineLegacyAutoWithoutAListedLevelSendsNoReasoning(t *testing.T) {
+	cases := []struct {
+		name    string
+		ceiling string
+		efforts string
+	}{
+		{name: "a low ceiling under a list that starts at medium", ceiling: "low", efforts: `["medium", "high"]`},
+		{name: "the default ceiling under a list that starts at xhigh", ceiling: "high", efforts: `["xhigh", "max"]`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server := &fakeAnthropic{script: []string{sseResponse(
+				`{"type":"message_start","message":{"usage":{"input_tokens":40}}}`,
+				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`,
+				`{"type":"message_stop"}`,
+			)}}
+			api := httptest.NewServer(server.handler(t))
+			defer api.Close()
+
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("FAKE_ANTHROPIC_KEY", "fake-key-value")
+			if err := os.MkdirAll(filepath.Join(xdg, "lumencortex"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			doc := fmt.Sprintf(`{
+				"model": "fake/claude",
+				"effort": {"default": "auto", "auto": {"max": %q}},
+				"providers": {"fake": {"package": "anthropic-messages",
+					"settings": {"baseURL": %q, "apiKey": "{env:FAKE_ANTHROPIC_KEY}"},
+					"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": 4096},
+						"reasoning": {"efforts": %s}}}}}
+			}`, c.ceiling, api.URL, c.efforts)
+			if err := os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			engine, err := runtime.Open(runtime.Options{Workspace: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close()
+			handle, err := engine.NewSession(context.Background(), runtime.SessionOptions{Goal: "say done"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, runErr := engine.RunAgent(context.Background(), handle.ID, runtime.AgentOptions{Interactive: true, MaxSteps: 2})
+			server.mu.Lock()
+			bodies := append([]string(nil), server.bodies...)
+			server.mu.Unlock()
+			if runErr != nil || result.Status != "completed" || len(bodies) != 1 {
+				t.Fatalf("the run ended %q after %d request(s): %v", result.Status, len(bodies), runErr)
+			}
+			var sent map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(bodies[0]), &sent); err != nil {
+				t.Fatal(err)
+			}
+			if thinking, ok := sent["thinking"]; ok {
+				t.Fatalf("the request carries thinking %s, want no reasoning parameter", thinking)
+			}
+			if got := string(sent["max_tokens"]); got != "4096" {
+				t.Fatalf("request max_tokens = %s, want the configured 4096", got)
+			}
+		})
+	}
+}
