@@ -268,13 +268,20 @@ allowance.
 
 ### 7. Agent strategy
 
-The default task prompt (`agent.SystemPrompt`, a host prompt replaces it) states a general working
-strategy, never task-specific rules: name the deliverable and produce a working version early; keep a
-plan and handoff in a notebook for multi-step work and read it, with the runtime rows, when continuing;
-bounded experiments; deliver a verified result before the deadline reserve; long commands as background
-jobs; change approach after a repeated failure; check files, commands and jobs before answering, and say
-what is not done. The runtime enforces what can be enforced (deadline, budget, the jobs gate, the
-repeated-failure hint of the Task State, `max_steps`); the prompt carries the rest. No gate loops a run
+The default prompt (`agent.SystemPrompt`, a host prompt replaces it) states the run's purpose and a
+general working method, never task-specific rules, and it names no tool (the prompt of commit `468df7e`,
+2026-11-25; this section amended 2026-11-26). A task run works until the requested outcome is achieved and verified or
+reports the blocker, and with a deadline puts a working, checked result before the reserve. A
+conversation turn answers directly, changes the workspace only when asked, and ends the turn, not the
+task (ADR-0006 D3). Both follow the user's intent within host policy and the active Workflow Contract;
+inspect before editing; derive requirements from the task and observable evidence, with conventions and
+past experience as hypotheses; choose among the offered tools for the next missing piece of evidence or
+work and adjust after a failed call; check the actual deliverable against the acceptance criteria,
+prefer an independent check, and say what passed and what remains unverified. The strategy list this
+section stated before (a working version early, a plan and handoff in a notebook, bounded experiments,
+long commands as background jobs) is no longer prompt text: a tool the run is offered is described by
+its own schema. The runtime enforces what can be enforced (deadline, budget, the jobs gate, the
+repeated-failure hint of the Task State, `max_steps`). No gate loops a run
 without bound: the jobs gate refuses every final answer while a job is active and never lapses, so the
 workflow, work-unit, check and job corrections are bounded by `max_steps`, the deadline, cancellation and the
 budget.
