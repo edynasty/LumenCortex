@@ -266,11 +266,20 @@ once, when a settled request, the run's own or its independent review, makes the
 | estimated | what the usage does not state, filled from the runtime's own token estimates of the request and its reply: a response with no usage or an incomplete one, or a request that failed after it was sent (it may be billed). Its cost is an estimate: categories the usage does state keep their configured rates, the rest of the input is priced at the highest configured input rate (all of the input is, when the stated categories exceed it), and tokens reported only in a total at the higher of that rate and the output rate |
 | unknown | a request to a model with no cost (its tokens are counted, its dollars are not); a response that reports cache-read or cache-write tokens the model has no rate for (those tokens are estimated at the highest configured input rate); and an independent review request that failed after it was sent (its tokens are estimated, its dollars are not). `unknownCostRequests` counts each. A cost limit refuses a model with no cost outright and admits no further request once the run has an unknown cost; a cost warning reports it |
 
-Overshoot: a request already sent is settled whatever its reply costs, so the last admitted request may
-take spend past `tokenBudget` or `costLimitUsd` by its output (at most the request's `max_tokens`), and a
-provider-side retry inside one attempt is not visible to the runtime. The limits bound what is admitted, not
-what a provider bills for a request in flight. Budgets are per run and in memory: a resumed run starts a new
-allowance.
+Sent is what the runtime can see: the request was admitted and handed to the provider adapter. A request
+the adapter refuses itself before any network call comes back as an error like the provider's own
+(`bad_request`), so it is settled as one that failed after it was sent (one model request, its input
+estimated) although nothing left the process. A request the runtime itself stops before that hand-over
+adds nothing to spend: one the budget does not admit, and one whose `max_tokens` or reasoning effort the
+plan of `docs/go-provider.md` refuses.
+
+Overshoot: a request already sent is settled whatever its reply costs, and admission compares the limits
+with the runtime's estimate of the request's input, not with the input the provider then reports. The last
+admitted request may therefore take spend past `tokenBudget` or `costLimitUsd` by its output (at most the
+`max_tokens` the request carries, when it carries one) and by the input the provider reports beyond that
+estimate, and a provider-side retry inside one attempt is not visible to the runtime. The limits bound what
+is admitted, not what a provider bills for a request in flight. Budgets are per run and in memory: a resumed
+run starts a new allowance.
 
 ### 7. Agent strategy
 
