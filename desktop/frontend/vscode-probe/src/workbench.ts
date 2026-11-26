@@ -12,6 +12,7 @@ import {
   IWorkbenchLayoutService,
   IWorkbenchThemeService,
 } from "@codingame/monaco-vscode-api";
+import { Color } from "@codingame/monaco-vscode-api/vscode/vs/base/common/color";
 import { URI } from "@codingame/monaco-vscode-api/vscode/vs/base/common/uri";
 import { KeyCodeUtils } from "@codingame/monaco-vscode-api/vscode/vs/base/common/keyCodes";
 import { KeybindingsRegistry } from "@codingame/monaco-vscode-api/vscode/vs/platform/keybinding/common/keybindingsRegistry";
@@ -359,14 +360,22 @@ const TOKEN_COLORS: Record<string, string> = {
   "breadcrumb.focusForeground": "--fg",
 };
 
-function tokenColor(name: string): string | null {
+// Workbench transient colours must be Color instances: the theme service hands them to CSS
+// participants that call methods like color.transparent(), so a raw string throws.
+const colorProbe = document.createElement("span");
+colorProbe.hidden = true;
+document.body.append(colorProbe);
+function tokenColor(name: string): Color | null {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   if (!value || value.startsWith("var(") || value.includes("gradient(")) return null;
-  return value;
+  colorProbe.style.color = "";
+  colorProbe.style.color = value;
+  const resolved = getComputedStyle(colorProbe).color;
+  return Color.Format.CSS.parse(resolved) ?? null;
 }
 
-function colorsFromTokens(): Record<string, string> {
-  const colors: Record<string, string> = {};
+function colorsFromTokens(): Record<string, Color> {
+  const colors: Record<string, Color> = {};
   for (const [id, token] of Object.entries(TOKEN_COLORS)) {
     const value = tokenColor(token);
     if (value) colors[id] = value;
@@ -393,10 +402,20 @@ function measureSlot(slot: string) {
   const part = partRootOf(host);
   const child = part?.firstElementChild ?? null;
   const innerEditor = host.querySelector<HTMLElement>(".monaco-editor");
+  const partRect = part?.getBoundingClientRect();
   return {
     slot,
     host: rectOf(`#host-${slot}`),
-    part: part ? { id: part.id, classes: part.className, ...rectOf(`#${part.id}`) } : null,
+    part: part && partRect
+      ? {
+          id: part.id,
+          classes: part.className,
+          x: Math.round(partRect.x),
+          y: Math.round(partRect.y),
+          width: Math.round(partRect.width),
+          height: Math.round(partRect.height),
+        }
+      : null,
     partFirstChildHeight: child ? Math.round(child.getBoundingClientRect().height) : null,
     innerEditor: innerEditor
       ? {
@@ -469,15 +488,14 @@ function vsCodeTuple(item: IKeybindingItem): string | null {
   ].join("|");
 }
 
+function chordText(chord: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean; keyCode: number }): string {
+  const mods = [chord.ctrlKey ? "ctrl" : "", chord.altKey ? "alt" : "", chord.shiftKey ? "shift" : "", chord.metaKey ? "cmd" : ""].filter(Boolean);
+  return [...mods, canonicalKey(KeyCodeUtils.toString(chord.keyCode))].join("+");
+}
+
 function vsCodeChordText(item: IKeybindingItem): string {
   const chords = item.keybinding?.chords ?? [];
-  return chords
-    .map((chord) => {
-      if (!("keyCode" in chord)) return "?";
-      const mods = [chord.ctrlKey ? "ctrl" : "", chord.altKey ? "alt" : "", chord.shiftKey ? "shift" : "", chord.metaKey ? "cmd" : ""].filter(Boolean);
-      return [...mods, canonicalKey(KeyCodeUtils.toString(chord.keyCode))].join("+");
-    })
-    .join(", ");
+  return chords.map((chord) => ("keyCode" in chord ? chordText(chord) : "?")).join(", ");
 }
 
 // ---- start -----------------------------------------------------------------------------------------
@@ -684,7 +702,7 @@ async function applyTheme(mode: "light" | "dark") {
   const service = themeServiceRef as unknown as {
     getColorThemes(): Promise<{ id: string; label: string; settingsId?: string }[]>;
     setColorTheme(id: string, target?: unknown): Promise<unknown>;
-    registerColorThemeOverlay(getColors: () => Record<string, string>): { dispose(): void };
+    registerColorThemeOverlay(getColors: () => Record<string, unknown>): { dispose(): void };
   };
   const themes = await service.getColorThemes();
   if (!baseThemeIds.dark || !baseThemeIds.light) {
@@ -819,12 +837,22 @@ export async function keybindingReport() {
 
   const dispatch = await dispatchSpotlightChords(spotlight.map((item) => item.chord));
 
+  // VS Code's command prefix: defaults whose first chord is ⌘K, which a native menu owning bare ⌘K
+  // would make unreachable. Collected from the live registry, not from a hand-written list.
+  const kPrefix = defaults
+    .filter((item) => {
+      const first = item.keybinding?.chords[0];
+      return item.keybinding != null && item.keybinding.chords.length > 1 && first != null && "keyCode" in first && chordText(first) === "cmd+k";
+    })
+    .map((item) => ({ command: item.command, chords: vsCodeChordText(item), when: item.when?.serialize() ?? "(always)" }));
+
   return {
     vscodeBindings: defaults.length,
     vscodeSingleChordBindings: Array.from(byTuple.values()).reduce((sum, bucket) => sum + bucket.length, 0),
     lcBindings: lc.length,
     collisions: rows.filter((row) => row.collisions.length > 0),
     spotlight,
+    kPrefix,
     dispatch,
   };
 }
