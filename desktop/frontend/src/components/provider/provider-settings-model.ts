@@ -87,7 +87,7 @@ export function providerToDraft(id: string, provider: ProviderDefinition): Provi
   return {
     id,
     name: provider.name || "",
-    // Missing/legacy packages display (and save) as [OI]-compatible.
+    // Missing/legacy packages display (and save) as OpenAI-compatible.
     package: provider.package === "anthropic-messages" ? "anthropic-messages" : "openai-compatible",
     baseURL: provider.settings?.baseURL || "",
     endpoint: provider.settings?.endpoint || "",

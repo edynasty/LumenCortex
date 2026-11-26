@@ -51,12 +51,12 @@ export const providerCopy = {
     loading: "正在读取配置…",
     globalPath: "~/.config/lumencortex/lumencortex.json",
     projectPath: "项目根目录/lumencortex.json",
-    openaiCompatible: "[OI] Compatible",
+    openaiCompatible: "OpenAI Compatible",
     envHint: "这里只填写环境变量名。LumenCortex 会保存 {env:VAR_NAME} 引用，不会把真实密钥写入配置文件。",
     emptyProjectScope: "当前项目没有覆盖配置，将继承全局 Provider。",
     effectiveDefault: "当前默认"
     ,anthropicMessages: "Anthropic Messages"
-    ,protocolHintOpenai: "[OI] Compatible：发送 /chat/completions 请求，密钥放在 Authorization: Bearer 请求头。"
+    ,protocolHintOpenai: "OpenAI Compatible：发送 /chat/completions 请求，密钥放在 Authorization: Bearer 请求头。"
     ,statusLoadFailed: "无法读取密钥状态。"
     ,protocolHintAnthropic: "Anthropic Messages：发送 /v1/messages 请求，密钥放在 x-api-key 请求头，并附带 anthropic-version。"
     ,anthropicBasePlaceholder: "https://api.anthropic.com"
@@ -136,12 +136,12 @@ export const providerCopy = {
     loading: "Loading provider settings…",
     globalPath: "~/.config/lumencortex/lumencortex.json",
     projectPath: "project/lumencortex.json",
-    openaiCompatible: "[OI] Compatible",
+    openaiCompatible: "OpenAI Compatible",
     envHint: "Enter only the environment variable name. LumenCortex stores a {env:VAR_NAME} reference and never persists the resolved secret.",
     emptyProjectScope: "This project has no overrides and inherits global providers.",
     effectiveDefault: "Effective default"
     ,anthropicMessages: "Anthropic Messages"
-    ,protocolHintOpenai: "[OI] Compatible: sends /chat/completions requests with the key in an Authorization: Bearer header."
+    ,protocolHintOpenai: "OpenAI Compatible: sends /chat/completions requests with the key in an Authorization: Bearer header."
     ,statusLoadFailed: "Could not read the key status."
     ,protocolHintAnthropic: "Anthropic Messages: sends /v1/messages requests with the key in an x-api-key header, plus anthropic-version."
     ,anthropicBasePlaceholder: "https://api.anthropic.com"

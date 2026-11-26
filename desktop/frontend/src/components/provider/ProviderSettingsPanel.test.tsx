@@ -216,12 +216,12 @@ describe("ProviderSettingsPanel", () => {
     mocks.saveProviderCatalogScope.mockResolvedValue(fileDoc("sha256:two", { old: { name: "Old", models: {} } }));
     renderPanel();
 
-    // A provider written before packages existed displays as [OI] Compatible.
+    // A provider written before packages existed displays as OpenAI Compatible.
     const [providerEdit] = await screen.findAllByRole("button", { name: "Edit" });
     await user.click(providerEdit);
     const group = screen.getByRole("radiogroup", { name: "Protocol" });
     expect(group).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "[OI] Compatible" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "OpenAI Compatible" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText(/sends \/chat\/completions requests/)).toBeInTheDocument();
     expect(screen.getByPlaceholderText("https://api.deepseek.com/v1")).toBeInTheDocument();
 
