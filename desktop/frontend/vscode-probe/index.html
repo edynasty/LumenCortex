@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LumenCortex · VS Code workbench probe</title>
+  </head>
+  <body>
+    <div id="lc-shell">
+      <header id="lc-title-row">
+        <div id="lc-traffic-space" aria-hidden="true"></div>
+        <div id="lc-title-project">vscode-probe · <span id="lc-project-name">未打开项目</span></div>
+        <div id="lc-title-actions">
+          <button id="btn-theme" type="button" title="切换深浅主题">主题：深色</button>
+          <button id="btn-start" type="button" title="加载 VS Code 工作台（懒加载）">打开 IDE 工作台</button>
+          <button id="btn-labels" type="button" title="显示/隐藏槽位标签">槽位标签</button>
+          <button id="btn-hud" type="button" title="显示探针台账">探针台账</button>
+        </div>
+      </header>
+
+      <div id="lc-body">
+        <div id="host-activity" class="lc-slot" data-slot="activity"><span class="lc-slot-tag">activity 52</span></div>
+        <div id="host-sidebar" class="lc-slot" data-slot="sidebar"><span class="lc-slot-tag">sidebar 264</span></div>
+        <div id="lc-main-column">
+          <div id="host-editor" class="lc-slot" data-slot="editor"><span class="lc-slot-tag">editor（main）</span></div>
+          <div id="host-panel" class="lc-slot" data-slot="panel"><span class="lc-slot-tag">panel（terminal）</span></div>
+        </div>
+        <div id="lc-agent-slot" data-slot="agent">
+          <span class="lc-slot-tag">agent 420（LC React 面板，不在本探针范围）</span>
+          <div class="lc-agent-card">
+            <div class="lc-agent-title">Agent 面板（占位）</div>
+            <p>IDE 右侧的 Agent 面板由 LC 自己的 React 组件实现；本探针只验证它旁边的 VS Code 部件。</p>
+            <p class="lc-agent-note">槽位宽度按 DESIGN §3.1：初始 420。</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="host-status" class="lc-slot" data-slot="status"><span class="lc-slot-tag">status bar</span></div>
+    </div>
+
+    <div id="probe-hud" hidden>
+      <div id="probe-hud-head">
+        <strong>探针台账</strong>
+        <span id="probe-hud-summary">未启动</span>
+        <button id="btn-hud-close" type="button">收起</button>
+      </div>
+      <div id="probe-hud-body">
+        <section id="probe-status-section">
+          <h4>状态</h4>
+          <pre id="probe-status"></pre>
+        </section>
+        <section>
+          <h4>文件系统提供者调用（op · path · source · ms）</h4>
+          <table id="probe-ledger"><thead><tr><th>#</th><th>op</th><th>path</th><th>source</th><th>ms</th><th>结果</th></tr></thead><tbody></tbody></table>
+        </section>
+        <section>
+          <h4>错误与异常</h4>
+          <pre id="probe-errors"></pre>
+        </section>
+        <section>
+          <h4>Worker</h4>
+          <pre id="probe-workers"></pre>
+        </section>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

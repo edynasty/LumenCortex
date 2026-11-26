@@ -1,0 +1,37 @@
+{
+  "name": "lumencortex-vscode-probe",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Isolated feasibility probe for reusing the VS Code workbench (LC-D13). Never part of the production bundle.",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@codingame/monaco-vscode-api": "40.1.1",
+    "@codingame/monaco-vscode-base-service-override": "40.1.1",
+    "@codingame/monaco-vscode-configuration-service-override": "40.1.1",
+    "@codingame/monaco-vscode-editor-api": "40.1.1",
+    "@codingame/monaco-vscode-environment-service-override": "40.1.1",
+    "@codingame/monaco-vscode-explorer-service-override": "40.1.1",
+    "@codingame/monaco-vscode-extensions-service-override": "40.1.1",
+    "@codingame/monaco-vscode-files-service-override": "40.1.1",
+    "@codingame/monaco-vscode-host-service-override": "40.1.1",
+    "@codingame/monaco-vscode-lifecycle-service-override": "40.1.1",
+    "@codingame/monaco-vscode-model-service-override": "40.1.1",
+    "@codingame/monaco-vscode-notifications-service-override": "40.1.1",
+    "@codingame/monaco-vscode-storage-service-override": "40.1.1",
+    "@codingame/monaco-vscode-theme-defaults-default-extension": "40.1.1",
+    "@codingame/monaco-vscode-theme-service-override": "40.1.1",
+    "@codingame/monaco-vscode-user-data-profile-service-override": "40.1.1",
+    "@codingame/monaco-vscode-view-status-bar-service-override": "40.1.1",
+    "@codingame/monaco-vscode-views-service-override": "40.1.1",
+    "@codingame/monaco-vscode-workspace-trust-service-override": "40.1.1",
+    "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@40.1.1"
+  },
+  "devDependencies": {
+    "typescript": "5.7.3",
+    "vite": "6.4.3"
+  }
+}
