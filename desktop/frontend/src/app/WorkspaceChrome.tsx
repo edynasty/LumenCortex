@@ -192,7 +192,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
 
   const agentsSidebar = (
     <Sidebar
-      label={page === "threads" ? labels.threadsPage : page === "scm" ? labels.sourceControl : page === "agents" ? labels.agentsPage : page === "plugins" ? labels.pluginsPage : labels.contextPage}
+      label={page === "threads" ? labels.threadsPage : page === "scm" ? labels.sourceControl : labels.contextPage}
       workspace={props.workspace}
       recentProjects={props.recentProjects}
       missingProjects={props.missingProjects}

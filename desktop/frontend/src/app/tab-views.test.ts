@@ -74,7 +74,7 @@ describe("tabViews", () => {
 
   it("names the page tabs and gives each its icon", () => {
     const views = tabViews({
-      tabs: [tab("t2", "page", "scm"), tab("t3", "page", "context"), tab("t4", "page", "agents"), tab("t5", "page", "plugins", true)],
+      tabs: [tab("t2", "page", "scm"), tab("t3", "page", "context", true)],
       groups: [],
       sessions: [],
       selectedSessionId: "",
@@ -85,10 +85,8 @@ describe("tabViews", () => {
     expect(views.map((view) => [view.title, view.icon])).toEqual([
       [labels.sourceControl, "worktree"],
       [labels.contextPage, "context"],
-      [labels.agentsPage, "agents"],
-      [labels.pluginsPage, "plugin"],
     ]);
-    expect(views[3].pinned).toBe(true);
+    expect(views[1].pinned).toBe(true);
   });
 });
 

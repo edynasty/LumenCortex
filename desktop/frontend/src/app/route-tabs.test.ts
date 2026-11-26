@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce } from "../workbench/store/reducer";
 import { HOME_REF, type Tab } from "../workbench/store/types";
-import { knownRef, routeTarget, tabRoute } from "./route-tabs";
+import { knownRef, retiredPageTarget, routeTarget, tabRoute } from "./route-tabs";
 import type { WorkspaceRoute } from "./workspace-route";
 
 const routes: WorkspaceRoute[] = [
@@ -11,10 +11,10 @@ const routes: WorkspaceRoute[] = [
   { kind: "scm", checkout: "main" },
   { kind: "scm", checkout: "s2" },
   { kind: "context" },
-  { kind: "agents" },
-  { kind: "plugins" },
   { kind: "settings", pane: "general" },
   { kind: "settings", pane: "models" },
+  { kind: "settings", pane: "agents" },
+  { kind: "settings", pane: "plugins" },
 ];
 
 function tabFor(route: WorkspaceRoute): Tab {
@@ -65,13 +65,21 @@ describe("routeTarget and tabRoute", () => {
     const tab: Tab = { id: "t9", ref: { kind: "page", key: "settings" }, pinned: false, history: [{}], cursor: 0 };
     expect(tabRoute(tab)).toEqual({ kind: "new-task" });
   });
+
+  it("maps a saved Agents or Plugins page tab to the Settings tab on that pane, and nothing else", () => {
+    expect(retiredPageTarget({ kind: "page", key: "agents" })).toEqual({ ref: { kind: "settings", key: "" }, position: { view: "agents" } });
+    expect(retiredPageTarget({ kind: "page", key: "plugins" })).toEqual({ ref: { kind: "settings", key: "" }, position: { view: "plugins" } });
+    for (const ref of [{ kind: "page", key: "scm" }, { kind: "page", key: "constructor" }, { kind: "session", key: "agents" }]) {
+      expect(retiredPageTarget(ref)).toBeNull();
+    }
+  });
 });
 
 describe("knownRef", () => {
-  it("accepts home with an empty key, sessions with a key and the four pages", () => {
+  it("accepts home with an empty key, sessions with a key and the two pages", () => {
     expect(knownRef({ kind: "home", key: "" })).toBe(true);
     expect(knownRef({ kind: "session", key: "s1" })).toBe(true);
-    for (const key of ["scm", "context", "agents", "plugins"]) {
+    for (const key of ["scm", "context"]) {
       expect(knownRef({ kind: "page", key })).toBe(true);
     }
   });
@@ -80,6 +88,7 @@ describe("knownRef", () => {
     expect(knownRef({ kind: "home", key: "x" })).toBe(false);
     expect(knownRef({ kind: "session", key: "" })).toBe(false);
     expect(knownRef({ kind: "page", key: "settings" })).toBe(false);
+    expect(knownRef({ kind: "page", key: "agents" })).toBe(false);
     expect(knownRef({ kind: "file", key: "a.ts" })).toBe(false);
   });
 });

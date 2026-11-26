@@ -10,6 +10,7 @@ import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import { CommandPalette } from "../components/app-shell/CommandPalette";
 import { QuickOpen } from "../components/ide/QuickOpen";
 import { OmpImportDialog } from "../components/omp/OmpImportDialog";
+import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { PluginCatalogController } from "../components/plugins/usePluginCatalog";
 import { SettingsSheet, type SettingsPane } from "../components/settings/SettingsSheet";
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
@@ -54,6 +55,8 @@ type Props = {
   health?: Health;
   /** The shared plugin catalog: Settings → Plugins and the rail read the same state. */
   plugins: PluginCatalogController;
+  /** Core's agent catalog, shared with every composer's agent choice: Settings → Agents edits it. */
+  agents: AgentCatalogController;
   sessionId: string;
   runtime: SessionRuntime;
   ompImport: OmpImportSheet;
@@ -77,6 +80,7 @@ type Props = {
 
 export function WorkspaceLayers(props: Props) {
   const { settings, labels, workbenchState } = props;
+  const openImport = (sourceId: string) => props.ompImport.openFor(sourceId);
   // Settings in a project is one view, mounted from its first open and kept while the project is open
   // (hidden when no host shows it), so unsaved edits survive closing and reopening it in either
   // workspace. Switching projects remounts it (the key): the contents belong to the previous project.
@@ -113,6 +117,8 @@ export function WorkspaceLayers(props: Props) {
           trusting={props.trusting}
           health={props.health}
           plugins={props.plugins}
+          agents={props.agents}
+          onOpenImport={openImport}
           sessionId={props.sessionId}
           runtime={props.runtime}
           onPaneChange={(next) => ideShowing
@@ -138,6 +144,8 @@ export function WorkspaceLayers(props: Props) {
           trusting={props.trusting}
           health={props.health}
           plugins={props.plugins}
+          agents={props.agents}
+          onOpenImport={openImport}
           sessionId={props.sessionId}
           runtime={props.runtime}
           onPaneChange={(pane) => props.onSettingsChange({ ...settings, pane })}

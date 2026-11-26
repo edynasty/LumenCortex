@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { PluginCatalog, PluginInfo } from "../../types";
+import { usePluginCatalog } from "../plugins/usePluginCatalog";
 import { PluginsPane } from "./PluginsPane";
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const ompPlugin: PluginInfo = {
     description: "Reads oh-my-pi (OMP) JSONL sessions read-only and imports their visible history.",
     apiVersion: 1,
     capabilities: ["session-import"],
+    icon: "import",
   },
   builtin: true,
   enabled: true,
@@ -38,14 +40,25 @@ function catalog(plugins: PluginInfo[], patch: Partial<PluginCatalog> = {}): Plu
   };
 }
 
-function renderPane(onError = vi.fn()) {
-  render(<PluginsPane labels={labels} locale="en" onError={onError} />);
-  return { onError };
+// The pane over the controller the workspace owns (WorkspaceView), reading Core through the bridge.
+function Pane({ onError, onOpenImport }: { onError: (message: string) => void; onOpenImport: (sourceId: string) => void }) {
+  const controller = usePluginCatalog({ enabled: true, labels, onError });
+  return <PluginsPane labels={labels} locale="en" controller={controller} onOpenImport={onOpenImport} />;
 }
+
+function renderPane() {
+  const onError = vi.fn();
+  const onOpenImport = vi.fn();
+  render(<Pane onError={onError} onOpenImport={onOpenImport} />);
+  return { onError, onOpenImport };
+}
+
+const railSwitch = () => screen.getByRole("switch", { name: `${labels.pluginRailShow} OMP session import` });
 
 describe("PluginsPane", () => {
   beforeEach(() => {
     for (const fn of Object.values(mocks)) fn.mockReset();
+    localStorage.clear();
   });
 
   it("lists a plugin with its identity, state and capabilities", async () => {
@@ -53,13 +66,46 @@ describe("PluginsPane", () => {
     renderPane();
 
     expect(await screen.findByText("OMP session import")).toBeInTheDocument();
-    expect(screen.getByText("omp-import")).toBeInTheDocument();
-    expect(screen.getByText("1.0.0")).toBeInTheDocument();
+    expect(screen.getByText("omp-import · v1.0.0")).toBeInTheDocument();
     expect(screen.getByText("session-import")).toBeInTheDocument();
     expect(screen.getByText(labels.pluginsBuiltin)).toBeInTheDocument();
     expect(screen.getByText(labels.pluginsStateRunning)).toBeInTheDocument();
     expect(screen.getByText("/home/.config/lumencortex/plugins.json")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "OMP session import" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("runs the plugin's entry on its import source", async () => {
+    const user = userEvent.setup();
+    mocks.plugins.mockResolvedValue(catalog([ompPlugin]));
+    const { onOpenImport } = renderPane();
+
+    await user.click(await screen.findByRole("button", { name: labels.pluginEntryImport }));
+    expect(onOpenImport).toHaveBeenCalledWith("omp");
+  });
+
+  it("disables a disabled plugin's entry and activity-bar switch, and says why", async () => {
+    mocks.plugins.mockResolvedValue(catalog([{ ...ompPlugin, enabled: false, state: "disabled" }]));
+    renderPane();
+
+    expect(await screen.findByRole("button", { name: labels.pluginEntryImport })).toBeDisabled();
+    expect(screen.getByText(labels.pluginEntryDisabled)).toBeInTheDocument();
+    expect(railSwitch()).toBeDisabled();
+  });
+
+  it("writes the activity-bar preference and keeps the switch in step", async () => {
+    const user = userEvent.setup();
+    mocks.plugins.mockResolvedValue(catalog([ompPlugin]));
+    renderPane();
+    await screen.findByText("OMP session import");
+
+    expect(railSwitch()).toHaveAttribute("aria-checked", "true");
+    await user.click(railSwitch());
+    expect(railSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(JSON.parse(localStorage.getItem("lcx-rail-plugins") ?? "[]")).toEqual(["omp-import"]);
+
+    await user.click(railSwitch());
+    expect(railSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(JSON.parse(localStorage.getItem("lcx-rail-plugins") ?? "[]")).toEqual([]);
   });
 
   it("shows a failed plugin's error, failure count and last failure", async () => {
@@ -82,8 +128,7 @@ describe("PluginsPane", () => {
     mocks.setPluginEnabled.mockResolvedValue(undefined);
     renderPane();
 
-    const toggle = await screen.findByRole("switch", { name: "OMP session import" });
-    await user.click(toggle);
+    await user.click(await screen.findByRole("switch", { name: "OMP session import" }));
 
     expect(mocks.setPluginEnabled).toHaveBeenCalledWith("omp-import", false);
     await waitFor(() => expect(mocks.plugins).toHaveBeenCalledTimes(2));

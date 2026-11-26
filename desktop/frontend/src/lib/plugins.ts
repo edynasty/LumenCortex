@@ -1,5 +1,5 @@
 /*
- * Plugin presentation shared by Settings → Plugins, the Plugins page and the rail: the icon name
+ * Plugin presentation shared by Settings → Plugins and the activity bar: the icon name
  * mapping, the lifecycle labels and the entries Desktop derives from a plugin's capabilities.
  * Core exposes capabilities, not UI contributions, so an entry exists only for a capability
  * Desktop knows how to run.
@@ -39,11 +39,11 @@ export function pluginStateLabel(plugin: PluginInfo, labels: AppCopy): string {
   return labels[PLUGIN_STATE_LABEL[plugin.state]] as string;
 }
 
-/** One entry of a plugin's "功能入口". */
+/** A plugin's entry: what Settings → Plugins offers to run and the activity bar can pin. */
 export type PluginEntry = {
   plugin: PluginInfo;
   title: string;
-  /** One line under the title on the Plugins page: what running the entry does. */
+  /** One line under the title in Settings → Plugins: what running the entry does. */
   hint: string;
   /** The import source the entry opens; empty when Core reports none (the plugin is not running). */
   sourceId: string;

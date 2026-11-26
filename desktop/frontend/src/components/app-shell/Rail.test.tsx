@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
@@ -53,11 +53,12 @@ describe("Rail", () => {
     localStorage.clear();
   });
 
-  it("offers the Plugins page", () => {
-    renderRail();
-    const button = screen.getByRole("button", { name: labels.pluginsPage });
-    expect(button).not.toHaveAttribute("title");
-    expect(button.querySelector("svg")).toHaveClass("lucide-puzzle");
+  it("offers the pages of work and Settings, and no configuration page", () => {
+    renderRail({ plugins: [] });
+    const rail = screen.getByRole("navigation", { name: labels.mainNav });
+    expect(within(rail).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      labels.threadsPage, labels.contextPage, labels.sourceControl, labels.settings,
+    ]);
   });
 
   it("pins an enabled plugin's primary entry and opens its source", async () => {

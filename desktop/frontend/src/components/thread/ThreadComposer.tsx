@@ -3,6 +3,7 @@ import type { AgentEffort, AgentPolicy, SessionRuntime } from "../../types";
 import type { PickerOption } from "../composer/ComposerPickers";
 import { Composer, type ComposerAgent, type ComposerCopy } from "../composer/Composer";
 import { EnvironmentStrip } from "../composer/EnvironmentStrip";
+import type { SettingsPane } from "../settings/SettingsView";
 
 type Props = {
   runtime: SessionRuntime;
@@ -14,7 +15,7 @@ type Props = {
   models: PickerOption[];
   modelPending?: boolean;
   recentModelRefs: string[];
-  onOpenProviders: () => void;
+  onOpenSettings: (pane: SettingsPane) => void;
   effort?: AgentEffort;
   effortOptions: string[];
   agent: ComposerAgent;
@@ -49,7 +50,7 @@ export function ThreadComposer({
   models,
   modelPending,
   recentModelRefs,
-  onOpenProviders,
+  onOpenSettings,
   effort,
   effortOptions,
   agent,
@@ -96,7 +97,7 @@ export function ThreadComposer({
         modelPending={modelPending}
         onModelChange={onModelChange}
         recentModelRefs={recentModelRefs}
-        onOpenProviders={onOpenProviders}
+        onOpenSettings={onOpenSettings}
         effort={effort}
         effortOptions={effortOptions}
         onEffortChange={onEffortChange}

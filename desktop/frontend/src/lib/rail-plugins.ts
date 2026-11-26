@@ -1,7 +1,7 @@
 /*
  * Which plugins ride in the rail: a Desktop UI preference, stored as the hidden plugin ids. The
  * default is visible, so a plugin that gains a primary entry appears without any stored choice.
- * A tiny external store keeps the rail and the Plugins page in step without a prop chain.
+ * A tiny external store keeps the rail and Settings → Plugins in step without a prop chain.
  */
 import { useSyncExternalStore } from "react";
 

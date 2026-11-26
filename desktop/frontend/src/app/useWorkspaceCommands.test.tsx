@@ -18,7 +18,7 @@ afterEach(() => {
   workbench.load("");
 });
 
-function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo") {
+function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo", settingsOpen = false) {
   const ide = { showView: vi.fn(), openQuickOpen: vi.fn() };
   const onNewTask = vi.fn();
   const onNewPanelConversation = vi.fn();
@@ -42,7 +42,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     workspace,
     locale: "en",
     labels: t,
-    settings: { open: false, pane: "general", mounted: false },
+    settings: { open: settingsOpen, pane: "general", mounted: settingsOpen },
     paletteOpen: false,
     onSetRoute,
     onSettingsChange,
@@ -96,12 +96,82 @@ describe("rail navigation", () => {
   });
 
   it("opens the page's default route when no tab shows it", () => {
-    workbench.load("commands-test");
+    workbench.load("commands-default-route");
     const { result, onSetRoute } = setup("", workbench.getState());
     act(() => result.current.navigate("scm"));
     expect(onSetRoute).toHaveBeenCalledWith({ kind: "scm", checkout: "main" });
-    act(() => result.current.navigate("agents"));
-    expect(onSetRoute).toHaveBeenLastCalledWith({ kind: "agents" });
+    act(() => result.current.navigate("context"));
+    expect(onSetRoute).toHaveBeenLastCalledWith({ kind: "context" });
+  });
+});
+
+// ⌘F is Settings search only while a Settings view is on screen (module-1-shell DESIGN §7.7); anywhere
+// else the key is left to whatever has the focus.
+describe("⌘F in Settings", () => {
+  const press = () => {
+    const event = new KeyboardEvent("keydown", { key: "f", code: "KeyF", metaKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(event);
+    return event;
+  };
+  const searchField = (host: HTMLElement) => {
+    const input = document.createElement("input");
+    input.className = "settings-search-input";
+    input.value = "theme";
+    host.append(input);
+    return input;
+  };
+
+  it("focuses the search field of the Settings tab in front and selects its query", () => {
+    workbench.load("settings-search-key");
+    workbench.dispatch({ type: "open", ref: { kind: "settings", key: "" }, position: { view: "general" } });
+    setup("", workbench.getState());
+    const field = searchField(document.body);
+    try {
+      expect(press().defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(field);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
+    } finally {
+      field.remove();
+    }
+  });
+
+  it("leaves the key alone while a thread is in front", () => {
+    workbench.load("settings-search-thread");
+    workbench.dispatch({ type: "open", ref: { kind: "settings", key: "" }, position: { view: "general" } });
+    workbench.dispatch({ type: "open", ref: { kind: "session", key: "s1" } });
+    setup("", workbench.getState());
+    const field = searchField(document.body);
+    try {
+      expect(press().defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(field);
+    } finally {
+      field.remove();
+    }
+  });
+
+  it("works in the welcome screen's Settings sheet, unless another dialog is over it", () => {
+    setup("", initialState(), undefined, "", true);
+    const sheet = document.createElement("div");
+    sheet.className = "modal settings-sheet";
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    document.body.append(sheet);
+    const field = searchField(sheet);
+    const confirm = document.createElement("div");
+    confirm.setAttribute("role", "dialog");
+    confirm.setAttribute("aria-modal", "true");
+    try {
+      expect(press().defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(field);
+
+      field.blur();
+      document.body.append(confirm);
+      expect(press().defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(field);
+    } finally {
+      confirm.remove();
+      sheet.remove();
+    }
   });
 });
 

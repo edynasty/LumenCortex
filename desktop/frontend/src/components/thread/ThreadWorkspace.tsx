@@ -4,6 +4,7 @@ import type { AgentEffort, AgentPolicy, Message, Session, SessionRuntime, Workfl
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
+import type { SettingsPane } from "../settings/SettingsView";
 import { EmptyState } from "../primitives/EmptyState";
 import { LoadingState } from "../primitives/LoadingState";
 import { Icon } from "../primitives/Icon";
@@ -31,7 +32,7 @@ type Props = {
   models: PickerOption[];
   modelPending?: boolean;
   recentModelRefs: string[];
-  onOpenProviders: () => void;
+  onOpenSettings: (pane: SettingsPane) => void;
   effort?: AgentEffort;
   effortOptions: string[];
   agent: ComposerAgent;
@@ -139,7 +140,7 @@ export function ThreadWorkspace({
   models,
   modelPending,
   recentModelRefs,
-  onOpenProviders,
+  onOpenSettings,
   effort,
   effortOptions,
   agent,
@@ -320,7 +321,7 @@ export function ThreadWorkspace({
         models={models}
         modelPending={modelPending}
         recentModelRefs={recentModelRefs}
-        onOpenProviders={onOpenProviders}
+        onOpenSettings={onOpenSettings}
         effort={effort}
         effortOptions={effortOptions}
         agent={agent}

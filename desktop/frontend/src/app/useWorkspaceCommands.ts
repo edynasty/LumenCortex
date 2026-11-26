@@ -4,6 +4,7 @@ import type { ShellActions } from "../components/app-shell/AppShell";
 import { Icon } from "../components/primitives/Icon";
 import type { IconName } from "../components/primitives/icons";
 import type { SettingsPane } from "../components/settings/SettingsSheet";
+import { focusSettingsSearch } from "../components/settings/SettingsSearch";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { ThemePreference } from "../lib/theme";
 import type { Session } from "../types";
@@ -156,8 +157,9 @@ export function useWorkspaceCommands(input: Input) {
       action("page-threads", "discussion", labels.threadsPage, () => navigate("threads")),
       action("page-context", "context", labels.contextPage, () => navigate("context")),
       action("page-scm", "worktree", labels.sourceControl, () => navigate("scm")),
-      action("page-agents", "agents", labels.agentsPage, () => navigate("agents")),
-      action("page-plugins", "plugin", labels.pluginsPage, () => navigate("plugins")),
+      // The agent catalog and the plugins are Settings panes (module-1-shell DESIGN §7.6).
+      action("settings-agents", "agents", labels.settingsPaneEntry.replace("{pane}", labels.settingsAgents), () => openSettings("agents")),
+      action("settings-plugins", "plugin", labels.settingsPaneEntry.replace("{pane}", labels.settingsPlugins), () => openSettings("plugins")),
       action("ide-explorer", "explorer", ideEntry(labels.ideExplorer), () => execute("ide.view.explorer"), hint("ide.view.explorer")),
       action("ide-search", "search", ideEntry(labels.ideSearch), () => execute("ide.view.search"), hint("ide.view.search")),
       action("ide-scm", "worktree", ideEntry(labels.sourceControl), () => execute("ide.view.scm"), hint("ide.view.scm")),
@@ -264,6 +266,8 @@ export function useWorkspaceCommands(input: Input) {
       case "app.settings":
         openSettings();
         return true;
+      case "settings.search":
+        return focusSettingsSearch();
       case "session.new":
       case "workbench.tab.new":
         if (!hasProject) return false;
@@ -359,16 +363,25 @@ export function useWorkspaceCommands(input: Input) {
   };
 
   // Overlay rule: while a modal layer is open only the palette and Settings respond, so ⌘W cannot
-  // close a tab behind a dialog.
+  // close a tab behind a dialog. The Settings sheet is itself a modal: its search answers ⌘F unless
+  // another dialog is over it.
   const run = (command: CommandId): boolean => {
-    if (modalOpen() && command !== "workbench.palette.commands" && command !== "app.settings") return false;
+    const blocked = command === "settings.search" ? modalOpen(document, ".settings-sheet") : modalOpen();
+    if (blocked && command !== "workbench.palette.commands" && command !== "app.settings") return false;
     return execute(command);
   };
   const runRef = useRef(run);
   runRef.current = run;
 
+  // Settings is on screen: the sheet, or the Settings tab or editor in front (`settings.search`).
+  const settingsVisible = (): boolean => {
+    if (!workspace) return settings.open;
+    const state = workbench.getState();
+    return state.mode === "ide" ? activeEditor(state.ide)?.ref.kind === "settings" : activeTab(state.agents).ref.kind === "settings";
+  };
+
   useKeybindings({
-    context: () => keyContext(Boolean(workspace), Boolean(input.shell.current?.inspectorAvailable)),
+    context: () => ({ ...keyContext(Boolean(workspace), Boolean(input.shell.current?.inspectorAvailable)), settingsVisible: settingsVisible() }),
     run: (command) => runRef.current(command),
   });
 

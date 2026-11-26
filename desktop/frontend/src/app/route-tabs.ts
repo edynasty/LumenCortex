@@ -3,12 +3,24 @@ import { HOME_REF, type Position, type ResourceRef, type Tab } from "../workbenc
 import type { SettingsPane } from "../components/settings/SettingsSheet";
 import type { WorkspaceRoute } from "./workspace-route";
 
-const PAGE_KEYS = ["scm", "context", "agents", "plugins"];
-const PANES: SettingsPane[] = ["general", "models", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
+const PAGE_KEYS = ["scm", "context"];
+const PANES: SettingsPane[] = ["general", "models", "agents", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
+
+/**
+ * Rail pages that moved into Settings (module-1-shell DESIGN §7.6, RC-DEL-03), with the pane each one
+ * became. A saved tab of one comes back as the Settings tab on that pane instead of disappearing.
+ */
+const RETIRED_PAGES: Record<string, SettingsPane> = { agents: "agents", plugins: "plugins" };
 
 /** A saved settings position's pane; anything unknown (say, from a newer build) is General. */
 export function settingsPaneOf(view: string | undefined): SettingsPane {
   return view && (PANES as string[]).includes(view) ? (view as SettingsPane) : "general";
+}
+
+/** Where a saved tab of a retired page goes: the Settings tab on the page's pane; null for any other ref. */
+export function retiredPageTarget(ref: ResourceRef): { ref: ResourceRef; position: Position } | null {
+  const pane = ref.kind === "page" && Object.hasOwn(RETIRED_PAGES, ref.key) ? RETIRED_PAGES[ref.key] : undefined;
+  return pane ? routeTarget({ kind: "settings", pane }) : null;
 }
 
 /** Where a route lives in the workbench: the tab's resource and the position inside it. */
@@ -23,9 +35,7 @@ export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position
     case "scm":
       return { ref: { kind: "page", key: "scm" }, position: { view: route.checkout } };
     case "context":
-    case "agents":
-    case "plugins":
-      return { ref: { kind: "page", key: route.kind }, position: {} };
+      return { ref: { kind: "page", key: "context" }, position: {} };
     case "settings":
       return { ref: { kind: "settings", key: "" }, position: { view: route.pane } };
   }
@@ -41,18 +51,8 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
       : { kind: "thread", sessionId: ref.key };
   }
   if (ref.kind === "settings") return { kind: "settings", pane: settingsPaneOf(currentPosition(tab).view) };
-  switch (ref.key) {
-    case "scm": {
-      const checkout = currentPosition(tab).view;
-      return { kind: "scm", checkout: checkout || "main" };
-    }
-    case "context":
-      return { kind: "context" };
-    case "agents":
-      return { kind: "agents" };
-    default:
-      return { kind: "plugins" };
-  }
+  // knownRef leaves the two pages.
+  return ref.key === "scm" ? { kind: "scm", checkout: currentPosition(tab).view || "main" } : { kind: "context" };
 }
 
 /** A ref this version of the app can show; anything else (say, from a newer build) is not restored. */

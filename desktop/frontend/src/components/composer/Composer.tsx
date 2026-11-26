@@ -14,6 +14,7 @@ import { ContextAttachments, ContextAttachTrigger } from "./ContextAttachments";
 import { ModelPicker, type ModelPickerHandle, type PickerOption } from "./ComposerPickers";
 import { MenuPicker } from "./MenuPicker";
 import { Icon } from "../primitives/Icon";
+import type { SettingsPane } from "../settings/SettingsView";
 import "./composer.css";
 
 /** The composer's copy: the whole app copy plus the picker placeholder, which depends on config. */
@@ -55,7 +56,8 @@ type Props = {
   modelPending?: boolean;
   onModelChange: (ref: string) => void;
   recentModelRefs: string[];
-  onOpenProviders: () => void;
+  /** Settings on a pane: the model menu ends with Models & providers, the agent menu with Agents. */
+  onOpenSettings: (pane: SettingsPane) => void;
   effort?: AgentEffort;
   effortOptions: string[];
   onEffortChange: (effort: AgentEffort | undefined) => void;
@@ -112,7 +114,7 @@ export function Composer({
   modelPending,
   onModelChange,
   recentModelRefs,
-  onOpenProviders,
+  onOpenSettings,
   effort,
   effortOptions,
   onEffortChange,
@@ -252,6 +254,7 @@ export function Composer({
             icon: entry.policy === "read-only" ? "readOnly" : "agents",
           }))}
           onChange={agent.onSelect}
+          footer={{ label: copy.manageAgents, onSelect: () => onOpenSettings("agents") }}
         />
         {delegationControl}
         <span className="composer-spacer" />
@@ -269,7 +272,7 @@ export function Composer({
           pendingLabel={modelPending ? copy.modelPending : undefined}
           disabled={busy}
           onChange={onModelChange}
-          footer={{ label: copy.providerSettings, onSelect: onOpenProviders }}
+          footer={{ label: copy.providerSettings, onSelect: () => onOpenSettings("models") }}
         />
         <MenuPicker
           ariaLabel={copy.effortLabel}

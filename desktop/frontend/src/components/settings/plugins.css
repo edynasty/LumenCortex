@@ -1,42 +1,64 @@
 /*
- * Settings → Plugins (ADR-0012): Core's in-process extensions. Reuses the settings pane's
- * .pane/.pane-section/.pane-hint and base.css's .badge and .switch; only the plugin row is new.
+ * Settings → Plugins (ADR-0012; module-1-shell DESIGN §7.6): one row per plugin. Reuses the settings
+ * pane's .pane/.pane-hint and base.css's .badge and .switch. Inside a row: the head (glyph, name, state,
+ * enable switch), the entry tile with its activity-bar switch, the manifest details and the failures.
  */
 
 .plugin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 
 .plugin-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+  border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line);
 }
-
 .plugin-row.is-failed { box-shadow: inset 0 0 0 1px var(--bad-line); }
 
-.plugin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-
+.plugin-head { display: flex; align-items: center; gap: 12px; }
+.plugin-glyph {
+  display: grid; place-items: center; width: 30px; height: 30px; flex: none;
+  border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent-fg);
+}
+.plugin-heading { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .plugin-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .plugin-title strong { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .plugin-id { color: var(--fg-3); font-size: var(--text-2xs); overflow-wrap: anywhere; }
 
-.plugin-description { margin: 0; color: var(--fg-3); font-size: var(--text-xs); line-height: 1.55; }
+.plugin-description { margin: 0; color: var(--fg-2); font-size: var(--text-xs); line-height: 1.55; }
 
-.plugin-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+/* The entry ("功能入口"): a tile that runs the plugin's primary action, then whether it rides in the
+   activity bar. */
+.plugin-entry-block { display: flex; flex-direction: column; gap: 8px; }
+.plugin-entry {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px;
+  border: none; border-radius: var(--r-md); background: var(--surface-control); color: var(--fg);
+  text-align: left; transition: background var(--dur-fast), box-shadow var(--dur-fast);
+}
+.plugin-entry:hover:not(:disabled) { background: var(--surface-card-hover); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.plugin-entry:disabled { cursor: default; }
+.plugin-entry:disabled .plugin-entry-icon, .plugin-entry:disabled .plugin-entry-title { opacity: .55; }
+.plugin-entry-icon {
+  display: grid; place-items: center; width: 28px; height: 28px; flex: none;
+  border-radius: var(--r-inset); background: var(--surface-card); color: var(--fg-2);
+}
+.plugin-entry-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.plugin-entry-title { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.plugin-entry-hint { font-size: var(--text-2xs); color: var(--fg-3); line-height: 1.45; }
+.plugin-entry-chevron { flex: none; color: var(--fg-3); }
+.plugin-entry:disabled .plugin-entry-chevron { visibility: hidden; }
+
+.plugin-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 2px 10px 0; }
+.plugin-setting-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--text-sm); color: var(--fg); }
+.plugin-setting-hint { font-size: var(--text-2xs); color: var(--fg-3); line-height: 1.45; }
+
+.plugin-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .plugin-meta > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .plugin-meta dt { color: var(--fg-3); font-size: var(--text-2xs); }
 .plugin-meta dd { margin: 0; color: var(--fg-2); font-size: var(--text-2xs); overflow-wrap: anywhere; }
 
 .plugin-failure {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  background: var(--bad-soft);
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  border-radius: var(--r-md); background: var(--bad-soft);
 }
-
 .plugin-error { margin: 0; color: var(--bad); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .plugin-failure-count { margin: 0; color: var(--fg-3); font-size: var(--text-2xs); }
+
+@media (prefers-reduced-motion: reduce) { .plugin-entry { transition: none; } }

@@ -8,6 +8,7 @@ import { AgentPanelFrame, RecentConversations } from "../components/agent-panel/
 import { focusEditorGroup } from "../components/ide/EditorArea";
 import type { ContextMenuItem } from "../components/primitives/ContextMenu";
 import { LumenIndicator } from "../components/primitives/LumenIndicator";
+import type { SettingsPane } from "../components/settings/SettingsView";
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import { formatRelative } from "../lib/relative-time";
@@ -42,7 +43,7 @@ type Props = {
   onTrustWorkspace: () => void;
   onPolicyChange: (policy: AgentPolicy) => void;
   onPickWorkspace: () => void;
-  onOpenProviders: () => void;
+  onOpenSettings: (pane: SettingsPane) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
   /** A new conversation in front, with a clean composer. */
   onNew: () => void;
@@ -154,7 +155,7 @@ export function AgentPanel(props: Props) {
           onTrustWorkspace={props.onTrustWorkspace}
           onPolicyChange={props.onPolicyChange}
           onPickWorkspace={props.onPickWorkspace}
-          onOpenProviders={props.onOpenProviders}
+          onOpenSettings={props.onOpenSettings}
           onOpenSession={open}
           onDelegationChange={props.onDelegationChange}
           onCloseUnavailable={() => workbench.dispatch({ type: "chatClose", sessionId: conversation.sessionId })}

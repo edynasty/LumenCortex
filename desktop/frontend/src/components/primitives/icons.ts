@@ -57,6 +57,7 @@ import {
   GitCommitHorizontal,
   GitCompareArrows,
   GitMerge,
+  Globe,
   Hand,
   History,
   Image,
@@ -233,6 +234,8 @@ export const Icons = {
   system: Monitor,
   language: Languages,
   refresh: RefreshCw,
+  // a setting's scope: global configuration shared with the CLI (this Mac is `local`, the project is `project`)
+  global: Globe,
   // file tree (Files pane)
   folder: Folder,
   folderOpen: FolderOpen,

@@ -1,7 +1,7 @@
 /*
- * Core's plugin catalog and enablement (ADR-0012). Settings → Plugins and the Plugins page share
- * this: the switch writes first and re-reads, because Core may refuse the change and its state is
- * the truth. The rail reads the same controller, so enabling or disabling a plugin updates it.
+ * Core's plugin catalog and enablement (ADR-0012), read by Settings → Plugins and the rail: the
+ * switch writes first and re-reads, because Core may refuse the change and its state is the truth.
+ * Both read the same controller, so enabling or disabling a plugin updates the rail at once.
  */
 import { useCallback, useEffect, useState } from "react";
 import { bridge } from "../../lib/bridge";

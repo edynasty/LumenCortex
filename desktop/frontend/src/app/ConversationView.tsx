@@ -8,6 +8,7 @@ import type { ReactNode, Ref } from "react";
 import { NewTaskComposer } from "../components/composer/NewTaskComposer";
 import type { ComposerCopy } from "../components/composer/Composer";
 import { ConfigWarnings } from "../components/config/ConfigWarnings";
+import type { SettingsPane } from "../components/settings/SettingsView";
 import { ModelFallbackNotice } from "../components/thread/ModelFallbackNotice";
 import { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
 import type { AppCopy } from "../lib/i18n/app-copy";
@@ -39,7 +40,7 @@ type Props = {
   onTrustWorkspace: () => void;
   onPolicyChange: (policy: AgentPolicy) => void;
   onPickWorkspace: () => void;
-  onOpenProviders: () => void;
+  onOpenSettings: (pane: SettingsPane) => void;
   onOpenSession: (sessionId: string) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
   /** Closes what shows a thread that is gone (its tab). */
@@ -66,7 +67,7 @@ export function ConversationView({
   onTrustWorkspace,
   onPolicyChange,
   onPickWorkspace,
-  onOpenProviders,
+  onOpenSettings,
   onOpenSession,
   onDelegationChange,
   onCloseUnavailable,
@@ -121,7 +122,7 @@ export function ConversationView({
         onPolicyChange={onPolicyChange}
         onRuntimeChange={c.setRuntimeKind}
         onPickWorkspace={onPickWorkspace}
-        onOpenProviders={onOpenProviders}
+        onOpenSettings={onOpenSettings}
         onSubmit={c.submit}
       />
     );
@@ -170,7 +171,7 @@ export function ConversationView({
           models={composerModels}
           modelPending={modelPending}
           recentModelRefs={c.recentModelRefs}
-          onOpenProviders={onOpenProviders}
+          onOpenSettings={onOpenSettings}
           effort={c.effort}
           effortOptions={c.effortOptions}
           agent={c.agent}

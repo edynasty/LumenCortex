@@ -122,7 +122,15 @@ export type AgentsAction =
   | { type: "pin"; tabId: string }
   | { type: "unpin"; tabId: string }
   | { type: "move"; tabId: string; toIndex: number }
-  | { type: "drop"; match: (ref: ResourceRef) => boolean };
+  | { type: "drop"; match: (ref: ResourceRef) => boolean }
+  /**
+   * Moves tabs to another resource (a retired page that became a Settings pane): `map` names the new
+   * resource and the position to show for an old one, or null to leave the tab alone. A moved tab keeps
+   * its id, place and pin with a fresh history. When the new resource already has a tab, the moved one
+   * gives way to it, and that tab comes forward at the position if the moved one was in front. Closed
+   * tabs move too, so reopening one brings back the new resource.
+   */
+  | { type: "retarget"; map: (ref: ResourceRef) => { ref: ResourceRef; position: Position } | null };
 
 /** Actions on the IDE's side bar and editor groups. */
 export type IdeAction =

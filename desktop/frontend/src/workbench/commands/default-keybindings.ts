@@ -33,6 +33,7 @@ export type CommandId =
   | "ide.view.scm"
   | "ide.view.debug"
   | "agent.ask"
+  | "settings.search"
   // Run from menus only; no default key.
   | "workbench.tab.closeOthers"
   | "workbench.tab.closeToRight"
@@ -80,6 +81,9 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   { key: "shift+mod+d", command: "ide.view.debug", when: "hasProject" },
   // Ask Agent (module-3-ide/DESIGN.md §3.5): the Agent panel's composer in the IDE, the thread's in Agents.
   { key: "mod+l", command: "agent.ask", when: "hasProject", inTerminal: true },
+  // Find in Settings (module-1-shell DESIGN §7.7): only while a Settings view is on screen, where no
+  // editor or terminal has the key.
+  { key: "mod+f", command: "settings.search", when: "settingsVisible" },
 ];
 
 export function keysFor(command: CommandId, bindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): string[] {

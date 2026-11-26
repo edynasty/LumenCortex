@@ -12,6 +12,7 @@ import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DraftBar, draftBarLabels } from "./DraftBar";
 import { useDraft } from "./draft-store";
+import { ScopeTag } from "./ScopeTag";
 
 export function GeneralPane({ locale, labels, workspace, themePreference, config, onLocaleChange, onThemePreferenceChange, onOpenModels, onConfigChanged, onError }: {
   locale: Locale;
@@ -31,14 +32,15 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
     title: label,
     label: <><Icon name={icon} size={14} />{label}</>,
   });
+  const where = { globalPath: config.globalPath, workspace };
   return (
     <div className="pane">
       <section className="pane-section">
-        <h4>{labels.appearance}</h4>
-        <div className="setting-row">
-          <span>{labels.appearance}</span>
+        <h4>{labels.appearance}<ScopeTag scope="local" labels={labels} where={where} /></h4>
+        <div className="setting-row" data-setting="general.theme">
+          <span>{labels.theme}</span>
           <SegmentedControl
-            ariaLabel={labels.appearance}
+            ariaLabel={labels.theme}
             value={themePreference}
             onChange={onThemePreferenceChange}
             options={[
@@ -48,7 +50,7 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
             ]}
           />
         </div>
-        <div className="setting-row">
+        <div className="setting-row" data-setting="general.language">
           <span>{labels.languageLabel}</span>
           <SegmentedControl
             ariaLabel={labels.languageLabel}
@@ -60,7 +62,8 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
       </section>
       <section className="pane-section">
         <h4>{labels.settingsDefaults}</h4>
-        <div className="setting-row">
+        {/* Set where the model is configured (Models & providers), globally or for the project. */}
+        <div className="setting-row" data-setting="general.defaultModel">
           <span>{labels.settingsDefaultModel}</span>
           <span className="setting-value">
             <span className="mono">{config.model || labels.settingsNoDefaultModel}</span>
@@ -161,8 +164,11 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
   );
 
   return (
-    <section className="pane-section" aria-labelledby="settings-concurrency">
-      <h4 id="settings-concurrency">{labels.settingsConcurrency}</h4>
+    <section className="pane-section" aria-labelledby="settings-concurrency" data-setting="general.concurrency">
+      <h4 id="settings-concurrency">
+        {labels.settingsConcurrency}
+        <ScopeTag scope="global" labels={labels} where={{ globalPath: config.globalPath, workspace }} />
+      </h4>
       {row("maxAgents", labels.settingsMaxAgentsHint)}
       {row("maxChildrenPerParent", labels.settingsMaxChildrenHint)}
       <p className="pane-hint">{labels.settingsConcurrencyNote}</p>

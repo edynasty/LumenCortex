@@ -7,10 +7,7 @@ import type { Session } from "../types";
 import type { TabView } from "../workbench/tabs/TabStrip";
 import type { ChatState, Tab } from "../workbench/store/types";
 
-export type TabViewLabels = Pick<
-  AppCopy,
-  "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "agentsPage" | "pluginsPage" | "settings" | "draftUnsaved"
->;
+export type TabViewLabels = Pick<AppCopy, "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "settings" | "draftUnsaved">;
 
 type Input = {
   tabs: Tab[];
@@ -27,8 +24,6 @@ type Input = {
 const PAGES: Record<string, { title: (labels: TabViewLabels) => string; icon: IconName }> = {
   scm: { title: (labels) => labels.sourceControl, icon: "worktree" },
   context: { title: (labels) => labels.contextPage, icon: "context" },
-  agents: { title: (labels) => labels.agentsPage, icon: "agents" },
-  plugins: { title: (labels) => labels.pluginsPage, icon: "plugin" },
 };
 
 /** What each open tab shows in the strip: the thread's title and state, or the page's name. */

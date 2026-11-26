@@ -170,6 +170,8 @@ export function reduceAgents(state: AgentsState, action: AgentsAction): AgentsSt
       return move(state, action.tabId, action.toIndex);
     case "drop":
       return drop(state, action.match);
+    case "retarget":
+      return retarget(state, action.map);
   }
 }
 
@@ -342,5 +344,35 @@ function drop(state: AgentsState, match: (ref: ResourceRef) => boolean): AgentsS
   const closedChanged = closed.length !== state.closed.length;
   if (ids.size === 0 && !closedChanged) return state;
   const next = removeTabs(state, ids, false);
+  return closedChanged ? { ...next, closed } : next;
+}
+
+function retarget(state: AgentsState, map: (ref: ResourceRef) => { ref: ResourceRef; position: Position } | null): AgentsState {
+  let next = state;
+  for (const tab of state.tabs) {
+    const target = isHome(tab) ? null : map(tab.ref);
+    if (!target || sameRef(target.ref, tab.ref)) continue;
+    const holder = findTab(next, target.ref);
+    if (!holder) {
+      next = replaceTab(next, { ...tab, ref: { ...target.ref }, history: [{ ...target.position }], cursor: 0 });
+      continue;
+    }
+    const wasActive = next.activeTabId === tab.id;
+    next = removeTabs(next, new Set([tab.id]), false);
+    if (wasActive) next = navigate(activate(next, holder.id, true), target.position, holder.id);
+  }
+  let closedChanged = false;
+  const closed: ClosedTab[] = [];
+  for (const entry of next.closed) {
+    const target = map(entry.tab.ref);
+    if (!target || sameRef(target.ref, entry.tab.ref)) {
+      closed.push(entry);
+      continue;
+    }
+    closedChanged = true;
+    // The home tab is never closed, so an entry moved onto it is gone.
+    if (sameRef(target.ref, HOME_REF)) continue;
+    closed.push({ ...entry, tab: { ...entry.tab, ref: { ...target.ref }, history: [{ ...target.position }], cursor: 0 } });
+  }
   return closedChanged ? { ...next, closed } : next;
 }

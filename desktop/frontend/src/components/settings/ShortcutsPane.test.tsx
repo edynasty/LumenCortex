@@ -24,6 +24,7 @@ describe("ShortcutsPane", () => {
         config={{ trusted: true, warnings: [] } as never}
         trusting={false}
         plugins={{ plugins: [], loading: false } as never}
+        agents={{ agents: [], loading: false } as never}
         sessionId=""
         runtime={{} as never}
         onPaneChange={() => undefined}
@@ -32,6 +33,7 @@ describe("ShortcutsPane", () => {
         onTrust={() => undefined}
         onConfigChanged={() => undefined}
         onError={() => undefined}
+        onOpenImport={() => undefined}
       />,
     );
     const table = screen.getAllByRole("table");

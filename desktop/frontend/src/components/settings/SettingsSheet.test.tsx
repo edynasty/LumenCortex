@@ -1,11 +1,14 @@
-import type { ComponentProps } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { useState, type ComponentProps } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
+import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
+import type { AgentCatalog } from "../../types";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
 import { draftStore } from "./draft-store";
-import { SettingsSheet } from "./SettingsSheet";
+import { settingsEntries } from "./settings-registry";
+import { SettingsSheet, type SettingsPane } from "./SettingsSheet";
 
 vi.mock("../provider/ProviderSettingsPanel", () => ({
   ProviderSettingsPanel: () => <input aria-label="Provider draft" defaultValue="" />,
@@ -20,6 +23,22 @@ const plugins: PluginCatalogController = {
   toggleError: "",
   reload: async () => undefined,
   toggle: async () => undefined,
+};
+const agentCatalog: AgentCatalog = {
+  agents: [],
+  limits: { maxCustom: 16, name: 40, description: 280, instructions: 16 << 10, models: 8, idPattern: "^[a-z][a-z0-9-]{0,39}$" },
+  globalPath: "/home/lumencortex.json",
+  globalDigest: "sha256:g",
+};
+const agents: AgentCatalogController = {
+  agents: [],
+  limits: agentCatalog.limits,
+  loading: false,
+  save: async () => agentCatalog,
+  remove: async () => agentCatalog,
+  dismissImport: async () => agentCatalog,
+  presets: async () => [],
+  reload: async () => agentCatalog,
 };
 const baseProps: ComponentProps<typeof SettingsSheet> = {
   open: true,
@@ -45,6 +64,7 @@ const baseProps: ComponentProps<typeof SettingsSheet> = {
   },
   trusting: false,
   plugins,
+  agents,
   sessionId: "",
   runtime: { kind: "local", path: "/repo/demo" },
   onPaneChange: noop,
@@ -54,7 +74,107 @@ const baseProps: ComponentProps<typeof SettingsSheet> = {
   onTrust: noop,
   onConfigChanged: noop,
   onError: noop,
+  onOpenImport: noop,
 };
+
+// The sheet with its pane in state, as the app holds it, so opening a result can switch panes.
+function StatefulSheet(props: Partial<ComponentProps<typeof SettingsSheet>>) {
+  const [pane, setPane] = useState<SettingsPane>(props.pane ?? "models");
+  return <SettingsSheet {...baseProps} {...props} pane={pane} onPaneChange={setPane} />;
+}
+
+const searchField = () => screen.getByRole("combobox", { name: copy.en.settingsSearch });
+const paneHeading = () => screen.getByRole("heading", { level: 3 });
+
+// module-1-shell DESIGN §7.7.
+describe("Settings search", () => {
+  beforeEach(() => {
+    draftStore.reset();
+  });
+
+  it("filters as the user types; ↓ and Enter open the item on its pane, marked, with the focus in it", async () => {
+    const user = userEvent.setup();
+    render(<StatefulSheet pane="models" />);
+    await user.click(searchField());
+    await user.type(searchField(), "model");
+
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsSearchResults);
+    const options = within(screen.getByRole("listbox", { name: copy.en.settingsSearchResults })).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringContaining(copy.en.settingsModels),
+      expect.stringContaining(copy.en.settingsDefaultModel),
+      expect.stringContaining(copy.en.settingsMcp),
+    ]);
+    expect(searchField()).toHaveAttribute("aria-activedescendant", options[0].id);
+    await user.keyboard("{ArrowDown}");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    expect(searchField()).toHaveAttribute("aria-activedescendant", options[1].id);
+
+    await user.keyboard("{Enter}");
+    const item = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-setting="general.defaultModel"]');
+      expect(found).toHaveAttribute("data-located");
+      return found!;
+    });
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsGeneral);
+    expect(item).toContainElement(document.activeElement as HTMLElement);
+    expect(searchField()).toHaveValue("");
+  });
+
+  it("neither filters nor opens while an input method is composing", () => {
+    render(<StatefulSheet pane="general" />);
+    fireEvent.compositionStart(searchField());
+    // Pinyin on its way to 模型: "mo" would match Models & providers if it were a query.
+    fireEvent.change(searchField(), { target: { value: "mo" } });
+    expect(searchField()).toHaveValue("mo");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsGeneral);
+    // The input method's Enter picks its candidate; it opens nothing.
+    fireEvent.keyDown(searchField(), { key: "Enter", keyCode: 229, isComposing: true });
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsGeneral);
+
+    fireEvent.change(searchField(), { target: { value: "主题" } });
+    fireEvent.compositionEnd(searchField());
+    const options = within(screen.getByRole("listbox", { name: copy.en.settingsSearchResults })).getAllByRole("option");
+    expect(options[0]).toHaveTextContent(copy.en.theme);
+  });
+
+  it("clears the query on Escape before Escape closes the sheet", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<StatefulSheet pane="general" onClose={onClose} />);
+    await user.click(searchField());
+    await user.type(searchField(), "theme");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(searchField()).toHaveValue("");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when nothing matches", async () => {
+    const user = userEvent.setup();
+    render(<StatefulSheet pane="general" />);
+    await user.type(searchField(), "zzqx");
+    expect(screen.getByRole("status")).toHaveTextContent(copy.en.settingsSearchEmpty.replace("{query}", "zzqx"));
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("has every registered item's anchor on its pane", () => {
+    const anchored = settingsEntries("en").filter((entry) => entry.anchor);
+    for (const pane of new Set(anchored.map((entry) => entry.pane))) {
+      const { unmount } = render(<SettingsSheet {...baseProps} pane={pane} />);
+      for (const entry of anchored.filter((item) => item.pane === pane)) {
+        expect(document.querySelector(`[data-setting="${entry.anchor}"]`), entry.id).not.toBeNull();
+      }
+      unmount();
+    }
+  });
+});
 
 describe("SettingsSheet drafts", () => {
   beforeEach(() => {

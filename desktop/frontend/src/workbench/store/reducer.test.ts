@@ -371,6 +371,64 @@ describe("drop", () => {
   });
 });
 
+describe("retarget", () => {
+  const PAGE: ResourceRef = { kind: "page", key: "agents" };
+  const SETTINGS: ResourceRef = { kind: "settings", key: "" };
+  const toSettings = (ref: ResourceRef) => (ref.kind === "page" && ref.key === "agents" ? { ref: SETTINGS, position: { view: "agents" } } : null);
+
+  it("moves a tab in place: same id, pin and place, a fresh history at the position", () => {
+    const state = run(
+      { type: "open", ref: A },
+      { type: "open", ref: PAGE, position: { view: "x" } },
+      { type: "navigate", position: { view: "y" } },
+      { type: "pin", tabId: "t3" },
+      { type: "activate", tabId: "t2" },
+      { type: "retarget", map: toSettings },
+    );
+    expect(state.tabs[1]).toEqual({ id: "t3", ref: SETTINGS, pinned: true, history: [{ view: "agents" }], cursor: 0 });
+    expect(state.activeTabId).toBe("t2");
+  });
+
+  it("gives way to the tab that already shows the resource, which comes forward at the position", () => {
+    const state = run(
+      { type: "open", ref: SETTINGS, position: { view: "general" } },
+      { type: "open", ref: PAGE },
+      { type: "retarget", map: toSettings },
+    );
+    expect(state.tabs.map((tab) => tab.ref.kind)).toEqual(["home", "settings"]);
+    expect(activeTab(state).id).toBe("t2");
+    expect(currentPosition(activeTab(state))).toEqual({ view: "agents" });
+    expect(canGoBack(activeTab(state))).toBe(true);
+  });
+
+  it("leaves the tab in front where it is when the one giving way was behind it", () => {
+    const state = run(
+      { type: "open", ref: PAGE },
+      { type: "open", ref: SETTINGS, position: { view: "general" } },
+      { type: "retarget", map: toSettings },
+    );
+    expect(state.tabs.map((tab) => tab.ref.kind)).toEqual(["home", "settings"]);
+    expect(currentPosition(activeTab(state))).toEqual({ view: "general" });
+    expect(state.closed).toEqual([]);
+  });
+
+  it("moves closed tabs, so reopening one brings back the new resource", () => {
+    const state = run(
+      { type: "open", ref: PAGE },
+      { type: "close", tabId: "t2" },
+      { type: "retarget", map: toSettings },
+      { type: "reopen" },
+    );
+    expect(activeTab(state).ref).toEqual(SETTINGS);
+    expect(currentPosition(activeTab(state))).toEqual({ view: "agents" });
+  });
+
+  it("returns the same state when nothing matches", () => {
+    const state = run({ type: "open", ref: A }, { type: "close", tabId: "t2" });
+    expect(reduceAgents(state, { type: "retarget", map: toSettings })).toBe(state);
+  });
+});
+
 describe("hydrate", () => {
   it("replaces the state with a valid one", () => {
     const other = reduce(initialState(), { type: "open", ref: X });
@@ -429,7 +487,7 @@ describe("randomized actions", () => {
     const refs: ResourceRef[] = [A, B, X, HOME_REF, ...["p", "q", "r", "s"].map((key) => ({ kind: "session", key }))];
     const types = [
       "open", "navigate", "back", "forward", "activate", "close", "closeOthers", "closeToRight",
-      "closeAll", "reopen", "pin", "unpin", "move", "drop",
+      "closeAll", "reopen", "pin", "unpin", "move", "drop", "retarget",
     ] as const;
 
     let state = initialAgents();
@@ -438,6 +496,7 @@ describe("randomized actions", () => {
       const tabId = rnd() < 0.9 ? pick(state.tabs).id : "t0";
       const position = pick([{}, { view: "a" }, { view: "b", anchor: "x" }]);
       const dropKey = pick(["a", "x", ""]);
+      const retargetTo = pick(refs);
       const action: AgentsAction = (() => {
         switch (pick(types)) {
           case "open":
@@ -468,6 +527,8 @@ describe("randomized actions", () => {
             return { type: "move", tabId, toIndex: rnd() < 0.05 ? Number.NaN : Math.floor(rnd() * 12) - 2 };
           case "drop":
             return { type: "drop", match: (ref: ResourceRef) => ref.key === dropKey };
+          case "retarget":
+            return { type: "retarget", map: (ref: ResourceRef) => (ref.key === dropKey ? { ref: retargetTo, position } : null) };
         }
       })();
       state = reduceAgents(state, action);

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
@@ -51,7 +51,7 @@ function renderComposer(overrides: Partial<Parameters<typeof ThreadComposer>[0]>
     onPickContextFiles: vi.fn(),
     onPickContextFolder: vi.fn(),
     onRemoveContextPath: vi.fn(),
-    onOpenProviders: vi.fn(),
+    onOpenSettings: vi.fn(),
     onCancel: vi.fn(),
     onSubmit: vi.fn((event: { preventDefault: () => void }) => event.preventDefault()),
     ...overrides,
@@ -118,6 +118,24 @@ describe("ThreadComposer", () => {
     expect(onSelect).toHaveBeenCalledWith("reviewer");
     // Switching agent never sends a model: Core re-pins to the new agent's first model.
     expect(props.onModelChange).not.toHaveBeenCalled();
+  });
+
+  // module-1-shell DESIGN §7.6: the agent menu reaches Settings → Agents in one step, by pointer or key.
+  it("ends the agent menu with Manage agents, which opens Settings on Agents", async () => {
+    const user = userEvent.setup();
+    const props = renderComposer();
+    const chip = screen.getByRole("button", { name: new RegExp(`^${t.agentSelector}:`) });
+
+    await user.click(chip);
+    const menu = screen.getByRole("menu");
+    const items = [...within(menu).queryAllByRole("menuitemradio"), ...within(menu).queryAllByRole("menuitem")];
+    expect(items.at(-1)).toHaveAccessibleName(t.manageAgents);
+    expect(items.at(-1)!.previousElementSibling).toHaveAttribute("role", "separator");
+    await user.keyboard("{End}");
+    expect(items.at(-1)).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(props.onOpenSettings).toHaveBeenCalledWith("agents");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("shows the permission Core will run under the agent's ceiling, and explains a cap that leaves no choice", () => {

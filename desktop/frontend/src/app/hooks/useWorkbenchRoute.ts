@@ -3,7 +3,7 @@ import { activeTab, currentPosition, findTab } from "../../workbench/store/reduc
 import { useWorkbenchState, workbench } from "../../workbench/store/store";
 import type { ResourceRef, WorkbenchState } from "../../workbench/store/types";
 import type { Session } from "../../types";
-import { knownRef, routeTarget, tabRoute } from "../route-tabs";
+import { knownRef, retiredPageTarget, routeTarget, tabRoute } from "../route-tabs";
 import { knownIdeRef } from "../../workbench/ide/resources";
 import { routeSessionId, type WorkspaceRoute } from "../workspace-route";
 
@@ -47,6 +47,8 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
   sessionsRef.current = sessions;
   useLayoutEffect(() => {
     workbench.load(workspace);
+    // A saved tab of a page that moved into Settings comes back as the Settings tab on its pane.
+    workbench.dispatch({ type: "retarget", map: retiredPageTarget });
     const sessionIds = new Set(sessionsRef.current.map((session) => session.id));
     workbench.dispatch({
       type: "drop",

@@ -200,7 +200,6 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   return (
     <div className="agents-page">
       <header className="agents-head">
-        <h2>{labels.agentsTitle}</h2>
         <p>{labels.agentsLede}</p>
         {agents.warning && (
           <p className="agents-warning" role="status">

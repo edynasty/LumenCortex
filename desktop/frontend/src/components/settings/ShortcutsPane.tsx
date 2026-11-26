@@ -1,11 +1,10 @@
 /*
  * Keyboard shortcuts: read-only. The rows come from the keymap table (DEFAULT_KEYBINDINGS) through
- * the settings view, so this pane never keeps its own copy of a shortcut.
+ * the settings registry, so this pane never keeps its own copy of a shortcut; each row is the anchor
+ * Settings search reveals.
  */
 import type { AppCopy } from "../../lib/i18n/app-copy";
-
-export type ShortcutRow = { id: string; title: string; keys: string[] };
-export type ShortcutGroup = { key: "tabs" | "navigation" | "view" | "app"; title: string; rows: ShortcutRow[] };
+import { shortcutAnchor, type ShortcutGroup } from "./settings-registry";
 
 export function ShortcutsPane({ labels, groups, separator }: { labels: AppCopy; groups: ShortcutGroup[]; separator: string }) {
   return (
@@ -23,7 +22,7 @@ export function ShortcutsPane({ labels, groups, separator }: { labels: AppCopy; 
             </thead>
             <tbody>
               {group.rows.map((row) => (
-                <tr key={row.id}>
+                <tr key={row.id} data-setting={shortcutAnchor(row.id)}>
                   <td>{row.title}</td>
                   <td><kbd>{row.keys.join(separator)}</kbd></td>
                 </tr>

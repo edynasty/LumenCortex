@@ -5,12 +5,13 @@
 import { useDraftEditors, type DraftEditor } from "./draft-store";
 import type { SettingsPane } from "./SettingsView";
 
-/** The pane each draft editor belongs to. */
-const DRAFT_PANE: Partial<Record<DraftEditor, SettingsPane>> = {
+/** The pane each draft editor belongs to; every editor has one. */
+const DRAFT_PANE: Record<DraftEditor, SettingsPane> = {
   concurrency: "general",
   provider: "models",
   model: "models",
   advanced: "models",
+  agent: "agents",
   permissions: "permissions",
   mcp: "mcp",
   skill: "skills",
@@ -18,5 +19,5 @@ const DRAFT_PANE: Partial<Record<DraftEditor, SettingsPane>> = {
 
 /** The panes of a project's Settings that hold an unsaved edit; re-renders on every draft change. */
 export function useUnsavedPanes(project: string): ReadonlySet<SettingsPane> {
-  return new Set(useDraftEditors(project).flatMap((editor) => DRAFT_PANE[editor] ?? []));
+  return new Set(useDraftEditors(project).map((editor) => DRAFT_PANE[editor]));
 }

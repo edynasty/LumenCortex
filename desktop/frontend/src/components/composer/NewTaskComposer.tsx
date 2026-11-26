@@ -5,6 +5,7 @@ import type { AgentEffort, AgentPolicy, RuntimeKind } from "../../types";
 import { Composer, type ComposerAgent, type ComposerCopy } from "./Composer";
 import { EnvironmentStrip } from "./EnvironmentStrip";
 import { type PickerOption } from "./ComposerPickers";
+import type { SettingsPane } from "../settings/SettingsView";
 import "./new-task-composer.css";
 
 export type ComposerPolicy = AgentPolicy;
@@ -44,7 +45,7 @@ type Props = {
   onPickContextFolder: () => void;
   onRemoveContextPath: (path: string) => void;
   onPickWorkspace: () => void;
-  onOpenProviders: () => void;
+  onOpenSettings: (pane: SettingsPane) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -82,7 +83,7 @@ export function NewTaskComposer({
   onPickContextFolder,
   onRemoveContextPath,
   onPickWorkspace,
-  onOpenProviders,
+  onOpenSettings,
   onSubmit,
 }: Props) {
   const canSubmit = Boolean(workspace && goal.trim());
@@ -119,7 +120,7 @@ export function NewTaskComposer({
           modelRef={modelRef}
           onModelChange={onModelChange}
           recentModelRefs={recentModelRefs}
-          onOpenProviders={onOpenProviders}
+          onOpenSettings={onOpenSettings}
           effort={effort}
           effortOptions={effortOptions}
           onEffortChange={onEffortChange}

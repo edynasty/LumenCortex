@@ -29,6 +29,14 @@ async function goToPage(page: Page, name: RegExp) {
   await nav(page).getByRole("button", { name }).click();
 }
 
+/** Opens Settings from the rail on one pane; Agents and Plugins are Settings panes (module-1-shell DESIGN §7.6). */
+async function openSettingsPane(page: Page, pane: RegExp) {
+  await goToPage(page, /^Settings/);
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: pane }).click();
+  return settings;
+}
+
 /** Opens a thread from the sidebar; below 820px the sidebar is a drawer behind the toolbar button. */
 async function openThread(page: Page, title: string) {
   const row = page.locator(".sidebar").getByText(title, { exact: true }).first();
@@ -874,34 +882,34 @@ test.describe("Core-backed interactions", () => {
     await page.keyboard.press("Escape");
   });
 
-  test("opens Agents from the rail, edits a built-in's instructions and saves", async ({ page }) => {
+  test("Settings → Agents edits a built-in's instructions and saves them through Core", async ({ page }) => {
     await open(page, "", 1180);
-    await goToPage(page, /^Agents$/);
-    await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
+    const settings = await openSettingsPane(page, /^Agents/);
+    await expect(settings.getByRole("heading", { level: 3, name: "Agents" })).toBeVisible();
 
-    await page.getByRole("button", { name: /^Agent( Built-in)?$/ }).click();
-    const instructions = page.locator(".agents-instructions");
-    await instructions.fill("Lead with the conclusion, then the evidence.");
-    await expect(page.getByText("Unsaved")).toBeVisible();
-    await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Unsaved")).toHaveCount(0);
+    await settings.getByRole("button", { name: /^Agent( Built-in)?$/ }).click();
+    await settings.locator(".agents-instructions").fill("Lead with the conclusion, then the evidence.");
+    await expect(settings.getByText("Unsaved changes")).toBeVisible();
+    // Exact: the nav item of a pane with unsaved edits is named "Agents Unsaved changes".
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByText("Unsaved changes")).toHaveCount(0);
 
-    // The edit survives a page switch: it went through the bridge, not local component state.
-    await goToPage(page, /^Threads/);
-    await goToPage(page, /^Agents$/);
-    await page.getByRole("button", { name: /^Agent( Built-in)?$/ }).click();
-    await expect(page.locator(".agents-instructions")).toHaveValue("Lead with the conclusion, then the evidence.");
+    // The edit survives the pane unmounting: it went through the bridge, and no draft holds it.
+    await settings.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^General/ }).click();
+    await settings.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Agents/ }).click();
+    await settings.getByRole("button", { name: /^Agent( Built-in)?$/ }).click();
+    await expect(settings.locator(".agents-instructions")).toHaveValue("Lead with the conclusion, then the evidence.");
   });
 
   test("creates a read-only custom agent and the composer sends its id with the user's grant", async ({ page }) => {
     await open(page, "", 1180);
-    await goToPage(page, /^Agents$/);
+    await openSettingsPane(page, /^Agents/);
     await page.getByRole("button", { name: "New agent" }).click();
     await page.getByLabel("Name").fill("Release reviewer");
     await page.getByRole("button", { name: /^Permission ceiling:/ }).click();
     await page.getByRole("menu", { name: "Permission ceiling" }).getByRole("menuitemradio", { name: /^Read only/ }).click();
     await page.locator(".agents-instructions").fill("Only flag release-blocking risks.");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("button", { name: /^Release reviewer$/ })).toBeVisible();
 
     // Record what the composer hands the bridge; the stub answers like Core.
@@ -917,7 +925,9 @@ test.describe("Core-backed interactions", () => {
       };
     });
 
-    await goToPage(page, /^Threads/);
+    // Closing the Settings tab returns to the new-task tab it was opened over.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
     await page.getByRole("button", { name: /^Agent:/ }).click();
     await page.getByRole("menu", { name: "Agent" }).getByRole("menuitemradio", { name: /^Release reviewer/ }).click();
     await expect(page.getByRole("button", { name: /^Permissions:/ })).toBeDisabled();
@@ -1286,32 +1296,29 @@ test.describe("OMP session import", () => {
   });
 });
 
-// The plugin surface (ADR-0012): Core's plugins in the rail and on their own page. The import
-// dialog is reached from the plugin's entry, not from the threads sidebar.
+// The plugin surface (ADR-0012): Core's plugins are a Settings pane (module-1-shell DESIGN §7.6) and a
+// plugin's entry rides in the activity bar. The import dialog is reached from the plugin's entry.
 test.describe("plugins", () => {
-  test("the Plugins page lists Core's plugins and runs their entry", async ({ page }) => {
+  test("Settings → Plugins lists Core's plugins and runs their entry", async ({ page }) => {
     await open(page);
-    await goToPage(page, /^Plugins/);
-    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Plugins");
+    const settings = await openSettingsPane(page, /^Plugins/);
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Settings");
 
-    const sidebar = page.locator(".sidebar");
-    await expect(sidebar.getByRole("button", { name: /OMP session import/ })).toBeVisible();
-    const detail = page.locator(".plugin-page");
-    await expect(detail.getByRole("heading", { name: "OMP session import" })).toBeVisible();
-    await expect(detail.getByText("1.0.0", { exact: true })).toBeVisible();
-    await expect(detail.getByText("session-import")).toBeVisible();
+    const row = settings.getByRole("listitem", { name: "OMP session import" });
+    await expect(row.getByText("omp-import · v1.0.0")).toBeVisible();
+    await expect(row.getByText("session-import")).toBeVisible();
 
-    await detail.getByRole("button", { name: "Import sessions" }).click();
+    await row.getByRole("button", { name: "Import sessions" }).click();
     const sheet = page.locator(".omp-import-sheet");
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("button", { name: /Fix the parser bug/ })).toBeVisible();
   });
 
-  test("the toolbar switch hides the rail entry and the choice survives a reload", async ({ page }) => {
+  test("the activity bar switch hides the plugin's entry and the choice survives a reload", async ({ page }) => {
     await open(page);
-    await goToPage(page, /^Plugins/);
+    const settings = await openSettingsPane(page, /^Plugins/);
 
-    const toggle = page.getByRole("switch", { name: "Show in toolbar" });
+    const toggle = settings.getByRole("switch", { name: "Show in the activity bar OMP session import" });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -1321,8 +1328,7 @@ test.describe("plugins", () => {
     await page.locator(".lc-window").waitFor();
     await expect(page.locator(".rail-plugins")).toHaveCount(0);
 
-    await goToPage(page, /^Plugins/);
-    await page.getByRole("switch", { name: "Show in toolbar" }).click();
+    await (await openSettingsPane(page, /^Plugins/)).getByRole("switch", { name: "Show in the activity bar OMP session import" }).click();
     await expect(page.locator(".rail-plugins").getByRole("button", { name: "Import sessions" })).toBeVisible();
   });
 
@@ -1469,7 +1475,8 @@ test.describe("tabs", () => {
       await openTabThread(page, "Upgrade SQLite driver");
       await openTabThread(page, "Session tags migration");
       await openTabThread(page, "Migration notes");
-      for (const name of [/^Context/, /^Source Control/, /^Agents/, /^Plugins/]) {
+      await openTabThread(page, "Improve review diff rendering");
+      for (const name of [/^Context/, /^Source Control/, /^Settings/]) {
         await nav(page).getByRole("button", { name }).click();
       }
       await expect(page.getByRole("tab")).toHaveCount(8);

@@ -1,7 +1,8 @@
 /*
- * Global rail: the top-level pages, the plugins that ride along and Settings. The build version
- * lives in Settings → About and the app menu's About panel, not on the working surface.
- * It never collapses on a docked window, so navigation stays in one place while the contextual
+ * Global rail: the pages of work (threads, context, source control), the plugin entries that ride along
+ * and Settings at the bottom. Configuration (agents, plugins) lives in Settings (module-1-shell DESIGN
+ * §7.6). The build version lives in Settings → About and the app menu's About panel, not on the working
+ * surface. It never collapses on a docked window, so navigation stays in one place while the contextual
  * sidebar next to it opens, closes and resizes.
  */
 import type { WorkspacePage } from "../../app/workspace-route";
@@ -36,8 +37,6 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
     { page: "threads", icon: "discussion", label: labels.threadsPage, count: attention },
     { page: "context", icon: "context", label: labels.contextPage },
     { page: "scm", icon: "worktree", label: labels.sourceControl, dot: worktrees > 0 },
-    { page: "agents", icon: "agents", label: labels.agentsPage },
-    { page: "plugins", icon: "plugin", label: labels.pluginsPage },
   ];
   const settingsChord = keysFor("app.settings")[0];
   return (

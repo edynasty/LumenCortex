@@ -128,12 +128,7 @@ export function WorkspaceView(props: Props) {
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
   const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
-  const page = useWorkspacePages({
-    ...props,
-    plugins,
-    onOpenImport: (sourceId) => props.ompImport.openFor(sourceId),
-    onOpenPluginSettings: () => openSettings("plugins"),
-  });
+  const page = useWorkspacePages(props);
   const openProviders = () => openSettings("models");
   // A thread chosen while the IDE is in front opens in its Agent panel (module-3-ide/DESIGN.md §3.4); in
   // Agents, as a tab.
@@ -166,6 +161,7 @@ export function WorkspaceView(props: Props) {
       trusting={props.trusting}
       health={props.health}
       plugins={plugins}
+      agents={props.catalog}
       sessionId={current?.id || ""}
       runtime={c.runtime}
       ompImport={props.ompImport}
@@ -254,7 +250,7 @@ export function WorkspaceView(props: Props) {
           onTrustWorkspace={props.onTrustWorkspace}
           onPolicyChange={props.onPolicyChange}
           onPickWorkspace={props.onPickWorkspace}
-          onOpenProviders={openProviders}
+          onOpenSettings={openSettings}
           onDelegationChange={props.onDelegationChange}
           onNew={props.onNewPanelConversation}
           onClosePanel={() => shell.current?.hideInspector()}
@@ -296,7 +292,6 @@ export function WorkspaceView(props: Props) {
         labels={labels}
         workspace={workspace}
         config={props.config}
-        agents={props.catalog}
         trusting={props.trusting}
         policy={props.policy}
         textareaRef={props.textareaRef}
@@ -304,7 +299,7 @@ export function WorkspaceView(props: Props) {
         onTrustWorkspace={props.onTrustWorkspace}
         onPolicyChange={props.onPolicyChange}
         onPickWorkspace={props.onPickWorkspace}
-        onOpenProviders={openProviders}
+        onOpenSettings={openSettings}
         onOpenSession={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
         onDelegationChange={props.onDelegationChange}
       />

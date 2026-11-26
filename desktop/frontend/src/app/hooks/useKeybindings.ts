@@ -9,9 +9,11 @@ import type { WorkbenchMode } from "../../workbench/store/types";
 /**
  * Whether a modal layer is open. Closed layers stay in the DOM (a hidden Settings sheet, a Dialog or
  * Drawer playing its exit), so a dialog counts only when nothing around it is hidden, inert or closed.
+ * Dialogs matching `ignore` do not count (the Settings sheet, for its own ⌘F).
  */
-export function modalOpen(doc: Document = document): boolean {
+export function modalOpen(doc: Document = document, ignore?: string): boolean {
   return Array.from(doc.querySelectorAll('[role="dialog"][aria-modal="true"]')).some((dialog) => {
+    if (ignore && dialog.matches(ignore)) return false;
     if (dialog.closest("[hidden]") || dialog.closest("[inert]")) return false;
     if (dialog.getAttribute("data-state") === "closed") return false;
     return dialog.closest(".modal-layer")?.getAttribute("data-state") !== "closed";
