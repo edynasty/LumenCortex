@@ -206,6 +206,33 @@ resize（页面内改宿主，不经真实拖拽）：
 
 增量：就绪时 **+504,080 KB ≈ +492 MiB**；峰值 **+517,408 KB ≈ +505 MiB**。RSS 含共享页与分配器缓存，不等同于净增量；也没有与生产包对比（探针本身即基线）。
 
+### 5.8 附录：27 组冲突全表（打包运行，编辑器聚焦）
+
+| LC 和弦（归一化） | LC 命令 | VS Code 默认命令 |
+|---|---|---|
+| `shift+mod+p` | `workbench.palette.commands` | `workbench.action.showCommands`、`quickOpenNavigatePreviousInFilePicker` |
+| `mod+n` | `session.new` | `files.newUntitledFile` |
+| `mod+w` | `workbench.tab.close` | `closeActiveEditor`、`closeGroup`、`restoreAuxiliaryBar` |
+| `shift+mod+t` | `workbench.tab.reopenClosed` | `reopenClosedEditor`、`mergeEditor.toggleBetweenInputs` |
+| `ctrl+tab` | `workbench.tab.nextRecent` | `quickOpenPreviousRecentlyUsedEditorInGroup`、`quickOpenNavigateNextInEditorPicker` |
+| `ctrl+shift+tab` | `workbench.tab.previousRecent` | `quickOpenLeastRecentlyUsedEditorInGroup`、`quickOpenNavigatePreviousInEditorPicker` |
+| `alt+cmd+right` | `workbench.tab.next` | `nextEditor`、`quickInput.acceptInBackground` |
+| `alt+cmd+left` | `workbench.tab.previous` | `previousEditor` |
+| `mod+1`…`mod+8` | `workbench.tab.goTo.1`…`8` | `focusFirstEditorGroup`…`focusEighthEditorGroup` |
+| `mod+9` | `workbench.tab.goToLast` | `lastEditorInGroup` |
+| `mod+[` | `workbench.navigate.back` | `editor.action.outdentLines` |
+| `mod+]` | `workbench.navigate.forward` | `editor.action.indentLines` |
+| `mod+b` | `workbench.view.toggleSidebar` | `toggleSidebarVisibility` |
+| `mod+i` | `workbench.view.toggleAuxiliary` | `editor.action.triggerSuggest`、`focusSuggestion`、`toggleSuggestionDetails` |
+| `alt+mod+b` | `workbench.view.toggleAuxiliary` | `workbench.action.toggleAuxiliaryBar` |
+| `mod+j` | `workbench.view.togglePanel` | `workbench.action.togglePanel` |
+| `ctrl+cmd+1` | `workbench.mode.agents` | `workbench.action.moveEditorToFirstGroup` |
+| `mod+p` | `ide.quickOpen` | `workbench.action.quickOpen`、`quickOpenNavigateNextInFilePicker` |
+| `shift+mod+e` | `ide.view.explorer` | `workbench.view.explorer` |
+| `mod+l` | `agent.ask` | `expandLineSelection` |
+
+按 §5.5 规则处理：`mod+1`…`mod+9`、`mod+[`/`mod+]`、`mod+l`、`mod+i` 在编辑器聚焦时归 VS Code（LC 的动作只在焦点不在编辑器时生效）；`mod+b`、`mod+j`、`mod+p`、`shift+mod+e`、`alt+mod+b` 效果相同，由 LC 单一派发并调用 VS Code 命令；`mod+n`、`mod+w`、`shift+mod+t`、`ctrl+tab`、`ctrl+shift+tab`、`alt+cmd+←/→` 按工作区切换（Agents 归 LC，IDE 编辑器聚焦时归 VS Code）。
+
 ## 6. 限制
 
 - 文件内容不是真实磁盘内容：Core 无内容 API（`CORE-REQ-02` 未决）；目录列表是真实的，内容明确标注为夹具。
