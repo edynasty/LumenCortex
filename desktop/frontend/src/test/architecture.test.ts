@@ -81,8 +81,9 @@ describe("frontend architecture", () => {
   // of the five tokens and every curve one of the three, named: a transition that leaves the curve out
   // gets the browser's `ease`, a fourth curve nobody chose. Entrances ease out and exits ease in. Layout
   // properties transition only where the spec lists them, because each frame of one lays the page out.
-  it("moves only with the motion tokens, the right curve for the role, and the listed layout transitions", () => {
-    const src = path.resolve(process.cwd(), "src");
+  // The same rules hold for the longhands `transition-property`, `transition-delay` and `animation-name`:
+  // they are what the shorthand expands to, so a size transition or a sixth time value could hide there.
+  const motionProblems = (file: string, text: string) => {
     const DURATIONS = /^var\(--dur-(instant|fast|base|panel|page)\)$/;
     const EASINGS = /^var\(--ease-(standard|out|in)\)$/;
     const INSTANT = /^(0m?s|1ms)$/;
@@ -115,46 +116,74 @@ describe("frontend architecture", () => {
       parts.push(current);
       return parts.map((part) => part.trim()).filter(Boolean);
     };
-    const offenders = walk(src, /\.css$/)
-      .filter((file) => !file.includes(`${path.sep}design-lab${path.sep}`))
-      .flatMap((full) => {
-        const file = path.relative(src, full).split(path.sep).join("/");
-        const text = fs.readFileSync(full, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-        return [...text.matchAll(/([^{}]*)\{([^{}]*)\}/g)].flatMap(([, rawSelector, body]) => {
-          const selector = rawSelector.trim().replace(/\s+/g, " ");
-          return body.split(";").flatMap((declaration) => {
-            const match = declaration.match(/^\s*(transition|animation)(-duration|-timing-function)?\s*:\s*([\s\S]+)$/);
-            if (!match) return [];
-            const [, kind, longhand, rawValue] = match;
-            const value = rawValue.replace(/!important/, "").trim();
-            const where = `${file} ${selector} { ${kind}${longhand ?? ""}: ${value} }`;
-            if (value === "none") return [];
-            return splitTop(value, /,/).flatMap((layer) => {
-              const words = splitTop(layer, /\s/);
-              const times = longhand === "-timing-function" ? [] : words.filter((word) => TIME.test(word));
-              const curves = longhand === "-duration" ? [] : words.filter((word) => CURVE.test(word));
-              const subject = longhand ? undefined : words.find((word) => !TIME.test(word) && !CURVE.test(word)
-                && !/^(infinite|forwards|backwards|both|alternate|reverse|normal|\d+)$/.test(word)) ?? (kind === "transition" ? "all" : undefined);
-              const own = kind === "animation" && subject ? OWN_TIMING[subject] : undefined;
-              const problems: string[] = [];
-              const duration = longhand === "-timing-function" ? undefined : times[0];
-              if (duration !== undefined && !INSTANT.test(duration) && !DURATIONS.test(duration) && !own) problems.push(`duration ${duration} is not a token`);
-              const moves = duration !== undefined && !INSTANT.test(duration);
-              if (moves && !longhand && !own) {
-                if (curves.length === 0) problems.push("no curve named (falls back to ease)");
-                else if (!EASINGS.test(curves[0])) problems.push(`curve ${curves[0]} is not a token`);
-                else if (kind === "animation" && subject && ENTER.has(subject) && curves[0] !== "var(--ease-out)") problems.push(`entrance ${subject} must ease out`);
-                else if (kind === "animation" && subject && EXIT.has(subject) && curves[0] !== "var(--ease-in)") problems.push(`exit ${subject} must ease in`);
-              }
-              if (longhand === "-timing-function" && !curves.every((curve) => EASINGS.test(curve))) problems.push("curve is not a token");
-              if (kind === "transition" && subject && LAYOUT.test(subject) && moves
-                && !LAYOUT_ALLOWED.some(([f, s, p]) => f === file && s === selector && p === subject)) problems.push(`transitions layout property ${subject}`);
-              return problems.map((problem) => `${where}: ${problem}`);
+    const text2 = text.replace(/\/\*[\s\S]*?\*\//g, "");
+    return [...text2.matchAll(/([^{}]*)\{([^{}]*)\}/g)].flatMap(([, rawSelector, body]) => {
+      const selector = rawSelector.trim().replace(/\s+/g, " ");
+      return body.split(";").flatMap((declaration) => {
+        // The shorthand, and the longhands it expands to: duration, curve, property, name and delay.
+        const match = declaration.match(/^\s*(transition|animation)(-duration|-timing-function|-property|-name|-delay)?\s*:\s*([\s\S]+)$/);
+        if (!match) return [];
+        const [, kind, longhand, rawValue] = match;
+        const value = rawValue.replace(/!important/, "").trim();
+        const where = `${file} ${selector} { ${kind}${longhand ?? ""}: ${value} }`;
+        if (value === "none") return [];
+        const names = longhand === "-property" || longhand === "-name";
+        return splitTop(value, /,/).flatMap((layer) => {
+          const words = splitTop(layer, /\s/);
+          const times = longhand === "-timing-function" || names ? [] : words.filter((word) => TIME.test(word));
+          const curves = longhand === "-duration" || names ? [] : words.filter((word) => CURVE.test(word));
+          const subject = longhand ? undefined : words.find((word) => !TIME.test(word) && !CURVE.test(word)
+            && !/^(infinite|forwards|backwards|both|alternate|reverse|normal|\d+)$/.test(word)) ?? (kind === "transition" ? "all" : undefined);
+          const own = kind === "animation" && subject ? OWN_TIMING[subject] : undefined;
+          const problems: string[] = [];
+          // Every time value, not only the first: a delay is a duration too (spec §2 allows the five tokens).
+          if (!own) {
+            times.forEach((time, index) => {
+              if (INSTANT.test(time) || DURATIONS.test(time)) return;
+              problems.push(longhand === "-delay" ? `delay ${time} is not a token`
+                : index === 0 ? `duration ${time} is not a token` : `time value ${time} is not a token`);
             });
-          });
+          }
+          const duration = times[0];
+          const moves = duration !== undefined && !INSTANT.test(duration);
+          if (moves && !longhand && !own) {
+            if (curves.length === 0) problems.push("no curve named (falls back to ease)");
+            else if (!EASINGS.test(curves[0])) problems.push(`curve ${curves[0]} is not a token`);
+            else if (kind === "animation" && subject && ENTER.has(subject) && curves[0] !== "var(--ease-out)") problems.push(`entrance ${subject} must ease out`);
+            else if (kind === "animation" && subject && EXIT.has(subject) && curves[0] !== "var(--ease-in)") problems.push(`exit ${subject} must ease in`);
+          }
+          if (longhand === "-timing-function" && !curves.every((curve) => EASINGS.test(curve))) problems.push("curve is not a token");
+          // A size property may not be animated by the shorthand or by `transition-property` alike, and one
+          // written as a longhand is assumed to move: its duration is in another declaration.
+          const sized = kind !== "transition" ? [] : (longhand === "-property" ? words : subject ? [subject] : [])
+            .filter((property) => LAYOUT.test(property) && !LAYOUT_ALLOWED.some(([f, s, p]) => f === file && s === selector && p === property));
+          if ((longhand === "-property" || (moves && !longhand)) && sized.length > 0) problems.push(`transitions layout property ${sized.join(", ")}`);
+          return problems.map((problem) => `${where}: ${problem}`);
         });
       });
+    });
+  };
+
+  it("moves only with the motion tokens, the right curve for the role, and the listed layout transitions", () => {
+    const src = path.resolve(process.cwd(), "src");
+    const offenders = walk(src, /\.css$/)
+      .filter((full) => !full.includes(`${path.sep}design-lab${path.sep}`))
+      .flatMap((full) => motionProblems(path.relative(src, full).split(path.sep).join("/"), fs.readFileSync(full, "utf8")));
     expect(offenders).toEqual([]);
+  });
+
+  // The same motion, written as the longhand the shorthand expands to, must be caught: a guard that reads
+  // only the shorthand lets a size transition, or a sixth time value, in through it (S5 review).
+  it("catches a size transition and a time value after the first, written as longhands", () => {
+    expect(motionProblems("test/forms.css", [
+      ".a { transition-property: width; transition-duration: var(--dur-panel); }",
+      ".b { transition-delay: 400ms; }",
+      ".c { animation: fade-in var(--dur-base) var(--ease-out) 300ms; }",
+    ].join("\n"))).toEqual([
+      "test/forms.css .a { transition-property: width }: transitions layout property width",
+      "test/forms.css .b { transition-delay: 400ms }: delay 400ms is not a token",
+      "test/forms.css .c { animation: fade-in var(--dur-base) var(--ease-out) 300ms }: time value 300ms is not a token",
+    ]);
   });
 
   it("keeps the workbench free of the bridge, the app and UI components beyond primitives", () => {
