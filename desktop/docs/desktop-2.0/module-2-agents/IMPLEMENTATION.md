@@ -12,7 +12,9 @@
 | `a9a5a59` | A2-1 | 一套状态词汇（`sessionPhase`）；全部会话 Tab：文件夹侧栏、列表、看板、搜索、排序、合并与删除规则；活动栏入口；命令面板命令；探针场景 `m2-a1` 步骤 01–07 |
 | `e5fe078` | A2-1 | 侧栏行与全部会话的行、卡片共用一份会话菜单（右键、`⇧F10`、"…"）；列表表头排序；删除与修改后页面即时更新；探针加入真实右键与 `F10`，`m2-a1` 步骤 08–12 |
 | `b565bd6` | A2-1 | 会话菜单打开时，它的对象行（列表行、看板卡片、侧栏未选中的行）保持悬停底色；探针修正：`m2-a1/06` 等会话消息画出后再截图（原先与 05 的看板逐字节相同），回到看板拆为 07，步骤 10 在 WebKit 里核对底色；`m1-s2r/02`、`m1-s4/18–20`（§5） |
-| 本文所在的文档提交 | A2-1 | 本文、验收记录、截图（含 768 / 560 的深浅两套）、运行记录；设计 §2 / §3 的文件夹名与实现对齐 |
+| `b8e8ddb` | A2-1 | 本文、验收记录、截图（含 768 / 560 的深浅两套）、运行记录；设计 §2 / §3 的文件夹名与实现对齐 |
+| `7b44e3a` | A2-2 | 首页两个分区（需要你、继续）；侧栏分组改用全部会话的子会话规则；探针场景 `m2-a2`（§7） |
+| 本文 §7 所在的文档提交 | A2-2 | 本文 §7、验收 §4、设计 §4 对齐、截图、运行记录（`m2-a2` 与回归批次） |
 
 ## 2. A2-1 变更文件
 
@@ -71,4 +73,44 @@ A2-1 新增的测试：`lib/session-phase.test.ts`（设计 §2 全表）、`com
 - A2-1b：列表多选与批量归档 / 置顶（设计 §11）。
 - 按内容找（Core `Recall`，语义检索）没有接入；搜索只匹配标题与目标。
 - 超过 5000 个会话时只显示最近的 5000 个（页顶栏注明）；两页读取之间有会话被删除时，下次打开 Tab 才更正。
-- A2-2 首页、A2-3 收件箱、A2-4 Inspector 钉住、A2-5 交付清单。
+- A2-3 收件箱、A2-4 Inspector 钉住、A2-5 交付清单。
+
+## 7. A2-2 首页
+
+### 7.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 数据 | `components/sessions/sessions-model.ts` | `listedAtTop(parentId, folder)`：原私有的 `listed` 导出，侧栏与全部会话共用；`homeSections(entries)`：按最近活动排序，"需要你"= `inFolder(…, "attention")` 前 3 项与总数，"继续"= "全部"里其余前 4 项；`HOME_NEEDS_YOU_ROWS` / `HOME_CONTINUE_ROWS` |
+| | `app/presentation-model.ts` | `buildSidebarGroups` 不再一律跳过子会话：用 `listedAtTop`，需要你的子会话进入"需要你"组并带 `parent`（"在 <父会话>"） |
+| 行 | `components/sessions/SessionBriefRow.tsx`、`brief-row.css`（新） | 一行 36px 的会话按钮：状态图标（复用 `StatusMark`）、标题、状态词、当前情况、时间；收件箱（A2-3）用同一组件 |
+| 分区 | `components/home/HomeSections.tsx`、`home.css`（新） | `useHomeSections(sessions, activeRunIds)` 返回模型或 `null`（没有可显示的会话）；`HomeSections` 画两个分区，标题、数量、"全部 →"，分区内 `↑↓` / `Home` / `End`（复用 `moveRowFocus`）；容器查询：列宽 < 420 时隐藏时间 |
+| 页面 | `components/composer/NewTaskComposer.tsx`、`new-task-composer.css` | `sections` 插槽：有分区时 `.has-sections`，输入块上移到 `clamp(24px, 9vh, 96px)`，页面可滚动；没有时与之前相同（垂直居中） |
+| | `app/ConversationView.tsx`、`WorkspaceRouteContent.tsx`、`WorkspaceView.tsx` | `newSections` / `homeSections` 透传；`WorkspaceView` 用 `state.sessions`（侧栏的同一份）建模型，"全部 →"调用 `openSessionsFolder`，行调用 `onSetRoute({ kind: "thread" })` |
+| | `components/sidebar/Sidebar.tsx`、`ThreadsSidebar.tsx`、`ThreadRow.tsx`、`components/app-shell/shell.css` | 侧栏行显示 `parent`，并写进行的可访问名称 |
+| 文案 | `lib/i18n/app-copy.ts` | `homeContinue`、`homeSeeAll`、`homeSeeAllIn(section)`，中英两套；"需要你"沿用 `attentionThreads` |
+| 原型 | `frontend/design-lab/home-screens.lab.ts`（新）、`src/visual/app-stub.ts`、`src/visual-main.tsx` | 首页整窗截图；`?sessions=none` 打开一个没有会话的项目 |
+| 探针 | `scripts/ui-probe/scenarios/m2-a2/`（新，8 步） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §4 |
+
+### 7.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 侧栏分组改用 `listedAtTop` | 原来侧栏一律不列子会话。Focus Pulse 与活动栏的数字都取自侧栏的"需要你"组（`WorkspaceChrome`），停在闸门的子智能体因此不在任何地方被提示，而全部会话的"需要你"文件夹会列出它，两处的数字不同。改后首页、侧栏、文件夹、Pulse 是同一条规则、同一个数 |
+| 首页数据取 `state.sessions`，不读 `ListSessions` | 侧栏、活动栏、Focus Pulse 都用这份实时窗口（最近 100 个）；首页只显示前 3 + 4 行，比窗口更旧的会话不会排进来。再读一次 Core 只会让首页与侧栏有机会不一致 |
+| 行加入状态词 | 设计原图只有图标与当前情况。状态只靠图标形状与颜色表达不够（设计原则：状态不只靠颜色）；侧栏与全部会话列表都写状态词，首页一致 |
+| 时间在列宽 < 420 时隐藏（设计原为"主区 < 560"） | 560 窗口（最小窗口）侧栏为抽屉，列宽 536，截图与探针步骤 08 都显示标题、状态、时间放得下；隐藏只损失信息。列宽 < 420 只出现在侧栏与 Inspector 同时停靠的较窄窗口 |
+| 分区没有入场动效 | 设计 §9：输入框首帧可用，分区在数据到达时直接出现 |
+| 分区不抢焦点 | 输入框的聚焦规则不变；`Tab` 按文档顺序从输入框进入"全部 →"与各行 |
+
+### 7.3 测试结果
+
+| 检查 | 基线 | 结果 |
+|---|---|---|
+| `npx tsc --noEmit` | A2-2 工作树 | 通过 |
+| Vitest | 同上 | 117 个文件、854 项通过（A2-1 之后 +1 文件、+8 项） |
+| Playwright（`visual-tests/`，Chromium） | 同上 | 205 项通过（3.8 分钟）；A2-2 没有新增此类测试，首页的行为由组件测试与探针覆盖 |
+| Go | A2-2 没有改 Go 代码；探针构建编译并通过包内自检 | 通过 |
+| 打包应用探针 | 探针包 `5665869-dirty`（A2-2 未提交的工作树） | `m2-a2` 8 / 8；回归批次见 [ACCEPTANCE.md](ACCEPTANCE.md) §4 |
+
+A2-2 新增的测试：`sessions-model.test.ts` 的 `homeSections`（分组、排序、与"需要你"文件夹同序、截断但计总数、空项目与只有归档）；`presentation-model.test.ts`（子会话只在需要你时进入侧栏顶层并带父会话名，孤儿子会话不带）；`components/home/HomeSections.test.tsx`（"需要你"与侧栏"需要你"组同一组会话、计数、父会话与失败原因进入可访问名称、"继续"只有顶层且不含归档、整行打开、"全部 →"打开对应文件夹、方向键、空项目返回 `null`）。
