@@ -105,12 +105,21 @@
 |---|---|---|---|---|---|
 | S4-IR-F01 | P2 | All Tabs 打开期间 Tab 条的上层组件每渲染一次（运行中的对话每收到一条 Core 事件），键盘光标回到第一行，`↩` 激活第一个 Tab | S4 审核者 | `1d69027` | **VERIFIED**（`S5IndependentReview`：在 `8ca750d` 红，31 / 31 绿；[reviews/s5/REVIEW.md](reviews/s5/REVIEW.md) §4）；打包应用 `m1-s4/15–18` 通过 |
 | S4-IR-F02 | P3 | 无前缀查询把"命令"截到 8 个，违反 DESIGN §8.2 | S4 审核者 | `06fbf7a` | **VERIFIED**（`S5IndependentReview`：在 `1d69027` 红，12 / 12 绿）；打包应用 `m1-s4/19–20` 通过 |
-| S4-IR-O01 | P3 | 转到文件的新结果未到时，`↩` 打开旧查询结果里的行 | 设计负责人（需要设计决定） | 决定见 DESIGN §8.2；`f1b8fd5` | FIXED（Vitest 两条红 / 绿）；待复核 |
+| S4-IR-O01 | P3 | 转到文件的新结果未到时，`↩` 打开旧查询结果里的行 | 设计负责人（需要设计决定） | 决定见 DESIGN §8.2；`f1b8fd5` | **VERIFIED**（`S4FixVerification`：在父提交红，15 / 15 绿；[reviews/s4-fix-verification/REVIEW.md](reviews/s4-fix-verification/REVIEW.md)） |
 | S4-IR-O02 | P3 | 输入法组字中的 `Esc` 关闭对话框、丢掉查询（共用的 `useFocusTrap`） | — | — | DEFERRED：影响所有对话框，须用真实输入法验证（Owner 清单，ACCEPTANCE §4） |
-| S4-IR-O03 | P3 | All Tabs 打开时 `F6` 把焦点移走，弹出层留在屏幕上 | 设计负责人（契约歧义） | 决定见 DESIGN §8.3（弹出层不是覆盖层，焦点离开即关闭）；`38396fa`（`useLightDismiss`，五种弹出层） | FIXED（Vitest 红 / 绿；打包应用 `m1-s4/21–22`）；待复核 |
+| S4-IR-O03 | P3 | All Tabs 打开时 `F6` 把焦点移走，弹出层留在屏幕上 | 设计负责人（契约歧义） | 决定见 DESIGN §8.3（弹出层不是覆盖层，焦点离开即关闭）；`38396fa`（`useLightDismiss`，五种弹出层） | **VERIFIED**（`S4FixVerification`：父提交上 `ContextMenu`、`TabStrip` 两条红，绿；五种弹出层用真实组件扫一遍 6 / 6）；打包应用 `m1-s4/21–22` |
 | S4-IR-O04–O06 | — | 见报告 | — | — | 不是缺陷 |
 
-F01、F02 已复核；O01、O03 的复核与 S5 一起，是模块 1 独立复核关闭的条件（[IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) §2.1 第 6 项）。
+F01、F02、O01、O03 均已复核。
+
+##### 复核中发现（2026-11-27）
+
+复核者 `S4FixVerification`（未参与上述任何修复），运行时报告的模型 `local/combo/deepseek-v4.1-flash`；工作树 `wt/desktop-2.0-verify-s4`，分支 `review/desktop-2.0-verify-s4`（`36f8c35` 之上，HEAD `a533ac1`）；报告 [reviews/s4-fix-verification/REVIEW.md](reviews/s4-fix-verification/REVIEW.md)。两个修复与报告以 `22c1eb3`、`b591282`、`e7dd81c` 拣入本分支；该分支上的 `88265b9`、`585c4f3` 与本分支已有的 `fba8e77`、`4bbb633` 相同，未重复拣入。
+
+| ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
+|---|---|---|---|---|---|
+| S4V-F01 | P3 | 转到文件：等待中的 `↩` 在查询改走又改回同一文字后复活；DESIGN §8.2 规定查询的任何改动都作废它 | 复核者 `S4FixVerification` | `0b6c6f1`（本分支 `22c1eb3`） | FIXED（复核者红 / 绿，15 / 15）；待独立复核 |
+| S4V-F02 | P3 | All Tabs 的 `Esc` / `Tab` 调用两次 `onClose`：焦点还给打开按钮时，共用的 `focusin` 监听还挂着，把这次移动读成第二次关闭 | 复核者 `S4FixVerification` | `a38ef0a`（本分支 `b591282`）：焦点在下一帧归还，与 `Popover` 的 `Esc` 一致 | FIXED（复核者红 / 绿，33 / 33）；待独立复核 |
 
 #### S5（2026-11-27）
 
@@ -118,8 +127,8 @@ F01、F02 已复核；O01、O03 的复核与 S5 一起，是模块 1 独立复�
 
 | ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
 |---|---|---|---|---|---|
-| S5-IR-F01 | P3 | `AC-M-01` 的守卫只读 `transition` / `animation` 简写与第一个时间值：`transition-property` 写尺寸属性、`transition-delay`、第二个时间值都能绕过 | S5 审核者 | `d3ec81e`（本分支 `fba8e77`） | FIXED（审核者红 / 绿；守卫在 `758c403` 上仍报 50 处）；待复核（`S4FixVerification` 范围已追加） |
-| S5-IR-O01 | P3 | 探针 `m1-s5/03` 在 Tab 选中后一帧采样，消息尚未从 Core 取回，"切回不重播"的检查不可能失败 | 实现负责人（探针是 S5 的交付） | 步骤改为等消息画出再采样 | FIXED：撤掉 `a2ed26c` 的探针包上红（`2026-11-27T05-12-21Z-m1-s5-red`，三次 `tabSwitch` 都有 `rise-in`），`f1b8fd5` 探针包上绿（`…05-12-56Z-m1-s5`，5 / 5）；待复核 |
+| S5-IR-F01 | P3 | `AC-M-01` 的守卫只读 `transition` / `animation` 简写与第一个时间值：`transition-property` 写尺寸属性、`transition-delay`、第二个时间值都能绕过 | S5 审核者 | `d3ec81e`（本分支 `fba8e77`） | **VERIFIED**（`S4FixVerification`：对 `f8db59f` 交付的守卫红，绿；在 `758c403` 的样式表上报 50 处，无误报） |
+| S5-IR-O01 | P3 | 探针 `m1-s5/03` 在 Tab 选中后一帧采样，消息尚未从 Core 取回，"切回不重播"的检查不可能失败 | 实现负责人（探针是 S5 的交付） | 步骤改为等消息画出再采样 | **VERIFIED**（`S4FixVerification`：读代码与两次归档运行；等待条件不可能提前满足；探针未重跑）：撤掉 `a2ed26c` 的探针包上红（`2026-11-27T05-12-21Z-m1-s5-red`），`f1b8fd5` 探针包上绿（`…05-12-56Z-m1-s5`，5 / 5） |
 | S5-IR-O02 | — | `probe.motion` 的"响应"边界比文档晚一帧 | 实现负责人 | 不是缺陷：`rAF` 时间戳是一帧开始处理的时刻，`applied` 后第二个时间戳才是新状态那一帧的结束；UI_PROBE §5.1 写明推理 | 文档澄清 |
 | S5-IR-O03 | P3 | DESIGN §9.3、规格 §6 用的是诊断运行的 21–29 ms，验收运行是 21–41 / p95 28–32 | 实现负责人 | 两处改为验收运行的数字，诊断运行单独注明 | FIXED（文档） |
 | S5-IR-O04 | P3 | "淡入淡出 1–9 → 0–1 个慢帧"没有归档运行 | 实现负责人 | DESIGN §9.1、IMPLEMENTATION §10 注明"一次性诊断，未归档"；结论（去掉整块淡入淡出）由规格 §3.1 本身支持，不依赖这组数字 | FIXED（文档） |
