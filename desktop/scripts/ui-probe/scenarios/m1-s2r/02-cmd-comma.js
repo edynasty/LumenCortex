@@ -4,10 +4,14 @@
 await probe.wait(() => probe.exists('.lc-window > .toolbar [role="tablist"]'), { timeout: 20000, label: "tab strip" });
 await probe.settle();
 const railPages = probe.qa("nav.rail .rail-items button").map((el) => el.getAttribute("aria-label"));
-const retired = railPages.filter((name) => /^(智能体|Agents|插件|Plugins)\b/.test(name || ""));
+// The rail keeps exactly the pages of work (DESIGN §7.6). No \b after the Chinese names: a word boundary
+// needs an ASCII word character beside it, so /^(智能体|插件)\b/ never matches a Chinese-only label and the
+// check could not fail in the default Chinese UI (S2R-IR-F01). The count catches a fourth page of any name.
+const RETIRED_RAIL = /^(智能体|Agents|插件|Plugins)(\s|\(|（|$)/;
+const retired = railPages.filter((name) => RETIRED_RAIL.test(String(name || "").trim()));
 const tabs = probe.tabs();
 return {
   tabs, railPages, retired,
   native: [{ action: "key", key: "comma", modifiers: ["cmd"] }],
-  pass: tabs.length === 1 && railPages.length > 0 && retired.length === 0,
+  pass: tabs.length === 1 && railPages.length === 3 && retired.length === 0,
 };
