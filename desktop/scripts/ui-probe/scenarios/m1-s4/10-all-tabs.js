@@ -13,6 +13,18 @@ await probe.wait(() => probe.qa('.all-tabs [role="option"]').length === 1, { lab
 await probe.settle();
 // The list covers the title row's strip; probe.tabs() also counts the hidden IDE's editor and panel tabs.
 const stripTabs = probe.qa('.lc-window > .toolbar [role="tab"]').length;
+// The page's record of the Return (M2-L12): whether it arrived, as an IME key (keyCode 229 / isComposing,
+// which the list ignores), where the focus was, and whether the list took it. Step 11 reports it.
+window.__allTabsReturn = [];
+const seen = (phase) => (event) => {
+  if (event.key !== "Enter" && event.keyCode !== 13 && event.keyCode !== 229) return;
+  window.__allTabsReturn.push({
+    phase, key: event.key, keyCode: event.keyCode, isComposing: event.isComposing,
+    target: event.target?.className ?? event.target?.nodeName ?? "", taken: event.defaultPrevented,
+  });
+};
+window.addEventListener("keydown", seen("capture"), true);
+window.addEventListener("keydown", seen("bubble"));
 return {
   click: click.ok, focused, rows, stripTabs, filtered: probe.qa('.all-tabs [role="option"]').map((el) => el.textContent.trim()),
   native: [{ action: "key", key: "return" }],
