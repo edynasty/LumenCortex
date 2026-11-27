@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AllTabsPopover } from "./AllTabsPopover";
 import { TabStrip, type TabStripLabels, type TabView } from "./TabStrip";
 
 const labels: TabStripLabels = {
@@ -278,7 +280,8 @@ describe("TabStrip overflow", () => {
     expect(onActivate).not.toHaveBeenCalled();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
-    expect(button).toHaveFocus();
+    // The focus comes back after the list has closed and its light dismiss is gone (S4V-F02).
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
   it("gives the focus back to the button even when the click did not focus it, as in WebKit on macOS", async () => {
@@ -290,7 +293,7 @@ describe("TabStrip overflow", () => {
     expect(button).not.toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
-    expect(button).toHaveFocus();
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
   // The strip's owner builds a new tab list on every render (WorkspaceTabs maps tabViews each time), and it
@@ -325,6 +328,34 @@ describe("TabStrip overflow", () => {
     expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
     expect(elsewhere).toHaveFocus();
     elsewhere.remove();
+  });
+
+  // Escape hands the focus back to the button that opened the list, which is outside the list. The light
+  // dismiss must be gone by then, or the focus move reads as a second dismissal (S4V-F02).
+  it("Escape closes the list once and gives the focus back to the button", async () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.textContent = "opener";
+    const onClose = vi.fn();
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <AllTabsPopover
+          at={{ x: 10, y: 10 }}
+          tabs={tabs}
+          activeId="t2"
+          labels={labels}
+          onPick={vi.fn()}
+          onClose={() => { onClose(); setOpen(false); }}
+          returnFocus={() => opener.focus()}
+        />
+      ) : null;
+    }
+    render(<Harness />);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(opener).toHaveFocus());
+    opener.remove();
   });
 });
 

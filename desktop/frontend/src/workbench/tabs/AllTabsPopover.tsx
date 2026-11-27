@@ -69,7 +69,9 @@ export function AllTabsPopover({ at, tabs, activeId, labels, onPick, onClose, re
 
   const dismiss = () => {
     closeRef.current();
-    returnRef.current();
+    // The button that opened the list is outside it: hand the focus back after the close has unmounted
+    // the list and its light-dismiss listener, or the focus move reads as a second dismissal (S4V-F02).
+    requestAnimationFrame(() => returnRef.current());
   };
   const pick = (tab: TabView | undefined) => {
     if (!tab) return;
