@@ -115,7 +115,7 @@ export function useSessionsPage(input: Input): SessionsPage {
   const summary = loading
     ? labels.filesLoading
     : all.status === "error"
-      ? labels.sessionsPartial
+      ? all.stale ? labels.sessionsStale : labels.sessionsPartial
       : all.capped
         ? labels.sessionsCapped(SESSIONS_MAX)
         : labels.sessionsCount(rows.length);

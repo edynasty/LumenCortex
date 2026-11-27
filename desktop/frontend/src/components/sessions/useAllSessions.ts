@@ -23,6 +23,8 @@ export type AllSessions = {
   status: AllSessionsStatus;
   /** The project has more sessions than SESSIONS_MAX; the oldest are not shown. */
   capped: boolean;
+  /** The latest read failed, and an earlier complete read of this project is what the rows show. */
+  stale: boolean;
   reload: () => void;
   /**
    * Drops sessions Core deleted. The live window cannot report one older than its oldest entry
@@ -88,5 +90,5 @@ export function useAllSessions({ enabled, workspace, live }: Input): AllSessions
 
   // A re-read keeps the rows it has on screen: only a first read is "loading".
   const status: AllSessionsStatus = failed && failed === workspace ? "error" : ownFetched ? "ready" : "loading";
-  return { sessions, status, capped: ownFetched?.capped ?? false, reload, forget };
+  return { sessions, status, capped: ownFetched?.capped ?? false, stale: status === "error" && ownFetched !== null, reload, forget };
 }

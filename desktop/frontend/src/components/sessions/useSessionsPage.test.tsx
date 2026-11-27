@@ -243,6 +243,20 @@ describe("All Sessions page", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("on a failed re-read, says the rows are the last read's rather than only the recent sessions", async () => {
+    // REVIEW_LEDGER M2A1-IR-O05: the earlier complete read is kept, so "recent sessions only" was untrue.
+    mocks.listSessions.mockResolvedValueOnce([session("old", 1)]).mockRejectedValueOnce(new Error("db locked"));
+    const user = userEvent.setup();
+    render(<Harness live={[session("live", 5)]} />);
+    await waitFor(() => expect(titles()).toEqual(["Goal live", "Goal old"]));
+    await user.click(screen.getByRole("button", { name: "away" }));
+    await user.click(screen.getByRole("button", { name: "back" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(labels.sessionsLoadError));
+    expect(screen.getByText(labels.sessionsStale)).toBeInTheDocument();
+    expect(screen.queryByText(labels.sessionsPartial)).not.toBeInTheDocument();
+    expect(titles()).toEqual(["Goal live", "Goal old"]);
+  });
+
   it("on a failed read with nothing to show, states the failure instead of an empty filter", async () => {
     // DESIGN §3.7: a failed read puts the reason and Retry in the banner; with no live session merged
     // there is nothing to filter, so "no sessions match" (and its Clear filter / Show all buttons) is wrong.
