@@ -164,6 +164,27 @@ describe("Settings search", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  // Every result names the pane it lives in, whether it is an item or the whole pane (DESIGN §7.7).
+  it("names each result's pane, whole-pane results included", async () => {
+    const user = userEvent.setup();
+    render(<StatefulSheet pane="general" />);
+    await user.type(searchField(), "provider");
+    const options = within(screen.getByRole("listbox", { name: copy.en.settingsSearchResults })).getAllByRole("option");
+    const models = options.find((option) => option.textContent?.includes(copy.en.settingsModels));
+    expect(models?.querySelector(".settings-result-path")?.textContent).toContain(copy.en.settingsModels);
+  });
+
+  // A combobox points aria-controls at the list its options come from; with no matches there is no list.
+  it("does not claim a list with aria-controls when nothing is listed", async () => {
+    const user = userEvent.setup();
+    render(<StatefulSheet pane="general" />);
+    const field = searchField();
+    expect(field).toHaveAttribute("aria-expanded", "false");
+    await user.type(field, "zzqx");
+    expect(field).toHaveAttribute("aria-expanded", "false");
+    expect(field).not.toHaveAttribute("aria-controls");
+  });
+
   it("has every registered item's anchor on its pane", () => {
     const anchored = settingsEntries("en").filter((entry) => entry.anchor);
     for (const pane of new Set(anchored.map((entry) => entry.pane))) {

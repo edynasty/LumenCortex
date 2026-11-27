@@ -75,6 +75,8 @@ export function SettingsSearchField({ search, labels, listId, onOpen }: {
   const composing = useRef(false);
   const { results, active } = search;
   const showing = search.query.trim() !== "";
+  // The list only exists while it has options; aria-controls and aria-expanded must not claim one otherwise.
+  const listed = showing && results.length > 0;
   const chord = keysFor("settings.search")[0];
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -105,8 +107,8 @@ export function SettingsSearchField({ search, labels, listId, onOpen }: {
         type="text"
         role="combobox"
         aria-label={labels.settingsSearch}
-        aria-expanded={showing}
-        aria-controls={listId}
+        aria-expanded={listed}
+        aria-controls={listed ? listId : undefined}
         aria-autocomplete="list"
         aria-activedescendant={showing && results[active] ? resultId(listId, active) : undefined}
         placeholder={labels.settingsSearch}
@@ -169,8 +171,9 @@ export function SettingsSearchResults({ search, labels, listId, where, paneTitle
               <Icon name={paneIcon(entry)} size={15} />
               <span className="settings-result-main">
                 <span className="settings-result-title">{entry.title}</span>
+                {/* Where it lives, then when it applies: a whole-pane result names its pane too. */}
                 <span className="settings-result-path">
-                  {entry.anchor ? paneTitle(entry) : labels.settings}
+                  {paneTitle(entry)}
                   {entry.effect && ` · ${labels[EFFECT_LABEL[entry.effect]]}`}
                 </span>
               </span>
