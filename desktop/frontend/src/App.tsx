@@ -207,6 +207,7 @@ export default function App() {
     updateSessionUI,
     updateSessionsUI,
   } = useSessionMaintenanceActions({
+    workspace: state.workspace,
     selectedSessionId: selected,
     busy,
     command,

@@ -1,9 +1,11 @@
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { useRef, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
 import type { Session, SessionUIPatch, WorkspaceState } from "../../types";
 import type { WorktreeCleanupTarget } from "../../components/worktree/WorktreeCleanupDialog";
 
 type Options = {
+  /** The open project: a batch that outlives it must not write its sessions into the next one. */
+  workspace: string;
   selectedSessionId: string;
   busy: boolean;
   command: string;
@@ -18,6 +20,7 @@ type Options = {
 };
 
 export function useSessionMaintenanceActions({
+  workspace,
   selectedSessionId,
   busy,
   command,
@@ -29,6 +32,10 @@ export function useSessionMaintenanceActions({
   refreshCurrent,
   resetSessionRuntime,
 }: Options) {
+  // The batch reads the project at each Core reply: the render's value is stale inside the loop.
+  const openWorkspace = useRef(workspace);
+  openWorkspace.current = workspace;
+
   // The session is the inspector's subject, which a pin can keep on a session other than the one in front.
   async function runShell(event: FormEvent<HTMLFormElement>, sessionId: string) {
     event.preventDefault();
@@ -80,18 +87,23 @@ export function useSessionMaintenanceActions({
    * reported with Core's reason instead of interrupting the rest. Archiving closes the sessions' tabs.
    */
   async function updateSessionsUI(sessionIds: readonly string[], patch: SessionUIPatch, onProgress?: (done: number) => void) {
+    const project = openWorkspace.current;
     const done: string[] = [];
     const failed: { id: string; error: string }[] = [];
     for (const sessionId of sessionIds) {
       try {
         const updated = await bridge.updateSessionUI(sessionId, patch);
         done.push(sessionId);
-        setWorkspaceState((current) => withUpdatedSession(current, updated));
+        // The state decides, not the render: another project opened while this ran (useWorkspaceController
+        // replaces the state wholesale), and its sessions are not the open project's to list.
+        setWorkspaceState((current) => current.workspace === project ? withUpdatedSession(current, updated) : current);
       } catch (err) {
         failed.push({ id: sessionId, error: errorText(err) });
       }
       onProgress?.(done.length + failed.length);
     }
+    // The tabs are the workbench's, per project: after a switch these ids are not on screen anyway.
+    if (openWorkspace.current !== project) return { done, failed };
     if (patch.archived === true && done.length > 0) {
       closeSessionTabs(done, "archived");
       if (done.includes(selectedSessionId)) resetSessionRuntime();

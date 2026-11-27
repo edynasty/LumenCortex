@@ -30,7 +30,7 @@ function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions
   const refreshCurrent = vi.fn().mockResolvedValue(undefined);
   const resetSessionRuntime = vi.fn();
 
-  const options: Parameters<typeof useSessionMaintenanceActions>[0] = {
+  const options: Omit<Parameters<typeof useSessionMaintenanceActions>[0], "workspace"> = {
     selectedSessionId: "session-1",
     busy: false,
     command: " git status --short ",
@@ -43,7 +43,11 @@ function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions
     resetSessionRuntime,
     ...overrides,
   };
-  const hook = renderHook(() => useSessionMaintenanceActions(options));
+  // The project is a prop: a test switches it mid-call the way App does when another project opens.
+  const hook = renderHook(
+    (props: { workspace: string }) => useSessionMaintenanceActions({ ...options, workspace: props.workspace }),
+    { initialProps: { workspace: "/repo" } },
+  );
   return {
     ...hook,
     spies: {
@@ -143,6 +147,30 @@ describe("useSessionMaintenanceActions", () => {
 
     expect(spies.closeSessionTabs).toHaveBeenCalledWith(["session-2"], "archived");
     expect(spies.resetSessionRuntime).not.toHaveBeenCalled();
+  });
+
+  it("keeps a batch out of the app's sessions when another project opens while it runs", async () => {
+    // DESIGN §3.8 + useSessionsBatch: a switch mid-batch drops the notice, because the Undo belongs to
+    // the project left behind. Its Core answers belong there too: the app's state now holds the new
+    // project, and a session of the old one written into it would be listed and acted on as that one's.
+    const { result, spies } = setup();
+    mocks.updateSessionUI.mockImplementation(async (id: string) => ({ ...session, id, archived: true }));
+    const written = () => {
+      const update = spies.setWorkspaceState.mock.calls.at(-1)![0] as (state: { workspace: string; sessions: unknown[] }) => unknown;
+      return update({ workspace: "/elsewhere", sessions: [] });
+    };
+
+    let answer: { done: string[]; failed: { id: string; error: string }[] } | undefined;
+    await act(async () => {
+      answer = await result.current.updateSessionsUI(["session-1", "session-2"], { archived: true });
+    });
+
+    // Core still has both, so the batch reports them done; the app's state keeps neither.
+    expect(mocks.updateSessionUI).toHaveBeenCalledTimes(2);
+    expect(answer).toEqual({ done: ["session-1", "session-2"], failed: [] });
+    expect(written()).toEqual({ workspace: "/elsewhere", sessions: [] });
+    // The same answers in the batch's own project do reach the app.
+    expect(spies.setWorkspaceState).toHaveBeenCalledTimes(2);
   });
 
   it("puts a patched session older than the live window at its front, and replaces one already in it", async () => {
