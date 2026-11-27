@@ -103,14 +103,31 @@
 
 | ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
 |---|---|---|---|---|---|
-| S4-IR-F01 | P2 | All Tabs 打开期间 Tab 条的上层组件每渲染一次（运行中的对话每收到一条 Core 事件），键盘光标回到第一行，`↩` 激活第一个 Tab | S4 审核者 | `1d69027` | FIXED（审核者红 / 绿）；实现负责人在打包应用里加步骤 `m1-s4/15–18` 执行通过（不代替复核）；待复核 |
-| S4-IR-F02 | P3 | 无前缀查询把"命令"截到 8 个，违反 DESIGN §8.2 | S4 审核者 | `06fbf7a` | FIXED（审核者红 / 绿）；打包应用 `m1-s4/19–20` 通过；待复核 |
+| S4-IR-F01 | P2 | All Tabs 打开期间 Tab 条的上层组件每渲染一次（运行中的对话每收到一条 Core 事件），键盘光标回到第一行，`↩` 激活第一个 Tab | S4 审核者 | `1d69027` | **VERIFIED**（`S5IndependentReview`：在 `8ca750d` 红，31 / 31 绿；[reviews/s5/REVIEW.md](reviews/s5/REVIEW.md) §4）；打包应用 `m1-s4/15–18` 通过 |
+| S4-IR-F02 | P3 | 无前缀查询把"命令"截到 8 个，违反 DESIGN §8.2 | S4 审核者 | `06fbf7a` | **VERIFIED**（`S5IndependentReview`：在 `1d69027` 红，12 / 12 绿）；打包应用 `m1-s4/19–20` 通过 |
 | S4-IR-O01 | P3 | 转到文件的新结果未到时，`↩` 打开旧查询结果里的行 | 设计负责人（需要设计决定） | 决定见 DESIGN §8.2；`f1b8fd5` | FIXED（Vitest 两条红 / 绿）；待复核 |
 | S4-IR-O02 | P3 | 输入法组字中的 `Esc` 关闭对话框、丢掉查询（共用的 `useFocusTrap`） | — | — | DEFERRED：影响所有对话框，须用真实输入法验证（Owner 清单，ACCEPTANCE §4） |
 | S4-IR-O03 | P3 | All Tabs 打开时 `F6` 把焦点移走，弹出层留在屏幕上 | 设计负责人（契约歧义） | 决定见 DESIGN §8.3（弹出层不是覆盖层，焦点离开即关闭）；`38396fa`（`useLightDismiss`，五种弹出层） | FIXED（Vitest 红 / 绿；打包应用 `m1-s4/21–22`）；待复核 |
 | S4-IR-O04–O06 | — | 见报告 | — | — | 不是缺陷 |
 
-四项的复核与 S5 的独立审核一起，是模块 1 独立复核关闭的条件（[IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) §2.1 第 6 项）。
+F01、F02 已复核；O01、O03 的复核与 S5 一起，是模块 1 独立复核关闭的条件（[IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) §2.1 第 6 项）。
+
+#### S5（2026-11-27）
+
+审核者 `S5IndependentReview`（未参与 S5 实现），运行时报告的模型 `local/combo/deepseek-v4.1-flash`；工作树 `wt/desktop-2.0-review-s5`（已移除），分支 `review/desktop-2.0-s5`（`f8db59f` 之上，HEAD `2212060`）。范围：S5 动效（`c852e17..be2a847`）、帧测量、归档运行；报告 [reviews/s5/REVIEW.md](reviews/s5/REVIEW.md)，结论 PASS WITH FIXES。两个提交以 `fba8e77`、`c535260` 拣入本分支。
+
+| ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
+|---|---|---|---|---|---|
+| S5-IR-F01 | P3 | `AC-M-01` 的守卫只读 `transition` / `animation` 简写与第一个时间值：`transition-property` 写尺寸属性、`transition-delay`、第二个时间值都能绕过 | S5 审核者 | `d3ec81e`（本分支 `fba8e77`） | FIXED（审核者红 / 绿；守卫在 `758c403` 上仍报 50 处）；待复核（`S4FixVerification` 范围已追加） |
+| S5-IR-O01 | P3 | 探针 `m1-s5/03` 在 Tab 选中后一帧采样，消息尚未从 Core 取回，"切回不重播"的检查不可能失败 | 实现负责人（探针是 S5 的交付） | 步骤改为等消息画出再采样 | FIXED：撤掉 `a2ed26c` 的探针包上红（`2026-11-27T05-12-21Z-m1-s5-red`，三次 `tabSwitch` 都有 `rise-in`），`f1b8fd5` 探针包上绿（`…05-12-56Z-m1-s5`，5 / 5）；待复核 |
+| S5-IR-O02 | — | `probe.motion` 的"响应"边界比文档晚一帧 | 实现负责人 | 不是缺陷：`rAF` 时间戳是一帧开始处理的时刻，`applied` 后第二个时间戳才是新状态那一帧的结束；UI_PROBE §5.1 写明推理 | 文档澄清 |
+| S5-IR-O03 | P3 | DESIGN §9.3、规格 §6 用的是诊断运行的 21–29 ms，验收运行是 21–41 / p95 28–32 | 实现负责人 | 两处改为验收运行的数字，诊断运行单独注明 | FIXED（文档） |
+| S5-IR-O04 | P3 | "淡入淡出 1–9 → 0–1 个慢帧"没有归档运行 | 实现负责人 | DESIGN §9.1、IMPLEMENTATION §10 注明"一次性诊断，未归档"；结论（去掉整块淡入淡出）由规格 §3.1 本身支持，不依赖这组数字 | FIXED（文档） |
+| S5-IR-O05 | P3 | 规格 §3.9"面板换会话无动效"与实现不符：从未画过的对话首次画出时消息浮入 | 设计负责人 | 决定：两个工作区同一规则（画过即静止，首次画出按"新消息"进入一次），规格 §3.9 修订 | 规格修订，实现不变 |
+| S5-IR-O06 | — | `.tool-list` 自己的 `fade-in` 不受 `.is-settled` 约束 | — | 今天不可达（settled 的组重挂时一定收起）；若以后保留展开状态，补 `.work-group.is-settled .tool-list { animation: none }` | 记录 |
+| S5-IR-O07 | — | 后台期间到达的消息在切回时一起浮入 | 设计负责人 | 决定：保留。它们对这位用户是新的，一次进入正好标出"你离开后新增的部分"；与"重播已看过的历史"不同 | 设计决定 |
+| S5-IR-O08 | — | `.rail-top` 在首次绘制与跨 1180 宽度时也淡入 | — | 无害 | 记录 |
+| S5-IR-O09 | — | 尺寸白名单识别不了注册的自定义属性 | 设计负责人 | 决定：驱动布局的注册自定义属性算尺寸属性。评分 V1 R2 T1 E4 = 34（LOW，P3）；触发条件：出现第三个逐帧驱动布局的注册长度时，把 `--[a-z-]+` 纳入 `LAYOUT`、白名单写明这两个 | DEFERRED（P3） |
 
 ## 模块 3
 
