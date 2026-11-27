@@ -10,7 +10,9 @@ const list = probe.q(".palette .palette-list").getBoundingClientRect();
 const box = row?.getBoundingClientRect();
 const inView = Boolean(box) && box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
 const button = probe.q('.lc-window > .toolbar button[aria-haspopup="dialog"]').getBoundingClientRect();
-const zone = probe.titleRow().drag;
+// Measured at step 18: the open palette covers the title row here, and a zone measured now is empty (it
+// was, until 2026-11-27: the click went to the window's left edge at x 0, which activated it most times).
+const zone = window.__s4.zone;
 return {
   presses: presses.length, active: field.getAttribute("aria-activedescendant"), lastRow: row?.querySelector(".palette-label")?.textContent.trim(), inView,
   native: [

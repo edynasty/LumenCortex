@@ -59,7 +59,9 @@
   background: transparent; color: var(--fg-2); font-size: var(--text-sm); text-align: left;
   transition: background var(--dur-fast) var(--ease-standard);
 }
-.sessions-row:hover { background: var(--state-hover); }
+/* The row whose menu is open keeps the hover tint, as Finder and VS Code mark a context menu's subject:
+   the focus is in the menu, so nothing else on the page says which session the menu is for. */
+.sessions-row:hover, .sessions-row-wrap.is-menu-open .sessions-row { background: var(--state-hover); }
 .sessions-row:focus-visible { outline-offset: -2px; }
 /* The row's "…" sits over its time on hover, like a sidebar thread row; the title never loses width. */
 .sessions-row-wrap { position: relative; }
@@ -118,7 +120,7 @@
   border: none; border-radius: var(--r-md); background: var(--surface-content-solid); box-shadow: var(--shadow-control);
   color: var(--fg-2); text-align: left; transition: background var(--dur-fast) var(--ease-standard);
 }
-.sessions-card:hover { background: var(--surface-control-hover); }
+.sessions-card:hover, .sessions-card-wrap.is-menu-open .sessions-card { background: var(--surface-control-hover); }
 .sessions-card-wrap { position: relative; flex: none; }
 .sessions-card-menu { position: absolute; top: 4px; right: 4px; opacity: 0; background: var(--surface-content-solid); box-shadow: var(--shadow-control); }
 .sessions-card-wrap:hover .sessions-card-menu,

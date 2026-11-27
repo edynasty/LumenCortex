@@ -602,6 +602,32 @@ test.describe("layout at real window widths", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("All Sessions: a right-click opens the session menu at the pointer and keeps its row tinted", async ({ page }) => {
+    await open(page);
+    if (!(await page.locator('.rail .rail-btn[data-page="sessions"]').isVisible())) await page.getByRole("button", { name: /切换侧边栏|Toggle sidebar/ }).click();
+    await page.locator('.rail .rail-btn[data-page="sessions"]').click();
+    const rows = page.locator(".sessions-row");
+    await expect(rows.nth(2)).toBeVisible();
+    const box = (await rows.nth(1).locator(".sessions-title").boundingBox())!;
+    const at = { x: Math.round(box.x + 40), y: Math.round(box.y + box.height / 2) };
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    const placed = (await menu.boundingBox())!;
+    expect(Math.abs(placed.x - at.x), "menu at the pointer (x)").toBeLessThanOrEqual(2);
+    expect(Math.abs(placed.y - at.y), "menu at the pointer (y)").toBeLessThanOrEqual(2);
+    // The pointer moves into the menu, off the row (the menu's rounded corner at the pointer may not take
+    // the hit): only the open menu can tint the row now.
+    await page.mouse.move(placed.x + placed.width / 2, placed.y + placed.height - 8);
+    const background = (index: number) => rows.nth(index).evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect.poll(() => background(1)).not.toBe(await background(2));
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(rows.nth(1)).toBeFocused();
+    await page.mouse.move(4, page.viewportSize()!.height - 4);
+    await expect.poll(() => background(1)).toBe(await background(2));
+  });
+
   test("thread rows span the list and stack one per line, however short their titles", async ({ page }) => {
     await open(page);
     // Titles of a word or two (a first message like "hi") must not shrink a row to its text, or let two

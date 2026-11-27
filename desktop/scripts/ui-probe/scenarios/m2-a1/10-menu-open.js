@@ -13,14 +13,18 @@ const box = menu.getBoundingClientRect();
 const separator = probe.q('[role="menu"] [role="separator"]').getBoundingClientRect();
 const archive = items[2].getBoundingClientRect();
 const marked = probe.q(".sessions-row-wrap.is-menu-open .sessions-row")?.getAttribute("title");
+// The menu's subject is tinted in WebKit too. (Chromium proves the tint comes from the open menu and not
+// from hover: visual-tests/app.spec.ts; here the runner put the cursor back where it was after the press.)
+const tint = (title) => getComputedStyle(probe.qa(".sessions-row").find((el) => el.getAttribute("title") === title)).backgroundColor;
+const tinted = tint("Charlie not started") !== tint("Alpha turn ends");
 const centre = (rect) => ({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });
 return {
-  activate, secondary, labels, marked,
+  activate, secondary, labels, marked, tinted,
   focused: document.activeElement === items[0],
   // At the pointer (the menu flips only when it would leave the window).
   at: { x: Math.round(box.left), y: Math.round(box.top) },
   inside: box.right <= innerWidth && box.bottom <= innerHeight,
   native: [{ action: "click", ...centre(separator) }, { action: "click", ...centre(archive) }],
-  pass: labels.length === 4 && marked === "Charlie not started" && document.activeElement === items[0] &&
+  pass: labels.length === 4 && marked === "Charlie not started" && tinted && document.activeElement === items[0] &&
     box.right <= innerWidth && box.bottom <= innerHeight,
 };

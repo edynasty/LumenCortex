@@ -10,6 +10,8 @@
 .thread-row-wrap.is-menu-open .thread-row-menu { opacity: 1; }
 .thread-row-wrap:hover .thread-row-time,
 .thread-row-wrap.is-menu-open .thread-row-time { visibility: hidden; }
+/* The menu's subject keeps the hover tint (the focus is in the menu); a selected row keeps its own. */
+.thread-row-wrap.is-menu-open .thread-row:not(.is-selected) { background: var(--state-hover); }
 .group-attention .section-label { color: var(--warn); }
 
 /* — Project switcher menu: portaled to the body (ProjectMenu), so the sidebar cannot clip it.
