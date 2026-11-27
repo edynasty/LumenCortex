@@ -267,6 +267,9 @@ describe("SkillsPanel", () => {
     renderPanel();
 
     const editor = await screen.findByLabelText("SKILL.md content");
+    // The field is on screen before the body arrives and stays read-only until then (SkillEditor's
+    // `loading`, aria-busy); under a loaded full run the read can still be pending here (M3-L04).
+    await waitFor(() => expect(editor).not.toHaveAttribute("aria-busy"));
     expect(editor).not.toHaveAttribute("readonly");
     expect(screen.getByText("Overrides global")).toBeInTheDocument();
 
