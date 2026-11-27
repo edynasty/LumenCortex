@@ -190,6 +190,14 @@ describe("delivery checklist conclusions", () => {
     expect(items({ checks: ok(checks([check("go-test", true)], "")) }).checks.source).toBe(labels.deliverySourceChecksNoGit);
   });
 
+  it("names the check results report, not a workspace outside git, before Core answers or when the read fails", () => {
+    // "Outside git" is Core's finding, not a placeholder: a read still in flight or one that failed
+    // must not claim it.
+    expect(items({ checks: { state: "loading" } }).checks.source).toBe(labels.deliverySourceChecksBase);
+    expect(items({ checks: failed("database is locked") }).checks.source).toBe(labels.deliverySourceChecksBase);
+    expect(items({ checks: ok(checks([check("go-test", true)], "")) }).checks.source).toBe(labels.deliverySourceChecksNoGit);
+  });
+
   it("names the open obligations and treats unreadable evidence as unknown", () => {
     const open = items({ task: ok(task({ obligations: ["checks", "pending_application"] })) }).obligations;
     expect(open).toMatchObject({ conclusion: "unmet", text: "Open obligations: 2" });

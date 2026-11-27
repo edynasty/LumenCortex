@@ -68,6 +68,7 @@ export type DeliveryLabels = CheckStateLabels &
     | "deliverySourceHandoff"
     | "deliverySourceChecks"
     | "deliverySourceChecksNoGit"
+    | "deliverySourceChecksBase"
     | "deliverySourceTask"
     | "handoffSourceDirty"
     | "handoffTargetDirty"
@@ -187,7 +188,7 @@ function handoff(sources: DeliverySources, labels: DeliveryLabels, present: (err
 }
 
 function checks(sources: DeliverySources, labels: DeliveryLabels, present: (error: string) => string): DeliveryItem {
-  return item("checks", labels.deliveryChecks, labels.deliverySourceChecksNoGit, sources.checks, labels, present, (info) => {
+  return item("checks", labels.deliveryChecks, labels.deliverySourceChecksBase, sources.checks, labels, present, (info) => {
     const all = info.checks ?? [];
     const required = all.filter((check) => check.spec.required);
     const optional = all.length - required.length;
