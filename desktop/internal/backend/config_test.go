@@ -57,7 +57,11 @@ func waitStatus(t *testing.T, r *Runtime, sessionID, want string) Session {
 		time.Sleep(15 * time.Millisecond)
 	}
 	current, _ := r.GetSession(context.Background(), sessionID)
-	t.Fatalf("session %s status=%q, want %q", sessionID, current.Status, want)
+	detail := ""
+	if len(current.Error) > 0 {
+		detail = fmt.Sprintf(" error=%s", strings.TrimSpace(string(current.Error)))
+	}
+	t.Fatalf("session %s status=%q%s, want %q", sessionID, current.Status, detail, want)
 	return Session{}
 }
 
@@ -230,8 +234,10 @@ const unmanagedFileFmt = `{
   "model": "test/a",
   "failover": %s,
   "agents": {"explore": {"models": [{"model": "test/a"}]}},
-  "effort": {"default": "medium", "escalation": {"sameFailure": 2, "noProgressSteps": 3, "max": "high"}},
+  "effort": {"default": "medium"},
   "concurrency": {"maxAgents": 7, "maxChildrenPerParent": 5},
+  "lsp": {"idleTimeoutSeconds": 120},
+  "execution": {"shellTimeoutSeconds": 30},
   "checks": {"go-test": {"kind": "test", "command": "go test ./...", "timeoutSeconds": 60, "required": true}},
   "trustedWorkspaces": ["/trusted/one"],
   "providers": {
@@ -771,8 +777,18 @@ func TestOpenWorkspaceRefusesNewerSchemaWithCoreSentinel(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// The state lives outside the workspace (ADR-0016), so ask Core where its database is rather than
+	// assuming the legacy in-workspace path.
+	probe, err := lcx.Open(lcx.Options{Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(probe.StateInfo().Path, "lumencortex.db")
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
 	// PRAGMA user_version lives at byte 60 of the SQLite header.
-	db, err := os.OpenFile(filepath.Join(workspace, ".lumencortex", "lumencortex.db"), os.O_RDWR, 0)
+	db, err := os.OpenFile(dbPath, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,7 +819,7 @@ func TestBridgeResultsCarryNoCredentialsAcrossARun(t *testing.T) {
 	defer server.Close()
 	writeFile(t, configPath, fmt.Sprintf(`{"model": "test/a", "providers": {"test": {
   "settings": {"baseURL": %q, "apiKey": "{env:LCX_RUN_KEY}", "headers": {"X-Title": "SENTINEL_HEADER_VALUE"}},
-  "models": {"a": {"limit": {"context": 4000, "output": 500}}}}}}`, server.URL+"/v1"))
+  "models": {"a": {"limit": {"context": 32768, "output": 4096}}}}}}`, server.URL+"/v1"))
 	r := openRuntime(t, canonicalDir(t))
 	ctx := context.Background()
 	session, err := r.CreateSession(ctx, "credential isolation")

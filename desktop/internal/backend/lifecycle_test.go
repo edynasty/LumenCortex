@@ -65,7 +65,7 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 		n := len(requests)
 		mu.Unlock()
 		if n == 1 {
-			replyToolCall(w, "sleep-1", "shell", `{"command":"echo ready && exec sleep 5"}`)
+			replyToolCall(w, "sleep-1", "bash", `{"command":"echo ready && exec sleep 5"}`)
 			return
 		}
 		replyText(w, "resumed")

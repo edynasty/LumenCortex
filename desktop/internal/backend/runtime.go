@@ -73,7 +73,8 @@ type AgentConfig struct {
 	// agent, or pins "agent" on a session that has none. Switching agent re-pins the model to the
 	// agent's first model unless ModelRef names one in the same Start. The agent's instructions and
 	// ceilings are Core's: the frontend names an agent, it never sends their text.
-	Agent string `json:"agent,omitempty"`
+	Agent string                 `json:"agent,omitempty"`
+	Debug *lcx.AgentDebugOptions `json:"debug,omitempty"`
 }
 
 type WorkspaceState struct {
@@ -118,7 +119,15 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if err != nil {
 		return WorkspaceState{}, err
 	}
-	next, err := lcx.Open(lcx.Options{Workspace: abs, ProviderFactory: r.providerFactory})
+	debug, err := debugOptions()
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	execution, err := EvalOptions()
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	next, err := lcx.Open(lcx.Options{Workspace: abs, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug})
 	if err != nil {
 		return WorkspaceState{}, err
 	}
@@ -434,6 +443,7 @@ func agentOptionsFor(cfg AgentConfig, toolDenylist []string, input string) lcx.A
 		MaxTokens:           cfg.MaxTokens,
 		Temperature:         cfg.Temperature,
 		Delegation:          strings.TrimSpace(cfg.Delegation),
+		Debug:               cfg.Debug,
 		// Every Desktop thread is a conversation (ADR-0006 D3): an answer ends the turn, and the thread's
 		// resolution, not the run status, says whether the task is done.
 		Interactive: true,

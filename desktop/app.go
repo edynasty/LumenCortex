@@ -14,6 +14,11 @@ type App struct {
 	eventMu    sync.Mutex
 	stopEvents func()
 
+	// hubMu guards the window's one Hub event stream (app_hub.go). The inspector shows one root at a
+	// time, so a new subscription replaces the previous one.
+	hubMu         sync.Mutex
+	stopHubEvents func()
+
 	// terminals owns every pty of this window (terminal.go); shutdown and a workspace change
 	// close them all.
 	terminals *terminalManager
@@ -43,6 +48,7 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(context.Context) {
 	a.stopEventForwarder()
+	a.stopHubStream()
 	if a.terminals != nil {
 		a.terminals.CloseAll()
 	}

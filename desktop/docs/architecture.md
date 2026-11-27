@@ -233,3 +233,88 @@ reach a run instead of implying their text is always in the prompt.
 
 Wails APIs: `GetSkills`, `GetSkillContent`, `SaveSkill`, `DeleteSkill`, `SetSkillEnabled`
 (`internal/backend/skills.go`), with typed bridge methods in `frontend/src/lib/bridge.ts`.
+
+## Execution Notebook
+
+The session's Notebook view is an executable, multi-language document over Core's
+existing versioned notebook store. `app_notebooks.go` and
+`internal/backend/execution_notebooks.go` are thin typed adapters;
+`frontend/src/components/notebook/` renders and edits Core's nbformat4.5 document.
+Execution is disabled by default. `LCX_EVAL_ENABLED=1` is an explicit host opt-in;
+interpreter paths alone never enable execution. Python and JavaScript paths use
+`LCX_EVAL_PYTHON` / `LCX_EVAL_JAVASCRIPT`. Linux additionally requires the existing
+independent-UID broker via absolute `LCX_EVAL_BROKER_SOCKET` and a one-use
+`LCX_EVAL_BROKER_GRANT`. Missing/invalid admission refuses workspace startup; a
+broker failure never falls back in-process. No dependency or broker is installed
+by Desktop. Grant values are not returned in UI configuration. Notebook documents
+remain accessible with execution off. macOS uses its existing Seatbelt/monitored
+resource boundary and does not claim Linux hard memory enforcement.
+
+Save uses compare-and-set versions. Running a dirty cell waits for its in-flight
+save; a failed save prevents execution. Run-all stops at the first failed cell.
+Replay explicitly closes kernels and clears recorded execution; ordinary opening,
+importing or reconnecting restores results without running code. Cancel/Reset/Close
+are Core lifecycle calls. Images render once with their artifact metadata; HTML
+output is inert. Persisted artifacts remain readable after kernel/process restart.
+UI-originated cells receive no agent Tool Callback authority.
+
+Same-document event refreshes preserve unsaved text, including newer text typed
+while an earlier save is in flight. Rich output extensions use standard
+`metadata.lc`; large displays carry one durable reference instead of a truncated
+inline duplicate. Export includes nbformat-required empty fields and null counts.
+
+Kernel selection uses the newest live kernel's creation time, not the greatest
+generation of a stopped kernel. Runs wait for Reset/Close to finish even when
+invoked by keyboard; a save in flight does not swallow a Run click. Core owns the
+single active run per notebook. Failed artifact previews stop after three attempts
+and require explicit retry; visible previews are not evicted and refetched in a loop.
+Agent working-notebook tools cannot read or modify execution notebooks or outputs.
+
+Desktop pins Core `v0.1.4` without a `replace`, but this branch uses Core APIs
+not present in `v0.1.4` and builds only through `scripts/with-local-core.sh`,
+which temporarily uses the unreleased Core checkout and restores `go.mod` and
+`go.sum`. Publication requires a published Core SemVer and an updated pin.
+
+
+## Agent execution control
+
+The Inspector embeds run-owned safe-boundary debugger controls. The typed bridge
+forwards Session ID, Run ID and Revision to Core; the frontend never decides
+whether a step is authorized. Model/tool/turn stepping does not suspend Shell or
+replay a completed tool. Breakpoint conditions are exact metadata matches, not
+code. Once breakpoints disable when hit. Snapshots are bounded and refreshed at
+500 ms; failed reads stop polling until explicit refresh. New runs invalidate old
+controls. Agent startup accepts optional `debug.pauseOnStart` and breakpoints.
+Program debugging through DAP is a separate capability.
+
+## Program debugging
+
+The existing Runtime Inspector embeds `ProgramDebugPanel`. Host-owned `LCX_DEBUG_CONFIG`
+names a bounded JSON `runtime.DebugOptions` file by absolute path; repository files
+are never auto-discovered as executable adapter configuration. Per-session grants
+enable debug, owned-target attach and side-effect evaluation separately. Core owns
+the process, controller epoch, permissions and lifetime. The typed Wails bridge
+exposes state, grants, start/attach, controls, breakpoints and bounded inspection.
+The panel invalidates frame/value state before execution and on session/control
+changes. Adapter paths/environment and raw DAP messages are not UI inputs.
+
+
+## Context and resource inspection
+
+`GetContextGraph` forwards Core's bounded provenance-checked view without writing facts.
+The Inspector displays up to eight Attention items and pages source relationships in
+groups of 24. `record_checked` means record identity checked, not semantic truth.
+Failed refreshes clear old content; session changes cancel presentation of late results.
+
+`ExecutionResources` combines existing Core kernel, health, manifest, session budget,
+and result APIs. Limits use the individual kernel's budget, not the manifest's default.
+Latest-cell usage is displayed only for the current generation; Reset cannot carry
+old usage into the new kernel generation. Zero/unavailable memory peak is unknown.
+Per-file disk limits and aggregate monitored disk usage are explicitly distinguished.
+The same `ResourceInspector` is reachable from Inspector and Execution Notebook.
+Both views use typed Wails bridge methods; no frontend execution owner is introduced.
+
+Browser integration evidence: workspace `raw/context-real-ui.json` and corresponding
+dark/light captures at 1440/1180/820/560 px, using real Desktop/Core/Python/Node through
+a temporary localhost transport. It is not a native Wails receipt. The temporary host
+and frontend entry were removed after smoke; no external model requests were made.

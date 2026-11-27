@@ -1,0 +1,225 @@
+package main
+
+// These tests drive the Wails-bound App methods, not the backend beneath them: the binding chooses the
+// context a call runs under, and a context the binding cancels on return must not end work Core is meant
+// to keep running (DFR-01, DFR-02). They use the real Engine, a scripted provider (no model request leaves
+// the process) and the host's python3.
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+// isolatedApp gives the App a private HOME and global catalog plus env, opens a workspace in a temporary
+// directory, and stands in for Wails' OnStartup context, which is never cancelled before shutdown.
+func isolatedApp(t *testing.T, catalog string, env map[string]string) *App {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"HOME": home, "USERPROFILE": home,
+		"XDG_CONFIG_HOME": filepath.Join(home, "xdg"), "XDG_CACHE_HOME": filepath.Join(home, "cache"),
+	} {
+		t.Setenv(key, value)
+	}
+	for _, name := range []string{"LCX_MODEL", "LCX_ENDPOINT", "LCX_BASE_URL", "LCX_API_KEY", "LCX_REASONING_FORMAT",
+		"LCX_DEBUG_CONFIG", "LCX_EVAL_ENABLED", "LCX_EVAL_PYTHON", "LCX_EVAL_JAVASCRIPT"} {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	path := filepath.Join(home, "xdg", "lumencortex", "lumencortex.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(catalog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp()
+	app.ctx = context.Background()
+	t.Cleanup(func() { _ = app.backend.Close() })
+	if _, err := app.backend.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	return app
+}
+
+func replyStream(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":%q},\"finish_reason\":null}]}\n\n", text)
+	fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\n")
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+func appActive(t *testing.T, app *App) bool {
+	t.Helper()
+	state, err := app.GetState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(state.ActiveRuns) > 0
+}
+
+// TestControlHubRetryRunOutlivesTheCall drives the Hub panel's Retry: App.ControlHub returns, and the run
+// it started still reaches the provider and completes.
+func TestControlHubRetryRunOutlivesTheCall(t *testing.T) {
+	var requests, cancelled atomic.Int32
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.ReadAll(req.Body)
+		requests.Add(1)
+		select {
+		case <-release:
+			replyStream(w, "done")
+		case <-req.Context().Done():
+			cancelled.Add(1)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(releaseAll)
+	app := isolatedApp(t, fmt.Sprintf(`{"model": "test/a", "providers": {"test": {"name": "Test", "settings": {"baseURL": %q}, "models": {"a": {"name": "Model A", "modelID": "upstream-a", "limit": {"context": 65536, "output": 8192}}}}}}`, server.URL+"/v1"), nil)
+
+	session, err := app.CreateSession("hub retry through the binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartAgent(session.ID, backend.AgentConfig{
+		Policy: "workspace", MaxSteps: 4, Debug: &lcx.AgentDebugOptions{PauseOnStart: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var paused backend.HubAgent
+	waitFor(t, "the run to pause", func() bool {
+		view, err := app.GetHubView(session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, agent := range view.Agents {
+			if agent.SessionID == session.ID && agent.State == lcx.HubStatePaused {
+				paused = agent
+				return true
+			}
+		}
+		return false
+	})
+	if outcome, err := app.ControlHub(backend.HubCommand{
+		SessionID: session.ID, CommandID: "app-cancel", ExpectedRevision: paused.Revision, Verb: lcx.HubVerbCancel,
+	}); err != nil || outcome.Status != lcx.HubAccepted {
+		t.Fatalf("cancel %+v %v", outcome, err)
+	}
+	waitFor(t, "the cancelled run to stop", func() bool { return !appActive(t, app) })
+
+	outcome, err := app.ControlHub(backend.HubCommand{SessionID: session.ID, CommandID: "app-retry", Verb: lcx.HubVerbRetry})
+	if err != nil || outcome.Status != lcx.HubAccepted {
+		t.Fatalf("retry %+v %v", outcome, err)
+	}
+	waitFor(t, "the retried run to reach the provider or stop", func() bool {
+		return requests.Load() > 0 || !appActive(t, app)
+	})
+	if requests.Load() == 0 || cancelled.Load() != 0 {
+		current, _ := app.GetSession(session.ID)
+		t.Fatalf("the run Retry started ended with App.ControlHub: requests=%d cancelled=%d status=%q",
+			requests.Load(), cancelled.Load(), current.Status)
+	}
+	releaseAll()
+	waitFor(t, "the retried run to finish", func() bool { return !appActive(t, app) })
+	if current, err := app.GetSession(session.ID); err != nil || current.Status != "completed" {
+		t.Fatalf("the retried run ended %q (%v), want completed", current.Status, err)
+	}
+}
+
+// evalApp opens an App with Core execution explicitly enabled for the host's python3 and creates a
+// Python kernel. A host without python3 skips: the point is the real kernel path.
+func evalApp(t *testing.T) (*App, string, backend.EvalKernel) {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 for the eval kernel")
+	}
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`,
+		map[string]string{"LCX_EVAL_ENABLED": "1", "LCX_EVAL_PYTHON": python})
+	session, err := app.CreateSession("kernel console through the binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernel, err := app.CreateEvalKernel(session.ID, "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, session.ID, kernel
+}
+
+// TestKernelConsoleCellIsBoundedByCoreNotTheCall runs a cell longer than the binding's 10s inspection
+// timeout and well inside the kernel's wall budget: it completes and the kernel keeps its state.
+func TestKernelConsoleCellIsBoundedByCoreNotTheCall(t *testing.T) {
+	app, sessionID, kernel := evalApp(t)
+	if kernel.Budget.WallSeconds < 30 {
+		t.Fatalf("kernel wall budget %vs leaves no room for the cell", kernel.Budget.WallSeconds)
+	}
+	if _, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "x = 41", nil); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(11)\nx += 1\nprint(x)", nil)
+	if err != nil || result.Status != "completed" || result.Lost || strings.TrimSpace(result.Stdout) != "42" {
+		t.Fatalf("an 11s cell inside a %vs wall budget ended after %s: err=%v status=%q state=%q error=%q stdout=%q",
+			kernel.Budget.WallSeconds, time.Since(started).Round(time.Millisecond), err, result.Status, result.StateStatus, result.Error, result.Stdout)
+	}
+}
+
+// TestKernelConsoleCellStopsAtShutdown keeps the app-close contract: a cell running through the binding is
+// stopped when the app shuts down, not left to its wall budget.
+func TestKernelConsoleCellStopsAtShutdown(t *testing.T) {
+	app, sessionID, kernel := evalApp(t)
+	type outcome struct {
+		result backend.EvalKernelResult
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := app.ExecuteEvalKernel(sessionID, kernel.ID, "import time\ntime.sleep(90)", nil)
+		done <- outcome{result, err}
+	}()
+	waitFor(t, "the cell to run", func() bool {
+		kernels, err := app.EvalKernels(sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range kernels {
+			if item.ID == kernel.ID && item.ActiveRequestID != "" {
+				return true
+			}
+		}
+		return false
+	})
+	stopped := time.Now()
+	app.shutdown(context.Background())
+	select {
+	case got := <-done:
+		if got.err == nil && got.result.Status == "completed" {
+			t.Fatalf("the cell completed through a shutdown: %+v", got.result)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the cell was still running %s after shutdown", time.Since(stopped).Round(time.Second))
+	}
+}

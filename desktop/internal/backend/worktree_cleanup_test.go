@@ -260,11 +260,9 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 	})
 }
 
-// A worktree session spawns a read-only subagent, which borrows the worktree. While
-// the parent runs: runHeld. After the parent ends while the child still runs: the
-// child's lease makes the owner's removal busy, and deletion lists the child as a
-// running dependent. The borrower can never discard. Once the child ends, deleting
-// the parent deletes the finished child with it.
+// A worktree session spawns a read-only borrower. Parent completion cancels that
+// owned invocation; explicitly resuming the child through the host gives it its
+// own lifetime. Its lease then blocks owner removal until the child ends.
 func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	parentWaiting := make(chan struct{})
 	releaseParent := make(chan struct{})
@@ -325,6 +323,12 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 		t.Fatalf("subagent tree=%+v err=%v", tree, err)
 	}
 	child := tree[0].SessionID
+	if r.isActive(t, child) {
+		t.Fatal("owned child survived parent completion")
+	}
+	if _, err := r.StartAgent(ctx, child, AgentConfig{MaxSteps: 4}); err != nil {
+		t.Fatal(err)
+	}
 	childRuntime, err := r.InspectSessionWorktree(ctx, child)
 	if err != nil || childRuntime.Role != lcx.WorktreeBorrower || childRuntime.Owner != parent.ID || childRuntime.Path != identity.Path {
 		t.Fatalf("child inspection=%+v err=%v", childRuntime, err)

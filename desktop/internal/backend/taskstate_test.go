@@ -38,7 +38,7 @@ func startGatedRun(t *testing.T) *gatedRun {
 		n := len(g.requests)
 		g.mu.Unlock()
 		if n == 1 {
-			replyToolCall(w, "wait-1", "shell", `{"command":"echo ready; while [ ! -f go ]; do sleep 0.05; done"}`)
+			replyToolCall(w, "wait-1", "bash", `{"command":"echo ready; while [ ! -f go ]; do sleep 0.05; done"}`)
 			return
 		}
 		replyText(w, "done")

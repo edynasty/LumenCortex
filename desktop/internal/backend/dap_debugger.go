@@ -1,0 +1,362 @@
+package backend
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+type ProgramDebugSnapshot = lcx.DebugSnapshot
+type ProgramDebugStart = lcx.DebugStartOptions
+type ProgramDebugControl = lcx.DebugControl
+type ProgramDebugGrant = lcx.DebugGrant
+type ProgramDebugBreakpoint = lcx.DebugBreakpoint
+type ProgramDebugSession = lcx.DebugSnapshot
+type ProgramDebugStopInfo = lcx.DebugStopInfo
+type ProgramDebugWait = lcx.DebugWaitOptions
+
+// ProgramDebugAdapter is one adapter with the discovery status the host probe reported. An adapter
+// that is not available carries the reason here, so the UI can explain the gap before a Start is
+// attempted instead of surfacing a failed launch.
+type ProgramDebugAdapter struct {
+	ID        string `json:"id"`
+	Language  string `json:"language"`
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Preset    bool   `json:"preset,omitempty"`
+}
+
+type ProgramDebugState struct {
+	Adapters []ProgramDebugAdapter `json:"adapters"`
+	Sessions []lcx.DebugSnapshot   `json:"sessions"`
+	Grant    lcx.DebugGrant        `json:"grant"`
+}
+
+// ProgramDebugStop is the result of a control call that waited for a stop: the session snapshot and
+// the StopInfo of the stop it observed (reason, frames, exception) or of the wait's end
+// ("pending" for an async call, "timeout" when no stop arrived in time, "lost" for a dead adapter).
+type ProgramDebugStop struct {
+	Session lcx.DebugSnapshot `json:"session"`
+	Stop    lcx.DebugStopInfo `json:"stop"`
+}
+
+// ProgramDebugBreakpointState is one breakpoint as the adapter answered it. Verified is the
+// adapter's fact, never an echo of the request: an unverified line is shown as unverified.
+type ProgramDebugBreakpointState struct {
+	Line     int    `json:"line"`
+	Verified bool   `json:"verified"`
+	Message  string `json:"message,omitempty"`
+	Source   string `json:"source,omitempty"`
+}
+
+type ProgramDebugBreakpointResult struct {
+	Path             string                        `json:"path"`
+	Breakpoints      []ProgramDebugBreakpointState `json:"breakpoints"`
+	ExceptionFilters []string                      `json:"exceptionFilters"`
+}
+
+// ProgramDebugExceptionResult reports the exception filters the adapter advertises and the ones now
+// selected. A filter the adapter does not support is refused by Core, not silently accepted.
+type ProgramDebugExceptionResult struct {
+	Selected  []string `json:"selected"`
+	Supported []string `json:"supported"`
+}
+
+// ProgramDebugEvaluation is one expression result. NotGranted is Core's distinct refusal of a
+// side-effecting expression: the session is still usable and debugging did not fail.
+type ProgramDebugEvaluation struct {
+	Expression string `json:"expression"`
+	Value      string `json:"value"`
+	NotGranted bool   `json:"notGranted,omitempty"`
+	Stale      bool   `json:"stale,omitempty"`
+}
+
+// ProgramDebugStopResult reports the cleanup Core actually ran when a session stopped:
+// "disconnect" (the adapter asked the debuggee to exit), "detach" (left it running) or "kill".
+type ProgramDebugStopResult struct {
+	Session lcx.DebugSnapshot `json:"session"`
+	Cleanup string            `json:"cleanup"`
+}
+
+// ProgramDebugInspection is one bounded stack/scope/variables read. Stale reports that the reference
+// was minted at an earlier stop; the caller must refresh threads/stack instead of reading an empty
+// list as a fact.
+type ProgramDebugInspection struct {
+	lcx.DebugInspection
+	Stale bool `json:"stale,omitempty"`
+}
+
+// staleReferenceMarker is Core's stale-reference text. Core keeps the sentinel inside its debugger
+// package, so the adapter matches the documented message; a mismatch degrades to a plain error.
+const staleReferenceMarker = "debug reference is from an earlier stop"
+
+// Configuration is a host-selected file, never a repository auto-discovery or a
+// model tool input. Unconfigured hosts expose no adapters and launch nothing.
+func debugOptions() (*lcx.DebugOptions, error) {
+	path := os.Getenv("LCX_DEBUG_CONFIG")
+	if path == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("LCX_DEBUG_CONFIG must be absolute")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 65537))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 65536 {
+		return nil, errors.New("debug configuration exceeds 64 KiB")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var options lcx.DebugOptions
+	if err = decoder.Decode(&options); err != nil {
+		return nil, err
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("trailing debug configuration data")
+	}
+	return &options, nil
+}
+
+// ProgramDebugState reads the adapters (always, so an unavailable host explains itself), the grant
+// and — only when the grant is on — the sessions. A lost adapter keeps its session row with state
+// "lost" so the UI shows what died instead of an empty list.
+func (r *Runtime) ProgramDebugState(ctx context.Context, id string) (ProgramDebugState, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugState{}, err
+	}
+	grant, err := e.DebugGrant(ctx, id)
+	if err != nil {
+		return ProgramDebugState{}, err
+	}
+	state := ProgramDebugState{Adapters: debugAdapters(e), Grant: grant, Sessions: []lcx.DebugSnapshot{}}
+	if grant.Enabled {
+		state.Sessions, err = e.DebugSessions(ctx, id)
+	}
+	return state, err
+}
+
+func debugAdapters(e *lcx.Engine) []ProgramDebugAdapter {
+	adapters := e.DebugAdapters()
+	out := make([]ProgramDebugAdapter, 0, len(adapters))
+	for _, adapter := range adapters {
+		out = append(out, ProgramDebugAdapter{
+			ID: adapter.ID, Language: adapter.Language, Available: adapter.Available,
+			Version: adapter.Version, Reason: adapter.Reason, Preset: adapter.Preset,
+		})
+	}
+	return out
+}
+
+func (r *Runtime) ProgramDebugGrant(ctx context.Context, id string, g ProgramDebugGrant) error {
+	e, err := r.currentEngine()
+	if err != nil {
+		return err
+	}
+	return e.SetDebugGrant(ctx, id, g)
+}
+func (r *Runtime) ProgramDebugStart(ctx context.Context, o ProgramDebugStart) (ProgramDebugSnapshot, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugSnapshot{}, err
+	}
+	return e.DebugStart(ctx, o)
+}
+func (r *Runtime) ProgramDebugAttach(ctx context.Context, c ProgramDebugControl) (ProgramDebugSnapshot, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugSnapshot{}, err
+	}
+	return e.DebugAttach(ctx, c)
+}
+func (r *Runtime) ProgramDebugCommand(ctx context.Context, c ProgramDebugControl) (ProgramDebugSnapshot, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugSnapshot{}, err
+	}
+	return e.DebugCommand(ctx, c)
+}
+
+// ProgramDebugControlWait resumes, steps or pauses and waits for the resulting stop, so the UI shows
+// the stop's reason and frames from one call. An async wait returns StopInfo.Reason "pending"; a wait
+// that expires returns "timeout" with the session still running; both are states the UI reports
+// instead of treating as errors.
+func (r *Runtime) ProgramDebugControlWait(ctx context.Context, c ProgramDebugControl, w ProgramDebugWait) (ProgramDebugStop, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugStop{}, err
+	}
+	if strings.TrimSpace(c.Action) == "stop" {
+		// A stop is a disconnect. Its cleanup method is reported through ProgramDebugStop, which
+		// returns the same snapshot Core produced.
+		session, _, err := e.DebugDisconnect(ctx, c, true)
+		if err != nil {
+			return ProgramDebugStop{}, err
+		}
+		return ProgramDebugStop{Session: session, Stop: lcx.DebugStopInfo{Reason: "terminated", State: session.State, StopEpoch: session.StopEpoch}}, nil
+	}
+	session, stop, err := e.DebugControlAndWait(ctx, c, w)
+	if err != nil {
+		return ProgramDebugStop{}, err
+	}
+	return ProgramDebugStop{Session: session, Stop: stop}, nil
+}
+
+// ProgramDebugStop stops the session and reports the cleanup method Core ran.
+func (r *Runtime) ProgramDebugStop(ctx context.Context, c ProgramDebugControl, terminateDebuggee bool) (ProgramDebugStopResult, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugStopResult{}, err
+	}
+	session, cleanup, err := e.DebugDisconnect(ctx, c, terminateDebuggee)
+	if err != nil {
+		return ProgramDebugStopResult{}, err
+	}
+	return ProgramDebugStopResult{Session: session, Cleanup: cleanup}, nil
+}
+
+func (r *Runtime) ProgramDebugTakeover(ctx context.Context, c ProgramDebugControl, owner string) (ProgramDebugSnapshot, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugSnapshot{}, err
+	}
+	return e.DebugTakeover(ctx, c, owner)
+}
+
+// ProgramDebugBreakpoints sets one source's breakpoints and returns the adapter's verification:
+// each line's verified flag, the resolved line and the adapter's message, plus the exception filters
+// the adapter advertises.
+func (r *Runtime) ProgramDebugBreakpoints(ctx context.Context, c ProgramDebugControl, path string, points []ProgramDebugBreakpoint) (ProgramDebugBreakpointResult, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugBreakpointResult{}, err
+	}
+	raw, err := e.DebugSetBreakpoints(ctx, c, path, points)
+	if err != nil {
+		return ProgramDebugBreakpointResult{}, err
+	}
+	result := ProgramDebugBreakpointResult{Path: path, Breakpoints: []ProgramDebugBreakpointState{}, ExceptionFilters: []string{}}
+	if len(raw) == 0 {
+		return result, nil
+	}
+	var body struct {
+		Breakpoints []struct {
+			Line     int    `json:"line"`
+			Verified *bool  `json:"verified"`
+			Message  string `json:"message"`
+			Source   struct {
+				Path string `json:"path"`
+			} `json:"source"`
+		} `json:"breakpoints"`
+		ExceptionFilters []string `json:"exceptionFilters"`
+	}
+	if err = json.Unmarshal(raw, &body); err != nil {
+		return ProgramDebugBreakpointResult{}, err
+	}
+	for _, point := range body.Breakpoints {
+		verified := false
+		if point.Verified != nil {
+			verified = *point.Verified
+		}
+		result.Breakpoints = append(result.Breakpoints, ProgramDebugBreakpointState{
+			Line: point.Line, Verified: verified, Message: point.Message, Source: point.Source.Path,
+		})
+	}
+	if body.ExceptionFilters != nil {
+		result.ExceptionFilters = body.ExceptionFilters
+	}
+	return result, nil
+}
+
+// ProgramDebugExceptionFilters replaces the session's exception breakpoint filters.
+func (r *Runtime) ProgramDebugExceptionFilters(ctx context.Context, c ProgramDebugControl, filters []string) (ProgramDebugExceptionResult, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugExceptionResult{}, err
+	}
+	raw, err := e.DebugSetExceptionBreakpoints(ctx, c, filters)
+	if err != nil {
+		return ProgramDebugExceptionResult{}, err
+	}
+	result := ProgramDebugExceptionResult{Selected: filters, Supported: []string{}}
+	if len(raw) == 0 {
+		return result, nil
+	}
+	var body struct {
+		Filters   []string `json:"filters"`
+		Supported []string `json:"supported"`
+	}
+	if err = json.Unmarshal(raw, &body); err != nil {
+		return ProgramDebugExceptionResult{}, err
+	}
+	if body.Filters != nil {
+		result.Selected = body.Filters
+	}
+	if body.Supported != nil {
+		result.Supported = body.Supported
+	}
+	return result, nil
+}
+
+// ProgramDebugView reads one bounded inspection. A stale reference comes back as Stale rather than
+// as an error, because the UI must refresh the stack instead of showing an empty variable list.
+func (r *Runtime) ProgramDebugView(ctx context.Context, c ProgramDebugControl, kind string, reference, start, count int) (ProgramDebugInspection, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugInspection{}, err
+	}
+	view, err := e.DebugView(ctx, c, kind, reference, start, count)
+	if err != nil {
+		if isStaleReference(err) {
+			return ProgramDebugInspection{Stale: true}, nil
+		}
+		return ProgramDebugInspection{}, err
+	}
+	return ProgramDebugInspection{DebugInspection: view}, nil
+}
+
+// ProgramDebugEvaluate evaluates one expression in a frame. A not-granted refusal is a distinct
+// state, not a debugging failure; the message the UI shows must not read as "debugging stopped".
+func (r *Runtime) ProgramDebugEvaluate(ctx context.Context, c ProgramDebugControl, frame int, expression string, sideEffects bool) (ProgramDebugEvaluation, error) {
+	e, err := r.currentEngine()
+	if err != nil {
+		return ProgramDebugEvaluation{}, err
+	}
+	raw, err := e.DebugEvaluate(ctx, c, frame, expression, sideEffects)
+	if err != nil {
+		if errors.Is(err, lcx.ErrEvaluateNotGranted) {
+			return ProgramDebugEvaluation{Expression: expression, NotGranted: true}, nil
+		}
+		if isStaleReference(err) {
+			return ProgramDebugEvaluation{Expression: expression, Stale: true}, nil
+		}
+		return ProgramDebugEvaluation{}, err
+	}
+	var result struct {
+		Result string `json:"result"`
+	}
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return ProgramDebugEvaluation{}, err
+	}
+	return ProgramDebugEvaluation{Expression: expression, Value: result.Result}, nil
+}
+
+func isStaleReference(err error) bool {
+	return err != nil && strings.Contains(err.Error(), staleReferenceMarker)
+}
