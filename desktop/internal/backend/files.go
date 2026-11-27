@@ -74,7 +74,12 @@ func (r *Runtime) SessionCheckoutRoot(ctx context.Context, sessionID string) (st
 	if err != nil {
 		return "", err
 	}
-	if identity.Kind == RuntimeWorktree && identity.Path != "" {
+	if identity.Kind == RuntimeWorktree {
+		// Core writes the path with the worktree. Without one there is no directory Core names, and the
+		// project root is not it: a shell or a reveal there would act on another checkout (I3T-IR-O02).
+		if identity.Path == "" {
+			return "", fmt.Errorf("session %s works in a worktree with no recorded path", sessionID)
+		}
 		return identity.Path, nil
 	}
 	workspace := r.WorkspacePath()

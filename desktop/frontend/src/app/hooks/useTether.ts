@@ -31,14 +31,12 @@ export function checkoutOf(sessionId: string, runtime: SessionRuntime): Checkout
 export type TetherResolution = {
   /** Why the intent's checkout could not be read; "" when the checkout in front is the intent's. */
   error: string;
-  resolving: boolean;
   /** Reads the intent again (the Explorer's Retry). */
   retry: () => void;
 };
 
 export function useTether(workspace: string, intent: string): TetherResolution {
   const [error, setError] = useState("");
-  const [resolving, setResolving] = useState(false);
   // An answer for an earlier intent or project, or older than the newest request, is dropped.
   const latest = useRef(0);
 
@@ -48,11 +46,9 @@ export function useTether(workspace: string, intent: string): TetherResolution {
     const wanted = tetherIntent(workbench.getState().ide.tether);
     if (wanted === "") {
       setError("");
-      setResolving(false);
       workbench.dispatch({ type: "ideCheckout", checkout: PROJECT_CHECKOUT });
       return;
     }
-    setResolving(true);
     try {
       const runtime = await bridge.sessionRuntime(wanted);
       if (request !== latest.current) return;
@@ -61,8 +57,6 @@ export function useTether(workspace: string, intent: string): TetherResolution {
     } catch (err) {
       if (request !== latest.current) return;
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (request === latest.current) setResolving(false);
     }
   }, []);
 
@@ -70,7 +64,6 @@ export function useTether(workspace: string, intent: string): TetherResolution {
     if (!workspace) {
       latest.current += 1;
       setError("");
-      setResolving(false);
       return;
     }
     void resolve();
@@ -83,7 +76,7 @@ export function useTether(workspace: string, intent: string): TetherResolution {
     return () => window.removeEventListener("focus", onFocus);
   }, [workspace, resolve]);
 
-  return { error, resolving, retry: () => void resolve() };
+  return { error, retry: () => void resolve() };
 }
 
 /**

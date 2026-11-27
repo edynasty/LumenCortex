@@ -45,7 +45,9 @@ function withoutGitPointer(listing: DirListing): DirListing {
 
 export function checkoutEndpoint(checkout: Pick<Checkout, "key" | "session">): CheckoutEndpoint {
   const { key, session } = checkout;
-  if (session === "") return PROJECT_ENDPOINT;
+  // The identity decides, not the session: a worktree named without a session reaches Core with an
+  // empty session id and is refused, rather than quietly reading the project checkout (AC-I-32).
+  if (key === "") return PROJECT_ENDPOINT;
   return {
     key,
     git: sessionGitEndpoint(session),

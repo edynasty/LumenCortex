@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -156,8 +157,9 @@ func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
 	if err := r.RevealInFinder(ctx, "only_here.go"); err == nil {
 		t.Fatal("the project checkout has no only_here.go to reveal")
 	}
-	if err := r.SessionRevealInFinder(ctx, isolated.ID, "../"+filepath.Base(root)+"/README.md"); err == nil {
-		t.Fatal("a path out of the worktree must be refused")
+	// Refused because the path leaves the worktree, not for some other reason (I3T-IR-O08).
+	if err := r.SessionRevealInFinder(ctx, isolated.ID, "../"+filepath.Base(root)+"/README.md"); err == nil || !strings.Contains(err.Error(), "escapes") {
+		t.Fatalf("a path out of the worktree must be refused as escaping it, got %v", err)
 	}
 	if len(revealed) != 1 || revealed[0] != filepath.Join(identity.Path, "only_here.go") {
 		t.Fatalf("revealed=%v", revealed)

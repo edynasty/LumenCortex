@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { IdeController } from "../../app/hooks/useIdeController";
 import { copy } from "../../lib/i18n/app-copy";
@@ -19,7 +20,7 @@ describe("IdeSideBar", () => {
       checkout: PROJECT_CHECKOUT,
       endpoint: fakeEndpoint(""),
       git: { decorations: { files: new Map(), dirs: new Set() } },
-      tether: { error: "", resolving: false, retry: () => {} },
+      tether: { error: "", retry: () => {} },
     } as unknown as IdeController;
     const { container } = render(<IdeSideBar workspace="/repo" state={{ ...initialIde(), view: "debug" }} ide={ide} shown labels={labels} />);
     expect(screen.getByRole("region", { name: labels.ideDebug })).toBeInTheDocument();
@@ -27,5 +28,34 @@ describe("IdeSideBar", () => {
       .filter((element) => !element.hasAttribute("role") && !NAMED_BY_LABEL.has(element.tagName))
       .map((element) => element.className);
     expect(ignored).toEqual([]);
+  });
+
+  // I3T-IR-O04: Source Control starts afresh for another checkout. A commit message typed for one
+  // worktree, or the reason its commit failed, is not shown over another checkout's list.
+  it("drops the commit message and the last failure when the checkout changes", async () => {
+    const staged = { path: "a.go", scope: "staged" as const, letter: "M", tone: "modified" as const };
+    const git = {
+      status: { branch: "", files: [] }, error: "", stale: false, loading: false, revision: 1,
+      changes: { staged: [staged], unstaged: [] },
+      decorations: { files: new Map(), dirs: new Set() },
+      refresh: async () => {},
+    };
+    const ide = (key: string) => ({
+      focusAsk: null,
+      checkout: PROJECT_CHECKOUT,
+      endpoint: fakeEndpoint(key, { git: { commit: () => Promise.reject(new Error("hook declined")) } }),
+      git,
+      tether: { error: "", retry: () => {} },
+    }) as unknown as IdeController;
+    const state = { ...initialIde(), view: "scm" as const };
+    const { rerender } = render(<IdeSideBar workspace="/repo" state={state} ide={ide("/wt/a")} shown labels={labels} />);
+    const box = () => screen.getByRole("textbox", { name: labels.commitPlaceholder });
+    await userEvent.type(box(), "fix a");
+    await userEvent.click(screen.getByRole("button", { name: labels.commit }));
+    expect(await screen.findByText("hook declined")).toBeInTheDocument();
+
+    rerender(<IdeSideBar workspace="/repo" state={state} ide={ide("/wt/b")} shown labels={labels} />);
+    expect(box()).toHaveValue("");
+    expect(screen.queryByText("hook declined")).toBeNull();
   });
 });

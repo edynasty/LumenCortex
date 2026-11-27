@@ -85,7 +85,10 @@ export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
         />
       ))}
       {pane("scm", (
+        // Keyed by the checkout: its commit message and the last failure belong to that checkout, so
+        // another checkout's list starts without them (DESIGN §4.6, I3T-IR-O04).
         <ScmView
+          key={ide.endpoint.key}
           checkout={ide.git}
           git={ide.endpoint.git}
           labels={labels}
