@@ -602,6 +602,16 @@ test.describe("layout at real window widths", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("a thread row that has the keyboard focus shows its menu button in place of the time, not over it", async ({ page }) => {
+    await open(page);
+    const row = page.locator(".sidebar .thread-row-wrap").first();
+    await page.mouse.move(700, 450);
+    await row.locator(".thread-row").focus();
+    await expect(row.locator(".thread-row-menu")).toHaveCSS("opacity", "1");
+    // The time sits under the button's corner; drawn together, a digit or two shows beside the button.
+    await expect(row.locator(".thread-row-time")).toHaveCSS("visibility", "hidden");
+  });
+
   test("All Sessions: a right-click opens the session menu at the pointer and keeps its row tinted", async ({ page }) => {
     await open(page);
     if (!(await page.locator('.rail .rail-btn[data-page="sessions"]').isVisible())) await page.getByRole("button", { name: /切换侧边栏|Toggle sidebar/ }).click();

@@ -9,6 +9,7 @@
 .thread-row-wrap:focus-within .thread-row-menu,
 .thread-row-wrap.is-menu-open .thread-row-menu { opacity: 1; }
 .thread-row-wrap:hover .thread-row-time,
+.thread-row-wrap:focus-within .thread-row-time,
 .thread-row-wrap.is-menu-open .thread-row-time { visibility: hidden; }
 /* The menu's subject keeps the hover tint (the focus is in the menu); a selected row keeps its own. */
 .thread-row-wrap.is-menu-open .thread-row:not(.is-selected) { background: var(--state-hover); }
