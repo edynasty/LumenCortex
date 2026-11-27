@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { SessionRuntime } from "../../types";
 import { MessageSquareText, RotateCcw, Upload } from "lucide-react";
 import { languageFromPath } from "../../lib/syntax";
@@ -8,73 +9,25 @@ import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { PathLabel } from "../primitives/PathLabel";
-import { CheckSummary } from "./CheckSummary";
 import { diffStats, parseUnifiedDiff, splitDiffRows } from "./diff";
 import { ReviewDiffViewer, DiffCount, useSplitDiffAvailable } from "./ReviewDiffViewer";
 import { statusLabel, useReviewState, type DiffScope } from "./useReviewState";
-import { WorktreeHandoffCard } from "./WorktreeHandoffCard";
+import { DeliveryChecklist } from "./DeliveryChecklist";
 import { useWorktreeHandoff } from "./useWorktreeHandoff";
 import "./review.css";
 
 type Props = {
   sessionId: string;
+  /** Core's durable session status: the checklist says "not run yet" for a session still created. */
+  sessionStatus?: string;
   runtime: SessionRuntime;
   agentBusy: boolean;
   agentRunning: boolean;
   onSendInstruction: (path: string, instruction: string) => Promise<void> | void;
-  labels: {
-    title: string;
-    changedFiles: string;
-    noChanges: string;
-    unified: string;
-    split: string;
-    worktree: string;
-    staged: string;
-    stage: string;
-    unstage: string;
-    revert: string;
-    revertTitle: string;
-    revertBody: string;
-    revertUntrackedBody: string;
-    cancel: string;
-    commit: string;
-    commitPlaceholder: string;
-    push: string;
-    truncated: string;
-    loadMoreDiff: string;
-    loading: string;
-    binaryDiff: string;
-    reviewInstruction: string;
-    reviewInstructionPlaceholder: string;
-    sendToAgent: string;
-    agentRunning: string;
-    checks: string;
-    checksSatisfied: string;
-    checksStatusFailed: string;
-    checksStatusError: string;
-    checksNeverRun: string;
-    checksStale: string;
-    localRuntime: string;
-    worktreeRuntime: string;
-    conflictTitle: string;
-    conflictHint: string;
-    handoffTitle: string;
-    handoffTarget: string;
-    handoffCommits: string;
-    handoffReady: string;
-    handoffSourceDirty: string;
-    handoffTargetDirty: string;
-    handoffNoCommits: string;
-    handoffOverlap: string;
-    handoffApply: string;
-    handoffRefresh: string;
-    handoffConfirmTitle: string;
-    handoffConfirmBody: string;
-    handoffApplied: string;
-  };
+  labels: AppCopy;
 };
 
-export function ReviewWorkspace({ sessionId, runtime, agentBusy, agentRunning, onSendInstruction, labels }: Props) {
+export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, agentRunning, onSendInstruction, labels }: Props) {
   const review = useReviewState(sessionId);
   const [mode, setMode] = useState<"unified" | "split">("unified");
   const splitDiffAvailable = useSplitDiffAvailable();
@@ -90,16 +43,6 @@ export function ReviewWorkspace({ sessionId, runtime, agentBusy, agentRunning, o
     if (!splitDiffAvailable && mode === "split") setMode("unified");
   }, [mode, splitDiffAvailable]);
 
-  const relevantConflicts = useMemo(
-    () => review.conflicts.filter((conflict) =>
-      conflict.owners.some((owner) =>
-        runtime.kind === "local"
-          ? owner.kind === "local"
-          : owner.sessionId === sessionId
-      )
-    ),
-    [review.conflicts, runtime.kind, sessionId]
-  );
   const canStage = Boolean(review.selectedFile && (review.selectedFile.worktree !== " " || review.selectedFile.index === "?"));
   const canUnstage = Boolean(review.selectedFile && review.selectedFile.index !== " " && review.selectedFile.index !== "?");
   const selectedStatus = review.selectedFile ? statusLabel(review.selectedFile.index, review.selectedFile.worktree) : "";
@@ -115,33 +58,17 @@ export function ReviewWorkspace({ sessionId, runtime, agentBusy, agentRunning, o
 
   return (
     <section className="changes-view">
-      {runtime.kind === "worktree" && (
-        <WorktreeHandoffCard
-          plan={handoff.plan}
-          loading={handoff.loading}
-          busy={handoff.busy || agentBusy || agentRunning}
-          notice={handoff.notice}
-          labels={{
-            title: labels.handoffTitle,
-            target: labels.handoffTarget,
-            commits: labels.handoffCommits,
-            ready: labels.handoffReady,
-            sourceDirty: labels.handoffSourceDirty,
-            targetDirty: labels.handoffTargetDirty,
-            noCommits: labels.handoffNoCommits,
-            overlap: labels.handoffOverlap,
-            apply: labels.handoffApply,
-            refresh: labels.handoffRefresh,
-            confirmTitle: labels.handoffConfirmTitle,
-            confirmBody: labels.handoffConfirmBody,
-            cancel: labels.cancel,
-            applied: labels.handoffApplied,
-          }}
-          onRefresh={() => void handoff.refresh()}
-          onApply={handoff.apply}
-        />
-      )}
-      {handoff.error && <div className="review-error">{handoff.error}</div>}
+      <DeliveryChecklist
+        sessionId={sessionId}
+        runtimeKind={runtime.kind}
+        sessionStatus={sessionStatus}
+        revision={review.revision}
+        running={agentRunning}
+        busy={agentBusy}
+        handoff={handoff}
+        onRefreshView={() => void review.refresh()}
+        labels={labels}
+      />
 
       {!review.status.files.length && !review.loading ? (
         <div className="changes-empty">
@@ -192,22 +119,9 @@ export function ReviewWorkspace({ sessionId, runtime, agentBusy, agentRunning, o
             </div>
           </header>
 
-          {review.diff.truncated && <div className="review-warning">{labels.truncated}</div>}
+          {review.diff.truncated && <div className="review-warning">{labels.diffTruncated}</div>}
           {review.error && <div className="review-error">{review.error}</div>}
           {review.notice && <div className="review-notice">{review.notice}</div>}
-          {relevantConflicts.length > 0 && (
-            <div className="review-conflicts">
-              <strong>{labels.conflictTitle}</strong>
-              <span>{labels.conflictHint}</span>
-              <div>
-                {relevantConflicts.map((conflict) => (
-                  <code key={conflict.path}>{conflict.path}</code>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <CheckSummary sessionId={sessionId} revision={review.revision} running={agentRunning} labels={labels} />
 
           <div className="changes-body">
             <ul className="file-list" role="listbox" aria-label={labels.changedFiles}>

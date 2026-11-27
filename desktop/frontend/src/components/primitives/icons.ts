@@ -27,8 +27,11 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
+  CircleHelp,
+  CircleMinus,
   CirclePause,
   CircleSlash,
+  CircleX,
   ClipboardList,
   CodeXml,
   Command,
@@ -221,6 +224,11 @@ export const Icons = {
   review: CircleDot,
   done: CircleCheck,
   dropped: CircleSlash,
+
+  // a delivery condition's conclusion (met is `done`); the word is always written beside it
+  unmet: CircleX,
+  unknown: CircleHelp,
+  notApplicable: CircleMinus,
 
   // context provenance
   note: Bookmark,

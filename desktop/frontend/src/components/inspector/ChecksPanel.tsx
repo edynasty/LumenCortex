@@ -1,6 +1,7 @@
 import { presentError } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { CheckArtifact, CheckInfo, CheckResult, RuntimeEvent } from "../../types";
+import { checkProvenanceLabel, checkState, checkStatusLabel, checkTime } from "./check-state";
 import { ConfigWarnings } from "../config/ConfigWarnings";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
@@ -16,24 +17,6 @@ type Props = {
   labels: AppCopy;
   onTrust: () => void;
 };
-
-function statusLabel(labels: AppCopy, status: string): string {
-  if (status === "passed") return labels.checksStatusPassed;
-  if (status === "failed") return labels.checksStatusFailed;
-  if (status === "error") return labels.checksStatusError;
-  return status;
-}
-
-function provenanceLabel(labels: AppCopy, provenance: string): string {
-  if (provenance === "runtime") return labels.checksByRuntime;
-  if (provenance.startsWith("human:")) return labels.checksByHuman.replace("{actor}", provenance.slice("human:".length));
-  return provenance;
-}
-
-function when(at: string): string {
-  const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? at : date.toLocaleString();
-}
 
 function ArtifactButtons({ result, labels, open, onToggle }: { result: CheckResult; labels: AppCopy; open?: string; onToggle: (hash: string) => void }) {
   const hashes = result.artifacts ?? [];
@@ -68,12 +51,8 @@ function CheckCard({
   onAccept: () => void;
   onToggleArtifact: (hash: string) => void;
 }) {
-  const { spec, satisfied, deciding, newest } = check;
-  let detail: string = labels.checksNeverRun;
-  if (satisfied && deciding) detail = `${labels.checksSatisfied} · ${provenanceLabel(labels, deciding.provenance)}`;
-  else if (newest?.status === "passed") detail = labels.checksStale;
-  else if (newest) detail = `${statusLabel(labels, newest.status)} · ${when(newest.at)}`;
-  const tone = satisfied ? "passed" : newest && newest.status !== "passed" ? newest.status : "pending";
+  const { spec, satisfied, newest } = check;
+  const { tone, detail } = checkState(check, labels);
   return (
     <li className={`check-card ${tone}`}>
       <div className="check-card-head">
@@ -187,11 +166,11 @@ export function ChecksPanel({ sessionId, events, configKey, trusting, labels, on
                 <div>
                   <span className="check-dot" aria-hidden />
                   <strong>{result.check}</strong>
-                  <span className="check-status">{statusLabel(labels, result.status)}</span>
-                  <span className="check-source">{provenanceLabel(labels, result.provenance)}</span>
+                  <span className="check-status">{checkStatusLabel(labels, result.status)}</span>
+                  <span className="check-source">{checkProvenanceLabel(labels, result.provenance)}</span>
                 </div>
                 <div className="check-row-meta">
-                  <time dateTime={result.at}>{when(result.at)}</time>
+                  <time dateTime={result.at}>{checkTime(result.at)}</time>
                   <ArtifactButtons result={result} labels={labels} open={artifact?.hash} onToggle={(hash) => void toggleArtifact(hash)} />
                 </div>
               </li>

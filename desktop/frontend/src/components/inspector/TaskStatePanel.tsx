@@ -3,12 +3,13 @@ import { PathLabel } from "../primitives/PathLabel";
 import { presentError } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { reviewReady } from "../../lib/session-phase";
-import type { RuntimeEvent, TaskObligation, TaskReference, TaskResolutionState, ThreadTask } from "../../types";
+import type { RuntimeEvent, TaskReference, TaskResolutionState, ThreadTask } from "../../types";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { NotesSection, type NotesLabels } from "./NotesSection";
 import { InspectorSection } from "./Section";
+import { obligationLabel } from "./task-obligation";
 import { useTaskState } from "./useTaskState";
 
 export type TaskStateLabels = NotesLabels & Pick<
@@ -103,18 +104,6 @@ function resolvedByLabel(labels: TaskStateLabels, by?: string): string {
   if (by === "evidence") return labels.taskResolvedByEvidence;
   if (by === "reopen") return labels.taskResolvedByReopen;
   return "";
-}
-
-function obligationLabel(labels: TaskStateLabels, obligation: TaskObligation): string {
-  switch (obligation) {
-    case "work_units": return labels.taskObligationWorkUnits;
-    case "gate": return labels.taskObligationGate;
-    case "workflow": return labels.taskObligationWorkflow;
-    case "pending_application": return labels.taskObligationPendingApplication;
-    case "checks": return labels.taskObligationChecks;
-    case "tasks": return labels.taskObligationTasks;
-    default: return obligation;
-  }
 }
 
 function referenceStateLabel(labels: TaskStateLabels, state: string): string {

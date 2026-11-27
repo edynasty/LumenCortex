@@ -222,8 +222,9 @@ function handoff(sessionId: string): WorktreeHandoffPlan {
     runtime: runtimeOf(sessionId),
     targetBranch: "main",
     targetHead: "0f6c33a",
-    sourceHead: "98ab42f",
-    commits: ["98ab42f Split provider settings controller", "71c0e3d Add scope merge tests"],
+    sourceHead: "98ab42f6d1e05c3b7a2f4e8d9c1b0a7e6f5d4c3b",
+    // As Core lists them (`git cherry`): full hashes, no subjects.
+    commits: ["98ab42f6d1e05c3b7a2f4e8d9c1b0a7e6f5d4c3b", "71c0e3d2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4"],
     sourceFiles: ["frontend/src/components/provider/ProviderSettingsPanel.tsx", "internal/backend/provider_config_test.go"],
     targetFiles: ["frontend/src/styles/tokens.css"],
     overlappingFiles: [],

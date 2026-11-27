@@ -7,6 +7,7 @@
 import { useMemo, useState } from "react";
 import type { Session, SessionRuntime, WorktreeInspection } from "../../types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { presentError } from "../../lib/error-presentation";
 import { sessionUI } from "../../lib/session-ui";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Button } from "../primitives/Button";
@@ -140,6 +141,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
         loading={handoff.loading}
         busy={handoff.busy || running}
         notice={handoff.notice}
+        error={handoff.applyError || handoff.readError ? presentError(labels, handoff.applyError || handoff.readError) : undefined}
         labels={{
           title: labels.handoffTitle,
           target: labels.handoffTarget,

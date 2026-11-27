@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { CheckResult, ChecksInfo, RuntimeEvent } from "../../types";
-import { CheckSummary } from "../review/CheckSummary";
 import { ChecksPanel } from "./ChecksPanel";
 import { checkResultsPage } from "./useChecks";
 
@@ -135,39 +134,5 @@ describe("ChecksPanel", () => {
     rerender(panel([event(1, "run.started"), event(2, "run.stopped", "other"), event(3, "tool.output")]));
     rerender(panel([event(1, "run.started"), event(2, "run.stopped", "other"), event(3, "tool.output"), event(4, "check.accepted")]));
     await waitFor(() => expect(mocks.sessionChecks).toHaveBeenCalledTimes(2));
-  });
-});
-
-describe("CheckSummary", () => {
-  beforeEach(() => {
-    for (const mock of Object.values(mocks)) mock.mockReset();
-  });
-
-  it("shows Core's verdict per configured check, not command exit codes", async () => {
-    const accepted = result(3, { check: "build", status: "passed", provenance: "human:u", artifacts: [] });
-    mocks.sessionChecks.mockResolvedValue(
-      view({
-        checks: [
-          { spec: { id: "go-test", kind: "test", timeout: 1, required: true, source: "global" }, satisfied: false, newest: result(2) },
-          { spec: { id: "build", kind: "build", timeout: 1, required: true, source: "global" }, satisfied: true, deciding: accepted, newest: accepted },
-          { spec: { id: "lint", kind: "test", timeout: 1, required: false, source: "global" }, satisfied: false, newest: result(1, { check: "lint", status: "passed" }) },
-          { spec: { id: "schema", kind: "schema", timeout: 1, required: false, source: "global" }, satisfied: false },
-        ],
-      }),
-    );
-    render(<CheckSummary sessionId="s1" revision={0} running={false} labels={labels} />);
-
-    const row = async (id: string) => (await screen.findByText(id)).closest(".review-check")!;
-    expect(await row("go-test")).toHaveTextContent(labels.checksStatusFailed);
-    expect(await row("build")).toHaveTextContent(labels.checksSatisfied);
-    expect(await row("lint")).toHaveTextContent(labels.checksStale);
-    expect(await row("schema")).toHaveTextContent(labels.checksNeverRun);
-  });
-
-  it("renders nothing when no check is configured", async () => {
-    mocks.sessionChecks.mockResolvedValue(view({ checks: [] }));
-    const { container } = render(<CheckSummary sessionId="s1" revision={0} running={false} labels={labels} />);
-    await waitFor(() => expect(mocks.sessionChecks).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
   });
 });

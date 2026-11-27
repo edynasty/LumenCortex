@@ -25,6 +25,7 @@
 .handoff-files { display: flex; flex-wrap: wrap; gap: 4px; }
 .handoff-files code { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-control); color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .handoff-notice { color: var(--ok); white-space: pre-wrap; }
+.handoff-error { color: var(--bad); white-space: pre-wrap; }
 .is-compact .handoff { flex-wrap: wrap; margin: 10px 10px 0; }
 .is-compact .handoff .btn { flex: none; }
 
@@ -56,16 +57,57 @@
 .review-conflicts > div { display: flex; flex-wrap: wrap; gap: 4px; }
 .review-conflicts code { padding: 2px 5px; border-radius: var(--r-xs); background: var(--surface-control); color: var(--fg-2); font-family: var(--font-mono); font-size: var(--text-3xs); }
 
-/* Checks at the reviewed state (design §4.7). */
-.review-checks { padding: 8px 16px; border-bottom: 1px solid var(--line); flex: none; }
-.review-checks-title { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--fg-3); font-size: var(--text-2xs); }
-.review-check-list { display: grid; gap: 4px; }
-.review-check { min-height: 27px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 3px 6px; border-radius: var(--r-sm); background: var(--surface-control); font-size: var(--text-xs); }
-.review-check.passed { color: var(--ok); }
-.review-check.failed { color: var(--bad); }
-.review-check.pending { color: var(--fg-3); }
-.review-check code { overflow: hidden; color: var(--fg-2); font-family: var(--font-mono); font-size: var(--text-2xs); text-overflow: ellipsis; white-space: nowrap; }
-.review-check span { font-size: var(--text-2xs); white-space: nowrap; }
+/* Delivery checklist (module-2-agents DESIGN §7): one condition per row, its conclusion word always
+   written, the colour only repeating it; each row names the Core report it comes from. */
+/* At most 40% of the view's height, scrolling on its own: the file list and the diff keep their room. */
+.delivery { container: delivery / inline-size; flex: none; max-height: 40%; overflow-y: auto; overscroll-behavior: contain; padding: 6px 16px 8px; border-bottom: 1px solid var(--line); }
+.delivery-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; color: var(--fg-3); }
+.delivery-head > svg { flex: none; color: var(--accent-fg); }
+.delivery-head h2 { margin: 0; color: var(--fg); font-size: var(--text-xs); font-weight: var(--weight-semibold); white-space: nowrap; }
+.delivery-counts { min-width: 0; overflow: hidden; font-size: var(--text-2xs); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-running { flex: none; color: var(--accent-fg); font-size: var(--text-2xs); white-space: nowrap; }
+.delivery-spacer { flex: 1; }
+.delivery-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.delivery-row { --tone: var(--fg-4); border-radius: var(--r-sm); }
+.delivery-row.is-met { --tone: var(--ok); }
+.delivery-row.is-unmet { --tone: var(--bad); }
+.delivery-row.is-unknown { --tone: var(--warn); }
+.delivery-row.is-na { --tone: var(--fg-3); }
+.delivery-line {
+  display: grid; grid-template-columns: 16px minmax(96px, 168px) minmax(0, 1fr) minmax(0, max-content) auto;
+  align-items: center; gap: 8px; min-height: 30px; padding: 0 2px 0 6px; font-size: var(--text-xs);
+}
+.delivery-row:hover { background: var(--state-hover); }
+.delivery-glyph { display: inline-flex; color: var(--tone); }
+.delivery-label { overflow: hidden; color: var(--fg); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-verdict { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.delivery-verdict strong { flex: none; color: var(--tone); font-weight: var(--weight-semibold); }
+.delivery-text { min-width: 0; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-row.is-loading .delivery-text { color: var(--fg-3); }
+.delivery-source { max-width: 260px; overflow: hidden; color: var(--fg-3); font-size: var(--text-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.delivery-actions .btn { flex: none; white-space: nowrap; }
+.delivery-note { margin: 0 0 4px; padding: 0 6px 0 30px; color: var(--ok); font-size: var(--text-2xs); white-space: pre-wrap; }
+.delivery-note.is-error { color: var(--bad); }
+.delivery-details { display: grid; gap: 2px; margin: 0 0 6px; padding: 0 6px 0 30px; list-style: none; }
+.delivery-details li { --dot: var(--fg-4); display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 20px; font-size: var(--text-2xs); }
+.delivery-details .tone-ok { --dot: var(--ok); }
+.delivery-details .tone-bad { --dot: var(--bad); }
+.delivery-details .tone-warn { --dot: var(--warn); }
+.delivery-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--dot); }
+.delivery-detail-text { min-width: 0; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-detail-text.mono { font-family: var(--font-mono); }
+.delivery-meta { flex: none; max-width: 60%; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
+/* Narrow main area: the source moves under the conclusion instead of squeezing it. */
+@container delivery (max-width: 559px) {
+  .delivery-line { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "glyph label actions" ". verdict verdict" ". source source"; row-gap: 0; padding-block: 4px; }
+  .delivery-glyph { grid-area: glyph; }
+  .delivery-label { grid-area: label; }
+  .delivery-verdict { grid-area: verdict; }
+  .delivery-source { grid-area: source; max-width: none; }
+  .delivery-actions { grid-area: actions; }
+  .delivery-note, .delivery-details { padding-left: 24px; }
+}
 
 /* Diff: file head + table-shaped rows. Numbers gutter marks add/delete rows. */
 .diff-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
