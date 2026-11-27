@@ -61,14 +61,16 @@ const menuItems = () => within(screen.getByRole("menu", { name: labels.threadMen
 describe("All Sessions page", () => {
   beforeEach(() => mocks.listSessions.mockReset());
 
+  // Two Core pages means more than SESSIONS_PAGE rows rendered in jsdom: about 1 s alone, past Vitest's
+  // 5 s default under the full parallel run (M2-L13). The budgets are explicit rather than shrinking what is proved.
   it("reads Core's pages to the end and lists sessions older than the live window", async () => {
     const older = Array.from({ length: SESSIONS_PAGE + 2 }, (_, index) => session(`old${index}`, -1000 - index));
     mocks.listSessions.mockImplementation(async (limit: number, offset: number) => older.slice(offset, offset + limit));
     render(<Harness live={[session("live", 10)]} />);
-    await waitFor(() => expect(screen.getByText(labels.sessionsCount(SESSIONS_PAGE + 3))).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(labels.sessionsCount(SESSIONS_PAGE + 3))).toBeInTheDocument(), { timeout: 10_000 });
     expect(mocks.listSessions.mock.calls).toEqual([[SESSIONS_PAGE, 0], [SESSIONS_PAGE, SESSIONS_PAGE]]);
     expect(titles()[0]).toBe("Goal live");
-  });
+  }, 20_000);
 
   it("counts every folder, files sessions by phase and opens a row", async () => {
     const live = [
