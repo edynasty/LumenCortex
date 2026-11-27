@@ -10,6 +10,7 @@ import { LoadingState } from "../primitives/LoadingState";
 import { Icon } from "../primitives/Icon";
 import { ApprovalCard } from "./ApprovalCard";
 import { MessageItem } from "./MessageItem";
+import { useSettledThrough } from "./drawn-messages";
 import type { RememberLabels, RememberNote } from "./RememberAction";
 import { ThreadOutcome } from "./ThreadOutcome";
 import { ThreadProgress } from "./ThreadProgress";
@@ -193,6 +194,8 @@ export function ThreadWorkspace({
     }
   }
   const entries = groupEntries(messages, running, overrides);
+  // What this window already showed of the thread is history and stays still (drawn-messages.ts).
+  const settledThrough = useSettledThrough(session.id, messages.at(-1)?.seq);
 
   return (
     <div className="thread-view">
@@ -266,15 +269,14 @@ export function ThreadWorkspace({
               entry.kind === "work" ? (
                 <WorkGroup
                   key={`work-${entry.messages[0].seq}`}
-                  messages={entry.messages}
-                  live={entry.live}
-                  labels={labels}
+                  messages={entry.messages} live={entry.live}
+                  settled={entry.messages[0].seq <= settledThrough} labels={labels}
                 />
               ) : (
                 overrides.get(entry.message) ?? (
                   <MessageItem
                     key={`${entry.message.seq}-${entry.message.role}`}
-                    message={entry.message}
+                    message={entry.message} settled={entry.message.seq <= settledThrough}
                     labels={labels} onRemember={onRemember}
                   />
                 )

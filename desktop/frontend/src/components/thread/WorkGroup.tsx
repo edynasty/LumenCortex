@@ -104,7 +104,7 @@ function ToolRow({ name, content, labels }: { name: string; content: string; lab
  * an indented timeline of calls when open. A group that is still live stays open and carries
  * the running indicator.
  */
-export function WorkGroup({ messages, live, labels }: { messages: Message[]; live?: boolean; labels: WorkLabels }) {
+export function WorkGroup({ messages, live, settled = false, labels }: { messages: Message[]; live?: boolean; settled?: boolean; labels: WorkLabels }) {
   const [expanded, setExpanded] = useState(Boolean(live));
   const [touched, setTouched] = useState(false);
   useEffect(() => {
@@ -122,7 +122,7 @@ export function WorkGroup({ messages, live, labels }: { messages: Message[]; liv
       : labels.workCalls.replace("{count}", String(calls.length));
 
   return (
-    <div className={`work-group ${live ? "is-live" : ""} ${expanded ? "is-open" : ""}`}>
+    <div className={`work-group ${live ? "is-live" : ""} ${expanded ? "is-open" : ""}${settled ? " is-settled" : ""}`}>
       <div className="work-head-row">
         <button
           type="button"

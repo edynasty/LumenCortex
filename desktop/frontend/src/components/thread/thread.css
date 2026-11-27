@@ -36,6 +36,8 @@
 
 /* —— Messages —— */
 .msg-user, .msg-assistant { display: flex; flex-direction: column; gap: 12px; animation: rise-in var(--dur-base) var(--ease-out); }
+/* History drawn again (a tab switched back to) stays still; only arrivals rise in (ThreadWorkspace). */
+.msg-user.is-settled, .msg-assistant.is-settled, .work-group.is-settled { animation: none; }
 /* The user's turn: a quiet tinted bubble. No blur — it already sits on the pane's glass. */
 .msg-user-bubble {
   position: relative; align-self: flex-end; max-width: min(580px, 88%); padding: 10px 36px 10px 14px;

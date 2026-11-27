@@ -31,6 +31,8 @@ type Props = {
   labels: Labels;
   // Offered on the user's and the assistant's turns when the thread can take notes.
   onRemember?: RememberNote;
+  /** Already there when the thread was drawn: history, so it does not rise in (ThreadWorkspace). */
+  settled?: boolean;
 };
 
 function normalizePayload(value: unknown): Record<string, unknown> {
@@ -66,7 +68,8 @@ function CopyAction({ text, labels }: { text: string; labels: Pick<Labels, "copy
   );
 }
 
-export function MessageItem({ message, labels, onRemember }: Props) {
+export function MessageItem({ message, labels, onRemember, settled = false }: Props) {
+  const arrival = settled ? " is-settled" : "";
   const [noting, setNoting] = useState(false);
   const [saved, setSaved] = useState(false);
   const payload = normalizePayload(message.json);
@@ -118,7 +121,7 @@ export function MessageItem({ message, labels, onRemember }: Props) {
 
   if (message.role === "user") {
     return (
-      <div className="msg-user" aria-label={labels.roleUser}>
+      <div className={`msg-user${arrival}`} aria-label={labels.roleUser}>
         <div className="msg-user-bubble">
           {content}
           <CopyAction text={content} labels={labels} />
@@ -138,7 +141,7 @@ export function MessageItem({ message, labels, onRemember }: Props) {
   }
 
   return (
-    <div className="msg-assistant" aria-label={labels.roleAssistant}>
+    <div className={`msg-assistant${arrival}`} aria-label={labels.roleAssistant}>
       <Markdown text={content || "(empty message)"} />
       {content && (
         <div className="msg-actions">
