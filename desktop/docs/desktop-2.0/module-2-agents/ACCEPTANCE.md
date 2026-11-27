@@ -201,7 +201,7 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：键盘 `Tab` 到每行的展开按钮与刷新、`Space` / `Enter` 展开；VoiceOver 读出每行的结论词与来源（结论不只靠颜色：图标形状与文字）；减少动态效果下展开没有过渡；560 窗口里清单换行后来源是否仍可读（截图 `delivery-560-dark`）；"已应用"状态行直接显示 Core 返回的 git 输出（多行），是否需要只留第一行由 Owner 看实际观感决定。
 
-**独立审核**：PASS WITH FIXES（`M2A5IndependentReview`，[reviews/m2-a5/REVIEW.md](../reviews/m2-a5/REVIEW.md)）；`M2A5-IR-F01`、`F02` 已复核（[审核台账](../REVIEW_LEDGER.md)），`M2A5-IR-F03`（借用者的交接一行）由审核者修复中。打包应用 `m2-a5` 在 A2-6 之后的包（`bb8fc2c`）上重跑 7 / 7（§8.2）。
+**独立审核**：PASS WITH FIXES（`M2A5IndependentReview`，[reviews/m2-a5/REVIEW.md](../reviews/m2-a5/REVIEW.md)）；`M2A5-IR-F01`、`F02`、`F03`（借用者的交接一行不适用、清单与源代码管理都不给"应用"）均已由实现负责人复核（[审核台账](../REVIEW_LEDGER.md)），审核关闭。打包应用 `m2-a5` 在 A2-6 之后的包（`bb8fc2c`）上重跑 7 / 7（§8.2）；`F03`（`b65e4b6`）在这个包之后，由组件测试覆盖，打包应用里没有构造借用者。
 
 ## 8. A2-6 会话页的状态词汇
 
