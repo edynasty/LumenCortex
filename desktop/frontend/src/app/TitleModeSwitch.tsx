@@ -60,7 +60,16 @@ export function TitleModeSwitch({ mode, compact, labels, attention, renderInbox 
         keyshortcuts={{ agents: "Control+Meta+1", ide: "Control+Meta+2" }}
         pulse={{ agents: agentsPulse }}
         onChange={(next) => workbench.dispatch({ type: "setMode", mode: next })}
-        onOpenPulse={renderInbox ? (next, anchor) => setInbox((open) => (open ? null : { mode: next, anchor })) : undefined}
+        onOpenPulse={renderInbox ? (next, anchor) => {
+          if (!inbox) {
+            setInbox({ mode: next, anchor });
+            return;
+          }
+          // The badge closes the list it opened, and the focus that list held goes back to it: WebKit
+          // does not focus a button it clicks, so the row is removed under the keyboard's feet.
+          setInbox(null);
+          requestAnimationFrame(() => returnFocus(anchor));
+        } : undefined}
         pulseOpen={inbox?.mode ?? null}
       />
       {inbox && renderInbox?.({ ...inbox, onClose: () => setInbox(null), returnFocus: () => returnFocus(inbox.anchor) })}
