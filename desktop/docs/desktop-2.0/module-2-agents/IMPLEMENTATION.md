@@ -328,7 +328,7 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 | 标题 | `components/thread/ThreadIntro.tsx`（新，自 `ThreadWorkspace` 拆出）、`thread.css` | 标题与一行元信息；状态小标签是中性底色，里面是 `PhaseMark` 与状态词，原来按状态整块着色的 `status-pill` 变体删除。`ThreadWorkspace` 拆出后回到架构测试的 350 行以内 |
 | 任务卡片 | `components/thread/ExecutionTasks.tsx`、`tasks.css`、`lib/execution-tasks.ts` | 已启动的任务画子会话的 `PhaseMark`，提议画空心圆；`tasksInOrder`：子会话需要你（停在闸门、失败、中断）的任务在前，两组内新的在前；运行结束与尚未运行的子会话的词为中性 |
 | 子 Agent 树 | `components/inspector/SubagentTreePanel.tsx`、`RunSettingsPanel.tsx`、`inspector-types.ts`、`inspector.css` | `phaseLabel` + `PHASE_HINT` 取代只认三种状态的 `subagentActive / Completed / Interrupted`（`M2-L08`） |
-| 文案 | `lib/i18n/app-copy.ts`、`app/presentation-model.ts` | 任务卡片的闸门词与侧栏同为"等待确认 / Waiting for approval"；对话页闸门卡片用收件箱的同一条规则与两个键（`gateApproveContinue`，其后还有人工闸门时 `gateApprove`），`approve` 键删除；中文 `taskResolutionOpen`"进行中"改为"未结案" |
+| 文案 | `lib/i18n/app-copy.ts`、`app/presentation-model.ts` | 任务卡片的闸门词与侧栏同为"等待确认 / Waiting for approval"；对话页闸门卡片用收件箱的同一条规则与两个键（只剩一个人工闸门时 `gateApproveContinue`，还有别的时 `gateApprove`），`approve` 键删除；中文 `taskResolutionOpen`"进行中"改为"未结案" |
 | Inspector 标题区 | `app-shell/shell.css`、`inspector/inspector.css`、`inspector/Inspector.tsx` | `M2-L09` |
 | 选择器 | `primitives/primitives.css` | `M2-L10` |
 | 原型 | `frontend/design-lab/session-status-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md)"会话页状态" |
@@ -338,11 +338,11 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 
 | 决定 | 理由 |
 |---|---|
-| 标题的状态标签不再按状态整块着色 | §2：颜色只重复文字。整块着色让"失败""等待确认"成为页面上最响的东西，侧栏的同一行没有这样做；同一状态在两处的分量应当相同 |
+| 标题的状态标签不再按状态整块着色 | §2：颜色只重复文字。整块着色让"失败""等待确认"成为页面上最响的东西，侧栏的同一行没有这样做。需要你的状态（失败、等待确认、已中断）在两处是同一个颜色；安静的状态（本轮已结束、待启动、在别处运行、未知）取各自表面的中性文字层级——标题标签 `--fg-2` / 600，侧栏行 `--fg-3` / 400——与周围文字的层级一致，而不是强行同色（`M2A6-IR-O01` 的裁决） |
 | 任务卡片右上沿用任务自己的词，只换色调 | 任务的状态（提议、运行中、运行结束 · 待审阅）与子会话的阶段不是一回事；"运行结束"不等于目标完成，所以不再用 `--ok` |
 | 运行结束、尚未运行的子会话为中性 | 与侧栏一致：安静的状态不着色，需要你的才着色 |
 | 需要你的任务排在最前 | 设计 §6；与侧栏的"需要你"组同一判定（`sessionPhase`），本进程持有的运行不算需要你，不论 Core 存的是什么 |
-| 闸门卡片与收件箱同一条规则、同一对键 | 两处调用同一个 `approveGateAndContinue`；本闸门是最后一个待确认的人工闸门时两处都说"确认并继续"，其后还有闸门时都说"确认"（确认不会让运行继续，`useGateApprovals` 的 `more`；独立审核 `M2A6-IR-F01`） |
+| 闸门卡片与收件箱同一条规则、同一对键 | 两处调用同一个 `approveGateAndContinue`；只剩一个待确认的人工闸门时两处都说"确认并继续"，还有别的时都说"确认"（无论先确认哪一个，运行都不会继续，`useGateApprovals` 的 `more`；独立审核 `M2A6-IR-F01`，复核 `M2A6-V-F01`） |
 | 中文"未结案" | "进行中"已是侧栏运行组的名字；探针 `m2-a6/02` 的快照里标题读作"等待确认 · 进行中"，像是说会话在运行 |
 
 ### 11.3 测试结果

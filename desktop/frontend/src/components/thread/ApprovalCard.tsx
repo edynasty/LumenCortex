@@ -17,10 +17,14 @@ type Props = {
 export function ApprovalCard({ summary, busy, approveLabels, titleLabel, onApprove }: Props) {
   const humanGates = (summary.pendingGates || []).filter((gate) => gate.type === "human");
   if (!humanGates.length) return null;
+  // The run continues only once no human gate is left (approveGateAndContinue), whichever gate is
+  // approved first: with two pending, neither button continues it. The inbox's rule (useGateApprovals'
+  // `more`): "Approve and continue" only on the last gate left.
+  const verb = humanGates.length === 1 ? approveLabels.continue : approveLabels.approve;
 
   return (
     <>
-      {humanGates.map((gate, index) => (
+      {humanGates.map((gate) => (
         <section className="block gate-block" key={gate.id} aria-live="polite" aria-label={titleLabel}>
           <header className="block-head">
             <Icon name="gate" size={16} className="block-icon" />
@@ -35,10 +39,7 @@ export function ApprovalCard({ summary, busy, approveLabels, titleLabel, onAppro
               disabled={busy}
               onClick={() => onApprove(gate.id)}
             >
-              {/* Approving a gate that another human gate follows leaves the run stopped at that one
-                  (useGateApprovals' `more`): the card says "Approve" there, and "Approve and continue"
-                  only where approving really continues. */}
-              {index === humanGates.length - 1 ? approveLabels.continue : approveLabels.approve}
+              {verb}
             </Button>
           </footer>
         </section>

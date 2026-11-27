@@ -237,8 +237,8 @@ code, .mono, kbd, pre { font-family: var(--font-mono); }
 @media (prefers-reduced-motion: reduce) { .lumen-indicator { animation: none; } }
 .status-glyph.is-elsewhere { color: var(--fg-3); }
 .status-glyph.is-gate { color: var(--warn); }
-.status-glyph.is-failed { color: var(--bad); }
-.status-glyph.is-interrupted, .status-glyph.is-idle { color: var(--fg-3); }
+.status-glyph.is-failed, .status-glyph.is-interrupted { color: var(--bad); }
+.status-glyph.is-idle { color: var(--fg-3); }
 .status-glyph.is-ended { color: var(--fg-4); }
 .row-glyph { position: relative; display: inline-grid; place-items: center; }
 .unread-dot { position: absolute; top: -3px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg-window); }

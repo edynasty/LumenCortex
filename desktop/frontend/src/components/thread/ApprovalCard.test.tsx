@@ -25,9 +25,10 @@ describe("ApprovalCard", () => {
     expect(screen.getByRole("button", { name: labels.continue })).toBeInTheDocument();
   });
 
-  // module-2-agents DESIGN §6, the inbox's rule (useGateApprovals' `more`): a second pending human gate
-  // keeps the run stopped, so approving the first one does not continue it.
-  it("says Approve on a gate that another human gate follows", () => {
+  // module-2-agents DESIGN §6, the inbox's rule (useGateApprovals' `more`): while another human gate is
+  // pending, approving one leaves the run stopped (approveGateAndContinue starts it only when none is
+  // left), whichever of the two is approved first.
+  it("says Approve on every gate while more than one is pending", () => {
     render(
       <ApprovalCard
         summary={summary([
@@ -41,6 +42,6 @@ describe("ApprovalCard", () => {
       />,
     );
     const buttons = screen.getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual([labels.approve, labels.continue]);
+    expect(buttons.map((button) => button.textContent)).toEqual([labels.approve, labels.approve]);
   });
 });

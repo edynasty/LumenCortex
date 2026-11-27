@@ -1,0 +1,203 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m2-a6",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z",
+  "startedAt": "2026-11-27T14:42:12.693Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-gate-header",
+      "ok": true,
+      "durationMs": 411,
+      "value": {
+        "status": "waiting_gate",
+        "header": {
+          "glyph": "is-gate",
+          "word": "等待确认",
+          "tone": "hint-gate",
+          "colour": "rgb(242, 189, 92)"
+        },
+        "sidebar": {
+          "glyph": "is-gate",
+          "word": "等待确认",
+          "tone": "hint-gate",
+          "colour": "rgb(242, 189, 92)"
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7665 /tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/artifacts/02-gate-header.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/artifacts/02-gate-header.web.png",
+        "bytes": 1815888
+      }
+    },
+    {
+      "id": "03-english",
+      "ok": true,
+      "durationMs": 104,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "04-inspector-320",
+      "ok": true,
+      "durationMs": 305,
+      "value": {
+        "width": 320,
+        "tabs": [
+          {
+            "label": "Task",
+            "width": 41,
+            "clipped": false
+          },
+          {
+            "label": "Files",
+            "width": 41,
+            "clipped": false
+          },
+          {
+            "label": "Window",
+            "width": 60,
+            "clipped": false
+          },
+          {
+            "label": "Checks",
+            "width": 57,
+            "clipped": false
+          },
+          {
+            "label": "Run",
+            "width": 36,
+            "clipped": false
+          }
+        ],
+        "headerScrolls": false,
+        "closeInside": true,
+        "value": {
+          "text": "Workspace",
+          "clipped": false
+        },
+        "description": {
+          "clipped": true
+        },
+        "fonts": "-apple-system, BlinkMacSystemFont, SF Pro Text, PingFang SC, Hiragino Sans GB, Helvetica Neue, sans-serif",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7665 /tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/artifacts/04-inspector-320.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/artifacts/04-inspector-320.web.png",
+        "bytes": 2042694
+      }
+    },
+    {
+      "id": "05-inspector-280",
+      "ok": true,
+      "durationMs": 306,
+      "value": {
+        "width": 280,
+        "tabs": [
+          {
+            "label": "Task",
+            "width": 35,
+            "clipped": false
+          },
+          {
+            "label": "Files",
+            "width": 35,
+            "clipped": false
+          },
+          {
+            "label": "Window",
+            "width": 54,
+            "clipped": false
+          },
+          {
+            "label": "Checks",
+            "width": 51,
+            "clipped": false
+          },
+          {
+            "label": "Run",
+            "width": 30,
+            "clipped": false
+          }
+        ],
+        "headerScrolls": false,
+        "closeInside": true,
+        "value": {
+          "text": "Workspace",
+          "clipped": false
+        },
+        "description": {
+          "clipped": true
+        },
+        "fonts": "-apple-system, BlinkMacSystemFont, SF Pro Text, PingFang SC, Hiragino Sans GB, Helvetica Neue, sans-serif",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7665 /tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/artifacts/05-inspector-280.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/artifacts/05-inspector-280.web.png",
+        "bytes": 2045014
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T14:42:20.769Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T14-42-12-691Z/project2",
+  "fakeModelPort": 53627,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "fe050b265e3f577c6abca5694d2c1a29d41c76c7-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T14:41:50Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 50329,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T14:42:22.347Z"
+}

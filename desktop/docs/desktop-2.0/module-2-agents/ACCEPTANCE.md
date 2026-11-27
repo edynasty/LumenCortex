@@ -212,7 +212,7 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 | 要求 | 自动化 | 探针（打包应用，`m2-a6`） | 证据 |
 |---|---|---|---|
 | 标题的状态与侧栏行同一图标、同一词、同一色调 | PASS（`PhaseMark` 与 `PHASE_HINT` 是唯一实现；`session-phase.test.ts`"gives a tone only to the phases that need you"） | PASS：步骤 02 Core 状态 `waiting_gate`；标题与侧栏都是 `is-gate` 图标、"等待确认"、`hint-gate`、计算后的颜色 `rgb(242, 189, 92)` | `report.json` 步骤 02；快照 `02-gate-header` |
-| 闸门按钮与收件箱同一条规则、同一个动作 | PASS（Playwright"a human gate offers Approve and continue …"；`ApprovalCard.test.tsx` 两个待确认闸门时第一张卡片是"Approve"、最后一张"Approve and continue"） | PASS：步骤 02 只有一个闸门，按钮"确认并继续" | 同上 |
+| 闸门按钮与收件箱同一条规则、同一个动作 | PASS（Playwright"a human gate offers Approve and continue …"；`ApprovalCard.test.tsx`：一个闸门时"Approve and continue"，两个待确认闸门时两张卡片都是"Approve"，`M2A6-V-F01`） | PASS：步骤 02 只有一个闸门，按钮"确认并继续" | 同上 |
 | 任务状态的"未结束"词不与运行组同名 | — | PASS：步骤 02 标题的任务状态"未结案" | 同上 |
 | 子 Agent 树写共用词汇，不写 Core 的原始字符串（`M2-L08`） | PASS（`SubagentTreePanel.test.tsx` 5 项，含每种状态的词与色调） | 未在打包应用里构造子会话 | — |
 | 任务卡片：需要你的在前，图标与侧栏相同 | PASS（`execution-tasks.test.ts` 新增 3 项） | 未在打包应用里构造执行任务（需要模型提出委派） | 原型截图 `session-status-tasks-*` |
@@ -226,14 +226,14 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 
 | 时间（UTC） | 场景 | 结果 | 记录 |
 |---|---|---|---|
-| 14:45 | `m2-a6`（5 步） | PASS 5 / 5 | `2026-11-27T14-45-40Z-m2-a6`（3 张 WebKit 快照） |
+| 14:45 | `m2-a6`（5 步） | PASS 5 / 5 | `2026-11-27T14-45-40Z-m2-a6`（3 张 WebKit 网页快照：同一份报告里窗口截图三次都失败、`document.hasFocus()` 为假，所以它们证明 DOM 与计算值，不证明窗口层面的绘制；`M2A6-IR-O05`） |
 | 14:45–14:51 | `smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a1`、`m2-a2`、`m2-a3`、`m2-a4`、`m2-a5` | PASS，全部 174 步 | 14 份报告见 [运行记录](../verification/runs/README.md) |
 
-此前在开发中的探针包上 `m2-a6` 跑过两次（14:42Z、14:44Z），都通过；第一次的快照里看到"等待确认 · 进行中"与闸门按钮"确认"，随后改了文案（`f357216`）并给步骤 02 加上这两项断言。
+此前在开发中的探针包上 `m2-a6` 跑过两次（14:42Z、14:44Z），都通过；报告与快照在审核后补存（`2026-11-27T14-42-12Z-m2-a6`、`…T14-44-35Z-m2-a6`，`M2A6-IR-O06`）。第一次的快照 `02-gate-header.png` 里是"等待确认 · 进行中"与闸门按钮"确认"，随后改了文案（`f357216`）并给步骤 02 加上这两项断言；第二次的步骤 02 读到 `gateButton: "确认并继续"`、`resolution: "未结案"`。
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：VoiceOver 读标题的状态（图标是装饰，词是文字）；键盘在侧栏行上移动时"…"与时间的替换（`M2-L11`）在真实窗口里的观感；深色下任务卡片里闸门与失败两种色调的区分度（形状也不同）。
 
-**独立审核**：INDEPENDENT_REVIEW_PENDING（`e1fd637`、`ff3a555`、`2447176`、`f357216`、`bb8fc2c`、`b339da1` 与本节文档）。
+**独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`M2A6Review2`，[reviews/m2-a6/REVIEW.md](../reviews/m2-a6/REVIEW.md)）：`M2-L08`–`M2-L11` 四项 VERIFIED；一项 P3 `M2A6-IR-F01` 已修复并由实现负责人复核，复核时发现的 `M2A6-V-F01`（P3）已修复、待另一位审核者复核；观察项的裁决见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md) A2-6。
 
 ## 9. A2-1b 全部会话的多选与批量操作
 
