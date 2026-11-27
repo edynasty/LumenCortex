@@ -37,6 +37,10 @@
 | `b339da1` | A2-6 | `M2-L11`：有键盘焦点的侧栏行把时间藏在"…"按钮下（§11.4） |
 | 本文 §11 所在的文档提交 | A2-6 | 本文 §11、验收 §8 与 §7 的审核状态、设计 §6 / §7 / §11 / §13、审核台账（`M2-L07`–`L11`、A2-5 审核）、追踪矩阵、路线图、截图、运行记录 |
 | `b65e4b6`、`a2d9bfc` | A2-5 审核 | 独立审核者的修复 `M2A5-IR-F03`（借来的工作树不给"应用"：交付清单的交接一行不适用，清单与源代码管理的交接卡片都没有按钮）与报告更新，从 `review/desktop-2.0-m2-a5` cherry-pick |
+| `c322b10` | A2-1b | 全部会话的多选与批量置顶 / 归档、应用级提示与撤销（§12） |
+| `4c66425` | A2-1b | 探针场景 `m2-a1b`（9 步）；`m2-a1` 03 / 08 只数数据列 |
+| `cd6c6b1` | A2-1 审核 | `M2A1-IR-O05`：读取失败时页顶栏区分有无上次结果（§12） |
+| 本文 §12 所在的文档提交 | A2-1b | 本文 §12、验收 §9、设计 §3.7 / §3.8 / §13、审核台账 `M2A1-IR-O05`、验收与追踪矩阵、路线图、截图、运行记录 |
 
 ## 2. A2-1 变更文件
 
@@ -360,3 +364,70 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 | `M2-L09` | 英文界面里 Inspector 的五个分页标签全部被截断 | 标题行 R3（`a97bda4`）给 `.toolbar-spacer` 设了 96px 的拖动保留宽度（`flex: 1 0 var(--drag-reserve)`），这条规则也作用于 Inspector 标题区里的同名占位，分页被挤窄 | 保留宽度只给 `.toolbar-main > .toolbar-spacer`；Inspector 标题区去掉占位（关闭按钮 `margin-left: auto`），分页的内边距随窗格宽度在 7px 到 4px 之间收缩 | 红：三个文件换回 `e1fd637^`，`inspector-pin.spec.ts`"at its narrowest"（280 宽，中英两种语言）失败，五个英文分页都 `clipped`；绿：该文件 3 / 3。打包应用 `m2-a6/05` 在 280 宽量得 35 / 35 / 54 / 51 / 30 px，都不截断 | `e1fd637` |
 | `M2-L10` | 英文的运行分页里权限选择器显示"W.. Edit project files and run project commands"：值被截成一个字母，说明完整 | 触发器里值（`<span>`，`overflow: hidden`，最小宽度 0）与说明（`<small>`，不换行，最小宽度 auto）同一行，空间不够时让出的是值。Desktop 2.0 之前就有（`git log -S` 指向 `e01bd11` / `9d3a010`），中文因为说明短而没有显露 | 说明先让（`flex-shrink: 1000`、最小宽度 0、自己的省略号），说明没了才截值 | Playwright"a picker in the Run pane shows its value whole …"在修复前失败（`value: true, description: false`，即值被截、说明完整），修复后通过；打包应用 `m2-a6/04–05` 在 WKWebView 里 320 与 280 宽值都完整 | `ff3a555` |
 | `M2-L11` | 侧栏行有键盘焦点（鼠标在别处）时，"…"按钮与时间叠画，按钮左侧露出时间的首位数字 | `:focus-within` 显示按钮，时间只在 `:hover` 与菜单打开时隐藏（`0dd0bd7` 起）。WKWebView 的鼠标点击不聚焦行，所以只有键盘用户遇到；Chromium 点击会聚焦，A2-6 的闸门原型图里看到 | 时间在显示按钮的同三种条件下隐藏 | 新测试修复前失败（`visibility` 为 `visible`），修复后通过；重截的原型图里不再露出 | `b339da1` |
+
+## 12. A2-1b 全部会话的多选与批量操作
+
+设计 §3.8：列表视图里多选，批量固定 / 取消固定 / 归档 / 恢复，应用级提示条带撤销。Core `v0.1.4` 没有批量接口，逐个调用 `UpdateSessionUI`。
+
+### 12.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 选择的规则 | `components/sessions/sessions-selection.ts`（新） | 纯函数：切换、锚点范围（无锚点时等于切换）、`⇧↑/↓` 扩展、只计可见项、可用动作、每种动作的目标与跳过（本进程运行中的不归档）、`patch`、提示条文案、撤销的动作。没有 React，单元测试直接覆盖 |
+| 页面状态与键 | `components/sessions/useSessionsBatch.ts`（新） | 选择、换文件夹 / 视图 / 项目清空、`⌘A` 与 `Esc`、执行与进度、提示条与撤销；项目在批量中途切换时不发出提示（撤销属于原项目） |
+| 批量条 | `components/sessions/SessionsBatchBar.tsx`（新） | 三态全选框（`indeterminate`）与"已选 N 项"、动作按钮（执行中 `aria-disabled`）、取消选择（窄于 600 收为图标，名字不变） |
+| 列表 | `components/sessions/SessionsList.tsx`、`sessions.css` | 每行的选择框是行按钮的兄弟元素、`tabIndex=-1`、名字"选择 <标题>"；表头三态框；`⌘`-点击切换不打开、`⇧`-点击范围；选中底色；`⌘A` / `Esc` / `⇧↑↓` 的处理挂在列表容器上，容器 `tabIndex=-1`（§12.4） |
+| 页面 | `components/sessions/useSessionsPage.tsx` | 有选中项时批量条取代页顶栏 |
+| 应用的批量调用 | `app/hooks/useSessionMaintenanceActions.ts` | `updateSessionsUI`：一个完成再发下一个；每个结果立即进入应用的会话；Core 拒绝的带回原因、不打断其余；归档成功的会话关闭它们的 Tab（与单个归档相同） |
+| 提示条 | `app/NoticeToast.tsx`（新）、`app/WorkspaceOverlays.tsx`、`styles/toast.css`、`App.tsx` | 应用级（换页面仍在）；8 秒；指针悬停或焦点在其中时暂停；焦点在其中时 `Esc` 关闭并把焦点还回去；`role="status"` 礼貌播报，进度不播报；与错误提示条在同一个以底边为锚的栈里（提示在上），后到的不推动先到的；换项目时清掉 |
+| 布线 | `app/WorkspaceView.tsx`、`app/useWorkspacePages.tsx`、`app/WorkspaceLayers.tsx` | `WorkspaceView` 的属性包含 `WorkspacePagesInput`，不再重复声明页面要的回调（`WorkspaceView.tsx` 回到架构测试的 350 行以内） |
+| 文案 | `lib/i18n/app-copy.ts` | 中英：已选 N 项、选择 <标题>、进度、完成 / 撤销完成、跳过、失败（第一个原因 +"等"） |
+| 测试 | `sessions-selection.test.ts`（新，13 项）、`NoticeToast.test.tsx`（新，4 项）、`useSessionsPage.test.tsx`（+6 项）、`visual-tests/sessions-batch.spec.ts`（新，3 项） | 见 §12.3 |
+| 原型 | `design-lab/sessions-screens.lab.ts` | 批量条 1440 / 560 × 深浅、归档后的提示条 1440 × 深浅；列表与菜单的截图因新增选择列重截 |
+| 探针 | `scripts/ui-probe/scenarios/m2-a1b/`（新，9 步）；`m2-a1/03`、`m2-a1/08` | `m2-a1` 的两步数表头的列，改为不计选择列（它们问的是数据列） |
+
+### 12.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 逐个调用、不并发 | 设计 §3.8；本地调用很快（打包应用里固定 5 个，连同真实点击与步骤的检查共 0.3 秒：探针步骤 03 → 04）；结果的顺序与失败的位置可说明 |
+| 撤销只作用于这一次实际改动了的会话 | 被跳过与被拒绝的会话本来就没变；撤销它们会改动用户没有让改的东西 |
+| 固定 / 取消固定保留选择，没有撤销 | 按钮随之变为相反的动作，它就是撤销；归档 / 恢复后行离开当前文件夹，选择随之清空 |
+| 提示条属于应用、换项目时清掉 | 撤销作用于提示条所属项目的会话；另一个项目里的撤销按钮会改错项目 |
+| 撤销的进度写在提示条里，不播报 | 读屏只听到结果（"已恢复 4 项"），不听到"正在恢复 1 / 4…" |
+| 选择框 `tabIndex=-1`，不进 Tab 顺序 | 500 行就是 500 个停靠点；键盘用 `⌘A` 与 `⇧↑↓`，读屏用每行的选择框（它们在无障碍树里） |
+| 表头的三态框对读屏隐藏 | 表头整体对读屏隐藏（§3.4）；它的可访问替身是批量条上的同一个框 |
+
+### 12.3 测试结果
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 通过 |
+| Vitest | 127 个文件、939 项通过。本切片新增 23 项：`sessions-selection.test.ts` 13 项、`NoticeToast.test.tsx` 4 项、`useSessionsPage.test.tsx` 6 项（`AC-A-07` 的组件级流程、Core 拒绝的原因、`⇧`-点击 / `⌘`-点击 / `⇧↓`、固定与 `Esc`、换文件夹与搜索框里的 `⌘A`、§12.4 的焦点） |
+| Playwright（Chromium） | `sessions-batch.spec.ts` 3 / 3：`AC-A-07`（选 5、其中 1 个在本进程运行 → 归档 4、提示条写明跳过 1 → 换页面后提示条仍在 → 撤销 → 4 个恢复、已归档计数回到 0）；批量条与页顶栏同高同位、选择列不移动标题；560 宽按钮文字完整、取消选择为图标。全量 219 项通过（4.0 min）：A2-6 时的 216 项 + 这 3 项 |
+| `vite build` | 通过 |
+| Go | 本切片没有改 Go；探针构建的自检通过 |
+| 打包应用探针 | `m2-a1b` 9 / 9、`m2-a1` 13 / 13 与其余场景的回归，见 [ACCEPTANCE.md](ACCEPTANCE.md) §9 |
+
+### 12.4 实现期间发现的问题：WKWebView 里点击批量条的按钮后，`Esc` 与 `⌘A` 到不了页面
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 打包应用里，点"固定"之后焦点落在 `.mode-view`（批量条之外）。这时 `Esc` 不能取消选择，`⌘A` 不被页面拦截、交给"编辑"菜单的全选。Vitest 与 Playwright 全部通过：jsdom 与 Chromium 都会因点击聚焦按钮 |
+| 根因 | WKWebView 只在按钮与复选框显式写了 `tabindex` 时才因点击聚焦它们，否则聚焦最近的可聚焦祖先。处理键的元素（原先是行的 `ul` 与批量条）都不可聚焦，最近的可聚焦祖先是更外层的 `.mode-view`。行的选择框不受影响：它写了 `tabIndex=-1`，所以点击会聚焦它（探针步骤 03：`focus` 为 `sessions-check`） |
+| 修复 | 处理移到列表容器，容器与批量条都设 `tabIndex=-1`（可被点击聚焦，不进 Tab 顺序），二者自身不画焦点环 |
+| 红 / 绿（WKWebView） | 同一个场景 `m2-a1b`，只去掉这两个 `tabIndex` 的包：步骤 04 失败，`focus` 为 `mode-view`、`inBar` 为 false（`2026-11-27T15-40-32Z-m2-a1b-red`）；修复后的包：步骤 04 `focus` 为批量条，步骤 05 真实 `Esc` 清空了选择、焦点回到行（`2026-11-27T15-41-20Z-m2-a1b`） |
+| 红 / 绿（Vitest） | 新测试"takes ⌘A and Esc when a press left the focus on the list or the bar itself"把焦点放在 WebKit 放的位置：两个 `tabIndex` 去掉时失败（1 失败），恢复后该文件 19 / 19 |
+| 同时发现 | 探针第一次运行时 `⌘A` 在窗口激活之前发出，页面没有收到（批量条没有出现）。场景改为在同一批真实输入里先点击标题行的拖动区激活窗口，与人的操作相同 |
+
+### 12.5 随本切片关闭的审核观察 `M2A1-IR-O05`
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 之前读成功过、这一次重读失败时，页顶栏写"只显示最近的会话"；实际显示的是上一次读到的完整结果与实时会话的合并 |
+| 修复 | `useAllSessions` 报告 `stale`（最近一次读取失败、该项目之前有完整读取）；页顶栏此时写"显示上次读取的结果"，从未读成功时仍写"只显示最近的会话"（此时只有实时会话，这句话为真）。设计 §3.7 同步 |
+| 红 / 绿 | 新测试"on a failed re-read, says the rows are the last read's rather than only the recent sessions"：修复前失败（页顶栏为 "Showing recent sessions only"），修复后通过；全量 Vitest 127 个文件、940 项通过 |
+
+### 12.6 打包应用回归
+
+A2-1b 的包上依次运行其余 14 个场景（`smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a2` 至 `m2-a6`）：13 个通过；`m1-s4` 第一次在步骤 11 失败（真实 `Return` 发出且窗口在前，但"全部标签页"没有关闭），单独重跑两次都通过。之后为该场景加了 `Return` 的记录（步骤 10 在页面上记下 `keydown` 是否到达、是否为输入法键、焦点在哪、列表是否处理），再跑两次：一次步骤 13 的真实点击被搜狗输入法的窗口挡住（`covered by 搜狗输入法`），一次步骤 21 等不到"全部标签页"打开；两次步骤 11 都记到 `Enter`（`keyCode` 13、非输入法）并被列表处理。这些失败都不在 A2-1b 改动的代码路径上（全部会话页、`NoticeToast`、批量条）；原因未定，登记为 `M2-L12`。

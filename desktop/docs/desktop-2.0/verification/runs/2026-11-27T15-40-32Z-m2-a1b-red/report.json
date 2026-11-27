@@ -1,0 +1,308 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m2-a1b",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z",
+  "startedAt": "2026-11-27T15:40:32.392Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 1216,
+      "value": {
+        "ids": {
+          "idle": [
+            "session_a411f18d5f37c8330b485021",
+            "session_3ee9e60462ba189471f623ca",
+            "session_8bee72ac1b5fe3a41577a459",
+            "session_4c369e5eb52071988af46fee"
+          ],
+          "running": "session_eefe47ef321a989e19852ce1"
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 1098,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 344,
+            "y": 234
+          },
+          {
+            "action": "key",
+            "key": "a",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1098,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1442,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 344,
+            "y": 234
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 688,
+            "y": 297
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "a",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "a",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-selected",
+      "ok": true,
+      "durationMs": 1114,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1098,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1442,
+            "y": 83
+          },
+          "ok": true
+        },
+        "press": {
+          "request": {
+            "action": "click",
+            "x": 344,
+            "y": 234
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 688,
+            "y": 297
+          },
+          "ok": true
+        },
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "a",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "a",
+          "ok": true
+        },
+        "focus": "sessions-check",
+        "count": "已选 5 项",
+        "checked": 5,
+        "selectedTint": 5,
+        "textSelection": "",
+        "stillRunning": true,
+        "actions": [
+          "固定",
+          "归档",
+          "取消选择"
+        ],
+        "barHeight": 36,
+        "native": [
+          {
+            "action": "click",
+            "x": 1098,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 1264,
+            "y": 58
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7786 /tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z/artifacts/03-sessions-batch-selected.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z/artifacts/03-sessions-batch-selected.web.png",
+        "bytes": 1766810
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1098,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1442,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1264,
+            "y": 58
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1608,
+            "y": 121
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-pinned",
+      "ok": false,
+      "durationMs": 102,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1098,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1442,
+            "y": 83
+          },
+          "ok": true
+        },
+        "press": {
+          "request": {
+            "action": "click",
+            "x": 1264,
+            "y": 58
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1608,
+            "y": 121
+          },
+          "ok": true
+        },
+        "focus": "mode-view",
+        "inBar": false,
+        "checked": 5,
+        "actions": [
+          "取消固定",
+          "归档",
+          "取消选择"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": false
+      },
+      "screenshot": null,
+      "error": "step returned pass: false",
+      "failureScreenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7786 /tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z/artifacts/04-pinned-failure.png"
+      },
+      "failureSnapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z/artifacts/04-pinned-failure.web.png",
+        "bytes": 1773409
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T15:40:36.238Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T15-40-32-389Z/project2",
+  "fakeModelPort": 58271,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "9f43d04b19a1d99b7d2075eca3560f1591969cbd-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T15:40:16Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 78148,
+  "restarts": [],
+  "error": "step returned pass: false",
+  "finishedAt": "2026-11-27T15:40:43.882Z"
+}

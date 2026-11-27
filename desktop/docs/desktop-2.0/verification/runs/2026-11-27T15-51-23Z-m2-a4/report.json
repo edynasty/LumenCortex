@@ -1,0 +1,244 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m2-a4",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z",
+  "startedAt": "2026-11-27T15:51:23.063Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 204,
+      "value": {
+        "a": "session_73cc58d742569b99bcd6a1c6",
+        "b": "session_617c5d76e472c3b15a616f40",
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-pin-a",
+      "ok": true,
+      "durationMs": 409,
+      "value": {
+        "ids": {
+          "a": "session_73cc58d742569b99bcd6a1c6",
+          "b": "session_617c5d76e472c3b15a616f40"
+        },
+        "runtimeA": "worktree",
+        "strip": "Alpha pinned worktree",
+        "pressed": "false",
+        "topAtPin": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 1134,
+            "y": 95
+          },
+          {
+            "action": "click",
+            "x": 1413,
+            "y": 96
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7910 /tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/artifacts/03-pin-a.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/artifacts/03-pin-a.web.png",
+        "bytes": 2026216
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1134,
+            "y": 95
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1478,
+            "y": 158
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1413,
+            "y": 96
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1757,
+            "y": 159
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-b-in-front",
+      "ok": true,
+      "durationMs": 303,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1134,
+            "y": 95
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1478,
+            "y": 158
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1413,
+            "y": 96
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1757,
+            "y": 159
+          },
+          "ok": true
+        },
+        "pinnedOnA": {
+          "tag": "已钉住",
+          "link": false
+        },
+        "strip": "已钉住Alpha pinned worktree",
+        "link": "打开 Alpha pinned worktree",
+        "settingsHidden": true,
+        "note": true,
+        "runtimeA": "/private/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/.project.lumencortex-worktrees/session_73cc58d742569b99bcd6a1c6",
+        "runtimeB": "/private/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/project",
+        "inA": true,
+        "inProject": false,
+        "activity": [
+          "工具执行完成23:51shell · touch m2a4-pinned-shell.txt · exit 0"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7910 /tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/artifacts/04-pinned-b-in-front.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/artifacts/04-pinned-b-in-front.web.png",
+        "bytes": 1952308
+      }
+    },
+    {
+      "id": "05-before-restart",
+      "ok": true,
+      "durationMs": 807,
+      "value": {
+        "keys": [
+          "lcx-workbench:v2:/private/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/project"
+        ],
+        "pins": [
+          "session_73cc58d742569b99bcd6a1c6"
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "06-after-restart",
+      "ok": true,
+      "durationMs": 1211,
+      "value": {
+        "a": "session_73cc58d742569b99bcd6a1c6",
+        "restored": {
+          "strip": "已钉住Alpha pinned worktree",
+          "pressed": "true"
+        },
+        "onA": {
+          "link": false,
+          "tag": "已钉住"
+        },
+        "settingsBack": true,
+        "pins": [
+          ""
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7916 /tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/artifacts/06-after-restart.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/artifacts/06-after-restart.web.png",
+        "bytes": 1998245
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T15:51:34.976Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T15-51-23-061Z/project2",
+  "fakeModelPort": 50527,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "9f43d04b19a1d99b7d2075eca3560f1591969cbd-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T15:41:00Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 87414,
+  "restarts": [
+    {
+      "fromPid": 87414,
+      "toPid": 87488,
+      "seconds": 3.304,
+      "afterStep": "05-before-restart"
+    }
+  ],
+  "result": "pass",
+  "finishedAt": "2026-11-27T15:51:36.669Z"
+}
