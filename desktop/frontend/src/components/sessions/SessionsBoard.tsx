@@ -126,7 +126,7 @@ function Column({ column, ...card }: CardProps & { column: BoardColumn }) {
 
 export function SessionsBoard({ columns, ...card }: Props) {
   return (
-    <div className={`sessions-board ${columns.length === 1 ? "is-single" : ""}`} onKeyDown={moveCardFocus}>
+    <div className="sessions-board" onKeyDown={moveCardFocus}>
       {columns.map((column) => <Column key={column.folder} column={column} {...card} />)}
     </div>
   );

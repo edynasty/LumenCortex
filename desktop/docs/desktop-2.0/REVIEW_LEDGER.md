@@ -158,14 +158,28 @@ F01、F02、O01、O03 均已复核。
 
 ### 独立审核
 
-A2-1（`a9a5a59`、`e5fe078`、`b565bd6`、`b8e8ddb`）：进行中（`M2A1IndependentReview`，工作树 `wt/desktop-2.0-review-m2a1`）。
+A2-1（`a9a5a59`、`e5fe078`、`b565bd6`、`b8e8ddb`）：**PASS WITH FIXES**，审核者 `M2A1IndependentReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 A2-1 实现），报告 [reviews/m2-a1/REVIEW.md](reviews/m2-a1/REVIEW.md)；审核分支 `review/desktop-2.0-m2-a1`（起于 `5665869`）的 `5b590de`、`94cba3f`、`1e9cea6` 已 cherry-pick 为本分支 `5fd95e7`、`c2934bc`、`4319bc0`。`5b590de` 与 A2-2 的 `7b44e3a`（侧栏改用 `listedAtTop`）冲突：合并时不另立规则，而是给 `listedAtTop` 加上"已归档"参数，侧栏与 `inFolder` 仍调同一个函数，审核者的三条新测试与 A2-2 的子会话测试一并保留。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
+|---|---|---|---|---|---|
+| M2A1-IR-F01 | P2 | 归档的子会话不在任何文件夹、任何侧栏分组（子会话规则先于归档判定）；同一顺序让"需要你"的子会话同时出现在"全部" | `M2A1IndependentReview` | `5b590de` → `5fd95e7`（合并形式见上） | **VERIFIED**：实现负责人（未参与该修复）把 `sessions-model.ts`、`presentation-model.ts`、`useSessionsPage.tsx` 换回 `9d6b96b` 的版本，`presentation-model.test.ts` 与 `components/sessions/` 5 failed / 32 passed（F01 四条、F02 一条），复原后 37 / 37 |
+| M2A1-IR-F02 | P2 | 读取失败且实时窗口里没有会话时，主区说"没有符合条件的会话"并给"清除筛选"，而横幅已说明读取失败 | `M2A1IndependentReview` | `94cba3f` → `c2934bc` | **VERIFIED**：同上一次换回运行，`failed read with nothing to show` 为红，复原后绿 |
+| M2A1-IR-O01 | P2 | 在别的进程里运行的会话，菜单里归档 / 删除可用，由 Core 拒绝 | 设计负责人裁决 | 不改：本进程无法判断那个进程是否还在，置灰会让死进程留下的会话无法整理；Core 的拒绝原样显示。写入 DESIGN §3.4 | 已裁决 |
+| M2A1-IR-O02 | P3 | "…"菜单开在按钮下方，DESIGN §3.4 写的是行下方 | 设计负责人裁决 | 实现正确（与 VS Code 一致），DESIGN §3.4 改为按钮下方 | 已裁决，文档随本提交 |
+| M2A1-IR-O03 | P3 | 搜索词与排序不进 Tab 位置，DESIGN §3.2 写进了 `anchor` | 设计负责人裁决 | 实现正确，DESIGN §3.2 改为"不进位置、不产生历史"，理由写在该节 | 已裁决，文档随本提交 |
+| M2A1-IR-O04 | P3 | `⌘F` 在设置与全部会话之间靠 `when` 互斥，缺自动化守卫 | — | 当前代码正确；守卫测试随下一次改动 `sessions.search` / `settings.search` 的提交补 | 观察，DEFER |
+| M2A1-IR-O05 | P3 | 读取失败但已有旧结果时，页顶栏说"只显示最近的会话"，实际是上一次的完整结果 | — | 文案不准确，数据处理正确；随 A2-1b（列表多选）改页顶栏时一并改为"显示的是上一次读取的结果" | 观察，DEFER（P3，触发：A2-1b） |
+| M2A1-IR-O06 | P3 | 表头排序按钮在 `aria-hidden` 容器里仍可被鼠标聚焦（Chromium） | — | WebKit 不聚焦被点的按钮，打包应用不出现；键盘已用 `tabIndex=-1` 挡住 | 观察 |
+| M2A1-IR-O07 | P3 | 看板 `is-single` 类名没有任何样式 | 设计负责人 | 删除（单列沿用 232–340 列宽，DESIGN §3.5 不变） | 随本提交 |
+| M2A1-IR-O08 | P3 | 列表 5000 行不虚拟化 | — | 有上限；触发条件：单项目会话数 > 1000 或可测的滚动掉帧 | 观察，DEFER |
+| M2A1-IR-O09 | P3 | IMPLEMENTATION 的测试数会过期；ACCEPTANCE 的"全部"计数 6 把 F01 的第二个症状写成了正确行为 | — | 测试数以每次运行记录为准；计数期望已由 F01 的修复改正 | 已处理 |
 
 A2-2（`7b44e3a`、`a325826`，含 `M2-L05`）：**PASS WITH FIXES**，审核者 `M2A2IndependentReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 A2-2 实现），报告 [reviews/m2-a2/REVIEW.md](reviews/m2-a2/REVIEW.md)；审核分支 `review/desktop-2.0-m2-a2` 的 `92ae368`、`ce88477`、`549ef84` 已 cherry-pick 为本分支 `5a3927b`、`c64b589`、`16d71a4`。`M2-L05` 由审核者独立复核：对 `5665869` 的实现为红（输出 `[["running",["parent"]]]`，与验收记录一致），HEAD 为绿，12 个会话的不变式下 Pulse、侧栏、首页、"需要你"文件夹计数相同且无重复列出 → **VERIFIED**。
 
 | ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
 |---|---|---|---|---|---|
 | M2-R2-F01 | P2 | 首页行的标题有 `max-width: 60%`，而"状态词 + 当前情况"的包裹层吃掉其余宽度：标题需要超过行宽 60% 时被截断，包裹层却还有空闲，与 DESIGN §4"标题优先，'当前情况'先截断"相反（1440 下 664px 的行，440px 的标题被截到约 398px）。夹具标题都短，截图与探针没有覆盖 | `M2A2IndependentReview` | `92ae368` → `5a3927b`（行改为单层：标题按内容宽度、只在整行放不下时收缩，状态词与时间不收缩，当前情况 `flex: 1 1 0` 先让位）；`ce88477` → `c64b589`（7 张含行的首页截图重生成）；回归 `visual-tests/home.spec.ts` 5 条 | **VERIFIED**：实现负责人（未参与该修复）在本分支把两个生产文件换回 `7b44e3a` 的版本，`home.spec.ts` 2 failed / 3 passed（两条 @1440，标题被截 51px；审核者的运行为 146 / 157px，数值随运行不同，方向一致），复原后 5 / 5；状态词颜色在首页与侧栏按同一 `hint-*` 计算一致（深色主题实测失败 / 等待确认 / 运行中 / 结束四种） |
-| M2-R2-O01 | P3 | 归档且不需要你的子会话不在任何文件夹、任何侧栏分组：`listedAtTop` 的子会话规则先于"归档"判定，与 DESIGN §2"归档的会话只在'已归档'里出现"不符；A2-2 把规则接进侧栏后侧栏也看不到它 | 发现者 `M2A2IndependentReview`；规则属 A2-1 的 `sessions-model.ts`，复现与最小修复已转给并行审核 A2-1 的 `M2A1IndependentReview`（避免两人改同一文件） | 待 A2-1 审核结果 | **OPEN**（随 A2-1 审核关闭） |
+| M2-R2-O01 | P3 | 归档且不需要你的子会话不在任何文件夹、任何侧栏分组：`listedAtTop` 的子会话规则先于"归档"判定，与 DESIGN §2"归档的会话只在'已归档'里出现"不符；A2-2 把规则接进侧栏后侧栏也看不到它 | 发现者 `M2A2IndependentReview`；规则属 A2-1 的 `sessions-model.ts`，复现与最小修复已转给并行审核 A2-1 的 `M2A1IndependentReview`（避免两人改同一文件） | 与 `M2A1-IR-F01` 同一缺陷，由其修复 `5fd95e7` 关闭 | **VERIFIED**（见 `M2A1-IR-F01`） |
 | M2-R2-O02 | P3 | "继续"取实时窗口（最近 100 个）"全部"的前 4 项；子会话不进"全部"，子会话占满窗口的项目里可能少于 4 行 | — | 不修：DESIGN §4 要求首页与侧栏同一份数据；需要 100 个以上且子会话占多数才出现 | 观察 |
 
 ## 模块 3
