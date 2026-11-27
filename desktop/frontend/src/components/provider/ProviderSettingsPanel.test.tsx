@@ -273,4 +273,32 @@ describe("ProviderSettingsPanel", () => {
     const drafts = draftStore.editors("").map((editor) => draftStore.get("", editor));
     expect(JSON.stringify(drafts)).not.toContain("NEVER-PRINT");
   });
+
+  // One API key control at a time (S2R-IR-F02). The section writes the file behind the panel's back and
+  // reloads it; a provider form open at the same time keeps the env name it was opened with, and saving
+  // that draft writes the stale {env:...} name back over the {secret:...} reference the section just
+  // stored, leaving the provider with no key.
+  it("shows the API key section only while the provider form is closed", async () => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockResolvedValue(
+      fileDoc("sha256:one", {
+        deepseek: { name: "DeepSeek", package: "openai-compatible", settings: { apiKey: "{env:DEEPSEEK_API_KEY}" }, models: {} },
+      }),
+    );
+    mocks.providerCredentialStatus.mockResolvedValue({
+      providerId: "deepseek", scope: "global", source: "env", ref: "{env:DEEPSEEK_API_KEY}", set: false,
+    });
+    renderPanel();
+
+    const credentialField = await screen.findByLabelText("API key", { selector: "input" });
+    expect(credentialField).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    // The form's env-name field is the draft's; the section, which writes the credentials file itself, is gone.
+    expect(screen.getByLabelText(/API key environment variable/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("API key", { selector: "input" })).toBeNull();
+
+    await user.click(within(document.querySelector(".provider-form")!).getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByLabelText("API key", { selector: "input" })).toBeInTheDocument();
+  });
 });

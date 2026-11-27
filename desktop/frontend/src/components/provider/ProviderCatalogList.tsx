@@ -185,15 +185,19 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
             )}
 
             {/* API key management (env reference + direct input): view mode only — the form's env-name field
-                covers the create/edit flow, and the section writes the file itself. */}
-            <ProviderCredentialSection
-              locale={locale}
-              scope={controller.scope}
-              providerId={selectedProviderId}
-              testing={providerAction === "test:" + selectedProviderId}
-              onTestConnection={() => void testConnection(selectedProviderId)}
-              onCatalogChanged={() => void controller.reloadCatalog()}
-            />
+                covers the create/edit flow, and the section writes the file itself. Two controls at once
+                would also let a draft opened before the section's save write its stale env name back over
+                the reference the section just stored (S2R-IR-F02). */}
+            {editingProvider !== selectedProviderId && (
+              <ProviderCredentialSection
+                locale={locale}
+                scope={controller.scope}
+                providerId={selectedProviderId}
+                testing={providerAction === "test:" + selectedProviderId}
+                onTestConnection={() => void testConnection(selectedProviderId)}
+                onCatalogChanged={() => void controller.reloadCatalog()}
+              />
+            )}
 
             {editingProvider === selectedProviderId ? (
               providerForm
