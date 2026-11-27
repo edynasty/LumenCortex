@@ -133,6 +133,12 @@ func (a *App) ProbeMenuCommand(name string) {
 	a.emitMenuCommand(name)
 }
 
+// ProbeStartWithWorkflow starts a run of a session seeded with a workflow (JSON), so a probe can make
+// Core stop at a real human gate. See backend.Runtime.ProbeStartWithWorkflow.
+func (a *App) ProbeStartWithWorkflow(sessionID, workflow string) (any, error) {
+	return a.backend.ProbeStartWithWorkflow(context.Background(), sessionID, []byte(workflow))
+}
+
 // ProbeWindow sizes the window, then parks it again where the runner parked it (repark): the runner
 // places it with ProbePlace.
 func (a *App) ProbeWindow(width, height int) {
