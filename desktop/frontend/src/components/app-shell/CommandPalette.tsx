@@ -2,7 +2,8 @@
  * The command palette and Go to File: one overlay (module-1-shell DESIGN §8.2, interaction spec §7.4).
  * Opened with ⌘K it searches commands, threads and settings; opened with ⌘P it finds files. A prefix
  * switches either way: `>` commands only, `/` files. ↑/↓ move, Enter runs (never while an input method
- * is composing), Esc closes and gives the focus back. Every entry maps to an existing action.
+ * is composing; while the files for the query on screen are still being found, it waits for them and opens
+ * the first), Esc closes and gives the focus back. Every entry maps to an existing action.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { bridge } from "../../lib/bridge";
@@ -198,6 +199,16 @@ export function CommandPalette({ entry, labels, locale, groups, actions, recentF
     row.run();
   };
 
+  // An Enter while the answer to the query on screen is out: the query it was for. The answer's first row
+  // runs when it arrives; a further change of query drops it, a failed search leaves nothing to run.
+  const enterFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (enterFor.current === null || files.waiting) return;
+    const wanted = enterFor.current;
+    enterFor.current = null;
+    if (wanted === query) run(flat[0]);
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown") {
@@ -208,7 +219,9 @@ export function CommandPalette({ entry, labels, locale, groups, actions, recentF
       step(-1);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      run(flat[cursor]);
+      // The rows on screen may still be the answer to the query this one replaced (S4-IR-O01).
+      if (files.waiting) enterFor.current = query;
+      else run(flat[cursor]);
     }
   };
 

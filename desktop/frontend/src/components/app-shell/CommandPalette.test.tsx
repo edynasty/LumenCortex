@@ -150,6 +150,56 @@ describe("CommandPalette", () => {
     expect(onOpenFile).toHaveBeenCalledWith("cmd/main.go");
   });
 
+  // Enter while the answer to the query on screen is still out acts on that answer, not on the rows left
+  // from the query it replaced (DESIGN §8.2, S4-IR-O01).
+  it("Enter before the latest answer arrives opens that answer's first file, not a row of the old one", async () => {
+    vi.useFakeTimers();
+    const answers: ((paths: string[]) => void)[] = [];
+    mocks.findFiles.mockImplementation(() => {
+      const { promise, resolve } = Promise.withResolvers<{ paths: string[]; truncated: boolean }>();
+      answers.push((paths) => resolve({ paths, truncated: false }));
+      return promise;
+    });
+    const onOpenFile = vi.fn();
+    render(palette(entries(), { entry: "files", recentFiles: [], onOpenFile }));
+    type("foo");
+    await act(async () => vi.advanceTimersByTime(130));
+    await act(async () => answers[0](["src/foo.ts"]));
+    expect(options()).toEqual(["foo.tssrc"]);
+
+    type("bar");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(onOpenFile).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(130));
+    await act(async () => answers[1](["lib/bar.go", "src/bar.ts"]));
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    expect(onOpenFile).toHaveBeenCalledWith("lib/bar.go");
+  });
+
+  it("an Enter left waiting is dropped when the query changes again or the search fails", async () => {
+    vi.useFakeTimers();
+    const answers: { resolve: (paths: string[]) => void; reject: (error: Error) => void }[] = [];
+    mocks.findFiles.mockImplementation(() => {
+      const { promise, resolve, reject } = Promise.withResolvers<{ paths: string[]; truncated: boolean }>();
+      answers.push({ resolve: (paths) => resolve({ paths, truncated: false }), reject });
+      return promise;
+    });
+    const onOpenFile = vi.fn();
+    render(palette(entries(), { entry: "files", recentFiles: [], onOpenFile }));
+    type("bar");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    type("baz");
+    await act(async () => vi.advanceTimersByTime(130));
+    await act(async () => answers[0].resolve(["src/baz.ts"]));
+    expect(onOpenFile).not.toHaveBeenCalled();
+
+    type("qux");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    await act(async () => vi.advanceTimersByTime(130));
+    await act(async () => answers[1].reject(new Error("index unavailable")));
+    expect(onOpenFile).not.toHaveBeenCalled();
+  });
+
   it("typing `>` in Go to File lists the commands", () => {
     render(palette(entries(), { entry: "files", recentFiles: [] }));
     type(">");
