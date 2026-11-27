@@ -118,8 +118,12 @@ F01、F02、O01、O03 均已复核。
 
 | ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
 |---|---|---|---|---|---|
-| S4V-F01 | P3 | 转到文件：等待中的 `↩` 在查询改走又改回同一文字后复活；DESIGN §8.2 规定查询的任何改动都作废它 | 复核者 `S4FixVerification` | `0b6c6f1`（本分支 `22c1eb3`） | FIXED（复核者红 / 绿，15 / 15）；待独立复核 |
-| S4V-F02 | P3 | All Tabs 的 `Esc` / `Tab` 调用两次 `onClose`：焦点还给打开按钮时，共用的 `focusin` 监听还挂着，把这次移动读成第二次关闭 | 复核者 `S4FixVerification` | `a38ef0a`（本分支 `b591282`）：焦点在下一帧归还，与 `Popover` 的 `Esc` 一致 | FIXED（复核者红 / 绿，33 / 33）；待独立复核 |
+| S4V-F01 | P3 | 转到文件：等待中的 `↩` 在查询改走又改回同一文字后复活；DESIGN §8.2 规定查询的任何改动都作废它 | 复核者 `S4FixVerification` | `0b6c6f1`（本分支 `22c1eb3`） | **VERIFIED**（`S4VFixVerify`：只换回父提交的生产文件即红，单条绿、整文件 15 / 15；无关重渲染时等待的 `↩` 仍为同一查询生效） |
+| S4V-F02 | P3 | All Tabs 的 `Esc` / `Tab` 调用两次 `onClose`：焦点还给打开按钮时，共用的 `focusin` 监听还挂着，把这次移动读成第二次关闭 | 复核者 `S4FixVerification` | `a38ef0a`（本分支 `b591282`）：焦点在下一帧归还，与 `Popover` 的 `Esc` 一致 | **VERIFIED**（`S4VFixVerify`：父提交红 `expected … 1 times, but got 2 times`，整文件 33 / 33；选中一行时焦点不回到打开按钮，`Esc` 后立即卸载不抛错） |
+
+二次复核者 `S4VFixVerify`（未参与两项修复），运行时报告的模型 `local/combo/deepseek-v4.1-flash`；工作树 `wt/desktop-2.0-verify-s4v`，分支 `review/desktop-2.0-verify-s4v`（`e7dd81c` 之上，HEAD `c37ed5f`）；报告 [reviews/s4v-fix-verification/REVIEW.md](reviews/s4v-fix-verification/REVIEW.md)，以 `ce8f4e0` 拣入本分支；无新发现；该分支上 `tsc` 通过、Vitest 113 个文件 799 条通过。打包应用与真实 WKWebView（`rAF` 节流、输入法）未验证，两项都只改前端交互、已由 Vitest 覆盖。
+
+**模块 1 独立复核关闭（2026-11-27）**：S2-R、S3、S4、S5 的全部代码修复均为 VERIFIED；`S5-IR-O03`、`O04` 是文档数字与出处的更正（未另行复核）；保留的只有 DEFERRED 的 `S4-IR-O02`（输入法组字中的 `Esc`，Owner 清单）与 `S5-IR-O09`（P3，已评分并写明触发条件）。
 
 #### S5（2026-11-27）
 

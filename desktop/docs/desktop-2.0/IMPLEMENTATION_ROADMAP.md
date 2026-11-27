@@ -45,8 +45,7 @@ P2 的出口：上表全部实现；[module-1-shell/ACCEPTANCE.md](module-1-shel
 3. ~~S2-R 设置重构（`RC-CHG-05`）+ `RC-DEL-03`~~：已完成（`f8a3bbb`、`b49ccd6`；探针 `m1-s2r` 18 / 18；`M1-L10`、`M1-L11` VERIFIED）。独立审核 PASS WITH FIXES：`S2R-IR-F01`–`F04` 已在本分支（`aec15dc`、`ea3ee55`、`b317c57`），`F01` 的新断言已在打包应用重跑通过；四项的复核并入第 6 项。
 4. ~~S4：命令面板提供者、`F6` / `⇧F6`、布局重置、All Tabs 过滤与关闭锁宽~~：已完成（`788ec9e`、`735826a`、`d4ed883`、`18d1072`；探针 `m1-s4` 14 / 14，其余 7 个场景回归通过）。复核并入第 6 项。
 5. ~~S5：Shell 范围的动效逐项核对与 WKWebView 实测~~：已完成（`c852e17`–`be2a847`；探针 `m1-s5` 5 / 5，其余 8 个场景回归通过）。复核并入第 6 项。
-6. 模块 1 独立复核关闭：S5 的独立审核；`S4-IR-F01` / `F02` 由另一位审核者复核；S4 审核要求的打包应用步骤（F01、F02）；S4 审核观察项 `O01`、`O03` 的设计决定。然后进入 P3。
-   - 2026-11-27 进展：S4 审核要求的打包应用步骤已执行（`m1-s4/15–20`，22 / 22）；`O01`、`O03` 已决定并实现（`f1b8fd5`、`38396fa`，DESIGN §8.2、§8.3）；`S2R-IR-F01`–`F04` 已由 S4 审核者 VERIFIED；S5 独立审核 PASS WITH FIXES，其两项修复与 `S4-IR-F01`、`F02`、`O01`、`O03` 均已由另一位审核者 VERIFIED（`S5IndependentReview`、`S4FixVerification`）。剩余：复核者自己发现并修复的 `S4V-F01`、`F02`（P3）的独立复核（`S4VFixVerify`，进行中；[REVIEW_LEDGER.md](REVIEW_LEDGER.md) 模块 1 · S4）。不阻塞 P3 开工：两项都是已修复的 P3，P3 不改这两处代码。
+6. ~~模块 1 独立复核关闭~~：已关闭（2026-11-27）。S5 独立审核 PASS WITH FIXES；S4 审核要求的打包应用步骤已执行（`m1-s4/15–20`，22 / 22）；`O01`、`O03` 已决定并实现（`f1b8fd5`、`38396fa`，DESIGN §8.2、§8.3）；`S2R-IR-F01`–`F04`、`S4-IR-F01`、`F02`、`O01`、`O03`、`S5-IR-F01`、`O01` 均由未参与修复的审核者 VERIFIED（`S4IndependentReview`、`S5IndependentReview`、`S4FixVerification`）；复核中新发现并修复的 `S4V-F01`、`F02` 由第三位审核者 `S4VFixVerify` VERIFIED。留存：`S4-IR-O02`（DEFERRED，Owner 清单）、`S5-IR-O09`（P3）。见 [REVIEW_LEDGER.md](REVIEW_LEDGER.md) 模块 1。
 
 ## 3. P4 IDE 工作区：已提前交付的部分
 
