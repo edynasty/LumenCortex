@@ -191,4 +191,14 @@ describe("useSourceControlPage", () => {
       expect(mocks.applySessionWorktree).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("offers no Apply on a borrowed worktree in Source Control either, though Core's plan still says it can", async () => {
+    mocks.inspectSessionWorktree.mockResolvedValue({ ...inspection, role: "borrower", owner: "s-owner" });
+    render(<Host checkout="s-wt" />);
+
+    expect(await screen.findByText(labels.scmBorrowerNote)).toBeInTheDocument();
+    // The plan landed (the strip says what Core reports); the button is withheld because Apply refuses it.
+    expect(await screen.findByText(labels.handoffReady)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.handoffApply })).toBeNull();
+  });
 });

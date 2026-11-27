@@ -168,6 +168,13 @@ function conflicts(sources: DeliverySources, labels: DeliveryLabels, present: (e
 }
 
 function handoff(sources: DeliverySources, labels: DeliveryLabels, present: (error: string) => string): DeliveryItem {
+  // A borrowed worktree is delivered by the session that owns it, and Core refuses Apply for a borrower
+  // (ErrWorktreeBorrowed) even though its plan has no role check and can report canApply (Core v0.1.4).
+  // The inspection decides here; while it is in flight or failed, the plan still speaks for itself.
+  const inspection = sources.worktree.state === "ok" ? sources.worktree.value : null;
+  if (inspection?.role === "borrower") {
+    return { id: "handoff", label: labels.deliveryHandoff, source: labels.deliverySourceWorktree, conclusion: "na", text: labels.deliveryBorrowed, details: [] };
+  }
   return item("handoff", labels.deliveryHandoff, labels.deliverySourceHandoff, sources.handoff, labels, present, (plan) => {
     // Core lists the commits as `git cherry` prints them: full hashes.
     const commits: DeliveryDetail[] = plan.commits.map((commit) => ({ key: `c:${commit}`, tone: "muted", text: commit.slice(0, 7), title: commit, mono: true }));

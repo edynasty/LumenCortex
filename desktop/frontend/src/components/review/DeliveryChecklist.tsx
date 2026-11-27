@@ -60,8 +60,11 @@ export function DeliveryChecklist({ sessionId, runtimeKind, sessionStatus, revis
   const open = useMemo(() => (toggled.sessionId === sessionId ? toggled.open : {}), [toggled, sessionId]);
   const toggle = (id: string, next: boolean) => setToggled({ sessionId, open: { ...open, [id]: next } });
 
+  // A borrowed worktree's commits belong to the session that owns it; Core refuses Apply for a
+  // borrower, so no button is offered even when the plan says canApply.
+  const borrowed = reads.worktree.state === "ok" && reads.worktree.value.role === "borrower";
   // No commits, nothing Apply could ever do: the row says so, and no dead button sits beside it.
-  const applyAction = handoff.plan && handoff.plan.commits.length > 0 ? (
+  const applyAction = !borrowed && handoff.plan && handoff.plan.commits.length > 0 ? (
     <HandoffApplyButton
       enabled={handoff.plan.canApply && !handoff.loading && !handoff.readError}
       busy={handoff.busy || busy || running}

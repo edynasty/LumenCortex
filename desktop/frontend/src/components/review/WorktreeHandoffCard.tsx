@@ -14,6 +14,8 @@ type Props = {
   notice: string;
   /** A failed read or a failed Apply, as Core reported it. */
   error?: string;
+  /** The worktree belongs to another session: Core refuses Apply for it, so no button is offered. */
+  borrowed?: boolean;
   labels: HandoffReasonLabels & HandoffApplyLabels & {
     title: string;
     target: string;
@@ -70,7 +72,7 @@ export function HandoffApplyButton({ enabled, busy, labels, onApply }: { enabled
 
 // The Demo's handoff strip: one quiet accent band that says where the commits go and whether
 // they can go there; Apply keeps the review's confirm-then-act semantics.
-export function WorktreeHandoffCard({ plan, loading, busy, notice, error, labels, onRefresh, onApply }: Props) {
+export function WorktreeHandoffCard({ plan, loading, busy, notice, error, borrowed = false, labels, onRefresh, onApply }: Props) {
   if (!plan && !loading && !error) return null;
 
   return (
@@ -108,7 +110,7 @@ export function WorktreeHandoffCard({ plan, loading, busy, notice, error, labels
       <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={12} />} disabled={loading || busy} onClick={onRefresh}>
         {labels.refresh}
       </Button>
-      {plan && <HandoffApplyButton enabled={plan.canApply && !loading} busy={busy} labels={labels} onApply={onApply} />}
+      {plan && !borrowed && <HandoffApplyButton enabled={plan.canApply && !loading} busy={busy} labels={labels} onApply={onApply} />}
     </section>
   );
 }

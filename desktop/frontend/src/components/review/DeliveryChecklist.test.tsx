@@ -137,6 +137,18 @@ describe("DeliveryChecklist", () => {
     expect(within(row(labels.deliveryHandoff)).queryByRole("button", { name: labels.handoffApply })).toBeNull();
   });
 
+  it("offers no Apply on a borrowed worktree, which Core never lets apply", async () => {
+    mocks.inspectSessionWorktree.mockImplementation(async (id: string) => ({ ...inspection(id), role: "borrower", exists: false }));
+    render(<Harness sessionId="s1" />);
+    const handoff = await waitFor(() => {
+      const found = row(labels.deliveryHandoff);
+      expect(within(found).getByText(labels.deliveryNa)).toBeInTheDocument();
+      return found;
+    });
+    expect(within(handoff).getByText(labels.deliveryBorrowed)).toBeInTheDocument();
+    expect(within(handoff).queryByRole("button", { name: labels.handoffApply })).toBeNull();
+  });
+
   it("opens the details of an unmet or unknown item by default and says which item a toggle opens", async () => {
     const user = userEvent.setup();
     mocks.worktreeConflicts.mockResolvedValue([{ path: "shared.go", owners: [{ sessionId: "s1", kind: "worktree", path: "/wt/s1" }, { kind: "local", path: "/repo" }] }]);

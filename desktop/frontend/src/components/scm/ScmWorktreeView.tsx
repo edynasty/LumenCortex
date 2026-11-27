@@ -141,6 +141,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
         loading={handoff.loading}
         busy={handoff.busy || running}
         notice={handoff.notice}
+        borrowed={role === "borrower"}
         error={handoff.applyError || handoff.readError ? presentError(labels, handoff.applyError || handoff.readError) : undefined}
         labels={{
           title: labels.handoffTitle,

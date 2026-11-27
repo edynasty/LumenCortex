@@ -92,16 +92,16 @@ describe("delivery checklist conclusions", () => {
 
   it("says not applicable, never met, where a condition would hold vacuously", () => {
     const all = items({
-      worktree: ok(inspection({ role: "borrower" })),
       handoff: ok(plan({ commits: [], canApply: false, blockedReason: "no commits" })),
       checks: ok(checks([check("lint", false)])),
       sessionStatus: "created",
     });
-    expect(all.committed).toMatchObject({ conclusion: "na", text: labels.deliveryBorrowed });
     expect(all.handoff).toMatchObject({ conclusion: "na", text: labels.deliveryHandoffNothing });
     expect(all.checks).toMatchObject({ conclusion: "na", text: "No required checks; 1 optional" });
     expect(all.obligations).toMatchObject({ conclusion: "na", text: labels.deliveryNotStarted });
     expect(items({ task: ok(task({}, "dropped")) }).obligations.conclusion).toBe("na");
+    // A borrowed worktree is not applicable on the committed row too, whatever its files say.
+    expect(items({ worktree: ok(inspection({ role: "borrower" })) }).committed).toMatchObject({ conclusion: "na", text: labels.deliveryBorrowed });
   });
 
   it("makes one failed read one unknown item and writes Core's reason, presented", () => {
@@ -130,6 +130,18 @@ describe("delivery checklist conclusions", () => {
     // there are no dirty files, so "not applicable" must win over "the directory does not exist".
     const all = items({ worktree: ok(inspection({ role: "borrower", exists: false, dirtyFiles: undefined })) });
     expect(all.committed).toMatchObject({ conclusion: "na", text: labels.deliveryBorrowed });
+  });
+
+  it("leaves a borrowed worktree's handoff to the session that owns it, whatever Core's plan says", () => {
+    // Core's plan has no role check (v0.1.4), so a borrower can get canApply; Apply always refuses it
+    // (ErrWorktreeBorrowed). The inspection decides, and it names the report the conclusion came from.
+    const all = items({
+      worktree: ok(inspection({ role: "borrower", exists: false, dirtyFiles: undefined })),
+      handoff: ok(plan({ canApply: true })),
+    });
+    expect(all.handoff).toMatchObject({ conclusion: "na", text: labels.deliveryBorrowed, source: labels.deliverySourceWorktree });
+    // While the inspection is still in flight the plan speaks for itself; no conclusion is invented.
+    expect(items({ worktree: { state: "loading" }, handoff: ok(plan({ canApply: true })) }).handoff.conclusion).toBe("met");
   });
 
   it("reads a local session's uncommitted files from the project checkout and says they may not all be its own", () => {
