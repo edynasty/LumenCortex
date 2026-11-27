@@ -94,6 +94,9 @@
 /* —— Rail —— */
 .rail { display: flex; flex-direction: column; justify-content: space-between; align-items: center; width: var(--rail-w); flex: none; padding: 4px 0 6px; }
 .rail-top, .rail-bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+/* A mode switch swaps the rail's set of views (Rail / ActivityBar remount): the new set fades in with
+   the sidebar and main content, motion spec §3.2. The frame and the bottom group stay put. */
+.rail-top { animation: fade-in var(--dur-base) var(--ease-out); }
 .rail-items { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 /* Plugin buttons sit under the pages, separated by a hairline: they are entries, not pages. */
 .rail-plugins { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 9px; }
@@ -120,9 +123,13 @@
 /* —— Sidebar slot (docked) —— */
 .sidebar-slot { position: relative; flex: none; width: var(--sidebar-current); overflow: hidden; }
 /* A flex column: the sidebar's content is a ModeStack (flex: 1), whose two layers are positioned over
-   it, so it takes the frame's height only from a flex parent (the drawer is one too). */
-.sidebar-frame { display: flex; flex-direction: column; width: var(--sidebar-w); height: 100%; transition: opacity var(--dur-base) var(--ease-standard), visibility 0s; }
-.no-sidebar .sidebar-frame { opacity: 0; visibility: hidden; transition: opacity var(--dur-fast), visibility 0s linear var(--dur-panel); }
+   it, so it takes the frame's height only from a flex parent (the drawer is one too). The slot's width
+   alone reveals and hides it (motion spec §3.1): no fade on top, because an opacity change over the
+   whole sidebar repainted it every frame of the width transition in WKWebView (S5: 1–9 intervals over
+   20 ms in each run of twelve toggles with the fade, 0–1 without). Hidden once the slot has closed, so
+   its controls leave the focus order and VoiceOver. */
+.sidebar-frame { display: flex; flex-direction: column; width: var(--sidebar-w); height: 100%; transition: visibility 0s; }
+.no-sidebar .sidebar-frame { visibility: hidden; transition: visibility 0s linear var(--dur-panel); }
 .sidebar-slot .resize-handle { right: -1px; }
 
 /* —— Sidebar content —— */

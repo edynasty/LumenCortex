@@ -35,11 +35,18 @@ export function InspectorViewBox({ mode, children, kept = false, width }: { mode
 }
 
 export function InspectorFrame({ front, kept }: { front?: InspectorView; kept?: InspectorView & { width: number } }) {
-  // An array, so React matches the views by key wherever they sit.
+  // Keyed, and in one order whichever is in front (by workspace, as ModeStack keeps its layers): React
+  // would keep both instances if the front one came first, but it would move a node in the DOM on every
+  // switch, and WebKit replays the CSS entrances of an element put back into the document - the
+  // column behind ran its entrance again, hidden, during each switch (S5). The order does not show:
+  // the view behind is out of flow, hidden and inert.
   const views = [
-    front ? <InspectorViewBox key={front.mode} mode={front.mode}>{front.node}</InspectorViewBox> : null,
-    kept ? <InspectorViewBox key={kept.mode} mode={kept.mode} kept width={kept.width}>{kept.node}</InspectorViewBox> : null,
-  ].filter((view) => view !== null);
+    front ? { mode: front.mode, view: <InspectorViewBox key={front.mode} mode={front.mode}>{front.node}</InspectorViewBox> } : null,
+    kept ? { mode: kept.mode, view: <InspectorViewBox key={kept.mode} mode={kept.mode} kept width={kept.width}>{kept.node}</InspectorViewBox> } : null,
+  ]
+    .filter((entry) => entry !== null)
+    .sort((a, b) => (a.mode < b.mode ? -1 : a.mode > b.mode ? 1 : 0))
+    .map((entry) => entry.view);
   if (views.length === 0) return null;
   return <div className="inspector-frame">{views}</div>;
 }
