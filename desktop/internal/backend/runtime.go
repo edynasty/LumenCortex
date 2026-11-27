@@ -280,6 +280,28 @@ func (r *Runtime) FindFiles(ctx context.Context, pattern, path string, limit int
 	return engine.FindFiles(ctx, pattern, path, limit)
 }
 
+// SessionSearchText and SessionFindFiles search the session's checkout (its worktree, or the
+// workspace for a local session); Core applies the same confinement and bounds.
+func (r *Runtime) SessionSearchText(ctx context.Context, sessionID, query, path string, limit int) (SearchResult, error) {
+	r.mu.RLock()
+	engine := r.engine
+	r.mu.RUnlock()
+	if engine == nil {
+		return SearchResult{}, ErrNoWorkspace
+	}
+	return engine.SessionSearchText(ctx, sessionID, query, path, limit)
+}
+
+func (r *Runtime) SessionFindFiles(ctx context.Context, sessionID, pattern, path string, limit int) (FileResult, error) {
+	r.mu.RLock()
+	engine := r.engine
+	r.mu.RUnlock()
+	if engine == nil {
+		return FileResult{}, ErrNoWorkspace
+	}
+	return engine.SessionFindFiles(ctx, sessionID, pattern, path, limit)
+}
+
 func (r *Runtime) GitStatus(ctx context.Context) (GitStatus, error) {
 	r.mu.RLock()
 	engine := r.engine

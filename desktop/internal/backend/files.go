@@ -54,17 +54,49 @@ func (r *Runtime) RevealInFinder(ctx context.Context, path string) error {
 	if workspace == "" {
 		return ErrNoWorkspace
 	}
+	return revealListed(ctx, workspace, path, func(dir string) (DirListing, error) { return r.ListDir(ctx, dir) })
+}
+
+// SessionRevealInFinder is RevealInFinder in the session's checkout (the IDE tethered to a
+// worktree): the same listing rule, through the session's listing.
+func (r *Runtime) SessionRevealInFinder(ctx context.Context, sessionID, path string) error {
+	root, err := r.SessionCheckoutRoot(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return revealListed(ctx, root, path, func(dir string) (DirListing, error) { return r.SessionListDir(ctx, sessionID, dir) })
+}
+
+// SessionCheckoutRoot is the directory a session works in: its worktree, or the workspace for a
+// local session. Core's session record names it; no caller supplies a path.
+func (r *Runtime) SessionCheckoutRoot(ctx context.Context, sessionID string) (string, error) {
+	identity, err := r.SessionRuntime(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if identity.Kind == RuntimeWorktree && identity.Path != "" {
+		return identity.Path, nil
+	}
+	workspace := r.WorkspacePath()
+	if workspace == "" {
+		return "", ErrNoWorkspace
+	}
+	return workspace, nil
+}
+
+// revealListed opens root, or reveals root/path when list (rooted at root) names the entry.
+func revealListed(ctx context.Context, root, path string, list func(dir string) (DirListing, error)) error {
 	clean := strings.TrimSpace(strings.ReplaceAll(path, "\\", "/"))
 	clean = strings.TrimPrefix(clean, "/")
 	if clean == "" || clean == "." {
-		return openInFinder(ctx, workspace, false)
+		return openInFinder(ctx, root, false)
 	}
 	parent := filepath.ToSlash(filepath.Dir(filepath.FromSlash(clean)))
 	if parent == "." {
 		parent = ""
 	}
 	name := filepath.Base(filepath.FromSlash(clean))
-	listing, err := r.ListDir(ctx, parent)
+	listing, err := list(parent)
 	if err != nil {
 		return err
 	}
@@ -76,9 +108,9 @@ func (r *Runtime) RevealInFinder(ctx context.Context, path string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("%s is not in the workspace listing", clean)
+		return fmt.Errorf("%s is not in the checkout listing", clean)
 	}
-	return openInFinder(ctx, filepath.Join(workspace, filepath.FromSlash(clean)), true)
+	return openInFinder(ctx, filepath.Join(root, filepath.FromSlash(clean)), true)
 }
 
 // openInFinder is the macOS reveal call. A test replaces it: actually opening Finder from a test

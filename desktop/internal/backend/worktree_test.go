@@ -94,3 +94,72 @@ func TestDesktopWorktreeRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("runtime after cleanup=%#v", after)
 	}
 }
+
+// The IDE tethered to a worktree (module-3-ide/DESIGN.md §4.5) searches, finds and reveals in that
+// worktree, not the project checkout; a local session's checkout is the workspace.
+func TestSessionCheckoutScopesSearchFindAndReveal(t *testing.T) {
+	root := setupGitWorkspace(t)
+	r := New()
+	defer r.Close()
+	ctx := context.Background()
+	if _, err := r.OpenWorkspace(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	isolated, err := r.CreateSessionWithRuntime(ctx, "isolated task", nil, RuntimeWorktree, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := r.CreateSession(ctx, "local task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := r.SessionRuntime(ctx, isolated.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(identity.Path, "only_here.go"), []byte("package tether // marker-7f3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := r.SessionCheckoutRoot(ctx, isolated.ID); err != nil || got != identity.Path {
+		t.Fatalf("worktree root=%q err=%v want %q", got, err, identity.Path)
+	}
+	if got, err := r.SessionCheckoutRoot(ctx, local.ID); err != nil || got != root {
+		t.Fatalf("local root=%q err=%v want %q", got, err, root)
+	}
+
+	found, err := r.SessionSearchText(ctx, isolated.ID, "marker-7f3", "", 20)
+	if err != nil || len(found.Matches) != 1 || found.Matches[0].Path != "only_here.go" {
+		t.Fatalf("worktree search=%+v err=%v", found, err)
+	}
+	if project, err := r.SearchText(ctx, "marker-7f3", "", 20); err != nil || len(project.Matches) != 0 {
+		t.Fatalf("project search must not see the worktree: %+v err=%v", project, err)
+	}
+	files, err := r.SessionFindFiles(ctx, isolated.ID, "only_here*", "", 20)
+	if err != nil || len(files.Paths) != 1 {
+		t.Fatalf("worktree find=%+v err=%v", files, err)
+	}
+	if project, err := r.FindFiles(ctx, "only_here*", "", 20); err != nil || len(project.Paths) != 0 {
+		t.Fatalf("project find must not see the worktree: %+v err=%v", project, err)
+	}
+
+	original := openInFinder
+	defer func() { openInFinder = original }()
+	var revealed []string
+	openInFinder = func(_ context.Context, path string, _ bool) error {
+		revealed = append(revealed, path)
+		return nil
+	}
+	if err := r.SessionRevealInFinder(ctx, isolated.ID, "only_here.go"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RevealInFinder(ctx, "only_here.go"); err == nil {
+		t.Fatal("the project checkout has no only_here.go to reveal")
+	}
+	if err := r.SessionRevealInFinder(ctx, isolated.ID, "../"+filepath.Base(root)+"/README.md"); err == nil {
+		t.Fatal("a path out of the worktree must be refused")
+	}
+	if len(revealed) != 1 || revealed[0] != filepath.Join(identity.Path, "only_here.go") {
+		t.Fatalf("revealed=%v", revealed)
+	}
+}

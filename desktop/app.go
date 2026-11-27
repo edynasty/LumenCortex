@@ -352,6 +352,14 @@ func (a *App) FindFiles(pattern, path string, limit int) (backend.FileResult, er
 	return a.backend.FindFiles(context.Background(), pattern, path, limit)
 }
 
+func (a *App) SessionSearchText(sessionID, query, path string, limit int) (backend.SearchResult, error) {
+	return a.backend.SessionSearchText(context.Background(), sessionID, query, path, limit)
+}
+
+func (a *App) SessionFindFiles(sessionID, pattern, path string, limit int) (backend.FileResult, error) {
+	return a.backend.SessionFindFiles(context.Background(), sessionID, pattern, path, limit)
+}
+
 func (a *App) GitStatus() (backend.GitStatus, error) {
 	return a.backend.GitStatus(context.Background())
 }

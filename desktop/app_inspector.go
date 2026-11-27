@@ -25,6 +25,10 @@ func (a *App) RevealInFinder(path string) error {
 	return a.backend.RevealInFinder(context.Background(), path)
 }
 
+func (a *App) SessionRevealInFinder(sessionID, path string) error {
+	return a.backend.SessionRevealInFinder(context.Background(), sessionID, path)
+}
+
 // TerminalStart opens a shell in the workspace (or in cwd, a workspace-relative directory) and
 // returns its id. Output and exit arrive as terminal:output / terminal:exit events.
 func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
@@ -50,6 +54,21 @@ func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
 	rel, err := filepath.Rel(realRoot, real)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", errors.New("terminal directory is outside the workspace")
+	}
+	return a.terminals.Start(real, cols, rows)
+}
+
+// SessionTerminalStart opens a shell at the root of the session's checkout: its worktree, or the
+// workspace for a local session (the IDE tethered to that checkout). The directory comes from
+// Core's session record, never from the page.
+func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, error) {
+	root, err := a.backend.SessionCheckoutRoot(context.Background(), sessionID)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
 	}
 	return a.terminals.Start(real, cols, rows)
 }
