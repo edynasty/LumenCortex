@@ -41,7 +41,7 @@
    entry keeps it visible, since removing it is the only thing left to do. Only :focus-visible
    counts: after a mouse removal the menu moves focus to the row that takes the removed row's
    place, and a plain :focus-within there would leave that row's × showing with no hover. */
-.project-menu-remove { opacity: 0; transition: opacity var(--dur-fast); }
+.project-menu-remove { opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
 .project-menu-row:hover .project-menu-remove, .project-menu-row:has(:focus-visible) .project-menu-remove,
 .project-menu-row.is-missing .project-menu-remove { opacity: 1; }
 /* A recent entry whose folder is gone: greyed and inert; the path stays readable for reference. */

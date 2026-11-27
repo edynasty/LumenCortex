@@ -37,7 +37,7 @@
   padding: 0 var(--sp-2); border-radius: var(--r-md);
   color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
-  animation: fade-in var(--dur-fast) var(--ease-standard);
+  animation: fade-in var(--dur-fast) var(--ease-out);
 }
 /* The close glyph (22px in a 28px tab) sits 3px in from the end, the same 3px as above and below
    it, so its hover square is concentric with the tab. */

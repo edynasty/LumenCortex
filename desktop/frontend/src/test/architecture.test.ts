@@ -77,6 +77,86 @@ describe("frontend architecture", () => {
     expect(offenders).toEqual([]);
   });
 
+  // Motion (docs/desktop-2.0/LC_DESKTOP_MOTION_SPEC.md §2, §5; acceptance AC-M-01). Every duration is one
+  // of the five tokens and every curve one of the three, named: a transition that leaves the curve out
+  // gets the browser's `ease`, a fourth curve nobody chose. Entrances ease out and exits ease in. Layout
+  // properties transition only where the spec lists them, because each frame of one lays the page out.
+  it("moves only with the motion tokens, the right curve for the role, and the listed layout transitions", () => {
+    const src = path.resolve(process.cwd(), "src");
+    const DURATIONS = /^var\(--dur-(instant|fast|base|panel|page)\)$/;
+    const EASINGS = /^var\(--ease-(standard|out|in)\)$/;
+    const INSTANT = /^(0m?s|1ms)$/;
+    const TIME = /^(var\(--dur-[\w-]+\)|-?[\d.]+m?s)$/;
+    const CURVE = /^(var\(--ease-[\w-]+\)|linear|ease(-in|-out|-in-out)?|step-(start|end)|cubic-bezier\(.*\)|steps\(.*\))$/;
+    // Keyframes outside the tokens, each with the decision that set it.
+    const OWN_TIMING: Record<string, string> = {
+      "lumen-turn": "1.2s linear: the running ring is a loop, not a transition (LC-D10)",
+      "settings-located": "1.2s ease-in: the located setting holds, then fades (module-1-shell DESIGN §7.9)",
+    };
+    const ENTER = new Set(["fade-in", "rise-in", "pop-in", "pop-in-up", "sheet-in", "toast-in", "drawer-start", "drawer-end", "inspectorEnter", "draft-bar-in", "mode-pulse-arrive"]);
+    const EXIT = new Set(["fade-out", "sheet-out", "toast-out", "drawer-start-out", "drawer-end-out"]);
+    const LAYOUT = /^(all|width|height|(min|max)-(width|height)|top|right|bottom|left|inset|margin(-[a-z-]+)?|padding(-[a-z-]+)?|flex(-basis)?|gap|grid-template-[a-z]+)$/;
+    // [file, selector, property]: the size transitions the spec allows (§5).
+    const LAYOUT_ALLOWED = [
+      ["workbench/mode/mode-switch.css", ".mode-switch.is-ready .mode-switch-thumb", "width"],
+      ["workbench/tabs/tabs.css", ".tabstrip-list.is-unlocking", "width"],
+      ["workbench/tabs/tabs.css", ".tabstrip-list.is-unlocking .tab", "width"],
+      ["components/inspector/inspector.css", ".memory-meter span", "width"],
+    ];
+    const splitTop = (value: string, separator: RegExp) => {
+      const parts: string[] = [];
+      let depth = 0;
+      let current = "";
+      for (const char of value) {
+        if (char === "(") depth += 1;
+        if (char === ")") depth -= 1;
+        if (depth === 0 && separator.test(char)) { parts.push(current); current = ""; } else current += char;
+      }
+      parts.push(current);
+      return parts.map((part) => part.trim()).filter(Boolean);
+    };
+    const offenders = walk(src, /\.css$/)
+      .filter((file) => !file.includes(`${path.sep}design-lab${path.sep}`))
+      .flatMap((full) => {
+        const file = path.relative(src, full).split(path.sep).join("/");
+        const text = fs.readFileSync(full, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+        return [...text.matchAll(/([^{}]*)\{([^{}]*)\}/g)].flatMap(([, rawSelector, body]) => {
+          const selector = rawSelector.trim().replace(/\s+/g, " ");
+          return body.split(";").flatMap((declaration) => {
+            const match = declaration.match(/^\s*(transition|animation)(-duration|-timing-function)?\s*:\s*([\s\S]+)$/);
+            if (!match) return [];
+            const [, kind, longhand, rawValue] = match;
+            const value = rawValue.replace(/!important/, "").trim();
+            const where = `${file} ${selector} { ${kind}${longhand ?? ""}: ${value} }`;
+            if (value === "none") return [];
+            return splitTop(value, /,/).flatMap((layer) => {
+              const words = splitTop(layer, /\s/);
+              const times = longhand === "-timing-function" ? [] : words.filter((word) => TIME.test(word));
+              const curves = longhand === "-duration" ? [] : words.filter((word) => CURVE.test(word));
+              const subject = longhand ? undefined : words.find((word) => !TIME.test(word) && !CURVE.test(word)
+                && !/^(infinite|forwards|backwards|both|alternate|reverse|normal|\d+)$/.test(word)) ?? (kind === "transition" ? "all" : undefined);
+              const own = kind === "animation" && subject ? OWN_TIMING[subject] : undefined;
+              const problems: string[] = [];
+              const duration = longhand === "-timing-function" ? undefined : times[0];
+              if (duration !== undefined && !INSTANT.test(duration) && !DURATIONS.test(duration) && !own) problems.push(`duration ${duration} is not a token`);
+              const moves = duration !== undefined && !INSTANT.test(duration);
+              if (moves && !longhand && !own) {
+                if (curves.length === 0) problems.push("no curve named (falls back to ease)");
+                else if (!EASINGS.test(curves[0])) problems.push(`curve ${curves[0]} is not a token`);
+                else if (kind === "animation" && subject && ENTER.has(subject) && curves[0] !== "var(--ease-out)") problems.push(`entrance ${subject} must ease out`);
+                else if (kind === "animation" && subject && EXIT.has(subject) && curves[0] !== "var(--ease-in)") problems.push(`exit ${subject} must ease in`);
+              }
+              if (longhand === "-timing-function" && !curves.every((curve) => EASINGS.test(curve))) problems.push("curve is not a token");
+              if (kind === "transition" && subject && LAYOUT.test(subject) && moves
+                && !LAYOUT_ALLOWED.some(([f, s, p]) => f === file && s === selector && p === subject)) problems.push(`transitions layout property ${subject}`);
+              return problems.map((problem) => `${where}: ${problem}`);
+            });
+          });
+        });
+      });
+    expect(offenders).toEqual([]);
+  });
+
   it("keeps the workbench free of the bridge, the app and UI components beyond primitives", () => {
     const src = path.resolve(process.cwd(), "src");
     const offenders = walk(path.join(src, "workbench"))

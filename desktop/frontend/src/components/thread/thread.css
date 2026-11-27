@@ -53,7 +53,7 @@
 .msg-action {
   display: inline-grid; place-items: center; width: var(--ctl-sm); height: var(--ctl-sm);
   border: none; border-radius: var(--r-sm); background: transparent; color: var(--fg-4);
-  opacity: 0; transition: opacity var(--dur-fast), background var(--dur-fast);
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
 .msg-user-bubble .msg-action { position: absolute; right: 4px; top: 4px; background: var(--surface-sunken); }
 .msg-assistant:hover .msg-action, .msg-user:hover .msg-action, .msg-action:focus-visible { opacity: 1; }
@@ -117,7 +117,7 @@
 
 .tool-list {
   list-style: none; display: flex; flex-direction: column; margin: 2px 0 4px 6px; padding: 2px 0 2px 14px;
-  border-left: 1px solid var(--line); animation: fade-in var(--dur-base) var(--ease-standard);
+  border-left: 1px solid var(--line); animation: fade-in var(--dur-base) var(--ease-out);
 }
 .tool-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; padding: 3px 0; font-size: var(--text-xs); color: var(--fg-2); }
 .tool-icon { display: inline-flex; align-items: center; height: 22px; color: var(--fg-3); }
@@ -132,7 +132,7 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
 .tool-spacer { flex: 1 0 0; }
 .tool-output-toggle {
   flex: none; height: 20px; padding: 0 7px; border: none; border-radius: var(--r-sm); background: transparent;
-  color: var(--fg-3); font-size: var(--text-2xs); transition: background var(--dur-fast), color var(--dur-fast);
+  color: var(--fg-3); font-size: var(--text-2xs); transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .tool-output-toggle:hover, .tool-output-toggle[aria-expanded="true"] { background: var(--state-hover); color: var(--fg); }
 .tool-output {

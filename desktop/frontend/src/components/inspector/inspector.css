@@ -39,7 +39,7 @@
   font-size: var(--text-sm);
   line-height: var(--leading-ui);
   color: var(--fg-2);
-  animation: fade-in var(--dur-base) var(--ease-standard);
+  animation: fade-in var(--dur-fast) var(--ease-out);
 }
 .tp-pane-section { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .tp-pane-section-head { display: flex; align-items: center; gap: var(--sp-2); min-height: 20px; }
@@ -111,7 +111,7 @@
 .ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--fg); }
 .ref-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-2xs); color: var(--fg-3); }
 .ref-actions { display: flex; gap: 2px; }
-.ref-row .link-btn { font-size: var(--text-2xs); opacity: .72; transition: opacity var(--dur-fast); }
+.ref-row .link-btn { font-size: var(--text-2xs); opacity: .72; transition: opacity var(--dur-fast) var(--ease-standard); }
 .ref-row:hover .link-btn, .ref-row .link-btn:focus-visible { opacity: 1; }
 .ref-row.state-excluded .ref-main { opacity: .55; }
 .ref-row.state-excluded .path-name { text-decoration: line-through; text-decoration-color: var(--fg-4); }

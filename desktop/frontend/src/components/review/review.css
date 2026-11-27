@@ -32,12 +32,12 @@
 .is-compact .changes-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
 .file-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; border-right: 1px solid var(--line); }
 .is-compact .file-list { max-height: 148px; border-right: none; border-bottom: 1px solid var(--line); }
-.file-row { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 4px 0 8px; border-radius: var(--r-sm); cursor: default; font-size: var(--text-sm); transition: background var(--dur-fast); }
+.file-row { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 4px 0 8px; border-radius: var(--r-sm); cursor: default; font-size: var(--text-sm); transition: background var(--dur-fast) var(--ease-standard); }
 .file-row:hover { background: var(--state-hover); }
 .file-row.is-selected { background: var(--state-selected); }
 .file-row .path { flex: 1; min-width: 0; }
 .file-row .diff-count { flex: none; }
-.file-row-revert { width: var(--ctl-icon); height: var(--ctl-icon); flex: none; opacity: 0; transition: opacity var(--dur-fast); }
+.file-row-revert { width: var(--ctl-icon); height: var(--ctl-icon); flex: none; opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
 .file-row:hover .file-row-revert, .file-row:focus-within .file-row-revert, .file-row-revert:focus-visible { opacity: 1; }
 
 .changes-empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px; color: var(--fg-3); font-size: var(--text-sm); }

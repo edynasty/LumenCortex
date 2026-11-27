@@ -19,7 +19,7 @@
 .desktop-select-trigger {
   min-width: 0; min-height: var(--ctl-md); display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 0 8px; border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-2); font-size: var(--text-sm);
-  transition: background var(--dur-fast);
+  transition: background var(--dur-fast) var(--ease-standard);
 }
 .desktop-select-trigger > svg { flex: none; color: var(--fg-3); }
 .desktop-select-trigger:hover, .desktop-select-trigger[aria-expanded="true"] { background: var(--state-hover); color: var(--fg); }

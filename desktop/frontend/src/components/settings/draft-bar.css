@@ -14,7 +14,7 @@
   background: var(--draft-bar-bg, var(--surface-content-solid));
 }
 .draft-bar-status { display: inline-flex; align-items: center; min-width: 0; flex: 1 1 200px; font-size: var(--text-xs); color: var(--fg-3); }
-.draft-bar-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.45; animation: draft-bar-in var(--dur-fast) var(--ease-standard); }
+.draft-bar-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.45; animation: draft-bar-in var(--dur-fast) var(--ease-out); }
 .draft-bar.is-dirty .draft-bar-text { color: var(--fg-2); }
 .draft-bar-text.is-invalid { color: var(--bad); }
 .draft-bar-text.is-saved { color: var(--fg-3); }

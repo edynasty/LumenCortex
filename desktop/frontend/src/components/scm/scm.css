@@ -7,7 +7,7 @@
 .scm-row {
   display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 9px; row-gap: 1px; align-items: center;
   width: 100%; padding: 6px 8px; border: none; border-radius: var(--r-md); background: transparent; text-align: left; color: var(--fg-2);
-  transition: background var(--dur-fast);
+  transition: background var(--dur-fast) var(--ease-standard);
 }
 .scm-row:hover { background: var(--state-hover); }
 .scm-row.is-selected { background: var(--state-selected); }
@@ -86,7 +86,7 @@
 .scm-graph-row {
   display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; padding: 0 14px 0 4px;
   border: none; background: transparent; color: var(--fg-2); font-size: var(--text-sm); text-align: left;
-  border-radius: var(--r-sm); transition: background var(--dur-fast);
+  border-radius: var(--r-sm); transition: background var(--dur-fast) var(--ease-standard);
 }
 button.scm-graph-row:hover { background: var(--state-hover); }
 .scm-graph-row.is-selected { background: var(--state-selected); }
