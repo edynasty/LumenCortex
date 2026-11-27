@@ -184,6 +184,20 @@ A2-2（`7b44e3a`、`a325826`，含 `M2-L05`）：**PASS WITH FIXES**，审核者
 | M2-R2-O01 | P3 | 归档且不需要你的子会话不在任何文件夹、任何侧栏分组：`listedAtTop` 的子会话规则先于"归档"判定，与 DESIGN §2"归档的会话只在'已归档'里出现"不符；A2-2 把规则接进侧栏后侧栏也看不到它 | 发现者 `M2A2IndependentReview`；规则属 A2-1 的 `sessions-model.ts`，复现与最小修复已转给并行审核 A2-1 的 `M2A1IndependentReview`（避免两人改同一文件） | 与 `M2A1-IR-F01` 同一缺陷，由其修复 `5fd95e7` 关闭 | **VERIFIED**（见 `M2A1-IR-F01`） |
 | M2-R2-O02 | P3 | "继续"取实时窗口（最近 100 个）"全部"的前 4 项；子会话不进"全部"，子会话占满窗口的项目里可能少于 4 行 | — | 不修：DESIGN §4 要求首页与侧栏同一份数据；需要 100 个以上且子会话占多数才出现 | 观察 |
 
+A2-3（`8e75bc1` 及之前的 A2-3 提交）：**PASS WITH FIXES**，审核者 `M2A3IndependentReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 A2-3 实现），报告 [reviews/m2-a3/REVIEW.md](reviews/m2-a3/REVIEW.md)；审核分支 `review/desktop-2.0-m2-a3`（起于 `8e75bc1`）的 `036093e`、`9635123`、`6a6570e`、`4a41108`、`adf312e` 已 cherry-pick 为本分支 `709ede8`、`054f23d`、`dbef978`、`82072aa`、`c3ee663`。`6a6570e` 与 A2-4 / A2-5 在验收矩阵修订记录里追加的两行冲突：取审核者改正后的一行，A2-4、A2-5 两行原样保留。审核者在自己的工作树打包并运行了 `m2-a3` 7 / 7、`smoke` 5 / 5（包 `6a6570e`）。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
+|---|---|---|---|---|---|
+| M2A3-IR-F01 | P2 | 就地确认启动的运行又停在**另一个**人工闸门时，`useGateApprovals` 仍保留已结束的确认动作：行停在 `is-leaving`（透明、不可点），写着已确认的那个闸门与"正在确认…"，徽标与分区标题却仍计入它 | `M2A3IndependentReview` | `036093e` → `709ede8`（新一次读取到别的闸门时丢弃旧动作；失败动作也记下所属闸门） | **VERIFIED**：实现负责人（未参与该修复）在本分支把 `useGateApprovals.ts` 换回 `37a763d` 的版本，`PulseInbox.test.tsx` 2 条新测试为红；复原后通过 |
+| M2A3-IR-F02 | P3 | 点徽标关闭它打开的列表时焦点掉到 `<body>`（WebKit 不聚焦被点的按钮，持有焦点的行随列表卸载） | `M2A3IndependentReview` | `9635123` → `054f23d`（与 `Escape` 同样把焦点交回徽标） | **VERIFIED**：同一次换回运行（`TitleModeSwitch.tsx` 换回 `37a763d`），新测试为红；合计 3 failed / 7 passed，复原后 10 / 10 |
+| M2A3-IR-F03 | P3 | A2-3 记录里六处说法与代码 / 记录不符（不存在的 `attentionEntries`、"与侧栏同序"、Vitest 增量、`fake-model.log` 位置、"焦点去向没有组件测试"、矩阵重算说明） | `M2A3IndependentReview` | `6a6570e` → `dbef978` | **VERIFIED**：实现负责人逐处对照代码与运行记录，改正成立；没有改变任何验收状态或计数 |
+| M2A3-IR-F04 | P3 | 探针构建写出的 `frontend/wailsjs/`（含 `ProbeStartWithWorkflow`）、`frontend/package.json.md5`、`build/darwin/Info.plist` 没有被忽略，`git add -A` 会把探针接缝提交进正式前端 | `M2A3IndependentReview` | `4a41108` → `82072aa` | **VERIFIED**：cherry-pick 后本工作树 `git status` 不再列出这三项 |
+| M2A3-IR-O01 | P3 | 收件箱与侧栏"需要你"组同一组会话、不同顺序 | 设计负责人裁决 | 按 DESIGN §5 接受：收件箱是待处理队列，按 Pulse 的轻重排序；侧栏是会话目录，按最近活动 | 已裁决 |
+| M2A3-IR-O02 | P3 | `useNeedsYou` 在不显示收件箱时也为每个停在闸门的会话读工作流摘要 | — | 上界是停在闸门的会话数，每次状态变化一次本地调用；Focus Pulse 的徽标需要它在任何模式下都准确 | 观察，DEFER（触发：闸门会话数 > 20 或可测的 IPC 开销） |
+| M2A3-IR-O03 | P3 | 确认成功后淡出中的行仍在 Tab 顺序与可访问树里（一两百毫秒） | 设计负责人裁决 | 按 DESIGN §5 / §9 接受；焦点由 `useKeepRowFocus` 移到下一行，VoiceOver 的实际观感列入 OWNER_CHECK | 已裁决 |
+| M2A3-IR-O04 | P3 | `AC-A-05` 的打包应用 PASS 由两次真实换列与同批运行的列位置支撑，没有一次运行让同一张卡片走完四个状态 | — | 记录如实；在同一场景里走完四态的探针步骤随下一次改看板时补 | 观察，DEFER（触发：改看板列或状态词汇） |
+| M2A3-IR-O05 | P3 | 探针接缝 `ProbeStartWithWorkflow` 绕过 `StartAgent` 的策略与推理强度校验 | — | 只在 `uiprobe` 构建里，参数是常量，默认构建没有该方法（`TestDefaultBuildHasNoProbe`） | 观察 |
+
 A2-4（`bb868e7`、`2ae0207`、`8c1b50f`，含 `M2-L06`）：**PASS WITH FIXES**，审核者 `M2A4IndependentReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 A2-4 实现），报告 [reviews/m2-a4/REVIEW.md](reviews/m2-a4/REVIEW.md)；审核分支 `review/desktop-2.0-m2-a4`（起于 `8c1b50f`）的 `8a263e3`、`ff64b9c`、`0d54ebf` 已 cherry-pick 为本分支 `cd522d8`、`b2458f7`、`1ffa515`。审核者没有运行打包应用探针（当时屏幕被另一次运行占用），打包应用的证据仍是实现负责人的 `m2-a4` 6 / 6。
 
 | ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |

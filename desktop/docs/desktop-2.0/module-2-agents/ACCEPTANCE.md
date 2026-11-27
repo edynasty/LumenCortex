@@ -130,7 +130,7 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：在打包应用里用键盘 `Tab` 到徽标、`↩` 打开收件箱、`↓` 移到行、`Tab` 到"确认并继续"、`Space` 确认；VoiceOver 读出徽标按钮的名称与"已展开"；减少动态效果开启时行直接离开、不淡出；在 560 宽窗口里打开收件箱。`m2-a3` 只发送了真实鼠标点击与一次合成的 `Escape`。
 
-**独立审核**：INDEPENDENT_REVIEW_PENDING。
+**独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`M2A3IndependentReview`，[../reviews/m2-a3/REVIEW.md](../reviews/m2-a3/REVIEW.md)）。一项 P2、三项 P3 由审核者修复（`M2A3-IR-F01` 确认后又停在另一个闸门的行重新成为待处理项；`F02` 徽标关闭列表时交回焦点；`F03` 记录改正；`F04` 忽略探针构建生成的文件），实现负责人在本分支换回修复前的代码复现为红（3 failed / 7 passed）、复原后 10 / 10，记为 VERIFIED；五项观察的裁决见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md)。
 
 ## 6. A2-4 Inspector 主体与钉住
 

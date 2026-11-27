@@ -12,7 +12,7 @@
 |---|---|---|
 | P1 设计融合 | 读 Carbon 全部文档；26 项 + 认知方向裁决；统一设计；必要的视觉实验；Carbon 客观 Finding 核实 | DESIGN_COMPLETE、PROTOTYPE_COMPLETE（标题行、Tab、模式开关、活动指示的设计实验）、DOCUMENTATION_COMMITTED |
 | P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | 进行中，见 §2 |
-| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 进行中：设计与能力清单完成；A2-1 全部会话、A2-2 首页已实现并通过打包应用探针（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；A2-2 独立审核 PASS WITH FIXES（`M2-R2-F01` 已修复并复核），A2-1 独立审核进行中；下一步 A2-3 收件箱与就地处理 |
+| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 进行中：A2-1 全部会话、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单已实现并通过打包应用探针（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；A2-1 至 A2-4 独立审核 PASS WITH FIXES（修复均已复核），A2-5 独立审核进行中；下一步：会话页状态词汇对齐（DESIGN §6）、A2-1b 列表多选 |
 | P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分提前交付，见 §3 |
 | P5 调试与认知（模块 4、5） | DAP、Agent 调试器、运行时事件、Context X-Ray、记忆、证据、WriteLease 协作 | 未开始；多数 CORE_DEPENDENCY_BLOCKED（`OD-01`） |
 | P6 全局精修（模块 6） | 视觉一致性、动效、快捷键、响应式、无障碍、性能、真实 macOS 验收 | 未开始（各模块随做随对齐） |
