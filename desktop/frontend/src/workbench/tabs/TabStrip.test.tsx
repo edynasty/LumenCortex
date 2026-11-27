@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TabStrip, type TabStripLabels, type TabView } from "./TabStrip";
@@ -14,6 +14,8 @@ const labels: TabStripLabels = {
   pinned: "Pinned",
   reopenClosed: "Reopen closed tab",
   allTabs: "All tabs",
+  allTabsFilter: "Filter tabs",
+  allTabsEmpty: "No matching tabs.",
   moveLeft: "Move left",
   moveRight: "Move right",
 };
@@ -247,17 +249,124 @@ describe("TabStrip overflow", () => {
     expect(screen.queryByRole("button", { name: "All tabs" })).toBeNull();
   });
 
-  it("lists every tab in the all-tabs menu and activates the chosen one", async () => {
+  it("lists every tab in the all-tabs list, filters it by title and activates the chosen one", async () => {
     overflow();
     const { onActivate } = renderStrip();
     await userEvent.click(screen.getByRole("button", { name: "All tabs" }));
-    const menu = screen.getByRole("menu", { name: "All tabs" });
-    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
-      "New thread", "Fix parser", "Source Control", "Migration notes",
+    const popover = screen.getByRole("dialog", { name: "All tabs" });
+    const field = within(popover).getByRole("combobox", { name: "Filter tabs" });
+    expect(field).toHaveFocus();
+    expect(within(popover).getAllByRole("option").map((item) => item.textContent)).toEqual([
+      "New thread", "Fix parser", "Source ControlPinned", "Migration notes",
     ]);
-    expect(within(menu).getByRole("menuitemradio", { name: "Fix parser" })).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Migration notes" }));
+    expect(within(popover).getByRole("option", { name: "Fix parser" })).toHaveAttribute("aria-current", "page");
+    await userEvent.type(field, "MIG");
+    expect(within(popover).getAllByRole("option").map((item) => item.textContent)).toEqual(["Migration notes"]);
+    await userEvent.keyboard("{Enter}");
     expect(onActivate).toHaveBeenCalledWith("t4");
+    expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
+  });
+
+  it("says when no tab matches, and Escape closes the list and gives the focus back to the button", async () => {
+    overflow();
+    const { onActivate } = renderStrip();
+    const button = screen.getByRole("button", { name: "All tabs" });
+    await userEvent.click(button);
+    await userEvent.type(screen.getByRole("combobox", { name: "Filter tabs" }), "zzz");
+    expect(screen.getByText("No matching tabs.")).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(onActivate).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  it("gives the focus back to the button even when the click did not focus it, as in WebKit on macOS", async () => {
+    overflow();
+    renderStrip();
+    const button = screen.getByRole("button", { name: "All tabs" });
+    // WebKit does not focus a button on a mouse click: the press reaches it, the focus stays put.
+    fireEvent.click(button);
+    expect(button).not.toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
+    expect(button).toHaveFocus();
+  });
+});
+
+describe("TabStrip close width lock", () => {
+  // Tabs size to their titles: the closed tab is wider than the one after it.
+  const four: TabView[] = [
+    { id: "home", title: "New thread", icon: "newThread", pinned: false, closable: false },
+    { id: "a", title: "Alpha", icon: "discussion", pinned: false, closable: true },
+    { id: "b", title: "Bravo", icon: "discussion", pinned: false, closable: true },
+    { id: "c", title: "Charlie", icon: "discussion", pinned: false, closable: true },
+  ];
+  const widths: Record<string, number> = { "New thread": 120, Alpha: 140, Bravo: 90, Charlie: 200 };
+  const rect = (width: number) => ({ left: 0, top: 0, width, height: 28, right: width, bottom: 28, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+  function setup() {
+    const onClose = vi.fn();
+    const props = { activeId: "a", panelId: "workbench-panel", canReopen: false, labels, onActivate: vi.fn(), onClose, onCloseOthers: vi.fn(), onCloseToRight: vi.fn(), onCloseAll: vi.fn(), onReopen: vi.fn() };
+    const view = render(<TabStrip tabs={four} {...props} />);
+    // A rendered width is the inline one while a lock holds it, else the tab's title width.
+    const sized = (element: HTMLElement, natural: number) => () => rect(element.style.width ? Number.parseFloat(element.style.width) : natural);
+    const measure = () => {
+      const list = screen.getByRole("tablist");
+      list.getBoundingClientRect = sized(list, 600);
+      for (const title of Object.keys(widths)) {
+        const element = screen.queryByRole("tab", { name: new RegExp(`^${title}`) });
+        if (element) element.getBoundingClientRect = sized(element, widths[title]);
+      }
+    };
+    measure();
+    const show = (tabs: TabView[]) => {
+      view.rerender(<TabStrip tabs={tabs} {...props} />);
+      measure();
+    };
+    return { onClose, show, strip: view.container.querySelector(".tabstrip")! };
+  }
+
+  const closeGlyph = (title: string) => tab(title).querySelector<HTMLElement>(".tab-close")!;
+
+  it("a tab closed with the pointer leaves the next one's × under it; leaving the strip lets go", async () => {
+    const { onClose, show, strip } = setup();
+    fireEvent.click(closeGlyph("Alpha"));
+    expect(onClose).toHaveBeenCalledWith("a");
+    show(four.filter((view) => view.id !== "a"));
+    // The tabs after the closed one take its width; the one before it and the list keep theirs, held
+    // inline: in a strip narrower than its titles the freed space would otherwise widen them.
+    expect(tab("Bravo").style.width).toBe("140px");
+    expect(tab("Charlie").style.width).toBe("140px");
+    expect(tab("New thread").style.width).toBe("120px");
+    expect(screen.getByRole("tablist").style.width).toBe("600px");
+
+    // A second close in a row: still the same width under the pointer.
+    fireEvent.click(closeGlyph("Bravo"));
+    show(four.filter((view) => view.id === "home" || view.id === "c"));
+    expect(tab("Charlie").style.width).toBe("140px");
+
+    // Leaving the strip eases Charlie back to its title width, then drops the inline width.
+    pointer(strip, "pointerout", 900, 200, { relatedTarget: document.body });
+    expect(screen.getByRole("tablist")).toHaveClass("is-unlocking");
+    expect(tab("Charlie").style.width).toBe("200px");
+    await waitFor(() => expect(tab("Charlie").style.width).toBe(""));
+    expect(screen.getByRole("tablist").style.width).toBe("");
+    expect(screen.getByRole("tablist")).not.toHaveClass("is-unlocking");
+  });
+
+  it("a close from the keyboard, or a new tab, does not leave widths locked", async () => {
+    const { show } = setup();
+    fireEvent.click(closeGlyph("Alpha"));
+    show(four.filter((view) => view.id !== "a"));
+    expect(tab("Bravo").style.width).toBe("140px");
+    show([...four.filter((view) => view.id !== "a"), { id: "d", title: "Delta", icon: "discussion", pinned: false, closable: true }]);
+    expect(tab("Bravo").style.width).toBe("");
+
+    tab("Bravo").focus();
+    await userEvent.keyboard("{Delete}");
+    show(four.filter((view) => view.id === "home" || view.id === "c"));
+    expect(tab("Charlie").style.width).toBe("");
   });
 });
 

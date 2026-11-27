@@ -79,6 +79,32 @@
   border-radius: var(--r-pill); background: var(--drop-indicator); pointer-events: none;
 }
 
+/* While the width lock holds, the end of a scrolled strip keeps the extent the close took away, so the
+   scroll position is not clamped (useCloseWidthLock.ts). A flex item, not padding: scrollable overflow
+   counts an item in every engine. The negative margin cancels the list's gap, so at 0px it adds nothing. */
+.tabstrip-list.is-width-locked::after {
+  content: ""; flex: none; align-self: stretch; width: var(--tab-lock-pad, 0px); margin-inline-start: calc(-1 * var(--sp-1));
+}
+
+/* The close-time width lock lifting (useCloseWidthLock.ts, module-1-shell DESIGN §8.6): the list and the
+   tabs that took a closed tab's width ease back to their titles. Only while it lifts; a locked tab never
+   animates into its lock, so nothing moves under the pointer. */
+.tabstrip-list.is-unlocking { transition: width var(--dur-base) var(--ease-standard); }
+.tabstrip-list.is-unlocking .tab {
+  transition: width var(--dur-base) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+/* All tabs (AllTabsPopover.tsx): the filter, then the list; the popover's own entrance. */
+.all-tabs { display: flex; flex-direction: column; gap: var(--sp-1); width: 300px; max-height: min(440px, calc(100vh - 80px)); }
+.all-tabs-filter { flex: none; margin-bottom: 2px; }
+.all-tabs-list { display: flex; flex-direction: column; gap: 1px; overflow-y: auto; min-height: 0; }
+.all-tabs-list .menu-item.is-cursor { background: var(--state-hover); }
+.all-tabs-list .menu-item > svg:first-child, .all-tabs-list .menu-item > .lumen-indicator { flex: none; }
+.all-tabs-list .menu-item-body > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-tabs-pin { flex: none; color: var(--fg-3); }
+.all-tabs-active { flex: none; color: var(--accent-fg); }
+
 /* The close glyph is a pointer target only: keyboard users close with Delete. */
 .tab-close {
   display: inline-flex; flex: none; align-items: center; justify-content: center;

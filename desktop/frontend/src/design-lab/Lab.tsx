@@ -83,7 +83,7 @@ function StateTab({ label, tab, active = false, force }: { label: string; tab: T
           activeId={active ? tab.id : ""}
           panelId="lab-panel"
           canReopen={false}
-          labels={{ tabs: label, close: labels.tabClose, closeOthers: "", closeToRight: "", closeAll: "", pin: "", unpin: "", pinned: labels.tabPinned, reopenClosed: "", allTabs: labels.tabAllTabs, moveLeft: "", moveRight: "" }}
+          labels={{ tabs: label, close: labels.tabClose, closeOthers: "", closeToRight: "", closeAll: "", pin: "", unpin: "", pinned: labels.tabPinned, reopenClosed: "", allTabs: labels.tabAllTabs, allTabsFilter: labels.tabAllTabsFilter, allTabsEmpty: labels.tabAllTabsEmpty, moveLeft: "", moveRight: "" }}
           onActivate={() => undefined}
           onClose={() => undefined}
           onCloseOthers={() => undefined}

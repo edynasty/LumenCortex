@@ -7,6 +7,8 @@ import { ContextMenu, type ContextMenuItem } from "../../components/primitives/C
 import { Icon } from "../../components/primitives/Icon";
 import { IconButton } from "../../components/primitives/IconButton";
 import type { IconName } from "../../components/primitives/icons";
+import { AllTabsPopover } from "./AllTabsPopover";
+import { useCloseWidthLock } from "./useCloseWidthLock";
 import { useTabListScroll } from "./useTabListScroll";
 import { useTabReorder } from "./useTabReorder";
 import "./tabs.css";
@@ -40,6 +42,9 @@ export type TabStripLabels = {
   pinned: string;
   reopenClosed: string;
   allTabs: string;
+  /** The All Tabs list's filter field. */
+  allTabsFilter: string;
+  allTabsEmpty: string;
   moveLeft: string;
   moveRight: string;
 };
@@ -81,7 +86,10 @@ export function TabStrip({
   const listRef = useRef<HTMLDivElement>(null);
   const { overflowing, clip, measure } = useTabListScroll(listRef, tabs, activeId);
   const [tabMenu, setTabMenu] = useState<{ id: string; at: Point } | null>(null);
+  // The All Tabs list hangs from the button's bottom-right corner.
   const [allTabsAt, setAllTabsAt] = useState<Point | null>(null);
+  // The button that opened it, where Escape gives the focus back (AllTabsPopover's returnFocus).
+  const allTabsButton = useRef<HTMLButtonElement | null>(null);
   // Set by a key that closes or activates from inside the strip; the active tab takes focus after the update.
   const focusActive = useRef(false);
 
@@ -99,6 +107,16 @@ export function TabStrip({
     focusActive.current = true;
     onMove(id, toIndex);
   }));
+  const closeLock = useCloseWidthLock(listRef, tabs.length);
+  // A drag measures the tabs where they stand; a lock lifting under it would move them.
+  useEffect(() => {
+    if (reorder.draggingId) closeLock.release(false);
+  }, [reorder.draggingId]);
+  /** A close with the pointer: the next tab's × comes to rest under it (DESIGN §8.6). */
+  const closeByPointer = (id: string) => {
+    closeLock.lockFor(id);
+    onClose(id);
+  };
   const moveBy = (tab: TabView, index: number, step: -1 | 1): (() => void) | null => {
     const range = onMove ? moveRange(tab.id) : null;
     const to = index + step;
@@ -154,17 +172,6 @@ export function TabStrip({
       .flatMap((group, i): ContextMenuItem[] => (i === 0 ? group : [{ kind: "separator" }, ...group]));
   }
 
-  const allTabsItems: ContextMenuItem[] = tabs.map((tab) => ({
-    id: tab.id,
-    label: tab.title,
-    icon: tab.icon,
-    checked: tab.id === activeId,
-    run: () => {
-      focusActive.current = true;
-      onActivate(tab.id);
-    },
-  }));
-
   const menuTab = tabs.find((tab) => tab.id === tabMenu?.id);
 
   function onTabKeyDown(event: KeyboardEvent<HTMLDivElement>, index: number, tab: TabView) {
@@ -205,7 +212,7 @@ export function TabStrip({
   }
 
   return (
-    <div className="tabstrip">
+    <div className="tabstrip" onPointerLeave={() => closeLock.release()}>
       <div
         ref={listRef}
         className={`tabstrip-list${clip.start ? " is-clipped-start" : ""}${clip.end ? " is-clipped-end" : ""}${reorder.draggingId ? " is-reordering" : ""}`}
@@ -248,7 +255,7 @@ export function TabStrip({
               onAuxClick={(event) => {
                 if (event.button !== 1 || !tab.closable) return;
                 event.preventDefault();
-                onClose(tab.id);
+                closeByPointer(tab.id);
               }}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -272,7 +279,7 @@ export function TabStrip({
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onClose(tab.id);
+                    closeByPointer(tab.id);
                   }}
                 >
                   {tab.unsaved && <span className="draft-mark tab-unsaved" />}
@@ -297,11 +304,16 @@ export function TabStrip({
           className="no-drag"
           icon={<Icon name="list" />}
           label={labels.allTabs}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={allTabsAt !== null}
+          // A press on the button while the list is open is not a press outside it: the click closes it.
+          onPointerDown={(event) => {
+            if (allTabsAt) event.stopPropagation();
+          }}
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            setAllTabsAt({ x: rect.left, y: rect.bottom });
+            allTabsButton.current = event.currentTarget;
+            setAllTabsAt(allTabsAt ? null : { x: rect.right, y: rect.bottom });
           }}
         />
       )}
@@ -312,13 +324,22 @@ export function TabStrip({
         items={menuTab ? tabMenuItems(menuTab) : []}
         onClose={() => setTabMenu(null)}
       />
-      <ContextMenu
-        open={allTabsAt !== null}
-        at={allTabsAt ?? { x: 0, y: 0 }}
-        label={labels.allTabs}
-        items={allTabsItems}
-        onClose={() => setAllTabsAt(null)}
-      />
+      {allTabsAt && (
+        <AllTabsPopover
+          at={allTabsAt}
+          tabs={tabs}
+          activeId={activeId}
+          labels={labels}
+          onPick={(id) => {
+            focusActive.current = true;
+            onActivate(id);
+          }}
+          onClose={() => setAllTabsAt(null)}
+          returnFocus={() => {
+            if (allTabsButton.current?.isConnected) allTabsButton.current.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

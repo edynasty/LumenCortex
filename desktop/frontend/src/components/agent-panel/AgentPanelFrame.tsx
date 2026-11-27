@@ -74,6 +74,8 @@ export function AgentPanelFrame({
             pinned: labels.tabPinned,
             reopenClosed: labels.tabReopenClosed,
             allTabs: labels.tabAllTabs,
+            allTabsFilter: labels.tabAllTabsFilter,
+            allTabsEmpty: labels.tabAllTabsEmpty,
             moveLeft: labels.tabMoveLeft,
             moveRight: labels.tabMoveRight,
           }}
