@@ -174,7 +174,7 @@ code, .mono, kbd, pre { font-family: var(--font-mono); }
 }
 .menu-item > svg:first-child { color: var(--fg-3); flex: none; }
 .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--state-hover); }
-.menu-item[aria-checked="true"] { background: var(--state-selected); }
+.menu-item-check { flex: none; color: var(--accent-fg); }
 .menu-item:disabled { opacity: .5; }
 .menu-item.is-danger { color: var(--bad); }
 .menu-item.is-danger > svg:first-child { color: var(--bad); }

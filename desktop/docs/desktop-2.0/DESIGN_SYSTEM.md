@@ -100,7 +100,7 @@ macOS 交通灯占 x 12–72，标题行第一个控件从 80 开始（`html[dat
 | 默认 | 透明底（标题行、活动栏、侧栏控件）或 `--surface-control` |
 | 悬停 | `--state-hover` 叠层，文字提一级 |
 | 按下 | `--state-pressed` 叠层 |
-| 选中 / 当前 | `--state-selected` + 强调色文字；活动栏另有左缘 3px 标记；列表行加中等字重 |
+| 选中 / 当前 | `--state-selected` + 强调色文字；活动栏另有左缘 3px 标记；列表行加中等字重。**菜单例外**：菜单的悬停与键盘焦点已经用了一块底色，选中项（`menuitemradio` / `menuitemcheckbox` 的 `aria-checked="true"`）改为行尾强调色对勾，不加底色，否则指针停在另一项上时两行看起来一样（`M3-L07`） |
 | 焦点（键盘） | 2px `--focus-ring` 外框，`outline-offset` 与圆角协调；不对鼠标点击显示 |
 | 禁用 | 文字 `--fg-4`，无悬停；仍可聚焦并朗读原因时用 `aria-disabled` |
 | 加载 | 原位占位或行内进度；不整页白屏 |

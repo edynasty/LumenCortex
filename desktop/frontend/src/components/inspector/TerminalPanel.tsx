@@ -240,7 +240,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
         <h4>{labels.terminal}</h4>
         {startedIn ? (
           <span className="terminal-checkout" title={startedIn.path}>
-            <Icon name="worktree" size={12} />
+            <Icon name={startedIn.key === "" ? "local" : "worktree"} size={12} />
             <span className="terminal-checkout-name">{startedIn.name}</span>
             {drifted ? (
               <span className="terminal-drift" title={labels.terminalNotIdeHint.replace("{checkout}", checkout.name)}>

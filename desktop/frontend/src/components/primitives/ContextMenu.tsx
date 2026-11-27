@@ -140,6 +140,7 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
           {item.icon && <Icon name={item.icon} size={14} />}
           <span className="menu-item-body"><span>{item.label}</span>{item.detail && <span className="menu-item-sub">{item.detail}</span>}</span>
           {item.keys && <kbd className="kbd">{item.keys}</kbd>}
+          {item.checked && <Icon name="checkmark" size={14} className="menu-item-check" />}
         </button>
       ))}
     </div>,

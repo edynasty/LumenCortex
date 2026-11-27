@@ -73,9 +73,12 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveFocus();
   });
 
-  it("marks a checked item with aria-checked", async () => {
+  it("marks a checked item with aria-checked and a check glyph, not a background alone", async () => {
     await renderOpen();
-    expect(screen.getByRole("menuitemradio", { name: "All tabs" })).toHaveAttribute("aria-checked", "true");
+    const all = screen.getByRole("menuitemradio", { name: "All tabs" });
+    expect(all).toHaveAttribute("aria-checked", "true");
+    expect(all.querySelector(".menu-item-check")).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Rename" }).querySelector(".menu-item-check")).toBeNull();
   });
 
   it("gives on/off items checkbox semantics, focuses them on open and moves between them with the arrows", async () => {
@@ -94,6 +97,7 @@ describe("ContextMenu", () => {
     const terminal = screen.getByRole("menuitemcheckbox", { name: "Terminal" });
     expect(terminal).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitemcheckbox", { name: "Activity panel" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Activity panel" }).querySelector(".menu-item-check")).toBeNull();
     expect(terminal).toHaveFocus();
     await userEvent.setup().keyboard("{ArrowDown}");
     expect(screen.getByRole("menuitemcheckbox", { name: "Activity panel" })).toHaveFocus();
