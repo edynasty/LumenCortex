@@ -82,7 +82,7 @@
 | `cd frontend && npx tsc --noEmit` | 通过 |
 | `cd frontend && npx vitest run` | **141 文件 / 1041 测试全部通过** |
 | `cd frontend && npx vite build` | 通过（仅有既有的 chunk 体积警告） |
-| `cd frontend && npx playwright test --config tmp-pw.config.ts`（端口 34315） | 见下方"打包验收"一节的同一运行记录 |
+| `cd frontend && npx playwright test --config tmp-pw.config.ts`（临时配置，端口 34315，跑完删除） | **220 / 220 通过**（4.2 分钟） |
 | 探针打包 `scripts/with-local-core.sh scripts/build-probe-macos.sh` | 通过：`build/probe/LumenCortex Desktop Probe.app`，`core: (devel) (runtime 0.1.4-preview)`，`self-check: ok` |
 
 ### 打包应用内的探针验收（本地 Core，**不是发布**）
