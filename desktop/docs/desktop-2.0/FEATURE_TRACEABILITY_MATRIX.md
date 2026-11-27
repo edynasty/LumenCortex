@@ -45,7 +45,7 @@
 | 需求 | 裁决 | 切片 / 模块 | 证据 | 状态 |
 |---|---|---|---|---|
 | §7.1 输入优先首页 | `OD-02`（Owner 定） | 模块 2 | — | 1.x 已有；改版 TODO |
-| §7.1 全部会话列表 / 看板 | `RC-DEL-02` | 模块 2 | — | TODO |
+| §7.1 全部会话列表 / 看板 | `RC-DEL-02` | 模块 2 A2-1（`a9a5a59`、`e5fe078`、`b565bd6`） | `sessions-model.test.ts`、`useSessionsPage.test.tsx`、`app.spec.ts`（右键菜单）；探针 `m2-a1` 13 / 13 | DONE（多选与批量操作 A2-1b TODO）；[验收](module-2-agents/ACCEPTANCE.md) |
 | §7.1 父子会话、多 Agent、时间线、工具活动、审批、变更、证据、Inspector、通知收件箱 | `RC-ENH-02/04`、`RC-NEW-04/05` | 模块 2 | — | TODO（1.x 已有对话、工具卡、审批、子 Agent、变更评审） |
 | §7.2 活动栏、资源管理器、搜索、源代码管理 | `RC-CHG-04` | S3 | `workspace-modes.spec.ts`；探针 `m1-s3/03–08` | DONE |
 | §7.2 编辑器、编辑器 Tab、编辑器组、面包屑 | `RC-CHG-04`、`LC-D13` | S3 / 模块 3 | `ide-reducer.test.ts`；探针 `m1-s3/05–07` | PARTIAL：手写的编辑器组、预览 / 固定 Tab、差异编辑器已实现，不再加新功能；编辑器工作台改为复用 VS Code（`LC-D13`），V1–V8 准入 TODO；文件读写 BLOCKED `CORE-REQ-02`（Owner A / B / C，见 [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) §5） |

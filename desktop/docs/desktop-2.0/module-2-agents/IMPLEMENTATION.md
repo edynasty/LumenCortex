@@ -1,0 +1,74 @@
+# 模块 2：Agents 工作区 — 实现记录
+
+> 设计见 [DESIGN.md](DESIGN.md)；验收见 [ACCEPTANCE.md](ACCEPTANCE.md)；能力分级见 [CAPABILITY_INVENTORY.md](CAPABILITY_INVENTORY.md)。本文记录：变更、提交、测试结果、验证环境、已知问题、未完成项。
+
+## 1. 提交
+
+分支 `feat/desktop-2.0-workbench`（工作树 `../wt/desktop-2.0-workbench`）。**没有推送、没有合入 `main`、没有打 Tag；Core 未改动，钉住版本仍是 `v0.1.4`。**
+
+| 提交 | 切片 | 内容 |
+|---|---|---|
+| `8546e43` | — | 能力清单（Core `v0.1.4` + 适配层）与本模块设计 |
+| `a9a5a59` | A2-1 | 一套状态词汇（`sessionPhase`）；全部会话 Tab：文件夹侧栏、列表、看板、搜索、排序、合并与删除规则；活动栏入口；命令面板命令；探针场景 `m2-a1` 步骤 01–07 |
+| `e5fe078` | A2-1 | 侧栏行与全部会话的行、卡片共用一份会话菜单（右键、`⇧F10`、"…"）；列表表头排序；删除与修改后页面即时更新；探针加入真实右键与 `F10`，`m2-a1` 步骤 08–12 |
+| `b565bd6` | A2-1 | 会话菜单打开时，它的对象行（列表行、看板卡片、侧栏未选中的行）保持悬停底色；探针修正：`m2-a1/06` 等会话消息画出后再截图（原先与 05 的看板逐字节相同），回到看板拆为 07，步骤 10 在 WebKit 里核对底色；`m1-s2r/02`、`m1-s4/18–20`（§5） |
+| 本文所在的文档提交 | A2-1 | 本文、验收记录、截图（含 768 / 560 的深浅两套）、运行记录；设计 §2 / §3 的文件夹名与实现对齐 |
+
+## 2. A2-1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 状态词汇 | `lib/session-phase.ts`（新） | `sessionPhase(status, activeHere)`：设计 §2 的唯一分类；`phaseFolder`、`attentionTone`、`PHASE_GLYPH` / `statusGlyph`（图标与色调） |
+| | `app/presentation-model.ts`、`workbench/pulse/focus-pulse.ts`、`components/scm/ScmSidebar.tsx`、`ScmWorktreeView.tsx`、`components/omp/OmpSessionList.tsx`、`components/sidebar/ThreadRow.tsx` | 改为调用它；`ThreadRow` 私有的图标表删除，`sessionStatusLabel` 变成 `phaseLabel(sessionPhase(…))` 的包装 |
+| 数据 | `components/sessions/sessions-model.ts`（新） | 纯函数：`mergeSessions`（按 id 合并读取结果与实时窗口、取较新的一份、推断删除）、`sessionEntries`（阶段、子会话计数）、`inFolder` / `folderCounts`、`matchesQuery`、`sortEntries`（标题按本地化排序、数字按数值）、`boardColumns`、`situation`（"当前情况"一句话，设计 §3.6） |
+| | `components/sessions/useAllSessions.ts`（新） | 页面可见时用 `ListSessions(500, offset)` 逐页读到底（上限 5000）；`reload`；`forget(ids)` 去掉删除对话框删掉的会话（含比实时窗口更旧的），不再读一次 Core |
+| 页面 | `useSessionsPage.tsx`（新）、`SessionsFolders.tsx`、`SessionsPageBar.tsx`、`SessionsList.tsx`、`SessionsBoard.tsx`、`session-row-view.ts`、`sessions.css` | 侧栏六个文件夹与数量；页顶栏（搜索、排序、数量、列表 / 看板）；列表（容器查询决定列）；看板（四列、每列 50 张后"再显示"）；加载骨架、读取失败、空项目、过滤后为空 |
+| 会话菜单 | `components/sessions/useSessionMenu.tsx`（新，`e5fe078`） | 重命名 / 固定 / 归档 / 删除，加重命名对话框；`ContextMenu` 门户到 `body`；`menuTriggers`（右键在指针处、`⇧F10` / 菜单键在元素下方）、`menuBelow`；侧栏与全部会话各宿主一个 |
+| 路由与外壳 | `app/workspace-route.ts`、`route-tabs.ts`、`tab-views.ts`、`useWorkbenchRoute.ts`、`useWorkspacePages.tsx`、`WorkspaceRouteContent.tsx`、`WorkspaceView.tsx` | 资源 `page:sessions`；文件夹与视图入历史、搜索与排序替换位置（设计 §3.2）；删除对话框的结果转给页面（`onSessionsDeleted`） |
+| | `components/app-shell/Rail.tsx`、`app/useWorkspaceCommands.ts`、`command-titles.ts`、`workbench/commands/default-keybindings.ts` | 活动栏第二项"全部会话"；命令面板"全部会话""全部会话：需要你"；`⌘F` 只在该 Tab 在前时接管 |
+| | `app/hooks/useSessionMaintenanceActions.ts`（`e5fe078`） | `updateSessionUI` 改为插入或替换：Core 修改会话时更新 `updated_at`，所以从全部会话里改的旧会话应排到实时窗口最前 |
+| 文案 | `lib/i18n/app-copy.ts` | 中英两套 |
+| 探针 | `scripts/ui-probe/native-input.swift`、`run.mjs`、`scenarios/m2-a1/` | 副键按下（`rightclick`）、`F10`；场景 13 步 |
+| 原型 | `frontend/design-lab/sessions-screens.lab.ts` | 生产组件 + 夹具数据的整窗截图（[screenshots/](screenshots/README.md)）：列表 1440 / 768 / 560 × 深浅，看板，无匹配，会话菜单 |
+
+## 3. 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 表头对读屏隐藏，排序的可访问途径是页顶栏控件 | 行是一组按钮（`↑↓` 在行间移动），不是带单元格导航的表格；`aria-sort` 需要 `columnheader` 宿主，给一组按钮加表格角色会让读屏宣读不存在的单元格。设计 §3.4 已同步 |
+| 状态列 148（设计原为 120） | "在别处运行""本轮已结束"加图标在 120 内换行 |
+| 看板列最小 232（设计原为 280） | 1440 宽窗口、侧栏停靠时主区约 1120，280 放不下四列；更窄时横向滚动 |
+| 会话菜单是一份组件、每个界面一个宿主 | 侧栏原来每行各有一份弹出层和对话框；菜单门户到 `body` 后不被侧栏裁切（原先靠 `width: 200px` 和右对齐避开侧栏左缘） |
+| 删除后不重读 Core | 删除对话框已经知道删了哪些（含子会话）；实时窗口推断不了比它最旧一项还旧的会话被删除（设计 §3.3） |
+| 修改后插入实时窗口 | Core 的 `UpdateSessionUI` 更新 `updated_at`；Core 下一次 `GetState` 也会把它放在最前，提前一步与之一致 |
+| 菜单的对象行保持悬停底色（`b565bd6`） | 焦点在菜单里、指针离开了行，页面上没有别的东西说明菜单是哪个会话的；Finder 与 VS Code 都这样标出右键的对象。选中的侧栏行保持自己的选中色 |
+| 文件夹名"待启动""已结束"（设计原为"未开始""已完成"） | 与沿用的状态文案同词（`created` 一直写"待启动"）；"已完成"会被读成"任务已验证完成"，而 Core 的 `completed` 只说明这一轮运行结束 |
+
+## 4. 测试结果
+
+| 检查 | 基线 | 结果 |
+|---|---|---|
+| `npx tsc --noEmit` | `b565bd6` 的代码（之后只改了文档、截图生成脚本与 `m1-s4/07–08` 的诊断） | 通过 |
+| Vitest | 同上 | 116 个文件、846 项通过 |
+| Playwright（`visual-tests/`，Chromium） | 同上 | 205 项通过（3.5 分钟；比 `e5fe078` 多右键菜单一项） |
+| Go | A2-1 没有改 Go 代码；探针构建（`scripts/build-probe-macos.sh`）编译并通过包内自检 | 通过 |
+| 打包应用探针 | 探针包 `b565bd6-dirty`（未提交的已跟踪文件只有 `DESIGN.md`，应用代码即 `b565bd6`） | 10 个场景全部通过；见 [ACCEPTANCE.md](ACCEPTANCE.md) §2 |
+
+A2-1 新增的测试：`lib/session-phase.test.ts`（设计 §2 全表）、`components/sessions/sessions-model.test.ts`（合并、去重、删除推断、计数、过滤、排序、看板列、当前情况）、`useSessionsPage.test.tsx`（逐页读取、文件夹、看板、会话菜单与运行中的限制、表头排序、删除不重读、输入法组字时不过滤、键盘、读取失败、空项目、隐藏时不读 Core）、`useSessionMaintenanceActions.test.ts`（插入或替换）、`route-tabs.test.ts`（位置编码往返与历史）、`visual-tests/app.spec.ts`（侧栏行菜单在视口内、`Escape` 后焦点回到"…"；全部会话里右键在指针处打开菜单、对象行保持底色、`Escape` 后焦点回到行并去掉底色——去掉该 CSS 规则时此项失败）。侧栏分组重构前后的等价由一次性对照证明（[ACCEPTANCE.md](ACCEPTANCE.md) §3），未入库。
+
+## 5. 探针的发现
+
+| 编号 | 发现 | 处理 |
+|---|---|---|
+| `M2-L01` | 每批真实输入开始时窗口不是活动窗口（运行器每步之后把激活交还），第一次按下只激活窗口。步骤 09 原先第一下就点菜单的"归档"，结果只激活了窗口，菜单还开着，步骤 10 等不到归档。诊断场景记录了 DOM 事件：右键批次里激活与 `contextmenu` 都到达；单独一次左键点"归档"时页面没有收到任何指针事件 | 场景改为先在菜单的分隔线上按一下（在菜单内，无论是否送达都不会关闭菜单），再点"归档"。这是 WKWebView 不接受"第一次点击"的已知行为（`m1-s3/04`），不是本切片的缺陷 |
+| `M2-L02` | `m1-s2r/02` 断言活动栏恰好 3 项；A2-1 加入"全部会话"后为 4 项而失败 | 断言改为 4 项且第二项是"全部会话"；退役项的检查不变 |
+| `M2-L03` | `m1-s4/20` 在命令面板打开时测量标题行的拖动区，面板盖住标题行，量到的长度为 0，激活点击落在窗口左缘 `x 0`（历次运行的报告里都是 0）。多数时候仍能激活窗口，2026-11-27 07:06 的一次没有，步骤 21 等不到 All Tabs | 拖动区改在步骤 18（没有浮层）测量并保存，步骤 18 断言其长度大于 0 |
+| `M2-L04` | `m1-s4/08` 在 `e5fe078` 包上 4 次中失败 2 次（07:04Z 侧栏宽度 0、07:10Z 267，应约 344）：步骤 07 的真实拖动没有把侧栏拉宽 80；重置回到 264 正常。`b565bd6` 包上 6 / 6 通过 | 未定因，开放。步骤 07–08 加了拖动柄的指针事件记录，下次失败可区分探针 / 系统与应用。见 [ACCEPTANCE.md](ACCEPTANCE.md) §2 |
+| — | 一次 `m1-s4` 运行在步骤 20 被 native-input 拒绝：点击处被"搜狗输入法"的窗口盖住 | 环境：输入法的浮窗。工具拒绝向不属于应用的窗口发送事件，这是预期行为 |
+
+## 6. 未完成（本切片之外）
+
+- A2-1b：列表多选与批量归档 / 置顶（设计 §11）。
+- 按内容找（Core `Recall`，语义检索）没有接入；搜索只匹配标题与目标。
+- 超过 5000 个会话时只显示最近的 5000 个（页顶栏注明）；两页读取之间有会话被删除时，下次打开 Tab 才更正。
+- A2-2 首页、A2-3 收件箱、A2-4 Inspector 钉住、A2-5 交付清单。

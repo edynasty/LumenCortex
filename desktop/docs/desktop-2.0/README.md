@@ -9,8 +9,8 @@
 
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
-| 1 Application Shell | PASS（S0–S5、R1–R3、S2-R 已设计） | PASS（S0–S5、R1–R3、S2-R 已实现；已知未达标：IDE 终端打开时侧栏开合的帧预算，P3） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-s2r` 24 / 24、`m1-r3` 16 / 16、`m1-s3` 13 / 13、`m1-s4` 14 / 14、`m1-s5` 5 / 5；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3、M1S3、S2-R 审核的修复已 VERIFIED；S4 审核 PASS WITH FIXES，其 2 个修复待复核；S5 未审核） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
-| 2 Agents Workspace | PENDING | PENDING | — | — | — | — | 未开始 |
+| 1 Application Shell | PASS（S0–S5、R1–R3、S2-R 已设计） | PASS（S0–S5、R1–R3、S2-R 已实现；已知未达标：IDE 终端打开时侧栏开合的帧预算，P3） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-s2r` 24 / 24、`m1-r3` 16 / 16、`m1-s3` 13 / 13、`m1-s4` 22 / 22、`m1-s5` 5 / 5；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3、M1S3、S2-R 审核的修复已 VERIFIED；S4 审核 PASS WITH FIXES，其 2 个修复待复核；S5 未审核） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
+| 2 Agents Workspace | PARTIAL（A2-1…A2-5 已设计） | PARTIAL（A2-1 全部会话已实现；A2-1b、A2-2…A2-5 未开始） | PASS（A2-1） | PARTIAL（探针 `m2-a1` 13 / 13；`M2-L04` 开放；触控板右键与实体 `⇧F10` 为 OWNER_CHECK） | PASS（A2-1） | PENDING（A2-1 未审核） | [设计](module-2-agents/DESIGN.md) · [实现](module-2-agents/IMPLEMENTATION.md) · [验收](module-2-agents/ACCEPTANCE.md) · [能力](module-2-agents/CAPABILITY_INVENTORY.md) |
 | 3 IDE Workspace | PARTIAL（Agent 面板 `LC-D12`、终端几何 `LC-D14` 已设计；VS Code 工作台 `LC-D13` 待 V1–V8 准入） | PARTIAL（Agent 面板与终端几何已实现） | PASS（已实现部分） | PARTIAL（探针 `m3-panel` 14 / 14） | PASS（截至已实现部分） | PENDING | [设计](module-3-ide/DESIGN.md) · [实现](module-3-ide/IMPLEMENTATION.md) · [验收](module-3-ide/ACCEPTANCE.md)；文件读写 BLOCKED 于 `CORE-REQ-02`（等待 Owner 在 A / B / C 中选择） |
 | 4 Debugger | PENDING | PENDING | — | — | — | — | 未开始。适配层与面板已存在于旧 Harness 分支：[审计](harness-integration/AUDIT.md) · [整合计划](harness-integration/PLAN.md)；发布 BLOCKED 于 Core 发版（`OD-01`） |
 | 5 Cognitive Workspace | PENDING | PENDING | — | — | — | — | 未开始；多数能力 BLOCKED 于 Core 发版（`OD-01`） |

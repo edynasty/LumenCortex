@@ -10,6 +10,12 @@ const slot = probe.q(".lc-window .sidebar-slot");
 const handle = slot?.querySelector(":scope > .resize-handle");
 const box = handle?.getBoundingClientRect();
 window.__s4.sidebarBefore = slot ? Math.round(slot.getBoundingClientRect().width) : null;
+// What the handle receives from the real drag, for step 08 to report (M2-L04: twice in eight runs the
+// drag widened the sidebar by 3 px or collapsed it; which events arrived tells the probe from the app).
+const events = window.__s4.dragEvents = [];
+for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
+  handle?.addEventListener(type, (event) => events.push([type === "pointermove" ? "m" : type, Math.round(event.clientX), event.buttons]), { capture: true });
+}
 // A first press on an inactive window only activates it (WKWebView does not accept the first mouse; see
 // m1-s3/04), so a click in the title row's drag zone comes first, as a person's would.
 const zone = probe.titleRow().drag;
