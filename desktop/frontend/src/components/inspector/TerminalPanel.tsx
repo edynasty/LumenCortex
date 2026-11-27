@@ -64,6 +64,9 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef("");
+  // Typed while the shell is starting: sent once it exists, as VS Code queues pre-launch input. null when
+  // no shell is starting (a failed or exited shell takes no input).
+  const pendingRef = useRef<string[] | null>(null);
   // The size Core last accepted for the shell (`id:colsxrows`). Showing the panel again (a workspace
   // switch) refits without changing the size, and must not ask Core for anything.
   const sentSizeRef = useRef("");
@@ -116,6 +119,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
     const dispose = terminal.onData((data) => {
       const id = idRef.current;
       if (id) void bridge.terminalWrite(id, data).catch(() => undefined);
+      else pendingRef.current?.push(data);
     });
 
     // Follow the app theme: the tokens are replaced when the preference changes.
@@ -161,9 +165,12 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
     const terminal = terminalRef.current;
     const previous = idRef.current;
     idRef.current = "";
+    pendingRef.current = null;
     if (previous) void bridge.terminalClose(previous).catch(() => undefined);
     if (!terminal || !workspaceOpen) return;
     let cancelled = false;
+    const pending: string[] = [];
+    pendingRef.current = pending;
     terminal.reset();
     setStatus("starting");
     setError("");
@@ -180,12 +187,15 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
           return;
         }
         idRef.current = id;
+        if (pendingRef.current === pending) pendingRef.current = null;
+        if (pending.length > 0) void bridge.terminalWrite(id, pending.join("")).catch(() => undefined);
         sentSizeRef.current = `${id}:${cols}x${rows}`;
         setStatus("running");
         fit();
       })
       .catch((reason) => {
         if (cancelled) return;
+        if (pendingRef.current === pending) pendingRef.current = null;
         setStatus("failed");
         setError(reason instanceof Error ? reason.message : String(reason));
       });
@@ -244,7 +254,11 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
           size="sm"
           label={labels.terminalNew}
           icon={<Icon name="refresh" size={13} />}
-          onClick={() => setGeneration((value) => value + 1)}
+          // A new shell is for typing into: it takes the keyboard, as VS Code's "Create New Terminal" does.
+          onClick={() => {
+            setGeneration((value) => value + 1);
+            terminalRef.current?.focus();
+          }}
         />
         <IconButton size="sm" label={`${labels.terminalClose} ⌃\``} icon={<Icon name="close" size={14} />} onClick={onClose} />
       </header>

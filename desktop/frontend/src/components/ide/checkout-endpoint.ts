@@ -33,13 +33,23 @@ export const PROJECT_ENDPOINT: CheckoutEndpoint = {
   startTerminal: (cols, rows) => bridge.terminalStart("", cols, rows),
 };
 
+/**
+ * Core omits the `.git` directory from a listing; a worktree's root has a `.git` *file* instead (the
+ * pointer to the main repository's Git data), which Core lists. The Explorer hides it the same way, as
+ * VS Code's default `files.exclude` does: it is Git's bookkeeping, not part of the checkout.
+ */
+function withoutGitPointer(listing: DirListing): DirListing {
+  if (listing.path !== "" || !listing.entries.some((entry) => entry.name === ".git")) return listing;
+  return { ...listing, entries: listing.entries.filter((entry) => entry.name !== ".git") };
+}
+
 export function checkoutEndpoint(checkout: Pick<Checkout, "key" | "session">): CheckoutEndpoint {
   const { key, session } = checkout;
   if (session === "") return PROJECT_ENDPOINT;
   return {
     key,
     git: sessionGitEndpoint(session),
-    listDir: (path) => bridge.sessionListDir(session, path),
+    listDir: (path) => bridge.sessionListDir(session, path).then(withoutGitPointer),
     searchText: (query, path, limit) => bridge.sessionSearchText(session, query, path, limit),
     findFiles: (pattern, path, limit) => bridge.sessionFindFiles(session, pattern, path, limit),
     reveal: (path) => bridge.sessionRevealInFinder(session, path),

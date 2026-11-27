@@ -348,6 +348,8 @@ test("the IDE follows a worktree session, can be pinned to the project checkout,
   await terminalHead.getByRole("button", { name: "New terminal" }).click();
   await expect(terminalHead).toContainText("Project checkout");
   await expect(terminalHead).not.toContainText("≠ IDE");
+  // The new shell takes the keyboard.
+  await expect(page.locator(".bottom-dock .xterm-helper-textarea")).toBeFocused();
 
   // Back to following: the session in front is the worktree's again.
   await where.getByRole("button", { name: /Pinned$/ }).click();
