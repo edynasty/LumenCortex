@@ -62,12 +62,12 @@
 
 | 需求 | 裁决 | 状态 |
 |---|---|---|
-| §8.1 Active Worktree Tether | `INN-TETHER`（[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1） | DESIGNED；IDE 命令中心已常显"项目 · 检出"；模块 3 实现 |
+| §8.1 Active Worktree Tether | `INN-TETHER`（[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1） | DONE（I3-T，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4）：跟随 / 钉住 / 手动选择；命令中心的检出段与菜单；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局；会话消失、不可访问、Core 断连时保留原检出并说明。`AC-I-32`–`AC-I-39`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）。独立审核 PENDING |
 | §8.2 WriteLease + CAS | `RC-NEW-01` | DESIGNED；BLOCKED（Core HEAD `runtime/editing.go`、`CORE-REQ-02`） |
 | §8.3 证据驱动交付 | `RC-NEW-04` | 现有接口部分 DONE：交付清单（A2-5，`1b0ea05`；打包应用探针 `m2-a5`，[模块 2 验收](module-2-agents/ACCEPTANCE.md) §7）；`VerifyDelivery`、`WorktreeHandoff` 交接证据 BLOCKED（Core HEAD，未钉住） |
 | §8.4 Context Budget X-Ray | `RC-NEW-03` | DESIGNED；BLOCKED（`GetContextGraph`） |
 | §8.5 双栖调试器 | `RC-NEW-02` | DESIGNED；BLOCKED（DAP、Agent 调试在 Core HEAD） |
-| §8.6 Focus Pulse | `RC-NEW-05`、`LC-D06` | 基础设施 DONE（`focus-pulse.test.ts`、`ModeSwitch.test.tsx`；探针 `m1-s3/09`）；独立审核发现切换模式会重播"新到达"（`M1S3-IR-F01`），修复待摘入；列表与就地审批 TODO（模块 2）；断点来源 BLOCKED |
+| §8.6 Focus Pulse | `RC-NEW-05`、`LC-D06` | DONE（基础设施、收件箱与就地确认）：聚合与分段徽标（`focus-pulse.test.ts`、`ModeSwitch.test.tsx`；探针 `m1-s3/09`）；`M1S3-IR-F01` 已修复并 VERIFIED（`09ab634`）；收件箱、对话页闸门卡片（A2-3、A2-6；探针 `m2-a3`、`m2-a6`）。断点来源 BLOCKED（DAP 在 Core HEAD，`OD-01`） |
 | §8.7 全域引用总线 | `RC-NEW-06`、`LC-D12` | PARTIAL：`⌘L` = 询问 Agent 已实现（IDE：面板 Composer；Agents：对话 Composer）；带项目、工作树、路径、行范围、修订的引用芯片随 VS Code 编辑器实现 |
 
 ## §9 Settings

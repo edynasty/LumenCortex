@@ -8,12 +8,12 @@
 
 状态位见 [README.md](README.md) §0.2：DESIGN_COMPLETE、PROTOTYPE_COMPLETE、IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED、MANUAL_UAT_REQUIRED、DOCUMENTATION_COMMITTED、INDEPENDENT_REVIEW_PENDING / PASSED。
 
-| 阶段 | 内容 | 状态（2026-11-25） |
+| 阶段 | 内容 | 状态（2026-11-28） |
 |---|---|---|
 | P1 设计融合 | 读 Carbon 全部文档；26 项 + 认知方向裁决；统一设计；必要的视觉实验；Carbon 客观 Finding 核实 | DESIGN_COMPLETE、PROTOTYPE_COMPLETE（标题行、Tab、模式开关、活动指示的设计实验）、DOCUMENTATION_COMMITTED |
-| P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | 进行中，见 §2 |
-| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 进行中：模块 2 设计 §11 的切片全部实现并通过打包应用探针——A2-1 全部会话、A2-1b 列表多选与批量操作、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单、A2-6 会话页状态词汇（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；A2-1 至 A2-5 独立审核 PASS WITH FIXES（修复均已复核），A2-6 独立审核进行中，A2-1b 独立审核待进行 |
-| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分提前交付，见 §3 |
+| P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED、INDEPENDENT_REVIEW_PASSED（2026-11-27 关闭，§2.1 第 6 项）；MANUAL_UAT_REQUIRED：依赖 AppKit 与真实输入的项见 [module-1-shell/ACCEPTANCE.md](module-1-shell/ACCEPTANCE.md) 的 Owner 清单 |
+| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 模块 2 设计 §11 的切片全部实现并通过打包应用探针——A2-1 全部会话、A2-1b 列表多选与批量操作、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单、A2-6 会话页状态词汇（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；七个切片的独立审核均 PASS WITH FIXES，修复均已复核（`M2A6-V-F01` 的复核在 I3-T 审核里）。任务时间线、Hub、多 Agent 树的完整视图来自 Harness 分支，BLOCKED 于 §5 的 `OD-01` / Harness O-1、O-2 |
+| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分交付，见 §3：Agent 面板（`LC-D12`）、终端几何（`LC-D14`）、工作树系留（I3-T，独立审核进行中）；编辑器表面 BLOCKED 于 `CORE-REQ-02` |
 | P5 调试与认知（模块 4、5） | DAP、Agent 调试器、运行时事件、Context X-Ray、记忆、证据、WriteLease 协作 | 未开始；多数 CORE_DEPENDENCY_BLOCKED（`OD-01`） |
 | P6 全局精修（模块 6） | 视觉一致性、动效、快捷键、响应式、无障碍、性能、真实 macOS 验收 | 未开始（各模块随做随对齐） |
 
@@ -58,7 +58,8 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | 终端几何（`LC-D14`） | 已实现 | 同上（`AC-I-27`） |
 | 编辑器工作台复用 VS Code（`LC-D13`） | 准入验证已做（打包探针，[module-3-ide/VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md)）；2026-11-28 **有条件准入**，条件 C1–C6 见 [module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4。编辑器表面的生产接入等 `CORE-REQ-02`（C1），V4 输入法为 Owner 验收（C5） | `081033e`–`1afcfe9`（探针，从 `lab/desktop-2.0-vscode-probe` cherry-pick） |
 | 文件内容的读取与编辑、WriteLease、CAS | BLOCKED：`CORE-REQ-02`，等待 Owner 在 §5 的 A / B / C 中选择 | — |
-| 工作树系留、引用总线的引用芯片、状态栏、底部面板的多分页 | 设计完成；随 VS Code 工作台实现，不手写 | — |
+| 工作树系留（`INN-TETHER`，I3-T）：跟随 / 钉住 / 手动选择检出；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局 | 已实现（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4，`AC-I-32`–`AC-I-39`）；独立审核 INDEPENDENT_REVIEW_PENDING（`I3TReview`） | `cf2cae6`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`02e1ac2`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) §5 |
+| 引用总线的引用芯片、状态栏、底部面板的多分页 | 设计完成；随 VS Code 工作台实现，不手写 | — |
 
 ## 4. 与基线计划的编号对照
 
@@ -81,6 +82,7 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | `LC-D13` VS Code 工作台准入 | P4 编辑器；取代原 `OD-05`（CodeMirror 6 隔离实验） | 已裁决：有条件准入（2026-11-28，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4）；V4 中文输入法需 Owner 按 [VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md) §5.4 验收 | 生产接入受 C1（`CORE-REQ-02`）、C2（内存不超过 +505 MiB）、C5（V4）约束 |
 | 系统通知（`RC-ENH-04`） | P3 / P6 | 原型验证 ad-hoc 签名下的授权行为 | PROTOTYPE_REQUIRED |
 | `CARBON-F02` | `docs/design-system.md` 的圆角表与代码不一致 | Carbon（发现者） | 前置条件（R3 token 修改已提交，`a97bda4`）已满足，等待 Carbon 修复 |
+| Harness 分支整合的 O-1 / O-2（[harness-integration/PLAN.md](harness-integration/PLAN.md) §1） | P3 的时间线与 Hub、P5 的 Agent 调试器、程序调试、上下文证据、Notebook | Owner：O-1 发布含 Harness API 的 Core 版本（与 `OD-01` 同一件事）；O-2 同意把该分支整合进 2.0 分支 | 步骤 0（能对上 Core `main` 编译）已做；其余步骤未执行 |
 
 ## 6. 修订记录
 
@@ -89,3 +91,4 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | 2026-11-25 | 建立本文：Owner 六阶段、模块 1 收尾逐项状态与剩余顺序、与基线计划的编号对照、阻塞 |
 | 2026-11-25 | 同步 Owner 的 IDE 修正（`LC-D12`–`LC-D14`）与模块 3 已交付部分（§3）；`OD-05` 由 `LC-D13` 取代；`CORE-REQ-02` 的 A / B / C 选项落库（§5）；`AC-S-01` 播报、`M1S3-IR-F01`、宽度覆盖的现状 |
 | 2026-11-28 | A2-1b 与 A2-1 至 A2-6 的状态（§1 P3）；`LC-D13` 准入裁决：V1–V8 探针证据并入本分支，有条件准入（§3、§5） |
+| 2026-11-28 | P2 关闭（§1）；P3 七个切片的审核状态；I3-T 工作树系留已实现（§3）；Harness 整合的 O-1 / O-2 列入 §5 |
