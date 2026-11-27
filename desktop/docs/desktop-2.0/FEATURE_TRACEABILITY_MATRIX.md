@@ -19,7 +19,7 @@
 | 42 / 46 / 52 比较 | `RC-CHG-01` | P1 | 设计实验 `heights` 板 | [design-lab/](design-lab/README.md) | DONE |
 | 胶囊 / 柔和圆角 / 紧凑矩形比较；各状态 | `RC-CHG-02`、`LC-D07` | P1 / R3 | 设计实验 `tabs` 板；`tabs.css` | `tabs-*.png`；对比度测试 | DONE |
 | Dirty / Pinned Tab | — | R3 | 钉住已实现；Dirty 属于编辑器（IDE 编辑器组的 Tab，模块 3） | `TabStrip` 单测 | PARTIAL（Dirty 待编辑器） |
-| Dragging / Closing | R3、`RC-ENH-01` | R3 / S4 | 拖动已实现；关闭锁宽未做 | `tab-drag` 板；探针 `m1-r3/08` | PARTIAL |
+| Dragging / Closing | R3、`RC-ENH-01` | R3 / S4 | 拖动已实现；关闭锁宽（`useCloseWidthLock.ts`，`788ec9e`）：右边的 Tab 取被关闭者的宽度，滚动中的 Tab 条不被夹回 | `tab-drag` 板；探针 `m1-r3/08`；`TabStrip.test.tsx`、`shell-s4.spec.ts`（1440、820 三种位置）；探针 `m1-s4/13–14`（WebKit 中锁定后的几何） | DONE；指针不动的连续真实点击列入 Owner 清单（模块 1 验收 §4 第 12 项） |
 | 长标题截断、Close Button | `DESIGN_SYSTEM.md` §6 | R3 | `tabs.css` | `titlebar-drag.spec.ts` | DONE |
 
 ## §5.2 模式选择器
@@ -106,3 +106,4 @@
 |---|---|
 | 2026-11-25 | 建立本文 |
 | 2026-11-25 | 同步 IDE 修正（`LC-D12`–`LC-D14`）：IDE 内 Agent Chat DONE、编辑器选型改为 VS Code 工作台、引用总线 PARTIAL；`AC-S-01` 播报；`M1S3-IR-F01` |
+| 2026-11-27 | S4：关闭锁宽 DONE（`788ec9e`，探针 `m1-s4`） |

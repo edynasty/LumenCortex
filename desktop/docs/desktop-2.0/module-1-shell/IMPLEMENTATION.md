@@ -173,6 +173,22 @@
 | 未验证 | 输入法组字只有 jsdom 测试；VoiceOver 对未保存标记与作用域标签的朗读；MCP 表单在真实 Server 启停时保留修改（只有组件测试，探针没有 MCP Server）；退出应用时草稿丢失前的确认（`AC-I-16`，P5，未实现） |
 | 已知限制 | MCP、技能、工具权限的保存仍是后写覆盖：应用外的修改会被设置里的保存覆盖，没有冲突提示（`AC-G-06` 的其余部分；MCP 与技能的写入在 Core，Core 的接口没有摘要参数） |
 
-## 9. 之后的切片
+## 9. S4：命令面板提供者、`F6`、重置布局、All Tabs 过滤、关闭锁宽
+
+设计见 [DESIGN.md](DESIGN.md) §8；验收见 [ACCEPTANCE.md](ACCEPTANCE.md) §3.6。
+
+| 项 | 内容 |
+|---|---|
+| 提交 | `788ec9e`（Tab：All Tabs 过滤、关闭锁宽、共用的查询归一化）、`735826a`（外壳：转到文件并入命令面板、前缀、设置项与最近使用、`F6` / `⇧F6`、重置布局、原生菜单项）、`d4ed883`（Playwright `shell-s4.spec.ts` 与探针场景 `m1-s4`）、`18d1072`（DESIGN §8），以及本节所在的文档提交（验收记录、运行记录、探针说明） |
+| 新增 | `workbench/tabs/AllTabsPopover.tsx`、`workbench/tabs/useCloseWidthLock.ts`、`lib/search-text.ts`、`app/focus-regions.ts`（及测试）、`components/settings/settings-reveal-request.ts`；`visual-tests/shell-s4.spec.ts`；`scripts/ui-probe/scenarios/m1-s4/` |
+| 删除 | `components/ide/QuickOpen.tsx`：转到文件成为命令面板的一个入口（同一个覆盖层，不同的默认提供者） |
+| 修改 | `CommandPalette.tsx`（提供者、前缀、分组、`data-autofocus`）、`useWorkspaceCommands.ts`（`resetLayout`、两个 `F6` 命令、面板的打开方式）、`WorkspaceLayers.tsx`、`AppShell.tsx`、`TabStrip.tsx`（锁宽、All Tabs 弹出层、按钮的焦点返回）、`tabs.css`、`overlays.css`、`layout-preference.ts`（`defaultLayoutPreference`）、`default-keybindings.ts`（`F6` 可在终端里用）、`settings-registry.ts` 与 `SettingsSearch.tsx`（归一化移到 `search-text.ts`）、`SettingsView.tsx`（接收"定位到某项"）、`Rail.tsx` 与 `ActivityBar.tsx`（`data-region`）、`menu.go`（视图 > 重置布局）、`native-menu.ts`、`bridge.ts`、`app-copy.ts`；探针的 `native-input.swift`（`F6` 键码 97 与 fn 修饰） |
+| 自动化测试 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §3.6。新增的确定性测试：面板的分组、两种语言、最近使用、只呈现最新一次查询、前缀切换、`Esc` 的焦点返回（`CommandPalette.test.tsx`）；区域顺序、跳过不可见区域、回到上次的元素（`focus-regions.test.ts`）；重置只动前台工作区（`useWorkspaceCommands.test.tsx`）；All Tabs 的过滤、无匹配、`↩`、`Esc`、点击未使按钮获得焦点时的返回，锁宽的左右宽度、连续关闭、带过渡解除、键盘关闭与新 Tab 不锁（`TabStrip.test.tsx`） |
+| 打包应用验收 | `m1-s4` 14 / 14（`2026-11-27T03-15-25Z`，探针包 `18d1072`，工作树干净）；同一探针包上其余 7 个场景全部通过 |
+| 实现中发现并修复 | ① **命令面板 `Esc` 后焦点丢失**（打包应用步骤 04）：输入框用 React 的 `autoFocus`，在提交阶段就获得焦点，焦点陷阱随后记下的"打开前的位置"是输入框自己。jsdom 里同样可复现：Vitest 先红（焦点没有回到打开面板的按钮）后绿。改为焦点陷阱按 `data-autofocus` 聚焦。② **All Tabs `Esc` 后焦点没回到按钮**（步骤 13）：macOS 的 WebKit 点击按钮不使按钮获得焦点，弹出层记下的"打开时的焦点"不是按钮。Vitest 用不聚焦的点击复现（先红后绿），改为由按钮的点击事件记下按钮并传给弹出层。③ All Tabs 的过滤框在 WebKit 里不获得焦点：弹出层定位前不可见，`autoFocus` 落空；改为定位后聚焦。④ 滚动中的 Tab 条关闭时滚动位置被浏览器夹回（820 宽滚到最末：340→240，全部 Tab 右移 100px）：末尾补一段关闭前算好的空白。⑤ 探针场景：对不活动窗口的第一下点击只会激活窗口，需要按下的真实点击与拖动前都先点一下标题行的拖动区（同 `m1-s3/04`）；步骤 11 的"选中的 Tab"限定在标题行的 Tab 条里（隐藏的 IDE 也有选中的编辑器 Tab） |
+| 有意的取舍 | 跳到行（`:`）与符号（`@`）不提供：编辑器在 `CORE-REQ-02` 之前不显示内容，IDE 的检出还没有自己的语言服务（DESIGN §8.2、§8.7）。重置布局没有快捷键（DESIGN §8.4）：它不常用，误按会丢掉调好的宽度 |
+| 未验证 | 真实窗口中浮层的毛玻璃（快照不画，[../verification/UI_PROBE.md](../verification/UI_PROBE.md) §4）；"指针不动、连续真实点击"关闭（打包应用只验证了锁定后的几何）；`F6` 从终端里；输入法组字下的面板与过滤框（只有 jsdom 测试） |
+
+## 10. 之后的切片
 
 （随实现补充。）

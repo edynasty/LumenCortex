@@ -30,3 +30,6 @@
 | `2026-11-26T08-30-53Z-m1-s2r` | 设置重构（18 步），场景即 `5f5bc78` | 同上 | 18 / 18；8 张快照 | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3.5 |
 | `2026-11-27T01-51-10Z-smoke` | 冒烟（5 步） | `c88501f`，01:50Z（未提交的只有文档与 `design-lab/screens.lab.ts`） | 5 / 5；首页快照（提问 `--text-xl`） | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3.5 |
 | `2026-11-27T01-51-20Z-m1-s2r` | 设置重构（22 步：加入模型面板的草稿 19–22） | 同上 | 22 / 22；快照 `21-model-reopened`（恢复的 Provider 表单、"OpenAI Compatible"） | 同上 |
+| `2026-11-27T03-15-25Z-m1-s4` | S4（14 步）：命令面板、转到文件、`F6`、重置布局、All Tabs、关闭锁宽 | `18d1072`，03:12Z（工作树干净，报告里 `commit` 不带 `-dirty`） | 14 / 14；7 张快照 | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3.6 |
+| `2026-11-27T03-13-06Z-smoke`、`…03-13-14Z-m1-s0`、`…03-13-48Z-m1-s2`、`…03-13-56Z-m1-s2r`、`…03-14-12Z-m1-r3`、`…03-14-34Z-m1-s3`、`…03-15-00Z-m3-panel` | 其余 7 个场景，S4 之后的回归（只存报告，快照与先前的运行相同用途，不重复存） | 同上 | 5 / 5、26 / 26、8 / 8、22 / 22、16 / 16、13 / 13、14 / 14 | 同上 |
+| `2026-11-27T03-17-59Z-blur-check` | 对照实验：`m1-s4` 步骤 01–05，再加一步关掉面板的 `backdrop-filter`（`06-no-blur.js`，一次性场景，不在 `scenarios/` 里） | 同上 | 6 / 6；`05-blur-on.png` 与 `06-blur-off.png` 逐字节相同：快照不画毛玻璃 | [../UI_PROBE.md](../UI_PROBE.md) §4 |
