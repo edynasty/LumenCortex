@@ -139,6 +139,7 @@
 | 上下文菜单关闭 | 无 | — | 现行规范：菜单立即关闭 |
 | 命令面板 / 快速打开 | 现有 Dialog 的进入与退出 | 现有 | 执行命令后立即关闭，无退出动画 |
 | 提示条 | 现有 `toast-in` / `toast-out` | `--dur-base` 进 / `--dur-fast` 出 | — |
+| 全部会话：页顶栏 ↔ 批量条 | 批量条 `opacity` 0 → 1（`fade-in`）；页顶栏立刻让位，不交叉淡入 | `--dur-fast` · `--ease-out` | `sessions.css` `.sessions-batch`；同为 36px，无布局位移；减少动态效果时 1ms（`M2A1b-IR-O03`） |
 | 骨架 | 无 | — | 静态色块，不做流光 |
 | 设置搜索命中项高亮 | 背景色从强调色的弱化色淡出到透明 | `--dur-page` · `--ease-standard` | 只播放一次 |
 | 编辑器的"磁盘已变化"提示条 | `opacity` + `translateY(-4px)` → 0 | `--dur-base` · `--ease-out` | 不推动编辑器内容产生动画位移：提示条出现时内容区一次性下移 |

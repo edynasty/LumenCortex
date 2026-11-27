@@ -431,3 +431,22 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 ### 12.6 打包应用回归
 
 A2-1b 的包上依次运行其余 14 个场景（`smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a2` 至 `m2-a6`）：13 个通过；`m1-s4` 第一次在步骤 11 失败（真实 `Return` 发出且窗口在前，但"全部标签页"没有关闭），单独重跑两次都通过。之后为该场景加了 `Return` 的记录（步骤 10 在页面上记下 `keydown` 是否到达、是否为输入法键、焦点在哪、列表是否处理），再跑两次：一次步骤 13 的真实点击被搜狗输入法的窗口挡住（`covered by 搜狗输入法`），一次步骤 21 等不到"全部标签页"打开；两次步骤 11 都记到 `Enter`（`keyCode` 13、非输入法）并被列表处理。这些失败都不在 A2-1b 改动的代码路径上（全部会话页、`NoticeToast`、批量条）；原因未定，登记为 `M2-L12`。
+
+### 12.7 独立审核之后
+
+审核 `M2A1bReview`（[reviews/m2-a1b/REVIEW.md](../reviews/m2-a1b/REVIEW.md)）的两项修复摘入为 `60b82a0`（`M2A1b-IR-F01`）、`d9459d5`（`M2A1b-IR-F02`），报告为 `c187351`。
+
+| 变更 | 文件 | 说明 |
+|---|---|---|
+| 批量中途换项目，Core 的回答不写进新项目 | `app/hooks/useSessionMaintenanceActions.ts`、`App.tsx` | 写入状态时比较状态里的项目与批量开始时的项目（读状态，不读渲染时的值）；`App` 传入 `state.workspace` |
+| 一项都没改变的归档 / 恢复保留选择 | `components/sessions/useSessionsBatch.ts` | 只有 `done` 非空时清空选择 |
+| 设计对齐 | DESIGN §3.8、[LC_DESKTOP_MOTION_SPEC.md](../LC_DESKTOP_MOTION_SPEC.md) §3.8 | 上面两条规则；有选中项时搜索与看板切换不在屏上（`O01`、`O05`）；"取消固定"是普通批量动作（`O02`）；批量条淡入、不交叉淡入（`O03`）；选中行悬停的 token（`O04`） |
+
+§12.3 的"127 个文件、939 项"是 `c322b10` 上的数，§12.5 的 940 是 `cd6c6b1` 之后的数；审核加 2 项后为 942（审核分支上）。本分支摘入时已有 I3-T 与 A2-6 的测试，数字见下表（`O06`）。
+
+| 检查 | 结果 |
+|---|---|
+| 红 / 绿 `F01`（实现负责人复核，未参与该修复） | 把 `useSessionMaintenanceActions.ts` 与 `App.tsx` 换回 `60b82a0^`、保留新测试：1 failed（旧项目的 `session-2` 被写进 `/elsewhere` 的状态）；复原后 8 / 8 |
+| 红 / 绿 `F02`（同上） | 把 `useSessionsBatch.ts` 换回 `d9459d5^`：新测试 1 failed（`bar()` 为 null）；复原后该文件 21 / 21 |
+| 摘入后的本分支（`c187351` + 本节文档） | `tsc` 通过；Vitest 131 个文件、966 项通过；Playwright `sessions-batch.spec.ts` 与 `app.spec.ts -g "session\|batch\|select"` 11 passed |
+| 打包应用回归（探针包 `c187351-dirty`，17:44Z UTC，应用代码即 `c187351`） | `m2-a1b` 9 / 9、`m2-a1` 13 / 13、`m2-a2` 8 / 8。两项修复走的路径（全部被跳过的归档、批量中途换项目）不在场景里，由 Vitest 证明 |

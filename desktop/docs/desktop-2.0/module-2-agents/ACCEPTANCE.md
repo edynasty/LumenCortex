@@ -264,9 +264,10 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 | 15:41 | 修复后 | `m2-a1b`（9 步） | PASS 9 / 9 | `2026-11-27T15-41-20Z-m2-a1b`（3 张 WebKit 快照） |
 | 15:40 | 去掉列表容器与批量条的 `tabIndex` | `m2-a1b` | FAIL（预期的红）：步骤 04 `focus` 为 `mode-view` | `2026-11-27T15-40-32Z-m2-a1b-red` |
 | 15:42 | 修复后 | `m2-a1`（13 步） | PASS 13 / 13 | `2026-11-27T15-42-15Z-m2-a1` |
+| 17:44 | `c187351-dirty`：独立审核的 `F01`、`F02` 摘入后（应用代码即 `c187351`） | `m2-a1b`、`m2-a1`、`m2-a2` | PASS 9 / 9、13 / 13、8 / 8 | `2026-11-27T17-44-31Z-m2-a1b`、`…17-44-57Z-m2-a1`、`…17-45-26Z-m2-a2` |
 
 开发中另有几次未存的运行：第一次 `⌘A` 在窗口激活前发出、批量条没有出现（场景缺陷，已改）；`m2-a1` 的一次失败是表头列数把选择列算了进去（场景缺陷，已改）。
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：触控板上 `⇧`-点击范围选择；VoiceOver 读每行的选择框（"选择 <标题>"）与提示条（只读结果，不读进度）；提示条在指针悬停时不消失。
 
-**独立审核**：INDEPENDENT_REVIEW_PENDING。
+**独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`M2A1bReview`，[reviews/m2-a1b/REVIEW.md](../reviews/m2-a1b/REVIEW.md)）：一项 P2（`M2A1b-IR-F01`，批量中途换项目把旧项目的会话写进新项目的状态）、一项 P3（`F02`，全部被跳过的归档清空了选择）由审核者修复，实现负责人复核两项的红 / 绿均 **VERIFIED**；十项观察的裁决见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md) A2-1b。两项修复走的路径不在打包应用场景里，由 Vitest 证明。
