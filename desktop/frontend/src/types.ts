@@ -170,6 +170,8 @@ export type SessionRuntime = {
   branch?: string;
   base?: string;
   head?: string;
+  /** The session that created the worktree (Core's owner); a read-only subagent borrows it. */
+  owner?: string;
 };
 
 export type RuntimeOwner = {

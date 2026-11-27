@@ -13,6 +13,16 @@ import { TitleNav } from "../components/app-shell/WorkspaceTopbar";
 import { copy } from "../lib/i18n/app-copy";
 import { TabStrip, type TabStripLabels, type TabView } from "../workbench/tabs/TabStrip";
 
+/** Fixture: the IDE following a session that works in its own worktree. */
+const LAB_CHECKOUT = {
+  checkout: { key: "/Users/me/LumenCortex-Desktop/.lumencortex/worktrees/s1", session: "s1", branch: "lc/tether-fix" },
+  tether: { followed: "s1", pinned: null },
+  error: "",
+  sessionIds: [],
+  sessionTitle: () => "Fix the tether",
+  onPin: () => undefined,
+};
+
 /** AppKit title-bar configurations measured on this Mac: the lights' first button x and centre y. */
 export const LIGHTS = {
   none: { x: 9, y: 16, name: "无工具栏" },
@@ -92,7 +102,7 @@ export function LabTitleRow({ height, lights, mode, tabs = SAMPLE_TABS, active =
             {!ide && <TitleNav labels={labels} canGoBack canGoForward={false} onBack={() => undefined} onForward={() => undefined} />}
           </div>
           {ide ? (
-            <IdeTopbar workspace="/Users/me/LumenCortex-Desktop" terminalOpen={false} agentPanelOpen labels={labels} onQuickOpen={() => undefined} onOpenPalette={() => undefined} onToggleTerminal={() => undefined} onToggleAgentPanel={() => undefined} />
+            <IdeTopbar workspace="/Users/me/LumenCortex-Desktop" checkout={LAB_CHECKOUT} terminalOpen={false} agentPanelOpen labels={labels} onQuickOpen={() => undefined} onOpenPalette={() => undefined} onToggleTerminal={() => undefined} onToggleAgentPanel={() => undefined} />
           ) : (
           <div className="toolbar-main">
             <TabStrip

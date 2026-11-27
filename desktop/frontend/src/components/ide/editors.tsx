@@ -1,8 +1,9 @@
 /*
- * The two editors Core v0.1.4 can back. A diff editor shows one path's changes in the project checkout
- * (Core's GitDiff), read again whenever the checkout's status is. A file editor names the file and
- * says plainly why its text is not shown: reading and writing project files needs Core's host-file
- * access (CORE-REQ-02, docs/desktop-2.0/DESIGN_DECISIONS.md). Its actions all work today.
+ * The two editors Core v0.1.4 can back. A diff editor shows one path's changes in the checkout the IDE
+ * works on (Core's GitDiff through its endpoint), read again whenever the checkout's status is. A file
+ * editor names the file and says plainly why its text is not shown: reading and writing project files
+ * needs Core's host-file access (CORE-REQ-02, docs/desktop-2.0/DESIGN_DECISIONS.md). Its actions all
+ * work today.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../primitives/Button";
@@ -12,7 +13,7 @@ import { SegmentedControl } from "../primitives/SegmentedControl";
 import { diffStats, parseUnifiedDiff, splitDiffRows } from "../review/diff";
 import { DiffCount, ReviewDiffViewer, useSplitDiffAvailable } from "../review/ReviewDiffViewer";
 import type { DiffScope } from "../review/useReviewState";
-import { bridge } from "../../lib/bridge";
+import type { CheckoutEndpoint } from "./checkout-endpoint";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { languageFromPath } from "../../lib/syntax";
@@ -44,9 +45,10 @@ type FileProps = {
   labels: AppCopy;
   onOpenChange: (change: Change) => void;
   onSearchIn: (path: string) => void;
+  onReveal: (path: string) => Promise<void>;
 };
 
-export function FileEditor({ path, line, change, labels, onOpenChange, onSearchIn }: FileProps) {
+export function FileEditor({ path, line, change, labels, onOpenChange, onSearchIn, onReveal }: FileProps) {
   return (
     <div className="ide-editor">
       <div className="ide-editor-head">
@@ -65,7 +67,7 @@ export function FileEditor({ path, line, change, labels, onOpenChange, onSearchI
           <Button size="sm" icon={<Icon name="search" size={13} />} onClick={() => onSearchIn(path)}>
             {labels.ideFileSearchIn}
           </Button>
-          <Button size="sm" variant="ghost" icon={<Icon name="reveal" size={13} />} onClick={() => void bridge.revealInFinder(path).catch(() => undefined)}>
+          <Button size="sm" variant="ghost" icon={<Icon name="reveal" size={13} />} onClick={() => void onReveal(path).catch(() => undefined)}>
             {labels.filesReveal}
           </Button>
           <Button size="sm" variant="ghost" icon={<Icon name="copy" size={13} />} onClick={() => void copyText(path)}>
@@ -80,6 +82,8 @@ export function FileEditor({ path, line, change, labels, onOpenChange, onSearchI
 type DiffProps = {
   /** The project: part of the cache key, so another project's diff of the same path never shows. */
   workspace: string;
+  /** The checkout the diff is read from; part of the cache key too. */
+  endpoint: CheckoutEndpoint;
   path: string;
   scope: DiffScope;
   /** The checkout's status revision: a new one reads the diff again (after Stage, Commit, focus). */
@@ -103,8 +107,8 @@ function remember(key: string, diff: GitDiff) {
   if (diffCache.size > DIFF_CACHE_MAX) diffCache.delete(diffCache.keys().next().value as string);
 }
 
-export function DiffEditor({ workspace, path, scope, revision, change, labels, onOpenFile, onToggleStage }: DiffProps) {
-  const key = `${workspace}\n${scope}:${path}`;
+export function DiffEditor({ workspace, endpoint, path, scope, revision, change, labels, onOpenFile, onToggleStage }: DiffProps) {
+  const key = `${workspace}\n${endpoint.key}\n${scope}:${path}`;
   const [read, setRead] = useState<{ key: string; diff: GitDiff | null; error: string }>(() => ({ key, diff: diffCache.get(key) ?? null, error: "" }));
   const [mode, setMode] = useState<"unified" | "split">("unified");
   const splitAvailable = useSplitDiffAvailable();
@@ -114,7 +118,7 @@ export function DiffEditor({ workspace, path, scope, revision, change, labels, o
 
   useEffect(() => {
     let cancelled = false;
-    bridge.gitDiff(path, scope === "staged")
+    endpoint.git.diff(path, scope === "staged")
       .then((next) => {
         if (cancelled) return;
         remember(key, next);
@@ -126,7 +130,7 @@ export function DiffEditor({ workspace, path, scope, revision, change, labels, o
     return () => {
       cancelled = true;
     };
-  }, [key, path, scope, revision]);
+  }, [key, path, scope, revision, endpoint]);
 
   const content = diff?.content ?? "";
   const lines = useMemo(() => parseUnifiedDiff(content), [content]);

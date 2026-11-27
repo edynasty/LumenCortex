@@ -118,11 +118,15 @@ export type AppAPI = {
   GetCheckArtifact(sessionId: string, hash: string): Promise<CheckArtifact>;
   AcceptCheck(sessionId: string, checkId: string): Promise<CheckResult>;
   SearchText(query: string, path: string, limit: number): Promise<SearchResult>;
+  SessionSearchText(sessionId: string, query: string, path: string, limit: number): Promise<SearchResult>;
   FindFiles(pattern: string, path: string, limit: number): Promise<FileResult>;
+  SessionFindFiles(sessionId: string, pattern: string, path: string, limit: number): Promise<FileResult>;
   ListDir(path: string): Promise<DirListing>;
   SessionListDir(sessionId: string, path: string): Promise<DirListing>;
   RevealInFinder(path: string): Promise<void>;
+  SessionRevealInFinder(sessionId: string, path: string): Promise<void>;
   TerminalStart(cwd: string, cols: number, rows: number): Promise<string>;
+  SessionTerminalStart(sessionId: string, cols: number, rows: number): Promise<string>;
   TerminalWrite(id: string, data: string): Promise<void>;
   TerminalResize(id: string, cols: number, rows: number): Promise<void>;
   TerminalClose(id: string): Promise<void>;
@@ -258,11 +262,16 @@ export const bridge = {
   checkArtifact: (sessionId: string, hash: string) => api().GetCheckArtifact(sessionId, hash),
   acceptCheck: (sessionId: string, checkId: string) => api().AcceptCheck(sessionId, checkId),
   searchText: (query: string, path = "", limit = 200) => api().SearchText(query, path, limit),
+  sessionSearchText: (sessionId: string, query: string, path = "", limit = 200) => api().SessionSearchText(sessionId, query, path, limit),
   findFiles: (pattern: string, path = "", limit = 200) => api().FindFiles(pattern, path, limit),
+  sessionFindFiles: (sessionId: string, pattern: string, path = "", limit = 200) => api().SessionFindFiles(sessionId, pattern, path, limit),
   listDir: (path = "") => api().ListDir(path),
   sessionListDir: (sessionId: string, path = "") => api().SessionListDir(sessionId, path),
   revealInFinder: (path: string) => api().RevealInFinder(path),
+  sessionRevealInFinder: (sessionId: string, path: string) => api().SessionRevealInFinder(sessionId, path),
   terminalStart: (cwd: string, cols: number, rows: number) => api().TerminalStart(cwd, cols, rows),
+  /** A shell at the root of the session's checkout; Core names the directory, the page never does. */
+  sessionTerminalStart: (sessionId: string, cols: number, rows: number) => api().SessionTerminalStart(sessionId, cols, rows),
   terminalWrite: (id: string, data: string) => api().TerminalWrite(id, data),
   terminalResize: (id: string, cols: number, rows: number) => api().TerminalResize(id, cols, rows),
   terminalClose: (id: string) => api().TerminalClose(id),

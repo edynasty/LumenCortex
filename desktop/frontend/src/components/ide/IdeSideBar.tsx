@@ -9,10 +9,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../primitives/Icon";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { editorPath, parseDiffKey } from "../../workbench/ide/resources";
+import { baseName, editorPath, parseDiffKey } from "../../workbench/ide/resources";
 import { activeEditor } from "../../workbench/store/ide-reducer";
 import type { IdeState, IdeView } from "../../workbench/store/types";
 import type { IdeController } from "../../app/hooks/useIdeController";
+import { checkoutName } from "./checkout-endpoint";
 import { ExplorerView } from "./ExplorerView";
 import { ScmView } from "./ScmView";
 import { SearchView } from "./SearchView";
@@ -59,18 +60,23 @@ export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
       {pane("explorer", (
         <ExplorerView
           workspace={workspace}
+          endpoint={ide.endpoint}
+          name={ide.checkout.key === "" ? baseName(workspace) || workspace : checkoutName(ide.checkout, labels)}
           visible={shown && view === "explorer"}
           activePath={activePath}
-          decorations={ide.checkout.decorations}
+          decorations={ide.git.decorations}
           labels={labels}
           focusRequest={requests.explorer}
           onOpen={ide.openFile}
           onOpenChanges={(change) => ide.openChange(change, false)}
+          onRetry={ide.tether.retry}
+          onUseProjectCheckout={() => ide.pin("")}
         />
       ))}
       {pane("search", (
         <SearchView
           workspace={workspace}
+          endpoint={ide.endpoint}
           labels={labels}
           focusRequest={requests.search}
           scope={ide.searchScope}
@@ -80,7 +86,8 @@ export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
       ))}
       {pane("scm", (
         <ScmView
-          checkout={ide.checkout}
+          checkout={ide.git}
+          git={ide.endpoint.git}
           labels={labels}
           focusRequest={requests.scm}
           activeChange={diff}

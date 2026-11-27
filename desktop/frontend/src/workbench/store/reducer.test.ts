@@ -578,7 +578,11 @@ describe("randomized actions", () => {
     const pick = <T>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)];
     const refs: ResourceRef[] = [A, B, X, ...["p", "q"].map((key) => ({ kind: "session", key }))];
     const files: ResourceRef[] = ["a.ts", "b.ts", "c.ts", "d.ts"].map((key) => ({ kind: "file", key }));
-    const types = ["open", "close", "activate", "drop", "setMode", "hydrate", "ideView", "ideOpen", "ideActivate", "ideKeep", "ideClose", "ideDrop"] as const;
+    const checkouts = [{ key: "", session: "", branch: "" }, { key: "/wt/p", session: "p", branch: "p" }, { key: "/wt/q", session: "q", branch: "q" }, { key: "/wt/q", session: "q", branch: "q2" }];
+    const types = [
+      "open", "close", "activate", "drop", "setMode", "hydrate", "ideView", "ideOpen", "ideActivate", "ideKeep", "ideClose", "ideDrop",
+      "chatOpen", "ideTether", "ideCheckout",
+    ] as const;
 
     let state = initialState();
     for (let step = 0; step < 2000; step++) {
@@ -600,6 +604,9 @@ describe("randomized actions", () => {
           case "ideKeep": return { type: "ideKeep", editorId };
           case "ideClose": return { type: "ideClose", editorId };
           case "ideDrop": return { type: "ideDrop", match: (ref: ResourceRef) => ref.key === dropKey };
+          case "chatOpen": return { type: "chatOpen", sessionId: pick(["", "p", "q"]) };
+          case "ideTether": return { type: "ideTether", pinned: pick([null, "", "p"]) };
+          case "ideCheckout": return { type: "ideCheckout", checkout: pick(checkouts) };
         }
       })();
       const before = state;
@@ -607,7 +614,9 @@ describe("randomized actions", () => {
       const where = `after step ${step}: ${JSON.stringify(action)}`;
       expect(checkInvariants(state), where).toEqual([]);
       if (action.type !== "hydrate") {
-        const changed = [state.mode !== before.mode, state.agents !== before.agents, state.ide !== before.ide].filter(Boolean);
+        // The one link between the workspaces: a session brought to the front is the one the IDE follows.
+        const followOnly = state.ide !== before.ide && JSON.stringify({ ...state.ide, tether: before.ide.tether }) === JSON.stringify(before.ide);
+        const changed = [state.mode !== before.mode, state.agents !== before.agents, state.ide !== before.ide && !followOnly].filter(Boolean);
         expect(changed.length, where).toBeLessThanOrEqual(1);
       }
     }
@@ -634,5 +643,27 @@ describe("modes", () => {
     const edited = reduce(opened, { type: "ideOpen", ref: X });
     expect(edited.agents).toBe(opened.agents);
     expect(edited.mode).toBe("ide");
+  });
+
+  it("follows the session brought to the front in either workspace, and nothing a restore brings", () => {
+    const P: ResourceRef = { kind: "session", key: "p" };
+    const Q: ResourceRef = { kind: "session", key: "q" };
+    let state = reduce(initialState(), { type: "open", ref: P });
+    expect(state.ide.tether.followed).toBe("p");
+    // Home or a thread in front keeps the last session followed.
+    state = reduce(state, { type: "open", ref: A });
+    expect(state.ide.tether.followed).toBe("p");
+    state = reduce(reduce(state, { type: "setMode", mode: "ide" }), { type: "chatOpen", sessionId: "q" });
+    expect(state.ide.tether.followed).toBe("q");
+    // Bringing P's tab forward again follows P, even though it was followed before.
+    state = reduce(state, { type: "activate", tabId: findTab(state.agents, P)!.id });
+    expect(state.ide.tether.followed).toBe("p");
+    // A new conversation in the panel follows nothing new.
+    expect(reduce(state, { type: "chatOpen", sessionId: "" }).ide.tether.followed).toBe("p");
+    // A pin does not stop the follow from being recorded; it only wins over it.
+    state = reduce(reduce(state, { type: "ideTether", pinned: "" }), { type: "open", ref: Q });
+    expect(state.ide.tether).toEqual({ followed: "q", pinned: "" });
+    const restored = reduce(initialState(), { type: "hydrate", state: { ...state, ide: { ...state.ide, tether: { followed: "x", pinned: null } } } });
+    expect(restored.ide.tether.followed).toBe("x");
   });
 });

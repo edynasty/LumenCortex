@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeEditor, activeGroup, checkIdeInvariants, initialChat, initialIde, reduceIde } from "./ide-reducer";
-import { CHAT_MAX, type IdeAction, type IdeState, type ResourceRef } from "./types";
+import { activeEditor, activeGroup, checkIdeInvariants, initialIde, reduceIde } from "./ide-reducer";
+import { CHAT_MAX, STASH_MAX, type Checkout, type IdeState, type ResourceRef, type IdeAction } from "./types";
 
 const fileRef = (key: string): ResourceRef => ({ kind: "file", key });
 const A = fileRef("src/a.ts");
@@ -93,7 +93,7 @@ describe("ideClose and ideDrop", () => {
 
   it("closes an emptied group beside others and moves the active group to its neighbour", () => {
     const two: IdeState = {
-      view: "explorer",
+      ...initialIde(),
       groups: [
         { id: "g1", editors: [{ id: "e2", ref: A, preview: false, position: {} }], activeEditorId: "e2", mru: ["e2"] },
         { id: "g3", editors: [{ id: "e4", ref: A, preview: false, position: {} }, { id: "e5", ref: B, preview: true, position: {} }], activeEditorId: "e5", mru: ["e5", "e4"] },
@@ -101,7 +101,6 @@ describe("ideClose and ideDrop", () => {
       activeGroupId: "g1",
       nextId: 6,
       closed: [],
-      chat: initialChat(),
     };
     expect(checkIdeInvariants(two)).toEqual([]);
     const closed = reduceIde(two, { type: "ideClose", editorId: "e2" });
@@ -159,9 +158,13 @@ describe("checkIdeInvariants", () => {
       nextId: 3,
       closed: Array.from({ length: 21 }, () => ({ ref: A, position: {} })),
       chat: { sessions: ["s1", "s1", ""], active: "s9", open: true },
+      tether: { followed: "", pinned: null },
+      // A worktree with no session to ask through, and stashed again under its own key.
+      checkout: { key: "/wt/a", session: "", branch: "" },
+      stash: [{ key: "/wt/a", layout: { groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }], activeGroupId: "g1", closed: [] } }],
     };
     const errors = checkIdeInvariants(broken);
-    for (const rule of ["IDE-2", "IDE-3", "IDE-4", "IDE-5", "IDE-6", "IDE-7", "IDE-8"]) {
+    for (const rule of ["IDE-2", "IDE-3", "IDE-4", "IDE-5", "IDE-6", "IDE-7", "IDE-8", "IDE-9"]) {
       expect(errors.some((error) => error.startsWith(rule)), rule).toBe(true);
     }
   });
@@ -233,5 +236,81 @@ describe("Agent panel conversations", () => {
     state = reduceIde(state, { type: "chatDrop", match: (id) => id === "b" || id === "c" });
     expect(chat(state)).toEqual(["a,d", "d"]);
     expect(checkIdeInvariants(state)).toEqual([]);
+  });
+});
+
+describe("checkouts (module-3-ide/DESIGN.md §4.6)", () => {
+  const wt = (name: string, branch = name): Checkout => ({ key: `/wt/${name}`, session: `s-${name}`, branch });
+  const project: Checkout = { key: "", session: "", branch: "" };
+  const files = (state: IdeState) => state.groups.flatMap((group) => group.editors.map((editor) => editor.ref.key));
+
+  it("brings another checkout's editors forward and keeps the ones in front for when it comes back", () => {
+    const onProject = run({ type: "ideOpen", ref: A }, { type: "ideOpen", ref: B, preview: true }, { type: "ideClose", editorId: "e2" });
+    const onWorktree = reduceIde(onProject, { type: "ideCheckout", checkout: wt("a") });
+    expect(checkIdeInvariants(onWorktree)).toEqual([]);
+    // The worktree starts with one empty group, its own closed list and a fresh group id.
+    expect(files(onWorktree)).toEqual([]);
+    expect(onWorktree.closed).toEqual([]);
+    expect(onProject.groups.map((group) => group.id)).not.toContain(onWorktree.activeGroupId);
+    expect(onWorktree.stash.map((entry) => entry.key)).toEqual([""]);
+    const edited = reduceIde(onWorktree, { type: "ideOpen", ref: C });
+    const back = reduceIde(edited, { type: "ideCheckout", checkout: project });
+    expect(checkIdeInvariants(back)).toEqual([]);
+    // The project checkout's editors, preview, active group and closed list come back as they were.
+    expect(back.groups).toEqual(onProject.groups);
+    expect(back.activeGroupId).toBe(onProject.activeGroupId);
+    expect(back.closed).toEqual(onProject.closed);
+    expect(back.stash.map((entry) => entry.key)).toEqual(["/wt/a"]);
+    const again = reduceIde(back, { type: "ideCheckout", checkout: wt("a") });
+    expect(files(again)).toEqual([C.key]);
+    expect(again.checkout).toEqual(wt("a"));
+  });
+
+  it("updates the same checkout's session and branch in place, and is a no-op for the same answer", () => {
+    const state = run({ type: "ideCheckout", checkout: wt("a") }, { type: "ideOpen", ref: A });
+    const renamed = reduceIde(state, { type: "ideCheckout", checkout: { ...wt("a"), session: "s-other", branch: "feat/x" } });
+    expect(renamed.checkout).toEqual({ key: "/wt/a", session: "s-other", branch: "feat/x" });
+    expect(renamed.groups).toBe(state.groups);
+    expect(reduceIde(renamed, { type: "ideCheckout", checkout: { ...renamed.checkout } })).toBe(renamed);
+  });
+
+  it("does not stash a checkout with nothing to bring back", () => {
+    const state = run({ type: "ideCheckout", checkout: wt("a") }, { type: "ideCheckout", checkout: wt("b") });
+    expect(state.stash).toEqual([]);
+  });
+
+  it("keeps the STASH_MAX checkouts left most recently", () => {
+    let state = initialIde();
+    const names = Array.from({ length: STASH_MAX + 3 }, (_, i) => `c${i}`);
+    for (const name of names) {
+      state = reduceIde(state, { type: "ideCheckout", checkout: wt(name) });
+      state = reduceIde(state, { type: "ideOpen", ref: fileRef(`${name}.ts`) });
+      expect(checkIdeInvariants(state)).toEqual([]);
+    }
+    state = reduceIde(state, { type: "ideCheckout", checkout: project });
+    expect(state.stash.map((entry) => entry.key)).toEqual(names.slice(-STASH_MAX).map((name) => `/wt/${name}`));
+    expect(checkIdeInvariants(state)).toEqual([]);
+  });
+
+  it("drops a gone resource from every checkout's editors and closed lists", () => {
+    let state = run({ type: "ideOpen", ref: A }, { type: "ideOpen", ref: B }, { type: "ideCheckout", checkout: wt("a") }, { type: "ideOpen", ref: A }, { type: "ideOpen", ref: C });
+    state = reduceIde(state, { type: "ideClose", editorId: idOf(state, C) });
+    const dropped = reduceIde(state, { type: "ideDrop", match: (ref) => ref.key === A.key || ref.key === C.key });
+    expect(checkIdeInvariants(dropped)).toEqual([]);
+    expect(files(dropped)).toEqual([]);
+    expect(dropped.closed).toEqual([]);
+    const stashed = dropped.stash[0].layout;
+    expect(stashed.groups.flatMap((group) => group.editors.map((editor) => editor.ref.key))).toEqual([B.key]);
+    expect(reduceIde(dropped, { type: "ideDrop", match: (ref) => ref.key === A.key })).toBe(dropped);
+  });
+
+  it("pins and unpins the tether without touching the editors", () => {
+    const state = run({ type: "ideOpen", ref: A });
+    const pinned = reduceIde(state, { type: "ideTether", pinned: "s-a" });
+    expect(pinned.tether).toEqual({ followed: "", pinned: "s-a" });
+    expect(pinned.groups).toBe(state.groups);
+    expect(reduceIde(pinned, { type: "ideTether", pinned: "s-a" })).toBe(pinned);
+    expect(reduceIde(pinned, { type: "ideTether", pinned: null }).tether.pinned).toBeNull();
+    expect(reduceIde(pinned, { type: "ideTether", pinned: "" }).tether.pinned).toBe("");
   });
 });

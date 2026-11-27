@@ -1,16 +1,17 @@
 /*
- * The IDE's Search: Core's SearchText over the project checkout (ripgrep, fixed strings, bounded by
- * Core), as you type and on Enter. Results group by file in Core's order; a match previews the file
- * at its line, a double-click keeps it. A file's own search (Search in This File) shows as a scope
- * chip that can be cleared.
+ * The IDE's Search: Core's SearchText over the checkout the IDE works on (module-3-ide/DESIGN.md §4;
+ * ripgrep, fixed strings, bounded by Core), as you type and on Enter. Results group by file in Core's
+ * order; a match previews the file at its line, a double-click keeps it. A file's own search (Search in
+ * This File) shows as a scope chip that can be cleared. Another checkout searches again for what is
+ * typed.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
-import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { SearchMatch, SearchResult } from "../../types";
 import { baseName } from "../../workbench/ide/resources";
+import type { CheckoutEndpoint } from "./checkout-endpoint";
 
 const SEARCH_LIMIT = 500;
 const TYPE_DELAY_MS = 300;
@@ -20,6 +21,7 @@ const LEAD = 28;
 
 type Props = {
   workspace: string;
+  endpoint: CheckoutEndpoint;
   labels: AppCopy;
   /** Bumped to put the caret in the search field (⇧⌘F, Search in This File). */
   focusRequest: number;
@@ -65,7 +67,7 @@ export function matchRuns(text: string, query: string): { text: string; hit: boo
   return runs;
 }
 
-export function SearchView({ workspace, labels, focusRequest, scope, onScopeChange, onOpenMatch }: Props) {
+export function SearchView({ workspace, endpoint, labels, focusRequest, scope, onScopeChange, onOpenMatch }: Props) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ query: string; scope: string; value: SearchResult } | null>(null);
   const [error, setError] = useState("");
@@ -84,7 +86,7 @@ export function SearchView({ workspace, labels, focusRequest, scope, onScopeChan
       return;
     }
     setLoading(true);
-    bridge.searchText(wanted, path, SEARCH_LIMIT)
+    endpoint.searchText(wanted, path, SEARCH_LIMIT)
       .then((value) => {
         if (request !== latest.current) return;
         setResult({ query: wanted, scope: path, value });
@@ -119,13 +121,13 @@ export function SearchView({ workspace, labels, focusRequest, scope, onScopeChan
     if (query.trim().length < MIN_TYPED) return;
     const timer = window.setTimeout(() => runRef.current(query, scope), TYPE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [query, scope]);
+  }, [query, scope, endpoint]);
   useEffect(() => {
     latest.current += 1;
     setResult(null);
     setError("");
     setLoading(false);
-  }, [workspace]);
+  }, [workspace, endpoint]);
 
   useEffect(() => {
     if (focusRequest === 0) return;

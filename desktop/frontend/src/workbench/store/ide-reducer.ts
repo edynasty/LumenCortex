@@ -2,9 +2,28 @@
  * The IDE workspace's editor groups (docs/desktop-2.0/DESIGN_DECISIONS.md RC-CHG-04): VS Code's model.
  * Each group has its own editors, active editor and most-recently-used order; one preview editor at
  * most per group; an emptied group closes unless it is the last one. Closed editors are remembered,
- * most recent last, so ⇧⌘T can bring them back.
+ * most recent last, so ⇧⌘T can bring them back. The editors are those of one checkout; another
+ * checkout's wait in `stash` until the tether brings it back (module-3-ide/DESIGN.md §4.6).
  */
-import { CHAT_MAX, CLOSED_MAX, sameRef, samePosition, type ChatState, type ClosedEditor, type Editor, type EditorGroup, type IdeAction, type IdeState, type IdeView, type Position, type ResourceRef } from "./types";
+import {
+  CHAT_MAX,
+  CLOSED_MAX,
+  PROJECT_CHECKOUT,
+  STASH_MAX,
+  sameRef,
+  samePosition,
+  type ChatState,
+  type Checkout,
+  type ClosedEditor,
+  type Editor,
+  type EditorGroup,
+  type EditorLayout,
+  type IdeAction,
+  type IdeState,
+  type IdeView,
+  type Position,
+  type ResourceRef,
+} from "./types";
 
 export const IDE_VIEWS: readonly IdeView[] = ["explorer", "search", "scm", "debug"];
 
@@ -14,46 +33,71 @@ export function initialChat(): ChatState {
 }
 
 export function initialIde(): IdeState {
-  return { view: "explorer", groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }], activeGroupId: "g1", nextId: 2, closed: [], chat: initialChat() };
+  return {
+    view: "explorer",
+    groups: [{ id: "g1", editors: [], activeEditorId: null, mru: [] }],
+    activeGroupId: "g1",
+    nextId: 2,
+    closed: [],
+    chat: initialChat(),
+    tether: { followed: "", pinned: null },
+    checkout: { ...PROJECT_CHECKOUT },
+    stash: [],
+  };
 }
 
 export function checkIdeInvariants(ide: IdeState): string[] {
   const errors: string[] = [];
   if (!IDE_VIEWS.includes(ide.view)) errors.push(`IDE-1: unknown view ${String(ide.view)}`);
-  if (ide.groups.length === 0) errors.push("IDE-2: no editor group");
-  const groupIds = ide.groups.map((group) => group.id);
-  if (new Set(groupIds).size !== groupIds.length) errors.push("IDE-2: duplicate group id");
-  if (!groupIds.includes(ide.activeGroupId)) errors.push("IDE-2: activeGroupId is not a group");
-  if (ide.groups.length > 1 && ide.groups.some((group) => group.editors.length === 0)) errors.push("IDE-2: an empty group beside others");
-
-  const editorIds = ide.groups.flatMap((group) => group.editors.map((editor) => editor.id));
-  if (new Set(editorIds).size !== editorIds.length) errors.push("IDE-3: duplicate editor id");
-  for (const group of ide.groups) {
-    const ids = group.editors.map((editor) => editor.id);
-    group.editors.forEach((editor, i) => {
-      if (group.editors.slice(i + 1).some((other) => sameRef(other.ref, editor.ref))) {
-        errors.push(`IDE-3: group ${group.id} shows ${editor.ref.kind}:${editor.ref.key} twice`);
-      }
-    });
-    if (group.editors.filter((editor) => editor.preview).length > 1) errors.push(`IDE-4: group ${group.id} has two preview editors`);
-    if (group.editors.length === 0 ? group.activeEditorId !== null : !ids.includes(group.activeEditorId ?? "")) {
-      errors.push(`IDE-5: group ${group.id} active editor ${String(group.activeEditorId)}`);
-    }
-    const mru = new Set(group.mru);
-    if (group.mru.length !== ids.length || mru.size !== ids.length || ids.some((id) => !mru.has(id))) {
-      errors.push(`IDE-5: group ${group.id} mru is not a permutation of its editors`);
-    }
-  }
-  for (const id of [...groupIds, ...editorIds]) {
+  const ids: string[] = [];
+  errors.push(...checkLayout("", ide, ids));
+  for (const entry of ide.stash) errors.push(...checkLayout(`checkout ${entry.key}: `, entry.layout, ids));
+  if (new Set(ids).size !== ids.length) errors.push("IDE-3: duplicate editor or group id");
+  for (const id of ids) {
     const match = /^[ge](\d+)$/.exec(id);
     if (!match) errors.push(`IDE-6: malformed id ${id}`);
     else if (Number(match[1]) >= ide.nextId) errors.push(`IDE-6: nextId ${ide.nextId} not above ${id}`);
   }
-  if (ide.closed.length > CLOSED_MAX) errors.push(`IDE-7: closed has ${ide.closed.length} entries`);
   const { sessions, active } = ide.chat;
   if (sessions.length > CHAT_MAX) errors.push(`IDE-8: chat has ${sessions.length} conversations`);
   if (sessions.some((id) => id === "") || new Set(sessions).size !== sessions.length) errors.push("IDE-8: chat sessions are not distinct ids");
   if (active !== "" && !sessions.includes(active)) errors.push(`IDE-8: chat active ${active} is not open`);
+  const { tether, checkout, stash } = ide;
+  if (typeof tether.followed !== "string" || (tether.pinned !== null && typeof tether.pinned !== "string")) errors.push("IDE-9: malformed tether");
+  if ((checkout.key === "") !== (checkout.session === "")) errors.push("IDE-9: a worktree is asked through its session, the project checkout through none");
+  if (stash.length > STASH_MAX) errors.push(`IDE-9: ${stash.length} stashed checkouts`);
+  const keys = stash.map((entry) => entry.key);
+  if (new Set(keys).size !== keys.length || keys.includes(checkout.key)) errors.push("IDE-9: stashed checkouts are not distinct from each other and the one in front");
+  return errors;
+}
+
+/** One checkout's editor rules; its group and editor ids are added to `ids`. */
+function checkLayout(where: string, layout: EditorLayout, ids: string[]): string[] {
+  const errors: string[] = [];
+  if (layout.groups.length === 0) errors.push(`IDE-2: ${where}no editor group`);
+  const groupIds = layout.groups.map((group) => group.id);
+  if (new Set(groupIds).size !== groupIds.length) errors.push(`IDE-2: ${where}duplicate group id`);
+  if (!groupIds.includes(layout.activeGroupId)) errors.push(`IDE-2: ${where}activeGroupId is not a group`);
+  if (layout.groups.length > 1 && layout.groups.some((group) => group.editors.length === 0)) errors.push(`IDE-2: ${where}an empty group beside others`);
+  ids.push(...groupIds);
+  for (const group of layout.groups) {
+    const editorIds = group.editors.map((editor) => editor.id);
+    ids.push(...editorIds);
+    group.editors.forEach((editor, i) => {
+      if (group.editors.slice(i + 1).some((other) => sameRef(other.ref, editor.ref))) {
+        errors.push(`IDE-3: ${where}group ${group.id} shows ${editor.ref.kind}:${editor.ref.key} twice`);
+      }
+    });
+    if (group.editors.filter((editor) => editor.preview).length > 1) errors.push(`IDE-4: ${where}group ${group.id} has two preview editors`);
+    if (group.editors.length === 0 ? group.activeEditorId !== null : !editorIds.includes(group.activeEditorId ?? "")) {
+      errors.push(`IDE-5: ${where}group ${group.id} active editor ${String(group.activeEditorId)}`);
+    }
+    const mru = new Set(group.mru);
+    if (group.mru.length !== editorIds.length || mru.size !== editorIds.length || editorIds.some((id) => !mru.has(id))) {
+      errors.push(`IDE-5: ${where}group ${group.id} mru is not a permutation of its editors`);
+    }
+  }
+  if (layout.closed.length > CLOSED_MAX) errors.push(`IDE-7: ${where}closed has ${layout.closed.length} entries`);
   return errors;
 }
 
@@ -81,9 +125,15 @@ export function reduceIde(ide: IdeState, action: IdeAction): IdeState {
     case "ideReopen":
       return reopen(ide);
     case "ideDrop": {
-      const next = removeEditors(ide, (editor) => action.match(editor.ref), false);
-      const closed = next.closed.filter((entry) => !action.match(entry.ref));
-      return closed.length === next.closed.length ? next : { ...next, closed };
+      // Every checkout's editors: the resources the action names are gone wherever they are open.
+      const next = dropFromLayout(ide, action.match);
+      const stash = next.stash.map((entry) => {
+        const layout = dropFromLayout({ ...next, ...entry.layout }, action.match);
+        return layout.groups === entry.layout.groups && layout.closed === entry.layout.closed
+          ? entry
+          : { key: entry.key, layout: { groups: layout.groups, activeGroupId: layout.activeGroupId, closed: layout.closed } };
+      });
+      return stash.every((entry, i) => entry === next.stash[i]) ? next : { ...next, stash };
     }
     case "chatOpen":
       return withChat(ide, chatOpen(ide.chat, action.sessionId));
@@ -93,7 +143,46 @@ export function reduceIde(ide: IdeState, action: IdeAction): IdeState {
       return withChat(ide, chatRemove(ide.chat, action.match));
     case "chatPanel":
       return withChat(ide, ide.chat.open === action.open ? ide.chat : { ...ide.chat, open: action.open });
+    case "ideTether":
+      return action.pinned === ide.tether.pinned ? ide : { ...ide, tether: { ...ide.tether, pinned: action.pinned } };
+    case "ideCheckout":
+      return switchCheckout(ide, action.checkout);
   }
+}
+
+function dropFromLayout(ide: IdeState, match: (ref: ResourceRef) => boolean): IdeState {
+  const next = removeEditors(ide, (editor) => match(editor.ref), false);
+  const closed = next.closed.filter((entry) => !match(entry.ref));
+  return closed.length === next.closed.length ? next : { ...next, closed };
+}
+
+/**
+ * Brings `checkout` to the front. Its editors come back from the stash (an empty group the first time)
+ * and the editors in front are stashed under their own key, unless there are none to keep; the stash
+ * keeps the STASH_MAX checkouts left most recently. The same checkout only takes the new session and
+ * branch.
+ */
+function switchCheckout(ide: IdeState, checkout: Checkout): IdeState {
+  const current = ide.checkout;
+  if (checkout.key === current.key) {
+    return checkout.session === current.session && checkout.branch === current.branch ? ide : { ...ide, checkout: { ...checkout } };
+  }
+  const stashed = ide.stash.find((entry) => entry.key === checkout.key);
+  const others = ide.stash.filter((entry) => entry.key !== checkout.key && entry.key !== current.key);
+  const empty = ide.closed.length === 0 && ide.groups.every((group) => group.editors.length === 0);
+  const leaving = { key: current.key, layout: { groups: ide.groups, activeGroupId: ide.activeGroupId, closed: ide.closed } };
+  const stash = (empty ? others : [...others, leaving]).slice(-STASH_MAX);
+  if (stashed) return { ...ide, ...stashed.layout, checkout: { ...checkout }, stash };
+  const groupId = `g${ide.nextId}`;
+  return {
+    ...ide,
+    groups: [{ id: groupId, editors: [], activeEditorId: null, mru: [] }],
+    activeGroupId: groupId,
+    closed: [],
+    nextId: ide.nextId + 1,
+    checkout: { ...checkout },
+    stash,
+  };
 }
 
 function withChat(ide: IdeState, chat: ChatState): IdeState {

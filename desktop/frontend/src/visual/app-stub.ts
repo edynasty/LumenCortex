@@ -339,6 +339,9 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     },
     SearchText: async (query, path, limit) => visualSearchText(query, path, limit),
     FindFiles: async (pattern, path, limit) => visualFindFiles(pattern, path, limit),
+    // A worktree's search reads the same fixture tree: the fixture worktrees mirror the project.
+    SessionSearchText: async (_sessionId, query, path, limit) => visualSearchText(query, path, limit),
+    SessionFindFiles: async (_sessionId, pattern, path, limit) => visualFindFiles(pattern, path, limit),
     // A fresh object per answer, as the bridge's JSON decoding gives the app.
     GitStatus: async () => ({ files: mainStatus.files }),
     GitDiff: async (path, staged) => {

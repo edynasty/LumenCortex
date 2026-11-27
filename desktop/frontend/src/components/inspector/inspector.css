@@ -398,6 +398,18 @@ button.inspector-subject-title + .icon-btn { margin-left: auto; }
   border-bottom: 1px solid var(--line);
 }
 .terminal-head h4 { font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--fg); }
+/* The checkout the shell started in (module-3-ide/DESIGN.md §4.7); a shell never changes directory, so
+   once the IDE works elsewhere a "≠ IDE" chip says so, in words as well as tone. */
+.terminal-checkout {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: var(--sp-2);
+  color: var(--fg-3); font-size: var(--text-xs); white-space: nowrap;
+}
+.terminal-checkout > svg { flex: none; }
+.terminal-checkout-name { min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
+.terminal-drift {
+  flex: none; padding: 0 5px; border-radius: var(--r-xs); background: var(--warn-soft);
+  box-shadow: inset 0 0 0 0.5px var(--warn-line); color: var(--warn); font-weight: var(--weight-medium); line-height: 16px;
+}
 .terminal-pane > .files-note, .terminal-pane > .tp-pane-error { padding: 6px var(--sp-4) 0; }
 .terminal-host { flex: 1; min-height: 0; padding: 6px 10px 8px 14px; background: var(--bg-window); overflow: hidden; }
 .terminal-host .xterm { height: 100%; }

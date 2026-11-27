@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
+import { fakeEndpoint } from "../../test/fake-endpoint";
 import type { DirListing } from "../../types";
-
-const mocks = vi.hoisted(() => ({ listDir: vi.fn() }));
-vi.mock("../../lib/bridge", () => ({ bridge: { listDir: mocks.listDir } }));
-
+import type { CheckoutEndpoint } from "./checkout-endpoint";
 import { ExplorerView } from "./ExplorerView";
+
+const mocks = vi.hoisted(() => ({ listDir: vi.fn(), worktreeListDir: vi.fn() }));
 
 const labels = copy.en;
 const LISTINGS: Record<string, DirListing> = {
@@ -14,11 +14,13 @@ const LISTINGS: Record<string, DirListing> = {
   src: { path: "src", entries: [{ name: "main.ts", path: "src/main.ts", kind: "file" }], truncated: false } as DirListing,
 };
 const noMarks = { files: new Map(), dirs: new Set<string>() };
+const PROJECT = fakeEndpoint("", { listDir: (path) => mocks.listDir(path) });
+const WORKTREE = fakeEndpoint("/wt/a", { listDir: (path) => mocks.worktreeListDir(path) });
 
-function view(visible: boolean, activePath: string | null = "src/main.ts", focusRequest = 0) {
+function view(visible: boolean, activePath: string | null = "src/main.ts", focusRequest = 0, at: CheckoutEndpoint = PROJECT, onUseProjectCheckout = () => {}) {
   return (
-    <ExplorerView workspace="/repo" visible={visible} activePath={activePath} decorations={noMarks} labels={labels}
-      focusRequest={focusRequest} onOpen={() => {}} onOpenChanges={() => {}} />
+    <ExplorerView workspace="/repo" endpoint={at} name="repo" visible={visible} activePath={activePath} decorations={noMarks} labels={labels}
+      focusRequest={focusRequest} onOpen={() => {}} onOpenChanges={() => {}} onRetry={() => {}} onUseProjectCheckout={onUseProjectCheckout} />
   );
 }
 
@@ -29,6 +31,7 @@ describe("ExplorerView", () => {
   beforeEach(() => {
     mocks.listDir.mockReset();
     mocks.listDir.mockImplementation(async (path: string) => LISTINGS[path]);
+    mocks.worktreeListDir.mockReset();
   });
 
   // The active editor's folders open when that editor becomes active, not every time the view shows
@@ -71,5 +74,31 @@ describe("ExplorerView", () => {
     rerender(view(true, null, 1));
     await act(async () => resolve(LISTINGS[""]));
     expect(folder()).toHaveFocus();
+  });
+
+  // INN-TETHER: the tree is the checkout the IDE works on. Another checkout is read from scratch
+  // through its own calls; nothing of the previous checkout's tree stays on screen.
+  it("reads another checkout's tree through that checkout's calls", async () => {
+    mocks.worktreeListDir.mockImplementation(async (path: string) =>
+      path === "" ? ({ path: "", entries: [{ name: "only-in-worktree.go", path: "only-in-worktree.go", kind: "file" }], truncated: false } as DirListing) : LISTINGS[path]);
+    const { rerender } = render(view(true, null));
+    await flush();
+    expect(screen.getByRole("treeitem", { name: /^README\.md/ })).toBeInTheDocument();
+    rerender(view(true, null, 0, WORKTREE));
+    await flush();
+    expect(mocks.worktreeListDir).toHaveBeenCalledWith("");
+    expect(screen.getByRole("treeitem", { name: /^only-in-worktree\.go/ })).toBeInTheDocument();
+    expect(screen.queryByRole("treeitem", { name: /^README\.md/ })).toBeNull();
+  });
+
+  // A worktree removed outside LC: the root cannot be read. The view says why and offers a way back.
+  it("offers the project checkout when a worktree's root cannot be read", async () => {
+    mocks.worktreeListDir.mockRejectedValue(new Error("no such directory"));
+    const onUseProjectCheckout = vi.fn();
+    render(view(true, null, 0, WORKTREE, onUseProjectCheckout));
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent("no such directory");
+    fireEvent.click(screen.getByRole("button", { name: labels.ideTetherUseProject }));
+    expect(onUseProjectCheckout).toHaveBeenCalledOnce();
   });
 });

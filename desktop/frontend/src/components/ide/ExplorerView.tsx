@@ -1,24 +1,30 @@
 /*
- * The IDE's Explorer: the project checkout as a lazily read tree over Core's bounded listings
- * (useDirTree), decorated with the checkout's Git status. VS Code's gestures: a click previews a file,
- * a double-click or Enter keeps it open, the active editor's file is revealed and marked. One tab stop;
+ * The IDE's Explorer: the checkout the IDE works on (module-3-ide/DESIGN.md §4) as a lazily read tree
+ * over Core's bounded listings (useDirTree), decorated with that checkout's Git status. The header
+ * names the checkout, as the command center does. VS Code's gestures: a click previews a file, a
+ * double-click or Enter keeps it open, the active editor's file is revealed and marked. One tab stop;
  * ↑/↓ move, → opens a folder or steps in, ← closes it or steps out.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { fileGlyph } from "../inspector/FilesPanel";
+import { Button } from "../primitives/Button";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
-import { bridge } from "../../lib/bridge";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { useDirTree, type DirTree } from "../../lib/useDirTree";
 import type { DirEntry } from "../../types";
 import type { Change } from "../../workbench/ide/git-status";
 import { ancestors } from "../../workbench/ide/resources";
+import type { CheckoutEndpoint } from "./checkout-endpoint";
 
 type Props = {
   workspace: string;
+  /** The checkout the tree lists; another one starts from a folded, unread tree. */
+  endpoint: CheckoutEndpoint;
+  /** The checkout's name: the project's for the project checkout, else the worktree's branch. */
+  name: string;
   /** The view is on screen; the tree is read the first time it is. */
   visible: boolean;
   /** The active editor's path: revealed and marked. */
@@ -29,6 +35,10 @@ type Props = {
   focusRequest: number;
   onOpen: (path: string, preview: boolean) => void;
   onOpenChanges: (change: Change) => void;
+  /** The root could not be read: read the checkout again. */
+  onRetry: () => void;
+  /** The root of a worktree could not be read: pin the IDE to the project checkout. */
+  onUseProjectCheckout: () => void;
 };
 
 export type TreeRow =
@@ -61,8 +71,8 @@ function parentPath(path: string): string {
   return at === -1 ? "" : path.slice(0, at);
 }
 
-export function ExplorerView({ workspace, visible, activePath, decorations, labels, focusRequest, onOpen, onOpenChanges }: Props) {
-  const tree = useDirTree(workspace, visible);
+export function ExplorerView({ workspace, endpoint, name, visible, activePath, decorations, labels, focusRequest, onOpen, onOpenChanges, onRetry, onUseProjectCheckout }: Props) {
+  const tree = useDirTree(`${workspace}\n${endpoint.key}`, visible, endpoint.listDir);
   const { setExpanded, toggle } = tree;
   const rows = useMemo(() => treeRows(tree, labels), [tree.listings, tree.errors, tree.expanded, labels]);
   const entries = useMemo(() => rows.flatMap((row) => (row.kind === "entry" ? [row] : [])), [rows]);
@@ -73,11 +83,15 @@ export function ExplorerView({ workspace, visible, activePath, decorations, labe
   // Auto reveal: opening an editor opens the folders above its file, once per editor that becomes
   // active (deferred while the view is hidden). Showing the view again leaves folded folders folded.
   const revealed = useRef<string | null>(null);
+  // Another checkout's tree is read from scratch, and its active file revealed there.
+  useEffect(() => {
+    revealed.current = null;
+  }, [endpoint]);
   useEffect(() => {
     if (!visible || !activePath || revealed.current === activePath) return;
     revealed.current = activePath;
     for (const dir of ancestors(activePath)) setExpanded(dir, true);
-  }, [visible, activePath, setExpanded]);
+  }, [visible, activePath, setExpanded, endpoint]);
 
   useEffect(() => {
     if (focusRequest === 0) return;
@@ -153,7 +167,7 @@ export function ExplorerView({ workspace, visible, activePath, decorations, labe
       ...(change ? [{ id: "changes", label: labels.ideOpenChanges, icon: "diff" as const, run: () => onOpenChanges(change) }] : []),
       ...(entry.kind !== "dir" || change ? [{ kind: "separator" as const }] : []),
       { id: "copy", label: labels.filesCopyPath, icon: "copy", run: () => void copyText(entry.path) },
-      { id: "reveal", label: labels.filesReveal, icon: "reveal", run: () => void bridge.revealInFinder(entry.path).catch(() => undefined) },
+      { id: "reveal", label: labels.filesReveal, icon: "reveal", run: () => void endpoint.reveal(entry.path).catch(() => undefined) },
     ];
   };
 
@@ -163,12 +177,29 @@ export function ExplorerView({ workspace, visible, activePath, decorations, labe
     <section className="ide-view" aria-label={labels.ideExplorer}>
       <header className="ide-view-head">
         <h2>{labels.ideExplorer}</h2>
+        <span className="ide-view-sub" title={endpoint.key || workspace}>{name}</span>
         <span className="ide-view-actions">
           <IconButton size="sm" label={labels.filesRefresh} icon={<Icon name="refresh" size={14} />} onClick={tree.refresh} />
           <IconButton size="sm" label={labels.ideCollapseFolders} icon={<Icon name="collapse" size={14} />} onClick={tree.collapseAll} />
         </span>
       </header>
-      {rootError ? <p className="ide-view-note is-error" role="alert">{`${labels.filesError}: ${rootError}`}</p> : null}
+      {rootError ? (
+        <div className="ide-view-note is-error" role="alert">
+          <p>{`${labels.filesError}: ${rootError}`}</p>
+          <span className="ide-view-note-actions">
+            <Button
+              size="sm"
+              onClick={() => {
+                onRetry();
+                tree.refresh();
+              }}
+            >
+              {labels.retry}
+            </Button>
+            {endpoint.key !== "" ? <Button size="sm" variant="ghost" onClick={onUseProjectCheckout}>{labels.ideTetherUseProject}</Button> : null}
+          </span>
+        </div>
+      ) : null}
       {tree.loading[""] && !root ? <p className="ide-view-note">{labels.filesLoading}</p> : null}
       {root && root.entries.length === 0 ? <p className="ide-view-note">{labels.filesEmpty}</p> : null}
       <div ref={treeRef} className="ide-tree" role="tree" aria-label={labels.ideExplorer} tabIndex={-1} onKeyDown={onKeyDown}>

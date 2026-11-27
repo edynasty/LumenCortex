@@ -1,22 +1,25 @@
 /*
- * The IDE's Source Control: the project checkout's changes as VS Code lists them (Staged Changes,
- * Changes), a commit box, and per-file Stage / Unstage / Revert / Open File. Every action is Core's
- * (the same calls as the Source Control page's checkout view) and is followed by a fresh status;
- * nothing is optimistic. A row opens that change's diff editor.
+ * The IDE's Source Control: the changes of the checkout the IDE works on (module-3-ide/DESIGN.md §4)
+ * as VS Code lists them (Staged Changes, Changes), a commit box, and per-file Stage / Unstage / Revert
+ * / Open File. Every action is Core's, through that checkout's GitEndpoint (the same calls as the
+ * Source Control page), and is followed by a fresh status; nothing is optimistic. A row opens that
+ * change's diff editor.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
-import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { Change } from "../../workbench/ide/git-status";
 import { baseName } from "../../workbench/ide/resources";
+import type { GitEndpoint } from "../review/useReviewState";
 import type { CheckoutStatus } from "./useCheckoutStatus";
 
 type Props = {
   checkout: CheckoutStatus;
+  /** The Git calls of the checkout `checkout` was read from. */
+  git: GitEndpoint;
   labels: AppCopy;
   focusRequest: number;
   /** The active diff editor's change: marked in the list. */
@@ -25,7 +28,7 @@ type Props = {
   onOpenFile: (path: string) => void;
 };
 
-export function ScmView({ checkout, labels, focusRequest, activeChange, onOpenChange, onOpenFile }: Props) {
+export function ScmView({ checkout, git, labels, focusRequest, activeChange, onOpenChange, onOpenFile }: Props) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -53,7 +56,7 @@ export function ScmView({ checkout, labels, focusRequest, activeChange, onOpenCh
 
   const canCommit = staged.length > 0 && message.trim() !== "" && !busy;
   const commit = () => {
-    if (canCommit) void act(() => bridge.gitCommit(message.trim()), () => setMessage(""));
+    if (canCommit) void act(() => git.commit(message.trim()), () => setMessage(""));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
@@ -94,9 +97,9 @@ export function ScmView({ checkout, labels, focusRequest, activeChange, onOpenCh
                 <IconButton size="sm" label={labels.revert} icon={<Icon name="revert" size={13} />} disabled={busy} onClick={() => setRevert(change)} />
               ) : null}
               {change.scope === "worktree" ? (
-                <IconButton size="sm" label={labels.stage} icon={<Icon name="plus" size={13} />} disabled={busy} onClick={() => void act(() => bridge.gitStage(change.path))} />
+                <IconButton size="sm" label={labels.stage} icon={<Icon name="plus" size={13} />} disabled={busy} onClick={() => void act(() => git.stage(change.path))} />
               ) : (
-                <IconButton size="sm" label={labels.unstage} icon={<Icon name="minus" size={13} />} disabled={busy} onClick={() => void act(() => bridge.gitUnstage(change.path))} />
+                <IconButton size="sm" label={labels.unstage} icon={<Icon name="minus" size={13} />} disabled={busy} onClick={() => void act(() => git.unstage(change.path))} />
               )}
             </span>
             <span className="ide-change-letter">{change.letter}</span>
@@ -167,7 +170,7 @@ export function ScmView({ checkout, labels, focusRequest, activeChange, onOpenCh
               onClick={() => {
                 const target = revert;
                 setRevert(null);
-                if (target) void act(() => bridge.gitRevert(target.path));
+                if (target) void act(() => git.revert(target.path));
               }}
             >
               {labels.revert}

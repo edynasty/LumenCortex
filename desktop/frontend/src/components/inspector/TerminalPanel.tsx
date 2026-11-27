@@ -7,10 +7,18 @@ import { bridge, onTerminalExit, onTerminalOutput } from "../../lib/bridge";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 
+/** A checkout a shell can start in (module-3-ide/DESIGN.md §4.7): its identity, name and path. */
+export type TerminalCheckout = { key: string; name: string; path: string };
+
 type Props = {
   // The open workspace; the shell restarts in the new directory when it changes.
   workspace: string;
   workspaceOpen: boolean;
+  /** The checkout the IDE works on: a new shell starts there. A shell never changes directory, so
+   *  another checkout later only marks the running shell as not the IDE's. */
+  checkout: TerminalCheckout;
+  /** Starts a shell at the root of `checkout`; Core names the directory. */
+  start: (cols: number, rows: number) => Promise<string>;
   // The bottom panel stays mounted while it is hidden, so a running command survives closing it;
   // it is refitted when it is shown again.
   visible: boolean;
@@ -48,9 +56,10 @@ function decodeBase64(value: string): Uint8Array {
   return bytes;
 }
 
-// TerminalPanel is a real login shell in the workspace, drawn by xterm (terminal.go on the Go
-// side). One shell per workspace; "new terminal" restarts it; unmount closes it.
-export default function TerminalPanel({ workspace, workspaceOpen, visible, focusRequest, onClose, labels }: Props) {
+// TerminalPanel is a real login shell in a checkout of the workspace, drawn by xterm (terminal.go on
+// the Go side). One shell per workspace; "new terminal" restarts it in the IDE's checkout; unmount
+// closes it.
+export default function TerminalPanel({ workspace, workspaceOpen, checkout, start, visible, focusRequest, onClose, labels }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -58,10 +67,15 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, focus
   // The size Core last accepted for the shell (`id:colsxrows`). Showing the panel again (a workspace
   // switch) refits without changing the size, and must not ask Core for anything.
   const sentSizeRef = useRef("");
+  // Read when a shell starts, so another checkout never restarts the running one.
+  const startRef = useRef({ checkout, start });
+  startRef.current = { checkout, start };
   const [status, setStatus] = useState<Status>("idle");
   const [exitCode, setExitCode] = useState(0);
   const [error, setError] = useState("");
   const [generation, setGeneration] = useState(0);
+  /** Where the current shell started (or is starting). */
+  const [startedIn, setStartedIn] = useState<TerminalCheckout | null>(null);
 
   const fit = useCallback(() => {
     const terminal = terminalRef.current;
@@ -156,8 +170,10 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, focus
     fit();
     const cols = terminal.cols || 80;
     const rows = terminal.rows || 24;
-    void bridge
-      .terminalStart("", cols, rows)
+    const target = startRef.current;
+    setStartedIn(target.checkout);
+    void target
+      .start(cols, rows)
       .then((id) => {
         if (cancelled) {
           void bridge.terminalClose(id).catch(() => undefined);
@@ -207,10 +223,22 @@ export default function TerminalPanel({ workspace, workspaceOpen, visible, focus
     return <p className="tp-pane-muted files-note">{labels.terminalNoWorkspace}</p>;
   }
 
+  const drifted = startedIn !== null && startedIn.key !== checkout.key;
   return (
     <div className="terminal-pane">
       <header className="terminal-head">
         <h4>{labels.terminal}</h4>
+        {startedIn ? (
+          <span className="terminal-checkout" title={startedIn.path}>
+            <Icon name="worktree" size={12} />
+            <span className="terminal-checkout-name">{startedIn.name}</span>
+            {drifted ? (
+              <span className="terminal-drift" title={labels.terminalNotIdeHint.replace("{checkout}", checkout.name)}>
+                {labels.terminalNotIde}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         <span className="toolbar-spacer" />
         <IconButton
           size="sm"

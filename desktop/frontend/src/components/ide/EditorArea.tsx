@@ -62,6 +62,7 @@ function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
           onActivate={(editorId) => workbench.dispatch({ type: "ideActivate", editorId })}
           onClose={(editorId) => workbench.dispatch({ type: "ideClose", editorId })}
           onKeep={(editorId) => workbench.dispatch({ type: "ideKeep", editorId })}
+          onReveal={ide.endpoint.reveal}
         />
       ) : null}
       <div
@@ -80,18 +81,19 @@ function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
 
 function ActiveEditor({ editor, workspace, ide, labels }: { editor: Editor; workspace: string; ide: IdeController; labels: AppCopy }) {
   const { ref } = editor;
-  const { checkout } = ide;
+  const { git, endpoint } = ide;
   if (ref.kind === "settings") return <div ref={setIdeSettingsSlot} className="ide-settings-slot" />;
   if (ref.kind === "diff") {
     const parsed = parseDiffKey(ref.key);
     if (!parsed) return null;
-    const list = parsed.scope === "staged" ? checkout.changes.staged : checkout.changes.unstaged;
+    const list = parsed.scope === "staged" ? git.changes.staged : git.changes.unstaged;
     return (
       <DiffEditor
         workspace={workspace}
+        endpoint={endpoint}
         path={parsed.path}
         scope={parsed.scope}
-        revision={checkout.revision}
+        revision={git.revision}
         change={list.find((change) => change.path === parsed.path)}
         labels={labels}
         onOpenFile={(path) => ide.openFile(path, false)}
@@ -103,10 +105,11 @@ function ActiveEditor({ editor, workspace, ide, labels }: { editor: Editor; work
     <FileEditor
       path={ref.key}
       line={positionLine(editor.position)}
-      change={checkout.decorations.files.get(ref.key)}
+      change={git.decorations.files.get(ref.key)}
       labels={labels}
       onOpenChange={(change) => ide.openChange(change, false)}
       onSearchIn={ide.searchIn}
+      onReveal={endpoint.reveal}
     />
   );
 }

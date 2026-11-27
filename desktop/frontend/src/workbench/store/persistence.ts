@@ -1,6 +1,6 @@
 import { IDE_VIEWS, initialChat, initialIde } from "./ide-reducer";
 import { checkInvariants } from "./reducer";
-import type { AgentsState, ChatState, ClosedEditor, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, Tab, WorkbenchMode, WorkbenchState } from "./types";
+import type { AgentsState, ChatState, Checkout, ClosedEditor, ClosedTab, Editor, EditorGroup, IdeState, IdeView, Position, StashedLayout, Tab, Tether, WorkbenchMode, WorkbenchState } from "./types";
 
 export const STORAGE_PREFIX = "lcx-workbench:v2:";
 /** Version 1 (Agents tabs only). Read once per project, migrated, then removed. */
@@ -31,13 +31,15 @@ export function serialize(state: WorkbenchState): string {
   const agents = () => next.agents;
 
   if (!fits()) apply({ ...agents(), closed: [] }, { ...next.ide, closed: [] });
+  // Other checkouts' editors before anything of the checkout in front.
+  if (!fits()) apply(agents(), { ...next.ide, stash: [] });
   if (!fits()) apply(agents(), { ...next.ide, groups: next.ide.groups.map((group) => ({ ...group, editors: group.editors.map((editor) => ({ ...editor, position: {} })) })) });
   if (!fits()) apply({ ...agents(), tabs: agents().tabs.map((tab) => ({ ...tab, history: [currentOf(tab)], cursor: 0 })) });
   // Only the active tab and home survive the next two stages, so the output is bounded.
   const activeId = state.agents.activeTabId;
   if (!fits()) apply(dropFromEnd(next, (tab) => !tab.pinned && tab.id !== activeId));
   if (!fits()) apply(dropFromEnd(next, (tab) => tab.id !== activeId));
-  if (!fits()) apply(agents(), { ...initialIde(), view: next.ide.view });
+  if (!fits()) apply(agents(), { ...initialIde(), view: next.ide.view, tether: next.ide.tether, checkout: next.ide.checkout });
   if (!fits()) apply({ ...agents(), tabs: agents().tabs.map((tab) => ({ ...tab, history: [{}], cursor: 0 })) });
   return json;
 }
@@ -149,8 +151,33 @@ function parseIde(value: Record<string, unknown>): IdeState | null {
   const closed = value.closed === undefined ? [] : Array.isArray(value.closed) ? parseList(value.closed, parseClosedEditor) : null;
   // Saved before the Agent panel existed: no conversations.
   const chat = value.chat === undefined ? initialChat() : parseChat(value.chat);
-  if (!parsedGroups || !closed || !chat) return null;
-  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId, closed, chat };
+  // Saved before the tether existed: following, on the project checkout, nothing stashed.
+  const fresh = initialIde();
+  const tether = value.tether === undefined ? fresh.tether : parseTether(value.tether);
+  const checkout = value.checkout === undefined ? fresh.checkout : parseCheckout(value.checkout);
+  const stash = value.stash === undefined ? [] : Array.isArray(value.stash) ? parseList(value.stash, parseStashed) : null;
+  if (!parsedGroups || !closed || !chat || !tether || !checkout || !stash) return null;
+  return { view: view as IdeView, groups: parsedGroups, activeGroupId, nextId, closed, chat, tether, checkout, stash };
+}
+
+function parseTether(value: unknown): Tether | null {
+  if (!isRecord(value) || typeof value.followed !== "string") return null;
+  const { pinned } = value;
+  return pinned === null || typeof pinned === "string" ? { followed: value.followed, pinned } : null;
+}
+
+function parseCheckout(value: unknown): Checkout | null {
+  if (!isRecord(value) || typeof value.key !== "string" || typeof value.session !== "string" || typeof value.branch !== "string") return null;
+  return { key: value.key, session: value.session, branch: value.branch };
+}
+
+function parseStashed(value: unknown): StashedLayout | null {
+  if (!isRecord(value) || typeof value.key !== "string" || !isRecord(value.layout)) return null;
+  const { groups, activeGroupId, closed } = value.layout;
+  if (!Array.isArray(groups) || typeof activeGroupId !== "string" || !Array.isArray(closed)) return null;
+  const parsedGroups = parseList(groups, parseGroup);
+  const parsedClosed = parseList(closed, parseClosedEditor);
+  return parsedGroups && parsedClosed && { key: value.key, layout: { groups: parsedGroups, activeGroupId, closed: parsedClosed } };
 }
 
 function parseChat(value: unknown): ChatState | null {

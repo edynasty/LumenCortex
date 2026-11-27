@@ -18,7 +18,7 @@ import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeClean
 import { presentError } from "../lib/error-presentation";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { ThemePreference } from "../lib/theme";
-import type { ConfigState, Health, SessionRuntime } from "../types";
+import type { ConfigState, FileResult, Health, SessionRuntime } from "../types";
 import { SETTINGS_REF } from "../workbench/ide/resources";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
@@ -42,8 +42,14 @@ type Props = {
   settings: SettingsState;
   paletteOpen: boolean;
   paletteActions: PaletteAction[];
-  /** Go to File (⌘P): open while set; `recent` is the IDE's recently used files. */
-  quickOpen: { open: boolean; recent: string[]; onOpen: (path: string) => void; onClose: () => void };
+  /** Go to File (⌘P): open while set; `recent` is the IDE's recently used files, `findFiles` its checkout's search. */
+  quickOpen: {
+    open: boolean;
+    recent: string[];
+    findFiles: (pattern: string, path: string, limit: number) => Promise<FileResult>;
+    onOpen: (path: string) => void;
+    onClose: () => void;
+  };
   groups: SidebarGroup[];
   error: string;
   notice: AppNotice | null;
@@ -170,6 +176,7 @@ export function WorkspaceLayers(props: Props) {
           groups={props.groups}
           actions={props.paletteActions}
           recentFiles={props.workspace ? props.quickOpen.recent : null}
+          findFiles={props.quickOpen.findFiles}
           onOpenThread={props.onOpenThread}
           onOpenFile={props.quickOpen.onOpen}
           onOpenSetting={(entry) => {

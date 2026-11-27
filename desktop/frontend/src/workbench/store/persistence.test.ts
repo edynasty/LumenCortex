@@ -65,6 +65,26 @@ describe("round trip", () => {
     expect(deserialize(JSON.stringify(older))).toBeNull();
   });
 
+  it("keeps the tether, the checkout in front and the stashed checkouts, reads a state saved before them as following the project checkout, and rejects a broken one", () => {
+    const state = apply(
+      sample(),
+      { type: "ideTether", pinned: "s1" },
+      { type: "ideCheckout", checkout: { key: "/wt/s1", session: "s1", branch: "lc/s1" } },
+      { type: "ideOpen", ref: { kind: "file", key: "wt.go" } },
+    );
+    expect(state.ide.stash.map((entry) => entry.key)).toEqual([""]);
+    expect(deserialize(serialize(state))).toEqual(state);
+    const older = JSON.parse(serialize(state)) as { ide: Record<string, unknown> };
+    delete older.ide.tether;
+    delete older.ide.checkout;
+    delete older.ide.stash;
+    const read = deserialize(JSON.stringify(older))?.ide;
+    expect([read?.tether, read?.checkout, read?.stash]).toEqual([{ followed: "", pinned: null }, { key: "", session: "", branch: "" }, []]);
+    for (const broken of [{ tether: { followed: "", pinned: 3 } }, { checkout: { key: "/wt/x", session: "", branch: "" } }, { stash: [{ key: "/wt/y", layout: { groups: [], activeGroupId: "g1", closed: [] } }] }]) {
+      expect(deserialize(JSON.stringify({ ...older, ide: { ...older.ide, ...broken } })), JSON.stringify(broken)).toBeNull();
+    }
+  });
+
   it("keeps the inspector pin, reads a state saved before it as following the tab in front, and drops a malformed one alone", () => {
     const state = apply(sample(), { type: "inspectorPin", sessionId: "s1" });
     expect(deserialize(serialize(state))?.agents.inspectorPin).toBe("s1");
@@ -129,6 +149,19 @@ describe("size degradation", () => {
     const restored = deserialize(serialize(state));
     expect(keys(restored)).toEqual(["", "a"]);
     expect(restored?.ide.groups[0].editors.map((editor) => [editor.ref.key, editor.position])).toEqual([[F.key, {}]]);
+  });
+
+  it("forgets other checkouts' editors before the positions of the editors in front", () => {
+    const state = apply(
+      initialState(),
+      { type: "ideOpen", ref: F, position: { anchor: big("s", 200_000) } },
+      { type: "ideCheckout", checkout: { key: "/wt/s1", session: "s1", branch: "lc/s1" } },
+      { type: "ideOpen", ref: F, position: { anchor: big("f", 100_000) } },
+    );
+    const restored = deserialize(serialize(state));
+    expect(restored?.ide.stash).toEqual([]);
+    expect(restored?.ide.checkout.key).toBe("/wt/s1");
+    expect(restored?.ide.groups[0].editors[0].position.anchor?.length).toBe(100_000);
   });
 
   it("collapses every tab's history to its current position", () => {

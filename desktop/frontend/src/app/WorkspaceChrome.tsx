@@ -10,6 +10,8 @@
  */
 import { lazy, Suspense, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import { sessionRuntime } from "../lib/session-runtime";
+import { sessionUI } from "../lib/session-ui";
+import { checkoutName } from "../components/ide/checkout-endpoint";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { AGENT_PANEL_DOCK_MIN, AppShell, INSPECTOR_DOCK_MIN } from "../components/app-shell/AppShell";
 import { IDE_MAIN_MIN } from "../components/app-shell/pane-widths";
@@ -29,6 +31,7 @@ import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, type LayoutPreference } from "../lib/layout-preference";
 import type { PluginInfo, Session, SessionRuntime } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
+import { openSessions } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import { useTerminalDock } from "./hooks/useTerminalDock";
 import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
@@ -115,6 +118,15 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const terminal = useTerminalDock(mode);
   useModeFocus(mode);
   const chat = workbenchState.ide.chat;
+  // The IDE's checkout as the title row, the terminal and the checkout menu name it (module-3-ide §4.7).
+  const sessionTitle = (sessionId: string) => {
+    const session = props.sessions.find((candidate) => candidate.id === sessionId);
+    return session ? sessionUI(session).title : sessionId.slice(0, 8);
+  };
+  const terminalCheckout = useMemo(
+    () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key || props.workspace }),
+    [ide.checkout, labels, props.workspace],
+  );
   // The panel's open state is remembered per project (`ide.chat.open`); in a window too narrow to dock
   // it, it opens as a drawer only when asked for (InspectorSpec.remembered).
   const agentPanelSpec = useMemo<InspectorSpec>(
@@ -168,7 +180,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
     <ActivityBar
       view={workbenchState.ide.view}
       sideBarOpen={sidebarOpen}
-      changes={ide.checkout.status?.files.length ?? 0}
+      changes={ide.git.status?.files.length ?? 0}
       labels={labels}
       onSelect={(view) => (view === workbenchState.ide.view && sidebarOpen ? props.shell.current?.toggleSidebar() : ide.showView(view))}
       onOpenSettings={props.onOpenSettings}
@@ -259,6 +271,8 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           <TerminalPanel
             workspace={props.workspace}
             workspaceOpen={Boolean(props.workspace)}
+            checkout={terminalCheckout}
+            start={ide.endpoint.startTerminal}
             visible={terminal.open}
             focusRequest={terminal.focusRequest}
             onClose={() => terminal.setOpen(false)}
@@ -299,6 +313,14 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       ) : (
         <IdeTopbar
           workspace={props.workspace}
+          checkout={{
+            checkout: ide.checkout,
+            tether: workbenchState.ide.tether,
+            error: ide.tether.error,
+            sessionIds: openSessions(workbenchState),
+            sessionTitle,
+            onPin: ide.pin,
+          }}
           terminalOpen={terminal.open}
           agentPanelOpen={inspectorShowing}
           labels={labels}

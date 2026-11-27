@@ -83,17 +83,46 @@ export type ChatState = {
   open: boolean;
 };
 
+/**
+ * What the IDE follows (docs/desktop-2.0/module-3-ide/DESIGN.md §4.2). The intent is `pinned ?? followed`;
+ * the checkout it resolves to is `IdeState.checkout`, written only from Core's answer.
+ */
+export type Tether = {
+  /** The session most recently brought to the front in either workspace; "" before any. */
+  followed: string;
+  /** null: follow `followed`; "": pinned to the project checkout; else pinned to that session's checkout. */
+  pinned: string | null;
+};
+
+/**
+ * A checkout the IDE works on. `key` is its identity: "" for the project checkout, else the worktree's
+ * absolute path, so sessions sharing a checkout share its editors. `session` is the session Core is asked
+ * through (the worktree's owner; "" for the project checkout).
+ */
+export type Checkout = { key: string; session: string; branch: string };
+
+export const PROJECT_CHECKOUT: Checkout = { key: "", session: "", branch: "" };
+
+/** The editors of a checkout not in front. */
+export type EditorLayout = { groups: EditorGroup[]; activeGroupId: string; closed: ClosedEditor[] };
+
+/** Editor layouts of checkouts not in front, most recently left last; at most STASH_MAX. */
+export type StashedLayout = { key: string; layout: EditorLayout };
+
 /** The IDE workspace: its side bar view, its editor groups and its Agent panel. File tabs live here, not in the title row. */
 export type IdeState = {
   view: IdeView;
-  /** At least one group. */
+  /** At least one group. These are the editors of `checkout`. */
   groups: EditorGroup[];
   activeGroupId: string;
-  /** Source of editor and group ids ("e1", "g1", …). */
+  /** Source of editor and group ids ("e1", "g1", …), across every checkout's editors. */
   nextId: number;
   /** Recently closed editors, most recent last; at most CLOSED_MAX. */
   closed: ClosedEditor[];
   chat: ChatState;
+  tether: Tether;
+  checkout: Checkout;
+  stash: StashedLayout[];
 };
 
 /**
@@ -111,6 +140,7 @@ export const HOME_REF: ResourceRef = { kind: "home", key: "" };
 export const HISTORY_MAX = 50;
 export const CLOSED_MAX = 20;
 export const CHAT_MAX = 8;
+export const STASH_MAX = 6;
 
 /** Actions on the Agents tabs. They apply whichever mode is in front. */
 export type AgentsAction =
@@ -167,7 +197,15 @@ export type IdeAction =
   /** Removes matching conversations (deleted or unknown sessions). */
   | { type: "chatDrop"; match: (sessionId: string) => boolean }
   /** Opens or closes the panel; its conversations stay as they are. */
-  | { type: "chatPanel"; open: boolean };
+  | { type: "chatPanel"; open: boolean }
+  /** Follows the session brought to the front (null), or pins the IDE to a checkout ("" = the project's, else a session's). */
+  | { type: "ideTether"; pinned: string | null }
+  /**
+   * Core's answer for the tether's intent. Another checkout's editors come forward (or none, the first
+   * time) and the current ones are kept for when it comes back; the same checkout only updates its
+   * session and branch.
+   */
+  | { type: "ideCheckout"; checkout: Checkout };
 
 export type WorkbenchAction =
   | AgentsAction

@@ -2,11 +2,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { SearchResult } from "../../types";
+import { fakeEndpoint } from "../../test/fake-endpoint";
+import { SearchView } from "./SearchView";
 
 const mocks = vi.hoisted(() => ({ searchText: vi.fn() }));
-vi.mock("../../lib/bridge", () => ({ bridge: { searchText: mocks.searchText } }));
-
-import { SearchView } from "./SearchView";
+const ENDPOINT = fakeEndpoint("", { searchText: (query, path, limit) => mocks.searchText(query, path, limit) });
 
 const labels = copy.en;
 const answer = (...paths: string[]): SearchResult => ({
@@ -15,7 +15,7 @@ const answer = (...paths: string[]): SearchResult => ({
 } as SearchResult);
 
 function view(scope: string) {
-  return <SearchView workspace="/repo" labels={labels} focusRequest={0} scope={scope} onScopeChange={() => {}} onOpenMatch={() => {}} />;
+  return <SearchView workspace="/repo" endpoint={ENDPOINT} labels={labels} focusRequest={0} scope={scope} onScopeChange={() => {}} onOpenMatch={() => {}} />;
 }
 
 describe("SearchView scope", () => {

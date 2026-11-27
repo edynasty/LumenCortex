@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { bridge } from "../../lib/bridge";
 import type { GitStatus } from "../../types";
 import { decorations, splitChanges } from "../../workbench/ide/git-status";
+import type { CheckoutEndpoint } from "./checkout-endpoint";
 
 export type CheckoutStatus = {
   /** Null until the first good answer for this project; a failed re-read keeps the last good one. */
@@ -18,25 +18,26 @@ export type CheckoutStatus = {
 };
 
 /**
- * The project checkout's Git status for the IDE (Source Control, Explorer decorations, the activity
- * bar's count). Read from Core the first time the IDE is shown for a project, again whenever the
+ * The Git status of the checkout the IDE works on (Source Control, Explorer decorations, the activity
+ * bar's count). Read from Core the first time the IDE is shown for a checkout, again whenever the
  * window regains focus while the IDE is in front (another tool may have changed the checkout), and
  * after each Source Control action. Nothing polls. A failed re-read keeps the last good status and
- * marks it stale; another project starts empty, so one checkout's status never shows over another.
+ * marks it stale; another project or checkout starts empty, so one checkout's status never shows over
+ * another's.
  */
-export function useCheckoutStatus(workspace: string, enabled: boolean): CheckoutStatus {
+export function useCheckoutStatus(workspace: string, endpoint: CheckoutEndpoint, enabled: boolean): CheckoutStatus {
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
-  // Answers for an earlier project, or older than the newest request, are dropped.
+  // Answers for an earlier project or checkout, or older than the newest request, are dropped.
   const latest = useRef(0);
 
   const refresh = useCallback(async () => {
     const request = ++latest.current;
     setLoading(true);
     try {
-      const next = await bridge.gitStatus();
+      const next = await endpoint.git.status();
       if (request !== latest.current) return;
       setStatus(next);
       setError("");
@@ -49,14 +50,14 @@ export function useCheckoutStatus(workspace: string, enabled: boolean): Checkout
         setRevision((value) => value + 1);
       }
     }
-  }, []);
+  }, [endpoint]);
 
   useEffect(() => {
     latest.current += 1;
     setStatus(null);
     setError("");
     setLoading(false);
-  }, [workspace]);
+  }, [workspace, endpoint]);
 
   const answered = status !== null || error !== "";
   useEffect(() => {

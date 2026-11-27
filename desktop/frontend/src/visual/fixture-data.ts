@@ -729,8 +729,10 @@ export function visualAppStub() {
     ListDir: async (path: string) => visualDirListing(path),
     SessionListDir: async (_sessionId: string, path: string) => visualDirListing(path),
     RevealInFinder: async () => undefined,
+    SessionRevealInFinder: async () => undefined,
     // The harness has no pty: a started terminal stays blank and a closed one is simply gone.
     TerminalStart: async () => "term-visual",
+    SessionTerminalStart: async () => "term-visual",
     TerminalWrite: async () => undefined,
     TerminalResize: async () => undefined,
     TerminalClose: async () => undefined,

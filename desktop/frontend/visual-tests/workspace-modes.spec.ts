@@ -312,10 +312,47 @@ test("Go to File works from the Agents workspace and brings the IDE forward with
   await expect(editorTabs(page).getByRole("tab", { name: "worktree.go, internal/backend" })).toBeVisible();
 
   // In the IDE the command center names what the IDE works on and opens the same search.
+  await expect(page.getByRole("group", { name: "The checkout the IDE works on" })).toContainText("Project checkout");
   const center = page.getByRole("button", { name: /^Go to File: lumencortex/ });
-  await expect(center).toContainText("Project checkout");
   await center.click();
   await expect(dialog).toBeVisible();
+});
+
+// INN-TETHER (module-3-ide/DESIGN.md §4): the IDE follows the session brought to the front, works on
+// its worktree, says so in the title row and the Explorer, and can be pinned elsewhere. A running
+// shell never changes directory: it is marked as not the IDE's, and a new one starts where the IDE is.
+test("the IDE follows a worktree session, can be pinned to the project checkout, and never moves a running shell", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: /^Provider settings refactor · Active/ }).first().click();
+  await toIde(page);
+  const where = page.getByRole("group", { name: "The checkout the IDE works on" });
+  const checkout = where.getByRole("button", { name: /^The checkout the IDE works on: lumencortex\/demo\. Following/ });
+  await expect(checkout).toBeVisible();
+  await expect(page.locator(".ide-view-head")).toContainText("lumencortex/demo");
+
+  await page.keyboard.press("Control+Backquote");
+  const terminalHead = page.locator(".terminal-head");
+  await expect(terminalHead).toContainText("lumencortex/demo");
+  await expect(terminalHead).not.toContainText("≠ IDE");
+
+  await checkout.click();
+  const menu = page.getByRole("menu", { name: "IDE checkout" });
+  await expect(menu.getByRole("menuitemcheckbox", { name: "Follow the current session" })).toHaveAttribute("aria-checked", "true");
+  await menu.getByRole("menuitemradio", { name: /^Project checkout/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(where.getByRole("button", { name: /Project checkout\. Pinned$/ })).toBeVisible();
+  await expect(page.locator(".ide-view-head")).toContainText("lumencortex");
+  await expect(terminalHead).toContainText("lumencortex/demo");
+  await expect(terminalHead.getByText("≠ IDE")).toBeVisible();
+
+  await terminalHead.getByRole("button", { name: "New terminal" }).click();
+  await expect(terminalHead).toContainText("Project checkout");
+  await expect(terminalHead).not.toContainText("≠ IDE");
+
+  // Back to following: the session in front is the worktree's again.
+  await where.getByRole("button", { name: /Pinned$/ }).click();
+  await menu.getByRole("menuitemcheckbox", { name: "Follow the current session" }).click();
+  await expect(where.getByRole("button", { name: /lumencortex\/demo\. Following/ })).toBeVisible();
 });
 
 // M1S3-IR-O5: below the dock width the side bar is a drawer that keeps its contents once shown, so

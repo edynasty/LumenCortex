@@ -114,9 +114,16 @@ export function isHome(tab: Tab): boolean {
 
 /**
  * The workbench reducer. Each action changes one workspace: Agents actions the tabs, IDE actions the
- * editor groups, `setMode` only the mode. An unchanged workspace keeps its object identity.
+ * editor groups, `setMode` only the mode. An unchanged workspace keeps its object identity. Whichever
+ * workspace an action changes, a session it brings to the front becomes the one the IDE's tether
+ * follows (module-3-ide/DESIGN.md §4.3); a restored state brings nothing to the front.
  */
 export function reduce(state: WorkbenchState, action: WorkbenchAction): WorkbenchState {
+  const next = reduceOnce(state, action);
+  return action.type === "hydrate" ? next : follow(state, next);
+}
+
+function reduceOnce(state: WorkbenchState, action: WorkbenchAction): WorkbenchState {
   switch (action.type) {
     case "setMode":
       return (action.mode === "agents" || action.mode === "ide") && action.mode !== state.mode ? { ...state, mode: action.mode } : state;
@@ -132,7 +139,9 @@ export function reduce(state: WorkbenchState, action: WorkbenchAction): Workbenc
     case "chatOpen":
     case "chatClose":
     case "chatDrop":
-    case "chatPanel": {
+    case "chatPanel":
+    case "ideTether":
+    case "ideCheckout": {
       const ide = reduceIde(state.ide, action);
       return ide === state.ide ? state : { ...state, ide };
     }
@@ -141,6 +150,23 @@ export function reduce(state: WorkbenchState, action: WorkbenchAction): Workbenc
       return agents === state.agents ? state : { ...state, agents };
     }
   }
+}
+
+/** The session the Agents tab in front shows, or "". */
+export function frontSession(state: AgentsState): string {
+  const tab = activeTab(state);
+  return tab.ref.kind === "session" ? tab.ref.key : "";
+}
+
+function follow(previous: WorkbenchState, next: WorkbenchState): WorkbenchState {
+  if (next === previous) return next;
+  const agents = frontSession(next.agents);
+  const chat = next.ide.chat.active;
+  let followed = "";
+  if (agents !== "" && agents !== frontSession(previous.agents)) followed = agents;
+  else if (chat !== "" && chat !== previous.ide.chat.active) followed = chat;
+  if (followed === "" || followed === next.ide.tether.followed) return next;
+  return { ...next, ide: { ...next.ide, tether: { ...next.ide.tether, followed } } };
 }
 
 export function reduceAgents(state: AgentsState, action: AgentsAction): AgentsState {

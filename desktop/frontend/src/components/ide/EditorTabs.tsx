@@ -9,7 +9,6 @@ import { fileGlyph } from "../inspector/FilesPanel";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
-import { bridge } from "../../lib/bridge";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { Editor, EditorGroup } from "../../workbench/store/types";
@@ -49,9 +48,11 @@ type Props = {
   onActivate: (editorId: string) => void;
   onClose: (editorId: string) => void;
   onKeep: (editorId: string) => void;
+  /** Reveals a path of the checkout the editors belong to in the Finder. */
+  onReveal: (path: string) => Promise<void>;
 };
 
-export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClose, onKeep }: Props) {
+export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClose, onKeep, onReveal }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const focusActive = useRef(false);
@@ -87,7 +88,7 @@ export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClos
       items.push(
         { kind: "separator" },
         { id: "copy", label: labels.filesCopyPath, icon: "copy", run: () => void copyText(path) },
-        { id: "reveal", label: labels.filesReveal, icon: "reveal", run: () => void bridge.revealInFinder(path).catch(() => undefined) },
+        { id: "reveal", label: labels.filesReveal, icon: "reveal", run: () => void onReveal(path).catch(() => undefined) },
       );
     }
     return items;

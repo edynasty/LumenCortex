@@ -4,7 +4,6 @@ import { copy } from "../../lib/i18n/app-copy";
 import { CommandPalette, type PaletteAction, type PaletteEntry } from "./CommandPalette";
 
 const mocks = vi.hoisted(() => ({ findFiles: vi.fn() }));
-vi.mock("../../lib/bridge", () => ({ bridge: { findFiles: mocks.findFiles } }));
 
 const entries = () => ["Alpha", "Beta", "Gamma"].map((label) => ({ id: label.toLowerCase(), icon: null, label, run: vi.fn() }));
 
@@ -17,6 +16,7 @@ function palette(actions: PaletteAction[], extra: Partial<{ entry: PaletteEntry;
       groups={[]}
       actions={actions}
       recentFiles={extra.recentFiles === undefined ? [] : extra.recentFiles}
+      findFiles={mocks.findFiles}
       onOpenThread={vi.fn()}
       onOpenFile={extra.onOpenFile ?? vi.fn()}
       onOpenSetting={extra.onOpenSetting ?? vi.fn()}

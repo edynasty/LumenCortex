@@ -6,7 +6,7 @@
  * the first), Esc closes and gives the focus back. Every entry maps to an existing action.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { bridge } from "../../lib/bridge";
+import type { FileResult } from "../../types";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { matchRank, normalizeQuery } from "../../lib/search-text";
 import { namePattern, rankPaths } from "../../workbench/ide/quick-open";
@@ -50,6 +50,8 @@ type Props = {
   actions: PaletteAction[];
   /** Files of recently used editors, most recent first; null without a project (no file search). */
   recentFiles: string[] | null;
+  /** Core's file search in the checkout the IDE works on. */
+  findFiles: (pattern: string, path: string, limit: number) => Promise<FileResult>;
   onOpenThread: (sessionId: string) => void;
   onOpenFile: (path: string) => void;
   onOpenSetting: (entry: SettingEntry) => void;
@@ -75,7 +77,7 @@ function noteRecent(id: string) {
 }
 
 /** Core's files for a name query, asked after a short pause; only the latest request's answer shows. */
-function useFileSearch(query: string, enabled: boolean) {
+function useFileSearch(query: string, enabled: boolean, findFiles: Props["findFiles"]) {
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState("");
   const latest = useRef(0);
@@ -88,7 +90,7 @@ function useFileSearch(query: string, enabled: boolean) {
       return;
     }
     const timer = window.setTimeout(() => {
-      bridge.findFiles(pattern, "", FIND_LIMIT)
+      findFiles(pattern, "", FIND_LIMIT)
         .then((result) => {
           if (request !== latest.current) return;
           setFound({ query, paths: rankPaths(result.paths, query, FILES_SHOWN), truncated: result.truncated || result.paths.length > FILES_SHOWN });
@@ -102,11 +104,11 @@ function useFileSearch(query: string, enabled: boolean) {
     }, TYPE_DELAY_MS);
     return () => window.clearTimeout(timer);
     // The query is read for ranking only when the pattern Core needs has changed or settled.
-  }, [pattern, query]);
+  }, [pattern, query, findFiles]);
   return { pattern, found, error, waiting: Boolean(pattern) && found?.query !== query && !error };
 }
 
-export function CommandPalette({ entry, labels, locale, groups, actions, recentFiles, onOpenThread, onOpenFile, onOpenSetting, onClose }: Props) {
+export function CommandPalette({ entry, labels, locale, groups, actions, recentFiles, findFiles, onOpenThread, onOpenFile, onOpenSetting, onClose }: Props) {
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
   const [recent] = useState(readRecent);
@@ -116,7 +118,7 @@ export function CommandPalette({ entry, labels, locale, groups, actions, recentF
   const kind = prefix ?? (entry === "files" ? "files" : "mixed");
   const text = prefix ? query.slice(1) : query;
   const q = normalizeQuery(text);
-  const files = useFileSearch(text, kind === "files" && recentFiles !== null);
+  const files = useFileSearch(text, kind === "files" && recentFiles !== null, findFiles);
 
   const sections = useMemo((): Section[] => {
     const command = (action: PaletteAction): Row => ({
