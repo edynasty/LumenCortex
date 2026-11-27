@@ -94,7 +94,7 @@
 | 需求 | 状态 |
 |---|---|
 | Wails + React + Go Core、薄适配层、Store、键位表；不引入 Node 后端 / 第二套运行时 / 重复账本 | 遵守；架构测试守护 `bridge.ts` 与 Store 解耦 |
-| 编辑器选型（原 CodeMirror 6 隔离实验） | `LC-D13`：复用 VS Code 工作台（`@codingame/monaco-vscode-api`），取代 `OD-05` 的方向；隔离入口的 V1–V8 准入 TODO。多缓冲、撤销、脏缓冲、差异、LSP、DAP、文件修订、CAS、WriteLease 的检查项不变 |
+| 编辑器选型（原 CodeMirror 6 隔离实验） | `LC-D13`：复用 VS Code 工作台（`@codingame/monaco-vscode-api`），取代 `OD-05` 的方向。隔离入口的 V1–V8 准入 DONE（[module-3-ide/VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md)；V4 输入法 OWNER_CHECK），有条件准入（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4）。多缓冲、撤销、脏缓冲、差异、LSP、DAP、文件修订、CAS、WriteLease 的检查项不变，随生产接入验证 |
 | 核实 Desktop 依赖 Core 版本 | DONE：`go.mod` 钉住 `v0.1.4`，`--version` 报告 `coreVersion v0.1.4`、`coreLocal false` |
 | 旧 Harness 分支复用与拆分 | 审计与计划完成（[harness-integration/](harness-integration/AUDIT.md)）；整合属于 P5 |
 

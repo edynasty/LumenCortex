@@ -67,6 +67,23 @@ Devin 的 IDE 视图（Owner 截图；`../research/DEVIN_AX_MEASUREMENTS.md` §2
 | V7 | 数据边界 | 文件系统提供者只通过桥接访问 Core；没有 Node、没有直接文件访问 |
 | V8 | 内存 | 打开 IDE 后常驻内存的增量 |
 
+### 2.4 准入裁决（2026-11-28，主设计师）
+
+结果见 [VSCODE_PROBE.md](VSCODE_PROBE.md)（打包探针 8 / 8 步；V1、V2、V3、V5、V6、V7、V8 有打包应用实测，V4 为 MANUAL_UAT_REQUIRED）。
+
+**裁决：有条件准入。** 方向 A 成立：工作台在 `wails://` 的 WKWebView 里启动、module Worker 不需要变通（V1），部件挂进 LC 的槽位并随槽位重排（V2），颜色由 LC token 生成（V6），数据只经桥接（V7）。下列条件是生产接入的约束，不是可选优化：
+
+| 条件 | 内容 | 依据 |
+|---|---|---|
+| C1 文件内容 | 编辑器表面（打开、编辑、保存）的生产接入等 `CORE-REQ-02`。之前 IDE 继续用手写部件，生产包不出现夹具内容；不为了提前接入而用 VS Code 部件替换功能相同的手写视图（同样的能力，多 ~3 MB gzip 与 ~0.5 GiB 内存，用户没有收益） | V7、§6 限制；任务书"禁止用假数据冒充已实现功能" |
+| C2 内存 | 生产接入去掉 `extensionHost.worker`（2.0 MB，只为 V1 的加载证据）与未用的服务覆盖；打包应用测 IDE 就绪时 WebContent RSS 的增量，**不得超过探针的峰值 +505 MiB**，超过即不合入。降低到多少列入 P6 性能（触发：生产接入的第一次测量） | V8：+492 MiB（就绪）/ +505 MiB（峰值），RSS 含共享页 |
+| C3 体积与冷启动 | 工作台只在第一次进入 IDE 时加载；Agents 工作区的首屏字节与现在相同（生产 `dist` 约 1.5 MB、JS gzip 约 342 KB）。第一次进入 IDE 的等待（探针：import 486 ms + 就绪 1,143 ms）期间 IDE 区域显示骨架，不白屏 | V3 |
+| C4 键位 | 采用 VSCODE_PROBE §5.5 的归属规则（编辑器文本作用域归 VS Code，窗口与工作区作用域归 LC；`native` 键由菜单独占并对 VS Code 默认绑定加负向绑定；效果相同的键由 LC 单一派发），**修订一处**：`⌘L` 在 IDE 里仍归 LC（询问 Agent / 把选区附加到 Composer），负向绑定移除 VS Code 的 `expandLineSelection`，不改成 `⌥⌘L`。理由：Devin 的空编辑器水印就是"Ask Devin ⌘L"（§1，本机观察）；Cursor 与 Windsurf 的对话默认键也是 `⌘L`（公开资料，未在本机核实）；AI IDE 用户的肌肉记忆在这里，而 `expandLineSelection` 很少用。`⌘K` 在编辑器聚焦时是 VS Code 的和弦前缀（`⌘K ⌘C` 等），LC 命令面板在 IDE 里用 `⇧⌘P`（与 VS Code 习惯一致），焦点不在编辑器时 `⌘K` 仍打开 LC 命令面板 | V5；Owner 熟悉 VS Code / Copilot |
+| C5 中文输入法 | V4 的 Owner 验收（VSCODE_PROBE §5.4）通过之前，VS Code 编辑器不作为生产默认编辑器发布 | V4 |
+| C6 扩展宿主 | 不运行第三方扩展；SCM、搜索等提供者以进程内的内置扩展注册，数据走 Core | §2.2 |
+
+不采用的替代：CodeMirror 6 自建（`OD-05` 原方案）需要自己做编辑器组、差异编辑器、快速打开、状态栏、键位体系，正是 Owner 2026-11-25 要求不要手写的部分；准入条件满足时没有理由回退到它。
+
 ## 3. Agent 面板
 
 ### 3.1 位置与尺寸

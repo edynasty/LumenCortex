@@ -64,7 +64,7 @@
 
 ### 3.3 没有实现的（去向见 [DESIGN.md](DESIGN.md) §4）
 
-- VS Code 工作台（编辑器、状态栏、底部面板多分页、编辑器 ←→）：`LC-D13`，等隔离入口的 V1–V8 验证。
+- VS Code 工作台（编辑器、状态栏、底部面板多分页、编辑器 ←→）：`LC-D13`。V1–V8 准入已做（[VSCODE_PROBE.md](VSCODE_PROBE.md)），有条件准入（[DESIGN.md](DESIGN.md) §2.4）；生产接入等 `CORE-REQ-02`（条件 C1）。
 - 文件内容的读取与编辑、WriteLease、CAS：`CORE-REQ-02`（Owner 决定 A / B / C）。
 - `⌘L` 附加选区引用；变更摘要条；活动工作树系留。
 

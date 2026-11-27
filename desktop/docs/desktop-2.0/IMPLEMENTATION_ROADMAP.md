@@ -56,7 +56,7 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | 资源管理器、搜索、源代码管理、差异、编辑器组（只读） | 已实现（模块 1 S3）；手写部件**不再加新功能**，等 VS Code 工作台替换 | 探针 `m1-s3`（13 / 13） |
 | Agent 面板（`LC-D12`）：自己的会话 Tab、同一个 Core 会话、Composer、`⌘L` / `⌥⌘B`、窄窗抽屉、按项目保存 | 已实现 | `2cce87c`、`c0d01ed`；Chromium `ide-agent-panel.spec.ts`；探针 `m3-panel`（14 / 14）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) |
 | 终端几何（`LC-D14`） | 已实现 | 同上（`AC-I-27`） |
-| 编辑器工作台复用 VS Code（`LC-D13`） | 方向已定；隔离入口的 V1–V8 准入验证**未做**（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.3） | — |
+| 编辑器工作台复用 VS Code（`LC-D13`） | 准入验证已做（打包探针，[module-3-ide/VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md)）；2026-11-28 **有条件准入**，条件 C1–C6 见 [module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4。编辑器表面的生产接入等 `CORE-REQ-02`（C1），V4 输入法为 Owner 验收（C5） | `081033e`–`1afcfe9`（探针，从 `lab/desktop-2.0-vscode-probe` cherry-pick） |
 | 文件内容的读取与编辑、WriteLease、CAS | BLOCKED：`CORE-REQ-02`，等待 Owner 在 §5 的 A / B / C 中选择 | — |
 | 工作树系留、引用总线的引用芯片、状态栏、底部面板的多分页 | 设计完成；随 VS Code 工作台实现，不手写 | — |
 
@@ -78,7 +78,7 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | `CORE-REQ-02` 宿主文件读写 | IDE 打开与编辑文件、资源管理器的增删改、WriteLease 共编 | Owner 选择（2026-11-25 已提出，尚未答复）：**A（推荐）** 在 Core 功能分支实现宿主文件**读取**（限定在工作区内、4 MiB 上限、返回修订号，为以后 CAS / WriteLease 写入做准备），Desktop 开发分支用 `replace` 指向该确切提交开发；不发版、不打 Tag、不动 Core `main`；写入另行授权。**B** Desktop 的 Go 层临时自己读文件——会复制 Core 的路径约束，违反"Desktop 不复制 Core 逻辑"，不推荐。**C** 暂不做，编辑器继续显示原因 | IDE 文件编辑器明确说明原因；只读与 Git 能力照常可用 |
 | `OD-01` Core 发版与升级钉住版本 | P5 的大部分（WriteLease、调试、X-Ray、Hub、`VerifyDelivery`）；Harness 分支界面的发布 | Owner（本轮明确不授权发版） | 界面按真实能力显示；允许在独立环境用精确 Core 提交做兼容实验，不发版、不打 Tag、不改 Core `main` |
 | `CORE-REQ-06` 未保存缓冲区覆盖层（LSP） | 未保存缓冲区的基础 LSP 同步（2.0 目标，`RC-DEF-02`） | Core | 先交付磁盘态的跳转、引用、诊断 |
-| `LC-D13` VS Code 工作台准入 | P4 编辑器；取代原 `OD-05`（CodeMirror 6 隔离实验） | 主设计师按 V1–V8 结果裁决；新增依赖按 Desktop `AGENTS.md` 记录理由 | 隔离入口 `frontend/vscode-probe/`，不进生产包；不通过则回到 Owner 讨论替代方案 |
+| `LC-D13` VS Code 工作台准入 | P4 编辑器；取代原 `OD-05`（CodeMirror 6 隔离实验） | 已裁决：有条件准入（2026-11-28，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4）；V4 中文输入法需 Owner 按 [VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md) §5.4 验收 | 生产接入受 C1（`CORE-REQ-02`）、C2（内存不超过 +505 MiB）、C5（V4）约束 |
 | 系统通知（`RC-ENH-04`） | P3 / P6 | 原型验证 ad-hoc 签名下的授权行为 | PROTOTYPE_REQUIRED |
 | `CARBON-F02` | `docs/design-system.md` 的圆角表与代码不一致 | Carbon（发现者） | 前置条件（R3 token 修改已提交，`a97bda4`）已满足，等待 Carbon 修复 |
 
@@ -88,3 +88,4 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 |---|---|
 | 2026-11-25 | 建立本文：Owner 六阶段、模块 1 收尾逐项状态与剩余顺序、与基线计划的编号对照、阻塞 |
 | 2026-11-25 | 同步 Owner 的 IDE 修正（`LC-D12`–`LC-D14`）与模块 3 已交付部分（§3）；`OD-05` 由 `LC-D13` 取代；`CORE-REQ-02` 的 A / B / C 选项落库（§5）；`AC-S-01` 播报、`M1S3-IR-F01`、宽度覆盖的现状 |
+| 2026-11-28 | A2-1b 与 A2-1 至 A2-6 的状态（§1 P3）；`LC-D13` 准入裁决：V1–V8 探针证据并入本分支，有条件准入（§3、§5） |
