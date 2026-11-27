@@ -73,8 +73,9 @@ export function buildSidebarGroups({
     const active = activeRunIds.has(session.id);
     const phase = sessionPhase(session.status, active);
     const folder = phaseFolder(phase);
-    // A child session is shown under its parent unless it needs you (the All Sessions rule).
-    if (!listedAtTop(ui.parentSessionId, folder)) continue;
+    // The All Sessions filing rule (sessions-model.listedAtTop, DESIGN §2): an archived child is listed in
+    // the archive; any other child stays under its parent unless it needs you.
+    if (!listedAtTop(ui.parentSessionId, folder, ui.archived)) continue;
     const parentTitle = ui.parentSessionId ? titles.get(ui.parentSessionId) : undefined;
     const attentionTone = phaseTone(phase);
     const thread = {

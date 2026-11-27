@@ -72,7 +72,9 @@ describe("folders", () => {
   const entries = sessionEntries(sessions, new Set(["run"]));
 
   it("counts each folder; children only where they need you; archived only in the archive", () => {
-    expect(folderCounts(entries)).toEqual({ all: 6, attention: 3, running: 1, created: 1, completed: 1, archived: 1 });
+    // All holds the five top-level unarchived sessions: the two children are under their parents, and the
+    // one that needs you is in Needs you instead (DESIGN §2).
+    expect(folderCounts(entries)).toEqual({ all: 5, attention: 3, running: 1, created: 1, completed: 1, archived: 1 });
   });
 
   it("counts a parent's children, listed or not", () => {
@@ -86,6 +88,23 @@ describe("folders", () => {
     const titled = sessionEntries([session("a", { goal: "Fix the Parser" }), session("b", { goal: "x", metadata: { ui: { title: "Parser docs" } } }), session("c")], new Set());
     expect(visibleEntries(titled, "all", "PARSER", "title", "en").map((entry) => entry.session.id)).toEqual(["a", "b"]);
     expect(visibleEntries(titled, "all", "  ", "title", "en")).toHaveLength(3);
+  });
+
+  it("files an archived child in the archive, not nowhere", () => {
+    // DESIGN §2: archiving is filing, not a status; an archived session keeps its phase and shows only in
+    // the archive. The child rule must not overrule that, or the child is in no folder at all.
+    const archivedChild = sessionEntries([
+      session("parent", { status: "running" }),
+      session("child", { metadata: { subagent: { parentSessionId: "parent", mode: "subagent" }, ui: { archived: true } } }),
+    ], new Set(["parent"]));
+    expect(visibleEntries(archivedChild, "archived", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["child"]);
+    expect(folderCounts(archivedChild).archived).toBe(1);
+  });
+
+  it("keeps a child that needs you in Needs you and out of All", () => {
+    const stuck = sessionEntries([session("parent", { status: "running" }), session("child", { status: "waiting_gate", metadata: { subagent: { parentSessionId: "parent" } } })], new Set(["parent"]));
+    expect(visibleEntries(stuck, "attention", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["child"]);
+    expect(visibleEntries(stuck, "all", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["parent"]);
   });
 
   it("puts every column on the board for All and the archive, one for a phase folder", () => {

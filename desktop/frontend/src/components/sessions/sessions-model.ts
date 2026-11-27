@@ -93,18 +93,21 @@ export function sessionEntries(sessions: readonly Session[], activeRunIds: Reado
 }
 
 /**
- * Child sessions live under their parent, except one that needs you: a subagent stopped at a gate
- * would otherwise be in no list at all. The sidebar's groups (buildSidebarGroups), and through them the
- * Focus Pulse, list by this same rule.
+ * Whether a session is listed in a folder of its own (DESIGN §2–§3.1). Filing comes first: archiving is
+ * the user's arrangement, not a status, so an archived session (a child included) is listed, in the
+ * archive. Any other child lives under its parent, except one that needs you, which would otherwise be
+ * in no list at all. The sidebar's groups (buildSidebarGroups), and through them the Focus Pulse, list
+ * by this same rule.
  */
-export function listedAtTop(parentId: string | undefined, folder: PhaseFolder): boolean {
-  return !parentId || folder === "attention";
+export function listedAtTop(parentId: string | undefined, folder: PhaseFolder, archived: boolean): boolean {
+  return !parentId || archived || folder === "attention";
 }
 
+/** Which folder an entry is listed in. A listed child that needs you is in "Needs you" only, never in All. */
 export function inFolder(entry: SessionEntry, folder: SessionsFolder): boolean {
-  if (!listedAtTop(entry.parentId, entry.folder)) return false;
-  if (folder === "archived") return entry.archived;
-  if (entry.archived) return false;
+  if (!listedAtTop(entry.parentId, entry.folder, entry.archived)) return false;
+  if (entry.archived) return folder === "archived";
+  if (entry.parentId) return folder === "attention";
   return folder === "all" || entry.folder === folder;
 }
 

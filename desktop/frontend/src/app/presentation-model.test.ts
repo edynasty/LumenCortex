@@ -96,4 +96,22 @@ describe("presentation model", () => {
     expect(groups[0].sessions.map((item) => item.parent)).toEqual(["In Parent task", "In Parent task", undefined]);
     expect(groups[1].sessions[0].parent).toBeUndefined();
   });
+
+  it("files an archived child in the archived group, like the All Sessions archive", () => {
+    // The sidebar and All Sessions share the filing rule (DESIGN §2): an archived child keeps its own
+    // group instead of disappearing from every group.
+    const groups = buildSidebarGroups({
+      sessions: [
+        session("active", "running"),
+        session("child", "completed", { subagent: { parentSessionId: "active" }, ui: { archived: true } }),
+      ],
+      activeRunIds: new Set(["active"]),
+      workspace: "/repo",
+      labels,
+    });
+    expect(groups.map((group) => [group.key, group.sessions.map((item) => item.session.id)])).toEqual([
+      ["running", ["active"]],
+      ["archived", ["child"]],
+    ]);
+  });
 });
