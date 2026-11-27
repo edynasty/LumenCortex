@@ -1,0 +1,82 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { bridge } from "../../lib/bridge";
+import type { Session } from "../../types";
+import { mergeSessions } from "./sessions-model";
+
+/** Core caps one page at 500 (internal/session Store.List). */
+export const SESSIONS_PAGE = 500;
+/** The most All Sessions reads; the page says so when a project has more. */
+export const SESSIONS_MAX = 5000;
+
+export type AllSessionsStatus = "loading" | "ready" | "error";
+
+type Input = {
+  /** The All Sessions tab is in front: (re)read Core's pages. Hidden, the hook keeps what it read. */
+  enabled: boolean;
+  workspace: string;
+  /** The app's live window (Core's most recent sessions, refreshed by run events). */
+  live: readonly Session[];
+};
+
+export type AllSessions = {
+  sessions: Session[];
+  status: AllSessionsStatus;
+  /** The project has more sessions than SESSIONS_MAX; the oldest are not shown. */
+  capped: boolean;
+  reload: () => void;
+};
+
+/**
+ * Every session of the project (module-2-agents DESIGN §3.3): Core's pages read to the end each time
+ * the tab comes to the front, merged with the live window so a status change shows without polling.
+ * A read for a project that is no longer open is dropped.
+ */
+export function useAllSessions({ enabled, workspace, live }: Input): AllSessions {
+  const [fetched, setFetched] = useState<{ workspace: string; sessions: Session[]; capped: boolean } | null>(null);
+  // The project whose latest read failed; a read in progress clears it.
+  const [failed, setFailed] = useState("");
+  // Every id the live window has held for this project: one that leaves it early was deleted (sessions-model mergeSessions).
+  const seenLive = useRef<{ workspace: string; ids: Set<string> }>({ workspace: "", ids: new Set() });
+  if (seenLive.current.workspace !== workspace) seenLive.current = { workspace, ids: new Set() };
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !workspace) return;
+    let cancelled = false;
+    setFailed("");
+    void (async () => {
+      const sessions: Session[] = [];
+      try {
+        while (sessions.length < SESSIONS_MAX) {
+          const page = await bridge.listSessions(SESSIONS_PAGE, sessions.length);
+          if (cancelled) return;
+          sessions.push(...page);
+          if (page.length < SESSIONS_PAGE) break;
+        }
+        setFetched({ workspace, sessions, capped: sessions.length >= SESSIONS_MAX });
+      } catch {
+        if (!cancelled) setFailed(workspace);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, workspace, attempt]);
+
+  useEffect(() => {
+    for (const session of live) seenLive.current.ids.add(session.id);
+  }, [live]);
+
+  const ownFetched = fetched?.workspace === workspace ? fetched : null;
+  // Run events replace the live window many times a second while a thread streams; a hidden tab skips the merge.
+  const sessions = useMemo(
+    () => (enabled ? mergeSessions(ownFetched?.sessions ?? [], live, seenLive.current.ids) : []),
+    [enabled, ownFetched, live],
+  );
+
+  const reload = useCallback(() => setAttempt((value) => value + 1), []);
+
+  // A re-read keeps the rows it has on screen: only a first read is "loading".
+  const status: AllSessionsStatus = failed && failed === workspace ? "error" : ownFetched ? "ready" : "loading";
+  return { sessions, status, capped: ownFetched?.capped ?? false, reload };
+}

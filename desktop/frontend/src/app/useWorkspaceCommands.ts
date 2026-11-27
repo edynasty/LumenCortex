@@ -5,6 +5,7 @@ import { Icon } from "../components/primitives/Icon";
 import type { IconName } from "../components/primitives/icons";
 import type { SettingsPane } from "../components/settings/SettingsSheet";
 import { focusSettingsSearch } from "../components/settings/SettingsSearch";
+import { focusSessionsSearch } from "../components/sessions/SessionsPageBar";
 import { copy, type AppCopy, type Locale } from "../lib/i18n/app-copy";
 import { normalizeQuery } from "../lib/search-text";
 import type { ThemePreference } from "../lib/theme";
@@ -26,6 +27,7 @@ import { keysFor, type CommandId } from "../workbench/commands/default-keybindin
 import { chordLabel } from "../workbench/commands/keymap";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
+import type { SessionsFolder } from "../components/sessions/sessions-model";
 import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { tabRoute } from "./route-tabs";
 
@@ -71,6 +73,7 @@ const LOCALES = Object.keys(copy) as Locale[];
 
 function pageDefaultRoute(page: WorkspacePage): WorkspaceRoute {
   if (page === "threads") return { kind: "new-task" };
+  if (page === "sessions") return { kind: "sessions", folder: "all", layout: "list" };
   if (page === "scm") return { kind: "scm", checkout: "main" };
   return { kind: page };
 }
@@ -130,6 +133,13 @@ export function useWorkspaceCommands(input: Input) {
     input.onSetRoute(pageDefaultRoute(page));
   };
 
+  // All Sessions on one folder: the tab keeps its layout, and the folder is a step in its history.
+  const openSessionsFolder = (folder: SessionsFolder) => {
+    navigate("sessions");
+    const route = tabRoute(activeTab(workbench.getState().agents));
+    if (route.kind === "sessions") input.onSetRoute({ ...route, folder });
+  };
+
   const darkNow = typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";
   // An entry is found by its title in either language (module-1-shell DESIGN §8.2), so the title is a
   // function of the copy, not the string the interface shows.
@@ -164,6 +174,8 @@ export function useWorkspaceCommands(input: Input) {
         : action("mode-ide", "modeIde", (l) => l.modeIdeView, () => execute("workbench.mode.ide"), hint("workbench.mode.ide")),
       action("quick-open", "file", (l) => l.ideQuickOpen, () => execute("ide.quickOpen"), hint("ide.quickOpen")),
       action("page-threads", "discussion", (l) => l.threadsPage, () => navigate("threads")),
+      action("page-sessions", "sessions", (l) => l.allSessions, () => navigate("sessions")),
+      action("page-sessions-attention", "inbox", (l) => `${l.allSessions}: ${l.attentionThreads}`, () => openSessionsFolder("attention")),
       action("page-context", "context", (l) => l.contextPage, () => navigate("context")),
       action("page-scm", "worktree", (l) => l.sourceControl, () => navigate("scm")),
       // The agent catalog and the plugins are Settings panes (module-1-shell DESIGN §7.6).
@@ -290,6 +302,8 @@ export function useWorkspaceCommands(input: Input) {
         return true;
       case "settings.search":
         return focusSettingsSearch();
+      case "sessions.search":
+        return focusSessionsSearch();
       case "session.new":
       case "workbench.tab.new":
         if (!hasProject) return false;
@@ -409,9 +423,18 @@ export function useWorkspaceCommands(input: Input) {
     const state = workbench.getState();
     return state.mode === "ide" ? activeEditor(state.ide)?.ref.kind === "settings" : activeTab(state.agents).ref.kind === "settings";
   };
+  // All Sessions is in front (`sessions.search`).
+  const sessionsVisible = (): boolean => {
+    const state = workbench.getState();
+    return Boolean(workspace) && state.mode === "agents" && routePage(tabRoute(activeTab(state.agents))) === "sessions";
+  };
 
   useKeybindings({
-    context: () => ({ ...keyContext(Boolean(workspace), Boolean(input.shell.current?.inspectorAvailable)), settingsVisible: settingsVisible() }),
+    context: () => ({
+      ...keyContext(Boolean(workspace), Boolean(input.shell.current?.inspectorAvailable)),
+      settingsVisible: settingsVisible(),
+      sessionsVisible: sessionsVisible(),
+    }),
     run: (command) => runRef.current(command),
   });
 
@@ -421,5 +444,5 @@ export function useWorkspaceCommands(input: Input) {
   useEffect(() => onMenuCommand((command) => runRef.current(menuCommandId(command))), []);
   useEffect(() => { void installNativeMenu(input.locale); }, [input.locale]);
 
-  return { run, navigate, openSettings, closeSettings, paletteActions, recovery };
+  return { run, navigate, openSessionsFolder, openSettings, closeSettings, paletteActions, recovery };
 }

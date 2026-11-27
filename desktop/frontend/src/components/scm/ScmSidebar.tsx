@@ -6,7 +6,7 @@
 import type { Session, SessionRuntime } from "../../types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
-import { statusGlyph } from "../sidebar/ThreadRow";
+import { statusGlyph } from "../../lib/session-phase";
 
 export type ScmWorktreeRow = {
   session: Session;
@@ -53,7 +53,7 @@ export function ScmSidebar({ workspace, checkout, worktrees, counts, mainCount, 
       {worktrees.map((worktree) => {
         const active = checkout === worktree.session.id;
         const pending = counts?.[worktree.session.id];
-        const glyph = statusGlyph[worktree.session.status] ?? { icon: "idle" as const, tone: "is-idle" };
+        const glyph = statusGlyph(worktree.session.status);
         return (
           <button
             key={worktree.session.id}

@@ -57,7 +57,7 @@ describe("Rail", () => {
     renderRail({ plugins: [] });
     const rail = screen.getByRole("navigation", { name: labels.mainNav });
     expect(within(rail).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      labels.threadsPage, labels.contextPage, labels.sourceControl, labels.settings,
+      labels.threadsPage, labels.allSessions, labels.contextPage, labels.sourceControl, labels.settings,
     ]);
   });
 

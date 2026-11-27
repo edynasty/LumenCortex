@@ -68,6 +68,7 @@ import {
   Languages,
   Laptop,
   Layers,
+  LayoutList,
   LayoutTemplate,
   Library,
   Link2,
@@ -96,6 +97,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  SquareKanban,
   SquarePen,
   SquareTerminal,
   Sun,
@@ -138,6 +140,8 @@ export const Icons = {
   collapse: ChevronDown,
  list: List,
  graph: Network,
+  /** The board layout of a list of items: columns of cards. */
+  board: SquareKanban,
   more: Ellipsis,
   close: X,
   pin: Pin,
@@ -157,6 +161,8 @@ export const Icons = {
   permissionFull: ShieldAlert,
   readOnly: Eye,
   discussion: MessagesSquare,
+  /** All Sessions: every session of the project, filed by phase. */
+  sessions: LayoutList,
   proposal: ClipboardList,
   /** An execution task: work in its own worktree. */
   task: GitBranchPlus,

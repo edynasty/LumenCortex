@@ -13,7 +13,7 @@ import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
-import { statusGlyph } from "../sidebar/ThreadRow";
+import { statusGlyph } from "../../lib/session-phase";
 import { sessionGitEndpoint } from "../review/useReviewState";
 import { useWorktreeHandoff } from "../review/useWorktreeHandoff";
 import { WorktreeHandoffCard } from "../review/WorktreeHandoffCard";
@@ -67,7 +67,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
   const commits = inspection?.unappliedCommits ?? [];
   const ignored = inspection?.ignoredFiles ?? [];
   const title = sessionUI(session).title;
-  const glyph = statusGlyph[session.status] ?? { icon: "idle" as const, tone: "is-idle" };
+  const glyph = statusGlyph(session.status);
 
   const handoff = useWorktreeHandoff({
     sessionId: session.id,

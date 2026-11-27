@@ -1,9 +1,10 @@
 import { currentPosition } from "../workbench/store/reducer";
 import { HOME_REF, type Position, type ResourceRef, type Tab } from "../workbench/store/types";
 import type { SettingsPane } from "../components/settings/SettingsSheet";
+import { SESSIONS_FOLDERS } from "../components/sessions/sessions-model";
 import type { WorkspaceRoute } from "./workspace-route";
 
-const PAGE_KEYS = ["scm", "context"];
+const PAGE_KEYS = ["sessions", "scm", "context"];
 const PANES: SettingsPane[] = ["general", "models", "agents", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
 
 /**
@@ -32,6 +33,9 @@ export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position
       return { ref: { kind: "session", key: route.sessionId }, position: {} };
     case "review":
       return { ref: { kind: "session", key: route.sessionId }, position: { view: "changes" } };
+    case "sessions":
+      // The layout is the view and the folder the anchor: both are places, so each change is a history entry.
+      return { ref: { kind: "page", key: "sessions" }, position: { view: route.layout, anchor: route.folder } };
     case "scm":
       return { ref: { kind: "page", key: "scm" }, position: { view: route.checkout } };
     case "context":
@@ -51,7 +55,12 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
       : { kind: "thread", sessionId: ref.key };
   }
   if (ref.kind === "settings") return { kind: "settings", pane: settingsPaneOf(currentPosition(tab).view) };
-  // knownRef leaves the two pages.
+  // knownRef leaves the three pages.
+  if (ref.key === "sessions") {
+    const { view, anchor } = currentPosition(tab);
+    const folder = SESSIONS_FOLDERS.find((item) => item === anchor) ?? "all";
+    return { kind: "sessions", folder, layout: view === "board" ? "board" : "list" };
+  }
   return ref.key === "scm" ? { kind: "scm", checkout: currentPosition(tab).view || "main" } : { kind: "context" };
 }
 

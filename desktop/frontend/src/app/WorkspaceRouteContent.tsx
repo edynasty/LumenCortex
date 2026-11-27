@@ -52,7 +52,7 @@ export function WorkspaceRouteContent({
 }: Props) {
   const current = conversation.session;
 
-  if (route.kind === "scm" || route.kind === "context") return <>{pageContent}</>;
+  if (route.kind === "sessions" || route.kind === "scm" || route.kind === "context") return <>{pageContent}</>;
   // The settings tab is shown by the settings host in the shell (WorkspaceLayers), not here.
   if (route.kind === "settings") return null;
 

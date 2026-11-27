@@ -1,6 +1,6 @@
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import { sessionRuntime } from "../lib/session-runtime";
-import { isRunningElsewhere } from "../lib/session-status";
+import { attentionTone as phaseTone, phaseFolder, sessionPhase, type SessionPhase } from "../lib/session-phase";
 import { sessionUI } from "../lib/session-ui";
 import type { ComponentProps } from "react";
 import type { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
@@ -33,19 +33,24 @@ type SidebarGroupsInput = {
   labels: SidebarLabels;
 };
 
+// The label of a phase (module-2-agents DESIGN §2); a status this build does not know is shown as stored.
+export function phaseLabel(labels: SessionStatusLabels, phase: SessionPhase, status?: string): string {
+  switch (phase) {
+    case "running": return labels.active;
+    case "elsewhere": return labels.runningElsewhere;
+    case "gate": return labels.waiting;
+    case "failed": return labels.failed;
+    case "interrupted": return labels.interrupted;
+    case "created": return labels.created;
+    case "completed": return labels.completed;
+    case "unknown": return status || labels.unknown;
+  }
+}
+
 // The label comes from the durable status. `isRunning` means this process runs the
 // session; a durably running session it does not run is running elsewhere.
 export function sessionStatusLabel(labels: SessionStatusLabels, status?: string, isRunning = false): string {
-  if (isRunning) return labels.active;
-  switch (status) {
-    case "created": return labels.created;
-    case "completed": return labels.completed;
-    case "interrupted": return labels.interrupted;
-    case "waiting_gate": return labels.waiting;
-    case "running": return labels.runningElsewhere;
-    case "failed": return labels.failed;
-    default: return status || labels.unknown;
-  }
+  return phaseLabel(labels, sessionPhase(status, isRunning), status);
 }
 
 export function buildSidebarGroups({
@@ -64,13 +69,8 @@ export function buildSidebarGroups({
     const ui = sessionUI(session);
     if (ui.parentSessionId) continue;
     const active = activeRunIds.has(session.id);
-    const attentionTone =
-      !active && session.status === "waiting_gate"
-        ? "warning" as const
-        : !active && (session.status === "failed" || session.status === "interrupted")
-          ? "danger" as const
-          : undefined;
-    const elsewhere = isRunningElsewhere(session.status, active);
+    const phase = sessionPhase(session.status, active);
+    const attentionTone = phaseTone(phase);
     const thread = {
       session,
       runtime: sessionRuntime(session, workspace),
@@ -79,14 +79,15 @@ export function buildSidebarGroups({
       pinned: ui.pinned,
       archived: ui.archived,
       attentionTone,
-      statusLabel: sessionStatusLabel(labels, session.status, active),
+      statusLabel: phaseLabel(labels, phase, session.status),
     };
 
+    const folder = phaseFolder(phase);
     if (ui.archived) {
       archivedThreads.push(thread);
-    } else if (active || elsewhere) {
+    } else if (folder === "running") {
       runningThreads.push(thread);
-    } else if (attentionTone) {
+    } else if (folder === "attention") {
       attentionThreads.push(thread);
     } else if (ui.pinned) {
       pinnedThreads.push(thread);

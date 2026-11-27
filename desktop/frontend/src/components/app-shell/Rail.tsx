@@ -1,5 +1,5 @@
 /*
- * Global rail: the pages of work (threads, context, source control), the plugin entries that ride along
+ * Global rail: the pages of work (threads, all sessions, context, source control), the plugin entries that ride along
  * and Settings at the bottom. Configuration (agents, plugins) lives in Settings (module-1-shell DESIGN
  * §7.6). The build version lives in Settings → About and the app menu's About panel, not on the working
  * surface. It never collapses on a docked window, so navigation stays in one place while the contextual
@@ -35,6 +35,7 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
   const pinned = railPlugins(plugins, useHiddenPluginIds(), labels);
   const items: { page: WorkspacePage; icon: IconName; label: string; count?: number; dot?: boolean }[] = [
     { page: "threads", icon: "discussion", label: labels.threadsPage, count: attention },
+    { page: "sessions", icon: "sessions", label: labels.allSessions },
     { page: "context", icon: "context", label: labels.contextPage },
     { page: "scm", icon: "worktree", label: labels.sourceControl, dot: worktrees > 0 },
   ];
@@ -50,6 +51,7 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
                 <button
                   type="button"
                   className={`rail-btn ${active ? "is-active" : ""}`}
+                  data-page={item.page}
                   aria-current={active ? "page" : undefined}
                   aria-label={item.count ? `${item.label} (${item.count})` : item.label}
                   onClick={() => onNavigate(item.page)}

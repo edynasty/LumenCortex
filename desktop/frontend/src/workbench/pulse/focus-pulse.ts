@@ -4,6 +4,7 @@
  * summary on the other mode's segment as a count plus the most urgent item's shape. Never colour
  * alone, never a blink: a badge that changes only when the set of waiting items changes.
  */
+import { sessionPhase, type SessionPhase } from "../../lib/session-phase";
 import type { WorkbenchMode } from "../store/types";
 
 export type PulseKind = "approval" | "failed" | "blocked" | "breakpoint" | "ready";
@@ -49,20 +50,17 @@ export function summarizePulse(items: readonly PulseItem[], mode: WorkbenchMode)
 /** A thread as the Agents workspace lists it: enough to say whether, and why, it needs the person. */
 export type PulseThread = { id: string; title: string; status: string; active: boolean };
 
+const PHASE_PULSE: Partial<Record<SessionPhase, PulseKind>> = { gate: "approval", failed: "failed", interrupted: "blocked" };
+
 /**
  * The Agents workspace's items: threads stopped at an approval gate, failed, or interrupted. Running
- * threads are not waiting for anyone. This is the sidebar's "needs attention" rule, so the badge and
- * that list always agree.
+ * threads are not waiting for anyone. The phase is the one the sidebar files by (module-2-agents
+ * DESIGN §2), so the badge and its "needs you" list always agree.
  */
 export function agentPulseItems(threads: readonly PulseThread[]): PulseItem[] {
   const items: PulseItem[] = [];
   for (const thread of threads) {
-    if (thread.active) continue;
-    const kind: PulseKind | null =
-      thread.status === "waiting_gate" ? "approval"
-        : thread.status === "failed" ? "failed"
-          : thread.status === "interrupted" ? "blocked"
-            : null;
+    const kind = PHASE_PULSE[sessionPhase(thread.status, thread.active)];
     if (kind) items.push({ id: thread.id, kind, mode: "agents", title: thread.title });
   }
   return items;

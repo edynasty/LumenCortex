@@ -22,9 +22,9 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
   const workbenchState = useWorkbenchState();
   const active = activeTab(workbenchState.agents);
   const { kind, key } = active.ref;
-  const view = currentPosition(active).view;
+  const { view, anchor } = currentPosition(active);
   // The memo keys are the only fields tabRoute reads, so the route object changes only when it does.
-  const route = useMemo(() => tabRoute(active), [kind, key, view]);
+  const route = useMemo(() => tabRoute(active), [kind, key, view, anchor]);
 
   const setRoute = useCallback<Dispatch<SetStateAction<WorkspaceRoute>>>((next) => {
     const state = workbench.getState().agents;

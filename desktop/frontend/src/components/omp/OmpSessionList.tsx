@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
 import type { OmpLoadState } from "../../app/hooks/useOmpImport";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { formatByteSize, IMPORT_LIST_LIMIT, ompSessionTitle } from "../../lib/omp-import";
 import { formatRelative } from "../../lib/relative-time";
+import { useNow } from "../../lib/use-now";
 import type { ImportSessionSummary } from "../../types";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
@@ -17,15 +17,6 @@ type Props = {
   locale: Locale;
   onSelect: (path: string) => void;
 };
-
-function useNow(interval: number) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), interval);
-    return () => window.clearInterval(timer);
-  }, [interval]);
-  return now;
-}
 
 function SessionRow({ session, selected, now, labels, locale, onSelect }: {
   session: ImportSessionSummary;

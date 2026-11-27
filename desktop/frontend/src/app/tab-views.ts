@@ -7,7 +7,7 @@ import type { Session } from "../types";
 import type { TabView } from "../workbench/tabs/TabStrip";
 import type { ChatState, Tab } from "../workbench/store/types";
 
-export type TabViewLabels = Pick<AppCopy, "newTask" | "tabUnavailable" | "sourceControl" | "contextPage" | "settings" | "draftUnsaved">;
+export type TabViewLabels = Pick<AppCopy, "newTask" | "tabUnavailable" | "allSessions" | "sourceControl" | "contextPage" | "settings" | "draftUnsaved">;
 
 type Input = {
   tabs: Tab[];
@@ -22,6 +22,7 @@ type Input = {
 };
 
 const PAGES: Record<string, { title: (labels: TabViewLabels) => string; icon: IconName }> = {
+  sessions: { title: (labels) => labels.allSessions, icon: "sessions" },
   scm: { title: (labels) => labels.sourceControl, icon: "worktree" },
   context: { title: (labels) => labels.contextPage, icon: "context" },
 };

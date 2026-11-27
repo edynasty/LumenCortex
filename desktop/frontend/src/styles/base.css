@@ -30,7 +30,7 @@ button, .toolbar, .rail, .thread-row, .section-label, .chip, .kbd, .list-row {
 html, body { overscroll-behavior: none; }
 .ledger-scroll, .sidebar-scroll, .diff-scroll, .file-list, .scm-scroll, .context-list, .context-detail,
 .agents-page, .new-thread, .model-list, .desktop-select-list, .palette-list, .settings-nav, .settings-scroll,
-.dialog, .welcome, .project-menu-popover { overscroll-behavior: contain; }
+.dialog, .welcome, .project-menu-popover, .sessions-rows, .sessions-board, .sessions-col-body { overscroll-behavior: contain; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 h1, h2, h3, h4, h5, p, figure, dl, dd, blockquote, pre { margin: 0; }

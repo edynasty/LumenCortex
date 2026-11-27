@@ -1,7 +1,8 @@
 /* Threads page body of the sidebar: New thread, filter, then grouped conversation rows. */
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { formatRelative } from "../../lib/relative-time";
+import { useNow } from "../../lib/use-now";
 import { Icon } from "../primitives/Icon";
 import type { SidebarGroup } from "./Sidebar";
 import { ThreadRow } from "./ThreadRow";
@@ -19,15 +20,6 @@ type Props = {
   onArchiveSession: (sessionId: string, archived: boolean) => void;
   onDeleteSession: (sessionId: string) => void;
 };
-
-function useNow(interval: number) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), interval);
-    return () => window.clearInterval(timer);
-  }, [interval]);
-  return now;
-}
 
 export function ThreadsSidebar({
   groups,

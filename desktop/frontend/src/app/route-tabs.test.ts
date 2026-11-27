@@ -11,6 +11,9 @@ const routes: WorkspaceRoute[] = [
   { kind: "scm", checkout: "main" },
   { kind: "scm", checkout: "s2" },
   { kind: "context" },
+  { kind: "sessions", folder: "all", layout: "list" },
+  { kind: "sessions", folder: "attention", layout: "board" },
+  { kind: "sessions", folder: "archived", layout: "list" },
   { kind: "settings", pane: "general" },
   { kind: "settings", pane: "models" },
   { kind: "settings", pane: "agents" },
@@ -56,6 +59,25 @@ describe("routeTarget and tabRoute", () => {
     expect(tabRoute({ ...tab, history: [{}], cursor: 0 })).toEqual({ kind: "scm", checkout: "main" });
   });
 
+  it("maps a sessions tab with an unknown folder or layout to All as a list", () => {
+    const tab = tabFor({ kind: "sessions", folder: "running", layout: "board" });
+    expect(tabRoute({ ...tab, history: [{ view: "grid", anchor: "bogus" }], cursor: 0 })).toEqual({ kind: "sessions", folder: "all", layout: "list" });
+  });
+
+  it("makes a new folder or layout on All Sessions a step back can undo", () => {
+    const list = routeTarget({ kind: "sessions", folder: "all", layout: "list" });
+    let state = reduce(initialState(), { type: "open", ...list });
+    // setRoute opens the route's target; on the existing tab that is a navigation.
+    state = reduce(state, { type: "open", ...routeTarget({ kind: "sessions", folder: "attention", layout: "list" }) });
+    state = reduce(state, { type: "open", ...routeTarget({ kind: "sessions", folder: "attention", layout: "board" }) });
+    const tab = () => state.agents.tabs.find((item) => item.ref.key === "sessions")!;
+    expect(tabRoute(tab())).toEqual({ kind: "sessions", folder: "attention", layout: "board" });
+    state = reduce(state, { type: "back" });
+    expect(tabRoute(tab())).toEqual({ kind: "sessions", folder: "attention", layout: "list" });
+    state = reduce(state, { type: "back" });
+    expect(tabRoute(tab())).toEqual({ kind: "sessions", folder: "all", layout: "list" });
+  });
+
   it("maps an unknown ref to the new-task route", () => {
     const tab: Tab = { id: "t9", ref: { kind: "panel", key: "x" }, pinned: false, history: [{}], cursor: 0 };
     expect(tabRoute(tab)).toEqual({ kind: "new-task" });
@@ -79,7 +101,7 @@ describe("knownRef", () => {
   it("accepts home with an empty key, sessions with a key and the two pages", () => {
     expect(knownRef({ kind: "home", key: "" })).toBe(true);
     expect(knownRef({ kind: "session", key: "s1" })).toBe(true);
-    for (const key of ["scm", "context"]) {
+    for (const key of ["sessions", "scm", "context"]) {
       expect(knownRef({ kind: "page", key })).toBe(true);
     }
   });

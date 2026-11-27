@@ -6,7 +6,7 @@ import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
-import type { IconName } from "../primitives/icons";
+import { PHASE_GLYPH, sessionPhase } from "../../lib/session-phase";
 
 type Props = {
   session: Session;
@@ -38,14 +38,6 @@ type Props = {
   onDelete: () => void;
 };
 
-export const statusGlyph: Record<string, { icon: IconName; tone: string }> = {
-  waiting_gate: { icon: "gate", tone: "is-gate" },
-  failed: { icon: "failed", tone: "is-failed" },
-  interrupted: { icon: "interrupted", tone: "is-interrupted" },
-  completed: { icon: "done", tone: "is-ended" },
-  running: { icon: "subagent", tone: "is-elsewhere" },
-};
-
 export function ThreadRow({
   session,
   runtime,
@@ -67,7 +59,7 @@ export function ThreadRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(title);
-  const glyph = statusGlyph[session.status] ?? { icon: "idle" as const, tone: "is-idle" };
+  const glyph = PHASE_GLYPH[sessionPhase(session.status, active)];
   const statusTone = active ? "hint-running" : attentionTone === "warning" ? "hint-gate" : attentionTone === "danger" ? "hint-failed" : "is-quiet";
 
   const rename = () => {

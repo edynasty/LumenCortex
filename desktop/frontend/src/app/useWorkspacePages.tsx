@@ -1,18 +1,23 @@
 import type { ReactNode } from "react";
 import { useContextPage } from "../components/context/useContextPage";
 import { useSourceControlPage } from "../components/scm/useSourceControlPage";
+import { useSessionsPage } from "../components/sessions/useSessionsPage";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
+import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { WorkspaceRoute } from "./workspace-route";
 
 type Input = {
   route: WorkspaceRoute;
   workspace: string;
   sessions: Session[];
+  activeRunIds: ReadonlySet<string>;
+  catalog: AgentCatalogController;
   labels: AppCopy;
   locale: Locale;
   onSetRoute: (route: WorkspaceRoute) => void;
+  onNewTask: () => void;
   onError: (message: string) => void;
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
@@ -36,6 +41,26 @@ export function useWorkspacePages(input: Input): { sidebar?: ReactNode; content?
     onError,
   });
 
+  const allSessions = useSessionsPage({
+    route,
+    workspace,
+    sessions,
+    activeRunIds: input.activeRunIds,
+    agents: input.catalog.agents,
+    labels,
+    locale,
+    // Picking a folder or a session navigates, like picking a thread: the compact drawer gets out of the way.
+    onSetRoute: (next) => {
+      input.onSidebarDrawerOpenChange(false);
+      input.onSetRoute(next);
+    },
+    onOpenThread: (sessionId) => {
+      input.onSidebarDrawerOpenChange(false);
+      openThread(sessionId);
+    },
+    onNewTask: input.onNewTask,
+  });
+
   const sourceControl = useSourceControlPage({
     enabled: route.kind === "scm",
     workspace,
@@ -54,5 +79,6 @@ export function useWorkspacePages(input: Input): { sidebar?: ReactNode; content?
 
   if (route.kind === "context") return context;
   if (route.kind === "scm") return sourceControl;
+  if (route.kind === "sessions") return allSessions;
   return {};
 }

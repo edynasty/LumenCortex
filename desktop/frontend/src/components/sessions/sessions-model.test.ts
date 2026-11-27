@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import type { Session } from "../../types";
+import {
+  boardColumns, firstLine, folderCounts, LIVE_WINDOW, mergeSessions, sessionEntries, situation, sortEntries, visibleEntries,
+} from "./sessions-model";
+
+const labels = copy.en;
+
+function session(id: string, overrides: Partial<Session> = {}): Session {
+  return {
+    id,
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-11-01T00:00:00Z",
+    status: "completed",
+    goal: `goal ${id}`,
+    ...overrides,
+  };
+}
+
+const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+const ids = (sessions: readonly Session[]) => sessions.map((item) => item.id);
+
+describe("mergeSessions", () => {
+  it("keeps one copy per id, the newer one, newest first", () => {
+    const fetched = [session("a", { updatedAt: at(5), status: "running" }), session("b", { updatedAt: at(3) }), session("a", { updatedAt: at(4) })];
+    const live = [session("a", { updatedAt: at(9), status: "completed" })];
+    const merged = mergeSessions(fetched, live, new Set(["a"]));
+    expect(ids(merged)).toEqual(["a", "b"]);
+    expect(merged[0].status).toBe("completed");
+  });
+
+  it("keeps the live copy on a tie and a newer read copy over a stale live one", () => {
+    const tie = mergeSessions([session("a", { updatedAt: at(5), status: "running" })], [session("a", { updatedAt: at(5), status: "failed" })], new Set(["a"]));
+    expect(tie[0].status).toBe("failed");
+    const stale = mergeSessions([session("a", { updatedAt: at(6), status: "completed" })], [session("a", { updatedAt: at(5), status: "running" })], new Set(["a"]));
+    expect(stale[0].status).toBe("completed");
+  });
+
+  it("drops a read session that left a window with room: it was deleted", () => {
+    const merged = mergeSessions([session("a", { updatedAt: at(5) }), session("b", { updatedAt: at(4) })], [session("b", { updatedAt: at(4) })], new Set(["a", "b"]));
+    expect(ids(merged)).toEqual(["b"]);
+  });
+
+  it("keeps a read session the window never held: another process created it", () => {
+    const merged = mergeSessions([session("new", { updatedAt: at(8) })], [session("b", { updatedAt: at(4) })], new Set(["b"]));
+    expect(ids(merged)).toEqual(["new", "b"]);
+  });
+
+  it("in a full window, drops only what is newer than its oldest; older ones were pushed out, not deleted", () => {
+    const live = Array.from({ length: LIVE_WINDOW }, (_, index) => session(`live${index}`, { updatedAt: at(100 + index) }));
+    const fetched = [session("gone", { updatedAt: at(150) }), session("aged", { updatedAt: at(50) })];
+    const merged = mergeSessions(fetched, live, new Set(["gone", "aged", ...ids(live)]));
+    expect(ids(merged)).toContain("aged");
+    expect(ids(merged)).not.toContain("gone");
+    expect(merged).toHaveLength(LIVE_WINDOW + 1);
+  });
+});
+
+describe("folders", () => {
+  const sessions = [
+    session("run", { status: "running" }),
+    session("gate", { status: "waiting_gate" }),
+    session("fail", { status: "failed" }),
+    session("new", { status: "created" }),
+    session("done", { status: "completed" }),
+    session("old", { status: "completed", metadata: { ui: { archived: true } } }),
+    session("child", { status: "completed", metadata: { subagent: { parentSessionId: "run", mode: "subagent" } } }),
+    session("stuck-child", { status: "waiting_gate", metadata: { subagent: { parentSessionId: "done", mode: "execution" } } }),
+  ];
+  const entries = sessionEntries(sessions, new Set(["run"]));
+
+  it("counts each folder; children only where they need you; archived only in the archive", () => {
+    expect(folderCounts(entries)).toEqual({ all: 6, attention: 3, running: 1, created: 1, completed: 1, archived: 1 });
+  });
+
+  it("counts a parent's children, listed or not", () => {
+    const byId = new Map(entries.map((entry) => [entry.session.id, entry]));
+    expect(byId.get("run")?.children).toBe(1);
+    expect(byId.get("done")?.children).toBe(1);
+    expect(byId.get("stuck-child")?.parentId).toBe("done");
+  });
+
+  it("filters by title or goal, ignoring case", () => {
+    const titled = sessionEntries([session("a", { goal: "Fix the Parser" }), session("b", { goal: "x", metadata: { ui: { title: "Parser docs" } } }), session("c")], new Set());
+    expect(visibleEntries(titled, "all", "PARSER", "title", "en").map((entry) => entry.session.id)).toEqual(["a", "b"]);
+    expect(visibleEntries(titled, "all", "  ", "title", "en")).toHaveLength(3);
+  });
+
+  it("puts every column on the board for All and the archive, one for a phase folder", () => {
+    expect(boardColumns("all")).toEqual(["attention", "running", "created", "completed"]);
+    expect(boardColumns("archived")).toEqual(["attention", "running", "created", "completed"]);
+    expect(boardColumns("created")).toEqual(["created"]);
+  });
+});
+
+describe("sortEntries", () => {
+  const entries = sessionEntries([
+    session("b", { goal: "beta", createdAt: at(1), updatedAt: at(9) }),
+    session("a", { goal: "Alpha 10", createdAt: at(3), updatedAt: at(2) }),
+    session("c", { goal: "alpha 9", createdAt: at(2), updatedAt: at(5) }),
+  ], new Set());
+  const order = (sort: "updated" | "created" | "title") => sortEntries(entries, sort, "en").map((entry) => entry.session.id);
+
+  it("orders by last activity or creation, newest first", () => {
+    expect(order("updated")).toEqual(["b", "c", "a"]);
+    expect(order("created")).toEqual(["a", "c", "b"]);
+  });
+
+  it("orders titles A to Z, ignoring case, with numbers in numeric order", () => {
+    expect(order("title")).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("situation", () => {
+  const one = (overrides: Partial<Session>, active = false) => situation(sessionEntries([session("s", overrides)], new Set(active ? ["s"] : []))[0], labels);
+
+  it("says why a session stopped: the kind, then the first line of the message", () => {
+    expect(one({ status: "failed", error: { kind: "provider:capacity", message: "\n429 Too Many Requests\nretry later" } }))
+      .toBe(`${labels.kindProviderCapacity} · 429 Too Many Requests`);
+    // A kind this build does not know is shown as stored.
+    expect(one({ status: "interrupted", error: { kind: "brand_new" } })).toBe("brand_new");
+  });
+
+  it("starts a finished session's final answer, without Markdown", () => {
+    expect(one({ status: "completed", final: "## Done\n\nmore" })).toBe("Done");
+    expect(one({ status: "completed", final: "**Fixed** the [parser](src/p.ts) `bug`" })).toBe("Fixed the parser bug");
+  });
+
+  it("gives a session not started its goal, unless the goal is the title", () => {
+    expect(one({ status: "created", goal: "Write docs" })).toBe("");
+    expect(one({ status: "created", goal: "Write docs\nfor the API", metadata: { ui: { title: "Docs" } } })).toBe("Write docs");
+  });
+
+  it("adds nothing to a running session", () => {
+    expect(one({ status: "running", final: "partial" }, true)).toBe("");
+    expect(one({ status: "running", final: "partial" })).toBe("");
+  });
+});
+
+describe("firstLine", () => {
+  it("skips blank lines and list, quote and heading marks", () => {
+    expect(firstLine("\n\n> - 1. **item**")).toBe("item");
+    expect(firstLine(undefined)).toBe("");
+  });
+});

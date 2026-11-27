@@ -48,6 +48,7 @@ export function commandTitle(id: CommandId, labels: AppCopy): string {
     case "ide.view.debug": return labels.ideDebug;
     case "agent.ask": return labels.askAgent;
     case "settings.search": return labels.cmdSettingsSearch;
+    case "sessions.search": return labels.cmdSessionsSearch;
     default: {
       const exhaustive: never = id;
       return exhaustive;
@@ -63,6 +64,7 @@ export function commandCategory(id: CommandId): CommandCategory {
     case "session.new":
     case "agent.ask":
     case "settings.search":
+    case "sessions.search":
       return "app";
     case "workbench.tab.new":
     case "workbench.tab.close":

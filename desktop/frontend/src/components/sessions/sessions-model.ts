@@ -1,0 +1,175 @@
+/*
+ * All Sessions (module-2-agents DESIGN §3): the folders, the merge of Core's pages with the live
+ * window, filtering, sorting, board columns and the one-line "where it stands". Pure functions over
+ * the sessions Core reported; nothing here asks Core for more.
+ */
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import { phaseFolder, sessionPhase, type PhaseFolder, type SessionPhase } from "../../lib/session-phase";
+import { kindLabel, sessionCause } from "../../lib/session-status";
+import { sessionUI } from "../../lib/session-ui";
+import type { Session } from "../../types";
+
+/** The four phase folders, everything not archived, and the archive. */
+export type SessionsFolder = "all" | PhaseFolder | "archived";
+export type SessionsLayout = "list" | "board";
+export type SessionsSort = "updated" | "created" | "title";
+
+export const SESSIONS_FOLDERS: readonly SessionsFolder[] = ["all", "attention", "running", "created", "completed", "archived"];
+/** The board's columns, most urgent first. */
+export const PHASE_FOLDERS: readonly PhaseFolder[] = ["attention", "running", "created", "completed"];
+
+/** The live window: the most recent sessions the app's state holds (internal/backend/runtime.go State). */
+export const LIVE_WINDOW = 100;
+
+export type SessionEntry = {
+  session: Session;
+  title: string;
+  phase: SessionPhase;
+  folder: PhaseFolder;
+  archived: boolean;
+  parentId?: string;
+  /** Child sessions (subagents and execution tasks) Core lists under this one. */
+  children: number;
+};
+
+/**
+ * One entry per id from Core's pages and the live window. A session in both keeps the copy with the
+ * newer `updatedAt` (the live one on a tie: it is refreshed by run events). Every write to a session
+ * moves its `updated_at`, so a session that changed since the pages were read is in the live window.
+ * A read session that the window held earlier and no longer holds, although it would still belong
+ * there by time (the window is not full, or the session is newer than the window's oldest), was
+ * deleted (DESIGN §3.3). One the window never held (created by another process before the app's state
+ * refreshed) stays; one deleted by another process shows until the pages are read again. The result
+ * is newest first.
+ */
+export function mergeSessions(fetched: readonly Session[], live: readonly Session[], seenLive: ReadonlySet<string>): Session[] {
+  const liveIds = new Set(live.map((session) => session.id));
+  const full = live.length >= LIVE_WINDOW;
+  const oldest = full ? Math.min(...live.map((session) => time(session.updatedAt))) : 0;
+  const deleted = (session: Session) =>
+    seenLive.has(session.id) && !liveIds.has(session.id) && (!full || time(session.updatedAt) > oldest);
+  const byId = new Map<string, Session>();
+  for (const session of fetched) {
+    if (deleted(session)) continue;
+    const seen = byId.get(session.id);
+    // Offset pages can repeat a session pushed down between two reads.
+    if (!seen || newer(session, seen)) byId.set(session.id, session);
+  }
+  for (const session of live) {
+    const seen = byId.get(session.id);
+    if (!seen || !newer(seen, session)) byId.set(session.id, session);
+  }
+  return [...byId.values()].sort((a, b) => time(b.updatedAt) - time(a.updatedAt));
+}
+
+function newer(a: Session, b: Session): boolean {
+  return time(a.updatedAt) > time(b.updatedAt);
+}
+
+function time(iso: string): number {
+  const value = Date.parse(iso);
+  return Number.isNaN(value) ? 0 : value;
+}
+
+export function sessionEntries(sessions: readonly Session[], activeRunIds: ReadonlySet<string>): SessionEntry[] {
+  const children = new Map<string, number>();
+  const parsed = sessions.map((session) => {
+    const ui = sessionUI(session);
+    if (ui.parentSessionId) children.set(ui.parentSessionId, (children.get(ui.parentSessionId) ?? 0) + 1);
+    return { session, ui };
+  });
+  return parsed.map(({ session, ui }) => {
+    const phase = sessionPhase(session.status, activeRunIds.has(session.id));
+    return {
+      session,
+      title: ui.title,
+      phase,
+      folder: phaseFolder(phase),
+      archived: ui.archived,
+      parentId: ui.parentSessionId,
+      children: children.get(session.id) ?? 0,
+    };
+  });
+}
+
+/**
+ * Child sessions live under their parent, except one that needs you: a subagent stopped at a gate
+ * would otherwise be in no list at all.
+ */
+function listed(entry: SessionEntry): boolean {
+  return !entry.parentId || entry.folder === "attention";
+}
+
+export function inFolder(entry: SessionEntry, folder: SessionsFolder): boolean {
+  if (!listed(entry)) return false;
+  if (folder === "archived") return entry.archived;
+  if (entry.archived) return false;
+  return folder === "all" || entry.folder === folder;
+}
+
+export function folderCounts(entries: readonly SessionEntry[]): Record<SessionsFolder, number> {
+  const counts: Record<SessionsFolder, number> = { all: 0, attention: 0, running: 0, created: 0, completed: 0, archived: 0 };
+  for (const entry of entries) {
+    for (const folder of SESSIONS_FOLDERS) if (inFolder(entry, folder)) counts[folder] += 1;
+  }
+  return counts;
+}
+
+/** A case-insensitive substring of the title or the goal. */
+export function matchesQuery(entry: SessionEntry, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return entry.title.toLocaleLowerCase().includes(needle) || entry.session.goal.toLocaleLowerCase().includes(needle);
+}
+
+export function sortEntries(entries: readonly SessionEntry[], sort: SessionsSort, locale: string): SessionEntry[] {
+  const sorted = [...entries];
+  if (sort === "title") {
+    const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
+    sorted.sort((a, b) => collator.compare(a.title, b.title) || time(b.session.updatedAt) - time(a.session.updatedAt));
+  } else {
+    const key = sort === "created" ? "createdAt" : "updatedAt";
+    sorted.sort((a, b) => time(b.session[key]) - time(a.session[key]));
+  }
+  return sorted;
+}
+
+/** The entries of a folder that match the query, in the chosen order. */
+export function visibleEntries(entries: readonly SessionEntry[], folder: SessionsFolder, query: string, sort: SessionsSort, locale: string): SessionEntry[] {
+  return sortEntries(entries.filter((entry) => inFolder(entry, folder) && matchesQuery(entry, query)), sort, locale);
+}
+
+/** A phase folder is one column; All and the archive are the four. */
+export function boardColumns(folder: SessionsFolder): PhaseFolder[] {
+  return folder === "all" || folder === "archived" ? [...PHASE_FOLDERS] : [folder];
+}
+
+const MARKUP = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/;
+
+/** The first non-empty line of Markdown, as text. */
+export function firstLine(text: string | undefined): string {
+  const line = (text ?? "").split("\n").find((item) => item.trim()) ?? "";
+  return line.replace(MARKUP, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~]+/g, "").trim();
+}
+
+/**
+ * Where the session stands, in one line, from what the session already carries (DESIGN §3.6): the
+ * cause of a stop, the start of the final answer, the goal of one not started. Running ones show
+ * nothing more than their status.
+ */
+export function situation(entry: SessionEntry, labels: AppCopy): string {
+  const { session, phase } = entry;
+  if (entry.folder === "attention") {
+    const cause = sessionCause(session);
+    if (!cause) return "";
+    const kind = cause.kind ? kindLabel(labels, cause.kind) : "";
+    const message = firstLine(cause.message);
+    return [kind, message].filter(Boolean).join(" · ");
+  }
+  if (phase === "completed") return firstLine(session.final);
+  if (phase === "created") {
+    const goal = firstLine(session.goal);
+    return goal === entry.title ? "" : goal;
+  }
+  return "";
+}
