@@ -133,6 +133,17 @@ describe("TaskStatePanel", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(labels.runningElsewhereError);
   });
 
+  it("says ready for review only once the thread has run: Core's value holds vacuously before the first run", async () => {
+    mocks.taskState.mockResolvedValue(info({}, { readyForReview: true }));
+    const { rerender } = render(<TaskStatePanel sessionId="s1" running={false} events={[]} labels={labels} sessionStatus="created" />);
+    // Core's view has arrived (its brief is shown) before the absence is checked.
+    await screen.findByDisplayValue("Fix the window");
+    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+
+    rerender(<TaskStatePanel sessionId="s1" running={false} events={[]} labels={labels} sessionStatus="completed" />);
+    expect(await screen.findByText(labels.taskReadyForReview)).toBeTruthy();
+  });
+
   it("re-reads on this session's Task State events only", async () => {
     mocks.taskState.mockResolvedValue(info());
     const history = [event(1, "task_state.changed")];

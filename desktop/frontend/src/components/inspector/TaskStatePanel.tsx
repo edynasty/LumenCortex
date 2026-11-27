@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PathLabel } from "../primitives/PathLabel";
 import { presentError } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { reviewReady } from "../../lib/session-phase";
 import type { RuntimeEvent, TaskObligation, TaskReference, TaskResolutionState, ThreadTask } from "../../types";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
@@ -85,6 +86,8 @@ type Props = {
   pane?: "task" | "window";
   /** Opens an execution task's own session (the Run pane's subagent tree uses the same callback). */
   onOpenTask?: (sessionId: string) => void;
+  /** The session's durable status, which decides whether "ready for review" is said (`reviewReady`). */
+  sessionStatus?: string;
 };
 
 const resolutions: TaskResolutionState[] = ["open", "done", "dropped"];
@@ -131,7 +134,7 @@ function taskStateLabel(labels: TaskStateLabels, state: string): string {
 // TaskStatePanel is the user's control over the thread's Task State (design §7, ADR-0006): the brief
 // the agent works toward, the context references it should read, the thread's resolution, and the
 // context reset. Core owns every rule; the panel shows Core's view and sends one edit at a time.
-export function TaskStatePanel({ sessionId, running, events, labels, pane = "task", onOpenTask }: Props) {
+export function TaskStatePanel({ sessionId, running, events, labels, pane = "task", onOpenTask, sessionStatus }: Props) {
   const { info, error, busy, setBrief, editReference, editNote, resolve, resetContext } = useTaskState({ sessionId, events });
   const brief = info?.state.brief ?? "";
   const [draft, setDraft] = useState(brief);
@@ -281,7 +284,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
         {resolution && resolvedByLabel(labels, resolution.by) && (
           <p className="tp-pane-muted">{resolvedByLabel(labels, resolution.by)}</p>
         )}
-        {info?.readyForReview && (
+        {reviewReady(info?.readyForReview === true, sessionStatus) && (
           <p className="task-ready">
             <Icon name="review" size={12} />
             {labels.taskReadyForReview}

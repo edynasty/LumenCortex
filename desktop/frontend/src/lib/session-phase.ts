@@ -29,6 +29,15 @@ export function sessionPhase(status: string | undefined, activeHere: boolean): S
 }
 
 /**
+ * Whether to say a thread is ready for review. Core derives it (open, nothing left to do, no evidence it
+ * accepts), which also holds before the thread has ever run; a session Core still reports as created
+ * has done nothing to review, so it is not said there. Core's value is shown as is otherwise.
+ */
+export function reviewReady(readyForReview: boolean, status: string | undefined): boolean {
+  return readyForReview && status !== "created";
+}
+
+/**
  * Interrupted needs you as much as failed does: the goal is not done and nothing will continue it on
  * its own, whoever stopped it.
  */

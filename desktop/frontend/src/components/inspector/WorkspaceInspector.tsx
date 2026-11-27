@@ -42,6 +42,8 @@ type Props = {
   workspace: string;
   workspaceOpen: boolean;
   selectedSessionId: string;
+  /** The selected session's durable status (Core's), for what the task pane says about it. */
+  sessionStatus?: string;
   /** The subject session as the header shows it; absent when the subject is the project. */
   subject?: InspectorSubjectHead;
   running: boolean;
@@ -94,6 +96,7 @@ export function WorkspaceInspector({
   workspace,
   workspaceOpen,
   selectedSessionId,
+  sessionStatus,
   subject,
   running,
   busy,
@@ -149,6 +152,7 @@ export function WorkspaceInspector({
           events={events}
           labels={labels}
           onOpenTask={onOpenSubagent}
+          sessionStatus={sessionStatus}
         />
       }
       filesPanel={<FilesPanel workspace={workspace} workspaceOpen={workspaceOpen} labels={labels} />}

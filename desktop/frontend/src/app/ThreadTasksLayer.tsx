@@ -7,6 +7,7 @@ import { bridge } from "../lib/bridge";
 import { presentError } from "../lib/error-presentation";
 import { latestTaskResults, taskResultOf } from "../lib/execution-tasks";
 import type { AppCopy } from "../lib/i18n/app-copy";
+import { reviewReady } from "../lib/session-phase";
 import { isRunningElsewhere } from "../lib/session-status";
 import { sessionUI } from "../lib/session-ui";
 import type { Delegation, Message, RuntimeEvent, Session, SubagentNode } from "../types";
@@ -82,7 +83,7 @@ export function ThreadTasksLayer({
   let resolution: ThreadTaskExtras["resolution"];
   if (info) {
     const state = info.state.resolution.state;
-    const tone = state === "done" ? "done" : state === "dropped" ? "dropped" : info.readyForReview ? "review" : "open";
+    const tone = state === "done" ? "done" : state === "dropped" ? "dropped" : reviewReady(info.readyForReview, session.status) ? "review" : "open";
     const text =
       tone === "done" ? labels.taskResolutionDone :
       tone === "dropped" ? labels.taskResolutionDropped :

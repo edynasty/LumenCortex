@@ -67,6 +67,7 @@ export function AgentsInspector(props: Props) {
       workspace={props.workspace}
       workspaceOpen={Boolean(props.workspace)}
       selectedSessionId={subject.sessionId}
+      sessionStatus={subjectSession?.status}
       running={subject.elsewhere ? props.activeRunIds.has(subject.sessionId) : props.frontRunning}
       subject={subjectSession && { title: sessionUI(subjectSession).title, pinned: subject.pinned, elsewhere: subject.elsewhere }}
       busy={props.busy}
