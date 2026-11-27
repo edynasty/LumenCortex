@@ -13,7 +13,7 @@ import type { Change } from "../../workbench/ide/git-status";
 import { diffRef, editorPath, fileRef, linePosition, type DiffScope } from "../../workbench/ide/resources";
 import { activeGroup } from "../../workbench/store/ide-reducer";
 import { workbench } from "../../workbench/store/store";
-import type { IdeState, IdeView, WorkbenchState } from "../../workbench/store/types";
+import { PROJECT_CHECKOUT, type IdeState, type IdeView, type WorkbenchState } from "../../workbench/store/types";
 import { tetherIntent, useTether } from "./useTether";
 
 /** A request to move the keyboard into a side bar view; `seq` makes each request distinct. */
@@ -45,7 +45,13 @@ export function useIdeController({ workspace, workbenchState, onError }: Input) 
   const inFront = workbenchState.mode === "ide";
   const [layout, setLayout] = useLayoutPreference("ide");
   const tether = useTether(workspace, tetherIntent(ide.tether));
-  const { key, session } = ide.checkout;
+  // The workbench state belongs to the project it was loaded for, and the render that first sees a new
+  // project still carries the previous one (useWorkbenchRoute loads the store in a layout effect, after
+  // this render). Until the store holds this project the IDE works on the project checkout: no read and
+  // no shell goes through another project's session, which Core would refuse. One frame, no call out.
+  const loaded = workbench.project() === workspace;
+  const checkout = loaded ? ide.checkout : PROJECT_CHECKOUT;
+  const { key, session } = checkout;
   const endpoint = useMemo(() => checkoutEndpoint({ key, session }), [key, session]);
   const git = useCheckoutStatus(workspace, endpoint, inFront);
   const [searchScope, setSearchScope] = useState("");
@@ -102,7 +108,7 @@ export function useIdeController({ workspace, workbenchState, onError }: Input) 
     layout,
     setLayout,
     /** The checkout in front (Core's answer) and the calls that reach it. */
-    checkout: ide.checkout,
+    checkout,
     endpoint,
     tether,
     /** Pins the IDE to a checkout ("" = the project's, else a session's), or follows again (null). */
