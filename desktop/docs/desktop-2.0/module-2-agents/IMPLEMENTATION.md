@@ -16,6 +16,9 @@
 | `7b44e3a` | A2-2 | 首页两个分区（需要你、继续）；侧栏分组改用全部会话的子会话规则；探针场景 `m2-a2`（§7） |
 | 本文 §7 所在的文档提交 | A2-2 | 本文 §7、验收 §4、设计 §4 对齐、截图、运行记录（`m2-a2` 与回归批次） |
 | `5a3927b`、`c64b589`、`16d71a4` | A2-2 审核 | 独立审核者的修复 `M2-R2-F01`（行布局：标题优先、当前情况先截断，回归 `visual-tests/home.spec.ts`）、重生成的首页截图、审核报告（[reviews/m2-a2/REVIEW.md](../reviews/m2-a2/REVIEW.md)），从 `review/desktop-2.0-m2-a2` cherry-pick |
+| `50f46e3` | A2-3 | 探针场景 `m2-a3`（6 步）与只在探针构建里存在的 `ProbeStartWithWorkflow`（§8） |
+| `56f218c` | A2-3 | 收件箱：Focus Pulse 徽标成为单独的按钮，打开"需要你"弹出层；停在人工闸门的会话就地"确认并继续"；带按钮的行分两行；首页"需要你"用同一行（§8） |
+| 本文 §8 所在的文档提交 | A2-3 | 本文 §8、验收 §5、验收矩阵、运行记录；`m2-a3` 加入看板一步（共 7 步，`AC-A-05`） |
 
 ## 2. A2-1 变更文件
 
@@ -115,3 +118,57 @@ A2-1 新增的测试：`lib/session-phase.test.ts`（设计 §2 全表）、`com
 | 打包应用探针 | 探针包 `5665869-dirty`（A2-2 未提交的工作树） | `m2-a2` 8 / 8；回归批次见 [ACCEPTANCE.md](ACCEPTANCE.md) §4 |
 
 A2-2 新增的测试：`sessions-model.test.ts` 的 `homeSections`（分组、排序、与"需要你"文件夹同序、截断但计总数、空项目与只有归档）；`presentation-model.test.ts`（子会话只在需要你时进入侧栏顶层并带父会话名，孤儿子会话不带）；`components/home/HomeSections.test.tsx`（"需要你"与侧栏"需要你"组同一组会话、计数、父会话与失败原因进入可访问名称、"继续"只有顶层且不含归档、整行打开、"全部 →"打开对应文件夹、方向键、空项目返回 `null`）。
+
+## 8. A2-3 收件箱
+
+### 8.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 徽标按钮 | `workbench/mode/ModeSwitch.tsx`、`mode-switch.css` | 徽标仍画在分段里（不可聚焦、`aria-hidden`），另有一个按钮排在单选组之后、叠在徽标上：与开关同高、在中线上；宽窗口从徽标到分段末端，紧凑时以徽标为中心宽 20。位置用 `offsetLeft` 量出（与滑块同一个 `useLayoutEffect`），不用算 |
+| | `app/TitleModeSwitch.tsx`（新）、`app/WorkspaceChrome.tsx` | 原在 `WorkspaceChrome` 里的 Pulse 计数与开关接线移到这里；持有收件箱开 / 关，返回焦点的去处（徽标还在时回徽标，已消失时回当前模式的分段） |
+| 收件箱 | `components/sessions/PulseInbox.tsx`、`pulse-inbox.css`（新） | 挂在徽标下、贴窗口内侧的弹出层（`createPortal` 到 `body`，`position: fixed`），沿用 `.popover` 材质；轻关闭用现有 `useLightDismiss`；打开时聚焦第一行，`↑↓` 复用 `moveRowFocus` |
+| 行 | `components/sessions/NeedsYouRow.tsx`（新）、`SessionBriefRow.tsx`、`brief-row.css` | 停在人工闸门的会话：第二行写闸门标题，右侧"确认并继续"（还有下一个人工闸门时写"确认"）；其它行只打开会话。带按钮的行用网格分两行（52px） |
+| 确认 | `components/sessions/useGateApprovals.ts`（新）、`lib/workflow-gate.ts`（新） | 每个停在闸门的会话按 `updatedAt` 读一次 Core 的工作流摘要；确认与继续调用 `approveGateAndContinue`：`ApproveWorkflowGate`，没有剩余人工闸门时 `StartAgent`。对话页的确认卡片（`useAgentActions`）改用同一个函数 |
+| 焦点 | `components/sessions/useKeepRowFocus.ts`（新） | 持有焦点的行离开时，焦点移到其位置上的行，没有行时移到底部入口；首页"需要你"同样使用 |
+| 数据 | `app/hooks/useNeedsYou.ts`（新）、`components/sessions/sessions-model.ts` | 收件箱的条目：与侧栏"需要你"组、Pulse 同一组会话、同一顺序（`attentionEntries`）；继续运行用的 Agent 设置取自会话钉住值与输入框的权限 / 步数 |
+| 页面 | `app/WorkspaceView.tsx`、`components/home/HomeSections.tsx` | 收件箱的"打开"与"查看全部"先切到 Agents；首页"需要你"的行换成 `NeedsYouRow` |
+| 文案 | `lib/i18n/app-copy.ts` | 收件箱、闸门按钮与失败文案，中英两套 |
+| 原型 | `frontend/design-lab/inbox-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md) |
+| 探针 | `scripts/ui-probe/scenarios/m2-a3/`（新，7 步）；`internal/backend/runtime_uiprobe.go`（新）、`uiprobe.go` | 只在 `uiprobe` 构建里有 `ProbeStartWithWorkflow`：以工作流定义启动一个会话，与 `lcx-go --workflow` 相同（Core 在第一次 Start 时把它写进 Task State）。正式应用没有写工作流的入口 |
+
+### 8.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 徽标按钮叠放，不嵌进分段 | 分段是 `radio`，里面不能再嵌可交互元素；按分段只切换模式。叠放的按钮在可访问树里是单选组之后的一个 Tab 停靠点 |
+| 命中区与开关同高、在中线上（设计原文写的是紧凑时 20 × 20） | 20 × 20 会让标题行出现唯一一个不在中线上、不是 28 高的控件；`responsive.spec.ts` 与 `titlebar-drag.spec.ts` 的"每个控件 28 高、同一中线"规则因此失败（实现初版，提交前发现并改正）。设计 §5 已改 |
+| 忙碌用 `aria-disabled`，不用 `disabled` | 禁用按钮会让 WebKit 把焦点丢到 `body` |
+| "已确认、启动失败"单列一种文案，并去掉按钮 | Core 已记下确认，再按"确认"会被 Core 拒绝（没有待确认的闸门）；从会话页继续 |
+| 闸门后继续用不带输入的 `StartAgent` | 与对话页确认卡片一致；`ContinueAgent` 需要用户输入（设计原文写错，已改） |
+| 委派提案的就地"启动"推迟 | 见 DESIGN §5 的理由与重开条件 |
+
+### 8.3 Core 缺陷：没有写 `equals` 的人工闸门不会停（CORE-F-GATE-EQ）
+
+探针 `m2-a3` 初版的工作流照 Core 文档只写了 `"type": "human"` 与 `fact`，没写 `equals`。Core 没有停在闸门，直接请求了模型（假模型日志有一行请求，会话 `completed`）。
+
+| 项 | 内容 |
+|---|---|
+| 根因 | `internal/workflow`：`Gate.UnmarshalJSON` 以键是否存在设 `HasEquals`；`Validate` 用 JSON 往返 `clone` 定义，而 `Gate` 没有 `MarshalJSON`，序列化时写出 `"equals": null`，读回后 `HasEquals = true`、`Equals = nil`。人工闸门于是等待"事实为 null"，未设置的事实正是 null，闸门在第一次检查时就已满足。持久化的 Task State 也写着 `"equals": null` |
+| 影响 | 任何没写 `equals` 的人工闸门都不拦运行，Agent 不经人确认继续执行。写了 `equals`（任何值）的闸门不受影响。Core `v0.1.4`（Desktop 钉住的版本）与 Core `main` `b21049c` 都有 |
+| 复现 | Core 测试 `TestHumanGateWithoutEqualsWaitsThroughCloneAndRestore`：对 `b21049c` FAIL（解析后 `HasEquals` 已为真）；修复后 PASS |
+| 修复 | Core 分支 `fix/workflow-human-gate-equals`（工作树 `wt/core-fix-human-gate-equals`，从 `b21049c` 起）：`Gate.MarshalJSON` 只在定义写了 `equals`（或 Go 代码给了值）时输出它。**未合入 Core `main`、未发版、未推送**：需要 Owner 决定合入与发版，Desktop 才能更新钉住版本 |
+| Desktop 侧 | 无需改动：Desktop 显示 Core 报告的待确认闸门；探针的工作流写明 `"equals": true`，在 `v0.1.4` 上也停在闸门 |
+| 已存的会话 | 修复前写入 Task State 的定义带 `"equals": null`，修复后读回仍是"等待 null"；对这类会话再以不同序列化的同一定义启动，Core 的 Seed 比较会报"定义不同"。当前没有生产数据，只影响开发中的会话 |
+
+### 8.4 测试结果
+
+| 检查 | 基线 | 结果 |
+|---|---|---|
+| `npx tsc --noEmit` | A2-3 工作树 | 通过 |
+| Vitest | 同上 | 119 个文件、871 项通过（A2-2 之后 +2 文件、+17 项） |
+| Playwright（`visual-tests/`，Chromium） | 同上 | 全量一次：8 项失败，都在 `responsive.spec.ts` 与 `titlebar-drag.spec.ts` 的"标题行每个控件在中线上"（紧凑命中区偏离 9px，§8.2）；改正后受影响的三个文件（含 `workspace-modes.spec.ts` 的收件箱流程 @1440 / @560）51 项通过 |
+| Go | `go vet ./...`、`go vet -tags uiprobe ./...`、`go test ./...` | 通过 |
+| 打包应用探针 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §5 | |
+
+A2-3 新增的测试：`PulseInbox.test.tsx` 7 项（与 Pulse 同序；确认并继续，带该行的设置，行淡出后离开；还有人工闸门时只确认不继续并写出下一个闸门；确认失败说一次原因并恢复按钮；确认生效而启动失败时说明且不再提供确认；读不到闸门时不提供确认、行仍可打开；Escape 关闭后焦点交回）；`workflow-gate.test.ts` 4 项（没有剩余人工闸门才启动，条件闸门由 Core 判定；还有人工闸门时不启动、不读设置；确认失败不启动；只列人工闸门且按 Core 的顺序）；`ModeSwitch.test.tsx` 2 项（徽标按钮在单选组之后；没有可打开的或没有等待项时不出现按钮）；`workspace-modes.spec.ts` 1 项 × 2 宽度（徽标打开收件箱，就地确认，行在 Agents 中打开会话）。行离开时焦点的去向没有单独的组件测试，由探针 `m2-a3/05` 在 WebKit 里核对（焦点落在底部入口）。

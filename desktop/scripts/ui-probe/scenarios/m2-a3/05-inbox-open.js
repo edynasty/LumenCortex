@@ -1,7 +1,7 @@
 // @screenshot inbox-open
 // The real click opened the inbox under the badge, still in the IDE: one row, naming the gate, with
 // "Approve and continue". Core is not asked to approve anything yet. Then real input again: the runner
-// gave activation back after step 03, and a press on an inactive window only activates it (WebKit never
+// gave activation back after step 04, and a press on an inactive window only activates it (WebKit never
 // sees it), so first a press on the inbox's title (inside the list, nothing to act on, no light dismiss
 // if it does arrive), then the click on the button.
 const [activate, click] = __NATIVE__;
@@ -14,7 +14,7 @@ const badge = probe.q(".mode-pulse-hit").getBoundingClientRect();
 const list = inbox().getBoundingClientRect();
 const target = button.getBoundingClientRect();
 const { id } = window.__m2a3;
-// Every pointer, mouse, click and focus event the real click produces, for step 05's report.
+// Every pointer, mouse, click and focus event the real click produces, for step 06's report.
 window.__events = [];
 const describe = (node) => node instanceof Element ? `${node.tagName.toLowerCase()}.${[...node.classList].join(".")}` : String(node?.nodeName ?? node);
 for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin", "focusout"]) {

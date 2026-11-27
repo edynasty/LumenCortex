@@ -2,7 +2,7 @@
 // A session whose workflow's only action is complete from the start but carries a human gate. Started
 // through the probe-only seam (as `lcx-go --workflow` seeds one), Core checks the gate before building
 // the first request and stops in waiting_gate: no model request is made (the runner's fake-model.log has
-// no line before step 04's approval).
+// no line before step 06's approval).
 // The gate states `equals: true` although that is the default: in Core v0.1.4 (and main b21049c) a human
 // gate without `equals` is satisfied at once, because Validate's JSON clone turns the missing key into
 // `"equals": null` (finding CORE-F-GATE-EQ, docs/desktop-2.0/module-2-agents/ACCEPTANCE.md).

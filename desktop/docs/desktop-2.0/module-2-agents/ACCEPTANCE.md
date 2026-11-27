@@ -33,7 +33,7 @@
 | 验收 | 本切片的结果 | 说明 |
 |---|---|---|
 | AC-V-07 状态六处一致 | 部分 PASS | 侧栏、全部会话列表、看板、首页（A2-2）、Focus Pulse、源代码管理的 Worktree 行用同一个 `sessionPhase`；探针核对了列表、看板、首页与活动栏徽标（`m2-a1/03`、`m2-a2/04`）。Inspector（A2-4）尚未实现，六处的完整核对随 A2-4 |
-| AC-A-05 看板随状态换列 | 部分 PASS | 运行中 → 已结束（步骤 05）在真实 Core 里换列。"等待放行"一列的实时换列 PENDING：要一个停在工作流闸门的会话，随 A2-3 的探针执行。卡片不可拖动：卡片是按钮，没有拖放处理 |
+| AC-A-05 看板随状态换列 | PASS（A2-3 补齐） | 运行中 → 已结束（步骤 05）在真实 Core 里换列。停在闸门的一列：`m2-a3/03` 闸门会话的卡片在"需要你"列、`data-phase="gate"`；收件箱确认并运行结束后，`m2-a3/07` 同一张卡片在"已结束"列（见 §5）。卡片不可拖动：卡片是按钮，没有拖放处理 |
 | AC-A-06 列表与看板同一组过滤 | PASS（自动化） | 两个视图读同一份过滤结果（`sessions-model.ts`）；探针步骤 08 在看板上过滤 |
 | AC-A-07 多选归档与撤销 | N/A | A2-1b |
 
@@ -93,3 +93,41 @@
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：在打包应用里用真实 `Tab` 从输入框进入首页各行、`↑↓` 移动、`↩` 打开；VoiceOver 读出一行（标题 · 状态 · 当前情况）；减少动态效果开启时分区出现没有变化（本来就没有动效）。`m2-a2` 只发送了真实鼠标点击，没有发送按键；键盘行为只有组件测试（jsdom）与夹具截图（Chromium）的证据。
 
 **独立审核**：PASS WITH FIXES（[reviews/m2-a2/REVIEW.md](../reviews/m2-a2/REVIEW.md)）；`M2-L05` VERIFIED，`M2-R2-F01` 已修复并由实现负责人复核为 VERIFIED，`M2-R2-O01`（归档的子会话无处可见，属 A2-1 的规则）随 A2-1 审核关闭。见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md) 模块 2。
+
+## 5. A2-3 收件箱
+
+### 5.1 设计要求的验收（DESIGN §5、§11）
+
+探针 `m2-a3`（7 步）在打包应用里对真实 Core 运行：会话以带人工闸门的工作流启动（只在探针构建里有的 `ProbeStartWithWorkflow`），Core 自己停在闸门；所有点击都是经窗口服务器的真实鼠标事件。
+
+| 要求 | 自动化 | 探针（打包应用，`m2-a3`） | 证据 |
+|---|---|---|---|
+| Core 停在人工闸门、不发模型请求 | — | PASS：步骤 02 Start 后会话 `waiting_gate`，工作流摘要只有一个待确认的人工闸门 `apply-0007`；整个运行只有 1 次模型请求，时间在步骤 06 的真实点击之后 | `report.json`；运行目录外的 `fake-model.log`（只有一行） |
+| 徽标是单独的按钮 | PASS（`ModeSwitch.test.tsx`：单选组之后、名称、`aria-expanded`；没有等待项时不出现） | PASS：步骤 04 IDE 在前，Agents 分段徽标"1"，按钮的名称"Agents，1 项待处理：1 个待审批。打开收件箱"，不在单选组内，覆盖徽标，徽标中心点上的元素就是它 | 快照 `04-ide-badge` |
+| 徽标打开收件箱，留在 IDE | PASS（`workspace-modes.spec.ts` @1440 / @560） | PASS：步骤 04→05 真实点击徽标（先一下激活窗口）；弹出层在徽标下 6px、在窗口内侧；`aria-expanded="true"`；IDE 分段仍是选中项 | 快照 `05-inbox-open` |
+| 行写出闸门，就地"确认并继续" | PASS（`PulseInbox.test.tsx`） | PASS：唯一一行的可访问名称"Echo apply the session tags migration · 等待确认 · Apply migration 0007_session_tags"，按钮名称"确认并继续：Apply migration 0007_session_tags" | 同上；夹具截图 `inbox-*` |
+| 确认由 Core 执行，并继续运行 | PASS（`workflow-gate.test.ts`、`PulseInbox.test.tsx`） | PASS：步骤 05→06 真实点击按钮；Core 的工作流摘要没有待确认的闸门，会话运行到 `completed`（假模型） | 快照 `06-inbox-approved` |
+| 行离开，徽标消失，焦点不掉出列表 | 部分（行淡出后离开的组件测试；焦点去向没有组件测试） | PASS：行离开，收件箱写"没有需要你处理的事项"，徽标与其按钮消失；焦点落在底部"在 Agents 中查看全部"。事件记录：点按钮时 WebKit 把焦点从行上移走（macOS 上按钮被点不获得焦点），`useKeepRowFocus` 先把焦点放回行，行离开后再移到底部入口 | 同上；`report.json` 步骤 06 的 `events` |
+| Escape 关闭，焦点交回 | PASS（`PulseInbox.test.tsx`） | PASS：步骤 07 Escape 关闭收件箱；徽标已消失，焦点落在当前模式的分段上 | — |
+| 各处一致 | PASS（`useNeedsYou` 与侧栏"需要你"组同一组会话） | PASS：步骤 03 看板卡片在"需要你"列（`gate`）；步骤 07 回到 Agents，看板同一张卡片在"已结束"列，侧栏没有"需要你"组，首页没有"需要你"分区 | 快照 `03-board-gate`、`07-agents-after` |
+| 窄窗 | PASS（`workspace-modes.spec.ts` @560；截图 `inbox-560-*`：弹出层贴窗口内侧，标题先截断，状态词与时间保留） | 未在 560 窗口执行 | 夹具截图 |
+| 标题行不变形 | PASS（`responsive.spec.ts`、`titlebar-drag.spec.ts`：每个控件 28 高、同一中线、保留拖动区；初版紧凑命中区违反中线规则，提交前已改正） | 回归批次 `m1-r3` 16 / 16 | — |
+
+### 5.2 Core 缺陷（本切片发现）：没有写 `equals` 的人工闸门不会停
+
+CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场景的闸门没写 `equals`，Core（`v0.1.4`）没有停，直接请求了模型并结束。场景改为写明 `"equals": true`（与默认含义相同），在 `v0.1.4` 上停在闸门。修复在 Core 分支 `fix/workflow-human-gate-equals`，未合入、未发版；Desktop 的钉住版本不变，应用里的行为仍取决于工作流是否写了 `equals`。
+
+### 5.3 运行记录
+
+探针包 `56f218c`（12:21Z，干净的工作树：A2-3 的代码已提交）。场景从 6 步增加到 7 步（看板一步）只改了场景脚本，与应用包无关。
+
+| 时间（UTC） | 场景 | 结果 | 记录 |
+|---|---|---|---|
+| 12:22–12:26 | `m2-a3`（6 步）、`smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a1`、`m2-a2` | PASS，全部 160 步 | 回归的 11 份报告见 [运行记录](../verification/runs/README.md)；6 步的 `m2-a3` 被下一行取代，未归档 |
+| 12:27 | `m2-a3`（7 步，加入看板） | PASS 7 / 7 | `2026-11-27T12-27-55Z-m2-a3`（5 张 WebKit 快照） |
+
+快照里弹出层背后的文字清晰透出：WebKit 快照不画 `backdrop-filter`（[UI_PROBE.md](../verification/UI_PROBE.md)），真实窗口里是模糊的底色。窗口截图仍因执行进程没有屏幕录制权限而失败。
+
+**MANUAL_UAT_REQUIRED（OWNER_CHECK）**：在打包应用里用键盘 `Tab` 到徽标、`↩` 打开收件箱、`↓` 移到行、`Tab` 到"确认并继续"、`Space` 确认；VoiceOver 读出徽标按钮的名称与"已展开"；减少动态效果开启时行直接离开、不淡出；在 560 宽窗口里打开收件箱。`m2-a3` 只发送了真实鼠标点击与一次合成的 `Escape`。
+
+**独立审核**：INDEPENDENT_REVIEW_PENDING。
