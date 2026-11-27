@@ -24,6 +24,11 @@ const inspector = (open) => () => { probe.key("Meta+i", document.body); return u
 const toIde = async () => { await probe.menu("mode-ide"); await until(() => front("ide"), "IDE in front"); };
 const toAgents = async () => { await probe.menu("mode-agents"); await until(() => front("agents"), "Agents in front"); };
 const select = (index) => () => { probe.click(tab(index)); return until(() => probe.tabs()[index]?.selected, `tab ${index}`); };
+// A thread tab comes back with its messages fetched from Core again (useSessionRuntimeState), a few
+// frames after the tab is selected. The switch counts as applied once they are drawn, so the sample one
+// frame later sees any entrance they replay (S5-IR-O01: sampled at the selection, it saw no messages).
+const drawn = () => probe.qa(".msg-user, .msg-assistant").some((el) => el.getClientRects().length > 0 && !el.closest(".is-away, [hidden]"));
+const selectThread = (index) => async () => { await select(index)(); await until(drawn, `tab ${index} messages drawn`); };
 
 // The first switch to the IDE also mounts it (ModeStack: the IDE side is null until it first comes to
 // the front), so it is measured on its own before any other; the switches after it are the ones a
@@ -36,7 +41,7 @@ for (let i = 0; i < 3; i += 1) {
   await measure("inspectorClose", inspector(false));
   await measure("inspectorOpen", inspector(true));
   // Tabs 1 and 2 are threads already drawn: going back to one replays nothing (§3.3, §6).
-  await measure("tabSwitch", select(i % 2 === 0 ? 1 : 2));
+  await measure("tabSwitch", selectThread(i % 2 === 0 ? 1 : 2));
   await measure("modeIde", toIde, 600);
   await measure("modeAgents", toAgents, 600);
 }
