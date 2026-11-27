@@ -30,14 +30,15 @@ func (a *App) ControlProgramDebug(c backend.ProgramDebugControl) (backend.Progra
 
 // ControlAndWaitProgramDebug resumes, steps or pauses and waits for the stop. The inspector uses
 // this one call, so the StopInfo (reason, frames, exception) and the async/timeout state come back
-// with the control result instead of being guessed by polling.
-func (a *App) ControlAndWaitProgramDebug(c backend.ProgramDebugControl, timeoutSec float64, async bool) (backend.ProgramDebugStop, error) {
+// with the control result instead of being guessed by polling. A stop action carries the caller's
+// terminate-or-detach choice, as StopProgramDebug does.
+func (a *App) ControlAndWaitProgramDebug(c backend.ProgramDebugControl, timeoutSec float64, async bool, terminateDebuggee bool) (backend.ProgramDebugStop, error) {
 	// The wait may legitimately run to Core's 30s cap; the inspection context must not cut it short.
 	ctx, cancel := a.controlContext()
 	defer cancel()
 	return a.backend.ProgramDebugControlWait(ctx, c, backend.ProgramDebugWait{
 		Timeout: secondsToDuration(timeoutSec), Async: async,
-	})
+	}, terminateDebuggee)
 }
 
 // StopProgramDebug stops the session and returns the cleanup Core ran (disconnect, detach or kill).

@@ -123,11 +123,21 @@ describe("ProgramDebugPanel", () => {
     expect(await screen.findByText(labels.programDebugNotGranted)).toBeTruthy();
   });
 
-  it("stops with the cleanup method Core ran", async () => {
+  it("offers terminate and detach on the same wait path, and forwards the choice", async () => {
     await stopped();
+    mocks.programDebugControlWait.mockResolvedValueOnce({
+      session: { ...session, state: "closed" },
+      stop: { reason: "detached", state: "closed", topFrames: [] },
+    });
+    await userEvent.click(screen.getByRole("button", { name: labels.programDebugDetach }));
+    await waitFor(() => expect(mocks.programDebugControlWait).toHaveBeenCalled());
+    const [control, , , terminateDebuggee] = mocks.programDebugControlWait.mock.calls.at(-1)!;
+    expect(control.action).toBe("stop");
+    expect(terminateDebuggee).toBe(false);
+    expect(await screen.findByText(/detached/)).toBeTruthy();
+
     await userEvent.click(screen.getByRole("button", { name: labels.programDebugStop }));
-    await waitFor(() => expect(mocks.programDebugStop).toHaveBeenCalledWith(expect.anything(), true));
-    expect(await screen.findByText(/disconnect/)).toBeTruthy();
+    await waitFor(() => expect(mocks.programDebugControlWait.mock.calls.at(-1)![3]).toBe(true));
   });
 
   it("renders a lost session with its error instead of an empty list", async () => {

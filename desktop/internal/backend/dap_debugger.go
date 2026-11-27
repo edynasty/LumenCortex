@@ -197,19 +197,26 @@ func (r *Runtime) ProgramDebugCommand(ctx context.Context, c ProgramDebugControl
 // the stop's reason and frames from one call. An async wait returns StopInfo.Reason "pending"; a wait
 // that expires returns "timeout" with the session still running; both are states the UI reports
 // instead of treating as errors.
-func (r *Runtime) ProgramDebugControlWait(ctx context.Context, c ProgramDebugControl, w ProgramDebugWait) (ProgramDebugStop, error) {
+//
+// A stop action is the same choice StopProgramDebug offers: with terminateDebuggee the adapter ends
+// the debugged program and the stop's reason is "terminated"; without it the session detaches, the
+// program keeps running and the reason is "detached". Core runs one disconnect either way, so the
+// caller's choice — not a default — decides which of the two happened.
+func (r *Runtime) ProgramDebugControlWait(ctx context.Context, c ProgramDebugControl, w ProgramDebugWait, terminateDebuggee bool) (ProgramDebugStop, error) {
 	e, err := r.currentEngine()
 	if err != nil {
 		return ProgramDebugStop{}, err
 	}
 	if strings.TrimSpace(c.Action) == "stop" {
-		// A stop is a disconnect. Its cleanup method is reported through ProgramDebugStop, which
-		// returns the same snapshot Core produced.
-		session, _, err := e.DebugDisconnect(ctx, c, true)
+		session, _, err := e.DebugDisconnect(ctx, c, terminateDebuggee)
 		if err != nil {
 			return ProgramDebugStop{}, err
 		}
-		return ProgramDebugStop{Session: session, Stop: lcx.DebugStopInfo{Reason: "terminated", State: session.State, StopEpoch: session.StopEpoch}}, nil
+		reason := "detached"
+		if terminateDebuggee {
+			reason = "terminated"
+		}
+		return ProgramDebugStop{Session: session, Stop: lcx.DebugStopInfo{Reason: reason, State: session.State, StopEpoch: session.StopEpoch}}, nil
 	}
 	session, stop, err := e.DebugControlAndWait(ctx, c, w)
 	if err != nil {

@@ -11,8 +11,8 @@ import "./program-debug.css";
 // ProgramDebugPanel is the host's direct debugger: adapters with their discovery status, the
 // session grant, a launch/attach form, verified breakpoints, adapter exception filters, control
 // calls that wait for the stop (showing its reason, frames and exception), bounded stack/scopes/
-// variables with stale-reference refresh, evaluation with the distinct not-granted refusal, and a
-// stop that reports the cleanup Core ran.
+// variables with stale-reference refresh, evaluation with the distinct not-granted refusal, and the
+// stop choice Core offers: terminate the debugged program, or detach and leave it running.
 export function ProgramDebugPanel({ sessionId, labels }: { sessionId: string; labels: AppCopy }) {
   const [state, setState] = useState<ProgramDebugState>();
   const [selected, setSelected] = useState("");
@@ -37,7 +37,6 @@ export function ProgramDebugPanel({ sessionId, labels }: { sessionId: string; la
   const [stale, setStale] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [stop, setStop] = useState<ProgramDebugStop>();
-  const [cleanup, setCleanup] = useState("");
   const [waitSeconds, setWaitSeconds] = useState(10);
   const [asyncWait, setAsyncWait] = useState(false);
   const [filters, setFilters] = useState<string[]>([]);
@@ -107,11 +106,11 @@ export function ProgramDebugPanel({ sessionId, labels }: { sessionId: string; la
       if (kind === "variables") setVariables(result.variables ?? []);
     } catch (cause) { if (mounted.current && version === inspection.current) setError(String(cause)); }
   };
-  const command = (action: string) => {
+  const command = (action: string, terminateDebuggee = false) => {
     if (!control) return;
-    inspection.current++; setThreads([]); setFrames([]); setScopes([]); setVariables([]); setFrame(undefined); setValue(""); setCleanup(""); setNotGranted(false);
+    inspection.current++; setThreads([]); setFrames([]); setScopes([]); setVariables([]); setFrame(undefined); setValue(""); setNotGranted(false);
     void act(async () => {
-      const result = await bridge.programDebugControlWait({ ...control, action }, waitSeconds, asyncWait);
+      const result = await bridge.programDebugControlWait({ ...control, action }, waitSeconds, asyncWait, terminateDebuggee);
       if (mounted.current) { setStop(result); setSelected(result.session.id); }
     });
   };
@@ -165,11 +164,10 @@ export function ProgramDebugPanel({ sessionId, labels }: { sessionId: string; la
           <Button size="sm" disabled={busy || !owned || current.state !== "running"} onClick={() => command("pause")}>{labels.agentDebugPause}</Button>
           {([["step_over", labels.programDebugStepOver], ["step_into", labels.programDebugStepInto], ["step_out", labels.programDebugStepOut]] as const).map(([action, text]) => <Button key={action} size="sm" disabled={busy || !owned || !paused} onClick={() => command(action)}>{text}</Button>)}
           <Button size="sm" disabled={busy} onClick={() => void act(() => bridge.programDebugTakeover(control, owned ? "agent" : "human"))}>{owned ? labels.programDebugHandback : labels.programDebugTakeover}</Button>
-          <Button size="sm" disabled={busy} onClick={() => void act(async () => {
-            const result = await bridge.programDebugStop(control, true);
-            if (mounted.current) { setCleanup(result.cleanup); setStop({ session: result.session, stop: { reason: "terminated", state: result.session.state, topFrames: [] } }); }
-          })}>{labels.programDebugStop}</Button>
+          <Button size="sm" disabled={busy} onClick={() => command("stop", true)}>{labels.programDebugStop}</Button>
+          <Button size="sm" disabled={busy} onClick={() => command("stop", false)}>{labels.programDebugDetach}</Button>
         </div>
+        <p className="tp-pane-muted">{labels.programDebugStopHint}</p>
         <div className="ri-filters">
           <label>{labels.programDebugWait}<input type="number" min={0} max={30} value={waitSeconds} onChange={e => setWaitSeconds(Math.max(0, Math.min(30, e.target.valueAsNumber || 0)))} /></label>
           <label className="pd-check"><input type="checkbox" checked={asyncWait} onChange={e => setAsyncWait(e.target.checked)} />{labels.programDebugAsync}</label>
@@ -178,7 +176,6 @@ export function ProgramDebugPanel({ sessionId, labels }: { sessionId: string; la
           <h4>{labels.programDebugStopInfo}: <code>{stop.stop.reason}</code> {stop.stop.state ? `· ${stop.stop.state}` : ""}</h4>
           {!!stop.stop.topFrames?.length && <ul>{stop.stop.topFrames.map(item => <li key={item.id}><strong>{item.name}</strong> <code>{item.path ?? ""}:{item.line}</code></li>)}</ul>}
           {stop.stop.exception && <p>{labels.programDebugException}: <code>{stop.stop.exception.id || stop.stop.exception.description || stop.stop.exception.message || ""}</code></p>}
-          {cleanup && <p>{labels.programDebugCleanup}: <code>{cleanup}</code></p>}
         </div>}
         <form className="ri-filters" onSubmit={e => { e.preventDefault(); void act(async () => {
           const result = await bridge.programDebugBreakpoints(control, source, [{ line, condition }]);

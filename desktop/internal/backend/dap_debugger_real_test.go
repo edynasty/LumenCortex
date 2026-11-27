@@ -104,7 +104,7 @@ func TestProgramDebuggerRealLLDB(t *testing.T) {
 	}
 
 	// Exception filters: a filter the adapter does not advertise is refused instead of accepted.
-	configured, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: snapshot.ID, Epoch: snapshot.Epoch, Action: "configure"}, ProgramDebugWait{Timeout: 20 * time.Second})
+	configured, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: snapshot.ID, Epoch: snapshot.Epoch, Action: "configure"}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestProgramDebuggerRealLLDB(t *testing.T) {
 	}
 
 	// A step mints a new stop; the old scope reference is stale and must not read as "no variables".
-	stepped, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: control.DebugID, Epoch: control.Epoch, Action: "step_over", ThreadID: control.ThreadID}, ProgramDebugWait{Timeout: 20 * time.Second})
+	stepped, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: control.DebugID, Epoch: control.Epoch, Action: "step_over", ThreadID: control.ThreadID}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestProgramDebuggerEvaluateWithoutGrant(t *testing.T) {
 	if _, err = r.ProgramDebugBreakpoints(ctx, control, source, []ProgramDebugBreakpoint{{Line: 3}}); err != nil {
 		t.Fatal(err)
 	}
-	configured, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: snapshot.ID, Epoch: snapshot.Epoch, Action: "configure"}, ProgramDebugWait{Timeout: 20 * time.Second})
+	configured, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: snapshot.ID, Epoch: snapshot.Epoch, Action: "configure"}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,4 +333,84 @@ func TestProgramDebuggerEvaluateWithoutGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("NOT_GRANTED: read=%q refused=%v", read.Value, refused.NotGranted)
+}
+
+// TestProgramDebuggerStopInTheWaitPathCanDetach drives HB-01: a stop sent through the
+// control-and-wait path must offer the same terminate-or-detach choice as StopProgramDebug. The
+// observable difference is the debuggee's life: a program stopped at a breakpoint and then detached
+// runs on and writes its marker file, where a terminated one never does.
+func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler for the debuggee")
+	}
+	r, sessionID := openDebugRuntime(t)
+	ctx := context.Background()
+	state, err := r.ProgramDebugState(ctx, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available := false
+	for _, adapter := range state.Adapters {
+		if adapter.ID == "lldb" && adapter.Available {
+			available = true
+		}
+	}
+	if !available {
+		t.Skip("no available lldb preset on this host")
+	}
+	if err = r.ProgramDebugGrant(ctx, sessionID, ProgramDebugGrant{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	workspace := r.WorkspacePath()
+	source := filepath.Join(workspace, "alive.c")
+	if err = os.WriteFile(source, []byte("#include <unistd.h>\n#include <stdio.h>\nint main(void) {\n  int x = 1;\n  sleep(3);\n  FILE *f = fopen(\"alive.txt\", \"w\");\n  fputs(\"alive\\n\", f);\n  fclose(f);\n  return x - 1;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.CommandContext(ctx, "cc", "-g", "-O0", "alive.c", "-o", "alive")
+	build.Dir = workspace
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v %s", err, out)
+	}
+	snapshot, err := r.ProgramDebugStart(ctx, ProgramDebugStart{SessionID: sessionID, AdapterID: "lldb", Program: filepath.Join(workspace, "alive")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := ProgramDebugControl{SessionID: sessionID, DebugID: snapshot.ID, Epoch: snapshot.Epoch}
+	if _, err = r.ProgramDebugBreakpoints(ctx, control, source, []ProgramDebugBreakpoint{{Line: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	configured, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: snapshot.ID, Epoch: snapshot.Epoch, Action: "configure"}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configured.Stop.Reason != "breakpoint" {
+		t.Fatalf("configure stop = %+v", configured.Stop)
+	}
+	// Let it run past the breakpoint, then stop the session without terminating the program.
+	running := ProgramDebugControl{SessionID: sessionID, DebugID: configured.Session.ID, Epoch: configured.Session.Epoch, Action: "continue", ThreadID: configured.Stop.ThreadID}
+	if _, err = r.ProgramDebugControlWait(ctx, running, ProgramDebugWait{Timeout: 20 * time.Second, Async: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	detached, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: configured.Session.ID, Epoch: configured.Session.Epoch, Action: "stop"}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detached.Stop.Reason != "detached" {
+		t.Fatalf("a detaching stop reported %q", detached.Stop.Reason)
+	}
+	if detached.Session.State != "closed" {
+		t.Fatalf("stop left the session %q", detached.Session.State)
+	}
+	marker := filepath.Join(workspace, "alive.txt")
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the detached debuggee never wrote its marker: the stop through the wait path terminated it (stop=%+v)", detached.Stop)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("DETACHED: stop=%+v", detached.Stop)
 }

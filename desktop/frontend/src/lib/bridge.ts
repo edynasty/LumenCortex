@@ -110,7 +110,7 @@ export type AppAPI = {
   AttachProgramDebug(control: ProgramDebugControl): Promise<ProgramDebugSession>;
   ControlProgramDebug(control: ProgramDebugControl): Promise<ProgramDebugSession>;
   TakeoverProgramDebug(control: ProgramDebugControl, owner: string): Promise<ProgramDebugSession>;
-  ControlAndWaitProgramDebug(control: ProgramDebugControl, timeoutSec: number, async: boolean): Promise<ProgramDebugStop>;
+  ControlAndWaitProgramDebug(control: ProgramDebugControl, timeoutSec: number, async: boolean, terminateDebuggee: boolean): Promise<ProgramDebugStop>;
   StopProgramDebug(control: ProgramDebugControl, terminateDebuggee: boolean): Promise<ProgramDebugStopResult>;
   SetProgramBreakpoints(control: ProgramDebugControl, path: string, points: ProgramBreakpoint[]): Promise<ProgramDebugBreakpointResult>;
   SetProgramExceptionBreakpoints(control: ProgramDebugControl, filters: string[]): Promise<ProgramDebugExceptionResult>;
@@ -323,8 +323,11 @@ export const bridge = {
   programDebugControl: (control: ProgramDebugControl) => api().ControlProgramDebug(control),
   programDebugTakeover: (control: ProgramDebugControl, owner: string) => api().TakeoverProgramDebug(control, owner),
   // Continue/step/pause waits for the stop and returns its StopInfo; async returns reason "pending",
-  // an expired wait returns "timeout" with the target still running.
-  programDebugControlWait: (control: ProgramDebugControl, timeoutSec: number, async: boolean) => api().ControlAndWaitProgramDebug(control, timeoutSec, async),
+  // an expired wait returns "timeout" with the target still running. A stop action needs the caller's
+  // choice: terminateDebuggee true ends the program (reason "terminated"), false detaches and leaves it
+  // running (reason "detached").
+  programDebugControlWait: (control: ProgramDebugControl, timeoutSec: number, async: boolean, terminateDebuggee: boolean) =>
+    api().ControlAndWaitProgramDebug(control, timeoutSec, async, terminateDebuggee),
   programDebugStop: (control: ProgramDebugControl, terminateDebuggee: boolean) => api().StopProgramDebug(control, terminateDebuggee),
   programDebugBreakpoints: (control: ProgramDebugControl, path: string, points: ProgramBreakpoint[]) => api().SetProgramBreakpoints(control, path, points),
   programDebugExceptionFilters: (control: ProgramDebugControl, filters: string[]) => api().SetProgramExceptionBreakpoints(control, filters),
