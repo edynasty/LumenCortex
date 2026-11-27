@@ -65,14 +65,22 @@ describe("round trip", () => {
     expect(deserialize(JSON.stringify(older))).toBeNull();
   });
 
-  it("keeps the inspector pin, reads a state saved before it as following the tab in front, and rejects a broken one", () => {
+  it("keeps the inspector pin, reads a state saved before it as following the tab in front, and drops a malformed one alone", () => {
     const state = apply(sample(), { type: "inspectorPin", sessionId: "s1" });
     expect(deserialize(serialize(state))?.agents.inspectorPin).toBe("s1");
     const older = JSON.parse(serialize(state)) as { agents: Record<string, unknown> };
     delete older.agents.inspectorPin;
     expect(deserialize(JSON.stringify(older))?.agents.inspectorPin).toBe("");
+    // A malformed pin is only a pin that cannot be understood: it reads as following the tab in front,
+    // and the user's tabs, mode and IDE editors are not thrown away with it.
     older.agents.inspectorPin = 7;
-    expect(deserialize(JSON.stringify(older))).toBeNull();
+    const restored = deserialize(JSON.stringify(older));
+    expect(restored?.agents.inspectorPin).toBe("");
+    // B was pinned as a tab in the sample, so it sits before A: home, pinned, unpinned.
+    expect(keys(restored)).toEqual(["", "b", "a"]);
+    expect(restored?.mode).toBe("ide");
+    older.agents.inspectorPin = null;
+    expect(deserialize(JSON.stringify(older))?.agents.inspectorPin).toBe("");
   });
 
   it("keeps the cursor on the same position when history is windowed", () => {

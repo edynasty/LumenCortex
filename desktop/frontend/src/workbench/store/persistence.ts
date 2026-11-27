@@ -123,18 +123,21 @@ function parseId(value: unknown): string | null {
 
 function parseAgents(value: Record<string, unknown>): AgentsState | null {
   // A state saved before the inspector could be pinned (version 1, early version 2) has no pin: it follows the tab in front.
-  const { tabs, activeTabId, mru, closed, nextId, inspectorPin = "" } = value;
+  const { tabs, activeTabId, mru, closed, nextId, inspectorPin } = value;
   if (!Array.isArray(tabs) || typeof activeTabId !== "string" || !Array.isArray(mru) || !Array.isArray(closed)) {
     return null;
   }
   if (typeof nextId !== "number" || !Number.isInteger(nextId)) return null;
-  if (typeof inspectorPin !== "string") return null;
+  // A pin is only a preference about which session the inspector names: a value that cannot be read
+  // is dropped on its own (the inspector follows the tab in front) rather than discarding the user's
+  // tabs, their closed history and the IDE with it.
+  const pin = typeof inspectorPin === "string" ? inspectorPin : "";
 
   const parsedTabs = parseList(tabs, parseTab);
   const parsedMru = parseList(mru, parseId);
   const parsedClosed = parseList(closed, parseClosed);
   if (!parsedTabs || !parsedMru || !parsedClosed) return null;
-  return { tabs: parsedTabs, activeTabId, mru: parsedMru, closed: parsedClosed, nextId, inspectorPin };
+  return { tabs: parsedTabs, activeTabId, mru: parsedMru, closed: parsedClosed, nextId, inspectorPin: pin };
 }
 
 function parseIde(value: Record<string, unknown>): IdeState | null {
