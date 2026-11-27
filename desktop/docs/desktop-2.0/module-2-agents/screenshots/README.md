@@ -41,7 +41,7 @@
 
 ## Inspector 主体与钉住（A2-4）
 
-生成：`cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/inspector-pin-screens.lab.ts`。环境与夹具同上；中文界面，Inspector 在"运行"分页。夹具里 A = "Provider settings refactor"（有一个子 Agent），B = "Provider settings in tasks"。真实 Core 上的同一流程（含命令在 A 的工作树里执行、重启后保留）见打包应用探针 `m2-a4`（[../ACCEPTANCE.md](../ACCEPTANCE.md) §6）。
+生成：`cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/inspector-pin-screens.lab.ts`。环境与夹具同上；中文界面，Inspector 在"运行"分页。夹具里 A = "Provider settings refactor"（有一个子 Agent），B = "Provider settings in tasks"。真实 Core 上的同一流程（含命令在 A 的工作树里执行、重启后保留）见打包应用探针 `m2-a4`（[../ACCEPTANCE.md](../ACCEPTANCE.md) §6）。A2-6 之后重新生成（代码 `b339da1`）：标题区分页的间距随窗格收缩（`M2-L09`），子 Agent 树用共用的图标与词（`M2-L08`）。
 
 | 文件 | 宽 × 高 | 主题 | 状态 |
 |---|---|---|---|
@@ -59,3 +59,14 @@
 | `delivery-1440-light-en.png` | 1440 × 900 | 浅 | 同上，英文：Met / Not met、"Running: conclusions may change"；最长的标签"Can apply to main workspace"不截断 |
 | `delivery-768-light.png` | 768 × 900 | 浅 | 布局与 1440 相同（清单容器仍宽于 559px 的断点）：每行一行，来源在右；文件列表与差异并排，路径从左截断 |
 | `delivery-560-dark.png` | 560 × 900 | 深 | 标签、结论、来源各一行；清单最多占视图高度的 40%，其余在清单内部滚动（截图停在第四行），文件列表与差异不被挤掉 |
+
+## 会话页状态（A2-6）
+
+生成：`cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/session-status-screens.lab.ts`。环境与夹具同上；生成时的代码 `b339da1`。"Provider settings in tasks"有 5 个执行任务（等待确认、失败、提议、运行中、运行结束），Inspector 在"运行"分页、滚到子 Agent 树；"Session tags migration"停在人工闸门。点开会话后行仍有焦点，所以侧栏选中行显示"…"（`M2-L11` 修复后时间不再从按钮旁露出）。真实 Core 上的标题与 Inspector 见打包应用探针 `m2-a6`（[../ACCEPTANCE.md](../ACCEPTANCE.md) §8）；执行任务与子会话需要模型提出委派，没有在打包应用里构造。
+
+| 文件 | 宽 × 高 | 主题 | 状态 |
+|---|---|---|---|
+| `session-status-tasks-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 任务卡片按"需要你"在前：等待确认（手形图标、"等待确认"为闸门色）、失败（叉、`--bad`）在上，提议（空心圆）、运行中（活动环）、运行结束（中性）在下；Inspector 子 Agent 树同样的图标与词 |
+| `session-status-tasks-1440-light-en.png` | 1440 × 900 | 浅 | 同上，英文："Waiting for approval""Failed""Active""Turn ended"；Inspector 五个分页标签完整，权限选择器"Workspace"完整、说明在后截断 |
+| `session-status-tasks-560-dark.png` | 560 × 900 | 深 | 窄窗口，Inspector 不打开；卡片的标题换行，状态词保留 |
+| `session-status-gate-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 标题下的状态标签：中性底色里的手形图标与"等待确认"（只有文字着色），其后"未结案"；闸门卡片的按钮"确认并继续"，与收件箱同词 |

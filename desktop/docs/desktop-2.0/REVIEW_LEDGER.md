@@ -156,7 +156,11 @@ F01、F02、O01、O03 均已复核。
 | M2-L04 | 未定 | `m1-s4/08`：`e5fe078` 包上 4 次中 2 次，步骤 07 的真实拖动之后侧栏没有变宽约 80（0、267，应约 344）；`b565bd6` 包上 6 / 6 通过。A2-1 没有改 `ResizeHandle` 与侧栏布局 | 未定因，**OPEN**。`b8e8ddb` 让步骤 07–08 记下并报告拖动柄收到的指针事件，下次失败可区分"事件没到"与"应用没跟上" |
 | M2-L05 | P2 | 侧栏分组（`buildSidebarGroups`）一律跳过子会话；Focus Pulse 与活动栏数字取自侧栏"需要你"组，停在闸门或失败的子智能体因此在侧栏与 Pulse 中都不出现，而全部会话的"需要你"文件夹列出它（`a9a5a59` 起），两处数字不同。A2-2 实现首页时发现 | `7b44e3a`（侧栏改用 `listedAtTop`，带"在 <父会话>"；新测试对 `5665869` 的实现为红，详见 [module-2-agents/ACCEPTANCE.md](module-2-agents/ACCEPTANCE.md) §4.2） |
 | M2-L06 | P3 | 从未运行的会话（Core 状态 `created`）在对话页标题下与 Inspector 任务分页显示"可以审阅"。Core 的 `ReadyForReview` 是"未结案、没有剩余义务、没有被接受的证据"，在第一次运行之前也成立（空成立）；Desktop 原样显示，于是建议审阅一个没人做过的任务。A2-4 探针 `m2-a4/03` 的快照里看到。Desktop 只在展示上收紧：`reviewReady` 对 `created` 不说"可以审阅"，其余状态照 Core 的值；Core 的值不变 | `2ae0207`（`TaskStatePanel.test.tsx` 新测试对改前的规则为红、改后为绿；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §9.4）。**VERIFIED**：`M2A4IndependentReview` 复核（Inspector 一处换回旧规则 1 failed / 6 passed，复原后绿）；对话页一处原先没有测试，由 `M2A4-IR-F02` 补上 |
-| M2-L07 | P3 | Playwright"a switch asks nothing of Core"在满载的全量运行中失败一次（213 / 214）：测试桩载入后 400 ms 发出的运行事件引起的读取、IDE 第一次出现时的读取，落在固定 300 ms 等待之后的"来回切换"计数里。应用行为没有变；A2-5 全量回归时发现 | `4482b49`（桩在事件发出后设 `__lcxEventsDelivered`，测试先等它，每次计数收集到连续两个 250 ms 窗口无调用为止，断言不放松）。红：桩的事件延到 1500–2100 ms 时原测试失败；绿：1500–2700 ms 通过、8 并发 24 / 24；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §10.5。待独立复核 |
+| M2-L07 | P3 | Playwright"a switch asks nothing of Core"在满载的全量运行中失败一次（213 / 214）：测试桩载入后 400 ms 发出的运行事件引起的读取、IDE 第一次出现时的读取，落在固定 300 ms 等待之后的"来回切换"计数里。应用行为没有变；A2-5 全量回归时发现 | `4482b49`（桩在事件发出后设 `__lcxEventsDelivered`，测试先等它，每次计数收集到连续两个 250 ms 窗口无调用为止，断言不放松）。红：桩的事件延到 1500–2100 ms 时原测试失败；绿：1500–2700 ms 通过、8 并发 24 / 24；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §10.5。**VERIFIED**：`M2A5IndependentReview` 在最终树上把桩的事件延后，确认测试等待事件投递、断言没有放松（[reviews/m2-a5/REVIEW.md](reviews/m2-a5/REVIEW.md) §5） |
+| M2-L08 | P2 | Inspector 子 Agent 树只认运行中、运行结束、中断三种状态，其余原样显示 Core 的字符串：停在闸门的子会话写着 `waiting_gate`，失败、待启动、在别处运行同样。A2-6 统一状态词汇时发现 | `2447176`（改用 `phaseLabel` 与 `PHASE_HINT`）。红：新测试放在 `2ea2d8a` 的组件上 1 failed / 4 passed（渲染出 `waiting_gate`）；绿：5 / 5。详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §11.4。待独立复核 |
+| M2-L09 | P2 | 英文界面里 Inspector 标题区的五个分页标签全部被截断。标题行 R3（`a97bda4`）给 `.toolbar-spacer` 的 96px 拖动保留宽度也作用于 Inspector 标题区里的同名占位。A2-6 截原型图时发现 | `e1fd637`（保留宽度只给标题行；Inspector 标题区去掉占位，分页内边距随窗格收缩）。红：把三个文件换回 `e1fd637^`，`inspector-pin.spec.ts`"at its narrowest"失败，五个英文分页全部 `clipped`；绿：该文件 3 / 3；打包应用 `m2-a6/05` 在 280 宽量得 35 / 35 / 54 / 51 / 30 px、无截断。待独立复核 |
+| M2-L10 | P3 | 选择器触发器的值与说明在同一行、空间不够时让出的是值：英文运行分页的权限显示"W.. Edit project files …"。Desktop 2.0 之前就有，中文因说明短而不显露。A2-6 截原型图时发现 | `ff3a555`（说明先让，值最后截）。红：`inspector-pin.spec.ts` 新测试修复前失败（值被截、说明完整），修复后通过；打包应用 `m2-a6/04–05` 在 320 与 280 宽值完整。待独立复核 |
+| M2-L11 | P3 | 侧栏行有键盘焦点时 `:focus-within` 显示"…"按钮，而时间只在 `:hover` 与菜单打开时隐藏，两者叠画：按钮左侧露出时间的首位数字。`0dd0bd7`（2026-10-18）起就有；WKWebView 的鼠标点击不聚焦行，所以只有键盘用户遇到。A2-6 的闸门原型图里看到（Chromium 点击会聚焦按钮） | `b339da1`（时间在显示按钮的同三种条件下隐藏）。红：`app.spec.ts` 新测试修复前 `visibility` 为 `visible`；绿：通过。待独立复核 |
 
 ### 独立审核
 
@@ -211,6 +215,21 @@ A2-4（`bb868e7`、`2ae0207`、`8c1b50f`，含 `M2-L06`）：**PASS WITH FIXES**
 | M2A4-IR-O05 | P3 | Inspector 关闭时仍在钉住会话的子 Agent 事件后读取 | — | 次数与前台对话相同；成为瓶颈时按打开状态门控 | 观察 |
 | M2A4-IR-O06 | P3 | `PulseInbox.test.tsx` 在全量并行时偶发失败一次，单独与第二次全量都通过 | — | 与 `M2-L07` 同类的负载偶发，机制未定；再出现时由 A2-3 负责人查焦点归还的时序 | 观察 |
 | M2A4-IR-O07、O08 | — | 测试数 886 / 887 的差别、文案与设计一致 | — | 不是缺陷 | 已处理 |
+
+A2-5（`1b0ea05`、`efd49af`、`4482b49`、`37a763d`，含 `M2-L07`）：**PASS WITH FIXES**，审核者 `M2A5IndependentReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 A2-5 实现），报告 [reviews/m2-a5/REVIEW.md](reviews/m2-a5/REVIEW.md)；审核分支 `review/desktop-2.0-m2-a5`（起于 `37a763d`）的 `32c2a74`、`a4d46fe`、`0cb36b3` 已 cherry-pick 为本分支 `f4a3892`、`e601c7e`、`fe050b2`。审核者读了 `m2-a5` 的报告与快照，没有另跑打包应用。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
+|---|---|---|---|---|---|
+| M2A5-IR-F01 | P2 | 借来的工作树（Core `role: borrower`）的"修改都已提交"写成未知"工作树目录不存在"，DESIGN §7.1 要求不适用"由所属会话交付"。Core 对 borrower 在 stat 之前就返回（`runtime/worktree_safety.go`，`v0.1.4` 第 229–231 行，实现负责人核对），`exists` 恒为 false，borrower 分支走不到 | `M2A5IndependentReview` | `32c2a74` → `f4a3892`（borrower 判断移到 `exists` 之前） | **VERIFIED**：实现负责人把 `delivery-model.ts` 换回 `f4a3892^` 的版本，新测试 1 failed / 13 skipped，复原后 14 / 14 |
+| M2A5-IR-F02 | P3 | 检查一行在读取中与读取失败时的来源写"不在 Git 中，结果不会被接受"——那是 Core 回答之后才有的结论，读取失败时一行里说了两件互相矛盾的事 | `M2A5IndependentReview` | `a4d46fe` → `e601c7e`（默认来源"Core 检查结果"） | **VERIFIED**：同法换回 `e601c7e^`，新测试 1 failed（期望"Core check results"，实际带"not in git"），复原后 14 / 14 |
+| M2A5-IR-F03 | P3 | 由审核者的 `O02` 升级（设计负责人裁决）：Core 的 `WorktreeHandoffPlan` 不看角色（`v0.1.4` `runtime/worktree_handoff.go:40` 起），`ApplySessionWorktree` 对 borrower 返回 `ErrWorktreeBorrowed`（同文件第 140 行），界面因此对借来的工作树写"N 个提交可以应用"、给出可用但必然失败的按钮，与上一行的"属于另一个会话"矛盾。Desktop 不需要 Core 改动就能说对：借用者的交接一行不适用、没有按钮（DESIGN §7.1 已改） | `M2A5IndependentReview`（发现者） | 进行中（审核分支） | **OPEN** |
+| M2A5-IR-O01 | P3 | DESIGN §7.1 / §7.2 写"主检出"，界面与验收记录写"主工作区" | 设计负责人裁决 | 改文档：DESIGN 两处改为"主工作区"，界面不变 | 已处理 |
+| M2A5-IR-O02 | P3（Core 侧） | 同 `F03` 的 Core 一面：计划不看角色 | — | Desktop 一面由 `F03` 处理；Core 一面记入 `TODO.md`（Core 的计划对 borrower 给出 `blockedReason`），不阻塞 | DEFER（Core） |
+| M2A5-IR-O03 | P3 | 一次打开变更视图读两次 `WorktreeConflicts`（变更视图与清单各一次），两份快照可能短暂不一致 | — | 每行仍只来自一份 Core 回报；合并读取要改变更视图的结构，收益小 | 观察，DEFER（触发：冲突读取成为可测的开销，或两处出现可见的不一致） |
+| M2A5-IR-O04 | P3 | 点一次清单的刷新发出两轮读取（`refresh` 的计数与 `onRefreshView` 引起的 `revision` 各一轮），第一轮的回复多半被丢弃 | — | 结论正确，只是浪费一轮本地调用；V1 R1 T1 E4 = 29 分（低） | 观察，DEFER（触发：下一次改清单的读取时机） |
+| M2A5-IR-O05 | P3 | 应用失败的提示在之后一次成功的读取后仍在 | 设计负责人裁决 | 保留：提示说的是上一次"应用"的结果，读取不改变那次应用失败的事实；下一次应用时清除。DESIGN §7.2 写明 | 已裁决 |
+| M2A5-IR-O06 | — | 确认框打开时换会话会应用新会话的提交 | — | 今天走不到（模态层与命令门控挡住换会话的路径）；改模态规则时给 `HandoffApplyButton` 加 `key={sessionId}` | 观察 |
+| M2A5-IR-O07、O08 | — | `checkState` 提取后 satisfied 无 deciding 的文字变化不可观察；记录与实现一致 | — | 不是缺陷 | 已处理 |
 
 ## 模块 3
 

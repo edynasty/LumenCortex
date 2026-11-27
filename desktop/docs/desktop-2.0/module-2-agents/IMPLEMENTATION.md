@@ -27,6 +27,15 @@
 | `4482b49` | — | `M2-L07`：模式切换不调用 Core 的测试在满载时偶发失败（§10.5） |
 | `cd522d8`、`b2458f7`、`1ffa515` | A2-4 审核 | 独立审核者的补测 `M2A4-IR-F02`（对话页的"可以审阅"规则）、修复 `M2A4-IR-F01`（读不了的钉住只丢掉这一项，不再作废整份已存状态）、审核报告（[reviews/m2-a4/REVIEW.md](../reviews/m2-a4/REVIEW.md)），从 `review/desktop-2.0-m2-a4` cherry-pick |
 | 本文 §10 所在的文档提交 | A2-5 | 本文 §10、验收 §7、设计 §7 定稿、决策 `RC-NEW-04` 对齐、验收与追踪矩阵、审核台账、截图、运行记录 |
+| `054f23d`、`709ede8`、`dbef978`、`82072aa`、`c3ee663`、`2ea2d8a` | A2-3 审核 | 独立审核者的四项修复从 `review/desktop-2.0-m2-a3` cherry-pick 与审核关闭（见 [审核台账](../REVIEW_LEDGER.md)） |
+| `e1fd637` | A2-6 | `M2-L09`：Inspector 标题区的分页在英文下不再被截断（§11.4） |
+| `ff3a555` | A2-6 | `M2-L10`：选择器先让出说明、值保持完整（§11.4） |
+| `2447176` | A2-6 | 会话页的状态词汇：`PhaseMark`、`PHASE_HINT`、`ThreadIntro`、任务卡片排序与图标、子 Agent 树（含 `M2-L08`）、原型截图脚本（§11） |
+| `f4a3892`、`e601c7e`、`fe050b2` | A2-5 审核 | 独立审核者的修复 `M2A5-IR-F01`（借来的工作树不是"目录不存在"）、`M2A5-IR-F02`（检查一行在 Core 回答之前的来源）、审核报告（[reviews/m2-a5/REVIEW.md](../reviews/m2-a5/REVIEW.md)），从 `review/desktop-2.0-m2-a5` cherry-pick |
+| `f357216` | A2-6 | 闸门卡片与收件箱同一个按钮文案；中文"未结案"（§11.2） |
+| `bb8fc2c` | A2-6 | 探针场景 `m2-a6`（5 步） |
+| `b339da1` | A2-6 | `M2-L11`：有键盘焦点的侧栏行把时间藏在"…"按钮下（§11.4） |
+| 本文 §11 所在的文档提交 | A2-6 | 本文 §11、验收 §8 与 §7 的审核状态、设计 §6 / §7 / §11 / §13、审核台账（`M2-L07`–`L11`、A2-5 审核）、追踪矩阵、路线图、截图、运行记录 |
 
 ## 2. A2-1 变更文件
 
@@ -300,3 +309,53 @@ A2-5 新增的测试：`delivery-model.test.ts` 14 项（12 项实现自带，�
 | 修复 | `visual-main.tsx` 在事件发出后设 `window.__lcxEventsDelivered`；测试先等它，再在每次计数时一直收集，直到连续两个 250 ms 窗口没有新调用。等得更久只会多收到调用，断言（切换期间为空、终端变高只有一次 `TerminalResize`）因此不放松 |
 | 红 / 绿 | 把桩的 400 ms 拉长到 1500 / 1800 / 2100 ms，原测试失败，多出的正是这批读取；修复后 1500 / 1800 / 2100 / 2700 ms 都通过，8 个并发重复 24 次 24 / 24 |
 | 提交 | `4482b49` |
+
+## 11. A2-6 会话页的状态词汇
+
+设计 §6：对话页的标题、执行计划的任务卡片与 Inspector 的子 Agent 树，用侧栏、首页与全部会话已经在用的同一套阶段图标、状态词与色调（§2）。
+
+### 11.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 阶段标记 | `components/sessions/PhaseMark.tsx`（新） | 会话阶段只有这一种画法：本进程正在运行的画活动环，其余画 §2 的阶段图标与色调。侧栏行、全部会话的列表与看板、首页的行、对话页标题、任务卡片、Inspector 子 Agent 树都用它；`SessionsList` 自己的 `StatusMark` 删除 |
+| 词的色调 | `lib/session-phase.ts` | `PHASE_HINT`：阶段 → 文字色调类，只有这一张表；`session-row-view.ts` 的 `HINTS` 与 `ThreadRow` 的 `attentionTone` 属性删除 |
+| 标题 | `components/thread/ThreadIntro.tsx`（新，自 `ThreadWorkspace` 拆出）、`thread.css` | 标题与一行元信息；状态小标签是中性底色，里面是 `PhaseMark` 与状态词，原来按状态整块着色的 `status-pill` 变体删除。`ThreadWorkspace` 拆出后回到架构测试的 350 行以内 |
+| 任务卡片 | `components/thread/ExecutionTasks.tsx`、`tasks.css`、`lib/execution-tasks.ts` | 已启动的任务画子会话的 `PhaseMark`，提议画空心圆；`tasksInOrder`：子会话需要你（停在闸门、失败、中断）的任务在前，两组内新的在前；运行结束与尚未运行的子会话的词为中性 |
+| 子 Agent 树 | `components/inspector/SubagentTreePanel.tsx`、`RunSettingsPanel.tsx`、`inspector-types.ts`、`inspector.css` | `phaseLabel` + `PHASE_HINT` 取代只认三种状态的 `subagentActive / Completed / Interrupted`（`M2-L08`） |
+| 文案 | `lib/i18n/app-copy.ts`、`app/presentation-model.ts` | 任务卡片的闸门词与侧栏同为"等待确认 / Waiting for approval"；对话页闸门卡片用收件箱的 `gateApproveContinue`，`approve` 键删除；中文 `taskResolutionOpen`"进行中"改为"未结案" |
+| Inspector 标题区 | `app-shell/shell.css`、`inspector/inspector.css`、`inspector/Inspector.tsx` | `M2-L09` |
+| 选择器 | `primitives/primitives.css` | `M2-L10` |
+| 原型 | `frontend/design-lab/session-status-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md)"会话页状态" |
+| 探针 | `scripts/ui-probe/scenarios/m2-a6/`（新，5 步） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §8 |
+
+### 11.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 标题的状态标签不再按状态整块着色 | §2：颜色只重复文字。整块着色让"失败""等待确认"成为页面上最响的东西，侧栏的同一行没有这样做；同一状态在两处的分量应当相同 |
+| 任务卡片右上沿用任务自己的词，只换色调 | 任务的状态（提议、运行中、运行结束 · 待审阅）与子会话的阶段不是一回事；"运行结束"不等于目标完成，所以不再用 `--ok` |
+| 运行结束、尚未运行的子会话为中性 | 与侧栏一致：安静的状态不着色，需要你的才着色 |
+| 需要你的任务排在最前 | 设计 §6；与侧栏的"需要你"组同一判定（`sessionPhase`），本进程持有的运行不算需要你，不论 Core 存的是什么 |
+| 闸门卡片与收件箱同一个文案键 | 两处调用同一个 `approveGateAndContinue`；一个动作一个名字，键共用后不会再分开 |
+| 中文"未结案" | "进行中"已是侧栏运行组的名字；探针 `m2-a6/02` 的快照里标题读作"等待确认 · 进行中"，像是说会话在运行 |
+
+### 11.3 测试结果
+
+| 检查 | 基线 | 结果 |
+|---|---|---|
+| `npx tsc --noEmit` | `b339da1` | 通过 |
+| Vitest | 同上 | 125 个文件、913 项通过。`2ea2d8a` 以来新增 7 项、删去 0 项：A2-6 的 `execution-tasks.test.ts` 3 项、`SubagentTreePanel.test.tsx` 2 项（共用词汇与色调、未知状态原样写出），A2-5 审核的 `delivery-model.test.ts` 2 项。A2-5 审核摘入前同一工作树全量 911 项通过 |
+| Playwright（`visual-tests/`，Chromium） | 同上 | 全量 216 项通过（3.8 min）：A2-5 时的 214 项 + `inspector-pin.spec.ts`"a picker in the Run pane …"+ `app.spec.ts`"a thread row that has the keyboard focus …" |
+| `vite build` | 同上 | 通过 |
+| Go | — | 本切片没有改 Go；探针构建的自检通过 |
+| 打包应用探针 | `bb8fc2c` | `m2-a6` 5 / 5 与其余 14 个场景共 179 步全部通过，见 [ACCEPTANCE.md](ACCEPTANCE.md) §8.2 |
+
+### 11.4 实现期间发现的问题（M2-L08–M2-L11）
+
+| ID | 现象 | 根因 | 修复 | 红 / 绿 | 提交 |
+|---|---|---|---|---|---|
+| `M2-L08` | Inspector 子 Agent 树只认运行中、运行结束、中断三种状态，其余原样显示 Core 的字符串：停在闸门的子会话写着 `waiting_gate` | `SubagentTreePanel` 自己的 `statusLabel` 早于 §2 的共用词汇 | 改用 `phaseLabel` 与 `PHASE_HINT` | 新测试"writes every known status in the shared vocabulary"放在旧组件上失败（渲染出 `waiting_gate`，1 失败 / 4 通过），新组件 5 / 5 | `2447176` |
+| `M2-L09` | 英文界面里 Inspector 的五个分页标签全部被截断 | 标题行 R3（`a97bda4`）给 `.toolbar-spacer` 设了 96px 的拖动保留宽度（`flex: 1 0 var(--drag-reserve)`），这条规则也作用于 Inspector 标题区里的同名占位，分页被挤窄 | 保留宽度只给 `.toolbar-main > .toolbar-spacer`；Inspector 标题区去掉占位（关闭按钮 `margin-left: auto`），分页的内边距随窗格宽度在 7px 到 4px 之间收缩 | 红：三个文件换回 `e1fd637^`，`inspector-pin.spec.ts`"at its narrowest"（280 宽，中英两种语言）失败，五个英文分页都 `clipped`；绿：该文件 3 / 3。打包应用 `m2-a6/05` 在 280 宽量得 35 / 35 / 54 / 51 / 30 px，都不截断 | `e1fd637` |
+| `M2-L10` | 英文的运行分页里权限选择器显示"W.. Edit project files and run project commands"：值被截成一个字母，说明完整 | 触发器里值（`<span>`，`overflow: hidden`，最小宽度 0）与说明（`<small>`，不换行，最小宽度 auto）同一行，空间不够时让出的是值。Desktop 2.0 之前就有（`git log -S` 指向 `e01bd11` / `9d3a010`），中文因为说明短而没有显露 | 说明先让（`flex-shrink: 1000`、最小宽度 0、自己的省略号），说明没了才截值 | Playwright"a picker in the Run pane shows its value whole …"在修复前失败（`value: true, description: false`，即值被截、说明完整），修复后通过；打包应用 `m2-a6/04–05` 在 WKWebView 里 320 与 280 宽值都完整 | `ff3a555` |
+| `M2-L11` | 侧栏行有键盘焦点（鼠标在别处）时，"…"按钮与时间叠画，按钮左侧露出时间的首位数字 | `:focus-within` 显示按钮，时间只在 `:hover` 与菜单打开时隐藏（`0dd0bd7` 起）。WKWebView 的鼠标点击不聚焦行，所以只有键盘用户遇到；Chromium 点击会聚焦，A2-6 的闸门原型图里看到 | 时间在显示按钮的同三种条件下隐藏 | 新测试修复前失败（`visibility` 为 `visible`），修复后通过；重截的原型图里不再露出 | `b339da1` |

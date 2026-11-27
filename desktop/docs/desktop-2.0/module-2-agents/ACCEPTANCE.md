@@ -201,4 +201,36 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：键盘 `Tab` 到每行的展开按钮与刷新、`Space` / `Enter` 展开；VoiceOver 读出每行的结论词与来源（结论不只靠颜色：图标形状与文字）；减少动态效果下展开没有过渡；560 窗口里清单换行后来源是否仍可读（截图 `delivery-560-dark`）；"已应用"状态行直接显示 Core 返回的 git 输出（多行），是否需要只留第一行由 Owner 看实际观感决定。
 
-**独立审核**：INDEPENDENT_REVIEW_PENDING（`1b0ea05`、`efd49af`、`4482b49` 与本节文档）。
+**独立审核**：PASS WITH FIXES（`M2A5IndependentReview`，[reviews/m2-a5/REVIEW.md](../reviews/m2-a5/REVIEW.md)）；`M2A5-IR-F01`、`F02` 已复核（[审核台账](../REVIEW_LEDGER.md)），`M2A5-IR-F03`（借用者的交接一行）由审核者修复中。打包应用 `m2-a5` 在 A2-6 之后的包（`bb8fc2c`）上重跑 7 / 7（§8.2）。
+
+## 8. A2-6 会话页的状态词汇
+
+### 8.1 设计要求的验收（DESIGN §6、§11）
+
+探针 `m2-a6`（5 步）在打包应用里对真实 Core `v0.1.4` 运行，没有模型请求：会话以带人工闸门的工作流启动（`ProbeStartWithWorkflow`，同 `m2-a3`），Core 在第一次模型请求之前停在 `waiting_gate`。打开会话是对侧栏行的合成点击；Inspector 调到 280 宽是对它的拉手发出的合成 `Home` 按键。本场景没有真实输入。
+
+| 要求 | 自动化 | 探针（打包应用，`m2-a6`） | 证据 |
+|---|---|---|---|
+| 标题的状态与侧栏行同一图标、同一词、同一色调 | PASS（`PhaseMark` 与 `PHASE_HINT` 是唯一实现；`session-phase.test.ts`"gives a tone only to the phases that need you"） | PASS：步骤 02 Core 状态 `waiting_gate`；标题与侧栏都是 `is-gate` 图标、"等待确认"、`hint-gate`、计算后的颜色 `rgb(242, 189, 92)` | `report.json` 步骤 02；快照 `02-gate-header` |
+| 闸门按钮与收件箱同一个动作名 | PASS（Playwright"a human gate offers Approve and continue …"） | PASS：步骤 02 按钮"确认并继续" | 同上 |
+| 任务状态的"未结束"词不与运行组同名 | — | PASS：步骤 02 标题的任务状态"未结案" | 同上 |
+| 子 Agent 树写共用词汇，不写 Core 的原始字符串（`M2-L08`） | PASS（`SubagentTreePanel.test.tsx` 5 项，含每种状态的词与色调） | 未在打包应用里构造子会话 | — |
+| 任务卡片：需要你的在前，图标与侧栏相同 | PASS（`execution-tasks.test.ts` 新增 3 项） | 未在打包应用里构造执行任务（需要模型提出委派） | 原型截图 `session-status-tasks-*` |
+| 英文 Inspector 分页标签完整（`M2-L09`） | PASS（`inspector-pin.spec.ts`"at its narrowest"两种语言） | PASS：步骤 04（320）分页 41 / 41 / 60 / 57 / 36 px，步骤 05（280）35 / 35 / 54 / 51 / 30 px，都没有截断；标题区不滚动；关闭按钮在面板内 | `report.json` 步骤 04–05；快照 `04-inspector-320`、`05-inspector-280` |
+| 选择器的值完整、说明先让（`M2-L10`） | PASS（`inspector-pin.spec.ts`"a picker in the Run pane …"） | PASS：步骤 04–05 权限的值"Workspace"完整，说明被截 | 同上 |
+| 原型截图：1440 深 / 浅（中英）、560 深 | Chromium 夹具，[screenshots/README.md](screenshots/README.md)"会话页状态" | 探针快照为深色 1440 | — |
+
+### 8.2 运行记录
+
+探针包 `bb8fc2c-dirty`（14:45Z）。未提交的已跟踪改动只有本切片的文档、重截的原型图与早已存在的 `frontend/dist/.keep` 删除，应用代码就是 `bb8fc2c`。之后的 `b339da1`（`M2-L11`，侧栏一条 CSS）不在这个包里，由 Playwright 覆盖。
+
+| 时间（UTC） | 场景 | 结果 | 记录 |
+|---|---|---|---|
+| 14:45 | `m2-a6`（5 步） | PASS 5 / 5 | `2026-11-27T14-45-40Z-m2-a6`（3 张 WebKit 快照） |
+| 14:45–14:51 | `smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a1`、`m2-a2`、`m2-a3`、`m2-a4`、`m2-a5` | PASS，全部 174 步 | 14 份报告见 [运行记录](../verification/runs/README.md) |
+
+此前在开发中的探针包上 `m2-a6` 跑过两次（14:42Z、14:44Z），都通过；第一次的快照里看到"等待确认 · 进行中"与闸门按钮"确认"，随后改了文案（`f357216`）并给步骤 02 加上这两项断言。
+
+**MANUAL_UAT_REQUIRED（OWNER_CHECK）**：VoiceOver 读标题的状态（图标是装饰，词是文字）；键盘在侧栏行上移动时"…"与时间的替换（`M2-L11`）在真实窗口里的观感；深色下任务卡片里闸门与失败两种色调的区分度（形状也不同）。
+
+**独立审核**：INDEPENDENT_REVIEW_PENDING（`e1fd637`、`ff3a555`、`2447176`、`f357216`、`bb8fc2c`、`b339da1` 与本节文档）。
