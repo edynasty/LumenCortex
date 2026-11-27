@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TabStrip, type TabStripLabels, type TabView } from "./TabStrip";
@@ -311,6 +311,20 @@ describe("TabStrip overflow", () => {
     expect(within(popover).getByRole("option", { selected: true })).toHaveTextContent("Source Control");
     await userEvent.keyboard("{Enter}");
     expect(onActivate).toHaveBeenCalledWith("t3");
+  });
+
+  // F6, or a shortcut that focuses another area, takes the focus out of the list: the list goes with it
+  // and the focus stays where it was sent (DESIGN §8.3, S4-IR-O03).
+  it("closes when the keyboard focus moves out of it, and leaves the focus where it went", async () => {
+    overflow();
+    renderStrip();
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    await userEvent.click(screen.getByRole("button", { name: "All tabs" }));
+    expect(screen.getByRole("combobox", { name: "Filter tabs" })).toHaveFocus();
+    act(() => elsewhere.focus());
+    expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
+    expect(elsewhere).toHaveFocus();
+    elsewhere.remove();
   });
 });
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -132,6 +132,16 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menu", { name: "Tab menu" })).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+
+  // F6 or a shortcut sends the focus elsewhere: the menu closes and does not pull it back to the opener.
+  it("closes when the focus moves outside it and leaves the focus there", async () => {
+    await renderOpen();
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    act(() => elsewhere.focus());
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(elsewhere).toHaveFocus();
+    elsewhere.remove();
   });
 
   it("renders the shortcut hint and the danger modifier", () => {

@@ -1,11 +1,12 @@
 /*
  * "All tabs" (docs/desktop-2.0/module-1-shell/DESIGN.md §8.5): a filter field over the strip's tabs.
  * ↑/↓ move, Enter picks (never during IME composition), Escape closes and gives the focus back to the
- * button that opened it; a press outside closes.
+ * button that opened it; a press outside, or the focus leaving it (`F6`, a shortcut), closes it.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../components/primitives/Icon";
+import { useLightDismiss } from "../../components/primitives/useLightDismiss";
 import { useListCursor } from "../../components/primitives/useListCursor";
 import { normalizeQuery } from "../../lib/search-text";
 import type { TabView } from "./TabStrip";
@@ -64,13 +65,7 @@ export function AllTabsPopover({ at, tabs, activeId, labels, onPick, onClose, re
     list.current?.querySelector(".is-cursor")?.scrollIntoView?.({ block: "nearest" });
   }, [cursor]);
 
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) closeRef.current();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, []);
+  useLightDismiss(true, (node) => Boolean(ref.current?.contains(node)), () => closeRef.current());
 
   const dismiss = () => {
     closeRef.current();

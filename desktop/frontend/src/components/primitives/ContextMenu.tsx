@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
+import { useLightDismiss } from "./useLightDismiss";
 import type { IconName } from "./icons";
 
 export type ContextMenuItem =
@@ -21,7 +22,8 @@ const ENABLED_ITEM = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:n
 
 /**
  * A menu at a point in the viewport (a right-click, or a key on an element). It closes at once when
- * dismissed, and focus goes back to whatever had it when the menu opened.
+ * dismissed (Escape, Tab, a press outside, the focus leaving it), and focus goes back to whatever had it
+ * when the menu opened, unless it was sent somewhere else.
  */
 export function ContextMenu({ open, at, label, items, onClose }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -47,20 +49,24 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
     setPlaced((current) => (current && current.left === next.left && current.top === next.top ? current : next));
   }, [open, at.x, at.y, items]);
 
+  // Declared before the focus return: React cleans effects up in order, so the listener is gone before the
+  // focus goes back to the opener, which is outside the menu and would close it a second time.
+  useLightDismiss(open, (node) => Boolean(menuRef.current?.contains(node)), () => closeRef.current());
+
   useEffect(() => {
     if (!open) return;
     const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     menuRef.current?.querySelector<HTMLElement>(ENABLED_ITEM)?.focus();
     return () => {
-      if (returnTo?.isConnected) returnTo.focus();
+      // Back to the opener, unless the focus went somewhere on purpose (F6, a shortcut, the chosen action).
+      const now = document.activeElement;
+      const lost = now === null || now === document.body || Boolean(menuRef.current?.contains(now));
+      if (lost && returnTo?.isConnected) returnTo.focus();
     };
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) closeRef.current();
-    };
     // Escape and Tab close from wherever focus is, not only from inside the menu.
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" && event.key !== "Tab") return;
@@ -68,12 +74,8 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
       event.stopPropagation();
       closeRef.current();
     };
-    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [open]);
 
   if (!open) return null;

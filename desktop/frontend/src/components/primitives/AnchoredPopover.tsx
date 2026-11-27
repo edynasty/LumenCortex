@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { useLightDismiss } from "./useLightDismiss";
 
 /**
- * Popover anchored to its parent `.popover-anchor` (position: relative). Closes on a press
- * outside the anchor and on Escape. The trigger lives in the anchor and owns aria-expanded.
+ * Popover anchored to its parent `.popover-anchor` (position: relative). Closes on Escape, on a press
+ * outside the anchor and when the focus leaves it. The trigger lives in the anchor and owns aria-expanded.
  */
 export function AnchoredPopover({ open, onClose, placement = "below-start", label, className = "", children }: {
   open: boolean;
@@ -16,23 +17,20 @@ export function AnchoredPopover({ open, onClose, placement = "below-start", labe
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
+  useLightDismiss(open, (node) => {
+    const anchor = ref.current?.parentElement;
+    return !anchor || anchor.contains(node);
+  }, () => closeRef.current());
+
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const anchor = ref.current?.parentElement;
-      if (anchor && !anchor.contains(event.target as Node)) closeRef.current();
-    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
       closeRef.current();
     };
-    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [open]);
 
   if (!open) return null;

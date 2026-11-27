@@ -173,12 +173,14 @@ export function TabStrip({
   }
 
   const menuTab = tabs.find((tab) => tab.id === tabMenu?.id);
+  // A menu is a new intent: a focus still pending from an action that changed nothing must not leave it (closing it).
+  const openTabMenu = (id: string, at: Point) => { focusActive.current = false; setTabMenu({ id, at }); };
 
   function onTabKeyDown(event: KeyboardEvent<HTMLDivElement>, index: number, tab: TabView) {
     if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
-      setTabMenu({ id: tab.id, at: { x: rect.left, y: rect.bottom } });
+      openTabMenu(tab.id, { x: rect.left, y: rect.bottom });
       return;
     }
     if (event.altKey && event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
@@ -259,7 +261,7 @@ export function TabStrip({
               }}
               onContextMenu={(event) => {
                 event.preventDefault();
-                setTabMenu({ id: tab.id, at: { x: event.clientX, y: event.clientY } });
+                openTabMenu(tab.id, { x: event.clientX, y: event.clientY });
               }}
               onKeyDown={(event) => onTabKeyDown(event, index, tab)}
             >

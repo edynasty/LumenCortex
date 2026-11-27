@@ -21,6 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { createPortal } from "react-dom";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { useLightDismiss } from "../primitives/useLightDismiss";
 import { Icon } from "../primitives/Icon";
 import { PathLabel } from "../primitives/PathLabel";
 
@@ -139,17 +140,8 @@ export function ProjectMenu({ open, triggerRef, onClose, workspace, recentProjec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Close on an outside press; the trigger toggles itself and is excluded here.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      onClose();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open, onClose, triggerRef]);
+  // Close on an outside press or when the focus leaves; the trigger toggles itself and is excluded here.
+  useLightDismiss(open, (node) => Boolean(menuRef.current?.contains(node) || triggerRef.current?.contains(node)), onClose);
 
   useEffect(() => () => {
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
