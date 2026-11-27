@@ -15,7 +15,7 @@ await probe.resize(700, 760);
 probe.click(probe.qa('.sessions-page .page-bar-actions [role="radio"]')[0]);
 await probe.wait(() => probe.qa(".sessions-row").length === 4, { timeout: 3000, label: "the list" });
 await probe.settle();
-const head = probe.qa(".sessions-head > *").filter((el) => getComputedStyle(el).display !== "none").map((el) => el.className.match(/sessions-cell-(\w+)/)[1]);
+const head = probe.qa(".sessions-head > :not(.sessions-cell-check)").filter((el) => getComputedStyle(el).display !== "none").map((el) => el.className.match(/sessions-cell-(\w+)/)[1]);
 const page = Math.round(probe.q(".sessions-page").getBoundingClientRect().width);
 const overflow = document.documentElement.scrollWidth - innerWidth;
 return {
