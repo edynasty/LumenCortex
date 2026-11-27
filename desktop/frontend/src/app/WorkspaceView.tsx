@@ -9,6 +9,7 @@ import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
 import type { ThemePreference } from "../lib/theme";
 import type { AgentPolicy, ConfigState, Delegation, Health, LSPDiagnostic, LSPStatus, RuntimeEvent, Session } from "../types";
+import type { InspectorSubject } from "./hooks/useInspectorSubject";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { Conversation } from "./hooks/useConversation";
 import type { ConfiguredModelOption } from "./model-selection";
@@ -60,6 +61,9 @@ type Props = {
   /** The Agents conversation's runtime events; the panel's are `panelEvents`. */
   events: RuntimeEvent[];
   panelEvents: RuntimeEvent[];
+  /** What the Agents inspector shows (DESIGN §8 of module 2), and that session's runtime events. */
+  inspectorSubject: InspectorSubject;
+  inspectorEvents: RuntimeEvent[];
   config: ConfigState;
   catalog: AgentCatalogController;
   trusting: boolean;
@@ -116,7 +120,8 @@ type Props = {
   onStartLSP: () => void;
   onStopLSP: () => void;
   onOpenSubagent: (sessionId: string) => void;
-  onRunShell: (event: FormEvent<HTMLFormElement>) => void;
+  /** Runs a shell command in a session's checkout (the inspector's subject). */
+  onRunShell: (event: FormEvent<HTMLFormElement>, sessionId: string) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
 };
 
@@ -236,9 +241,7 @@ export function WorkspaceView(props: Props) {
         <AgentsInspector
           {...props}
           modelRef={c.modelRef}
-          subagents={c.subagents}
-          checkpoints={c.checkpoints}
-          running={c.running}
+          frontRunning={c.running}
           onModelChange={c.selectModel}
           agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
           configKey={props.config.globalDigest}

@@ -14,7 +14,7 @@ import { FilesPanel } from "./FilesPanel";
 import { Inspector } from "./Inspector";
 import { TaskStatePanel } from "./TaskStatePanel";
 import { WindowPane } from "./WindowPane";
-import type { InspectorLabels, InspectorPolicy, InspectorTab, PolicyCeiling } from "./inspector-types";
+import type { InspectorLabels, InspectorPolicy, InspectorSubjectHead, InspectorTab, PolicyCeiling } from "./inspector-types";
 
 type Props = {
   tab: InspectorTab;
@@ -42,6 +42,8 @@ type Props = {
   workspace: string;
   workspaceOpen: boolean;
   selectedSessionId: string;
+  /** The subject session as the header shows it; absent when the subject is the project. */
+  subject?: InspectorSubjectHead;
   running: boolean;
   busy: boolean;
   // The global configuration digest: the Checks panel re-reads when it changes (trust adds checks).
@@ -65,6 +67,8 @@ type Props = {
   onOpenSubagent: (sessionId: string) => void;
   onRunShell: (event: FormEvent<HTMLFormElement>) => void;
   onTrustWorkspace: () => void;
+  onPinnedChange: (pinned: boolean) => void;
+  onOpenSubject: () => void;
 };
 
 export function WorkspaceInspector({
@@ -90,6 +94,7 @@ export function WorkspaceInspector({
   workspace,
   workspaceOpen,
   selectedSessionId,
+  subject,
   running,
   busy,
   configKey,
@@ -112,6 +117,8 @@ export function WorkspaceInspector({
   onOpenSubagent,
   onRunShell,
   onTrustWorkspace,
+  onPinnedChange,
+  onOpenSubject,
 }: Props) {
   return (
     <Inspector
@@ -166,6 +173,7 @@ export function WorkspaceInspector({
           onTrust={onTrustWorkspace}
         />
       }
+      subject={subject}
       labels={{ ...labels, noModels: modelPlaceholder } satisfies InspectorLabels}
       onTabChange={onTabChange}
       onClose={onClose}
@@ -183,6 +191,8 @@ export function WorkspaceInspector({
       onStopLSP={onStopLSP}
       onOpenSubagent={onOpenSubagent}
       onRunShell={onRunShell}
+      onPinnedChange={onPinnedChange}
+      onOpenSubject={onOpenSubject}
     />
   );
 }

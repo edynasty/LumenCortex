@@ -28,6 +28,47 @@
 .inspector-head .segmented { flex: 0 1 auto; min-width: 0; }
 .inspector-head .segmented button { flex: 0 1 auto; min-width: 0; padding: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inspector-head > .icon-btn { flex: none; }
+/* The subject strip (module-2-agents DESIGN §8): names the session the panel is about and carries its
+   pin. Following the tab in front it is quiet (secondary text, no fill); pinned it takes the accent
+   tint and a "Pinned" tag, so a panel that no longer follows says so in words, not only by the
+   pressed pin. One line: the title gives way with an ellipsis; the tag and the pin never do. */
+.inspector.has-subject { grid-template-rows: auto auto minmax(0, 1fr); }
+.inspector-subject {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-xs);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.inspector.is-pinned .inspector-subject { background: var(--accent-soft); }
+.inspector-subject-tag { flex: none; color: var(--accent-fg); font-weight: var(--weight-semibold); }
+.inspector-subject-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+.inspector.is-pinned .inspector-subject-title { color: var(--fg); }
+.inspector-subject > .icon-btn { flex: none; }
+button.inspector-subject-title {
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+button.inspector-subject-title:hover { text-decoration: underline; text-underline-offset: 2px; }
+/* A shorter link title still pushes the pin to the end. */
+button.inspector-subject-title + .icon-btn { margin-left: auto; }
 .inspector-body { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 /* —— Pane + sections —— */

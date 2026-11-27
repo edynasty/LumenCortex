@@ -70,6 +70,7 @@ export type RunSettingsLabels = Pick<
   | "milestoneTaskInterrupted"
   | "milestoneWorkflowAdvanced"
   | "agentCapsControls"
+  | "inspectorPinnedSettings"
 >;
 
 type Props = {
@@ -107,6 +108,11 @@ type Props = {
   onStopLSP: () => void;
   onOpenSubagent: (sessionId: string) => void;
   onRunShell: (event: FormEvent<HTMLFormElement>) => void;
+  /**
+   * Whether the composer's run settings (model, permission, step budget) and the language server show.
+   * They belong to the session in front, so a panel pinned to another session leaves them out.
+   */
+  composerSettings?: boolean;
 };
 
 // The Run pane (Demo RunPane): provider and model, permissions and the step budget, the subagent
@@ -145,6 +151,7 @@ export function RunSettingsPanel({
   onStopLSP,
   onOpenSubagent,
   onRunShell,
+  composerSettings = true,
 }: Props) {
   // Core runs min(grant, ceiling) (ADR-0009). The select shows what will actually run and disables
   // the grants above the ceiling with the reason, so the inspector cannot promise more than Core does.
@@ -155,62 +162,67 @@ export function RunSettingsPanel({
 
   return (
     <div className="tp-pane">
-      <InspectorSection title={labels.provider}>
-        <label className="field">
-          <span className="field-label">{labels.modelSelect}</span>
-          <DesktopSelect
-            ariaLabel={labels.modelSelect}
-            value={modelRef}
-            placeholder={labels.noModels}
-            options={models}
-            search={{
-              ariaLabel: labels.modelSearch,
-              placeholder: labels.modelSearch,
-              emptyLabel: labels.noModelMatches,
-            }}
-            onChange={onModelChange}
-            popoverPlacement="bottom"
-            className="tp-select"
-          />
-        </label>
-        <button className="link-btn" type="button" onClick={onOpenProviders}>
-          {labels.providerConfig}
-        </button>
-        <p className="tp-pane-muted">{labels.runSettingsNote}</p>
-      </InspectorSection>
+      {!composerSettings && <p className="tp-pane-muted">{labels.inspectorPinnedSettings}</p>}
+      {composerSettings && (
+        <InspectorSection title={labels.provider}>
+          <label className="field">
+            <span className="field-label">{labels.modelSelect}</span>
+            <DesktopSelect
+              ariaLabel={labels.modelSelect}
+              value={modelRef}
+              placeholder={labels.noModels}
+              options={models}
+              search={{
+                ariaLabel: labels.modelSearch,
+                placeholder: labels.modelSearch,
+                emptyLabel: labels.noModelMatches,
+              }}
+              onChange={onModelChange}
+              popoverPlacement="bottom"
+              className="tp-select"
+            />
+          </label>
+          <button className="link-btn" type="button" onClick={onOpenProviders}>
+            {labels.providerConfig}
+          </button>
+          <p className="tp-pane-muted">{labels.runSettingsNote}</p>
+        </InspectorSection>
+      )}
 
-      <InspectorSection title={labels.run}>
-        <label className="field">
-          <span className="field-label">{labels.policy}</span>
-          <DesktopSelect
-            ariaLabel={labels.policy}
-            value={ceiling.effective}
-            placeholder={labels.workspace}
-            options={[
-              { value: "read-only", label: labels.readOnly, description: labels.readOnlyDescription },
-              { value: "workspace", label: labels.workspace, description: labels.workspaceDescription },
-              { value: "full", label: labels.full, description: labels.fullDescription },
-            ].map((option) => (ceiling.allowed.includes(option.value as InspectorPolicy)
-              ? option
-              : { ...option, disabled: true, disabledReason: capReason }))}
-            onChange={(value) => onPolicyChange(value as InspectorPolicy)}
-            popoverPlacement="bottom"
-            className="tp-select"
-          />
-        </label>
-        <label className="field">
-          <span className="field-label">{labels.maxSteps}</span>
-          <input
-            className="input"
-            type="number"
-            min={1}
-            max={200}
-            aria-label={labels.maxSteps}
-            value={maxSteps}
-            onChange={(event: ChangeEvent<HTMLInputElement>) => onMaxStepsChange(Math.max(1, Number(event.target.value) || 1))}
-          />
-        </label>
-      </InspectorSection>
+      {composerSettings && (
+        <InspectorSection title={labels.run}>
+          <label className="field">
+            <span className="field-label">{labels.policy}</span>
+            <DesktopSelect
+              ariaLabel={labels.policy}
+              value={ceiling.effective}
+              placeholder={labels.workspace}
+              options={[
+                { value: "read-only", label: labels.readOnly, description: labels.readOnlyDescription },
+                { value: "workspace", label: labels.workspace, description: labels.workspaceDescription },
+                { value: "full", label: labels.full, description: labels.fullDescription },
+              ].map((option) => (ceiling.allowed.includes(option.value as InspectorPolicy)
+                ? option
+                : { ...option, disabled: true, disabledReason: capReason }))}
+              onChange={(value) => onPolicyChange(value as InspectorPolicy)}
+              popoverPlacement="bottom"
+              className="tp-select"
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">{labels.maxSteps}</span>
+            <input
+              className="input"
+              type="number"
+              min={1}
+              max={200}
+              aria-label={labels.maxSteps}
+              value={maxSteps}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => onMaxStepsChange(Math.max(1, Number(event.target.value) || 1))}
+            />
+          </label>
+        </InspectorSection>
+      )}
 
       {selectedSessionId && (
         <SubagentTreePanel
@@ -227,24 +239,26 @@ export function RunSettingsPanel({
         />
       )}
 
-      <LSPSettingsPanel
-        command={lspCommand}
-        args={lspArgs}
-        language={lspLanguage}
-        status={lspStatus}
-        diagnosticPath={lspDiagnosticPath}
-        diagnostics={lspDiagnostics}
-        busy={busy}
-        workspaceOpen={workspaceOpen}
-        labels={labels}
-        onCommandChange={onLSPCommandChange}
-        onArgsChange={onLSPArgsChange}
-        onLanguageChange={onLSPLanguageChange}
-        onDiagnosticPathChange={onLSPDiagnosticPathChange}
-        onRefreshDiagnostics={onRefreshLSPDiagnostics}
-        onStart={onStartLSP}
-        onStop={onStopLSP}
-      />
+      {composerSettings && (
+        <LSPSettingsPanel
+          command={lspCommand}
+          args={lspArgs}
+          language={lspLanguage}
+          status={lspStatus}
+          diagnosticPath={lspDiagnosticPath}
+          diagnostics={lspDiagnostics}
+          busy={busy}
+          workspaceOpen={workspaceOpen}
+          labels={labels}
+          onCommandChange={onLSPCommandChange}
+          onArgsChange={onLSPArgsChange}
+          onLanguageChange={onLSPLanguageChange}
+          onDiagnosticPathChange={onLSPDiagnosticPathChange}
+          onRefreshDiagnostics={onRefreshLSPDiagnostics}
+          onStart={onStartLSP}
+          onStop={onStopLSP}
+        />
+      )}
 
       <InspectorSection title={labels.terminal}>
         <form className="shell-form" onSubmit={onRunShell}>

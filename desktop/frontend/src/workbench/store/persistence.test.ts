@@ -65,6 +65,16 @@ describe("round trip", () => {
     expect(deserialize(JSON.stringify(older))).toBeNull();
   });
 
+  it("keeps the inspector pin, reads a state saved before it as following the tab in front, and rejects a broken one", () => {
+    const state = apply(sample(), { type: "inspectorPin", sessionId: "s1" });
+    expect(deserialize(serialize(state))?.agents.inspectorPin).toBe("s1");
+    const older = JSON.parse(serialize(state)) as { agents: Record<string, unknown> };
+    delete older.agents.inspectorPin;
+    expect(deserialize(JSON.stringify(older))?.agents.inspectorPin).toBe("");
+    older.agents.inspectorPin = 7;
+    expect(deserialize(JSON.stringify(older))).toBeNull();
+  });
+
   it("keeps the cursor on the same position when history is windowed", () => {
     const actions: WorkbenchAction[] = [{ type: "open", ref: A }];
     for (let i = 0; i < 30; i++) actions.push({ type: "navigate", position: { view: `v${i}` } });

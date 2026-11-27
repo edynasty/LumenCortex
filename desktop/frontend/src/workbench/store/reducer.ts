@@ -26,6 +26,7 @@ export function initialAgents(): AgentsState {
     mru: ["t1"],
     closed: [],
     nextId: 2,
+    inspectorPin: "",
   };
 }
 
@@ -81,6 +82,8 @@ export function checkAgentsInvariants(state: AgentsState): string[] {
     if (!match) errors.push(`INV-8: malformed tab id ${id}`);
     else if (Number(match[1]) >= state.nextId) errors.push(`INV-8: nextId ${state.nextId} not above ${id}`);
   }
+
+  if (typeof state.inspectorPin !== "string") errors.push("INV-9: inspectorPin is not a string");
 
   return errors;
 }
@@ -172,6 +175,8 @@ export function reduceAgents(state: AgentsState, action: AgentsAction): AgentsSt
       return drop(state, action.match);
     case "retarget":
       return retarget(state, action.map);
+    case "inspectorPin":
+      return state.inspectorPin === action.sessionId ? state : { ...state, inspectorPin: action.sessionId };
   }
 }
 
@@ -338,13 +343,16 @@ function move(state: AgentsState, tabId: string, toIndex: number): AgentsState {
   return { ...state, tabs };
 }
 
+/** Removes matching tabs and closed tabs without recording them; a matching pinned session unpins the inspector. */
 function drop(state: AgentsState, match: (ref: ResourceRef) => boolean): AgentsState {
   const ids = idsWhere(state, (tab) => match(tab.ref));
   const closed = state.closed.filter((entry) => !match(entry.tab.ref));
   const closedChanged = closed.length !== state.closed.length;
-  if (ids.size === 0 && !closedChanged) return state;
-  const next = removeTabs(state, ids, false);
-  return closedChanged ? { ...next, closed } : next;
+  const unpin = state.inspectorPin !== "" && match({ kind: "session", key: state.inspectorPin });
+  if (ids.size === 0 && !closedChanged && !unpin) return state;
+  let next = removeTabs(state, ids, false);
+  if (closedChanged) next = { ...next, closed };
+  return unpin ? { ...next, inspectorPin: "" } : next;
 }
 
 function retarget(state: AgentsState, map: (ref: ResourceRef) => { ref: ResourceRef; position: Position } | null): AgentsState {

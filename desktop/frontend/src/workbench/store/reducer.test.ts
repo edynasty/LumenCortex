@@ -52,6 +52,7 @@ describe("initial state", () => {
       mru: ["t1"],
       closed: [],
       nextId: 2,
+      inspectorPin: "",
     });
     expect(checkAgentsInvariants(state)).toEqual([]);
   });
@@ -371,6 +372,40 @@ describe("drop", () => {
   });
 });
 
+describe("inspector pin", () => {
+  const P: ResourceRef = { kind: "session", key: "p" };
+
+  it("pins the inspector to a session and unpins it, without touching the tabs", () => {
+    const opened = run({ type: "open", ref: P });
+    const pinned = reduceAgents(opened, { type: "inspectorPin", sessionId: "p" });
+    expect(pinned.inspectorPin).toBe("p");
+    expect(pinned.tabs).toBe(opened.tabs);
+    expect(reduceAgents(pinned, { type: "inspectorPin", sessionId: "p" })).toBe(pinned);
+    expect(reduceAgents(pinned, { type: "inspectorPin", sessionId: "" }).inspectorPin).toBe("");
+  });
+
+  it("outlives its session's tab: closing the tab, or all of them, keeps the pin", () => {
+    const state = run({ type: "open", ref: P }, { type: "inspectorPin", sessionId: "p" }, { type: "close", tabId: "t2" }, { type: "open", ref: A }, { type: "closeAll" });
+    expect(state.inspectorPin).toBe("p");
+  });
+
+  it("unpins when its session is dropped (deleted, or unknown on load), with or without a tab", () => {
+    const withTab = run({ type: "open", ref: P }, { type: "inspectorPin", sessionId: "p" }, { type: "drop", match: (ref) => ref.kind === "session" && ref.key === "p" });
+    expect(withTab.inspectorPin).toBe("");
+    expect(keys(withTab)).toEqual([""]);
+    const pinnedOnly = run({ type: "inspectorPin", sessionId: "p" });
+    const dropped = reduceAgents(pinnedOnly, { type: "drop", match: (ref) => ref.kind === "session" && ref.key === "p" });
+    expect(dropped).not.toBe(pinnedOnly);
+    expect(dropped.inspectorPin).toBe("");
+  });
+
+  it("keeps the pin when another session is dropped, or a page of the same key", () => {
+    const state = run({ type: "open", ref: P }, { type: "inspectorPin", sessionId: "p" });
+    expect(reduceAgents(state, { type: "drop", match: (ref) => ref.kind === "session" && ref.key === "q" })).toBe(state);
+    expect(reduceAgents(state, { type: "drop", match: (ref) => ref.kind === "thread" && ref.key === "p" }).inspectorPin).toBe("p");
+  });
+});
+
 describe("retarget", () => {
   const PAGE: ResourceRef = { kind: "page", key: "agents" };
   const SETTINGS: ResourceRef = { kind: "settings", key: "" };
@@ -487,7 +522,7 @@ describe("randomized actions", () => {
     const refs: ResourceRef[] = [A, B, X, HOME_REF, ...["p", "q", "r", "s"].map((key) => ({ kind: "session", key }))];
     const types = [
       "open", "navigate", "back", "forward", "activate", "close", "closeOthers", "closeToRight",
-      "closeAll", "reopen", "pin", "unpin", "move", "drop", "retarget",
+      "closeAll", "reopen", "pin", "unpin", "move", "drop", "retarget", "inspectorPin",
     ] as const;
 
     let state = initialAgents();
@@ -529,6 +564,8 @@ describe("randomized actions", () => {
             return { type: "drop", match: (ref: ResourceRef) => ref.key === dropKey };
           case "retarget":
             return { type: "retarget", map: (ref: ResourceRef) => (ref.key === dropKey ? { ref: retargetTo, position } : null) };
+          case "inspectorPin":
+            return { type: "inspectorPin", sessionId: pick(["", "p", "a"]) };
         }
       })();
       state = reduceAgents(state, action);

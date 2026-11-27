@@ -29,14 +29,15 @@ export function useSessionMaintenanceActions({
   refreshCurrent,
   resetSessionRuntime,
 }: Options) {
-  async function runShell(event: FormEvent<HTMLFormElement>) {
+  // The session is the inspector's subject, which a pin can keep on a session other than the one in front.
+  async function runShell(event: FormEvent<HTMLFormElement>, sessionId: string) {
     event.preventDefault();
-    if (!selectedSessionId || !command.trim() || busy) return;
+    if (!sessionId || !command.trim() || busy) return;
     setBusy(true);
     setError("");
     try {
-      await bridge.runShell(selectedSessionId, command.trim());
-      await refreshCurrent(selectedSessionId);
+      await bridge.runShell(sessionId, command.trim());
+      await refreshCurrent(sessionId);
     } catch (err) {
       setError(String(err));
     } finally {

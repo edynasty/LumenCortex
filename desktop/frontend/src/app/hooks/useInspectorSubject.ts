@@ -1,0 +1,66 @@
+/*
+ * What the Agents inspector is about (module-2-agents/DESIGN.md §8): the session it is pinned to, else
+ * the session of the tab in front, else the project (no session). The panes that read Core by session
+ * id read the subject's. The tab in front already holds its session's subagents and checkpoints (its
+ * conversation); a pinned session elsewhere has them read here, and read again on its own run events.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { bridge } from "../../lib/bridge";
+import type { RuntimeEvent, Session, SessionCheckpoint, SubagentNode } from "../../types";
+
+/** The session the inspector shows: pinned and still in the session list, else the one in front ("" for none). */
+export function inspectorSubject(pin: string, frontSessionId: string, sessions: readonly Session[]): { sessionId: string; pinned: boolean } {
+  if (pin && sessions.some((session) => session.id === pin)) return { sessionId: pin, pinned: true };
+  return { sessionId: frontSessionId, pinned: false };
+}
+
+/** The run events after which a pinned session's subagents and checkpoints are read again: the same as the thread in front's. */
+const REREAD = new Set(["subagent.spawned", "subagent.event", "subagent.stopped"]);
+
+type Front = { subagents: SubagentNode[]; checkpoints: SessionCheckpoint[] };
+type Loaded = { sessionId: string; subagents: SubagentNode[]; checkpoints: SessionCheckpoint[] };
+
+const NONE: Loaded = { sessionId: "", subagents: [], checkpoints: [] };
+
+/** What the inspector shows. `elsewhere`: pinned to a session other than the one in front. */
+export type InspectorSubject = {
+  /** The subject session, or "" when the subject is the project. */
+  sessionId: string;
+  pinned: boolean;
+  elsewhere: boolean;
+  subagents: SubagentNode[];
+  checkpoints: SessionCheckpoint[];
+};
+
+export function useInspectorSubject(input: { pin: string; frontSessionId: string; sessions: readonly Session[]; front: Front }): InspectorSubject & {
+  /** Hears every run event; re-reads a pinned session's subagents and checkpoints after its own. */
+  handleRuntimeEvent: (event: RuntimeEvent) => void;
+} {
+  const { sessionId, pinned } = inspectorSubject(input.pin, input.frontSessionId, input.sessions);
+  const elsewhere = sessionId !== "" && sessionId !== input.frontSessionId;
+  const [loaded, setLoaded] = useState<Loaded>(NONE);
+  // Reads check the subject they were made for before writing: the pin may move first.
+  const target = useRef("");
+  target.current = elsewhere ? sessionId : "";
+
+  const read = useCallback((id: string) => {
+    Promise.all([bridge.subagentTree(id), bridge.sessionCheckpoints(id, 20)])
+      .then(([subagents, checkpoints]) => {
+        if (target.current === id) setLoaded({ sessionId: id, subagents, checkpoints });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (elsewhere) read(sessionId);
+  }, [elsewhere, read, sessionId]);
+
+  const handleRuntimeEvent = useCallback((event: RuntimeEvent) => {
+    const id = target.current;
+    if (id && event.sessionId === id && REREAD.has(event.type)) read(id);
+  }, [read]);
+
+  // Until its own data has arrived, a pinned session shows none rather than the previous subject's.
+  const own = elsewhere ? (loaded.sessionId === sessionId ? loaded : NONE) : input.front;
+  return { sessionId, pinned, elsewhere, subagents: own.subagents, checkpoints: own.checkpoints, handleRuntimeEvent };
+}

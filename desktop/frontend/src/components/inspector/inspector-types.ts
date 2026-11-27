@@ -11,11 +11,23 @@ export type PolicyCeiling = { policy: AgentPolicy; label: string };
 // Checks · Run. The terminal is not one of them: it is the bottom panel of the window shell. The runtime event list and the debug shell are sections of Run.
 export type InspectorTab = "task" | "files" | "window" | "checks" | "run";
 
+/**
+ * The inspector's subject session as its header shows it (module-2-agents/DESIGN.md §8). `elsewhere`:
+ * pinned to a session other than the one in front. Absent when the subject is the project.
+ */
+export type InspectorSubjectHead = { title: string; pinned: boolean; elsewhere: boolean };
+
 // Every string the inspector chrome and its panes show; copy itself lives in app-copy.ts.
 export type InspectorLabels = Omit<
   Pick<
     AppCopy,
   | "inspector"
+  | "inspectorPin"
+  | "inspectorPinHint"
+  | "inspectorUnpinHint"
+  | "inspectorPinned"
+  | "inspectorOpenSubject"
+  | "inspectorPinnedSettings"
   | "task"
   | "files"
   | "terminal"

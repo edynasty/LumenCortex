@@ -34,6 +34,11 @@ export type AgentsState = {
   closed: ClosedTab[];
   /** Source of tab ids ("t1", "t2", …). */
   nextId: number;
+  /**
+   * The session the Agents inspector is pinned to (module-2-agents/DESIGN.md §8), or "" while it follows
+   * the tab in front. A session of this project; a deleted or unknown one is dropped with its tabs.
+   */
+  inspectorPin: string;
 };
 
 /** The IDE's side bar views, one per activity bar entry. */
@@ -123,6 +128,8 @@ export type AgentsAction =
   | { type: "unpin"; tabId: string }
   | { type: "move"; tabId: string; toIndex: number }
   | { type: "drop"; match: (ref: ResourceRef) => boolean }
+  /** Pins the Agents inspector to a session; "" unpins it, so it follows the tab in front again. */
+  | { type: "inspectorPin"; sessionId: string }
   /**
    * Moves tabs to another resource (a retired page that became a Settings pane): `map` names the new
    * resource and the position to show for an old one, or null to leave the tab alone. A moved tab keeps

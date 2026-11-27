@@ -1,21 +1,39 @@
 /*
- * The Agents workspace's inspector (run, files, LSP, subagents, checkpoints) for the current thread or
- * new task. It reads only the fields it names, so the window can hand it its own props whole.
+ * The Agents workspace's inspector (run, files, LSP, subagents, checkpoints) for its subject: the session
+ * it is pinned to, else the current thread or new task (module-2-agents DESIGN §8). It reads only the
+ * fields it names, so the window can hand it its own props whole.
  */
-import type { ComponentProps } from "react";
+import type { ComponentProps, FormEvent } from "react";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import { WorkspaceInspector } from "../components/inspector/WorkspaceInspector";
+import { sessionUI } from "../lib/session-ui";
+import type { RuntimeEvent, Session } from "../types";
+import { workbench } from "../workbench/store/store";
+import type { InspectorSubject } from "./hooks/useInspectorSubject";
 import { pickerPlaceholder, type ConfiguredModelOption } from "./model-selection";
+import type { WorkspaceRoute } from "./workspace-route";
 
-type Props = Omit<ComponentProps<typeof WorkspaceInspector>, "tab" | "models" | "modelPlaceholder" | "workspaceOpen" | "onTabChange" | "onClose"> & {
+/** What follows the subject rather than the thread in front; the props below supply it. */
+type SubjectFields = "events" | "selectedSessionId" | "subject" | "subagents" | "checkpoints" | "running" | "onRunShell" | "onPinnedChange" | "onOpenSubject";
+
+type Props = Omit<ComponentProps<typeof WorkspaceInspector>, "tab" | "models" | "modelPlaceholder" | "workspaceOpen" | "onTabChange" | "onClose" | SubjectFields> & {
   inspectorTab: InspectorTab;
   configuredModels: ConfiguredModelOption[];
+  inspectorSubject: InspectorSubject;
+  /** The subject session's runtime events. */
+  inspectorEvents: RuntimeEvent[];
+  sessions: Session[];
+  activeRunIds: ReadonlySet<string>;
+  /** Whether the thread in front is running (its conversation knows best). */
+  frontRunning: boolean;
   onInspectorTabChange: (tab: InspectorTab) => void;
   onInspectorOpenChange: (open: boolean) => void;
+  onRunShell: (event: FormEvent<HTMLFormElement>, sessionId: string) => void;
+  onSetRoute: (route: WorkspaceRoute) => void;
 };
 
 export function AgentsInspector(props: Props) {
-  const { labels, configuredModels } = props;
+  const { labels, configuredModels, inspectorSubject: subject } = props;
   const models = configuredModels.map((item) => ({
     value: item.ref,
     label: item.label,
@@ -24,10 +42,11 @@ export function AgentsInspector(props: Props) {
     badge: item.missingSecret ? labels.missingProviderKey : item.isDefault ? labels.defaultModel : undefined,
     badgeTone: item.missingSecret ? "warning" as const : "default" as const,
   }));
+  const subjectSession = subject.sessionId ? props.sessions.find((session) => session.id === subject.sessionId) : undefined;
   return (
     <WorkspaceInspector
       tab={props.inspectorTab}
-      events={props.events}
+      events={props.inspectorEvents}
       modelRef={props.modelRef}
       models={models}
       modelPlaceholder={pickerPlaceholder(props.modelRef, configuredModels, labels)}
@@ -43,12 +62,13 @@ export function AgentsInspector(props: Props) {
       lspStatus={props.lspStatus}
       lspDiagnosticPath={props.lspDiagnosticPath}
       lspDiagnostics={props.lspDiagnostics}
-      subagents={props.subagents}
-      checkpoints={props.checkpoints}
+      subagents={subject.subagents}
+      checkpoints={subject.checkpoints}
       workspace={props.workspace}
       workspaceOpen={Boolean(props.workspace)}
-      selectedSessionId={props.selectedSessionId}
-      running={props.running}
+      selectedSessionId={subject.sessionId}
+      running={subject.elsewhere ? props.activeRunIds.has(subject.sessionId) : props.frontRunning}
+      subject={subjectSession && { title: sessionUI(subjectSession).title, pinned: subject.pinned, elsewhere: subject.elsewhere }}
       busy={props.busy}
       configKey={props.configKey}
       trusting={props.trusting}
@@ -68,8 +88,10 @@ export function AgentsInspector(props: Props) {
       onStartLSP={props.onStartLSP}
       onStopLSP={props.onStopLSP}
       onOpenSubagent={props.onOpenSubagent}
-      onRunShell={props.onRunShell}
       onTrustWorkspace={props.onTrustWorkspace}
+      onRunShell={(event) => props.onRunShell(event, subject.sessionId)}
+      onPinnedChange={(pinned) => workbench.dispatch({ type: "inspectorPin", sessionId: pinned ? subject.sessionId : "" })}
+      onOpenSubject={() => props.onSetRoute({ kind: "thread", sessionId: subject.sessionId })}
     />
   );
 }

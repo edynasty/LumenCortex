@@ -1,3 +1,4 @@
+import type { FormEvent } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSessionMaintenanceActions } from "./useSessionMaintenanceActions";
@@ -67,16 +68,19 @@ describe("useSessionMaintenanceActions", () => {
     });
   });
 
-  it("runs a trimmed shell command and refreshes the current thread", async () => {
+  it("runs a trimmed shell command in the session it is given (the inspector's subject) and refreshes it", async () => {
     mocks.runShell.mockResolvedValue({ exitCode: 0 });
+    // The thread in front is session-1; a pinned inspector names session-2.
     const { result, spies } = setup();
 
+    // runShell reads only preventDefault from the submit event.
+    const submit = { preventDefault: vi.fn() } as unknown as FormEvent<HTMLFormElement>;
     await act(async () => {
-      await result.current.runShell({ preventDefault: vi.fn() } as any);
+      await result.current.runShell(submit, "session-2");
     });
 
-    expect(mocks.runShell).toHaveBeenCalledWith("session-1", "git status --short");
-    expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
+    expect(mocks.runShell).toHaveBeenCalledWith("session-2", "git status --short");
+    expect(spies.refreshCurrent).toHaveBeenCalledWith("session-2");
     expect(spies.setBusy).toHaveBeenNthCalledWith(1, true);
     expect(spies.setBusy).toHaveBeenLastCalledWith(false);
   });

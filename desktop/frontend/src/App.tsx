@@ -6,6 +6,7 @@ import { useAgentCatalog } from "./app/hooks/useAgentCatalog";
 import { useConversation } from "./app/hooks/useConversation";
 import { useLSPController } from "./app/hooks/useLSPController";
 import { useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
+import { useInspectorSubject } from "./app/hooks/useInspectorSubject";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
 import { useProjectSwitch } from "./app/hooks/useProjectSwitch";
 import { useComposerDrafts } from "./app/hooks/useComposerDraft";
@@ -127,6 +128,8 @@ export default function App() {
     onCreated: (sessionId) => workbench.dispatch({ type: "chatOpen", sessionId }),
     onReviewSent: (sessionId) => workbench.dispatch({ type: "chatOpen", sessionId }),
   });
+  // What the Agents inspector shows: the pinned session, else the one in front (module-2-agents DESIGN §8).
+  const subject = useInspectorSubject({ pin: workbenchState.agents.inspectorPin, frontSessionId: selected, sessions: state.sessions, front: conversation });
   const ompImport = useOmpImportSheet({ workspace: state.workspace, setWorkspaceState: setState, setError, resetSessionRuntime: conversation.resetData, setRoute });
 
   const {
@@ -152,13 +155,15 @@ export default function App() {
     setError,
   });
 
-  // Both conversations hear every event; each keeps what is about its own thread.
+  // Both conversations hear every event; each keeps what is about its own thread. So does the inspector's subject.
   const agentsEvent = conversation.handleRuntimeEvent;
   const panelEvent = panel.handleRuntimeEvent;
+  const subjectEvent = subject.handleRuntimeEvent;
   const handleSessionRuntimeEvent = useCallback((event: RuntimeEvent) => {
     agentsEvent(event);
     panelEvent(event);
-  }, [agentsEvent, panelEvent]);
+    subjectEvent(event);
+  }, [agentsEvent, panelEvent, subjectEvent]);
   const { events, clearEvents } = useRuntimeEvents({
     selectedSessionId: selected,
     setWorkspaceState: setState,
@@ -181,6 +186,7 @@ export default function App() {
   const pressure = health && health.budget.softBytes > 0 ? Math.min(100, (health.usedBytes / health.budget.softBytes) * 100) : 0;
   const selectedEvents = useMemo(() => eventsOf(events, selected), [events, selected]);
   const panelEvents = useMemo(() => eventsOf(events, chat.active), [events, chat.active]);
+  const subjectEvents = useMemo(() => eventsOf(events, subject.sessionId), [events, subject.sessionId]);
   const configuredModels = useMemo(() => modelOptions(config), [config]);
   const sessionGroups = useMemo(() => buildSidebarGroups({
     sessions: state.sessions,
@@ -259,6 +265,8 @@ export default function App() {
       settings={settings}
       paletteOpen={paletteOpen}
       events={selectedEvents}
+      inspectorSubject={subject}
+      inspectorEvents={subjectEvents}
       panelEvents={panelEvents}
       config={config}
       catalog={catalog}

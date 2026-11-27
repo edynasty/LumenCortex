@@ -5,7 +5,7 @@ import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import type { SelectOption } from "../primitives/Select";
 import { RunSettingsPanel } from "./RunSettingsPanel";
-import type { InspectorLabels, InspectorPolicy, InspectorTab, PolicyCeiling } from "./inspector-types";
+import type { InspectorLabels, InspectorPolicy, InspectorSubjectHead, InspectorTab, PolicyCeiling } from "./inspector-types";
 
 type Props = {
   tab: InspectorTab;
@@ -33,6 +33,8 @@ type Props = {
   filesPanel: ReactNode;
   windowPanel: ReactNode;
   checksPanel: ReactNode;
+  /** The subject session; absent when the subject is the project (nothing to pin). */
+  subject?: InspectorSubjectHead;
   labels: InspectorLabels;
   onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
@@ -50,6 +52,9 @@ type Props = {
   onStopLSP: () => void;
   onOpenSubagent: (sessionId: string) => void;
   onRunShell: (event: FormEvent<HTMLFormElement>) => void;
+  onPinnedChange: (pinned: boolean) => void;
+  /** Brings the pinned session's tab forward. */
+  onOpenSubject: () => void;
 };
 
 // Inspector is the thread panel (Demo "Lumen Glass"): a compact segmented tab strip — Task ·
@@ -79,6 +84,7 @@ export function Inspector({
   filesPanel,
   windowPanel,
   checksPanel,
+  subject,
   labels,
   onTabChange,
   onClose,
@@ -96,6 +102,8 @@ export function Inspector({
   onStopLSP,
   onOpenSubagent,
   onRunShell,
+  onPinnedChange,
+  onOpenSubject,
 }: Props) {
   const tabs: { value: InspectorTab; label: string }[] = [
     { value: "task", label: labels.task },
@@ -104,8 +112,9 @@ export function Inspector({
     { value: "checks", label: labels.checks },
     { value: "run", label: labels.run },
   ];
+  const pinned = subject?.pinned === true;
   return (
-    <aside className="sheet inspector" aria-label={labels.inspector}>
+    <aside className={`sheet inspector${subject ? " has-subject" : ""}${pinned ? " is-pinned" : ""}`} aria-label={labels.inspector}>
       <header className="inspector-head">
         <SegmentedControl
           size="sm"
@@ -117,6 +126,34 @@ export function Inspector({
         <span className="toolbar-spacer" />
         <IconButton label={labels.close} size="sm" icon={<Icon name="close" size={14} />} onClick={onClose} />
       </header>
+      {/* The session the panel is about, with the pin beside it (VS Code's Timeline and preview lock):
+          quiet while it follows the tab in front, tinted and tagged once pinned. */}
+      {subject && (
+        <div className="inspector-subject">
+          {pinned && <span className="inspector-subject-tag">{labels.inspectorPinned}</span>}
+          {subject.elsewhere ? (
+            <button
+              type="button"
+              className="inspector-subject-title"
+              aria-label={labels.inspectorOpenSubject.replace("{title}", subject.title)}
+              title={subject.title}
+              onClick={onOpenSubject}
+            >
+              {subject.title}
+            </button>
+          ) : (
+            <span className="inspector-subject-title" title={subject.title}>{subject.title}</span>
+          )}
+          <IconButton
+            label={labels.inspectorPin}
+            title={pinned ? labels.inspectorUnpinHint : labels.inspectorPinHint}
+            size="sm"
+            active={pinned}
+            icon={<Icon name="pin" size={14} />}
+            onClick={() => onPinnedChange(!pinned)}
+          />
+        </div>
+      )}
       <div className="inspector-body">
         {tab === "task" && <div className="tp-pane">{taskPanel}</div>}
         {tab === "files" && filesPanel}
@@ -157,6 +194,7 @@ export function Inspector({
             onStopLSP={onStopLSP}
             onOpenSubagent={onOpenSubagent}
             onRunShell={onRunShell}
+            composerSettings={!subject?.elsewhere}
           />
         )}
       </div>
