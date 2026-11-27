@@ -49,7 +49,7 @@ Devin 的 IDE 视图（Owner 截图；`../research/DEVIN_AX_MEASUREMENTS.md` §2
 
 - 文件、终端、Git、搜索、调试的**数据与权限仍在 Core**：VS Code 的文件系统提供者、终端后端、SCM 提供者、搜索提供者、调试适配器都通过 Wails 桥接到 Go Core（`ListDir` / `FindFiles` / `SearchText`、`TerminalStart` / `Write` / `Resize`、`GitStatus` / `GitDiff` / `GitStage` 等现有接口；文件读写需要 `CORE-REQ-02`）。
 - 不运行 VS Code 扩展宿主里的第三方扩展（安全面与体积另行评估）；语言能力先用内置的语法高亮与 Core 的 LSP。
-- 手写的 IDE 部件（资源管理器、搜索、源代码管理、编辑器组、差异编辑器）在替换前继续可用，但**不再加新功能**。状态栏、底部面板的多分页、编辑器导航历史（←→）等不手写，等 VS Code 部件。
+- 手写的 IDE 部件（资源管理器、搜索、源代码管理、差异编辑器）在替换前继续可用，但**不再加新功能**。编辑器组与 Tab 保留为 LC 的，VS Code 提供组内的编辑器部件（`LC-D16`，§2.5，2026-11-28 修订）。状态栏、底部面板的多分页、编辑器导航历史（←→）等不手写，等 VS Code 部件。
 - LC 自有的部分不变：标题行、模式开关、Agents 工作区、Agent 面板（§3）、设置、Focus Pulse。
 
 ### 2.3 可行性验证（准入）
@@ -83,6 +83,29 @@ Devin 的 IDE 视图（Owner 截图；`../research/DEVIN_AX_MEASUREMENTS.md` §2
 | C6 扩展宿主 | 不运行第三方扩展；SCM、搜索等提供者以进程内的内置扩展注册，数据走 Core | §2.2 |
 
 不采用的替代：CodeMirror 6 自建（`OD-05` 原方案）需要自己做编辑器组、差异编辑器、快速打开、状态栏、键位体系，正是 Owner 2026-11-25 要求不要手写的部分；准入条件满足时没有理由回退到它。
+
+### 2.5 生产接入第一步：只读文件编辑器（切片 I3-E1，2026-11-28）
+
+`CORE-REQ-02` 的读取在 Core 功能分支实现之后（`LC-D15`），C1 对"打开"一项的前提满足；写入未授权，所以这一步只做**只读**。
+
+**结构决定（`LC-D16`）：编辑器组与 Tab 仍归 LC，VS Code 提供组内的编辑器部件。** LC 的 Store 继续决定打开了哪些编辑器、在哪个组、顺序、关闭后重开、导航历史、按检出保存的布局（§4.6）；每个文件编辑器的内容区是一个 VS Code 文本编辑器（`monaco-vscode-api` 的编辑器服务：TextMate 高亮、查找、折叠、括号匹配、粘性滚动、小地图、多光标、跳转行，颜色来自 LC token），不是手写的文本视图。差异编辑器本步不换（它已显示真实差异；VS Code 的差异编辑器需要变更前的全文，Core 没有读取 Git 对象的接口，E2 再定）。
+
+为什么不在这一步挂 VS Code 的整个编辑器部件（`renderEditorPart`）：它自带编辑器组、Tab、历史与重开，并持久化在它自己的存储里；LC 已经有按检出切换的编辑器布局（I3-T）、`⌘⇧T` 重开、导航历史与命令面板的接入。同时挂两套就有两份"打开了什么"的状态和一层双向同步——一个持续的错误来源。§2.2 原把"编辑器组"列为等 VS Code 部件替换，这里修订为：**编辑器内核用 VS Code，组与 Tab 用 LC 的**；E2 若要换成 VS Code 的编辑器部件，先用原型证明检出切换时整组状态的换入换出可靠。
+
+| 项 | 规格 |
+|---|---|
+| 数据 | `ReadWorkspaceFile(path)` / `SessionReadWorkspaceFile(sessionID, path)`（Core `runtime`），经 Desktop 适配层与桥接；端点（§4.5）新增 `readFile`，项目检出与工作树各走各的调用，与 `AC-I-32` 同一规则 |
+| 文件系统提供者 | 方案 `lcx-checkout`：`lcx-checkout://<检出键的编码>/<检出内相对路径>`；能力只读（`Readonly`）；`readFile` → 端点 `readFile`，`stat` 由同一读取给出大小与修订，目录由 `listDir` 给出；`writeFile` / `delete` / `rename` / `mkdir` 一律拒绝（`NoPermissions`）；`watch` 不做（Core 没有监视） |
+| 错误 | Desktop 适配层用 Core 的哨兵分类，不匹配消息文字：`not_found`（`fs.ErrNotExist`）、`too_large`（`ErrFileTooLarge`，显示大小）、`not_regular`、`protected`（`ErrProtectedPath`）、`worktree_missing`（`*WorktreeMissingError`，交给系留的现有处理）、其余为 `error`（原文 + 重试） |
+| 二进制 | Core 的 `binary` 为真时不建模型，显示"二进制文件，不显示内容"与大小 |
+| 文本 | 模型内容是 Core 的 `content`（已去 BOM，行尾原样）；状态行不手写，BOM / 行尾随 VS Code 编辑器自己的显示 |
+| 只读 | 编辑器 `readOnly`，输入时出现 VS Code 自带的"不能在只读编辑器中编辑"提示；`readOnlyMessage` 写明"编辑与保存需要 Core 的宿主写入（未授权）" |
+| 新鲜度 | 激活一个文件 Tab、窗口重新获得焦点、收到这个检出里该路径的 `edit.committed` 时重新读取；**修订没变就不动模型**（光标、滚动、选区保持）；变了才替换内容并保持视图状态。Core 没有文件监视，所以不承诺"磁盘一变立即可见" |
+| 加载 | 工作台服务与编辑器只在第一次打开文件时动态加载（C3）；加载期间编辑器区显示骨架，不白屏；Agents 工作区首屏字节不变 |
+| 键位 | 按 C4：编辑器聚焦时文本作用域的键归 VS Code（`⌘F`、`⌘G`、`⌘D`、`⌘/`…）；`⌘L` 仍归 LC（询问 Agent）；`⌘W` / `⌘⇧T` / `⌃Tab` 归 LC 的 Tab；`⌘P`、`⇧⌘P`、`⌃⌘1/2`、`⌘B`、`⌘J` 归 LC 单一派发 |
+| 不包含 | 写入与保存、CAS / WriteLease、新建 / 重命名 / 删除、LSP 接入编辑器、差异编辑器替换、状态栏部件、扩展宿主（C6） |
+
+验收见 [ACCEPTANCE.md](ACCEPTANCE.md) `AC-I-40` 起。C2（内存不超过 +505 MiB）与 C3（首屏字节不变）是合入条件，在打包应用里测。
 
 ## 3. Agent 面板
 
@@ -261,7 +284,7 @@ IDE 现在只操作项目检出（`GitStatus` / `ListDir` / `SearchText` 都是�
 
 | 项 | 去向 |
 |---|---|
-| 编辑器的打开与编辑、WriteLease、CAS | §2 验证通过 + `CORE-REQ-02` 决定（Owner：A / B / C） |
+| 编辑器的编辑与保存、WriteLease、CAS | 打开（只读）见 §2.5；写入需要 Owner 另行授权 `CORE-REQ-02` 的宿主写入 |
 | 状态栏、底部面板多分页、编辑器 ←→ | VS Code 部件（§2） |
 | `⌘L` 引用选区 | 随 VS Code 编辑器；终端选区随多终端（`RC-ENH-03`） |
 | 变更摘要条（"N 个文件已更改 · 查看更改"） | 模块 2 的证据交付（`RC-NEW-03`），Agents 与面板同时提供 |
@@ -274,3 +297,4 @@ IDE 现在只操作项目检出（`GitStatus` / `ListDir` / `SearchText` 都是�
 | 2026-11-25 | 建立本文：Owner 的两条修正；VS Code 复用方向与准入验证；Agent 面板规格 |
 | 2026-11-25 | Agent 面板实现（§3）；§1 结构图与 §3.1 加"通高"：终端只在编辑器区之下（`LC-D14`）。实现与验收见 [IMPLEMENTATION.md](IMPLEMENTATION.md)、[ACCEPTANCE.md](ACCEPTANCE.md) |
 | 2026-11-28 | §2.4 VS Code 工作台准入裁决（有条件准入，C1–C6）；§4 工作树系留的实现规格（切片 I3-T），对 `DESIGN_DECISIONS.md` §3.1 的三处细化（§4.10） |
+| 2026-11-28 | §2.5 只读文件编辑器（切片 I3-E1）：编辑器组与 Tab 归 LC、VS Code 提供编辑器部件（`LC-D16`，修订 §2.2）；§5 第一行改为指向 §2.5 |
