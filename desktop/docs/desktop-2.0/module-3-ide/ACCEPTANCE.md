@@ -69,6 +69,8 @@
 
 截图：夹具 [screenshots/README.md](screenshots/README.md)"工作树系留"；真实 Core 的网页快照在 `runs/2026-11-27T17-23-35Z-m3-tether/`。
 
+**独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`I3TReview`，[../reviews/m3-i3t/REVIEW.md](../reviews/m3-i3t/REVIEW.md)）。一项 P3（`I3T-IR-F01`：打开另一个项目的第一帧经上一个项目的会话启动终端、读源代码管理）由审核者修复，实现负责人复核红 / 绿 **VERIFIED**；审核者在 Chromium 里补量了 `AC-I-32` 的六个调用零交叉、`AC-I-33` / `AC-I-35` 含重载的往返、560 / 820 / 1440 × 两套主题下检出段与终端标签不裁切。观察项的处理见 [../REVIEW_LEDGER.md](../REVIEW_LEDGER.md) 模块 3（`aadf023`）。修复后的打包应用回归（探针包 `aadf023-dirty`，22:58Z，应用代码即 `aadf023`）：`m3-tether` 10 / 10、`m3-panel` 14 / 14、`m1-s3` 13 / 13（`runs/2026-11-27T22-59-*`）。`F01` 走的路径（打开另一个项目的第一帧）不在场景里，由 Vitest 证明。
+
 ## 6. 需要 Owner 在打包应用里确认的（OWNER_CHECK）
 
 1. 中文输入法：在面板 Composer 里组字时按 `Esc` 不把焦点交回编辑器、按 `Enter` 选字不发送。

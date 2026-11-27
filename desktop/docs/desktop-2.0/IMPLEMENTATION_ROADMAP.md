@@ -13,7 +13,7 @@
 | P1 设计融合 | 读 Carbon 全部文档；26 项 + 认知方向裁决；统一设计；必要的视觉实验；Carbon 客观 Finding 核实 | DESIGN_COMPLETE、PROTOTYPE_COMPLETE（标题行、Tab、模式开关、活动指示的设计实验）、DOCUMENTATION_COMMITTED |
 | P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED、INDEPENDENT_REVIEW_PASSED（2026-11-27 关闭，§2.1 第 6 项）；MANUAL_UAT_REQUIRED：依赖 AppKit 与真实输入的项见 [module-1-shell/ACCEPTANCE.md](module-1-shell/ACCEPTANCE.md) 的 Owner 清单 |
 | P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 模块 2 设计 §11 的切片全部实现并通过打包应用探针——A2-1 全部会话、A2-1b 列表多选与批量操作、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单、A2-6 会话页状态词汇（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；七个切片的独立审核均 PASS WITH FIXES，修复均已复核（`M2A6-V-F01` 的复核在 I3-T 审核里）。任务时间线、Hub、多 Agent 树的完整视图来自 Harness 分支，BLOCKED 于 §5 的 `OD-01` / Harness O-1、O-2 |
-| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分交付，见 §3：Agent 面板（`LC-D12`）、终端几何（`LC-D14`）、工作树系留（I3-T，独立审核进行中）；编辑器表面 BLOCKED 于 `CORE-REQ-02` |
+| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分交付，见 §3：Agent 面板（`LC-D12`）、终端几何（`LC-D14`）、工作树系留（I3-T，独立审核 PASS WITH FIXES）；编辑器表面 BLOCKED 于 `CORE-REQ-02` |
 | P5 调试与认知（模块 4、5） | DAP、Agent 调试器、运行时事件、Context X-Ray、记忆、证据、WriteLease 协作 | 未开始；多数 CORE_DEPENDENCY_BLOCKED（`OD-01`） |
 | P6 全局精修（模块 6） | 视觉一致性、动效、快捷键、响应式、无障碍、性能、真实 macOS 验收 | 未开始（各模块随做随对齐） |
 
@@ -58,7 +58,7 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | 终端几何（`LC-D14`） | 已实现 | 同上（`AC-I-27`） |
 | 编辑器工作台复用 VS Code（`LC-D13`） | 准入验证已做（打包探针，[module-3-ide/VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md)）；2026-11-28 **有条件准入**，条件 C1–C6 见 [module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4。编辑器表面的生产接入等 `CORE-REQ-02`（C1），V4 输入法为 Owner 验收（C5） | `081033e`–`1afcfe9`（探针，从 `lab/desktop-2.0-vscode-probe` cherry-pick） |
 | 文件内容的读取与编辑、WriteLease、CAS | BLOCKED：`CORE-REQ-02`，等待 Owner 在 §5 的 A / B / C 中选择 | — |
-| 工作树系留（`INN-TETHER`，I3-T）：跟随 / 钉住 / 手动选择检出；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局 | 已实现（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4，`AC-I-32`–`AC-I-39`）；独立审核 INDEPENDENT_REVIEW_PENDING（`I3TReview`） | `cf2cae6`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`02e1ac2`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) §5 |
+| 工作树系留（`INN-TETHER`，I3-T）：跟随 / 钉住 / 手动选择检出；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局 | 已实现（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4，`AC-I-32`–`AC-I-39`）；独立审核 PASS WITH FIXES（`I3TReview`，`I3T-IR-F01` 已复核） | `cf2cae6`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`02e1ac2`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) §5 |
 | 引用总线的引用芯片、状态栏、底部面板的多分页 | 设计完成；随 VS Code 工作台实现，不手写 | — |
 
 ## 4. 与基线计划的编号对照

@@ -238,7 +238,7 @@ A2-6（`e1fd637`、`ff3a555`、`2447176`、`f357216`、`bb8fc2c`、`b339da1`、`
 | ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
 |---|---|---|---|---|---|
 | M2A6-IR-F01 | P3 | `f357216` 把对话页闸门卡片的按钮写死为"确认并继续"；同一 action 同时有多个未满足的人工闸门时（Core `v0.1.4` `workflow/runtime.go` `PendingGates`），确认其中一个后运行仍停着，"并继续"不成立；收件箱按 `useGateApprovals` 的 `more` 在两个词之间切换，卡片没有 | `M2A6Review2` | `c74ba1e` → `4ba059e`（卡片按位置：最后一张"确认并继续"，前面的"确认"） | **VERIFIED WITH FOLLOW-UP**：实现负责人（未参与该修复）把三个源文件换回 `4ba059e^`、保留新测试，2 failed（旧卡片的 `approveLabel` 属性测试不再传入，按钮无字；行为上的红见审核者的 1 failed / 1 passed），复原后 2 / 2。复核中发现按位置的规则对"先确认后一个闸门"不成立，另立 `M2A6-V-F01` |
-| M2A6-V-F01 | P3 | `4ba059e` 的规则让最后一张卡片说"确认并继续"，但 `approveGateAndContinue` 只在一个人工闸门都不剩时启动运行：两个闸门都待确认时先点最后一张，运行不继续，按钮的话仍不成立。收件箱的规则（`more = gates.length - 1`）与确认的先后无关 | 实现负责人（复核时发现） | `d863c3f`：卡片在只剩一个待确认的人工闸门时说"确认并继续"，否则每张都说"确认"；`ApprovalCard.test.tsx` 两个闸门时期望两张都是"Approve"。红：新测试放在 `4ba059e` 的卡片上 1 failed / 1 passed（第二张是 "Approve and continue"）；绿：2 / 2。DESIGN §6、ACCEPTANCE §8.1、IMPLEMENTATION §11 随之改写 | 已修复，**待独立复核**（复核者不得是实现负责人） |
+| M2A6-V-F01 | P3 | `4ba059e` 的规则让最后一张卡片说"确认并继续"，但 `approveGateAndContinue` 只在一个人工闸门都不剩时启动运行：两个闸门都待确认时先点最后一张，运行不继续，按钮的话仍不成立。收件箱的规则（`more = gates.length - 1`）与确认的先后无关 | 实现负责人（复核时发现） | `d863c3f`：卡片在只剩一个待确认的人工闸门时说"确认并继续"，否则每张都说"确认"；`ApprovalCard.test.tsx` 两个闸门时期望两张都是"Approve"。红：新测试放在 `4ba059e` 的卡片上 1 failed / 1 passed（第二张是 "Approve and continue"）；绿：2 / 2。DESIGN §6、ACCEPTANCE §8.1、IMPLEMENTATION §11 随之改写 | **VERIFIED**：`I3TReview`（未参与该修复）把 `ApprovalCard.tsx` 换回 `4ba059e`，1 failed / 1 passed（`["Approve","Approve and continue"]`），复原后 2 / 2；并核对规则与 `useGateApprovals` 的 `more`、`approveGateAndContinue`"不剩人工闸门才启动"一致，与确认先后无关 |
 | M2A6-IR-O01 | P3 | 安静阶段在标题标签与侧栏行里颜色、字重不同（`is-quiet` 没有全局规则） | 设计负责人裁决 | 按设计接受：需要你的状态两处同色；安静的状态取各表面的中性文字层级（标题 `--fg-2` / 600，侧栏 `--fg-3` / 400），与周围文字的层级一致。IMPLEMENTATION §11.2 的"分量应当相同"改写为这一条 | 已裁决，文档在 `d863c3f` |
 | M2A6-IR-O02 | P3 | "已中断"的图标是灰色（`base.css`），文字是危险色，§2 写危险 | 设计负责人裁决 | §2 不改，图标改为危险色，与"失败"同一条规则（`base.css`）。一次性 Playwright 计算值检查（未提交）：深色 `rgb(255, 122, 122)`、浅色 `rgb(176, 42, 42)`，图标 = 文字 = 失败图标，`is-idle` 仍为中性 | 已修复，`d863c3f` |
 | M2A6-IR-O03 | P3 | §2 写"在别处运行"，界面写"在其他位置运行" | 设计负责人裁决 | 界面向 §2 看齐：`runningElsewhere` 与 `taskRunningElsewhere` 的中文改为"在别处运行"（更短，§5 状态列 148px 的宽度按它计算）；英文不变 | 已修复，`d863c3f` |
@@ -288,7 +288,21 @@ I3-T（工作树系留）期间：
 | M3-L07 | P3 | 菜单里选中项（`aria-checked="true"`）与悬停 / 键盘焦点项同为一块底色：检出菜单里指针停在另一项上时，看不出哪个检出是当前的。截检出菜单的图时发现。选中项改为在行尾画对勾（`menu-item-check`，强调色），底色只表示悬停与焦点；影响所有用 `checked` 的菜单（检出菜单、Agent 面板的最近对话、标题栏"更多"里的开关）。红 / 绿：`ContextMenu.test.tsx` 对 `d863c3f` 的实现 1 failed / 9 passed，修复后 10 / 10 | `b6c7487` |
 | M3-L08 | P3 | 终端标签对项目检出也画工作树图标，检出段与菜单对项目检出画本地图标。打包应用 `m3-tether/08` 的快照里看到。改为与检出段同一条规则 | `b6c7487` |
 
-I3-T（`cf2cae6`、`fb9ef76`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487` 与验收文档的提交）的独立审核：INDEPENDENT_REVIEW_PENDING。
+I3-T（`cf2cae6`、`fb9ef76`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`02e1ac2`）：**PASS WITH FIXES**，审核者 `I3TReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 I3-T 实现），报告 [reviews/m3-i3t/REVIEW.md](reviews/m3-i3t/REVIEW.md)；审核分支 `review/desktop-2.0-i3t`（起于 `049cda7`，工作树 `wt/desktop-2.0-review-i3t`）的 `6fdfc66`、`bb939ec` 已 cherry-pick 为本分支 `5648805`、`dca49c6`，无冲突。审核者独立复现并 **VERIFIED**：`M3-L06`（2 failed → 14 / 14）、`M3-L07`（1 failed / 9 passed → 10 / 10）、`M2A6-V-F01`（见模块 2 A2-6 节）；`M3-L04`、`M2-L13` 只读核实（只改测试、断言不变，红依赖负载未复现）。审核者没有跑打包应用探针。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
+|---|---|---|---|---|---|
+| I3T-IR-F01 | P3 | 打开另一个项目的第一次渲染仍带着上一个项目的 IDE 状态（`useWorkbenchRoute` 在 layout effect 里载入 Store）。有了系留，这份状态指向上一个项目的工作树**与会话**：开着的终端经 `SessionTerminalStart(<上个项目的会话>)` 重启一次，Core 拒绝，面板停在启动失败直到按"新建终端"；源代码管理经同一个过时的端点读取 | `I3TReview` | `6fdfc66` → `5648805`（Store 还不是本项目时，IDE 用项目检出，检出与端点一起换） | **VERIFIED**：实现负责人（未参与该修复）把 `useIdeController.ts` 换回 `5648805^`、保留新测试，1 failed（`expected '/wt/a' to be ''`），复原后 2 / 2 |
+| I3T-IR-O01 | — | `useTether` 的 `resolving` 没有消费者 | 实现负责人 | `aadf023`：删除 | 已处理 |
+| I3T-IR-O02 | — | `SessionCheckoutRoot` 对"工作树但无路径"的会话回落到项目根 | 实现负责人 | `aadf023`：改为报错（今天走不到；项目根不能替另一个检出） | 已处理 |
+| I3T-IR-O03 | — | `checkoutEndpoint` 用 `session === ""` 判断项目检出，手工构造的坏组合会静默降级到项目作用域 | 实现负责人 | `aadf023`：改用 `key === ""`。红：新测试在旧判断下 1 failed / 3 passed；绿 4 / 4 | 已处理 |
+| I3T-IR-O04 | — | 源代码管理的提交说明与失败原因跨检出保留 | 实现负责人 | `aadf023`：`ScmView` 以检出为 `key`。红：`IdeSideBar.test.tsx` 新测试在加 `key` 前失败；绿 | 已处理 |
+| I3T-IR-O05 | — | `AC-I-32` 依赖的端点路由没有测试（审核者用一次性测量确认六个调用零交叉） | 实现负责人 | `aadf023`：`checkout-endpoint.test.ts` 固定两个方向的路由 | 已处理 |
+| I3T-IR-O06 | — | 检出变化后资源管理器的树晚一帧清空 | — | 记录：与切换项目时其余状态的一帧陈旧同类，肉眼不可见；触发条件：以后要消掉这一帧时把 `useDirTree` 改为渲染期重置 | 观察 |
+| I3T-IR-O07 | — | `m3-tether/08` 往终端打字用合成输入（Pinyin 输入源的原因已写明） | — | 记录：分工诚实，真实按键在步骤 05–06 | 观察 |
+| I3T-IR-O08 | — | Go 越界断言只查 `err != nil` | 实现负责人 | `aadf023`：断言原因含 `escapes` | 已处理 |
+
+`aadf023` 的六项处理由实现负责人完成，属于对观察项的清理，不是独立审核结论；下一次模块 3 审核时一并复看。
 
 ## 旧 Harness 集成分支
 

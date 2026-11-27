@@ -62,7 +62,7 @@
 
 | 需求 | 裁决 | 状态 |
 |---|---|---|
-| §8.1 Active Worktree Tether | `INN-TETHER`（[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1） | DONE（I3-T，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4）：跟随 / 钉住 / 手动选择；命令中心的检出段与菜单；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局；会话消失、不可访问、Core 断连时保留原检出并说明。`AC-I-32`–`AC-I-39`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）。独立审核 PENDING |
+| §8.1 Active Worktree Tether | `INN-TETHER`（[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1） | DONE（I3-T，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4）：跟随 / 钉住 / 手动选择；命令中心的检出段与菜单；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局；会话消失、不可访问、Core 断连时保留原检出并说明。`AC-I-32`–`AC-I-39`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）。独立审核 PASS WITH FIXES（[reviews/m3-i3t/REVIEW.md](reviews/m3-i3t/REVIEW.md)） |
 | §8.2 WriteLease + CAS | `RC-NEW-01` | DESIGNED；BLOCKED（Core HEAD `runtime/editing.go`、`CORE-REQ-02`） |
 | §8.3 证据驱动交付 | `RC-NEW-04` | 现有接口部分 DONE：交付清单（A2-5，`1b0ea05`；打包应用探针 `m2-a5`，[模块 2 验收](module-2-agents/ACCEPTANCE.md) §7）；`VerifyDelivery`、`WorktreeHandoff` 交接证据 BLOCKED（Core HEAD，未钉住） |
 | §8.4 Context Budget X-Ray | `RC-NEW-03` | DESIGNED；BLOCKED（`GetContextGraph`） |
