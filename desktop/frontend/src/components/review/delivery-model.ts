@@ -122,9 +122,12 @@ function committed(sources: DeliverySources, labels: DeliveryLabels, present: (e
       if (inspection.role === "uncertain" || inspection.uncertain) {
         return { conclusion: "unknown", text: fill(labels.deliveryUncertain, { reason: inspection.uncertain || labels.deliveryUnknownReason }) };
       }
+      // A borrower's worktree belongs to another session, which delivers it. Core answers for a
+      // borrower before it stats the path (`worktree_safety.go`), so `exists` is false and there are no
+      // files to count: that is "not applicable", never "the directory does not exist".
+      if (inspection.role === "borrower") return { conclusion: "na", text: labels.deliveryBorrowed };
       // A worktree that is gone has no files to count: that is not "nothing uncommitted".
       if (!inspection.exists) return { conclusion: "unknown", text: labels.deliveryWorktreeMissing };
-      if (inspection.role === "borrower") return { conclusion: "na", text: labels.deliveryBorrowed };
       const dirty = inspection.dirtyFiles?.length ?? 0;
       return dirty ? { conclusion: "unmet", text: fill(labels.deliveryUncommitted, { n: dirty }) } : { conclusion: "met", text: labels.deliveryCommittedClean };
     });

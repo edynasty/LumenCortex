@@ -125,6 +125,13 @@ describe("delivery checklist conclusions", () => {
     expect(items({ worktree: ok(inspection({ dirtyFiles: ["a.go", "b.go"] })) }).committed).toMatchObject({ conclusion: "unmet", text: "Uncommitted files: 2" });
   });
 
+  it("leaves a borrowed worktree's files to the session that owns them, as Core reports it without a stat", () => {
+    // Core returns a borrower before it touches the disk (`worktree_safety.go`): `exists` is false and
+    // there are no dirty files, so "not applicable" must win over "the directory does not exist".
+    const all = items({ worktree: ok(inspection({ role: "borrower", exists: false, dirtyFiles: undefined })) });
+    expect(all.committed).toMatchObject({ conclusion: "na", text: labels.deliveryBorrowed });
+  });
+
   it("reads a local session's uncommitted files from the project checkout and says they may not all be its own", () => {
     const all = items({ runtimeKind: "local", checkout: ok({ files: [{ path: "a.go", index: " ", worktree: "M" }] }), worktree: { state: "loading" } });
     expect(all.committed).toMatchObject({ conclusion: "unmet", source: labels.deliverySourceGit });
