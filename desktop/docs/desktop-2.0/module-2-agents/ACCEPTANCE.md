@@ -175,7 +175,7 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 
 | 要求 | 自动化 | 探针（打包应用，`m2-a5`） | 证据 |
 |---|---|---|---|
-| 每项结论只来自对应的 Core 回报 | PASS（`delivery-model.test.ts` 12 项） | PASS：步骤 02 Core 的 `InspectSessionWorktree` 回报 W 有 1 个未提交文件 `src/app.ts`、1 个未应用提交；步骤 03 清单"修改都已提交"未满足"1 个文件未提交"，来源"Core 工作树检查" | `report.json` 步骤 02–03 |
+| 每项结论只来自对应的 Core 回报 | PASS（`delivery-model.test.ts` 14 项：12 项实现自带，另 2 项是独立审核 `M2A5-IR-F01`/`F02` 的回归） | PASS：步骤 02 Core 的 `InspectSessionWorktree` 回报 W 有 1 个未提交文件 `src/app.ts`、1 个未应用提交；步骤 03 清单"修改都已提交"未满足"1 个文件未提交"，来源"Core 工作树检查" | `report.json` 步骤 02–03 |
 | 冲突写出另一方与范围（只比较未提交文件） | PASS（同上，"只保留与本会话有关的冲突并写出另一方"） | PASS：步骤 03"没有冲突"未满足"1 个文件在别的检出里也有未提交修改"，细节 `src/app.ts` · 本地，来源"Core 冲突检测" | 快照 `03-delivery-blocked` |
 | 交接不能应用时写出第一个要处理的原因，按钮不可用 | PASS（模型：原因的先后；组件：被阻止时按钮不可用） | PASS：步骤 03"可以应用到主工作区"未满足，文字是 Core 的原因"Worktree 还有未提交更改，请先提交或还原。"，细节是提交的 7 位前缀 `e696c3d`，按钮 `disabled` | 同上 |
 | 空成立说"不适用"，不说"满足" | PASS（模型） | PASS：步骤 03"必需的检查"不适用"没有必需的检查"、"没有剩余义务"不适用"还没有运行"；步骤 07 没有待应用的提交时"可以应用"不适用 | 快照 `03-…`、`07-…` |
