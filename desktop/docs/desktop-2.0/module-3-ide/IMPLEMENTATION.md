@@ -88,3 +88,53 @@
 | 2026-11-25 | 红 / 绿：`ide-agent-panel.spec.ts`"the terminal opens under the editors" | 在 `/tmp` 的临时副本里把 `AppShell` 恢复为旧结构（终端在主区与右侧栏之下） | 旧结构失败：打开终端后面板高 854 → 568；新结构通过。临时副本已删除 |
 | 2026-11-25 | 生产界面截图（`design-lab/screens.lab.ts`、`design-lab/ide-panel-screens.lab.ts`） | 同上 | 15 张重新生成；模块 1 的 7 张因 `LC-D14` 变化（终端只在主区之下）随之更新 |
 | 2026-11-25 | 打包应用探针 `m3-panel`（14 步）、回归 `m1-s3`、`m1-r3`、`m1-s0`、`m1-s2` | 探针包 `8194097-dirty`（构建于 12:46Z，代码即 `2cce87c`） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §3 |
+
+## 5. 切片 I3-T：工作树系留（`INN-TETHER`，2026-11-28）
+
+设计见 [DESIGN.md](DESIGN.md) §4；验收条目 `AC-I-32`–`AC-I-39`（[ACCEPTANCE.md](ACCEPTANCE.md) §5）。Core 未改动：用到的会话作用域接口（`SessionListDir`、`SessionGit*`、`SessionSearchText`、`SessionFindFiles`、会话运行时）都在 `v0.1.4` 里。
+
+提交：`cf2cae6`（Go 适配：会话作用域的搜索、找文件、显示、终端）、`fb9ef76`（`M3-L04`）、`3cbd061`（系留：Store、解析、endpoint、检出段、终端标签）、`37087d0`（`M3-L05`、`M3-L06`）、`d097c15`（探针 `m3-tether`），`b6c7487`（`M3-L07`、`M3-L08`），以及验收文档的提交（截图、本节与 ACCEPTANCE §5）。
+
+### 5.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| Go 适配 | `internal/backend/runtime.go`、`files.go` | `SessionSearchText`、`SessionFindFiles`（Core 做同样的限定与上限）；`SessionRevealInFinder`：按该检出的目录列表确认条目存在后才打开，规则与项目检出的 `RevealInFinder` 相同 |
+| | `app.go`、`app_inspector.go` | 绑定上面三个方法与 `SessionTerminalStart`：终端目录取自 Core 的会话运行时（`GetSessionRuntime`），界面只传会话 id，不传路径 |
+| | `app_inspector_test.go`、`internal/backend/worktree_test.go` | 会话终端在会话的工作树启动、未知会话被拒；会话作用域的搜索 / 找文件 / 显示落在工作树、不碰项目检出，越出检出的路径被拒 |
+| Store | `workbench/store/types.ts`、`ide-reducer.ts`、`reducer.ts`、`persistence.ts` | `ide.tether`（`followed`、`pinned`）、`ide.checkout`、`ide.stash`（其它检出的编辑器布局，最多 6 个）；`ideCheckout` 换出 / 换入编辑器布局，同一检出只更新会话与分支；`ideTether` 固定 / 跟随不动编辑器；跟随规则（`reducer.ts`：每个动作后比较前后的 Agents 活动会话与面板活动对话，恢复状态不触发）；不变量 `IDE-9`；读取校验，旧数据读作"跟随、项目检出" |
+| 解析 | `app/hooks/useTether.ts`（新） | 意图（`pinned ?? followed`）变化、项目载入、窗口重新获得焦点时各解析一次（`GetSessionRuntime`）；较早一次的迟到结果丢弃；借用者用所有者访问；失败时检出不变并给出原因；`loadCheckoutChoices`：菜单打开时读取打开着的会话（最多 16 个）的各不相同的工作树 |
+| 调用面 | `components/ide/checkout-endpoint.ts`（新） | `CheckoutEndpoint`：一个检出的列表 / 搜索 / 找文件 / Git / 显示调用，项目检出走项目作用域、工作树走会话作用域；部件只拿 endpoint |
+| | `useCheckoutStatus.ts`、`ExplorerView.tsx`、`SearchView.tsx`、`ScmView.tsx`、`editors.tsx`、`EditorArea.tsx`、`EditorTabs.tsx`、`IdeSideBar.tsx`、`CommandPalette.tsx`、`app/hooks/useIdeController.ts` | 改为经 endpoint；检出变化时按检出重新开始（展开状态、搜索结果、Git 状态，不显示上一个检出的结果）；资源管理器读取失败时"重试"与"回到项目检出"；资源管理器标题写检出名 |
+| 始终可见 | `components/ide/CheckoutSegment.tsx`（新）、`IdeTopbar.tsx`、`ide.css` | 命令中心的检出段：图标 + 检出名 + 模式标记（链接 / 图钉），解析失败时警告图标；菜单（"跟随当前会话"复选，项目检出与工作树单选）；窄窗下检出段最宽 168px，模式标记隐藏 |
+| 终端 | `components/inspector/TerminalPanel.tsx`、`inspector.css` | 新终端在 IDE 的检出启动（工作树经 `SessionTerminalStart`）；标签写终端启动时的检出；IDE 换了检出后加"≠ IDE"（悬停说明写明终端不改目录） |
+| 外壳 | `app/WorkspaceChrome.tsx`、`WorkspaceLayers.tsx`、`design-lab/LabTitleRow.tsx` | 把解析结果、endpoint、固定动作交给 IDE 一侧与终端 |
+| 文案 | `lib/i18n/app-copy.ts`、`lib/bridge.ts`、`types.ts` | 中英文案；新桥接方法 |
+| 测试 | `useTether.test.ts`（新）、`ide-reducer.test.ts`、`reducer.test.ts`、`persistence.test.ts`、`useCheckoutStatus.test.tsx`、`ExplorerView.test.tsx`、`SearchView.test.tsx`、`IdeSideBar.test.tsx`、`CommandPalette.test.tsx`、`test/fake-endpoint.ts`（新）；`visual-tests/workspace-modes.spec.ts` | 见 §5.3 |
+| 视觉夹具 | `visual/app-stub.ts`、`visual/fixture-data.ts` | 夹具里的会话作用域方法（标明为夹具数据） |
+| 探针 | `scripts/ui-probe/scenarios/m3-tether/`（新，10 步） | 打包应用里经真实 Core 的端到端场景，见 [ACCEPTANCE.md](ACCEPTANCE.md) §5 |
+| 截图 | `design-lab/tether-screens.lab.ts`（新） | 夹具截图 7 张，见 [screenshots/README.md](screenshots/README.md)"工作树系留" |
+| 验收收尾的修正 | `components/primitives/ContextMenu.tsx`、`base.css`、`ContextMenu.test.tsx` | 选中的菜单项画对勾，不再用与悬停相同的底色（`M3-L07`） |
+| | `components/inspector/TerminalPanel.tsx` | 终端标签对项目检出用本地图标，与检出段一致（`M3-L08`） |
+
+### 5.2 设计随实现修订的地方
+
+| 原设计（DESIGN.md §4） | 现在 | 原因 |
+|---|---|---|
+| 窗口 < 880px 时检出段最短 72px | 最宽 168px，随命令中心收缩，模式标记隐藏，不隐藏检出段 | 560 / 820 宽实测：132px 时分支名几乎总被截成"lumencortex/…"，看不出是哪个工作树；168px 下命令中心仍保住标题行拖动区（`titlebar-drag.spec.ts` 560 / 820 两项通过） |
+| 资源管理器标题写检出名 | 视图名（"资源管理器"）不让位，检出名在其后、先被截断 | 1440 宽实测：两者平分时视图名被截成"EXPLOR…" |
+
+### 5.3 实际运行的检查
+
+| 日期 | 检查 | 基线 | 结果 |
+|---|---|---|---|
+| 2026-11-28 | `go build ./...`、`go vet ./...`、`go test -count=1 ./...` | `c525186` + 本切片未提交修改 | 通过 |
+| 2026-11-28 | `tsc --noEmit`；`npm run build` | 同上 | 通过（Vite 主包超过 500 kB 的警告，不是失败） |
+| 2026-11-28 | Vitest（全部） | 同上 | 128 个文件、959 项中 958 项通过；`SkillsPanel.test.tsx`"keeps edit, save and delete…"一次失败，单独重跑两次 8 / 8 通过（与本切片无关的文件；只在全量并行时出现，记为 `M3-L04`） |
+| 2026-11-28 | Playwright：`workspace-modes`、`titlebar-drag`、`responsive`、`shell-s4`、`ide-agent-panel` | 同上 | 70 / 70，含新增的系留端到端一项 |
+| 2026-11-28 | Playwright（截图）：`design-lab/tether-screens.lab.ts` | `d863c3f` + 本节修改 | 7 / 7；窄窗两张第一次在侧栏点会话时超时（窄窗下侧栏是抽屉），改为在 1440 宽进入 IDE 后再调整宽度 |
+| 2026-11-28 | 红 / 绿：`ContextMenu.test.tsx`（`M3-L07`） | 把 `ContextMenu.tsx` 换回 `d863c3f` | 旧实现 1 failed / 9 passed（选中项没有对勾），新实现 10 / 10 |
+| 2026-11-28 | `tsc --noEmit`；Vitest `src/components/primitives`、`src/components/inspector` | 同上 | 通过；14 个文件、63 项 |
+| 2026-11-27 17:23–17:30（UTC） | 打包应用探针 `m3-tether` 与 16 个回归场景 | 探针包 `d863c3f-dirty`（不含 `M3-L07`、`M3-L08`） | 17 个场景、198 步全部通过，见 [ACCEPTANCE.md](ACCEPTANCE.md) §4 |
+| 2026-11-28 | Vitest（全部，`M3-L07`、`M3-L08` 之后） | 同上 | 第一次 131 个文件、964 项中 963 项通过：`useSessionsPage.test.tsx`"reads Core's pages to the end…"5847 ms 超时（A2-1 的测试，渲染 503 行；记为 `M2-L13`，给出明确时限）；之后全量 964 / 964 |
+| 2026-11-28 | Playwright（全部，同上） | 同上；复用工作树里已在运行的 `vite` 开发服务器（34115 端口被一个 33 小时前启动的进程占用，不是本任务启动的，没有停止它） | 220 passed（4.2 min） |

@@ -1,7 +1,7 @@
 # 模块 3：IDE 工作区 — 验收
 
 > 验收条目的完整定义见 [../LC_DESKTOP_ACCEPTANCE_CRITERIA.md](../LC_DESKTOP_ACCEPTANCE_CRITERIA.md) §3.6（`AC-I-`）。本文记录模块 3 的条目**如何执行、何时执行过、结果与证据**。结果取值与三类证据的分法同 [../module-1-shell/ACCEPTANCE.md](../module-1-shell/ACCEPTANCE.md) §1。
-> 本文目前只覆盖 Agent 面板（`LC-D12`）与终端几何（`LC-D14`）。编辑器、文件读写、LSP、DAP 的条目（`AC-I-01`–`24`）等 VS Code 工作台（`LC-D13`）与 `CORE-REQ-02`，在那之前是 PENDING。
+> 本文目前覆盖 Agent 面板（`LC-D12`）、终端几何（`LC-D14`）与工作树系留（`INN-TETHER`，§5）。编辑器、文件读写、LSP、DAP 的条目（`AC-I-01`–`24`）等 VS Code 工作台（`LC-D13`）与 `CORE-REQ-02`，在那之前是 PENDING。
 
 ## 1. 探针里的"真实按键"指什么
 
@@ -46,10 +46,33 @@
 | 2026-11-25 13:07 | 探针 `m3-panel`，`M3-L02` 修复后 | 同一探针包；运行器把 `ZDOTDIR` 指向隔离的主目录 | 同上 | **14 / 14**；终端只显示系统默认的提示符 | `runs/2026-11-25T13-07-13Z-m3-panel/` |
 | 2026-11-25 | Playwright：`ide-agent-panel.spec.ts`（加"不抢焦点"与"拖高终端"后） | 工作区 | Chromium | 6 / 6 | — |
 | 2026-11-25 | Vitest：`useWorkbenchRoute.test.tsx`（面板随删除 / 归档 / 载入移除） | 工作区 | jsdom | 9 / 9；去掉两处 `chatDrop` 的副本上两项为红 | — |
+| 2026-11-28 | 自动化：`go build / vet / test`、`tsc`、Vitest、Playwright（Chromium） | `cf2cae6`–`d097c15` 与本节提交 | 同上 | 见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §5.3 | — |
+| 2026-11-27 17:23（UTC） | 探针 `m3-tether`（10 步） | 探针包 `d863c3f-dirty`，构建于 17:23Z；未提交的是本切片的设计 / 实现 / 验收条目文档（截图脚本 `design-lab/tether-screens.lab.ts` 不进应用），应用代码即 `d863c3f`。`M3-L07`、`M3-L08` 两处界面修正在这之后，**不在这个包里**（由 Vitest 与夹具截图覆盖） | 同上；Core `v0.1.4`；不发模型请求（两个会话都没有启动） | **10 / 10** | `runs/2026-11-27T17-23-35Z-m3-tether/`（4 张 WebKit 网页快照；该报告 `hasFocus` 为假，快照证明 DOM 与计算值，不证明窗口层面的绘制） |
+| 2026-11-27 17:23–17:30（UTC） | 探针回归：`smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a1`、`m2-a1b`、`m2-a2`、`m2-a3`、`m2-a4`、`m2-a5`、`m2-a6` | 同一探针包 | 同上 | 16 个场景全部通过，188 步（连同 `m3-tether` 共 17 个场景、198 步） | `runs/2026-11-27T17-23-58Z-smoke/` 至 `…T17-29-55Z-m2-a6/`（只存报告） |
 
-## 5. 需要 Owner 在打包应用里确认的（OWNER_CHECK）
+## 5. 工作树系留（`INN-TETHER`，DESIGN §4）
+
+探针 `m3-tether` 在打包应用里经真实 Core 运行：一个临时 Git 项目，两个会话（A 在自己的工作树，B 在项目检出），都**没有启动**，所以不发模型请求。"真实按键 / 点击"指 §1 的路径。
+
+| 验收 | 自动化 | 探针（打包应用，`m3-tether`） | 备注 |
+|---|---|---|---|
+| AC-I-32 跟随工作树会话 | PASS（`workspace-modes.spec.ts`"the IDE follows a worktree session…"；`useTether.test.ts` 6 项；`ExplorerView.test.tsx`、`SearchView.test.tsx`、`useCheckoutStatus.test.tsx` 经 endpoint 读另一个检出；Go `worktree_test.go` 会话作用域的搜索 / 找文件 / 显示） | PASS（`03–04`：侧栏点开 A，真实 `⌃⌘2`；检出段 `lumencortex/ed374524c36c4cdc. 跟随会话：Alpha worktree` 带链接标记；资源管理器标题写同一分支；树 `docs`、`src`、`README.md` 由 Core 从 A 的工作树列出，`.git` 指针文件在根上隐藏（`M3-L05`）） | 源代码管理、差异编辑器、转到文件在探针里没有逐一点开；由 Vitest 的 endpoint 测试覆盖 |
+| AC-I-33 固定、再跟随、重启 | PASS（`ide-reducer.test.ts`"pins and unpins…"；`persistence.test.ts` 系留的保存与读取、旧数据读作跟随项目检出、损坏数据拒绝；Playwright 同上一项的固定与再跟随） | PASS（`07–10`：真实点击打开检出菜单，"跟随当前会话"已勾、A 的工作树已勾，选项菜单打开时从 Core 读取；真实点击固定到项目检出；Agents 里把 B 带到前面，固定不变；固定到 A 的工作树后真实退出并重启：IDE 在前、固定在 A、树从 Core 重新读出；再勾选跟随，回到最近带到前面的 B，即项目检出） | |
+| AC-I-34 面板里切换会话 | PASS（`reducer.test.ts`"follows the session brought to the front in either workspace, and nothing a restore brings"） | 未覆盖 | |
+| AC-I-35 两个检出来回切换 | PASS（`ide-reducer.test.ts`：换出 / 换入编辑器布局、同一检出只更新会话与分支、不存空布局、最多 6 个、移除不存在的资源） | 未覆盖（探针里没有打开编辑器） | |
+| AC-I-36 运行中的终端不跟着走 | PASS（Playwright：固定后旧终端标签加"≠ IDE"，新终端写"Project checkout"并拿到键盘；Go `app_inspector_test.go`：会话终端在会话工作树启动、未知会话被拒） | PASS（`04–08`：真实 `` ⌃` `` 打开终端，标签写 A 的分支；真实按键 `touch tetherwt` + Return，Core 的 A 状态里出现这个未跟踪文件、项目检出里没有；固定到项目检出后旧终端标签保持 A 的分支并加"≠ IDE"；新终端写"项目检出"，在其中键入 `touch tetherpj` 后文件出现在项目检出、不在 A） | 第二个终端的键入走 xterm 自己的输入路径（文本框上的合成 `insertText`），不是真实按键：真实按键会经过当前输入法，在 Owner 的机器上是拼音（17:10Z 的一次运行在提示符上看到"投产 tetherpj"）。真实按键进 shell 由步骤 05 证明 |
+| AC-I-37 会话或工作树不见了 | PASS（`useTether.test.ts`"keeps the checkout in front and reports why…"；`ExplorerView.test.tsx`"offers the project checkout when a worktree's root cannot be read"） | 未覆盖 | 夹具截图 `tether-failed-1440-dark.png` |
+| AC-I-38 借用者、迟到结果、去重 | PASS（`useTether.test.ts`：经所有者访问、丢弃较早意图的迟到结果、菜单里每个工作树只列一次并跳过本地与读不到的会话） | 未覆盖 | |
+| AC-I-39 未保存的编辑器 | N/A：编辑器只读，没有未保存的缓冲区；触发条件见条目定义（`CORE-REQ-02`） | — | |
+
+两处界面修正在本节验收时发现（[../REVIEW_LEDGER.md](../REVIEW_LEDGER.md) 模块 3）：菜单里选中项与悬停项同为一块底色，在检出菜单里看不出哪个是当前的（`M3-L07`）；终端标签对项目检出也画工作树图标，与检出段不一致（`M3-L08`）。
+
+截图：夹具 [screenshots/README.md](screenshots/README.md)"工作树系留"；真实 Core 的网页快照在 `runs/2026-11-27T17-23-35Z-m3-tether/`。
+
+## 6. 需要 Owner 在打包应用里确认的（OWNER_CHECK）
 
 1. 中文输入法：在面板 Composer 里组字时按 `Esc` 不把焦点交回编辑器、按 `Enter` 选字不发送。
 2. 在你的机器上真实按下 `⌘L`、`⌥⌘B`、`⌃⌘1` / `⌃⌘2`：各自生效，没有被系统或其它应用的全局快捷键抢走（探针的按键不经过这一层，见 §1）。
 3. VoiceOver：面板的会话 Tab（标题、运行中）、历史菜单（标题、状态、时间）的朗读。
 4. 观感：1440 宽下面板的密度与留白；窄窗抽屉的出现与收起（参考截图 [screenshots/](screenshots/README.md)）。
+5. 系留：在一个真实的工作树会话里切到 IDE，检出段与资源管理器写的是你预期的分支；固定 / 跟随在你的日常切换里是否打扰；终端里用拼音输入时组字与提交正常（探针没有走输入法）；VoiceOver 读检出段（"IDE 当前操作的检出：…，跟随会话：…"）。

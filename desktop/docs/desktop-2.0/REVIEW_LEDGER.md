@@ -161,7 +161,8 @@ F01、F02、O01、O03 均已复核。
 | M2-L09 | P2 | 英文界面里 Inspector 标题区的五个分页标签全部被截断。标题行 R3（`a97bda4`）给 `.toolbar-spacer` 的 96px 拖动保留宽度也作用于 Inspector 标题区里的同名占位。A2-6 截原型图时发现 | `e1fd637`（保留宽度只给标题行；Inspector 标题区去掉占位，分页内边距随窗格收缩）。红：把三个文件换回 `e1fd637^`，`inspector-pin.spec.ts`"at its narrowest"失败，五个英文分页全部 `clipped`；绿：该文件 3 / 3；打包应用 `m2-a6/05` 在 280 宽量得 35 / 35 / 54 / 51 / 30 px、无截断。**VERIFIED**：`M2A6Review2` 换回三个文件，"at its narrowest"失败、五个英文分页 `clipped`，还原后 3 / 3 |
 | M2-L10 | P3 | 选择器触发器的值与说明在同一行、空间不够时让出的是值：英文运行分页的权限显示"W.. Edit project files …"。Desktop 2.0 之前就有，中文因说明短而不显露。A2-6 截原型图时发现 | `ff3a555`（说明先让，值最后截）。红：`inspector-pin.spec.ts` 新测试修复前失败（值被截、说明完整），修复后通过；打包应用 `m2-a6/04–05` 在 320 与 280 宽值完整。**VERIFIED**：`M2A6Review2` 换回 `primitives.css`，`@320` 收到 `{value: true, description: false}`，还原后通过 |
 | M2-L11 | P3 | 侧栏行有键盘焦点时 `:focus-within` 显示"…"按钮，而时间只在 `:hover` 与菜单打开时隐藏，两者叠画：按钮左侧露出时间的首位数字。`0dd0bd7`（2026-10-18）起就有；WKWebView 的鼠标点击不聚焦行，所以只有键盘用户遇到。A2-6 的闸门原型图里看到（Chromium 点击会聚焦按钮） | `b339da1`（时间在显示按钮的同三种条件下隐藏）。红：`app.spec.ts` 新测试修复前 `visibility` 为 `visible`；绿：通过。**VERIFIED**：`M2A6Review2` 换回 `sidebar.css`，`Expected "hidden", Received "visible"`，还原后通过 |
-| M2-L12 | 未定 | 探针 `m1-s4` 在 A2-1b 的包上 5 次中 3 次失败、每次不在同一步：步骤 11 真实 `Return` 发出且窗口在前，"全部标签页"没有关闭；步骤 13 的真实点击被搜狗输入法的窗口挡住（`covered by 搜狗输入法`）；步骤 21 等不到"全部标签页"打开。另 2 次全部通过。A2-1b 没有改标签条、"全部标签页"与键位路径。本机当前输入源为搜狗拼音，它的窗口会盖住探针的点击点，可能也影响其它两处 | 未定因，**OPEN**。场景步骤 10–11 现在记下 `Return` 在页面上的 `keydown`（是否到达、是否输入法键、焦点、列表是否处理），失败时报告；之后两次运行步骤 11 都记到 `Enter`（`keyCode` 13）并被列表处理。下一步：在 ABC 输入源下重复运行，区分输入法窗口与应用本身。详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §12.6 |
+| M2-L12 | 未定 | 探针 `m1-s4` 在 A2-1b 的包上 5 次中 3 次失败、每次不在同一步：步骤 11 真实 `Return` 发出且窗口在前，"全部标签页"没有关闭；步骤 13 的真实点击被搜狗输入法的窗口挡住（`covered by 搜狗输入法`）；步骤 21 等不到"全部标签页"打开。另 2 次全部通过。A2-1b 没有改标签条、"全部标签页"与键位路径。本机当前输入源为搜狗拼音，它的窗口会盖住探针的点击点，可能也影响其它两处 | 未定因，**OPEN**。场景步骤 10–11 现在记下 `Return` 在页面上的 `keydown`（是否到达、是否输入法键、焦点、列表是否处理），失败时报告；之后两次运行步骤 11 都记到 `Enter`（`keyCode` 13）并被列表处理。17:26Z 的 `d863c3f-dirty` 包上又通过一次（22 / 22，[runs/](verification/runs/README.md) `2026-11-27T17-26-04Z-m1-s4`）。下一步：在 ABC 输入源下重复运行，区分输入法窗口与应用本身。详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §12.6 |
+| M2-L13 | P3 | Vitest `useSessionsPage.test.tsx`"reads Core's pages to the end…"在全量并行运行中失败一次（5847 ms，超过 5 s 默认时限）。该测试要渲染 `SESSIONS_PAGE + 3` = 503 行（证明翻过一整页），单独运行约 1.0 s。I3-T 收尾的全量运行中发现；与 I3-T 的改动无关（A2-1 的测试） | `9812546`：测试的时限 20 s、`waitFor` 10 s，断言不变。**没有确定性的红**（负载相关）：证据是那一次失败；修改后全量 131 个文件、964 项通过，该项单独 944 ms |
 
 ### 独立审核
 
@@ -259,6 +260,18 @@ A2-6（`e1fd637`、`ff3a555`、`2447176`、`f357216`、`bb8fc2c`、`b339da1`、`
 | M3-L03 | P3 | 探针 `m1-s0/15` 偶发失败：逐个读取三个活动圈的角度时，读数之间相隔的时间足以差 1°（一次运行读到 49° / 50° / 50°），而断言要求完全相等。改为相差不超过 2°（含 360° 回绕）；没有对齐时间轴的圈仍会差出任意角度而失败 | 随本次提交 |
 
 M3-L01 至 M3-L03 由 `M1FixVerification` 复核：`M3-L01` **VERIFIED**（3 红，3 / 3）；`M3-L02`、`M3-L03` 只读核实为逻辑已修正（**VERIFIED**，打包应用证据为实现负责人的运行，见模块 1 节"修复复核 M1V-IR"）。`2cce87c`（Agent 面板、`LC-D14`）本身的独立审核尚未进行。
+
+I3-T（工作树系留）期间：
+
+| ID | 严重度 | 问题 | 修复提交 |
+|---|---|---|---|
+| M3-L04 | P3 | `SkillsPanel.test.tsx`"keeps edit, save and delete…"在全量并行时偶发失败（`readonly=""`）：字段在正文到达前就显示并在读取期间只读（`aria-busy`），负载下断言时读取可能还没回来。测试改为等正文到达。红 / 绿：把内容读取延迟 50 ms，旧断言以同样的错误失败，新断言通过 | `fb9ef76` |
+| M3-L05 | P3 | 工作树根目录的 `.git` 是一个**文件**（指向主仓库 Git 数据），Core 列出它（只省略 `.git` 目录），资源管理器把它当作检出里的文件显示。打包应用 `m3-tether` 发现。`checkoutEndpoint` 在工作树根的列表里去掉它（与 VS Code 默认的 `files.exclude` 一致），嵌套的同名条目与项目检出不变；`checkout-endpoint.test.ts` | `37087d0` |
+| M3-L06 | P2 | "新建终端"重启了 shell 但键盘留在原处；重启到 Core 返回 id 之间键入的内容被丢弃（`onData` 只在有 id 时写入）。按钮现在把焦点给终端，启动期间的输入排队、拿到 id 后按序发送一次，被取代或失败的启动丢弃队列。红 / 绿：`TerminalPanel.test.tsx`（新）对 `3cbd061` 的实现 2 / 2 失败、修复后通过；`workspace-modes.spec.ts` 的焦点断言去掉 `focus` 调用时失败 | `37087d0` |
+| M3-L07 | P3 | 菜单里选中项（`aria-checked="true"`）与悬停 / 键盘焦点项同为一块底色：检出菜单里指针停在另一项上时，看不出哪个检出是当前的。截检出菜单的图时发现。选中项改为在行尾画对勾（`menu-item-check`，强调色），底色只表示悬停与焦点；影响所有用 `checked` 的菜单（检出菜单、Agent 面板的最近对话、标题栏"更多"里的开关）。红 / 绿：`ContextMenu.test.tsx` 对 `d863c3f` 的实现 1 failed / 9 passed，修复后 10 / 10 | `b6c7487` |
+| M3-L08 | P3 | 终端标签对项目检出也画工作树图标，检出段与菜单对项目检出画本地图标。打包应用 `m3-tether/08` 的快照里看到。改为与检出段同一条规则 | `b6c7487` |
+
+I3-T（`cf2cae6`、`fb9ef76`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487` 与验收文档的提交）的独立审核：INDEPENDENT_REVIEW_PENDING。
 
 ## 旧 Harness 集成分支
 
