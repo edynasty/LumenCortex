@@ -26,6 +26,8 @@ import { workbench } from "../workbench/store/store";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
+import { PulseInbox } from "../components/sessions/PulseInbox";
+import { useNeedsYou } from "./hooks/useNeedsYou";
 import { HomeSections, useHomeSections } from "../components/home/HomeSections";
 
 type Props = {
@@ -131,6 +133,12 @@ export function WorkspaceView(props: Props) {
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);
+  const needsYou = useNeedsYou(props.sessions, props.activeRunIds, props.policy, props.maxSteps);
+  // The inbox opens a session, or the "Needs you" folder, in the Agents workspace: theirs (DESIGN §5).
+  const inAgents = (go: () => void) => {
+    workbench.dispatch({ type: "setMode", mode: "agents" });
+    go();
+  };
   const openProviders = () => openSettings("models");
   // A thread chosen while the IDE is in front opens in its Agent panel (module-3-ide/DESIGN.md §3.4); in
   // Agents, as a tab.
@@ -273,6 +281,17 @@ export function WorkspaceView(props: Props) {
       onNavigate={navigate}
       workbenchState={props.workbenchState}
       sessions={props.sessions}
+      renderInbox={(request) => (
+        <PulseInbox
+          {...request}
+          {...needsYou}
+          workspace={workspace}
+          labels={labels}
+          locale={props.locale}
+          onOpen={(sessionId) => inAgents(() => props.onSetRoute({ kind: "thread", sessionId }))}
+          onShowAll={() => inAgents(() => openSessionsFolder("attention"))}
+        />
+      )}
       onLayoutChange={props.onLayoutChange}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       onInspectorOpenChange={props.onInspectorOpenChange}
@@ -300,6 +319,7 @@ export function WorkspaceView(props: Props) {
             locale={props.locale}
             onOpen={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
             onShowFolder={openSessionsFolder}
+            gates={needsYou.gates}
           />
         )}
         route={route}

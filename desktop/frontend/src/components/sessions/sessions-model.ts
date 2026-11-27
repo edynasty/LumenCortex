@@ -171,6 +171,18 @@ export function homeSections(entries: readonly SessionEntry[]): HomeEntries {
   return { needsYou: needsYou.slice(0, HOME_NEEDS_YOU_ROWS), needsYouCount: needsYou.length, resume: resume.slice(0, HOME_CONTINUE_ROWS) };
 }
 
+const NEEDS_YOU_ORDER: readonly SessionPhase[] = ["gate", "failed", "interrupted"];
+
+/**
+ * Everything that needs you, in the Focus Pulse's order (DESIGN §5): waiting for approval, failed,
+ * interrupted; within one, the most recently active first. The inbox lists these in full.
+ */
+export function needsYouEntries(entries: readonly SessionEntry[]): SessionEntry[] {
+  const rank = (entry: SessionEntry) => NEEDS_YOU_ORDER.indexOf(entry.phase);
+  return sortEntries(entries.filter((entry) => inFolder(entry, "attention")), "updated", "")
+    .sort((a, b) => rank(a) - rank(b));
+}
+
 const MARKUP = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/;
 
 /** The first non-empty line of Markdown, as text. */

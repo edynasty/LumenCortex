@@ -33,12 +33,9 @@ import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import { useTerminalDock } from "./hooks/useTerminalDock";
 import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { WorkspaceTabs } from "./WorkspaceTabs";
-import { keysFor } from "../workbench/commands/default-keybindings";
-import { chordLabel } from "../workbench/commands/keymap";
 import { ModeStack } from "../workbench/mode/ModeStack";
-import { ModeSwitch } from "../workbench/mode/ModeSwitch";
+import { TitleModeSwitch, type InboxRequest } from "./TitleModeSwitch";
 import { useModeFocus } from "../workbench/mode/useModeFocus";
-import { agentPulseItems, PULSE_ORDER, summarizePulse, type ModePulse } from "../workbench/pulse/focus-pulse";
 import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
@@ -96,11 +93,8 @@ export type WorkspaceChromeProps = {
   onStartAgent: () => void;
   workbenchState: WorkbenchState;
   sessions: Session[];
-};
-
-const shortcut = (command: "workbench.mode.agents" | "workbench.mode.ide") => {
-  const chord = keysFor(command)[0];
-  return chord ? chordLabel(chord) : "";
+  /** The inbox behind the Focus Pulse badge (module-2-agents DESIGN §5), while it is open. */
+  renderInbox?: (inbox: InboxRequest) => ReactNode;
 };
 
 export function WorkspaceChrome(props: WorkspaceChromeProps) {
@@ -141,15 +135,6 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   // The IDE's side is mounted the first time it comes forward, in that same render (no empty frame).
   const [ideSeen, setIdeSeen] = useState(mode === "ide");
   if (mode === "ide" && !ideSeen) setIdeSeen(true);
-
-  // Focus Pulse: the Agents workspace's waiting threads are exactly the sidebar's "needs attention" list.
-  const agentsPulse = useMemo(() => summarizePulse(agentPulseItems((attentionGroup?.sessions ?? []).map((thread) => ({
-    id: thread.session.id, title: thread.title, status: thread.session.status, active: thread.active,
-  }))), "agents"), [attentionGroup]);
-  const pulseText = (pulse: ModePulse) => labels.modePulse(pulse.total, PULSE_ORDER
-    .filter((kind) => pulse.counts[kind] > 0)
-    .map((kind) => labels.pulseKinds[kind](pulse.counts[kind]))
-    .join(labels.pulseJoin));
 
   const agentsRail = (
     <Rail
@@ -288,15 +273,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       modeSwitch={(size) => (
-        <ModeSwitch
-          mode={mode}
-          compact={size.narrow}
-          labels={{ group: labels.modeGroup, agents: labels.modeAgents, ide: labels.modeIde, pulse: pulseText, views: { agents: labels.modeAgentsView, ide: labels.modeIdeView } }}
-          shortcuts={{ agents: shortcut("workbench.mode.agents"), ide: shortcut("workbench.mode.ide") }}
-          keyshortcuts={{ agents: "Control+Meta+1", ide: "Control+Meta+2" }}
-          pulse={{ agents: agentsPulse }}
-          onChange={(next) => workbench.dispatch({ type: "setMode", mode: next })}
-        />
+        <TitleModeSwitch mode={mode} compact={size.narrow} labels={labels} attention={attentionGroup} renderInbox={props.renderInbox} />
       )}
       toolbar={(size, tabs, inspectorShowing) => (agents ? (
         <WorkspaceTopbar

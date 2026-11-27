@@ -1,12 +1,21 @@
 /* One session in a short list (SessionBriefRow): home sections, inbox. One 36px line; the title keeps
-   priority, the detail gives way first, the time stays whole. */
-.brief-row {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%; height: 36px; padding: 0 var(--sp-2);
-  border: none; border-radius: var(--r-md); background: transparent; color: var(--fg); font-size: var(--text-sm); text-align: left;
-  transition: background var(--dur-fast) var(--ease-standard);
+   priority, the detail gives way first, the time stays whole. The hover fill is the item's, so a row
+   with an action reads as one row; the row's button and the action are two targets inside it. */
+.brief-item {
+  display: flex; align-items: center; gap: var(--sp-1); border-radius: var(--r-md);
+  transition: background var(--dur-fast) var(--ease-standard), opacity var(--dur-fast) var(--ease-in);
 }
-.brief-row:hover { background: var(--state-hover); }
+.brief-item:hover { background: var(--state-hover); }
+/* Approved and continuing: out of the list once Core's state says so (DESIGN §5). */
+.brief-item.is-leaving { opacity: 0; pointer-events: none; }
+.brief-row {
+  display: flex; flex: 1 1 auto; align-items: center; gap: var(--sp-2); min-width: 0; height: 36px; padding: 0 var(--sp-2);
+  border: none; border-radius: var(--r-md); background: transparent; color: var(--fg); font-size: var(--text-sm); text-align: left;
+}
 .brief-row:focus-visible { outline-offset: -2px; }
+.brief-item > .btn { flex: none; margin-right: 6px; }
+/* Busy, not disabled: a disabled button drops the keyboard focus to the page mid-approval. */
+.brief-item > .btn[aria-disabled="true"] { opacity: .7; pointer-events: none; }
 .brief-row-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; }
 /* The title takes its own width and shrinks only when the row cannot hold everything; the situation
    takes what is left, so it gives way first (DESIGN §4). The status words and the time keep their
@@ -16,4 +25,20 @@
 .brief-row-status.is-quiet { font-weight: 400; }
 .brief-row-situation { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-3); font-size: var(--text-xs); white-space: nowrap; }
 .brief-row-situation::before { content: "·"; margin-right: 6px; color: var(--fg-4); }
+.brief-row-situation.is-bad { color: var(--bad); }
 .brief-row-time { flex: none; margin-left: auto; padding-left: var(--sp-2); color: var(--fg-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A row with an action (a gate to approve) is a decision: what is decided on (the gate's name, or why
+   approving failed) must not be the part that gives way to the button. Its detail takes a second line
+   under the title; the first line keeps status and time. 52px, the button centred on both lines. A grid,
+   not a wrapping flex line: a flex line wraps the time away before it shrinks the title. */
+.brief-item.has-action .brief-row {
+  display: grid; grid-template-columns: 16px minmax(0, max-content) max-content minmax(0, 1fr) max-content;
+  grid-template-areas: "glyph title status . time" ". detail detail detail detail";
+  column-gap: var(--sp-2); row-gap: 2px; height: auto; min-height: 52px; padding-block: 7px;
+}
+.brief-item.has-action .brief-row-glyph { grid-area: glyph; }
+.brief-item.has-action .brief-row-title { grid-area: title; }
+.brief-item.has-action .brief-row-status { grid-area: status; }
+.brief-item.has-action .brief-row-time { grid-area: time; padding-left: 0; }
+.brief-item.has-action .brief-row-situation { grid-area: detail; }
+.brief-item.has-action .brief-row-situation::before { content: none; }

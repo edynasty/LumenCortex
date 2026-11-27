@@ -1,6 +1,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
 import { bridge } from "../../lib/bridge";
+import { approveGateAndContinue } from "../../lib/workflow-gate";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
 
@@ -156,14 +157,10 @@ export function useAgentActions({
     setBusy(true);
     setError("");
     try {
-      const summary = await bridge.approveWorkflowGate(selectedSessionId, gateId);
-      replaceWorkflowSummary(summary);
-      await refreshCurrent(selectedSessionId);
-
-      const stillWaiting = (summary.pendingGates || []).some((gate) => gate.type === "human");
-      if (!stillWaiting) {
-        await bridge.startAgent(selectedSessionId, getAgentConfig());
-      }
+      await approveGateAndContinue(selectedSessionId, gateId, getAgentConfig, async (summary) => {
+        replaceWorkflowSummary(summary);
+        await refreshCurrent(selectedSessionId);
+      });
       setWorkspaceState(await bridge.state());
       await refreshCurrent(selectedSessionId);
     } catch (err) {

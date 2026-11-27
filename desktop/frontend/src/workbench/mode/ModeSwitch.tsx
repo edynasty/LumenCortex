@@ -3,7 +3,10 @@
  * Agents and IDE workspaces. A groove with a neutral raised thumb, the active tab's own material and
  * never the accent, so it does not read as a second row of tabs; 28pt like every title-row control.
  * Wide windows show icon and name, compact ones the icon only. The segment of the mode the person is
- * NOT in carries the Focus Pulse: a count plus the most urgent item's shape.
+ * NOT in carries the Focus Pulse: a count plus the most urgent item's shape. The badge opens that
+ * mode's waiting list (module-2-agents DESIGN §5): it is its own button, laid over the badge and after
+ * the radio group in the tab order, because a radio cannot hold a button and a click on the segment's
+ * name only ever switches.
  * Keyboard: one tab stop; ←/→, Home and End choose (a radio group). ⌃⌘1 / ⌃⌘2 are global keys.
  * A switch made elsewhere (those keys, the menu, the palette) is spoken by a polite live region: focus
  * then moves into the workspace coming forward, and the element it lands on does not say which one.
@@ -37,6 +40,8 @@ export type ModeSwitchLabels = {
   pulse: (pulse: ModePulse) => string;
   /** The workspace's name as the live region speaks it after a switch made elsewhere. */
   views: Record<WorkbenchMode, string>;
+  /** The badge button's name: the mode, what is waiting, and that it opens the list. */
+  pulseOpen?: (name: string, pulse: ModePulse) => string;
 };
 
 export type ModeSwitchProps = {
@@ -51,9 +56,14 @@ export type ModeSwitchProps = {
   /** Waiting items per mode; only the other mode's is shown. */
   pulse?: Partial<Record<WorkbenchMode, ModePulse | null>>;
   onChange: (mode: WorkbenchMode) => void;
+  /** Opens a mode's waiting list from its badge; absent, the badge is a mark only. */
+  onOpenPulse?: (mode: WorkbenchMode, button: HTMLButtonElement) => void;
+  /** The mode whose waiting list is open (its badge button is expanded). */
+  pulseOpen?: WorkbenchMode | null;
 };
 
-export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keyshortcuts = {}, pulse = {}, onChange }: ModeSwitchProps) {
+export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keyshortcuts = {}, pulse = {}, onChange, onOpenPulse, pulseOpen = null }: ModeSwitchProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   // Followed per mode, whichever is in front: a switch shows the other segment's badge, which is not
@@ -77,24 +87,41 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
     return () => window.clearTimeout(timer);
   }, [spoken]);
 
+  // The mode whose badge shows: one the person is not in, with something waiting.
+  const waitingMode = MODES.find((item) => item !== mode && pulse[item]) ?? null;
+  const waitingPulse = waitingMode ? pulse[waitingMode] ?? null : null;
+  const badgeKey = waitingPulse ? `${waitingMode}:${waitingPulse.total}:${waitingPulse.top}` : "";
+
   // The thumb sits under the checked segment. Measured, not computed: segment widths follow the
-  // labels, the locale, the font and the badge. It slides only after the first placement.
+  // labels, the locale, the font and the badge. It slides only after the first placement. The badge
+  // button is laid over the badge the same way, as tall as the switch and on its centre line like every
+  // title-row control: from the badge to the segment's end on a wide switch, 20 wide around the corner
+  // badge of an icon-only one.
   useLayoutEffect(() => {
     const group = groupRef.current;
-    if (!group) return;
+    const wrap = wrapRef.current;
+    if (!group || !wrap) return;
     const place = () => {
       const checked = group.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]');
       if (!checked) return;
       group.style.setProperty("--thumb-x", `${checked.offsetLeft}px`);
       group.style.setProperty("--thumb-w", `${checked.offsetWidth}px`);
+      const badge = group.querySelector<HTMLElement>(".mode-pulse");
+      const segment = badge?.parentElement;
+      if (!badge || !segment) return;
+      const x = group.offsetLeft + segment.offsetLeft + badge.offsetLeft;
+      const hit = compact
+        ? { left: x + badge.offsetWidth / 2 - 10, top: group.offsetTop, width: 20, height: group.offsetHeight }
+        : { left: x - 4, top: group.offsetTop, width: segment.offsetLeft + segment.offsetWidth - (x - group.offsetLeft) + 4, height: group.offsetHeight };
+      for (const [key, value] of Object.entries(hit)) wrap.style.setProperty(`--badge-${key}`, `${value}px`);
     };
     place();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(place);
     observer.observe(group);
-    group.querySelectorAll('[role="radio"]').forEach((segment) => observer.observe(segment));
+    group.querySelectorAll('[role="radio"], .mode-pulse').forEach((element) => observer.observe(element));
     return () => observer.disconnect();
-  }, [mode, compact]);
+  }, [mode, compact, badgeKey]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => setReady(true));
     return () => cancelAnimationFrame(frame);
@@ -115,7 +142,7 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
   };
 
   return (
-    <>
+    <div ref={wrapRef} className="mode-switch-wrap no-drag">
       <div
         ref={groupRef}
         className={`mode-switch no-drag${compact ? " is-compact" : ""}${ready ? " is-ready" : ""}`}
@@ -159,7 +186,35 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
         })}
       </div>
       <span className="sr-only" role="status" aria-live="polite">{spoken}</span>
-    </>
+      {onOpenPulse && waitingMode && waitingPulse && (
+        <BadgeButton
+          label={labels.pulseOpen?.(labels[waitingMode], waitingPulse) ?? `${labels[waitingMode]}, ${labels.pulse(waitingPulse)}`}
+          mode={waitingMode}
+          expanded={pulseOpen === waitingMode}
+          onOpen={onOpenPulse}
+        />
+      )}
+    </div>
+  );
+}
+
+function BadgeButton({ label, mode, expanded, onOpen }: {
+  label: string;
+  mode: WorkbenchMode;
+  expanded: boolean;
+  onOpen: (mode: WorkbenchMode, button: HTMLButtonElement) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="mode-pulse-hit"
+      data-mode={mode}
+      aria-label={label}
+      title={label}
+      aria-haspopup="dialog"
+      aria-expanded={expanded}
+      onClick={(event) => onOpen(mode, event.currentTarget)}
+    />
   );
 }
 

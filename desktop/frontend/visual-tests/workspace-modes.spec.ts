@@ -175,6 +175,48 @@ for (const width of [1440, 560]) {
   });
 }
 
+for (const width of [1440, 560]) {
+  test(`@${width}: the badge opens the inbox under it; a gate is approved in place, a row opens its session in Agents`, async ({ page }) => {
+    await open(page, width);
+    await toIde(page);
+    const badge = page.getByRole("button", { name: "Agents, 2 waiting: 1 needs approval, 1 failed. Open inbox" });
+    await expect(badge).toHaveAttribute("aria-expanded", "false");
+    // The hit area covers the drawn badge: a click on the pill itself lands on the button.
+    const pill = await page.locator(".mode-pulse").boundingBox();
+    await page.mouse.click(pill!.x + pill!.width / 2, pill!.y + pill!.height / 2);
+    const inbox = page.getByRole("dialog", { name: "Needs you" });
+    await expect(inbox).toBeVisible();
+    await expect(badge).toHaveAttribute("aria-expanded", "true");
+    await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
+    const box = (await inbox.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    expect(box.x + box.width).toBeLessThanOrEqual(width - 8);
+    expect(box.y).toBeGreaterThan(pill!.y + pill!.height);
+
+    // Waiting for approval first, then failed; the gate row names the gate and carries the action.
+    const rows = inbox.getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("Apply migration 0007_session_tags");
+    await expect(rows.nth(0).getByRole("button", { name: "Approve and continue: Apply migration 0007_session_tags" })).toBeVisible();
+    await expect(rows.nth(1).getByRole("button")).toHaveCount(1);
+    await expect(rows.nth(0).locator(".brief-row")).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(inbox).toBeHidden();
+    await expect(badge).toBeFocused();
+
+    await badge.click();
+    await rows.nth(0).getByRole("button", { name: /^Approve and continue/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __lcxCalls: string[] }).__lcxCalls.filter((name) => name === "ApproveWorkflowGate" || name === "StartAgent"))).toEqual(["ApproveWorkflowGate", "StartAgent"]);
+    await expect(rows.nth(0)).toHaveClass(/is-leaving/);
+
+    await rows.nth(1).locator(".brief-row").click();
+    await expect(inbox).toBeHidden();
+    await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator(".lc-window > .toolbar").getByRole("tab", { name: /Upgrade SQLite driver/ })).toHaveAttribute("aria-selected", "true");
+  });
+}
+
 test("Explorer: a click previews a file, another click replaces it, a double-click keeps it; ⌘W and ⇧⌘T act on editors", async ({ page }) => {
   await open(page);
   await toIde(page);

@@ -69,6 +69,33 @@ describe("ModeSwitch", () => {
     expect(screen.getByRole("radio", { name: "Agents" }).querySelector(".mode-pulse")).toBeNull();
   });
 
+  it("opens the waiting list from the badge, a button of its own after the radio group", async () => {
+    const onOpenPulse = vi.fn();
+    const pulse = waiting("a1", "f1");
+    const props = { pulse: { agents: pulse }, onOpenPulse, labels: { ...labels, pulseOpen: (name: string) => `${name}: open inbox` } };
+    const { rerender, onChange } = renderSwitch("ide", props);
+    const badge = screen.getByRole("button", { name: "Agents: open inbox" });
+    // Not inside the radio group: a radio cannot hold a button, and a click on a segment only switches.
+    expect(screen.getByRole("radiogroup").contains(badge)).toBe(false);
+    expect(badge).toHaveAttribute("aria-haspopup", "dialog");
+    expect(badge).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(badge);
+    expect(onOpenPulse).toHaveBeenCalledWith("agents", badge);
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(<ModeSwitch mode="ide" onChange={onChange} {...props} pulseOpen="agents" />);
+    expect(screen.getByRole("button", { name: "Agents: open inbox" })).toHaveAttribute("aria-expanded", "true");
+    // In the mode it belongs to there is no badge, so no button either.
+    rerender(<ModeSwitch mode="agents" onChange={onChange} {...props} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("has no badge button without somewhere to open, or with nothing waiting", () => {
+    const { rerender, onChange } = renderSwitch("ide", { pulse: { agents: waiting("a1") } });
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<ModeSwitch mode="ide" labels={labels} onChange={onChange} onOpenPulse={vi.fn()} pulse={{ agents: null }} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("keeps names when only icons show, and carries the shortcuts", () => {
     renderSwitch("agents", { compact: true, shortcuts: { ide: "⌃⌘2" }, keyshortcuts: { ide: "Control+Meta+2" } });
     const ide = screen.getByRole("radio", { name: "IDE" });
