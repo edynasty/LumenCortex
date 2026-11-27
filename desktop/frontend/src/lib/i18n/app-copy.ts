@@ -1,5 +1,14 @@
 export type Locale = "zh-CN" | "en";
 
+/** The batch actions' verbs (All Sessions, module-2-agents DESIGN §3.8): the session menu's words. */
+const BATCH_VERB_ZH = { pin: "固定", unpin: "取消固定", archive: "归档", unarchive: "恢复" } as const;
+const BATCH_VERB_EN = {
+  pin: { done: "Pinned", doing: "Pinning" },
+  unpin: { done: "Unpinned", doing: "Unpinning" },
+  archive: { done: "Archived", doing: "Archiving" },
+  unarchive: { done: "Restored", doing: "Restoring" },
+} as const;
+
 export const copy = {
   "zh-CN": {
     newTask: "新对话",
@@ -861,6 +870,24 @@ export const copy = {
     sessionsInParent: (title: string) => `属于「${title}」`,
     sessionsViewAll: "查看全部会话",
     sessionsEmpty: "还没有会话",
+    // Multi-select and batch actions (module-2-agents DESIGN §3.8); the action words are the session menu's.
+    sessionsSelected: (n: number) => `已选 ${n} 项`,
+    sessionsSelectAll: "全选",
+    sessionsSelectRow: (title: string) => `选择 ${title}`,
+    sessionsBatchBar: "已选会话的操作",
+    sessionsBatchClear: "取消选择",
+    sessionsBatchProgress: (kind: "pin" | "unpin" | "archive" | "unarchive", done: number, total: number) =>
+      `正在${BATCH_VERB_ZH[kind]} ${done} / ${total}`,
+    sessionsBatchDone: (kind: "pin" | "unpin" | "archive" | "unarchive", n: number) =>
+      n > 0 ? `已${BATCH_VERB_ZH[kind]} ${n} 项` : `没有会话被${BATCH_VERB_ZH[kind]}`,
+    sessionsBatchUndone: (kind: "pin" | "unpin" | "archive" | "unarchive", n: number) =>
+      kind === "archive" ? (n > 0 ? `已重新归档 ${n} 项` : "没有会话被重新归档") : n > 0 ? `已${BATCH_VERB_ZH[kind]} ${n} 项` : `没有会话被${BATCH_VERB_ZH[kind]}`,
+    sessionsBatchSkipped: (n: number) => `跳过 ${n} 项运行中的会话`,
+    sessionsBatchFailed: (kind: "pin" | "unpin" | "archive" | "unarchive", n: number, reason: string, more: boolean) =>
+      `${n} 项未能${BATCH_VERB_ZH[kind]}：${reason}${more ? " 等" : ""}`,
+    sessionsBatchAnd: "，",
+    sessionsBatchBut: "；",
+    undo: "撤销",
     sourceControl: "源代码管理",
     backToParent: "返回上级对话",
     threadView: "对话视图",
@@ -2046,6 +2073,25 @@ export const copy = {
     sessionsInParent: (title: string) => `In “${title}”`,
     sessionsViewAll: "View all sessions",
     sessionsEmpty: "No sessions yet",
+    sessionsSelected: (n: number) => `${n} selected`,
+    sessionsSelectAll: "Select all",
+    sessionsSelectRow: (title: string) => `Select ${title}`,
+    sessionsBatchBar: "Actions for the selected sessions",
+    sessionsBatchClear: "Clear selection",
+    sessionsBatchProgress: (kind: "pin" | "unpin" | "archive" | "unarchive", done: number, total: number) =>
+      `${BATCH_VERB_EN[kind].doing} ${done} of ${total}`,
+    sessionsBatchDone: (kind: "pin" | "unpin" | "archive" | "unarchive", n: number) =>
+      n > 0 ? `${BATCH_VERB_EN[kind].done} ${n} ${n === 1 ? "session" : "sessions"}` : `Nothing ${BATCH_VERB_EN[kind].done.toLowerCase()}`,
+    sessionsBatchUndone: (kind: "pin" | "unpin" | "archive" | "unarchive", n: number) =>
+      kind === "archive"
+        ? (n > 0 ? `Archived ${n} ${n === 1 ? "session" : "sessions"} again` : "Nothing archived again")
+        : n > 0 ? `${BATCH_VERB_EN[kind].done} ${n} ${n === 1 ? "session" : "sessions"}` : `Nothing ${BATCH_VERB_EN[kind].done.toLowerCase()}`,
+    sessionsBatchSkipped: (n: number) => `skipped ${n} running ${n === 1 ? "session" : "sessions"}`,
+    sessionsBatchFailed: (kind: "pin" | "unpin" | "archive" | "unarchive", n: number, reason: string, more: boolean) =>
+      `${n} could not be ${BATCH_VERB_EN[kind].done.toLowerCase()}: ${reason}${more ? " (and other reasons)" : ""}`,
+    sessionsBatchAnd: ", ",
+    sessionsBatchBut: "; ",
+    undo: "Undo",
     sourceControl: "Source Control",
     backToParent: "Back to parent thread",
     threadView: "Thread view",

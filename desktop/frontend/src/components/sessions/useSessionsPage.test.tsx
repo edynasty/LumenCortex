@@ -7,6 +7,8 @@ import { copy } from "../../lib/i18n/app-copy";
 import type { AgentEntry, Session } from "../../types";
 import { focusSessionsSearch } from "./SessionsPageBar";
 import { useSessionsPage } from "./useSessionsPage";
+import type { UpdateSessions } from "./useSessionsBatch";
+import { NoticeToast, type AppNotice } from "../../app/NoticeToast";
 import type { SessionMenuActions } from "./useSessionMenu";
 import { SESSIONS_PAGE } from "./useAllSessions";
 
@@ -36,7 +38,8 @@ function Harness({ initial = { kind: "sessions", folder: "all", layout: "list" }
   const page = useSessionsPage({
     route, workspace: "/repo", sessions: live, activeRunIds, agents, labels, locale: "en",
     onSetRoute: setRoute, onOpenThread, onNewTask,
-    onRename: () => {}, onPin: () => {}, onArchive: () => {}, onDelete: () => {}, ...actions,
+    onRename: () => {}, onPin: () => {}, onArchive: () => {}, onDelete: () => {},
+    onUpdateSessions: async () => ({ done: [], failed: [] }), onNotice: () => {}, ...actions,
   });
   return (
     <>
@@ -264,5 +267,203 @@ describe("All Sessions page", () => {
   it("does not read Core while the page is hidden", () => {
     render(<Harness live={[]} initial={{ kind: "context" }} />);
     expect(mocks.listSessions).not.toHaveBeenCalled();
+  });
+});
+
+/*
+ * Multi-select and batch actions (DESIGN §3.8) over a fake of Core's UpdateSessionUI that changes the
+ * session's ui metadata as Core does, with the app's notice and its Undo on screen.
+ */
+type Update = { ids: string[]; patch: Record<string, unknown> };
+
+function BatchHarness({ initial, activeRunIds = new Set(), calls, refuse = {} }: {
+  initial: Session[];
+  activeRunIds?: ReadonlySet<string>;
+  calls: Update[];
+  refuse?: Record<string, string>;
+}) {
+  const [route, setRoute] = useState<WorkspaceRoute>({ kind: "sessions", folder: "all", layout: "list" });
+  const [live, setLive] = useState(initial);
+  const [notice, setNotice] = useState<AppNotice | null>(null);
+  const onUpdateSessions: UpdateSessions = async (ids, patch, onProgress) => {
+    calls.push({ ids: [...ids], patch: { ...patch } });
+    const done: string[] = [];
+    const failed: { id: string; error: string }[] = [];
+    for (const id of ids) {
+      if (refuse[id]) failed.push({ id, error: refuse[id] });
+      else {
+        done.push(id);
+        setLive((current) => current.map((item) => item.id === id
+          ? { ...item, metadata: { ui: { ...(item.metadata as { ui?: object } | undefined)?.ui, ...patch } } }
+          : item));
+      }
+      onProgress?.(done.length + failed.length);
+    }
+    return { done, failed };
+  };
+  const page = useSessionsPage({
+    route, workspace: "/repo", sessions: live, activeRunIds, agents, labels, locale: "en",
+    onSetRoute: setRoute, onOpenThread: () => {}, onNewTask: () => {},
+    onRename: () => {}, onPin: () => {}, onArchive: () => {}, onDelete: () => {},
+    onUpdateSessions, onNotice: setNotice,
+  });
+  return (
+    <>
+      <aside>{page.sidebar}</aside>
+      <main>{page.content}</main>
+      <NoticeToast notice={notice} closeLabel={labels.close} onDismiss={() => setNotice(null)} />
+    </>
+  );
+}
+
+const box = (title: string) => screen.getByRole("checkbox", { name: labels.sessionsSelectRow(title) });
+const bar = () => screen.queryByRole("group", { name: labels.sessionsBatchBar });
+// The rows' boxes that are checked, by session title (the bar's own "Select all" box is not a row's).
+const checked = () => screen.getAllByRole("checkbox")
+  .filter((item) => item.getAttribute("aria-label") !== labels.sessionsSelectAll && (item as HTMLInputElement).checked)
+  .map((item) => item.getAttribute("aria-label")!.replace("Select ", ""));
+// What the notice toast says on screen (the page has status regions of its own).
+const notice = () => document.querySelector(".notice-toast-text")?.textContent ?? "";
+
+describe("All Sessions multi-select", () => {
+  beforeEach(() => mocks.listSessions.mockReset());
+
+  it("archives the selection but the session running here, says so, and Undo restores exactly those (AC-A-07)", async () => {
+    const initial = [
+      session("a", 5), session("run", 4, { status: "running" }), session("b", 3), session("c", 2), session("d", 1),
+    ];
+    mocks.listSessions.mockResolvedValue(initial);
+    const calls: Update[] = [];
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} activeRunIds={new Set(["run"])} calls={calls} />);
+    await waitFor(() => expect(titles()).toHaveLength(5));
+
+    rows()[0].focus();
+    await user.keyboard("{Meta>}a{/Meta}");
+    expect(within(bar()!).getByText(labels.sessionsSelected(5))).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: labels.sessionsSearch })).not.toBeInTheDocument();
+
+    await user.click(within(bar()!).getByRole("button", { name: labels.archiveThread }));
+    await waitFor(() => expect(titles()).toEqual(["Goal run"]));
+    expect(calls).toEqual([{ ids: ["a", "b", "c", "d"], patch: { archived: true } }]);
+    expect(notice()).toBe("Archived 4 sessions, skipped 1 running session");
+    // Archiving moved the rows out of the folder: the selection is gone with them, the page bar is back.
+    expect(bar()).toBeNull();
+    expect(folder(labels.archivedThreads)).toHaveTextContent("4");
+
+    await user.click(screen.getByRole("button", { name: labels.undo }));
+    await waitFor(() => expect(titles()).toHaveLength(5));
+    expect(calls[1]).toEqual({ ids: ["a", "b", "c", "d"], patch: { archived: false } });
+    await waitFor(() => expect(notice()).toBe("Restored 4 sessions"));
+    expect(screen.queryByRole("button", { name: labels.undo })).toBeNull();
+  });
+
+  it("names what Core refused, with its reason", async () => {
+    const initial = [session("a", 2), session("b", 1)];
+    mocks.listSessions.mockResolvedValue(initial);
+    const calls: Update[] = [];
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} calls={calls} refuse={{ b: "session is running in another process" }} />);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    await user.click(box("Goal a"));
+    await user.click(box("Goal b"));
+    await user.click(within(bar()!).getByRole("button", { name: labels.archiveThread }));
+    await waitFor(() => expect(notice()).toBe(
+      "Archived 1 session; 1 could not be archived: session is running in another process",
+    ));
+    expect(titles()).toEqual(["Goal b"]);
+  });
+
+  it("⇧-click adds a range, ⌘-click flips a row without opening it, ⇧↓ extends from the focused row", async () => {
+    const initial = ["a", "b", "c", "d", "e"].map((id, index) => session(id, 10 - index));
+    mocks.listSessions.mockResolvedValue(initial);
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} calls={[]} />);
+    await waitFor(() => expect(titles()).toHaveLength(5));
+
+    await user.click(box("Goal b"));
+    await user.keyboard("{Shift>}");
+    await user.click(box("Goal d"));
+    await user.keyboard("{/Shift}");
+    expect(checked()).toEqual(["Goal b", "Goal c", "Goal d"]);
+    expect(rows()[1].closest("li")).toHaveClass("is-selected");
+
+    await user.keyboard("{Meta>}");
+    await user.click(rows()[2]);
+    await user.keyboard("{/Meta}");
+    expect(checked()).toEqual(["Goal b", "Goal d"]);
+
+    // From a row other than the last change, ⇧↓ anchors there and keeps what was selected.
+    rows()[3].focus();
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(rows()[4]).toHaveFocus();
+    expect(checked()).toEqual(["Goal b", "Goal d", "Goal e"]);
+    expect(within(bar()!).getByText(labels.sessionsSelected(3))).toBeInTheDocument();
+  });
+
+  it("Pin keeps the selection and turns into Unpin; Esc clears it and the focus stays in the list", async () => {
+    const initial = [session("a", 2), session("b", 1, { metadata: { ui: { pinned: true } } })];
+    mocks.listSessions.mockResolvedValue(initial);
+    const calls: Update[] = [];
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} calls={calls} />);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    rows()[0].focus();
+    await user.keyboard("{Meta>}a{/Meta}");
+    await user.click(within(bar()!).getByRole("button", { name: labels.pinThread }));
+    await waitFor(() => expect(within(bar()!).getByRole("button", { name: labels.unpinThread })).toBeInTheDocument());
+    // Only the session that was not pinned yet goes to Core.
+    expect(calls).toEqual([{ ids: ["a"], patch: { pinned: true } }]);
+    expect(checked()).toHaveLength(2);
+
+    const clear = within(bar()!).getByRole("button", { name: labels.sessionsBatchClear });
+    clear.focus();
+    await user.keyboard("{Escape}");
+    expect(bar()).toBeNull();
+    expect(checked()).toEqual([]);
+    expect(document.activeElement).toHaveClass("sessions-row");
+  });
+
+  it("a new folder starts with nothing selected; ⌘A in the search field is the field's", async () => {
+    const initial = [session("a", 2), session("b", 1, { status: "failed" })];
+    mocks.listSessions.mockResolvedValue(initial);
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} calls={[]} />);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    await user.click(box("Goal b"));
+    await user.click(folder(labels.attentionThreads));
+    expect(bar()).toBeNull();
+    expect(checked()).toEqual([]);
+
+    const field = screen.getByRole("textbox", { name: labels.sessionsSearch });
+    await user.type(field, "goal");
+    await user.keyboard("{Meta>}a{/Meta}");
+    expect(bar()).toBeNull();
+  });
+
+  it("takes ⌘A and Esc when a press left the focus on the list or the bar itself, as WKWebView does", async () => {
+    // WebKit on macOS focuses a button or a checkbox on a click only when it has an explicit tabindex;
+    // otherwise the nearest focusable ancestor, or the body. The list and the bar are that ancestor
+    // (DESIGN §3.8; packaged probe m2-a1b); jsdom's click focuses the control, so the test places the focus.
+    const initial = [session("a", 3), session("b", 2), session("c", 1)];
+    mocks.listSessions.mockResolvedValue(initial);
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} calls={[]} />);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const list = document.querySelector<HTMLElement>(".sessions-list")!;
+    expect(list.tabIndex).toBe(-1);
+    act(() => list.focus());
+    expect(list).toHaveFocus();
+    await user.keyboard("{Meta>}a{/Meta}");
+    expect(checked()).toHaveLength(3);
+
+    const group = bar()!;
+    act(() => group.focus());
+    expect(group).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(bar()).toBeNull();
+    expect(checked()).toEqual([]);
+    // The bar went with the focus in it: the focus is back on a row, not on the body.
+    expect(document.activeElement).toHaveClass("sessions-row");
   });
 });

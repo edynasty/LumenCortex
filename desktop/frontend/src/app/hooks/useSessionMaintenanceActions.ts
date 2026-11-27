@@ -1,6 +1,6 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
-import type { SessionUIPatch, WorkspaceState } from "../../types";
+import type { Session, SessionUIPatch, WorkspaceState } from "../../types";
 import type { WorktreeCleanupTarget } from "../../components/worktree/WorktreeCleanupDialog";
 
 type Options = {
@@ -64,14 +64,7 @@ export function useSessionMaintenanceActions({
     setError("");
     try {
       const updated = await bridge.updateSessionUI(sessionId, patch);
-      // Core moves updated_at with every patch, so the session is now its most recent one: an older
-      // session patched from All Sessions joins the front of the window, as Core's next state would put it.
-      setWorkspaceState((current) => ({
-        ...current,
-        sessions: current.sessions.some((session) => session.id === updated.id)
-          ? current.sessions.map((session) => session.id === updated.id ? updated : session)
-          : [updated, ...current.sessions],
-      }));
+      setWorkspaceState((current) => withUpdatedSession(current, updated));
       if (patch.archived === true) {
         closeSessionTabs([sessionId], "archived");
         if (selectedSessionId === sessionId) resetSessionRuntime();
@@ -81,9 +74,53 @@ export function useSessionMaintenanceActions({
     }
   }
 
+  /**
+   * A batch from All Sessions (module-2-agents DESIGN §3.8): Core has no batch call, so one
+   * UpdateSessionUI after another. Each result reaches the app's sessions at once; a refusal is
+   * reported with Core's reason instead of interrupting the rest. Archiving closes the sessions' tabs.
+   */
+  async function updateSessionsUI(sessionIds: readonly string[], patch: SessionUIPatch, onProgress?: (done: number) => void) {
+    const done: string[] = [];
+    const failed: { id: string; error: string }[] = [];
+    for (const sessionId of sessionIds) {
+      try {
+        const updated = await bridge.updateSessionUI(sessionId, patch);
+        done.push(sessionId);
+        setWorkspaceState((current) => withUpdatedSession(current, updated));
+      } catch (err) {
+        failed.push({ id: sessionId, error: errorText(err) });
+      }
+      onProgress?.(done.length + failed.length);
+    }
+    if (patch.archived === true && done.length > 0) {
+      closeSessionTabs(done, "archived");
+      if (done.includes(selectedSessionId)) resetSessionRuntime();
+    }
+    return { done, failed };
+  }
+
   return {
     runShell,
     completeWorktreeCleanup,
     updateSessionUI,
+    updateSessionsUI,
   };
+}
+
+/**
+ * Core moves updated_at with every patch, so the session is now its most recent one: an older session
+ * patched from All Sessions joins the front of the window, as Core's next state would put it.
+ */
+function withUpdatedSession(current: WorkspaceState, updated: Session): WorkspaceState {
+  return {
+    ...current,
+    sessions: current.sessions.some((session) => session.id === updated.id)
+      ? current.sessions.map((session) => session.id === updated.id ? updated : session)
+      : [updated, ...current.sessions],
+  };
+}
+
+/** A bridge rejection as one line: Wails passes Go's error text as a string. */
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }

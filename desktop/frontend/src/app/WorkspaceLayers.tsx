@@ -29,6 +29,7 @@ import { setIdeSettingsWanted, settingsMount } from "./settings-host";
 import type { SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import { WorkspaceOverlays } from "./WorkspaceOverlays";
+import type { AppNotice } from "./NoticeToast";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SettingsView } from "../components/settings/SettingsView";
@@ -45,6 +46,7 @@ type Props = {
   quickOpen: { open: boolean; recent: string[]; onOpen: (path: string) => void; onClose: () => void };
   groups: SidebarGroup[];
   error: string;
+  notice: AppNotice | null;
   recovery?: { label: string; run: () => void };
   labels: AppCopy;
   locale: Locale;
@@ -76,6 +78,7 @@ type Props = {
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onWorktreeCleanupCompleted: (deletedSessionIds: string[]) => void;
   onClearError: () => void;
+  onDismissNotice: () => void;
 };
 
 export function WorkspaceLayers(props: Props) {
@@ -183,12 +186,14 @@ export function WorkspaceLayers(props: Props) {
       <WorkspaceOverlays
         worktreeCleanupTarget={props.worktreeCleanupTarget}
         error={presentError(labels, props.error)}
+        notice={props.notice}
         labels={labels}
         onWorktreeCleanupClose={() => props.onWorktreeCleanupTargetChange(null)}
         onWorktreeCleanupCompleted={props.onWorktreeCleanupCompleted}
         errorActionLabel={props.recovery?.label}
         onErrorAction={props.recovery?.run}
         onClearError={props.onClearError}
+        onDismissNotice={props.onDismissNotice}
       />
       <OmpImportDialog
         open={props.ompImport.open}

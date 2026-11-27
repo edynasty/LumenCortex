@@ -86,3 +86,34 @@ for (const theme of THEMES) {
     await page.screenshot({ path: `${OUT}/sessions-menu-1440-${theme}.png` });
   });
 }
+
+/** Selects the first three rows the way a mouse user does: a box, then ⇧ and the third row's box. */
+async function selectThree(page: Page) {
+  const boxes = page.locator(".sessions-row-check .sessions-check");
+  await page.locator(".sessions-row-wrap").first().hover();
+  await boxes.nth(0).click();
+  await boxes.nth(2).click({ modifiers: ["Shift"] });
+  await expect(page.locator(".sessions-batch-count")).toHaveText("已选 3 项");
+}
+
+for (const theme of THEMES) {
+  for (const width of [1440, 560]) {
+    test(`all sessions · batch bar · ${width} · ${theme}`, async ({ page }) => {
+      // DESIGN §3.8: three rows selected; every row's box shows, the bar replaces the page bar.
+      await open(page, width, theme);
+      await selectThree(page);
+      await shot(page, `sessions-batch-${width}-${theme}`);
+    });
+  }
+
+  test(`all sessions · batch archived, notice · 1440 · ${theme}`, async ({ page }) => {
+    // ⌘A over the six fixture sessions, one running here: five archived, one skipped, the notice with Undo.
+    await open(page, 1440, theme);
+    await page.locator(".sessions-row").first().focus();
+    await page.keyboard.press("Meta+A");
+    await page.locator(".sessions-batch").getByRole("button", { name: "归档" }).click();
+    await expect(page.locator(".notice-toast")).toContainText("跳过 1 项运行中的会话");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await shot(page, `sessions-batch-notice-1440-${theme}`);
+  });
+}

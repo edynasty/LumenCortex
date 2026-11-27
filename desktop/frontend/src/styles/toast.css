@@ -1,15 +1,24 @@
 /*
- * Error toast (WorkspaceOverlays). Float glass like the Demo's toasts and menus; the error tone
- * lives in the icon and title so long messages stay readable over any content. It is centred on
- * the main pane (`--main-start`/`--main-end` from shell.css), the column the composer and the
- * thread are centred in, not on the window.
+ * The app's toasts (WorkspaceOverlays): a notice (NoticeToast, module-2-agents DESIGN §3.8) above the
+ * error toast, in one stack centred on the main pane (`--main-start`/`--main-end` from shell.css), the
+ * column the composer and the thread are centred in, not on the window. The stack is anchored at its
+ * bottom, so a notice arriving over an error does not move the error.
+ * Float glass like the Demo's toasts and menus; the error tone lives in the icon and title so long
+ * messages stay readable over any content.
  */
-.error-toast {
+.toast-stack {
   --toast-span: calc(100vw - var(--main-start, 0px) - var(--main-end, 0px));
   position: fixed; z-index: var(--z-toast); left: calc(var(--main-start, 0px) + var(--toast-span) / 2); bottom: 24px;
-  width: min(560px, calc(var(--toast-span) - 32px));
+  width: min(560px, calc(var(--toast-span) - 32px)); transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-2);
+  pointer-events: none;
+}
+.toast-stack > :is(.error-toast, .notice-toast) { pointer-events: auto; }
+
+.error-toast {
+  width: 100%;
   display: grid; grid-template-columns: auto minmax(0, 1fr) var(--ctl-sm); gap: 10px; align-items: start;
-  padding: 10px 10px 10px 14px; transform: translateX(-50%);
+  padding: 10px 10px 10px 14px;
   border-radius: var(--r-float); background: var(--surface-float-solid); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--bad-line);
   color: var(--fg); font-size: var(--text-xs); line-height: 1.5;
   animation: toast-in var(--dur-base) var(--ease-out);
@@ -18,22 +27,33 @@
 .error-toast strong { color: var(--bad); font-weight: var(--weight-semibold); }
 .error-toast-copy { min-width: 0; display: flex; align-items: flex-start; gap: 10px; }
 .error-toast-copy span { min-width: 0; flex: 1 1 auto; color: var(--fg-2); overflow-wrap: anywhere; }
-.error-toast-action {
+
+/* A notice is as wide as what it says (up to the stack's width): one line and its Undo, not a banner. */
+.notice-toast {
+  max-width: 100%;
+  display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px;
+  border-radius: var(--r-float); background: var(--surface-float-solid); box-shadow: var(--shadow-float), inset 0 0 0 1px var(--line);
+  color: var(--fg); font-size: var(--text-xs); line-height: 1.5;
+  animation: toast-in var(--dur-base) var(--ease-out);
+}
+.notice-toast-text { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+.error-toast-action, .notice-toast-action {
   flex: none; height: var(--ctl-sm); padding: 0 10px; border: none; border-radius: var(--r-sm);
   background: var(--surface-control); color: var(--fg); font-size: var(--text-xs); font-weight: var(--weight-medium);
 }
-.error-toast-action:hover { background: var(--surface-control-hover); }
-.error-toast-close {
-  width: var(--ctl-sm); height: var(--ctl-sm); display: grid; place-items: center; border: 0; border-radius: var(--r-sm);
+.error-toast-action:hover, .notice-toast-action:hover { background: var(--surface-control-hover); }
+.error-toast-close, .notice-toast-close {
+  flex: none; width: var(--ctl-sm); height: var(--ctl-sm); display: grid; place-items: center; border: 0; border-radius: var(--r-sm);
   background: transparent; color: var(--fg-3);
 }
-.error-toast-close:hover { background: var(--state-hover); color: var(--fg); }
+.error-toast-close:hover, .notice-toast-close:hover { background: var(--state-hover); color: var(--fg); }
 
 @media (max-width: 560px) {
   .error-toast-copy { align-items: stretch; flex-direction: column; gap: 6px; }
   .error-toast-action { align-self: flex-start; }
 }
 
-@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 6px); } }
-@keyframes toast-out { to { opacity: 0; transform: translate(-50%, 6px); } }
-.error-toast[data-state="closed"] { pointer-events: none; animation: toast-out var(--dur-fast) var(--ease-in) forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(6px); } }
+:is(.error-toast, .notice-toast)[data-state="closed"] { pointer-events: none; animation: toast-out var(--dur-fast) var(--ease-in) forwards; }

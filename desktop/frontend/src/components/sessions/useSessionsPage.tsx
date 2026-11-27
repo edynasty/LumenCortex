@@ -6,6 +6,7 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
 import { agentName } from "../../app/agent-catalog";
 import type { WorkspaceRoute } from "../../app/workspace-route";
+import type { AppNotice } from "../../app/NoticeToast";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { phaseFolder } from "../../lib/session-phase";
 import { sessionUI } from "../../lib/session-ui";
@@ -17,11 +18,13 @@ import { Icon } from "../primitives/Icon";
 import { SessionsBoard, type BoardColumn } from "./SessionsBoard";
 import { folderTitle, SessionsFolders } from "./SessionsFolders";
 import { SessionsList } from "./SessionsList";
+import { SessionsBatchBar } from "./SessionsBatchBar";
 import { SessionsPageBar } from "./SessionsPageBar";
 import { boardColumns, folderCounts, sessionEntries, visibleEntries, type SessionsFolder, type SessionsLayout, type SessionsSort } from "./sessions-model";
 import { sessionRowView, type SessionRowView } from "./session-row-view";
 import { SESSIONS_MAX, useAllSessions } from "./useAllSessions";
 import { useSessionMenu, type SessionMenuActions } from "./useSessionMenu";
+import { useSessionsBatch, type UpdateSessions } from "./useSessionsBatch";
 import "./sessions.css";
 
 type Input = SessionMenuActions & {
@@ -36,6 +39,9 @@ type Input = SessionMenuActions & {
   onSetRoute: (route: WorkspaceRoute) => void;
   onOpenThread: (sessionId: string) => void;
   onNewTask: () => void;
+  /** A batch from the list's selection (DESIGN §3.8), and the app notice that reports it. */
+  onUpdateSessions: UpdateSessions;
+  onNotice: (notice: AppNotice | null) => void;
 };
 
 export type SessionsPage = {
@@ -87,6 +93,9 @@ export function useSessionsPage(input: Input): SessionsPage {
   }, [visible, entries, input.agents, workspace, labels, locale, now]);
 
   const menu = useSessionMenu(labels, input);
+  const batch = useSessionsBatch({
+    enabled, workspace, folder, layout, rows, labels, onUpdateSessions: input.onUpdateSessions, onNotice: input.onNotice,
+  });
 
   if (!enabled) return { sidebar: null, content: null, forget: all.forget };
 
@@ -111,7 +120,7 @@ export function useSessionsPage(input: Input): SessionsPage {
         ? labels.sessionsCapped(SESSIONS_MAX)
         : labels.sessionsCount(rows.length);
 
-  const bar = (
+  const bar = batch.showBar ? <SessionsBatchBar batch={batch} labels={labels} /> : (
     <SessionsPageBar
       text={text}
       sort={sort}
@@ -161,7 +170,7 @@ export function useSessionsPage(input: Input): SessionsPage {
     }));
     body = <SessionsBoard columns={columns} labels={labels} menuId={menu.openId} onOpen={open} onMenu={openMenu} />;
   } else {
-    body = <SessionsList rows={rows} sort={sort} labels={labels} menuId={menu.openId} onOpen={open} onMenu={openMenu} onSort={setSort} />;
+    body = <SessionsList rows={rows} sort={sort} labels={labels} menuId={menu.openId} batch={batch} onOpen={open} onMenu={openMenu} onSort={setSort} />;
   }
 
   return {
@@ -174,7 +183,7 @@ export function useSessionsPage(input: Input): SessionsPage {
       />
     ),
     content: (
-      <section className="sessions-page" aria-label={`${labels.allSessions}: ${folderTitle(folder, labels)}`}>
+      <section ref={batch.rootRef} className="sessions-page" aria-label={`${labels.allSessions}: ${folderTitle(folder, labels)}`}>
         {bar}
         {all.status === "error" && (
           <div className="sessions-banner" role="alert">

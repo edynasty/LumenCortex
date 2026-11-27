@@ -33,7 +33,10 @@
 .sessions-body > .desktop-empty-state { margin: auto; }
 
 /* ---- List ---- */
-.sessions-list { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* --check-w: the selection column (DESIGN §3.8). It is always there, so a checkbox appearing moves nothing. */
+.sessions-list { --check-w: 24px; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* The list and the batch bar hold the focus of a mouse press (SessionsList); only their rows and buttons draw a ring. */
+.sessions-list:focus, .sessions-batch:focus { outline: none; }
 /* The status column fits the longest English label ("Waiting for approval") beside its icon; narrower
    pages truncate it, and the row's accessible name always carries it whole. */
 .sessions-head, .sessions-row {
@@ -42,7 +45,7 @@
   grid-template-areas: "status title agent model runtime time";
 }
 .sessions-head {
-  flex: none; height: 28px; margin: 0 var(--sp-2); padding: 0 var(--sp-2); border-bottom: 1px solid var(--line);
+  position: relative; flex: none; height: 28px; margin: 0 var(--sp-2); padding: 0 var(--sp-2) 0 calc(var(--sp-2) + var(--check-w)); border-bottom: 1px solid var(--line);
   color: var(--fg-3); font-size: var(--text-2xs); font-weight: var(--weight-medium);
 }
 .sessions-head > * { display: inline-flex; align-items: center; gap: 3px; min-width: 0; white-space: nowrap; }
@@ -55,13 +58,16 @@
 .sessions-head-sort.is-sorted { color: var(--fg-2); }
 .sessions-rows { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-1) var(--sp-2) var(--sp-3); list-style: none; scrollbar-gutter: stable; }
 .sessions-row {
-  width: 100%; height: 36px; padding: 0 var(--sp-2); border: none; border-radius: var(--r-md);
+  width: 100%; height: 36px; padding: 0 var(--sp-2) 0 calc(var(--sp-2) + var(--check-w)); border: none; border-radius: var(--r-md);
   background: transparent; color: var(--fg-2); font-size: var(--text-sm); text-align: left;
   transition: background var(--dur-fast) var(--ease-standard);
 }
 /* The row whose menu is open keeps the hover tint, as Finder and VS Code mark a context menu's subject:
-   the focus is in the menu, so nothing else on the page says which session the menu is for. */
-.sessions-row:hover, .sessions-row-wrap.is-menu-open .sessions-row { background: var(--state-hover); }
+   the focus is in the menu, so nothing else on the page says which session the menu is for. The hover
+   is the item's, so the tint holds while the pointer is over the row's checkbox. */
+.sessions-row-wrap:hover .sessions-row, .sessions-row-wrap.is-menu-open .sessions-row { background: var(--state-hover); }
+.sessions-row-wrap.is-selected .sessions-row { background: var(--state-selected); }
+.sessions-row-wrap.is-selected:is(:hover, .is-menu-open) .sessions-row { background: var(--state-selected-strong); }
 .sessions-row:focus-visible { outline-offset: -2px; }
 /* The row's "…" sits over its time on hover, like a sidebar thread row; the title never loses width. */
 .sessions-row-wrap { position: relative; }
@@ -97,6 +103,32 @@
   .sessions-head, .sessions-row { grid-template-columns: 112px minmax(0, 1fr) 72px; grid-template-areas: "status title time"; }
   :is(.sessions-head, .sessions-row) .sessions-cell-runtime { display: none; }
   .sessions-row .sessions-situation { display: none; }
+}
+
+/* ---- Selection (DESIGN §3.8) ---- */
+/* The checkbox cell is the row's first 32px (the row's inset and the selection column), over the row
+   button rather than in it. A row's box shows on hover, in focus, and on every row once one is selected. */
+.sessions-head > .sessions-cell-check, .sessions-cell-check {
+  position: absolute; top: 0; bottom: 0; left: 0; display: grid; place-items: center;
+  width: calc(var(--sp-2) + var(--check-w)); padding-left: var(--sp-2);
+}
+.sessions-check { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: default; }
+.sessions-row-check .sessions-check { opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.sessions-row-wrap:hover .sessions-row-check .sessions-check,
+.sessions-list.is-selecting .sessions-row-check .sessions-check,
+.sessions-row-check .sessions-check:focus-visible { opacity: 1; }
+
+/* The batch bar is the page bar's size and place; its box sits over the rows' boxes (16 + 24 / 2 = 28). */
+.sessions-batch { animation: fade-in var(--dur-fast) var(--ease-out); }
+.sessions-batch-box { display: grid; place-items: center; flex: none; width: var(--check-w, 24px); }
+.sessions-batch-count { color: var(--fg); font-size: var(--text-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sessions-batch-sep { flex: none; width: 1px; height: 16px; background: var(--line); }
+/* While a batch runs, its buttons stay where they are and read as unavailable (aria-disabled keeps them focusable). */
+.sessions-batch .btn[aria-disabled="true"] { opacity: .5; }
+.sessions-batch-clear > svg { display: none; }
+@container sessions (max-width: 599px) {
+  .sessions-batch-clear > svg { display: block; }
+  .sessions-batch-clear-text { display: none; }
 }
 
 /* ---- Board ---- */

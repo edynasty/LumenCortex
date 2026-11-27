@@ -14,12 +14,14 @@ describe("WorkspaceOverlays", () => {
       <WorkspaceOverlays
         worktreeCleanupTarget={null}
         error="provider model not found"
+        notice={null}
         labels={copy.en}
         onWorktreeCleanupClose={() => undefined}
         onWorktreeCleanupCompleted={() => undefined}
         errorActionLabel="Provider configuration"
         onErrorAction={onErrorAction}
         onClearError={onClearError}
+        onDismissNotice={() => undefined}
       />
     );
 

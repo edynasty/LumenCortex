@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { InspectorTab } from "./components/inspector/inspector-types";
 import { WorkspaceView } from "./app/WorkspaceView";
+import type { AppNotice } from "./app/NoticeToast";
 import type { SettingsState } from "./app/useWorkspaceCommands";
 import { useAgentCatalog } from "./app/hooks/useAgentCatalog";
 import { useConversation } from "./app/hooks/useConversation";
@@ -43,6 +44,8 @@ export default function App() {
   // The IDE Agent panel's own in-flight flag: a turn sent there does not lock the Agents composer.
   const [panelBusy, setPanelBusy] = useState(false);
   const [error, setError] = useState("");
+  // What a batch did, with its Undo (module-2-agents DESIGN §3.8). App-level: it outlives a page switch.
+  const [notice, setNotice] = useState<AppNotice | null>(null);
 
   const {
     state,
@@ -69,6 +72,8 @@ export default function App() {
       clearEvents();
       setInspectorOpen(false);
       setSidebarDrawerOpen(false);
+      // An Undo belongs to the project whose sessions it changed.
+      setNotice(null);
     },
   });
   const { route, setRoute, selectedSessionId: selected, workbenchState } = useWorkbenchRoute({ workspace: state.workspace, sessions: state.sessions });
@@ -200,6 +205,7 @@ export default function App() {
     runShell,
     completeWorktreeCleanup,
     updateSessionUI,
+    updateSessionsUI,
   } = useSessionMaintenanceActions({
     selectedSessionId: selected,
     busy,
@@ -284,6 +290,7 @@ export default function App() {
       busy={busy || opening}
       worktreeCleanupTarget={worktreeCleanupTarget}
       error={error}
+      notice={notice}
       ompImport={ompImport}
       textareaRef={composerRef}
       panelTextareaRef={panelComposerRef}
@@ -305,6 +312,7 @@ export default function App() {
       onRenameSession={(sessionId, title) => void updateSessionUI(sessionId, { title })}
       onPinSession={(sessionId, pinned) => void updateSessionUI(sessionId, { pinned })}
       onArchiveSession={(sessionId, archived) => void updateSessionUI(sessionId, { archived })}
+      onUpdateSessions={updateSessionsUI}
       onLocaleChange={setLocale}
       onThemePreferenceChange={setThemePreference}
       onConfigChanged={() => { void refreshConfig(); void catalog.reload().catch(() => undefined); }}
@@ -312,6 +320,7 @@ export default function App() {
       onMigrateSubagentModel={() => void migrateSubagentModel().then(() => catalog.reload()).catch(() => undefined)}
       onError={setError}
       onClearError={() => setError("")}
+      onNotice={setNotice}
       onPolicyChange={setPolicy}
       onMaxStepsChange={setMaxSteps}
       onCommandChange={setCommand}

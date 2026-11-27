@@ -19,10 +19,11 @@ import { WorkspaceChrome } from "./WorkspaceChrome";
 import { AgentsInspector } from "./AgentsInspector";
 import { WorkspaceLayers } from "./WorkspaceLayers";
 import { WorkspaceRouteContent } from "./WorkspaceRouteContent";
-import { useWorkspacePages } from "./useWorkspacePages";
+import { useWorkspacePages, type WorkspacePagesInput } from "./useWorkspacePages";
 import { useWorkspaceCommands, type SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import type { WorkbenchState } from "../workbench/store/types";
+import type { AppNotice } from "./NoticeToast";
 import { workbench } from "../workbench/store/store";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import type { ShellActions } from "../components/app-shell/AppShell";
@@ -31,7 +32,7 @@ import { PulseInbox } from "../components/sessions/PulseInbox";
 import { useNeedsYou } from "./hooks/useNeedsYou";
 import { HomeSections, useHomeSections } from "../components/home/HomeSections";
 
-type Props = {
+type Props = WorkspacePagesInput & {
   route: WorkspaceRoute;
   /** The Agents workspace's conversation: its open thread, or a new one. */
   conversation: Conversation;
@@ -80,6 +81,7 @@ type Props = {
   busy: boolean;
   worktreeCleanupTarget: WorktreeCleanupTarget | null;
   error: string;
+  notice: AppNotice | null;
   ompImport: OmpImportSheet;
   textareaRef: Ref<HTMLTextAreaElement>;
   panelTextareaRef: Ref<HTMLTextAreaElement>;
@@ -99,9 +101,7 @@ type Props = {
   onAskAgent: () => boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
-  onRenameSession: (sessionId: string, title: string) => void;
-  onPinSession: (sessionId: string, pinned: boolean) => void;
-  onArchiveSession: (sessionId: string, archived: boolean) => void;
+  // onRenameSession, onPinSession, onArchiveSession, onUpdateSessions and onNotice: WorkspacePagesInput.
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onConfigChanged: () => void;
@@ -167,6 +167,7 @@ export function WorkspaceView(props: Props) {
       paletteActions={paletteActions}
       groups={groups}
       error={error}
+      notice={props.notice}
       recovery={recovery}
       labels={labels}
       locale={props.locale}
@@ -198,6 +199,7 @@ export function WorkspaceView(props: Props) {
         props.onWorktreeCleanupCompleted(deletedSessionIds);
       }}
       onClearError={props.onClearError}
+      onDismissNotice={() => props.onNotice(null)}
     />
   );
 

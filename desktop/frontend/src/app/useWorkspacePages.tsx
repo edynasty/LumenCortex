@@ -7,8 +7,11 @@ import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { WorkspaceRoute } from "./workspace-route";
+import type { AppNotice } from "./NoticeToast";
+import type { UpdateSessions } from "../components/sessions/useSessionsBatch";
 
-type Input = {
+/** What the pages take from WorkspaceView, whose props include all of it. */
+export type WorkspacePagesInput = {
   route: WorkspaceRoute;
   workspace: string;
   sessions: Session[];
@@ -22,6 +25,9 @@ type Input = {
   onRenameSession: (sessionId: string, title: string) => void;
   onPinSession: (sessionId: string, pinned: boolean) => void;
   onArchiveSession: (sessionId: string, archived: boolean) => void;
+  /** A batch from All Sessions: one Core update after another (module-2-agents DESIGN §3.8). */
+  onUpdateSessions: UpdateSessions;
+  onNotice: (notice: AppNotice | null) => void;
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
 };
@@ -37,7 +43,7 @@ type Pages = {
  * The rail's non-thread pages. Each page hook stays mounted (and idle while its page is hidden)
  * so its selection survives page switches; only the current page's sidebar and body are shown.
  */
-export function useWorkspacePages(input: Input): Pages {
+export function useWorkspacePages(input: WorkspacePagesInput): Pages {
   const { route, workspace, sessions, labels, locale, onError } = input;
   const openThread = (sessionId: string) => input.onSetRoute({ kind: "thread", sessionId });
 
@@ -72,6 +78,8 @@ export function useWorkspacePages(input: Input): Pages {
     onRename: input.onRenameSession,
     onPin: input.onPinSession,
     onArchive: input.onArchiveSession,
+    onUpdateSessions: input.onUpdateSessions,
+    onNotice: input.onNotice,
     onDelete: (sessionId) => input.onWorktreeCleanupTargetChange({ mode: "delete", sessionId }),
   });
 
