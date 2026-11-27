@@ -170,9 +170,9 @@
 
 - **Carbon**：`InspectorSubject = Session | WorkUnit | ToolCall | FileLease | CognitiveNode | DebugFrame`，头部显示主体与图钉。
 - **当前**：Inspector 绑定当前会话。原 2.0 设计已有 `DR-10` 主体协议。
-- **判断 / 最终方案**：采用，与 `DR-10` 合并为一份协议；钉住状态按模式保存在布局里。
-- **阶段**：P3。
-- **验收**：钉住会话 A 后切到会话 B，Inspector 仍显示 A，头部有"已钉住"文字与图钉。
+- **判断 / 最终方案**：采用，与 `DR-10` 合并为一份协议。实现（A2-4，[module-2-agents/DESIGN.md](module-2-agents/DESIGN.md) §8）修订两点：图钉与主体名不放在头部，放在头部下方的主体条（头部的五个分页在 280px 时已占满）；钉住状态不放在窗口布局里，随项目的 Tab 状态保存（钉住的会话只属于一个项目）。先交付会话主体；工具调用、任务、文件等主体随对应切片加入。
+- **阶段**：P3（A2-4 已交付会话主体）。
+- **验收**：钉住会话 A 后切到会话 B，Inspector 仍显示 A，主体条有"已钉住"文字与按下的图钉。打包应用 `m2-a4` 通过，见 [module-2-agents/ACCEPTANCE.md](module-2-agents/ACCEPTANCE.md) §6。
 
 ### RC-ENH-03 多终端
 

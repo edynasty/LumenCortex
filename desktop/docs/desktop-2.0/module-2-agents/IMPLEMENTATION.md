@@ -19,6 +19,9 @@
 | `50f46e3` | A2-3 | 探针场景 `m2-a3`（6 步）与只在探针构建里存在的 `ProbeStartWithWorkflow`（§8） |
 | `56f218c` | A2-3 | 收件箱：Focus Pulse 徽标成为单独的按钮，打开"需要你"弹出层；停在人工闸门的会话就地"确认并继续"；带按钮的行分两行；首页"需要你"用同一行（§8） |
 | 本文 §8 所在的文档提交 | A2-3 | 本文 §8、验收 §5、验收矩阵、运行记录；`m2-a3` 加入看板一步（共 7 步，`AC-A-05`） |
+| `bb868e7` | A2-4 | Inspector 的主体与钉住：主体条、图钉、钉住在别处时各分页读主体会话、终端命令在主体会话的检出里执行；store v2 `agents.inspectorPin`；探针场景 `m2-a4`（6 步）、Playwright `inspector-pin.spec.ts`、原型截图脚本（§9） |
+| `2ae0207` | A2-4 | `M2-L06`：从未运行的会话不显示"可以审阅"（§9.4） |
+| 本文 §9 所在的文档提交 | A2-4 | 本文 §9、验收 §6、设计 §8 定稿、决策 `RC-ENH-02` 对齐、验收矩阵、审核台账、截图、运行记录 |
 
 ## 2. A2-1 变更文件
 
@@ -172,3 +175,56 @@ A2-2 新增的测试：`sessions-model.test.ts` 的 `homeSections`（分组、�
 | 打包应用探针 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §5 | |
 
 A2-3 新增的测试：`PulseInbox.test.tsx` 7 项（与 Pulse 同序；确认并继续，带该行的设置，行淡出后离开；还有人工闸门时只确认不继续并写出下一个闸门；确认失败说一次原因并恢复按钮；确认生效而启动失败时说明且不再提供确认；读不到闸门时不提供确认、行仍可打开；Escape 关闭后焦点交回）；`workflow-gate.test.ts` 4 项（没有剩余人工闸门才启动，条件闸门由 Core 判定；还有人工闸门时不启动、不读设置；确认失败不启动；只列人工闸门且按 Core 的顺序）；`ModeSwitch.test.tsx` 2 项（徽标按钮在单选组之后；没有可打开的或没有等待项时不出现按钮）；`workspace-modes.spec.ts` 1 项 × 2 宽度（徽标打开收件箱，就地确认，行在 Agents 中打开会话）。行离开时焦点的去向没有单独的组件测试，由探针 `m2-a3/05` 在 WebKit 里核对（焦点落在底部入口）。
+
+## 9. A2-4 Inspector 主体与钉住
+
+### 9.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 主体 | `app/hooks/useInspectorSubject.ts`（新） | `inspectorSubject(pin, front, sessions)`：钉住且仍在 Core 的会话列表里时是钉住的会话，否则是前台的会话。钉住在别处时自己从 Core 读该会话的子 Agent 与检查点（前台会话的这两项已在它的对话里），在该会话自己的 `subagent.*` 事件后重读；回复先核对仍是同一主体再写入，钉住先换走时丢弃 |
+| 接线 | `App.tsx`、`app/WorkspaceView.tsx`、`app/AgentsInspector.tsx` | 运行事件按主体会话过滤后交给 Inspector；运行中取主体会话是否在 Core 的活动运行里（前台时仍取对话自己的状态）；"打开 <标题>"把主体会话带到前台 |
+| 头部 | `components/inspector/Inspector.tsx`、`inspector.css`、`inspector-types.ts`、`WorkspaceInspector.tsx` | 头部下方 32px 的主体条：标题（在别处时是按钮）、"已钉住"标签、图钉开关（`aria-pressed`）。Inspector 网格在有主体时多一行；标题先截断，标签与图钉不缩 |
+| 运行分页 | `components/inspector/RunSettingsPanel.tsx` | `composerSettings` 为假（钉住在别处）时不渲染模型、权限、最大步数与语言服务，改为一句说明；子 Agent、终端、活动不变 |
+| 终端 | `app/hooks/useSessionMaintenanceActions.ts` | `runShell` 收会话 id（Inspector 的主体），不再取前台会话 |
+| 状态 | `workbench/store/types.ts`、`reducer.ts`、`persistence.ts` | `AgentsState.inspectorPin`（"" 为跟随）；动作 `inspectorPin`；`drop` 命中钉住的会话时一并取消钉住（删除会话、载入时会话已不在列表）；读取早于此字段的已存状态时默认 ""，类型不对时整份状态作废（与其它字段同规则）；不变式 INV-9 |
+| 文案 | `lib/i18n/app-copy.ts` | 钉住 / 取消钉住、"已钉住"、"打开 <标题>"、钉住在别处时的说明，中英两套；终端提示改为"在面板所示会话的检出里执行"（原文"用于调试当前会话"在钉住时说错了会话） |
+| 原型 | `frontend/design-lab/inspector-pin-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md) |
+| 探针 | `scripts/ui-probe/scenarios/m2-a4/`（新，6 步） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §6 |
+
+### 9.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 图钉放在主体条，不放在头部 | 头部五个分页在 280px 时自然宽度共 235px（英文），第六个控件会把分页名挤成省略号；`inspector-pin.spec.ts` 在两种语言下核对最窄时分页、标签与图钉都不被裁 |
+| 跟随时也显示主体条 | 图钉需要一个固定位置；跟随时的主体条只是安静的一行标题，让人在钉住之前就知道面板说的是哪个会话 |
+| 钉住存进项目的 Tab 状态，不存进 `lcx-layout` | `lcx-layout` 是整个窗口的偏好、不分项目；钉住的会话只属于一个项目。重启后保留由 `m2-a4/05–06` 在真实退出重启中核对 |
+| 钉住的会话不在列表里时回到前台，不立即清掉钉住 | Core 的会话列表在刷新时可能短暂缺少它；真正删除时 `drop` 清掉钉住。主体条的标题变化本身说明了发生了什么，不做提示条 |
+| 归档不取消钉住 | 归档只关闭 Tab，会话仍在列表里、仍可查看；用户主动钉住的东西不应被另一个动作顺带改掉 |
+| 运行分页在别处时不显示输入框设置 | 这些设置是前台输入框下一次发送用的；显示在一个写着别的会话名的面板里，会被理解为在改那个会话 |
+| 终端命令跟随主体 | 面板写着 A，命令就在 A 的检出里执行。探针在真实 Core 上核对：A 是工作树会话，B 在项目检出，B 在前台时面板里执行的 `touch` 只出现在 A 的工作树 |
+| 只做会话主体 | 工具调用、任务、文件主体需要时间线与 IDE 的选择来源，随对应切片加入（`AC-A-13` 记为部分） |
+
+### 9.3 测试结果
+
+| 检查 | 基线 | 结果 |
+|---|---|---|
+| `npx tsc --noEmit` | `bb868e7` | 通过 |
+| Vitest | 同上 | 121 个文件、886 项通过（A2-3 之后 +2 文件、+15 项） |
+| Playwright（`visual-tests/`，Chromium） | `bb868e7` 之前的同一代码（只差终端提示的一句文案） | 全量 214 项通过；文案改后受影响的 `inspector-pin.spec.ts` 2 项与原型截图脚本 5 项重跑通过 |
+| `vite build` | 同上 | 通过 |
+| Go | — | 本切片没有改 Go；探针构建的自检通过 |
+| 打包应用探针 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §6 | |
+
+A2-4 新增的测试：`useInspectorSubject.test.ts` 6 项（钉住且在列表里是钉住的会话；无钉住或钉住的会话不在列表里时跟随前台；跟随时用前台的数据、不读 Core；钉住在别处时从 Core 读、读到之前不显示前台的数据；钉住已换走时丢弃回复；只在该会话自己的子 Agent 事件后重读）；`Inspector.test.tsx` 4 项（主体是项目时没有图钉；跟随时可钉住且不多说；钉住在别处时文字说明、链接打开、图钉取消；运行分页在别处时不显示输入框设置）；`reducer.test.ts` 4 项（钉住 / 取消不碰 Tab；关闭该会话的 Tab 或全部 Tab 不取消钉住；丢弃该会话（删除、载入时未知）时取消；丢弃别的会话或同 key 的页面时保留）；`persistence.test.ts` 1 项（往返、旧状态读作未钉住、类型错误作废）；`useSessionMaintenanceActions.test.ts` 改 1 项（命令在给定会话里执行）；`inspector-pin.spec.ts` 2 项（钉住后切换、重载后保留、链接、取消；280px 两种语言的几何）。
+
+### 9.4 实现期间发现的问题：从未运行的会话显示"可以审阅"（M2-L06）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 探针 `m2-a4/03` 的快照：只创建、从未启动的会话，对话页标题下有"可以审阅"标签；Inspector 任务分页的结案区同样写"可以审阅" |
+| 根因 | Core `internal/taskstate` 的 `ReadyForReview` = 未结案 且 没有剩余义务 且 没有被接受的证据。从未运行的会话三者都成立（空成立）。Desktop 两处都原样显示 Core 的布尔值 |
+| 修复 | `lib/session-phase.ts` 的 `reviewReady(readyForReview, status)`：Core 报告状态为 `created` 时不说"可以审阅"，其余状态照 Core 的值。对话页（`ThreadTasksLayer`）与 Inspector 任务分页（`TaskStatePanel`，经 `WorkspaceInspector` 取主体会话的状态）共用它。Core 的值与规则不动 |
+| 红 / 绿 | `TaskStatePanel.test.tsx` 新测试"says ready for review only once the thread has run"：把规则换回"照 Core 的值"时在 `created` 一步失败；改回后通过。Vitest 全量 121 个文件、887 项通过；Playwright `app.spec.ts` 与 `inspector-pin.spec.ts` 140 项通过 |
+| 范围外 | 是否让 Core 的 `ReadyForReview` 本身在第一次运行前为假，是 Core 的规则问题；Desktop 不依赖它改动，未提交 Core 变更 |
+| 打包应用 | `2ae0207` 未单独重建探针包复核；该改动只影响一个标签是否出现，探针场景没有对它的断言 |

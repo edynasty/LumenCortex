@@ -1,0 +1,1040 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s5",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T13-07-55-995Z",
+  "startedAt": "2026-11-27T13:07:55.998Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-threads",
+      "ok": true,
+      "durationMs": 504,
+      "value": {
+        "tabs": [
+          "新对话",
+          "Alpha motion check, 本轮已结束",
+          "Bravo motion check, 本轮已结束"
+        ],
+        "reducedMotion": false,
+        "sidebar": true,
+        "inspector": false,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-agents-motion",
+      "ok": true,
+      "durationMs": 17560,
+      "value": {
+        "measurements": {
+          "modeIdeFirst": {
+            "runs": 1,
+            "response": 47,
+            "moving": {
+              "frames": 9,
+              "p50": 16,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 37,
+              "p50": 17,
+              "p95": 21,
+              "max": 26,
+              "over20": 2,
+              "long": [
+                {
+                  "at": 26,
+                  "gap": 26
+                },
+                {
+                  "at": 47,
+                  "gap": 21
+                }
+              ]
+            },
+            "animations": [
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ]
+            ]
+          },
+          "modeAgents": {
+            "runs": 4,
+            "response": 41,
+            "moving": {
+              "frames": 36,
+              "p50": 16,
+              "p95": 18,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 148,
+              "p50": 17,
+              "p95": 18,
+              "max": 21,
+              "over20": 1,
+              "long": [
+                {
+                  "at": 21,
+                  "gap": 21
+                }
+              ]
+            },
+            "animations": [
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ],
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ],
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ],
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ]
+            ]
+          },
+          "sidebarClose": {
+            "runs": 3,
+            "response": 34,
+            "moving": {
+              "frames": 33,
+              "p50": 17,
+              "p95": 18,
+              "max": 20,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 82,
+              "p50": 17,
+              "p95": 18,
+              "max": 20,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "--sidebar-current",
+                "visibility"
+              ],
+              [
+                "--sidebar-current",
+                "visibility"
+              ],
+              [
+                "--sidebar-current",
+                "visibility"
+              ]
+            ]
+          },
+          "sidebarOpen": {
+            "runs": 3,
+            "response": 34,
+            "moving": {
+              "frames": 33,
+              "p50": 17,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 83,
+              "p50": 17,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "--sidebar-current"
+              ],
+              [
+                "--sidebar-current"
+              ],
+              [
+                "--sidebar-current"
+              ]
+            ]
+          },
+          "inspectorClose": {
+            "runs": 3,
+            "response": 49,
+            "moving": {
+              "frames": 34,
+              "p50": 17,
+              "p95": 19,
+              "max": 20,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 86,
+              "p50": 17,
+              "p95": 18,
+              "max": 20,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "--inspector-current",
+                "background-color",
+                "color"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color"
+              ]
+            ]
+          },
+          "inspectorOpen": {
+            "runs": 3,
+            "response": 35,
+            "moving": {
+              "frames": 35,
+              "p50": 17,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 84,
+              "p50": 17,
+              "p95": 18,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "--inspector-current",
+                "background-color",
+                "color",
+                "inspectorEnter",
+                "fade-in"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color",
+                "inspectorEnter",
+                "fade-in"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color",
+                "inspectorEnter",
+                "fade-in"
+              ]
+            ]
+          },
+          "tabSwitch": {
+            "runs": 3,
+            "response": 42,
+            "moving": {
+              "frames": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 85,
+              "p50": 17,
+              "p95": 18,
+              "max": 35,
+              "over20": 3,
+              "long": [
+                {
+                  "at": 35,
+                  "gap": 35
+                },
+                {
+                  "at": 24,
+                  "gap": 24
+                },
+                {
+                  "at": 21,
+                  "gap": 21
+                }
+              ]
+            },
+            "animations": [
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "opacity"
+              ],
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "opacity"
+              ],
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "opacity"
+              ]
+            ]
+          },
+          "modeIde": {
+            "runs": 3,
+            "response": 33,
+            "moving": {
+              "frames": 28,
+              "p50": 17,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 110,
+              "p50": 17,
+              "p95": 18,
+              "max": 22,
+              "over20": 1,
+              "long": [
+                {
+                  "at": 22,
+                  "gap": 22
+                }
+              ]
+            },
+            "animations": [
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ],
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ],
+              [
+                "transform",
+                "width",
+                "color",
+                "fade-in"
+              ]
+            ]
+          },
+          "newTask": {
+            "runs": 3,
+            "response": 34,
+            "moving": {
+              "frames": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 83,
+              "p50": 17,
+              "p95": 18,
+              "max": 22,
+              "over20": 1,
+              "long": [
+                {
+                  "at": 22,
+                  "gap": 22
+                }
+              ]
+            },
+            "animations": [
+              [
+                "--inspector-current",
+                "background-color",
+                "box-shadow",
+                "color",
+                "opacity"
+              ],
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "opacity"
+              ],
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "opacity"
+              ]
+            ]
+          },
+          "newTab": {
+            "runs": 3,
+            "response": 43,
+            "moving": {
+              "frames": 25,
+              "p50": 16,
+              "p95": 18,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 84,
+              "p50": 17,
+              "p95": 20,
+              "max": 29,
+              "over20": 4,
+              "long": [
+                {
+                  "at": 305,
+                  "gap": 22
+                },
+                {
+                  "at": 458,
+                  "gap": 25
+                },
+                {
+                  "at": 29,
+                  "gap": 29
+                },
+                {
+                  "at": 423,
+                  "gap": 21
+                }
+              ]
+            },
+            "animations": [
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "fade-in"
+              ],
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "fade-in",
+                "rise-in"
+              ],
+              [
+                "background-color",
+                "box-shadow",
+                "color",
+                "fade-in"
+              ]
+            ]
+          }
+        },
+        "behind": [],
+        "budget": [],
+        "failures": [],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "04-ide-terminal-motion",
+      "ok": true,
+      "durationMs": 13922,
+      "value": {
+        "measurements": {
+          "sidebarClose": {
+            "runs": 3,
+            "response": 34,
+            "moving": {
+              "frames": 33,
+              "p50": 16,
+              "p95": 29,
+              "max": 32,
+              "over20": 3,
+              "long": [
+                {
+                  "at": 60,
+                  "gap": 27
+                },
+                {
+                  "at": 63,
+                  "gap": 29
+                },
+                {
+                  "at": 62,
+                  "gap": 32
+                }
+              ]
+            },
+            "all": {
+              "frames": 92,
+              "p50": 17,
+              "p95": 18,
+              "max": 32,
+              "over20": 3,
+              "long": [
+                {
+                  "at": 60,
+                  "gap": 27
+                },
+                {
+                  "at": 63,
+                  "gap": 29
+                },
+                {
+                  "at": 62,
+                  "gap": 32
+                }
+              ]
+            },
+            "animations": [
+              [
+                "--sidebar-current",
+                "background-color",
+                "color",
+                "visibility"
+              ],
+              [
+                "--sidebar-current",
+                "background-color",
+                "color",
+                "visibility"
+              ],
+              [
+                "--sidebar-current",
+                "background-color",
+                "color",
+                "visibility"
+              ]
+            ],
+            "ptyResizes": [
+              2,
+              2,
+              2
+            ],
+            "ptySizes": [
+              [
+                "106x13",
+                "127x13"
+              ],
+              [
+                "106x13",
+                "127x13"
+              ],
+              [
+                "106x13",
+                "127x13"
+              ]
+            ],
+            "gridChanges": [
+              2,
+              2,
+              2
+            ]
+          },
+          "sidebarOpen": {
+            "runs": 3,
+            "response": 34,
+            "moving": {
+              "frames": 34,
+              "p50": 16,
+              "p95": 22,
+              "max": 23,
+              "over20": 2,
+              "long": [
+                {
+                  "at": 56,
+                  "gap": 23
+                },
+                {
+                  "at": 55,
+                  "gap": 22
+                }
+              ]
+            },
+            "all": {
+              "frames": 93,
+              "p50": 17,
+              "p95": 19,
+              "max": 23,
+              "over20": 3,
+              "long": [
+                {
+                  "at": 56,
+                  "gap": 23
+                },
+                {
+                  "at": 389,
+                  "gap": 22
+                },
+                {
+                  "at": 55,
+                  "gap": 22
+                }
+              ]
+            },
+            "animations": [
+              [
+                "--sidebar-current",
+                "background-color",
+                "color"
+              ],
+              [
+                "--sidebar-current",
+                "background-color",
+                "color"
+              ],
+              [
+                "--sidebar-current",
+                "background-color",
+                "color"
+              ]
+            ],
+            "ptyResizes": [
+              2,
+              2,
+              2
+            ],
+            "ptySizes": [
+              [
+                "111x13",
+                "91x13"
+              ],
+              [
+                "112x13",
+                "91x13"
+              ],
+              [
+                "112x13",
+                "91x13"
+              ]
+            ],
+            "gridChanges": [
+              2,
+              2,
+              2
+            ]
+          },
+          "agentPanelClose": {
+            "runs": 3,
+            "response": 46,
+            "moving": {
+              "frames": 36,
+              "p50": 17,
+              "p95": 18,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 94,
+              "p50": 17,
+              "p95": 19,
+              "max": 33,
+              "over20": 3,
+              "long": [
+                {
+                  "at": 28,
+                  "gap": 28
+                },
+                {
+                  "at": 26,
+                  "gap": 26
+                },
+                {
+                  "at": 33,
+                  "gap": 33
+                }
+              ]
+            },
+            "animations": [
+              [
+                "--inspector-current",
+                "background-color",
+                "color"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color"
+              ]
+            ],
+            "ptyResizes": [
+              2,
+              2,
+              2
+            ],
+            "ptySizes": [
+              [
+                "92x13",
+                "148x13"
+              ],
+              [
+                "92x13",
+                "148x13"
+              ],
+              [
+                "92x13",
+                "148x13"
+              ]
+            ],
+            "gridChanges": [
+              2,
+              2,
+              2
+            ]
+          },
+          "agentPanelOpen": {
+            "runs": 3,
+            "response": 59,
+            "moving": {
+              "frames": 37,
+              "p50": 16,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 94,
+              "p50": 17,
+              "p95": 21,
+              "max": 35,
+              "over20": 5,
+              "long": [
+                {
+                  "at": 21,
+                  "gap": 21
+                },
+                {
+                  "at": 48,
+                  "gap": 27
+                },
+                {
+                  "at": 24,
+                  "gap": 24
+                },
+                {
+                  "at": 59,
+                  "gap": 35
+                },
+                {
+                  "at": 51,
+                  "gap": 31
+                }
+              ]
+            },
+            "animations": [
+              [
+                "--inspector-current",
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "--inspector-current",
+                "background-color",
+                "color",
+                "fade-in"
+              ]
+            ],
+            "ptyResizes": [
+              2,
+              2,
+              2
+            ],
+            "ptySizes": [
+              [
+                "118x13",
+                "91x13"
+              ],
+              [
+                "116x13",
+                "91x13"
+              ],
+              [
+                "119x13",
+                "91x13"
+              ]
+            ],
+            "gridChanges": [
+              2,
+              2,
+              2
+            ]
+          },
+          "viewSwitch": {
+            "runs": 6,
+            "response": 35,
+            "moving": {
+              "frames": 38,
+              "p50": 17,
+              "p95": 19,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 185,
+              "p50": 17,
+              "p95": 18,
+              "max": 20,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in"
+              ]
+            ],
+            "ptyResizes": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "ptySizes": [
+              [],
+              [],
+              [],
+              [],
+              [],
+              []
+            ],
+            "gridChanges": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "budget": [
+          "sidebarClose: p95 while moving 29 ms",
+          "sidebarOpen: p95 while moving 22 ms"
+        ],
+        "failures": [],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "05-drawer-768",
+      "ok": true,
+      "durationMs": 4040,
+      "value": {
+        "measurements": {
+          "drawerOpen": {
+            "runs": 3,
+            "response": 35,
+            "moving": {
+              "frames": 33,
+              "p50": 17,
+              "p95": 18,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 84,
+              "p50": 17,
+              "p95": 18,
+              "max": 19,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "background-color",
+                "color",
+                "fade-in",
+                "drawer-start"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in",
+                "drawer-start"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-in",
+                "drawer-start"
+              ]
+            ]
+          },
+          "drawerClose": {
+            "runs": 3,
+            "response": 33,
+            "moving": {
+              "frames": 20,
+              "p50": 17,
+              "p95": 18,
+              "max": 18,
+              "over20": 0,
+              "long": []
+            },
+            "all": {
+              "frames": 82,
+              "p50": 17,
+              "p95": 18,
+              "max": 20,
+              "over20": 0,
+              "long": []
+            },
+            "animations": [
+              [
+                "background-color",
+                "color",
+                "fade-out",
+                "drawer-start-out"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-out",
+                "drawer-start-out"
+              ],
+              [
+                "background-color",
+                "color",
+                "fade-out",
+                "drawer-start-out"
+              ]
+            ]
+          }
+        },
+        "budget": [],
+        "failures": [],
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T13:07:59.771Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T13-07-55-995Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T13-07-55-995Z/project2",
+  "fakeModelPort": 63894,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "bb868e7096fc67d6419908fedbcc8c95e37246d3-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T13:03:08Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 1020,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T13:08:35.800Z"
+}

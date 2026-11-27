@@ -155,6 +155,7 @@ F01、F02、O01、O03 均已复核。
 | M2-L03 | P3 | 探针 `m1-s4/20` 在命令面板盖住标题行时测量拖动区，量到 0，激活点击落在窗口左缘 `x 0`；一次运行因此没有激活窗口 | `b565bd6`（改在步骤 18 测量并断言大于 0） |
 | M2-L04 | 未定 | `m1-s4/08`：`e5fe078` 包上 4 次中 2 次，步骤 07 的真实拖动之后侧栏没有变宽约 80（0、267，应约 344）；`b565bd6` 包上 6 / 6 通过。A2-1 没有改 `ResizeHandle` 与侧栏布局 | 未定因，**OPEN**。`b8e8ddb` 让步骤 07–08 记下并报告拖动柄收到的指针事件，下次失败可区分"事件没到"与"应用没跟上" |
 | M2-L05 | P2 | 侧栏分组（`buildSidebarGroups`）一律跳过子会话；Focus Pulse 与活动栏数字取自侧栏"需要你"组，停在闸门或失败的子智能体因此在侧栏与 Pulse 中都不出现，而全部会话的"需要你"文件夹列出它（`a9a5a59` 起），两处数字不同。A2-2 实现首页时发现 | `7b44e3a`（侧栏改用 `listedAtTop`，带"在 <父会话>"；新测试对 `5665869` 的实现为红，详见 [module-2-agents/ACCEPTANCE.md](module-2-agents/ACCEPTANCE.md) §4.2） |
+| M2-L06 | P3 | 从未运行的会话（Core 状态 `created`）在对话页标题下与 Inspector 任务分页显示"可以审阅"。Core 的 `ReadyForReview` 是"未结案、没有剩余义务、没有被接受的证据"，在第一次运行之前也成立（空成立）；Desktop 原样显示，于是建议审阅一个没人做过的任务。A2-4 探针 `m2-a4/03` 的快照里看到。Desktop 只在展示上收紧：`reviewReady` 对 `created` 不说"可以审阅"，其余状态照 Core 的值；Core 的值不变 | `2ae0207`（`TaskStatePanel.test.tsx` 新测试对改前的规则为红、改后为绿；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §9.4）。待独立复核 |
 
 ### 独立审核
 

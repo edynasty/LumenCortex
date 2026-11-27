@@ -131,3 +131,38 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：在打包应用里用键盘 `Tab` 到徽标、`↩` 打开收件箱、`↓` 移到行、`Tab` 到"确认并继续"、`Space` 确认；VoiceOver 读出徽标按钮的名称与"已展开"；减少动态效果开启时行直接离开、不淡出；在 560 宽窗口里打开收件箱。`m2-a3` 只发送了真实鼠标点击与一次合成的 `Escape`。
 
 **独立审核**：INDEPENDENT_REVIEW_PENDING。
+
+## 6. A2-4 Inspector 主体与钉住
+
+### 6.1 设计要求的验收（DESIGN §8、§11）
+
+探针 `m2-a4`（6 步）在打包应用里对真实 Core `v0.1.4` 运行：两个会话都只创建、不启动（没有模型请求）。A 用 `CreateSessionWithRuntime(…, "worktree", "HEAD")` 建在自己的工作树里，B 在项目检出。图钉是经窗口服务器的真实鼠标点击（先在主体条标题上点一下激活窗口）；切换会话与其余点击是合成事件。
+
+| 要求 | 自动化 | 探针（打包应用，`m2-a4`） | 证据 |
+|---|---|---|---|
+| 跟随时主体条安静地写出前台会话 | PASS（`Inspector.test.tsx`；`inspector-pin.spec.ts`） | PASS：步骤 03 A 在前，主体条"Alpha pinned worktree"，没有"已钉住"，图钉 `aria-pressed="false"`，图钉中心点上的元素就是它 | 快照 `03-pin-a` |
+| 真实点击图钉钉住 | PASS（组件、Playwright） | PASS：步骤 03→04 两次真实点击都送达（`ok`，第二次时应用已是活动应用）；A 在前时主体条"已钉住"、标题是纯文字（没有链接） | `report.json` 步骤 04 的 `activate`、`click`、`pinnedOnA` |
+| 钉住 A 后切到 B，Inspector 仍是 A（`RC-ENH-02`） | PASS（`useInspectorSubject.test.ts`；`inspector-pin.spec.ts`） | PASS：步骤 04 B 在前，主体条"已钉住Alpha pinned worktree"，标题按钮名称"打开 Alpha pinned worktree" | 快照 `04-pinned-b-in-front` |
+| 钉住在别处时不显示前台输入框的设置 | PASS（`Inspector.test.tsx`） | PASS：步骤 04 运行分页没有模型选择与步数输入，有说明"面板钉在另一个会话上……" | 同上 |
+| 面板里的命令在主体会话的检出里执行 | PASS（`useSessionMaintenanceActions.test.ts`：命令发给给定会话） | PASS：步骤 04 B 在前时在面板里执行 `touch m2a4-pinned-shell.txt`；Core 的 `SessionGitStatus(A)` 列出该文件（A 的工作树 `<run>/.project.lumencortex-worktrees/<A>`），项目检出的 `GitStatus` 没有；A 的 `tool.end` 事件出现在面板的活动列表（"shell · touch m2a4-pinned-shell.txt · exit 0"） | `report.json` 步骤 04 的 `inA`、`inProject`、`runtimeA`、`runtimeB`、`activity` |
+| 钉住随项目的 Tab 保存，重启后保留 | PASS（`persistence.test.ts`；`inspector-pin.spec.ts` 重载） | PASS：步骤 05 存储 `lcx-workbench:v2:<项目>` 的 `agents.inspectorPin` 是 A；真实退出并重启（pid 96545 → 96633，1.9 s）；步骤 06 B 在前，主体条"已钉住Alpha pinned worktree"，图钉按下 | `report.json` 步骤 05–06、`restarts`；快照 `06-after-restart` |
+| 链接把 A 带到前台；取消后跟随前台 | PASS（`Inspector.test.tsx`、`inspector-pin.spec.ts`） | PASS：步骤 06 点链接后 A 在前、标题变回纯文字；点图钉取消，切回 B 后主体条"Bravo in front"、没有"已钉住"，运行分页的模型与步数回来；存储的钉住为 "" | `report.json` 步骤 06 |
+| 最窄 280px 不挤掉分页、标签与图钉 | PASS（`inspector-pin.spec.ts`，中英两种语言：分页不溢出、主体条不滚动、长标题截断、图钉不出界） | 未在打包应用里核对 | — |
+| 浅色 / 深色、768 抽屉 | 原型截图 `inspector-*`（Chromium，夹具数据） | 探针快照为深色 1440 | [screenshots/README.md](screenshots/README.md) |
+
+`AC-A-13`（钉住后再点别处主体保持不变）：**部分**。会话主体的钉住在打包应用里 PASS；"点工具调用的详情切换主体""返回"需要工具调用主体，随时间线切片实现。
+
+### 6.2 运行记录
+
+探针包 `bb868e7`（13:03Z）。构建标记为 `-dirty`：未提交的已跟踪改动只有本切片的文档（`DESIGN.md`、`screenshots/README.md`）与工作树里早已存在的 `frontend/dist/.keep` 删除，应用代码就是 `bb868e7`。
+
+| 时间（UTC） | 场景 | 结果 | 记录 |
+|---|---|---|---|
+| 13:03 | `m2-a4`（6 步） | PASS 6 / 6 | `2026-11-27T13-03-42Z-m2-a4`（3 张 WebKit 快照） |
+| 13:03–13:10 | `smoke`、`m1-s0`、`m1-s2`、`m1-s2r`、`m1-r3`、`m1-s3`、`m1-s4`、`m1-s5`、`m3-panel`、`m2-a1`、`m2-a2`、`m2-a3` | PASS，全部 161 步 | 12 份报告见 [运行记录](../verification/runs/README.md) |
+
+`M2-L06`（从未运行的会话显示"可以审阅"，`2ae0207`）在本批运行之后提交，未重建探针包复核：它只决定一个标签是否出现，场景里没有对它的断言；红 / 绿见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §9.4。
+
+**MANUAL_UAT_REQUIRED（OWNER_CHECK）**：键盘 `Tab` 到图钉、`Space` 钉住与取消；VoiceOver 读出图钉的名称"钉住活动面板"与按下 / 未按下状态、链接的"打开 <标题>"；减少动态效果下主体条的底色切换没有过渡；在 768 窗口里钉住（Inspector 为抽屉）后切换会话再打开 Inspector；主体条在浅色主题下的强调色浅底是否足够区分（截图 `inspector-pinned-1440-light`）。`m2-a4` 只有图钉是真实鼠标点击。
+
+**独立审核**：INDEPENDENT_REVIEW_PENDING（`bb868e7`、`2ae0207` 与本节文档）。

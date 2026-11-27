@@ -38,3 +38,13 @@
 | `inbox-{1440,560}-{dark,light}.png` | 1440 / 560 × 900 | 深 / 浅 | IDE 在前，收件箱挂在 Agents 徽标下方：标题"需要你 2"；等待确认的行分两行（第二行是闸门标题"Apply migration 0007_session_tags"），右侧"确认并继续"；失败的行一行，只能打开；底部"在 Agents 中查看全部"。560 时弹出层贴窗口内侧，标题先截断，状态词与时间保留 |
 | `inbox-badge-hover-1440-dark.png` | 720 × 120（裁切） | 深 | 指针在徽标上：徽标加一圈同色描边，分段本身不变 |
 | `inbox-approving-1440-light.png` | 1440 × 900 | 浅 | 按下后：按钮"正在确认…"，半透明、不可重复触发，闸门标题保留 |
+
+## Inspector 主体与钉住（A2-4）
+
+生成：`cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/inspector-pin-screens.lab.ts`。环境与夹具同上；中文界面，Inspector 在"运行"分页。夹具里 A = "Provider settings refactor"（有一个子 Agent），B = "Provider settings in tasks"。真实 Core 上的同一流程（含命令在 A 的工作树里执行、重启后保留）见打包应用探针 `m2-a4`（[../ACCEPTANCE.md](../ACCEPTANCE.md) §6）。
+
+| 文件 | 宽 × 高 | 主题 | 状态 |
+|---|---|---|---|
+| `inspector-following-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | A 在前，未钉住：标题区下方的主体条写 A 的标题，次要文字色、无底色，右端图钉未按下；运行分页有模型、权限、步数与终端 |
+| `inspector-pinned-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 钉住 A 后 B 在前：主体条加强调色浅底，"已钉住"后是 A 的标题（链接），图钉按下；运行分页不显示输入框的设置，改为一句说明；子 Agent 是 A 的 |
+| `inspector-pinned-768-light.png` | 768 × 900 | 浅 | 同上，Inspector 是窗口右侧的抽屉 |
