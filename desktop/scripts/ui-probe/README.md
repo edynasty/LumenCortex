@@ -31,7 +31,8 @@ A step is `NN-name.js`, run in order, as the body of an async function. Directiv
 - `// @restart`: after the step succeeds the runner quits the app (SIGTERM, then SIGKILL after 5 s), launches the same bundle again with the same environment, home, projects and probe directory, and runs the readiness and rendering gates. The fake model keeps running. The old and new pids and the seconds taken are recorded in `report.json` under `restarts`.
 
 A step may return `{ native: [...] }`: real input the runner performs after the step with `native-input.swift`
-(`{ action: "key", key, modifiers }`, `{ action: "click", x, y }`, `{ action: "drag", x, y, dx, dy }`,
+(`{ action: "key", key, modifiers }`, `{ action: "click", x, y }`, `{ action: "rightClick", x, y }` (the secondary
+button: WebKit's `contextmenu`), `{ action: "drag", x, y, dx, dy }`,
 `{ action: "bounds" }`; points are window points, which are the page's client coordinates). The results reach
 the next step as `__NATIVE__`. Needs the Accessibility (post-event) permission for the process running the
 runner.

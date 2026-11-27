@@ -16,7 +16,7 @@ const counts = Object.fromEntries(probe.qa(".sessions-folder").map((el) => [el.d
 const railLabel = probe.q('.rail .rail-btn[data-page="threads"]').getAttribute("aria-label");
 const railCount = Number(/\((\d+)\)$/.exec(railLabel)?.[1] ?? 0);
 const bravoSituation = row("[fail] Bravo provider error")?.querySelector(".sessions-situation")?.textContent ?? "";
-const visibleHead = probe.qa(".sessions-head > span").filter((el) => getComputedStyle(el).display !== "none").length;
+const visibleHead = probe.qa(".sessions-head > *").filter((el) => getComputedStyle(el).display !== "none").length;
 const tab = probe.q('.lc-window > .toolbar [role="tab"][aria-selected="true"]')?.textContent.trim();
 return {
   ids, phases, counts, railLabel, bravoSituation, visibleHead, tab,

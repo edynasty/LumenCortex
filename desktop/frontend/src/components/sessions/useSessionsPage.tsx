@@ -8,6 +8,7 @@ import { agentName } from "../../app/agent-catalog";
 import type { WorkspaceRoute } from "../../app/workspace-route";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { phaseFolder } from "../../lib/session-phase";
+import { sessionUI } from "../../lib/session-ui";
 import { useNow } from "../../lib/use-now";
 import type { AgentEntry, Session } from "../../types";
 import { Button } from "../primitives/Button";
@@ -20,9 +21,10 @@ import { SessionsPageBar } from "./SessionsPageBar";
 import { boardColumns, folderCounts, sessionEntries, visibleEntries, type SessionsFolder, type SessionsLayout, type SessionsSort } from "./sessions-model";
 import { sessionRowView, type SessionRowView } from "./session-row-view";
 import { SESSIONS_MAX, useAllSessions } from "./useAllSessions";
+import { useSessionMenu, type SessionMenuActions } from "./useSessionMenu";
 import "./sessions.css";
 
-type Input = {
+type Input = SessionMenuActions & {
   route: WorkspaceRoute;
   workspace: string;
   /** The app's live window of sessions. */
@@ -36,10 +38,17 @@ type Input = {
   onNewTask: () => void;
 };
 
+export type SessionsPage = {
+  sidebar: ReactNode;
+  content: ReactNode;
+  /** Sessions Core deleted (the delete dialog finished): drop them from what the page has read. */
+  forget: (sessionIds: readonly string[]) => void;
+};
+
 const SKELETON_ROWS = 6;
 const SKELETON_CARDS = 3;
 
-export function useSessionsPage(input: Input): { sidebar: ReactNode; content: ReactNode } {
+export function useSessionsPage(input: Input): SessionsPage {
   const { route, workspace, labels, locale, onSetRoute } = input;
   const enabled = route.kind === "sessions";
   const folder: SessionsFolder = route.kind === "sessions" ? route.folder : "all";
@@ -77,11 +86,17 @@ export function useSessionsPage(input: Input): { sidebar: ReactNode; content: Re
     return visible.map((entry) => sessionRowView(entry, context));
   }, [visible, entries, input.agents, workspace, labels, locale, now]);
 
-  if (!enabled) return { sidebar: null, content: null };
+  const menu = useSessionMenu(labels, input);
+
+  if (!enabled) return { sidebar: null, content: null, forget: all.forget };
 
   const go = (next: { folder?: SessionsFolder; layout?: SessionsLayout }) =>
     onSetRoute({ kind: "sessions", folder: next.folder ?? folder, layout: next.layout ?? layout });
   const open = (row: SessionRowView) => input.onOpenThread(row.id);
+  const openMenu = (row: SessionRowView, at: { x: number; y: number }) => {
+    const ui = sessionUI(row.session);
+    menu.open({ id: row.id, title: row.title, pinned: ui.pinned, archived: ui.archived, active: row.phase === "running" }, at);
+  };
   const clearQuery = () => {
     setText("");
     setQuery("");
@@ -140,9 +155,9 @@ export function useSessionsPage(input: Input): { sidebar: ReactNode; content: Re
       title: folderTitle(column, labels),
       rows: rows.filter((row) => phaseFolder(row.phase) === column),
     }));
-    body = <SessionsBoard columns={columns} labels={labels} onOpen={open} />;
+    body = <SessionsBoard columns={columns} labels={labels} menuId={menu.openId} onOpen={open} onMenu={openMenu} />;
   } else {
-    body = <SessionsList rows={rows} sort={sort} labels={labels} onOpen={open} />;
+    body = <SessionsList rows={rows} sort={sort} labels={labels} menuId={menu.openId} onOpen={open} onMenu={openMenu} onSort={setSort} />;
   }
 
   return {
@@ -166,8 +181,10 @@ export function useSessionsPage(input: Input): { sidebar: ReactNode; content: Re
         )}
         {/* Keyed by layout: switching List and Board fades the new view in (DESIGN §9). */}
         <div key={layout} className={`sessions-body is-${layout}`}>{body}</div>
+        {menu.node}
       </section>
     ),
+    forget: all.forget,
   };
 }
 

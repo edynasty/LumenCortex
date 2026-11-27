@@ -6,12 +6,19 @@ import { Icon } from "../primitives/Icon";
 import { LumenIndicator } from "../primitives/LumenIndicator";
 import type { SessionsSort } from "./sessions-model";
 import type { SessionRowView } from "./session-row-view";
+import { menuBelow, menuTriggers } from "./useSessionMenu";
+
+type At = { x: number; y: number };
 
 type Props = {
   rows: SessionRowView[];
   sort: SessionsSort;
   labels: AppCopy;
+  /** The session whose menu is open. */
+  menuId: string;
   onOpen: (row: SessionRowView) => void;
+  onMenu: (row: SessionRowView, at: At) => void;
+  onSort: (sort: SessionsSort) => void;
 };
 
 /** Arrow keys walk the rows (Home / End to the ends); the row in focus opens on Enter like any button. */
@@ -32,29 +39,38 @@ export function StatusMark({ row }: { row: SessionRowView }) {
   return <Icon name={glyph.icon} size={14} className={`status-glyph ${glyph.tone}`} />;
 }
 
-export function SessionsList({ rows, sort, labels, onOpen }: Props) {
+export function SessionsList({ rows, sort, labels, menuId, onOpen, onMenu, onSort }: Props) {
   // Newest first is descending; titles run A to Z.
   const sorted = (column: SessionsSort) => (sort === column ? <Icon name={column === "title" ? "moveUp" : "moveDown"} size={11} /> : null);
+  // Title and Last activity sort the list when clicked, like a Finder column; the page bar's sort
+  // control (which also has Created) is the keyboard's and the screen reader's way to the same state.
+  const header = (column: SessionsSort, label: string, className: string) => (
+    <button type="button" tabIndex={-1} className={`${className} sessions-head-sort ${sort === column ? "is-sorted" : ""}`} onClick={() => onSort(column)}>
+      {label}{sorted(column)}
+    </button>
+  );
   return (
     <div className="sessions-list">
       <div className="sessions-head" aria-hidden="true">
         <span className="sessions-cell-status">{labels.sessionsColStatus}</span>
-        <span className="sessions-cell-title">{labels.sessionsColTitle}{sorted("title")}</span>
+        {header("title", labels.sessionsColTitle, "sessions-cell-title")}
         <span className="sessions-cell-agent">{labels.sessionsColAgent}</span>
         <span className="sessions-cell-model">{labels.sessionsColModel}</span>
         <span className="sessions-cell-runtime">{labels.sessionsColRuntime}</span>
-        <span className="sessions-cell-time">{labels.sessionsColUpdated}{sorted("updated")}</span>
+        {header("updated", labels.sessionsColUpdated, "sessions-cell-time")}
       </div>
       <ul className="sessions-rows" aria-label={labels.allSessions} onKeyDown={(event) => moveRowFocus(event, ".sessions-row")}>
         {rows.map((row) => (
-          <li key={row.id}>
+          <li key={row.id} className={`sessions-row-wrap ${menuId === row.id ? "is-menu-open" : ""}`}>
             <button
               type="button"
               className="sessions-row"
               data-phase={row.phase}
               aria-label={[row.title, row.status, row.situation, row.parent].filter(Boolean).join(" · ")}
+              aria-keyshortcuts="Shift+F10"
               title={row.title}
               onClick={() => onOpen(row)}
+              {...menuTriggers((at) => onMenu(row, at))}
             >
               <span className="sessions-cell-status">
                 <StatusMark row={row} />
@@ -73,6 +89,23 @@ export function SessionsList({ rows, sort, labels, onOpen }: Props) {
                 <span>{row.runtime.label}</span>
               </span>
               <span className="sessions-cell-time">{row.time}</span>
+            </button>
+            {/* Out of the Tab order: on the keyboard the row's ⇧F10 opens the same menu. */}
+            <button
+              type="button"
+              tabIndex={-1}
+              className="icon-btn is-sm sessions-row-menu"
+              aria-label={labels.threadMenu}
+              title={labels.threadMenu}
+              aria-haspopup="menu"
+              aria-expanded={menuId === row.id}
+              onClick={(event) => {
+                const rowButton = event.currentTarget.previousElementSibling as HTMLElement | null;
+                rowButton?.focus();
+                onMenu(row, menuBelow(event.currentTarget, 4));
+              }}
+            >
+              <Icon name="more" size={14} />
             </button>
           </li>
         ))}

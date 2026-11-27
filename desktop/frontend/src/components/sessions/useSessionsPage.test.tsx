@@ -7,6 +7,7 @@ import { copy } from "../../lib/i18n/app-copy";
 import type { AgentEntry, Session } from "../../types";
 import { focusSessionsSearch } from "./SessionsPageBar";
 import { useSessionsPage } from "./useSessionsPage";
+import type { SessionMenuActions } from "./useSessionMenu";
 import { SESSIONS_PAGE } from "./useAllSessions";
 
 const mocks = vi.hoisted(() => ({ listSessions: vi.fn() }));
@@ -27,13 +28,15 @@ type HarnessProps = {
   activeRunIds?: ReadonlySet<string>;
   onOpenThread?: (id: string) => void;
   onNewTask?: () => void;
+  actions?: Partial<SessionMenuActions>;
 };
 
-function Harness({ initial = { kind: "sessions", folder: "all", layout: "list" }, live, activeRunIds = new Set(), onOpenThread = () => {}, onNewTask = () => {} }: HarnessProps) {
+function Harness({ initial = { kind: "sessions", folder: "all", layout: "list" }, live, activeRunIds = new Set(), onOpenThread = () => {}, onNewTask = () => {}, actions = {} }: HarnessProps) {
   const [route, setRoute] = useState<WorkspaceRoute>(initial);
   const page = useSessionsPage({
     route, workspace: "/repo", sessions: live, activeRunIds, agents, labels, locale: "en",
     onSetRoute: setRoute, onOpenThread, onNewTask,
+    onRename: () => {}, onPin: () => {}, onArchive: () => {}, onDelete: () => {}, ...actions,
   });
   return (
     <>
@@ -41,13 +44,16 @@ function Harness({ initial = { kind: "sessions", folder: "all", layout: "list" }
       <main>{page.content}</main>
       <button type="button" onClick={() => setRoute({ kind: "context" })}>away</button>
       <button type="button" onClick={() => setRoute({ kind: "sessions", folder: "all", layout: "list" })}>back</button>
+      <button type="button" onClick={() => page.forget(["old"])}>deleted old</button>
     </>
   );
 }
 
-const rows = () => within(screen.getByRole("list", { name: labels.allSessions })).getAllByRole("button");
+// The rows, without each row's "…" (the session menu's mouse trigger).
+const rows = () => within(screen.getByRole("list", { name: labels.allSessions })).getAllByRole("button").filter((button) => !button.hasAttribute("aria-haspopup"));
 const titles = () => rows().map((row) => row.getAttribute("title"));
 const folder = (name: string) => within(screen.getByRole("navigation", { name: labels.sessionsFolders })).getByRole("button", { name: new RegExp(`^${name}`) });
+const menuItems = () => within(screen.getByRole("menu", { name: labels.threadMenu })).getAllByRole("menuitem");
 
 describe("All Sessions page", () => {
   beforeEach(() => mocks.listSessions.mockReset());
@@ -89,9 +95,73 @@ describe("All Sessions page", () => {
     render(<Harness live={live} initial={{ kind: "sessions", folder: "all", layout: "board" }} />);
     await waitFor(() => expect(screen.getByRole("region", { name: `${labels.attentionThreads} (1)` })).toBeInTheDocument());
     const column = (name: string, count: number) => screen.getByRole("region", { name: `${name} (${count})` });
-    expect(within(column(labels.attentionThreads, 1)).getByRole("button")).toHaveAccessibleName(expect.stringContaining("Goal gate"));
+    expect(within(column(labels.attentionThreads, 1)).getByRole("button", { name: /Goal gate/ })).toBeInTheDocument();
     expect(within(column(labels.runningThreads, 0)).getByText(labels.sessionsColumnEmpty)).toBeInTheDocument();
-    expect(within(column(labels.sessionsFolderCompleted, 1)).getByRole("button")).toHaveAccessibleName(expect.stringContaining("Goal done"));
+    expect(within(column(labels.sessionsFolderCompleted, 1)).getByRole("button", { name: /Goal done/ })).toBeInTheDocument();
+  });
+
+  it("opens the session menu from a right-click, ⇧F10 and the row's …; a running session cannot be archived or deleted", async () => {
+    const live = [session("run", 9, { status: "running" }), session("done", 6, { metadata: { ui: { pinned: true } } })];
+    mocks.listSessions.mockResolvedValue(live);
+    const actions = { onRename: vi.fn(), onPin: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn() };
+    const user = userEvent.setup();
+    render(<Harness live={live} activeRunIds={new Set(["run"])} actions={actions} />);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const [run, done] = rows();
+
+    await user.pointer({ keys: "[MouseRight]", target: done });
+    expect(menuItems().map((item) => item.textContent)).toEqual([labels.renameThread, labels.unpinThread, labels.archiveThread, labels.deleteThread]);
+    expect(done.closest("li")).toHaveClass("is-menu-open");
+    await user.click(screen.getByRole("menuitem", { name: labels.archiveThread }));
+    expect(actions.onArchive).toHaveBeenCalledWith("done", true);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    run.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.getByRole("menuitem", { name: labels.archiveThread })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: labels.deleteThread })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(run).toHaveFocus();
+
+    // The "…" focuses its row first, so the rename dialog gives the focus back to the row.
+    await user.click(within(done.closest("li")!).getByRole("button", { name: labels.threadMenu }));
+    await user.click(screen.getByRole("menuitem", { name: labels.renameThread }));
+    const field = screen.getByRole("textbox", { name: labels.renameThread });
+    expect(field).toHaveFocus();
+    await user.clear(field);
+    await user.type(field, "Ship it{Enter}");
+    expect(actions.onRename).toHaveBeenCalledWith("done", "Ship it");
+    await waitFor(() => expect(done).toHaveFocus());
+
+    await user.pointer({ keys: "[MouseRight]", target: done });
+    await user.click(screen.getByRole("menuitem", { name: labels.deleteThread }));
+    expect(actions.onDelete).toHaveBeenCalledWith("done");
+  });
+
+  it("sorts by a column whose name is clicked", async () => {
+    const live = [session("b", 3, { goal: "beta" }), session("a", 2, { goal: "Alpha" }), session("c", 1, { goal: "gamma" })];
+    mocks.listSessions.mockResolvedValue(live);
+    const user = userEvent.setup();
+    render(<Harness live={live} />);
+    await waitFor(() => expect(titles()).toEqual(["beta", "Alpha", "gamma"]));
+    const header = (cell: string) => document.querySelector<HTMLButtonElement>(`.sessions-head button.sessions-cell-${cell}`)!;
+    await user.click(header("title"));
+    expect(titles()).toEqual(["Alpha", "beta", "gamma"]);
+    // The page bar's sort control shows the same state.
+    expect(document.querySelector(".sessions-sort")).toHaveTextContent(labels.sessionsSortTitle);
+    await user.click(header("time"));
+    expect(titles()).toEqual(["beta", "Alpha", "gamma"]);
+  });
+
+  it("drops a deleted session older than the live window without another read", async () => {
+    mocks.listSessions.mockResolvedValue([session("old", 1)]);
+    const user = userEvent.setup();
+    render(<Harness live={[session("live", 5)]} />);
+    await waitFor(() => expect(titles()).toEqual(["Goal live", "Goal old"]));
+    await user.click(screen.getByRole("button", { name: "deleted old" }));
+    expect(titles()).toEqual(["Goal live"]);
+    expect(mocks.listSessions).toHaveBeenCalledTimes(1);
   });
 
   it("filters as you type, not while an input method composes, and keeps the text over a page visit", async () => {

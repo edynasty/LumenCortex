@@ -140,4 +140,26 @@ describe("useSessionMaintenanceActions", () => {
     expect(spies.closeSessionTabs).toHaveBeenCalledWith(["session-2"], "archived");
     expect(spies.resetSessionRuntime).not.toHaveBeenCalled();
   });
+
+  it("puts a patched session older than the live window at its front, and replaces one already in it", async () => {
+    const { result, spies } = setup();
+    const apply = () => {
+      const update = spies.setWorkspaceState.mock.calls.at(-1)![0] as (state: { sessions: unknown[] }) => { sessions: unknown[] };
+      return update({ sessions: [session] }).sessions;
+    };
+
+    const older = { ...session, id: "session-9", updatedAt: "2026-09-22T04:00:00Z" };
+    mocks.updateSessionUI.mockResolvedValue(older);
+    await act(async () => {
+      await result.current.updateSessionUI("session-9", { pinned: true });
+    });
+    expect(apply()).toEqual([older, session]);
+
+    const renamed = { ...session, updatedAt: "2026-09-22T05:00:00Z" };
+    mocks.updateSessionUI.mockResolvedValue(renamed);
+    await act(async () => {
+      await result.current.updateSessionUI("session-1", { title: "renamed" });
+    });
+    expect(apply()).toEqual([renamed]);
+  });
 });

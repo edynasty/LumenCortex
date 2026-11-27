@@ -51,7 +51,7 @@ node scripts/ui-probe/run.mjs --scenario scripts/ui-probe/scenarios/smoke
 | 运行目录 | 默认 `/tmp/lcx-ui-probe/<时间戳>/`：`home/`（隔离的 HOME）、`project/`（夹具 Git 项目）、`probe/`（收件 / 发件目录）、`artifacts/`（截图、`report.md`、`report.json`、应用的标准输出） |
 | 场景 | 目录下按文件名顺序执行的 `NN-名称.js`；每个文件是一个异步函数的函数体，用 `window.probe` 的辅助函数操作界面，`return` 一个可序列化的结果；返回对象里 `pass === false`、抛出异常或超时都算失败，运行器随即截图并停止 |
 | 指令（文件开头的注释） | `// @screenshot <名>`：步骤成功后截取窗口并写 WebKit 快照；`// @timeout <毫秒>`；`// @reload`：该步骤会重新加载页面，运行器随后重新等待就绪并注入辅助函数；`// @restart`：步骤成功后退出应用并用同一环境重新启动；`// @shown`：该步骤期间窗口整个移到屏幕内（仍不激活），结束后回到停放位置——测帧时用，停放时只有一窄条在屏幕内，WebKit 的分块图层可能只画可见部分 |
-| 真实输入 | 步骤返回 `{ native: [{ action: "key", key, modifiers }, { action: "click" / "drag", x, y, dx, dy }, { action: "bounds" }] }`；坐标是窗口内的点（即页面坐标） |
+| 真实输入 | 步骤返回 `{ native: [{ action: "key", key, modifiers }, { action: "click" / "rightClick" / "drag", x, y, dx, dy }, { action: "bounds" }] }`；坐标是窗口内的点（即页面坐标）；`rightClick` 是副键按下，WebKit 据此发 `contextmenu` |
 | 辅助函数 | 查询（`q`、`qa`、`text`、`rect`、`tabs`）、合成操作（`click`、`rightClick`、`type`、`key`、`keyUp`）、等待（`wait`、`sleep`、`settle`）、应用入口（`api` 即绑定的 Go 方法、`menu` 触发菜单命令、`resize` 调整窗口）、渲染检查（`rendered`）、帧测量（`frames`、`motion`，§5.1） |
 | 假模型 | 本地 OpenAI 兼容服务：最后一条用户消息含 `[slow]` 时约 10 秒的流式回复，否则立即回复三段。只记录请求的时间与条数，不记录内容 |
 

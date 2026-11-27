@@ -255,7 +255,7 @@ async function webSnapshot(name) {
 // real press activates the app, as a person's would; afterwards the app hands activation back.
 async function runNative(requests) {
   if (!cleanup.nativeTool) throw new Error(`native input unavailable: ${report.nativeToolError ?? "not built"}`);
-  const mouse = requests.some((request) => request.action === "click" || request.action === "drag");
+  const mouse = requests.some((request) => request.action === "click" || request.action === "rightClick" || request.action === "drag");
   const results = [];
   if (mouse) await placeWindow("shown");
   try {
@@ -264,6 +264,7 @@ async function runNative(requests) {
       let argv;
       if (request.action === "drag") argv = ["drag", pid, ...[request.x, request.y, request.dx, request.dy].map(String)];
       else if (request.action === "click") argv = ["click", pid, String(request.x), String(request.y)];
+      else if (request.action === "rightClick") argv = ["rightclick", pid, String(request.x), String(request.y)];
       else if (request.action === "key") argv = ["key", pid, request.key, (request.modifiers ?? []).join(",")];
       else if (request.action === "bounds") argv = ["bounds", pid];
       else throw new Error(`unknown native action ${request.action}`);

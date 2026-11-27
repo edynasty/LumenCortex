@@ -4,6 +4,7 @@ import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { formatRelative } from "../../lib/relative-time";
 import { useNow } from "../../lib/use-now";
 import { Icon } from "../primitives/Icon";
+import { useSessionMenu } from "../sessions/useSessionMenu";
 import type { SidebarGroup } from "./Sidebar";
 import { ThreadRow } from "./ThreadRow";
 
@@ -53,17 +54,12 @@ export function ThreadsSidebar({
       .filter((group) => group.sessions.length > 0);
   }, [groups, normalized]);
 
-  const rowLabels = {
-    rename: labels.renameThread,
-    pin: labels.pinThread,
-    unpin: labels.unpinThread,
-    archive: labels.archiveThread,
-    restore: labels.restoreThread,
-    delete: labels.deleteThread,
-    save: labels.save,
-    cancel: labels.cancel,
-    menu: labels.threadMenu,
-  };
+  const menu = useSessionMenu(labels, {
+    onRename: onRenameSession,
+    onPin: onPinSession,
+    onArchive: onArchiveSession,
+    onDelete: onDeleteSession,
+  });
 
   return (
     <>
@@ -96,23 +92,26 @@ export function ThreadsSidebar({
                 runtime={thread.runtime}
                 title={thread.title}
                 active={thread.active}
-                pinned={thread.pinned}
-                archived={thread.archived}
                 selected={thread.session.id === selectedSessionId}
                 statusLabel={thread.statusLabel}
                 attentionTone={thread.attentionTone}
                 time={formatRelative(thread.session.updatedAt, now, locale)}
-                labels={rowLabels}
+                menuLabel={labels.threadMenu}
+                menuOpen={menu.openId === thread.session.id}
                 onSelect={() => onSelectSession(thread.session.id)}
-                onRename={(title) => onRenameSession(thread.session.id, title)}
-                onPinnedChange={(value) => onPinSession(thread.session.id, value)}
-                onArchivedChange={(value) => onArchiveSession(thread.session.id, value)}
-                onDelete={() => onDeleteSession(thread.session.id)}
+                onMenu={(at) => menu.open({
+                  id: thread.session.id,
+                  title: thread.title,
+                  pinned: thread.pinned,
+                  archived: thread.archived,
+                  active: thread.active,
+                }, at)}
               />
             ))}
           </section>
         ))}
       </nav>
+      {menu.node}
     </>
   );
 }

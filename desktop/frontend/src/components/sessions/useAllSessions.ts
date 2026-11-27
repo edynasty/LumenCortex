@@ -24,6 +24,11 @@ export type AllSessions = {
   /** The project has more sessions than SESSIONS_MAX; the oldest are not shown. */
   capped: boolean;
   reload: () => void;
+  /**
+   * Drops sessions Core deleted. The live window cannot report one older than its oldest entry
+   * (mergeSessions), so the delete dialog's result is applied here instead of re-reading every page.
+   */
+  forget: (sessionIds: readonly string[]) => void;
 };
 
 /**
@@ -75,8 +80,13 @@ export function useAllSessions({ enabled, workspace, live }: Input): AllSessions
   );
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
+  const forget = useCallback((ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    const gone = new Set(ids);
+    setFetched((current) => current && { ...current, sessions: current.sessions.filter((session) => !gone.has(session.id)) });
+  }, []);
 
   // A re-read keeps the rows it has on screen: only a first read is "loading".
   const status: AllSessionsStatus = failed && failed === workspace ? "error" : ownFetched ? "ready" : "loading";
-  return { sessions, status, capped: ownFetched?.capped ?? false, reload };
+  return { sessions, status, capped: ownFetched?.capped ?? false, reload, forget };
 }

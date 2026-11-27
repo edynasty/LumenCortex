@@ -87,8 +87,8 @@ func requireTarget(_ point: CGPoint, _ pid: Int32) {
     }
 }
 
-func post(_ type: CGEventType, at point: CGPoint, source: CGEventSource?) {
-    guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { return }
+func post(_ type: CGEventType, at point: CGPoint, source: CGEventSource?, button: CGMouseButton = .left) {
+    guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
     if type != .mouseMoved {
         event.setIntegerValueField(.mouseEventClickState, value: 1)
     }
@@ -101,7 +101,7 @@ func restoreCursor(_ cursor: CGPoint) {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { emit(["ok": false, "error": "usage: native-input bounds|click|drag|key ..."]) }
+guard let command = args.first else { emit(["ok": false, "error": "usage: native-input bounds|click|rightclick|drag|key ..."]) }
 
 guard args.count >= 2, let pid = Int32(args[1]) else { emit(["ok": false, "error": "usage: native-input \(command) <pid> ..."]) }
 guard CGPreflightPostEventAccess() else {
@@ -113,9 +113,10 @@ case "bounds":
     guard let rect = appWindow(pid) else { emit(["ok": false, "error": "no on-screen window for pid \(pid)"]) }
     emit(["ok": true, "window": describe(rect), "active": isActive(pid)])
 
-case "click":
+// A press of the left button, or of the right one (a secondary click: WebKit's contextmenu event).
+case "click", "rightclick":
     guard args.count == 4, let x = Double(args[2]), let y = Double(args[3]) else {
-        emit(["ok": false, "error": "usage: native-input click <pid> <x> <y>"])
+        emit(["ok": false, "error": "usage: native-input \(command) <pid> <x> <y>"])
     }
     guard let window = appWindow(pid) else { emit(["ok": false, "error": "no on-screen window for pid \(pid)"]) }
     let point = CGPoint(x: window.minX + x, y: window.minY + y)
@@ -123,11 +124,12 @@ case "click":
     let cursor = CGEvent(source: nil)?.location ?? point
     let activeBefore = isActive(pid)
     let source = CGEventSource(stateID: .hidSystemState)
+    let right = command == "rightclick"
     post(.mouseMoved, at: point, source: source)
     usleep(60_000)
-    post(.leftMouseDown, at: point, source: source)
+    post(right ? .rightMouseDown : .leftMouseDown, at: point, source: source, button: right ? .right : .left)
     usleep(60_000)
-    post(.leftMouseUp, at: point, source: source)
+    post(right ? .rightMouseUp : .leftMouseUp, at: point, source: source, button: right ? .right : .left)
     usleep(300_000)
     restoreCursor(cursor)
     emit(["ok": true, "at": ["x": point.x, "y": point.y], "activeBefore": activeBefore, "activeAfter": isActive(pid)])
@@ -172,7 +174,7 @@ case "key":
         "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
         "o": 31, "u": 32, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "k": 40, "comma": 43, "n": 45, "m": 46,
         "tab": 48, "space": 49, "backtick": 50, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126,
-        "f6": 97,
+        "f6": 97, "f10": 109,
     ]
     guard args.count >= 3, let code = codes[args[2].lowercased()] else {
         emit(["ok": false, "error": "usage: native-input key <pid> <key> [cmd,shift,ctrl,alt]"])

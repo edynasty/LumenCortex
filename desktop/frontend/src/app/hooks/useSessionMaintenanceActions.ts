@@ -63,9 +63,13 @@ export function useSessionMaintenanceActions({
     setError("");
     try {
       const updated = await bridge.updateSessionUI(sessionId, patch);
+      // Core moves updated_at with every patch, so the session is now its most recent one: an older
+      // session patched from All Sessions joins the front of the window, as Core's next state would put it.
       setWorkspaceState((current) => ({
         ...current,
-        sessions: current.sessions.map((session) => session.id === updated.id ? updated : session),
+        sessions: current.sessions.some((session) => session.id === updated.id)
+          ? current.sessions.map((session) => session.id === updated.id ? updated : session)
+          : [updated, ...current.sessions],
       }));
       if (patch.archived === true) {
         closeSessionTabs([sessionId], "archived");

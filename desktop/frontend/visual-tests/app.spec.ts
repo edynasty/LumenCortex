@@ -582,17 +582,24 @@ test.describe("layout at real window widths", () => {
     }
   });
 
-  test("a thread row's menu stays inside the sidebar instead of being clipped on its left", async ({ page }) => {
+  test("a thread row's menu is a real menu that nothing clips, and gives the focus back on Escape", async ({ page }) => {
     await open(page);
     const row = page.locator(".sidebar .thread-row-wrap").first();
     await row.hover();
-    await row.locator(".thread-row-menu").click();
-    const menu = row.locator(".thread-row-popover");
+    const trigger = row.locator(".thread-row-menu");
+    await trigger.click();
+    // The shared session menu (useSessionMenu) is portaled to the body: the sidebar slot cannot clip it.
+    const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
     const box = (await menu.boundingBox())!;
-    const side = (await page.locator(".sidebar").boundingBox())!;
-    expect(box.x, "menu left edge vs sidebar").toBeGreaterThanOrEqual(side.x);
-    expect(box.x + box.width, "menu right edge vs sidebar").toBeLessThanOrEqual(side.x + side.width + 1);
+    const viewport = page.viewportSize()!;
+    expect(box.x, "menu left edge").toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, "menu right edge").toBeLessThanOrEqual(viewport.width);
+    expect(box.y + box.height, "menu bottom edge").toBeLessThanOrEqual(viewport.height);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
   });
 
   test("thread rows span the list and stack one per line, however short their titles", async ({ page }) => {

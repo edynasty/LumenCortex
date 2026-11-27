@@ -19,15 +19,25 @@ type Input = {
   onSetRoute: (route: WorkspaceRoute) => void;
   onNewTask: () => void;
   onError: (message: string) => void;
+  onRenameSession: (sessionId: string, title: string) => void;
+  onPinSession: (sessionId: string, pinned: boolean) => void;
+  onArchiveSession: (sessionId: string, archived: boolean) => void;
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
+};
+
+type Pages = {
+  sidebar?: ReactNode;
+  content?: ReactNode;
+  /** Sessions the delete dialog removed: All Sessions drops them from the pages it read. */
+  onSessionsDeleted: (sessionIds: readonly string[]) => void;
 };
 
 /**
  * The rail's non-thread pages. Each page hook stays mounted (and idle while its page is hidden)
  * so its selection survives page switches; only the current page's sidebar and body are shown.
  */
-export function useWorkspacePages(input: Input): { sidebar?: ReactNode; content?: ReactNode } {
+export function useWorkspacePages(input: Input): Pages {
   const { route, workspace, sessions, labels, locale, onError } = input;
   const openThread = (sessionId: string) => input.onSetRoute({ kind: "thread", sessionId });
 
@@ -59,6 +69,10 @@ export function useWorkspacePages(input: Input): { sidebar?: ReactNode; content?
       openThread(sessionId);
     },
     onNewTask: input.onNewTask,
+    onRename: input.onRenameSession,
+    onPin: input.onPinSession,
+    onArchive: input.onArchiveSession,
+    onDelete: (sessionId) => input.onWorktreeCleanupTargetChange({ mode: "delete", sessionId }),
   });
 
   const sourceControl = useSourceControlPage({
@@ -77,8 +91,9 @@ export function useWorkspacePages(input: Input): { sidebar?: ReactNode; content?
     onCleanupWorktree: input.onWorktreeCleanupTargetChange,
   });
 
-  if (route.kind === "context") return context;
-  if (route.kind === "scm") return sourceControl;
-  if (route.kind === "sessions") return allSessions;
-  return {};
+  const onSessionsDeleted = allSessions.forget;
+  if (route.kind === "context") return { ...context, onSessionsDeleted };
+  if (route.kind === "scm") return { ...sourceControl, onSessionsDeleted };
+  if (route.kind === "sessions") return { sidebar: allSessions.sidebar, content: allSessions.content, onSessionsDeleted };
+  return { onSessionsDeleted };
 }

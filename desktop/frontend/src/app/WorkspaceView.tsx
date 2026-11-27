@@ -178,7 +178,10 @@ export function WorkspaceView(props: Props) {
       onSetRoute={props.onSetRoute}
       onOpenThread={openThread}
       onWorktreeCleanupTargetChange={props.onWorktreeCleanupTargetChange}
-      onWorktreeCleanupCompleted={props.onWorktreeCleanupCompleted}
+      onWorktreeCleanupCompleted={(deletedSessionIds) => {
+        page.onSessionsDeleted(deletedSessionIds);
+        props.onWorktreeCleanupCompleted(deletedSessionIds);
+      }}
       onClearError={props.onClearError}
     />
   );
