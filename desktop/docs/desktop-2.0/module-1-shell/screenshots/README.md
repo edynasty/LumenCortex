@@ -9,7 +9,7 @@
 | 生成 | `cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/screens.lab.ts` |
 | 环境 | Chromium，1 倍像素（整窗图保持体积小；2 倍的局部见 [设计实验](../../design-lab/README.md)），`reducedMotion: reduce`，中文界面，`chrome=mac-inset`（为 macOS 交通灯留出位置；交通灯本身不在网页里，图中是空位） |
 | 不是 | WKWebView 截图。打包应用的 WebKit 快照随探针运行生成在运行目录里；验收记录引用的那些复制在 [verification/runs/](../../verification/runs/README.md) |
-| 重新生成 | 2026-11-25 在 `LC-D12` / `LC-D14` 之后重新生成：IDE 的三组图右侧多了 Agent 面板（新对话），终端只在编辑器区之下；Agents 与欢迎页的图与之前逐字节相同 |
+| 重新生成 | 2026-11-25 在 `LC-D12` / `LC-D14` 之后重新生成：IDE 的三组图右侧多了 Agent 面板（新对话），终端只在编辑器区之下；Agents 与欢迎页的图与之前逐字节相同。2026-11-26 / 27（S2-R）：`agents-thread-*` 的活动栏不再有"智能体""插件"（`RC-DEL-03`）；新增设置与 1440 宽首页 4 张；IDE 两张图只有模式开关边缘 2×2 像素的抗锯齿差异，保留原文件 |
 
 | 文件 | 页面 | 宽 × 高 | 主题 | 状态 |
 |---|---|---|---|---|
@@ -19,3 +19,6 @@
 | `ide-explorer-terminal-1440-dark.png` / `-light.png` | IDE：资源管理器 + 编辑器组 + 终端 | 1440 × 900 | 深 / 浅 | `runtime.go` 固定、`README.md` 预览；文件编辑器说明读写需要 `CORE-REQ-02` |
 | `ide-scm-diff-1440-dark.png` / `-light.png` | IDE：源代码管理 + 差异编辑器 | 1440 × 900 | 深 / 浅 | 打开一个已修改文件的差异（Core `GitDiff` 的格式） |
 | `ide-explorer-560-light.png` | IDE：窄窗 | 560 × 900 | 浅 | 侧栏抽屉里的资源管理器 |
+| `agents-home-1440-light.png` | Agents：首页（输入优先） | 1440 × 900 | 浅 | 提问用页面标题字号 `--text-xl`（`RC-DEL-03`） |
+| `settings-general-1440-dark.png` / `-light.png` | 设置：通用 | 1440 × 900 | 深 / 浅 | 分组导航、标题行的搜索框、小节旁的作用域标签、并发数的保存条（无修改） |
+| `settings-search-1440-dark.png` | 设置：搜索结果 | 1440 × 900 | 深 | 查询"智能体"：结果按匹配度排序，每条写出所在分页、生效时机与作用域 |

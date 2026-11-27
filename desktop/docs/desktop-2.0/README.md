@@ -9,7 +9,7 @@
 
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
-| 1 Application Shell | PARTIAL（S0–S3、R1–R3 已设计；S2-R、S4、S5 只有 [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) 中的裁决） | PARTIAL（S0–S3、R1–R3 已实现；S2-R、S4、S5 未做） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-r3` 16 / 16、`m1-s3` 13 / 13；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3 审核 PASS WITH FIXES；S3 审核进行中） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
+| 1 Application Shell | PARTIAL（S0–S3、R1–R3、S2-R 已设计；S4、S5 只有 [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) 中的裁决） | PARTIAL（S0–S3、R1–R3、S2-R 已实现；S4、S5 未做） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-s2r` 18 / 18、`m1-r3` 16 / 16、`m1-s3` 13 / 13；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3 审核 PASS WITH FIXES；S3 两轮修复已摘入、待复核；S2-R 未审核） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
 | 2 Agents Workspace | PENDING | PENDING | — | — | — | — | 未开始 |
 | 3 IDE Workspace | PARTIAL（Agent 面板 `LC-D12`、终端几何 `LC-D14` 已设计；VS Code 工作台 `LC-D13` 待 V1–V8 准入） | PARTIAL（Agent 面板与终端几何已实现） | PASS（已实现部分） | PARTIAL（探针 `m3-panel` 14 / 14） | PASS（截至已实现部分） | PENDING | [设计](module-3-ide/DESIGN.md) · [实现](module-3-ide/IMPLEMENTATION.md) · [验收](module-3-ide/ACCEPTANCE.md)；文件读写 BLOCKED 于 `CORE-REQ-02`（等待 Owner 在 A / B / C 中选择） |
 | 4 Debugger | PENDING | PENDING | — | — | — | — | 未开始。适配层与面板已存在于旧 Harness 分支：[审计](harness-integration/AUDIT.md) · [整合计划](harness-integration/PLAN.md)；发布 BLOCKED 于 Core 发版（`OD-01`） |
@@ -26,7 +26,7 @@
 | R1 / R2 | Owner 反馈：Tab 移入标题行、对话控件移到页面栏、圆角加大 | 已实现；几何由 R3 取代 |
 | R3 | 标题行 40pt 与 28px 控件、Tab 几何、拖动保留区（`CARBON-F01`）、活动指示（`LC-D10`）、宽度优先级（`LC-D11`） | 已实现；探针 16 / 16；独立审核 PASS WITH FIXES |
 | S3 | Agents / IDE 模式切换；Store v2；按模式的 Tab 集与布局；活动栏视图集；侧栏视图容器；面板宿主；Focus Pulse | 已实现；探针 13 / 13；独立审核进行中 |
-| S2-R | 设置重构（注册表、搜索、草稿、作用域，`RC-CHG-05`）与智能体配置移出活动栏（`RC-DEL-03`） | 已裁决，未实现 |
+| S2-R | 设置重构（注册表、搜索、草稿、作用域，`RC-CHG-05`）与智能体配置移出活动栏（`RC-DEL-03`） | 已实现；探针 18 / 18；未独立审核 |
 | S4 | 命令面板提供者、`F6` 区域循环、布局重置、All Tabs 过滤与关闭锁宽（Tab 拖动已在 R3 完成） | 已裁决，未实现 |
 | S5 | Shell 范围的动效与视觉统一 | token、流光环、模式切换已实现；逐项核对未做 |
 

@@ -25,11 +25,11 @@
 | Mode Selector | S3 | 已实现；切换由按键、菜单、命令面板发起时由朗读区播报（`AC-S-01`） | `806288f`、`9c6fd5d` |
 | Agents / IDE Mode Controller | S3 | 已实现（Store v2 + `ModeStack` + `useModeFocus`）；切换零 Core 调用（打包应用计数） | `7187ec2`、`806288f`、`8194097` |
 | Tab 投影与拖动 | R3 | 已实现（指针拖动、键盘、菜单） | `a97bda4`、`dcf214b`、`e5c23dc` |
-| Activity Bar | S0 / S3 | IDE 活动栏已实现；Agents 活动栏的配置入口移出（`RC-DEL-03`）**未做** | `806288f` |
+| Activity Bar | S0 / S3 / S2-R | 已实现：IDE 活动栏；Agents 活动栏只留工作入口，智能体与插件的配置进设置（`RC-DEL-03`）。"首页""全部会话"入口属于 P3 | `806288f`、`b49ccd6` |
 | Sidebar Host | S3 | 已实现（每个工作区自己的侧栏内容与宽度） | `806288f`、`8faa33e` |
 | Panel Host | S3 / 模块 3 | 已实现：一个窗口一个终端，每个工作区记住开合；终端只在主区之下，右侧栏通高（`LC-D14`） | `806288f`、`2cce87c` |
 | Command Palette | S4 | 1.x 命令面板 + IDE `⌘P`；提供者、`F6` 区域循环、布局重置**未做** | `f052ed9`（`↩` 执行列表显示的那一行） |
-| Settings | S2 / S2-R | Tab / Sheet 双宿主已实现；注册表、搜索、草稿与未保存标记、作用域、智能体分页（`RC-CHG-05`）**未做** | `5b9d7e1` |
+| Settings | S2 / S2-R | 已实现：Tab / Sheet 双宿主；注册表与搜索、作用域标签、分组导航、`DraftStore` 与保存条、未保存标记、智能体与插件分页（`RC-CHG-05`）；探针 `m1-s2r` 18 / 18。应用外修改的冲突提示只覆盖带摘要的写入（`AC-G-06`） | `5b9d7e1`、`f8a3bbb`、`b49ccd6` |
 | Motion System | S5 | token、流光环、模式切换与侧栏规则已实现；逐项核对与 WKWebView 实测收口**未做** | `0c431d9`、`806288f` |
 | 布局持久化 | S3 / S4 | 按工作区保存已实现（含 IDE 的 Agent 面板）；"重置布局"**未做** | `806288f`、`2cce87c` |
 | Focus Pulse 基础设施 | S3 | 已实现（聚合 + 分段徽标）；独立审核发现的重播问题（`M1S3-IR-F01`）已摘入，待复核；列表与就地审批属于 P3 | `806288f`、`09ab634` |
@@ -42,7 +42,7 @@ P2 的出口：上表全部实现；[module-1-shell/ACCEPTANCE.md](module-1-shel
 
 1. ~~宽度覆盖~~：Chromium 已完成（上表）；打包应用步骤并入第 5 项。
 2. ~~摘入 S3 独立审核的修复~~：F01–F06、O1 已摘入；第二轮 O2 / O4 / O5 / O10 于 2026-11-26 摘入（[REVIEW_LEDGER.md](REVIEW_LEDGER.md)）。复核并入第 6 项。
-3. S2-R 设置重构（`RC-CHG-05`）+ `RC-DEL-03`（智能体配置进设置、活动栏只留工作入口）。
+3. ~~S2-R 设置重构（`RC-CHG-05`）+ `RC-DEL-03`~~：已完成（`f8a3bbb`、`b49ccd6`；探针 `m1-s2r` 18 / 18；`M1-L10` 已修复）。复核并入第 6 项。
 4. S4：命令面板提供者、`F6` / `⇧F6`、布局重置、All Tabs 过滤与关闭锁宽。
 5. S5：Shell 范围的动效逐项核对（[LC_DESKTOP_MOTION_SPEC.md](LC_DESKTOP_MOTION_SPEC.md) §3.1–§3.5）与 WKWebView 实测。
 6. 模块 1 独立复核关闭，进入 P3。

@@ -151,6 +151,28 @@
 | 审阅中发现并修复 | Tab 在空的标题行里仍停在最小宽度（标题被截成 "probe t…"）；"＋"按钮与"新对话"Tab 用了同一个图标；Tab 没有显式排除出窗口拖拽区 |
 | 未验证 / 待 Owner 确认 | 在真实应用里用鼠标拖动标题行空白处移动窗口、拖动 Tab 不移动窗口（探针发不出真实的鼠标拖动）；圆角的嵌套关系只抽查了 Composer、分段控件、菜单、抽屉、Inspector 卡片 |
 
-## 7. 之后的切片
+## 7. R3 与 S3
+
+这两个切片的实现没有在本文逐文件记录。设计按实现回填在 [DESIGN.md](DESIGN.md) §5（R3）、§6（S3）；提交列在 [../IMPLEMENTATION_ROADMAP.md](../IMPLEMENTATION_ROADMAP.md) §2；打包应用验收在 [ACCEPTANCE.md](ACCEPTANCE.md) §3.3、§3.4；独立审核的发现与修复在 [../REVIEW_LEDGER.md](../REVIEW_LEDGER.md)。
+
+## 8. S2-R：设置重构（`RC-CHG-05`、`RC-DEL-03`）
+
+设计见 [DESIGN.md](DESIGN.md) §7；验收见 [ACCEPTANCE.md](ACCEPTANCE.md) §3.5。
+
+| 项 | 内容 |
+|---|---|
+| 提交 | `f8a3bbb`（第 1 部分：`DraftStore`、保存条、未保存标记；`M1-L10` 根治）、`b49ccd6`（第 2 部分：注册表与搜索、作用域标签、分组导航；智能体与插件移入设置，活动栏只留工作入口）、`48eec47`（探针：停放窗口的显示器选择；`m1-s2r` 场景 18 步）、`5f5bc78`（场景：英文查询、切换分页后再 `⌘W`）、`cde37e6`（首页提问的字号）、`9290fa7`（Playwright："管理智能体…"、Provider 表单的草稿；失败时保留 trace）、`c88501f`（协议名"OpenAI Compatible"，`M1-L11`），以及本节所在的文档提交（场景步骤 19–22、截图、验收记录） |
+| 新增 | `components/settings/`：`draft-store.ts`、`DraftBar.tsx`、`draft-bar.css`、`unsaved-panes.ts`、`settings-registry.ts`（及测试）、`SettingsSearch.tsx`、`SettingsNav.tsx`、`SettingsPaneBody.tsx`、`ScopeTag.tsx`、`useSettingsReveal.ts`；`scripts/ui-probe/scenarios/m1-s2r/` |
+| 删除 | 活动栏的插件页：`components/plugins/PluginsPage.tsx`、`usePluginsPage.tsx`、`plugins-page.css` 及其测试。功能并入"设置 > 插件"（`PluginsPane.tsx`） |
+| 修改 | 8 个草稿编辑器接入 `DraftStore`：并发数（`SettingsPanes.tsx` 的 `ConcurrencySection`）、Provider 与模型表单和高级 JSON（`useProviderSettingsController.ts`、`ProviderForms.tsx`）、智能体（`AgentsPage.tsx`、`AgentEditor.tsx`）、工具权限（`ToolPermissionsPanel.tsx`）、MCP（`useMCPWorkspaceController.ts`、`MCPWorkspacePanel.tsx`）、技能（`useSkillsController.ts`、`SkillEditor.tsx`）。设置的外壳：`SettingsView.tsx`、`SettingsSheet.tsx`、`PluginsPane.tsx`。活动栏：`Rail.tsx`、`lib/rail-plugins.ts`。输入框的智能体菜单："管理智能体…"（`Composer.tsx`、`MenuPicker.tsx`）。Store 的 `retarget`（`reducer.ts`、`types.ts`）与路由（`route-tabs.ts`、`tab-views.ts`、`workspace-route.ts`）。键位 `settings.search`（`default-keybindings.ts`）。未保存圆点：`TabStrip.tsx`、`EditorTabs.tsx`。首页提问的字号：`new-task-composer.css`。文案 `app-copy.ts`；视觉测试桩 |
+| 自动化测试 | 2026-11-26，本节所在提交的代码：`tsc` 通过；Vitest 109 个文件 / 763 个测试；Vite 构建通过；Playwright 全量见 [ACCEPTANCE.md](ACCEPTANCE.md) §3 的执行记录。新增的确定性测试：草稿跨卸载与跨项目（`ConcurrencySection.test.tsx`）、跨分页与关闭（`SettingsSheet.test.tsx`）、注册表每项的锚点都在分页上（同上）与排序和查询归一化（`settings-registry.test.ts`）、组字期间回车不打开结果（`SettingsSheet.test.tsx`）、MCP 表单跨启动保留与"保存后已停止"（`ExtensionsWorkspace.test.tsx`）、草稿里没有密钥（`ProviderCredentialSection.test.tsx`、`ProviderSettingsPanel.test.tsx`）、活动栏没有配置页（`Rail.test.tsx`）、"管理智能体…"（`ThreadComposer.test.tsx`；Playwright 端到端）、旧的智能体 / 插件 Tab 换成设置 Tab（`route-tabs.test.ts`）、Provider 表单跨分页与关闭（Playwright，`AC-G-03`） |
+| 打包应用验收 | `m1-s2r` 22 / 22（`2026-11-27T01-51-20Z`，探针包 `c88501f`），按键都是经 AppKit 的真实按键；步骤 1–18 第一次在 `48eec47` 上 18 / 18，同一探针包上其余 6 个场景的回归全部通过（[ACCEPTANCE.md](ACCEPTANCE.md) §3、§3.5） |
+| 实现中发现并修复 | ① 探针：窗口停放在另一应用的全屏 Space 所在的显示器上时不被渲染，08:06 的运行停在渲染检查（`48eec47` 修复；失败的运行保留在 [../verification/runs/](../verification/runs/README.md)）。② 首页提问仍用 `--text-display`，违反 [../DESIGN_SYSTEM.md](../DESIGN_SYSTEM.md) §7（24 只给欢迎页的产品名），改为 `--text-xl`（DESIGN §7.6，`cde37e6`）。③ `M1-L10` 的红 / 绿见 [../REVIEW_LEDGER.md](../REVIEW_LEDGER.md)。④ 协议选项名"[OI] Compatible"（`M1-L11`，`c88501f`）。⑤ 场景脚本：步骤 20 起初把一直挂载、位于隐藏图层下的 OMP 导入 Sheet 计为确认框，改为只计屏幕上可见的对话框 |
+| 与提交说明不符之处 | `b49ccd6` 的说明写"第二次 Esc 离开搜索框"。实际行为（也是 DESIGN §7.7）：Tab 宿主里没有查询时 `Esc` 不做事，焦点留在搜索框；Sheet 宿主里关闭 Sheet。Chromium 中核对（2026-11-26：两次 `Esc` 后焦点仍在搜索框、设置 Tab 仍选中）；打包应用只断言了设置 Tab 仍打开（`m1-s2r/08`） |
+| 有意的取舍 | 重新打开的设置 Tab 从"通用"开始，不跳到有草稿的分页：导航上的圆点指出草稿在哪里。关闭设置 Tab 不弹确认：草稿不随 Tab 丢失，没有东西可放弃（`AC-G-03` 的预期据此修订，见验收 §3.5） |
+| 未验证 | 输入法组字只有 jsdom 测试；VoiceOver 对未保存标记与作用域标签的朗读；MCP 表单在真实 Server 启停时保留修改（只有组件测试，探针没有 MCP Server）；退出应用时草稿丢失前的确认（`AC-I-16`，P5，未实现） |
+| 已知限制 | MCP、技能、工具权限的保存仍是后写覆盖：应用外的修改会被设置里的保存覆盖，没有冲突提示（`AC-G-06` 的其余部分；MCP 与技能的写入在 Core，Core 的接口没有摘要参数） |
+
+## 9. 之后的切片
 
 （随实现补充。）

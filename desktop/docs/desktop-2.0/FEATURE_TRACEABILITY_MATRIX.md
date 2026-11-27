@@ -74,9 +74,9 @@
 |---|---|---|
 | 双宿主（Tab / Sheet） | `RC-KEEP-02` | DONE（`m1-s2` 8 / 8） |
 | IDE 中作为编辑器、同一视图不重复 | `RC-KEEP-02` | DONE（`settings-host.ts`；`workspace-modes.spec.ts`） |
-| 注册表、搜索、分类、草稿、未保存标记、保存 / 放弃、校验、作用域、信任、权限、需重启提示、恢复默认 | `RC-CHG-05` | TODO（S2-R） |
-| Agents 配置入口与 Agent 工作入口分开 | `RC-DEL-03` | TODO（S2-R） |
-| 敏感字段不进草稿持久化与日志 | `RC-CHG-05` ③ | TODO（S2-R 的验收条件） |
+| 注册表、搜索、分类、草稿、未保存标记、保存 / 放弃、校验、作用域、信任、权限、需重启提示、恢复默认 | `RC-CHG-05` | DONE（`f8a3bbb`、`b49ccd6`；探针 `m1-s2r` 18 / 18）。没有需要重启应用的设置（`DR-14`），改为每项写出生效时机；"恢复默认"只有 Core 给出默认值的并发数；应用外修改的冲突提示只覆盖带摘要的写入（`AC-G-06`） |
+| Agents 配置入口与 Agent 工作入口分开 | `RC-DEL-03` | DONE（`b49ccd6`）：活动栏只留工作入口；"管理智能体…"一步到"设置 > 智能体"（`Rail.test.tsx`、`ThreadComposer.test.tsx`、Playwright；探针 `m1-s2r/08`） |
+| 敏感字段不进草稿持久化与日志 | `RC-CHG-05` ③ | DONE：`DraftStore` 只在内存、不持久化，测试检查其中没有 API Key（`ProviderCredentialSection.test.tsx`、`ProviderSettingsPanel.test.tsx`）；前端唯一的控制台输出是渲染错误边界，适配层没有记录密钥的日志调用（2026-11-26 检索） |
 
 ## §10 动效
 

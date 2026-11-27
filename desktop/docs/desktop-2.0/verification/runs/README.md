@@ -20,3 +20,13 @@
 | `2026-11-25T13-00-46Z-m1-s0` | 同上，`M3-L03` 修正后 | 同上 | 26 / 26 | 同上 |
 | `2026-11-25T13-07-13Z-m3-panel` | Agent 面板，`M3-L02` 修复后 | 同上 | 14 / 14 | module-3 ACCEPTANCE §2、§4 |
 | `2026-11-25T13-29-57Z-m1-s3` | IDE 外壳（13 步），朗读区记录 | `9c6fd5d`，13:29Z | 13 / 13；真实 `⌃⌘2` / `⌃⌘1` 后朗读区为"IDE 视图""Agents 视图" | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3.3（AC-S-01） |
+| `2026-11-26T08-06-01Z-m1-s2r` | 设置重构（18 步） | `f8a3bbb-dirty`，08:05Z | 失败：渲染检查未过，一步未执行。窗口停放在另一应用的全屏 Space 所在的显示器上，不被渲染；`48eec47` 修复。不是应用的缺陷 | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3 |
+| `2026-11-26T08-23-34Z-smoke` | 冒烟（5 步） | `48eec47`，08:22Z | 5 / 5 | 同上（S2-R 之后的回归） |
+| `2026-11-26T08-23-40Z-m1-s0` | Tab、导航等（26 步） | 同上 | 26 / 26 | 同上 |
+| `2026-11-26T08-24-13Z-m1-s2` | 设置（8 步） | 同上 | 8 / 8 | 同上 |
+| `2026-11-26T08-24-21Z-m1-r3` | 标题行（16 步） | 同上 | 16 / 16 | 同上 |
+| `2026-11-26T08-24-44Z-m1-s3` | IDE 外壳（13 步） | 同上 | 13 / 13 | 同上 |
+| `2026-11-26T08-25-10Z-m3-panel` | Agent 面板（14 步） | 同上 | 14 / 14 | 同上 |
+| `2026-11-26T08-30-53Z-m1-s2r` | 设置重构（18 步），场景即 `5f5bc78` | 同上 | 18 / 18；8 张快照 | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3.5 |
+| `2026-11-27T01-51-10Z-smoke` | 冒烟（5 步） | `c88501f`，01:50Z（未提交的只有文档与 `design-lab/screens.lab.ts`） | 5 / 5；首页快照（提问 `--text-xl`） | [module-1-shell/ACCEPTANCE.md](../../module-1-shell/ACCEPTANCE.md) §3.5 |
+| `2026-11-27T01-51-20Z-m1-s2r` | 设置重构（22 步：加入模型面板的草稿 19–22） | 同上 | 22 / 22；快照 `21-model-reopened`（恢复的 Provider 表单、"OpenAI Compatible"） | 同上 |

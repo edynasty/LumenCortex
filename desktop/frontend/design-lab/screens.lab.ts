@@ -82,6 +82,16 @@ for (const theme of THEMES) {
     await page.mouse.move(700, 600);
     await shot(page, `ide-scm-diff-1440-${theme}`);
   });
+
+  test(`settings · general · 1440 · ${theme}`, async ({ page }) => {
+    // The Settings tab (⌘,): grouped navigation, the search field in the header, scope tags beside the
+    // section titles, the concurrency editor's save bar at rest.
+    await open(page, 1440, theme);
+    await page.keyboard.press("Meta+Comma");
+    await expect(page.locator(".settings-page .settings-search-input")).toBeVisible();
+    await page.mouse.move(700, 600);
+    await shot(page, `settings-general-1440-${theme}`);
+  });
 }
 
 test("ide · explorer · 560 · light", async ({ page }) => {
@@ -98,4 +108,21 @@ test("agents · home · 560 · dark", async ({ page }) => {
   await open(page, 560, "dark");
   await page.mouse.move(400, 600);
   await shot(page, "agents-home-560-dark");
+});
+
+test("agents · home · 1440 · light", async ({ page }) => {
+  // The input-first home at full width: the question at the page-title size above the composer.
+  await open(page, 1440, "light");
+  await page.mouse.move(700, 700);
+  await shot(page, "agents-home-1440-light");
+});
+
+test("settings · search · 1440 · dark", async ({ page }) => {
+  // A query replaces the pane with ranked results, each with its pane and scope.
+  await open(page, 1440, "dark");
+  await page.keyboard.press("Meta+Comma");
+  await page.locator(".settings-page .settings-search-input").fill("智能体");
+  await expect(page.locator('.settings-page [role="option"]').first()).toBeVisible();
+  await page.mouse.move(700, 700);
+  await shot(page, "settings-search-1440-dark");
 });
