@@ -23,11 +23,18 @@
   padding: 0 var(--sp-2) 0 var(--sp-3);
   border-bottom: 1px solid var(--line);
 }
-/* The strip shares the header with the close button and shrinks to fit: each tab gives up
-   padding first, then clips its label with an ellipsis, so nothing ever scrolls or overflows. */
+/* The strip shares the header with the close button and shrinks to fit: the tabs give up padding
+   as the pane narrows (7px from a 310px pane down to 4px at the 280px minimum, following
+   --inspector-w, which sets the pane's width docked and as a drawer). At 280 the English labels need
+   217px of the 226px left, so no label clips at any allowed width in either language. overflow
+   stays as the last guard: a button is a flex container, so a label that ever did overflow would
+   be cut, not ellipsized. */
 .inspector-head .segmented { flex: 0 1 auto; min-width: 0; }
-.inspector-head .segmented button { flex: 0 1 auto; min-width: 0; padding: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inspector-head > .icon-btn { flex: none; }
+.inspector-head .segmented button {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
+  padding: 0 clamp(4px, (var(--inspector-w, 320px) - 240px) / 10, 7px);
+}
+.inspector-head > .icon-btn { flex: none; margin-left: auto; }
 /* The subject strip (module-2-agents DESIGN §8): names the session the panel is about and carries its
    pin. Following the tab in front it is quiet (secondary text, no fill); pinned it takes the accent
    tint and a "Pinned" tag, so a panel that no longer follows says so in words, not only by the

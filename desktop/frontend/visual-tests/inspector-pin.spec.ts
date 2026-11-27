@@ -70,7 +70,7 @@ test("pinned to A, the inspector stays on A while B is in front, and unpins back
   await expect(page.locator(".inspector").getByLabel("Max steps")).toBeVisible();
 });
 
-test("at its narrowest, the header keeps its tabs and the strip keeps its tag and pin, in both languages", async ({ page }) => {
+test("at its narrowest, the header keeps its tabs whole and the strip keeps its tag and pin, in both languages", async ({ page }) => {
   const long = "Refactor the provider configuration loader so that project scopes resolve first";
   for (const locale of ["en", "zh-CN"]) {
     await page.goto(`/visual.html?locale=${locale}`);
@@ -92,6 +92,10 @@ test("at its narrowest, the header keeps its tabs and the strip keeps its tag an
       const box = document.querySelector(".inspector")!.getBoundingClientRect();
       const head = document.querySelector(".inspector-head")!;
       if (head.scrollWidth > head.clientWidth + 1) out.push("header scrolls");
+      // Every tab's word is whole: the tabs give up padding, not letters (the title row's drag reserve once squeezed them).
+      for (const tab of head.querySelectorAll('[role="radio"]')) {
+        if (tab.scrollWidth > tab.clientWidth) out.push(`tab "${tab.textContent}" clipped`);
+      }
       const strip = document.querySelector(".inspector-subject")!;
       if (strip.scrollWidth > strip.clientWidth + 1) out.push("strip scrolls");
       const tag = strip.querySelector(".inspector-subject-tag")!.getBoundingClientRect();

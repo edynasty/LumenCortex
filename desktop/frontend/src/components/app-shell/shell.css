@@ -51,8 +51,10 @@
 .toolbar-lead > * { flex: none; }
 .toolbar-main { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-width: 0; height: 100%; padding-right: var(--pane-gap); }
 /* The title row's drag zone: the window drags from here, not from tabs or buttons. It never shrinks
-   below --drag-reserve; the tab list scrolls (and the all-tabs button appears) first. */
-.toolbar-spacer { flex: 1 0 var(--drag-reserve); min-width: var(--drag-reserve); height: 100%; }
+   below --drag-reserve; the tab list scrolls (and the all-tabs button appears) first. Scoped to the
+   title row: every panel header also uses .toolbar-spacer (base.css), and a 96px floor there squeezed
+   the inspector's tabs. */
+.toolbar-main > .toolbar-spacer { flex: 1 0 var(--drag-reserve); min-width: var(--drag-reserve); height: 100%; }
 @container window (max-width: 879px) { .toolbar { --drag-reserve: 48px; } }
 /* The page bar sits at the top of a thread's page: --page-bar-h high, one hairline below, the page's own surface. */
 .page-bar {

@@ -123,7 +123,6 @@ export function Inspector({
           options={tabs}
           onChange={onTabChange}
         />
-        <span className="toolbar-spacer" />
         <IconButton label={labels.close} size="sm" icon={<Icon name="close" size={14} />} onClick={onClose} />
       </header>
       {/* The session the panel is about, with the pin beside it (VS Code's Timeline and preview lock):
