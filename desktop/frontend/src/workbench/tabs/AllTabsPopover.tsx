@@ -44,7 +44,9 @@ export function AllTabsPopover({ at, tabs, activeId, labels, onPick, onClose, re
     const q = normalizeQuery(query);
     return q ? tabs.filter((tab) => normalizeQuery(tab.title).includes(q)) : tabs;
   }, [query, tabs]);
-  const { cursor, step, pointerMove } = useListCursor(shown.length, shown);
+  // The rows' identity, not the array: the strip's owner builds a new tab list on every render (it renders
+  // as a run reports progress), and that must not send the keyboard's row back to the top (S4-IR-F01).
+  const { cursor, step, pointerMove } = useListCursor(shown.length, shown.map((tab) => tab.id).join("\n"));
 
   useLayoutEffect(() => {
     const width = ref.current?.offsetWidth ?? 0;

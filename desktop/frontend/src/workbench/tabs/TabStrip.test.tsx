@@ -292,6 +292,26 @@ describe("TabStrip overflow", () => {
     expect(screen.queryByRole("dialog", { name: "All tabs" })).toBeNull();
     expect(button).toHaveFocus();
   });
+
+  // The strip's owner builds a new tab list on every render (WorkspaceTabs maps tabViews each time), and it
+  // renders whenever Core reports progress on a run. That must not move the keyboard's row (S4-IR-F01).
+  it("keeps the arrowed-to row when the owner re-renders with the same tabs, so Enter opens that tab", async () => {
+    overflow();
+    const onActivate = vi.fn();
+    const props = {
+      activeId: "t2", panelId: "workbench-panel", canReopen: true, labels, onActivate, onClose: vi.fn(), onCloseOthers: vi.fn(),
+      onCloseToRight: vi.fn(), onCloseAll: vi.fn(), onPin: vi.fn(), onUnpin: vi.fn(), onReopen: vi.fn(),
+    };
+    const { rerender } = render(<TabStrip tabs={tabs.map((each) => ({ ...each }))} {...props} />);
+    await userEvent.click(screen.getByRole("button", { name: "All tabs" }));
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    const popover = screen.getByRole("dialog", { name: "All tabs" });
+    expect(within(popover).getByRole("option", { selected: true })).toHaveTextContent("Source Control");
+    rerender(<TabStrip tabs={tabs.map((each) => ({ ...each }))} {...props} />);
+    expect(within(popover).getByRole("option", { selected: true })).toHaveTextContent("Source Control");
+    await userEvent.keyboard("{Enter}");
+    expect(onActivate).toHaveBeenCalledWith("t3");
+  });
 });
 
 describe("TabStrip close width lock", () => {
