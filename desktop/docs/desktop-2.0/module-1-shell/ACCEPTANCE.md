@@ -63,6 +63,7 @@
 | 2026-11-24 | 探针：`m1-s0` 回归，Tab 移入标题行之后 | `0afe945`，以及其后的修正提交 | 同上 | **26 / 26 通过**（两次）。只改了随界面移动的选择器，行为断言未变 | `/tmp/lc-redesign/m1-r1-s0/artifacts/`、`/tmp/lc-redesign/m1r1fix-s0/artifacts/`（未入库） |
 | 2026-11-26 | 探针：`m1-s2r`（18 步）与其余 5 个场景的回归 | `48eec47`、`5f5bc78` | 同上（探针包 Core `v0.1.4`） | `m1-s2r` **18 / 18**；`smoke` 5 / 5、`m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-r3` 16 / 16、`m1-s3` 13 / 13、`m3-panel` 14 / 14。此前一次 `m1-s2r` 在渲染检查处停止（窗口停放在另一应用的全屏 Space 所在的显示器上），`48eec47` 修复探针 | [../verification/runs/](../verification/runs/README.md) 中 2026-11-26 的 8 次运行 |
 | 2026-11-27 | 探针：`m1-s2r`（22 步，加入模型面板的草稿 19–22）与 `smoke` | `c88501f`（未提交的只有文档与只在开发服务器上的 `design-lab/screens.lab.ts`） | 同上 | **22 / 22**、5 / 5。之前一次运行在步骤 20 失败，系场景脚本错误：把一直挂载、位于隐藏图层下的"从 OMP 导入会话" Sheet 计为确认框；改为只计屏幕上可见的对话框 | `2026-11-27T01-51-20Z-m1-s2r`、`2026-11-27T01-51-10Z-smoke` |
+| 2026-11-27 | 探针：`m1-s2r`（24 步，加入 `S2R-IR-F02`、`F03` 的 23–24） | `18d1072`（干净探针包；场景脚本在包外，23–24 未提交时运行） | 同上 | **24 / 24**。23：未编辑时 API Key 区块 1 个，打开编辑表单后 0 个；24：取消后区块回来，搜 `provider` 的整页结果路径行为"模型与提供商 · 下次运行生效" | `2026-11-27T03-27-12Z-m1-s2r`（快照 `23-provider-edit`、`24-pane-result`） |
 
 ### 3.1 本轮探针验收的说明
 
@@ -133,6 +134,8 @@ M1S3 审核者在 Chromium / jsdom 中给每个修复写了红 / 绿测试（[..
 | — | 深色主题：分组导航、"通用"的两个作用域标签；560 宽：导航只剩图标（≤ 64px），搜索框留在标题行内，页面不横向滚动 | PASS | PASS | `m1-s2r/10–11` |
 | 首页字号 | Agents 首页的提问用 `--text-xl`（20），不再用欢迎页产品名的 24 | 对照图 | 目视（WKWebView 快照 `smoke/05`；没有断言字号） | `smoke/05` |
 | `M1-L11` | Provider 表单的协议选项名为"OpenAI Compatible" | PASS（`ProviderSettingsPanel.test.tsx`） | 目视（快照 `m1-s2r/21`） | `m1-s2r/21` |
+| `S2R-IR-F02` | 模型与提供商：Provider 的"编辑"打开表单时 API Key 区块不在页面上（只剩表单自己的"API Key 环境变量"），"取消"后回来 | PASS（`ProviderSettingsPanel.test.tsx`） | PASS | `m1-s2r/23–24` |
+| `S2R-IR-F03` | 搜 `provider` 的整页结果"模型与提供商"，路径行写所在分页而不是"设置" | PASS（`SettingsSheet.test.tsx`） | PASS | `m1-s2r/24` |
 | AC-G-05 | 作用域：外观（本机）、并发（全局）在小节标题旁有标签，单一作用域的分页在标题旁有标签，Provider、MCP、技能用自己的作用域切换；恢复默认：只有 Core 给出默认值的并发数有，与默认值相同时禁用；校验：并发数越界时字段 `aria-invalid`，保存条写出范围并禁用保存，Provider 的环境变量名同样 | 部分（`ConcurrencySection.test.tsx`、`ProviderSettingsPanel.test.tsx`） | 部分：只断言了"通用"的两个作用域标签（`m1-s2r/10`） | — |
 | AC-G-06 | 并发数、Provider、智能体的保存带上读到的摘要；文件在应用外被改过时 Core 不写入，界面重新读取并提示"配置文件在你编辑期间被修改…"，并发数的草稿保留以便重试 | 部分：Go（`TestSaveConcurrencyWritesTheGlobalFileOnly` 的过期摘要、`TestSaveProviderCatalogScopeConflictLeavesFileUnchanged`、`TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent`）与 Vitest；MCP、技能、工具权限仍是后写覆盖（实现记录 §8 已知限制） | 未执行（探针没有在运行中改写配置文件的动作） | — |
 | AC-G-07 | 没有某项能力时设置里没有对应入口 | 未执行：这个版本（Core `v0.1.4`）的设置里还没有按能力出现的项（调试、命令审批都不在设置里） | 未执行 | — |
