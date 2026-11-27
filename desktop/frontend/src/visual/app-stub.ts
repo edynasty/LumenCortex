@@ -235,7 +235,8 @@ function handoff(sessionId: string): WorktreeHandoffPlan {
 
 function state(open: boolean): WorkspaceState {
   if (!open) return { workspace: "", sessions: [], activeRuns: [] };
-  return { workspace, health, sessions, activeRuns: [{ sessionId: session.id, startedAt: at(2) }] };
+  const activeRuns = sessions.some((item) => item.id === session.id) ? [{ sessionId: session.id, startedAt: at(2) }] : [];
+  return { workspace, health, sessions, activeRuns };
 }
 
 function find(sessionId: string): Session {
@@ -249,8 +250,10 @@ function replace(next: Session): Session {
   return next;
 }
 
-export function visualApp(projectOpen: boolean): AppAPI {
+/** `withSessions: false` opens the project with no sessions yet (a new project's home page). */
+export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
   let open = projectOpen;
+  if (!withSessions) sessions = [];
   return {
     ...visualAppStub(),
     // ⌘W with no tab to close asks the window to hide; tests read the count to see the call happened.

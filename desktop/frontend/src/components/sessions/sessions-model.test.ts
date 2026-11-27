@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Session } from "../../types";
 import {
-  boardColumns, firstLine, folderCounts, LIVE_WINDOW, mergeSessions, sessionEntries, situation, sortEntries, visibleEntries,
+  boardColumns, firstLine, folderCounts, homeSections, HOME_NEEDS_YOU_ROWS, LIVE_WINDOW, mergeSessions,
+  sessionEntries, situation, sortEntries, visibleEntries,
 } from "./sessions-model";
 
 const labels = copy.en;
@@ -91,6 +92,47 @@ describe("folders", () => {
     expect(boardColumns("all")).toEqual(["attention", "running", "created", "completed"]);
     expect(boardColumns("archived")).toEqual(["attention", "running", "created", "completed"]);
     expect(boardColumns("created")).toEqual(["created"]);
+  });
+});
+
+describe("homeSections", () => {
+  const entryIds = (entries: readonly { session: Session }[]) => entries.map((entry) => entry.session.id);
+
+  it("splits what needs you from what to continue, newest first, top-level only, nothing archived", () => {
+    const entries = sessionEntries([
+      session("run", { status: "running", updatedAt: at(9) }),
+      session("gate", { status: "waiting_gate", updatedAt: at(2) }),
+      session("fail", { status: "failed", updatedAt: at(5) }),
+      session("new", { status: "created", updatedAt: at(7) }),
+      session("done", { status: "completed", updatedAt: at(8) }),
+      session("old", { status: "failed", updatedAt: at(10), metadata: { ui: { archived: true } } }),
+      session("child", { status: "running", updatedAt: at(11), metadata: { subagent: { parentSessionId: "run" } } }),
+      session("stuck-child", { status: "waiting_gate", updatedAt: at(6), metadata: { subagent: { parentSessionId: "done" } } }),
+    ], new Set(["run", "child"]));
+    const home = homeSections(entries);
+    // The same rows, in the same order, as the "Needs you" folder sorted by last activity.
+    expect(entryIds(home.needsYou)).toEqual(["stuck-child", "fail", "gate"]);
+    expect(entryIds(home.needsYou)).toEqual(entryIds(visibleEntries(entries, "attention", "", "updated", "en")));
+    expect(home.needsYouCount).toBe(3);
+    expect(entryIds(home.resume)).toEqual(["run", "done", "new"]);
+  });
+
+  it("caps each section but counts every session that needs you", () => {
+    const entries = sessionEntries([
+      ...Array.from({ length: 5 }, (_, i) => session(`gate-${i}`, { status: "waiting_gate", updatedAt: at(i) })),
+      ...Array.from({ length: 6 }, (_, i) => session(`done-${i}`, { updatedAt: at(10 + i) })),
+    ], new Set());
+    const home = homeSections(entries);
+    expect(home.needsYou).toHaveLength(HOME_NEEDS_YOU_ROWS);
+    expect(entryIds(home.needsYou)).toEqual(["gate-4", "gate-3", "gate-2"]);
+    expect(home.needsYouCount).toBe(5);
+    expect(entryIds(home.resume)).toEqual(["done-5", "done-4", "done-3", "done-2"]);
+  });
+
+  it("is empty for a project with no sessions, or only archived ones", () => {
+    expect(homeSections([])).toEqual({ needsYou: [], needsYouCount: 0, resume: [] });
+    const archived = sessionEntries([session("a", { metadata: { ui: { archived: true } } })], new Set());
+    expect(homeSections(archived)).toEqual({ needsYou: [], needsYouCount: 0, resume: [] });
   });
 });
 

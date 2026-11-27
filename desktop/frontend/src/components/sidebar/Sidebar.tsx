@@ -18,6 +18,8 @@ export type SidebarThread = {
   archived: boolean;
   attentionTone?: "warning" | "danger";
   statusLabel: string;
+  /** "In <parent>" for a child session listed because it needs you. */
+  parent?: string;
 };
 
 export type SidebarGroup = {

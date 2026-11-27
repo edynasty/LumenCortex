@@ -754,6 +754,9 @@ export const copy = {
     // Conversation (ConversationSlice)
     newThreadTitle: "在 {project} 里想做什么？",
     newThreadSubtitle: "描述一个任务，选择模型与权限；执行细节开始后按需显示。",
+    homeContinue: "继续",
+    homeSeeAll: "全部",
+    homeSeeAllIn: (section: string) => `在全部会话中查看「${section}」`,
     workTitle: "工具执行",
     workCalls: "{count} 次工具调用",
     showOutput: "查看输出",
@@ -1877,6 +1880,9 @@ export const copy = {
     // Conversation (ConversationSlice)
     newThreadTitle: "What should we do in {project}?",
     newThreadSubtitle: "Describe a task and pick the model and permission; run details appear as work unfolds.",
+    homeContinue: "Continue",
+    homeSeeAll: "All",
+    homeSeeAllIn: (section: string) => `Show “${section}” in All sessions`,
     workTitle: "Tool activity",
     workCalls: "{count} tool calls",
     showOutput: "Show output",

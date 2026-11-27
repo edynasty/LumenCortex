@@ -13,6 +13,8 @@ type Props = {
   route: WorkspaceRoute;
   /** Source Control / Context page bodies, built by WorkspaceView. */
   pageContent?: ReactNode;
+  /** The Agents home page's sections under the new-conversation composer; null when there are none. */
+  homeSections?: ReactNode;
   /** The Agents workspace's conversation: the open thread, or a new one. */
   conversation: Conversation;
   labels: AppCopy;
@@ -35,6 +37,7 @@ type Props = {
 export function WorkspaceRouteContent({
   route,
   pageContent,
+  homeSections,
   conversation,
   labels,
   workspace,
@@ -82,6 +85,7 @@ export function WorkspaceRouteContent({
       textareaRef={textareaRef}
       newTitle={labels.newThreadTitle}
       newSubtitle={labels.newThreadSubtitle}
+      newSections={homeSections}
       onTrustWorkspace={onTrustWorkspace}
       onPolicyChange={onPolicyChange}
       onPickWorkspace={onPickWorkspace}

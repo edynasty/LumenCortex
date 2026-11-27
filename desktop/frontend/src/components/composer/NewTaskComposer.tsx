@@ -17,6 +17,11 @@ type Props = {
   subtitle: string;
   /** Between the subtitle and the composer (the IDE's Agent panel lists recent conversations there). */
   shortcuts?: React.ReactNode;
+  /**
+   * Under the composer: the Agents home page's sections (module-2-agents DESIGN §4). With them the
+   * composer sits in the upper third and the page scrolls; without them (null) it stays centred.
+   */
+  sections?: React.ReactNode;
   /** Focus the composer on mount; the IDE's Agent panel does not take focus from the editor. Default true. */
   autoFocus?: boolean;
   copy: ComposerCopy;
@@ -54,6 +59,7 @@ type Props = {
 // creation (ADR-0005); the project itself is a read-only label because the sidebar's project
 // switcher is the only selector.
 export function NewTaskComposer({
+  sections,
   title,
   subtitle,
   shortcuts,
@@ -92,7 +98,7 @@ export function NewTaskComposer({
   return (
     <div className="new-thread">
       {notice}
-      <div className="new-thread-center">
+      <div className={`new-thread-center ${sections ? "has-sections" : ""}`}>
         <BrandMark size={34} className="new-thread-mark" />
         <h2>{heading}</h2>
         <p className="new-thread-sub">{subtitle}</p>
@@ -138,6 +144,7 @@ export function NewTaskComposer({
           }
           sendTitle={workspace ? undefined : copy.openProject}
         />
+        {sections}
       </div>
     </div>
   );

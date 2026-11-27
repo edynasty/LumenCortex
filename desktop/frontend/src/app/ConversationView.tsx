@@ -37,6 +37,8 @@ type Props = {
   newSubtitle: string;
   /** Between a new conversation's subtitle and its composer (the panel's recent conversations). */
   newShortcuts?: ReactNode;
+  /** Under a new conversation's composer (the Agents home page's sections); null keeps it centred. */
+  newSections?: ReactNode;
   onTrustWorkspace: () => void;
   onPolicyChange: (policy: AgentPolicy) => void;
   onPickWorkspace: () => void;
@@ -64,6 +66,7 @@ export function ConversationView({
   newTitle,
   newSubtitle,
   newShortcuts,
+  newSections,
   onTrustWorkspace,
   onPolicyChange,
   onPickWorkspace,
@@ -96,6 +99,7 @@ export function ConversationView({
         title={workspace ? newTitle : labels.buildTitle}
         subtitle={newSubtitle}
         shortcuts={newShortcuts}
+        sections={newSections}
         autoFocus={variant === "page"}
         copy={composerCopy}
         workspace={workspace}

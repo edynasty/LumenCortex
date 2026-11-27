@@ -1,7 +1,7 @@
 /*
- * All Sessions (module-2-agents DESIGN §3): the folders, the merge of Core's pages with the live
- * window, filtering, sorting, board columns and the one-line "where it stands". Pure functions over
- * the sessions Core reported; nothing here asks Core for more.
+ * All Sessions (module-2-agents DESIGN §3) and the home page's sections (§4): the folders, the merge of
+ * Core's pages with the live window, filtering, sorting, board columns and the one-line "where it
+ * stands". Pure functions over the sessions Core reported; nothing here asks Core for more.
  */
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { phaseFolder, sessionPhase, type PhaseFolder, type SessionPhase } from "../../lib/session-phase";
@@ -94,14 +94,15 @@ export function sessionEntries(sessions: readonly Session[], activeRunIds: Reado
 
 /**
  * Child sessions live under their parent, except one that needs you: a subagent stopped at a gate
- * would otherwise be in no list at all.
+ * would otherwise be in no list at all. The sidebar's groups (buildSidebarGroups), and through them the
+ * Focus Pulse, list by this same rule.
  */
-function listed(entry: SessionEntry): boolean {
-  return !entry.parentId || entry.folder === "attention";
+export function listedAtTop(parentId: string | undefined, folder: PhaseFolder): boolean {
+  return !parentId || folder === "attention";
 }
 
 export function inFolder(entry: SessionEntry, folder: SessionsFolder): boolean {
-  if (!listed(entry)) return false;
+  if (!listedAtTop(entry.parentId, entry.folder)) return false;
   if (folder === "archived") return entry.archived;
   if (entry.archived) return false;
   return folder === "all" || entry.folder === folder;
@@ -142,6 +143,29 @@ export function visibleEntries(entries: readonly SessionEntry[], folder: Session
 /** A phase folder is one column; All and the archive are the four. */
 export function boardColumns(folder: SessionsFolder): PhaseFolder[] {
   return folder === "all" || folder === "archived" ? [...PHASE_FOLDERS] : [folder];
+}
+
+/** Rows the home page shows of each section (DESIGN §4). */
+export const HOME_NEEDS_YOU_ROWS = 3;
+export const HOME_CONTINUE_ROWS = 4;
+
+export type HomeEntries = {
+  /** The most recently active sessions that need you, and how many need you in all. */
+  needsYou: SessionEntry[];
+  needsYouCount: number;
+  /** The most recently active other sessions, running ones included. */
+  resume: SessionEntry[];
+};
+
+/**
+ * The home page's two sections (DESIGN §4): what needs you (the "Needs you" folder) and what to pick
+ * up again (the rest of "All"), most recently active first.
+ */
+export function homeSections(entries: readonly SessionEntry[]): HomeEntries {
+  const recent = sortEntries(entries, "updated", "");
+  const needsYou = recent.filter((entry) => inFolder(entry, "attention"));
+  const resume = recent.filter((entry) => inFolder(entry, "all") && entry.folder !== "attention");
+  return { needsYou: needsYou.slice(0, HOME_NEEDS_YOU_ROWS), needsYouCount: needsYou.length, resume: resume.slice(0, HOME_CONTINUE_ROWS) };
 }
 
 const MARKUP = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/;

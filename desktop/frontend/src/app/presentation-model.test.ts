@@ -16,6 +16,7 @@ const labels = {
   pinnedThreads: "Pinned",
   recentThreads: "Recent",
   archivedThreads: "Archived",
+  sessionsInParent: (title: string) => `In ${title}`,
 };
 
 function session(id: string, status: string, metadata?: Record<string, unknown>): Session {
@@ -71,5 +72,28 @@ describe("presentation model", () => {
     // error_json presence does not decide the label: a completed session stays Completed.
     expect(groups[3].sessions[0]).toMatchObject({ statusLabel: "Completed", attentionTone: undefined });
     expect(groups[2].sessions[0].title).toBe("Pinned title");
+  });
+
+  it("lists a child session at the top only while it needs you, with its parent's name", () => {
+    const sessions = [
+      session("parent", "running", { ui: { title: "Parent task" } }),
+      session("gated-child", "waiting_gate", { subagent: { parentSessionId: "parent" } }),
+      session("failed-child", "failed", { subagent: { parentSessionId: "parent" } }),
+      session("running-child", "running", { subagent: { parentSessionId: "parent" } }),
+      session("done-child", "completed", { subagent: { parentSessionId: "parent" } }),
+      session("orphan-child", "interrupted", { subagent: { parentSessionId: "gone" } }),
+      session("archived-child", "failed", { subagent: { parentSessionId: "parent" }, ui: { archived: true } }),
+    ];
+
+    const groups = buildSidebarGroups({ sessions, activeRunIds: new Set(["parent", "running-child"]), workspace: "/repo", labels });
+
+    // The Focus Pulse counts the attention group, so a subagent stopped at a gate reaches it too.
+    expect(groups.map((group) => [group.key, group.sessions.map((item) => item.session.id)])).toEqual([
+      ["attention", ["gated-child", "failed-child", "orphan-child"]],
+      ["running", ["parent"]],
+      ["archived", ["archived-child"]],
+    ]);
+    expect(groups[0].sessions.map((item) => item.parent)).toEqual(["In Parent task", "In Parent task", undefined]);
+    expect(groups[1].sessions[0].parent).toBeUndefined();
   });
 });

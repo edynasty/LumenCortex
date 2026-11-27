@@ -181,6 +181,7 @@
 .thread-row-meta { grid-row: 2; grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-2xs); line-height: 16px; }
 .thread-row-status { flex: none; white-space: nowrap; font-weight: var(--weight-medium); }
 .thread-row-status.is-quiet { color: var(--fg-3); font-weight: 400; }
+.thread-row-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); }
 .thread-row-runtime { display: inline-flex; align-items: center; gap: 3px; min-width: 0; color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-3xs); }
 .thread-row-runtime > svg { flex: none; }
 .thread-row-runtime > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

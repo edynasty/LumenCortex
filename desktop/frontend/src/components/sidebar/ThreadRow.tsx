@@ -13,6 +13,8 @@ type Props = {
   selected: boolean;
   statusLabel: string;
   attentionTone?: "warning" | "danger";
+  /** "In <parent>" for a child session listed because it needs you. */
+  parent?: string;
   /** Relative update time, formatted by the caller for the current locale. */
   time: string;
   menuLabel: string;
@@ -31,6 +33,7 @@ export function ThreadRow({
   selected,
   statusLabel,
   attentionTone,
+  parent,
   time,
   menuLabel,
   menuOpen,
@@ -46,7 +49,7 @@ export function ThreadRow({
         type="button"
         className={`thread-row ${selected ? "is-selected" : ""}`}
         aria-current={selected ? "page" : undefined}
-        aria-label={`${title} · ${statusLabel}`}
+        aria-label={[title, statusLabel, parent].filter(Boolean).join(" · ")}
         aria-keyshortcuts="Shift+F10"
         title={title}
         onClick={onSelect}
@@ -59,6 +62,7 @@ export function ThreadRow({
         <span className="thread-row-time">{time}</span>
         <span className="thread-row-meta">
           <span className={`thread-row-status ${statusTone}`}>{statusLabel}</span>
+          {parent && <span className="thread-row-parent">{parent}</span>}
           {runtime.kind === "worktree" && (
             <span className="thread-row-runtime"><Icon name="worktree" size={11} /><span>{runtime.branch || runtime.path}</span></span>
           )}

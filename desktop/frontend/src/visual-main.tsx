@@ -7,7 +7,7 @@ import { visualEvents } from "./visual/fixture-data";
 import "./app-styles";
 
 // Visual QA entry: the production App over the in-memory Core in visual/app-stub.ts.
-// ?locale=en|zh-CN  ?theme=light|dark  ?project=none (welcome)  ?sidebar=collapsed  ?tabs=keep (keep workbench tabs across loads)
+// ?locale=en|zh-CN  ?theme=light|dark  ?project=none (welcome)  ?sessions=none (a project with no sessions)  ?sidebar=collapsed  ?tabs=keep (keep workbench tabs across loads)
 const params = new URLSearchParams(window.location.search);
 // Each load starts from a clean preference state so screenshots are deterministic. The rail's
 // plugin visibility survives always; a project's workbench tabs survive only with ?tabs=keep, the
@@ -28,7 +28,7 @@ if (params.get("sidebar") === "collapsed") localStorage.setItem("lcx-layout", JS
 const recent = ["/Users/demo/Projects/lumencortex", "/Users/demo/Projects/runtime", "/Users/demo/Archive/old-prototype", "/Users/demo/Projects/payments-api"];
 const gone = recent.filter((path) => path.includes("/Archive/"));
 localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project") === "none" ? [...gone, ...recent.filter((path) => !gone.includes(path))] : recent));
-const app = visualApp(params.get("project") !== "none");
+const app = visualApp(params.get("project") !== "none", params.get("sessions") !== "none");
 // ?menu=native pretends the macOS menu bar is installed: the webview's own ⌘K ⌘, ⌘N ⌘B stand down.
 if (params.get("menu") === "native") app.SetMenuLocale = async () => true;
 // Every call the App makes into Core, by method name, in order (window.__lcxCalls), so a test can see

@@ -26,6 +26,7 @@ import { workbench } from "../workbench/store/store";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
+import { HomeSections, useHomeSections } from "../components/home/HomeSections";
 
 type Props = {
   route: WorkspaceRoute;
@@ -126,9 +127,10 @@ export function WorkspaceView(props: Props) {
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
-  const { navigate, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
+  const { navigate, openSessionsFolder, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
+  const home = useHomeSections(props.sessions, props.activeRunIds);
   const openProviders = () => openSettings("models");
   // A thread chosen while the IDE is in front opens in its Agent panel (module-3-ide/DESIGN.md §3.4); in
   // Agents, as a tab.
@@ -290,6 +292,16 @@ export function WorkspaceView(props: Props) {
     >
       <WorkspaceRouteContent
         pageContent={page.content}
+        homeSections={home && (
+          <HomeSections
+            model={home}
+            workspace={workspace}
+            labels={labels}
+            locale={props.locale}
+            onOpen={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
+            onShowFolder={openSessionsFolder}
+          />
+        )}
         route={route}
         conversation={c}
         labels={labels}

@@ -1,4 +1,5 @@
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import { listedAtTop } from "../components/sessions/sessions-model";
 import { sessionRuntime } from "../lib/session-runtime";
 import { attentionTone as phaseTone, phaseFolder, sessionPhase, type SessionPhase } from "../lib/session-phase";
 import { sessionUI } from "../lib/session-ui";
@@ -24,6 +25,7 @@ type SidebarLabels = SessionStatusLabels & {
   pinnedThreads: string;
   recentThreads: string;
   archivedThreads: string;
+  sessionsInParent: (title: string) => string;
 };
 
 type SidebarGroupsInput = {
@@ -65,11 +67,15 @@ export function buildSidebarGroups({
   const recentThreads: SidebarGroup["sessions"] = [];
   const archivedThreads: SidebarGroup["sessions"] = [];
 
+  const titles = new Map(sessions.map((session) => [session.id, sessionUI(session).title]));
   for (const session of sessions) {
     const ui = sessionUI(session);
-    if (ui.parentSessionId) continue;
     const active = activeRunIds.has(session.id);
     const phase = sessionPhase(session.status, active);
+    const folder = phaseFolder(phase);
+    // A child session is shown under its parent unless it needs you (the All Sessions rule).
+    if (!listedAtTop(ui.parentSessionId, folder)) continue;
+    const parentTitle = ui.parentSessionId ? titles.get(ui.parentSessionId) : undefined;
     const attentionTone = phaseTone(phase);
     const thread = {
       session,
@@ -80,9 +86,9 @@ export function buildSidebarGroups({
       archived: ui.archived,
       attentionTone,
       statusLabel: phaseLabel(labels, phase, session.status),
+      ...(parentTitle ? { parent: labels.sessionsInParent(parentTitle) } : {}),
     };
 
-    const folder = phaseFolder(phase);
     if (ui.archived) {
       archivedThreads.push(thread);
     } else if (folder === "running") {

@@ -5,6 +5,9 @@
   display: flex; flex-direction: column; align-items: stretch; gap: 0;
   width: 100%; max-width: 720px; margin: auto; padding: 32px 28px 56px;
 }
+/* With the home page's sections under the composer, the composer sits in the upper third and the
+   sections follow; the page scrolls (module-2-agents DESIGN §4). */
+.new-thread-center.has-sections { margin: 0 auto; padding-top: clamp(24px, 9vh, 96px); }
 .new-thread-mark { color: var(--fg); margin: 0 auto 18px; }
 /* A page title, not display: the display size is the welcome card's product name alone (DESIGN_SYSTEM §7,
    RC-DEL-03). The composer below is what the page is for; the question does not compete with it. */
