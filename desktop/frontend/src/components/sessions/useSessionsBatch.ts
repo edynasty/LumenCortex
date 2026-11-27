@@ -109,8 +109,10 @@ export function useSessionsBatch(input: Input): SessionsBatch {
     setRunning(null);
     // A project switch mid-batch: the notice and its Undo belong to the project left behind.
     if (latest.current.workspace !== at) return;
-    // Archive and Restore move the rows out of this folder; Pin keeps them, and its opposite is the undo.
-    if (kind === "archive" || kind === "unarchive") {
+    // Archive and Restore move the rows out of this folder, so the selection goes with them; a batch that
+    // changed nothing (every row skipped or refused) leaves them where they are, and the selection stays
+    // so the user can try again. Pin keeps them either way: its opposite button is the undo.
+    if ((kind === "archive" || kind === "unarchive") && result.done.length > 0) {
       if (document.activeElement?.closest(BAR)) refocus.current = { id: null };
       setSelection(NO_SELECTION);
     }

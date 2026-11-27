@@ -374,6 +374,27 @@ describe("All Sessions multi-select", () => {
     expect(screen.queryByRole("button", { name: labels.undo })).toBeNull();
   });
 
+  it("keeps the selection when archiving changed nothing, because the only row runs here", async () => {
+    // DESIGN §3.8 clears the selection after Archive "these rows have left this folder"; a batch Core
+    // changed nothing in (the one row runs in this process, so it is skipped) leaves the row where it is.
+    const initial = [session("run", 2, { status: "running" }), session("a", 1)];
+    mocks.listSessions.mockResolvedValue(initial);
+    const calls: Update[] = [];
+    const user = userEvent.setup();
+    render(<BatchHarness initial={initial} activeRunIds={new Set(["run"])} calls={calls} />);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    await user.click(folder(labels.runningThreads));
+    await user.click(box("Goal run"));
+    await user.click(within(bar()!).getByRole("button", { name: labels.archiveThread }));
+    await waitFor(() => expect(notice()).toBe("Nothing archived, skipped 1 running session"));
+    expect(calls).toEqual([{ ids: [], patch: { archived: true } }]);
+    // Nothing moved: the row, its selection and the bar are still there, and no Undo was offered.
+    expect(titles()).toEqual(["Goal run"]);
+    expect(bar()).not.toBeNull();
+    expect(checked()).toEqual(["Goal run"]);
+    expect(screen.queryByRole("button", { name: labels.undo })).toBeNull();
+  });
+
   it("names what Core refused, with its reason", async () => {
     const initial = [session("a", 2), session("b", 1)];
     mocks.listSessions.mockResolvedValue(initial);
