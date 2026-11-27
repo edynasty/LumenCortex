@@ -1,0 +1,112 @@
+{
+  "scenario": "/tmp/lc-s5-diag",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T04-22-58-572Z",
+  "startedAt": "2026-11-27T04:22:58.576Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-threads",
+      "ok": true,
+      "durationMs": 507,
+      "value": {
+        "tabs": [
+          "新对话",
+          "Alpha motion check, 本轮已结束",
+          "Bravo motion check, 本轮已结束"
+        ],
+        "reducedMotion": false,
+        "sidebar": true,
+        "inspector": false,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-sidebar-terminal-ab",
+      "ok": true,
+      "durationMs": 13728,
+      "value": {
+        "terminalClosed": {
+          "moving": "112f p95 18 max 19 >20:0",
+          "long": [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ]
+        },
+        "terminalOpen": {
+          "moving": "110f p95 22 max 29 >20:8",
+          "long": [
+            "57:23",
+            "54:21",
+            "56:22",
+            "63:29",
+            "56:23",
+            "53:21",
+            "57:22",
+            "",
+            "57:24",
+            ""
+          ]
+        }
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T04:23:04.990Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T04-22-58-572Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T04-22-58-572Z/project2",
+  "fakeModelPort": 56623,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "758c403a6f05da703e8747a60a286b76ab768453-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T04:18:48Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 68823,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T04:23:19.227Z"
+}

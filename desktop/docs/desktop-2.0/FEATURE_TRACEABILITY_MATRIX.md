@@ -82,10 +82,10 @@
 
 | 需求 | 状态 |
 |---|---|
-| 模式切换、Tab 打开 / 关闭 / 拖动 / 重排、侧栏、面板、Inspector、下拉、菜单、提示、对话框 | 规格：[LC_DESKTOP_MOTION_SPEC.md](LC_DESKTOP_MOTION_SPEC.md) §3；模式切换、侧栏、Tab 拖动、流光环已实现；其余随 S5 逐项核对 |
+| 模式切换、Tab 打开 / 关闭 / 拖动 / 重排、侧栏、面板、Inspector、下拉、菜单、提示、对话框 | DONE（Shell 范围）：规格 [LC_DESKTOP_MOTION_SPEC.md](LC_DESKTOP_MOTION_SPEC.md) §3.1–§3.5、§5 已逐项核对并改正（[module-1-shell/DESIGN.md](module-1-shell/DESIGN.md) §9；`c852e17`–`be2a847`）；全部样式表的时长与曲线由架构测试约束 |
 | Composer、流式回复、工具调用、任务状态、通知、差异更新 | 规格 §3.6–§3.9；模块 2 / 3 |
 | 减少动态效果 | DONE（`tokens.css`；`DESIGN_SYSTEM.md` §11） |
-| WKWebView 实测（无闪烁、无白屏、无布局跳动） | PARTIAL：探针快照覆盖静态结果；帧级测量 TODO（`AC-M-04`） |
+| WKWebView 实测（无闪烁、无白屏、无布局跳动） | PARTIAL：打包应用里测帧（`m1-s5`，[module-1-shell/ACCEPTANCE.md](module-1-shell/ACCEPTANCE.md) §3.7）；Agents 的模式切换、Inspector、新 Tab 达标；IDE 里终端打开时开合侧栏超出帧预算（P3）；活动窗口与 ProMotion 下的观感是 OWNER_CHECK |
 
 ## §11–§12 架构、Core 与 Harness
 

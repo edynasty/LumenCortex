@@ -189,6 +189,22 @@
 | 有意的取舍 | 跳到行（`:`）与符号（`@`）不提供：编辑器在 `CORE-REQ-02` 之前不显示内容，IDE 的检出还没有自己的语言服务（DESIGN §8.2、§8.7）。重置布局没有快捷键（DESIGN §8.4）：它不常用，误按会丢掉调好的宽度 |
 | 未验证 | 真实窗口中浮层的毛玻璃（快照不画，[../verification/UI_PROBE.md](../verification/UI_PROBE.md) §4）；"指针不动、连续真实点击"关闭（打包应用只验证了锁定后的几何）；`F6` 从终端里；输入法组字下的面板与过滤框（只有 jsdom 测试） |
 
-## 10. 之后的切片
+## 10. S5：Shell 范围的动效逐项核对与帧测量
+
+设计见 [DESIGN.md](DESIGN.md) §9；验收见 [ACCEPTANCE.md](ACCEPTANCE.md) §3.7。
+
+| 项 | 内容 |
+|---|---|
+| 提交 | `c852e17`（外壳：`InspectorFrame` 固定顺序、`.rail-top` 淡入、侧栏只靠宽度）、`7f72850`（Tab：注意圆点与落点线的出现）、`a2ed26c`（对话：已显示过的历史不重播）、`eb6484d`（全部样式表写明曲线，架构测试 `AC-M-01`；提交说明写"30-odd"，实际是 42 处没有曲线、8 处进入曲线不对）、`be2a847`（探针的帧测量与场景 `m1-s5`），以及本节所在的文档提交 |
+| 新增 | `components/thread/drawn-messages.ts`（`useSettledThrough`）与测试；`components/app-shell/InspectorFrame.test.tsx`；`scripts/ui-probe/scenarios/m1-s5/`；探针 `probe.frames`、`probe.motion`、指令 `// @shown` |
+| 修改 | `InspectorFrame.tsx`；`shell.css`、`tabs.css`、`thread.css`；`MessageItem.tsx`、`WorkGroup.tsx`、`ThreadWorkspace.tsx`；其余 12 个样式表只改曲线（`base.css`、`overlays.css`、`composer.css`、`context.css`、`ide.css`、`inspector.css`、`primitives.css`、`review.css`、`scm.css`、`draft-bar.css`、`plugins.css`、`sidebar.css`），`inspector.css` 的分页内容（`.tp-pane`）另从 `--dur-base` 改为 `--dur-fast`（规格 §3.7 的主体与分页切换）；`architecture.test.ts`；`run.mjs`、`prelude.js` |
+| 自动化测试 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §3.7。新增的确定性测试：切换工作区时右侧栏不产生 DOM 移动（`InspectorFrame.test.tsx`，先红后绿）；历史读一次并保持、之后到达的仍浮入、同一视图换对话时重新读取（`drawn-messages.test.ts`）；样式表的时长、曲线、进入 / 退出曲线与尺寸过渡白名单（`architecture.test.ts`，在 `758c403` 上 50 处红） |
+| 打包应用验收 | `m1-s5` 5 / 5（`2026-11-27T04-28-33Z`，探针包 `be2a847`）；同一探针包上其余 8 个场景全部通过。`AC-M-04` 的超出项见验收 §3.7 |
+| 实现中发现并修复 | ① **模式切换时后面的工作区重播进入动画**：诊断场景列出切换后一帧所有在跑的动画，后面的工作区里有 Inspector 的 `inspectorEnter`、终端分页与活动 Tab 的 `fade-in`。原因是 `InspectorFrame` 把前台视图放在数组第一位：React 保留两个实例，但每次切换都把一个节点移到另一个之前，WebKit 对重新插入文档的元素重播 CSS 动画。改为按工作区固定顺序。探针在修复前的包上红（`…04-12-56Z`），修复后绿。② **侧栏的整块淡入淡出**：WKWebView 里每帧重绘整个侧栏，去掉后运动中的慢帧从每轮 1–9 个降到 0–1 个。③ **切回对话 Tab 时历史重新浮入**：视图重新挂载、消息重新读取，`rise-in` 每次都播。④ `ThreadWorkspace.tsx` 超过 350 行的组件上限（361）：判断逻辑移进 `useSettledThrough`。⑤ 探针：停放的窗口只有一窄条在屏幕内，WebKit 可能只画可见的分块，测帧的步骤用 `// @shown` 把窗口整个移进屏幕 |
+| 有意的取舍 | 终端随容器重算而不是过渡结束后一次（规格 §5 修订）：结束后一次会在侧栏展开的 200 ms 里裁掉右侧列。帧预算分"响应"与"运动中"两段判定（DESIGN §9.2）。活动栏切换侧栏视图用 `--dur-fast`（规格 §3.9）。场景把超出帧预算记在 `budget` 而不判失败：帧时间随机器负载变化，判定写在验收记录 |
+| 已知未达标 | IDE 里终端打开时开合侧栏，每次约第 55 ms 一帧 21–41 ms（DESIGN §9.3，P3，评分 28）。终端关闭时没有；Agent 面板开合同样改变终端宽度却没有。没有分离出机理 |
+| 未验证 | 活动窗口与 ProMotion 下的节奏与观感；WKWebView 下的减少动态效果（只有 Chromium）；过渡中打断与拖动期间的帧（`AC-M-05`、`AC-M-06`）。前两项列入 Owner 清单（验收 §4 第 13、14 条） |
+
+## 11. 之后的切片
 
 （随实现补充。）

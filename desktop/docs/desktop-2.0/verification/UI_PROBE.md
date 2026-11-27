@@ -50,12 +50,26 @@ node scripts/ui-probe/run.mjs --scenario scripts/ui-probe/scenarios/smoke
 |---|---|
 | 运行目录 | 默认 `/tmp/lcx-ui-probe/<时间戳>/`：`home/`（隔离的 HOME）、`project/`（夹具 Git 项目）、`probe/`（收件 / 发件目录）、`artifacts/`（截图、`report.md`、`report.json`、应用的标准输出） |
 | 场景 | 目录下按文件名顺序执行的 `NN-名称.js`；每个文件是一个异步函数的函数体，用 `window.probe` 的辅助函数操作界面，`return` 一个可序列化的结果；返回对象里 `pass === false`、抛出异常或超时都算失败，运行器随即截图并停止 |
-| 指令（文件开头的注释） | `// @screenshot <名>`：步骤成功后截取窗口并写 WebKit 快照；`// @timeout <毫秒>`；`// @reload`：该步骤会重新加载页面，运行器随后重新等待就绪并注入辅助函数；`// @restart`：步骤成功后退出应用并用同一环境重新启动 |
+| 指令（文件开头的注释） | `// @screenshot <名>`：步骤成功后截取窗口并写 WebKit 快照；`// @timeout <毫秒>`；`// @reload`：该步骤会重新加载页面，运行器随后重新等待就绪并注入辅助函数；`// @restart`：步骤成功后退出应用并用同一环境重新启动；`// @shown`：该步骤期间窗口整个移到屏幕内（仍不激活），结束后回到停放位置——测帧时用，停放时只有一窄条在屏幕内，WebKit 的分块图层可能只画可见部分 |
 | 真实输入 | 步骤返回 `{ native: [{ action: "key", key, modifiers }, { action: "click" / "drag", x, y, dx, dy }, { action: "bounds" }] }`；坐标是窗口内的点（即页面坐标） |
-| 辅助函数 | 查询（`q`、`qa`、`text`、`rect`、`tabs`）、合成操作（`click`、`rightClick`、`type`、`key`、`keyUp`）、等待（`wait`、`sleep`、`settle`）、应用入口（`api` 即绑定的 Go 方法、`menu` 触发菜单命令、`resize` 调整窗口）、渲染检查（`rendered`） |
+| 辅助函数 | 查询（`q`、`qa`、`text`、`rect`、`tabs`）、合成操作（`click`、`rightClick`、`type`、`key`、`keyUp`）、等待（`wait`、`sleep`、`settle`）、应用入口（`api` 即绑定的 Go 方法、`menu` 触发菜单命令、`resize` 调整窗口）、渲染检查（`rendered`）、帧测量（`frames`、`motion`，§5.1） |
 | 假模型 | 本地 OpenAI 兼容服务：最后一条用户消息含 `[slow]` 时约 10 秒的流式回复，否则立即回复三段。只记录请求的时间与条数，不记录内容 |
 
 **窗口必须真的在渲染。** 应用以后台方式启动（不激活、不抢键盘焦点）。后台窗口被其它窗口遮住时，WebKit 把它当作不可见：`document.visibilityState` 为 `hidden`，动画帧不再触发，进入动画停在第 0 帧——第一次冒烟运行的截图因此是一个空的主区。现在运行器在就绪后把探针窗口设为置顶并移到屏幕右上角，然后**必须**通过渲染检查（`visibilityState === "visible"` 且 1 秒内有动画帧）才开始执行场景，否则整次运行失败。窗口仍然不是活动窗口（`document.hasFocus()` 为 `false`），依赖窗口焦点的呈现可能与真实使用时不同。
+
+### 5.1 帧测量（S5，`AC-M-04`）
+
+`probe.frames(action, ms)`：从动作前一帧起用 `requestAnimationFrame` 记录每一帧的时间，直到动作完成后 `ms` 毫秒；返回每个间隔（何时结束、多长）、动作改变状态所用的时间（`applied`），以及动作后第一帧时正在运行的动画（关键帧按名字、过渡按属性）。最后一项让"过渡根本没开始"的测量不能冒充流畅：场景对每次运行检查规格要求的动画确实在跑，也检查不该跑的没跑。
+
+`probe.motion(runs, duration)`：把同一过渡的多次运行合并（单次运行只有约 30 个间隔，一个慢帧就能左右第 95 百分位），分成三段：
+
+| 段 | 内容 | 界限（[../LC_DESKTOP_MOTION_SPEC.md](../LC_DESKTOP_MOTION_SPEC.md) §5） |
+|---|---|---|
+| `response` | 命令发出到状态改变后画出的第一帧结束，取各次运行的最大值 | ≤ 100 ms |
+| `moving` | 其后到 `applied + duration + 一帧` 的间隔：过渡运行期间，一个长间隔就是看得见的卡顿 | 第 95 百分位 ≤ 20 ms |
+| `all` | 测量窗口内的全部间隔，照录 | — |
+
+能证明的：真实 WKWebView 在这台机器上、窗口在屏幕内但不是活动窗口时的帧节奏。不能证明的：活动窗口（`document.hasFocus()` 为真）下的节奏、ProMotion 屏幕上 120 Hz 的节奏（`rAF` 间隔约 16.7 ms，说明测量时以 60 Hz 合成）、观感本身。帧时间与机器负载有关，所以场景把超出界限的项写进 `budget`，不作为失败；判定写在验收记录里。
 
 ## 6. 隔离与运行证据
 

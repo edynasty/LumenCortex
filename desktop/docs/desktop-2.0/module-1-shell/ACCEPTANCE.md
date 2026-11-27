@@ -160,6 +160,27 @@ M1S3 审核者在 Chromium / jsdom 中给每个修复写了红 / 绿测试（[..
 
 快照（`03-palette-query`、`05-go-to-file`）里面板背后的会话标题清晰透出：这是快照不画毛玻璃，不是界面缺陷（对照实验见 [../verification/UI_PROBE.md](../verification/UI_PROBE.md) §4）。真实窗口里浮层的观感列入 §4 的 Owner 清单。
 
+### 3.7 S5：Shell 范围的动效逐项核对与帧测量（2026-11-27）
+
+探针包 `be2a847`（04:26Z 构建；报告里的 `-dirty` 来自三份未提交的文档与构建自己删除的 `frontend/dist/.keep`，应用代码即 `be2a847`）。运行报告：[../verification/runs/](../verification/runs/README.md) 中 `2026-11-27T04-28-33Z-m1-s5`（5 / 5），同一探针包上其余 8 个场景的回归全部通过（同表）；修复前的红运行 `…04-12-56Z-m1-s5` 与修复后、提交前的两次绿运行也在同表。设计与判定方式见 [DESIGN.md](DESIGN.md) §9；测量方法见 [../verification/UI_PROBE.md](../verification/UI_PROBE.md) §5.1。窗口 1440 × 900（抽屉 768 × 900），整个在屏幕内但不是活动窗口，60 Hz。
+
+自动化（同一份代码）：`tsc` 通过；Vitest 112 个文件 / 789 个测试（新增 `InspectorFrame.test.tsx`、`drawn-messages.test.ts` 与架构测试的动效约束）；Playwright 全量 204 / 204（全程减少动态效果）；Vite 构建通过。S5 没有改 Go 代码，`go build` 随探针包构建通过，`go vet` / `go test` 未重跑。
+
+| 验收 | 内容 | 自动化 | 探针（打包应用） |
+|---|---|---|---|
+| `AC-M-01` | 全部生产样式表只用 5 个时长 Token、3 条曲线；进入用 `--ease-out`、退出用 `--ease-in`；尺寸过渡只在规格 §5 列出处 | PASS（`architecture.test.ts`；先红：放到 `758c403` 的样式表上报出 50 处，42 处没有写曲线、8 处进入动画不是 `--ease-out`） | — |
+| `AC-M-04` Agents | 模式切换（首次进入 IDE 1 次、之后进 IDE 3 次、回 Agents 4 次）、Inspector 开合、新 Tab 淡入：响应 39–54 ms，运动中第 95 百分位 17–18 ms；Tab 切换与 `⌘T` 回到新对话 Tab 没有过渡，只量响应（41、33 ms） | — | PASS |
+| `AC-M-04` Agents 侧栏 | 开合各 3 次：开 p95 18 ms；合 p95 23 ms（34 个间隔里 2 个 23–24 ms）。修复后另两次运行（`…04-19-10Z`、`…04-19-51Z`）侧栏没有超出 | — | 部分：3 次运行中 1 次超出 3–4 ms |
+| `AC-M-04` 768 抽屉 | 进入 3 次 p95 18 ms；`Esc` 退出 3 次 p95 25 ms（18 个间隔里 1 个 25 ms），另两次运行没有超出 | — | 部分：同上 |
+| `AC-M-04` IDE（终端打开） | Agent 面板开合 p95 18 ms；活动栏切换侧栏视图 6 次 p95 19 ms（另一次运行 22 ms）；**侧栏开合 p95 28–32 ms**：每次约第 55 ms 一帧 21–41 ms。终端关闭时同样的开合 10 次没有超过 20 ms 的帧（诊断运行 `…04-22-58Z`） | — | **未达标**（已知，P3，DESIGN §9.3） |
+| §3.2 后面的工作区 | 模式切换后一帧，`.is-away` 图层里没有任何动画在跑（往返各一次） | PASS（`InspectorFrame.test.tsx`：切换不产生 DOM 移动；先红后绿） | PASS（修复前的探针包上红：3 个重播） |
+| §3.3 历史不重播 | 切回已显示过的对话 Tab、`⌘T` 回到新对话 Tab：没有 `rise-in`；新任务的 Tab `fade-in` | PASS（`drawn-messages.test.ts`） | PASS |
+| §5 终端尺寸 | 每次侧栏 / Agent 面板过渡 Shell 收到 1–3 个尺寸（实测都是 2），侧栏视图切换 0 个 | — | PASS |
+| `AC-M-02` | 减少动态效果 | PASS（Chromium：Playwright 全程开启；全局规则 `tokens.css`） | 未执行（探针运行时系统设置为关，`reducedMotion: false`）；列入 §4 Owner 清单 |
+| `AC-M-05`、`AC-M-06` | 过渡中打断；拖动期间无过渡 | 部分：代码核对（`is-reordering`、`is-resizing` 关闭过渡；CSS 过渡可中途改向） | 未测帧（DESIGN §9.4） |
+
+本切片在打包应用里发现并修复的（[IMPLEMENTATION.md](IMPLEMENTATION.md) §10）：① 模式切换时后面的工作区重播进入动画（`InspectorFrame` 的 DOM 移动）。② 侧栏整块淡入淡出叠在宽度过渡上，每帧重绘整个侧栏。③ 切回对话 Tab 时历史消息重新浮入。
+
 ## 4. 执行环境的限制（决定哪些条目只能是 OWNER_CHECK）
 
 2026-11-24 执行 S0–S2 时，本任务的执行进程**不可以**向其它进程发送键盘鼠标事件（`CGPreflightPostEventAccess = false`）、**没有**辅助功能权限（`AXIsProcessTrusted = false`），只能截屏；下表是当时的划分。R3 起两项权限为真，探针可以发送真实输入（§3.3）；2026-11-25 检查时屏幕录制为假，窗口截图失败，改以 WebKit 快照为准。当时的划分：
@@ -187,3 +208,5 @@ M1S3 审核者在 Chromium / jsdom 中给每个修复写了红 / 绿测试（[..
 10. VoiceOver 朗读导航项的"未保存"、设置 Tab 的"未保存的修改"与作用域标签。
 11. 浮层（命令面板、菜单、All Tabs）背后的内容在真实窗口里是模糊的底色，文字不清晰透出（探针快照不画毛玻璃，[../verification/UI_PROBE.md](../verification/UI_PROBE.md) §4）。
 12. 在 Tab 条上指针不动、连续点 4 个 `×`：依次关闭，"＋"不动；把指针移出 Tab 条后，Tab 宽度带过渡回到按标题的宽度（打包应用只验证了锁定的几何，§3.6）。
+13. 在真实（活动）窗口里看模式切换、侧栏与 Inspector 开合、768 宽的抽屉：没有闪烁、跳动；IDE 里终端打开时开合侧栏，是否看得出 §3.7 记录的那一帧（探针窗口不是活动窗口、以 60 Hz 测量，ProMotion 屏幕上未测）。
+14. 打开 系统设置 > 辅助功能 > 显示 > 减少动态效果，重复第 13 条：所有过渡即时，运行指示静止，信息都还在（`AC-M-02`；WKWebView 下未测）。

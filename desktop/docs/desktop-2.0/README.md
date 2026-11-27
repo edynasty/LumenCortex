@@ -9,7 +9,7 @@
 
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
-| 1 Application Shell | PARTIAL（S0–S4、R1–R3、S2-R 已设计；S5 只有 [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) 中的裁决与动效规格） | PARTIAL（S0–S4、R1–R3、S2-R 已实现；S5 逐项核对未做） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-s2r` 24 / 24、`m1-r3` 16 / 16、`m1-s3` 13 / 13、`m1-s4` 14 / 14；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3、M1S3 审核的修复已 VERIFIED；S2-R 审核 PASS WITH FIXES，其 4 个修复待复核；S4 未审核） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
+| 1 Application Shell | PASS（S0–S5、R1–R3、S2-R 已设计） | PASS（S0–S5、R1–R3、S2-R 已实现；已知未达标：IDE 终端打开时侧栏开合的帧预算，P3） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-s2r` 24 / 24、`m1-r3` 16 / 16、`m1-s3` 13 / 13、`m1-s4` 14 / 14、`m1-s5` 5 / 5；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PENDING（R3、M1S3、S2-R 审核的修复已 VERIFIED；S4 审核 PASS WITH FIXES，其 2 个修复待复核；S5 未审核） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
 | 2 Agents Workspace | PENDING | PENDING | — | — | — | — | 未开始 |
 | 3 IDE Workspace | PARTIAL（Agent 面板 `LC-D12`、终端几何 `LC-D14` 已设计；VS Code 工作台 `LC-D13` 待 V1–V8 准入） | PARTIAL（Agent 面板与终端几何已实现） | PASS（已实现部分） | PARTIAL（探针 `m3-panel` 14 / 14） | PASS（截至已实现部分） | PENDING | [设计](module-3-ide/DESIGN.md) · [实现](module-3-ide/IMPLEMENTATION.md) · [验收](module-3-ide/ACCEPTANCE.md)；文件读写 BLOCKED 于 `CORE-REQ-02`（等待 Owner 在 A / B / C 中选择） |
 | 4 Debugger | PENDING | PENDING | — | — | — | — | 未开始。适配层与面板已存在于旧 Harness 分支：[审计](harness-integration/AUDIT.md) · [整合计划](harness-integration/PLAN.md)；发布 BLOCKED 于 Core 发版（`OD-01`） |
@@ -26,9 +26,9 @@
 | R1 / R2 | Owner 反馈：Tab 移入标题行、对话控件移到页面栏、圆角加大 | 已实现；几何由 R3 取代 |
 | R3 | 标题行 40pt 与 28px 控件、Tab 几何、拖动保留区（`CARBON-F01`）、活动指示（`LC-D10`）、宽度优先级（`LC-D11`） | 已实现；探针 16 / 16；独立审核 PASS WITH FIXES |
 | S3 | Agents / IDE 模式切换；Store v2；按模式的 Tab 集与布局；活动栏视图集；侧栏视图容器；面板宿主；Focus Pulse | 已实现；探针 13 / 13；独立审核 PASS WITH FIXES，修复已 VERIFIED（M1V-IR） |
-| S2-R | 设置重构（注册表、搜索、草稿、作用域，`RC-CHG-05`）与智能体配置移出活动栏（`RC-DEL-03`） | 已实现；探针 24 / 24（23–24 为审核修复）；独立审核 PASS WITH FIXES（`S2R-IR-F01`–`F04` 已摘入，待复核） |
-| S4 | 命令面板提供者、`F6` 区域循环、布局重置、All Tabs 过滤与关闭锁宽（Tab 拖动已在 R3 完成） | 已实现；探针 14 / 14；未独立审核 |
-| S5 | Shell 范围的动效与视觉统一 | token、流光环、模式切换已实现；逐项核对未做 |
+| S2-R | 设置重构（注册表、搜索、草稿、作用域，`RC-CHG-05`）与智能体配置移出活动栏（`RC-DEL-03`） | 已实现；探针 24 / 24（23–24 为审核修复）；独立审核 PASS WITH FIXES，`S2R-IR-F01`–`F04` 已由 S4 审核者复核 VERIFIED |
+| S4 | 命令面板提供者、`F6` 区域循环、布局重置、All Tabs 过滤与关闭锁宽（Tab 拖动已在 R3 完成） | 已实现；探针 14 / 14；独立审核 PASS WITH FIXES（`S4-IR-F01`、`F02` 待复核） |
+| S5 | Shell 范围的动效逐项核对与 WKWebView 测帧 | 已实现；探针 5 / 5；IDE 终端打开时侧栏开合超出帧预算（P3）；未独立审核 |
 
 ### 0.2 状态位
 
