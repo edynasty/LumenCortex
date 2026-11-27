@@ -1,6 +1,6 @@
 /*
  * The window-level layers over any route: Settings (the project's view, and the sheet on the welcome
- * screen), the command palette, Go to File, the OMP import dialog, the worktree cleanup dialog and the
+ * screen), the command palette with Go to File, the OMP import dialog, the worktree cleanup dialog and the
  * error toast. Kept out of WorkspaceView so that file stays a route/props assembly rather than a second
  * render tree.
  */
@@ -8,7 +8,7 @@ import type { PaletteAction } from "../components/app-shell/CommandPalette";
 import { ProjectSwitchDialog } from "./ProjectSwitchDialog";
 import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import { CommandPalette } from "../components/app-shell/CommandPalette";
-import { QuickOpen } from "../components/ide/QuickOpen";
+import { requestSettingsReveal } from "../components/settings/settings-reveal-request";
 import { OmpImportDialog } from "../components/omp/OmpImportDialog";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { PluginCatalogController } from "../components/plugins/usePluginCatalog";
@@ -157,17 +157,27 @@ export function WorkspaceLayers(props: Props) {
           onError={props.onError}
         />
       )}
-      {props.paletteOpen && (
+      {/* ⌘K and ⌘P open the same overlay (module-1-shell DESIGN §8.2); the palette wins when both are asked for. */}
+      {(props.paletteOpen || (props.quickOpen.open && props.workspace)) && (
         <CommandPalette
+          key={props.paletteOpen ? "commands" : "files"}
+          entry={props.paletteOpen ? "commands" : "files"}
           labels={labels}
+          locale={props.locale}
           groups={props.groups}
           actions={props.paletteActions}
+          recentFiles={props.workspace ? props.quickOpen.recent : null}
           onOpenThread={props.onOpenThread}
-          onClose={() => props.onPaletteOpenChange(false)}
+          onOpenFile={props.quickOpen.onOpen}
+          onOpenSetting={(entry) => {
+            props.onOpenSettings(entry.pane);
+            requestSettingsReveal(entry.id);
+          }}
+          onClose={() => {
+            props.onPaletteOpenChange(false);
+            props.quickOpen.onClose();
+          }}
         />
-      )}
-      {props.quickOpen.open && props.workspace && (
-        <QuickOpen labels={labels} recent={props.quickOpen.recent} onOpen={props.quickOpen.onOpen} onClose={props.quickOpen.onClose} />
       )}
       <ProjectSwitchDialog confirm={props.projectSwitch} labels={labels} />
       <WorkspaceOverlays

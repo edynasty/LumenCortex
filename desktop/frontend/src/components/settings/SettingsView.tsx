@@ -5,7 +5,7 @@
  * open. Search (module-1-shell DESIGN §7.7) shows its results in place of the pane, which stays mounted
  * underneath: clearing the query returns to the pane as it was, scroll position included.
  */
-import { useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import type { ThemePreference } from "../../lib/theme";
@@ -19,6 +19,7 @@ import { paneIcon, paneTitle, SettingsNav } from "./SettingsNav";
 import { SettingsPaneBody } from "./SettingsPaneBody";
 import { SettingsSearchField, SettingsSearchResults, useSettingsSearch } from "./SettingsSearch";
 import { useSettingsReveal } from "./useSettingsReveal";
+import { takeSettingsReveal, useSettingsRevealRequest } from "./settings-reveal-request";
 
 export type SettingsPane =
   | "general" | "models" | "agents" | "permissions" | "mcp" | "skills" | "plugins" | "workspace" | "shortcuts" | "about";
@@ -94,6 +95,29 @@ export function SettingsView(props: SettingsViewProps) {
     search.clear();
     props.onPaneChange(next);
   };
+
+  // An item asked for from outside (the command palette): the view on screen reveals it. A view that
+  // is mounted but hidden (the other workspace's Settings) never takes it; the pane may still be
+  // switching in, so the check runs for a few frames.
+  const revealRequest = useSettingsRevealRequest();
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (!revealRequest) return;
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      const area = scroll.current;
+      if (area && area.getClientRects().length > 0) {
+        const entry = search.entries.find((each) => each.id === revealRequest.id);
+        if (takeSettingsReveal(revealRequest) && entry) openRef.current(entry);
+        return;
+      }
+      if (++tries < 12) frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => cancelAnimationFrame(frame);
+  }, [revealRequest, search.entries]);
 
   return (
     <div className={props.host === "tab" ? "settings-page" : "settings-view"} role={props.host === "tab" ? "region" : undefined} aria-label={props.host === "tab" ? labels.settings : undefined}>

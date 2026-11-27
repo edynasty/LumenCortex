@@ -1,13 +1,38 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
-import { CommandPalette, type PaletteAction } from "./CommandPalette";
+import { CommandPalette, type PaletteAction, type PaletteEntry } from "./CommandPalette";
+
+const mocks = vi.hoisted(() => ({ findFiles: vi.fn() }));
+vi.mock("../../lib/bridge", () => ({ bridge: { findFiles: mocks.findFiles } }));
 
 const entries = () => ["Alpha", "Beta", "Gamma"].map((label) => ({ id: label.toLowerCase(), icon: null, label, run: vi.fn() }));
 
-function palette(actions: PaletteAction[]) {
-  return <CommandPalette labels={copy.en} groups={[]} actions={actions} onOpenThread={vi.fn()} onClose={vi.fn()} />;
+function palette(actions: PaletteAction[], extra: Partial<{ entry: PaletteEntry; recentFiles: string[] | null; onOpenFile: (path: string) => void; onOpenSetting: () => void }> = {}) {
+  return (
+    <CommandPalette
+      entry={extra.entry ?? "commands"}
+      labels={copy.en}
+      locale="en"
+      groups={[]}
+      actions={actions}
+      recentFiles={extra.recentFiles === undefined ? [] : extra.recentFiles}
+      onOpenThread={vi.fn()}
+      onOpenFile={extra.onOpenFile ?? vi.fn()}
+      onOpenSetting={extra.onOpenSetting ?? vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
 }
+
+const type = (text: string) => fireEvent.change(screen.getByRole("combobox"), { target: { value: text } });
+const options = () => screen.queryAllByRole("option").map((option) => option.textContent);
+
+beforeEach(() => {
+  localStorage.clear();
+  mocks.findFiles.mockReset();
+});
+afterEach(() => vi.useRealTimers());
 
 describe("CommandPalette", () => {
   it("Enter runs the first match when rows are laid out under a still pointer", () => {
@@ -46,5 +71,108 @@ describe("CommandPalette", () => {
     expect(screen.getByRole("option", { name: "Alpha" })).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(actions[0].run).toHaveBeenCalledTimes(1);
+  });
+
+  it("Enter does nothing while an input method is composing", () => {
+    const actions = entries();
+    render(palette(actions));
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter", keyCode: 229 });
+    expect(actions[0].run).not.toHaveBeenCalled();
+  });
+
+  it("finds a command by its title in the other language, and puts a title that starts with the query first", () => {
+    const panel: PaletteAction = { id: "panel", icon: null, label: "Panel layout", titles: ["panel layout", "面板布局"], run: vi.fn() };
+    const reset: PaletteAction = { id: "reset", icon: null, label: "Reset Layout", titles: ["reset layout", "重置布局"], run: vi.fn() };
+    const grid: PaletteAction = { id: "grid", icon: null, label: "Layout grid", titles: ["layout grid", "布局网格"], run: vi.fn() };
+    render(palette([panel, reset, grid]));
+    // Settings answer queries too (their own test below); only the commands are compared here.
+    const commands = () => within(screen.getByRole("group", { name: "Commands" })).getAllByRole("option").map((option) => option.textContent);
+    type("重置");
+    expect(commands()).toEqual(["Reset Layout"]);
+    type("布局");
+    expect(commands()).toEqual(["Layout grid", "Panel layout", "Reset Layout"]);
+    type("layout");
+    expect(commands()).toEqual(["Layout grid", "Panel layout", "Reset Layout"]);
+  });
+
+  it("a query finds settings by name with their pane, and opens the registry entry; `>` keeps commands only", () => {
+    const onOpenSetting = vi.fn();
+    render(palette(entries(), { onOpenSetting }));
+    type("language");
+    const settings = screen.getByRole("group", { name: "Settings" });
+    const row = within(settings).getByRole("option", { name: /^Language/ });
+    expect(row).toHaveTextContent("General");
+    fireEvent.click(row);
+    expect(onOpenSetting).toHaveBeenCalledWith(expect.objectContaining({ id: "general.language", pane: "general" }));
+
+    type(">language");
+    expect(screen.queryByRole("group", { name: "Settings" })).toBeNull();
+    expect(screen.getByText("No matches.")).toBeInTheDocument();
+  });
+
+  it("the commands run from it come first, most recent first, the next time it opens", () => {
+    const actions = entries();
+    const first = render(palette(actions));
+    fireEvent.click(screen.getByRole("option", { name: "Gamma" }));
+    first.unmount();
+    const second = render(palette(actions));
+    fireEvent.click(screen.getByRole("option", { name: "Beta" }));
+    second.unmount();
+    render(palette(actions));
+    const recent = screen.getByRole("group", { name: "Recently used" });
+    expect(within(recent).getAllByRole("option").map((option) => option.textContent)).toEqual(["Beta", "Gamma"]);
+    expect(within(screen.getByRole("group", { name: "Commands" })).getAllByRole("option").map((option) => option.textContent)).toEqual(["Alpha"]);
+  });
+
+  it("Go to File shows only the answer to the latest query, and `>` turns it into the command palette", async () => {
+    vi.useFakeTimers();
+    const answers: ((paths: string[]) => void)[] = [];
+    mocks.findFiles.mockImplementation(() => {
+      const { promise, resolve } = Promise.withResolvers<{ paths: string[]; truncated: boolean }>();
+      answers.push((paths) => resolve({ paths, truncated: false }));
+      return promise;
+    });
+    const onOpenFile = vi.fn();
+    render(palette(entries(), { entry: "files", recentFiles: ["src/recent.ts"], onOpenFile }));
+    expect(screen.getByRole("dialog", { name: "Go to File" })).toBeInTheDocument();
+    expect(options()).toEqual(["recent.tssrc"]);
+
+    type("ma");
+    await act(async () => vi.advanceTimersByTime(130));
+    type("main");
+    await act(async () => vi.advanceTimersByTime(130));
+    expect(answers).toHaveLength(2);
+    // The answer to "main" arrives first; the late answer to "ma" must not replace it.
+    await act(async () => answers[1](["cmd/main.go"]));
+    await act(async () => answers[0](["cmd/main.go", "lib/map.go"]));
+    expect(options()).toEqual(["main.gocmd"]);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(onOpenFile).toHaveBeenCalledWith("cmd/main.go");
+  });
+
+  it("typing `>` in Go to File lists the commands", () => {
+    render(palette(entries(), { entry: "files", recentFiles: [] }));
+    type(">");
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    expect(options()).toEqual(["Alpha", "Beta", "Gamma"]);
+  });
+
+  it("without a project `/` explains that files need one instead of searching", () => {
+    render(palette(entries(), { recentFiles: null }));
+    type("/main");
+    expect(screen.getByText("Open a project to find files.")).toBeInTheDocument();
+    expect(mocks.findFiles).not.toHaveBeenCalled();
+  });
+
+  it("Escape gives the focus back to what had it before the palette opened", () => {
+    const host = (open: boolean) => <><button type="button">opener</button>{open && palette(entries())}</>;
+    const { rerender } = render(host(false));
+    const opener = screen.getByRole("button", { name: "opener" });
+    opener.focus();
+    rerender(host(true));
+    expect(screen.getByRole("combobox")).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    rerender(host(false));
+    expect(opener).toHaveFocus();
   });
 });

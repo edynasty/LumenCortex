@@ -25,6 +25,8 @@ export type CommandId =
   | "workbench.view.toggleSidebar"
   | "workbench.view.toggleAuxiliary"
   | "workbench.view.togglePanel"
+  | "workbench.view.focusNextRegion"
+  | "workbench.view.focusPreviousRegion"
   | "workbench.mode.agents"
   | "workbench.mode.ide"
   | "ide.quickOpen"
@@ -39,7 +41,8 @@ export type CommandId =
   | "workbench.tab.closeToRight"
   | "workbench.tab.closeAll"
   | "workbench.tab.pin"
-  | "workbench.tab.unpin";
+  | "workbench.tab.unpin"
+  | "workbench.view.resetLayout";
 
 export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })[] = [
   { key: "mod+k", command: "workbench.palette.commands", native: true, inTerminal: true },
@@ -84,6 +87,10 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   // Find in Settings (module-1-shell DESIGN §7.7): only while a Settings view is on screen, where no
   // editor or terminal has the key.
   { key: "mod+f", command: "settings.search", when: "settingsVisible" },
+  // VS Code's Focus Next / Previous Part (module-1-shell DESIGN §8.3). In a terminal too: leaving the
+  // terminal without the pointer is what it is most often for.
+  { key: "f6", command: "workbench.view.focusNextRegion", inTerminal: true },
+  { key: "shift+f6", command: "workbench.view.focusPreviousRegion", inTerminal: true },
 ];
 
 export function keysFor(command: CommandId, bindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): string[] {

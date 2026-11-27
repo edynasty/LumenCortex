@@ -43,7 +43,7 @@ export function ActivityBar({ view, sideBarOpen, changes, labels, onSelect, onOp
   ];
   const settingsChord = keysFor("app.settings")[0];
   return (
-    <nav className="rail" aria-label={labels.ideViews}>
+    <nav className="rail" data-region="rail" aria-label={labels.ideViews}>
       <div className="rail-top">
         <div className="rail-items">
           {items.map((item) => {

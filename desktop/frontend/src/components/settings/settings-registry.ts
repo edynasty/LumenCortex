@@ -5,6 +5,7 @@
  */
 import { commandCategory, commandTitle, type CommandCategory } from "../../app/command-titles";
 import { copy, type AppCopy, type Locale } from "../../lib/i18n/app-copy";
+import { normalizeQuery } from "../../lib/search-text";
 import { DEFAULT_KEYBINDINGS, keysFor, type CommandId } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
 import type { SettingsPane } from "./SettingsView";
@@ -108,10 +109,6 @@ export const PANE_SCOPE: Partial<Record<SettingsPane, SettingScope>> = {
 };
 
 const LOCALES = Object.keys(copy) as Locale[];
-
-export function normalizeQuery(text: string): string {
-  return text.normalize("NFKC").toLowerCase().trim();
-}
 
 const CATEGORY_ORDER: { key: CommandCategory; label: TitleKey }[] = [
   { key: "tabs", label: "shortcutsTabs" },

@@ -16,7 +16,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, type LayoutPreference } from "../../lib/layout-preference";
+import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, defaultLayoutPreference, type LayoutPreference } from "../../lib/layout-preference";
 import { Drawer } from "../primitives/Drawer";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -47,6 +47,8 @@ export type ShellActions = {
   revealInspector(): void;
   hideInspector(): void;
   toggleBottom(): void;
+  /** The workspace's pane geometry back to its defaults; what is shown and open stays (DESIGN §8.4). */
+  resetLayout(): void;
   inspectorAvailable: boolean;
 };
 
@@ -199,6 +201,7 @@ export function AppShell({
       revealInspector: () => column.setShowing(true),
       hideInspector: () => column.setShowing(false),
       toggleBottom: () => onBottomOpenChange(!bottomOpen),
+      resetLayout: () => onLayoutChange(defaultLayoutPreference(spec.bounds)),
       inspectorAvailable: Boolean(inspector),
     };
   });
@@ -228,7 +231,7 @@ export function AppShell({
 
   return (
     <div ref={ref} className={classes} style={style}>
-      <header className="toolbar drag-region">
+      <header className="toolbar drag-region" data-region="titlebar">
         <div className="toolbar-lead">
           <IconButton
             icon={<Icon name="sidebar" />}
@@ -245,7 +248,7 @@ export function AppShell({
       <div className="window-body">
         {!compact && railNode}
         {sidebarDocks && (
-          <div className="sidebar-slot" aria-hidden={!sidebarInline}>
+          <div className="sidebar-slot" data-region="sidebar" aria-hidden={!sidebarInline}>
             <div className="sidebar-frame">{sidebarNode}</div>
             {sidebarInline && (
               <ResizeHandle
@@ -265,7 +268,7 @@ export function AppShell({
 
         <div className="work-area">
           <div className="work-main">
-            <main className="sheet main-pane">
+            <main className="sheet main-pane" data-region="main">
               {pageBar?.(size)}
               <div className="main-content" id="workbench-panel" role={panelLabelledBy ? "tabpanel" : undefined} aria-labelledby={panelLabelledBy}>
                 <div id="workbench-settings-host" className="settings-host" hidden={!overlayPage} />
@@ -273,7 +276,7 @@ export function AppShell({
               </div>
             </main>
             {bottom != null && (
-              <section className="bottom-dock" hidden={!bottomOpen} aria-label={bottomLabel}>
+              <section className="bottom-dock" data-region="panel" hidden={!bottomOpen} aria-label={bottomLabel}>
                 {bottomOpen && (
                   <ResizeHandle
                     side="top"
@@ -291,7 +294,7 @@ export function AppShell({
             )}
           </div>
 
-          <div className="inspector-slot" aria-hidden={!inspectorInline}>
+          <div className="inspector-slot" data-region="auxiliary" aria-hidden={!inspectorInline}>
             {inspectorInline && (
               <ResizeHandle
                 side="start"

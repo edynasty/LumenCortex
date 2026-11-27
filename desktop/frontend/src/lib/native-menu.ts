@@ -35,5 +35,6 @@ export function menuCommandId(command: MenuCommand): CommandId {
     case "mode-agents": return "workbench.mode.agents";
     case "mode-ide": return "workbench.mode.ide";
     case "quick-open": return "ide.quickOpen";
+    case "reset-layout": return "workbench.view.resetLayout";
   }
 }

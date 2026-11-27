@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo", settingsOpen = false) {
-  const ide = { showView: vi.fn(), openQuickOpen: vi.fn() };
+  const ide = { showView: vi.fn(), openQuickOpen: vi.fn(), quickOpen: { open: false, recent: [], onOpen: vi.fn(), onClose: vi.fn() } };
   const onNewTask = vi.fn();
   const onNewPanelConversation = vi.fn();
   const onAskAgent = vi.fn(() => true);
@@ -185,14 +185,16 @@ function tabIdOf(key: string) {
 
 describe("the keymap's commands", () => {
   it("palette and Settings run even while a modal layer is open", () => {
-    const { result, onPaletteOpenChange } = setup("");
+    const { result, onPaletteOpenChange, ide } = setup("");
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
     document.body.append(dialog);
     try {
+      // The modal can be Go to File itself: ⌘K turns it into the command palette (DESIGN §8.2).
       expect(result.current.run("workbench.palette.commands")).toBe(true);
-      expect(onPaletteOpenChange).toHaveBeenCalled();
+      expect(onPaletteOpenChange).toHaveBeenCalledWith(true);
+      expect(ide.quickOpen.onClose).toHaveBeenCalledTimes(1);
       expect(result.current.run("workbench.tab.close")).toBe(false);
     } finally {
       dialog.remove();
@@ -253,7 +255,8 @@ describe("the keymap's commands", () => {
     const toggleSidebar = vi.fn();
     const toggleInspector = vi.fn();
     const toggleBottom = vi.fn();
-    const { result, shell } = setup("", initialState(), { toggleSidebar, toggleInspector, revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom, inspectorAvailable: false });
+    const resetLayout = vi.fn();
+    const { result, shell } = setup("", initialState(), { toggleSidebar, toggleInspector, revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom, resetLayout, inspectorAvailable: false });
     expect(shell.current).not.toBeNull();
     expect(result.current.run("workbench.view.toggleSidebar")).toBe(true);
     expect(toggleSidebar).toHaveBeenCalledTimes(1);
@@ -261,12 +264,15 @@ describe("the keymap's commands", () => {
     expect(toggleBottom).toHaveBeenCalledTimes(1);
     expect(result.current.run("workbench.view.toggleAuxiliary")).toBe(false);
     expect(toggleInspector).not.toHaveBeenCalled();
+    expect(result.current.run("workbench.view.resetLayout")).toBe(true);
+    expect(resetLayout).toHaveBeenCalledTimes(1);
   });
 
   it("the view commands report false with no shell mounted", () => {
     const { result } = setup("");
     expect(result.current.run("workbench.view.toggleSidebar")).toBe(false);
     expect(result.current.run("workbench.view.togglePanel")).toBe(false);
+    expect(result.current.run("workbench.view.resetLayout")).toBe(false);
   });
 
   it("⌘W during a modal layer does not close a tab", () => {
@@ -416,7 +422,7 @@ describe("while the IDE is in front", () => {
 
   it("a new conversation opens in the Agent panel and the IDE stays in front (module-3-ide §3.4)", () => {
     ideWith("ide-new");
-    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), inspectorAvailable: true };
+    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), resetLayout: vi.fn(), inspectorAvailable: true };
     const { result, onNewTask, onNewPanelConversation } = setup("", workbench.getState(), shellActions);
     for (const command of ["session.new", "workbench.tab.new"] as const) {
       expect(result.current.run(command)).toBe(true);
@@ -429,7 +435,7 @@ describe("while the IDE is in front", () => {
 
   it("Ask Agent shows the panel in the IDE and only focuses the composer in Agents", () => {
     ideWith("ide-ask");
-    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), inspectorAvailable: true };
+    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), resetLayout: vi.fn(), inspectorAvailable: true };
     const { result, onAskAgent } = setup("", workbench.getState(), shellActions);
     expect(result.current.run("agent.ask")).toBe(true);
     expect(shellActions.revealInspector).toHaveBeenCalledTimes(1);

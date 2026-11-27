@@ -23,6 +23,11 @@ export function rightColumnWidth(mode: WorkbenchMode) {
   return mode === "ide" ? AGENT_PANEL_WIDTH : INSPECTOR_WIDTH;
 }
 
+/** Every pane at its default size, the side bar unfolded: View > Reset Layout (module-1-shell DESIGN §8.4). */
+export function defaultLayoutPreference(rightColumn: { initial: number } = INSPECTOR_WIDTH): LayoutPreference {
+  return { sidebarCollapsed: false, sidebarWidth: SIDEBAR_WIDTH.initial, inspectorWidth: rightColumn.initial, terminalHeight: TERMINAL_HEIGHT.initial };
+}
+
 // The Agents key predates the IDE and is kept as it was, so no saved layout is lost. The IDE's is v2
 // since its right column became the Agent panel: v1 never held a chosen width there (the IDE had no
 // right column), only the inspector's default, so it is dropped rather than read as a panel width.

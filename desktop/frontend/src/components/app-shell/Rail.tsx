@@ -40,7 +40,7 @@ export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels
   ];
   const settingsChord = keysFor("app.settings")[0];
   return (
-    <nav className="rail" aria-label={labels.mainNav}>
+    <nav className="rail" data-region="rail" aria-label={labels.mainNav}>
       <div className="rail-top">
         <div className="rail-items">
           {items.map((item) => {

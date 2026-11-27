@@ -76,6 +76,7 @@ func TestMenuStructureAndCommands(t *testing.T) {
 		{"Go to File…", "Cmd+P", menuCommandQuickOpen},
 		{"Toggle Sidebar", "Cmd+B", menuCommandToggleSidebar},
 		{"Toggle Panel", "Cmd+J", menuCommandTogglePanel},
+		{"Reset Layout", "", menuCommandResetLayout},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("items = %+v\nwant   %+v", got, want)

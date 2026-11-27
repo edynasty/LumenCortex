@@ -5,13 +5,15 @@ import { Icon } from "../components/primitives/Icon";
 import type { IconName } from "../components/primitives/icons";
 import type { SettingsPane } from "../components/settings/SettingsSheet";
 import { focusSettingsSearch } from "../components/settings/SettingsSearch";
-import type { AppCopy, Locale } from "../lib/i18n/app-copy";
+import { copy, type AppCopy, type Locale } from "../lib/i18n/app-copy";
+import { normalizeQuery } from "../lib/search-text";
 import type { ThemePreference } from "../lib/theme";
 import type { Session } from "../types";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import { installNativeMenu, menuCommandId } from "../lib/native-menu";
 import { bridge, onMenuCommand } from "../lib/bridge";
 import { errorRecoveryKind } from "./error-recovery";
+import { focusRegion, trackRegionFocus } from "./focus-regions";
 import { workbench } from "../workbench/store/store";
 import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
 import { activeEditor } from "../workbench/store/ide-reducer";
@@ -64,6 +66,8 @@ type Input = {
   onInspectorTabChange: (tab: InspectorTab) => void;
   onInspectorOpenChange: (open: boolean) => void;
 };
+
+const LOCALES = Object.keys(copy) as Locale[];
 
 function pageDefaultRoute(page: WorkspacePage): WorkspaceRoute {
   if (page === "threads") return { kind: "new-task" };
@@ -127,10 +131,13 @@ export function useWorkspaceCommands(input: Input) {
   };
 
   const darkNow = typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";
-  const action = (id: string, icon: IconName, label: string, run: () => void, keys?: string): PaletteAction => ({
+  // An entry is found by its title in either language (module-1-shell DESIGN §8.2), so the title is a
+  // function of the copy, not the string the interface shows.
+  const action = (id: string, icon: IconName, title: (labels: AppCopy) => string, run: () => void, keys?: string): PaletteAction => ({
     id,
     icon: createElement(Icon, { name: icon, size: 15 }),
-    label,
+    label: title(labels),
+    titles: [...new Set(LOCALES.map((locale) => normalizeQuery(title(copy[locale]))))],
     keys,
     run,
   });
@@ -145,50 +152,63 @@ export function useWorkspaceCommands(input: Input) {
   // The tab entries follow the workspace in front: in the IDE they are about its editors.
   const canCloseTab = inIde ? activeEditor(ideState) !== undefined : active.ref.kind !== "home";
   const canReopenTab = inIde ? ideState.closed.length > 0 : input.workbenchState.agents.closed.length > 0;
-  const ideEntry = (label: string) => `${labels.modeIde}: ${label}`;
+  const ideEntry = (title: (labels: AppCopy) => string) => (each: AppCopy) => `${each.modeIde}: ${title(each)}`;
+  const paneEntry = (pane: (labels: AppCopy) => string) => (each: AppCopy) => each.settingsPaneEntry.replace("{pane}", pane(each));
+  const shell = input.shell.current;
   const paletteActions: PaletteAction[] = [
-    ...(workspace ? [action("new", "newThread", labels.newTask, () => execute("session.new"), hint("session.new"))] : []),
-    action("open-project", "projectOpen", labels.openProjectEllipsis, input.onPickWorkspace),
+    ...(workspace ? [action("new", "newThread", (l) => l.newTask, () => execute("session.new"), hint("session.new"))] : []),
+    action("open-project", "projectOpen", (l) => l.openProjectEllipsis, input.onPickWorkspace),
     ...(workspace ? [
       inIde
-        ? action("mode-agents", "modeAgents", labels.modeAgentsView, () => execute("workbench.mode.agents"), hint("workbench.mode.agents"))
-        : action("mode-ide", "modeIde", labels.modeIdeView, () => execute("workbench.mode.ide"), hint("workbench.mode.ide")),
-      action("quick-open", "file", labels.ideQuickOpen, () => execute("ide.quickOpen"), hint("ide.quickOpen")),
-      action("page-threads", "discussion", labels.threadsPage, () => navigate("threads")),
-      action("page-context", "context", labels.contextPage, () => navigate("context")),
-      action("page-scm", "worktree", labels.sourceControl, () => navigate("scm")),
+        ? action("mode-agents", "modeAgents", (l) => l.modeAgentsView, () => execute("workbench.mode.agents"), hint("workbench.mode.agents"))
+        : action("mode-ide", "modeIde", (l) => l.modeIdeView, () => execute("workbench.mode.ide"), hint("workbench.mode.ide")),
+      action("quick-open", "file", (l) => l.ideQuickOpen, () => execute("ide.quickOpen"), hint("ide.quickOpen")),
+      action("page-threads", "discussion", (l) => l.threadsPage, () => navigate("threads")),
+      action("page-context", "context", (l) => l.contextPage, () => navigate("context")),
+      action("page-scm", "worktree", (l) => l.sourceControl, () => navigate("scm")),
       // The agent catalog and the plugins are Settings panes (module-1-shell DESIGN §7.6).
-      action("settings-agents", "agents", labels.settingsPaneEntry.replace("{pane}", labels.settingsAgents), () => openSettings("agents")),
-      action("settings-plugins", "plugin", labels.settingsPaneEntry.replace("{pane}", labels.settingsPlugins), () => openSettings("plugins")),
-      action("ide-explorer", "explorer", ideEntry(labels.ideExplorer), () => execute("ide.view.explorer"), hint("ide.view.explorer")),
-      action("ide-search", "search", ideEntry(labels.ideSearch), () => execute("ide.view.search"), hint("ide.view.search")),
-      action("ide-scm", "worktree", ideEntry(labels.sourceControl), () => execute("ide.view.scm"), hint("ide.view.scm")),
-      action("ide-debug", "debug", ideEntry(labels.ideDebug), () => execute("ide.view.debug"), hint("ide.view.debug")),
+      action("settings-agents", "agents", paneEntry((l) => l.settingsAgents), () => openSettings("agents")),
+      action("settings-plugins", "plugin", paneEntry((l) => l.settingsPlugins), () => openSettings("plugins")),
+      action("ide-explorer", "explorer", ideEntry((l) => l.ideExplorer), () => execute("ide.view.explorer"), hint("ide.view.explorer")),
+      action("ide-search", "search", ideEntry((l) => l.ideSearch), () => execute("ide.view.search"), hint("ide.view.search")),
+      action("ide-scm", "worktree", ideEntry((l) => l.sourceControl), () => execute("ide.view.scm"), hint("ide.view.scm")),
+      action("ide-debug", "debug", ideEntry((l) => l.ideDebug), () => execute("ide.view.debug"), hint("ide.view.debug")),
     ] : []),
     ...(workspace && canCloseTab
-      ? [action("close-tab", "close", labels.tabClose, () => execute("workbench.tab.close"), hint("workbench.tab.close"))]
+      ? [action("close-tab", "close", (l) => l.tabClose, () => execute("workbench.tab.close"), hint("workbench.tab.close"))]
       : []),
     ...(workspace && canReopenTab
-      ? [action("reopen-tab", "history", labels.tabReopenClosed, () => execute("workbench.tab.reopenClosed"), hint("workbench.tab.reopenClosed"))]
+      ? [action("reopen-tab", "history", (l) => l.tabReopenClosed, () => execute("workbench.tab.reopenClosed"), hint("workbench.tab.reopenClosed"))]
       : []),
     ...(workspace && !inIde && canGoBack(active)
-      ? [action("back", "back", labels.navBack, () => execute("workbench.navigate.back"), hint("workbench.navigate.back"))]
+      ? [action("back", "back", (l) => l.navBack, () => execute("workbench.navigate.back"), hint("workbench.navigate.back"))]
       : []),
     ...(workspace && !inIde && canGoForward(active)
-      ? [action("forward", "forward", labels.navForward, () => execute("workbench.navigate.forward"), hint("workbench.navigate.forward"))]
+      ? [action("forward", "forward", (l) => l.navForward, () => execute("workbench.navigate.forward"), hint("workbench.navigate.forward"))]
       : []),
     ...(current && route.kind === "thread"
-      ? [action("changes", "changes", labels.changesView, () => {
+      ? [action("changes", "changes", (l) => l.changesView, () => {
         workbench.dispatch({ type: "setMode", mode: "agents" });
         input.onSetRoute({ kind: "review", sessionId: current.id });
       })]
       : []),
+    // The window's panes: the same commands as the View menu.
+    ...(shell ? [
+      action("toggle-sidebar", "sidebar", (l) => l.cmdToggleSidebar, () => execute("workbench.view.toggleSidebar"), hint("workbench.view.toggleSidebar")),
+      ...(shell.inspectorAvailable
+        ? [action("toggle-auxiliary", "panel", (l) => l.cmdToggleInspector, () => execute("workbench.view.toggleAuxiliary"), hint("workbench.view.toggleAuxiliary"))]
+        : []),
+      ...(workspace
+        ? [action("toggle-panel", "shell", (l) => l.cmdTogglePanel, () => execute("workbench.view.togglePanel"), hint("workbench.view.togglePanel"))]
+        : []),
+      action("reset-layout", "refresh", (l) => l.cmdResetLayout, () => execute("workbench.view.resetLayout")),
+    ] : []),
     // "Settings" brings an open Settings tab forward on its pane (a first open lands on General);
     // an entry that names a pane goes to that pane.
-    action("settings", "settings", labels.settings, () => openSettings(), hint("app.settings")),
-    action("models", "model", labels.settingsModels, () => openSettings("models")),
-    action("theme", darkNow ? "light" : "dark", labels.paletteToggleTheme, () => input.onThemePreferenceChange(darkNow ? "light" : "dark")),
-    action("language", "language", labels.paletteSwitchLanguage, () => input.onLocaleChange(input.locale === "zh-CN" ? "en" : "zh-CN")),
+    action("settings", "settings", (l) => l.settings, () => openSettings(), hint("app.settings")),
+    action("models", "model", (l) => l.settingsModels, () => openSettings("models")),
+    action("theme", darkNow ? "light" : "dark", (l) => l.paletteToggleTheme, () => input.onThemePreferenceChange(darkNow ? "light" : "dark")),
+    action("language", "language", (l) => l.paletteSwitchLanguage, () => input.onLocaleChange(input.locale === "zh-CN" ? "en" : "zh-CN")),
   ];
 
   // The error toast's recovery action: where the user fixes what the error names.
@@ -261,6 +281,8 @@ export function useWorkspaceCommands(input: Input) {
 
     switch (command) {
       case "workbench.palette.commands":
+        // ⌘K over Go to File switches the overlay to the command palette, as in VS Code.
+        if (!input.paletteOpen) input.ide.quickOpen.onClose();
         input.onPaletteOpenChange(!input.paletteOpen);
         return true;
       case "app.settings":
@@ -351,6 +373,14 @@ export function useWorkspaceCommands(input: Input) {
         if (!shell) return false;
         shell.toggleBottom();
         return true;
+      case "workbench.view.resetLayout":
+        if (!shell) return false;
+        shell.resetLayout();
+        return true;
+      case "workbench.view.focusNextRegion":
+        return focusRegion(1);
+      case "workbench.view.focusPreviousRegion":
+        return focusRegion(-1);
       // Control+Tab cycles in useKeybindings, which keeps the key while the cycle is held.
       case "workbench.tab.nextRecent":
       case "workbench.tab.previousRecent":
@@ -385,6 +415,8 @@ export function useWorkspaceCommands(input: Input) {
     run: (command) => runRef.current(command),
   });
 
+  // Where focus last was in each region, for F6 (focus-regions.ts).
+  useEffect(() => trackRegionFocus(), []);
   // The native menu bar (macOS) sends the commands the keymap resolves to.
   useEffect(() => onMenuCommand((command) => runRef.current(menuCommandId(command))), []);
   useEffect(() => { void installNativeMenu(input.locale); }, [input.locale]);

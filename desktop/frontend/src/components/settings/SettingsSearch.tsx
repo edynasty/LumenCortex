@@ -15,6 +15,8 @@ import { ScopeTag, type ScopeWhere } from "./ScopeTag";
 import { searchSettings, settingsEntries, type SettingEffect, type SettingEntry } from "./settings-registry";
 
 export type SettingsSearch = {
+  /** Every searchable item in the interface language. */
+  entries: readonly SettingEntry[];
   /** What the field shows, composition included. */
   text: string;
   /** The committed query the results come from. */
@@ -33,6 +35,7 @@ export function useSettingsSearch(locale: Locale): SettingsSearch {
   const [active, setActive] = useState(0);
   const results = useMemo(() => searchSettings(entries, query), [entries, query]);
   return {
+    entries,
     text,
     query,
     results,

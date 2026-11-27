@@ -28,6 +28,7 @@ const (
 	menuCommandModeAgents    = "mode-agents"
 	menuCommandModeIDE       = "mode-ide"
 	menuCommandQuickOpen     = "quick-open"
+	menuCommandResetLayout   = "reset-layout"
 
 	defaultMenuLocale = "zh-CN"
 )
@@ -38,7 +39,7 @@ const (
 type menuLabels struct {
 	file, newThread, newTab, closeTab, reopenTab, settings string
 	view, palette, quickOpen, toggleSidebar, togglePanel   string
-	modeAgents, modeIDE                                    string
+	resetLayout, modeAgents, modeIDE                       string
 }
 
 // The workspace names stay "Agents" and "IDE" in both languages: in Chinese, 智能体 already names the
@@ -49,7 +50,7 @@ func menuLabelsFor(locale string) menuLabels {
 			file: "File", newThread: "New Thread", newTab: "New Tab", closeTab: "Close Tab",
 			reopenTab: "Reopen Closed Tab", settings: "Settings…",
 			view: "View", palette: "Command Palette", quickOpen: "Go to File…",
-			toggleSidebar: "Toggle Sidebar", togglePanel: "Toggle Panel",
+			toggleSidebar: "Toggle Sidebar", togglePanel: "Toggle Panel", resetLayout: "Reset Layout",
 			modeAgents: "Agents View", modeIDE: "IDE View",
 		}
 	}
@@ -57,7 +58,7 @@ func menuLabelsFor(locale string) menuLabels {
 		file: "文件", newThread: "新建对话", newTab: "新建标签页", closeTab: "关闭标签页",
 		reopenTab: "重新打开已关闭的标签页", settings: "设置…",
 		view: "视图", palette: "命令面板", quickOpen: "转到文件…",
-		toggleSidebar: "切换侧栏", togglePanel: "切换面板",
+		toggleSidebar: "切换侧栏", togglePanel: "切换面板", resetLayout: "重置布局",
 		modeAgents: "Agents 视图", modeIDE: "IDE 视图",
 	}
 }
@@ -88,6 +89,8 @@ func buildMenu(locale string, emit func(command string)) *menu.Menu {
 	view.AddSeparator()
 	view.AddText(l.toggleSidebar, keys.CmdOrCtrl("b"), command(menuCommandToggleSidebar))
 	view.AddText(l.togglePanel, keys.CmdOrCtrl("j"), command(menuCommandTogglePanel))
+	view.AddSeparator()
+	view.AddText(l.resetLayout, nil, command(menuCommandResetLayout))
 
 	return menu.NewMenuFromItems(
 		menu.AppMenu(),
