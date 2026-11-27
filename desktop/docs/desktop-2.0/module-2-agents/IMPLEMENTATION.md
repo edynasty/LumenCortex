@@ -139,7 +139,7 @@ A2-2 新增的测试：`sessions-model.test.ts` 的 `homeSections`（分组、�
 | 行 | `components/sessions/NeedsYouRow.tsx`（新）、`SessionBriefRow.tsx`、`brief-row.css` | 停在人工闸门的会话：第二行写闸门标题，右侧"确认并继续"（还有下一个人工闸门时写"确认"）；其它行只打开会话。带按钮的行用网格分两行（52px） |
 | 确认 | `components/sessions/useGateApprovals.ts`（新）、`lib/workflow-gate.ts`（新） | 每个停在闸门的会话按 `updatedAt` 读一次 Core 的工作流摘要；确认与继续调用 `approveGateAndContinue`：`ApproveWorkflowGate`，没有剩余人工闸门时 `StartAgent`。对话页的确认卡片（`useAgentActions`）改用同一个函数 |
 | 焦点 | `components/sessions/useKeepRowFocus.ts`（新） | 持有焦点的行离开时，焦点移到其位置上的行，没有行时移到底部入口；首页"需要你"同样使用 |
-| 数据 | `app/hooks/useNeedsYou.ts`（新）、`components/sessions/sessions-model.ts` | 收件箱的条目：与侧栏"需要你"组、Pulse 同一组会话、同一顺序（`attentionEntries`）；继续运行用的 Agent 设置取自会话钉住值与输入框的权限 / 步数 |
+| 数据 | `app/hooks/useNeedsYou.ts`（新）、`components/sessions/sessions-model.ts` | 收件箱的条目：与侧栏"需要你"组同一组会话（`needsYouEntries`，含停下闸门的子会话）；顺序是 Pulse 的（等待确认、失败、已中断；同类按最近活动），侧栏组保持 Core 最近活动在前，两者只保证同一组、不保证同一顺序；继续运行用的 Agent 设置取自会话钉住值与输入框的权限 / 步数 |
 | 页面 | `app/WorkspaceView.tsx`、`components/home/HomeSections.tsx` | 收件箱的"打开"与"查看全部"先切到 Agents；首页"需要你"的行换成 `NeedsYouRow` |
 | 文案 | `lib/i18n/app-copy.ts` | 收件箱、闸门按钮与失败文案，中英两套 |
 | 原型 | `frontend/design-lab/inbox-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md) |
@@ -174,7 +174,7 @@ A2-2 新增的测试：`sessions-model.test.ts` 的 `homeSections`（分组、�
 | 检查 | 基线 | 结果 |
 |---|---|---|
 | `npx tsc --noEmit` | A2-3 工作树 | 通过 |
-| Vitest | 同上 | 119 个文件、871 项通过（A2-2 之后 +2 文件、+17 项） |
+| Vitest | 同上 | 119 个文件、871 项通过（对照 `e9aade4` 的 117 个文件、858 项：+2 文件、+13 项） |
 | Playwright（`visual-tests/`，Chromium） | 同上 | 全量一次：8 项失败，都在 `responsive.spec.ts` 与 `titlebar-drag.spec.ts` 的"标题行每个控件在中线上"（紧凑命中区偏离 9px，§8.2）；改正后受影响的三个文件（含 `workspace-modes.spec.ts` 的收件箱流程 @1440 / @560）51 项通过 |
 | Go | `go vet ./...`、`go vet -tags uiprobe ./...`、`go test ./...` | 通过 |
 | 打包应用探针 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §5 | |

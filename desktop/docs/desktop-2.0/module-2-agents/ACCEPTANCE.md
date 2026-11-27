@@ -102,12 +102,12 @@
 
 | 要求 | 自动化 | 探针（打包应用，`m2-a3`） | 证据 |
 |---|---|---|---|
-| Core 停在人工闸门、不发模型请求 | — | PASS：步骤 02 Start 后会话 `waiting_gate`，工作流摘要只有一个待确认的人工闸门 `apply-0007`；整个运行只有 1 次模型请求，时间在步骤 06 的真实点击之后 | `report.json`；运行目录外的 `fake-model.log`（只有一行） |
+| Core 停在人工闸门、不发模型请求 | — | PASS：步骤 02 Start 后会话 `waiting_gate`，工作流摘要只有一个待确认的人工闸门 `apply-0007`；整个运行只有 1 次模型请求，时间在步骤 06 的真实点击之后 | `report.json`；该次运行的 `artifacts/fake-model.log`（只有一行，2026-11-27T12:28:05Z；运行目录在 `/tmp/lcx-ui-probe/` 下，未归档） |
 | 徽标是单独的按钮 | PASS（`ModeSwitch.test.tsx`：单选组之后、名称、`aria-expanded`；没有等待项时不出现） | PASS：步骤 04 IDE 在前，Agents 分段徽标"1"，按钮的名称"Agents，1 项待处理：1 个待审批。打开收件箱"，不在单选组内，覆盖徽标，徽标中心点上的元素就是它 | 快照 `04-ide-badge` |
 | 徽标打开收件箱，留在 IDE | PASS（`workspace-modes.spec.ts` @1440 / @560） | PASS：步骤 04→05 真实点击徽标（先一下激活窗口）；弹出层在徽标下 6px、在窗口内侧；`aria-expanded="true"`；IDE 分段仍是选中项 | 快照 `05-inbox-open` |
 | 行写出闸门，就地"确认并继续" | PASS（`PulseInbox.test.tsx`） | PASS：唯一一行的可访问名称"Echo apply the session tags migration · 等待确认 · Apply migration 0007_session_tags"，按钮名称"确认并继续：Apply migration 0007_session_tags" | 同上；夹具截图 `inbox-*` |
 | 确认由 Core 执行，并继续运行 | PASS（`workflow-gate.test.ts`、`PulseInbox.test.tsx`） | PASS：步骤 05→06 真实点击按钮；Core 的工作流摘要没有待确认的闸门，会话运行到 `completed`（假模型） | 快照 `06-inbox-approved` |
-| 行离开，徽标消失，焦点不掉出列表 | 部分（行淡出后离开的组件测试；焦点去向没有组件测试） | PASS：行离开，收件箱写"没有需要你处理的事项"，徽标与其按钮消失；焦点落在底部"在 Agents 中查看全部"。事件记录：点按钮时 WebKit 把焦点从行上移走（macOS 上按钮被点不获得焦点），`useKeepRowFocus` 先把焦点放回行，行离开后再移到底部入口 | 同上；`report.json` 步骤 06 的 `events` |
+| 行离开，徽标消失，焦点不掉出列表 | 部分（行离开后焦点在其位置上的行、按钮消失后焦点留在行上都有组件测试；列表空了焦点移到底部入口只有探针证据） | PASS：行离开，收件箱写"没有需要你处理的事项"，徽标与其按钮消失；焦点落在底部"在 Agents 中查看全部"。事件记录：点按钮时 WebKit 把焦点从行上移走（macOS 上按钮被点不获得焦点），`useKeepRowFocus` 先把焦点放回行，行离开后再移到底部入口 | 同上；`report.json` 步骤 06 的 `events` |
 | Escape 关闭，焦点交回 | PASS（`PulseInbox.test.tsx`） | PASS：步骤 07 Escape 关闭收件箱；徽标已消失，焦点落在当前模式的分段上 | — |
 | 各处一致 | PASS（`useNeedsYou` 与侧栏"需要你"组同一组会话） | PASS：步骤 03 看板卡片在"需要你"列（`gate`）；步骤 07 回到 Agents，看板同一张卡片在"已结束"列，侧栏没有"需要你"组，首页没有"需要你"分区 | 快照 `03-board-gate`、`07-agents-after` |
 | 窄窗 | PASS（`workspace-modes.spec.ts` @560；截图 `inbox-560-*`：弹出层贴窗口内侧，标题先截断，状态词与时间保留） | 未在 560 窗口执行 | 夹具截图 |
