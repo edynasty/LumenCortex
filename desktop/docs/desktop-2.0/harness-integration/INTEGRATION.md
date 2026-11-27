@@ -72,6 +72,17 @@
 | HB-06 | **已修** | `6ed5565` | `TestProjectSwitchStopsTheHubStream`：红"上一个项目的 Hub 流活过了切换"；绿。切换项目**和**重开同一项目都显式停止流（两者都会替换引擎） |
 | HB-07 | **已修** | `6ed5565` | `TestHubStreamWithoutAWindowContextIsRefused`：红（无窗口上下文时仍 `started=true err=<nil>`，通知被静默丢弃）；绿（拒绝并返回错误；窗口关闭后的通知会停止流，页面看到"结束"并回落到读视图）。**不采用"丢弃是唯一正确行为"**：Core 的视图游标会从持久历史修复，读视图是完整答案 |
 
+**复核（主负责人，2026-11-28，非实现者）。** 在 `86ef5c3` 的分离工作树里经 `with-local-core.sh` + Core `b21049c` 重跑：
+
+| ID | 方法 | 红 | 绿 |
+|---|---|---|---|
+| HB-01 | 修复提交的实现文件退回 `0a54df0^` | 编译失败：旧 `ProgramDebugControlWait` 没有终止 / 分离的选择参数——旧代码对停止**写死** `DebugDisconnect(..., true)`，结构上不能分离；读差异确认新代码把调用者的选择原样交给 Core 并按它报告 `detached` / `terminated` | `ok`（5.4s，真实 lldb-dap） |
+| HB-03 | 实现文件退回 `dc7f9a4^` | `FAIL`（行为红） | `ok` |
+| HB-06 | `go test -overlay`：只删掉 `OpenWorkspace` 里的 `a.stopHubStream()` | `FAIL`："the previous project's Hub stream outlived the switch" | `ok` |
+| HB-07 | `go test -overlay`：只把无上下文分支改回 `ctx = context.Background()` | `FAIL`："started=true err=<nil>" | `ok` |
+
+HB-01、HB-06、HB-07 退回整个修复提交时测试编译不过（测试用到修复引入的参数与发送缝），所以 HB-06 / HB-07 另用只撤掉修复逻辑的覆盖层取得行为红。HB-05 是删除无调用方的代码，没有单独的红绿；它由 `go build` / `go vet` 与 `internal/backend` 全包测试覆盖。结论：HB-01、03、06、07 **VERIFIED**；HB-05 经检查接受。实现者模型：`local/combo/deepseek-v4.1-flash`（其运行时自报）。
+
 ## 5. 实际执行过的检查
 
 | 检查 | 结果 |
