@@ -307,7 +307,7 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     ReleaseWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
     GetFileRevision: async () => "",
     GetEditDiff: async () => "",
-    GetEditSnapshot: async () => ({ leaseCount: 0, diffAvailable: true }),
+    GetEditSnapshot: async () => ({ leaseCount: 0 }),
     QueryRuntimeEvents: queryEvents,
     ResumeRuntimeEvents: queryEvents,
     GetExecutionTimeline: queryEvents,

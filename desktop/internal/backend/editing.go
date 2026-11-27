@@ -2,14 +2,13 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // Editing is Core's: the revision store, the diff and the write leases all live there. This adapter
-// exposes the host-side view the Desktop inspector shows and projects the live edit.* events into a
-// typed shape.
+// exposes the host-side view the Desktop inspector shows; the live edit.* events reach the page as the
+// runtime events they are, and the page projects them.
 
 type WriteLease = lcx.WriteLease
 type WriteLeaseRequest = lcx.WriteLeaseRequest
@@ -49,110 +48,6 @@ func (r *Runtime) ReleaseWriteLease(ctx context.Context, req WriteLeaseRequest) 
 	return e.ReleaseWriteLease(ctx, req)
 }
 
-// EditEvent is one live edit.committed or edit.conflict event, projected from Core's payload. The
-// revision pair is what Core reported; this adapter never recomputes it.
-type EditEvent struct {
-	Kind       string `json:"kind"`
-	SessionID  string `json:"sessionId"`
-	Path       string `json:"path,omitempty"`
-	OldRev     string `json:"oldRev,omitempty"`
-	NewRev     string `json:"newRev,omitempty"`
-	Rev        string `json:"rev,omitempty"`
-	CurrentRev string `json:"currentRev,omitempty"`
-	Actor      string `json:"actor,omitempty"`
-	Tool       string `json:"tool,omitempty"`
-	RunID      string `json:"runId,omitempty"`
-	Code       string `json:"code,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Hint       string `json:"hint,omitempty"`
-	Holder     string `json:"holder,omitempty"`
-	Created    bool   `json:"created,omitempty"`
-	Deleted    bool   `json:"deleted,omitempty"`
-	At         string `json:"at"`
-}
-
-// EditEventOf projects one runtime event into an EditEvent. ok is false for every other event type,
-// so a subscriber can forward its stream without guessing from strings at the call site.
-func EditEventOf(event Event) (EditEvent, bool) {
-	if event.Type != "edit.committed" && event.Type != "edit.conflict" {
-		return EditEvent{}, false
-	}
-	out := EditEvent{Kind: event.Type, SessionID: event.SessionID, At: rfc3339(event.At)}
-	if len(event.Data) == 0 {
-		return out, true
-	}
-	var body struct {
-		Path       string `json:"path"`
-		OldRev     string `json:"oldRev"`
-		NewRev     string `json:"newRev"`
-		Rev        string `json:"rev"`
-		CurrentRev string `json:"currentRev"`
-		Actor      string `json:"actor"`
-		Tool       string `json:"tool"`
-		RunID      string `json:"runId"`
-		Code       string `json:"code"`
-		Error      string `json:"error"`
-		Hint       string `json:"hint"`
-		Holder     string `json:"holder"`
-		Created    bool   `json:"created"`
-		Deleted    bool   `json:"deleted"`
-	}
-	if err := json.Unmarshal(event.Data, &body); err != nil {
-		return out, true
-	}
-	out.Path, out.OldRev, out.NewRev = body.Path, body.OldRev, body.NewRev
-	out.Rev, out.CurrentRev = body.Rev, body.CurrentRev
-	out.Actor, out.Tool, out.RunID = body.Actor, body.Tool, body.RunID
-	out.Code, out.Error, out.Hint, out.Holder = body.Code, body.Error, body.Hint, body.Holder
-	out.Created, out.Deleted = body.Created, body.Deleted
-	return out, true
-}
-
-// WatchEditEvents forwards this session's live edit events until stop is called. It reads the
-// Engine's event stream (the same stream the Desktop forwarder drains), so a panel sees the revision
-// as it is committed; Core does not persist edit events, and this adapter does not invent history.
-func (r *Runtime) WatchEditEvents(ctx context.Context, sessionID string, buffer int) (<-chan EditEvent, func(), error) {
-	events, stop, ok := r.Events(buffer)
-	if !ok {
-		return nil, func() {}, ErrNoWorkspace
-	}
-	out := make(chan EditEvent, buffer)
-	go func() {
-		defer close(out)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case event, open := <-events:
-				if !open {
-					return
-				}
-				if sessionID != "" && event.SessionID != sessionID {
-					continue
-				}
-				edit, isEdit := EditEventOf(event)
-				if !isEdit {
-					continue
-				}
-				select {
-				case out <- edit:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	var once bool
-	stopOnce := func() {
-		if once {
-			return
-		}
-		once = true
-		stop()
-	}
-	return out, stopOnce, nil
-}
-
 // FileRevision reads the editing revision of one workspace file. Core returns "" for a file that
 // does not exist and refuses a path outside the workspace; the UI shows the revision an
 // edit.committed event reported next to this value.
@@ -175,20 +70,22 @@ func (r *Runtime) EditDiff(ctx context.Context, path, beforeRev, afterRev string
 	return e.EditDiff(ctx, path, beforeRev, afterRev)
 }
 
-// EditSnapshot reports the editing capabilities this host exposes and the live lease count.
+// EditSnapshot reports what this host verified about editing: the live lease count Core answered.
+//
+// It carries no "diff available" flag. Core's diff needs a revision it still holds for one path, and
+// Core exposes no workspace-wide capability query, so any such flag would be an assertion the adapter
+// never checked (HB-03). A diff call reports its own refusal instead: Core's unknown_rev means the
+// bounded history no longer holds that revision, and the panel shows it.
 type EditSnapshot struct {
 	// LeaseCount is the number of live write leases; the list itself is WriteLeases.
 	LeaseCount int `json:"leaseCount"`
-	// DiffAvailable reports whether Core can render a revision read and the diff of a committed
-	// change on this host.
-	DiffAvailable bool `json:"diffAvailable"`
 }
 
-// EditSnapshot reports the editing capabilities this Core build exposes.
+// EditSnapshot reads the live lease count from Core.
 func (r *Runtime) EditSnapshot(ctx context.Context) (EditSnapshot, error) {
 	leases, err := r.WriteLeases(ctx)
 	if err != nil {
 		return EditSnapshot{}, err
 	}
-	return EditSnapshot{LeaseCount: len(leases), DiffAvailable: true}, nil
+	return EditSnapshot{LeaseCount: len(leases)}, nil
 }

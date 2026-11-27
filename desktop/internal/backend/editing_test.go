@@ -52,21 +52,48 @@ func openEditingRuntime(t *testing.T) *editingRun {
 	return run
 }
 
+// editEvent is one live edit.* event as the page reads it: the runtime event's type plus the payload
+// Core put in Data. The adapter does not project it (the page does), so the test decodes it the same
+// way the page's editEventOf does.
+type editEvent struct {
+	kind   string
+	path   string
+	oldRev string
+	newRev string
+	actor  string
+	tool   string
+	code   string
+	hint   string
+	holder string
+}
+
 // waitEditEvent reads the Desktop event stream until the wanted edit event arrives.
-func waitEditEvent(t *testing.T, events <-chan Event, kind string, timeout time.Duration) (EditEvent, bool) {
+func waitEditEvent(t *testing.T, events <-chan Event, kind string, timeout time.Duration) (editEvent, bool) {
 	t.Helper()
 	deadline := time.After(timeout)
 	for {
 		select {
 		case event, open := <-events:
 			if !open {
-				return EditEvent{}, false
+				return editEvent{}, false
 			}
-			if edit, ok := EditEventOf(event); ok && edit.Kind == kind {
-				return edit, true
+			if event.Type != kind {
+				continue
 			}
+			out := editEvent{kind: event.Type}
+			var body struct {
+				Path, OldRev, NewRev, Actor, Tool, Code, Hint, Holder string
+			}
+			if len(event.Data) > 0 {
+				if err := json.Unmarshal(event.Data, &body); err != nil {
+					t.Fatalf("edit event payload: %v", err)
+				}
+			}
+			out.path, out.oldRev, out.newRev = body.Path, body.OldRev, body.NewRev
+			out.actor, out.tool, out.code, out.hint, out.holder = body.Actor, body.Tool, body.Code, body.Hint, body.Holder
+			return out, true
 		case <-deadline:
-			return EditEvent{}, false
+			return editEvent{}, false
 		}
 	}
 }
@@ -107,13 +134,13 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if !seen {
 		t.Fatal("the lease conflict never reached the Desktop subscriber")
 	}
-	if conflict.Path != path || conflict.Holder != "other-holder" || conflict.Code == "" {
+	if conflict.path != path || conflict.holder != "other-holder" || conflict.code == "" {
 		t.Fatalf("conflict = %+v", conflict)
 	}
-	if conflict.Actor != run.sessionID || conflict.Tool != "write_file" {
+	if conflict.actor != run.sessionID || conflict.tool != "write_file" {
 		t.Fatalf("conflict provenance = %+v", conflict)
 	}
-	if conflict.Hint == "" {
+	if conflict.hint == "" {
 		t.Fatalf("conflict without a hint: %+v", conflict)
 	}
 
@@ -136,10 +163,10 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if !seen {
 		t.Fatal("the commit never reached the Desktop subscriber")
 	}
-	if committed.Path != path || committed.NewRev == "" || committed.NewRev == committed.OldRev {
+	if committed.path != path || committed.newRev == "" || committed.newRev == committed.oldRev {
 		t.Fatalf("commit = %+v", committed)
 	}
-	if committed.Actor != run.sessionID || committed.Tool != "write_file" {
+	if committed.actor != run.sessionID || committed.tool != "write_file" {
 		t.Fatalf("commit provenance = %+v", committed)
 	}
 
@@ -148,10 +175,10 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rev != committed.NewRev {
-		t.Fatalf("revision = %q, event newRev = %q", rev, committed.NewRev)
+	if rev != committed.newRev {
+		t.Fatalf("revision = %q, event newRev = %q", rev, committed.newRev)
 	}
-	diff, err := run.r.EditDiff(ctx, path, committed.OldRev, committed.NewRev)
+	diff, err := run.r.EditDiff(ctx, path, committed.oldRev, committed.newRev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +189,7 @@ func TestEditingLeasesAndLiveEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot.DiffAvailable || snapshot.LeaseCount != 0 {
+	if snapshot.LeaseCount != 0 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 	encoded, _ := json.Marshal(committed)
@@ -183,5 +210,28 @@ func waitDone(t *testing.T, run *editingRun) {
 			t.Fatal("the run never finished")
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+}
+
+// TestEditSnapshotClaimsOnlyWhatCoreAnswered pins HB-03: the snapshot carries the lease count Core
+// reported and no workspace-wide capability it never checked. Core's diff needs a revision it still
+// holds for one path and it exposes no capability query, so a "diff available" flag could only be an
+// assertion; a diff call reports its own refusal instead.
+func TestEditSnapshotClaimsOnlyWhatCoreAnswered(t *testing.T) {
+	run := openEditingRuntime(t)
+	snapshot, err := run.r.EditSnapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 1 || fields["leaseCount"] == nil {
+		t.Fatalf("the snapshot claims more than Core answered: %s", raw)
 	}
 }
