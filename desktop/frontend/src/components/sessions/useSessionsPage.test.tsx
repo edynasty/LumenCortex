@@ -240,6 +240,17 @@ describe("All Sessions page", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("on a failed read with nothing to show, states the failure instead of an empty filter", async () => {
+    // DESIGN §3.7: a failed read puts the reason and Retry in the banner; with no live session merged
+    // there is nothing to filter, so "no sessions match" (and its Clear filter / Show all buttons) is wrong.
+    mocks.listSessions.mockRejectedValueOnce(new Error("db locked"));
+    render(<Harness live={[]} />);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(labels.sessionsLoadError));
+    expect(screen.queryByText(labels.sessionsNoMatch)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.clearFilter })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: labels.retry })).toBeInTheDocument();
+  });
+
   it("offers a new session in a project with none", async () => {
     mocks.listSessions.mockResolvedValue([]);
     const onNewTask = vi.fn();

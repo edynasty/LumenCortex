@@ -138,6 +138,10 @@ export function useSessionsPage(input: Input): SessionsPage {
         action={<Button variant="primary" size="sm" icon={<Icon name="newThread" size={13} />} onClick={input.onNewTask}>{labels.newTask}</Button>}
       />
     );
+  } else if (all.status === "error" && entries.length === 0) {
+    // A failed read with nothing merged in: the banner above carries the reason and Retry; there is no
+    // query or folder to clear, so neither empty state applies (DESIGN §3.7).
+    body = null;
   } else if (rows.length === 0 && (layout === "list" || deferredQuery.trim())) {
     // The board keeps its columns for an empty folder (each says "None"); a search with no match does not.
     body = (
