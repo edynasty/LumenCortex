@@ -315,6 +315,10 @@ export type SubagentNode = {
   createdAt: string;
   updatedAt: string;
   runtime: SessionRuntime;
+  modelRef?: string;
+  runId?: string;
+  usage?: Usage;
+  withdrawn?: boolean;
   children?: SubagentNode[];
 };
 
@@ -452,12 +456,43 @@ export type WorkspaceState = {
 };
 
 export type RuntimeEvent = {
+  id?: string;
+  schemaVersion?: number;
+  runId?: string;
+  parentRunId?: string;
+  workerId?: string;
+  taskId?: string;
+  sequence?: number;
+  cursor?: number;
+  phase?: string;
+  correlationId?: string;
+  causationId?: string;
+  sensitivity?: string;
+  reliability?: "live" | "durable" | "unavailable";
   seq: number;
   at: string;
   type: string;
   sessionId?: string;
   data?: Record<string, unknown>;
 };
+
+export type RuntimeEventQuery = {
+  sessionId: string; runId?: string; workerId?: string; taskId?: string;
+  type?: string; search?: string; after: number; limit?: number;
+};
+export type RuntimeEventPage = {
+  events: RuntimeEvent[]; cursor: number; highWatermark: number;
+  prunedThrough: number; hasMore: boolean;
+};
+export type RunSnapshot = {
+  session: Session; runId?: string; active: boolean; capturedAt: string; cursor: number;
+  events: { published: number; dropped: number; persistenceFailures: number };
+};
+export type WorkerTree = { root: SubagentNode; capturedAt: string; maxDepth: number; maxNodes: number };
+export type RuntimeEventDetails = { event: RuntimeEvent; arguments?: unknown; result?: unknown; contentStatus: string };
+export type AgentDebugBreakpoint = { id: string; event: string; enabled: boolean; once?: boolean; tool?: string; agent?: string; conditions?: Record<string, string> };
+export type AgentDebugSnapshot = { runId: string; state: string; revision: number; boundary: { event: string; step: number; tool?: string; toolCallId?: string }; breakpoints: AgentDebugBreakpoint[]; reason?: string };
+export type AgentDebugCommand = { sessionId: string; runId: string; revision: number; action: string; breakpoints?: AgentDebugBreakpoint[] };
 
 export type Message = {
   sessionId: string;
@@ -610,6 +645,7 @@ export type AgentConfig = {
   // The Core catalog agent the turn runs (ADR-0009). Empty keeps the session's pinned agent. The
   // agent's instructions and ceilings are Core's: the composer names an agent, never its text.
   agent?: string;
+  debug?: { pauseOnStart?: boolean; breakpoints?: AgentDebugBreakpoint[] };
 };
 
 export type AgentUse = "conversation" | "delegation" | "both";
@@ -1067,4 +1103,179 @@ export type PluginCatalog = {
   statePath?: string;
   // StateError is set when that file cannot be read; enablement changes are refused until fixed.
   stateError?: string;
+};
+
+// —— Execution notebooks (Core runtime/execution_notebooks.go) ——
+// The document is the standard ipynb 4.5 shape; the `lc` extension carries the per-cell language,
+// the last execution's status and the artifact references Core recorded.
+
+export type NotebookCellKind = "code" | "markdown" | "raw";
+
+export type NotebookCellStatus = "idle" | "running" | "ok" | "error" | "cancelled" | "skipped";
+
+export type NotebookOutputExtension = {
+  artifactId?: string;
+  sessionId?: string;
+  mime?: string;
+  size?: number;
+  sha256?: string;
+  truncated?: boolean;
+  /** The bytes live only in the kernel that produced them: readable now, not after a restart. */
+  notDurable?: boolean;
+};
+
+export type NotebookOutputMetadata = {
+  /** Core's extension: written inside metadata, the only extra key nbformat allows on an output. */
+  lc?: NotebookOutputExtension;
+  [key: string]: unknown;
+};
+
+export type NotebookOutput = {
+  output_type: "stream" | "display_data" | "execute_result" | "error";
+  name?: string;
+  text?: string;
+  /**
+   * The mime bundle. A payload is text (a string) or, for a notebook written elsewhere, any JSON
+   * value; the page renders the text ones and never mounts HTML.
+   */
+  data?: Record<string, string | Record<string, unknown>>;
+  metadata?: NotebookOutputMetadata;
+  execution_count?: number | null;
+  ename?: string;
+  evalue?: string;
+  traceback?: string[];
+};
+
+export type NotebookCellExtension = {
+  language?: string;
+  status?: NotebookCellStatus;
+  startedAt?: string;
+  durationMs?: number;
+  kernel?: string;
+  generation?: number;
+  requestId?: string;
+  exitCode?: number;
+  stateStatus?: string;
+  partialEffects?: boolean;
+  truncated?: boolean;
+};
+
+export type NotebookCellMetadata = {
+  lc?: NotebookCellExtension;
+  [key: string]: unknown;
+};
+
+export type NotebookCell = {
+  cell_type: NotebookCellKind;
+  id: string;
+  metadata: NotebookCellMetadata;
+  source: string;
+  execution_count?: number | null;
+  outputs?: NotebookOutput[];
+  attachments?: Record<string, Record<string, string>>;
+};
+
+export type NotebookHistoryEntry = {
+  cellId: string;
+  language: string;
+  status: string;
+  kernel?: string;
+  generation?: number;
+  executionCount?: number;
+  startedAt?: string;
+  durationMs?: number;
+  exitCode?: number;
+  artifacts?: string[];
+};
+
+export type NotebookExtension = {
+  defaultLanguage?: string;
+  runtimes?: Record<string, string>;
+  executionCount?: number;
+  history?: NotebookHistoryEntry[];
+};
+
+export type NotebookDocument = {
+  nbformat: number;
+  nbformat_minor: number;
+  metadata: {
+    kernelspec?: { name: string; display_name?: string; language?: string };
+    language_info?: { name?: string; version?: string };
+    lc?: NotebookExtension;
+    [key: string]: unknown;
+  };
+  cells: NotebookCell[];
+};
+
+export type ExecutionNotebook = {
+  id: string;
+  sessionId: string;
+  title: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+  document: NotebookDocument;
+};
+
+export type ExecutionNotebookInfo = {
+  id: string;
+  sessionId: string;
+  title: string;
+  version: number;
+  bytes: number;
+  updatedAt: string;
+  updatedBy: string;
+  /** Set when the session is withdrawn as a source: identity and version, no title. */
+  withdrawn?: boolean;
+};
+
+export type ExecutionRuntimeInfo = {
+  id: string;
+  language: string;
+  version: string;
+  runtimeVersion: string;
+};
+
+export type ExecutionKernel = {
+  language: string;
+  runtimeId: string;
+  sessionId: string;
+  state: string;
+  generation: number;
+  alive: boolean;
+  /**
+   * When Core created the kernel. Kernels of one language are ordered by it, oldest first: the
+   * current kernel is the newest live one. Generation counts the restarts of one kernel, so it never
+   * orders two kernels and is never used to pick "the" kernel.
+   */
+  createdAt: string;
+};
+
+/** One run of a notebook that is in flight in Core right now. */
+export type ExecutionNotebookRun = {
+  notebookId: string;
+  /** The cell being executed; absent for a whole-notebook run. */
+  cellId?: string;
+  replay: boolean;
+  startedAt: string;
+};
+
+export type ExecutionArtifactData = {
+  artifactId: string;
+  sessionId: string;
+  cellId: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  createdAt: string;
+  /** The bytes, base64 (Wails carries []byte as base64 JSON). */
+  data: string;
+};
+
+export type EvalConfig = {
+  enabled: boolean;
+  python: string;
+  javascript: string;
+  pythonExplicit: boolean;
+  javascriptExplicit: boolean;
 };

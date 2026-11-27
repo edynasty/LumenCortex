@@ -18,7 +18,7 @@ const baseProps: ComponentProps<typeof Inspector> = {
   lspCommand: "",
   lspArgs: "",
   lspLanguage: "",
-  lspStatus: { running: false, pendingRequests: 0, diagnostics: 0 },
+  lspStatus: { servers: [], error: "" },
   lspDiagnosticPath: "",
   lspDiagnostics: [],
   subagents: [],

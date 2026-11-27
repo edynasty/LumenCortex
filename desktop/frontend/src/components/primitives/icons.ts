@@ -85,9 +85,11 @@ import {
   Network,
   PanelLeft,
   PanelRight,
+  NotebookPen,
   Paperclip,
   PencilLine,
   Pin,
+  Play,
   Plug,
   Plus,
   Puzzle,
@@ -203,6 +205,10 @@ export const Icons = {
   /** A compiled-in specialist the user may copy into the catalog. */
   preset: LayoutTemplate,
   tool: Wrench,
+  /** A notebook: the session's multi-language execution document. */
+  notebook: NotebookPen,
+  /** Running a cell or a notebook. */
+  run: Play,
   plan: ListTodo,
   workflow: Workflow,
   /** An evaluator check (tests, vet): the runtime's evidence. */

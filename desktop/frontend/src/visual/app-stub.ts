@@ -1,5 +1,5 @@
 import type { AppAPI } from "../lib/bridge";
-import type { GitStatus, Message, Session, SessionRuntime, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
+import type { GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
   health,
@@ -12,7 +12,13 @@ import {
   threadMessages,
   visualAppStub,
   visualBuildInfo,
+  visualEvents,
   visualImportSources,
+  visualNotebook,
+  visualNotebookInfo,
+  visualNotebookKernels,
+  visualNotebookRuns,
+  visualNotebookRuntimes,
   visualOMPPreview,
   visualOMPSessions,
   visualFindFiles,
@@ -256,10 +262,64 @@ function replace(next: Session): Session {
 export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
   let open = projectOpen;
   if (!withSessions) sessions = [];
+  const queryEvents = async (query: RuntimeEventQuery) => {
+    const rows = visualEvents.filter(event => event.sessionId === query.sessionId).map(event => ({ ...event, id: `visual-${event.seq}`, cursor: event.seq, sequence: event.seq, schemaVersion: 1, reliability: "durable" as const }));
+    const matches = rows.filter(event => event.cursor > query.after && (!query.type || event.type === query.type) && (!query.search || JSON.stringify(event).includes(query.search)));
+    const events = matches.slice(0, query.limit ?? 200);
+    return { events, cursor: events.at(-1)?.cursor ?? query.after, highWatermark: rows.at(-1)?.cursor ?? 0, prunedThrough: 0, hasMore: matches.length > events.length };
+  };
   return {
     ...visualAppStub(),
     // ⌘W with no tab to close asks the window to hide; tests read the count to see the call happened.
     HideWindow: async () => { (window as unknown as { __lcxHideWindowCalls: number }).__lcxHideWindowCalls = ((window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0) + 1; },
+    GetHubView: async id => ({ root: id, generatedAt: new Date(0).toISOString(), cursor: 0, agents: [], tasks: [] }),
+    ControlHub: async () => { throw new Error("Visual fixture has no live Hub run"); },
+    StartHubEvents: async () => false,
+    StopHubEvents: async () => undefined,
+    ConfigureHub: async () => { throw new Error("Visual fixture has no Hub runtime"); },
+    SendWorkerMessage: async () => { throw new Error("Visual fixture has no Hub runtime"); },
+    GetWorkerMessages: async () => ({ messages: [], cursor: 0, hasMore: false }),
+    GetAgentDebugSnapshot: async () => ({ runId: "", state: "inactive", revision: 0, boundary: { event: "", step: 0 }, breakpoints: [] }),
+    ControlAgentDebug: async () => { throw new Error("Visual fixture has no executing agent"); },
+    GetProgramDebugState: async () => ({ adapters: [], sessions: [], grant: { enabled: false, allowAttach: false, allowEvaluate: false } }),
+    SetProgramDebugGrant: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    StartProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    AttachProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    ControlProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    TakeoverProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    SetProgramBreakpoints: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    InspectProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    EvaluateProgramDebug: async () => ({ expression: "", value: "" }),
+    ControlAndWaitProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    StopProgramDebug: async () => { throw new Error("Visual fixture has no debugger runtime"); },
+    SetProgramExceptionBreakpoints: async () => ({ selected: [], supported: [] }),
+    ProcessCensus: async () => [],
+    EvalKernels: async () => [],
+    CreateEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    ExecuteEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    InspectEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    RestartEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    ResetEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    InterruptEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    CloseEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
+    WriteLeases: async () => [],
+    AcquireWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
+    ReleaseWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
+    GetFileRevision: async () => "",
+    GetEditDiff: async () => "",
+    GetEditSnapshot: async () => ({ leaseCount: 0, diffAvailable: true }),
+    QueryRuntimeEvents: queryEvents,
+    ResumeRuntimeEvents: queryEvents,
+    GetExecutionTimeline: queryEvents,
+    GetRunSnapshot: async id => ({ session: find(id), active: find(id).status === "running", capturedAt: at(45), cursor: visualEvents.at(-1)?.seq ?? 0, events: { published: visualEvents.length, dropped: 0, persistenceFailures: 0 } }),
+    GetWorkerTree: async id => ({ root: { sessionId: id, kind: "main", goal: find(id).goal, status: find(id).status, active: find(id).status === "running", createdAt: find(id).createdAt, updatedAt: find(id).updatedAt, runtime: runtimeOf(id), children: id === session.id ? subagents : [] }, capturedAt: at(45), maxDepth: 4, maxNodes: 100 }),
+    GetContextGraph: async () => { throw new Error("Visual fixture has no grounded execution evidence"); },
+    ExecutionResources: async () => { throw new Error("Visual fixture has no live kernel resource probe"); },
+    GetRuntimeEventDetails: async (id, eventId) => {
+      const event = visualEvents.find(item => item.sessionId === id && `visual-${item.seq}` === eventId);
+      if (!event) throw new Error("visual event not found");
+      return { event, contentStatus: "metadata_only" };
+    },
     PickWorkspace: async () => { open = true; return state(open); },
     // A recent entry under a removed folder is reported missing, so the greyed row can be seen.
     MissingDirectories: async (paths) => paths.filter((path) => path.includes("/Archive/")),
@@ -416,6 +476,38 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       statePath: "/Users/demo/.config/lumencortex/plugins.json",
     }),
     GetBuildInfo: async () => visualBuildInfo,
+    // Execution notebook: one fixture notebook with a cell of each kind. The mutations are visual
+    // no-ops (the page is for layout QA); Core owns the real document and version.
+    ExecutionNotebooks: async () => [visualNotebookInfo],
+    ExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    ExecutionRuntimes: async () => visualNotebookRuntimes,
+    ExecutionKernels: async () => visualNotebookKernels,
+    ExecutionNotebookRuns: async () => visualNotebookRuns,
+    GetEvalConfig: async () => ({ enabled: true, python: "", javascript: "", pythonExplicit: false, javascriptExplicit: false }),
+    CreateExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    SaveExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    DeleteExecutionNotebook: async () => undefined,
+    AddExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    UpdateExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    DeleteExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    MoveExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    RunExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    RunExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    InterruptExecutionNotebook: async () => undefined,
+    ResetExecutionKernel: async () => undefined,
+    CloseExecutionKernel: async () => undefined,
+    ExecutionArtifact: async () => ({
+      artifactId: "art-visual", sessionId: "kernel-python", cellId: "py-2", mime: "image/png",
+      size: 0, sha256: "", createdAt: "", data: "",
+    }),
+    StoredExecutionArtifact: async () => ({
+      artifactId: "art-visual", sessionId: "kernel-python", cellId: "py-2", mime: "image/png",
+      size: 0, sha256: "", createdAt: "", data: "",
+    }),
+    PickNotebookFile: async () => "",
+    PickNotebookExportPath: async () => "",
+    ImportExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    ExportExecutionNotebook: async (_sessionId, _ref, path) => path,
     SetPluginEnabled: async (id, enabled) => {
       const plugin = visualPlugins.find((row) => row.manifest.id === id);
       if (!plugin) throw `plugin not found: ${id}`;

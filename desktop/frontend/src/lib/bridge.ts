@@ -1,3 +1,8 @@
+import type { ContextGraphView, ExecutionResource } from "./context-evidence-types";
+import type { HubCommand, HubCommandOutcome, HubEventNotice, HubTaskSpec, HubView, WorkerMessage, WorkerMessagePage } from "./hub-types";
+import type { ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
+import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
+import type { WriteLease, WriteLeaseRequest, EditSnapshot } from "./editing-types";
 import type {
   AgentCatalog,
   AgentConfig,
@@ -40,6 +45,12 @@ import type {
   ProviderConnectionResult,
   SearchResult,
   RuntimeEvent,
+  RuntimeEventQuery,
+  RuntimeEventPage,
+  RunSnapshot,
+  WorkerTree,
+  RuntimeEventDetails,
+  AgentDebugSnapshot, AgentDebugCommand,
   Session,
   Skill,
   SkillScope,
@@ -55,6 +66,15 @@ import type {
   ThreadNoteView,
   ToolPermissions,
   SessionCheckpoint,
+  EvalConfig,
+  ExecutionArtifactData,
+  ExecutionKernel,
+  ExecutionNotebook,
+  ExecutionNotebookRun,
+  ExecutionNotebookInfo,
+  ExecutionRuntimeInfo,
+  NotebookCell,
+  NotebookDocument,
   WorkspaceState,
   WorkflowSummary,
   WorktreeApplyResult,
@@ -67,6 +87,50 @@ import type {
 } from "../types";
 
 export type AppAPI = {
+  ConfigureHub(id: string, specs: HubTaskSpec[]): Promise<void>;
+  GetHubView(id: string): Promise<HubView>;
+  ControlHub(command: HubCommand): Promise<HubCommandOutcome>;
+  StartHubEvents(sessionId: string, after: number): Promise<boolean>;
+  StopHubEvents(): Promise<void>;
+  SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
+  GetWorkerMessages(root: string, after: number): Promise<WorkerMessagePage>;
+  QueryRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
+  ResumeRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
+  GetExecutionTimeline(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
+  GetRunSnapshot(sessionId: string): Promise<RunSnapshot>;
+  GetWorkerTree(sessionId: string): Promise<WorkerTree>;
+  GetRuntimeEventDetails(sessionId: string, eventId: string): Promise<RuntimeEventDetails>;
+  GetContextGraph(sessionId: string): Promise<ContextGraphView>;
+  ExecutionResources(sessionId: string): Promise<ExecutionResource[]>;
+  GetAgentDebugSnapshot(sessionId: string): Promise<AgentDebugSnapshot>;
+  ControlAgentDebug(command: AgentDebugCommand): Promise<AgentDebugSnapshot>;
+  GetProgramDebugState(id: string): Promise<ProgramDebugState>;
+  SetProgramDebugGrant(id: string, grant: ProgramDebugGrant): Promise<void>;
+  StartProgramDebug(options: ProgramDebugStart): Promise<ProgramDebugSession>;
+  AttachProgramDebug(control: ProgramDebugControl): Promise<ProgramDebugSession>;
+  ControlProgramDebug(control: ProgramDebugControl): Promise<ProgramDebugSession>;
+  TakeoverProgramDebug(control: ProgramDebugControl, owner: string): Promise<ProgramDebugSession>;
+  ControlAndWaitProgramDebug(control: ProgramDebugControl, timeoutSec: number, async: boolean): Promise<ProgramDebugStop>;
+  StopProgramDebug(control: ProgramDebugControl, terminateDebuggee: boolean): Promise<ProgramDebugStopResult>;
+  SetProgramBreakpoints(control: ProgramDebugControl, path: string, points: ProgramBreakpoint[]): Promise<ProgramDebugBreakpointResult>;
+  SetProgramExceptionBreakpoints(control: ProgramDebugControl, filters: string[]): Promise<ProgramDebugExceptionResult>;
+  InspectProgramDebug(control: ProgramDebugControl, kind: string, reference: number, start: number, count: number): Promise<ProgramDebugView>;
+  EvaluateProgramDebug(control: ProgramDebugControl, frame: number, expression: string, sideEffects: boolean): Promise<ProgramDebugEvaluation>;
+  ProcessCensus(sessionId: string): Promise<ProcessInfo[]>;
+  EvalKernels(sessionId: string): Promise<EvalKernel[]>;
+  CreateEvalKernel(sessionId: string, runtimeId: string): Promise<EvalKernel>;
+  ExecuteEvalKernel(sessionId: string, kernelId: string, code: string, inputs: EvalKernelInput[]): Promise<EvalKernelResult>;
+  InspectEvalKernel(sessionId: string, kernelId: string, names: string[], limit: number): Promise<EvalKernelInspection>;
+  RestartEvalKernel(sessionId: string, kernelId: string): Promise<EvalKernel>;
+  ResetEvalKernel(sessionId: string, kernelId: string): Promise<EvalKernel>;
+  InterruptEvalKernel(sessionId: string, kernelId: string, requestId: string, generation: number): Promise<EvalKernelInterruptOutcome>;
+  CloseEvalKernel(sessionId: string, kernelId: string): Promise<void>;
+  WriteLeases(): Promise<WriteLease[]>;
+  AcquireWriteLease(request: WriteLeaseRequest): Promise<WriteLease>;
+  ReleaseWriteLease(request: WriteLeaseRequest): Promise<void>;
+  GetFileRevision(path: string): Promise<string>;
+  GetEditDiff(path: string, beforeRev: string, afterRev: string): Promise<string>;
+  GetEditSnapshot(): Promise<EditSnapshot>;
   PickWorkspace(): Promise<WorkspaceState>;
   OpenWorkspace(path: string): Promise<WorkspaceState>;
   MissingDirectories(paths: string[]): Promise<string[]>;
@@ -183,6 +247,30 @@ export type AppAPI = {
   DeleteAgent(globalDigest: string, id: string): Promise<AgentCatalog>;
   DismissAgentImport(): Promise<AgentCatalog>;
   MigrateSubagentModel(): Promise<SubagentModelMigration>;
+  ExecutionNotebooks(sessionId: string): Promise<ExecutionNotebookInfo[]>;
+  ExecutionNotebook(sessionId: string, ref: string): Promise<ExecutionNotebook>;
+  ExecutionRuntimes(): Promise<ExecutionRuntimeInfo[]>;
+  ExecutionKernels(sessionId: string): Promise<ExecutionKernel[]>;
+  ExecutionNotebookRuns(sessionId: string): Promise<ExecutionNotebookRun[]>;
+  CreateExecutionNotebook(sessionId: string, title: string, language: string): Promise<ExecutionNotebook>;
+  SaveExecutionNotebook(sessionId: string, ref: string, document: NotebookDocument, expectedVersion: number): Promise<ExecutionNotebook>;
+  DeleteExecutionNotebook(sessionId: string, ref: string): Promise<void>;
+  AddExecutionCell(sessionId: string, ref: string, cell: NotebookCell, index: number, expectedVersion: number): Promise<ExecutionNotebook>;
+  UpdateExecutionCell(sessionId: string, ref: string, cell: NotebookCell, expectedVersion: number): Promise<ExecutionNotebook>;
+  DeleteExecutionCell(sessionId: string, ref: string, cellId: string, expectedVersion: number): Promise<ExecutionNotebook>;
+  MoveExecutionCell(sessionId: string, ref: string, cellId: string, index: number, expectedVersion: number): Promise<ExecutionNotebook>;
+  RunExecutionCell(sessionId: string, ref: string, cellId: string): Promise<ExecutionNotebook>;
+  RunExecutionNotebook(sessionId: string, ref: string, replay: boolean): Promise<ExecutionNotebook>;
+  InterruptExecutionNotebook(sessionId: string, ref: string): Promise<void>;
+  ResetExecutionKernel(sessionId: string, language: string): Promise<void>;
+  CloseExecutionKernel(sessionId: string, language: string): Promise<void>;
+  ExecutionArtifact(sessionId: string, evalSessionId: string, artifactId: string): Promise<ExecutionArtifactData>;
+  StoredExecutionArtifact(sessionId: string, artifactId: string): Promise<ExecutionArtifactData>;
+  GetEvalConfig(): Promise<EvalConfig>;
+  PickNotebookFile(): Promise<string>;
+  PickNotebookExportPath(defaultName: string): Promise<string>;
+  ImportExecutionNotebook(sessionId: string, title: string, path: string): Promise<ExecutionNotebook>;
+  ExportExecutionNotebook(sessionId: string, ref: string, path: string): Promise<string>;
   TitleBarDoubleClick(): Promise<void>;
   SetMenuLocale(locale: string): Promise<boolean>;
   HideWindow(): Promise<void>;
@@ -208,6 +296,40 @@ function api(): AppAPI {
 }
 
 export const bridge = {
+  configureHub: (id: string, specs: HubTaskSpec[]) => api().ConfigureHub(id, specs),
+  hubView: (id: string) => api().GetHubView(id),
+  controlHub: (command: HubCommand) => api().ControlHub(command),
+  /** Replaces the window's Hub stream with one resuming after `after`; notices arrive on `onHubEvent`. */
+  startHubEvents: (sessionId: string, after = 0) => api().StartHubEvents(sessionId, after),
+  stopHubEvents: () => api().StopHubEvents(),
+  sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),
+  workerMessages: (root: string, after = 0) => api().GetWorkerMessages(root, after),
+  queryRuntimeEvents: (query: RuntimeEventQuery) => api().QueryRuntimeEvents(query),
+  resumeRuntimeEvents: (query: RuntimeEventQuery) => api().ResumeRuntimeEvents(query),
+  executionTimeline: (query: RuntimeEventQuery) => api().GetExecutionTimeline(query),
+  runSnapshot: (sessionId: string) => api().GetRunSnapshot(sessionId),
+  workerTree: (sessionId: string) => api().GetWorkerTree(sessionId),
+  runtimeEventDetails: (sessionId: string, eventId: string) => api().GetRuntimeEventDetails(sessionId, eventId),
+  contextGraph: (sessionId: string) => api().GetContextGraph(sessionId),
+  executionResources: (sessionId: string) => api().ExecutionResources(sessionId),
+  // Core's supervised-process census of the session: kernels, adapters, jobs, hooks.
+  processCensus: (sessionId: string) => api().ProcessCensus(sessionId),
+  agentDebugSnapshot: (sessionId: string) => api().GetAgentDebugSnapshot(sessionId),
+  controlAgentDebug: (command: AgentDebugCommand) => api().ControlAgentDebug(command),
+  programDebugState: (id: string) => api().GetProgramDebugState(id),
+  programDebugGrant: (id: string, grant: ProgramDebugGrant) => api().SetProgramDebugGrant(id, grant),
+  programDebugStart: (options: ProgramDebugStart) => api().StartProgramDebug(options),
+  programDebugAttach: (control: ProgramDebugControl) => api().AttachProgramDebug(control),
+  programDebugControl: (control: ProgramDebugControl) => api().ControlProgramDebug(control),
+  programDebugTakeover: (control: ProgramDebugControl, owner: string) => api().TakeoverProgramDebug(control, owner),
+  // Continue/step/pause waits for the stop and returns its StopInfo; async returns reason "pending",
+  // an expired wait returns "timeout" with the target still running.
+  programDebugControlWait: (control: ProgramDebugControl, timeoutSec: number, async: boolean) => api().ControlAndWaitProgramDebug(control, timeoutSec, async),
+  programDebugStop: (control: ProgramDebugControl, terminateDebuggee: boolean) => api().StopProgramDebug(control, terminateDebuggee),
+  programDebugBreakpoints: (control: ProgramDebugControl, path: string, points: ProgramBreakpoint[]) => api().SetProgramBreakpoints(control, path, points),
+  programDebugExceptionFilters: (control: ProgramDebugControl, filters: string[]) => api().SetProgramExceptionBreakpoints(control, filters),
+  programDebugInspect: (control: ProgramDebugControl, kind: string, reference: number, start = 0, count = 20) => api().InspectProgramDebug(control, kind, reference, start, count),
+  programDebugEvaluate: (control: ProgramDebugControl, frame: number, expression: string, sideEffects: boolean) => api().EvaluateProgramDebug(control, frame, expression, sideEffects),
   state: () => api().GetState(),
   pickWorkspace: () => api().PickWorkspace(),
   openWorkspace: (path: string) => api().OpenWorkspace(path),
@@ -331,6 +453,56 @@ export const bridge = {
   migrateSubagentModel: () => api().MigrateSubagentModel(),
   subagentTree: (parentSessionId: string) => api().GetSubagentTree(parentSessionId),
   sessionCheckpoints: (sessionId: string, limit = 20) => api().GetSessionCheckpoints(sessionId, limit),
+  // Execution notebooks: Core owns the document, its version and the kernels; every call below is a
+  // pass-through. Running a notebook blocks until its cells finish, so the UI shows progress from
+  // Core's execution_notebook events and Cancel interrupts from another call.
+  executionNotebooks: (sessionId: string) => api().ExecutionNotebooks(sessionId),
+  executionNotebook: (sessionId: string, ref: string) => api().ExecutionNotebook(sessionId, ref),
+  executionRuntimes: () => api().ExecutionRuntimes(),
+  executionKernels: (sessionId: string) => api().ExecutionKernels(sessionId),
+  executionNotebookRuns: (sessionId: string) => api().ExecutionNotebookRuns(sessionId),
+  createExecutionNotebook: (sessionId: string, title: string, language: string) => api().CreateExecutionNotebook(sessionId, title, language),
+  saveExecutionNotebook: (sessionId: string, ref: string, document: NotebookDocument, expectedVersion: number) =>
+    api().SaveExecutionNotebook(sessionId, ref, document, expectedVersion),
+  deleteExecutionNotebook: (sessionId: string, ref: string) => api().DeleteExecutionNotebook(sessionId, ref),
+  addExecutionCell: (sessionId: string, ref: string, cell: NotebookCell, index: number, expectedVersion: number) =>
+    api().AddExecutionCell(sessionId, ref, cell, index, expectedVersion),
+  updateExecutionCell: (sessionId: string, ref: string, cell: NotebookCell, expectedVersion: number) =>
+    api().UpdateExecutionCell(sessionId, ref, cell, expectedVersion),
+  deleteExecutionCell: (sessionId: string, ref: string, cellId: string, expectedVersion: number) =>
+    api().DeleteExecutionCell(sessionId, ref, cellId, expectedVersion),
+  moveExecutionCell: (sessionId: string, ref: string, cellId: string, index: number, expectedVersion: number) =>
+    api().MoveExecutionCell(sessionId, ref, cellId, index, expectedVersion),
+  runExecutionCell: (sessionId: string, ref: string, cellId: string) => api().RunExecutionCell(sessionId, ref, cellId),
+  runExecutionNotebook: (sessionId: string, ref: string, replay: boolean) => api().RunExecutionNotebook(sessionId, ref, replay),
+  interruptExecutionNotebook: (sessionId: string, ref: string) => api().InterruptExecutionNotebook(sessionId, ref),
+  resetExecutionKernel: (sessionId: string, language: string) => api().ResetExecutionKernel(sessionId, language),
+  closeExecutionKernel: (sessionId: string, language: string) => api().CloseExecutionKernel(sessionId, language),
+  executionArtifact: (sessionId: string, evalSessionId: string, artifactId: string) =>
+    api().ExecutionArtifact(sessionId, evalSessionId, artifactId),
+  storedExecutionArtifact: (sessionId: string, artifactId: string) =>
+    api().StoredExecutionArtifact(sessionId, artifactId),
+  evalConfig: () => api().GetEvalConfig(),
+  // Persistent kernels: Core owns the worker, its budget and its enforcement facts.
+  evalKernels: (sessionId: string) => api().EvalKernels(sessionId),
+  createEvalKernel: (sessionId: string, runtimeId: string) => api().CreateEvalKernel(sessionId, runtimeId),
+  executeEvalKernel: (sessionId: string, kernelId: string, code: string, inputs: EvalKernelInput[]) => api().ExecuteEvalKernel(sessionId, kernelId, code, inputs),
+  inspectEvalKernel: (sessionId: string, kernelId: string, names: string[], limit: number) => api().InspectEvalKernel(sessionId, kernelId, names, limit),
+  restartEvalKernel: (sessionId: string, kernelId: string) => api().RestartEvalKernel(sessionId, kernelId),
+  resetEvalKernel: (sessionId: string, kernelId: string) => api().ResetEvalKernel(sessionId, kernelId),
+  interruptEvalKernel: (sessionId: string, kernelId: string, requestId: string, generation: number) => api().InterruptEvalKernel(sessionId, kernelId, requestId, generation),
+  closeEvalKernel: (sessionId: string, kernelId: string) => api().CloseEvalKernel(sessionId, kernelId),
+  // Editing: live leases, a file's revision and the diff of a committed change.
+  writeLeases: () => api().WriteLeases(),
+  acquireWriteLease: (request: WriteLeaseRequest) => api().AcquireWriteLease(request),
+  releaseWriteLease: (request: WriteLeaseRequest) => api().ReleaseWriteLease(request),
+  fileRevision: (path: string) => api().GetFileRevision(path),
+  editDiff: (path: string, beforeRev: string, afterRev: string) => api().GetEditDiff(path, beforeRev, afterRev),
+  editSnapshot: () => api().GetEditSnapshot(),
+  pickNotebookFile: () => api().PickNotebookFile(),
+  pickNotebookExportPath: (defaultName: string) => api().PickNotebookExportPath(defaultName),
+  importExecutionNotebook: (sessionId: string, title: string, path: string) => api().ImportExecutionNotebook(sessionId, title, path),
+  exportExecutionNotebook: (sessionId: string, ref: string, path: string) => api().ExportExecutionNotebook(sessionId, ref, path),
   titleBarDoubleClick: () => api().TitleBarDoubleClick(),
   /** Rebuilds the native menu bar in the app language; true when a native menu is installed. */
   setMenuLocale: (locale: string) => api().SetMenuLocale(locale),
@@ -367,6 +539,14 @@ export function onRuntimeEvent(callback: (event: RuntimeEvent) => void): () => v
     return maybeCancel as () => void;
   }
   return () => window.runtime?.EventsOff?.("runtime:event");
+}
+
+/**
+ * Hub notices: the root's live events with the cursor to resume from, and the gap Core reported when its
+ * bounded buffer dropped deliveries (the backend already read the durable range again).
+ */
+export function onHubEvent(callback: (notice: HubEventNotice) => void): () => void {
+  return subscribe("hub:event", callback);
 }
 
 /**

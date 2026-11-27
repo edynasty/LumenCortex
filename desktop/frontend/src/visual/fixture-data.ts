@@ -1,5 +1,10 @@
 import type { AppAPI } from "../lib/bridge";
 import type {
+  ExecutionKernel,
+  ExecutionNotebook,
+  ExecutionNotebookInfo,
+  ExecutionNotebookRun,
+  ExecutionRuntimeInfo,
   CheckArtifact,
   CheckResult,
   ChecksInfo,
@@ -916,3 +921,100 @@ export function visualAppStub() {
     AcceptCheck: async (_id, checkId) => acceptVisualCheck(checkId),
   } satisfies Partial<AppAPI>;
 }
+
+// —— Execution notebook (the session's multi-language .ipynb) ——
+// One cell of each kind and each output kind, so the page's states are all visible in the visual
+// harness: markdown, a text result, an image, a failure, and a second language.
+const visualPixel =
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAJUlEQVR4nO3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAB4G1kAAAFWl6WsAAAAAElFTkSuQmCC";
+
+export const visualNotebookSessionId = session.id;
+
+export const visualNotebook: ExecutionNotebook = {
+  id: "nb-visual",
+  sessionId: session.id,
+  title: "Load profile",
+  version: 7,
+  updatedAt: "2026-11-07T01:11:00.000Z",
+  updatedBy: "host",
+  document: {
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {
+      kernelspec: { name: "lc-python", display_name: "python (LumenCortex)", language: "python" },
+      language_info: { name: "python" },
+      lc: { defaultLanguage: "python", executionCount: 3 },
+    },
+    cells: [
+      {
+        cell_type: "markdown",
+        id: "md-1",
+        metadata: {},
+        source: "# Load profile\n\nRead the exported trace, then chart the latency distribution.",
+      },
+      {
+        cell_type: "code",
+        id: "py-1",
+        metadata: { lc: { language: "python", status: "ok", durationMs: 412, kernel: "kernel-python", generation: 2, requestId: "req-1" } },
+        source: "import json\nrows = json.load(open('trace.json'))\nprint(len(rows), 'rows')",
+        execution_count: 1,
+        outputs: [{ output_type: "stream", name: "stdout", text: "128 rows\n" }],
+      },
+      {
+        cell_type: "code",
+        id: "py-2",
+        metadata: { lc: { language: "python", status: "ok", durationMs: 186, kernel: "kernel-python", generation: 2, requestId: "req-2" } },
+        source: "chart(rows)",
+        execution_count: 2,
+        outputs: [
+          { output_type: "display_data", data: { "image/png": visualPixel } },
+          { output_type: "stream", name: "stderr", text: "warning: 2 samples below the floor\n" },
+        ],
+      },
+      {
+        cell_type: "code",
+        id: "js-1",
+        metadata: { lc: { language: "javascript", status: "error", durationMs: 12, kernel: "kernel-js", generation: 1, exitCode: 1 } },
+        source: "const total = rows.reduce((sum, row) => sum + row.ms, 0)\nthrow new Error('rows is not defined')",
+        execution_count: 3,
+        outputs: [
+          {
+            output_type: "error",
+            ename: "ReferenceError",
+            evalue: "rows is not defined",
+            traceback: ["ReferenceError: rows is not defined", "    at <anonymous>:1:15"],
+          },
+        ],
+      },
+    ],
+  },
+};
+
+export const visualNotebookInfo: ExecutionNotebookInfo = {
+  id: visualNotebook.id,
+  sessionId: visualNotebook.sessionId,
+  title: visualNotebook.title,
+  version: visualNotebook.version,
+  bytes: 2048,
+  updatedAt: visualNotebook.updatedAt,
+  updatedBy: visualNotebook.updatedBy,
+};
+
+export const visualNotebookRuntimes: ExecutionRuntimeInfo[] = [
+  { id: "javascript", language: "javascript", version: "1.0", runtimeVersion: "22" },
+  { id: "python", language: "python", version: "1.0", runtimeVersion: "3.12" },
+];
+
+export const visualNotebookKernels: ExecutionKernel[] = [
+  {
+    language: "python", runtimeId: "python", sessionId: "kernel-python", state: "READY", generation: 2, alive: true,
+    createdAt: "2026-11-07T00:00:01Z",
+  },
+  {
+    language: "javascript", runtimeId: "javascript", sessionId: "kernel-js", state: "IDLE", generation: 1, alive: true,
+    createdAt: "2026-11-07T00:00:02Z",
+  },
+];
+
+/** No run is in flight in the visual fixtures. */
+export const visualNotebookRuns: ExecutionNotebookRun[] = [];
