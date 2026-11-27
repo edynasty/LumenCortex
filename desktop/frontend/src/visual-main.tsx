@@ -47,10 +47,14 @@ const logged = new Proxy(app, {
 });
 Object.defineProperty(window, "go", { configurable: true, value: { main: { App: logged } } });
 // Runtime events arrive once, shortly after start, to whichever listeners are subscribed then
-// (the app resubscribes when its handlers change, as with the real Wails runtime).
+// (the app resubscribes when its handlers change, as with the real Wails runtime). The app answers some
+// of them with reads (GetState), so a test that counts calls waits for window.__lcxEventsDelivered.
 const listeners = new Map<string, Set<(event: unknown) => void>>();
 const forName = (name: string) => listeners.get(name) ?? listeners.set(name, new Set()).get(name)!;
-window.setTimeout(() => visualEvents.forEach((event) => forName("runtime:event").forEach((listener) => listener(event))), 400);
+window.setTimeout(() => {
+  visualEvents.forEach((event) => forName("runtime:event").forEach((listener) => listener(event)));
+  Object.defineProperty(window, "__lcxEventsDelivered", { configurable: true, value: true });
+}, 400);
 // Tests send a native menu command the way Go's EventsEmit does.
 Object.defineProperty(window, "__lcxEmit", { configurable: true, value: (name: string, payload: unknown) => forName(name).forEach((listener) => listener(payload)) });
 Object.defineProperty(window, "runtime", {
