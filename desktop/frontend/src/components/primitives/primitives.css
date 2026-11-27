@@ -25,8 +25,13 @@
 .desktop-select-trigger:hover, .desktop-select-trigger[aria-expanded="true"] { background: var(--state-hover); color: var(--fg); }
 .desktop-select-trigger:disabled { opacity: .5; }
 .desktop-select-trigger-copy { min-width: 0; display: flex; align-items: center; gap: 6px; }
+/* The value is what the trigger is for: when the row is short of room the description gives way first
+   (a shrink weight far above the value's), and the value clips only once the description is gone. */
 .desktop-select-trigger-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desktop-select-trigger-copy small { color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap; }
+.desktop-select-trigger-copy small {
+  flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap;
+}
 .desktop-select-trigger-copy em, .desktop-select-option-title em {
   flex: none; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-control); color: var(--fg-3);
   font-size: var(--text-2xs); font-style: normal; font-weight: var(--weight-medium); line-height: 16px;

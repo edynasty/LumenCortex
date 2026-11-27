@@ -110,3 +110,24 @@ test("at its narrowest, the header keeps its tabs whole and the strip keeps its 
     expect(problems, `subject strip @${locale}`).toEqual([]);
   }
 });
+
+test("a picker in the Run pane shows its value whole and gives its description up first", async ({ page }) => {
+  await openThread(page, A);
+  await page.keyboard.press("ControlOrMeta+i");
+  await page.locator(".inspector").getByRole("radio", { name: "Run" }).click();
+  const permissions = page.locator(".inspector").getByRole("button", { name: "Permissions" });
+  await expect(permissions).toContainText("Workspace");
+  for (const width of [320, 280]) {
+    if (width === 280) {
+      await page.getByRole("separator", { name: /inspector/i }).focus();
+      await page.keyboard.press("Home");
+    }
+    await expect.poll(async () => Math.round((await page.locator(".inspector").boundingBox())!.width)).toBe(width);
+    const clip = await permissions.evaluate((trigger) => {
+      const [value, description] = [trigger.querySelector(".desktop-select-trigger-copy > span")!, trigger.querySelector(".desktop-select-trigger-copy small")!];
+      return { value: value.scrollWidth > value.clientWidth, description: description.scrollWidth > description.clientWidth };
+    });
+    // English's description is wider than the pane: it is the part that gives way.
+    expect(clip, `@${width}`).toEqual({ value: false, description: true });
+  }
+});
