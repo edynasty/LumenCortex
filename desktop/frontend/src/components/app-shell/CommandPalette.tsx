@@ -19,7 +19,7 @@ import { paneIcon, paneTitle } from "../settings/SettingsNav";
 import { useSettingsSearch } from "../settings/SettingsSearch";
 import type { SidebarGroup } from "../sidebar/Sidebar";
 
-/** At most this many rows in each section of a mixed search. */
+/** At most this many threads, and settings, in a mixed search; the commands are all listed (DESIGN §8.2). */
 const SECTION_MAX = 8;
 const RECENT_MAX = 5;
 const RECENT_KEY = "lcx-palette-recent";
@@ -178,7 +178,7 @@ export function CommandPalette({ entry, labels, locale, groups, actions, recentF
       run: () => onOpenSetting(setting),
     }));
     return [
-      { key: "commands", label: labels.paletteActions, rows: ranked.slice(0, SECTION_MAX) },
+      { key: "commands", label: labels.paletteActions, rows: ranked },
       { key: "threads", label: labels.paletteThreads, rows: threads },
       { key: "settings", label: labels.paletteSettings, rows: settingRows },
     ].filter((section) => section.rows.length > 0);

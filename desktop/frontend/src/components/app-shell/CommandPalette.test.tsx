@@ -175,4 +175,13 @@ describe("CommandPalette", () => {
     rerender(host(false));
     expect(opener).toHaveFocus();
   });
+
+  // DESIGN §8.2: a query with no prefix lists every matching command; only threads and settings stop at 8.
+  // A short query matches most commands (one letter, 14-24 of the real ones), so a cap hid the rest (S4-IR-F02).
+  it("a query with no prefix lists every matching command, not the first eight", () => {
+    const many: PaletteAction[] = Array.from({ length: 12 }, (_, i) => ({ id: `toggle-${i}`, icon: null, label: `Toggle part ${i + 1}`, run: vi.fn() }));
+    render(palette(many));
+    type("toggle");
+    expect(within(screen.getByRole("group", { name: "Commands" })).getAllByRole("option")).toHaveLength(12);
+  });
 });
