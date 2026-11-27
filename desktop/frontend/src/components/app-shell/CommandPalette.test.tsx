@@ -200,6 +200,27 @@ describe("CommandPalette", () => {
     expect(onOpenFile).not.toHaveBeenCalled();
   });
 
+  // DESIGN §8.2: a query change before the answer arrives voids the Enter. Typing a letter and deleting it
+  // again is still a change; the pending Enter must not run on the answer to text it no longer stands for.
+  it("an Enter left waiting is dropped when the query changes at all, even back to the same text", async () => {
+    vi.useFakeTimers();
+    const answers: ((paths: string[]) => void)[] = [];
+    mocks.findFiles.mockImplementation(() => {
+      const { promise, resolve } = Promise.withResolvers<{ paths: string[]; truncated: boolean }>();
+      answers.push((paths) => resolve({ paths, truncated: false }));
+      return promise;
+    });
+    const onOpenFile = vi.fn();
+    render(palette(entries(), { entry: "files", recentFiles: [], onOpenFile }));
+    type("foo");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    type("bar");
+    type("foo");
+    await act(async () => vi.advanceTimersByTime(130));
+    await act(async () => answers[0](["src/foo.ts"]));
+    expect(onOpenFile).not.toHaveBeenCalled();
+  });
+
   it("typing `>` in Go to File lists the commands", () => {
     render(palette(entries(), { entry: "files", recentFiles: [] }));
     type(">");

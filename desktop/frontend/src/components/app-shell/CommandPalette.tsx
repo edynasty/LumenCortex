@@ -200,13 +200,19 @@ export function CommandPalette({ entry, labels, locale, groups, actions, recentF
   };
 
   // An Enter while the answer to the query on screen is out: the query it was for. The answer's first row
-  // runs when it arrives; a further change of query drops it, a failed search leaves nothing to run.
+  // runs when it arrives; a further change of query drops it (even one that returns to the same text), a
+  // failed search leaves nothing to run.
   const enterFor = useRef<string | null>(null);
   useEffect(() => {
-    if (enterFor.current === null || files.waiting) return;
-    const wanted = enterFor.current;
+    if (enterFor.current === null) return;
+    // Any observed change of the query voids the Enter, before it can match the text again (S4V-F01).
+    if (enterFor.current !== query) {
+      enterFor.current = null;
+      return;
+    }
+    if (files.waiting) return;
     enterFor.current = null;
-    if (wanted === query) run(flat[0]);
+    run(flat[0]);
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
