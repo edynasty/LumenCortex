@@ -1,6 +1,6 @@
 # 旧 Harness 集成分支：整合计划
 
-> 依据 [AUDIT.md](AUDIT.md)。状态：**计划，未执行。** 步骤 0 可以在不改动任何仓库的前提下先做；其余步骤 BLOCKED 于 Owner 的两项决定。
+> 依据 [AUDIT.md](AUDIT.md)。状态：**执行中**（2026-11-28 起）。O-2 已由 Owner 决定（H1，[../DESIGN_DECISIONS.md](../DESIGN_DECISIONS.md) `LC-D15`）：在单独的 `feat/desktop-2.0-harness` 上、经本地 Core 执行步骤 1–5；O-1（发布 Core）仍未授权，所以步骤 6 BLOCKED，该分支不可发布。
 
 ## 1. 只有 Owner 能满足的前提
 
@@ -63,3 +63,17 @@ Desktop 2.0 的约束：调试是独立的视图而不是更多的 Inspector 分
 | 3 IDE Workspace | 变更归属用得上 `EditingPanel` 背后的修订与差异接口；编辑与保存仍缺宿主读写接口（`CORE-REQ-02`） |
 | 4 Debugger | 两类调试的适配层与面板都已存在；工作是整合、重新安置、修 `HB-01`、在打包应用里验收 |
 | 5 Cognitive Workspace | 上下文证据、资源、运行时事件来自该分支；记忆等其余部分另行核对 Core |
+
+## 5. 分支与本地 Core（H1，2026-11-28）
+
+| 项 | 值 |
+|---|---|
+| Desktop 分支 | `feat/desktop-2.0-harness`，工作树 `wt/desktop-2.0-harness`，起于 2.0 分支 `feat/desktop-2.0-workbench` |
+| 钉住版本 | `go.mod` 不改，仍是 `v0.1.4`；**该分支不可发布** |
+| 构建方式 | 每一次 Go 构建、测试、打包都经 `LCX_CORE_SOURCE=<Core 检出> scripts/with-local-core.sh <命令>`，退出时还原 `go.mod` / `go.sum` |
+| Core 检出 | 步骤 1–5 先对 Core `main` `b21049c`（独立的分离工作树 `wt/core-b21049c-desktop-harness`，不改动）；`CORE-REQ-02` 的读取提交出现后改为对 `feat/core-req-02-host-file-read` 上的确切提交，届时在下表登记 |
+| 2.0 分支的后续修复 | 定期合入该分支；反方向等 O-1 |
+
+| 日期 | Core 提交 | 原因 |
+|---|---|---|
+| 2026-11-28 | `b21049c` | 步骤 1 起 |

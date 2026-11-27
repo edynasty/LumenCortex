@@ -76,13 +76,13 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 
 | 事项 | 影响 | 需要谁 | 现在怎么做 |
 |---|---|---|---|
-| `CORE-REQ-02` 宿主文件读写 | IDE 打开与编辑文件、资源管理器的增删改、WriteLease 共编 | Owner 选择（2026-11-25 已提出，尚未答复）：**A（推荐）** 在 Core 功能分支实现宿主文件**读取**（限定在工作区内、4 MiB 上限、返回修订号，为以后 CAS / WriteLease 写入做准备），Desktop 开发分支用 `replace` 指向该确切提交开发；不发版、不打 Tag、不动 Core `main`；写入另行授权。**B** Desktop 的 Go 层临时自己读文件——会复制 Core 的路径约束，违反"Desktop 不复制 Core 逻辑"，不推荐。**C** 暂不做，编辑器继续显示原因 | IDE 文件编辑器明确说明原因；只读与 Git 能力照常可用 |
+| `CORE-REQ-02` 宿主文件读写 | IDE 打开与编辑文件、资源管理器的增删改、WriteLease 共编 | **Owner 2026-11-28 选 A**（`LC-D15`）：读取在 Core 功能分支 `feat/core-req-02-host-file-read` 实现，Desktop 在 `feat/desktop-2.0-harness` 上经本地 Core 接入；不发版、不打 Tag、不改 Core `main`。**写入仍需另行授权** | 进行中：Core 侧设计与实现，见 Core 的 `docs/reports/core-req-02-host-file-read-20261128.md` |
 | `OD-01` Core 发版与升级钉住版本 | P5 的大部分（WriteLease、调试、X-Ray、Hub、`VerifyDelivery`）；Harness 分支界面的发布 | Owner（本轮明确不授权发版） | 界面按真实能力显示；允许在独立环境用精确 Core 提交做兼容实验，不发版、不打 Tag、不改 Core `main` |
 | `CORE-REQ-06` 未保存缓冲区覆盖层（LSP） | 未保存缓冲区的基础 LSP 同步（2.0 目标，`RC-DEF-02`） | Core | 先交付磁盘态的跳转、引用、诊断 |
 | `LC-D13` VS Code 工作台准入 | P4 编辑器；取代原 `OD-05`（CodeMirror 6 隔离实验） | 已裁决：有条件准入（2026-11-28，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4）；V4 中文输入法需 Owner 按 [VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md) §5.4 验收 | 生产接入受 C1（`CORE-REQ-02`）、C2（内存不超过 +505 MiB）、C5（V4）约束 |
 | 系统通知（`RC-ENH-04`） | P3 / P6 | 原型验证 ad-hoc 签名下的授权行为 | PROTOTYPE_REQUIRED |
 | `CARBON-F02` | `docs/design-system.md` 的圆角表与代码不一致 | Carbon（发现者） | 前置条件（R3 token 修改已提交，`a97bda4`）已满足，等待 Carbon 修复 |
-| Harness 分支整合的 O-1 / O-2（[harness-integration/PLAN.md](harness-integration/PLAN.md) §1） | P3 的时间线与 Hub、P5 的 Agent 调试器、程序调试、上下文证据、Notebook | Owner：O-1 发布含 Harness API 的 Core 版本（与 `OD-01` 同一件事）；O-2 同意把该分支整合进 2.0 分支 | 步骤 0（能对上 Core `main` 编译）已做；其余步骤未执行 |
+| Harness 分支整合的 O-1 / O-2（[harness-integration/PLAN.md](harness-integration/PLAN.md) §1） | P3 的时间线与 Hub、P5 的 Agent 调试器、程序调试、上下文证据、Notebook | O-2：**Owner 2026-11-28 选 H1**——整合到单独的 `feat/desktop-2.0-harness`，本地 Core 构建、不可发布，2.0 分支继续钉住 `v0.1.4`（`LC-D15`）。O-1（发布 Core 版本）仍未授权 | 进行中：PLAN 步骤 1 起在该分支执行 |
 
 ## 6. 修订记录
 
@@ -92,3 +92,4 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | 2026-11-25 | 同步 Owner 的 IDE 修正（`LC-D12`–`LC-D14`）与模块 3 已交付部分（§3）；`OD-05` 由 `LC-D13` 取代；`CORE-REQ-02` 的 A / B / C 选项落库（§5）；`AC-S-01` 播报、`M1S3-IR-F01`、宽度覆盖的现状 |
 | 2026-11-28 | A2-1b 与 A2-1 至 A2-6 的状态（§1 P3）；`LC-D13` 准入裁决：V1–V8 探针证据并入本分支，有条件准入（§3、§5） |
 | 2026-11-28 | P2 关闭（§1）；P3 七个切片的审核状态；I3-T 工作树系留已实现（§3）；Harness 整合的 O-1 / O-2 列入 §5 |
+| 2026-11-28 | Owner 选 `CORE-REQ-02` A 与 Harness H1（`LC-D15`）：两行改为进行中 |
