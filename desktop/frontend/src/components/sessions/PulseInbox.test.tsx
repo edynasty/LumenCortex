@@ -174,4 +174,39 @@ describe("PulseInbox", () => {
     expect(returnFocus).not.toHaveBeenCalled();
     await waitFor(() => expect(returnFocus).toHaveBeenCalledTimes(1));
   });
+
+  it("a run that stops at a later human gate is a fresh decision, not the approval's row on its way out", async () => {
+    mocks.workflowSummary.mockResolvedValue(summary([gate("g1", "First gate")]));
+    mocks.approveWorkflowGate.mockResolvedValue(summary([]));
+    mocks.startAgent.mockResolvedValue({});
+    const { setSessions } = setup([session("s1", 3)]);
+    const item = () => within(inbox()).getByRole("listitem");
+    await userEvent.click(await screen.findByRole("button", { name: "Approve and continue: First gate" }));
+    await waitFor(() => expect(item()).toHaveClass("is-leaving"));
+
+    // Core carried the run on and it stopped at the next human gate; the app's state moves on, and it
+    // may never have seen the session as running in between (the gate is checked before a request).
+    mocks.workflowSummary.mockResolvedValue(summary([gate("g2", "Second gate")]));
+    await act(async () => setSessions([session("s1", 9)]));
+    await waitFor(() => expect(item()).not.toHaveClass("is-leaving"));
+    expect(await within(item()).findByRole("button", { name: "Approve and continue: Second gate" })).toBeVisible();
+    expect(item()).toHaveTextContent("Second gate");
+    expect(item()).not.toHaveTextContent("First gate");
+  });
+
+  it("drops the failure of an earlier gate when the session stops at another one", async () => {
+    mocks.workflowSummary.mockResolvedValue(summary([gate("g1", "First gate")]));
+    mocks.approveWorkflowGate.mockResolvedValue(summary([]));
+    mocks.startAgent.mockRejectedValue("run lock held");
+    const { setSessions } = setup([session("s1", 3)]);
+    const item = () => within(inbox()).getByRole("listitem");
+    await userEvent.click(await screen.findByRole("button", { name: "Approve and continue: First gate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Approved, but the run did not continue: run lock held");
+
+    // The person started the run from the session page; it stopped at another gate.
+    mocks.workflowSummary.mockResolvedValue(summary([gate("g2", "Second gate")]));
+    await act(async () => setSessions([session("s1", 9)]));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(await within(item()).findByRole("button", { name: "Approve and continue: Second gate" })).toBeVisible();
+  });
 });

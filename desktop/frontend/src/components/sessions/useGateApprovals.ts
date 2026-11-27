@@ -53,7 +53,20 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
         .catch(() => [])
         .then((gates) => {
           // A read begun before an approval in progress would bring the approved gate back.
-          if (!cancelled && !inFlight.current.has(id)) setReads((current) => new Map(current).set(id, gates));
+          if (cancelled || inFlight.current.has(id)) return;
+          setReads((current) => new Map(current).set(id, gates));
+          setActions((current) => {
+            const action = current.get(id);
+            // The row's last action was about another gate: an approval that started a run which then
+            // stopped at a new one, or a failure of an attempt on a gate Core no longer lists. The row
+            // is not on its way out and must not keep showing what happened to that gate: it is a
+            // fresh decision (DESIGN §5). A read that repeats the action's own gate is a read taken
+            // before the approval landed, and leaves it alone.
+            if (!action || action.state === "approving" || action.gate?.id === gates[0]?.id) return current;
+            const next = new Map(current);
+            next.delete(id);
+            return next;
+          });
         });
     }
     return () => {
@@ -80,7 +93,9 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
       .catch((err: unknown) => {
         // Approved but not started: Core keeps the approval, so there is nothing left to approve here.
         if (left) setReads((current) => new Map(current).set(sessionId, left!));
-        setAction(sessionId, { state: "idle", failure: { approved: left !== null, message: String(err) } });
+        // The gate this attempt was about stays with the failure, so a later read can tell whether the
+        // row is still about it (keep the message) or has moved on to another one (drop it).
+        setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message: String(err) } });
       })
       .finally(() => inFlight.current.delete(sessionId));
   }, [reads]);
