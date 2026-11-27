@@ -58,9 +58,11 @@
 .tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 .tab-icon { position: relative; display: inline-flex; flex: none; }
+/* Appears once (motion spec §3.3), then stays still: no pulse, the colour and the tab's name carry it. */
 .tab-dot {
   position: absolute; top: 0; right: 0; width: var(--sp-2); height: var(--sp-2); border-radius: var(--r-pill);
   box-shadow: 0 0 0 1px var(--surface-content-solid);
+  animation: fade-in var(--dur-base) var(--ease-out);
 }
 .tab-dot.is-warning { background: var(--warn); }
 .tab-dot.is-danger { background: var(--bad); }
@@ -74,9 +76,12 @@
    while it moves. */
 .tabstrip-list.is-reordering .tab { transition: none; animation: none; }
 .tab.is-dragging { z-index: 1; opacity: 0.9; }
+/* Shown (`hidden` lifted) when a drag starts, in the instant of §3.5; it then follows the pointer with
+   no transition. */
 .tab-drop {
   position: absolute; top: calc(50% - var(--sp-2) - var(--sp-1) / 2); left: -1px; width: 2px; height: calc(var(--tab-h) - var(--sp-2));
   border-radius: var(--r-pill); background: var(--drop-indicator); pointer-events: none;
+  animation: fade-in var(--dur-instant) var(--ease-out);
 }
 
 /* While the width lock holds, the end of a scrolled strip keeps the extent the close took away, so the
