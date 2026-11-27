@@ -27,10 +27,9 @@ export function SessionBriefRow({ row, onOpen }: { row: SessionRowView; onOpen: 
       >
         <span className="brief-row-glyph"><StatusMark row={row} /></span>
         <span className="brief-row-title">{row.title}</span>
-        <span className="brief-row-detail">
-          <span className={`brief-row-status ${row.hint}`}>{row.status}</span>
-          {detail && <span className="brief-row-situation">{detail}</span>}
-        </span>
+        {/* Not nested in a wrapper: the situation's box must be able to give its room to the title. */}
+        <span className={`brief-row-status ${row.hint}`}>{row.status}</span>
+        {detail && <span className="brief-row-situation">{detail}</span>}
         <span className="brief-row-time">{row.time}</span>
       </button>
     </li>
