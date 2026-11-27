@@ -34,7 +34,26 @@ func openChecksWorkspace(t *testing.T, workspace string, reply http.HandlerFunc)
 	if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
 		t.Fatal(err)
 	}
+	// ADR-0017: a check definition the host has not approved decides nothing, so a test that exercises
+	// a configured check approves the current set first, exactly as the user does.
+	approveChecks(t, r)
 	return r
+}
+
+// approveChecks approves the workspace's current check set at the digest Core reports for it.
+func approveChecks(t *testing.T, r *Runtime) {
+	t.Helper()
+	ctx := context.Background()
+	state, err := r.engine.CheckApprovalState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Approved {
+		return
+	}
+	if _, err := r.engine.ApproveChecks(ctx, lcx.ApproveChecksRequest{SetDigest: state.SetDigest, ApprovedBy: lcx.ApprovedByUser, Actor: "test"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func statusCheck(t *testing.T, r *Runtime, sessionID string) lcx.CheckInfo {
@@ -101,13 +120,16 @@ func TestAcceptRecordsAHumanResultAtTheCurrentFingerprint(t *testing.T) {
 }
 
 // A failing required check leaves results and artifacts the UI pages through and reads as text. Each of
-// the two conversation turns edits the workspace, so its end decides the check (ADR-0006 D3).
+// the two conversation turns edits the workspace, so its end decides the check (ADR-0006 D3, Core
+// internal/agent/loop.go: a conversation turn decides the required checks only when the run mutated the
+// workspace — a turn whose write changes nothing runs none). The content therefore differs per turn:
+// writing identical bytes is not an edit, and Core's write_file reports MutatesWorkspace=false for it.
 func TestCheckResultsPageAndArtifactsReadAsText(t *testing.T) {
 	workspace := setupGitWorkspace(t)
 	var requests atomic.Int32
 	r := openChecksWorkspace(t, workspace, func(w http.ResponseWriter, _ *http.Request) {
-		if requests.Add(1)%2 == 1 {
-			replyToolCall(w, "w", "write_file", `{"path":"README.md","content":"edited by the run\n"}`)
+		if n := requests.Add(1); n%2 == 1 {
+			replyToolCall(w, "w", "write_file", fmt.Sprintf(`{"path":"README.md","content":"edited by the run %d\n"}`, n))
 			return
 		}
 		replyText(w, "done")
