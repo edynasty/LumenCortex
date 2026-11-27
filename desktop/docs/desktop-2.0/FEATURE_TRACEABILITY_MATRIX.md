@@ -64,7 +64,7 @@
 |---|---|---|
 | §8.1 Active Worktree Tether | `INN-TETHER`（[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1） | DESIGNED；IDE 命令中心已常显"项目 · 检出"；模块 3 实现 |
 | §8.2 WriteLease + CAS | `RC-NEW-01` | DESIGNED；BLOCKED（Core HEAD `runtime/editing.go`、`CORE-REQ-02`） |
-| §8.3 证据驱动交付 | `RC-NEW-04` | DESIGNED；模块 2 先用现有接口；`VerifyDelivery` BLOCKED |
+| §8.3 证据驱动交付 | `RC-NEW-04` | 现有接口部分 DONE：交付清单（A2-5，`1b0ea05`；打包应用探针 `m2-a5`，[模块 2 验收](module-2-agents/ACCEPTANCE.md) §7）；`VerifyDelivery`、`WorktreeHandoff` 交接证据 BLOCKED（Core HEAD，未钉住） |
 | §8.4 Context Budget X-Ray | `RC-NEW-03` | DESIGNED；BLOCKED（`GetContextGraph`） |
 | §8.5 双栖调试器 | `RC-NEW-02` | DESIGNED；BLOCKED（DAP、Agent 调试在 Core HEAD） |
 | §8.6 Focus Pulse | `RC-NEW-05`、`LC-D06` | 基础设施 DONE（`focus-pulse.test.ts`、`ModeSwitch.test.tsx`；探针 `m1-s3/09`）；独立审核发现切换模式会重播"新到达"（`M1S3-IR-F01`），修复待摘入；列表与就地审批 TODO（模块 2）；断点来源 BLOCKED |

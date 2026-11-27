@@ -155,7 +155,8 @@ F01、F02、O01、O03 均已复核。
 | M2-L03 | P3 | 探针 `m1-s4/20` 在命令面板盖住标题行时测量拖动区，量到 0，激活点击落在窗口左缘 `x 0`；一次运行因此没有激活窗口 | `b565bd6`（改在步骤 18 测量并断言大于 0） |
 | M2-L04 | 未定 | `m1-s4/08`：`e5fe078` 包上 4 次中 2 次，步骤 07 的真实拖动之后侧栏没有变宽约 80（0、267，应约 344）；`b565bd6` 包上 6 / 6 通过。A2-1 没有改 `ResizeHandle` 与侧栏布局 | 未定因，**OPEN**。`b8e8ddb` 让步骤 07–08 记下并报告拖动柄收到的指针事件，下次失败可区分"事件没到"与"应用没跟上" |
 | M2-L05 | P2 | 侧栏分组（`buildSidebarGroups`）一律跳过子会话；Focus Pulse 与活动栏数字取自侧栏"需要你"组，停在闸门或失败的子智能体因此在侧栏与 Pulse 中都不出现，而全部会话的"需要你"文件夹列出它（`a9a5a59` 起），两处数字不同。A2-2 实现首页时发现 | `7b44e3a`（侧栏改用 `listedAtTop`，带"在 <父会话>"；新测试对 `5665869` 的实现为红，详见 [module-2-agents/ACCEPTANCE.md](module-2-agents/ACCEPTANCE.md) §4.2） |
-| M2-L06 | P3 | 从未运行的会话（Core 状态 `created`）在对话页标题下与 Inspector 任务分页显示"可以审阅"。Core 的 `ReadyForReview` 是"未结案、没有剩余义务、没有被接受的证据"，在第一次运行之前也成立（空成立）；Desktop 原样显示，于是建议审阅一个没人做过的任务。A2-4 探针 `m2-a4/03` 的快照里看到。Desktop 只在展示上收紧：`reviewReady` 对 `created` 不说"可以审阅"，其余状态照 Core 的值；Core 的值不变 | `2ae0207`（`TaskStatePanel.test.tsx` 新测试对改前的规则为红、改后为绿；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §9.4）。待独立复核 |
+| M2-L06 | P3 | 从未运行的会话（Core 状态 `created`）在对话页标题下与 Inspector 任务分页显示"可以审阅"。Core 的 `ReadyForReview` 是"未结案、没有剩余义务、没有被接受的证据"，在第一次运行之前也成立（空成立）；Desktop 原样显示，于是建议审阅一个没人做过的任务。A2-4 探针 `m2-a4/03` 的快照里看到。Desktop 只在展示上收紧：`reviewReady` 对 `created` 不说"可以审阅"，其余状态照 Core 的值；Core 的值不变 | `2ae0207`（`TaskStatePanel.test.tsx` 新测试对改前的规则为红、改后为绿；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §9.4）。**VERIFIED**：`M2A4IndependentReview` 复核（Inspector 一处换回旧规则 1 failed / 6 passed，复原后绿）；对话页一处原先没有测试，由 `M2A4-IR-F02` 补上 |
+| M2-L07 | P3 | Playwright"a switch asks nothing of Core"在满载的全量运行中失败一次（213 / 214）：测试桩载入后 400 ms 发出的运行事件引起的读取、IDE 第一次出现时的读取，落在固定 300 ms 等待之后的"来回切换"计数里。应用行为没有变；A2-5 全量回归时发现 | `4482b49`（桩在事件发出后设 `__lcxEventsDelivered`，测试先等它，每次计数收集到连续两个 250 ms 窗口无调用为止，断言不放松）。红：桩的事件延到 1500–2100 ms 时原测试失败；绿：1500–2700 ms 通过、8 并发 24 / 24；详见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §10.5。待独立复核 |
 
 ### 独立审核
 
@@ -182,6 +183,20 @@ A2-2（`7b44e3a`、`a325826`，含 `M2-L05`）：**PASS WITH FIXES**，审核者
 | M2-R2-F01 | P2 | 首页行的标题有 `max-width: 60%`，而"状态词 + 当前情况"的包裹层吃掉其余宽度：标题需要超过行宽 60% 时被截断，包裹层却还有空闲，与 DESIGN §4"标题优先，'当前情况'先截断"相反（1440 下 664px 的行，440px 的标题被截到约 398px）。夹具标题都短，截图与探针没有覆盖 | `M2A2IndependentReview` | `92ae368` → `5a3927b`（行改为单层：标题按内容宽度、只在整行放不下时收缩，状态词与时间不收缩，当前情况 `flex: 1 1 0` 先让位）；`ce88477` → `c64b589`（7 张含行的首页截图重生成）；回归 `visual-tests/home.spec.ts` 5 条 | **VERIFIED**：实现负责人（未参与该修复）在本分支把两个生产文件换回 `7b44e3a` 的版本，`home.spec.ts` 2 failed / 3 passed（两条 @1440，标题被截 51px；审核者的运行为 146 / 157px，数值随运行不同，方向一致），复原后 5 / 5；状态词颜色在首页与侧栏按同一 `hint-*` 计算一致（深色主题实测失败 / 等待确认 / 运行中 / 结束四种） |
 | M2-R2-O01 | P3 | 归档且不需要你的子会话不在任何文件夹、任何侧栏分组：`listedAtTop` 的子会话规则先于"归档"判定，与 DESIGN §2"归档的会话只在'已归档'里出现"不符；A2-2 把规则接进侧栏后侧栏也看不到它 | 发现者 `M2A2IndependentReview`；规则属 A2-1 的 `sessions-model.ts`，复现与最小修复已转给并行审核 A2-1 的 `M2A1IndependentReview`（避免两人改同一文件） | 与 `M2A1-IR-F01` 同一缺陷，由其修复 `5fd95e7` 关闭 | **VERIFIED**（见 `M2A1-IR-F01`） |
 | M2-R2-O02 | P3 | "继续"取实时窗口（最近 100 个）"全部"的前 4 项；子会话不进"全部"，子会话占满窗口的项目里可能少于 4 行 | — | 不修：DESIGN §4 要求首页与侧栏同一份数据；需要 100 个以上且子会话占多数才出现 | 观察 |
+
+A2-4（`bb868e7`、`2ae0207`、`8c1b50f`，含 `M2-L06`）：**PASS WITH FIXES**，审核者 `M2A4IndependentReview`（运行模型 `local/combo/deepseek-v4.1-flash`，未参与 A2-4 实现），报告 [reviews/m2-a4/REVIEW.md](reviews/m2-a4/REVIEW.md)；审核分支 `review/desktop-2.0-m2-a4`（起于 `8c1b50f`）的 `8a263e3`、`ff64b9c`、`0d54ebf` 已 cherry-pick 为本分支 `cd522d8`、`b2458f7`、`1ffa515`。审核者没有运行打包应用探针（当时屏幕被另一次运行占用），打包应用的证据仍是实现负责人的 `m2-a4` 6 / 6。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
+|---|---|---|---|---|---|
+| M2A4-IR-F01 | P3 | 已存状态里 `agents.inspectorPin` 不是字符串（`null`、数字）时 `parseAgents` 返回 null，`deserialize` 因此作废**整份**已存状态（Tab、关闭历史、IDE 编辑器、模式），而不是只丢掉这一项偏好 | `M2A4IndependentReview` | `ff64b9c` → `b2458f7`（读不了的钉住按"跟随前台"处理，与早于该字段的状态相同） | **VERIFIED**：实现负责人（未参与该修复）在本分支把 `persistence.ts` 换回 `8c1b50f` 的版本，`persistence.test.ts` 1 failed / 20 passed（"drops a malformed one alone"），复原后 21 / 21 |
+| M2A4-IR-F02 | P3 | `M2-L06` 在对话页（`ThreadTasksLayer`，快照里看到缺陷的那一处）没有回归测试，只有 Inspector 一处有 | `M2A4IndependentReview` | `8a263e3` → `cd522d8`（新 `ThreadTasksLayer.test.tsx`） | **VERIFIED**：实现负责人在本分支把该处换回 `info.readyForReview`，新测试 1 failed，复原后 1 passed |
+| M2A4-IR-O01 | P3 | 主体条与 `sessionStatus` 要求主体会话在 Core 最近一页里；更旧的前台线程没有主体条 | — | 已有窗口限制的延伸；会话窗口可翻页时改为按 id 读会话 | 观察，DEFER（触发：会话窗口翻页） |
+| M2A4-IR-O02 | P3 | 更旧的被钉会话在重启后回到前台、钉住随 Tab 丢弃一并取消 | 设计负责人裁决 | 按 DESIGN §8 接受 | 已裁决 |
+| M2A4-IR-O03 | P3 | `useTaskState` / `useChecks` 在提交后的 effect 里清空数据，换主体时可能有一帧旧数据（本切片未改的模块，Tab 切换早有） | — | 帧测量抓到时按 `dataSessionId` 挡显示 | 观察，DEFER |
+| M2A4-IR-O04 | P3 | 主体链接的名称用 `String.replace` 填入标题，标题含 `$&` 等时名称变形 | 设计负责人裁决 | 实现负责人核对后范围更大：前端 43 处 `模板.replace("{x}", 值)`，其中会话标题、设置搜索词、项目名、Core 的错误文字等都可能含 `$` 模式；A2-5 的 `fill`（`delivery-model.ts`）与 `config-warnings.ts` 用替换函数，没有此问题。按 V1 R2 T1 E4 = 34 分（低）记入 `TODO.md` P3：一个共用的 `fill` 并迁移全部调用处，不在单处打补丁 | DEFER（P3，触发：下一次改 i18n 填充，或出现变形的标题） |
+| M2A4-IR-O05 | P3 | Inspector 关闭时仍在钉住会话的子 Agent 事件后读取 | — | 次数与前台对话相同；成为瓶颈时按打开状态门控 | 观察 |
+| M2A4-IR-O06 | P3 | `PulseInbox.test.tsx` 在全量并行时偶发失败一次，单独与第二次全量都通过 | — | 与 `M2-L07` 同类的负载偶发，机制未定；再出现时由 A2-3 负责人查焦点归还的时序 | 观察 |
+| M2A4-IR-O07、O08 | — | 测试数 886 / 887 的差别、文案与设计一致 | — | 不是缺陷 | 已处理 |
 
 ## 模块 3
 

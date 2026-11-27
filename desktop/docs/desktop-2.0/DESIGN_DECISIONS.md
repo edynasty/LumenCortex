@@ -243,6 +243,7 @@
 
 - **判断**：采用。现有接口已能做一半：Desktop 已有 `WorktreeHandoffPlan`、`WorktreeConflicts`、`GetCheckResults`、`AcceptCheck`、`InspectSessionWorktree`。`VerifyDelivery`（Core HEAD）未钉住前，"已验证"一律不显示，只显示"检查结果 / 冲突 / 未验证"。
 - **阶段**：P3（现有接口部分）/ P5（VerifyDelivery）。
+- **A2-5 实现（2026-11-27，Desktop `1b0ea05`）**：会话"变更"视图顶部的交付清单，五个条件（已提交、没有冲突、可以应用到主检出、必需的检查、没有剩余义务），结论为满足 / 未满足 / 不适用 / 未知，每行写出来源；"未验证"也不作为结论词出现，因为清单不对验证下任何结论。设计见 [module-2-agents/DESIGN.md](module-2-agents/DESIGN.md) §7，验收见同目录 `ACCEPTANCE.md` §7。
 
 ### RC-NEW-05 Focus Pulse
 

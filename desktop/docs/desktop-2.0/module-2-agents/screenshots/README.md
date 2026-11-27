@@ -48,3 +48,14 @@
 | `inspector-following-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | A 在前，未钉住：标题区下方的主体条写 A 的标题，次要文字色、无底色，右端图钉未按下；运行分页有模型、权限、步数与终端 |
 | `inspector-pinned-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 钉住 A 后 B 在前：主体条加强调色浅底，"已钉住"后是 A 的标题（链接），图钉按下；运行分页不显示输入框的设置，改为一句说明；子 Agent 是 A 的 |
 | `inspector-pinned-768-light.png` | 768 × 900 | 浅 | 同上，Inspector 是窗口右侧的抽屉 |
+
+## 交付清单（A2-5）
+
+生成：`cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/delivery-screens.lab.ts`。环境与夹具同上；会话"Provider settings refactor"在运行中、在自己的工作树里，"变更"视图在前。夹具：工作树干净、没有冲突、2 个提交可以应用；必需检查 2 项中 1 项满足（`go-test` 失败），另有可选的 `lint` 与一个被忽略的检查名；剩余义务 2 项。真实 Core 上的被阻止 → 刷新 → 应用流程见打包应用探针 `m2-a5`（[../ACCEPTANCE.md](../ACCEPTANCE.md) §7）。
+
+| 文件 | 宽 × 高 | 主题 | 状态 |
+|---|---|---|---|
+| `delivery-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 标题"交付清单 满足 3 · 未满足 2"，旁注"运行中，结论会变化"；五行各一个结论词与图标形状（勾 / 叉），来源在右；未满足的两行默认展开（检查逐项、义务名）；"应用到主工作区"在交接一行，运行中不可用；下方仍是文件列表与差异 |
+| `delivery-1440-light-en.png` | 1440 × 900 | 浅 | 同上，英文：Met / Not met、"Running: conclusions may change"；最长的标签"Can apply to main workspace"不截断 |
+| `delivery-768-light.png` | 768 × 900 | 浅 | 布局与 1440 相同（清单容器仍宽于 559px 的断点）：每行一行，来源在右；文件列表与差异并排，路径从左截断 |
+| `delivery-560-dark.png` | 560 × 900 | 深 | 标签、结论、来源各一行；清单最多占视图高度的 40%，其余在清单内部滚动（截图停在第四行），文件列表与差异不被挤掉 |

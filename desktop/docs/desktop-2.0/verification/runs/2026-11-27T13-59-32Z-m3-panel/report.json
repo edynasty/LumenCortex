@@ -1,0 +1,591 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m3-panel",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z",
+  "startedAt": "2026-11-27T13:59:32.524Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-to-ide",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "mode": "agents",
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-panel-send",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "session": "session_61b7a19c5a6c5fbe3561d89a",
+        "mode": "ide",
+        "tab": "[slow] M3 panel run",
+        "tabs": [
+          "[slow] M3 panel run"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-agents-while-running",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "titles": [
+          "新对话"
+        ],
+        "row": true,
+        "running": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-panel-completes",
+      "ok": true,
+      "durationMs": 11297,
+      "value": {
+        "selected": "[slow] M3 panel run",
+        "status": "completed",
+        "idleReads": [],
+        "panel": {
+          "x": 1014,
+          "y": 40,
+          "width": 420,
+          "height": 854
+        },
+        "focus": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7603 /tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/05-panel-done-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/05-panel-done-dark-1440.web.png",
+        "bytes": 1956300
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-agents-idle",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-round-trip",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "reads": [],
+        "draft": "M3 panel draft",
+        "focus": true,
+        "panel": {
+          "x": 1014,
+          "y": 40,
+          "width": 420,
+          "height": 854
+        },
+        "before": {
+          "x": 1014,
+          "y": 40,
+          "width": 420,
+          "height": 854
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "backtick",
+            "modifiers": [
+              "ctrl"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "backtick",
+            "modifiers": [
+              "ctrl"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl",
+          "key": "backtick",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-terminal",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "panel": {
+          "x": 1014,
+          "y": 40,
+          "width": 420,
+          "height": 854
+        },
+        "dock": {
+          "x": 316,
+          "y": 614,
+          "width": 692,
+          "height": 280
+        },
+        "main": {
+          "x": 316,
+          "y": 40,
+          "width": 692,
+          "height": 568
+        },
+        "before": {
+          "x": 1014,
+          "y": 40,
+          "width": 420,
+          "height": 854
+        },
+        "shell": "tangxingpeng@192 project %",
+        "native": [
+          {
+            "action": "key",
+            "key": "l",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7603 /tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/08-panel-terminal-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/08-panel-terminal-dark-1440.web.png",
+        "bytes": 1846835
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "l",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "l",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "09-ask",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "focus": true,
+        "draft": "M3 panel draft",
+        "native": [
+          {
+            "action": "key",
+            "key": "b",
+            "modifiers": [
+              "alt",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "b",
+            "modifiers": [
+              "alt",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "alt,cmd",
+          "key": "b",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "10-closed",
+      "ok": true,
+      "durationMs": 305,
+      "value": {
+        "main": {
+          "x": 316,
+          "y": 40,
+          "width": 1118,
+          "height": 568
+        },
+        "before": {
+          "x": 316,
+          "y": 40,
+          "width": 692,
+          "height": 854
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "b",
+            "modifiers": [
+              "alt",
+              "cmd"
+            ]
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "b",
+            "modifiers": [
+              "alt",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "alt,cmd",
+          "key": "b",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "11-reopened",
+      "ok": true,
+      "durationMs": 505,
+      "value": {
+        "selected": "[slow] M3 panel run",
+        "draft": "M3 panel draft",
+        "native": [
+          {
+            "action": "key",
+            "key": "l",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "l",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "l",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "12-drawer",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "focus": true,
+        "selected": "[slow] M3 panel run",
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7603 /tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/12-panel-drawer-dark-900.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/12-panel-drawer-dark-900.web.png",
+        "bytes": 961235
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "13-before-restart",
+      "ok": true,
+      "durationMs": 909,
+      "value": {
+        "expect": {
+          "mode": "ide",
+          "tabs": [
+            {
+              "title": "[slow] M3 panel run",
+              "active": true
+            }
+          ]
+        },
+        "keys": [
+          "lcx-workbench:v2:/private/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/project"
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "14-after-restart",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "expect": {
+          "mode": "ide",
+          "tabs": [
+            {
+              "title": "[slow] M3 panel run",
+              "active": true
+            }
+          ]
+        },
+        "got": {
+          "mode": "ide",
+          "tabs": [
+            {
+              "title": "[slow] M3 panel run",
+              "active": true
+            }
+          ]
+        },
+        "draft": "",
+        "leaks": [],
+        "storedChars": 453,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7605 /tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/14-panel-restart-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/artifacts/14-panel-restart-dark-1440.web.png",
+        "bytes": 1953119
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T13:59:57.799Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T13-59-32-521Z/project2",
+  "fakeModelPort": 53204,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "4482b498a6695a6286452ef8c4f0798ffe74ce61-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T13:55:32Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 32385,
+  "restarts": [
+    {
+      "fromPid": 32385,
+      "toPid": 32509,
+      "seconds": 3.271,
+      "afterStep": "13-before-restart"
+    }
+  ],
+  "result": "pass",
+  "finishedAt": "2026-11-27T13:59:58.386Z"
+}

@@ -1,0 +1,285 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m2-a2",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z",
+  "startedAt": "2026-11-27T14:00:28.525Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-home-empty",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "sessions": 0,
+        "above": 232,
+        "below": 232,
+        "sections": 0,
+        "hasSections": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7616 /tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/02-home-empty-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/02-home-empty-1440.web.png",
+        "bytes": 1740753
+      }
+    },
+    {
+      "id": "03-sessions",
+      "ok": true,
+      "durationMs": 3431,
+      "value": {
+        "statuses": {
+          "alpha": "completed",
+          "bravo": "failed",
+          "created": "created",
+          "delta": "running"
+        },
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "04-home",
+      "ok": true,
+      "durationMs": 1111,
+      "value": {
+        "needsYou": [
+          "[fail] Bravo provider error"
+        ],
+        "resume": [
+          "[slow] Delta long run",
+          "Alpha turn ends",
+          "Charlie not started"
+        ],
+        "sidebar": [
+          "[fail] Bravo provider error"
+        ],
+        "railCount": 1,
+        "count": 1,
+        "rowHeights": [
+          36,
+          36,
+          36,
+          36
+        ],
+        "bravoLabel": "[fail] Bravo provider error · 失败 · 提供商拒绝了请求 · model probe/model: provider HTTP 400: 400 Bad Request: {\"error\":{\"message\":\"probe failure\",\"type\":\"invalidrequesterror\",\"code\":\"probefail\"}}",
+        "deltaRunning": true,
+        "composerTop": 215,
+        "pageHeight": 854,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7616 /tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/04-home-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/04-home-1440.web.png",
+        "bytes": 1848994
+      }
+    },
+    {
+      "id": "05-run-ends",
+      "ok": true,
+      "durationMs": 8601,
+      "value": {
+        "status": "本轮已结束",
+        "native": [
+          {
+            "action": "click",
+            "x": 1205.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 875,
+            "y": 500
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1205.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1549.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 875,
+            "y": 500
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1219,
+            "y": 563
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-open-row",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1205.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1549.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 875,
+            "y": 500
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1219,
+            "y": 563
+          },
+          "ok": true
+        },
+        "opened": "[fail] Bravo provider error",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7616 /tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/06-home-opened-thread.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/06-home-opened-thread.web.png",
+        "bytes": 1882739
+      }
+    },
+    {
+      "id": "07-see-all",
+      "ok": true,
+      "durationMs": 304,
+      "value": {
+        "folder": "attention",
+        "rows": [
+          "[fail] Bravo provider error"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7616 /tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/07-home-see-all.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/07-home-see-all.web.png",
+        "bytes": 1761083
+      }
+    },
+    {
+      "id": "08-narrow",
+      "ok": true,
+      "durationMs": 405,
+      "value": {
+        "column": 536,
+        "times": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "fits": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "heights": [
+          36,
+          36,
+          36,
+          36
+        ],
+        "overflow": 0,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7616 /tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/08-home-560.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/artifacts/08-home-560.web.png",
+        "bytes": 672645
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T14:00:31.802Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T14-00-28-522Z/project2",
+  "fakeModelPort": 53770,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "4482b498a6695a6286452ef8c4f0798ffe74ce61-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T13:55:32Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 33107,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T14:00:50.406Z"
+}

@@ -22,6 +22,11 @@
 | `bb868e7` | A2-4 | Inspector 的主体与钉住：主体条、图钉、钉住在别处时各分页读主体会话、终端命令在主体会话的检出里执行；store v2 `agents.inspectorPin`；探针场景 `m2-a4`（6 步）、Playwright `inspector-pin.spec.ts`、原型截图脚本（§9） |
 | `2ae0207` | A2-4 | `M2-L06`：从未运行的会话不显示"可以审阅"（§9.4） |
 | 本文 §9 所在的文档提交 | A2-4 | 本文 §9、验收 §6、设计 §8 定稿、决策 `RC-ENH-02` 对齐、验收矩阵、审核台账、截图、运行记录 |
+| `1b0ea05` | A2-5 | 交付清单：变更视图顶部五个条件，结论只来自 Core 的回报；取代该视图的交接条、冲突横幅与检查摘要；"应用到主工作区"移到交接一行；原型截图脚本（§10） |
+| `efd49af` | A2-5 | 探针场景 `m2-a5`（7 步） |
+| `4482b49` | — | `M2-L07`：模式切换不调用 Core 的测试在满载时偶发失败（§10.5） |
+| `cd522d8`、`b2458f7`、`1ffa515` | A2-4 审核 | 独立审核者的补测 `M2A4-IR-F02`（对话页的"可以审阅"规则）、修复 `M2A4-IR-F01`（读不了的钉住只丢掉这一项，不再作废整份已存状态）、审核报告（[reviews/m2-a4/REVIEW.md](../reviews/m2-a4/REVIEW.md)），从 `review/desktop-2.0-m2-a4` cherry-pick |
+| 本文 §10 所在的文档提交 | A2-5 | 本文 §10、验收 §7、设计 §7 定稿、决策 `RC-NEW-04` 对齐、验收与追踪矩阵、审核台账、截图、运行记录 |
 
 ## 2. A2-1 变更文件
 
@@ -187,7 +192,7 @@ A2-3 新增的测试：`PulseInbox.test.tsx` 7 项（与 Pulse 同序；确认�
 | 头部 | `components/inspector/Inspector.tsx`、`inspector.css`、`inspector-types.ts`、`WorkspaceInspector.tsx` | 头部下方 32px 的主体条：标题（在别处时是按钮）、"已钉住"标签、图钉开关（`aria-pressed`）。Inspector 网格在有主体时多一行；标题先截断，标签与图钉不缩 |
 | 运行分页 | `components/inspector/RunSettingsPanel.tsx` | `composerSettings` 为假（钉住在别处）时不渲染模型、权限、最大步数与语言服务，改为一句说明；子 Agent、终端、活动不变 |
 | 终端 | `app/hooks/useSessionMaintenanceActions.ts` | `runShell` 收会话 id（Inspector 的主体），不再取前台会话 |
-| 状态 | `workbench/store/types.ts`、`reducer.ts`、`persistence.ts` | `AgentsState.inspectorPin`（"" 为跟随）；动作 `inspectorPin`；`drop` 命中钉住的会话时一并取消钉住（删除会话、载入时会话已不在列表）；读取早于此字段的已存状态时默认 ""，类型不对时整份状态作废（与其它字段同规则）；不变式 INV-9 |
+| 状态 | `workbench/store/types.ts`、`reducer.ts`、`persistence.ts` | `AgentsState.inspectorPin`（"" 为跟随）；动作 `inspectorPin`；`drop` 命中钉住的会话时一并取消钉住（删除会话、载入时会话已不在列表）；读取早于此字段的已存状态时默认 ""；不变式 INV-9。（原实现在类型不对时作废整份已存状态，独立审核 `M2A4-IR-F01` 改为只把这一项读作 ""，`b2458f7`） |
 | 文案 | `lib/i18n/app-copy.ts` | 钉住 / 取消钉住、"已钉住"、"打开 <标题>"、钉住在别处时的说明，中英两套；终端提示改为"在面板所示会话的检出里执行"（原文"用于调试当前会话"在钉住时说错了会话） |
 | 原型 | `frontend/design-lab/inspector-pin-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md) |
 | 探针 | `scripts/ui-probe/scenarios/m2-a4/`（新，6 步） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §6 |
@@ -228,3 +233,70 @@ A2-4 新增的测试：`useInspectorSubject.test.ts` 6 项（钉住且在列表�
 | 红 / 绿 | `TaskStatePanel.test.tsx` 新测试"says ready for review only once the thread has run"：把规则换回"照 Core 的值"时在 `created` 一步失败；改回后通过。Vitest 全量 121 个文件、887 项通过；Playwright `app.spec.ts` 与 `inspector-pin.spec.ts` 140 项通过 |
 | 范围外 | 是否让 Core 的 `ReadyForReview` 本身在第一次运行前为假，是 Core 的规则问题；Desktop 不依赖它改动，未提交 Core 变更 |
 | 打包应用 | `2ae0207` 未单独重建探针包复核；该改动只影响一个标签是否出现，探针场景没有对它的断言 |
+
+## 10. A2-5 交付清单
+
+### 10.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 结论 | `components/review/delivery-model.ts`（新） | `deliveryItems(sources, …)`：五个条件，每个的结论（满足 / 未满足 / 不适用 / 未知）、一句话、细节与来源只由对应的 Core 回报决定；读取中没有结论；`deliveryCounts` 只数非零项。纯函数，没有 I/O |
+| 读取 | `components/review/useDeliveryReads.ts`（新） | 工作树检查或项目检出的 Git 状态、冲突检测、检查结果、Task State 四路读取。每份回报标上读它的会话：换会话时先显示"读取中"、迟到的上一个会话的回复丢弃；同一会话重读时保留上一次的结论直到回复到达，重读失败变为"未知"。读取时机见设计 §7.2 |
+| 组件 | `components/review/DeliveryChecklist.tsx`（新）、`review.css`、`primitives/icons.ts` | 标题行（计数、运行中提示、刷新）；一行一个条件，结论图标形状各不同、结论词总是写出；有细节的行可展开，未满足与未知默认展开；主区窄于 560 时来源换行。刷新按钮同时让所在视图重读文件列表（`onRefreshView`） |
+| 交接 | `components/review/WorktreeHandoffCard.tsx`、`useWorktreeHandoff.ts` | 取出 `handoffBlockedReason`（不能应用的原因，按人处理的先后）与 `HandoffApplyButton`（按钮 + 确认对话框），清单与 IDE 源代码管理的交接条共用。钩子按会话标记计划、丢弃迟到回复，读取失败（`readError`）与应用失败（`applyError`）分开 |
+| 接线 | `components/review/ReviewWorkspace.tsx`、`app/WorkspaceReviewRoute.tsx`、`scm/ScmWorktreeView.tsx` | 变更视图顶部放清单，去掉原来的交接条、冲突横幅与 `CheckSummary`（删除）；会话状态传入（"还没有运行"）；文案对象整份传入，不再逐键抄写 |
+| 共用文字 | `components/inspector/check-state.ts`、`task-obligation.ts`（新）；`ChecksPanel.tsx`、`TaskStatePanel.tsx` | 检查的状态与决定来源、义务名，Inspector 与清单用同一套文字 |
+| 文案 | `lib/i18n/app-copy.ts` | `delivery*` 中英两套 |
+| 夹具 | `visual/app-stub.ts` | 交接计划的提交改成 Core 实际给出的形状（`git cherry` 的完整哈希，没有标题） |
+| 原型 | `frontend/design-lab/delivery-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md) |
+| 探针 | `scripts/ui-probe/scenarios/m2-a5/`（新，7 步） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §7 |
+
+### 10.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 第四个结论词"不适用" | "没有必需的检查""没有待应用的提交""还没有运行"说"满足"是空成立（与 `M2-L06` 同类）；"不适用"不计入满足 |
+| 结论由纯函数算出，组件只画 | 每一条"只来自 Core 的回报"的规则都能在 `delivery-model.test.ts` 里用 Core 回报的样本逐条核对，不经过渲染 |
+| 本地会话的未提交文件写"不一定都是本会话的" | 本地会话与用户、别的本地会话共用项目检出，Core 不区分文件属于谁 |
+| 冲突只列与本会话有关的 | Core 的冲突检测覆盖全部检出；别的两个会话之间的重叠不是本会话交付的条件 |
+| 冲突的文字写"未提交修改" | Core 的 `WorktreeConflicts` 只比较各检出的未提交文件；已提交的重叠由交接计划判断。原稿"改了同样的文件"会让人以为提交过的修改也比较过（§10.4） |
+| 提交只显示 7 位前缀，悬停看完整哈希 | Core 按 `git cherry` 给出完整哈希、没有标题；40 位哈希挤掉同行的来源与按钮 |
+| 没有待应用的提交时不显示"应用"按钮 | 这时按钮永远不可用；行上已写"没有待应用的提交"，按钮只是噪音。被阻止（有提交但不能应用）时按钮仍在、不可用，原因写在行上 |
+| 应用失败不把交接行变成"未知" | 计划是读到了的；失败原因写在该行（`role="alert"`），与读取失败分开 |
+| 刷新同时重读文件列表 | 清单在文件列表之上；只重读清单时，清单说"没有未提交的文件"而下面仍列着文件（探针 `m2-a5/04–05` 遇到） |
+| 不出现"已验证" | 那是 `VerifyDelivery`（Core T1，未钉住）的结论；文案测试守住 `delivery*` 文案中没有 "verif / 已验证 / 验证通过"，组件里没有写死的文字 |
+
+### 10.3 测试结果
+
+| 检查 | 基线 | 结果 |
+|---|---|---|
+| `npx tsc --noEmit` | `1b0ea05` | 通过 |
+| Vitest | 同上 | 123 个文件、902 项通过（A2-4 与 `M2-L06` 之后 +2 文件；+17 项，删去 `CheckSummary` 的 2 项） |
+| Playwright（`visual-tests/`，Chromium） | `4482b49` 的代码（提交前的同一工作树） | 全量 214 项通过（3.7 min）。此前一次全量（交付文案与按钮条件改正之前）213 / 214，失败一项即 `M2-L07`（§10.5）；变更视图相关 11 项在改正后另跑一次通过 |
+| `vite build` | 同上 | 通过 |
+| Go | — | 本切片没有改 Go；探针构建的自检通过 |
+| 打包应用探针 | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §7 | |
+
+A2-5 新增的测试：`delivery-model.test.ts` 12 项（只在 Core 的回报表明条件成立时说满足；空成立时说不适用；一项读取失败只让该项未知并写出 Core 的原因；读取中没有结论；看不见或无法确认归属的工作树不计文件；本地会话读项目检出并说明不一定都是它的；只保留与本会话有关的冲突并写出另一方；交接不能应用的原因按处理先后、Core 自己的原因原样写出；检查以 Core 在当前状态下的 `satisfied` 为准而不是命令退出码；不在 Git 中时说明检查结果不会被接受；写出剩余义务名、证据不可读为未知；文案里没有"已验证"）；`DeliveryChecklist.test.tsx` 5 项（换会话时显示读取中、迟到回复丢弃；同一会话重读时保留结论、重读失败为未知；应用失败写在交接行而计划不变为未知；被阻止时按钮不可用、没有待应用的提交时没有按钮；未满足与未知默认展开、展开按钮写明是哪一项）。删去 `ChecksPanel.test.tsx` 里 `CheckSummary` 的 2 项（组件已删除，检查的判定由 `delivery-model.test.ts` 覆盖）。
+
+### 10.4 探针发现、提交前修正
+
+`m2-a5` 第一次运行（未提交的代码）失败在步骤 03：场景让工作树提交了一个修改 `src/app.ts` 的提交，项目检出里同一文件有未提交修改，预期"没有冲突"为未满足，实际为满足。读 Core `runtime/worktree_conflicts.go`：冲突检测只比较各检出 `git status` 里的未提交文件，这是 Core 的规则，不是 Desktop 的错误；错的是原稿文案"没有别的检出改了同样的文件"。随之改正：
+
+| 问题 | 改正 |
+|---|---|
+| 冲突文案说"改了同样的文件"，Core 只比较未提交的 | 文案改为"未提交修改"；设计 §7.1 写明 Core 比较什么、已提交的重叠由交接计划管；场景改为工作树里有未提交的同一文件 |
+| 交接行列出 40 位提交哈希；夹具里的提交是"哈希 标题"，Core 从不这样给 | 显示 7 位前缀，`title` 为完整哈希；夹具改为完整哈希 |
+| 应用之后"没有待应用的提交"一行旁边留着永远不可用的按钮 | 没有提交时不渲染按钮（组件测试先红后绿：去掉条件时"absent when nothing is left to apply"失败） |
+| 刷新后清单说"没有未提交的文件"，下面的文件列表还是旧的 | 刷新同时重读文件列表；`m2-a5/05` 断言两者一致 |
+| 场景脚本把确认框标题写成半角"?"，文案是全角"？" | 场景改正；不是应用的问题 |
+
+### 10.5 实现期间发现的问题：模式切换的调用计数在满载时偶发失败（M2-L07）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 提交前的 Playwright 全量 214 项中 213 项通过；`workspace-modes.spec.ts`"a switch asks nothing of Core"失败，来回切换期间记到 `ListDir`、`GitStatus`、`ListDir`、`GetState`、`GetState` 等调用。单独运行 5 / 5、8 个并发 24 / 24 都通过 |
+| 根因 | 两批本属于前面步骤的读取在机器满载时落进了"来回切换"的计数：（1）测试桩在页面载入 400 ms 后一次性发出夹具的运行事件，应用对 `run.started` 等以读取回应（`GetState` 与对话的读取）；（2）IDE 第一次出现时的读取（`ListDir`、`GitStatus`）。测试在记基线前、在第一次切换后都只固定等 300 ms。（1）已复现（见红 / 绿）；（2）由失败记录里的调用名推断，未单独复现。与 A2-5 无关；应用的行为（切换不调用 Core）没有变 |
+| 修复 | `visual-main.tsx` 在事件发出后设 `window.__lcxEventsDelivered`；测试先等它，再在每次计数时一直收集，直到连续两个 250 ms 窗口没有新调用。等得更久只会多收到调用，断言（切换期间为空、终端变高只有一次 `TerminalResize`）因此不放松 |
+| 红 / 绿 | 把桩的 400 ms 拉长到 1500 / 1800 / 2100 ms，原测试失败，多出的正是这批读取；修复后 1500 / 1800 / 2100 / 2700 ms 都通过，8 个并发重复 24 次 24 / 24 |
+| 提交 | `4482b49` |
