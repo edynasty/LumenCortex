@@ -79,6 +79,21 @@ export const PHASE_GLYPH: Record<SessionPhase, { icon: IconName; tone: string }>
   unknown: { icon: "idle", tone: "is-idle" },
 };
 
+/**
+ * The colour class of a phase's status word, the same on every surface that writes it (DESIGN §2).
+ * The neutral phases are quiet; each surface's stylesheet says what quiet looks like there.
+ */
+export const PHASE_HINT: Record<SessionPhase, string> = {
+  running: "hint-running",
+  elsewhere: "is-quiet",
+  gate: "hint-gate",
+  failed: "hint-failed",
+  interrupted: "hint-failed",
+  created: "is-quiet",
+  completed: "is-quiet",
+  unknown: "is-quiet",
+};
+
 /** The glyph for a stored status alone, where this process's runs are not in view. */
 export function statusGlyph(status: string | undefined): { icon: IconName; tone: string } {
   return PHASE_GLYPH[sessionPhase(status, false)];

@@ -1,4 +1,5 @@
 import type { Delegation, Message, SubagentNode, TaskResult, ThreadTask } from "../types";
+import { phaseFolder, sessionPhase } from "./session-phase";
 
 // How a task card presents an execution task (ADR-0006 D4). Task State says whether the task was
 // proposed or started; the child's run status comes from SubagentTree. A run that ended "completed"
@@ -37,6 +38,20 @@ export function taskPhase(task: ThreadTask, node: SubagentNode | undefined): Tas
     case "completed": return "finished";
     default: return "unknown";
   }
+}
+
+/**
+ * The order of a thread's task cards (module-2-agents DESIGN §6): newest first, except that the tasks
+ * whose child needs you (stopped at a gate, failed, interrupted; DESIGN §2) come before all the others,
+ * so one stuck task is not buried under the ones still running.
+ */
+export function tasksInOrder(tasks: readonly ThreadTask[], nodes: SubagentNode[]): ThreadTask[] {
+  const needsYou = (task: ThreadTask) => {
+    const node = task.sessionId ? findNode(nodes, task.sessionId) : undefined;
+    return node !== undefined && phaseFolder(sessionPhase(node.status, node.active)) === "attention";
+  };
+  const newestFirst = [...tasks].reverse();
+  return [...newestFirst.filter(needsYou), ...newestFirst.filter((task) => !needsYou(task))];
 }
 
 // The nodes of a subtree this process runs, and those that run in another process, which

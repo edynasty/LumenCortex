@@ -6,7 +6,7 @@
  */
 import type { ReactNode } from "react";
 import type { SessionRowView } from "./session-row-view";
-import { StatusMark } from "./SessionsList";
+import { PhaseMark } from "./PhaseMark";
 import "./brief-row.css";
 
 /** What the row says after the status: the parent of a child that needs you, then where it stands; a running one says where it runs. */
@@ -40,7 +40,7 @@ export function SessionBriefRow({ row, onOpen, detail = briefDetail(row), alert,
         title={row.title}
         onClick={() => onOpen(row.id)}
       >
-        <span className="brief-row-glyph"><StatusMark row={row} /></span>
+        <span className="brief-row-glyph"><PhaseMark phase={row.phase} /></span>
         <span className="brief-row-title">{row.title}</span>
         {/* Not nested in a wrapper: the situation's box must be able to give its room to the title. */}
         <span className={`brief-row-status ${row.hint}`}>{row.status}</span>

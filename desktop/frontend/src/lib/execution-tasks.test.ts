@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message, SubagentNode, TaskResult, ThreadTask } from "../types";
-import { latestTaskResults, runningNodes, taskPhase, taskResultOf, verification } from "./execution-tasks";
+import { latestTaskResults, runningNodes, taskPhase, taskResultOf, tasksInOrder, verification } from "./execution-tasks";
 
 const header = "[runtime] An execution task of this thread reached a terminal state. This reports its recorded state; it is not a user message.";
 
@@ -56,6 +56,35 @@ describe("runningNodes", () => {
     const { here, elsewhere } = runningNodes(tree);
     expect(here.map((n) => n.sessionId)).toEqual(["a"]);
     expect(elsewhere.map((n) => n.sessionId)).toEqual(["a1"]);
+  });
+});
+
+describe("tasksInOrder", () => {
+  const task = (id: string, sessionId?: string): ThreadTask =>
+    sessionId ? { id, objective: id, state: "started", sessionId } : { id, objective: id, state: "proposed" };
+
+  it("puts the tasks whose child needs you first, each group newest first", () => {
+    // Task State lists oldest first.
+    const tasks = [task("gate-old", "g1"), task("done", "d"), task("failed", "f"), task("running", "r"), task("idea"), task("gate-new", "g2")];
+    const nodes = [
+      node({ sessionId: "g1", status: "waiting_gate" }),
+      node({ sessionId: "d", status: "completed" }),
+      // A child nested under another child is found too.
+      node({ sessionId: "r", active: true, children: [node({ sessionId: "f", status: "failed" })] }),
+      node({ sessionId: "g2", status: "waiting_gate" }),
+    ];
+    expect(tasksInOrder(tasks, nodes).map((t) => t.id)).toEqual(["gate-new", "failed", "gate-old", "idea", "running", "done"]);
+  });
+
+  it("files an interrupted child as needing you, and a run this process holds as not, whatever Core stored", () => {
+    const tasks = [task("stopped", "s"), task("live", "l")];
+    const nodes = [node({ sessionId: "s", status: "interrupted" }), node({ sessionId: "l", status: "waiting_gate", active: true })];
+    expect(tasksInOrder(tasks, nodes).map((t) => t.id)).toEqual(["stopped", "live"]);
+  });
+
+  it("keeps newest first when nothing needs you, and a task whose child is not in the tree stays in place", () => {
+    const tasks = [task("a", "a"), task("b", "missing"), task("c", "c")];
+    expect(tasksInOrder(tasks, [node({ sessionId: "a", status: "completed" }), node({ sessionId: "c", active: true })]).map((t) => t.id)).toEqual(["c", "b", "a"]);
   });
 });
 

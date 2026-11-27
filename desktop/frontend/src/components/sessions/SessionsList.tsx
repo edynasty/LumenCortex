@@ -1,11 +1,10 @@
 /* All Sessions as a list (module-2-agents DESIGN §3.4): one 36px row per session, whole row opens it. */
 import type { KeyboardEvent } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { PHASE_GLYPH } from "../../lib/session-phase";
 import { Icon } from "../primitives/Icon";
-import { LumenIndicator } from "../primitives/LumenIndicator";
 import type { SessionsSort } from "./sessions-model";
 import type { SessionRowView } from "./session-row-view";
+import { PhaseMark } from "./PhaseMark";
 import { menuBelow, menuTriggers } from "./useSessionMenu";
 
 type At = { x: number; y: number };
@@ -31,12 +30,6 @@ export function moveRowFocus(event: KeyboardEvent<HTMLElement>, selector: string
   event.preventDefault();
   const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : at + (event.key === "ArrowDown" ? 1 : -1);
   items[Math.max(0, Math.min(items.length - 1, next))]?.focus();
-}
-
-export function StatusMark({ row }: { row: SessionRowView }) {
-  if (row.phase === "running") return <LumenIndicator size={14} />;
-  const glyph = PHASE_GLYPH[row.phase];
-  return <Icon name={glyph.icon} size={14} className={`status-glyph ${glyph.tone}`} />;
 }
 
 export function SessionsList({ rows, sort, labels, menuId, onOpen, onMenu, onSort }: Props) {
@@ -73,7 +66,7 @@ export function SessionsList({ rows, sort, labels, menuId, onOpen, onMenu, onSor
               {...menuTriggers((at) => onMenu(row, at))}
             >
               <span className="sessions-cell-status">
-                <StatusMark row={row} />
+                <PhaseMark phase={row.phase} />
                 <span className={`sessions-status ${row.hint}`}>{row.status}</span>
               </span>
               <span className="sessions-cell-title">

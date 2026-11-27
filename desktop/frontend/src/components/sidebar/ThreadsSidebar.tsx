@@ -94,7 +94,6 @@ export function ThreadsSidebar({
                 active={thread.active}
                 selected={thread.session.id === selectedSessionId}
                 statusLabel={thread.statusLabel}
-                attentionTone={thread.attentionTone}
                 parent={thread.parent}
                 time={formatRelative(thread.session.updatedAt, now, locale)}
                 menuLabel={labels.threadMenu}

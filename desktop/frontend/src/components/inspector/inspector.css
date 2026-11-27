@@ -325,10 +325,8 @@ button.inspector-subject-title + .icon-btn { margin-left: auto; }
   transition: background var(--dur-fast) var(--ease-standard);
 }
 .subagent-tree-node > button:hover { background: var(--state-hover); color: var(--fg); }
-.subagent-state { display: grid; place-items: center; color: var(--fg-3); }
-.subagent-state.active { color: var(--accent-fg); }
-.subagent-state.completed { color: var(--ok); }
-.subagent-state.interrupted { color: var(--warn); }
+/* The glyph and the status word take their tone from DESIGN §2 (PhaseMark, PHASE_HINT); quiet stays the line's grey. */
+.subagent-state { display: grid; place-items: center; }
 .subagent-tree-copy { min-width: 0; display: grid; gap: 2px; }
 .subagent-tree-copy strong { overflow: hidden; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--fg); text-overflow: ellipsis; white-space: nowrap; }
 .subagent-tree-copy small { overflow: hidden; color: var(--fg-3); font-size: var(--text-2xs); text-overflow: ellipsis; white-space: nowrap; }

@@ -1,8 +1,8 @@
 /* Thread row: title + time on line one, durable status + where it runs on line two. */
 import type { Session, SessionRuntime } from "../../types";
-import { LumenIndicator } from "../primitives/LumenIndicator";
+import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
 import { Icon } from "../primitives/Icon";
-import { PHASE_GLYPH, sessionPhase } from "../../lib/session-phase";
+import { PhaseMark } from "../sessions/PhaseMark";
 import { menuBelow, menuTriggers } from "../sessions/useSessionMenu";
 
 type Props = {
@@ -12,7 +12,6 @@ type Props = {
   active: boolean;
   selected: boolean;
   statusLabel: string;
-  attentionTone?: "warning" | "danger";
   /** "In <parent>" for a child session listed because it needs you. */
   parent?: string;
   /** Relative update time, formatted by the caller for the current locale. */
@@ -32,7 +31,6 @@ export function ThreadRow({
   active,
   selected,
   statusLabel,
-  attentionTone,
   parent,
   time,
   menuLabel,
@@ -40,8 +38,7 @@ export function ThreadRow({
   onSelect,
   onMenu,
 }: Props) {
-  const glyph = PHASE_GLYPH[sessionPhase(session.status, active)];
-  const statusTone = active ? "hint-running" : attentionTone === "warning" ? "hint-gate" : attentionTone === "danger" ? "hint-failed" : "is-quiet";
+  const phase = sessionPhase(session.status, active);
 
   return (
     <div className={`thread-row-wrap ${menuOpen ? "is-menu-open" : ""}`}>
@@ -56,12 +53,12 @@ export function ThreadRow({
         {...menuTriggers(onMenu)}
       >
         <span className="thread-row-glyph">
-          {active ? <LumenIndicator size={14} /> : <Icon name={glyph.icon} size={14} className={`status-glyph ${glyph.tone}`} />}
+          <PhaseMark phase={phase} />
         </span>
         <span className="thread-row-title">{title}</span>
         <span className="thread-row-time">{time}</span>
         <span className="thread-row-meta">
-          <span className={`thread-row-status ${statusTone}`}>{statusLabel}</span>
+          <span className={`thread-row-status ${PHASE_HINT[phase]}`}>{statusLabel}</span>
           {parent && <span className="thread-row-parent">{parent}</span>}
           {runtime.kind === "worktree" && (
             <span className="thread-row-runtime"><Icon name="worktree" size={11} /><span>{runtime.branch || runtime.path}</span></span>

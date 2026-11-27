@@ -1,26 +1,20 @@
+import { phaseLabel, type SessionStatusLabels } from "../../app/presentation-model";
+import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
 import type { SubagentNode } from "../../types";
-import { Icon } from "../primitives/Icon";
+import { PhaseMark } from "../sessions/PhaseMark";
 import { InspectorSection } from "./Section";
+
+type Labels = SessionStatusLabels & {
+  title: string;
+  empty: string;
+  imported: string;
+};
 
 type Props = {
   nodes: SubagentNode[];
-  labels: {
-    title: string;
-    empty: string;
-    active: string;
-    completed: string;
-    interrupted: string;
-    imported: string;
-  };
+  labels: Labels;
   onOpenSession: (sessionId: string) => void;
 };
-
-function statusLabel(node: SubagentNode, labels: Props["labels"]) {
-  if (node.active) return labels.active;
-  if (node.status === "completed") return labels.completed;
-  if (node.status === "interrupted") return labels.interrupted;
-  return node.status;
-}
 
 function TreeNode({
   node,
@@ -30,18 +24,25 @@ function TreeNode({
 }: {
   node: SubagentNode;
   depth: number;
-  labels: Props["labels"];
+  labels: Labels;
   onOpenSession: (sessionId: string) => void;
 }) {
+  // A child's status in the words, glyph and tone of the sidebar and All Sessions (module-2-agents DESIGN §2).
+  const phase = sessionPhase(node.status, node.active);
+  const branch = node.runtime.branch;
   return (
     <div className="subagent-tree-node" style={{ "--subagent-depth": depth } as React.CSSProperties}>
       <button type="button" onClick={() => onOpenSession(node.sessionId)}>
-        <span className={"subagent-state " + (node.active ? "active" : node.status)}>
-          <Icon name={node.active ? "review" : node.status === "completed" ? "done" : "subagent"} size={13} />
+        <span className="subagent-state">
+          <PhaseMark phase={phase} size={13} />
         </span>
         <span className="subagent-tree-copy">
           <strong>{node.goal}</strong>
-          <small>{[node.mode === "imported" ? labels.imported : "", statusLabel(node, labels), node.runtime.branch || ""].filter(Boolean).join(" · ")}</small>
+          <small>
+            {node.mode === "imported" && `${labels.imported} · `}
+            <span className={`subagent-status ${PHASE_HINT[phase]}`}>{phaseLabel(labels, phase, node.status)}</span>
+            {branch && ` · ${branch}`}
+          </small>
         </span>
       </button>
       {(node.children || []).map((child) => (

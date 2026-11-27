@@ -8,7 +8,7 @@ import type { PhaseFolder } from "../../lib/session-phase";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import type { SessionRowView } from "./session-row-view";
-import { StatusMark } from "./SessionsList";
+import { PhaseMark } from "./PhaseMark";
 import { menuBelow, menuTriggers } from "./useSessionMenu";
 
 /** Cards a column draws before "Show more": a column of hundreds stays cheap to lay out. */
@@ -67,7 +67,7 @@ function Card({ row, labels, menuId, onOpen, onMenu }: CardProps & { row: Sessio
         {...menuTriggers((at) => onMenu(row, at))}
       >
         <span className="sessions-card-top">
-          <StatusMark row={row} />
+          <PhaseMark phase={row.phase} />
           <span className={`sessions-status ${row.hint}`}>{row.status}</span>
           <span className="sessions-card-time">{row.time}</span>
         </span>

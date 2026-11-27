@@ -1,7 +1,7 @@
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { formatRelative } from "../../lib/relative-time";
 import { sessionRuntime } from "../../lib/session-runtime";
-import type { SessionPhase } from "../../lib/session-phase";
+import { PHASE_HINT, type SessionPhase } from "../../lib/session-phase";
 import { phaseLabel } from "../../app/presentation-model";
 import type { Session } from "../../types";
 import { situation, type SessionEntry } from "./sessions-model";
@@ -25,13 +25,6 @@ export type SessionRowView = {
   time: string;
 };
 
-const HINTS: Partial<Record<SessionPhase, string>> = {
-  running: "hint-running",
-  gate: "hint-gate",
-  failed: "hint-failed",
-  interrupted: "hint-failed",
-};
-
 type Context = {
   workspace: string;
   labels: AppCopy;
@@ -52,7 +45,7 @@ export function sessionRowView(entry: SessionEntry, context: Context): SessionRo
     title: entry.title,
     phase: entry.phase,
     status: phaseLabel(labels, entry.phase, session.status),
-    hint: HINTS[entry.phase] ?? "is-quiet",
+    hint: PHASE_HINT[entry.phase],
     situation: situation(entry, labels),
     parent: parentTitle ? labels.sessionsInParent(parentTitle) : "",
     children: entry.children > 0 ? labels.sessionsChildren(entry.children) : "",

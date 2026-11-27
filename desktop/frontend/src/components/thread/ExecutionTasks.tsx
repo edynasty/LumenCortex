@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import type { TaskNotice } from "../../app/hooks/useThreadTasks";
-import { findNode, runningNodes, taskPhase, verification, type TaskPhase, type Verification } from "../../lib/execution-tasks";
+import { findNode, runningNodes, taskPhase, tasksInOrder, verification, type TaskPhase, type Verification } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { sessionPhase } from "../../lib/session-phase";
 import type { SubagentNode, TaskResult, ThreadTask } from "../../types";
-import { LumenIndicator } from "../primitives/LumenIndicator";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
-import type { IconName } from "../primitives/icons";
+import { PhaseMark } from "../sessions/PhaseMark";
 
 export type ExecutionTaskLabels = Pick<
   AppCopy,
@@ -58,28 +58,19 @@ type Props = {
   onOpen: (sessionId: string) => void;
 };
 
-const phaseIcon: Record<TaskPhase, IconName> = {
-  proposed: "idle",
-  starting: "task",
-  running: "task",
-  running_elsewhere: "task",
-  waiting_gate: "gate",
-  interrupted: "interrupted",
-  failed: "failed",
-  finished: "review",
-  unknown: "failed",
-};
-
-/** The tone of the run state chip; unknown states stay quiet. */
+/**
+ * The tone of the run state's word, DESIGN §2's for the child's phase: a finished run and a child not yet
+ * running stay neutral, as "Turn ended" and "Not started" do everywhere else.
+ */
 const phaseTone: Record<TaskPhase, string> = {
   proposed: "",
-  starting: "tone-running",
+  starting: "",
   running: "tone-running",
-  running_elsewhere: "tone-info",
+  running_elsewhere: "",
   waiting_gate: "tone-waiting_gate",
   interrupted: "tone-failed",
   failed: "tone-failed",
-  finished: "tone-completed",
+  finished: "",
   unknown: "",
 };
 
@@ -166,10 +157,11 @@ function TaskCard({
     <li className={`block task-block phase-${phase}`}>
       <header className="block-head">
         <span className="block-icon">
-          {phase === "starting" || phase === "running" ? (
-            <LumenIndicator size={16} />
+          {/* A proposal has no child yet; a started task shows its child's mark as the sidebar does. */}
+          {phase === "proposed" ? (
+            <Icon name="idle" size={16} />
           ) : (
-            <Icon name={phaseIcon[phase]} size={16} />
+            <PhaseMark phase={node ? sessionPhase(node.status, node.active) : "unknown"} size={16} />
           )}
         </span>
         <span className="block-kicker">{phase === "proposed" ? labels.proposalKicker : labels.taskKicker}</span>
@@ -252,7 +244,7 @@ export function ExecutionTasks({
   onOpen,
 }: Props) {
   if (tasks.length === 0) return null;
-  const ordered = [...tasks].reverse();
+  const ordered = tasksInOrder(tasks, nodes);
   const executionNodes = nodes.filter((node) => node.kind === "execution");
   const { here } = runningNodes(executionNodes);
   const parentId = executionNodes[0]?.parentSessionId;

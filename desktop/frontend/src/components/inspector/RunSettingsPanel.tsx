@@ -28,9 +28,14 @@ export type RunSettingsLabels = Pick<
   | "maxSteps"
   | "subagents"
   | "noSubagents"
-  | "subagentActive"
-  | "subagentCompleted"
-  | "subagentInterrupted"
+  | "active"
+  | "created"
+  | "completed"
+  | "interrupted"
+  | "waiting"
+  | "runningElsewhere"
+  | "unknown"
+  | "failed"
   | "subagentImported"
   | "terminal"
   | "shellCommand"
@@ -230,9 +235,14 @@ export function RunSettingsPanel({
           labels={{
             title: labels.subagents,
             empty: labels.noSubagents,
-            active: labels.subagentActive,
-            completed: labels.subagentCompleted,
-            interrupted: labels.subagentInterrupted,
+            active: labels.active,
+            created: labels.created,
+            completed: labels.completed,
+            interrupted: labels.interrupted,
+            waiting: labels.waiting,
+            runningElsewhere: labels.runningElsewhere,
+            unknown: labels.unknown,
+            failed: labels.failed,
             imported: labels.subagentImported,
           }}
           onOpenSession={onOpenSubagent}

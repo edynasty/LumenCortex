@@ -24,15 +24,13 @@
 }
 .task-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px; color: var(--fg-3); font-size: var(--text-xs); }
 .task-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The thread's status: the phase's glyph and word in their DESIGN §2 tones (PhaseMark, PHASE_HINT) on a
+   neutral chip, so it reads the same as the sidebar row and the All Sessions list beside it. */
 .status-pill {
-  padding: 2px 8px; border: none; border-radius: var(--r-pill);
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  padding: 2px 8px 2px 6px; border: none; border-radius: var(--r-pill);
   background: var(--surface-sunken); color: var(--fg-2); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
 }
-.status-pill.running, .status-pill.active { background: var(--accent-soft); color: var(--accent-fg); }
-.status-pill.interrupted { background: var(--bad-soft); color: var(--bad); }
-.status-pill.failed { background: var(--bad-soft); color: var(--bad); }
-.status-pill.waiting_gate { background: var(--warn-soft); color: var(--warn); }
-.status-pill.completed, .status-pill.created { color: var(--fg-3); }
 
 /* —— Messages —— */
 .msg-user, .msg-assistant { display: flex; flex-direction: column; gap: 12px; animation: rise-in var(--dur-base) var(--ease-out); }

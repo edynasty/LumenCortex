@@ -3,7 +3,6 @@ import type { FormEvent, ReactNode, Ref } from "react";
 import type { AgentEffort, AgentPolicy, Message, Session, SessionRuntime, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
-import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import type { SettingsPane } from "../settings/SettingsView";
 import { EmptyState } from "../primitives/EmptyState";
 import { LoadingState } from "../primitives/LoadingState";
@@ -12,6 +11,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { MessageItem } from "./MessageItem";
 import { useSettledThrough } from "./drawn-messages";
 import type { RememberLabels, RememberNote } from "./RememberAction";
+import { ThreadIntro, type ThreadResolution } from "./ThreadIntro";
 import { ThreadOutcome } from "./ThreadOutcome";
 import { ThreadProgress } from "./ThreadProgress";
 import { ThreadComposer } from "./ThreadComposer";
@@ -45,9 +45,7 @@ type Props = {
   onRemoveContextPath: (path: string) => void;
   contextPaths: string[];
   notice?: ReactNode;
-  // The thread's resolution from Task State (ADR-0006 D2), independent of the run status: a turn that
-  // ended is not a done objective. Absent until Core's view is read.
-  resolution?: { label: string; tone: "open" | "review" | "done" | "dropped"; title: string };
+  resolution?: ThreadResolution;
   // The execution task cards (C3) and the delegation control in the composer.
   tasks?: ReactNode;
   delegationControl?: ReactNode;
@@ -208,26 +206,15 @@ export function ThreadWorkspace({
         }}
       >
         <div className="ledger">
-          <section className="task-intro">
-            <div className="task-intro-copy">
-              <h1>{session.goal}</h1>
-              <div className="task-meta">
-                <span className={`status-pill ${running ? "running" : session.status}`}>{statusLabel}</span>
-                {resolution && (
-                  <span className={`resolution-pill view-${resolution.tone}`} title={resolution.title}>{resolution.label}</span>
-                )}
-                {statusDetail && <span>{statusDetail}</span>}
-                {session.provider && <span>{session.provider}</span>}
-                {session.model && <span>{session.model}</span>}
-                <RuntimeIdentity
-                  runtime={runtime}
-                  localLabel={labels.localRuntime}
-                  worktreeLabel={labels.worktreeRuntime}
-                  compact
-                />
-              </div>
-            </div>
-          </section>
+          <ThreadIntro
+            session={session}
+            runtime={runtime}
+            running={running}
+            statusLabel={statusLabel}
+            statusDetail={statusDetail}
+            resolution={resolution}
+            labels={labels}
+          />
 
           {notice}
 
