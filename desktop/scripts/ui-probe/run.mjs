@@ -283,7 +283,7 @@ async function runNative(requests) {
 }
 
 function directives(text) {
-  const out = { screenshot: null, timeout: 15000, reload: false, restart: false };
+  const out = { screenshot: null, timeout: 15000, reload: false, restart: false, shown: false };
   for (const line of text.split("\n")) {
     const m = line.match(/^\/\/\s*@(\w+)\s*(.*)$/);
     if (!m) continue;
@@ -291,6 +291,10 @@ function directives(text) {
     if (m[1] === "timeout") out.timeout = Number(m[2]);
     if (m[1] === "reload") out.reload = true;
     if (m[1] === "restart") out.restart = true;
+    // The window sits wholly on screen (still not activated) while the step runs: WebKit's tiled
+    // layers may paint only what is in view, so a frame-time measurement on the parked sliver could
+    // leave most of the page's painting out.
+    if (m[1] === "shown") out.shown = true;
   }
   return out;
 }
@@ -375,7 +379,13 @@ async function main() {
     const entry = { id, ok: false, durationMs: 0, value: null, screenshot: null };
     try {
       assertAppRunning(`before ${id}`);
-      const answer = await runScript(body, dir.timeout);
+      if (dir.shown) await placeWindow("shown");
+      let answer;
+      try {
+        answer = await runScript(body, dir.timeout);
+      } finally {
+        if (dir.shown) await placeWindow("parked");
+      }
       entry.durationMs = Date.now() - t0;
       if (!answer.ok) throw new Error(answer.error);
       entry.value = answer.value;
