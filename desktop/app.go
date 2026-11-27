@@ -30,6 +30,11 @@ type App struct {
 	// run supervisor exist only inside a running app.
 	activeRuns func() int
 	askToQuit  func(activeRuns int) bool
+
+	// emitHubEvent delivers one Hub notice to the page, emitRuntimeEvent one runtime event. They are
+	// fields because Wails' EventsEmit needs the lifecycle context, which a test does not have.
+	emitHubEvent     func(ctx context.Context, notice backend.HubEventNotice)
+	emitRuntimeEvent func(ctx context.Context, event backend.Event)
 }
 
 func NewApp() *App {
@@ -37,6 +42,12 @@ func NewApp() *App {
 	app.terminals = newTerminalManager(app.emitTerminal)
 	app.activeRuns = app.countActiveRuns
 	app.askToQuit = app.confirmQuit
+	app.emitHubEvent = func(ctx context.Context, notice backend.HubEventNotice) {
+		wailsruntime.EventsEmit(ctx, hubEventName, notice)
+	}
+	app.emitRuntimeEvent = func(ctx context.Context, event backend.Event) {
+		wailsruntime.EventsEmit(ctx, "runtime:event", event)
+	}
 	return app
 }
 
@@ -75,12 +86,13 @@ func (a *App) startEventForwarder() {
 	a.eventMu.Unlock()
 
 	ctx := a.ctx
+	emit := a.emitRuntimeEvent
 	go func() {
 		for event := range events {
 			if ctx == nil {
 				continue
 			}
-			wailsruntime.EventsEmit(ctx, "runtime:event", event)
+			emit(ctx, event)
 		}
 	}()
 }
@@ -104,6 +116,10 @@ func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 	if err != nil {
 		return backend.WorkspaceState{}, err
 	}
+	// The Hub stream was subscribed on the engine this open replaced, so it is stopped here instead of
+	// being left to end whenever that engine's channel closes (HB-06): until it ended, the panel took
+	// deliveries from a workspace that was no longer open and could not tell why they stopped.
+	a.stopHubStream()
 	// A shell started in the old project must not outlive the switch: its cwd no longer belongs
 	// to the workspace the inspector shows.
 	if state.Workspace != previous && a.terminals != nil {

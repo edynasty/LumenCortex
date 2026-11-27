@@ -55,6 +55,10 @@ func isolatedApp(t *testing.T, catalog string, env map[string]string) *App {
 	}
 	app := NewApp()
 	app.ctx = context.Background()
+	// Wails' EventsEmit needs the lifecycle context, which a test does not have: events are recorded
+	// instead of emitted.
+	app.emitHubEvent = func(context.Context, backend.HubEventNotice) {}
+	app.emitRuntimeEvent = func(context.Context, backend.Event) {}
 	t.Cleanup(func() { _ = app.backend.Close() })
 	if _, err := app.backend.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -221,5 +225,94 @@ func TestKernelConsoleCellStopsAtShutdown(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatalf("the cell was still running %s after shutdown", time.Since(stopped).Round(time.Second))
+	}
+}
+
+// hubStreamRunning reports whether the window still holds a Hub stream.
+func hubStreamRunning(app *App) bool {
+	app.hubMu.Lock()
+	defer app.hubMu.Unlock()
+	return app.stopHubEvents != nil
+}
+
+// TestProjectSwitchStopsTheHubStream pins HB-06: opening a workspace replaces the engine the Hub
+// stream was subscribed on, so the window must stop that stream itself. Left to the old engine's
+// channel closing, the panel kept a subscription whose deliveries belonged to a workspace that was
+// already closed.
+func TestProjectSwitchStopsTheHubStream(t *testing.T) {
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+	session, err := app.CreateSession("a Hub stream across a project switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := app.StartHubEvents(session.ID, 0)
+	if err != nil || !started {
+		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
+	}
+	if !hubStreamRunning(app) {
+		t.Fatal("a started stream is not installed on the window")
+	}
+	if _, err := app.OpenWorkspace(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if hubStreamRunning(app) {
+		t.Fatal("the previous project's Hub stream outlived the switch")
+	}
+	// The same project reopened replaces the engine as well: the stream must not survive that either.
+	moved, err := app.CreateSession("a Hub stream in the new project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started, err := app.StartHubEvents(moved.ID, 0); err != nil || !started {
+		t.Fatalf("the stream did not restart: started=%v err=%v", started, err)
+	}
+	if _, err := app.OpenWorkspace(app.backend.WorkspacePath()); err != nil {
+		t.Fatal(err)
+	}
+	if hubStreamRunning(app) {
+		t.Fatal("a stream subscribed on the replaced engine survived a reopen")
+	}
+}
+
+// TestHubStreamWithoutAWindowContextIsRefused pins HB-07: a notice that cannot reach the page must not
+// vanish silently. Before the window's context exists (or once it is closed) StartHubEvents refuses, so
+// the panel reads the view instead of believing it is live; and a notice that arrives after the context
+// closes stops the stream, which the page reports as an end.
+func TestHubStreamWithoutAWindowContextIsRefused(t *testing.T) {
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+	session, err := app.CreateSession("a Hub stream without a window")
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := app.ctx
+	app.ctx = nil
+	if started, err := app.StartHubEvents(session.ID, 0); err == nil || started {
+		t.Fatalf("a stream started with no window context: started=%v err=%v", started, err)
+	}
+	closed, cancel := context.WithCancel(context.Background())
+	cancel()
+	app.ctx = closed
+	if started, err := app.StartHubEvents(session.ID, 0); err == nil || started {
+		t.Fatalf("a stream started on a closed window: started=%v err=%v", started, err)
+	}
+
+	// A live stream delivers, and one whose window closes ends rather than dropping the notice.
+	var delivered []backend.HubEventNotice
+	app.emitHubEvent = func(_ context.Context, notice backend.HubEventNotice) { delivered = append(delivered, notice) }
+	app.ctx = window
+	if started, err := app.StartHubEvents(session.ID, 0); err != nil || !started {
+		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
+	}
+	app.emitHubNotice(backend.HubEventNotice{SessionID: session.ID, Cursor: 7})
+	if len(delivered) != 1 || delivered[0].Cursor != 7 {
+		t.Fatalf("a deliverable notice did not reach the page: %+v", delivered)
+	}
+	app.ctx = closed
+	app.emitHubNotice(backend.HubEventNotice{SessionID: session.ID, Closed: true})
+	if hubStreamRunning(app) {
+		t.Fatal("a notice that could not be delivered left the stream running")
+	}
+	if len(delivered) != 1 {
+		t.Fatalf("a notice was emitted into a closed window: %+v", delivered)
 	}
 }

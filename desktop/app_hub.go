@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // hubEventName is the Wails event the Hub stream is forwarded on. It is separate from runtime:event
@@ -50,23 +50,40 @@ func (a *App) ControlHub(command backend.HubCommand) (backend.HubCommandOutcome,
 func (a *App) StartHubEvents(sessionID string, after float64) (bool, error) {
 	ctx := a.ctx
 	if ctx == nil {
-		ctx = context.Background()
+		// Without the Wails context no notice can reach the page, and a stream that dropped them
+		// would leave the panel claiming to be live over a stale view (HB-07).
+		return false, errNoWindowContext
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	cursor := uint64(0)
 	if after > 0 {
 		cursor = uint64(after)
 	}
-	notify := func(notice backend.HubEventNotice) {
-		if ctx := a.ctx; ctx != nil {
-			wailsruntime.EventsEmit(ctx, hubEventName, notice)
-		}
-	}
-	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, cursor, 0, notify)
+	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, cursor, 0, a.emitHubNotice)
 	if err != nil {
 		return false, err
 	}
 	a.setHubStream(stop)
 	return true, nil
+}
+
+// errNoWindowContext is returned when a Hub stream is asked for before Wails' startup context exists.
+var errNoWindowContext = errors.New("the window is not ready for a Hub event stream")
+
+// emitHubNotice delivers one Hub notice to the page. A notice it cannot deliver never disappears
+// silently (HB-07): the stream is stopped instead, so the page sees it end and falls back to reading
+// the view, whose cursor Core repairs from durable history. That is the only case left after
+// StartHubEvents refused a missing context: the window is closing, and a stream that kept running
+// would emit into nothing.
+func (a *App) emitHubNotice(notice backend.HubEventNotice) {
+	ctx := a.ctx
+	if ctx == nil || ctx.Err() != nil {
+		a.stopHubStream()
+		return
+	}
+	a.emitHubEvent(ctx, notice)
 }
 
 func (a *App) StopHubEvents() {
