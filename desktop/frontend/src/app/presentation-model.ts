@@ -126,7 +126,7 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     roleTool: labels.messageRoleTool,
     roleSystem: labels.messageRoleSystem,
     approvalTitle: labels.approvalTitle,
-    approve: labels.approve,
+    gateApproveContinue: labels.gateApproveContinue,
     loadEarlier: labels.loadEarlier,
     backToLatest: labels.backToLatest,
     historyWindow: labels.historyWindow,

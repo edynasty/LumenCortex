@@ -63,7 +63,7 @@ type Props = {
     start: string;
     roleUser: string; roleAssistant: string;
     roleTool: string; roleSystem: string;
-    approvalTitle: string; approve: string;
+    approvalTitle: string; gateApproveContinue: string;
     loadEarlier: string; backToLatest: string; historyWindow: string;
     localRuntime: string; worktreeRuntime: string;
     plan: string;
@@ -283,7 +283,7 @@ export function ThreadWorkspace({
             <ApprovalCard
               summary={workflowSummary}
               busy={busy}
-              approveLabel={labels.approve}
+              approveLabel={labels.gateApproveContinue}
               titleLabel={labels.approvalTitle}
               onApprove={onApproveGate}
             />

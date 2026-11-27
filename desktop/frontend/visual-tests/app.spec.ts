@@ -832,12 +832,12 @@ test.describe("Core-backed interactions", () => {
     await expect(tasks.locator(".task-block.phase-interrupted")).toHaveCount(1);
   });
 
-  test("a human gate offers Approve and the card leaves once Core clears the gate", async ({ page }) => {
+  test("a human gate offers Approve and continue, and the card leaves once Core clears the gate", async ({ page }) => {
     await open(page, "", 1180);
     await openThread(page, "Session tags migration");
     const gate = page.getByRole("region", { name: "Approval required" });
     await expect(gate.getByRole("heading", { name: "Apply migration 0007_session_tags" })).toBeVisible();
-    await gate.getByRole("button", { name: "Approve" }).click();
+    await gate.getByRole("button", { name: "Approve and continue" }).click();
     await expect(gate).toHaveCount(0);
   });
 
