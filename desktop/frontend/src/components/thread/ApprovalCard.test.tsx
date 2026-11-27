@@ -1,0 +1,46 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { WorkflowGateSummary, WorkflowSummary } from "../../types";
+import { ApprovalCard } from "./ApprovalCard";
+
+const labels = { approve: "Approve", continue: "Approve and continue" };
+
+function summary(gates: Pick<WorkflowGateSummary, "id" | "title">[]): WorkflowSummary {
+  return {
+    id: "wf",
+    title: "Workflow",
+    currentAction: "apply",
+    currentTitle: "Apply",
+    terminal: false,
+    status: "waiting_gate",
+    canFinish: false,
+    facts: {},
+    pendingGates: gates.map((gate) => ({ ...gate, type: "human", description: "" })),
+  };
+}
+
+describe("ApprovalCard", () => {
+  it("says Approve and continue when approving the only human gate continues the run", () => {
+    render(<ApprovalCard summary={summary([{ id: "a", title: "Apply 0007" }])} busy={false} approveLabels={labels} titleLabel="Approval required" onApprove={vi.fn()} />);
+    expect(screen.getByRole("button", { name: labels.continue })).toBeInTheDocument();
+  });
+
+  // module-2-agents DESIGN §6, the inbox's rule (useGateApprovals' `more`): a second pending human gate
+  // keeps the run stopped, so approving the first one does not continue it.
+  it("says Approve on a gate that another human gate follows", () => {
+    render(
+      <ApprovalCard
+        summary={summary([
+          { id: "a", title: "Apply 0007" },
+          { id: "b", title: "Publish release notes" },
+        ])}
+        busy={false}
+        approveLabels={labels}
+        titleLabel="Approval required"
+        onApprove={vi.fn()}
+      />,
+    );
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual([labels.approve, labels.continue]);
+  });
+});

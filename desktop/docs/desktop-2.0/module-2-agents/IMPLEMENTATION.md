@@ -328,7 +328,7 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 | 标题 | `components/thread/ThreadIntro.tsx`（新，自 `ThreadWorkspace` 拆出）、`thread.css` | 标题与一行元信息；状态小标签是中性底色，里面是 `PhaseMark` 与状态词，原来按状态整块着色的 `status-pill` 变体删除。`ThreadWorkspace` 拆出后回到架构测试的 350 行以内 |
 | 任务卡片 | `components/thread/ExecutionTasks.tsx`、`tasks.css`、`lib/execution-tasks.ts` | 已启动的任务画子会话的 `PhaseMark`，提议画空心圆；`tasksInOrder`：子会话需要你（停在闸门、失败、中断）的任务在前，两组内新的在前；运行结束与尚未运行的子会话的词为中性 |
 | 子 Agent 树 | `components/inspector/SubagentTreePanel.tsx`、`RunSettingsPanel.tsx`、`inspector-types.ts`、`inspector.css` | `phaseLabel` + `PHASE_HINT` 取代只认三种状态的 `subagentActive / Completed / Interrupted`（`M2-L08`） |
-| 文案 | `lib/i18n/app-copy.ts`、`app/presentation-model.ts` | 任务卡片的闸门词与侧栏同为"等待确认 / Waiting for approval"；对话页闸门卡片用收件箱的 `gateApproveContinue`，`approve` 键删除；中文 `taskResolutionOpen`"进行中"改为"未结案" |
+| 文案 | `lib/i18n/app-copy.ts`、`app/presentation-model.ts` | 任务卡片的闸门词与侧栏同为"等待确认 / Waiting for approval"；对话页闸门卡片用收件箱的同一条规则与两个键（`gateApproveContinue`，其后还有人工闸门时 `gateApprove`），`approve` 键删除；中文 `taskResolutionOpen`"进行中"改为"未结案" |
 | Inspector 标题区 | `app-shell/shell.css`、`inspector/inspector.css`、`inspector/Inspector.tsx` | `M2-L09` |
 | 选择器 | `primitives/primitives.css` | `M2-L10` |
 | 原型 | `frontend/design-lab/session-status-screens.lab.ts`（新） | 截图见 [screenshots/README.md](screenshots/README.md)"会话页状态" |
@@ -342,7 +342,7 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 | 任务卡片右上沿用任务自己的词，只换色调 | 任务的状态（提议、运行中、运行结束 · 待审阅）与子会话的阶段不是一回事；"运行结束"不等于目标完成，所以不再用 `--ok` |
 | 运行结束、尚未运行的子会话为中性 | 与侧栏一致：安静的状态不着色，需要你的才着色 |
 | 需要你的任务排在最前 | 设计 §6；与侧栏的"需要你"组同一判定（`sessionPhase`），本进程持有的运行不算需要你，不论 Core 存的是什么 |
-| 闸门卡片与收件箱同一个文案键 | 两处调用同一个 `approveGateAndContinue`；一个动作一个名字，键共用后不会再分开 |
+| 闸门卡片与收件箱同一条规则、同一对键 | 两处调用同一个 `approveGateAndContinue`；本闸门是最后一个待确认的人工闸门时两处都说"确认并继续"，其后还有闸门时都说"确认"（确认不会让运行继续，`useGateApprovals` 的 `more`；独立审核 `M2A6-IR-F01`） |
 | 中文"未结案" | "进行中"已是侧栏运行组的名字；探针 `m2-a6/02` 的快照里标题读作"等待确认 · 进行中"，像是说会话在运行 |
 
 ### 11.3 测试结果
@@ -350,7 +350,7 @@ A2-5 新增的测试：`delivery-model.test.ts` 15 项（12 项实现自带，�
 | 检查 | 基线 | 结果 |
 |---|---|---|
 | `npx tsc --noEmit` | `b339da1` | 通过 |
-| Vitest | 同上 | 125 个文件、913 项通过。`2ea2d8a` 以来新增 7 项、删去 0 项：A2-6 的 `execution-tasks.test.ts` 3 项、`SubagentTreePanel.test.tsx` 2 项（共用词汇与色调、未知状态原样写出），A2-5 审核的 `delivery-model.test.ts` 2 项。A2-5 审核摘入前同一工作树全量 911 项通过 |
+| Vitest | 同上 | 125 个文件、913 项通过（A2-6 实现时）；独立审核加入 `ApprovalCard.test.tsx` 2 项后为 126 个文件、915 项。`2ea2d8a` 以来新增 7 项、删去 0 项：A2-6 的 `execution-tasks.test.ts` 3 项、`SubagentTreePanel.test.tsx` 2 项（共用词汇与色调、未知状态原样写出），A2-5 审核的 `delivery-model.test.ts` 2 项；独立审核再加 2 项（闸门卡片的按钮词，`M2A6-IR-F01`） |
 | Playwright（`visual-tests/`，Chromium） | 同上 | 全量 216 项通过（3.8 min）：A2-5 时的 214 项 + `inspector-pin.spec.ts`"a picker in the Run pane …"+ `app.spec.ts`"a thread row that has the keyboard focus …" |
 | `vite build` | 同上 | 通过 |
 | Go | — | 本切片没有改 Go；探针构建的自检通过 |

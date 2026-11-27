@@ -6,20 +6,21 @@ import { Markdown } from "./Markdown";
 type Props = {
   summary: WorkflowSummary;
   busy: boolean;
-  approveLabel: string;
+  /** The button's two words: only the last pending human gate continues the run (the inbox's rule). */
+  approveLabels: { approve: string; continue: string };
   titleLabel: string;
   onApprove: (gateId: string) => void;
 };
 
 // The approval gate (Lumen Glass gate block): a warn-tinted card that asks the reader for a
 // decision. One block per pending human gate; approving is the only writer Core offers here.
-export function ApprovalCard({ summary, busy, approveLabel, titleLabel, onApprove }: Props) {
+export function ApprovalCard({ summary, busy, approveLabels, titleLabel, onApprove }: Props) {
   const humanGates = (summary.pendingGates || []).filter((gate) => gate.type === "human");
   if (!humanGates.length) return null;
 
   return (
     <>
-      {humanGates.map((gate) => (
+      {humanGates.map((gate, index) => (
         <section className="block gate-block" key={gate.id} aria-live="polite" aria-label={titleLabel}>
           <header className="block-head">
             <Icon name="gate" size={16} className="block-icon" />
@@ -34,7 +35,10 @@ export function ApprovalCard({ summary, busy, approveLabel, titleLabel, onApprov
               disabled={busy}
               onClick={() => onApprove(gate.id)}
             >
-              {approveLabel}
+              {/* Approving a gate that another human gate follows leaves the run stopped at that one
+                  (useGateApprovals' `more`): the card says "Approve" there, and "Approve and continue"
+                  only where approving really continues. */}
+              {index === humanGates.length - 1 ? approveLabels.continue : approveLabels.approve}
             </Button>
           </footer>
         </section>

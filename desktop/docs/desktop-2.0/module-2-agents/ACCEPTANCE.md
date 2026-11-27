@@ -212,7 +212,7 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 | 要求 | 自动化 | 探针（打包应用，`m2-a6`） | 证据 |
 |---|---|---|---|
 | 标题的状态与侧栏行同一图标、同一词、同一色调 | PASS（`PhaseMark` 与 `PHASE_HINT` 是唯一实现；`session-phase.test.ts`"gives a tone only to the phases that need you"） | PASS：步骤 02 Core 状态 `waiting_gate`；标题与侧栏都是 `is-gate` 图标、"等待确认"、`hint-gate`、计算后的颜色 `rgb(242, 189, 92)` | `report.json` 步骤 02；快照 `02-gate-header` |
-| 闸门按钮与收件箱同一个动作名 | PASS（Playwright"a human gate offers Approve and continue …"） | PASS：步骤 02 按钮"确认并继续" | 同上 |
+| 闸门按钮与收件箱同一条规则、同一个动作 | PASS（Playwright"a human gate offers Approve and continue …"；`ApprovalCard.test.tsx` 两个待确认闸门时第一张卡片是"Approve"、最后一张"Approve and continue"） | PASS：步骤 02 只有一个闸门，按钮"确认并继续" | 同上 |
 | 任务状态的"未结束"词不与运行组同名 | — | PASS：步骤 02 标题的任务状态"未结案" | 同上 |
 | 子 Agent 树写共用词汇，不写 Core 的原始字符串（`M2-L08`） | PASS（`SubagentTreePanel.test.tsx` 5 项，含每种状态的词与色调） | 未在打包应用里构造子会话 | — |
 | 任务卡片：需要你的在前，图标与侧栏相同 | PASS（`execution-tasks.test.ts` 新增 3 项） | 未在打包应用里构造执行任务（需要模型提出委派） | 原型截图 `session-status-tasks-*` |
