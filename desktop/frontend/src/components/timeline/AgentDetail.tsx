@@ -156,7 +156,7 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
       </section>
 
       <details className="tl-section">
-        <summary className="section-label">{labels.hubHandoff}</summary>
+        <summary className="section-label"><Icon name="expand" size={12} className="tl-disclosure" />{labels.hubHandoff}</summary>
         <form className="tl-handoff" onSubmit={(event) => { event.preventDefault(); void handoff(); }}>
           <label>{labels.hubHandoffTarget}
             <select value={target} onChange={(event) => setTarget(event.target.value)}>
@@ -172,7 +172,7 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
       </details>
 
       <details className="tl-section">
-        <summary className="section-label">{labels.hubOutput}<span className="section-count">{output.length}</span></summary>
+        <summary className="section-label"><Icon name="expand" size={12} className="tl-disclosure" />{labels.hubOutput}<span className="section-count">{output.length}</span></summary>
         {output.length === 0 ? <p className="tl-hint">{labels.hubOutputEmpty}</p>
           : <pre className="tl-pre">{output.map((event) => String(event.data?.chunk ?? event.data?.text ?? "")).join("")}</pre>}
       </details>

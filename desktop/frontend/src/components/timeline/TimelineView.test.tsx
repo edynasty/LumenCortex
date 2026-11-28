@@ -202,6 +202,13 @@ describe("TimelineView: events", () => {
     expect(within(detail()).getByText(labels.tlContentBounded)).toBeInTheDocument();
   });
 
+  it("draws the disclosure of a folded section with the icon set, not a text glyph", async () => {
+    await timeline();
+    const summaries = [...detail().querySelectorAll("details > summary")];
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const summary of summaries) expect(summary.querySelector("svg")).not.toBeNull();
+  });
+
   it("filters the window to problems and writes the count with its denominator", async () => {
     const user = userEvent.setup();
     await timeline();

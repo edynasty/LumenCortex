@@ -129,8 +129,9 @@
 .tl-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tl-section .section-label { padding: 0; min-height: 20px; }
 details.tl-section > summary { cursor: pointer; list-style: none; }
-details.tl-section > summary::before { content: "›"; display: inline-block; width: 10px; color: var(--fg-3); transition: transform var(--dur-fast) var(--ease-standard); }
-details.tl-section[open] > summary::before { transform: rotate(90deg); }
+details.tl-section > summary::-webkit-details-marker { display: none; }
+.tl-disclosure { flex: none; color: var(--fg-3); transition: transform var(--dur-fast) var(--ease-standard); }
+details.tl-section[open] > summary > .tl-disclosure { transform: rotate(90deg); }
 .tl-pre { margin: 0; max-height: 60vh; overflow: auto; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-code); font-size: var(--text-3xs); line-height: var(--leading-read); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-2); }
 .tl-inline-form { display: flex; align-items: flex-end; gap: 6px; }
 .tl-inline-form textarea, .tl-handoff textarea, .tl-handoff input, .tl-handoff select, .tl-plan-row input {

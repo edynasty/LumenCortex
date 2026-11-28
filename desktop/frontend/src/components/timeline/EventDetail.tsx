@@ -107,7 +107,7 @@ export function EventDetail({ row, labels }: { row: TimelineRow; labels: AppCopy
         />
       )}
       <details className="tl-section">
-        <summary className="section-label">{labels.tlRawEvent}</summary>
+        <summary className="section-label"><Icon name="expand" size={12} className="tl-disclosure" />{labels.tlRawEvent}</summary>
         <pre className="tl-pre">{JSON.stringify(row.start ? [row.start, event] : event, null, 2)}</pre>
       </details>
     </div>
