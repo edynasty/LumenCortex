@@ -18,7 +18,7 @@ export function DebugVariables({ inspection, labels }: Props) {
   if (!view.scopes.length) return <p className="rd-empty">{readable && view.frozen ? labels.rdReading : labels.rdNotPaused}</p>;
   const live = readable && !view.frozen;
 
-  const children = (node: VariableNode | undefined, depth: number) => {
+  const children = (node: VariableNode | undefined, depth: number, reference: number) => {
     if (node === "loading") return <p className="rd-empty" style={{ paddingLeft: depth * DEPTH_INDENT + 18 }}>{labels.rdReading}</p>;
     if (!node) return null;
     if ("error" in node) return <p className="rd-empty is-error" style={{ paddingLeft: depth * DEPTH_INDENT + 18 }}>{node.error}</p>;
@@ -26,6 +26,11 @@ export function DebugVariables({ inspection, labels }: Props) {
       <>
         {node.items.map((item, index) => row(item, depth, index))}
         {node.truncated ? <p className="rd-empty" style={{ paddingLeft: depth * DEPTH_INDENT + 18 }}>{labels.rdTruncated}</p> : null}
+        {node.more ? (
+          <button type="button" className="rd-more" style={{ paddingLeft: depth * DEPTH_INDENT + 18 }} disabled={!live} onClick={() => inspection.moreVariables(reference)}>
+            {labels.rdMoreVariables}
+          </button>
+        ) : null}
       </>
     );
   };
@@ -49,7 +54,7 @@ export function DebugVariables({ inspection, labels }: Props) {
           <span className="rd-var-name">{variable.name}</span>
           <span className="rd-var-value">{variable.value}</span>
         </button>
-        {open ? <div role="group">{children(view.variables[reference], depth + 1)}</div> : null}
+        {open ? <div role="group">{children(view.variables[reference], depth + 1, reference)}</div> : null}
       </div>
     );
   };
@@ -66,7 +71,7 @@ export function DebugVariables({ inspection, labels }: Props) {
               <Icon name={open ? "collapse" : "expand"} size={12} className="rd-section-chevron" />
               <span>{scope.name}</span>
             </button>
-            {open ? <div role="group">{children(view.variables[reference], 0)}</div> : null}
+            {open ? <div role="group">{children(view.variables[reference], 0, reference)}</div> : null}
           </div>
         );
       })}

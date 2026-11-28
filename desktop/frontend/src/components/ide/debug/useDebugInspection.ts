@@ -7,14 +7,16 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../../lib/bridge";
-import type { ProgramDebugFrame, ProgramDebugSession, ProgramDebugVariable } from "../../../lib/program-debug-types";
+import type { ProgramDebugFrame, ProgramDebugSession, ProgramDebugVariable, ProgramDebugView } from "../../../lib/program-debug-types";
 import { errorMessage } from "./debug-copy";
 
 /** Core's ceilings on one read: 20 stack frames, 100 variables. */
 const FRAME_PAGE = 20;
 const VARIABLE_PAGE = 100;
 
-export type VariableNode = { items: ProgramDebugVariable[]; truncated: boolean } | { error: string } | "loading";
+/** `more`: the last read filled a page, so the adapter may hold further children (Core reads ≤ 100 at a time). */
+export type VariablePage = { items: ProgramDebugVariable[]; truncated: boolean; more: boolean };
+export type VariableNode = VariablePage | { error: string } | "loading";
 export type Inspection = {
   threads: { id: number; name: string }[];
   /** Frames read per thread; a thread not opened has none. */
@@ -84,7 +86,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
           threadId,
           frameId: top?.id,
           scopes: scopes?.scopes ?? [],
-          variables: first && variables ? { [first.variablesReference]: { items: variables.variables ?? [], truncated: variables.truncated } } : {},
+          variables: first && variables ? { [first.variablesReference]: page(variables) } : {},
           expanded: first ? [first.variablesReference] : [],
           frozen: false,
           reread: retried.current,
@@ -136,7 +138,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
         threadId,
         frameId,
         scopes: scopes.scopes ?? [],
-        variables: first && variables ? { [first.variablesReference]: { items: variables.variables ?? [], truncated: variables.truncated } } : {},
+        variables: first && variables ? { [first.variablesReference]: page(variables) } : {},
         expanded: first ? [first.variablesReference] : [],
       }));
     });
@@ -174,11 +176,36 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
         setNonce((value) => value + 1);
         return;
       }
-      setView((previous) => ({ ...previous, variables: { ...previous.variables, [reference]: { items: result.variables ?? [], truncated: result.truncated } } }));
+      setView((previous) => ({ ...previous, variables: { ...previous.variables, [reference]: page(result) } }));
     }, (message) => setView((previous) => ({ ...previous, variables: { ...previous.variables, [reference]: { error: message } } })));
   };
 
-  return { view, readable, openFrame, openThread, toggleVariable, reload: () => setNonce((value) => value + 1) };
+  /** The next page of a variable's (or scope's) children, after the ones already read. */
+  const moreVariables = (reference: number) => {
+    const target = controlRef.current;
+    const node = view.variables[reference];
+    if (!readable || !target || !node || node === "loading" || "error" in node) return;
+    const start = node.items.length;
+    void read(() => bridge.programDebugInspect(target, "variables", reference, start, VARIABLE_PAGE), (result) => {
+      if (result.stale) {
+        setNonce((value) => value + 1);
+        return;
+      }
+      setView((previous) => {
+        const current = previous.variables[reference];
+        if (!current || current === "loading" || "error" in current || current.items.length !== start) return previous;
+        const next = page(result);
+        return { ...previous, variables: { ...previous.variables, [reference]: { items: [...current.items, ...next.items], truncated: current.truncated || next.truncated, more: next.more } } };
+      });
+    });
+  };
+
+  return { view, readable, openFrame, openThread, toggleVariable, moreVariables, reload: () => setNonce((value) => value + 1) };
+}
+
+function page(result: ProgramDebugView): VariablePage {
+  const items = result.variables ?? [];
+  return { items, truncated: result.truncated, more: items.length === VARIABLE_PAGE };
 }
 
 class StaleError extends Error {}
