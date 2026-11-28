@@ -20,7 +20,7 @@ Playwright（Chromium）对 `visual.html`（生产 App + `src/visual/app-stub.ts
 | `d4-2a-paused-1440-{light,dark}.png` | 1440 × 900 | 浅 / 深 | 侧栏 Run and Debug：宿主"In Provider settings refactor"；状态"Paused · breakpoint"（圆点 + 文字）与"Controlled by you"；控制条五个图标与"Hand Back to Agent"；Variables 展开 Locals（悬停在 `path` 上）；Call Stack：`main` 带"Paused"，栈顶选中，项目外的 `runtime.goexit` 变灰 |
 | `d4-2a-paused-1024-{light,dark}.png` | 1024 × 900 | 浅 / 深 | 同一状态在 1024 宽 |
 
-D4-2b 起四张都已重拍：编辑器按停止打开 `runtime.go`，第 34 行底色与箭头，Tab 行右端是调试工具条，"Breakpoints"分区多了"Break on Exceptions"。重拍：`visual-tests/run-debug.spec.ts` 的"plate: paused at 1024"写出 1024 的两张（等编辑器显示当前行后才截图）；1440 的两张用同一夹具、相同步骤（IDE → ⇧⌘D → Agent 面板选"Provider settings refactor" → 等当前行 → 悬停 `path`）。
+D4-2b 起四张都已重拍：编辑器按停止打开 `runtime.go`，第 34 行底色与箭头，Tab 行右端是调试工具条，"Breakpoints"分区多了"Break on Exceptions"。重拍：`visual-tests/run-debug.spec.ts` 的"plate: paused at 1024"写出 1024 的两张（等编辑器显示当前行后才截图）；1440 的两张用同一夹具、相同步骤（IDE → ⇧⌘D → Agent 面板选"Provider settings refactor" → 等当前行 → 悬停 `path`）。D4-2c"Agent"小节起，由 spec 写出的 `d4-2a-paused-1024-*`、`d4-2b-paused-editor-1440-*`、`d4-2c-console-*` 已重拍，Run and Debug 底部多出"Agents"分区（夹具的 `reviewer` 停住）；手动步骤的 `d4-2a-paused-1440-*` 未重拍，仍是没有该分区的版本。
 
 ## D4-2b 编辑器断点栏、当前行、调试工具条
 
@@ -40,3 +40,11 @@ D4-2b 起四张都已重拍：编辑器按停止打开 `runtime.go`，第 34 行
 | `d4-2c-console-560-dark.png` | 560 × 900 | 深 | 同样四次求值后把窗口收窄到 560：Agent 面板按窄布局收起，面板占满宽度，长值与说明折行，不横向滚动 |
 
 重拍：`visual-tests/run-debug.spec.ts` 的"plate: the Debug Console at …"。
+
+### "Agent"小节（§3.13）
+
+| 文件 | 尺寸 | 主题 | 内容 |
+|---|---|---|---|
+| `d4-2c-agents-1440-{light,dark}.png` | 1440 × 900 | 浅 / 深 | "运行和调试"折起 Variables 与 Call Stack 后，最后的"Agents"分区（计数 1）：暂停图形 + "reviewer  in Provider settings refactor"，第二行"Before a tool call · read_file · step 2 · Reason: A pause point not set on this machine"（夹具的 Hub 视图；这台"机器"的本地存储里没有该暂停点，所以原因是"不是在这台机器上设的暂停点"） |
+
+重拍：`visual-tests/run-debug.spec.ts` 的"plate: Run and Debug with an Agent held at a boundary at 1440 …"。

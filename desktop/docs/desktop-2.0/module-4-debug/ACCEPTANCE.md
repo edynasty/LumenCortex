@@ -134,7 +134,7 @@
 
 **PASSED WITH FIXES**（`D42bReview`，2026-11-28，[reviews/d4-2b/REVIEW.md](../reviews/d4-2b/REVIEW.md)）：`D42b-IR-F01`（P2，停止对话框在其会话自己结束后仍"已询问"，下一个被选中的会话出现时自己弹出）已在 `review/desktop-2.0-d4-2b` 修复（`25f16dc`）并有红 / 绿，已拣选到 `feat/desktop-2.0-harness-views`（`9d8a570`，审核记录 `ac43306`）；拣选后全量 Vitest 通过（IMPLEMENTATION D4-2c"已运行的检查"）。`O01`–`O04` 不阻塞。打包应用、真实 `lldb-dap` 与 VoiceOver 未在审核中运行。
 
-## 4. D4-2c 调试控制台与求值
+## 4. D4-2c 调试控制台与求值、"Agent"小节
 
 状态：**IMPLEMENTATION_COMPLETE（D4-2c）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW_PENDING**。
 
@@ -156,12 +156,15 @@
 | 过期帧重读并写明 | `useDebugConsole.test.ts`"a stale frame is read again and said so" |
 | 窄窗口（560）不横向滚动 | `run-debug.spec.ts`"plate: the Debug Console at 560 (dark)" |
 | 切换模式不向 Core 发请求、终端不重建（模块 1 规则） | `workspace-modes.spec.ts` 全部通过（面板改为两个视图后） |
+| "Agent"小节（§3.13）：列出停在边界的 Agent，行文用时间线的词，点击切到 Agents 并打开根对话的时间线 | `run-debug.spec.ts`"Run and Debug lists the Agent held at a boundary…"；`DebugAgents.test.tsx`"lists a held sub-agent with who, where and why…" |
+| 没有活运行时不出现、不向 Core 读；`agent.paused` / `agent.resumed` 一串只重读一次；晚到的旧读取丢弃；同一 Agent 只列一次 | `DebugAgents.test.tsx`（"drops a read that a newer one overtook"去掉守卫后红、恢复后绿） |
 
 ### 4.3 MANUAL_UAT_REQUIRED（OWNER_CHECK）
 
 - 打包应用里真实 `lldb-dap`：变量名求值、表达式被拒、授权后表达式求值与重读帧。
 - `⇧⌘Y` 在打包应用里先到达本应用（macOS"服务 → 新建便笺"默认用同一组合键，取决于用户的服务设置）；中文输入法在求值框里按 `Enter` 确认候选不触发求值。
 - VoiceOver 读面板 Tab、记录（`role="log"`）与禁用原因。
+- 打包应用里真实 Hub：本地假模型的运行停在暂停点时"Agent"小节出现该 Agent，继续后消失（D4-2 打包验收一并做）。
 
 ### 4.4 独立审核
 

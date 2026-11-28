@@ -122,9 +122,9 @@
 - 每个检出 × 调试器记住上次的启动（D4-2a 审核 `O01`）：仍按检出记一份，未改。
 - 独立复核：已进行，PASSED WITH FIXES（[../reviews/d4-2b/REVIEW.md](../reviews/d4-2b/REVIEW.md)，`D42b-IR-F01`）；修复与审核记录已拣选到本分支（`9d8a570`、`ac43306`）。
 
-## D4-2c 调试控制台与求值（2026-11-28，同一工作树与分支）
+## D4-2c 调试控制台与求值、"Agent"小节（2026-11-28，同一工作树与分支）
 
-设计：[DESIGN.md §3.12](DESIGN.md)（按 Core 事实修订："运行代码"关时 Core 只按变量名查找，不执行目标代码）。Core 能力：`EvaluateProgramDebug`（D4-2a 已有的 Go 适配层，`internal/backend/dap_debugger.go`）与 Core 的 `debug.*` 事件；没有新的 Go 代码。对照的 Core 源码：`b21049c` `internal/debugger/manager.go` `Evaluate`（只读路径 `identifier` 正则、前 8 个作用域 × 每个前 100 个变量、`ErrDenied`、"not in bounded visible scopes"）与 `emit` 的事件名、字段。
+设计：[DESIGN.md §3.12–§3.13](DESIGN.md)（按 Core 事实修订："运行代码"关时 Core 只按变量名查找，不执行目标代码）。Core 能力：`EvaluateProgramDebug`（D4-2a 已有的 Go 适配层，`internal/backend/dap_debugger.go`）、Core 的 `debug.*` 事件、`GetHubView`（Harness 已有）与 `agent.paused` / `agent.resumed`（`runtime/hub_control.go` `noteDebugState`）；没有新的 Go 代码。对照的 Core 源码：`b21049c` `internal/debugger/manager.go` `Evaluate`（只读路径 `identifier` 正则、前 8 个作用域 × 每个前 100 个变量、`ErrDenied`、"not in bounded visible scopes"）与 `emit` 的事件名、字段。
 
 | 部分 | 文件 | 说明 |
 |---|---|---|
@@ -134,6 +134,7 @@
 | 求值 | 同上 + `useIdeDebug.ts`（`console`） | 在调用栈选中的帧求值，一次一个；"运行代码"按会话记、默认关，只有宿主会话有"允许有副作用的求值"授权时可开。关：Core 拒绝非变量名时写"只读求值只能查变量名"，变量不在可见作用域时写"所选帧里没有该变量"，其余错误照 Core 的话；开：成功后重读所选帧。`notGranted` / `stale` 各自写明，过期时重读该停顿。不能求值时（没有会话 / 已结束 / Agent 控制 / 运行中 / 正在读取或读到的是旧停顿）输入框禁用并写原因 |
 | 视图 | `components/ide/debug/DebugConsole.tsx`（新）、`debug.css`、`icons.ts`（`clearLog`） | 记录（`role="log"`，等宽，时间列）在上、输入行在下；首行固定说明"程序输出不在这里"（`CORE-REQ-14`）。输入：`Enter` 求值，输入法的 `Enter`（`isComposing` / `keyCode 229`）只确认候选；`↑` / `↓` 翻本会话历史并在走出历史时还回草稿；至多 1024 个字符。会话多于一个时标题里有选择器（与 Run and Debug 的选择是同一个）。读者滚上去时新行不拉回底部 |
 | 夹具 | `frontend/src/visual/debug-fixture.ts` | `EvaluateProgramDebug` 按 Core 的只读规则回答（名字查夹具变量，其余拒绝；要副作用时回 `notGranted`），值是夹具的 |
+| "Agent"小节（§3.13，双栖） | `components/ide/debug/usePausedAgents.ts`（新）、`DebugAgents.tsx`（新）、`DebugView.tsx`（`agentRuns`、`links.onOpenTimeline`）、`IdeSideBar.tsx`、`WorkspaceChrome.tsx`、`WorkspaceView.tsx`（`openTimeline`）、`debug.css`、`app-copy.ts`（`rdAgents` / `rdAgentIn` / `rdAgentOpen`）、`test/debug-harness.tsx` | 每个活运行（`activeRuns`，至多 16 个）读一次 `GetHubView`，留 `live` 且 `paused` 的 Agent；`agent.paused` / `agent.resumed` 合并 150 ms 后重读，晚到的旧读取丢弃，同一 Agent 只列一次，读取失败的运行跳过。行文用时间线的词（`boundaryWord` / `pauseReasonWord`），点击切到 Agents、打开根对话的时间线。没有停住的 Agent 时不出现；有时在视图任何状态下都排在最后。只读，不发控制命令 |
 
 ### 实现中发现并修复
 
@@ -148,9 +149,10 @@
 | 检查 | 结果 |
 |---|---|
 | `npx tsc --noEmit` | 通过 |
-| `npx vitest run`（全量，含拣选的 D4-2b 审核修复） | 153 个文件 1147 个测试通过（新增 `useDebugConsole.test.ts` 6 个、`DebugConsole.test.tsx` 5 个、`usePanelDock.test.ts`、`useWorkspaceCommands.test.tsx` 中面板键 2 个；`useTerminalDock.test.ts` 随文件删除，其断言并入 `usePanelDock.test.ts`） |
-| Playwright `app`、`ide-agent-panel`、`shell-s4`、`titlebar-drag`、`workspace-modes`、`run-debug`（本工作树 dev 服务 34171，临时配置，跑完删除） | 193 / 193 通过（加控制台用例前）；`run-debug.spec.ts` 加 6 个控制台用例后 18 / 18 通过 |
-| 截图 | `d4-2c-console-{1440-light,1440-dark,560-dark}.png`，已逐张目视检查 |
+| `npx vitest run`（全量，含拣选的 D4-2b 审核修复） | 控制台：153 个文件 1147 个测试通过（新增 `useDebugConsole.test.ts` 6 个、`DebugConsole.test.tsx` 5 个、`usePanelDock.test.ts`、`useWorkspaceCommands.test.tsx` 中面板键 2 个；`useTerminalDock.test.ts` 随文件删除，其断言并入 `usePanelDock.test.ts`）。"Agent"小节后：154 个文件 1153 个测试通过（新增 `DebugAgents.test.tsx` 6 个；去掉"晚到的旧读取丢弃"一行后"drops a read that a newer one overtook"失败、恢复后通过）。与 Playwright 同时跑的一次全量里 `TimelineView.test.tsx`"says why the stream ended…"与 `DebugInspection.test.tsx`"reads a scope's variables past the first 100…"超时失败，单独跑与随后单独的全量都通过——负载下的计时，记录不修 |
+| 架构阈值 | 第一次全量 `architecture.test.ts` 报 `WorkspaceView.tsx` 354 行（上限 350）：`openTimeline` 移入 `useWorkspaceCommands`（与 `openThread` 同处），`WorkspaceView.tsx` 回到 350 行以内 |
+| Playwright `app`、`ide-agent-panel`、`shell-s4`、`titlebar-drag`、`workspace-modes`、`run-debug`（本工作树 dev 服务 34171，临时配置，跑完删除） | 193 / 193 通过（加控制台用例前）；`run-debug.spec.ts` 加 6 个控制台用例与 3 个"Agent"小节用例后，`run-debug` + `workspace-modes` + `timeline` 42 / 42 通过（"the host follows…"的宿主按钮选择器加 `exact`：小节的行也含对话标题） |
+| 截图 | `d4-2c-console-{1440-light,1440-dark,560-dark}.png`、`d4-2c-agents-1440-{light,dark}.png`，已逐张目视检查 |
 
 ### 未完成
 
