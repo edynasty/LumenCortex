@@ -191,6 +191,17 @@ describe("TimelineView: events", () => {
     expect(within(list).getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
   });
 
+  it("says the arguments and result are Core's bounded copy from the transcript", async () => {
+    const user = userEvent.setup();
+    mocks.runtimeEventDetails.mockResolvedValue({ event: EVENTS[3], arguments: { command: "go test" }, result: { content: "ok" }, contentStatus: "bounded_transcript" });
+    await timeline();
+    const list = await screen.findByRole("listbox", { name: labels.tlEvents });
+    list.focus();
+    await user.keyboard("{End}");
+    expect(await within(detail()).findByRole("region", { name: labels.tlResult })).toBeInTheDocument();
+    expect(within(detail()).getByText(labels.tlContentBounded)).toBeInTheDocument();
+  });
+
   it("filters the window to problems and writes the count with its denominator", async () => {
     const user = userEvent.setup();
     await timeline();

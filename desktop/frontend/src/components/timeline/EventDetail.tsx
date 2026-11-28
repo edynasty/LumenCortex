@@ -21,6 +21,8 @@ function reliabilityWord(value: string | undefined, labels: AppCopy): string {
 function contentNote(status: string, labels: AppCopy): string {
   if (status === "metadata_only") return labels.tlContentMetadata;
   if (status === "withheld") return labels.tlContentWithheld;
+  // Arguments and result from the transcript, each string cut by Core's event payload bound (AC-A-18).
+  if (status === "bounded_transcript") return labels.tlContentBounded;
   return "";
 }
 
