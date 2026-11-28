@@ -32,7 +32,7 @@ import { chordLabel } from "../workbench/commands/keymap";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
 import type { SessionsFolder } from "../components/sessions/sessions-model";
-import { routePage, shownThreadView, threadRoute, type ThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { routePage, shownThreadView, showsConversation, threadRoute, type ThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { tabRoute } from "./route-tabs";
 
 /** Settings sheet state: `mounted` stays true after the first open so unsaved edits survive. */
@@ -280,7 +280,7 @@ export function useWorkspaceCommands(input: Input) {
         // The run settings live in the conversation's inspector. What is in front decides, not the
         // tab's position: a tab left on the Notebook shows the conversation while execution is off
         // (DESIGN §15.1), and moving it would rewrite a place the user did not leave.
-        if (route.kind !== "new-task" && !(route.kind === "thread" && shownThreadView(route, executionEnabled) === "conversation")) {
+        if (route.kind !== "new-task" && !showsConversation(route, executionEnabled)) {
           input.onSetRoute(current ? { kind: "thread", sessionId: current.id, view: "conversation" } : { kind: "new-task" });
         }
         input.onInspectorTabChange("run");

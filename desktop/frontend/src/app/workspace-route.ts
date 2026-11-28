@@ -45,6 +45,21 @@ export function shownThreadView(route: WorkspaceRoute, executionEnabled: boolean
   return view === "notebook" && !executionEnabled ? "conversation" : view;
 }
 
+/**
+ * Whether the page in front is a session's conversation, which is what carries the Agents inspector
+ * (module-2-agents DESIGN §8): the Changes, Timeline and Notebook views have their own detail, and a
+ * tab left on the Notebook shows the conversation while execution is off, so it carries the inspector
+ * too.
+ */
+export function showsConversation(route: WorkspaceRoute, executionEnabled: boolean): boolean {
+  return route.kind === "thread" && shownThreadView(route, executionEnabled) === "conversation";
+}
+
+/** The Agents pages whose right-hand column is the inspector: the new task, and a conversation. */
+export function carriesInspector(route: WorkspaceRoute, executionEnabled: boolean): boolean {
+  return route.kind === "new-task" || showsConversation(route, executionEnabled);
+}
+
 /** A session route on a view, written the way a tab reads it back (the conversation names no view). */
 export function threadRoute(sessionId: string, view: ThreadView): WorkspaceRoute {
   return view === "conversation" ? { kind: "thread", sessionId } : { kind: "thread", sessionId, view };

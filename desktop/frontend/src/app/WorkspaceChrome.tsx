@@ -36,7 +36,7 @@ import { openSessions } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import type { PanelDock } from "./hooks/usePanelDock";
 import { WorkspacePanel } from "./WorkspacePanel";
-import { routePage, shownThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { carriesInspector, routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { useExecutionEnabled } from "../lib/execution-capability";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ModeStack } from "../workbench/mode/ModeStack";
@@ -119,12 +119,8 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent };
   const tab = activeTab(workbenchState.agents);
   const page = routePage(route);
-  // The Agents pages with an inspector; the inspector's toggle and ⌘I exist only on them. A session's
-  // Changes and Timeline views carry their own detail, so the inspector is the conversation's. The
-  // Notebook view is one of them too, and a tab left on it shows the conversation while Core's
-  // execution runtimes are off (DESIGN §15.1): the page in front is what decides, not the route.
-  const executionEnabled = useExecutionEnabled();
-  const agentsInspectorPage = (route.kind === "thread" && shownThreadView(route, executionEnabled) === "conversation") || route.kind === "new-task";
+  // The inspector's toggle and ⌘I exist on its pages only: the new task and a session's conversation.
+  const agentsInspectorPage = carriesInspector(route, useExecutionEnabled());
   const inspectorAvailable = agents && agentsInspectorPage;
   const attentionGroup = props.groups.find((group) => group.key === "attention");
   const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
