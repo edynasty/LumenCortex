@@ -54,7 +54,8 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   // The configuration belongs to the project it was read for; another project's never shows.
   const [read, setRead] = useState<{ workspace: string; config?: ProgramDebugHost; error?: string } | null>(null);
   const [configNonce, setConfigNonce] = useState(0);
-  const [stopAsked, setStopAsked] = useState(false);
+  // The session the Stop dialog was asked for ("id:epoch"): the dialog is that session's alone.
+  const [stopAsked, setStopAsked] = useState("");
 
   // Read when the IDE first comes to the front for this project, setting and open, and on Retry; a
   // mode switch after that asks Core nothing (module-1 mode rule). An answer lands only while it is
@@ -89,6 +90,13 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   const view = inspection.view;
   const live = Boolean(session && !isGone(session));
   const controlled = Boolean(session && live && session.owner === "human");
+  const stopFor = controlled && session ? `${session.id}:${session.epoch}` : "";
+  const stopOpen = stopAsked !== "" && stopAsked === stopFor;
+  // The session it was asked for ended, changed hands or is no longer the selected one: the question
+  // is dropped, so it never comes back by itself for another session (D42b-IR-F01).
+  useEffect(() => {
+    if (stopAsked && !stopOpen) setStopAsked("");
+  }, [stopAsked, stopOpen]);
 
   // The paused line shows while a stop you control has been read; while a command is on its way, the
   // program is (about to be) moving, so the marker goes rather than pointing at where it was.
@@ -193,13 +201,13 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
     /** ⇧F5 and the toolbar's Stop: asks first (DESIGN §3.7). */
     askStop: (): boolean => {
       if (!controlled || !session || isBroken(session)) return false;
-      setStopAsked(true);
+      setStopAsked(stopFor);
       return true;
     },
-    stopAsked: stopAsked && controlled,
-    cancelStop: () => setStopAsked(false),
+    stopAsked: stopOpen,
+    cancelStop: () => setStopAsked(""),
     stop: (terminate: boolean) => {
-      setStopAsked(false);
+      setStopAsked("");
       void debug.stopSession(terminate);
     },
     /** F9 and the gutter: a breakpoint on the line of a checkout file, added or removed. */
