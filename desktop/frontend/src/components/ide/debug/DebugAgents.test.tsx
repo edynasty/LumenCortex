@@ -112,19 +112,18 @@ describe("DebugAgents", () => {
     expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
   });
 
-  it("reads again when a run ends while the others carry on, so a cancelled pause leaves no row", async () => {
+  it("reads again when any run ends: a sub-agent's own run can end as its conversation keeps running", async () => {
     mocks.hubView.mockResolvedValue(view("root-a", [reviewer]));
-    render(<DebugAgents runs={{ activeRunIds: new Set(["root-a", "sub-1"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
+    render(<DebugAgents runs={{ activeRunIds: new Set(["root-a"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
     await screen.findByRole("button", { name: /reviewer/ });
 
     // Core publishes no agent.resumed for a run that ends: its pause is cleared as `closed` is projected
     // (runtime/hub_control.go noteDebugState), and only run.stopped says the run is gone.
-    // One read is one view per run in progress: two roots, so two calls.
-    expect(mocks.hubView).toHaveBeenCalledTimes(2);
+    expect(mocks.hubView).toHaveBeenCalledTimes(1);
     mocks.hubView.mockResolvedValue(view("root-a", []));
     act(() => { emit("run.stopped"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-    expect(mocks.hubView).toHaveBeenCalledTimes(4);
+    expect(mocks.hubView).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
   });
 
@@ -140,6 +139,21 @@ describe("DebugAgents", () => {
     emit("agent.paused");
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     expect(await screen.findByRole("button", { name: /reviewer/ })).toBeInTheDocument();
+  });
+
+  it("reads again when a run outside the set ends: a child's own run can end as its conversation runs on", async () => {
+    mocks.hubView.mockResolvedValue(view("root-a", [reviewer]));
+    render(<DebugAgents runs={{ activeRunIds: new Set(["root-a"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
+    await screen.findByRole("button", { name: /reviewer/ });
+    expect(mocks.hubView).toHaveBeenCalledTimes(1);
+    mocks.hubView.mockResolvedValue(view("root-a", []));
+    // The held sub-agent's own run ends; the conversation it is listed under keeps running.
+    act(() => {
+      for (const listener of mocks.listeners) listener({ seq: 1, at: "", type: "run.stopped", sessionId: "sub-1" });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(mocks.hubView).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
   });
 
   it("drops a read that a newer one overtook", async () => {

@@ -69,8 +69,6 @@ export function usePausedAgents(activeRunIds: ReadonlySet<string>): PausedAgent[
   const key = roots.join("\n");
   const generation = useRef(0);
   const readRef = useRef<() => void>(() => undefined);
-  const rootsRef = useRef(roots);
-  rootsRef.current = roots;
 
   readRef.current = () => {
     const mine = ++generation.current;
@@ -107,11 +105,11 @@ export function usePausedAgents(activeRunIds: ReadonlySet<string>): PausedAgent[
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = onRuntimeEvent((event) => {
-      // A pause or a resume anywhere changes what is held. A run that ends clears its pause without
-      // publishing either (runtime/hub_control.go noteDebugState), so a read run's own end counts too.
-      const settled = event.type === "agent.paused" || event.type === "agent.resumed";
-      const ended = event.type === "run.stopped" && rootsRef.current.includes(event.sessionId ?? "");
-      if (!settled && !ended) return;
+      // A pause or a resume anywhere changes what is held. A run that ends clears its durable pause
+      // without publishing either (runtime/hub_control.go noteDebugState projects `closed`), and a
+      // held sub-agent's own run can end while the conversation it is listed under keeps running, so
+      // any run's end is read once more; the burst coalescing below applies to it like the rest.
+      if (event.type !== "agent.paused" && event.type !== "agent.resumed" && event.type !== "run.stopped") return;
       clearTimeout(timer);
       timer = setTimeout(() => readRef.current(), SETTLE_MS);
     });
