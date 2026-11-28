@@ -234,6 +234,36 @@ describe("Run and Debug sessions", () => {
     expect(runs("d3")).toBe(false);
   });
 
+  // D42P-IR-F01. What the window learnt about a host's sessions — started before the grant to run code
+  // (M4-L12), configured by this window (M4-L14) — is about Core's sessions, not about the host in
+  // front: the Agent panel going to another conversation and back must not forget it. Core still
+  // refuses code in d1 and still says "configuring" for d2.
+  it("keeps what it learnt of a host's sessions across a host change and back", async () => {
+    const evaluate = { ...openGrant, allowEvaluate: true };
+    let grant = openGrant;
+    const s1 = () => [debugSession("d1", "s1", "stopped"), ...(mocks.start.mock.calls.length ? [{ ...debugSession("d2", "s1", "configuring"), startedAt: "2026-11-28T05:30:00Z" }] : [])];
+    mocks.state.mockImplementation(async (host: string) => ({ adapters: [], sessions: host === "s1" ? s1() : [], grant: host === "s1" ? grant : openGrant }) satisfies ProgramDebugState);
+    mocks.grant.mockImplementation(async (_host: string, next: typeof openGrant) => { grant = next; });
+    mocks.start.mockResolvedValue(debugSession("d2", "s1", "configuring"));
+    mocks.controlWait.mockResolvedValue({ session: debugSession("d2", "s1", "configuring"), stop: { reason: "timeout" } });
+    const { result, rerender } = renderHook((props: { host: string }) => useProgramDebug({ host: props.host, opened: 0, root: ROOT, labels }), { initialProps: { host: "s1" } });
+    await waitFor(() => expect(result.current.sessions).toHaveLength(1));
+    await act(() => result.current.grant(evaluate));
+    await act(() => result.current.launch({ adapterId: "lldb", program: "build/app", args: [] }));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+    const seen = () => {
+      const [d1, d2] = result.current.sessions;
+      return { d1: result.current.runsCode(d1), d2: d2.state };
+    };
+    expect(seen()).toEqual({ d1: false, d2: "running" });
+    rerender({ host: "s2" });
+    await waitFor(() => expect(result.current.state).toBeDefined());
+    expect(result.current.sessions).toHaveLength(0);
+    rerender({ host: "s1" });
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+    expect(seen()).toEqual({ d1: false, d2: "running" });
+  });
+
   // M4-L16. Core lets an Agent control only the debug sessions its own run started
   // (runtime/dap_tools.go runDebugger.control: "debug session belongs to another run"). A session you
   // launched has no run, so handing it to the Agent would leave it with nobody able to step it until

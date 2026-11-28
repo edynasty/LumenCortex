@@ -80,6 +80,8 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
   // Sessions Core listed while "Allow evaluation with side effects" was off (M4-L12). Core gives a debug
   // session the grant it starts with (runtime/dap_debugger.go startProgramDebug: opts.AllowEvaluate);
   // turning the permission on later reaches only sessions started after, so these never run code.
+  // Like `programs`, kept by debug id across a host change: what Core fixed for a session stays so
+  // when the Agent panel goes to another conversation and back (D42P-IR-F01).
   const [beforeEvaluate, setBeforeEvaluate] = useState<ReadonlySet<string>>(NO_IDS);
   const noteBeforeEvaluate = (ids: readonly string[]) => {
     if (ids.length) setBeforeEvaluate((current) => (ids.every((id) => current.has(id)) ? current : new Set([...current, ...ids])));
@@ -88,6 +90,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
   // configurationDone, so the program runs. Core moves a session to "running" only on the adapter's
   // `continued` event (internal/debugger/manager.go events), which lldb-dap does not send after
   // configurationDone; Core keeps saying "configuring" until the first stop or exit (CORE-REQ-15).
+  // Kept across a host change too (D42P-IR-F01).
   const [configured, setConfigured] = useState<ReadonlySet<string>>(NO_IDS);
 
   useEffect(() => {
@@ -99,8 +102,6 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
     lostRef.current = {};
     listedRef.current = NO_SESSIONS;
     setLost({});
-    setBeforeEvaluate(NO_IDS);
-    setConfigured(NO_IDS);
   }, [scope]);
 
   useEffect(() => {
