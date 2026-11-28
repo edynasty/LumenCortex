@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { RuntimeEvent } from "../../types";
 import { describeRow, groupHeader, hubState } from "./timeline-copy";
-import { matchesFilter, timelineGroups, timelineRows } from "./timeline-model";
+import { compareEvents, matchesFilter, timelineGroups, timelineRows } from "./timeline-model";
 
 const labels = copy.en;
 
@@ -52,6 +52,17 @@ describe("timelineRows", () => {
     const early = ev("run.started", { cursor: 2 });
     const rows = timelineRows([late, ev("tool.output", { cursor: 5 }), ev("llm.delta", { cursor: 6 }), early]);
     expect(rows.map((row) => row.event.type)).toEqual(["run.started", "llm.request"]);
+  });
+
+  it("orders events without a cursor by their instant, whatever the length of Core's fraction of a second", () => {
+    // Go writes RFC 3339 with trailing zeros of the fraction removed: .1 is earlier than .12, and a whole
+    // second earlier than any fraction of it.
+    const tenth = ev("edit.committed", { cursor: undefined, seq: 1, at: "2026-11-28T10:00:05.1Z" });
+    const twelfth = ev("edit.committed", { cursor: undefined, seq: 2, at: "2026-11-28T10:00:05.12Z" });
+    const whole = ev("edit.committed", { cursor: undefined, seq: 3, at: "2026-11-28T10:00:05Z" });
+    const later = ev("edit.committed", { cursor: undefined, seq: 4, at: "2026-11-28T10:00:05.300000001Z" });
+    expect([later, twelfth, tenth, whole].sort(compareEvents).map((event) => event.at)).toEqual([whole.at, tenth.at, twelfth.at, later.at]);
+    expect(compareEvents(tenth, twelfth)).toBeLessThan(0);
   });
 
   it("leaves Core's live relay of a sub-agent's events out of the parent's rows", () => {

@@ -91,10 +91,24 @@ function span(start: RuntimeEvent, end: RuntimeEvent): number | undefined {
   return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
 }
 
+/**
+ * An event time as milliseconds and the nanoseconds below them. Core writes RFC 3339 with the fraction's
+ * trailing zeros removed (".1" and ".12"), so the strings do not sort as the instants do.
+ */
+function instant(at: string): [number, number] {
+  const match = /^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/.exec(at);
+  if (!match) return [Date.parse(at), 0];
+  const fraction = (match[2] ?? "").padEnd(9, "0");
+  return [Date.parse(`${match[1]}.${fraction.slice(0, 3)}${match[3]}`), Number(fraction.slice(3, 9))];
+}
+
 /** Chronological order: Core's durable cursor where both have one, the event time otherwise. */
 export function compareEvents(a: RuntimeEvent, b: RuntimeEvent): number {
   if (a.cursor && b.cursor) return a.cursor - b.cursor;
-  return a.at.localeCompare(b.at) || (a.cursor ?? a.seq) - (b.cursor ?? b.seq);
+  const [aMs, aNs] = instant(a.at);
+  const [bMs, bNs] = instant(b.at);
+  const byTime = Number.isNaN(aMs) || Number.isNaN(bMs) ? (a.at < b.at ? -1 : a.at > b.at ? 1 : 0) : aMs - bMs || aNs - bNs;
+  return byTime || (a.cursor ?? a.seq) - (b.cursor ?? b.seq);
 }
 
 /**
