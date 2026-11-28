@@ -13,7 +13,7 @@ import type { CheckoutEndpoint } from "../checkout-endpoint";
 export type FileState =
   | { status: "loading" }
   | { status: "ready"; file: WorkspaceFile }
-  | { status: "problem"; problem: FileReadProblem }
+  | { status: "problem"; problem: FileReadProblem; size?: number }
   | { status: "error"; message: string };
 
 /**
@@ -36,7 +36,7 @@ export function forgetFileReads(): void {
 /** Keeps the shown state when the new answer is the same file at the same revision. */
 function settle(previous: FileState, next: FileState): FileState {
   if (previous.status === "ready" && next.status === "ready" && previous.file.revision === next.file.revision && previous.file.path === next.file.path) return previous;
-  if (previous.status === "problem" && next.status === "problem" && previous.problem === next.problem) return previous;
+  if (previous.status === "problem" && next.status === "problem" && previous.problem === next.problem && previous.size === next.size) return previous;
   return next;
 }
 
@@ -59,7 +59,7 @@ export function useWorkspaceFile(input: {
     endpoint.readFile(path)
       .then((answer): FileState => {
         if (answer.file) return { status: "ready", file: answer.file };
-        if (answer.problem) return { status: "problem", problem: answer.problem };
+        if (answer.problem) return { status: "problem", problem: answer.problem, size: answer.size };
         return { status: "error", message: "empty answer" };
       })
       .catch((err): FileState => ({ status: "error", message: err instanceof Error ? err.message : String(err) }))

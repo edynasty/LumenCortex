@@ -123,7 +123,7 @@ function fileNote(state: FileState, labels: AppCopy): Note | null {
         case "not_found":
           return { icon: "search", title: labels.ideFileNotFound, body: labels.ideFileNotFoundBody };
         case "too_large":
-          return { icon: "file", title: labels.ideFileTooLarge, body: labels.ideFileTooLargeBody };
+          return { icon: "file", title: labels.ideFileTooLarge, body: labels.ideFileTooLargeBody(state.size ? formatByteSize(state.size) : "") };
         case "not_regular":
           return { icon: "file", title: labels.ideFileNotRegular, body: labels.ideFileNotRegularBody };
         case "protected":

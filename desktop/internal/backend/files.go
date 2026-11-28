@@ -58,6 +58,8 @@ const (
 type FileRead struct {
 	File    *WorkspaceFile `json:"file,omitempty"`
 	Problem string         `json:"problem,omitempty"`
+	// Size is the size Core lists for a file too large to read; 0 when the listing no longer has it.
+	Size int64 `json:"size,omitempty"`
 }
 
 // ReadWorkspaceFile reads one file of the project checkout. Core keeps the read inside the checkout
@@ -69,7 +71,8 @@ func (r *Runtime) ReadWorkspaceFile(ctx context.Context, path string) (FileRead,
 	if engine == nil {
 		return FileRead{}, ErrNoWorkspace
 	}
-	return fileRead(engine.ReadWorkspaceFile(ctx, path))
+	file, err := engine.ReadWorkspaceFile(ctx, path)
+	return fileRead(path, file, err, func(dir string) (DirListing, error) { return engine.ListDir(ctx, dir) })
 }
 
 // SessionReadWorkspaceFile reads one file of the session's checkout: the workspace for a local
@@ -81,10 +84,13 @@ func (r *Runtime) SessionReadWorkspaceFile(ctx context.Context, sessionID, path 
 	if engine == nil {
 		return FileRead{}, ErrNoWorkspace
 	}
-	return fileRead(engine.SessionReadWorkspaceFile(ctx, sessionID, path))
+	file, err := engine.SessionReadWorkspaceFile(ctx, sessionID, path)
+	return fileRead(path, file, err, func(dir string) (DirListing, error) { return engine.SessionListDir(ctx, sessionID, dir) })
 }
 
-func fileRead(file WorkspaceFile, err error) (FileRead, error) {
+// fileRead classifies Core's answer by its sentinels. Core's too-large error carries the size only in
+// its text, so the size comes from the same checkout's listing instead of from parsing that text.
+func fileRead(path string, file WorkspaceFile, err error, list func(dir string) (DirListing, error)) (FileRead, error) {
 	if err == nil {
 		return FileRead{File: &file}, nil
 	}
@@ -94,13 +100,33 @@ func fileRead(file WorkspaceFile, err error) (FileRead, error) {
 	case errors.Is(err, lcx.ErrProtectedPath):
 		return FileRead{Problem: FileProtected}, nil
 	case errors.Is(err, lcx.ErrFileTooLarge):
-		return FileRead{Problem: FileTooLarge}, nil
+		return FileRead{Problem: FileTooLarge, Size: listedSize(path, list)}, nil
 	case errors.Is(err, lcx.ErrNotRegularFile):
 		return FileRead{Problem: FileNotRegular}, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return FileRead{Problem: FileNotFound}, nil
 	}
 	return FileRead{}, err
+}
+
+// listedSize is the size the parent directory's listing gives for path's entry, or 0.
+func listedSize(path string, list func(dir string) (DirListing, error)) int64 {
+	clean := strings.TrimPrefix(strings.ReplaceAll(path, "\\", "/"), "/")
+	parent := filepath.ToSlash(filepath.Dir(filepath.FromSlash(clean)))
+	if parent == "." {
+		parent = ""
+	}
+	listing, err := list(parent)
+	if err != nil {
+		return 0
+	}
+	name := filepath.Base(filepath.FromSlash(clean))
+	for _, entry := range listing.Entries {
+		if entry.Name == name && entry.Kind == "file" {
+			return entry.Size
+		}
+	}
+	return 0
 }
 
 // WorkspacePath is the open workspace root, or "" when none is open.

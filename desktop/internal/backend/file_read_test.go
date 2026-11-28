@@ -56,6 +56,11 @@ func TestReadWorkspaceFileReturnsTheFileOrCoresReason(t *testing.T) {
 			t.Errorf("%s: %+v err=%v, want problem %q", path, read, err, want)
 		}
 	}
+	// Core names the size of a file too large to read only in its error text; the page gets the size
+	// Core lists for the file instead.
+	if read, _ := r.ReadWorkspaceFile(ctx, "big.txt"); read.Size != 4<<20+1 {
+		t.Errorf("too large: size %d, want %d", read.Size, 4<<20+1)
+	}
 	// Leaving the checkout is not one of the reasons the editor explains: it is an error.
 	if read, err := r.ReadWorkspaceFile(ctx, "../outside.txt"); err == nil {
 		t.Fatalf("a path out of the checkout must be an error, got %+v", read)

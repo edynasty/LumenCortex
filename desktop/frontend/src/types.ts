@@ -941,8 +941,8 @@ export type WorkspaceFile = {
 /** Why Core would not read a file; anything else rejects the call. */
 export type FileReadProblem = "not_found" | "too_large" | "not_regular" | "protected" | "worktree_missing";
 
-/** The file, or Core's reason for not reading it. */
-export type FileRead = { file?: WorkspaceFile; problem?: FileReadProblem };
+/** The file, or Core's reason for not reading it; a file too large to read carries its listed size. */
+export type FileRead = { file?: WorkspaceFile; problem?: FileReadProblem; size?: number };
 
 export type GitFileStatus = {
   path: string;
