@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { ExecutionNotebook, ExecutionNotebookInfo, ExecutionRuntimeInfo, NotebookOutput, RuntimeEvent } from "../../types";
 import { ExecutionNotebookWorkspace } from "./ExecutionNotebookWorkspace";
-import { clearNotebookViewMemory } from "./notebook-view-memory";
+import { clearNotebookViewMemory, rememberNotebookView } from "./notebook-view-memory";
 
 const mocks = vi.hoisted(() => ({
   executionNotebooks: vi.fn(),
@@ -363,6 +363,46 @@ describe("execution notebook page", () => {
     render(page());
     expect(await screen.findByDisplayValue("print(3)")).toBeInTheDocument();
     expect(screen.queryByText(labels.notebookCellDirty)).not.toBeInTheDocument();
+  });
+
+  // ⌘[ and ⌘] come back before a blur save has landed, so the page loads the text from the memory as
+  // an unsaved draft. When Core accepts it the page must say so: otherwise a later blur writes that
+  // text again, over whatever Core holds by then (the Agent may have changed the cell meanwhile).
+  it("settles the text it had loaded as a draft when its save lands after the view returned", async () => {
+    // Core's document until the save commits, then the text it accepted at the version it returns.
+    let committed = notebook();
+    const gate = Promise.withResolvers<void>();
+    mocks.updateExecutionCell.mockImplementation(async (_sessionId, _ref, cell) => {
+      await gate.promise;
+      committed = notebook({ version: 4, document: { ...notebook().document, cells: [notebook().document.cells[0], { ...notebook().document.cells[1], source: cell.source }] } });
+      return committed;
+    });
+    mocks.executionNotebook.mockImplementation(async () => committed);
+    const first = render(page());
+    const editor = await screen.findByDisplayValue("print(1)");
+    fireEvent.change(editor, { target: { value: "print(2)" } });
+    fireEvent.blur(editor);
+    await waitFor(() => expect(mocks.updateExecutionCell).toHaveBeenCalledTimes(1));
+    // Back on the view before Core answered: the text it typed is there, marked unsaved.
+    first.unmount();
+    render(page());
+    expect(await screen.findByDisplayValue("print(2)")).toBeInTheDocument();
+    expect(screen.getByText(labels.notebookCellDirty)).toBeInTheDocument();
+    gate.resolve();
+    // Core accepted it: the same text is now Core's, at the version Core returned, with no mark left.
+    await waitFor(() => expect(screen.queryByText(labels.notebookCellDirty)).toBeNull());
+    expect(screen.getByDisplayValue("print(2)")).toBeInTheDocument();
+    expect(await screen.findByText(labels.notebookVersion.replace("{version}", "4"))).toBeInTheDocument();
+  });
+
+  // A draft belongs to the document it was typed in. The memory remembers the notebook last open in the
+  // session; if it is gone from Core's list the first one opens, and its cells - which may share ids with
+  // the missing one - keep their own text.
+  it("keeps another notebook's draft off the document that is open", async () => {
+    rememberNotebookView("s1", { notebookId: "nb-gone", drafts: { "py-1": "print('from the missing notebook')" } });
+    render(page());
+    expect(await screen.findByDisplayValue("print(1)")).toBeInTheDocument();
+    expect(screen.queryByText(labels.notebookCellDirty)).toBeNull();
   });
 
   it("loads a durable artifact from the output's metadata extension", async () => {

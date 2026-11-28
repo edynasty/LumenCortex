@@ -11,7 +11,7 @@ import type {
   NotebookCell,
   NotebookOutputExtension,
 } from "../../types";
-import { recallNotebookView, rememberNotebookView, settleNotebookDraft } from "./notebook-view-memory";
+import { onNotebookDraftSettled, recallNotebookView, rememberNotebookView, settleNotebookDraft } from "./notebook-view-memory";
 
 /**
  * How many times one artifact is read before its failure is final. A read that keeps failing is a
@@ -177,6 +177,20 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
       set({ loading: false });
     }
   }, [labels, loadKernels, loadNotebooks, loadRuns, open, set]);
+
+  // A save can land after its own view unmounted and this one mounted (⌘[ and ⌘] while it was in
+  // flight): the draft this page loaded from the memory is then Core's text, not something unsaved. It
+  // also means this page's document is older than Core's, so it re-reads rather than swapping the text
+  // on screen for the version it had loaded.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => onNotebookDraftSettled((draft) => {
+    if (draft.sessionId !== sessionId || draft.notebookId !== current.current?.id) return;
+    const cell = current.current?.document.cells.find((entry) => entry.id === draft.cellId);
+    if ((cell?.source ?? "") === draft.source) return;
+    setDrafts((prev) => (prev[draft.cellId] === draft.source ? without(prev, draft.cellId) : prev));
+    void refreshRef.current(true);
+  }), [sessionId]);
 
   // First load: the notebook list, the languages this host can run, and the host's eval configuration.
   useEffect(() => {
