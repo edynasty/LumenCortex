@@ -76,4 +76,4 @@
 2. Harness 面板 4 Notebook：设计 → 实现 → 测试 → 打包探针 → 文档 → 提交，一个面板一批。
 3. 本轮结束时报告剩余任务，不自动扩展范围。
 
-后续（本检查点之后，表格保留检查点时的状态）：第 1 项已提交；第 2 项为切片 A2-8，记录见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §14 与 [ACCEPTANCE.md](module-2-agents/ACCEPTANCE.md) §11，`ResourceInspector` 随 Notebook 视图挂载，`KernelPanel` 不挂载（DESIGN §15.5）。
+后续（本检查点之后，表格保留检查点时的状态）：第 1 项已提交；第 2 项为切片 A2-8，记录见 [module-2-agents/IMPLEMENTATION.md](module-2-agents/IMPLEMENTATION.md) §14 与 [ACCEPTANCE.md](module-2-agents/ACCEPTANCE.md) §11，`ResourceInspector` 随 Notebook 视图挂载，`KernelPanel` 不挂载（DESIGN §15.5）；A2-8 独立审核 PASSED WITH FIXES（`M2A8-IR-F01`–`F04` 拣选进本分支，修复后打包探针 `2026-11-28T13-29-48Z-m2-a8` 8 / 8，见 [REVIEW_LEDGER.md](REVIEW_LEDGER.md) A2-8）。

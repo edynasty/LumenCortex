@@ -306,7 +306,7 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：VoiceOver 读运行组名（"运行 · 时间 · 已结束 · 时长"）与行；真实键盘在列表里 `↑` / `↓` 与窄窗口的 `Esc` 返回；1024 与 768 宽下 Agent 树菜单与详情覆盖；真实鼠标按"暂停""继续"与分段控件后的后退。
 
-**独立审核**：INDEPENDENT_REVIEW_PENDING。
+**独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`M2A7Review`，[../reviews/m2-a7/REVIEW.md](../reviews/m2-a7/REVIEW.md)）：两项 P2、六项 P3 由审核者修复并快进并入；裁决见 [../REVIEW_LEDGER.md](../REVIEW_LEDGER.md) A2-7。
 
 ## 11. A2-8 Notebook 视图
 
@@ -332,9 +332,10 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 | 10:57 | 同上 | `m2-a8` | 8 / 8；截图 `03` 暴露资源检查不随运行（"此会话尚无 Kernel"）与受控进程无样式 | `2026-11-28T10-57-27Z-m2-a8` |
 | 11:02 | `32c2fc6-dirty`，11:01Z（资源检查修复后） | `m2-a8`（步骤 03 加资源检查断言） | 8 / 8 | `2026-11-28T11-02-13Z-m2-a8` |
 | 11:08–11:11 | `32c2fc6-dirty`，11:07Z（再加序号修复；应用代码即 `373a0f3`，除 [IMPLEMENTATION.md](IMPLEMENTATION.md) §14.4 末行的 `execution-capability.ts` 修复，打包应用到不了那条路径） | `m2-a8`、`m2-a7`、`m2-a5`、`m1-s0`、`m1-s3`、`smoke` | 8 / 8、6 / 6、7 / 7、26 / 26、13 / 13、5 / 5 | `2026-11-28T11-08-36Z-m2-a8`（2 张 WebKit 快照）、`…11-08-52Z-m2-a7`、`…11-09-19Z-m2-a5`、`…11-09-39Z-m1-s0`、`…11-10-22Z-m1-s3`、`…11-10-55Z-smoke` |
+| 13:29 | `e1f2fc3-dirty`，13:28Z（独立审核的修复拣选之后；脏标记只是 `frontend/dist/.keep`） | `m2-a8` | 8 / 8 | `2026-11-28T13-29-48Z-m2-a8`（2 张 WebKit 快照） |
 
 窗口截图（`screencapture`）在这些运行里都失败，截图是 WKWebView 自己的渲染（[../verification/runs/README.md](../verification/runs/README.md)）。
 
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：在自己的机器上用 `LCX_EVAL_ENABLED=1` 打开应用，确认 Notebook 段出现、运行一个格；中文输入法在单元格里组字（`⌘Enter` 运行与组字的冲突）；VoiceOver 读单元格（"单元格 n"、状态、"未保存"、执行序）；560 宽的观感；不设 `LCX_EVAL_ENABLED` 时没有 Notebook 段。
 
-**独立审核**：INDEPENDENT_REVIEW_PENDING。
+**独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`M2A8Review`，[../reviews/m2-a8/REVIEW.md](../reviews/m2-a8/REVIEW.md)）：两项 P2（`M2A8-IR-F01` 保存晚于回来时屏上草稿不结算；`F02` 停在 Notebook 而执行关闭时对话没有 Inspector、权限恢复改写位置）、两项 P3（`F03` 宿主答空时的无处理拒绝；`F04` 命令面板离开会保存）由审核者修复并拣选进本分支；审核未重跑的打包探针由实现负责人补跑（上表 13:29）；裁决见 [../REVIEW_LEDGER.md](../REVIEW_LEDGER.md) A2-8。

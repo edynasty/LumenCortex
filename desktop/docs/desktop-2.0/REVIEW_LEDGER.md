@@ -295,6 +295,23 @@ A2-7（`b97aebc`、`5389396`、`4f4ebe8`（`M2-L14`）、`224cd1e`（`M2-L15`–
 | M2A7-IR-O04 | — | 本切片没有改 Go；Go build / vet / test 在本地 Core 上通过 | — | — | 观察 |
 | M2A7-IR-O05 | P3 | VoiceOver 读出为 OWNER_CHECK，审核未核对 | Owner | — | 观察 |
 
+#### A2-8（2026-11-28）
+
+A2-8（`373a0f3`、`664ef8a`，含 `M2-L20`–`M2-L22`）：**PASSED WITH FIXES**，审核者 `M2A8Review`（会话记录的运行模型 `local/combo/deepseek-v4.1-flash`，另有一次 `combo/claude-opus-5-5` 的自动思考判定调用；未参与 A2-8 实现），报告 [reviews/m2-a8/REVIEW.md](reviews/m2-a8/REVIEW.md)；审核分支 `review/desktop-2.0-a2-8`（起于 `664ef8a`，工作树 `wt/desktop-2.0-review-a2-8`）。修复 `a7ae41c`..`7bdf48b` 已拣选进实现分支 `feat/desktop-2.0-harness-views`，依次为 `049a965`（F03）、`2dd2b41`（F01）、`5da1981`（F02）、`943a61f`（F04）、`d3899d5`、`6743b62`（F02 测试与重构）、`e1f2fc3`（报告），无冲突。实现负责人复核（2026-11-28）：读过四笔修复的代码；`tsc --noEmit` 通过；Vitest 全量第一次 1195 / 1196（`useAgentCatalog.test.ts` "keeps each composer's pick its own"，与本批无关，单独 3 次 12 / 12，记入工作区 `TODO.md` `TEST-FLAKE-001`），第二次 1196 / 1196；一个临时测试确认 F01 新加的监听在同一页面的普通失焦保存后不多读 Core（读次数 1 → 1，测试已删）；Playwright `notebook-view` 与 `workspace-modes` 24 / 24（新起的 Vite；早上起的 34417 服务两项 Monaco 用例报"Cannot register two commands with the same id"，在新服务上通过，是长时间运行的开发服务的模块状态，不是代码）；打包应用探针 `m2-a8` 在 `e1f2fc3` 上 8 / 8（`2026-11-28T13-29-48Z-m2-a8`，覆盖 `O03`）。下表状态为审核者的修复结论，实现负责人复核未改动。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 → 本分支） | 状态 |
+|---|---|---|---|---|---|
+| M2A8-IR-F01 | P2 | `⌘[` 后立刻 `⌘]`：保存晚于"回来"时，屏上的页面不结算从记忆加载的草稿，仍标"未保存"并持有旧版本，之后的失焦会用旧文本覆盖 Core（DESIGN §15.4 要防的正是这条）；记忆满 32 个且都有草稿时淘汰刚写入的会话 | `M2A8Review` | `b4ebdf8` → `2dd2b41`（`onNotebookDraftSettled` 通知屏上页面丢掉草稿并重读；淘汰跳过刚写入的会话） | FIXED（红：`dirty: true`、`keeps the session just left`；绿） |
+| M2A8-IR-F02 | P2 | 停在 Notebook、执行关闭时显示的对话没有 Inspector / `⌘I`；权限错误的恢复把位置改写成 conversation，违反"位置保留" | `M2A8Review` | `c604db1`、`544d869`、`fd3ef68` → `5da1981`、`d3899d5`、`6743b62`（`showsConversation`、`carriesInspector` 按屏上的页面判定） | FIXED（红：`onSetRoute` 被调用、浏览器 `toggle: 0`；绿：`toggle: 1`、位置仍在） |
+| M2A8-IR-F03 | P3 | `GetEvalConfig` 答 `null` 时抛进无处理拒绝，全量 Vitest 退出码 1；DESIGN §15.1"读失败按关闭处理"不成立 | `M2A8Review` | `a7ae41c` → `049a965`（`config?.enabled`） | FIXED（红：`expected [TypeError] to deeply equal []`；绿，全量退出码 0） |
+| M2A8-IR-F04 | P3 | DESIGN §15.4 把命令面板当作"键盘离开不保存"；实际 `⌘K` 使单元格失焦并保存 | `M2A8Review` | `223f147` → `943a61f`（文档 + Playwright） | FIXED（文档与行为一致，新 Playwright 通过） |
+| M2A8-IR-O01 | — | 归档的探针结果与 ACCEPTANCE §11.2 逐项核对成立 | — | — | 观察 |
+| M2A8-IR-O02 | P3 | 归档快照是 WKWebView 网页快照，`screencapture` 失败、`document.hasFocus()` 为假 | — | runs README 已说明 | 观察 |
+| M2A8-IR-O03 | P3 | 审核没有重跑打包应用探针 | 实现负责人 | 已覆盖：`2026-11-28T13-29-48Z-m2-a8` 8 / 8（包 `e1f2fc3`，脏标记只是 `frontend/dist/.keep`） | 已处理 |
+| M2A8-IR-O04 | P3 | 图片的 `align-self` 只对 `.nb-output-rich` 的子项成立；将来直接放在 `.nb-cell-outputs` 下的图片会被拉伸 | — | 现有结构成立，不改；改输出结构时一并处理 | 观察 |
+| M2A8-IR-O05 | P3 | VoiceOver 读单元格与中文输入法组字时的 `⌘Enter` 未核对 | Owner | ACCEPTANCE §11 的 MANUAL_UAT_REQUIRED | OWNER_CHECK |
+| M2A8-IR-O06 | P3 | `resetExecutionCapability()` 只有测试调用 | — | 测试专用，注释写明；不改 | 观察 |
+
 ## 模块 3
 
 ### 实现期间由实现负责人审阅发现并修复的问题（非独立审核）

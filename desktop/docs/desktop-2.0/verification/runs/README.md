@@ -94,3 +94,4 @@
 | `2026-11-28T10-57-27Z-m2-a8` | A2-8 Notebook 视图（8 步，`LCX_EVAL_ENABLED=1`，真实 Python 内核） | `32c2fc6-dirty`，10:50Z | 8 / 8；快照 `03` 显示资源检查在运行后仍"此会话尚无 Kernel"（修复前） | [module-2-agents/ACCEPTANCE.md](../../module-2-agents/ACCEPTANCE.md) §11 |
 | `2026-11-28T11-02-13Z-m2-a8` | 同上，步骤 03 加资源检查断言 | `32c2fc6-dirty`，11:01Z（资源检查修复后） | 8 / 8 | 同上 |
 | `2026-11-28T11-08-36Z-m2-a8`、`…11-08-52Z-m2-a7`、`…11-09-19Z-m2-a5`、`…11-09-39Z-m1-s0`、`…11-10-22Z-m1-s3`、`…11-10-55Z-smoke` | A2-8 最终包与回归 | `32c2fc6-dirty`，11:07Z（应用代码即 `373a0f3`，除打包应用到不了的 `execution-capability.ts` 同步抛错修复） | 8 / 8、6 / 6、7 / 7、26 / 26、13 / 13、5 / 5；`m2-a8` 两张快照（运行后、回来后） | 同上 |
+| `2026-11-28T13-29-48Z-m2-a8` | A2-8 独立审核修复拣选后 | `e1f2fc3-dirty`，13:28Z（脏标记只是 `frontend/dist/.keep`） | 8 / 8；两张快照（运行后、回来后） | 同上；[../../REVIEW_LEDGER.md](../../REVIEW_LEDGER.md) A2-8 |
