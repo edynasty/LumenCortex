@@ -85,6 +85,8 @@ export function TimelineList({ groups, selected, labels, label, onSelect, onOpen
             <div key={`${group.runId}:${group.rows[0]?.key}`} role="group" aria-labelledby={headerId} className="tl-group">
               <div id={headerId} className="tl-group-head">
                 <span className="tl-group-title">{header.title}</span>
+                {/* The gap is CSS; the group's name (aria-labelledby) needs it in the text. */}
+                {header.state && <span className="sr-only"> · </span>}
                 {header.state && <span className={`tl-group-state${header.tone ? ` is-${header.tone}` : ""}`}>{header.state}</span>}
               </div>
               {group.rows.map((row) => {

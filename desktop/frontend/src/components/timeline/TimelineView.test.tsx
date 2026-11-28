@@ -173,6 +173,8 @@ describe("TimelineView: events", () => {
     expect(rows[2]).toHaveTextContent("step 2");
     expect(rows[2]).toHaveTextContent(`2 s · ${labels.tlFailed}`);
     expect(screen.getByText(labels.tlInProgress)).toBeInTheDocument();
+    // The group is named by its header; title and state are separate words, not run together.
+    expect(within(list).getByRole("group", { name: new RegExp(`\\d · ${labels.tlInProgress}$`) })).toBeInTheDocument();
     expect(screen.getByText("3 events")).toBeInTheDocument();
   });
 
