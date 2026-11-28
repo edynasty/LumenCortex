@@ -139,25 +139,28 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     }
   }, [saved, sessions, host, labels]);
 
-  const act = async (run: () => Promise<void>) => {
+  // `current` is false once the host has changed: Core's answer still lands in the per-session records,
+  // but never selects a session or speaks in the new host's view.
+  const act = async (run: (current: () => boolean) => Promise<void>) => {
     if (working.current || !host) return;
     working.current = true;
     const at = generation.current;
+    const current = () => at === generation.current;
     setBusy(true);
     setNotice(null);
     try {
-      await run();
+      await run(current);
     } catch (cause) {
-      if (at === generation.current) setNotice({ tone: "error", text: coreErrorText(cause, labels) });
+      if (current()) setNotice({ tone: "error", text: coreErrorText(cause, labels) });
     } finally {
       working.current = false;
       setBusy(false);
-      if (at === generation.current) setNonce((value) => value + 1);
+      if (current()) setNonce((value) => value + 1);
     }
   };
 
-  const record = (result: ProgramDebugStop) => {
-    setSelectedId(result.session.id);
+  const record = (result: ProgramDebugStop, current: () => boolean) => {
+    if (current()) setSelectedId(result.session.id);
     if (result.stop.reason !== "timeout" && result.stop.reason !== "pending") {
       setStops((current) => ({ ...current, [result.session.id]: result.stop }));
     }
@@ -184,9 +187,9 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     reload: () => setNonce((value) => value + 1),
     grant: (next: ProgramDebugGrant) => act(() => bridge.programDebugGrant(host, next)),
     /** Start, send the saved breakpoints file by file (a failing file does not stop the launch), configure. */
-    launch: (request: LaunchRequest) => act(async () => {
+    launch: (request: LaunchRequest) => act(async (current) => {
       const snapshot = await bridge.programDebugStart({ sessionId: host, ...request, prepareForAttach: false });
-      setSelectedId(snapshot.id);
+      if (current()) setSelectedId(snapshot.id);
       setPrograms((current) => ({ ...current, [snapshot.id]: request.program }));
       const target = { sessionId: host, debugId: snapshot.id, epoch: snapshot.epoch };
       const given: Record<string, string> = {};
@@ -203,13 +206,13 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
       }
       sent.current[snapshot.id] = given;
       setVerification((current) => ({ ...current, [snapshot.id]: results }));
-      record(await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false));
+      record(await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false), current);
     }),
     command: (action: DebugCommand) => {
       const session = selected;
       if (!session) return Promise.resolve();
       const wait = action === "pause" ? PAUSE_WAIT : ADVANCE_WAIT;
-      return act(async () => record(await bridge.programDebugControlWait({ ...control(session), action, threadId: session.threadId }, wait, false, false)));
+      return act(async (current) => record(await bridge.programDebugControlWait({ ...control(session), action, threadId: session.threadId }, wait, false, false), current));
     },
     /** "human" takes control from the Agent; "agent" hands it back (Core Transfer, AC-D-08). */
     transfer: (owner: "human" | "agent") => {
@@ -220,9 +223,9 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     stopSession: (terminate: boolean) => {
       const session = selected;
       if (!session) return Promise.resolve();
-      return act(async () => {
+      return act(async (current) => {
         const result = await bridge.programDebugStop(control(session), terminate);
-        setNotice({ tone: "info", text: cleanupText(result.cleanup, terminate, labels) });
+        if (current()) setNotice({ tone: "info", text: cleanupText(result.cleanup, terminate, labels) });
       });
     },
   };

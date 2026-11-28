@@ -127,4 +127,39 @@ describe("Run and Debug sessions", () => {
     // Core no longer counts it: it does not stand in for a live session.
     expect(screen.getByRole("button", { name: labels.rdStart })).toBeInTheDocument();
   });
+
+  // D42a-IR-F03. A launch that was under way when the host changed must not select its session in the
+  // new host's view (the new host's own session would vanish from it).
+  it("does not let a launch answered after the host changed take over the new host's view", async () => {
+    mocks.state.mockImplementation(async (id: string) => (id === "s1"
+      ? { adapters: [], sessions: [], grant: openGrant }
+      : { adapters: [], sessions: [debugSession("e1", "s2", "stopped")], grant: openGrant }) satisfies ProgramDebugState);
+    const started = deferred<ProgramDebugSession>();
+    mocks.start.mockReturnValue(started.promise);
+    mocks.controlWait.mockResolvedValue({ session: debugSession("d9", "s1", "stopped"), stop: { reason: "breakpoint", stopEpoch: 1 } });
+    const view = render(element());
+    await userEvent.type(await screen.findByRole("textbox", { name: labels.rdProgram }), "build/app");
+    await userEvent.click(screen.getByRole("button", { name: labels.rdStart }));
+    view.rerender(element({ chatActive: "s2" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(`${labels.rdStateStopped} · ${labels.rdReasonBreakpoint}`);
+    await act(async () => { started.resolve(debugSession("d9", "s1", "configuring")); });
+    await waitFor(() => expect(mocks.controlWait).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByRole("status")).toHaveTextContent(`${labels.rdStateStopped} · ${labels.rdReasonBreakpoint}`);
+  });
+
+  // D42a-IR-F03. The same for a stop's result: the old host's notice does not appear under the new one.
+  it("does not show a stop answered after the host changed under the new host", async () => {
+    mocks.state.mockImplementation(async (id: string) => ({ adapters: [], sessions: [debugSession(id === "s1" ? "d1" : "e1", id, "stopped")], grant: openGrant }) satisfies ProgramDebugState);
+    const stopped = deferred<{ session: ProgramDebugSession; cleanup: string }>();
+    mocks.stop.mockReturnValue(stopped.promise);
+    const view = render(element());
+    await userEvent.click(await screen.findByRole("button", { name: /^Stop/ }));
+    await userEvent.click(await screen.findByRole("button", { name: labels.rdStopTerminate }));
+    view.rerender(element({ chatActive: "s2" }));
+    await waitFor(() => expect(mocks.state).toHaveBeenCalledWith("s2"));
+    await act(async () => { stopped.resolve({ session: debugSession("d1", "s1", "closed"), cleanup: "disconnect" }); });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText(labels.rdCleanupTerminated)).toBeNull();
+  });
 });
