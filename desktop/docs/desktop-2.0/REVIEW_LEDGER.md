@@ -304,7 +304,15 @@ I3-T（`cf2cae6`、`fb9ef76`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`
 
 `aadf023` 的六项处理由实现负责人完成，属于对观察项的清理，不是独立审核结论；下一次模块 3 审核时一并复看。
 
-I3-E1（只读文件编辑器，`8a259ff` 及其验收提交）：**独立审核待做**。实现负责人自验的内容（红 / 绿三处、全量检查、打包应用探针）见 [module-3-ide/IMPLEMENTATION.md](module-3-ide/IMPLEMENTATION.md) §6.3；审核者结论写在本节下方。
+I3-E1（只读文件编辑器，`8a259ff`、`2bcff4b`、`3c3e30c`）：独立审核 **PASS WITH FIXES**（2026-11-28，审核者 `local-anthropic/combo/claude-opus-5-5`，分支 `review/desktop-2.0-i3e1`）。代码无缺陷；两项验收文档的证据说法与存档运行不符，由审核者修复（`8d0af34`，已拣入本分支为 `72afafd`）。审核者的检查：Go 适配层对照 Core 哨兵错误、两种越出检出的符号链接、`with-local-core.sh` 下全量 `go build / vet / test`、Monaco 40.1.1 源码中每条编辑路径的只读检查、`vite build` 首屏体积、`tsc` 与 Vitest 1047 项、各 `report.json` 与 `rss.log` 的复算。
+
+| ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
+|---|---|---|---|---|---|
+| I3E1-IR-F01 | P3 | AC-I-40 / AC-I-45 写首次打开 540 ms、着色 697 ms，两次存档运行里都没有这组数（01:00Z 为 504 / 656 ms，01:08Z 为 462 / 626 ms） | 审核者（发现者） | `8d0af34`：改引存档值；红：核对脚本 `UNSUPPORTED 540/697` 退出 1，绿：退出 0 | FIXED，审核者自验；文档项，不再另行复核 |
+| I3E1-IR-F02 | P3 | AC-I-44 写 `util.ts` Tab"真实点回"，场景 `m3-editor/05` 实际用的是合成的 `probe.click`；真实输入只有其后点进编辑器与键入 `x` | 审核者（发现者） | `8d0af34`：如实写成合成点击 + 真实点击编辑器与键入 | FIXED，同上 |
+| I3E1-IR-O01 | — | `vite.config.ts` 的 `textmateImportShape` 只检查路径匹配的文件；升级 Monaco 时文件改名或表达式出现在新文件里会静默通过，产出不着色的编辑器 | — | 记录：包版本精确钉在 40.1.1；触发条件：升级 `@codingame/monaco-vscode-*` 时先复核该检查 | 观察 |
+| I3E1-IR-O02 | — | 检出内指向外部的悬空符号链接显示为"不存在"而非越界错误：Core 的 `EvalSymlinks` 先因 ENOENT 失败，越界检查没有机会运行。不会读到检出外的内容 | — | 记录：Core 侧的检查顺序，Desktop 对哨兵的映射正确 | 观察 |
+| I3E1-IR-O03 | — | macOS"增强对比度"在编辑器打开期间变化时，颜色覆盖只在主题切换时重算 | — | 记录：触发条件：编辑器跟随系统对比度变化成为需求时，让 `engine.ts` 同时监听 `prefers-contrast` | 观察 |
 
 ## 旧 Harness 集成分支
 
@@ -312,4 +320,6 @@ I3-E1（只读文件编辑器，`8a259ff` 及其验收提交）：**独立审核
 
 | ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
 |---|---|---|---|---|---|
-| HB-08 | P3 | HB-01 的回归测试在程序运行中分离，8 次失败 2 次；同时 `ProgramDebugControlWait` 按请求而不是按 Core 实际的清理方式报告停止原因，Core 杀掉适配器时仍报"已分离"。之后发现停在断点时分离也会失败：分离后的程序收到 SIGHUP 而结束。程序调试面板目前未挂载，界面没有用户可见影响 | 实现负责人（发现者） | `9438a02`：原因取自 Core 的清理方式（`stopReason`）。`8e90ada`：停在断点时分离，被调试程序忽略 SIGHUP（红 3 / 3、绿 10 / 10 与并行负载下 20 / 20）。SIGHUP 的来源未核实，记为 Core / 适配器依赖（工作区 `TODO.md` `DEBUG-DETACH-001`）。证据见 [harness-integration/INTEGRATION.md](harness-integration/INTEGRATION.md) §4"HB-08"、§5 | Desktop 部分已修，自验；`9438a02` 的"断点处稳定"结论已更正；**独立复核待做** |
+| HB-08 | P3 | HB-01 的回归测试在程序运行中分离，8 次失败 2 次；同时 `ProgramDebugControlWait` 按请求而不是按 Core 实际的清理方式报告停止原因，Core 杀掉适配器时仍报"已分离"。之后发现停在断点时分离也会失败：分离后的程序收到 SIGHUP 而结束。程序调试面板目前未挂载，界面没有用户可见影响 | 实现负责人（发现者） | `9438a02`：原因取自 Core 的清理方式（`stopReason`）。`8e90ada`：停在断点时分离，被调试程序忽略 SIGHUP（红 3 / 3、绿 10 / 10 与并行负载下 20 / 20）。SIGHUP 的来源未核实，记为 Core / 适配器依赖（工作区 `TODO.md` `DEBUG-DETACH-001`）。证据见 [harness-integration/INTEGRATION.md](harness-integration/INTEGRATION.md) §4"HB-08"、§5 | **VERIFIED**（2026-11-28，I3-E1 同一审核者）：两条停止路径都把调用方的选择原样传给 Core；`stopReason` 与 Core `debugger/control.go` 的清理值一致；绿 5 / 5（未跳过），把 `DebugDisconnect` 临时改为 `true` 后红 3 / 3。去掉 SIGHUP 忽略后 6 / 10 失败且都报 `detached`：只掩盖 Core / 适配器行为，不掩盖 Desktop 缺陷 |
+| HB08-IR-O01 | P2（Core 依赖） | 被调试程序不忽略 SIGHUP 时，报告"已分离"的停止之后程序常常随之结束；`bridge.ts` 注释"the program left running"说得过满 | 实现负责人 | 注释改为"Core 只请求适配器不结束程序，lldb-dap 下程序仍可能结束（DEBUG-DETACH-001）"；行为修复属 Core / 适配器 `DEBUG-DETACH-001` | 注释已改；行为 DEFERRED 至 Core |
+| HB08-IR-O02 | P3（Core 依赖） | 会话已关闭时按停止，Core 返回清理值 `kill`（`control.go` 232–236），界面会写"已杀死"，实际什么都没杀 | — | 需要 Core 给出区分的清理值；程序调试面板重新安置（模块 4）时，已关闭的会话不再提供停止按钮 | DEFERRED（Core）；面板侧随模块 4 处理 |
