@@ -64,3 +64,39 @@
 ### 1.6 独立审核
 
 **PASSED WITH FIXES**（`D41Review`，[../reviews/d4-1/REVIEW.md](../reviews/d4-1/REVIEW.md)）：`D41-IR-F01`（P2，最小窗口高度下"单步到"菜单盖住分体按钮）、`F02`（P3，删除会话不清暂停点）、`F03`（P3，`AC-D-02` 自动化引用不符）在审核分支修复；修复后打包重跑 `2026-11-28T05-09-51Z-m4-d1` 14 / 14、`…05-10-30Z-m2-a7` 6 / 6。
+
+## 2. D4-2a 程序调试：设置与 Run and Debug 视图
+
+状态：**IMPLEMENTATION_COMPLETE（D4-2a）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW_PENDING**。D4-2b（断点栏、当前行、工具条与键位）与 D4-2c（调试控制台）尚未实现，所以 `AC-D-05`–`AC-D-07` 在本切片只能部分覆盖。
+
+### 2.1 设计要求的验收（DESIGN §3.15）
+
+| ID | 自动化（Vitest / Playwright-Chromium） | 打包应用（真实 `lldb-dap`） |
+|---|---|---|
+| `AC-D-04` | PASS（`DebugView.test.tsx`"asks for the grant before anything can start…"：没有授权时没有启动按钮，授权只发勾选的项） | 未进行 |
+| `AC-D-05` | 部分：启动顺序（Start → 逐文件断点 → `configure` 等 2 s）PASS（"launches, sends the checkout's saved breakpoints file by file…"）；调用栈与变量的版式 PASS（`run-debug.spec.ts`，夹具）。编辑器打开文件与当前行属 D4-2b | 未进行 |
+| `AC-D-06` | 未覆盖：单步结果只能对真实程序验证 | 未进行 |
+| `AC-D-07` | 属 D4-2c | — |
+| `AC-D-08` | 未覆盖：需要 Agent 启动的会话（本地假模型调用调试工具） | 未进行 |
+| `AC-D-09` | 部分：对话框三个选项、取消不调用 Core PASS（`run-debug.spec.ts`"Stop asks how…"）；终止 / 分离的效果要真实程序 | 未进行 |
+| `AC-D-10` | 未覆盖：需要外部结束 `lldb-dap` | 未进行 |
+
+### 2.2 设计中的其它约束
+
+| 约束 | 证据 |
+|---|---|
+| 没有调试器时不读调试状态，给"打开设置" | `run-debug.spec.ts`"⇧⌘D opens Run and Debug…"（`__lcxCalls` 里没有 `GetProgramDebugState`）；`DebugView.test.tsx` |
+| 设置改了但项目未重开：说明并给"重新打开" | `DebugView.test.tsx`、`DebugPane.test.tsx` |
+| 宿主只取项目检出里的对话；新建调试对话只由用户触发 | `DebugView.test.tsx` 两项；`run-debug.spec.ts`"the host follows the Agent panel's conversation" |
+| `LCX_DEBUG_CONFIG` 决定时设置开关不可用 | `DebugPane.test.tsx` |
+| 不可用的调试器列出 Core 的原因且不能启动 | `DebugView.test.tsx` |
+| 被截断的值仍可读（`M4-L04`）；1024 宽时帧的位置不截断（`M4-L06`） | 见 [IMPLEMENTATION.md](IMPLEMENTATION.md) D4-2a，两项均有改前失败 / 改后通过 |
+
+### 2.3 MANUAL_UAT_REQUIRED（OWNER_CHECK）
+
+- 全部真实调试行为（上表"打包应用"一列），在 D4-2 打包验收里对真实 `lldb-dap` 进行。
+- 深浅两色观感、560 / 768 宽、VoiceOver 读状态行与调用栈。
+
+### 2.4 独立审核
+
+未进行。

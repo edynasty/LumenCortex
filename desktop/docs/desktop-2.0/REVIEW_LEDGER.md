@@ -344,13 +344,16 @@ I3-E1（只读文件编辑器，`8a259ff`、`2bcff4b`、`3c3e30c`）：独立审
 
 ### 实现期间由实现负责人审阅发现并修复的问题（非独立审核）
 
-D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现。
+D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现 `M4-L01`–`L03`；D4-2a 实现与夹具截图中发现 `M4-L04`–`L06`（[module-4-debug/IMPLEMENTATION.md](module-4-debug/IMPLEMENTATION.md) D4-2a）。
 
 | ID | 严重度 | 问题 | 修复提交 |
 |---|---|---|---|
 | M4-L01 | P3 | 没有活运行的 Agent 详情"启动于"写 `08:05:43`。Core 的 `HubAgent.StartedAt` 是带 `omitempty` 的 `time.Time`，零值仍被序列化为 `0001-01-01T00:00:00Z`（Core 只在有活运行时赋值，`runtime/hub_control.go` 约 293 行，所以凡是没有活运行的 Agent 都如此）；`clockTime` 按本地时区换算，得到上海 1 年的地方平时。打包快照 `2026-11-28T04-29-06Z-m4-d1/14-after-restart.png` 发现 | `c002242`：`coreTime` 把 Go 的零时间当作没有时间；新增 Vitest 用例修复前红、修复后绿；`m4-d1` 步骤 14 断言"—" |
 | M4-L02 | P3 | 打包回归 `m2-a7` 步骤 05 超时：场景在动作行找"继续"，D4-1（`49f3a4b`）把停住时的"继续"移到了边界条（module-4 DESIGN §2.1）。D4-1 的自检没有跑打包回归 | `e7e6b25`：场景到边界条里找"继续"并断言动作行已没有"暂停"；红 `2026-11-28T04-33-54Z-m2-a7`，绿 `…04-37-06Z-m2-a7` 6 / 6 |
 | M4-L03 | P3 | 过期提示写"请刷新后重试"，要人去刷新；Desktop 在 `stale_revision` 后已自动重读，设计写的是"已刷新，请重试"。界面与设计不一致 | `68f3cc2`：中英文改为"已重新读取，请再试一次"；DESIGN §2.1 同步；`m4-d1` 步骤 08 按新文字断言 |
+| M4-L04 | P2 | D4-2a 调试视图里叶子变量的按钮是 `disabled`：不能聚焦、没有提示；侧栏把长值截断后无法读到全文（键盘与鼠标都读不到）。实现者对 `?debug=paused` 夹具截图时发现 | `71b919b`：叶子行保持可聚焦，`aria-disabled` 只用于运行中不可展开的行，提示写全 `名: 类型 = 值`；`DebugView.test.tsx`"keeps a paused program's leaf values focusable and readable in full"改前覆盖文件上红、改后绿 |
+| M4-L05 | P3 | `SettingsSheet.test.tsx` 的"has every registered item's anchor on its pane"在新的 Debugging 页调用 Wails 桥而失败（jsdom 里没有桥） | `71b919b`：该测试模拟 `programDebugHost`，同 Provider 页；全量 Vitest 由 2 个失败变为通过 |
+| M4-L06 | P3 | 1024 宽时调用栈每一帧的 `文件:行` 都被截断（`runtime.g…`），函数名占固定 60%；人靠位置判断在哪里停 | `71b919b`：函数名先让出宽度，位置不缩（最多 65%）；`run-debug.spec.ts`"plate: paused at 1024"断言没有被截断的位置，改前覆盖文件上红（4 个位置被截断）、改后绿 |
 
 观察（不修）：Core 的 `omitempty` 对 `time.Time` 无效，同一形状的字段在 Core 里还有若干（`runtime/hub_control.go:112` 等）。Desktop 侧以 `coreTime` 统一处理时间线里的这一处；其它界面若显示 Core 的可选时间，应复用它。
 

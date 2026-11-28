@@ -39,3 +39,43 @@
 ### 未完成
 
 - 独立复核：已进行，PASSED WITH FIXES（[../reviews/d4-1/REVIEW.md](../reviews/d4-1/REVIEW.md)，`D41-IR-F01`–`F03`）。
+
+## D4-2a 程序调试：设置与 Run and Debug 视图（2026-11-28，工作树 `wt/desktop-2.0-ide-editor`，分支 `feat/desktop-2.0-harness-views`）
+
+设计：[DESIGN.md §3.1–§3.8、§3.14](DESIGN.md)。Core 能力：本地开发分支（`LC-D15`）的 `DebugOptions.Discover` 预置发现、`ProgramDebugState` / `Start` / `SetBreakpoints` / `ControlAndWait` / `Inspect` / `Stop` / `Transfer` 与授权；Desktop 只加一个开关与一次读取，不复制 Core 的调试逻辑。
+
+| 部分 | 文件 | 说明 |
+|---|---|---|
+| 调试器配置（Go） | `internal/backend/dap_debugger.go`、`runtime.go`、`app_dap_debugger.go` | `hostDebugOptions`：有 `LCX_DEBUG_CONFIG` 用它（来源 `environment`），否则设置打开时交给 Core 的预置发现（`setting`），否则没有调试器；`OpenWorkspace` 记下来源，`Close` 清掉。`SetProgramDebugDiscovery` 只记开关，下一次打开项目生效；`GetProgramDebugHost` 不需要会话，报环境变量是否决定、开关、本项目打开时的来源与适配器 |
+| 设置 | `frontend/src/lib/debug-discovery.ts`、`components/settings/DebugPane.tsx`、`debug-pane.css`、`settings-registry.ts`、`SettingsNav.tsx`、`SettingsPaneBody.tsx`、`SettingsSearch.tsx`、`SettingsView.tsx` | Settings → Debugging："查找这台 Mac 上的调试器"开关（本机偏好 `lcx-debug-discover`，`bridge.openWorkspace` 每次打开前交给 Go）；开关与本项目打开时不一致时写"重新打开项目后生效"并给"重新打开"；环境变量决定时开关不可用并说明；列出本项目的适配器及 Core 给的不可用原因 |
+| 宿主对话 | `components/ide/debug/debug-model.ts`（`debugHost`）、`app/hooks/debug-conversation.ts` | 项目检出里宿主是 Agent 面板的对话，且只取在项目检出里运行的对话；没有时由用户点"新建调试对话"创建（不发模型请求），从不隐式创建；工作树检出里宿主是跟随的会话 |
+| 视图 | `components/ide/debug/DebugView.tsx`、`DebugSection.tsx`、`DebugGrant.tsx`、`DebugLaunch.tsx`、`DebugSessionBar.tsx`、`DebugStack.tsx`、`DebugVariables.tsx`、`debug-copy.ts`、`debug.css` | §3.14 的状态阶梯：没有调试器 → 需重开 → 没有宿主 → 读取失败 → 授权卡 → 启动表单 / 会话；会话状态是圆点加文字；控制（继续 / 暂停、三种单步、停止）只在主人是你时可用，Agent 控制时给"接管"，你控制时给"交还给 Agent"；停止对话框三选一（终止 / 分离 / 取消）；断开写原因 |
+| 数据 | `components/ide/debug/useProgramDebug.ts`、`useDebugInspection.ts`、`launch-memory.ts`、`lib/program-breakpoints.ts` | 按宿主读 `ProgramDebugState`，在宿主的 `debug.*` 事件上合并重读（100 ms），不轮询；动作串行；启动 = Start → 逐文件发送已保存断点（单个文件失败不终止启动）→ `configure` 并等 2 s；调用栈 / 变量按需分页读取，`stale` 引用重读而不当作空；每个检出记住上次的调试器、程序与参数 |
+| 入口与壳 | `components/ide/IdeSideBar.tsx`、`app/WorkspaceChrome.tsx`、`WorkspaceLayers.tsx`、`WorkspaceView.tsx`、`route-tabs.ts`、`useWorkspaceCommands.ts`、`App.tsx`、`primitives/icons.ts` | IDE 活动栏"Run and Debug"（`⇧⌘D`），视图与其它侧栏视图一样常驻挂载 |
+| 旧面板 | 删除 `components/inspector/ProgramDebugPanel.tsx`、`.test.tsx`、`program-debug.css` 及其独占的中英词条 | 程序调试只在 Run and Debug 一处（`LC-D18`）；编辑 / 内核 / 资源面板仍用的 `.pd-row` / `.pd-value` 移到 `runtime-inspector.css` |
+| 视觉夹具 | `frontend/src/visual/debug-fixture.ts`、`visual-main.tsx`（`?debug=paused`） | 一个停在断点的程序（夹具数据，只用于版式；启动、单步、停止在夹具里仍然失败） |
+
+### 实现中发现并修复
+
+| ID | 问题 | 修复 | 红 / 绿 |
+|---|---|---|---|
+| `M4-L04` | 叶子变量的按钮是 `disabled`：不能聚焦、没有提示，被侧栏截断的值无法读全 | 叶子行保持可聚焦，`aria-disabled` 只用于运行中不可展开的行；提示写全 `名: 类型 = 值` | `DebugView.test.tsx`"keeps a paused program's leaf values focusable and readable in full"：改前覆盖文件上失败，改后通过 |
+| `M4-L05` | `SettingsSheet.test.tsx` 新的 Debugging 页在 jsdom 里调用 Wails 桥而失败 | 该测试模拟 `programDebugHost`，与 Provider 页的做法一致 | 全量 Vitest 由 2 个失败变为通过 |
+| `M4-L06` | 1024 宽时调用栈每一帧的 `文件:行` 都被截断（`runtime.g…`），而函数名占了固定的 60% | 函数名先让出宽度（`flex: 1`），位置不缩（最多 65%） | `run-debug.spec.ts`"plate: paused at 1024"断言没有被截断的位置：改前覆盖文件上 4 个位置被截断而失败，改后通过 |
+
+### 已运行的检查（实现者自检）
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run`（全量） | 145 个文件、1105 个测试通过（新增 `DebugView.test.tsx` 8 个，含 `M4-L04` 的回归测试；`DebugPane.test.tsx` 3 个） |
+| `scripts/with-local-core.sh`（`LCX_CORE_SOURCE=../core-req-02-host-file-read`）`go build ./...`、`go vet ./...`、`go test -count=1 ./...` | 通过；`go.mod` / `go.sum` 由脚本还原 |
+| Playwright `run-debug.spec.ts`（新，6 个）+ `ide-agent-panel.spec.ts`、`workspace-modes.spec.ts`（本工作树 dev 服务 34125，临时配置跑完删除） | 28 / 28 通过；`M4-L06` 修复后 `run-debug.spec.ts` 重跑 6 / 6 |
+| Playwright 全量（同一临时配置） | 第一次 230 / 232：`app.spec.ts` 的"the active tab is marked without colour…（light）"与"⇧⌘T reopens the closed tab; Control+Tab…"失败，失败现场被随后的运行清掉；那次运行与另一个 Playwright 运行、`M4-L06` 的临时 CSS 覆盖同时使用同一个 dev 服务。两项单独各重复 3 次 9 / 9 通过；全量重跑 232 / 232 通过。原因未确定，没有证据指向本切片 |
+| 截图 | [screenshots/README.md](screenshots/README.md)，已逐张目视检查 |
+
+### 未完成
+
+- `AC-D-04`–`AC-D-06`、`AC-D-08`–`AC-D-10` 要在打包应用里对真实 `lldb-dap` 验收（D4-2 打包验收）；夹具只证明版式。
+- 编辑器断点栏、当前行、浮动工具条与 F5 系列键位（D4-2b），调试控制台与求值（D4-2c，`AC-D-07`）。
+- 独立复核：未进行。

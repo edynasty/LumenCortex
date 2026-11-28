@@ -10,3 +10,14 @@ Playwright（Chromium）对 `visual.html`（生产 App + `src/visual/app-stub.ts
 | `agent-debug-step-menu-1440-{light,dark}.png` | 裁切 380 × 420 | 浅 / 深 | "Step to"菜单展开：Model reply / Tool end / Next request，每项下面完整写出停在哪里；菜单以分体按钮右缘为终点向左展开 |
 
 重拍：在 `frontend/` 起 `npm run dev`，`visual-tests/timeline.spec.ts` 的"a paused agent's detail…"场景是同一组状态的断言。
+
+## D4-2a 程序调试（Run and Debug）
+
+夹具 `?debug=paused`（`src/visual/debug-fixture.ts`）：项目以"查找这台 Mac 上的调试器"打开，`lldb` 可用、`delve` / `debugpy` 不可用并带原因；Agent 面板里选中"Provider settings refactor"后，它的一个调试会话停在断点 `runtime.go:132`，主人是你。夹具数据，只证明版式；启动、单步、停止在夹具里仍然失败，真实 `lldb-dap` 见打包验收。
+
+| 文件 | 尺寸 | 主题 | 内容 |
+|---|---|---|---|
+| `d4-2a-paused-1440-{light,dark}.png` | 1440 × 900 | 浅 / 深 | 侧栏 Run and Debug：宿主"In Provider settings refactor"；状态"Paused · breakpoint"（圆点 + 文字）与"Controlled by you"；控制条五个图标与"Hand Back to Agent"；Variables 展开 Locals（悬停在 `path` 上）；Call Stack：`main` 带"Paused"，栈顶选中，项目外的 `runtime.goexit` 变灰 |
+| `d4-2a-paused-1024-{light,dark}.png` | 1024 × 900 | 浅 / 深 | 同一状态在 1024 宽 |
+
+重拍：`visual-tests/run-debug.spec.ts` 的"plate: paused at 1024"写出 1024 的两张；1440 的两张用同一夹具、相同步骤（IDE → ⇧⌘D → Agent 面板选"Provider settings refactor"）。
