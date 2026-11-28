@@ -42,11 +42,17 @@ function answers(asked: number[], result: { breakpoints: { line: number; verifie
   });
 }
 
-export function useProgramDebug({ host, root, labels }: { host: string; root: string; labels: AppCopy }) {
+/**
+ * `opened` counts the project's opens (lib/debug-discovery useProjectOpens): opening the project again,
+ * the same folder too, replaces Core's engine, whose grants and debug sessions live only in it
+ * (Core runtime/dap_debugger.go initDebug), so the host is read afresh as if it had changed.
+ */
+export function useProgramDebug({ host, opened, root, labels }: { host: string; opened: number; root: string; labels: AppCopy }) {
+  const scope = `${opened}:${host}`;
   // The state with the host it was read for: in the render right after a host change the hook still
   // holds the previous host's answer, and its sessions must not meet the new host's id or checkout.
-  const [loaded, setLoaded] = useState<{ host: string; state: ProgramDebugState }>();
-  const state = loaded?.host === host ? loaded.state : undefined;
+  const [loaded, setLoaded] = useState<{ scope: string; state: ProgramDebugState }>();
+  const state = loaded?.scope === scope ? loaded.state : undefined;
   const [loadError, setLoadError] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -65,7 +71,7 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
   const saved = useBreakpoints(root);
   // Sessions whose adapter died (DESIGN §3.8). Core closes and unlists such a session right after
   // `debug.session.lost` (internal/debugger/manager.go events → stopSession), so the row the person was
-  // looking at is kept here, read-only, with Core's reason, until the host changes.
+  // looking at is kept here, read-only, with Core's reason, until the host changes or the project reopens.
   const [lost, setLost] = useState<Record<string, ProgramDebugSession>>({});
   const lostRef = useRef<Record<string, ProgramDebugSession>>({});
   const listedRef = useRef<readonly ProgramDebugSession[]>(NO_SESSIONS);
@@ -79,7 +85,7 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     lostRef.current = {};
     listedRef.current = NO_SESSIONS;
     setLost({});
-  }, [host]);
+  }, [scope]);
 
   useEffect(() => {
     if (!host) return;
@@ -88,14 +94,14 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
       (next) => {
         if (disposed) return;
         listedRef.current = next.sessions ?? NO_SESSIONS;
-        setLoaded({ host, state: next });
+        setLoaded({ scope, state: next });
         setLoadError("");
         setSelectedId((current) => chooseSession(current, [...listedRef.current, ...Object.values(lostRef.current)]));
       },
       (cause) => { if (!disposed) setLoadError(errorMessage(cause)); },
     );
     return () => { disposed = true; };
-  }, [host, nonce]);
+  }, [scope, nonce]);
 
   useEffect(() => {
     if (!host) return;

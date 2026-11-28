@@ -181,4 +181,16 @@ describe("Run and Debug sessions", () => {
     await act(async () => { await Promise.resolve(); });
     expect(mocks.breakpoints.mock.calls.filter(([target]) => target.debugId === "d1" && target.sessionId === "s2")).toEqual([]);
   });
+
+  // D42a-IR-F05. Opening the project again replaces Core's engine: its grants (in memory, per engine)
+  // and debug sessions are gone, so the view reads the host again instead of keeping the old answer.
+  it("reads the host's grant and sessions again after the project is opened again", async () => {
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [debugSession("d1", "s1", "stopped")], grant: openGrant } satisfies ProgramDebugState);
+    render(element());
+    expect(await screen.findByRole("status")).toHaveTextContent(labels.rdStateStopped);
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [], grant: closedGrant } satisfies ProgramDebugState);
+    act(() => noteProjectOpened());
+    expect(await screen.findByRole("button", { name: labels.rdGrantAllow })).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

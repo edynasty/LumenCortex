@@ -77,7 +77,7 @@ export function DebugView({ workspace, checkout, chatActive, sessions, visible, 
   const hostSession = host.kind === "session" ? sessions.find((session) => session.id === host.sessionId) : undefined;
   const hostTitle = hostSession ? sessionUI(hostSession).title : host.kind === "session" ? host.sessionId.slice(0, 8) : "";
   const root = checkoutRoot(workspace, checkout);
-  const debug = useProgramDebug({ host: hostId, root, labels });
+  const debug = useProgramDebug({ host: hostId, opened: opens, root, labels });
   const inspection = useDebugInspection(hostId, debug.selected);
 
   const createConversation = async () => {
