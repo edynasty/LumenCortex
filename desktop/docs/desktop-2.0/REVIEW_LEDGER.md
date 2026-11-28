@@ -453,6 +453,27 @@ D4-2c（`ac43306..2d87b36`：`886e5ca`、`75ca4cf`、`2d87b36`）：**PASSED WIT
 | D42c-IR-O07 | 文档措辞：交互规范 §7.3 把 `⇧⌘Y` 写在"IDE 在前时"，实现对 Agents 的终端也生效（与 DESIGN §3.12 一致） |
 | D42c-IR-O08 | 读代码：IDE 首次由 `⇧⌘Y` 带到前台、配置尚在读取时，控制台没有可聚焦的输入，配置到达后不补聚焦 |
 
+#### D4-2 打包验收的修复与探针（2026-11-28）
+
+D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf7eb38`、`ce305c1`、`378d5ea`，`M4-L12`–`L16` 与探针 `m4-d2`）：**PASSED WITH FIXES**，审核者 `D42PReview`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 D4-2 实现与打包验收），报告 [reviews/d4-2-packaged/REVIEW.md](reviews/d4-2-packaged/REVIEW.md)。工作树 `wt/desktop-2.0-review-d4-2-packaged`，分支 `review/desktop-2.0-d4-2-packaged`，起始 `378d5ea`。终点 `tsc` 通过、Vitest 154 文件 / 1163 项通过、`run-debug.spec.ts` 22 / 22；没有重跑打包应用（通知中心全屏窗口仍覆盖屏幕）、真实 `lldb-dap` 与 VoiceOver。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 `review/desktop-2.0-d4-2-packaged`） | 状态 |
+|---|---|---|---|---|---|
+| D42P-IR-F01 | P2 | 宿主（Agent 面板的对话）换走再换回后，`useProgramDebug` 忘掉"授权之前启动"（`M4-L12`）与"本窗口已配置"（`M4-L14`）：Core 仍拒绝代码的会话又可开"运行代码"，在运行的 lldb 会话回到"配置中"、暂停不可用 | `D42PReview` | `f87cb7a`（两个集合按 `debugId` 保留，不随宿主清空） | FIXED（红 / 绿：`DebugSessions.test.tsx`） |
+| D42P-IR-F02 | P3（探针） | 运行结束时仍被 `[hold]` 留住的假模型答复不随 `close()` 结束：runner 写完报告后再活至多 120 s，并在报告之后写日志 | `D42PReview` | `f266c2f`（`close()` 以 `closed` 结束所有留住并关闭连接） | FIXED（红 / 绿：临时复现脚本，退出码 124 → 228 ms 退出） |
+| D42P-IR-F03 | P3（证据） | ACCEPTANCE §5.2 `AC-D-05` 说运行 `09-04-36Z-m4-d2` 里你自己的会话没有"Hand Back to Agent"，该运行早于 `M4-L16`，其快照 `04-d2-paused` 上有该按钮 | `D42PReview` | `cede43c`（改写该行，写明修复后的证据只有 Vitest 与图版） | FIXED |
+
+| ID | 处置 |
+|---|---|
+| D42P-IR-O01 | 记录（P3）：放宽授权前的读取与 Core 应用授权之间启动的会话、或本窗口从未在授权为关时读到的会话不被记；Core 拒绝一次后补记。精确判断需要 Core 在快照里给出会话权限 |
+| D42P-IR-O02 | 记录（P3，读代码）：`ProgramDebugState` 先读授权再列会话，非原子，极窄窗口里可能把放宽后启动的会话误记为"之前" |
+| D42P-IR-O03 | 记录（P3）：runner 收尾只停 `host` 动作见过的子孙；README 的说法比代码宽 |
+| D42P-IR-O04 | 文案：中文 `rdGrantBody` 用直引号 |
+| D42P-IR-O05 | 记录（P3，范围外）：已有的 `rdCleanupKilled`"程序随之结束"同样无从确认 |
+| D42P-IR-O06 | 设计缺口：接管一个 Agent 尚未配置的会话后人没有"配置"操作；Agent 配置过的 lldb 会话仍显示"配置中"（`CORE-REQ-15`） |
+| D42P-IR-O07 | 记录：授权卡未写"授权须在运行开始前给出"（DESIGN §3.3 已写） |
+| D42P-IR-O08 | 记录：`AC-D-04` 的 Agent 被拒与 `M4-L13` 的 7 次计数证据只在本机 `/tmp`；本审核核对计数属实 |
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。

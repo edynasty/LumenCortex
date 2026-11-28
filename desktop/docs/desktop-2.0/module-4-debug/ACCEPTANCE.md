@@ -172,7 +172,7 @@
 
 ## 5. D4-2 打包验收（真实 Core、真实 `lldb-dap`）
 
-状态：**PACKAGED_APP_VERIFIED（`AC-D-04`–`AC-D-10`，条件见 §5.1）· MANUAL_UAT_REQUIRED（§5.5）· INDEPENDENT_REVIEW_PENDING（打包验收中的修复 `M4-L12`–`L16`）**。
+状态：**PACKAGED_APP_VERIFIED（`AC-D-04`–`AC-D-10`，条件见 §5.1）· MANUAL_UAT_REQUIRED（§5.5）· INDEPENDENT_REVIEW: PASSED WITH FIXES（§5.6）**。
 
 ### 5.1 条件
 
@@ -232,4 +232,4 @@
 
 ### 5.6 独立审核
 
-**INDEPENDENT_REVIEW_PENDING**：打包验收中的修复 `M4-L12`–`M4-L16`（`4deff80`、`d1d572d`）与探针 `m4-d2`（`285f873`）尚未独立审核。
+**PASSED WITH FIXES**（`D42PReview`，2026-11-28，[reviews/d4-2-packaged/REVIEW.md](../reviews/d4-2-packaged/REVIEW.md)）：审核 `M4-L12`–`M4-L16`（`4deff80`、`d1d572d`）、探针 `m4-d2`（`285f873`）与本节文档。`D42P-IR-F01`（P2，换宿主再回来后忘掉"授权之前启动"与"已配置"）、`D42P-IR-F02`（P3，探针：运行结束时仍被留住的假模型答复让 runner 多活至多 120 s）、`D42P-IR-F03`（P3，`AC-D-05` 引用的运行与其快照矛盾）已在 `review/desktop-2.0-d4-2-packaged` 修复（`f87cb7a`、`f266c2f`、`cede43c`）并有红 / 绿，待实现者拣选；`O01`–`O08` 不阻塞。审核中没有重跑打包应用（通知中心全屏窗口仍在）、真实 `lldb-dap` 与 VoiceOver。
