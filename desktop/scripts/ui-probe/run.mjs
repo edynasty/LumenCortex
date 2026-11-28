@@ -66,7 +66,9 @@ function writeConfig(modelBaseURL) {
         name: "Probe",
         package: "openai-compatible",
         settings: { baseURL: `${modelBaseURL}/v1`, apiKey: "{env:LCX_PROBE_API_KEY}", timeoutSeconds: 30 },
-        models: { model: { name: "Probe model", modelID: "probe-model", limit: { context: 8000, output: 1000 } } },
+        // With an 8,000 window Core left 278 tokens for a turn's newest group, and a "[slow] [tool]"
+        // reply plus README.md overflowed (window.overflow; m2-a7, 2026-11-28).
+        models: { model: { name: "Probe model", modelID: "probe-model", limit: { context: 32000, output: 1000 } } },
       },
     },
   };

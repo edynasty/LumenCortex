@@ -1,7 +1,9 @@
 // Local OpenAI-compatible chat-completions server for UI probe runs. No network, no paid model:
 // the reply is chosen by the last user message. "[slow]" streams ~40 chunks 250 ms apart; "[fail]"
 // answers 400 after 3 s (a request error the client does not retry, so the run fails while the probe
-// looks elsewhere); anything else streams three chunks at once. Requests are logged, never their content.
+// looks elsewhere); "[tool]" answers with one read_file call of README.md (after "[slow]"'s text when
+// both are given), and the request after its result with the usual reply; anything else streams three
+// chunks at once. Requests are logged, never their content.
 import http from "node:http";
 import { appendFileSync } from "node:fs";
 
@@ -43,12 +45,21 @@ export function startFakeModel({ logFile }) {
     }
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     res.write(`data: ${JSON.stringify(chunk({ role: "assistant", content: "" }))}\n\n`);
-    const slow = text.includes("[slow]");
-    const pieces = slow ? Array.from({ length: 40 }, (_, i) => `part ${i} `) : ["probe ", "reply ", "done."];
+    // A tool result after the last user message means the call was made: this request gets the reply.
+    const toolTurn = text.includes("[tool]") && messages.at(-1)?.role !== "tool";
+    const slow = text.includes("[slow]") && messages.at(-1)?.role !== "tool";
+    const pieces = slow ? Array.from({ length: 40 }, (_, i) => `part ${i} `) : toolTurn ? [] : ["probe ", "reply ", "done."];
     for (const piece of pieces) {
       if (slow) await new Promise((resolve) => setTimeout(resolve, 250));
       if (res.destroyed) return;
       res.write(`data: ${JSON.stringify(chunk({ content: piece }))}\n\n`);
+    }
+    if (toolTurn) {
+      const call = { index: 0, id: `call_probe_${Date.now()}`, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: "README.md" }) } };
+      res.write(`data: ${JSON.stringify(chunk({ tool_calls: [call] }))}\n\n`);
+      res.write(`data: ${JSON.stringify(chunk({}, "tool_calls"))}\n\n`);
+      res.end("data: [DONE]\n\n");
+      return;
     }
     res.write(`data: ${JSON.stringify(chunk({}, "stop"))}\n\n`);
     res.end("data: [DONE]\n\n");
