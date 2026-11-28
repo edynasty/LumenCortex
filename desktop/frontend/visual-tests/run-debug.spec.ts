@@ -193,3 +193,75 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2b-paused-editor-1440-${theme}.png` });
   });
 }
+
+// The Debug Console (DESIGN §3.12, slice D4-2c): the IDE panel's second view. The fixture evaluates as
+// Core does without side effects: a name is looked up, anything else is refused.
+const panel = (page: Page) => page.locator(".bottom-dock");
+const consoleInput = (page: Page) => panel(page).getByRole("textbox", { name: "Evaluate" });
+
+test("⇧⌘Y opens the Debug Console without starting a shell; a name is looked up, an expression is refused with the reason", async ({ page }) => {
+  await paused(page);
+  await calls(page);
+  await page.keyboard.press("Shift+Meta+Y");
+  await expect(panel(page).getByRole("tab", { name: "Debug Console" })).toHaveAttribute("aria-selected", "true");
+  await expect(consoleInput(page)).toBeFocused();
+  await page.keyboard.type("path");
+  await page.keyboard.press("Enter");
+  const log = panel(page).getByRole("log", { name: "Debug Console output" });
+  await expect(log).toContainText("\"/Users/demo/Projects/payments-api\"");
+  await page.keyboard.type("path + 1");
+  await page.keyboard.press("Enter");
+  await expect(log).toContainText("only a variable name can be looked up");
+  // ↑ brings the last expression back.
+  await page.keyboard.press("ArrowUp");
+  await expect(consoleInput(page)).toHaveValue("path + 1");
+  // "Run code" needs the conversation's grant, which the fixture's conversation does not have.
+  await expect(panel(page).getByRole("checkbox", { name: /Run code/ })).toBeDisabled();
+  expect(await calls(page)).not.toContain("StartTerminal");
+});
+
+test("⌃` switches the panel to the terminal and back closes it; ⇧⌘Y on the console closes it", async ({ page }) => {
+  await paused(page);
+  await page.keyboard.press("Shift+Meta+Y");
+  await expect(consoleInput(page)).toBeFocused();
+  await page.keyboard.press("Shift+Meta+Y");
+  await expect(panel(page)).toBeHidden();
+  await page.keyboard.press("Control+Backquote");
+  await expect(panel(page).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Control+Backquote");
+  await expect(panel(page)).toBeHidden();
+  // ⌘J opens the panel on the view it last showed.
+  await page.keyboard.press("Meta+J");
+  await expect(panel(page).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("the Debug Console is the IDE's: in Agents the panel is the terminal alone, and ⇧⌘Y brings the IDE forward", async ({ page }) => {
+  await paused(page);
+  await page.keyboard.press("Control+Meta+1");
+  await page.keyboard.press("Control+Backquote");
+  await expect(panel(page).getByRole("tablist")).toHaveCount(0);
+  await page.keyboard.press("Shift+Meta+Y");
+  await expect(page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: /^IDE\b/ })).toHaveAttribute("aria-checked", "true");
+  await expect(panel(page).getByRole("tab", { name: "Debug Console" })).toHaveAttribute("aria-selected", "true");
+});
+
+for (const [width, theme] of [[1440, "light"], [1440, "dark"], [560, "dark"]] as const) {
+  test(`plate: the Debug Console at ${width} (${theme})`, async ({ page }) => {
+    // The conversation is chosen in the docked Agent panel; a narrow window then shows the result.
+    await paused(page, `&theme=${theme}`);
+    if (width !== 1440) await page.setViewportSize({ width, height: 900 });
+    await page.keyboard.press("Shift+Meta+Y");
+    const results = panel(page).locator(".dc-line.is-value, .dc-line.is-refused, .dc-line.is-error");
+    for (const [index, expression] of ["path", "engine", "path + 1", "missing"].entries()) {
+      await page.keyboard.type(expression);
+      await page.keyboard.press("Enter");
+      await expect(results).toHaveCount(index + 1);
+    }
+    await expect(panel(page).locator(".dc-line.is-refused")).toHaveCount(2);
+    // Nothing in the panel scrolls sideways.
+    const overflow = await panel(page).locator(".dc-pane").evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-console-${width}-${theme}.png` });
+  });
+}

@@ -61,4 +61,13 @@ export function pausedDebugging(app: AppAPI): void {
   });
   app.GetProgramDebugState = async (id) => ({ adapters: [], sessions: [session(id)], grant: { enabled: true, allowAttach: false, allowEvaluate: false } });
   app.InspectProgramDebug = async (_control, kind, reference) => inspect(kind, reference);
+  // Evaluation without side effects as Core does it (internal/debugger/manager.go Evaluate): a name is
+  // looked up in the frame's scopes, anything else is refused. The values are this fixture's.
+  app.EvaluateProgramDebug = async (_control, _frame, expression, sideEffects) => {
+    if (sideEffects) return { expression, value: "", notGranted: true };
+    if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expression)) throw new Error("debug operation denied");
+    const found = [11, 12].flatMap((reference) => inspect("variables", reference).variables ?? []).find((item) => item.name === expression);
+    if (!found) throw new Error(`variable "${expression}" not in bounded visible scopes`);
+    return { expression, value: found.value };
+  };
 }

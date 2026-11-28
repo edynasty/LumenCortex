@@ -43,7 +43,8 @@ describe("keysFor", () => {
   it("returns the chords bound to a command in table order", () => {
     expect(keysFor("workbench.palette.commands")).toEqual(["mod+k", "shift+mod+p"]);
     expect(keysFor("workbench.tab.goTo.8")).toEqual(["mod+8"]);
-    expect(keysFor("workbench.view.togglePanel")).toEqual(["mod+j", "ctrl+`"]);
+    expect(keysFor("workbench.view.togglePanel")).toEqual(["mod+j"]);
+    expect(keysFor("workbench.view.toggleTerminal")).toEqual(["ctrl+`"]);
   });
 
   it("returns nothing for menu-only commands", () => {

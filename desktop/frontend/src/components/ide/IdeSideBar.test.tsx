@@ -14,6 +14,8 @@ import { useIdeDebug } from "./debug/useIdeDebug";
 // Run and Debug reads the project's debugger configuration when shown: this project has none.
 vi.mock("../../lib/bridge", () => ({
   bridge: { programDebugHost: async () => ({ environment: false, discover: false, source: "", adapters: [] }) },
+  // The Debug Console hears Core's debug events for the window (module-4-debug DESIGN §3.12).
+  onRuntimeEvent: () => () => undefined,
 }));
 
 const labels = copy.en;

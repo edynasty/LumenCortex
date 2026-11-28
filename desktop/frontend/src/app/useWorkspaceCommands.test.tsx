@@ -9,6 +9,7 @@ import { workbench } from "../workbench/store/store";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
 import type { IdeController } from "./hooks/useIdeController";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
+import type { PanelDock } from "./hooks/usePanelDock";
 
 const t = copy.en;
 
@@ -22,6 +23,7 @@ afterEach(() => {
 function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo", settingsOpen = false) {
   const ide = { showView: vi.fn(), openQuickOpen: vi.fn(), quickOpen: { open: false, recent: [], onOpen: vi.fn(), onClose: vi.fn() } };
   const debug = { start: vi.fn(() => true), askStop: vi.fn(() => true), step: vi.fn(() => true), toggleBreakpointAt: vi.fn() };
+  const panel = { toggleTerminal: vi.fn(), toggleConsole: vi.fn() };
   const onNewTask = vi.fn();
   const onNewPanelConversation = vi.fn();
   const onAskAgent = vi.fn(() => true);
@@ -39,6 +41,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     selectedSessionId: "",
     ide: ide as unknown as IdeController,
     debug: debug as unknown as IdeDebug,
+    panel: panel as unknown as PanelDock,
     workbenchState,
     sessions: [],
     shell,
@@ -63,7 +66,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, onNewTask, onNewPanelConversation, onAskAgent };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, panel, onNewTask, onNewPanelConversation, onAskAgent };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -318,6 +321,32 @@ describe("the keymap's commands", () => {
     expect(result.current.run("workbench.view.toggleSidebar")).toBe(false);
     expect(result.current.run("workbench.view.togglePanel")).toBe(false);
     expect(result.current.run("workbench.view.resetLayout")).toBe(false);
+  });
+
+  // ⌃` and ⇧⌘Y (module-4-debug DESIGN §3.12): the panel's own views, chosen from either workspace.
+  it("⌃` toggles the terminal where it is; ⇧⌘Y brings the IDE forward on the Debug Console", () => {
+    workbench.load("panel-keys");
+    const { panel } = setup("", workbench.getState());
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event;
+    };
+    expect(press({ key: "`", code: "Backquote", ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(panel.toggleTerminal).toHaveBeenCalledTimes(1);
+    expect(workbench.getState().mode).toBe("agents");
+
+    expect(press({ key: "Y", code: "KeyY", metaKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    expect(panel.toggleConsole).toHaveBeenCalledTimes(1);
+    expect(workbench.getState().mode).toBe("ide");
+  });
+
+  it("the panel's views need a project", () => {
+    const { result, panel } = setup("", initialState(), undefined, "");
+    expect(result.current.run("workbench.view.toggleTerminal")).toBe(false);
+    expect(result.current.run("workbench.view.toggleDebugConsole")).toBe(false);
+    expect(panel.toggleTerminal).not.toHaveBeenCalled();
+    expect(panel.toggleConsole).not.toHaveBeenCalled();
   });
 
   it("⌘W during a modal layer does not close a tab", () => {

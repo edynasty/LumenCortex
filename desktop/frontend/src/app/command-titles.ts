@@ -31,6 +31,8 @@ export function commandTitle(id: CommandId, labels: AppCopy): string {
     case "workbench.view.toggleSidebar": return labels.cmdToggleSidebar;
     case "workbench.view.toggleAuxiliary": return labels.cmdToggleInspector;
     case "workbench.view.togglePanel": return labels.cmdTogglePanel;
+    case "workbench.view.toggleTerminal": return labels.cmdToggleTerminal;
+    case "workbench.view.toggleDebugConsole": return labels.cmdToggleDebugConsole;
     case "workbench.view.resetLayout": return labels.cmdResetLayout;
     case "workbench.view.focusNextRegion": return labels.cmdFocusNextRegion;
     case "workbench.view.focusPreviousRegion": return labels.cmdFocusPreviousRegion;
@@ -103,6 +105,8 @@ export function commandCategory(id: CommandId): CommandCategory {
     case "workbench.view.toggleSidebar":
     case "workbench.view.toggleAuxiliary":
     case "workbench.view.togglePanel":
+    case "workbench.view.toggleTerminal":
+    case "workbench.view.toggleDebugConsole":
     case "workbench.view.resetLayout":
     case "workbench.mode.agents":
     case "workbench.mode.ide":

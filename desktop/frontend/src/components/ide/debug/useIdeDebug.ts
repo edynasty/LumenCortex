@@ -1,9 +1,9 @@
 /*
  * The IDE's program debugging, held once for the window (module-4-debug DESIGN §3): the open project's
  * debugger configuration, the conversation it hangs under, Core's debug sessions, the selected one's
- * stack and variables, the checkout's breakpoints and the paused line. Run and Debug, the editors'
- * gutters, the debug toolbar and the keys (F5, F9, F10, F11, ⇧F5, ⇧F11) all read and drive this
- * one copy, so a key or a breakpoint works without the side bar open.
+ * stack and variables, the checkout's breakpoints, the paused line and the Debug Console. Run and
+ * Debug, the editors' gutters, the debug toolbar, the console and the keys (F5, F9, F10, F11, ⇧F5,
+ * ⇧F11) all read and drive this one copy, so a key or a breakpoint works without the side bar open.
  *
  * Reads: the configuration the first time the IDE comes to the front for the project, setting and
  * open (a later mode switch reads nothing); the sessions as useProgramDebug reads them, never polled.
@@ -23,6 +23,7 @@ import type { BreakpointMark, DebugMarks, FrameMark } from "../code/engine";
 import { breakpointStatus, checkoutRoot, debugHost, inCheckout, isBroken, isGone, MAX_DEBUG_SESSIONS, splitArgs } from "./debug-model";
 import { coreErrorText } from "./debug-copy";
 import { lastLaunch } from "./launch-memory";
+import { useDebugConsole } from "./useDebugConsole";
 import { useDebugInspection } from "./useDebugInspection";
 import { useProgramDebug, type DebugCommand } from "./useProgramDebug";
 
@@ -85,6 +86,7 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   const debug = useProgramDebug({ host: hostId, opened: opens, root, labels });
   const inspection = useDebugInspection(hostId, debug.selected);
   const breakpoints = useBreakpoints(root);
+  const debugConsole = useDebugConsole({ host: hostId, session: debug.selected, inspection, codeGranted: Boolean(debug.state?.grant.allowEvaluate), labels });
 
   const session = debug.selected;
   const view = inspection.view;
@@ -164,6 +166,8 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
     /** Core's debug sessions under the host and the actions on them. */
     program: debug,
     inspection,
+    /** The Debug Console: the selected session's record and evaluation (DESIGN §3.12). */
+    console: debugConsole,
     breakpoints,
     /** Lines the debugger is paused on, in checkout files. */
     paused,

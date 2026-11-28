@@ -183,3 +183,62 @@
   .rd-stack, .rd-vars { transition: none; }
   .rd-toolbar { animation: none; }
 }
+
+/* —— The Debug Console (§3.12): the IDE panel's second view. A record that reads like a terminal
+   (monospace, one line per event, the time in the gutter) over one input row; nothing moves when a
+   line arrives except the scroll, and only while the reader is at the end. —— */
+.dc-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.dc-head .segmented { flex: none; }
+.dc-session, .dc-session-select {
+  min-width: 0; max-width: 36ch; margin-left: var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fg-3); font-size: var(--text-2xs);
+}
+.dc-session-select {
+  height: 22px; padding: 0 6px; border: none; border-radius: var(--r-sm); background: transparent; font-family: inherit;
+}
+.dc-session-select:hover { background: var(--surface-control); color: var(--fg); }
+.dc-session-select:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.dc-note { padding: 8px var(--sp-4); }
+.dc-log {
+  flex: 1; min-height: 0; margin: 0; padding: 6px 0; overflow: auto; list-style: none;
+  background: var(--bg-window); font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 18px;
+  overscroll-behavior: contain;
+}
+.dc-log:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
+.dc-line { display: flex; align-items: flex-start; gap: 6px; padding: 0 var(--sp-4) 0 10px; color: var(--fg-2); }
+.dc-line > svg { flex: none; margin-top: 3px; }
+.dc-time { flex: none; width: 8ch; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.dc-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dc-prompt { flex: none; color: var(--accent-fg); }
+/* The standing note sits in the record's own column, its icon where the time would be. */
+.dc-line.is-note { padding-bottom: 4px; color: var(--fg-3); }
+.dc-line.is-note > svg { margin-right: calc(9ch - 6px); }
+.dc-line.is-input { color: var(--fg); }
+.dc-line.is-value .dc-text { padding-left: calc(1ch + 6px); color: var(--fg); }
+.dc-line.is-refused { color: var(--warn); }
+.dc-line.is-error { color: var(--bad); }
+.dc-tag {
+  flex: none; padding: 0 5px; border-radius: var(--r-xs); background: var(--warn-soft); color: var(--warn);
+  font-family: var(--font-ui); font-size: var(--text-3xs); line-height: 16px;
+}
+.dc-blocked { margin: 0; padding: 4px var(--sp-4) 0 10px; background: var(--bg-window); color: var(--fg-3); font-size: var(--text-2xs); }
+.dc-input-row {
+  display: flex; align-items: center; flex: none; gap: 6px; min-height: 30px; padding: 0 var(--sp-3) 0 10px;
+  border-top: 1px solid var(--line); background: var(--bg-window); font-family: var(--font-mono); font-size: var(--text-2xs);
+}
+.dc-input {
+  flex: 1; min-width: 0; height: 28px; padding: 0; border: none; background: transparent; color: var(--fg);
+  font: inherit; outline: none;
+}
+.dc-input::placeholder { color: var(--fg-3); }
+.dc-input:disabled { cursor: not-allowed; }
+/* The row is the field: one ring around it, as the record's own; the input draws none of its own. */
+.dc-input:focus-visible { outline: none; }
+.dc-input-row:has(.dc-input:focus) { box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
+.dc-code {
+  display: inline-flex; align-items: center; flex: none; gap: 5px; color: var(--fg-2);
+  font-family: var(--font-ui); font-size: var(--text-2xs); white-space: nowrap; cursor: pointer;
+}
+.dc-code.is-disabled { color: var(--fg-3); cursor: not-allowed; }
+.dc-code input { margin: 0; accent-color: var(--warn); }
+.dc-grant-note { color: var(--fg-3); }

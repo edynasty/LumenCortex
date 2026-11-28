@@ -25,6 +25,7 @@ import { focusEditorGroup } from "../components/ide/EditorArea";
 import { cursorLineIn } from "../components/ide/code/CodeView";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import type { IdeController } from "./hooks/useIdeController";
+import type { PanelDock } from "./hooks/usePanelDock";
 import { keysFor, type CommandId } from "../workbench/commands/default-keybindings";
 import { chordLabel } from "../workbench/commands/keymap";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
@@ -44,6 +45,8 @@ type Input = {
   ide: IdeController;
   /** The IDE's program debugging: F5, F9, F10, F11 and their shifted keys drive it. */
   debug: IdeDebug;
+  /** The bottom panel's views: ⌃` and ⇧⌘Y choose the terminal or the Debug Console. */
+  panel: PanelDock;
   workbenchState: WorkbenchState;
   sessions: Session[];
   /** The window shell's actions (sidebar, inspector, bottom panel), set by AppShell while mounted. */
@@ -235,7 +238,11 @@ export function useWorkspaceCommands(input: Input) {
         ? [action("toggle-auxiliary", "panel", (l) => l.cmdToggleInspector, () => execute("workbench.view.toggleAuxiliary"), hint("workbench.view.toggleAuxiliary"))]
         : []),
       ...(workspace
-        ? [action("toggle-panel", "shell", (l) => l.cmdTogglePanel, () => execute("workbench.view.togglePanel"), hint("workbench.view.togglePanel"))]
+        ? [
+          action("toggle-panel", "shell", (l) => l.cmdTogglePanel, () => execute("workbench.view.togglePanel"), hint("workbench.view.togglePanel")),
+          action("toggle-terminal", "shell", (l) => l.cmdToggleTerminal, () => execute("workbench.view.toggleTerminal"), hint("workbench.view.toggleTerminal")),
+          action("toggle-debug-console", "debug", ideEntry((l) => l.cmdToggleDebugConsole), () => execute("workbench.view.toggleDebugConsole"), hint("workbench.view.toggleDebugConsole")),
+        ]
         : []),
       action("reset-layout", "refresh", (l) => l.cmdResetLayout, () => execute("workbench.view.resetLayout")),
     ] : []),
@@ -427,6 +434,16 @@ export function useWorkspaceCommands(input: Input) {
       case "workbench.view.togglePanel":
         if (!shell) return false;
         shell.toggleBottom();
+        return true;
+      case "workbench.view.toggleTerminal":
+        if (!hasProject) return false;
+        input.panel.toggleTerminal();
+        return true;
+      case "workbench.view.toggleDebugConsole":
+        // The console is the IDE's: from Agents it brings the IDE to the front on it.
+        if (!hasProject) return false;
+        input.panel.toggleConsole();
+        if (state.mode !== "ide") workbench.dispatch({ type: "setMode", mode: "ide" });
         return true;
       case "workbench.view.resetLayout":
         if (!shell) return false;

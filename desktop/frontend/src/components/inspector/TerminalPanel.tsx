@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -27,6 +27,9 @@ type Props = {
   focusRequest: number;
   /** Hides the panel; the shell keeps running. */
   onClose: () => void;
+  /** The IDE panel's view tabs (module-4-debug DESIGN §3.12), in place of the "Terminal" title; the
+   *  close button then closes the panel, not only the terminal. */
+  title?: ReactNode;
   labels: AppCopy;
 };
 
@@ -59,7 +62,7 @@ function decodeBase64(value: string): Uint8Array {
 // TerminalPanel is a real login shell in a checkout of the workspace, drawn by xterm (terminal.go on
 // the Go side). One shell per workspace; "new terminal" restarts it in the IDE's checkout; unmount
 // closes it.
-export default function TerminalPanel({ workspace, workspaceOpen, checkout, start, visible, focusRequest, onClose, labels }: Props) {
+export default function TerminalPanel({ workspace, workspaceOpen, checkout, start, visible, focusRequest, onClose, title, labels }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -237,7 +240,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
   return (
     <div className="terminal-pane">
       <header className="terminal-head">
-        <h4>{labels.terminal}</h4>
+        {title ?? <h4>{labels.terminal}</h4>}
         {startedIn ? (
           <span className="terminal-checkout" title={startedIn.path}>
             <Icon name={startedIn.key === "" ? "local" : "worktree"} size={12} />
@@ -260,7 +263,7 @@ export default function TerminalPanel({ workspace, workspaceOpen, checkout, star
             terminalRef.current?.focus();
           }}
         />
-        <IconButton size="sm" label={`${labels.terminalClose} ⌃\``} icon={<Icon name="close" size={14} />} onClick={onClose} />
+        <IconButton size="sm" label={title ? `${labels.closePanel} ⌘J` : `${labels.terminalClose} ⌃\``} icon={<Icon name="close" size={14} />} onClick={onClose} />
       </header>
       {status === "starting" ? <p className="tp-pane-muted files-note">{labels.terminalStarting}</p> : null}
       {status === "exited" ? (

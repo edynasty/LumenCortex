@@ -6,9 +6,9 @@
  * running work. The rail, the title row and the layout (sidebar, right column, panel) belong to the
  * workspace in front: the right column is the inspector in Agents and the Agent panel in the IDE
  * (module-3-ide/DESIGN.md §3). The terminal is one per window and each workspace remembers whether its
- * panel is open.
+ * panel is open; the IDE's panel also holds the Debug Console (WorkspacePanel).
  */
-import { lazy, Suspense, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
+import { useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import { sessionRuntime } from "../lib/session-runtime";
 import { sessionUI } from "../lib/session-ui";
 import { checkoutName } from "../components/ide/checkout-endpoint";
@@ -27,15 +27,14 @@ import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
 import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
-// xterm and its CSS load as their own chunk, only after the terminal is first opened.
-const TerminalPanel = lazy(() => import("../components/inspector/TerminalPanel"));
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, type LayoutPreference } from "../lib/layout-preference";
 import type { PluginInfo, Session, SessionRuntime } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
 import { openSessions } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
-import { useTerminalDock } from "./hooks/useTerminalDock";
+import type { PanelDock } from "./hooks/usePanelDock";
+import { WorkspacePanel } from "./WorkspacePanel";
 import { routePage, threadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ModeStack } from "../workbench/mode/ModeStack";
@@ -66,8 +65,10 @@ export type WorkspaceChromeProps = {
   shell: MutableRefObject<ShellActions | null>;
   /** The IDE workspace's state and actions. */
   ide: IdeController;
-  /** The IDE's program debugging: Run and Debug, the gutters and the floating toolbar show it. */
+  /** The IDE's program debugging: Run and Debug, the gutters, the debug toolbar and the Debug Console show it. */
   ideDebug: IdeDebug;
+  /** The bottom panel: the terminal, and in the IDE the Debug Console (held by WorkspaceView for the keys). */
+  panel: PanelDock;
   /** What Run and Debug reaches outside the IDE: the Agent panel, Settings, the project, Core. */
   debugLinks: DebugLinks;
   /** Core's plugins, for the rail's pinned entries. */
@@ -122,7 +123,6 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
   const closeDrawer = () => props.onSidebarDrawerOpenChange(false);
   const announcement = useRunAnnouncement(props.groups);
-  const terminal = useTerminalDock(mode);
   useModeFocus(mode);
   const chat = workbenchState.ide.chat;
   // The IDE's checkout as the title row, the terminal and the checkout menu name it (module-3-ide §4.7).
@@ -273,23 +273,20 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       keptInspector={agents
         ? (ideSeen ? { mode: "ide", node: props.agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: agentPanelSpec } : undefined)
         : { mode: "agents", node: props.inspector, open: agentsInspectorPage && props.inspectorOpen, width: props.layout.inspectorWidth, spec: agentsInspectorSpec }}
-      bottom={terminal.mounted ? (
-        <Suspense fallback={<p className="tp-pane-muted files-note">{labels.terminalStarting}</p>}>
-          <TerminalPanel
-            workspace={props.workspace}
-            workspaceOpen={Boolean(props.workspace)}
-            checkout={terminalCheckout}
-            start={ide.endpoint.startTerminal}
-            visible={terminal.open}
-            focusRequest={terminal.focusRequest}
-            onClose={() => terminal.setOpen(false)}
-            labels={labels}
-          />
-        </Suspense>
+      bottom={props.panel.mounted ? (
+        <WorkspacePanel
+          mode={mode}
+          panel={props.panel}
+          workspace={props.workspace}
+          checkout={terminalCheckout}
+          startTerminal={ide.endpoint.startTerminal}
+          debug={props.ideDebug}
+          labels={labels}
+        />
       ) : null}
-      bottomOpen={terminal.open}
-      onBottomOpenChange={terminal.setOpen}
-      bottomLabel={labels.terminal}
+      bottomOpen={props.panel.open}
+      onBottomOpenChange={props.panel.setOpen}
+      bottomLabel={agents ? labels.terminal : labels.panelViews}
       resizeBottomLabel={labels.resizeTerminal}
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
@@ -311,11 +308,11 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           tabs={tabs}
           inspectorAvailable={inspectorAvailable}
           inspectorOpen={props.inspectorOpen}
-          terminalOpen={terminal.open}
+          terminalOpen={props.panel.open}
           labels={labels}
           onOpenPalette={props.onOpenPalette}
           onToggleInspector={() => props.onInspectorOpenChange(!props.inspectorOpen)}
-          onToggleTerminal={() => terminal.setOpen(!terminal.open)}
+          onToggleTerminal={props.panel.toggleTerminal}
         />
       ) : (
         <IdeTopbar
@@ -328,12 +325,12 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
             sessionTitle,
             onPin: ide.pin,
           }}
-          terminalOpen={terminal.open}
+          terminalOpen={props.panel.open && props.panel.shown === "terminal"}
           agentPanelOpen={inspectorShowing}
           labels={labels}
           onQuickOpen={ide.openQuickOpen}
           onOpenPalette={props.onOpenPalette}
-          onToggleTerminal={() => terminal.setOpen(!terminal.open)}
+          onToggleTerminal={props.panel.toggleTerminal}
           onToggleAgentPanel={() => props.shell.current?.toggleInspector()}
         />
       ))}

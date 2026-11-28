@@ -181,7 +181,7 @@ const WATERMARK: { command: CommandId; label: (labels: AppCopy) => string }[] = 
   { command: "ide.view.search", label: (labels) => labels.ideSearch },
   { command: "ide.view.explorer", label: (labels) => labels.ideExplorer },
   { command: "workbench.palette.commands", label: (labels) => labels.commandPalette },
-  { command: "workbench.view.togglePanel", label: (labels) => labels.terminalToggle },
+  { command: "workbench.view.toggleTerminal", label: (labels) => labels.terminalToggle },
   { command: "workbench.mode.agents", label: (labels) => labels.modeAgentsView },
 ];
 

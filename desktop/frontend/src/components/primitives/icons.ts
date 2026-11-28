@@ -80,6 +80,7 @@ import {
   Link2,
   List,
   ListTodo,
+  ListX,
   Lock,
   MessagesSquare,
   Minus,
@@ -191,6 +192,8 @@ export const Icons = {
   revert: Undo2,
   retry: RotateCcw,
   delete: Trash2,
+  /** Empties a record shown in a pane (the Debug Console), unlike delete, which removes a thing. */
+  clearLog: ListX,
   /** Commits ahead of the base / uncommitted edits, in compact counters. */
   ahead: ArrowUpRight,
   dirty: PencilLine,
