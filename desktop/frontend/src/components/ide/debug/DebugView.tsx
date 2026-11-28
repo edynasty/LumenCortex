@@ -10,6 +10,7 @@ import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { Button } from "../../primitives/Button";
 import { Icon } from "../../primitives/Icon";
 import { fill } from "../../timeline/timeline-copy";
+import { DebugAgents, type DebugAgentRuns } from "./DebugAgents";
 import { DebugBreakpoints } from "./DebugBreakpoints";
 import { DebugGrantCard, DebugPermissions } from "./DebugGrant";
 import { DebugLaunch } from "./DebugLaunch";
@@ -32,6 +33,8 @@ export type DebugLinks = {
   onReopenProject: () => void;
   /** Creates a conversation in the project checkout and returns its id; no model request. */
   onCreateConversation: () => Promise<string>;
+  /** Opens a conversation's timeline in Agents (§3.13). */
+  onOpenTimeline: (sessionId: string) => void;
 };
 
 type Props = {
@@ -40,10 +43,12 @@ type Props = {
   labels: AppCopy;
   /** A request to move the keyboard into the view (⇧⌘D, or F5 with a launch it cannot finish). */
   focusRequest: number;
+  /** The project's runs in progress: the Agents held at a boundary are listed under the program debugger (§3.13). */
+  agentRuns: DebugAgentRuns;
   onOpenFile: (path: string, line: number) => void;
 };
 
-export function DebugView({ debug, links, labels, focusRequest, onOpenFile }: Props) {
+export function DebugView({ debug, links, labels, focusRequest, agentRuns, onOpenFile }: Props) {
   const { config, configError, host, hostId, hostTitle, root, program, inspection } = debug;
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
@@ -87,10 +92,15 @@ export function DebugView({ debug, links, labels, focusRequest, onOpenFile }: Pr
     </div>
   );
 
+  // The Agents part is the view's last, in every state: an Agent's pause does not depend on the
+  // program debugger's configuration, host or grant.
   const shell = (content: JSX.Element) => (
     <section className="ide-view rd-view" aria-label={labels.ideDebug}>
       {head}
-      <div ref={body} className="rd-body">{content}</div>
+      <div ref={body} className="rd-body">
+        {content}
+        <DebugAgents runs={agentRuns} labels={labels} onOpenTimeline={links.onOpenTimeline} />
+      </div>
     </section>
   );
 

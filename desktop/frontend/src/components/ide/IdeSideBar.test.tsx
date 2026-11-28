@@ -25,15 +25,16 @@ const links: DebugLinks = {
   onOpenSettings: () => {},
   onReopenProject: () => {},
   onCreateConversation: async () => "",
+  onOpenTimeline: () => {},
 };
 
-/** The side bar with the window's program debugging, as WorkspaceView provides it. */
-function Bar(props: Omit<ComponentProps<typeof IdeSideBar>, "debug" | "debugLinks" | "shown" | "labels">) {
+/** The side bar with the window's program debugging, as WorkspaceView provides it; no run in progress. */
+function Bar(props: Omit<ComponentProps<typeof IdeSideBar>, "debug" | "debugLinks" | "debugAgents" | "shown" | "labels">) {
   const debug = useIdeDebug({
     workspace: props.workspace, checkout: props.ide.checkout, chatActive: "", sessions: [], inFront: true, labels,
     onShowFrame: () => {}, onShowView: () => {}, onError: () => {},
   });
-  return <IdeSideBar {...props} debug={debug} debugLinks={links} shown labels={labels} />;
+  return <IdeSideBar {...props} debug={debug} debugLinks={links} debugAgents={{ activeRunIds: new Set(), sessions: [] }} shown labels={labels} />;
 }
 
 describe("IdeSideBar", () => {

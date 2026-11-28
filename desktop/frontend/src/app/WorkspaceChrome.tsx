@@ -22,6 +22,7 @@ import { PageBar } from "../components/app-shell/PageBar";
 import { ActivityBar } from "../components/ide/ActivityBar";
 import { EditorArea, focusEditorGroup } from "../components/ide/EditorArea";
 import { IdeSideBar } from "../components/ide/IdeSideBar";
+import type { DebugAgentRuns } from "../components/ide/debug/DebugAgents";
 import type { DebugLinks } from "../components/ide/debug/DebugView";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
@@ -71,6 +72,8 @@ export type WorkspaceChromeProps = {
   panel: PanelDock;
   /** What Run and Debug reaches outside the IDE: the Agent panel, Settings, the project, Core. */
   debugLinks: DebugLinks;
+  /** The project's runs in progress, for Run and Debug's Agents part (module-4-debug DESIGN §3.13). */
+  debugAgents: DebugAgentRuns;
   /** Core's plugins, for the rail's pinned entries. */
   plugins: PluginInfo[];
   layout: LayoutPreference;
@@ -261,7 +264,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <ModeStack
           mode={mode}
           agents={agentsSidebar}
-          ide={ideSeen ? <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} shown={!agents && sidebarOpen} labels={labels} /> : null}
+          ide={ideSeen ? <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} /> : null}
         />
       )}
       inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : props.agentPanel}

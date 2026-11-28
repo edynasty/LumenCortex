@@ -34,7 +34,7 @@ test("the host follows the Agent panel's conversation", async ({ page }) => {
   await page.keyboard.press("Shift+Meta+D");
   await expect(view(page).getByRole("heading", { name: "No conversation to debug in" })).toBeVisible();
   await page.locator(".agent-panel").getByText("Provider settings refactor").click();
-  await expect(view(page).getByRole("button", { name: "Provider settings refactor" })).toBeVisible();
+  await expect(view(page).getByRole("button", { name: "Provider settings refactor", exact: true })).toBeVisible();
   await expect(view(page).getByRole("status")).toContainText("Paused · breakpoint");
   await expect(view(page).getByRole("status")).toContainText("Controlled by you");
 });
@@ -263,5 +263,33 @@ for (const [width, theme] of [[1440, "light"], [1440, "dark"], [560, "dark"]] as
     expect(overflow).toBeLessThanOrEqual(0);
     await page.mouse.move(0, 0);
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-console-${width}-${theme}.png` });
+  });
+}
+
+// Run and Debug's Agents part (DESIGN §3.13, D4-2c): the fixture's run in progress has its reviewer
+// sub-agent held before a tool call. The part lists it under the program debugger; choosing it brings
+// Agents forward on the run's conversation, timeline in front.
+test("Run and Debug lists the Agent held at a boundary and opens its run on the timeline in Agents", async ({ page }) => {
+  await paused(page);
+  const part = view(page).locator(".rd-section").filter({ has: page.getByRole("button", { name: /^Agents/ }) });
+  const row = part.getByRole("button", { name: /^reviewer/ });
+  await expect(row).toContainText("in Provider settings refactor");
+  await expect(row).toContainText("Before a tool call · read_file · step 2");
+  // The part is the view's last.
+  await expect(view(page).locator(".rd-section").last()).toContainText("reviewer");
+  await row.click();
+  await expect(page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: /^Agents\b/ })).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".timeline")).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Provider settings refactor/, selected: true })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`plate: Run and Debug with an Agent held at a boundary at 1440 (${theme})`, async ({ page }) => {
+    await paused(page, `&theme=${theme}`);
+    // Variables and Call Stack fold so the Agents part is in view under Breakpoints.
+    for (const name of [/^Variables/, /^Call Stack/]) await view(page).getByRole("button", { name }).click();
+    await expect(view(page).getByRole("button", { name: /^reviewer/ })).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-agents-1440-${theme}.png` });
   });
 }

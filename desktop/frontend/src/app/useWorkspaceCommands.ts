@@ -164,6 +164,11 @@ export function useWorkspaceCommands(input: Input) {
     input.shell.current?.revealInspector();
     workbench.dispatch({ type: "chatOpen", sessionId });
   };
+  // Run and Debug's Agents part (module-4-debug DESIGN §3.13): a held Agent opens on its run's timeline in Agents.
+  const openTimeline = (sessionId: string) => {
+    workbench.dispatch({ type: "setMode", mode: "agents" });
+    input.onSetRoute(threadRoute(sessionId, "timeline"));
+  };
 
   const darkNow = typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";
   // An entry is found by its title in either language (module-1-shell DESIGN §8.2), so the title is a
@@ -503,5 +508,5 @@ export function useWorkspaceCommands(input: Input) {
   useEffect(() => onMenuCommand((command) => runRef.current(menuCommandId(command))), []);
   useEffect(() => { void installNativeMenu(input.locale); }, [input.locale]);
 
-  return { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, paletteActions, recovery };
+  return { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery };
 }

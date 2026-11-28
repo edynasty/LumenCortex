@@ -141,7 +141,7 @@ export function WorkspaceView(props: Props) {
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
-  const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
+  const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);
@@ -222,7 +222,8 @@ export function WorkspaceView(props: Props) {
       ide={ide}
       ideDebug={debug}
       panel={panel}
-      debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation }}
+      debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation, onOpenTimeline: openTimeline }}
+      debugAgents={{ activeRunIds: props.activeRunIds, sessions: props.sessions }}
       pageSidebar={page.sidebar}
       route={route}
       current={current}
@@ -273,10 +274,7 @@ export function WorkspaceView(props: Props) {
           onDelegationChange={props.onDelegationChange}
           onNew={props.onNewPanelConversation}
           onClosePanel={() => shell.current?.hideInspector()}
-          onOpenInAgents={(sessionId) => {
-            workbench.dispatch({ type: "setMode", mode: "agents" });
-            props.onSetRoute({ kind: "thread", sessionId });
-          }}
+          onOpenInAgents={(sessionId) => inAgents(() => props.onSetRoute({ kind: "thread", sessionId }))}
         />
       )}
       settingsOpen={props.workspace ? route.kind === "settings" : settings.open}

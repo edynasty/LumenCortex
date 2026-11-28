@@ -12,8 +12,10 @@ import type { Session } from "../types";
 import { PROJECT_CHECKOUT, type Checkout } from "../workbench/store/types";
 
 export function debugLinks(overrides: Partial<DebugLinks> = {}): DebugLinks {
-  return { onOpenConversation: vi.fn(), onOpenSettings: vi.fn(), onReopenProject: vi.fn(), onCreateConversation: vi.fn(async () => "new"), ...overrides };
+  return { onOpenConversation: vi.fn(), onOpenSettings: vi.fn(), onReopenProject: vi.fn(), onCreateConversation: vi.fn(async () => "new"), onOpenTimeline: vi.fn(), ...overrides };
 }
+
+const NO_RUNS: ReadonlySet<string> = new Set();
 
 export type DebugHarnessProps = {
   workspace: string;
@@ -21,6 +23,8 @@ export type DebugHarnessProps = {
   chatActive?: string;
   checkout?: Checkout;
   links?: DebugLinks;
+  /** Runs in progress, for the Agents part; none by default. */
+  activeRunIds?: ReadonlySet<string>;
   onOpenFile?: (path: string, line: number) => void;
 };
 
@@ -39,7 +43,7 @@ export function DebugHarness(props: DebugHarnessProps) {
   });
   return (
     <>
-      <DebugView debug={debug} links={props.links ?? debugLinks()} labels={labels} focusRequest={0} onOpenFile={props.onOpenFile ?? (() => {})} />
+      <DebugView debug={debug} links={props.links ?? debugLinks()} labels={labels} focusRequest={0} agentRuns={{ activeRunIds: props.activeRunIds ?? NO_RUNS, sessions: props.sessions }} onOpenFile={props.onOpenFile ?? (() => {})} />
       <DebugStopDialog debug={debug} labels={labels} />
     </>
   );
