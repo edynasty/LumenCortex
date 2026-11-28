@@ -6,7 +6,9 @@ export type LaunchForm = { adapter: string; program: string; args: string };
 
 const KEY = "lcx-debug-launch";
 const MAX_CHECKOUTS = 32;
-const MAX_TEXT = 4096;
+/** The form's ceilings (DebugLaunch maxLength): what it accepts is what is remembered. */
+export const MAX_PROGRAM = 4096;
+export const MAX_ARGS = 16384;
 
 type Stored = Record<string, LaunchForm & { usedAt: number }>;
 
@@ -19,11 +21,11 @@ function read(): Stored {
   }
 }
 
-const text = (value: unknown) => (typeof value === "string" && value.length <= MAX_TEXT ? value : "");
+const text = (value: unknown, max: number) => (typeof value === "string" && value.length <= max ? value : "");
 
 export function lastLaunch(root: string): LaunchForm {
   const entry = read()[root];
-  return { adapter: text(entry?.adapter), program: text(entry?.program), args: text(entry?.args) };
+  return { adapter: text(entry?.adapter, MAX_PROGRAM), program: text(entry?.program, MAX_PROGRAM), args: text(entry?.args, MAX_ARGS) };
 }
 
 export function rememberLaunch(root: string, form: LaunchForm): void {

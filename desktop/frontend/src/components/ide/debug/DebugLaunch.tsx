@@ -10,7 +10,7 @@ import { Button } from "../../primitives/Button";
 import { Icon } from "../../primitives/Icon";
 import { DesktopSelect } from "../../primitives/Select";
 import { splitArgs } from "./debug-model";
-import { lastLaunch, rememberLaunch } from "./launch-memory";
+import { lastLaunch, MAX_ARGS, MAX_PROGRAM, rememberLaunch } from "./launch-memory";
 import type { LaunchRequest } from "./useProgramDebug";
 
 type Props = {
@@ -72,7 +72,7 @@ export function DebugLaunch({ root, adapters, busy, labels, onLaunch }: Props) {
           id={`${ids}-program`}
           className="input rd-input"
           value={form.program}
-          maxLength={4096}
+          maxLength={MAX_PROGRAM}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
@@ -86,7 +86,7 @@ export function DebugLaunch({ root, adapters, busy, labels, onLaunch }: Props) {
           id={`${ids}-args`}
           className="input rd-input"
           value={form.args}
-          maxLength={16384}
+          maxLength={MAX_ARGS}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
