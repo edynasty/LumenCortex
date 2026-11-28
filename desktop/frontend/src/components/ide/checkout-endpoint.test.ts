@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DirListing } from "../../types";
 
-const PROJECT_CALLS = ["listDir", "searchText", "findFiles", "revealInFinder", "terminalStart", "gitStatus"] as const;
-const SESSION_CALLS = ["sessionListDir", "sessionSearchText", "sessionFindFiles", "sessionRevealInFinder", "sessionTerminalStart", "sessionGitStatus"] as const;
+const PROJECT_CALLS = ["listDir", "readWorkspaceFile", "searchText", "findFiles", "revealInFinder", "terminalStart", "gitStatus"] as const;
+const SESSION_CALLS = ["sessionListDir", "sessionReadWorkspaceFile", "sessionSearchText", "sessionFindFiles", "sessionRevealInFinder", "sessionTerminalStart", "sessionGitStatus"] as const;
 const mocks = vi.hoisted(() => ({ bridge: {} as Record<string, ReturnType<typeof vi.fn>> }));
 vi.mock("../../lib/bridge", () => ({ bridge: mocks.bridge }));
 
@@ -15,6 +15,7 @@ const empty: DirListing = { path: "", entries: [], truncated: false };
 async function callEverything(checkout: { key: string; session: string }) {
   const endpoint = checkoutEndpoint(checkout);
   await endpoint.listDir("");
+  await endpoint.readFile("README.md");
   await endpoint.searchText("needle", "", 10);
   await endpoint.findFiles("main", "", 10);
   await endpoint.reveal("README.md");
