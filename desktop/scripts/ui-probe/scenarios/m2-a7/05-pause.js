@@ -2,9 +2,10 @@
 // @timeout 60000
 // A second task whose first reply streams for ~10 s before its tool call ("[slow] [tool]"), opened on its
 // Timeline view while it runs. The agent's Pause, pressed in the view's agent detail, is a Hub command:
-// Core stops the run at its next boundary, the Hub view says "paused", the detail's state word and button
-// follow ("已暂停", "继续"), the list gains Core's agent.paused event, and no model request is made while
-// it stays paused.
+// Core stops the run at its next boundary, the Hub view says "paused", the detail's state word follows
+// ("已暂停") and "继续" appears in the pause bar (D4-1, module-4-debug DESIGN §2.1: a held run's controls
+// move there, Pause leaves the action row), the list gains Core's agent.paused event, and no model
+// request is made while it stays paused.
 const api = probe.api;
 probe.click(probe.qa('[role="tab"]')[0]);
 await probe.wait(() => probe.exists(".new-thread textarea"), { label: "composer" });
@@ -19,13 +20,14 @@ probe.click(probe.q('[role="radio"][aria-label="时间线"]'));
 
 const detail = () => probe.q('.timeline section.tl-detail[aria-label="详情"]');
 const button = (name) => [...(detail()?.querySelectorAll(".tl-actions button") ?? [])].find((el) => el.textContent.trim() === name);
+const barButton = (name) => [...(detail()?.querySelectorAll('[role="group"][aria-label="Agent 停住的位置"] button') ?? [])].find((el) => el.textContent.trim() === name);
 await probe.wait(() => button("暂停") && !button("暂停").disabled, { timeout: 10000, label: "Pause enabled (agent live)" });
 const before = (await api.ResumeRuntimeEvents({ sessionId: session.id, after: 0, limit: 200 })).events.filter((e) => e.type === "llm.request").length;
 probe.click(button("暂停"));
 
 const hubAgent = async () => (await api.GetHubView(session.id)).agents.find((a) => a.sessionId === session.id);
 await probe.wait(async () => (await hubAgent())?.state === "paused", { timeout: 20000, label: "Core says paused" });
-await probe.wait(() => detail().querySelector(".tl-state-word")?.textContent === "已暂停" && button("继续") && !button("继续").disabled, { timeout: 5000, label: "detail follows" });
+await probe.wait(() => detail().querySelector(".tl-state-word")?.textContent === "已暂停" && barButton("继续") && !barButton("继续").disabled && !button("暂停"), { timeout: 5000, label: "detail follows" });
 await probe.wait(() => probe.qa(".timeline .tl-row .tl-title").some((el) => el.textContent === "已暂停"), { timeout: 5000, label: "agent.paused row" });
 const agent = await hubAgent();
 const pausedAt = (await api.ResumeRuntimeEvents({ sessionId: session.id, after: 0, limit: 200 })).events.filter((e) => e.type === "llm.request").length;
