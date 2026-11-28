@@ -96,4 +96,13 @@ describe("Run and Debug inspection", () => {
     await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(result.current.view.threads.length === 0 || result.current.view.frozen).toBe(true);
   });
+
+  // D42a-IR-F08. DESIGN §3.6: a stale reference is read again and the view says the program moved on,
+  // also when the reference was a frame the person picked.
+  it("says the program moved on when a picked frame's reference was stale", async () => {
+    mocks.inspect.mockImplementation(async (_target, kind: string, reference: number) => (kind === "scopes" && reference === 10 ? { stale: true, truncated: false } : stop(kind, reference)));
+    view();
+    await userEvent.click(await screen.findByRole("button", { name: /^caller/ }));
+    expect(await screen.findByText(labels.rdReread)).toBeInTheDocument();
+  });
 });

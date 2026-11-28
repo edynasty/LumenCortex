@@ -122,6 +122,12 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     }
   };
 
+  // A reference the person's read found stale: the stop is read again and the view says so (DESIGN §3.6).
+  const readStopAgain = () => {
+    retried.current = true;
+    setNonce((value) => value + 1);
+  };
+
   const openFrame = (threadId: number, frameId: number) => {
     const target = controlRef.current;
     if (!readable || !target) return;
@@ -132,7 +138,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
       return { scopes, first, variables };
     }, ({ scopes, first, variables }) => {
       if (scopes.stale || variables?.stale) {
-        setNonce((value) => value + 1);
+        readStopAgain();
         return;
       }
       setView((previous) => ({
@@ -152,7 +158,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     const start = more ? view.frames[threadId]?.length ?? 0 : 0;
     void read(() => bridge.programDebugInspect(target, "stackTrace", threadId, start, FRAME_PAGE), (stack) => {
       if (stack.stale) {
-        setNonce((value) => value + 1);
+        readStopAgain();
         return;
       }
       const page = stack.stackFrames ?? [];
@@ -175,7 +181,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     setView((previous) => ({ ...previous, variables: { ...previous.variables, [reference]: "loading" } }));
     void read(() => bridge.programDebugInspect(target, "variables", reference, 0, VARIABLE_PAGE), (result) => {
       if (result.stale) {
-        setNonce((value) => value + 1);
+        readStopAgain();
         return;
       }
       setView((previous) => ({ ...previous, variables: { ...previous.variables, [reference]: page(result) } }));
@@ -190,7 +196,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     const start = node.items.length;
     void read(() => bridge.programDebugInspect(target, "variables", reference, start, VARIABLE_PAGE), (result) => {
       if (result.stale) {
-        setNonce((value) => value + 1);
+        readStopAgain();
         return;
       }
       setView((previous) => {
