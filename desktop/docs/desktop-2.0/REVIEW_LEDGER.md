@@ -274,7 +274,7 @@ A2-1b（`c322b10`、`4c66425`、`cd6c6b1`（`M2A1-IR-O05`）、`816febe`、`cb75
 
 #### A2-7（2026-11-28）
 
-A2-7（`b97aebc`、`5389396`、`4f4ebe8`（`M2-L14`）、`224cd1e`（`M2-L15`–`L17`）、`27c5163`、`9baa42c`）：**PASSED WITH FIXES**，审核者 `M2A7Review`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 A2-7 实现），报告 [reviews/m2-a7/REVIEW.md](reviews/m2-a7/REVIEW.md)；审核分支 `review/desktop-2.0-a2-7`（起于 `9baa42c`，工作树 `wt/desktop-2.0-review-a2-7`）。修复尚未摘入实现分支；状态待实现负责人复核后填写。
+A2-7（`b97aebc`、`5389396`、`4f4ebe8`（`M2-L14`）、`224cd1e`（`M2-L15`–`L17`）、`27c5163`、`9baa42c`）：**PASSED WITH FIXES**，审核者 `M2A7Review`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 A2-7 实现），报告 [reviews/m2-a7/REVIEW.md](reviews/m2-a7/REVIEW.md)；审核分支 `review/desktop-2.0-a2-7`（起于 `9baa42c`，工作树 `wt/desktop-2.0-review-a2-7`）。修复 `de49596`..`af3bff5` 已快进并入实现分支 `feat/desktop-2.0-harness-views`（2026-11-28）；实现负责人复核：`tsc --noEmit` 通过，时间线三个测试文件 49 / 49 通过。下表状态为审核者的修复结论，实现负责人复核未改动。
 
 | ID | 严重度 | 问题 | 负责人 | 修复（审核分支） | 状态 |
 |---|---|---|---|---|---|
