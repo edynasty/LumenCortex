@@ -10,7 +10,10 @@ const send = async (text) => {
   probe.type(".new-thread textarea", text);
   await probe.wait(() => !probe.q(".new-thread .send-btn").disabled, { label: "send enabled" });
   probe.click(".new-thread .send-btn");
-  return probe.wait(async () => (await probe.api.GetState()).sessions.find((s) => s.goal.startsWith(text)), { timeout: 10000, label: `session "${text}"` });
+  const session = await probe.wait(async () => (await probe.api.GetState()).sessions.find((s) => s.goal.startsWith(text)), { timeout: 10000, label: `session "${text}"` });
+  // Core lists the session before the send resolves and opens its tab (~50 ms apart on Core b21049c).
+  await probe.wait(() => titleTabs().some((el) => el.textContent.trim().startsWith(text)), { timeout: 5000, label: `tab "${text}"` });
+  return session;
 };
 const slow = await send("[slow] S3 background run");
 await probe.wait(async () => (await probe.api.GetState()).activeRuns.some((r) => r.sessionId === slow.id), { timeout: 10000, label: "slow run active" });
