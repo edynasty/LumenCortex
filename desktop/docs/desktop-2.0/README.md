@@ -53,6 +53,7 @@
 | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | Token、组件状态、圆角、尺寸、主题 |
 | [LC_DESKTOP_MOTION_SPEC.md](LC_DESKTOP_MOTION_SPEC.md) | 动效规格（即 Owner 要求的 MOTION_SPEC，持续更新，不另建） |
 | [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | 六个阶段的当前状态、下一步、阻塞与需要 Owner 决定的事 |
+| [CHECKPOINT_2026-11-28.md](CHECKPOINT_2026-11-28.md) | Owner 暂停无界截图比较时的检查点：会话、分支与 HEAD、未提交内容、功能与测试状态、`LC-D20` 合规情况 |
 | [FEATURE_TRACEABILITY_MATRIX.md](FEATURE_TRACEABILITY_MATRIX.md) | Owner 任务书 → 裁决 → 切片 → 实现 → 证据 |
 | [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md) | 145 条验收条目的状态快照；条目定义在 [LC_DESKTOP_ACCEPTANCE_CRITERIA.md](LC_DESKTOP_ACCEPTANCE_CRITERIA.md) |
 | `module-N-*/DESIGN.md` | 该模块的设计：现状核对、Devin 对照、逐切片的详细设计、与基线规格不同之处及原因、修订记录 |
