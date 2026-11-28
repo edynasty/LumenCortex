@@ -36,7 +36,8 @@ import { openSessions } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import type { PanelDock } from "./hooks/usePanelDock";
 import { WorkspacePanel } from "./WorkspacePanel";
-import { routePage, threadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { routePage, shownThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { useExecutionEnabled } from "../lib/execution-capability";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ModeStack } from "../workbench/mode/ModeStack";
 import { TitleModeSwitch, type InboxRequest } from "./TitleModeSwitch";
@@ -119,8 +120,11 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const tab = activeTab(workbenchState.agents);
   const page = routePage(route);
   // The Agents pages with an inspector; the inspector's toggle and ⌘I exist only on them. A session's
-  // Changes and Timeline views carry their own detail, so the inspector is the conversation's.
-  const agentsInspectorPage = (route.kind === "thread" && threadView(route) === "conversation") || route.kind === "new-task";
+  // Changes and Timeline views carry their own detail, so the inspector is the conversation's. The
+  // Notebook view is one of them too, and a tab left on it shows the conversation while Core's
+  // execution runtimes are off (DESIGN §15.1): the page in front is what decides, not the route.
+  const executionEnabled = useExecutionEnabled();
+  const agentsInspectorPage = (route.kind === "thread" && shownThreadView(route, executionEnabled) === "conversation") || route.kind === "new-task";
   const inspectorAvailable = agents && agentsInspectorPage;
   const attentionGroup = props.groups.find((group) => group.key === "attention");
   const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
