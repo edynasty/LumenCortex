@@ -409,6 +409,21 @@ D4-2a（`fd92821`、`71b919b`、`e30c4e7`）：**PASSED WITH FIXES**，审核者
 | D42a-IR-O03 | 记录：`-race` 通过但无并发专测，锁的正确性来自读代码 |
 | D42a-IR-O04 | 与设计一致：`cleanup_failed` 不发控制 |
 
+#### D4-2b（2026-11-28）
+
+D4-2b（`4cbce3e`，父 `af7ed91`）：**PASSED WITH FIXES**，审核者 `D42bReview`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 D4-2b 实现），报告 [reviews/d4-2b/REVIEW.md](reviews/d4-2b/REVIEW.md)。工作树 `wt/desktop-2.0-review-d4-2b`，分支 `review/desktop-2.0-d4-2b`，起始 `4cbce3e`。终点 `tsc` 通过、Vitest 151 文件 / 1129 项通过、Playwright 必跑三份 34 通过、全量 238 通过；D4-2b 无 Go 改动；没有运行打包应用、真实 `lldb-dap` 与 VoiceOver。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 `review/desktop-2.0-d4-2b`） | 状态 |
+|---|---|---|---|---|---|
+| D42b-IR-F01 | P2 | 停止对话框打开后其会话自己结束（或换主人、换选中）：对话框消失但"已询问"仍为真，下一个被选中的你控制的会话出现时自己弹出，"终止程序"会结束没人要求停止的程序 | `D42bReview` | `25f16dc`（`useIdeDebug` 记下所问会话的 `id:epoch`，不再适用时清零） | FIXED（红 / 绿：`IdeDebug.test.tsx`） |
+
+| ID | 处置 |
+|---|---|
+| D42b-IR-O01 | 记录（P3）：Core 允许声明 32 个过滤器、一次请求至多 16 个；"断点"分区不限制勾选数。现有适配器都少于 16 个，目前不可达 |
+| D42b-IR-O02 | 记录：过滤器勾选显示本机记住的值，接管来的会话可能未收到；Core 无读取接口，留给设计 |
+| D42b-IR-O03 | 记录：Agent 控制的会话在编辑器里没有当前行（D4-2a 起不读其调用栈）；随 D4-2c §3.13 确认 |
+| D42b-IR-O04 | 记录：夹具 `app.go` 无文本，"选中帧用选中色"未在浏览器里看到 |
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。

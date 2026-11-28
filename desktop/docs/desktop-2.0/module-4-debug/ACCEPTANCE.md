@@ -103,7 +103,7 @@
 
 ## 3. D4-2b 编辑器断点栏、当前行、调试工具条与键位
 
-状态：**IMPLEMENTATION_COMPLETE（D4-2b）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW_PENDING**。
+状态：**IMPLEMENTATION_COMPLETE（D4-2b）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW: PASSED WITH FIXES（§3.4）**。
 
 ### 3.1 设计要求的验收（DESIGN §3.15 中与本切片相关的部分）
 
@@ -132,4 +132,4 @@
 
 ### 3.4 独立审核
 
-未进行。
+**PASSED WITH FIXES**（`D42bReview`，2026-11-28，[reviews/d4-2b/REVIEW.md](../reviews/d4-2b/REVIEW.md)）：`D42b-IR-F01`（P2，停止对话框在其会话自己结束后仍"已询问"，下一个被选中的会话出现时自己弹出）已在 `review/desktop-2.0-d4-2b` 修复（`25f16dc`）并有红 / 绿，待实现者拣选；`O01`–`O04` 不阻塞。打包应用、真实 `lldb-dap` 与 VoiceOver 未在审核中运行。
