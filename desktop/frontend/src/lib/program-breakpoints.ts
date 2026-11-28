@@ -164,3 +164,65 @@ export function clearBreakpoints(root: string): void {
 export function enabledLines(lines: readonly SavedBreakpoint[] | undefined): number[] {
   return (lines ?? []).filter((point) => point.enabled).map((point) => point.line);
 }
+
+/*
+ * Exception filters (DESIGN §3.9): the ids an adapter declared that the person ticked, remembered per
+ * debugger on this Mac. A launch sends the remembered ones the new session's adapter supports.
+ */
+const FILTERS_KEY = "lcx-debug-exception-filters";
+/** Core's ceiling on one request's filters. */
+const MAX_FILTERS = 16;
+const MAX_ADAPTERS = 16;
+const NO_FILTERS: readonly string[] = [];
+let filtersRaw: string | null = null;
+let filtersCache: Record<string, readonly string[]> = {};
+
+function storedFilters(): Record<string, readonly string[]> {
+  let raw = "";
+  try {
+    raw = localStorage.getItem(FILTERS_KEY) ?? "";
+  } catch {
+    // Nothing remembered.
+  }
+  if (raw === filtersRaw) return filtersCache;
+  filtersRaw = raw;
+  filtersCache = {};
+  try {
+    const value: unknown = raw ? JSON.parse(raw) : {};
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [adapter, ids] of Object.entries(value as Record<string, unknown>).slice(0, MAX_ADAPTERS)) {
+        if (!Array.isArray(ids)) continue;
+        const kept = [...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128))].slice(0, MAX_FILTERS);
+        if (kept.length) filtersCache[adapter] = kept;
+      }
+    }
+  } catch {
+    filtersCache = {};
+  }
+  return filtersCache;
+}
+
+export function savedExceptionFilters(adapter: string): readonly string[] {
+  return storedFilters()[adapter] ?? NO_FILTERS;
+}
+
+export function saveExceptionFilters(adapter: string, filters: readonly string[]): void {
+  if (!adapter) return;
+  const next: Record<string, readonly string[]> = { ...storedFilters() };
+  const kept = [...new Set(filters)].slice(0, MAX_FILTERS);
+  delete next[adapter];
+  // The debugger just chosen goes last, so the oldest choice is the one let go at the ceiling.
+  if (kept.length) next[adapter] = kept;
+  const entries = Object.entries(next).slice(-MAX_ADAPTERS);
+  try {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Not remembered; the session still gets what was ticked.
+  }
+  listeners.forEach((listener) => listener());
+}
+
+/** The debugger's remembered exception filters, re-rendering when they change. */
+export function useExceptionFilters(adapter: string): readonly string[] {
+  return useSyncExternalStore(subscribe, () => savedExceptionFilters(adapter), () => NO_FILTERS);
+}

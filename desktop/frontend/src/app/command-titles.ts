@@ -1,7 +1,7 @@
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { CommandId } from "../workbench/commands/default-keybindings";
 
-export type CommandCategory = "tabs" | "navigation" | "view" | "app";
+export type CommandCategory = "tabs" | "navigation" | "view" | "debug" | "app";
 
 /** The title a command shows in the keyboard shortcuts pane. */
 export function commandTitle(id: CommandId, labels: AppCopy): string {
@@ -46,6 +46,12 @@ export function commandTitle(id: CommandId, labels: AppCopy): string {
     case "ide.view.search": return labels.ideSearch;
     case "ide.view.scm": return labels.sourceControl;
     case "ide.view.debug": return labels.ideDebug;
+    case "debug.start": return labels.cmdDebugStart;
+    case "debug.stop": return labels.rdStop;
+    case "debug.stepOver": return labels.rdStepOver;
+    case "debug.stepInto": return labels.rdStepInto;
+    case "debug.stepOut": return labels.rdStepOut;
+    case "debug.toggleBreakpoint": return labels.cmdToggleBreakpoint;
     case "agent.ask": return labels.askAgent;
     case "settings.search": return labels.cmdSettingsSearch;
     case "sessions.search": return labels.cmdSessionsSearch;
@@ -105,6 +111,13 @@ export function commandCategory(id: CommandId): CommandCategory {
     case "ide.view.scm":
     case "ide.view.debug":
       return "view";
+    case "debug.start":
+    case "debug.stop":
+    case "debug.stepOver":
+    case "debug.stepInto":
+    case "debug.stepOut":
+    case "debug.toggleBreakpoint":
+      return "debug";
     default: {
       const exhaustive: never = id;
       return exhaustive;

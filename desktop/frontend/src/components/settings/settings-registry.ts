@@ -121,6 +121,7 @@ const CATEGORY_ORDER: { key: CommandCategory; label: TitleKey }[] = [
   { key: "tabs", label: "shortcutsTabs" },
   { key: "navigation", label: "shortcutsNavigation" },
   { key: "view", label: "shortcutsView" },
+  { key: "debug", label: "shortcutsDebug" },
   { key: "app", label: "shortcutsApp" },
 ];
 

@@ -11,7 +11,7 @@ import { Button } from "../../primitives/Button";
 import { Icon } from "../../primitives/Icon";
 // Type-only: erased at build time, so the engine stays out of the first-screen bundle (C3).
 import type * as EngineModule from "./engine";
-import type { CodeEditor, ViewState } from "./engine";
+import type { CodeEditor, DebugGutter, DebugMarks, ViewState } from "./engine";
 import "./code.css";
 
 type Engine = typeof EngineModule;
@@ -46,14 +46,35 @@ function rememberView(key: string, entry: { state?: ViewState; line?: number }) 
 
 const editors = new WeakMap<HTMLElement, CodeEditor>();
 
-/** Moves the keyboard into the code editor under root, if one is showing a file. */
-export function focusCodeIn(root: Element): boolean {
+/** The code editor under root, when it shows a file. */
+function codeIn(root: Element): CodeEditor | null {
   const host = root.querySelector<HTMLElement>(".code-view-host[data-ready]");
   const editor = host ? editors.get(host) : undefined;
-  if (!editor?.getModel()) return false;
+  return editor?.getModel() ? editor : null;
+}
+
+/** Moves the keyboard into the code editor under root, if one is showing a file. */
+export function focusCodeIn(root: Element): boolean {
+  const editor = codeIn(root);
+  if (!editor) return false;
   editor.focus();
   return true;
 }
+
+/** The cursor's 1-based line in the code editor under root (F9's line), or 0. */
+export function cursorLineIn(root: Element): number {
+  return codeIn(root)?.getPosition()?.lineNumber ?? 0;
+}
+
+/** What the debugger shows in this file (module-4-debug DESIGN §3.9–§3.10) and the gutter's click. */
+export type CodeDebug = {
+  marks: DebugMarks;
+  onToggle: (line: number) => void;
+  /** A paused line to bring into view, once per key (a new stop or another frame picked). */
+  reveal?: { key: string; line: number };
+};
+
+const NO_MARKS: DebugMarks = { breakpoints: [], frames: [] };
 
 type Props = {
   /** Which checkout the file is in (project and checkout identity): models never cross checkouts. */
@@ -65,12 +86,13 @@ type Props = {
   /** The editor's id: where it was is remembered under it. */
   viewKey: string;
   labels: { ariaLabel: string; readOnlyMessage: string; loading: string; failed: string; retry: string };
+  debug?: CodeDebug;
 };
 
 type Shown = { id: string; scope: string; path: string; viewKey: string };
-type Mounted = { engine: Engine; editor: CodeEditor; shown: Shown | null };
+type Mounted = { engine: Engine; editor: CodeEditor; gutter: DebugGutter; shown: Shown | null };
 
-export function CodeView({ scope, file, line, viewKey, labels }: Props) {
+export function CodeView({ scope, file, line, viewKey, labels, debug }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mounted = useRef<Mounted | null>(null);
   const [ready, setReady] = useState(false);
@@ -78,6 +100,9 @@ export function CodeView({ scope, file, line, viewKey, labels }: Props) {
   const [attempt, setAttempt] = useState(0);
   const copy = useRef(labels);
   copy.current = labels;
+  const toggle = useRef(debug?.onToggle);
+  toggle.current = debug?.onToggle;
+  const revealed = useRef("");
 
   // The widget, for as long as this group shows file editors.
   useEffect(() => {
@@ -88,8 +113,9 @@ export function CodeView({ scope, file, line, viewKey, labels }: Props) {
         const host = hostRef.current;
         if (disposed || !host) return;
         const editor = engine.createEditor(host, { ariaLabel: copy.current.ariaLabel, readOnlyMessage: copy.current.readOnlyMessage });
+        const gutter = engine.debugGutter(editor, (at) => toggle.current?.(at));
         editors.set(host, editor);
-        mounted.current = { engine, editor, shown: null };
+        mounted.current = { engine, editor, gutter, shown: null };
         setReady(true);
       },
       (err: unknown) => {
@@ -102,6 +128,7 @@ export function CodeView({ scope, file, line, viewKey, labels }: Props) {
       mounted.current = null;
       if (!current) return;
       leave(current);
+      current.gutter.dispose();
       current.editor.dispose();
     };
   }, [attempt]);
@@ -132,6 +159,23 @@ export function CodeView({ scope, file, line, viewKey, labels }: Props) {
       rememberView(viewKey, { ...views.get(viewKey), line });
     }
   }, [ready, scope, file, viewKey, line]);
+
+  // The debugger's marks, after the model: setting one clears the editor's decorations.
+  const marks = debug?.marks ?? NO_MARKS;
+  useEffect(() => {
+    const current = mounted.current;
+    if (!ready || !current) return;
+    current.gutter.set(file ? marks : NO_MARKS);
+  }, [ready, file, marks]);
+
+  // A paused line comes into view once per stop or frame picked, without moving the cursor.
+  const reveal = debug?.reveal;
+  useEffect(() => {
+    const current = mounted.current;
+    if (!ready || !current || !file || !reveal || revealed.current === reveal.key) return;
+    revealed.current = reveal.key;
+    current.engine.revealIfHidden(current.editor, reveal.line);
+  }, [ready, file, reveal]);
 
   const covered = !ready || !file;
   return (

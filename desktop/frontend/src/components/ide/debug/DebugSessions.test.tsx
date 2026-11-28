@@ -11,8 +11,8 @@ import { copy } from "../../../lib/i18n/app-copy";
 import type { ProgramDebugHost, ProgramDebugSession, ProgramDebugState } from "../../../lib/program-debug-types";
 import { toggleBreakpoint } from "../../../lib/program-breakpoints";
 import type { RuntimeEvent, Session } from "../../../types";
-import { PROJECT_CHECKOUT, type Checkout } from "../../../workbench/store/types";
-import { DebugView } from "./DebugView";
+import { DebugHarness } from "../../../test/debug-harness";
+import type { Checkout } from "../../../workbench/store/types";
 
 const mocks = vi.hoisted(() => ({
   host: vi.fn(),
@@ -68,18 +68,7 @@ function deferred<T>() {
 }
 
 function element(props: { chatActive?: string; checkout?: Checkout } = {}) {
-  return (
-    <DebugView
-      workspace={ROOT}
-      checkout={props.checkout ?? PROJECT_CHECKOUT}
-      chatActive={props.chatActive ?? "s1"}
-      sessions={[conversation("s1"), conversation("s2")]}
-      visible
-      links={{ onOpenConversation: vi.fn(), onOpenSettings: vi.fn(), onReopenProject: vi.fn(), onCreateConversation: vi.fn(async () => "new") }}
-      labels={labels}
-      onOpenFile={() => {}}
-    />
-  );
+  return <DebugHarness workspace={ROOT} checkout={props.checkout} chatActive={props.chatActive} sessions={[conversation("s1"), conversation("s2")]} />;
 }
 
 const emit = (event: RuntimeEvent) => act(() => { mocks.listeners.forEach((listener) => listener(event)); });

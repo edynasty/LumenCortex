@@ -135,4 +135,51 @@
 .rd-var-name::after { content: ":"; color: var(--fg-3); }
 .rd-var-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
 
-@media (prefers-reduced-motion: reduce) { .rd-stack, .rd-vars { transition: none; } }
+/* —— Breakpoints (§3.9): grouped by file; the dot means what the gutter's does —— */
+.rd-filters { display: flex; flex-direction: column; gap: 4px; padding: 2px 8px 8px 22px; }
+.rd-filter-id { font-family: var(--font-mono); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.rd-bp-file { display: flex; flex-direction: column; min-width: 0; }
+.rd-bp-file-head { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 6px 0 8px; font-size: var(--text-xs); }
+.rd-bp-file-glyph { flex: none; color: var(--fg-4); }
+.rd-bp-file-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: var(--weight-medium); }
+.rd-bp-file-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-4); font-size: var(--text-2xs); }
+.rd-bp-file .rd-hint { padding-left: 25px; }
+.rd-bps { list-style: none; margin: 0; padding: 0; }
+.rd-bp { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 2px 0 22px; border-radius: var(--r-sm); font-size: var(--text-xs); }
+.rd-bp:hover, .rd-bp:focus-within { background: var(--state-hover); }
+.rd-bp-toggle { flex: none; width: auto; margin: 0; }
+.rd-bp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+.rd-bp-dot.is-unverified { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.rd-bp-dot.is-disabled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-4); }
+.rd-bp-where {
+  flex: none; max-width: 55%; padding: 0; border: 0; background: none; color: var(--fg-2); text-align: left; cursor: default;
+  font-family: var(--font-mono); font-size: var(--text-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rd-bp-where:hover { color: var(--fg); text-decoration: underline; }
+.rd-bp-where:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); border-radius: var(--r-xs); }
+.rd-bp.is-disabled .rd-bp-where { color: var(--fg-3); }
+.rd-bp-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); }
+.rd-bp.is-unverified .rd-bp-note { color: var(--warn); }
+/* Remove shows on the row the pointer or the keyboard is on, as VS Code's row actions do. */
+.rd-bp-remove { flex: none; margin-left: auto; opacity: 0; }
+.rd-bp:hover .rd-bp-remove, .rd-bp:focus-within .rd-bp-remove { opacity: 1; }
+
+/* —— The debug toolbar (§3.11): in the rightmost group's tab row, after the scrolling tabs, as tall
+   as a tab. It takes its room from the tabs (they scroll) and covers nothing. It fades in; it does
+   not slide, since the tabs beside it have already given way. —— */
+.rd-toolbar {
+  display: flex; align-items: center; flex: none; gap: 1px; height: var(--tab-h); margin-left: var(--sp-2); padding: 0 2px;
+  border-radius: var(--r-md); background: var(--surface-sunken);
+  animation: fade-in var(--dur-fast) var(--ease-out);
+}
+.rd-toolbar-state { display: flex; align-items: center; gap: 6px; padding: 0 6px; color: var(--fg-2); font-size: var(--text-2xs); white-space: nowrap; }
+.rd-toolbar-sep { flex: none; width: 1px; height: 14px; margin: 0 2px; background: var(--line); }
+.rd-toolbar .rd-stop:not(:disabled) { color: var(--bad); }
+.rd-toolbar-note { padding: 0 4px; color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap; }
+/* The rightmost group has no editor: a row of the tab row's height holds the toolbar alone. */
+.ide-tabs.is-bare { justify-content: flex-end; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-stack, .rd-vars { transition: none; }
+  .rd-toolbar { animation: none; }
+}

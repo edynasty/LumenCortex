@@ -5,8 +5,11 @@
  * §2.5); a diff editor shows its last read at once while it reads again. Settings is an editor here
  * too: its slot adopts the window's one Settings view (app/settings-host.ts), so edits made in either
  * workspace are the same edits. With no editor open the group shows the IDE's starting keys, read
- * from the keymap so they never disagree with it.
+ * from the keymap so they never disagree with it. While a debug session lives, the debug toolbar sits
+ * at the right end of the rightmost group's tab row (a bare row when that group is empty) and each
+ * file editor's gutter shows breakpoints and the paused line (module-4-debug DESIGN §3.9–§3.11).
  */
+import type { ReactNode } from "react";
 import { setIdeSettingsSlot } from "../../app/settings-host";
 import type { IdeController } from "../../app/hooks/useIdeController";
 import type { AppCopy } from "../../lib/i18n/app-copy";
@@ -17,7 +20,9 @@ import { workbench } from "../../workbench/store/store";
 import type { Editor, EditorGroup, IdeState } from "../../workbench/store/types";
 import { Icon } from "../primitives/Icon";
 import { useUnsavedPanes } from "../settings/unsaved-panes";
-import { focusCodeIn } from "./code/CodeView";
+import { focusCodeIn, type CodeDebug } from "./code/CodeView";
+import { DebugStopDialog, DebugToolbar, toolbarShown } from "./debug/DebugToolbar";
+import type { IdeDebug } from "./debug/useIdeDebug";
 import { DiffEditor, FileEditor } from "./editors";
 import { EditorTabs } from "./EditorTabs";
 import "./ide.css";
@@ -26,6 +31,7 @@ type Props = {
   workspace: string;
   state: IdeState;
   ide: IdeController;
+  debug: IdeDebug;
   labels: AppCopy;
 };
 
@@ -40,22 +46,55 @@ export function focusEditorGroup(groupId: string): void {
   });
 }
 
-export function EditorArea({ workspace, state, ide, labels }: Props) {
+export function EditorArea({ workspace, state, ide, debug, labels }: Props) {
   const settingsUnsaved = useUnsavedPanes(workspace).size > 0;
+  const last = state.groups[state.groups.length - 1]?.id;
+  const toolbar = toolbarShown(debug) ? <DebugToolbar debug={debug} labels={labels} /> : null;
   return (
     <div className="ide-editor-area">
       {state.groups.map((group) => (
-        <Group key={group.id} group={group} workspace={workspace} ide={ide} labels={labels} settingsUnsaved={settingsUnsaved} />
+        <Group
+          key={group.id}
+          group={group}
+          workspace={workspace}
+          ide={ide}
+          debug={debug}
+          toolbar={group.id === last ? toolbar : null}
+          labels={labels}
+          settingsUnsaved={settingsUnsaved}
+        />
       ))}
+      <DebugStopDialog debug={debug} labels={labels} />
     </div>
   );
 }
 
+/** What a file editor's gutter shows and does (DESIGN §3.9–§3.10). */
+function codeDebug(debug: IdeDebug, path: string): CodeDebug {
+  const here = debug.paused.filter((line) => line.path === path);
+  // A frame picked in the call stack is the line to show; otherwise the stop's own line.
+  const target = here.find((line) => line.kind === "selected") ?? here[0];
+  return {
+    marks: debug.marks(path),
+    onToggle: (line) => debug.toggleBreakpointAt(path, line),
+    ...(target ? { reveal: { key: `${debug.frameKey}\n${path}`, line: target.line } } : {}),
+  };
+}
+
 const NONE: ReadonlySet<string> = new Set();
 
-type GroupProps = { group: EditorGroup; workspace: string; ide: IdeController; labels: AppCopy; settingsUnsaved: boolean };
+type GroupProps = {
+  group: EditorGroup;
+  workspace: string;
+  ide: IdeController;
+  debug: IdeDebug;
+  /** The debug toolbar, for the rightmost group's tab row. */
+  toolbar: ReactNode;
+  labels: AppCopy;
+  settingsUnsaved: boolean;
+};
 
-function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
+function Group({ group, workspace, ide, debug, toolbar, labels, settingsUnsaved }: GroupProps) {
   const panelId = `ide-group-${group.id}`;
   const active = group.editors.find((editor) => editor.id === group.activeEditorId);
   // Settings is the IDE's only editor that holds unsaved edits until files can be written.
@@ -72,7 +111,10 @@ function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
           onClose={(editorId) => workbench.dispatch({ type: "ideClose", editorId })}
           onKeep={(editorId) => workbench.dispatch({ type: "ideKeep", editorId })}
           onReveal={ide.endpoint.reveal}
+          trailing={toolbar}
         />
+      ) : toolbar ? (
+        <div className="ide-tabs is-bare">{toolbar}</div>
       ) : null}
       <div
         className="ide-group-body"
@@ -83,7 +125,7 @@ function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
         tabIndex={-1}
       >
         {active ? (
-          <ActiveEditor key={active.ref.kind === "file" ? "file" : active.id} editor={active} workspace={workspace} ide={ide} labels={labels} />
+          <ActiveEditor key={active.ref.kind === "file" ? "file" : active.id} editor={active} workspace={workspace} ide={ide} debug={debug} labels={labels} />
         ) : (
           <Watermark labels={labels} />
         )}
@@ -92,7 +134,7 @@ function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
   );
 }
 
-function ActiveEditor({ editor, workspace, ide, labels }: { editor: Editor; workspace: string; ide: IdeController; labels: AppCopy }) {
+function ActiveEditor({ editor, workspace, ide, debug, labels }: { editor: Editor; workspace: string; ide: IdeController; debug: IdeDebug; labels: AppCopy }) {
   const { ref } = editor;
   const { git, endpoint } = ide;
   if (ref.kind === "settings") return <div ref={setIdeSettingsSlot} className="ide-settings-slot" />;
@@ -127,6 +169,7 @@ function ActiveEditor({ editor, workspace, ide, labels }: { editor: Editor; work
       onOpenChange={(change) => ide.openChange(change, false)}
       onSearchIn={ide.searchIn}
       onReveal={endpoint.reveal}
+      debug={codeDebug(debug, ref.key)}
     />
   );
 }

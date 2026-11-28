@@ -5,6 +5,7 @@ import type { SidebarGroup } from "../components/sidebar/Sidebar";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
 import { useIdeController } from "./hooks/useIdeController";
+import { useWorkspaceDebug } from "./hooks/useWorkspaceDebug";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
 import type { LSPWorkspaceStatus } from "../lib/lsp-status";
@@ -137,7 +138,8 @@ export function WorkspaceView(props: Props) {
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
-  const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
+  const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
+  const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);
@@ -216,6 +218,7 @@ export function WorkspaceView(props: Props) {
     <WorkspaceChrome
       shell={shell}
       ide={ide}
+      ideDebug={debug}
       debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation }}
       pageSidebar={page.sidebar}
       route={route}

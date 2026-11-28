@@ -17,3 +17,25 @@
 
 /* The widget sits flush in the pane; its own focus outline would draw a box around the whole editor. */
 .code-view-host .monaco-editor, .code-view-host .monaco-editor .overflow-guard { outline: none; }
+
+/* Breakpoints and the paused line (module-4-debug DESIGN §3.9–§3.10). One glyph per line in the glyph
+   margin: the breakpoint is ::before, the frame arrow ::after. A line with both draws the breakpoint as
+   a ring around the arrow, so neither hides the other. The shape carries the state, not only the hue:
+   filled = set or verified, hollow = the adapter could not bind it, grey hollow = turned off. */
+.code-view-host .lc-glyph { display: flex; align-items: center; justify-content: center; cursor: default; }
+.code-view-host .lc-bp::before {
+  content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--bad);
+}
+.code-view-host .lc-bp.is-unverified::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.code-view-host .lc-bp.is-disabled::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-4); }
+.code-view-host .lc-bp.is-hint::before { opacity: .38; }
+.code-view-host .lc-frame::after {
+  content: ""; position: absolute; width: 11px; height: 10px; background: var(--warn);
+  clip-path: polygon(0 32%, 48% 32%, 48% 0, 100% 50%, 48% 100%, 48% 68%, 0 68%);
+}
+.code-view-host .lc-frame.is-selected::after { background: var(--accent); }
+.code-view-host .lc-bp.lc-frame::before { width: 14px; height: 14px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.code-view-host .lc-bp.is-disabled.lc-frame::before { box-shadow: inset 0 0 0 1.5px var(--fg-4); }
+.code-view-host .lc-bp.lc-frame::after { width: 8px; height: 8px; }
+.code-view-host .lc-frame-line.is-top { background: var(--warn-soft); }
+.code-view-host .lc-frame-line.is-selected { background: var(--state-selected); }

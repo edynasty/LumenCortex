@@ -34,6 +34,12 @@ export type CommandId =
   | "ide.view.search"
   | "ide.view.scm"
   | "ide.view.debug"
+  | "debug.start"
+  | "debug.stop"
+  | "debug.stepOver"
+  | "debug.stepInto"
+  | "debug.stepOut"
+  | "debug.toggleBreakpoint"
   | "agent.ask"
   | "settings.search"
   | "sessions.search"
@@ -94,6 +100,15 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   // terminal without the pointer is what it is most often for.
   { key: "f6", command: "workbench.view.focusNextRegion", inTerminal: true },
   { key: "shift+f6", command: "workbench.view.focusPreviousRegion", inTerminal: true },
+  // Program debugging (module-4-debug DESIGN §3.11): VS Code's keys, only while the IDE is in front. In
+  // a terminal too, as VS Code skips the shell for them. No key for Pause: F6 is the region cycle.
+  // F9 is the code editor's own (VS Code's editorTextFocus): the cursor line is its line.
+  { key: "f5", command: "debug.start", when: "hasProject && ideFront", inTerminal: true },
+  { key: "shift+f5", command: "debug.stop", when: "hasProject && ideFront", inTerminal: true },
+  { key: "f10", command: "debug.stepOver", when: "hasProject && ideFront", inTerminal: true },
+  { key: "f11", command: "debug.stepInto", when: "hasProject && ideFront", inTerminal: true },
+  { key: "shift+f11", command: "debug.stepOut", when: "hasProject && ideFront", inTerminal: true },
+  { key: "f9", command: "debug.toggleBreakpoint", when: "hasProject && ideFront && codeFocus" },
 ];
 
 export function keysFor(command: CommandId, bindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): string[] {

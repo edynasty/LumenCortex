@@ -12,6 +12,7 @@ const ALL_COMMANDS: CommandId[] = [
   "workbench.view.toggleSidebar", "workbench.view.toggleAuxiliary", "workbench.view.togglePanel",
   "workbench.view.resetLayout", "workbench.view.focusNextRegion", "workbench.view.focusPreviousRegion",
   "workbench.tab.closeOthers", "workbench.tab.closeToRight", "workbench.tab.closeAll", "workbench.tab.pin", "workbench.tab.unpin",
+  "debug.start", "debug.stop", "debug.stepOver", "debug.stepInto", "debug.stepOut", "debug.toggleBreakpoint",
   "workbench.mode.agents", "workbench.mode.ide", "ide.quickOpen", "ide.view.explorer", "ide.view.search", "ide.view.scm", "ide.view.debug",
   "agent.ask", "settings.search", "sessions.search",
 ];
@@ -22,7 +23,7 @@ describe("command titles and categories", () => {
   });
 
   it("gives every command a category", () => {
-    for (const id of ALL_COMMANDS) expect(["tabs", "navigation", "view", "app"]).toContain(commandCategory(id));
+    for (const id of ALL_COMMANDS) expect(["tabs", "navigation", "view", "debug", "app"]).toContain(commandCategory(id));
   });
 
   it("covers every command that has a default key", () => {

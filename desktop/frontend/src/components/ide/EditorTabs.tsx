@@ -4,7 +4,7 @@
  * a preview editor (its title is italic), a middle click closes. The keyboard matches the title-row
  * tabs: ←/→, Home and End move and activate, Delete closes, ⇧F10 opens the menu.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { fileGlyph } from "../inspector/FilesPanel";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
@@ -50,9 +50,11 @@ type Props = {
   onKeep: (editorId: string) => void;
   /** Reveals a path of the checkout the editors belong to in the Finder. */
   onReveal: (path: string) => Promise<void>;
+  /** Shown at the row's right end, outside the scrolling tabs (the debug toolbar, DESIGN §3.11). */
+  trailing?: ReactNode;
 };
 
-export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClose, onKeep, onReveal }: Props) {
+export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClose, onKeep, onReveal, trailing }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
   const focusActive = useRef(false);
@@ -190,6 +192,7 @@ export function EditorTabs({ group, labels, panelId, unsaved, onActivate, onClos
           );
         })}
       </div>
+      {trailing}
       <ContextMenu
         open={menuEditor !== undefined}
         at={menu?.at ?? { x: 0, y: 0 }}

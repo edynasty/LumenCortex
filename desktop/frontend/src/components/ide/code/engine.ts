@@ -174,6 +174,9 @@ export function createEditor(host: HTMLElement, options: EditorOptions): CodeEdi
     fontFamily: monoFont(),
     fontSize: 12.5,
     lineHeight: 20,
+    // Breakpoints and the debugger's current line (module-4-debug DESIGN §3.9–§3.10). Always on, so the
+    // code never shifts sideways when a debug session starts.
+    glyphMargin: true,
     minimap: { enabled: false },
     stickyScroll: { enabled: true },
     scrollBeyondLastLine: false,
@@ -247,4 +250,115 @@ export function revealLine(editor: CodeEditor, line: number): void {
   const target = Math.min(Math.max(1, line), model.getLineCount());
   editor.setSelection({ startLineNumber: target, startColumn: 1, endLineNumber: target, endColumn: 1 });
   editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
+}
+
+/** A saved breakpoint as the gutter shows it (module-4-debug DESIGN §3.9). */
+export type BreakpointMark = {
+  line: number;
+  /** "set": no session to verify it; "verified" / "unverified": the adapter's answer; "disabled": off. */
+  state: "set" | "verified" | "unverified" | "disabled";
+  /** Plain text for the gutter's hover; "" for none. */
+  hover: string;
+};
+/** A paused frame's line (DESIGN §3.10): the stopped thread's top frame, or another frame picked. */
+export type FrameMark = { line: number; kind: "top" | "selected" };
+export type DebugMarks = { breakpoints: readonly BreakpointMark[]; frames: readonly FrameMark[] };
+export type DebugGutter = { set(marks: DebugMarks): void; dispose(): void };
+
+const MARKDOWN_SPECIAL = /[\\`*_{}[\]()#+\-.!|<>~]/g;
+
+/**
+ * The debugger's marks in one editor's glyph margin, and its clicks: a left click on the margin asks
+ * for a breakpoint on that line (added or removed by the caller); hovering a line without one shows a
+ * faint dot, as VS Code does. One glyph per line carries both the breakpoint and the frame arrow, so
+ * the two never stack as separate elements. The marks follow the model shown; setting a model clears
+ * them (the collection is the editor's), so the caller sets them again after.
+ */
+export function debugGutter(editor: CodeEditor, onToggle: (line: number) => void): DebugGutter {
+  const collection = editor.createDecorationsCollection();
+  let marks: DebugMarks = { breakpoints: [], frames: [] };
+  let hint = 0;
+
+  const render = () => {
+    const model = editor.getModel();
+    if (!model) {
+      collection.clear();
+      return;
+    }
+    const last = model.getLineCount();
+    const lines = new Map<number, { breakpoint?: BreakpointMark; frame?: FrameMark["kind"] }>();
+    for (const breakpoint of marks.breakpoints) if (breakpoint.line <= last) lines.set(breakpoint.line, { breakpoint });
+    for (const frame of marks.frames) {
+      if (frame.line > last) continue;
+      const entry = lines.get(frame.line) ?? {};
+      if (entry.frame !== "top") entry.frame = frame.kind;
+      lines.set(frame.line, entry);
+    }
+    const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+    for (const [line, { breakpoint, frame }] of lines) {
+      const glyph = ["lc-glyph"];
+      if (breakpoint) glyph.push("lc-bp", `is-${breakpoint.state}`);
+      if (frame) glyph.push("lc-frame", `is-${frame}`);
+      decorations.push({
+        range: new monaco.Range(line, 1, line, 1),
+        options: {
+          glyphMarginClassName: glyph.join(" "),
+          glyphMarginHoverMessage: breakpoint?.hover ? { value: breakpoint.hover.replace(MARKDOWN_SPECIAL, "\\$&") } : null,
+          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+          ...(frame ? { isWholeLine: true, className: `lc-frame-line is-${frame}` } : {}),
+        },
+      });
+    }
+    if (hint && hint <= last && !lines.get(hint)?.breakpoint) {
+      decorations.push({ range: new monaco.Range(hint, 1, hint, 1), options: { glyphMarginClassName: "lc-glyph lc-bp is-hint" } });
+    }
+    collection.set(decorations);
+  };
+
+  const inMargin = (event: monaco.editor.IEditorMouseEvent) =>
+    event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ? event.target.position?.lineNumber ?? 0 : 0;
+  const disposables = [
+    editor.onMouseDown((event) => {
+      const line = inMargin(event);
+      // A Control-click is the Mac's secondary click: the context menu's, not a breakpoint's.
+      if (!line || !event.event.leftButton || event.event.ctrlKey) return;
+      event.event.preventDefault();
+      hint = 0;
+      onToggle(line);
+    }),
+    editor.onMouseMove((event) => {
+      const line = inMargin(event);
+      if (line === hint) return;
+      hint = line;
+      render();
+    }),
+    editor.onMouseLeave(() => {
+      if (!hint) return;
+      hint = 0;
+      render();
+    }),
+    editor.onDidChangeModel(() => { hint = 0; }),
+  ];
+
+  return {
+    set(next) {
+      marks = next;
+      render();
+    },
+    dispose() {
+      disposables.forEach((disposable) => disposable.dispose());
+      collection.clear();
+    },
+  };
+}
+
+/**
+ * Scrolls a 1-based line into view only when it is outside it; the cursor stays where it is. The
+ * scroll glides unless the system asks for reduced motion.
+ */
+export function revealIfHidden(editor: CodeEditor, line: number): void {
+  const model = editor.getModel();
+  if (!model) return;
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  editor.revealLineInCenterIfOutsideViewport(Math.min(Math.max(1, line), model.getLineCount()), still ? monaco.editor.ScrollType.Immediate : monaco.editor.ScrollType.Smooth);
 }

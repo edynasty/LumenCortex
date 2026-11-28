@@ -36,6 +36,8 @@ export function keyContext(hasProject: boolean, inspectorAvailable: boolean, doc
     inspectorAvailable,
     terminalFocus: inTerminal,
     inputFocus: inInput && !inTerminal && !inCode,
+    // The IDE's code editor (a file or a diff) has the keyboard: F9's line is its cursor's.
+    codeFocus: inCode,
   };
 }
 

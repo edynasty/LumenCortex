@@ -8,6 +8,7 @@ import { initialState } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
 import type { IdeController } from "./hooks/useIdeController";
+import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 
 const t = copy.en;
 
@@ -20,6 +21,7 @@ afterEach(() => {
 
 function setup(error: string, workbenchState = initialState(), shellActions?: ShellActions, workspace = "/repo", settingsOpen = false) {
   const ide = { showView: vi.fn(), openQuickOpen: vi.fn(), quickOpen: { open: false, recent: [], onOpen: vi.fn(), onClose: vi.fn() } };
+  const debug = { start: vi.fn(() => true), askStop: vi.fn(() => true), step: vi.fn(() => true), toggleBreakpointAt: vi.fn() };
   const onNewTask = vi.fn();
   const onNewPanelConversation = vi.fn();
   const onAskAgent = vi.fn(() => true);
@@ -36,6 +38,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     route: { kind: "new-task" },
     selectedSessionId: "",
     ide: ide as unknown as IdeController,
+    debug: debug as unknown as IdeDebug,
     workbenchState,
     sessions: [],
     shell,
@@ -60,7 +63,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, onNewTask, onNewPanelConversation, onAskAgent };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, onNewTask, onNewPanelConversation, onAskAgent };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -102,6 +105,48 @@ describe("rail navigation", () => {
     expect(onSetRoute).toHaveBeenCalledWith({ kind: "scm", checkout: "main" });
     act(() => result.current.navigate("context"));
     expect(onSetRoute).toHaveBeenLastCalledWith({ kind: "context" });
+  });
+});
+
+// Program debugging's keys (module-4-debug DESIGN §3.11) are VS Code's, and only while the IDE is in
+// front: in Agents, F5 or F10 is left to whatever has the focus.
+describe("the debug keys", () => {
+  const press = (key: string, shiftKey = false) => {
+    const event = new KeyboardEvent("keydown", { key, code: key, shiftKey, bubbles: true, cancelable: true });
+    (document.activeElement ?? window).dispatchEvent(event);
+    return event;
+  };
+
+  it("drive the debugger in the IDE and are left alone in Agents", () => {
+    workbench.load("debug-keys");
+    const { debug } = setup("", workbench.getState());
+    expect(press("F5").defaultPrevented).toBe(false);
+    expect(debug.start).not.toHaveBeenCalled();
+
+    act(() => workbench.dispatch({ type: "setMode", mode: "ide" }));
+    expect(press("F5").defaultPrevented).toBe(true);
+    expect(debug.start).toHaveBeenCalledTimes(1);
+    press("F10");
+    press("F11");
+    press("F11", true);
+    expect(debug.step.mock.calls).toEqual([["step_over"], ["step_into"], ["step_out"]]);
+    press("F5", true);
+    expect(debug.askStop).toHaveBeenCalledTimes(1);
+  });
+
+  // The positive case needs the real code editor's cursor: the browser suite and the packaged probe have it.
+  it("F9 is the code editor's: with the keyboard in a field it is left alone", () => {
+    workbench.load("debug-f9");
+    workbench.dispatch({ type: "ideOpen", ref: { kind: "file", key: "src/main.c" } });
+    workbench.dispatch({ type: "setMode", mode: "ide" });
+    const { debug } = setup("", workbench.getState());
+    // Focus outside any code editor (a composer, a field): the key is not taken.
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    field.focus();
+    expect(press("F9").defaultPrevented).toBe(false);
+    expect(debug.toggleBreakpointAt).not.toHaveBeenCalled();
+    field.remove();
   });
 });
 

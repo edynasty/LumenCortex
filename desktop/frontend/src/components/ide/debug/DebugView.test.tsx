@@ -3,10 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../../lib/i18n/app-copy";
 import type { ProgramDebugHost, ProgramDebugSession, ProgramDebugState } from "../../../lib/program-debug-types";
-import { toggleBreakpoint } from "../../../lib/program-breakpoints";
+import { saveExceptionFilters, toggleBreakpoint } from "../../../lib/program-breakpoints";
 import type { Session } from "../../../types";
-import { PROJECT_CHECKOUT } from "../../../workbench/store/types";
-import { DebugView, type DebugLinks } from "./DebugView";
+import { DebugHarness, debugLinks } from "../../../test/debug-harness";
+import type { DebugLinks } from "./DebugView";
 
 const mocks = vi.hoisted(() => ({
   host: vi.fn(),
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   breakpoints: vi.fn(),
   controlWait: vi.fn(),
   inspect: vi.fn(),
+  filters: vi.fn(),
 }));
 
 vi.mock("../../../lib/bridge", () => ({
@@ -27,6 +28,7 @@ vi.mock("../../../lib/bridge", () => ({
     programDebugBreakpoints: mocks.breakpoints,
     programDebugControlWait: mocks.controlWait,
     programDebugInspect: mocks.inspect,
+    programDebugExceptionFilters: mocks.filters,
   },
   onRuntimeEvent: () => () => undefined,
 }));
@@ -43,23 +45,18 @@ function conversation(id: string, metadata?: unknown): Session {
   return { id, createdAt: "", updatedAt: "", status: "idle", goal: id, metadata };
 }
 
-function links(overrides: Partial<DebugLinks> = {}): DebugLinks {
-  return { onOpenConversation: vi.fn(), onOpenSettings: vi.fn(), onReopenProject: vi.fn(), onCreateConversation: vi.fn(async () => "new"), ...overrides };
+/** A debug session of conversation s1, paused at a breakpoint and controlled by you. */
+function paused(id: string): ProgramDebugSession {
+  return {
+    id, sessionId: "s1", adapterId: "lldb", state: "stopped", owner: "human", epoch: 1, threadId: 1, stopEpoch: 1,
+    stopReason: "breakpoint", startedAt: "", deadline: "", droppedOutput: 0,
+  };
 }
 
-function view(props: { chatActive?: string; sessions?: Session[]; links?: DebugLinks } = {}) {
-  return render(
-    <DebugView
-      workspace={ROOT}
-      checkout={PROJECT_CHECKOUT}
-      chatActive={props.chatActive ?? "s1"}
-      sessions={props.sessions ?? [conversation("s1")]}
-      visible
-      links={props.links ?? links()}
-      labels={labels}
-      onOpenFile={() => {}}
-    />,
-  );
+type ViewProps = { chatActive?: string; sessions?: Session[]; links?: DebugLinks };
+
+function view(props: ViewProps = {}) {
+  return render(<DebugHarness workspace={ROOT} chatActive={props.chatActive} sessions={props.sessions ?? [conversation("s1")]} links={props.links} />);
 }
 
 beforeEach(() => {
@@ -72,7 +69,7 @@ beforeEach(() => {
 describe("Run and Debug", () => {
   it("without a debugger, says so and sends the person to Settings", async () => {
     mocks.host.mockResolvedValue({ environment: false, discover: false, source: "", adapters: [] });
-    const to = links();
+    const to = debugLinks();
     view({ links: to });
     await userEvent.click(await screen.findByRole("button", { name: labels.rdOpenSettings }));
     expect(to.onOpenSettings).toHaveBeenCalled();
@@ -81,7 +78,7 @@ describe("Run and Debug", () => {
 
   it("with the setting switched on after the project opened, offers to reopen instead of Settings", async () => {
     mocks.host.mockResolvedValue({ environment: false, discover: true, source: "", adapters: [] });
-    const to = links();
+    const to = debugLinks();
     view({ links: to });
     expect(await screen.findByText(labels.rdReopenTitle)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: labels.rdReopen }));
@@ -91,7 +88,7 @@ describe("Run and Debug", () => {
   // DESIGN §3.2: in the project checkout the host is the Agent panel's conversation, but only one
   // that runs there; a new conversation is created on request, never implicitly.
   it("in the project checkout without a usable conversation, creates one on request and opens it", async () => {
-    const to = links();
+    const to = debugLinks();
     view({ chatActive: "", sessions: [], links: to });
     expect(await screen.findByText(labels.rdNoHostNew)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: labels.rdNewConversation }));
@@ -141,6 +138,39 @@ describe("Run and Debug", () => {
     expect(mocks.controlWait).toHaveBeenCalledWith({ ...target, action: "configure" }, 2, false, false);
   });
 
+  // DESIGN §3.9: the filters remembered for this debugger go with the launch, before configure, and
+  // only those the new session's adapter declared (Core refuses a filter the adapter did not declare).
+  it("sends the remembered exception filters the adapter supports before configuring", async () => {
+    saveExceptionFilters("lldb", ["cpp_throw", "objc_throw"]);
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [], grant: openGrant } satisfies ProgramDebugState);
+    mocks.start.mockResolvedValue({ id: "d1", epoch: 1, exceptionFilters: ["cpp_throw", "cpp_catch"] });
+    mocks.filters.mockResolvedValue({ selected: ["cpp_throw"], supported: ["cpp_throw", "cpp_catch"] });
+    mocks.controlWait.mockResolvedValue({ session: { id: "d1" } });
+    view();
+    await userEvent.type(await screen.findByRole("textbox", { name: labels.rdProgram }), "build/app");
+    await userEvent.click(screen.getByRole("button", { name: labels.rdStart }));
+
+    await waitFor(() => expect(mocks.controlWait).toHaveBeenCalled());
+    expect(mocks.filters).toHaveBeenCalledWith({ sessionId: "s1", debugId: "d1", epoch: 1 }, ["cpp_throw"]);
+    expect(mocks.filters.mock.invocationCallOrder[0]).toBeLessThan(mocks.controlWait.mock.invocationCallOrder[0]);
+  });
+
+  it("a filter ticked on your live session is sent now and remembered for the next one", async () => {
+    const live = { ...paused("d1"), exceptionFilters: ["cpp_throw", "cpp_catch"] };
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [live], grant: openGrant } satisfies ProgramDebugState);
+    mocks.filters.mockResolvedValue({ selected: ["cpp_catch"], supported: ["cpp_throw", "cpp_catch"] });
+    const first = view();
+    const group = await screen.findByRole("group", { name: labels.rdExceptionFilters });
+    await userEvent.click(within(group).getByRole("checkbox", { name: "cpp_catch" }));
+    await waitFor(() => expect(mocks.filters).toHaveBeenCalledWith({ sessionId: "s1", debugId: "d1", epoch: live.epoch }, ["cpp_catch"]));
+    first.unmount();
+
+    view();
+    const again = await screen.findByRole("group", { name: labels.rdExceptionFilters });
+    expect(within(again).getByRole("checkbox", { name: "cpp_catch" })).toBeChecked();
+    expect(within(again).getByRole("checkbox", { name: "cpp_throw" })).not.toBeChecked();
+  });
+
   it("keeps an unavailable debugger listed with Core's reason and does not start it", async () => {
     mocks.host.mockResolvedValue({ ...configured, adapters: [dlv] });
     mocks.state.mockResolvedValue({ adapters: [], sessions: [], grant: openGrant } satisfies ProgramDebugState);
@@ -154,11 +184,7 @@ describe("Run and Debug", () => {
   // in the accessible name and the tooltip. A disabled button would offer neither.
   it("keeps a paused program's leaf values focusable and readable in full", async () => {
     const long = `"${"x".repeat(200)}"`;
-    const paused: ProgramDebugSession = {
-      id: "d1", sessionId: "s1", adapterId: "lldb", state: "stopped", owner: "human", epoch: 1, threadId: 1, stopEpoch: 1,
-      stopReason: "breakpoint", startedAt: "", deadline: "", droppedOutput: 0,
-    };
-    mocks.state.mockResolvedValue({ adapters: [], sessions: [paused], grant: openGrant } satisfies ProgramDebugState);
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [paused("d1")], grant: openGrant } satisfies ProgramDebugState);
     mocks.inspect.mockImplementation(async (_target, kind: string) => ({
       threads: [{ id: 1, name: "main" }],
       stackFrames: [{ id: 9, name: "main", line: 3, source: { path: `${ROOT}/main.c` } }],

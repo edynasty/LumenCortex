@@ -7,9 +7,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../../lib/bridge";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
-import { checkoutBreakpoints, enabledLines, useBreakpoints } from "../../../lib/program-breakpoints";
+import { checkoutBreakpoints, enabledLines, saveExceptionFilters, savedExceptionFilters, useBreakpoints } from "../../../lib/program-breakpoints";
 import type { ProgramDebugControl, ProgramDebugGrant, ProgramDebugSession, ProgramDebugState, ProgramDebugStop, ProgramDebugStopInfo } from "../../../lib/program-debug-types";
 import { cleanupText, coreErrorText, errorMessage } from "./debug-copy";
+import { fill } from "../../timeline/timeline-copy";
 import { isGone } from "./debug-model";
 
 /** Seconds an advancing command waits for its stop (DESIGN §3.5); after that the events take over. */
@@ -195,7 +196,10 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
     programs,
     reload: () => setNonce((value) => value + 1),
     grant: (next: ProgramDebugGrant) => act(() => bridge.programDebugGrant(host, next)),
-    /** Start, send the saved breakpoints file by file (a failing file does not stop the launch), configure. */
+    /**
+     * Start, send the saved breakpoints file by file (a failing file does not stop the launch) and the
+     * debugger's remembered exception filters the adapter declared, configure.
+     */
     launch: (request: LaunchRequest) => act(async (current) => {
       const snapshot = await bridge.programDebugStart({ sessionId: host, ...request, prepareForAttach: false });
       if (current()) setSelectedId(snapshot.id);
@@ -215,13 +219,35 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
       }
       sent.current[snapshot.id] = given;
       setVerification((current) => ({ ...current, [snapshot.id]: results }));
+      const supported = snapshot.exceptionFilters ?? [];
+      const filters = savedExceptionFilters(request.adapterId).filter((id) => supported.includes(id));
+      let filterProblem = "";
+      if (filters.length) {
+        try {
+          await bridge.programDebugExceptionFilters(target, filters);
+        } catch (cause) {
+          filterProblem = coreErrorText(cause, labels);
+        }
+      }
       record(await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false), current);
+      if (filterProblem && current()) setNotice({ tone: "error", text: fill(labels.rdFiltersFailed, { reason: filterProblem }) });
     }),
     command: (action: DebugCommand) => {
       const session = selected;
       if (!session) return Promise.resolve();
       const wait = action === "pause" ? PAUSE_WAIT : ADVANCE_WAIT;
       return act(async (current) => record(await bridge.programDebugControlWait({ ...control(session), action, threadId: session.threadId }, wait, false, false), current));
+    },
+    /**
+     * The exception filters ticked for the selected session's debugger: remembered for the next launch,
+     * and sent now when the session is live and yours.
+     */
+    exceptionFilters: (filters: string[]) => {
+      const session = selected;
+      if (!session) return Promise.resolve();
+      saveExceptionFilters(session.adapterId, filters);
+      if (session.owner !== "human" || isGone(session)) return Promise.resolve();
+      return act(async () => { await bridge.programDebugExceptionFilters(control(session), filters); });
     },
     /** "human" takes control from the Agent; "agent" hands it back (Core Transfer, AC-D-08). */
     transfer: (owner: "human" | "agent") => {

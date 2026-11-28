@@ -44,7 +44,7 @@ test("a paused program: the top frame is selected, frames outside the checkout a
   await page.keyboard.press("Shift+Meta+D");
   await page.locator(".agent-panel").getByText("Provider settings refactor").click();
   const stack = view(page).locator(".rd-section").filter({ has: page.getByRole("button", { name: /^Call Stack/ }) });
-  await expect(stack.locator(".rd-frame.is-selected")).toContainText("runtime.go:132");
+  await expect(stack.locator(".rd-frame.is-selected")).toContainText("runtime.go:34");
   await expect(stack.locator(".rd-frame.is-outside")).toContainText("asm_arm64.s:1700");
 
   const variables = view(page).getByRole("tree", { name: "Variables" });
@@ -84,6 +84,112 @@ for (const theme of ["light", "dark"] as const) {
     // A frame's file:line is never cut at this width; the function name gives way instead.
     const cut = await view(page).locator(".rd-frame-where").evaluateAll((items) => items.filter((item) => item.scrollWidth > item.clientWidth).map((item) => item.textContent));
     expect(cut).toEqual([]);
+    // The stop opened its file (D4-2b): the plate waits for the paused line, not the editor's loading state.
+    await expect(page.locator(".ide-editor-area .code-view-host .lc-frame-line.is-top")).toHaveCount(1);
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2a-paused-1024-${theme}.png` });
+  });
+}
+
+// D4-2b (DESIGN §3.9–§3.11): the paused line in the editor, the gutter, the debug toolbar, the keys.
+const code = (page: Page) => page.locator(".ide-editor-area .code-view-host");
+const lineNumber = (page: Page, line: number) => code(page).locator(".line-numbers", { hasText: new RegExp(`^${line}$`) });
+const breakpoints = (page: Page) => view(page).locator(".rd-section").filter({ has: page.getByRole("button", { name: /^Breakpoints/ }) });
+
+async function paused(page: Page, query = "", width = 1440) {
+  await open(page, `&debug=paused${query}`, width);
+  await page.keyboard.press("Shift+Meta+D");
+  await page.locator(".agent-panel").getByText("Provider settings refactor").click();
+  await expect(code(page).locator(".lc-frame.is-top")).toHaveCount(1);
+}
+
+/** Clicks the glyph margin, left of the line numbers, on a line. */
+async function clickGutter(page: Page, line: number) {
+  const number = await lineNumber(page, line).boundingBox();
+  const margin = await code(page).locator(".glyph-margin").first().boundingBox();
+  if (!number || !margin) throw new Error("no gutter");
+  await page.mouse.click(margin.x + margin.width / 2, number.y + number.height / 2);
+}
+
+test("a stop opens its file as a preview at the paused line: the arrow and the shaded line are on line 34", async ({ page }) => {
+  await paused(page);
+  await expect(page.locator(".ide-tabs").getByRole("tab", { name: /runtime\.go/ })).toBeVisible();
+  const arrow = await code(page).locator(".lc-frame.is-top").boundingBox();
+  const number = await lineNumber(page, 34).boundingBox();
+  expect(arrow && number && Math.abs(arrow.y - number.y)).toBeLessThan(2);
+  await expect(code(page).locator(".lc-frame-line.is-top")).toHaveCount(1);
+  // The toolbar is in the editors' tab row: state as a word, never the dot alone.
+  const toolbar = page.locator(".ide-tabs").getByRole("toolbar", { name: "Debug controls" });
+  await expect(toolbar).toContainText("Paused");
+  await expect(toolbar.getByRole("button", { name: /^Continue/ })).toBeEnabled();
+  // It covers none of the editor's own row: breadcrumbs, scope, buttons (measured at 1024 it did, M4-L07).
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = (await toolbar.boundingBox())!;
+    const covered = await page.locator(".ide-editor-head").evaluate((head, t) =>
+      [...head.querySelectorAll("button, nav, .ide-editor-scope")].filter((element) => {
+        const b = element.getBoundingClientRect();
+        return b.right > t.x && b.left < t.x + t.width && b.bottom > t.y && b.top < t.y + t.height;
+      }).length, box);
+    expect(covered, `width ${width}`).toBe(0);
+  }
+  // Another frame picked in the call stack gets its own mark; the stop's line keeps its arrow.
+  await view(page).locator(".rd-frame").filter({ hasText: "app.go:88" }).click();
+  await expect(page.locator(".ide-tabs").getByRole("tab", { name: /app\.go/ })).toBeVisible();
+});
+
+test("the gutter and F9 add and remove a breakpoint, and Run and Debug lists it", async ({ page }) => {
+  await paused(page);
+  await calls(page);
+  await clickGutter(page, 38);
+  const row = breakpoints(page).locator(".rd-bp").filter({ hasText: "runtime.go:38" });
+  await expect(row).toBeVisible();
+  await expect(code(page).locator(".lc-bp.is-set")).toHaveCount(1);
+  // The fixture's session was not launched by this window, so it keeps the breakpoints it was given
+  // (an Agent's session keeps the Agent's): nothing is sent, and the mark claims no verification.
+  await page.waitForTimeout(200);
+  expect(await calls(page)).not.toContain("SetProgramBreakpoints");
+  // F9 on the cursor's line takes it away again.
+  // Monaco draws spaces as U+00A0, which \s matches.
+  await code(page).locator(".view-line").filter({ hasText: /b\.runtime,\sb\.root/ }).click();
+  await page.keyboard.press("F9");
+  await expect(row).toHaveCount(0);
+  await expect(breakpoints(page)).toContainText("No breakpoints");
+  await expect(code(page).locator(".lc-bp:not(.is-hint)")).toHaveCount(0);
+});
+
+test("F10 and ⇧F5 drive the session only while the IDE is in front", async ({ page }) => {
+  await paused(page);
+  await calls(page);
+  await page.keyboard.press("F10");
+  await expect.poll(() => calls(page)).toContain("ControlAndWaitProgramDebug");
+  await page.keyboard.press("Shift+F5");
+  await expect(page.getByRole("dialog")).toContainText("Stop");
+  await page.getByRole("dialog").locator(".btn").getByText("Cancel", { exact: true }).click();
+  await page.keyboard.press("Control+Meta+1");
+  await calls(page);
+  await page.keyboard.press("F5");
+  await page.keyboard.press("F10");
+  await page.waitForTimeout(200);
+  expect(await calls(page)).not.toContain("ControlAndWaitProgramDebug");
+});
+
+// Remembered per debugger across launches: DebugView.test.tsx (the visual harness starts every load
+// with clean preferences).
+test("exception filters come from the adapter and are sent when ticked", async ({ page }) => {
+  await paused(page);
+  const box = breakpoints(page).getByRole("group", { name: "Break on Exceptions" }).getByRole("checkbox", { name: "cpp_throw" });
+  await calls(page);
+  await box.check();
+  await expect(box).toBeChecked();
+  await expect.poll(() => calls(page)).toContain("SetProgramExceptionBreakpoints");
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`plate: paused in the editor at 1440 (${theme})`, async ({ page }) => {
+    await paused(page, `&theme=${theme}`);
+    await clickGutter(page, 38);
+    await expect(breakpoints(page).locator(".rd-bp")).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2b-paused-editor-1440-${theme}.png` });
   });
 }

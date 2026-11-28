@@ -13,7 +13,7 @@ import { diffStats, parseUnifiedDiff, splitDiffRows } from "../review/diff";
 import { DiffCount, ReviewDiffViewer, useSplitDiffAvailable } from "../review/ReviewDiffViewer";
 import type { DiffScope } from "../review/useReviewState";
 import type { CheckoutEndpoint } from "./checkout-endpoint";
-import { CodeView } from "./code/CodeView";
+import { CodeView, type CodeDebug } from "./code/CodeView";
 import { useWorkspaceFile, type FileState } from "./code/useWorkspaceFile";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
@@ -56,9 +56,11 @@ type FileProps = {
   onOpenChange: (change: Change) => void;
   onSearchIn: (path: string) => void;
   onReveal: (path: string) => Promise<void>;
+  /** Breakpoints and the paused line in this file, and the gutter's click (module-4-debug DESIGN §3.9). */
+  debug?: CodeDebug;
 };
 
-export function FileEditor({ workspace, endpoint, path, editorId, line, revision, change, labels, onOpenChange, onSearchIn, onReveal }: FileProps) {
+export function FileEditor({ workspace, endpoint, path, editorId, line, revision, change, labels, onOpenChange, onSearchIn, onReveal, debug }: FileProps) {
   const { state, reload } = useWorkspaceFile({ workspace, endpoint, path, revision });
   const text = state.status === "ready" && !state.file.binary ? state.file : null;
   const note = fileNote(state, labels);
@@ -82,6 +84,7 @@ export function FileEditor({ workspace, endpoint, path, editorId, line, revision
           file={text}
           line={line}
           viewKey={editorId}
+          debug={debug}
           labels={{
             ariaLabel: labels.ideFileEditorLabel(path),
             readOnlyMessage: labels.ideFileReadOnlyMessage,

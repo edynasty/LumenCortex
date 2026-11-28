@@ -77,5 +77,48 @@
 ### 未完成
 
 - `AC-D-04`–`AC-D-06`、`AC-D-08`–`AC-D-10` 要在打包应用里对真实 `lldb-dap` 验收（D4-2 打包验收）；夹具只证明版式。
-- 编辑器断点栏、当前行、浮动工具条与 F5 系列键位（D4-2b），调试控制台与求值（D4-2c，`AC-D-07`）。
+- 编辑器断点栏、当前行、调试工具条与 F5 系列键位（D4-2b，见下节），调试控制台与求值（D4-2c，`AC-D-07`）。
+- 独立复核：已进行，PASSED WITH FIXES（[../reviews/d4-2a/REVIEW.md](../reviews/d4-2a/REVIEW.md)，`D42a-IR-F01`–`F10`）；修复已拣选到本分支（`0561fbd`–`af7ed91`）。
+
+## D4-2b 编辑器断点栏、当前行、调试工具条与键位（2026-11-28，同一工作树与分支）
+
+设计：[DESIGN.md §3.9–§3.11](DESIGN.md)。Core 能力与 D4-2a 相同，另用 `SetProgramExceptionBreakpoints`；没有新的 Go 代码。
+
+| 部分 | 文件 | 说明 |
+|---|---|---|
+| 窗口级状态 | `components/ide/debug/useIdeDebug.ts`（新）、`app/hooks/useWorkspaceDebug.ts`（新）、`app/WorkspaceView.tsx`、`WorkspaceChrome.tsx`、`components/ide/IdeSideBar.tsx`、`DebugView.tsx` | 程序调试从侧栏视图移到窗口：配置、宿主、Core 的会话、选中会话的调用栈与变量、检出的断点、当前行，全窗口一份。Run and Debug、编辑器槽、工具条与键位读同一份，所以侧栏关着时 F 键与断点也可用。配置在 IDE 第一次到前台时按"项目 · 开关 · 打开次数"读一次，之后切换模式不再读（`M4-L08`） |
+| 断点槽与当前行 | `components/ide/code/engine.ts`（`debugGutter`）、`CodeView.tsx`（`debug`、`cursorLineIn`）、`code.css`、`editors.tsx`、`EditorArea.tsx`（`codeDebug`） | 行号左侧一个 glyph 同时承载断点与帧箭头，不叠两个元素；悬停空行显示淡点；实心 / 空心 / 灰色由 `breakpointStatus` 决定，悬停写适配器说明或"已绑定到第 n 行"。停住时栈顶帧在检出内则以预览 Tab 打开该文件并整行底色 + 箭头；选中其他帧用选中色；每个"停止 · 帧"只滚动到该行一次 |
+| 断点数据 | `lib/program-breakpoints.ts`、`components/ide/debug/debug-model.ts`（`breakpointStatus`） | 检出内按路径保存 `{line, enabled}`（每文件 128、总数 512）；异常过滤器按调试器记在本机（`lcx-debug-exception-filters`，每个调试器至多 16 个，至多 16 个调试器）。适配器尚未回答的行保持"已设置"，不闪成空心 |
+| 发送 | `components/ide/debug/useProgramDebug.ts` | 启动：断点逐文件 → 已记住且适配器声明过的异常过滤器 → `configure`；过滤器失败不中止启动，写原因。本窗口启动的活会话在断点改动时立即整表发送该文件；Agent 的会话保留 Agent 的断点。勾选过滤器：记住，并在会话活着且主人是你时立即发送 |
+| "断点"分区 | `components/ide/debug/DebugBreakpoints.tsx` | 按文件分组：勾选启用、`文件:行`、验证状态、移除；"全部移除"；"中断于异常"组只列适配器声明的过滤器 |
+| 工具条 | `components/ide/debug/DebugToolbar.tsx`（新）、`EditorTabs.tsx`（`trailing`）、`debug.css` | 最右编辑器组 Tab 行右端：状态点 + 状态词、继续 / 暂停、三种单步、停止；Agent 控制时"Agent 控制中" + "接管"；该组没有编辑器时占一条同高空行。窗口唯一的停止对话框也在这里，工具条、侧栏与 `⇧F5` 共用（`M4-L07`） |
+| 键位 | `workbench/commands/default-keybindings.ts`、`app/hooks/useKeybindings.ts`（`codeFocus`）、`app/useWorkspaceCommands.ts`、`command-titles.ts`、`components/settings/settings-registry.ts` | `F5` / `⇧F5` / `F10` / `F11` / `⇧F11` 只在 IDE 在前时，终端里也生效；`F9` 只在代码编辑器有焦点时，取该编辑器的光标行，diff 不设断点。键位表新增"调试"分组 |
+| 读取 | `components/ide/debug/useDebugInspection.ts` | 记下读到的 `stopEpoch` 与停住的线程，当前行只用本次停止读到的栈顶 |
+| 夹具 | `frontend/src/visual/debug-fixture.ts` | 栈顶改为夹具 `runtime.go` 真实存在的第 34 行（原第 132 行超出文件，编辑器上的当前行无从显示）；`lldb` 声明 `cpp_throw` / `cpp_catch` |
+| 测试工具 | `frontend/src/test/debug-harness.tsx`（新） | 组件测试用的"窗口提供的 Run and Debug"：`useIdeDebug` + `DebugView` + 停止对话框；三个调试测试文件共用 |
+
+### 实现中发现并修复
+
+| ID | 问题 | 修复 | 红 / 绿 |
+|---|---|---|---|
+| `M4-L07` | 设计的浮动工具条（编辑器区顶部居中、Tab 行下 6 px）落在编辑器自己那一行上：1440 宽盖住面包屑，1024 宽盖住面包屑、检出范围标签与"在此文件中搜索" | 改为最右编辑器组 Tab 行右端的占位条；DESIGN §3.11 修订 | 红：几何测量脚本（Chromium，`?debug=paused`），1440 重叠 1 个元素，1024 重叠 3 个。绿：`run-debug.spec.ts`"a stop opens its file as a preview…"在 1440 与 1024 断言编辑器行内的按钮、导航、范围标签与工具条无重叠，通过。该断言没有对浮动版本运行过 |
+| `M4-L08` | 窗口级的配置读取以"IDE 在前"为依赖，每次切到 IDE 都调用 `GetProgramDebugHost`，违反模块 1 的"切换模式不向 Core 发请求" | 按"项目 · 开关 · 打开次数 · 重试"只读一次；IDE 退到后台期间到达的回答仍按最新请求落地 | 红：`workspace-modes.spec.ts`"a switch asks nothing of Core…"与 `ide-agent-panel.spec.ts`"a switch leaves the panel's conversation…"各得到 3 次 `GetProgramDebugHost` 而失败。绿：修复后这两个文件与 `run-debug.spec.ts` 34 / 34 通过 |
+
+与 D4-2a 独立审核修复的合并：审核分支的 12 个提交先拣选，D4-2b 的改动再叠上去；冲突在 `useProgramDebug.ts`（启动时发送过滤器，保留审核的 `current()` 检查，过滤器失败的提示也只在宿主未变时出现）与 `DebugView.tsx`（会话数改用审核的 `program.live`）。审核新增的两个测试文件改用共用的测试工具。
+
+### 已运行的检查（实现者自检）
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run src/components/ide/debug src/app` | 282 个测试通过（新增 `debug-model.test.ts` 6 个、`DebugView.test.tsx` 中启动时发送过滤器与勾选后记住 2 个、`useWorkspaceCommands.test.tsx` 中调试键 2 个） |
+| Playwright `run-debug.spec.ts`（12 个，D4-2b 新增 6 个）+ `ide-agent-panel.spec.ts`、`workspace-modes.spec.ts`（本工作树 dev 服务 34125，临时配置） | 34 / 34 通过 |
+| 窄宽度（临时脚本，跑完删除） | 768 浅、560 深：工具条 208 px，Tab 列表 478 / 328 px，无溢出、无重叠；560 时 Agent 面板按既有窄布局覆盖编辑器，关掉面板后工具条可见 |
+| 截图 | [screenshots/README.md](screenshots/README.md)，已逐张目视检查 |
+
+### 未完成
+
+- D4-2 打包验收：真实 `lldb-dap` 下的断点验证、当前行、单步与 F 键（WKWebView 里 F 键是否先被系统或 Monaco 拿走也要在打包应用里确认）。
+- D4-2c 调试控制台与求值。
+- 每个检出 × 调试器记住上次的启动（D4-2a 审核 `O01`）：仍按检出记一份，未改。
 - 独立复核：未进行。

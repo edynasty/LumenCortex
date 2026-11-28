@@ -16,10 +16,13 @@ const session = (sessionId: string): ProgramDebugSession => ({
   id: "dbg-fixture", sessionId, adapterId: "lldb", state: "stopped", owner: "human", epoch: 3,
   threadId: 1, stopEpoch: 2, stopReason: "breakpoint", startedAt: "2026-11-28T05:20:00Z",
   deadline: "2026-11-28T05:35:00Z", droppedOutput: 0,
+  // lldb-dap's own exception filter ids.
+  exceptionFilters: ["cpp_throw", "cpp_catch"],
 });
 
+// The top frame is a line the fixture's runtime.go really has, so the editor's paused line is honest.
 const frames = [
-  { id: 1001, name: "backend.(*Runtime).OpenWorkspace", line: 132, source: { name: "runtime.go", path: `${ROOT}/internal/backend/runtime.go` } },
+  { id: 1001, name: "backend.(*Backend).Open", line: 34, source: { name: "runtime.go", path: `${ROOT}/internal/backend/runtime.go` } },
   { id: 1002, name: "main.(*App).OpenWorkspace", line: 88, source: { name: "app.go", path: `${ROOT}/app.go` } },
   { id: 1003, name: "runtime.goexit", line: 1700, source: { name: "asm_arm64.s", path: "/usr/local/go/src/runtime/asm_arm64.s" } },
 ];

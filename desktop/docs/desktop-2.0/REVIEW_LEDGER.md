@@ -344,7 +344,7 @@ I3-E1（只读文件编辑器，`8a259ff`、`2bcff4b`、`3c3e30c`）：独立审
 
 ### 实现期间由实现负责人审阅发现并修复的问题（非独立审核）
 
-D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现 `M4-L01`–`L03`；D4-2a 实现与夹具截图中发现 `M4-L04`–`L06`（[module-4-debug/IMPLEMENTATION.md](module-4-debug/IMPLEMENTATION.md) D4-2a）。
+D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现 `M4-L01`–`L03`；D4-2a 实现与夹具截图中发现 `M4-L04`–`L06`（[module-4-debug/IMPLEMENTATION.md](module-4-debug/IMPLEMENTATION.md) D4-2a）；D4-2b 实现中发现 `M4-L07`–`L08`（同文件 D4-2b）。
 
 | ID | 严重度 | 问题 | 修复提交 |
 |---|---|---|---|
@@ -354,6 +354,8 @@ D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4
 | M4-L04 | P2 | D4-2a 调试视图里叶子变量的按钮是 `disabled`：不能聚焦、没有提示；侧栏把长值截断后无法读到全文（键盘与鼠标都读不到）。实现者对 `?debug=paused` 夹具截图时发现 | `71b919b`：叶子行保持可聚焦，`aria-disabled` 只用于运行中不可展开的行，提示写全 `名: 类型 = 值`；`DebugView.test.tsx`"keeps a paused program's leaf values focusable and readable in full"改前覆盖文件上红、改后绿 |
 | M4-L05 | P3 | `SettingsSheet.test.tsx` 的"has every registered item's anchor on its pane"在新的 Debugging 页调用 Wails 桥而失败（jsdom 里没有桥） | `71b919b`：该测试模拟 `programDebugHost`，同 Provider 页；全量 Vitest 由 2 个失败变为通过 |
 | M4-L06 | P3 | 1024 宽时调用栈每一帧的 `文件:行` 都被截断（`runtime.g…`），函数名占固定 60%；人靠位置判断在哪里停 | `71b919b`：函数名先让出宽度，位置不缩（最多 65%）；`run-debug.spec.ts`"plate: paused at 1024"断言没有被截断的位置，改前覆盖文件上红（4 个位置被截断）、改后绿 |
+| M4-L07 | P2 | D4-2b 按设计实现的浮动调试工具条（编辑器区顶部居中、Tab 行下 6 px）落在编辑器自己那一行上：1440 宽盖住面包屑，1024 宽盖住面包屑、检出范围标签与"在此文件中搜索"按钮。实现者用几何测量脚本发现 | D4-2b 提交：工具条改为最右编辑器组 Tab 行右端的占位条，DESIGN §3.11 修订；`run-debug.spec.ts` 在 1440 / 1024 断言无重叠，通过。红只有测量脚本，该断言未对浮动版本运行 |
+| M4-L08 | P2 | D4-2b 把配置读取移到窗口级后，每次切到 IDE 都调用 `GetProgramDebugHost`，违反模块 1"切换模式不向 Core 发请求" | D4-2b 提交：按"项目 · 开关 · 打开次数 · 重试"只读一次；红：`workspace-modes.spec.ts` 与 `ide-agent-panel.spec.ts` 的切换测试各 3 次多余调用而失败；绿：两文件与 `run-debug.spec.ts` 34 / 34 |
 
 观察（不修）：Core 的 `omitempty` 对 `time.Time` 无效，同一形状的字段在 Core 里还有若干（`runtime/hub_control.go:112` 等）。Desktop 侧以 `coreTime` 统一处理时间线里的这一处；其它界面若显示 Core 的可选时间，应复用它。
 

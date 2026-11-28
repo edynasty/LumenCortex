@@ -9,8 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../../lib/i18n/app-copy";
 import type { ProgramDebugHost, ProgramDebugSession, ProgramDebugState, ProgramDebugView } from "../../../lib/program-debug-types";
-import { PROJECT_CHECKOUT } from "../../../workbench/store/types";
-import { DebugView } from "./DebugView";
+import { DebugHarness } from "../../../test/debug-harness";
 import { useDebugInspection } from "./useDebugInspection";
 
 const mocks = vi.hoisted(() => ({ host: vi.fn(), state: vi.fn(), inspect: vi.fn() }));
@@ -34,18 +33,7 @@ const frames = [
 ];
 
 function view() {
-  return render(
-    <DebugView
-      workspace={ROOT}
-      checkout={PROJECT_CHECKOUT}
-      chatActive="s1"
-      sessions={[{ id: "s1", createdAt: "", updatedAt: "", status: "idle", goal: "s1" }]}
-      visible
-      links={{ onOpenConversation: vi.fn(), onOpenSettings: vi.fn(), onReopenProject: vi.fn(), onCreateConversation: vi.fn(async () => "new") }}
-      labels={labels}
-      onOpenFile={() => {}}
-    />,
-  );
+  return render(<DebugHarness workspace={ROOT} sessions={[{ id: "s1", createdAt: "", updatedAt: "", status: "idle", goal: "s1" }]} />);
 }
 
 function stop(kind: string, reference: number, start = 0): ProgramDebugView {

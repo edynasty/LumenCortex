@@ -23,6 +23,7 @@ import { ActivityBar } from "../components/ide/ActivityBar";
 import { EditorArea, focusEditorGroup } from "../components/ide/EditorArea";
 import { IdeSideBar } from "../components/ide/IdeSideBar";
 import type { DebugLinks } from "../components/ide/debug/DebugView";
+import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
 import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
@@ -65,6 +66,8 @@ export type WorkspaceChromeProps = {
   shell: MutableRefObject<ShellActions | null>;
   /** The IDE workspace's state and actions. */
   ide: IdeController;
+  /** The IDE's program debugging: Run and Debug, the gutters and the floating toolbar show it. */
+  ideDebug: IdeDebug;
   /** What Run and Debug reaches outside the IDE: the Agent panel, Settings, the project, Core. */
   debugLinks: DebugLinks;
   /** Core's plugins, for the rail's pinned entries. */
@@ -258,7 +261,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <ModeStack
           mode={mode}
           agents={agentsSidebar}
-          ide={ideSeen ? <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} sessions={props.sessions} debugLinks={props.debugLinks} shown={!agents && sidebarOpen} labels={labels} /> : null}
+          ide={ideSeen ? <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} shown={!agents && sidebarOpen} labels={labels} /> : null}
         />
       )}
       inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : props.agentPanel}
@@ -339,7 +342,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         mode={mode}
         focusable
         agents={props.children}
-        ide={ideSeen ? <EditorArea key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} labels={labels} /> : null}
+        ide={ideSeen ? <EditorArea key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} labels={labels} /> : null}
       />
     </AppShell>
   );

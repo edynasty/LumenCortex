@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { IdeController } from "../../app/hooks/useIdeController";
 import { copy } from "../../lib/i18n/app-copy";
@@ -8,6 +9,7 @@ import { initialIde } from "../../workbench/store/ide-reducer";
 import { PROJECT_CHECKOUT } from "../../workbench/store/types";
 import { IdeSideBar } from "./IdeSideBar";
 import type { DebugLinks } from "./debug/DebugView";
+import { useIdeDebug } from "./debug/useIdeDebug";
 
 // Run and Debug reads the project's debugger configuration when shown: this project has none.
 vi.mock("../../lib/bridge", () => ({
@@ -23,6 +25,15 @@ const links: DebugLinks = {
   onCreateConversation: async () => "",
 };
 
+/** The side bar with the window's program debugging, as WorkspaceView provides it. */
+function Bar(props: Omit<ComponentProps<typeof IdeSideBar>, "debug" | "debugLinks" | "shown" | "labels">) {
+  const debug = useIdeDebug({
+    workspace: props.workspace, checkout: props.ide.checkout, chatActive: "", sessions: [], inFront: true, labels,
+    onShowFrame: () => {}, onShowView: () => {}, onError: () => {},
+  });
+  return <IdeSideBar {...props} debug={debug} debugLinks={links} shown labels={labels} />;
+}
+
 describe("IdeSideBar", () => {
   // M1S3-IR-O4: an aria-label on an element without a role is ignored by assistive technology. Each
   // view names itself (a labelled section); nothing else in the side bar may carry an ignored name.
@@ -34,7 +45,7 @@ describe("IdeSideBar", () => {
       git: { decorations: { files: new Map(), dirs: new Set() } },
       tether: { error: "", retry: () => {} },
     } as unknown as IdeController;
-    const { container } = render(<IdeSideBar workspace="/repo" state={{ ...initialIde(), view: "debug" }} ide={ide} sessions={[]} debugLinks={links} shown labels={labels} />);
+    const { container } = render(<Bar workspace="/repo" state={{ ...initialIde(), view: "debug" }} ide={ide} />);
     expect(screen.getByRole("region", { name: labels.ideDebug })).toBeInTheDocument();
     expect(await screen.findByText(labels.rdNoDebugger)).toBeInTheDocument();
     const ignored = Array.from(container.querySelectorAll("[aria-label]"))
@@ -61,13 +72,13 @@ describe("IdeSideBar", () => {
       tether: { error: "", retry: () => {} },
     }) as unknown as IdeController;
     const state = { ...initialIde(), view: "scm" as const };
-    const { rerender } = render(<IdeSideBar workspace="/repo" state={state} ide={ide("/wt/a")} sessions={[]} debugLinks={links} shown labels={labels} />);
+    const { rerender } = render(<Bar workspace="/repo" state={state} ide={ide("/wt/a")} />);
     const box = () => screen.getByRole("textbox", { name: labels.commitPlaceholder });
     await userEvent.type(box(), "fix a");
     await userEvent.click(screen.getByRole("button", { name: labels.commit }));
     expect(await screen.findByText("hook declined")).toBeInTheDocument();
 
-    rerender(<IdeSideBar workspace="/repo" state={state} ide={ide("/wt/b")} sessions={[]} debugLinks={links} shown labels={labels} />);
+    rerender(<Bar workspace="/repo" state={state} ide={ide("/wt/b")} />);
     expect(box()).toHaveValue("");
     expect(screen.queryByText("hook declined")).toBeNull();
   });

@@ -99,4 +99,37 @@
 
 ### 2.4 独立审核
 
-**PASSED WITH FIXES**（`D42aReview`，2026-11-28，[reviews/d4-2a/REVIEW.md](../reviews/d4-2a/REVIEW.md)）：`D42a-IR-F01`–`F10`（四条 P1、四条 P2、两条 P3）已在 `review/desktop-2.0-d4-2a` 修复并有红 / 绿，待实现者拣选；`O01`–`O04` 不阻塞。打包应用与真实 `lldb-dap` 未在审核中运行。
+**PASSED WITH FIXES**（`D42aReview`，2026-11-28，[reviews/d4-2a/REVIEW.md](../reviews/d4-2a/REVIEW.md)）：`D42a-IR-F01`–`F10`（四条 P1、四条 P2、两条 P3）已在 `review/desktop-2.0-d4-2a` 修复并有红 / 绿，已由实现者拣选到 `feat/desktop-2.0-harness-views`（`0561fbd`–`af7ed91`，顺序与审核给出的一致，无冲突）；`O01`–`O04` 不阻塞（`O02` 异常过滤器在 D4-2b 实现）。打包应用与真实 `lldb-dap` 未在审核中运行。
+
+## 3. D4-2b 编辑器断点栏、当前行、调试工具条与键位
+
+状态：**IMPLEMENTATION_COMPLETE（D4-2b）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW_PENDING**。
+
+### 3.1 设计要求的验收（DESIGN §3.15 中与本切片相关的部分）
+
+| ID | 自动化（Vitest / Playwright-Chromium，夹具） | 打包应用（真实 `lldb-dap`） |
+|---|---|---|
+| `AC-D-05` | 编辑器一侧 PASS：`run-debug.spec.ts`"a stop opens its file as a preview at the paused line…"——停住后栈顶文件以预览 Tab 打开，箭头与行号 34 对齐，整行底色只有一行；在调用栈选另一帧打开它的文件 | 未进行 |
+| `AC-D-06` | 部分：`F10` 在 IDE 在前时发出 `ControlAndWaitProgramDebug`，切到 Agents 后 `F5` / `F10` 不发（`run-debug.spec.ts`"F10 and ⇧F5 drive the session only while the IDE is in front"）；`useWorkspaceCommands.test.tsx` 两项。单步后的行与函数只能对真实程序验证 | 未进行 |
+| `AC-D-09` | 部分：`⇧F5` 打开同一个停止对话框（同上测试） | 未进行 |
+
+### 3.2 设计中的其它约束
+
+| 约束 | 证据 |
+|---|---|
+| 槽里点击 / `F9` 增删断点，断点分区同步列出 | `run-debug.spec.ts`"the gutter and F9 add and remove a breakpoint…" |
+| 不是本窗口启动的会话不接收本窗口的断点 | 同上：加断点后 `__lcxCalls` 里没有 `SetProgramBreakpoints` |
+| 已验证实心 / 未验证空心带说明 / 停用灰色 / 已绑定到另一行；未回答时不闪空心 | `debug-model.test.ts` 6 项 |
+| `F9` 只在代码编辑器有焦点时 | `useWorkspaceCommands.test.tsx`"F9 is the code editor's: with the keyboard in a field it is left alone" |
+| 异常过滤器来自适配器；勾选立即发送；按调试器记住；启动时只发适配器声明过的、在 `configure` 之前 | `run-debug.spec.ts`"exception filters come from the adapter…"；`DebugView.test.tsx`"sends the remembered exception filters…"与"a filter ticked on your live session…" |
+| 工具条不覆盖编辑器行内任何控件（`M4-L07`） | `run-debug.spec.ts`在 1440 与 1024 的重叠断言；768 / 560 临时脚本测量 |
+| 切换模式不向 Core 发请求（模块 1 规则，`M4-L08`） | `workspace-modes.spec.ts`、`ide-agent-panel.spec.ts` |
+
+### 3.3 MANUAL_UAT_REQUIRED（OWNER_CHECK）
+
+- 打包应用里真实 `lldb-dap`：断点验证状态、停住时打开文件与当前行、`F5` / `F10` / `F11` / `⇧F11` / `⇧F5` / `F9`（WKWebView 与 macOS 是否先拿走 F 键，例如"使用 F1、F2 等键作为标准功能键"关闭时需要按 fn）。
+- 深浅两色观感、VoiceOver 读工具条状态与断点槽。
+
+### 3.4 独立审核
+
+未进行。

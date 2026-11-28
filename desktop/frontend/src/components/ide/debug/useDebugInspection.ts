@@ -35,9 +35,13 @@ export type Inspection = {
   /** It was stale again: the program kept moving while being read. */
   unsettled: boolean;
   error: string;
+  /** The session's stopEpoch this content was read at; undefined before the first read. */
+  stop?: number;
+  /** The thread the session stopped on: its top frame is the current line (DESIGN §3.10). */
+  stoppedThread: number;
 };
 
-const EMPTY: Inspection = { threads: [], frames: {}, moreFrames: {}, threadId: 0, scopes: [], variables: {}, expanded: [], frozen: false, reread: false, unsettled: false, error: "" };
+const EMPTY: Inspection = { threads: [], frames: {}, moreFrames: {}, threadId: 0, scopes: [], variables: {}, expanded: [], frozen: false, reread: false, unsettled: false, error: "", stoppedThread: 0 };
 
 export function useDebugInspection(host: string, session: ProgramDebugSession | undefined) {
   const [view, setView] = useState<Inspection>(EMPTY);
@@ -66,6 +70,7 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
     const at = ++serial.current;
     const target = controlRef.current;
     const current = () => at === serial.current;
+    const stop = session?.stopEpoch;
     setView((previous) => ({ ...previous, frozen: true, error: "" }));
     void (async () => {
       try {
@@ -94,6 +99,8 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
           reread: retried.current,
           unsettled: false,
           error: "",
+          stop,
+          stoppedThread: threadId,
         });
         retried.current = false;
       } catch (cause) {

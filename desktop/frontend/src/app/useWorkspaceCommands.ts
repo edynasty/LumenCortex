@@ -22,6 +22,8 @@ import type { IdeView, WorkbenchAction, WorkbenchState } from "../workbench/stor
 import { ideTabCommand, type IdeCommandEffect } from "../workbench/ide/ide-commands";
 import { SETTINGS_REF } from "../workbench/ide/resources";
 import { focusEditorGroup } from "../components/ide/EditorArea";
+import { cursorLineIn } from "../components/ide/code/CodeView";
+import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import type { IdeController } from "./hooks/useIdeController";
 import { keysFor, type CommandId } from "../workbench/commands/default-keybindings";
 import { chordLabel } from "../workbench/commands/keymap";
@@ -40,6 +42,8 @@ type Input = {
   selectedSessionId: string;
   /** The IDE workspace's actions: its views, Go to File. */
   ide: IdeController;
+  /** The IDE's program debugging: F5, F9, F10, F11 and their shifted keys drive it. */
+  debug: IdeDebug;
   workbenchState: WorkbenchState;
   sessions: Session[];
   /** The window shell's actions (sidebar, inspector, bottom panel), set by AppShell while mounted. */
@@ -354,6 +358,22 @@ export function useWorkspaceCommands(input: Input) {
       case "ide.view.search": return showView("search");
       case "ide.view.scm": return showView("scm");
       case "ide.view.debug": return showView("debug");
+      // Program debugging (module-4-debug DESIGN §3.11); the keymap only sends these with the IDE in front.
+      case "debug.start": return input.debug.start();
+      case "debug.stop": return input.debug.askStop();
+      case "debug.stepOver": return input.debug.step("step_over");
+      case "debug.stepInto": return input.debug.step("step_into");
+      case "debug.stepOut": return input.debug.step("step_out");
+      case "debug.toggleBreakpoint": {
+        // The focused code editor's group: its file and its cursor line. A diff is not a place for one.
+        const focused = document.activeElement?.closest<HTMLElement>("[data-ide-group]");
+        const group = state.ide.groups.find((item) => item.id === focused?.dataset.ideGroup);
+        const editor = group?.editors.find((item) => item.id === group.activeEditorId);
+        const line = focused ? cursorLineIn(focused) : 0;
+        if (editor?.ref.kind !== "file" || line < 1) return false;
+        input.debug.toggleBreakpointAt(editor.ref.key, line);
+        return true;
+      }
       case "workbench.tab.close":
         // A tab that cannot close (the permanent one) is the window's ⌘W: hide it, never quit.
         if (current_.ref.kind !== "home") {
@@ -455,6 +475,7 @@ export function useWorkspaceCommands(input: Input) {
       ...keyContext(Boolean(workspace), Boolean(input.shell.current?.inspectorAvailable)),
       settingsVisible: settingsVisible(),
       sessionsVisible: sessionsVisible(),
+      ideFront: workbench.getState().mode === "ide",
     }),
     run: (command) => runRef.current(command),
   });
