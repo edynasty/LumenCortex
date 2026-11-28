@@ -1,9 +1,11 @@
 /*
  * The IDE's editor area: its editor groups, each with its tabs and its active editor (VS Code's
- * layout). Only the active editor of a group is rendered; a diff editor shows its last read at once
- * while it reads again. Settings is an editor here too: its slot adopts the window's one Settings view
- * (app/settings-host.ts), so edits made in either workspace are the same edits. With no editor open the
- * group shows the IDE's starting keys, read from the keymap so they never disagree with it.
+ * layout). Only the active editor of a group is rendered. File editors share one mount per group, so
+ * its VS Code editor widget swaps models between tabs instead of being rebuilt (module-3-ide/DESIGN.md
+ * §2.5); a diff editor shows its last read at once while it reads again. Settings is an editor here
+ * too: its slot adopts the window's one Settings view (app/settings-host.ts), so edits made in either
+ * workspace are the same edits. With no editor open the group shows the IDE's starting keys, read
+ * from the keymap so they never disagree with it.
  */
 import { setIdeSettingsSlot } from "../../app/settings-host";
 import type { IdeController } from "../../app/hooks/useIdeController";
@@ -15,6 +17,7 @@ import { workbench } from "../../workbench/store/store";
 import type { Editor, EditorGroup, IdeState } from "../../workbench/store/types";
 import { Icon } from "../primitives/Icon";
 import { useUnsavedPanes } from "../settings/unsaved-panes";
+import { focusCodeIn } from "./code/CodeView";
 import { DiffEditor, FileEditor } from "./editors";
 import { EditorTabs } from "./EditorTabs";
 import "./ide.css";
@@ -26,9 +29,15 @@ type Props = {
   labels: AppCopy;
 };
 
-/** Moves the keyboard into an editor group's content (⌘1…⌘8, ⌥⌘→/←), once it has rendered. */
+/**
+ * Moves the keyboard into an editor group's content (⌘1…⌘8, ⌥⌘→/←), once it has rendered: into the
+ * code editor when it shows a file, otherwise onto the group.
+ */
 export function focusEditorGroup(groupId: string): void {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-ide-group="${groupId}"]`)?.focus({ preventScroll: true }));
+  requestAnimationFrame(() => {
+    const group = document.querySelector<HTMLElement>(`[data-ide-group="${groupId}"]`);
+    if (group && !focusCodeIn(group)) group.focus({ preventScroll: true });
+  });
 }
 
 export function EditorArea({ workspace, state, ide, labels }: Props) {
@@ -73,7 +82,11 @@ function Group({ group, workspace, ide, labels, settingsUnsaved }: GroupProps) {
         data-ide-group={group.id}
         tabIndex={-1}
       >
-        {active ? <ActiveEditor key={active.id} editor={active} workspace={workspace} ide={ide} labels={labels} /> : <Watermark labels={labels} />}
+        {active ? (
+          <ActiveEditor key={active.ref.kind === "file" ? "file" : active.id} editor={active} workspace={workspace} ide={ide} labels={labels} />
+        ) : (
+          <Watermark labels={labels} />
+        )}
       </div>
     </section>
   );
@@ -103,8 +116,12 @@ function ActiveEditor({ editor, workspace, ide, labels }: { editor: Editor; work
   }
   return (
     <FileEditor
+      workspace={workspace}
+      endpoint={endpoint}
       path={ref.key}
+      editorId={editor.id}
       line={positionLine(editor.position)}
+      revision={git.revision}
       change={git.decorations.files.get(ref.key)}
       labels={labels}
       onOpenChange={(change) => ide.openChange(change, false)}

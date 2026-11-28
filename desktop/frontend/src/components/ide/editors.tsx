@@ -1,9 +1,8 @@
 /*
- * The two editors Core v0.1.4 can back. A diff editor shows one path's changes in the checkout the IDE
- * works on (Core's GitDiff through its endpoint), read again whenever the checkout's status is. A file
- * editor names the file and says plainly why its text is not shown: reading and writing project files
- * needs Core's host-file access (CORE-REQ-02, docs/desktop-2.0/DESIGN_DECISIONS.md). Its actions all
- * work today.
+ * The IDE's two editors. A file editor shows one checkout file read through Core (CORE-REQ-02) in a
+ * read-only VS Code editor (module-3-ide/DESIGN.md §2.5), or Core's reason for not reading it. A diff
+ * editor shows one path's changes in the checkout the IDE works on (Core's GitDiff through its
+ * endpoint), read again whenever the checkout's status is.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../primitives/Button";
@@ -14,15 +13,18 @@ import { diffStats, parseUnifiedDiff, splitDiffRows } from "../review/diff";
 import { DiffCount, ReviewDiffViewer, useSplitDiffAvailable } from "../review/ReviewDiffViewer";
 import type { DiffScope } from "../review/useReviewState";
 import type { CheckoutEndpoint } from "./checkout-endpoint";
+import { CodeView } from "./code/CodeView";
+import { useWorkspaceFile, type FileState } from "./code/useWorkspaceFile";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { formatByteSize } from "../../lib/omp-import";
 import { languageFromPath } from "../../lib/syntax";
 import type { GitDiff } from "../../types";
 import type { Change } from "../../workbench/ide/git-status";
 import "../review/review.css";
 
-/** The path as breadcrumbs, then the line an editor was opened at. */
-export function Breadcrumbs({ path, line, labels }: { path: string; line?: number; labels: AppCopy }) {
+/** The path as breadcrumbs. */
+export function Breadcrumbs({ path }: { path: string }) {
   const parts = path.split("/").filter(Boolean);
   return (
     <nav className="ide-crumbs" aria-label={path}>
@@ -32,14 +34,22 @@ export function Breadcrumbs({ path, line, labels }: { path: string; line?: numbe
           {part}
         </span>
       ))}
-      {line ? <span className="ide-crumb-line">{labels.ideFileLine(line)}</span> : null}
     </nav>
   );
 }
 
 type FileProps = {
+  /** The project: part of every cache key, so another project's file of the same path never shows. */
+  workspace: string;
+  /** The checkout the file is read from. */
+  endpoint: CheckoutEndpoint;
   path: string;
+  /** The editor's id, under which its cursor and scroll are remembered. */
+  editorId: string;
+  /** A line to show, from a search result. */
   line?: number;
+  /** The checkout's status revision: a new one reads the file again (window focus, Stage, Commit). */
+  revision: number;
   /** The file's change in the checkout, working tree first: its diff is one click away. */
   change?: Change;
   labels: AppCopy;
@@ -48,35 +58,80 @@ type FileProps = {
   onReveal: (path: string) => Promise<void>;
 };
 
-export function FileEditor({ path, line, change, labels, onOpenChange, onSearchIn, onReveal }: FileProps) {
+export function FileEditor({ workspace, endpoint, path, editorId, line, revision, change, labels, onOpenChange, onSearchIn, onReveal }: FileProps) {
+  const { state, reload } = useWorkspaceFile({ workspace, endpoint, path, revision });
+  const text = state.status === "ready" && !state.file.binary ? state.file : null;
+  const note = fileNote(state, labels);
   return (
     <div className="ide-editor">
       <div className="ide-editor-head">
-        <Breadcrumbs path={path} line={line} labels={labels} />
-      </div>
-      <div className="ide-blocked" role="note">
-        <Icon name="lock" size={20} className="ide-blocked-glyph" />
-        <h3>{labels.ideFileBlocked}</h3>
-        <p>{labels.ideFileBlockedBody}</p>
-        <div className="ide-blocked-actions">
+        <Breadcrumbs path={path} />
+        {text ? <span className="ide-editor-scope" title={labels.ideFileReadOnlyMessage}>{labels.ideFileReadOnly}</span> : null}
+        <span className="ide-editor-actions">
           {change ? (
-            <Button size="sm" variant="primary" icon={<Icon name="diff" size={13} />} onClick={() => onOpenChange(change)}>
-              {labels.ideOpenChanges}
-            </Button>
+            <IconButton size="sm" label={labels.ideOpenChanges} icon={<Icon name="diff" size={13} />} onClick={() => onOpenChange(change)} />
           ) : null}
-          <Button size="sm" icon={<Icon name="search" size={13} />} onClick={() => onSearchIn(path)}>
-            {labels.ideFileSearchIn}
-          </Button>
-          <Button size="sm" variant="ghost" icon={<Icon name="reveal" size={13} />} onClick={() => void onReveal(path).catch(() => undefined)}>
-            {labels.filesReveal}
-          </Button>
-          <Button size="sm" variant="ghost" icon={<Icon name="copy" size={13} />} onClick={() => void copyText(path)}>
-            {labels.filesCopyPath}
-          </Button>
-        </div>
+          <IconButton size="sm" label={labels.ideFileSearchIn} icon={<Icon name="search" size={13} />} onClick={() => onSearchIn(path)} />
+          <IconButton size="sm" label={labels.filesReveal} icon={<Icon name="reveal" size={13} />} onClick={() => void onReveal(path).catch(() => undefined)} />
+          <IconButton size="sm" label={labels.filesCopyPath} icon={<Icon name="copy" size={13} />} onClick={() => void copyText(path)} />
+        </span>
+      </div>
+      <div className="ide-file-body">
+        <CodeView
+          scope={`${workspace}\n${endpoint.key}`}
+          file={text}
+          line={line}
+          viewKey={editorId}
+          labels={{
+            ariaLabel: labels.ideFileEditorLabel(path),
+            readOnlyMessage: labels.ideFileReadOnlyMessage,
+            loading: labels.loading,
+            failed: labels.ideEditorLoadFailed,
+            retry: labels.retry,
+          }}
+        />
+        {note ? (
+          <div className="ide-blocked code-view-cover" role={note.alert ? "alert" : "note"}>
+            <Icon name={note.icon} size={20} className="ide-blocked-glyph" />
+            <h3>{note.title}</h3>
+            {note.body ? <p>{note.body}</p> : null}
+            {note.alert ? (
+              <div className="ide-blocked-actions">
+                <Button size="sm" icon={<Icon name="refresh" size={13} />} onClick={reload}>{labels.retry}</Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
+}
+
+type Note = { icon: "file" | "lock" | "failed" | "search"; title: string; body?: string; alert?: boolean };
+
+/** What the editor says instead of text: Core's reason, a binary file, or a failed read. */
+function fileNote(state: FileState, labels: AppCopy): Note | null {
+  switch (state.status) {
+    case "loading":
+      return null;
+    case "ready":
+      return state.file.binary ? { icon: "file", title: labels.ideFileBinary, body: labels.ideFileBinaryBody(formatByteSize(state.file.size)) } : null;
+    case "error":
+      return { icon: "failed", title: labels.ideFileReadFailed, body: state.message, alert: true };
+    case "problem":
+      switch (state.problem) {
+        case "not_found":
+          return { icon: "search", title: labels.ideFileNotFound, body: labels.ideFileNotFoundBody };
+        case "too_large":
+          return { icon: "file", title: labels.ideFileTooLarge, body: labels.ideFileTooLargeBody };
+        case "not_regular":
+          return { icon: "file", title: labels.ideFileNotRegular, body: labels.ideFileNotRegularBody };
+        case "protected":
+          return { icon: "lock", title: labels.ideFileProtected, body: labels.ideFileProtectedBody };
+        case "worktree_missing":
+          return { icon: "failed", title: labels.ideFileWorktreeMissing, body: labels.ideFileWorktreeMissingBody };
+      }
+  }
 }
 
 type DiffProps = {
@@ -146,7 +201,7 @@ export function DiffEditor({ workspace, endpoint, path, scope, revision, change,
   return (
     <div className="ide-editor">
       <div className="ide-editor-head">
-        <Breadcrumbs path={path} labels={labels} />
+        <Breadcrumbs path={path} />
         <span className="ide-editor-scope">{scope === "staged" ? labels.staged : labels.worktree}</span>
         {diff && content ? <DiffCount added={stats.additions} removed={stats.deletions} /> : null}
         <span className="ide-editor-actions">

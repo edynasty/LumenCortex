@@ -1,7 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workbench } from "../../workbench/store/store";
-import type { CommandId } from "../../workbench/commands/default-keybindings";
+import { DEFAULT_KEYBINDINGS, type CommandId } from "../../workbench/commands/default-keybindings";
+import { resolveKeybinding } from "../../workbench/commands/keymap";
 
 const native = vi.hoisted(() => ({ installed: false }));
 vi.mock("../../lib/native-menu", () => ({ nativeMenuInstalled: () => native.installed }));
@@ -233,5 +234,18 @@ describe("keyContext", () => {
     document.body.append(editable);
     editable.focus();
     expect(keyContext(true, false)).toMatchObject({ inputFocus: true });
+  });
+
+  it("does not count the IDE's code editor as a text field, so ⌥⌘←/→ still move between editors", () => {
+    const code = document.createElement("div");
+    code.className = "monaco-editor";
+    const input = document.createElement("textarea");
+    code.append(input);
+    document.body.append(code);
+    input.focus();
+    expect(keyContext(true, false)).toMatchObject({ terminalFocus: false, inputFocus: false });
+    const binding = resolveKeybinding(DEFAULT_KEYBINDINGS, "alt+cmd+right", keyContext(true, false));
+    expect(binding?.command).toBe("workbench.tab.next");
+    code.remove();
   });
 });

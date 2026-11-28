@@ -15,6 +15,7 @@ import type {
   ConfigState,
   CredentialStatus,
   DirListing,
+  FileRead,
   EffectivePrompt,
   FileResult,
   ProviderCatalog,
@@ -698,14 +699,161 @@ export function visualFindFiles(pattern: string, path: string, limit: number): F
   return { paths: found.slice(0, limit), truncated: found.length > limit };
 }
 
-/** Lines of the fixture files, for text search: what `rg --fixed-strings` would find in them. */
-const visualFileLines: Record<string, Record<number, string>> = {
-  "README.md": { 1: "# LumenCortex Desktop", 12: "Run the desktop app with `wails dev` from the repository root." },
-  "go.mod": { 1: "module github.com/demo/lumencortex" },
-  "internal/backend/runtime.go": { 42: "func (b *Backend) StartRuntime(ctx context.Context) error {", 57: "\treturn b.runtime.Start(ctx) // the runtime owns its own goroutines" },
-  "internal/backend/worktree.go": { 88: "// Worktree cleanup keeps the branch until the handoff is verified." },
-  "frontend/src/App.tsx": { 17: "export default function App() {" },
+/** The fixture files' text: what Core's ReadWorkspaceFile returns and SearchText searches. */
+const visualFileTexts: Record<string, string> = {
+  "README.md": [
+    "# LumenCortex Desktop",
+    "",
+    "A local-first workspace for coding agents: threads, worktrees, review and an IDE over one Core runtime.",
+    "",
+    "## Requirements",
+    "",
+    "- Go 1.24 with CGO enabled (SQLite)",
+    "- Node 22 and npm for the frontend",
+    "- Wails v2.10",
+    "",
+    "## Development",
+    "",
+    "Run the desktop app with `wails dev` from the repository root.",
+    "The frontend alone runs with `npm run dev` in `frontend/`; it talks to a stub Core.",
+    "",
+    "```sh",
+    "wails dev",
+    "go test ./...",
+    "```",
+    "",
+  ].join("\n"),
+  "go.mod": [
+    "module github.com/demo/lumencortex",
+    "",
+    "go 1.24",
+    "",
+    "require (",
+    "\tgithub.com/edynasty/LumenCortex v0.1.4",
+    "\tgithub.com/wailsapp/wails/v2 v2.10.1",
+    ")",
+    "",
+  ].join("\n"),
+  ".gitignore": ["build/bin", "frontend/dist", "frontend/node_modules", ".DS_Store", ""].join("\n"),
+  "frontend/package.json": JSON.stringify({ name: "lumencortex-desktop", private: true, type: "module", scripts: { dev: "vite", build: "tsc && vite build", test: "vitest run" } }, null, 2) + "\n",
+  "internal/backend/runtime.go": [
+    "// Package backend adapts Core's runtime to the desktop window.",
+    "package backend",
+    "",
+    "import (",
+    "\t\"context\"",
+    "\t\"errors\"",
+    "\t\"sync\"",
+    "",
+    "\tlcx \"github.com/edynasty/LumenCortex/runtime\"",
+    ")",
+    "",
+    "// ErrNoWorkspace is returned by every call that needs an open project.",
+    "var ErrNoWorkspace = errors.New(\"no workspace is open\")",
+    "",
+    "// Backend owns one Core engine for the open project.",
+    "type Backend struct {",
+    "\tmu      sync.Mutex",
+    "\truntime *lcx.Engine",
+    "\troot    string",
+    "}",
+    "",
+    "// New returns a backend with no project open.",
+    "func New() *Backend {",
+    "\treturn &Backend{}",
+    "}",
+    "",
+    "// Open starts Core for root, closing the previous project first.",
+    "func (b *Backend) Open(ctx context.Context, root string) error {",
+    "\tb.mu.Lock()",
+    "\tdefer b.mu.Unlock()",
+    "\tif b.runtime != nil {",
+    "\t\tb.runtime.Close()",
+    "\t}",
+    "\tengine, err := lcx.OpenWorkspace(ctx, root)",
+    "\tif err != nil {",
+    "\t\treturn err",
+    "\t}",
+    "\tb.runtime, b.root = engine, root",
+    "\treturn nil",
+    "}",
+    "",
+    "// StartRuntime runs the engine's background work until ctx ends.",
+    "func (b *Backend) StartRuntime(ctx context.Context) error {",
+    "\tb.mu.Lock()",
+    "\tdefer b.mu.Unlock()",
+    "\tif b.runtime == nil {",
+    "\t\treturn ErrNoWorkspace",
+    "\t}",
+    "\treturn b.runtime.Start(ctx) // the runtime owns its own goroutines",
+    "}",
+    "",
+  ].join("\n"),
+  "internal/backend/worktree.go": [
+    "package backend",
+    "",
+    "import \"context\"",
+    "",
+    "// RemoveWorktree asks Core to clean up a session's worktree.",
+    "// Worktree cleanup keeps the branch until the handoff is verified.",
+    "func (b *Backend) RemoveWorktree(ctx context.Context, sessionID string, keepBranch bool) error {",
+    "\tb.mu.Lock()",
+    "\tdefer b.mu.Unlock()",
+    "\tif b.runtime == nil {",
+    "\t\treturn ErrNoWorkspace",
+    "\t}",
+    "\treturn b.runtime.RemoveSessionWorktree(ctx, sessionID, keepBranch)",
+    "}",
+    "",
+  ].join("\n"),
+  "frontend/src/App.tsx": [
+    "import { useEffect, useState } from \"react\";",
+    "import { bridge } from \"./lib/bridge\";",
+    "import { Workspace } from \"./app/Workspace\";",
+    "import { Welcome } from \"./app/Welcome\";",
+    "",
+    "type Project = { root: string; name: string };",
+    "",
+    "/** The window: the welcome page until a project is open, then its workspace. */",
+    "export default function App() {",
+    "  const [project, setProject] = useState<Project | null>(null);",
+    "",
+    "  useEffect(() => {",
+    "    void bridge.currentWorkspace().then((root) => {",
+    "      if (root) setProject({ root, name: root.split(\"/\").pop() ?? root });",
+    "    });",
+    "  }, []);",
+    "",
+    "  return project ? <Workspace project={project} /> : <Welcome onOpen={setProject} />;",
+    "}",
+    "",
+  ].join("\n"),
 };
+
+/** Lines of the fixture files, for text search: what `rg --fixed-strings` would find in them. */
+const visualFileLines: Record<string, Record<number, string>> = Object.fromEntries(
+  Object.entries(visualFileTexts).map(([file, text]) => [file, Object.fromEntries(text.split("\n").map((line, i) => [i + 1, line]))]),
+);
+
+/** A revision that changes with the text, in the shape of Core's (hex digest). */
+function visualRevision(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, "0").repeat(8);
+}
+
+/** Core's ReadWorkspaceFile over the fixture tree: text, a binary, a protected path, a missing one. */
+export function visualReadFile(path: string): FileRead {
+  if (path === ".lumencortex" || path.startsWith(".lumencortex/")) return { problem: "protected" };
+  const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const entry = visualDirs[parent]?.entries.find((candidate) => candidate.path === path);
+  if (!entry) return { problem: "not_found" };
+  if (entry.kind !== "file") return { problem: "not_regular" };
+  if (path.endsWith(".png")) return { file: { path, revision: visualRevision(path), size: entry.size ?? 0, binary: true, content: "", bom: false, eol: "" } };
+  // A listed file without fixture text says so in its own language's comment.
+  const content = visualFileTexts[path] ?? `${path.endsWith(".md") ? "<!--" : "//"} visual fixture: ${path}${path.endsWith(".md") ? " -->" : ""}\n`;
+  return { file: { path, revision: visualRevision(content), size: content.length, binary: false, content, bom: false, eol: "lf" } };
+}
 
 /** Core's SearchText over the fixture lines: case-sensitive, fixed strings, under `path`. */
 export function visualSearchText(query: string, path: string, limit: number): SearchResult {
@@ -771,6 +919,8 @@ export function visualAppStub() {
 
     ListDir: async (path: string) => visualDirListing(path),
     SessionListDir: async (_sessionId: string, path: string) => visualDirListing(path),
+    ReadWorkspaceFile: async (path: string) => visualReadFile(path),
+    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => visualReadFile(path),
     RevealInFinder: async () => undefined,
     SessionRevealInFinder: async () => undefined,
     // The harness has no pty: a started terminal stays blank and a closed one is simply gone.

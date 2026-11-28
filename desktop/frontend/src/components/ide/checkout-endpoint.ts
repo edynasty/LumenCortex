@@ -6,7 +6,7 @@
  */
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { DirListing, FileResult, SearchResult } from "../../types";
+import type { DirListing, FileRead, FileResult, SearchResult } from "../../types";
 import { baseName } from "../../workbench/ide/resources";
 import type { Checkout } from "../../workbench/store/types";
 import { checkoutGitEndpoint, sessionGitEndpoint, type GitEndpoint } from "../review/useReviewState";
@@ -16,6 +16,8 @@ export type CheckoutEndpoint = {
   key: string;
   git: GitEndpoint;
   listDir: (path: string) => Promise<DirListing>;
+  /** One file's text and revision, or Core's reason for not reading it (CORE-REQ-02). */
+  readFile: (path: string) => Promise<FileRead>;
   searchText: (query: string, path: string, limit: number) => Promise<SearchResult>;
   findFiles: (pattern: string, path: string, limit: number) => Promise<FileResult>;
   reveal: (path: string) => Promise<void>;
@@ -27,6 +29,7 @@ export const PROJECT_ENDPOINT: CheckoutEndpoint = {
   key: "",
   git: checkoutGitEndpoint(),
   listDir: (path) => bridge.listDir(path),
+  readFile: (path) => bridge.readWorkspaceFile(path),
   searchText: (query, path, limit) => bridge.searchText(query, path, limit),
   findFiles: (pattern, path, limit) => bridge.findFiles(pattern, path, limit),
   reveal: (path) => bridge.revealInFinder(path),
@@ -52,6 +55,7 @@ export function checkoutEndpoint(checkout: Pick<Checkout, "key" | "session">): C
     key,
     git: sessionGitEndpoint(session),
     listDir: (path) => bridge.sessionListDir(session, path).then(withoutGitPointer),
+    readFile: (path) => bridge.sessionReadWorkspaceFile(session, path),
     searchText: (query, path, limit) => bridge.sessionSearchText(session, query, path, limit),
     findFiles: (pattern, path, limit) => bridge.sessionFindFiles(session, pattern, path, limit),
     reveal: (path) => bridge.sessionRevealInFinder(session, path),

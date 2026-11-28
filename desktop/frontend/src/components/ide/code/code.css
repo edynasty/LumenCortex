@@ -1,0 +1,19 @@
+/* The read-only file editor (module-3-ide/DESIGN.md §2.5): a VS Code editor widget fills the body; the
+   skeleton and Core's notes cover it in place, so the pane never changes size or goes blank. */
+.ide-file-body { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.code-view { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.code-view-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.code-view-cover { position: absolute; inset: 0; background: var(--surface-content-solid); }
+
+/* Skeleton: appears only if the read takes longer than a frame or two, so a quick tab switch shows
+   no flash; then it holds still (no shimmer: a pulsing pane reads as activity, not as waiting). */
+.code-skeleton {
+  display: flex; flex-direction: column; gap: 9px; padding: 14px 18px 0 58px;
+  /* Held back by --dur-fast so a file that reads quickly never flashes grey lines. */
+  animation: fade-in var(--dur-base) var(--ease-out) var(--dur-fast) backwards;
+}
+.code-skeleton-line { display: block; height: 9px; flex: none; border-radius: var(--r-xs); background: var(--surface-control); }
+.code-skeleton-gap { display: block; height: 9px; flex: none; }
+
+/* The widget sits flush in the pane; its own focus outline would draw a box around the whole editor. */
+.code-view-host .monaco-editor, .code-view-host .monaco-editor .overflow-guard { outline: none; }

@@ -1,0 +1,177 @@
+/*
+ * The read-only VS Code editor of one editor group (docs/desktop-2.0/module-3-ide/DESIGN.md §2.5). One
+ * editor widget per group lives as long as the group shows file editors; switching tabs swaps its model
+ * and view state, as VS Code does, so nothing is rebuilt and the pane never goes blank. The engine
+ * loads the first time any file opens; until then, and while a file is read, skeleton lines cover the
+ * pane. A new revision of the shown file replaces the text and keeps the cursor, scroll and selection.
+ */
+import { useEffect, useRef, useState } from "react";
+import type { WorkspaceFile } from "../../../types";
+import { Button } from "../../primitives/Button";
+import { Icon } from "../../primitives/Icon";
+// Type-only: erased at build time, so the engine stays out of the first-screen bundle (C3).
+import type * as EngineModule from "./engine";
+import type { CodeEditor, ViewState } from "./engine";
+import "./code.css";
+
+type Engine = typeof EngineModule;
+
+let loading: Promise<Engine> | null = null;
+
+/** The engine, started once. A failed load is forgotten so the next attempt tries again. */
+export function loadEngine(): Promise<Engine> {
+  loading ??= import("./engine")
+    .then(async (engine) => {
+      await engine.startEngine();
+      return engine;
+    })
+    .catch((err: unknown) => {
+      loading = null;
+      throw err;
+    });
+  return loading;
+}
+
+/**
+ * Per editor id: where it was (cursor, scroll, folds) and the last line it was asked to show, so a
+ * tab shown again comes back as it was and an old search hit is not shown again. Bounded.
+ */
+const VIEW_MAX = 64;
+const views = new Map<string, { state?: ViewState; line?: number }>();
+function rememberView(key: string, entry: { state?: ViewState; line?: number }) {
+  views.delete(key);
+  views.set(key, entry);
+  if (views.size > VIEW_MAX) views.delete(views.keys().next().value as string);
+}
+
+const editors = new WeakMap<HTMLElement, CodeEditor>();
+
+/** Moves the keyboard into the code editor under root, if one is showing a file. */
+export function focusCodeIn(root: Element): boolean {
+  const host = root.querySelector<HTMLElement>(".code-view-host[data-ready]");
+  const editor = host ? editors.get(host) : undefined;
+  if (!editor?.getModel()) return false;
+  editor.focus();
+  return true;
+}
+
+type Props = {
+  /** Which checkout the file is in (project and checkout identity): models never cross checkouts. */
+  scope: string;
+  /** null while the file is read: skeleton lines cover the editor. */
+  file: WorkspaceFile | null;
+  /** A line to show, from a search result; shown once per editor and line. */
+  line?: number;
+  /** The editor's id: where it was is remembered under it. */
+  viewKey: string;
+  labels: { ariaLabel: string; readOnlyMessage: string; loading: string; failed: string; retry: string };
+};
+
+type Shown = { id: string; scope: string; path: string; viewKey: string };
+type Mounted = { engine: Engine; editor: CodeEditor; shown: Shown | null };
+
+export function CodeView({ scope, file, line, viewKey, labels }: Props) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const mounted = useRef<Mounted | null>(null);
+  const [ready, setReady] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const copy = useRef(labels);
+  copy.current = labels;
+
+  // The widget, for as long as this group shows file editors.
+  useEffect(() => {
+    let disposed = false;
+    setFailure("");
+    loadEngine().then(
+      (engine) => {
+        const host = hostRef.current;
+        if (disposed || !host) return;
+        const editor = engine.createEditor(host, { ariaLabel: copy.current.ariaLabel, readOnlyMessage: copy.current.readOnlyMessage });
+        editors.set(host, editor);
+        mounted.current = { engine, editor, shown: null };
+        setReady(true);
+      },
+      (err: unknown) => {
+        if (!disposed) setFailure(err instanceof Error ? err.message : String(err));
+      },
+    );
+    return () => {
+      disposed = true;
+      const current = mounted.current;
+      mounted.current = null;
+      if (!current) return;
+      leave(current);
+      current.editor.dispose();
+    };
+  }, [attempt]);
+
+  // What the widget shows: another editor's file, a new revision, or nothing while a file is read.
+  useEffect(() => {
+    const current = mounted.current;
+    if (!ready || !current) return;
+    const { engine, editor } = current;
+    const id = file ? `${scope}\n${file.path}\n${viewKey}` : "";
+    if (current.shown?.id !== id) {
+      leave(current);
+      if (!file) {
+        editor.setModel(null);
+        return;
+      }
+      current.shown = { id, scope, path: file.path, viewKey };
+      editor.setModel(engine.acquireModel(scope, file.path, file.revision, file.content));
+      editor.updateOptions({ ariaLabel: copy.current.ariaLabel });
+      const saved = views.get(viewKey)?.state;
+      if (saved) editor.restoreViewState(saved);
+    } else if (file) {
+      const state = editor.saveViewState();
+      if (engine.updateModel(scope, file.path, file.revision, file.content) && state) editor.restoreViewState(state);
+    }
+    if (file && line && views.get(viewKey)?.line !== line) {
+      engine.revealLine(editor, line);
+      rememberView(viewKey, { ...views.get(viewKey), line });
+    }
+  }, [ready, scope, file, viewKey, line]);
+
+  const covered = !ready || !file;
+  return (
+    <div className="code-view">
+      <div ref={hostRef} className="code-view-host" data-ready={ready ? "true" : undefined} aria-hidden={covered || undefined} />
+      {failure ? (
+        <div className="ide-blocked code-view-cover" role="alert">
+          <Icon name="failed" size={20} className="ide-blocked-glyph" />
+          <h3>{labels.failed}</h3>
+          <p>{failure}</p>
+          <div className="ide-blocked-actions">
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>{labels.retry}</Button>
+          </div>
+        </div>
+      ) : covered ? (
+        <CodeSkeleton label={labels.loading} />
+      ) : null}
+    </div>
+  );
+}
+
+/** The widget stops showing its file: where it was is remembered, the model is let go. */
+function leave(current: Mounted) {
+  const { shown, editor, engine } = current;
+  if (!shown) return;
+  const state = editor.saveViewState() ?? undefined;
+  rememberView(shown.viewKey, { ...views.get(shown.viewKey), state });
+  engine.releaseModel(shown.scope, shown.path);
+  current.shown = null;
+}
+
+const SKELETON_WIDTHS = [38, 62, 0, 74, 55, 81, 46, 0, 68, 33, 59];
+
+/** Grey lines where code will be, so the pane is never blank while the editor or a file loads. */
+export function CodeSkeleton({ label }: { label: string }) {
+  return (
+    <div className="code-skeleton code-view-cover" role="status" aria-label={label}>
+      {SKELETON_WIDTHS.map((width, i) => (
+        width ? <span key={i} className="code-skeleton-line" style={{ width: `${width}%` }} /> : <span key={i} className="code-skeleton-gap" />
+      ))}
+    </div>
+  );
+}

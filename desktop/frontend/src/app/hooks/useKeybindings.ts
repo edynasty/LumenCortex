@@ -20,17 +20,22 @@ export function modalOpen(doc: Document = document, ignore?: string): boolean {
   });
 }
 
-/** The facts the `when` clauses read, at key time. */
+/**
+ * The facts the `when` clauses read, at key time. The IDE's code editor is not a text field here: it
+ * keeps VS Code's own keys (⌘F, ⌘G, ⌘D…) because LC binds none of them, and ⌥⌘←/→ move between
+ * editors from inside it as in VS Code (module-3-ide/DESIGN.md §2.5, C4).
+ */
 export function keyContext(hasProject: boolean, inspectorAvailable: boolean, doc: Document = document): KeyContext {
   const active = doc.activeElement;
   const inTerminal = active instanceof Element && active.closest(".xterm") !== null;
+  const inCode = active instanceof Element && active.closest(".monaco-editor") !== null;
   const inInput = active instanceof Element
     && (active.matches("input, textarea, [contenteditable]") || active.closest("[contenteditable]") !== null);
   return {
     hasProject,
     inspectorAvailable,
     terminalFocus: inTerminal,
-    inputFocus: inInput && !inTerminal,
+    inputFocus: inInput && !inTerminal && !inCode,
   };
 }
 

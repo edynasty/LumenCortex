@@ -21,6 +21,16 @@ func (a *App) SessionListDir(sessionID, path string) (backend.DirListing, error)
 	return a.backend.SessionListDir(context.Background(), sessionID, path)
 }
 
+// ReadWorkspaceFile reads one file of the project checkout for the IDE's editor (CORE-REQ-02).
+func (a *App) ReadWorkspaceFile(path string) (backend.FileRead, error) {
+	return a.backend.ReadWorkspaceFile(context.Background(), path)
+}
+
+// SessionReadWorkspaceFile reads one file of the session's checkout (the IDE tethered to a worktree).
+func (a *App) SessionReadWorkspaceFile(sessionID, path string) (backend.FileRead, error) {
+	return a.backend.SessionReadWorkspaceFile(context.Background(), sessionID, path)
+}
+
 func (a *App) RevealInFinder(path string) error {
 	return a.backend.RevealInFinder(context.Background(), path)
 }

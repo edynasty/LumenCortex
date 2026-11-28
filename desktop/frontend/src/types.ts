@@ -923,6 +923,27 @@ export type DirListing = {
   truncated: boolean;
 };
 
+/** One checkout file as Core read it for the editor (CORE-REQ-02). */
+export type WorkspaceFile = {
+  /** Checkout-relative, forward slashes. */
+  path: string;
+  /** The bytes on disk; the rev read_file and edit.committed name. */
+  revision: string;
+  size: number;
+  /** Not UTF-8 text: content, bom and eol are empty. */
+  binary: boolean;
+  /** Without a leading BOM; line endings as on disk. */
+  content: string;
+  bom: boolean;
+  eol: "lf" | "crlf" | "";
+};
+
+/** Why Core would not read a file; anything else rejects the call. */
+export type FileReadProblem = "not_found" | "too_large" | "not_regular" | "protected" | "worktree_missing";
+
+/** The file, or Core's reason for not reading it. */
+export type FileRead = { file?: WorkspaceFile; problem?: FileReadProblem };
+
 export type GitFileStatus = {
   path: string;
   index: string;

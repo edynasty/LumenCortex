@@ -11,6 +11,7 @@ import type {
   DiscoveredModel,
   FileResult,
   DirListing,
+  FileRead,
   GitActionResult,
   GitDiff,
   GitStatus,
@@ -188,6 +189,8 @@ export type AppAPI = {
   SessionFindFiles(sessionId: string, pattern: string, path: string, limit: number): Promise<FileResult>;
   ListDir(path: string): Promise<DirListing>;
   SessionListDir(sessionId: string, path: string): Promise<DirListing>;
+  ReadWorkspaceFile(path: string): Promise<FileRead>;
+  SessionReadWorkspaceFile(sessionId: string, path: string): Promise<FileRead>;
   RevealInFinder(path: string): Promise<void>;
   SessionRevealInFinder(sessionId: string, path: string): Promise<void>;
   TerminalStart(cwd: string, cols: number, rows: number): Promise<string>;
@@ -393,6 +396,8 @@ export const bridge = {
   sessionFindFiles: (sessionId: string, pattern: string, path = "", limit = 200) => api().SessionFindFiles(sessionId, pattern, path, limit),
   listDir: (path = "") => api().ListDir(path),
   sessionListDir: (sessionId: string, path = "") => api().SessionListDir(sessionId, path),
+  readWorkspaceFile: (path: string) => api().ReadWorkspaceFile(path),
+  sessionReadWorkspaceFile: (sessionId: string, path: string) => api().SessionReadWorkspaceFile(sessionId, path),
   revealInFinder: (path: string) => api().RevealInFinder(path),
   sessionRevealInFinder: (sessionId: string, path: string) => api().SessionRevealInFinder(sessionId, path),
   terminalStart: (cwd: string, cols: number, rows: number) => api().TerminalStart(cwd, cols, rows),

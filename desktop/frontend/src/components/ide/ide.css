@@ -152,7 +152,6 @@
 .ide-crumbs > span { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .ide-crumbs > span.is-leaf { color: var(--fg); font-weight: var(--weight-medium); }
 .ide-crumb-sep { color: var(--fg-4); }
-.ide-crumbs > .ide-crumb-line { margin-left: var(--sp-2); font-variant-numeric: tabular-nums; }
 .ide-editor-scope {
   flex: none; height: 18px; padding: 0 6px; border-radius: var(--r-xs); background: var(--surface-control);
   color: var(--fg-2); font-size: var(--text-3xs); font-weight: var(--weight-medium); line-height: 18px;

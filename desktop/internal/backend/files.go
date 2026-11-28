@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,70 @@ func (r *Runtime) SessionListDir(ctx context.Context, sessionID, path string) (D
 		return DirListing{}, ErrNoWorkspace
 	}
 	return engine.SessionListDir(ctx, sessionID, path)
+}
+
+// WorkspaceFile is one checkout file as Core read it for the IDE's editor (CORE-REQ-02): its text
+// without a BOM, the revision read_file and edit.committed name, its size and shape.
+type WorkspaceFile = lcx.WorkspaceFile
+
+// Why Core would not read a file, from Core's own sentinels, so the page says one sentence per case
+// instead of matching error text.
+const (
+	FileNotFound        = "not_found"
+	FileTooLarge        = "too_large"
+	FileNotRegular      = "not_regular"
+	FileProtected       = "protected"
+	FileWorktreeMissing = "worktree_missing"
+)
+
+// FileRead is the file the editor shows, or the reason Core gave for not reading it. Every other
+// failure (no project open, an unknown session, an I/O error) is returned as an error.
+type FileRead struct {
+	File    *WorkspaceFile `json:"file,omitempty"`
+	Problem string         `json:"problem,omitempty"`
+}
+
+// ReadWorkspaceFile reads one file of the project checkout. Core keeps the read inside the checkout
+// and away from LumenCortex's state; the adapter only classifies the answer.
+func (r *Runtime) ReadWorkspaceFile(ctx context.Context, path string) (FileRead, error) {
+	r.mu.RLock()
+	engine := r.engine
+	r.mu.RUnlock()
+	if engine == nil {
+		return FileRead{}, ErrNoWorkspace
+	}
+	return fileRead(engine.ReadWorkspaceFile(ctx, path))
+}
+
+// SessionReadWorkspaceFile reads one file of the session's checkout: the workspace for a local
+// session, its worktree for an isolated one.
+func (r *Runtime) SessionReadWorkspaceFile(ctx context.Context, sessionID, path string) (FileRead, error) {
+	r.mu.RLock()
+	engine := r.engine
+	r.mu.RUnlock()
+	if engine == nil {
+		return FileRead{}, ErrNoWorkspace
+	}
+	return fileRead(engine.SessionReadWorkspaceFile(ctx, sessionID, path))
+}
+
+func fileRead(file WorkspaceFile, err error) (FileRead, error) {
+	if err == nil {
+		return FileRead{File: &file}, nil
+	}
+	switch {
+	case errors.Is(err, lcx.ErrWorktreeMissing):
+		return FileRead{Problem: FileWorktreeMissing}, nil
+	case errors.Is(err, lcx.ErrProtectedPath):
+		return FileRead{Problem: FileProtected}, nil
+	case errors.Is(err, lcx.ErrFileTooLarge):
+		return FileRead{Problem: FileTooLarge}, nil
+	case errors.Is(err, lcx.ErrNotRegularFile):
+		return FileRead{Problem: FileNotRegular}, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return FileRead{Problem: FileNotFound}, nil
+	}
+	return FileRead{}, err
 }
 
 // WorkspacePath is the open workspace root, or "" when none is open.

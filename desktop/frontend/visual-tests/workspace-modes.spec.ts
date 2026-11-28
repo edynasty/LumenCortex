@@ -235,8 +235,18 @@ test("Explorer: a click previews a file, another click replaces it, a double-cli
   const tree = explorer(page);
   await tree.getByRole("treeitem", { name: "README.md", exact: true }).click();
   await expect(editorTabs(page).getByRole("tab", { name: "README.md, Preview" })).toBeVisible();
-  // Core v0.1.4 cannot read project files (CORE-REQ-02): the editor says so instead of showing nothing.
-  await expect(page.getByRole("heading", { name: "File contents are not available yet" })).toBeVisible();
+  // Core reads the file (CORE-REQ-02) and the VS Code editor shows it, read-only and highlighted.
+  const code = page.locator(".code-view-host[data-ready]");
+  await expect(code.locator(".view-line", { hasText: "# LumenCortex Desktop" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
+  // The accessible name says read-only; an attempted edit changes nothing and says why.
+  const input = page.getByRole("textbox", { name: "README.md (read-only)" });
+  await code.locator(".view-line").first().click();
+  await page.keyboard.type("x");
+  await expect(code.locator(".monaco-editor-overlaymessage")).toHaveText("Editing and saving need Core's host write, which is not authorised yet.");
+  await expect(code.locator(".view-line").first()).toHaveText(/^#\s+LumenCortex\s+Desktop$/);
+  await expect(input).toBeFocused();
+  await input.press("Escape");
 
   await tree.getByRole("treeitem", { name: "go.mod", exact: true }).click();
   await expect(editorTabs(page).getByRole("tab")).toHaveCount(1);
@@ -249,6 +259,15 @@ test("Explorer: a click previews a file, another click replaces it, a double-cli
   await tree.getByRole("treeitem", { name: "runtime.go", exact: true }).click();
   await expect(editorTabs(page).getByRole("tab")).toHaveCount(2);
   await expect(page.getByRole("navigation", { name: "internal/backend/runtime.go" })).toBeVisible();
+  await expect(code.locator(".view-line", { hasText: /^package\s+backend$/ })).toBeVisible();
+  // TextMate tokens, not one colour: the grammar and theme extensions registered.
+  expect(await code.locator(".view-line span span[class^='mtk']").evaluateAll((spans) => new Set(spans.map((span) => span.className.split(" ")[0])).size)).toBeGreaterThan(3);
+
+  await tree.getByRole("treeitem", { name: "frontend", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "src", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "logo.png", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Binary file, contents not shown" })).toBeVisible();
+  await tree.getByRole("treeitem", { name: "runtime.go", exact: true }).click();
 
   await page.keyboard.press("ControlOrMeta+w");
   await expect(editorTabs(page).getByRole("tab")).toHaveCount(1);
@@ -268,10 +287,13 @@ test("Search finds text, groups it by file and opens a result at its line", asyn
   await input.fill("Runtime");
   await input.press("Enter");
   const view = page.getByRole("region", { name: "Search" });
-  await expect(view.getByText("1 result in 1 file")).toBeVisible();
+  await expect(view.getByText("2 results in 1 file")).toBeVisible();
   await view.getByTitle("internal/backend/runtime.go:42").click();
   await expect(editorTabs(page).getByRole("tab", { name: "runtime.go, internal/backend, Preview" })).toBeVisible();
-  await expect(page.getByText("Line 42", { exact: true })).toBeVisible();
+  // The editor puts the cursor on the hit's line and scrolls it into view.
+  const hit = page.locator(".code-view-host[data-ready] .view-line", { hasText: "// StartRuntime runs the engine's background work" });
+  await expect(hit).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".code-view-host .line-numbers.active-line-number")).toHaveText("42");
 });
 
 test("Source Control stages and unstages from the lists and opens a change as a diff", async ({ page }) => {
