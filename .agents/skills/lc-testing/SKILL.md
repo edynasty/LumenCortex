@@ -5,11 +5,11 @@ description: Test selection, execution and evidence rules for LumenCortex Core. 
 
 # lc-testing — choose, run and report LumenCortex Core tests
 
-Version `1.0.0-rc1` (2026-11-28). Not frozen: independent review and Dry Run pending (`CORE_PREPARATION_TODO.md` Phase T2).
+Version `1.0.0-rc2` (Revision-1). Not frozen: independent re-review and Dry Run pending (workspace `CORE_PREPARATION_TODO.md`, Phase T2).
 
-This skill decides **which tests a Core change needs, how to run them, and what you may claim**. It adds to Core `AGENTS.md` and the workspace `../AGENTS.md`; where they conflict, they win. It authorizes nothing: no paid model request, benchmark/TB2 trial, push, merge, tag or release.
+This skill defines **which tests a Core change needs, how to run them, and what you may claim**. Follow Core and workspace `AGENTS.md` with the planner's explicit LT-D1 cadence below. The Skill authorizes no model request, benchmark/TB2 trial, push, merge, tag or release.
 
-Reuse what exists: Go `testing`, the in-process scripted providers, `httptest` SSE fakes, `t.TempDir()`, helper-process crash tests, `scripts/release-check.sh`. Do not build a new framework to satisfy this skill.
+Reuse Go `testing`, scripted providers, `httptest` SSE fakes, `t.TempDir()`, helper-process crash tests and Core `scripts/release-check.sh`. Run the Skill's helpers from the Core module root (`.agents/skills/lc-testing/scripts/…`; Bash 3.2+, Git, Go and `jq`). For an unmerged candidate, invoke the reviewed Skill scripts by absolute path **from** the candidate root; do not copy them into the candidate.
 
 ## 1. The loop
 
@@ -18,7 +18,7 @@ Understand → name invariants → select layer → baseline (when needed) → i
 → focused tests → diagnose failures → fix root cause → widen only with a reason → verify → report
 ```
 
-1. **Understand** the change: changed paths, exported symbols, state machines, persisted or wire formats. `scripts/affected.sh [BASE [TARGET]]` (this skill's directory) lists changed packages, their in-module importers, risk flags and suggested `runtime` groups; with `TARGET` it plans a committed range (a review) without checking it out.
+1. **Understand** the change: changed paths, exported symbols, state machines, persisted or wire formats. `.agents/skills/lc-testing/scripts/affected.sh [BASE [TARGET]]` lists packages, in-module importers, risk flags and suggested `runtime` groups. Use a clean `TARGET` checkout for committed-range graph evidence. `GRAPH_INCOMPLETE` means the plan is partial: repair the graph or trace callers manually and widen if impact cannot be bounded.
 2. **Name the invariants** the change can break (section 4). Every one needs a test that would fail if it broke.
 3. **Select** the lowest layer that covers the invariants (sections 2–3). When unsure between two layers, take the higher one and say why.
 4. **Baseline** only when you need to separate old failures from new ones: run the same planned command on the unmodified base and label it `BASELINE`.
@@ -34,14 +34,14 @@ Before any run expected to exceed ~2 minutes, run a **probe** first: the single 
 
 | Layer | When | What runs | Typical cost |
 |---|---|---|---|
-| **L0 Preflight** | start of every task | worktree/branch/`HEAD`/`git status`; `go version`, `go env CGO_ENABLED` (must be `1`); `scripts/affected.sh`; known failures in the task brief/TODO; risk flags (SQLite, provider, concurrency, permissions, processes, worktrees). No test run; no whole-repo scan | seconds |
+| **L0 Preflight** | start of every task | worktree/branch/`HEAD`/`git status`; `go version`, `go env CGO_ENABLED` (must be `1` for SQLite); `affected.sh`; known failures and risk flags. No test run | seconds |
 | **L1 Focused** | default for every code change | `gofmt -l` on changed files; `go vet` + `go test -run '<related tests>'` on the changed package(s); the red→green pair | seconds–2 min |
-| **L2 Package / Integration** | module-level or cross-package change, or any row of section 3 that says L2 | full changed packages plus direct in-module importers that exercise the change; `runtime` only as the matching test group (`scripts/runtime-group.sh`); the named contract/anchor tests of the area | 1–15 min (whole `runtime` ~11 min idle) |
+| **L2 Package / Integration** | module-level or cross-package change, or any row of section 3 that says L2 | changed packages plus affected callers; for `runtime` use `.agents/skills/lc-testing/scripts/runtime-group.sh --run` with the matching groups, unless the impact requires the package; include the area's contract/anchor tests | 1–15 min (whole `runtime` ~11 min idle) |
 | **L3 Reliability** | runtime lifecycle, permissions, concurrency, persistence/transactions, processes, worktrees, recovery | L2 plus `-race` on the affected packages (or a `-run` subset of `runtime`), deterministic fault injection, crash/restart helper processes, cancellation/timeout boundaries | +2–20 min |
 | **L4 Candidate / Release** | candidate acceptance, baseline integration, schema-migration release, version release | the full applicable matrix in `references/acceptance.md`: full module build/vet/test, race sets, `scripts/release-check.sh`, clean tree, independent re-execution | ~1–1.5 h |
 | **BENCH** (separate) | only with an explicit Owner authorization naming the run | TB2, SWE-bench, real-model trials under the frozen benchmark rules | paid |
 
-**Hand-off gate (current rule).** Core `AGENTS.md` "Required validation" currently requires `go build ./... && go vet ./... && go test -count=1 ./...` for affected Go code. Run it **once**, on the final tree, before handing off a Go change; never per iteration. It does not apply to changes that touch no Go build or test input (docs, reports, this skill). A proposal to replace it with layer-based selection is pending planner decision (LT-D1 in `docs/reports/lc-testing-v1/LC_TESTING_DESIGN.md`); until it is decided, AGENTS.md wins.
+**Execution cadence (planner decision LT-D1).** Iterate with the smallest sufficient tests. Ordinary delivery runs the L1/L2/L3 regressions required by impact and risk, plus affected Go build/vet checks, not automatically `go test ./...`. High-risk changes add the required reliability and regression tests; never skip a touched security, data or permission invariant. `WIDE` inputs require full-module regression as an impact-based escalation. Candidate acceptance and release run the full applicable L4 matrix. BENCH requires separate authorization and acceptance. This decision changes test cadence only; `AGENTS.md` is unchanged.
 
 BENCH never substitutes for L1–L4, and L1–L4 never send real model requests: do not set `LCX_REAL_MODEL`, do not build with `-tags realmodel`, do not start Harbor/TB2.
 
@@ -64,7 +64,7 @@ Upgrade when the risk is higher than the row suggests; never go below the row fo
 | Concurrency / cancellation | L3: `-race`, cancel at each boundary, terminal state | reliability |
 | Background processes / jobs / shell | L3: exit, timeout, orphan/process-group cleanup, resource release | reliability |
 | Worktree / repository services | L3: conflict, lock, apply/remove, crash at boundary | reliability |
-| `config/**`, `protocol/**`, `go.mod`/`go.sum` (imported almost everywhere) | full module run (same as hand-off gate) | test-matrix |
+| `config/**`, `protocol/**`, `go.mod`/`go.sum` (imported almost everywhere) | `WIDE`: full module regression on the final tree | test-matrix |
 | Test-only change | L1 for each changed test + "Test changes" table (section 5) | — |
 | CI workflow / scripts | `bash -n`; `scripts/release-check.sh --mode local --allow-dirty --skip-tests`; hosted CI is `NOT_RUN(hosted)` unless a push runs it | test-matrix |
 | Core candidate / release | L4 | acceptance |
@@ -94,6 +94,7 @@ Changing an existing test is allowed only when the specified behavior changed. L
 - Clear inherited flags: `env -u GOFLAGS go test …` (an inherited `GOFLAGS=-json` broke nested `go` calls in `cmd/lcx-go` tests).
 - Iteration may use the Go test cache. **Evidence runs use `-count=1`**; a `(cached)` line is not a fresh result.
 - Always pass `-timeout`; it applies **per package binary**. Budgets and measured package durations: `references/reliability.md` §5. Default classes: focused `-timeout=5m`; one ordinary package `10m`; any run including `runtime` `30m`; `-race` including `runtime` `45m`.
+- Prefer the Skill's `--run` mode for file/group targets (see `references/test-matrix.md` §3). It checks Go discovery and actual JSON results. For a hand-written `-run`, confirm the intended names with `go test -list` and verify their individual outcomes in the execution JSON; an empty filter or a passing package is not evidence for a named test.
 - Long runs: write `-json` to a file, keep stderr separately, record the exit code: `go test -count=1 -timeout=30m -json ./runtime > run.jsonl 2> run.stderr; echo "exit=$?"`.
 - **Timeout ≠ deadlock ≠ slow.** On a timeout keep the panic goroutine dump. Decide from evidence: per-test `Elapsed` progressing in `-json` = slow; goroutines parked for minutes on the same channel/lock/`Wait` = hang. Raise a budget only with per-test duration evidence and say so; never to hide a hang.
 - **Failure triage:** read the first failure, not the last. Classify `REGRESSION` (fails on your tree, passes on base), `PRE_EXISTING` (fails on base too; cite it), `ENVIRONMENT` (missing tool, cgo, disk), or `FLAKY_SUSPECTED` (fails then passes with no change: record both runs, open a Finding, not a PASS). One targeted rerun with a written reason is allowed; mechanical reruns are not.
@@ -104,7 +105,7 @@ Per command or test — only `PASS` satisfies a gate:
 
 | Status | Meaning |
 |---|---|
-| `PASS` | ran on the stated tree, exit 0, no `fail` events |
+| `PASS` | exit 0 on the stated tree, no failure events, and positive evidence that the intended tests passed. `[no tests to run]`, zero matches, only skips, or unrelated tests passing do not count. Record each intended target's result; a skipped required anchor stays `SKIP` |
 | `FAIL` | ran and failed (assertion, panic, build failure) |
 | `TIMEOUT` | killed by `-timeout`/job limit; goroutine dump kept; counts as a failure until diagnosed |
 | `BLOCKED` | cannot run here (exact error: missing tool, platform, authorization) |
@@ -144,5 +145,5 @@ macOS Apple Silicon (`darwin/arm64`, cgo on) is the native gate. Linux-only file
 | `references/context-cognitive.md` | Context Space (window, projection, Task State, receipts) or Cognitive Core (posture, admission, settlement, knowledge) |
 | `references/reliability.md` | SQLite/migrations, lifecycle, cancellation, concurrency/race, crash/fault injection, processes, worktrees, timeouts |
 | `references/acceptance.md` | L4: candidate acceptance, merge to `main`, release, independent review, Finding closure |
-| `scripts/affected.sh` | L0 of any change with Go files: changed packages, importers, risk flags |
-| `scripts/runtime-group.sh`, `scripts/run-regex.sh` | L2 selection inside `runtime` (by test file) or any package |
+| `scripts/affected.sh` | L0: packages, importers, and risk flags (paths here are relative to the Skill directory) |
+| `scripts/runtime-group.sh`, `scripts/run-regex.sh` | L1/L2 selection and verified execution; invoke from the Core module root as described above |

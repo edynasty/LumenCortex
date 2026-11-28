@@ -4,6 +4,8 @@ Date: 2026-11-28. Host: macOS darwin/arm64, `go1.26.5`, `CGO_ENABLED=1`, shared 
 Trees: `main` `b21049c` = worktree `wt/core-lc-testing-v1` (`feat/lc-testing-v1`, skill files uncommitted during the runs, no Go input changed); candidate `7c032ae` = `git archive 7c032ae` export in `/tmp/lc-testing-cand-7c032ae` (no other worktree used or modified).
 Raw evidence (outside Git): workspace `bench/evidence/lc-testing-v1-20261128/` — `baseline-full/`, `skill-load/`, `scenarios/{RECEIPTS.tsv,logs/,overlay/,S*-affected*.txt}`, `research/`. Every scenario command went through `scenarios/rcpt.sh` (one receipt row per run, logs never overwritten).
 
+Historical V1 evidence only. The initial loader capture was pre-final; Neon rechecked the original commit. For current helper behavior, exact loader capture, and closure evidence, see [Revision-1](LC_TESTING_REVISION_1_REPORT.md).
+
 ## 1. Method and its limits
 
 Each scenario takes a real Core change (a historical commit) or a deliberate one-line mutant, applies the skill as written (`affected.sh` → `SKILL.md` §3 row → `test-matrix.md` path row → reference), runs the selected commands, and checks: right strategy, sensible scope, no missed invariant, no unnecessary full run, correct references, correct status labels.
@@ -29,7 +31,7 @@ Durations are wall seconds from `RECEIPTS.tsv`. All test commands used `env -u G
 
 - `affected.sh 970c7f4 d587f0f`: package `internal/editing/goedit`, importer `internal/toolset`, flag `TEST_CHANGE` only. §3 row "small pure function" → **L1**; no reference needed.
 - Red/green: pre-fix `goedit.go` via `-overlay` (file unchanged on `main` since the fix) → `TestReviewMethodRenameRejectsAnonymousPromotedCapture` **FAIL** on the assertion (`rename rebound anonymous struct selector`, 0.80 s); fixed tree **PASS** (0.75 s).
-- L1: package `PASS` 2.64 s; `go vet` `PASS` 0.19 s. Importer `internal/toolset` not run: the row does not require L2 for a pure function; the AGENTS.md hand-off gate would run it.
+- L1: package `PASS` 2.64 s; `go vet` `PASS` 0.19 s. No `internal/toolset` run: the pure-function case was scoped to its package.
 - Verdict: correct layer, ~4 s of tests, no full run during iteration.
 
 ### S2 — provider request serialization (`c415dfc`, Anthropic reasoning-budget wire, candidate-only)
@@ -52,13 +54,13 @@ Durations are wall seconds from `RECEIPTS.tsv`. All test commands used `env -u G
 - `affected.sh`: `internal/session`, `runtime` (+9 importers), flags `RUNTIME`, `CONCURRENCY`, `PERSISTENCE`; groups *Lifecycle*, *Cognitive*. §3 SQLite/store row → **L3**, load `reliability.md` §1.
 - Mutant (`fenced && false` in `internal/session/start.go` on `main`): `TestRevocationBeforeTheStartTransactionRefusesTheStart` **FAIL** ("Task State version 0 -> 1 after a refused Start", 10.2 s). Unmutated four constraint-start anchors `PASS` 6.8 s.
 - L2: `internal/session internal/migrate cmd/lcx-go` `PASS` 40.6 s; runtime *Persistence*+*Lifecycle*+*Cognitive* (330 tests) `PASS` 478.5 s. L3: `-race internal/session internal/migrate` `PASS` 46.3 s.
-- Observation: the *Cognitive* group is 60 % of `runtime`; three groups cost 75 % of the package. The skill's guidance (start with the matching files via `run-regex.sh`, run the group before hand-off) is the cheaper path; recorded for the reviewer.
+- Observation: Cognitive consumed 60% of `runtime` time. Start with matching files; widen by impact (LT-D1), not automatically before delivery.
 
 ### S5 — cancellation and process cleanup (`0f5274f` shell timeout/cancel area, on `main`)
 
 - `affected.sh 5ea8279 0f5274f`: 6 packages incl. `config` (→ `WIDE`), flags `RUNTIME`, `CONCURRENCY`, `PERSISTENCE`, `PROCESS`, `PLATFORM`; groups *Lifecycle*, *MCP*. Load `reliability.md` §2–3, §6.
-- Mutant 5a (skip the "cancelled before start" check in `internal/shell/runner.go`): **survives** `TestCallerCancellationGraceAndNoStartAfterCancellation` in 1/1 and then 50/50 runs (`-count=50`, 8.1 s; run to measure the mutant's detection rate, not to get a green). Not equivalent: the command context is `WithoutCancel`, so the process does start; the test's "must-not-run" marker stays absent only because the watcher's SIGTERM reaches the shell before `touch` runs. → gap **LT-G4** (P3): the no-start-after-cancel guard is asserted through a race the test always wins on this host.
-- Mutant 5b (drop `ctx.Err() != nil` from the group-reap condition): **survives** `internal/shell`, `internal/toolset`, `internal/agent` (34.1 s) and runtime `bench003_timeout`/`lifecycle*` + *Process* (84.4 s). An evidence-only probe test (overlay, not committed: a group member that ignores SIGTERM) is **PASS** on `main` (2.9 s) and **FAIL** on the mutant ("child … ignoring SIGTERM survived a cancelled call", 4.7 s). → gap **LT-G1** (P3; behavior correct today, untested), recorded in `reliability.md` §3 and the design report.
+- Mutant 5a (skip the pre-start cancellation check) survived 50/50 runs; no-start was inferred from a marker that can lose a race to SIGTERM. **LT-G4 (P1)**: test-coverage gap, not a production defect.
+- Mutant 5b (drop cancellation from the reap condition) survived existing tests. An evidence-only probe with a TERM-ignoring child passed on main (2.9 s) and failed on the mutant (4.7 s). **LT-G1 (P1)**: test-coverage gap, not a production defect.
 - Unmutated L2/L3: `internal/shell internal/toolset internal/agent internal/mcp internal/jobs` `PASS` 31.3 s; runtime *Process*+*MCP* `PASS` 86.7 s; `-race internal/shell internal/toolset` `PASS` 97.4 s; Linux cross-vet `internal/shell internal/cgroupv2` `PASS` = `COMPILE_ONLY` (Linux runtime `NOT_RUN(platform)`).
 - `WIDE` (config changed) → the skill requires the full module run before hand-off; covered for `main` by §4.
 
@@ -86,10 +88,10 @@ Status vocabulary used as defined: `PASS`, `FAIL` (all mutant/red runs), `NOT_RU
 
 `env -u GOFLAGS go test -count=1 -timeout=60m -json ./...` on `main` `b21049c` (`baseline-full/`): exit 0, 661 s wall (load 11–17). 49 packages: 43 pass, 6 without tests (`cmd/lcx-experience-demo`, `docs`, `internal/cgroupv2` (Linux-only tests), `internal/debugger/dapfake`, `pluginapi`, `provider/internal/retryafter`); top-level 2,048 pass / 45 skip / 0 fail; subtests 1,427 pass / 1 skip. Skips are env/platform gated (21 `runtime` helper processes and perf, 8 debugger adapters, evalruntime interpreters, `LCX_BENCH004_TRACE_ROOT` replay) — `SKIP`, not coverage. Slowest packages: `runtime` 634 s (667 tests), `evalruntime` 105 s, `internal/session` 41 s (30.7 s of it `TestDowngradeEveryBoundary`, known lock wait).
 
-Hosted CI (`go-runtime`, Linux): `main` `b21049c` red — `internal/editing` `TestR201TwoOSProcessesCreateRace` (`unsupported_filesystem`, hard links), same tree green twice on `d9a2113` → `FLAKY_SUSPECTED` (LT-G2). Not hidden, not a macOS item; Linux CI is deferred.
+Hosted `go-runtime` run `45318690704` failed `TestR201TwoOSProcessesCreateRace` with a hard-link refusal. Neon traced the two-link window to `os.Link` followed by unlink in the test fixture (LT-G2, P2). This was not a timeout or a macOS result.
 
 Not run: the full module on `7c032ae` (next stage), full-module `-race`, Linux runtime tests, real-adapter env-gated tests, any model request.
 
 ## 5. This change's own check
 
-The change touches only `.agents/skills/lc-testing/**` and `docs/reports/lc-testing-v1/**`; `affected.sh` on the worktree reports `DOCS_ONLY` (no Go build or test input; `docs/embed.go` embeds only `lumencortex.schema.json`). Applicable checks: `bash -n` on scripts, script self-runs above, anchor/path check, skill load. The AGENTS.md Go hand-off gate does not apply; the §4 full run on the same `HEAD` stands as the macOS baseline.
+The original scope was Skill and reports only; §4 is historical main evidence, not a fresh Revision-1 or candidate result. Revision-1 checks are recorded separately.

@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
-# runtime-group.sh - the `runtime` package's test groups, defined by test file, as `go test -run`
-# regexes. `runtime` holds ~670 serial top-level tests (~11 min idle); L2 runs the group(s) of the
-# change instead of the whole package. Groups follow the production file stems.
-#
-# Usage (from the Core worktree root):
-#   runtime-group.sh <Group>...   print one -run regex covering the groups' tests
-#   runtime-group.sh --list       print group names and their file globs
-#   runtime-group.sh --check [REF]  list runtime test files no group covers, in the checkout or at
-#                                   commit REF (exit 1 if any; run it when adding a test file)
-#
-#   go test -count=1 -timeout=20m -run "$(runtime-group.sh Context Provider)" ./runtime
+# From the Core module root (checked-out tree or archive):
+#   runtime-group.sh [--run [--timeout=20m] [--race]] Group ...
+#   runtime-group.sh --list
+#   runtime-group.sh --check [--require-candidate]  # reconcile native go test -list by name
+# The default stdout is a selector, not execution evidence. Prefer --run.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-# the module root: the Git worktree, else the current directory (a `git archive` export of a commit)
-root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-[[ -d $root/runtime ]] || { echo "runtime-group.sh: no runtime/ under $root; run from the Core root" >&2; exit 2; }
-cd "$root/runtime"
+export GOWORK=off GOFLAGS= LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd -P)
+fail() { printf 'runtime-group.sh: %s\n' "$*" >&2; exit 2; }
 
 groups=(Prompt Provider Context Cognitive Persistence Lifecycle Process Worktree MCP Debugger Eval Hub)
 globs() {
@@ -32,41 +24,132 @@ globs() {
     Debugger)    echo "dap*_test.go agent_debugger_test.go inspector_test.go lsp_test.go diagnostics_test.go" ;;
     Eval)        echo "eval*_test.go notebooks*_test.go execution_notebooks*_test.go xreview_process_*_test.go" ;;
     Hub)         echo "hub*_test.go subagents_test.go delegation_agents_test.go xreview_hub*_test.go" ;;
-    *) echo "unknown group $1 (groups: ${groups[*]})" >&2; exit 2 ;;
+    *) return 2 ;;
   esac
 }
-# Files that hold no selectable test: shared fixtures, a measurement gated by LCX_T1_PERF, Windows-only.
-ungrouped="testutil_test.go t1_perf_test.go jobs_windows_test.go"
+# These optional rules describe features absent on pre-candidate trees. On a
+# target expected to have them, --require-candidate also checks their presence.
+candidate_rule() {
+  case "$1" in agent_intelligence\*_test.go|cache_\*_test.go|receipt_\*_test.go|v2_note\*_test.go|v2_prompt\*_test.go) return 0;; *) return 1;; esac
+}
 
 case ${1:-} in
-  ""|-h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  --list) for g in "${groups[@]}"; do printf '%-12s %s\n' "$g" "$(globs "$g")"; done; exit 0 ;;
-  --check)
-    if [[ -n ${2:-} ]]; then
-      all=$(git -C "$root" ls-tree --name-only "$2" runtime/ | sed -n 's#^runtime/\(.*_test\.go\)$#\1#p')
-    else
-      all=$(ls *_test.go)
-    fi
-    missing=""
-    while IFS= read -r f; do
-      [[ -z $f ]] && continue
-      hit=""
-      for g in "${groups[@]}"; do
-        set -f; for p in $(globs "$g") $ungrouped; do
-          # shellcheck disable=SC2053
-          [[ $f == $p ]] && { hit=1; break; }
-        done; set +f
-        [[ -n $hit ]] && break
-      done
-      [[ -z $hit ]] && missing+="$f"$'\n'
-    done <<<"$all"
-    if [[ -n $missing ]]; then printf 'runtime test files in no group (%s):\n%s' "${2:-checkout}" "$missing"; exit 1; fi
-    echo "every runtime test file is in a group (${2:-checkout})"; exit 0 ;;
+  -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+  --list)
+    (($# == 1)) || fail 'unexpected --list argument'
+    for g in "${groups[@]}"; do printf '%-12s %s\n' "$g" "$(globs "$g")"; done
+    exit 0 ;;
+  --suggest)
+    shift
+    set -f
+    for f in "$@"; do
+      s=${f##*/}; s=${s%.go}; s=${s%_test}
+      case "$s" in *_unix|*_linux|*_darwin|*_windows) s=${s%_*};; esac
+      hits=''
+      case "$s" in
+        testutil|commitcount|experience_application) hits='SHARED_TEST_HELPER: RUNTIME_FALLBACK: run ./runtime (probe first)' ;;
+        capabilities) hits='Prompt MCP (add Worktree for file tools)' ;;
+        instructions|skills) hits='Prompt' ;;
+        knowledge) hits='Cognitive' ;;
+        repository) hits='Worktree' ;;
+        templates) hits='MCP Prompt' ;;
+        transcript|projection*) hits='Context' ;;
+        *)
+          for g in "${groups[@]}"; do
+            patterns=$(globs "$g")
+            for p in $patterns; do
+              if [[ ${s}_test.go == $p || ${s%%_*}_test.go == $p || ${s%%_*}_x_test.go == $p ]]; then
+                hits="${hits:+$hits }$g"; break
+              fi
+            done
+          done ;;
+      esac
+      printf '%s: %s\n' "$f" "${hits:-RUNTIME_FALLBACK: map dependencies manually or run ./runtime (probe first)}"
+    done
+    exit 0 ;;
 esac
 
-shopt -s nullglob
+check=0; require_candidate=0; run_args=()
+if [[ ${1:-} == --check ]]; then
+  shift; check=1
+  if [[ ${1:-} == --require-candidate ]]; then shift; require_candidate=1; fi
+  (($# == 0)) || fail 'run --check in the intended checkout; REF arguments do not validate compiled tests'
+  set -- "${groups[@]}"
+elif [[ ${1:-} == --run ]]; then
+  shift; run_args=(--run --timeout=20m)
+  while (($#)); do
+    case "$1" in --timeout=*|--race|--tags=*) run_args+=("$1"); shift;; *) break;; esac
+  done
+fi
+(($#)) || fail 'provide at least one group'
+# Validate the entire request before touching the package or expanding globs.
+for g in "$@"; do globs "$g" >/dev/null || fail "unknown group '$g' (groups: ${groups[*]})"; done
+[[ -f go.mod && -d runtime ]] || fail 'run from the Go module root containing runtime/'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/lc-groups.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/excluded" <<'EOF'
+TestHelperCrashAfterATool
+TestHelperCrashAtRequestPoint
+TestHelperCrashAtToolPoint
+TestHelperCrossProcess
+TestHelperHoldRun
+TestHelperKillDuringDeletion
+TestHelperOpenWorkspace
+TestHelperRuntimeMCPServer
+TestT1PerfBaseline
+EOF
+sort -o "$tmp/excluded" "$tmp/excluded"
+: > "$tmp/covered"
+if ((check)); then
+  go test -mod=readonly -timeout=2m -list '^Test' ./runtime > "$tmp/listed"
+  awk '/^Test[^[:space:]]*$/ { print }' "$tmp/listed" | sort -u > "$tmp/all"
+fi
+
 files=()
-for g in "$@"; do for p in $(globs "$g"); do for f in $p; do files+=("runtime/$f"); done; done; done
-((${#files[@]})) || { echo "runtime-group.sh: no files for: $*" >&2; exit 1; }
-cd "$root"
-"$here/run-regex.sh" "${files[@]}"
+shopt -s nullglob
+for g in "$@"; do
+  pattern_text=$(globs "$g")
+  read -r -a patterns <<< "$pattern_text"
+  group_files=()
+  for p in "${patterns[@]}"; do
+    matches=()
+    for f in runtime/$p; do
+      if [[ -f "$f" ]]; then matches+=("$f"); fi
+    done
+    if ((${#matches[@]} == 0)); then
+      if ((require_candidate == 0)) && candidate_rule "$p"; then
+        printf 'OPTIONAL_CANDIDATE_RULE_ABSENT %s %s\n' "$g" "$p" >&2
+      else
+        fail "stale glob in $g: $p matches no source files"
+      fi
+    else
+      group_files+=("${matches[@]}")
+    fi
+  done
+  ((${#group_files[@]})) || fail "empty source group: $g"
+  if ((check)); then
+    "$here/run-regex.sh" --names --listed="$tmp/listed" --exclude="$tmp/excluded" "${group_files[@]}" > "$tmp/group"
+    while IFS= read -r name; do printf '%s\t%s\n' "$g" "$name"; done < "$tmp/group"
+    cat "$tmp/group" >> "$tmp/covered"
+  else
+    files+=("${group_files[@]}")
+  fi
+done
+if ((check == 0)); then
+  "$here/run-regex.sh" --native-only ${run_args[@]+"${run_args[@]}"} --exclude="$tmp/excluded" "${files[@]}"
+  exit
+fi
+
+sort "$tmp/covered" > "$tmp/sorted"
+uniq -d "$tmp/sorted" > "$tmp/overlap"
+sort -u "$tmp/covered" > "$tmp/union"
+comm -23 "$tmp/all" "$tmp/union" > "$tmp/ungrouped"
+comm -23 "$tmp/ungrouped" "$tmp/excluded" > "$tmp/missing"
+comm -12 "$tmp/ungrouped" "$tmp/excluded" > "$tmp/intentional"
+while IFS= read -r name; do printf 'EXCLUDED\t%s\n' "$name"; done < "$tmp/intentional"
+if [[ -s "$tmp/missing" || -s "$tmp/overlap" || ! -s "$tmp/all" ]]; then
+  printf 'runtime-group.sh: discovery mismatch; uncovered and overlapping tests:\n' >&2
+  cat "$tmp/missing" "$tmp/overlap" >&2
+  exit 1
+fi
+printf 'INVENTORY total=%s grouped=%s excluded=%s\n' "$(awk 'END {print NR}' "$tmp/all")" "$(awk 'END {print NR}' "$tmp/union")" "$(awk 'END {print NR}' "$tmp/intentional")"

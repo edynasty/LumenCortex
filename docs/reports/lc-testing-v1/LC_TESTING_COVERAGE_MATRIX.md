@@ -14,7 +14,7 @@ Where each requirement of the lc-testing V1 task lives in the skill (`.agents/sk
 | Benchmark separate, never default | S §2 BENCH, §2 last para | — (rule) |
 | Risk table (docs … Core candidate, 14 change types) | S §3; TM §2 path rows | V§3 per scenario |
 | Upgrade with reason; never skip a touched invariant | S §1 step 3, §3 intro, §4 | V§3 S3/S5 escalations |
-| Ordinary change not forced into full tests (GATE-4) | S §2 hand-off gate paragraph; LT-D1 | design §5 (planner decision) |
+| Ordinary change not forced into full tests (GATE-4) | S §2, LT-D1 | design §5; Revision-1 policy regression |
 
 ## 2. Agent loop and integrity
 
@@ -56,7 +56,7 @@ Mandatory invariants (S §4): hidden reasoning, permissions only narrow, termina
 | GATE-1 no duplicate build | design §1 (empty `.agents/`, CORE-REQ-02 unrelated, Opus candidate inherited) |
 | GATE-2 discoverable by repo rules | V§2 `lcx-go skills list/show project` |
 | GATE-3 layers and rules executable | V§3 commands generated from the skill and run |
-| GATE-4 no forced full runs | S §2; LT-D1 open for the planner |
+| GATE-4 no default full-module test for ordinary delivery | S §2; LT-D1 decided |
 | GATE-5 data/permission/concurrency/recovery kept | §3 above; S §4 |
 | GATE-6 CS / Cognitive / Prompt / Tools / Cache strategies | §3 above |
 | GATE-7 real scenario evidence | V§3 RECEIPTS (outside Git) |

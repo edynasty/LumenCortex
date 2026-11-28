@@ -1,135 +1,211 @@
 #!/usr/bin/env bash
-# affected.sh — L0 preflight for lc-testing: what changed, which Go packages it touches, which
-# in-module packages import them, and which risk flags apply. Read-only: runs git and go list.
-#
-# Usage: affected.sh [BASE [TARGET]]   (run from anywhere inside the Core worktree)
-#   BASE defaults to `git merge-base HEAD main`. Without TARGET: committed (BASE...HEAD), staged,
-#   unstaged and untracked changes. With TARGET (a commit): only the committed range BASE...TARGET,
-#   read from Git objects (to plan a review of a range without checking it out); the package graph
-#   and runtime groups still come from this checkout, so run it in a checkout close to TARGET.
-# Output: sections CHANGED, PACKAGES, IMPORTERS, FLAGS, RUNTIME GROUPS. Exit 0 on success, 2 on usage/setup error.
+# Usage: affected.sh [BASE [TARGET]] from the Core Git worktree root (or a subdirectory).
+# TARGET selects a committed range. For an authoritative graph, use its clean checkout.
+# Exit 0: plan emitted (not a test result); 1: GRAPH_INCOMPLETE; 2: invalid invocation.
 set -euo pipefail
-export GIT_OPTIONAL_LOCKS=0
-unset GOFLAGS
-
-root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "affected.sh: not inside a git worktree" >&2; exit 2; }
+export GIT_OPTIONAL_LOCKS=0 GOWORK=off GOFLAGS=
+here=$(cd "$(dirname "$0")" && pwd -P)
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo 'affected.sh: not inside a Git worktree' >&2; exit 2; }
 cd "$root"
-[[ -f go.mod ]] || { echo "affected.sh: no go.mod at $root" >&2; exit 2; }
-module=$(go list -m)
+root=$(pwd -P)
+(($# <= 2)) && [[ -f go.mod ]] || { echo 'usage: affected.sh [BASE [TARGET]] in a Go module worktree' >&2; exit 2; }
+command -v jq >/dev/null || { echo 'affected.sh: jq is required to read Go package metadata' >&2; exit 2; }
+head=$(git rev-parse HEAD)
 base=${1:-$(git merge-base HEAD main 2>/dev/null || true)}
-target=${2:-}
-[[ -n "$base" ]] || { echo "affected.sh: cannot resolve BASE; pass one explicitly" >&2; exit 2; }
-git rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "affected.sh: unknown BASE $base" >&2; exit 2; }
-if [[ -n "$target" ]]; then
-  git rev-parse --verify -q "$target^{commit}" >/dev/null || { echo "affected.sh: unknown TARGET $target" >&2; exit 2; }
-  changed=$(git diff --name-only "$base"...$target | sort -u)
-  echo "BASE $(git rev-parse --short "$base")  TARGET $(git rev-parse --short "$target")  (committed range only; package graph from HEAD $(git rev-parse --short HEAD))"
-else
-  changed=$({ git diff --name-only "$base"...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
-  echo "BASE $(git rev-parse --short "$base")  HEAD $(git rev-parse --short HEAD)  dirty=$([[ -n $(git status --porcelain) ]] && echo yes || echo no)"
-fi
-echo "== CHANGED"
-[[ -n "$changed" ]] && printf '%s\n' "$changed" || echo "(none)"
+rev() { git rev-parse --verify -q --end-of-options "$1^{commit}"; }
+base=$(rev "$base") || { echo 'affected.sh: cannot resolve BASE; pass a valid commit' >&2; exit 2; }
+target=$head
+if (($# == 2)); then target=$(rev "$2") || { echo 'affected.sh: unknown TARGET' >&2; exit 2; }; fi
+before=$(git merge-base "$base" "$target")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/lc-affected.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
 
-# A changed file is a Go build/test input when it is a .go file, go.mod/go.sum, or a non-Markdown
-# file inside a directory that holds Go files (embedded assets, testdata). Markdown counts only
-# where it is embedded (config/presets).
-pkgdirs=""
-wide=""
-while IFS= read -r f; do
-  [[ -z "$f" ]] && continue
-  case "$f" in
-    go.mod|go.sum) wide="$wide $f"; continue ;;
-  esac
-  d=$(dirname "$f")
+# Disable rename collapsing: both paths matter. Keep NUL framing until display.
+git diff --no-renames --name-only -z "$before" "$target" > "$tmp/paths"
+dirty=$(git status --porcelain)
+if (($# == 1 || $# == 0)); then
+  git diff --cached --no-renames --name-only -z HEAD >> "$tmp/paths"
+  git diff --no-renames --name-only -z >> "$tmp/paths"
+  git ls-files --others --exclude-standard -z >> "$tmp/paths"
+  printf 'BASE %s  HEAD %s  dirty=%s\n' "$before" "$head" "$(if [[ -n "$dirty" ]]; then echo yes; else echo no; fi)"
+else
+  printf 'BASE %s  TARGET %s  (committed range)\n' "$before" "$target"
+fi
+
+printf '== CHANGED\n'
+seen=(); paths=(); dirs=(); non_go=0; unknown=0; ci=0; wide=0; docs=1; incomplete=0
+: > "$tmp/go-content"
+: > "$tmp/runtime"
+while IFS= read -r -d '' f; do
+  for old in ${seen[@]+"${seen[@]}"}; do [[ "$f" != "$old" ]] || continue 2; done
+  seen+=("$f")
+  # Render ordinary paths literally; escape control characters only for the report.
+  if [[ "$f" =~ [[:cntrl:]] ]]; then printf '%q\n' "$f"; else printf '%s\n' "$f"; fi
+  paths+=("$f")
   if [[ "$f" == *.go ]]; then
-    pkgdirs="$pkgdirs"$'\n'"$d"; continue
-  fi
-  # walk up to the nearest directory with Go files (testdata/ lives below its package)
-  probe=$d
-  while [[ "$probe" != "." && "$probe" != "/" ]]; do
-    if compgen -G "$probe/*.go" >/dev/null; then
-      if [[ "$f" != *.md || "$probe" == config ]]; then pkgdirs="$pkgdirs"$'\n'"$probe"; fi
-      break
+    # Keep all available sides, including a staged edit subsequently changed in the worktree.
+    for tree in "$before" "$target"; do git show "$tree:$f" >> "$tmp/go-content" 2>/dev/null || :; printf '\n' >> "$tmp/go-content"; done
+    if (($# < 2)); then
+      git show ":$f" >> "$tmp/go-content" 2>/dev/null || :; printf '\n' >> "$tmp/go-content"
+      if [[ -f "$f" && ! -L "$f" ]]; then cat -- "$f" >> "$tmp/go-content"; printf '\n' >> "$tmp/go-content"; fi
     fi
-    probe=$(dirname "$probe")
-  done
-done <<<"$changed"
-pkgdirs=$(printf '%s\n' "$pkgdirs" | sed '/^$/d' | sort -u)
+    if [[ "$f" == runtime/*.go && "${f#runtime/}" != */* ]]; then
+      printf '%s\0' "$f" >> "$tmp/runtime"
+      for tree in "$before" "$target"; do git show "$tree:$f" 2>/dev/null || :; printf '\n'; done > "$tmp/runtime-side"
+      if (($# < 2)); then
+        git show ":$f" >> "$tmp/runtime-side" 2>/dev/null || :; printf '\n' >> "$tmp/runtime-side"
+        if [[ -f "$f" && ! -L "$f" ]]; then cat -- "$f" >> "$tmp/runtime-side"; fi
+      fi
+      if grep -Eq '^[[:space:]]*func[[:space:]]+TestMain[[:space:]]*\(' "$tmp/runtime-side"; then
+        : > "$tmp/shared"
+      fi
+    fi
+  fi
+done < "$tmp/paths"
+if ((${#paths[@]} == 0)); then echo '(none)'; fi
 
-echo "== PACKAGES"
-pkgs=""
-if [[ -n "$pkgdirs" ]]; then
-  while IFS= read -r d; do
-    if [[ -d "$d" ]]; then p=$(go list "./$d" 2>/dev/null || echo "$module/$d (deleted or not buildable)"); else p="$module/$d (deleted)"; fi
-    pkgs="$pkgs"$'\n'"$p"
-  done <<<"$pkgdirs"
-  pkgs=$(printf '%s\n' "$pkgs" | sed '/^$/d' | sort -u)
-  printf '%s\n' "$pkgs"
-else
-  echo "(none: no Go build or test input changed)"
+# A single graph includes test variants so broken test-only imports also surface.
+# Do not borrow a graph from a different or dirty checkout in committed range mode.
+: > "$tmp/graph.json"
+if (($# == 2)) && [[ "$target" != "$head" || -n "$dirty" ]]; then
+  echo 'affected.sh: use the clean TARGET checkout for package metadata' >&2
+  incomplete=1
+elif ! go list -mod=readonly -e -test -json ./... > "$tmp/graph.json"; then
+  incomplete=1
 fi
-
-echo "== IMPORTERS (direct, in-module, incl. test imports; not the changed packages themselves)"
-importers=""
-if [[ -n "$pkgs" ]]; then
-  graph=$(go list -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}' ./...)
-  importers=$(printf '%s\n' "$pkgs" | awk '{print $1}' | while IFS= read -r p; do
-    printf '%s\n' "$graph" | awk -v p="$p" '{for(i=2;i<=NF;i++) if($i==p){print $1; break}}'
-  done | sort -u | grep -vxF -f <(printf '%s\n' "$pkgs" | awk '{print $1}') || true)
-  [[ -n "$importers" ]] && printf '%s\n' "$importers" || echo "(none)"
-  total=$(printf '%s\n' "$graph" | wc -l | tr -d ' ')
-  n=$(printf '%s\n' "$importers" | sed '/^$/d' | wc -l | tr -d ' ')
-  echo "($n of $total module packages)"
-else
-  echo "(none)"
+if ! jq -es 'length > 0 and all(.[]; (.Incomplete != true) and (.Error == null) and ((.DepsErrors // []) | length == 0))' "$tmp/graph.json" >/dev/null; then
+  incomplete=1
 fi
+if ! jq -s --arg root "$root" 'map(select((.Dir // "" | . == $root or startswith($root + "/")) and ((.ForTest // "") == "") and (.ImportPath | endswith(".test") | not)))' "$tmp/graph.json" > "$tmp/local.json"; then
+  printf '[]\n' > "$tmp/local.json"
+  incomplete=1
+fi
+module=$(go list -mod=readonly -m 2>/dev/null) || { module=''; incomplete=1; }
 
-echo "== FLAGS"
-flags=()
-# content of a changed Go file: the working tree, or TARGET's blob in range mode (deleted files: none)
-content() { if [[ -n "$target" ]]; then git show "$target:$1" 2>/dev/null || true; elif [[ -f "$1" ]]; then cat "$1"; fi; }
-gofiles=$(printf '%s\n' "$changed" | grep '\.go$' || true)
-has() {
-  [[ -n "$gofiles" ]] || return 1
-  local f c
-  while IFS= read -r f; do c=$(content "$f"); grep -qE "$1" <<<"$c" && return 0; done <<<"$gofiles"
-  return 1
-}
-[[ -z "$pkgs" && -z "$wide" ]] && flags+=("DOCS_ONLY: no Go tests required (L0)")
-[[ -n "$wide" ]] && flags+=("WIDE:$wide changed -> full module run")
-printf '%s\n' "$pkgs" | grep -qE "^$module/(config|protocol)( |$)" && flags+=("WIDE: config/protocol changed -> full module run")
-printf '%s\n' "$pkgs" | grep -qE "^$module/runtime( |$)" && flags+=("RUNTIME: runtime package (~11 min whole); L2 runs its groups (see RUNTIME GROUPS)")
-printf '%s\n' "$changed" | grep -qE '^internal/migrate/' && flags+=("MIGRATION: schema/migration -> L3 (reliability.md §1)")
-printf '%s\n' "$changed" | grep -qE '^(provider|protocol)/' && flags+=("PROVIDER_WIRE -> prompt-tools-cache.md")
-printf '%s\n' "$changed" | grep -qE '^(internal/window|internal/taskstate|internal/session/projection|internal/agent/(receipt_notes|window_loop|send|envelope))' && flags+=("CONTEXT_CACHE -> context-cognitive.md, prompt-tools-cache.md")
-printf '%s\n' "$changed" | grep -qE '(^runtime/cognition|^internal/cognition/|^internal/knowledge/|run_posture)' && flags+=("COGNITIVE -> context-cognitive.md (L3)")
-printf '%s\n' "$changed" | grep -qE '_test\.go$|/testdata/' && flags+=("TEST_CHANGE: list every changed assertion in a Test changes table")
-printf '%s\n' "$changed" | grep -qE '^(\.github/|scripts/)' && flags+=("CI_SCRIPTS: bash -n; release-check --skip-tests; hosted CI NOT_RUN(hosted)")
-has '(^|[^A-Za-z])go func|sync\.(Mutex|RWMutex|WaitGroup|Once|Cond)|atomic\.|<-|make\(chan' && flags+=("CONCURRENCY: -race on affected packages (L3)")
-has 'database/sql|\.ExecContext\(|\.QueryContext\(|BeginTx\(|\bCOMMIT\b' && flags+=("PERSISTENCE: transaction/close-reopen tests (L3)")
-has 'exec\.Command|os/exec|syscall\.(Kill|Setpgid|SIGKILL)|Setpgid|Process\.Kill' && flags+=("PROCESS: exit/timeout/orphan cleanup tests (L3)")
-has '^//go:build' && flags+=("PLATFORM: build-constrained files -> native run + cross-compile (reliability.md §6)")
-if ((${#flags[@]})); then printf '%s\n' "${flags[@]}"; else echo "(none: L1, then L2 for the listed packages if logic crosses functions)"; fi
-echo "(CONCURRENCY/PERSISTENCE/PROCESS/PLATFORM scan whole changed files, not only changed lines: confirm against the diff)"
+# Active Go embeds (including external/internal tests), by path. Ignored Go files
+# with embed directives are handled conservatively in the ancestor check below.
+jq -jr --arg root "$root" '.[] | (.Dir | ltrimstr($root) | ltrimstr("/")) as $d |
+  (.EmbedFiles // [], .TestEmbedFiles // [], .XTestEmbedFiles // [])[] | (if $d == "" then "" else $d + "/" end) + . + "\u0000"' "$tmp/local.json" > "$tmp/embeds"
+jq -jr '.[] | .Dir as $d | (.IgnoredGoFiles // [])[] | $d + "/" + . + "\u0000"' "$tmp/local.json" > "$tmp/ignored"
+jq -jr '.[] | select([.EmbedPatterns, .TestEmbedPatterns, .XTestEmbedPatterns] | any(. != null and length > 0)) | .Dir + "\u0000"' "$tmp/local.json" > "$tmp/embed-owners"
+: > "$tmp/inactive-embeds"
+while IFS= read -r -d '' source; do
+  if grep -Eq '^//go:embed[[:space:]]' "$source"; then
+    printf '%s\0' "${source%/*}" >> "$tmp/inactive-embeds"
+  fi
+done < "$tmp/ignored"
 
-# Suggest runtime test groups from the stems of changed runtime files (runtime/worktree_safety.go ->
-# stem worktree -> group whose file globs match worktree*_test.go).
-rt=$(printf '%s\n' "$changed" | sed -n -E 's#^runtime/([^/]+)\.go$#\1#p' | sed -E 's/_test$//; s/_(unix|linux|darwin|windows)$//')
-if [[ -n "$rt" ]]; then
-  echo "== RUNTIME GROUPS (suggested by file stem; scripts/runtime-group.sh)"
-  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-  listing=$("$here/runtime-group.sh" --list)
-  set -f   # the group globs are patterns to compare, not to expand here
-  while IFS= read -r stem; do
-    hit=""
-    while read -r group globs; do
-      for g in $globs; do
-        # shellcheck disable=SC2053
-        if [[ ${stem}_test.go == $g || ${stem%%_*}_test.go == $g || ${stem%%_*}_x_test.go == $g ]]; then hit+="$group "; break; fi
+# Match non-Go inputs against metadata before applying the docs allowlist.
+context=0; cognitive=0; tools=0; provider=0; migration=0; test=0; runtime=0
+for f in ${paths[@]+"${paths[@]}"}; do
+  case "$f" in */*) d=${f%/*} ;; *) d=. ;; esac
+  case "$f" in
+    go.mod|go.sum|go.work|go.work.sum|config/*|protocol/*|docs/lumencortex.schema.json) wide=1; docs=0 ;;
+  esac
+  case "$f" in provider/*|protocol/*) provider=1;; esac
+  case "$f" in internal/migrate/*) migration=1;; esac
+  case "$f" in *_test.go|testdata/*|*/testdata/*) test=1;; esac
+  case "$f" in runtime/*.go) runtime=1;; esac
+  case "$f" in internal/window/*|internal/taskstate/*|internal/session/projection*.go|internal/agent/send*.go|internal/agent/envelope*.go|internal/agent/transcript*.go|internal/agent/receipt_notes*.go|internal/agent/window_loop*.go|runtime/projection*.go|runtime/transcript*.go) context=1;; esac
+  case "$f" in runtime/cognit*.go|runtime/governor*.go|runtime/experience*.go|runtime/knowledge*.go|internal/cognition/*|internal/knowledge/*|internal/session/run_posture*.go) cognitive=1;; esac
+  case "$f" in internal/toolset/*|internal/agent/stepspecs*.go|internal/agent/argschema*.go|runtime/capabilities*.go) tools=1;; esac
+  case "$f" in .github/*|scripts/*|.agents/skills/*/scripts/*|.agents/skills/*/tests/*) ci=1; docs=0;; esac
+
+  embedded=0
+  while IFS= read -r -d '' input; do
+    if [[ "$f" == "$input" ]]; then embedded=1; break; fi
+  done < "$tmp/embeds"
+  if ((embedded == 0)); then
+    while IFS= read -r -d '' owner; do
+      if [[ "$root/$f" == "$owner/"* ]]; then embedded=1; break; fi
+    done < "$tmp/inactive-embeds"
+  fi
+  # A removed path no longer appears in EmbedFiles, even if its old bytes
+  # were part of a still-nonempty glob. Treat removals under embed owners as inputs.
+  if ((embedded == 0)) && [[ ! -e "$f" && ! -L "$f" ]]; then
+    while IFS= read -r -d '' owner; do
+      if [[ "$root/$f" == "$owner/"* ]]; then embedded=1; break; fi
+    done < "$tmp/embed-owners"
+  fi
+  case "$f" in
+    .agents/skills/*/scripts/*.go|.agents/skills/*/tests/*.go) ;; # standalone helper/fixture, not a Core package
+    *.go) dirs+=("$d"); docs=0; continue ;;
+  esac
+  case "$f" in *.sh|*.bash|*.py|*.js|*.mjs|*.cjs|*.ts|*.rb|*.pl) non_go=1; docs=0;; esac
+  case "$f" in
+    testdata/*|*/testdata/*|*.c|*.h|*.cc|*.s|*.S|*.syso|*.sql) input_kind=1 ;;
+    *) input_kind=$embedded ;;
+  esac
+  if ((input_kind)); then
+    docs=0
+    probe=$d
+    while :; do
+      for source in "$probe"/*.go; do
+        if [[ -f "$source" ]]; then dirs+=("$probe"); break 2; fi
       done
-    done <<<"$listing"
-    printf '%-28s %s\n' "runtime/$stem" "${hit:-(no group: pick by content, or run the whole package)}"
-  done < <(sort -u <<<"$rt")
-  set +f
+      [[ "$probe" != . ]] || { unknown=1; break; }
+      case "$probe" in */*) probe=${probe%/*};; *) probe=.;; esac
+    done
+  else
+    case "$f" in
+      *.md|*.rst|LICENSE|NOTICE) ;;
+      go.mod|go.sum|go.work|go.work.sum|.github/*|scripts/*|.agents/skills/*/scripts/*|.agents/skills/*/tests/*|*.sh|*.bash|*.py|*.js|*.mjs|*.cjs|*.ts|*.rb|*.pl) ;;
+      *) unknown=1; docs=0;;
+    esac
+  fi
+done
+
+printf '== PACKAGES\n'
+: > "$tmp/packages"
+for dir in ${dirs[@]+"${dirs[@]}"}; do
+  absolute=$root; [[ "$dir" == . ]] || absolute=$root/$dir
+  name=$(jq -r --arg d "$absolute" '.[] | select(.Dir == $d and .Error == null) | .ImportPath' "$tmp/local.json" | sort -u)
+  if [[ -z "$name" ]]; then
+    name=${module:-'(unknown module)'}; [[ "$dir" == . ]] || name=$name/$dir
+    printf '  %q (deleted or not buildable)\n' "$name"
+    incomplete=1
+  else
+    printf '%s\n' "$name" >> "$tmp/packages"
+  fi
+done
+if [[ -s "$tmp/packages" ]]; then sort -u "$tmp/packages"; elif ((${#dirs[@]} == 0)); then echo '(no package resolved; see flags)'; fi
+printf '== IMPORTERS (direct in-module production and test imports)\n'
+if ((incomplete)); then printf '(not authoritative: incomplete dependency graph)\n'; fi
+jq -r --rawfile pkg "$tmp/packages" '($pkg | split("\n") | map(select(length > 0))) as $names |
+  .[] | .ImportPath as $p | select(($names | index($p)) == null) |
+  select(any(((.Imports // []) + (.TestImports // []) + (.XTestImports // []))[]; . as $i | $names | index($i) != null)) | $p' "$tmp/local.json" | sort -u > "$tmp/importers"
+if [[ -s "$tmp/importers" ]]; then cat "$tmp/importers"; else echo '(none resolved)'; fi
+
+printf '== FLAGS\n'
+if ((incomplete)); then echo 'GRAPH_INCOMPLETE: repair/verify dependency graph, inspect changed areas and callers manually; broaden build/test scope if impact cannot be bounded'; fi
+if ((docs && ! incomplete && ${#paths[@]} > 0)); then echo 'DOCS_ONLY: check links/format and confirm no direct fixture reads (L0)'; fi
+if ((${#paths[@]} == 0)); then echo 'NO_CHANGES'; fi
+if ((unknown)); then echo 'UNKNOWN_FILES: classify inputs manually; no docs-only shortcut'; fi
+if ((non_go)); then echo 'NON_GO_CODE: use the affected language/harness checks; check Go consumers too'; fi
+if ((ci)); then echo 'CI_SCRIPTS: run applicable syntax and tool/script regressions'; fi
+if ((wide)); then echo 'WIDE: shared build/contract input changed; full module regression on the final tree'; fi
+if ((runtime)); then echo 'RUNTIME: select groups by impact; honor RUNTIME_FALLBACK below'; fi
+if ((migration)); then echo 'MIGRATION: schema/migration -> L3 (reliability.md §1)'; fi
+if ((provider)); then echo 'PROVIDER_WIRE -> prompt-tools-cache.md'; fi
+if ((context)); then echo 'CONTEXT_CACHE -> context-cognitive.md, prompt-tools-cache.md'; fi
+if ((cognitive)); then echo 'COGNITIVE -> context-cognitive.md (L3)'; fi
+if ((tools)); then echo 'TOOLS_TRUST -> prompt-tools-cache.md; test schema, permissions and ordering'; fi
+if ((test)); then echo 'TEST_CHANGE: inspect changed assertions and fixtures'; fi
+flag() { if grep -Eq "$2" "$tmp/go-content"; then printf '%s\n' "$1"; fi; }
+flag 'CONCURRENCY: inspect -race scope (L3)' '(^|[^[:alnum:]_])go[[:space:]]|sync[./"]|atomic[./"]|<-|make\(chan'
+flag 'PERSISTENCE: transaction/close-reopen tests (L3)' 'database/sql|[.]ExecContext\(|[.]QueryContext\(|BeginTx\(|(^|[^[:alnum:]_])COMMIT([^[:alnum:]_]|$)'
+flag 'PROCESS: exit/timeout/orphan cleanup tests (L3)' 'os/exec|exec[.]Command|syscall[.](Kill|Setpgid|SIGKILL)|Setpgid|Process[.]Kill'
+flag 'PLATFORM: build constraints -> native or compile-only (reliability.md §6)' '^//(go:build|[[:space:]]*\+build)[[:space:]]'
+flag 'PERMISSIONS: verify authorization/trust boundaries (L3)' '[Pp]ermission|[Aa]uthoriz|[Rr]evok|[Ff]ence|[Tt]rusted|[Cc]onfinement|[Ss]andbox'
+flag 'PROVIDER_WIRE: verify provider/wire contracts if changed' '([Pp]rovider(Request|Response|Client)|[Tt]oolSpecsDigest|[Ff]akeProvider|/provider/|[Pp]romptCache)'
+
+printf '== RUNTIME GROUPS\n'
+if [[ -s "$tmp/runtime" ]]; then
+  if [[ -e "$tmp/shared" ]]; then echo 'SHARED_TEST_HELPER: TestMain changed; RUNTIME_FALLBACK: run the package (probe first)'; fi
+  files=()
+  while IFS= read -r -d '' f; do files+=("$f"); done < "$tmp/runtime"
+  "$here/runtime-group.sh" --suggest "${files[@]}"
+else
+  echo '(none from changed runtime paths)'
 fi
+if ((incomplete)); then exit 1; fi

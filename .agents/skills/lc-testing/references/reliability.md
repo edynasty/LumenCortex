@@ -42,6 +42,7 @@ Fault injection: use the package's existing seams (cancelled `context`, failing 
 | MCP server crash/hang | `runtime/mcp_lifecycle_test.go` (test binary as MCP server, `LCX_TEST_MCP_MODE=crash|hang`) |
 
 Tests that start processes must kill them in `t.Cleanup` and assert they are gone. Never leave a child running after the test binary exits; after a `TIMEOUT`, check for leftover processes started by the test (`pgrep -f <test binary name>`) and report them.
+- **Core candidate blockers (not confirmed production faults):** LT-G1 and LT-G4 are P1 test gaps. Before final candidate acceptance, add deterministic coverage of TERM-ignoring child reaping and assert that `Start` is not called after pre-cancellation. Test the guards directly; absence of a marker after a signal is not sufficient.
 
 ## 4. Worktrees and repository services
 

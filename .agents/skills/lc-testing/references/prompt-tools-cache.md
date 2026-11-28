@@ -34,7 +34,7 @@ Known gap (EVO-07, `OPUS_CORE_EVOLUTION_MASTER_PLAN.md` §4.1): no test pins the
 | Argument validation | invalid args return a tool error the model can read; nothing executes | `internal/toolset/*_test.go` per tool |
 | Permission boundary | withheld tools are absent from the request and refused if called anyway | `internal/agent/stepspecs_test.go` `TestStepToolsReportsWithheldTools`, `TestStepToolsDelegationGrantAndDenylist`; `runtime/agents_test.go` `TestAgentCeilingsCapTheGrant` |
 | Serialization and digest | the envelope digest changes iff a model-visible field changes | `internal/agent/envelope_test.go` `TestToolSpecsDigestFollowsWhatTheModelSees`, `TestEnvelopeDescribesTheRequestThatWasSent` |
-| Order stability | same toolset → byte-identical `tools` array across steps and runs (dedupe then sort, `internal/agent/stepspecs.go`). No dedicated test exists: when order logic changes, add one that builds the array twice from differently ordered inputs and compares bytes | indirectly `TestToolCatalogsMatchAFullPolicyRun` |
+| Order stability | **LT-G3 (P2, Core follow-up):** in Prompt/Tools/Cache acceptance, compare the ordered provider-visible `tools` bytes and digest across equivalent requests. Do not sort observed output before asserting. `StepTools` sorts; that is not proof of `StepSpecs` order | `TestToolCatalogsMatchAFullPolicyRun` is indirect, not a closure test |
 | Catalog agreement | report, run, `ToolSchemaCost` and capability registry agree | `runtime/prompt_test.go` `TestToolCatalogsMatchAFullPolicyRun`; `runtime/mcp_lifecycle_test.go` `TestToolSchemaCost` |
 | Provider compatibility | the same tool definitions encode for each adapter | `provider/anthropic/wire_test.go`, `provider/openai/*_test.go` |
 | Causality | every tool result answers a tool call in the same request; unpaired results are dropped, never sent alone | `internal/window/window_test.go` `TestGroupsUnpaired` |
@@ -60,7 +60,7 @@ Offline prefix regression (the default method):
 
 Candidate anchors *(candidate `7c032ae`)*: `internal/agent/receipt_notes_test.go` `TestReceiptNotesProjectionUsesTypedHistory`, `TestReceiptsMatchNotesAndFailClosed`, `TestReceiptNotesProjectionRequiresCompleteFullTaskContext`; `internal/agent/receipt_notes_fable_*_test.go`; `internal/agent/cache_fallback_test.go` `TestStage2CacheFallback*`; `provider/anthropic/cache_test.go` `TestStage2CachePolicy*`, `TestStage2CacheDisabledBodyIsByteIdentical`; `internal/agent/cache_accounting_test.go`; reproduction and acceptance matrix in `docs/reports/r5-cache/CACHE_REGRESSION_TESTS.md`. On `main` these files do not exist; the ADR-0024 Context Space suite (`context-cognitive.md`) is the in-repo coverage.
 
-The 103-request frozen replay needs data outside the repository (workspace `bench/evidence/…`, a tokenizer file) and an `-overlay` test (EVO-03): when that data is absent it is `NOT_RUN(evidence-missing)`, never PASS. Never claim a cache-hit rate from offline tests: they prove byte prefixes, not provider cache reads.
+For the historical 103-request replay or a successor, use the task-supplied trace, tokenizer and replay overlay, recording input hashes. No particular workspace path is required. Missing inputs are `NOT_RUN(evidence-missing)`, never PASS. Offline tests prove byte prefixes, not provider cache reads.
 
 ## 5. Report
 
