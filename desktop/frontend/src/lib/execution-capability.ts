@@ -15,7 +15,8 @@ function read(): Promise<boolean> {
   // that, too, is "off" rather than an error thrown into the render that asked.
   pending ??= Promise.resolve()
     .then(() => bridge.evalConfig())
-    .then((config) => config.enabled === true, () => false)
+    // A host that answers nothing has said nothing it can run on: "off", like any other failed read.
+    .then((config) => config?.enabled === true, () => false)
     .then((enabled) => {
       answer = enabled;
       return enabled;
