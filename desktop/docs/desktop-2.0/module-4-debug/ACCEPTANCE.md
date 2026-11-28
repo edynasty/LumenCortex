@@ -136,7 +136,7 @@
 
 ## 4. D4-2c 调试控制台与求值、"Agent"小节
 
-状态：**IMPLEMENTATION_COMPLETE（D4-2c）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW_PENDING**。
+状态：**IMPLEMENTATION_COMPLETE（D4-2c）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW: PASSED WITH FIXES（待拣选 `D42c-IR-F01`–`F03`）**。
 
 ### 4.1 设计要求的验收（DESIGN §3.15 中与本切片相关的部分）
 
@@ -168,4 +168,4 @@
 
 ### 4.4 独立审核
 
-未进行。
+**PASSED WITH FIXES**（`D42cReview`，2026-11-28，[reviews/d4-2c/REVIEW.md](../reviews/d4-2c/REVIEW.md)）：`D42c-IR-F01`（P2，"运行代码"求值的答复在换了会话 / 帧之后落地，重读了别的会话或把选中帧拉回）、`D42c-IR-F02`（P3，从 Agents 按 `⇧⌘Y` 打开再关闭后键盘落到 `<body>`）、`D42c-IR-F03`（P3，图版用例不等焦点就打字）已在 `review/desktop-2.0-d4-2c` 修复（`7e5de9d`、`0f04d87`、`c7fd20e`）并有红 / 绿，待实现者拣选；`O01`–`O08` 不阻塞。打包应用、真实 `lldb-dap`、`⇧⌘Y` 与"服务"快捷键的先后、VoiceOver 未在审核中运行。

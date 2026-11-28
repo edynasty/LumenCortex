@@ -424,6 +424,27 @@ D4-2b（`4cbce3e`，父 `af7ed91`）：**PASSED WITH FIXES**，审核者 `D42bRe
 | D42b-IR-O03 | 记录：Agent 控制的会话在编辑器里没有当前行（D4-2a 起不读其调用栈）；随 D4-2c §3.13 确认 |
 | D42b-IR-O04 | 记录：夹具 `app.go` 无文本，"选中帧用选中色"未在浏览器里看到 |
 
+#### D4-2c（2026-11-28）
+
+D4-2c（`ac43306..2d87b36`：`886e5ca`、`75ca4cf`、`2d87b36`）：**PASSED WITH FIXES**，审核者 `D42cReview`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 D4-2c 实现），报告 [reviews/d4-2c/REVIEW.md](reviews/d4-2c/REVIEW.md)。工作树 `wt/desktop-2.0-review-d4-2c`，分支 `review/desktop-2.0-d4-2c`，起始 `2d87b36`。终点 `tsc` 通过、Vitest 153 文件 / 1151 项通过、Playwright 必跑四份 52 通过、全量 245 通过；D4-2c 无 Go 改动；没有运行打包应用、真实 `lldb-dap` 与 VoiceOver。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 `review/desktop-2.0-d4-2c`） | 状态 |
+|---|---|---|---|---|---|
+| D42c-IR-F01 | P2 | "运行代码"求值的答复回来前换了会话或换了帧：发问那次渲染的 `openFrame` 用此刻会话的控制读旧会话的帧号并写进新会话的视图，或把选中帧拉回发问的那一帧；`stale` 答复会重读此刻显示的另一个会话 | `D42cReview` | `7e5de9d`（`useDebugConsole` 以引用取此刻的会话与检视，只在同一会话、同一停顿时重读此刻选中的帧；`stale` 只重读所问会话） | FIXED（红 / 绿：`useDebugConsole.test.ts` 3 项） |
+| D42c-IR-F02 | P3 | 从 Agents 按 `⇧⌘Y` 打开 IDE 的面板后再关闭：焦点被还给 Agents 里已 `inert` 的元素，键盘落到 `<body>` | `D42cReview` | `0f04d87`（`usePanelDock` 跨工作区打开时，在目标工作区到前台后的布局副作用里记下焦点） | FIXED（红 / 绿：`usePanelDock.test.ts`、`run-debug.spec.ts`） |
+| D42c-IR-F03 | P3（测试） | 控制台图版用例在 `⇧⌘Y` 后不等焦点就打字，偶发失败（13 次 1 次） | `D42cReview` | `c7fd20e`（打字前等输入框获得焦点） | FIXED（红 / 绿：延迟动画帧的临时用例） |
+
+| ID | 处置 |
+|---|---|
+| D42c-IR-O01 | 记录（P3）：滚动跟随的 `atEnd` 不分会话，换会话后可能不在末尾 |
+| D42c-IR-O02 | 记录（P3）：历史与"运行代码"开关不随 16 个会话的上限淘汰 |
+| D42c-IR-O03 | 记录（P3）：窗口级"一次一个"，另一会话在等时 `Enter` 无提示 |
+| D42c-IR-O04 | 与设计一致：中文输入超过 1024 字节时 Core 以 `denied` 拒绝 |
+| D42c-IR-O05 | 记录：IntelliJ 路径的 `debug.stopped` 没有原因，控制台写空；`lost` 原因为 Core 英文原文 |
+| D42c-IR-O06 | 记录（P3）：面板 Tab 行无方向键与游走 `tabIndex`，随 VoiceOver 验收 |
+| D42c-IR-O07 | 文档措辞：交互规范 §7.3 把 `⇧⌘Y` 写在"IDE 在前时"，实现对 Agents 的终端也生效（与 DESIGN §3.12 一致） |
+| D42c-IR-O08 | 读代码：IDE 首次由 `⇧⌘Y` 带到前台、配置尚在读取时，控制台没有可聚焦的输入，配置到达后不补聚焦 |
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。
