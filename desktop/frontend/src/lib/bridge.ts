@@ -1,6 +1,7 @@
 import type { ContextGraphView, ExecutionResource } from "./context-evidence-types";
 import type { HubCommand, HubCommandOutcome, HubEventNotice, HubTaskSpec, HubView, WorkerMessage, WorkerMessagePage } from "./hub-types";
-import type { ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
+import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
+import { debugDiscovery, noteProjectOpened, setDebugDiscovery } from "./debug-discovery";
 import type { EvalKernel, EvalKernelInput, EvalKernelInspection, EvalKernelResult, EvalKernelInterruptOutcome, ProcessInfo } from "./eval-kernel-types";
 import type { WriteLease, WriteLeaseRequest, EditSnapshot } from "./editing-types";
 import type {
@@ -105,6 +106,8 @@ export type AppAPI = {
   ExecutionResources(sessionId: string): Promise<ExecutionResource[]>;
   GetAgentDebugSnapshot(sessionId: string): Promise<AgentDebugSnapshot>;
   ControlAgentDebug(command: AgentDebugCommand): Promise<AgentDebugSnapshot>;
+  SetProgramDebugDiscovery(on: boolean): Promise<void>;
+  GetProgramDebugHost(): Promise<ProgramDebugHost>;
   GetProgramDebugState(id: string): Promise<ProgramDebugState>;
   SetProgramDebugGrant(id: string, grant: ProgramDebugGrant): Promise<void>;
   StartProgramDebug(options: ProgramDebugStart): Promise<ProgramDebugSession>;
@@ -319,6 +322,12 @@ export const bridge = {
   processCensus: (sessionId: string) => api().ProcessCensus(sessionId),
   agentDebugSnapshot: (sessionId: string) => api().GetAgentDebugSnapshot(sessionId),
   controlAgentDebug: (command: AgentDebugCommand) => api().ControlAgentDebug(command),
+  programDebugHost: () => api().GetProgramDebugHost(),
+  /** Settings → Debugging: Go holds the value first, so a view re-reading the host on the change sees it. */
+  setProgramDebugDiscovery: async (on: boolean) => {
+    await api().SetProgramDebugDiscovery(on);
+    setDebugDiscovery(on);
+  },
   programDebugState: (id: string) => api().GetProgramDebugState(id),
   programDebugGrant: (id: string, grant: ProgramDebugGrant) => api().SetProgramDebugGrant(id, grant),
   programDebugStart: (options: ProgramDebugStart) => api().StartProgramDebug(options),
@@ -338,8 +347,21 @@ export const bridge = {
   programDebugInspect: (control: ProgramDebugControl, kind: string, reference: number, start = 0, count = 20) => api().InspectProgramDebug(control, kind, reference, start, count),
   programDebugEvaluate: (control: ProgramDebugControl, frame: number, expression: string, sideEffects: boolean) => api().EvaluateProgramDebug(control, frame, expression, sideEffects),
   state: () => api().GetState(),
-  pickWorkspace: () => api().PickWorkspace(),
-  openWorkspace: (path: string) => api().OpenWorkspace(path),
+  // Core builds a project's debugger when the project opens: Go hears the app's discovery setting
+  // first, and the open is counted for the views that show what it was built with (module-4-debug
+  // DESIGN §3.1).
+  pickWorkspace: async () => {
+    await api().SetProgramDebugDiscovery(debugDiscovery());
+    const state = await api().PickWorkspace();
+    noteProjectOpened();
+    return state;
+  },
+  openWorkspace: async (path: string) => {
+    await api().SetProgramDebugDiscovery(debugDiscovery());
+    const state = await api().OpenWorkspace(path);
+    noteProjectOpened();
+    return state;
+  },
   /** The recent-project paths that are no longer a directory on this Mac. */
   missingDirectories: (paths: string[]) => api().MissingDirectories(paths),
   listSessions: (limit = 100, offset = 0) => api().ListSessions(limit, offset),

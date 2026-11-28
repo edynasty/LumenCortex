@@ -11,6 +11,20 @@ export type ProgramDebugAdapter = {
   preset?: boolean;
 };
 
+/**
+ * The debugger configuration of this Mac and of the open project (module-4-debug DESIGN §3.1). Core
+ * builds a project's debugger when the project opens, so `discover` (the setting now) can disagree
+ * with `source` (what the open project was opened with) until the project is opened again.
+ */
+export type ProgramDebugHost = {
+  /** LCX_DEBUG_CONFIG decides; the app's setting does not. */
+  environment: boolean;
+  discover: boolean;
+  /** "" = the open project has no debugger. */
+  source: "" | "environment" | "setting";
+  adapters: ProgramDebugAdapter[];
+};
+
 export type ProgramDebugSession = {
   id: string; sessionId: string; runId?: string; adapterId: string;
   state: string; owner: string; epoch: number; threadId?: number; stopEpoch?: number; stopReason?: string;

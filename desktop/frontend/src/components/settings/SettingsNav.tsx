@@ -27,6 +27,7 @@ const NAV: { label?: LabelKey; items: NavItem[] }[] = [
       { pane: "mcp", icon: "mcp", label: "settingsMcp" },
       { pane: "skills", icon: "skill", label: "settingsSkills" },
       { pane: "plugins", icon: "plugin", label: "settingsPlugins" },
+      { pane: "debug", icon: "debug", label: "settingsDebug" },
     ],
   },
   {

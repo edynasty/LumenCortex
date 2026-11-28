@@ -7,13 +7,14 @@
  * section); the container is plain layout.
  */
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "../primitives/Icon";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { baseName, editorPath, parseDiffKey } from "../../workbench/ide/resources";
 import { activeEditor } from "../../workbench/store/ide-reducer";
 import type { IdeState, IdeView } from "../../workbench/store/types";
+import type { Session } from "../../types";
 import type { IdeController } from "../../app/hooks/useIdeController";
 import { checkoutName } from "./checkout-endpoint";
+import { DebugView, type DebugLinks } from "./debug/DebugView";
 import { ExplorerView } from "./ExplorerView";
 import { ScmView } from "./ScmView";
 import { SearchView } from "./SearchView";
@@ -23,6 +24,9 @@ type Props = {
   workspace: string;
   state: IdeState;
   ide: IdeController;
+  /** The project's conversations: Run and Debug names and resolves its host conversation from them. */
+  sessions: readonly Session[];
+  debugLinks: DebugLinks;
   /** The IDE is in front and its side bar is showing. */
   shown: boolean;
   labels: AppCopy;
@@ -30,7 +34,7 @@ type Props = {
 
 const NO_REQUESTS: Record<IdeView, number> = { explorer: 0, search: 0, scm: 0, debug: 0 };
 
-export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
+export function IdeSideBar({ workspace, state, ide, sessions, debugLinks, shown, labels }: Props) {
   const { view } = state;
   const [seen, setSeen] = useState<ReadonlySet<IdeView>>(() => new Set([view]));
   if (!seen.has(view)) setSeen(new Set([...seen, view]));
@@ -99,14 +103,16 @@ export function IdeSideBar({ workspace, state, ide, shown, labels }: Props) {
         />
       ))}
       {pane("debug", (
-        <section className="ide-view" aria-label={labels.ideDebug}>
-          <div className="ide-view-head"><h2>{labels.ideDebug}</h2></div>
-          <div className="ide-blocked" role="note">
-            <Icon name="debug" size={20} className="ide-blocked-glyph" />
-            <h3>{labels.ideDebugUnavailable}</h3>
-            <p>{labels.ideDebugUnavailableBody}</p>
-          </div>
-        </section>
+        <DebugView
+          workspace={workspace}
+          checkout={ide.checkout}
+          chatActive={state.chat.active}
+          sessions={sessions}
+          visible={shown && view === "debug"}
+          links={debugLinks}
+          labels={labels}
+          onOpenFile={(path, line) => ide.openFile(path, true, line)}
+        />
       ))}
     </div>
   );

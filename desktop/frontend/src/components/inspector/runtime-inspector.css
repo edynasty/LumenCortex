@@ -27,3 +27,8 @@
 .ri-evidence dl { font-size: var(--text-2xs); overflow-wrap: anywhere; }
 .ri-evidence dt { color: var(--fg-2); }
 .ri-evidence dd { margin: 0; font-family: var(--font-mono); }
+/* A selectable row and a value block, shared by the editing, kernel and resource panels. */
+.pd-row { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; text-align: left; border: 0; background: transparent; color: var(--fg); padding: var(--sp-2); border-radius: var(--r-xs); cursor: pointer; overflow-wrap: anywhere; font-size: var(--text-xs); }
+.pd-row:hover { background: var(--state-hover); }
+.pd-row[aria-pressed=true] { background: var(--state-selected); }
+.pd-value { max-height: 200px; overflow: auto; padding: var(--sp-3); background: var(--surface-sunken); }

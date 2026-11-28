@@ -147,6 +147,17 @@ export function useWorkspaceCommands(input: Input) {
     if (route.kind === "sessions") input.onSetRoute({ ...route, folder });
   };
 
+  // A thread chosen while the IDE is in front opens in its Agent panel (module-3-ide/DESIGN.md §3.4); in
+  // Agents, as a tab.
+  const openThread = (sessionId: string) => {
+    if (workbench.getState().mode !== "ide") {
+      input.onSetRoute({ kind: "thread", sessionId });
+      return;
+    }
+    input.shell.current?.revealInspector();
+    workbench.dispatch({ type: "chatOpen", sessionId });
+  };
+
   const darkNow = typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";
   // An entry is found by its title in either language (module-1-shell DESIGN §8.2), so the title is a
   // function of the copy, not the string the interface shows.
@@ -454,5 +465,5 @@ export function useWorkspaceCommands(input: Input) {
   useEffect(() => onMenuCommand((command) => runRef.current(menuCommandId(command))), []);
   useEffect(() => { void installNativeMenu(input.locale); }, [input.locale]);
 
-  return { run, navigate, openSessionsFolder, openSettings, closeSettings, paletteActions, recovery };
+  return { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, paletteActions, recovery };
 }

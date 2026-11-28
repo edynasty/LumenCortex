@@ -1,0 +1,60 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import { setDebugDiscovery } from "../../lib/debug-discovery";
+import { DebugPane } from "./DebugPane";
+
+const mocks = vi.hoisted(() => ({ host: vi.fn(), set: vi.fn() }));
+vi.mock("../../lib/bridge", () => ({ bridge: { programDebugHost: mocks.host, setProgramDebugDiscovery: mocks.set } }));
+
+const labels = copy.en;
+const where = { globalPath: "", workspace: "/repo" };
+
+beforeEach(() => {
+  localStorage.clear();
+  mocks.host.mockReset();
+  mocks.set.mockReset();
+});
+
+describe("Settings → Debugging", () => {
+  // DESIGN §3.1: Core builds the debugger when the project opens, so a switch the open project was not
+  // opened with says it applies after a reopen and offers one.
+  it("says a changed switch applies after the project reopens, and reopens it", async () => {
+    setDebugDiscovery(true);
+    mocks.host.mockResolvedValue({ environment: false, discover: true, source: "", adapters: [] });
+    const reopen = vi.fn();
+    render(<DebugPane labels={labels} where={where} onReopenProject={reopen} onError={() => {}} />);
+    expect(await screen.findByText(labels.rdReopenBody)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: labels.rdReopen }));
+    expect(reopen).toHaveBeenCalled();
+  });
+
+  it("lists the open project's debuggers with Core's reason for the unavailable ones", async () => {
+    setDebugDiscovery(true);
+    mocks.host.mockResolvedValue({
+      environment: false, discover: true, source: "setting",
+      adapters: [{ id: "lldb", language: "c", available: true, version: "19" }, { id: "delve", language: "go", available: false, reason: "dlv not on PATH" }],
+    });
+    render(<DebugPane labels={labels} where={where} onError={() => {}} />);
+    expect(await screen.findByText("dlv not on PATH")).toBeInTheDocument();
+    expect(screen.getByText(`${labels.settingsDebugAvailable} 19`)).toBeInTheDocument();
+    expect(screen.queryByText(labels.rdReopenBody)).toBeNull();
+  });
+
+  it("hands the switch to Go, and leaves it alone when LCX_DEBUG_CONFIG decides", async () => {
+    mocks.host.mockResolvedValue({ environment: false, discover: false, source: "", adapters: [] });
+    mocks.set.mockResolvedValue(undefined);
+    const { unmount } = render(<DebugPane labels={labels} where={where} onError={() => {}} />);
+    const toggle = await screen.findByRole("switch", { name: labels.settingsDebugDiscover });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await userEvent.click(toggle);
+    expect(mocks.set).toHaveBeenCalledWith(true);
+    unmount();
+
+    mocks.host.mockResolvedValue({ environment: true, discover: false, source: "environment", adapters: [] });
+    render(<DebugPane labels={labels} where={where} onError={() => {}} />);
+    expect(await screen.findByText(labels.settingsDebugEnvironment)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: labels.settingsDebugDiscover })).toBeDisabled();
+  });
+});

@@ -6,10 +6,12 @@
 import {
   Archive,
   ArrowDown,
+  ArrowDownToDot,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  ArrowUpFromDot,
   AtSign,
   BadgeCheck,
   Bookmark,
@@ -95,6 +97,7 @@ import {
   Plug,
   Plus,
   Puzzle,
+  RedoDot,
   RefreshCw,
   RotateCcw,
   Search,
@@ -114,6 +117,7 @@ import {
   type LucideIcon,
   Undo2,
   User,
+  Unplug,
   Users,
   Workflow,
   Wrench,
@@ -229,6 +233,12 @@ export const Icons = {
   paused: Pause,
   /** Advance a paused run (or program) by one unit and stop again. */
   step: StepForward,
+  /** A program's step over, into and out of the current line (Run and Debug). */
+  stepOver: RedoDot,
+  stepInto: ArrowDownToDot,
+  stepOut: ArrowUpFromDot,
+  /** A debug session whose adapter went away (lost). */
+  disconnected: Unplug,
   /** A debug session stopped where it needs the person (Focus Pulse). */
   breakpoint: Bug,
   checkmark: Check,

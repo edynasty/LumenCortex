@@ -22,7 +22,7 @@ import { useSettingsReveal } from "./useSettingsReveal";
 import { takeSettingsReveal, useSettingsRevealRequest } from "./settings-reveal-request";
 
 export type SettingsPane =
-  | "general" | "models" | "agents" | "permissions" | "mcp" | "skills" | "plugins" | "workspace" | "shortcuts" | "about";
+  | "general" | "models" | "agents" | "permissions" | "mcp" | "skills" | "plugins" | "debug" | "workspace" | "shortcuts" | "about";
 
 export type SettingsViewProps = {
   host: "sheet" | "tab";
@@ -50,6 +50,8 @@ export type SettingsViewProps = {
   onError: (message: string) => void;
   /** Runs a plugin's entry: the import dialog on its source. */
   onOpenImport: (sourceId: string) => void;
+  /** Opens the project again: a debugger setting counts from the next open. None without a project. */
+  onReopenProject?: () => void;
 };
 
 export function SettingsView(props: SettingsViewProps) {

@@ -102,6 +102,8 @@ type Props = WorkspacePagesInput & {
   onAskAgent: () => boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
+  /** Creates the conversation program debugging hangs under (module-4-debug DESIGN §3.2); its id. */
+  onCreateDebugConversation: () => Promise<string>;
   // onRenameSession, onPinSession, onArchiveSession, onUpdateSessions and onNotice: WorkspacePagesInput.
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
@@ -135,7 +137,7 @@ export function WorkspaceView(props: Props) {
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
-  const { navigate, openSessionsFolder, openSettings, closeSettings, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
+  const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide });
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);
@@ -146,16 +148,6 @@ export function WorkspaceView(props: Props) {
     go();
   };
   const openProviders = () => openSettings("models");
-  // A thread chosen while the IDE is in front opens in its Agent panel (module-3-ide/DESIGN.md §3.4); in
-  // Agents, as a tab.
-  const openThread = (sessionId: string) => {
-    if (workbench.getState().mode !== "ide") {
-      props.onSetRoute({ kind: "thread", sessionId });
-      return;
-    }
-    shell.current?.revealInspector();
-    workbench.dispatch({ type: "chatOpen", sessionId });
-  };
 
   const overlays = (
     <WorkspaceLayers
@@ -186,6 +178,7 @@ export function WorkspaceView(props: Props) {
       onSettingsChange={props.onSettingsChange}
       onCloseSettings={closeSettings}
       onOpenSettings={openSettings}
+      onReopenProject={() => props.onOpenWorkspace(workspace)}
       onLocaleChange={props.onLocaleChange}
       onThemePreferenceChange={props.onThemePreferenceChange}
       onTrust={props.onTrustWorkspace}
@@ -223,6 +216,7 @@ export function WorkspaceView(props: Props) {
     <WorkspaceChrome
       shell={shell}
       ide={ide}
+      debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation }}
       pageSidebar={page.sidebar}
       route={route}
       current={current}

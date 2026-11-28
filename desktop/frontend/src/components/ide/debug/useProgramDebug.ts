@@ -1,0 +1,207 @@
+/*
+ * The host conversation's program debugging (module-4-debug DESIGN §3.3–§3.8): Core's grant and debug
+ * sessions, read when the host changes, after every action and — coalesced — on the host's `debug.*`
+ * events, never polled. Actions go one at a time. Every advancing command waits briefly for the stop
+ * Core reports (ControlAndWait); a longer wait would hold Core's per-session lock and block Pause.
+ */
+import { useEffect, useRef, useState } from "react";
+import { bridge, onRuntimeEvent } from "../../../lib/bridge";
+import type { AppCopy } from "../../../lib/i18n/app-copy";
+import { checkoutBreakpoints, enabledLines, useBreakpoints } from "../../../lib/program-breakpoints";
+import type { ProgramDebugControl, ProgramDebugGrant, ProgramDebugSession, ProgramDebugState, ProgramDebugStop, ProgramDebugStopInfo } from "../../../lib/program-debug-types";
+import { cleanupText, coreErrorText, errorMessage } from "./debug-copy";
+import { isGone } from "./debug-model";
+
+/** Seconds an advancing command waits for its stop (DESIGN §3.5); after that the events take over. */
+const ADVANCE_WAIT = 2;
+const PAUSE_WAIT = 5;
+const EVENT_COALESCE_MS = 100;
+
+/** One breakpoint as the adapter answered it, against the line asked for. */
+export type BreakpointAnswer = { asked: number; line: number; verified: boolean; message?: string };
+/** Per checkout-relative path: the adapter's answers, or the error that sending the file met. */
+export type Verification = Record<string, BreakpointAnswer[] | { error: string }>;
+export type DebugNotice = { tone: "info" | "error"; text: string };
+export type DebugCommand = "continue" | "pause" | "step_over" | "step_into" | "step_out";
+export type LaunchRequest = { adapterId: string; program: string; args: string[] };
+const NO_SESSIONS: ProgramDebugSession[] = [];
+
+function chooseSession(current: string, sessions: readonly ProgramDebugSession[]): string {
+  if (sessions.some((session) => session.id === current)) return current;
+  return (sessions.find((session) => !isGone(session)) ?? sessions[0])?.id ?? "";
+}
+
+function answers(asked: number[], result: { breakpoints: { line: number; verified: boolean; message?: string }[] }): BreakpointAnswer[] {
+  return asked.map((line, index) => {
+    const answer = result.breakpoints[index];
+    return answer
+      ? { asked: line, line: answer.line || line, verified: answer.verified, ...(answer.message ? { message: answer.message } : {}) }
+      : { asked: line, line, verified: false };
+  });
+}
+
+export function useProgramDebug({ host, root, labels }: { host: string; root: string; labels: AppCopy }) {
+  const [state, setState] = useState<ProgramDebugState>();
+  const [loadError, setLoadError] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<DebugNotice | null>(null);
+  const [stops, setStops] = useState<Record<string, ProgramDebugStopInfo>>({});
+  const [exits, setExits] = useState<Record<string, number>>({});
+  const [verification, setVerification] = useState<Record<string, Verification>>({});
+  // The program each session this window launched runs: Core's snapshot names only the adapter.
+  const [programs, setPrograms] = useState<Record<string, string>>({});
+  const [nonce, setNonce] = useState(0);
+  const generation = useRef(0);
+  const working = useRef(false);
+  // What each session this window launched was last given, per file ("4,9"): the sessions whose
+  // breakpoints follow the saved ones. An Agent's session keeps the Agent's.
+  const sent = useRef<Record<string, Record<string, string>>>({});
+  const saved = useBreakpoints(root);
+
+  useEffect(() => {
+    generation.current++;
+    setState(undefined);
+    setLoadError("");
+    setSelectedId("");
+    setNotice(null);
+  }, [host]);
+
+  useEffect(() => {
+    if (!host) return;
+    let disposed = false;
+    bridge.programDebugState(host).then(
+      (next) => {
+        if (disposed) return;
+        setState(next);
+        setLoadError("");
+        setSelectedId((current) => chooseSession(current, next.sessions ?? []));
+      },
+      (cause) => { if (!disposed) setLoadError(errorMessage(cause)); },
+    );
+    return () => { disposed = true; };
+  }, [host, nonce]);
+
+  useEffect(() => {
+    if (!host) return;
+    let timer = 0;
+    const off = onRuntimeEvent((event) => {
+      if (event.sessionId !== host || !event.type.startsWith("debug.")) return;
+      const debugId = typeof event.data?.debugId === "string" ? event.data.debugId : "";
+      const exitCode = event.data?.exitCode;
+      if (event.type === "debug.exited" && debugId && typeof exitCode === "number") setExits((current) => ({ ...current, [debugId]: exitCode }));
+      if (!timer) timer = window.setTimeout(() => { timer = 0; setNonce((value) => value + 1); }, EVENT_COALESCE_MS);
+    });
+    return () => { off(); window.clearTimeout(timer); };
+  }, [host]);
+
+  const sessions = state?.sessions ?? NO_SESSIONS;
+  const selected = sessions.find((session) => session.id === selectedId);
+
+  // A change to the saved breakpoints reaches every live session this window launched, file by file.
+  useEffect(() => {
+    for (const session of sessions) {
+      const last = sent.current[session.id];
+      if (!last || session.owner !== "human" || isGone(session)) continue;
+      for (const path of new Set([...Object.keys(saved), ...Object.keys(last)])) {
+        const lines = enabledLines(saved[path]);
+        const key = lines.join(",");
+        if ((last[path] ?? "") === key) continue;
+        last[path] = key;
+        const control = { sessionId: host, debugId: session.id, epoch: session.epoch };
+        bridge.programDebugBreakpoints(control, path, lines.map((line) => ({ line }))).then(
+          (result) => setVerification((current) => ({ ...current, [session.id]: { ...current[session.id], [path]: answers(lines, result) } })),
+          (cause) => setVerification((current) => ({ ...current, [session.id]: { ...current[session.id], [path]: { error: coreErrorText(cause, labels) } } })),
+        );
+      }
+    }
+  }, [saved, sessions, host, labels]);
+
+  const act = async (run: () => Promise<void>) => {
+    if (working.current || !host) return;
+    working.current = true;
+    const at = generation.current;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await run();
+    } catch (cause) {
+      if (at === generation.current) setNotice({ tone: "error", text: coreErrorText(cause, labels) });
+    } finally {
+      working.current = false;
+      setBusy(false);
+      if (at === generation.current) setNonce((value) => value + 1);
+    }
+  };
+
+  const record = (result: ProgramDebugStop) => {
+    setSelectedId(result.session.id);
+    if (result.stop.reason !== "timeout" && result.stop.reason !== "pending") {
+      setStops((current) => ({ ...current, [result.session.id]: result.stop }));
+    }
+  };
+
+  const control = (session: ProgramDebugSession): ProgramDebugControl => ({ sessionId: host, debugId: session.id, epoch: session.epoch });
+
+  return {
+    state,
+    loadError,
+    sessions,
+    selected,
+    select: setSelectedId,
+    busy,
+    notice,
+    dismissNotice: () => setNotice(null),
+    /** The StopInfo of the selected session's current stop, when a wait observed it. */
+    stop: selected && stops[selected.id]?.stopEpoch === selected.stopEpoch ? stops[selected.id] : undefined,
+    exitCode: selected ? exits[selected.id] : undefined,
+    verification: selected ? verification[selected.id] : undefined,
+    programs,
+    reload: () => setNonce((value) => value + 1),
+    grant: (next: ProgramDebugGrant) => act(() => bridge.programDebugGrant(host, next)),
+    /** Start, send the saved breakpoints file by file (a failing file does not stop the launch), configure. */
+    launch: (request: LaunchRequest) => act(async () => {
+      const snapshot = await bridge.programDebugStart({ sessionId: host, ...request, prepareForAttach: false });
+      setSelectedId(snapshot.id);
+      setPrograms((current) => ({ ...current, [snapshot.id]: request.program }));
+      const target = { sessionId: host, debugId: snapshot.id, epoch: snapshot.epoch };
+      const given: Record<string, string> = {};
+      const results: Verification = {};
+      for (const [path, points] of Object.entries(checkoutBreakpoints(root))) {
+        const lines = enabledLines(points);
+        if (!lines.length) continue;
+        given[path] = lines.join(",");
+        try {
+          results[path] = answers(lines, await bridge.programDebugBreakpoints(target, path, lines.map((line) => ({ line }))));
+        } catch (cause) {
+          results[path] = { error: coreErrorText(cause, labels) };
+        }
+      }
+      sent.current[snapshot.id] = given;
+      setVerification((current) => ({ ...current, [snapshot.id]: results }));
+      record(await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false));
+    }),
+    command: (action: DebugCommand) => {
+      const session = selected;
+      if (!session) return Promise.resolve();
+      const wait = action === "pause" ? PAUSE_WAIT : ADVANCE_WAIT;
+      return act(async () => record(await bridge.programDebugControlWait({ ...control(session), action, threadId: session.threadId }, wait, false, false)));
+    },
+    /** "human" takes control from the Agent; "agent" hands it back (Core Transfer, AC-D-08). */
+    transfer: (owner: "human" | "agent") => {
+      const session = selected;
+      if (!session) return Promise.resolve();
+      return act(async () => { await bridge.programDebugTakeover(control(session), owner); });
+    },
+    stopSession: (terminate: boolean) => {
+      const session = selected;
+      if (!session) return Promise.resolve();
+      return act(async () => {
+        const result = await bridge.programDebugStop(control(session), terminate);
+        setNotice({ tone: "info", text: cleanupText(result.cleanup, labels) });
+      });
+    },
+  };
+}
+
+export type ProgramDebug = ReturnType<typeof useProgramDebug>;

@@ -15,6 +15,7 @@ import { closeSessionTabs, useWorkbenchRoute } from "./app/hooks/useWorkbenchRou
 import { useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
 import { modelOptions } from "./app/model-selection";
 import { useComposerPreferences } from "./app/hooks/useComposerPreferences";
+import { createDebugConversation } from "./app/hooks/debug-conversation";
 import { buildSidebarGroups } from "./app/presentation-model";
 import { bridge } from "./lib/bridge";
 import { copy, initialLocale, type Locale } from "./lib/i18n/app-copy";
@@ -309,6 +310,7 @@ export default function App() {
       onAskAgent={askAgent}
       onPickWorkspace={projectSwitch.pickWorkspace}
       onOpenWorkspace={projectSwitch.openWorkspace}
+      onCreateDebugConversation={() => createDebugConversation(t.rdDebugGoal, setState)}
       projectSwitch={projectSwitch.confirm}
       onRenameSession={(sessionId, title) => void updateSessionUI(sessionId, { title })}
       onPinSession={(sessionId, pinned) => void updateSessionUI(sessionId, { pinned })}

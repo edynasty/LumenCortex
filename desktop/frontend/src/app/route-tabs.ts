@@ -5,7 +5,7 @@ import { SESSIONS_FOLDERS } from "../components/sessions/sessions-model";
 import { THREAD_VIEWS, threadRoute, type ThreadView, type WorkspaceRoute } from "./workspace-route";
 
 const PAGE_KEYS = ["sessions", "scm", "context"];
-const PANES: SettingsPane[] = ["general", "models", "agents", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
+const PANES: SettingsPane[] = ["general", "models", "agents", "permissions", "mcp", "skills", "plugins", "debug", "workspace", "shortcuts", "about"];
 
 /**
  * Rail pages that moved into Settings (module-1-shell DESIGN §7.6, RC-DEL-03), with the pane each one

@@ -72,6 +72,8 @@ type Props = {
   onSettingsChange: (settings: SettingsState) => void;
   onCloseSettings: () => void;
   onOpenSettings: (pane: SettingsPane) => void;
+  /** Opens the open project again (Settings → Debugging: the debugger is built when a project opens). */
+  onReopenProject: () => void;
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onTrust: () => void;
@@ -138,6 +140,7 @@ export function WorkspaceLayers(props: Props) {
           onTrust={props.onTrust}
           onConfigChanged={props.onConfigChanged}
           onError={props.onError}
+          onReopenProject={props.onReopenProject}
         />,
         settingsMount(),
       )}

@@ -12,8 +12,8 @@ import type { SettingsPane } from "./SettingsView";
 
 /** Where a value is kept: this Mac's app data, the global configuration shared with the CLI, or the project. */
 export type SettingScope = "local" | "global" | "project";
-/** When a saved value is used (§7.8). No setting needs the app restarted. */
-export type SettingEffect = "now" | "nextRun" | "mcpNextStart";
+/** When a saved value is used (§7.8). No setting needs the app restarted; a debugger setting needs the project opened again. */
+export type SettingEffect = "now" | "nextRun" | "mcpNextStart" | "nextOpen";
 
 type TitleKey = {
   [K in keyof AppCopy]: AppCopy[K] extends string ? K : never;
@@ -85,6 +85,13 @@ const DEFINITIONS: readonly Definition[] = [
   {
     id: "plugins", pane: "plugins", title: "settingsPlugins", scopes: ["global"], effect: "now",
     keywords: ["plugin", "extension", "import", "omp", "oh-my-pi", "activity bar", "rail", "插件", "扩展", "导入", "活动栏"],
+  },
+  {
+    id: "debug.discover", pane: "debug", anchor: "debug.discover", title: "settingsDebugDiscover", scopes: ["local"], effect: "nextOpen",
+    keywords: [
+      "debug", "debugger", "dap", "lldb", "lldb-dap", "delve", "dlv", "debugpy", "js-debug", "breakpoint", "run and debug",
+      "调试", "调试器", "断点", "运行和调试",
+    ],
   },
   {
     id: "workspace", pane: "workspace", title: "settingsTrust", scopes: ["global"], effect: "nextRun",

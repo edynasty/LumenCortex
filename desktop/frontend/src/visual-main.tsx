@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { applyThemePreference, initialThemePreference } from "./lib/theme";
 import { visualApp } from "./visual/app-stub";
+import { pausedDebugging } from "./visual/debug-fixture";
 import { visualEvents } from "./visual/fixture-data";
 import "./app-styles";
 
@@ -31,6 +32,9 @@ localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project")
 const app = visualApp(params.get("project") !== "none", params.get("sessions") !== "none");
 // ?menu=native pretends the macOS menu bar is installed: the webview's own ⌘K ⌘, ⌘N ⌘B stand down.
 if (params.get("menu") === "native") app.SetMenuLocale = async () => true;
+// ?debug=paused: a project opened with debugger discovery and a program paused at a breakpoint
+// (fixture data, visual/debug-fixture.ts); without it the project has no debugger.
+if (params.get("debug") === "paused") pausedDebugging(app);
 // Every call the App makes into Core, by method name, in order (window.__lcxCalls), so a test can see
 // what an action asked of Core, a workspace switch for one (it must ask nothing).
 const calls: string[] = [];

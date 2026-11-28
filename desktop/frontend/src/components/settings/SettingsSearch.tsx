@@ -135,10 +135,11 @@ export function SettingsSearchField({ search, labels, listId, onOpen }: {
   );
 }
 
-const EFFECT_LABEL: Record<SettingEffect, "effectNow" | "effectNextRun" | "effectMcpNextStart"> = {
+const EFFECT_LABEL: Record<SettingEffect, "effectNow" | "effectNextRun" | "effectMcpNextStart" | "effectNextOpen"> = {
   now: "effectNow",
   nextRun: "effectNextRun",
   mcpNextStart: "effectMcpNextStart",
+  nextOpen: "effectNextOpen",
 };
 
 export function SettingsSearchResults({ search, labels, listId, where, paneTitle, paneIcon, onOpen }: {

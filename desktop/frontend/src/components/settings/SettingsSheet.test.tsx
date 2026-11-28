@@ -13,6 +13,11 @@ import { SettingsSheet, type SettingsPane } from "./SettingsSheet";
 vi.mock("../provider/ProviderSettingsPanel", () => ({
   ProviderSettingsPanel: () => <input aria-label="Provider draft" defaultValue="" />,
 }));
+// Settings → Debugging reads the debugger configuration from Go; outside Wails there is none.
+vi.mock("../../lib/bridge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/bridge")>();
+  return { ...actual, bridge: { ...actual.bridge, programDebugHost: async () => ({ environment: false, discover: false, source: "", adapters: [] }) } };
+});
 
 const noop = () => undefined;
 const plugins: PluginCatalogController = {

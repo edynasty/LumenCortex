@@ -4,6 +4,7 @@
  */
 import { useMemo, useState } from "react";
 import { composerModelOptions, effortsOfModel, pickerModelOptions, readRecentModels } from "../../app/model-selection";
+import { DebugPane } from "./DebugPane";
 import { AgentsPage } from "../agents/AgentsPage";
 import { ExtensionsWorkspace } from "../extensions/ExtensionsWorkspace";
 import { ProviderSettingsPanel } from "../provider/ProviderSettingsPanel";
@@ -69,6 +70,15 @@ export function SettingsPaneBody(props: SettingsViewProps) {
       return workspace
         ? <PluginsPane locale={props.locale} labels={labels} controller={props.plugins} onOpenImport={props.onOpenImport} />
         : noProject;
+    case "debug":
+      return (
+        <DebugPane
+          labels={labels}
+          where={{ globalPath: props.config.globalPath, workspace }}
+          onReopenProject={props.onReopenProject}
+          onError={props.onError}
+        />
+      );
     case "workspace":
       return <WorkspacePane labels={labels} workspace={workspace} config={props.config} trusting={props.trusting} onTrust={props.onTrust} />;
     case "shortcuts":
