@@ -81,6 +81,25 @@ test("a saved edit is Core's: back on the view the cell shows it without an Unsa
   await expect(notebook(page)).toContainText("v8");
 });
 
+// DESIGN §15.4 names two keyboard ways out, ⌘[ and the command palette, and says neither saves: the
+// focus stays in the cell. The palette takes the focus into its own field, so the cell blurs - and the
+// blur saves. This is what the view does today, so a later change to the claim has evidence either way.
+test("leaving through the command palette blurs the cell, which saves its text", async ({ page }) => {
+  await openThread(page, { execution: true });
+  await openNotebook(page);
+  const editor = cellEditor(page, 1);
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("\n# left through the palette");
+  await expect(notebook(page).locator(".nb-cell").nth(1)).toContainText("Unsaved");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("Show Conversation");
+  await page.getByRole("option", { name: /Show Conversation/ }).click();
+  await expect(notebook(page)).toHaveCount(0);
+  const writes = await page.evaluate(() => (window as unknown as { __lcxCalls: string[] }).__lcxCalls.filter((call) => call === "UpdateExecutionCell"));
+  expect(writes).toEqual(["UpdateExecutionCell"]);
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`plate: the Notebook view at 1440 (${theme})`, async ({ page }) => {
     // The side bar shows relative times; a fixed clock keeps the plate the same from day to day.
