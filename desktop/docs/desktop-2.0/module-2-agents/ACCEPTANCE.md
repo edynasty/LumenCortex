@@ -307,3 +307,34 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：VoiceOver 读运行组名（"运行 · 时间 · 已结束 · 时长"）与行；真实键盘在列表里 `↑` / `↓` 与窄窗口的 `Esc` 返回；1024 与 768 宽下 Agent 树菜单与详情覆盖；真实鼠标按"暂停""继续"与分段控件后的后退。
 
 **独立审核**：INDEPENDENT_REVIEW_PENDING。
+
+## 11. A2-8 Notebook 视图
+
+### 11.1 设计要求的验收（DESIGN §15.7）
+
+探针 `m2-a8`（8 步）在打包应用里运行，**Core 是本地开发分支** `wt/core-req-02-host-file-read`（`6180347`，`b21049c` 系，`LC-D15`；报告里 `coreVersion (devel)`、`coreLocal: true`），不是钉住的 `v0.1.4`。场景的 `setup` 给应用加 `LCX_EVAL_ENABLED=1`（报告写明）；Python 是宿主 `PATH` 上的 `Python 3.11.9`，由 Core 自己解析。模型是本地假模型，不发真实模型请求。
+
+| 验收 | 要求 | 自动化 | 探针（打包应用，`m2-a8`） | 证据 |
+|---|---|---|---|---|
+| `AC-A-21` | 执行关闭时没有 Notebook 段与命令，停在 Notebook 的 Tab 显示对话、位置不变；开启时有第四段与命令，切换是 Tab 历史的一步 | PASS（`route-tabs.test.ts`"keeps a tab left on the Notebook on the Notebook…"；`notebook-view.spec.ts` 关闭时无段无命令、命令面板进入后 `⌘[` 回到对话） | **部分**：开启时页顶栏四段"对话、变更、时间线、Notebook"（步骤 02，`GetEvalConfig.enabled: true`）；真实 `⌘[` / `⌘]` 在对话与 Notebook 之间往返（步骤 04–06）。关闭的宿主与命令面板入口只有自动化 | `…11-08-36Z-m2-a8` 步骤 02、05、06 |
+| `AC-A-22` | 在视图里新建、加代码格并运行：Core 的真实内核执行，文档存下文本、语言、状态、输出；内核行与资源检查随运行；序号是位置 | PASS（`ExecutionNotebookWorkspace.test.tsx` 既有的运行与版本项、"numbers cells by position…"；`ResourceInspector.test.tsx`"re-reads Core when the refresh key changes…"） | **PASS**：在显示中的对话框建 Python Notebook，加格，运行 `print(6 * 7)`；Core 的单元格 `language python`、`status ok`、输出流 `42\n`；Core 列出活着的 Python 内核（`IDLE`，第 1 代）；资源检查不离开视图即列出"python · IDLE · 1"、最近 Cell 用量与受控进程 `#… eval running`（步骤 03） | 同上 步骤 03；截图 `03-notebook-run-1440.png` |
+| `AC-A-23` | 键盘离开不写入、回来文本与"未保存"都在；失焦后 Core 接受、版本 +1；卸载后才完成的保存不复活旧文本 | PASS（"keeps unsaved text across a view switch without writing it"；"does not bring back text whose save landed after the view closed"，去掉修复即失败；`notebook-view.spec.ts` 键盘离开不写入、鼠标离开保存后版本 +1） | **PASS**：输入第二行不保存，焦点在格内，真实 `⌘[` → 对话，Core 版本仍 4、文本不变（步骤 04–05）；真实 `⌘]` → Notebook，文本与"未保存"都在，输出 `42` 还在（步骤 06）；真实鼠标点格内、再点"对话"段 → Core 版本 5、文本为新文本，再回 Notebook 无"未保存"（步骤 07–08）。"卸载后才完成的保存"只有自动化 | 同上 步骤 04–08；截图 `06-notebook-restored-1440.png` |
+
+`AC-A-16`（会话 Tab 的视图与 Tab 历史）不随本切片变化：Notebook 是第四个视图，往返由 `AC-A-21` 记录。
+
+### 11.2 运行记录
+
+全部运行在 [../verification/runs/](../verification/runs/)。探针包都是 `LCX_CORE_SOURCE=<Core 工作树绝对路径> scripts/with-local-core.sh scripts/build-probe-macos.sh` 用上面的本地 Core 构建，自检通过；macOS 27.0.1。包上的 `-dirty` 来自本切片未提交的改动与构建自己删除的 `frontend/dist/.keep`。
+
+| 时间（UTC） | 探针包 | 场景 | 结果 | 记录 |
+|---|---|---|---|---|
+| 10:51–10:56 | `32c2fc6-dirty`，10:50Z | `m2-a8` × 4 | 失败，都是探针问题（[IMPLEMENTATION.md](IMPLEMENTATION.md) §14.4"探针自身"一行）：取到隐藏对话框的输入框；Notebook 以 JavaScript 建立；合成 `blur` 不保存 | 未存 |
+| 10:57 | 同上 | `m2-a8` | 8 / 8；截图 `03` 暴露资源检查不随运行（"此会话尚无 Kernel"）与受控进程无样式 | `2026-11-28T10-57-27Z-m2-a8` |
+| 11:02 | `32c2fc6-dirty`，11:01Z（资源检查修复后） | `m2-a8`（步骤 03 加资源检查断言） | 8 / 8 | `2026-11-28T11-02-13Z-m2-a8` |
+| 11:08–11:11 | `32c2fc6-dirty`，11:07Z（再加序号修复；应用代码即 `373a0f3`，除 [IMPLEMENTATION.md](IMPLEMENTATION.md) §14.4 末行的 `execution-capability.ts` 修复，打包应用到不了那条路径） | `m2-a8`、`m2-a7`、`m2-a5`、`m1-s0`、`m1-s3`、`smoke` | 8 / 8、6 / 6、7 / 7、26 / 26、13 / 13、5 / 5 | `2026-11-28T11-08-36Z-m2-a8`（2 张 WebKit 快照）、`…11-08-52Z-m2-a7`、`…11-09-19Z-m2-a5`、`…11-09-39Z-m1-s0`、`…11-10-22Z-m1-s3`、`…11-10-55Z-smoke` |
+
+窗口截图（`screencapture`）在这些运行里都失败，截图是 WKWebView 自己的渲染（[../verification/runs/README.md](../verification/runs/README.md)）。
+
+**MANUAL_UAT_REQUIRED（OWNER_CHECK）**：在自己的机器上用 `LCX_EVAL_ENABLED=1` 打开应用，确认 Notebook 段出现、运行一个格；中文输入法在单元格里组字（`⌘Enter` 运行与组字的冲突）；VoiceOver 读单元格（"单元格 n"、状态、"未保存"、执行序）；560 宽的观感；不设 `LCX_EVAL_ENABLED` 时没有 Notebook 段。
+
+**独立审核**：INDEPENDENT_REVIEW_PENDING。

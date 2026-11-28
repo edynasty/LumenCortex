@@ -504,3 +504,52 @@ A2-1b 的包上依次运行其余 14 个场景（`smoke`、`m1-s0`、`m1-s2`、`
 | 组的可访问名称把两个词连在一起：WebKit 读出"运行 · 11:04:46已结束"（`m2-a7` 步骤 02 的 `groups`） | 组头的标题与状态是两个 `span`，间距是 CSS；组以 `aria-labelledby` 指向组头，名称取文字。加一个视觉隐藏的" · "（`.sr-only`），可见的组头不变。`TimelineView.test.tsx` 断言组名以"数字 · 进行中"结尾：去掉分隔符为红，加上为绿。`4f4ebe8`；重建后的探针包读出"运行 · 11:24:43 · 已结束 · 192 毫秒" |
 | 回归中 `m1-s3` 两步失败 | 步骤 05 断言编辑器写着"缺少 CORE-REQ-02"：I3-E1（`8a259ff`）之后编辑器显示 Core 读到的内容，该步每次都失败。I3-E1 的回归没有跑 `m1-s3`，是那次漏掉的；改为断言 README.md 的文字与 Core 读到的一致、输入框标为只读。步骤 02 在 3 次中 2 次只数到 2 个 Tab：Core 列出新会话后约 50 ms 发送才打开它的 Tab（只含步骤 01–02 的诊断场景跑 4 次，2 次在中间读到，未存），场景改为等到该会话的 Tab。`224cd1e`；改后连跑 2 次与重建后 1 次 13 / 13 |
 | 回归中 `m1-s4` 步骤 17 连续 3 次失败 | 步骤假定对话在运行中逐段变长。实际对话只在 Core 存下回复后才显示它：诊断场景（步骤 01–16 加一个每 500 ms 采样主区的步骤，未存）里，运行中一直 238 个字符，运行结束时一次变为 854（多出 616，即整条回复）。之前钉住 `v0.1.4` 的通过也是 616，只是回复落在 6 s 等待之内；本地 Core 下落在第 7.5 s。场景的等待改为覆盖约 10 s 回复的剩余时间，注释写明增长的是存下的回复。`224cd1e`；改后连跑 2 次与重建后 1 次 22 / 22。对话不逐段显示回复本身见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md) `M2-L18` |
+
+## 14. A2-8 Notebook 视图（Harness 整合 PLAN 步骤 3–4 第四批）
+
+设计 §15、`LC-D17`、`LC-D20`。Notebook 页面来自 Harness 分支，步骤 1 已合入但从未挂载（旧分支用独立的 `notebook` 路由种类，2.0 没有）。本切片把它安置为会话 Tab 的第四个视图，加上离开与回来的视图记忆，修三处显示问题；页面的读写、版本、内核与运行逻辑不重写。
+
+### 14.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 能力 | `lib/execution-capability.ts`（新） | `GetEvalConfig` 每个进程读一次，`useExecutionEnabled()`；读失败为关闭 |
+| 路由 | `app/workspace-route.ts`、`WorkspaceRouteContent.tsx`、`useWorkspaceCommands.ts`、`app-shell/PageBar.tsx` | `ThreadView` 加 `notebook`；`shownThreadView` 在执行关闭时显示对话而不改位置；页顶栏第四段与命令"显示 Notebook"只在开启时出现 |
+| 视图记忆 | `notebook/notebook-view-memory.ts`（新）、`useExecutionNotebook.ts` | §15.4：按会话记住打开的 Notebook 与未保存文本（32 个会话，先淘汰没有未保存文本的）；文档载入后才记，载入时文档与草稿一起设置；保存成功（含卸载后才完成的）把那段文本移出记忆 |
+| 显示修复 | `notebook/notebook.css`、`NotebookCellCard.tsx`、`inspector/ResourceInspector.tsx`、`runtime-inspector.css`、`ExecutionNotebookWorkspace.tsx` | §15.3：图片按自身尺寸；序号是位置、执行序 `[n]` 单列；资源检查以内核列表为刷新键、重读时保留内容；受控进程 `.ri-processes` 样式（原 `.pd-breakpoints` 无规则） |
+| 文案 | `lib/i18n/app-copy.ts` | `cmdShowNotebook`、`notebookCellExecution`（中英） |
+| 夹具 | `visual/app-stub.ts`、`visual-main.tsx` | 桩默认执行关闭（与未设 `LCX_EVAL_ENABLED` 的宿主相同），`?notebook=on` 开启；夹具 Notebook 的单元格文本按版本写入、过期版本被拒，其余写操作仍是视觉空操作 |
+| 测试 | `route-tabs.test.ts`、`ExecutionNotebookWorkspace.test.tsx`、`ResourceInspector.test.tsx`；`visual-tests/notebook-view.spec.ts`（新，7 项，含三张截图） | 见 §14.3 |
+| 探针 | `scripts/ui-probe/scenarios/m2-a8/`（新，8 步）；`run.mjs`（场景的 `setup` 可返回 `appEnv` 加到应用环境并写进报告）；`native-input.swift`（`leftbracket` / `rightbracket` 键码 33 / 30） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §11 |
+
+### 14.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 能力读一次、不订阅 | 执行由宿主在打开项目时按环境开启（`internal/backend/eval.go`），进程内不变；没有变化可订阅 |
+| 执行关闭时显示对话但不改写位置 | 改写会在 Tab 历史里留下一步用户没有做的导航；位置保留，执行再开时回到 Notebook |
+| 视图记忆在内存、不写磁盘 | 未保存文本要与 Core 的版本对账才能安全持久化（重启后版本可能已变）；本批只解决视图切换丢字 |
+| 资源检查以内核列表为刷新键，而不是让它订阅事件 | 视图已在每次运行、重置、关闭后重读内核；同一信号驱动两处，不多一条事件路径 |
+| `KernelPanel` 不挂载 | §15.5：同一批内核上的第二个运行入口 |
+| 探针用真实 `⌘[` / `⌘]` 离开与回来，用真实鼠标点分段让单元格失焦 | 合成点击不让 `textarea` 失焦，测不到"鼠标离开即保存"；键盘离开不失焦是 §15.4 的前提，要在 WKWebView 里看到 |
+
+### 14.3 测试结果
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit`、`npm run build` | 通过（构建照旧删除 `frontend/dist/.keep`，不提交） |
+| Vitest | 全量 154 个文件、1176 项通过（§14.4 全部修正之后）。改动期间：`components/notebook`、`components/inspector`、`src/lib/i18n`、`src/test/architecture.test.ts` 14 个文件 90 项；`src/app`、`src/hooks`、`src/components/app-shell`、`src/lib` 61 个文件 391 项 |
+| 先红后绿 | `ResourceInspector`"re-reads Core when the refresh key changes…"：修复前失败（`executionResources` 只调用 1 次，应 2 次）；`ExecutionNotebookWorkspace`"numbers cells by position…"：修复前失败（第二格显示执行序 `7`，应为位置 `2`）；"does not bring back text whose save landed after the view closed"：提交前临时去掉保存成功后的 `settleNotebookDraft` 再跑，失败，恢复后 24 / 24 |
+| Playwright（Chromium） | `notebook-view.spec.ts` 7 / 7（对本工作树的开发服务 `:34417`；默认端口 `:34115` 被 `wt/desktop-2.0-workbench` 的开发服务占用，未停止它） |
+| Go | 本切片没有改 Go；探针构建自检通过 |
+| 打包应用探针 | `m2-a8` 8 / 8 及回归，见 [ACCEPTANCE.md](ACCEPTANCE.md) §11 |
+
+### 14.4 探针发现、提交前修正
+
+| 发现 | 处理 |
+|---|---|
+| 资源检查在第一次运行后仍写"此会话尚无 Kernel"（运行 `2026-11-28T10-57-27Z-m2-a8` 的截图 `03`） | §14.1"显示修复"；步骤 03 加断言"资源检查随运行列出 Python 内核"，修复后的运行 `2026-11-28T11-02-13Z-m2-a8` 通过 |
+| 受控进程列表是浏览器默认样式（修复后的运行截图 `06` 显示新样式） | 同上 |
+| 原型截图里序号读作 1、1、2、3 | 同上 |
+| 探针自身：第一次 `[role="dialog"] input` 取到的是另一个挂载但隐藏的对话框；选择语言后同一轮就点"创建"，React 尚未应用选择，Notebook 以 JavaScript 建立、`print` 报 `ReferenceError`；合成 `blur` 不经 React 的失焦处理，保存没有发生 | 场景改为在显示中的对话框里取元素、等触发器显示 `python` 后再创建、输入后等"未保存"出现再运行；失焦改用真实鼠标（步骤 07）。均为探针问题，不是应用缺陷：Core 在 JavaScript 内核上如实运行并报错，页面如实显示 |
+| 路由与命令的测试组 37 项失败（列出的前 19 项都在 `useWorkspaceCommands.test.tsx`）："Wails bridge is not available"。`useExecutionEnabled` 读能力时，没有绑定的宿主在 `bridge.evalConfig()` 里同步抛错，`.then(…, () => false)` 只接住被拒绝的 promise，错误抛进了渲染：设计 §15.1"读失败按关闭处理"在这条路径上不成立 | 调用移进 promise 链（`Promise.resolve().then(() => bridge.evalConfig())`），同步抛错也成为"关闭"。现有测试即复现（先红），修复后 `src/app`、`src/hooks`、`src/components/app-shell`、`src/lib` 61 个文件 391 项通过。打包应用里绑定总在，这条路径到不了；`m2-a8` 回归所用的探针包构建于这处修复之前 |

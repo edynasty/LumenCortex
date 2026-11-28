@@ -169,6 +169,9 @@ F01、F02、O01、O03 均已复核。
 | M2-L17 | P3 | 探针 `m1-s4/17` 假定对话在运行中逐段变长，只等 6 s。对话只在 Core 存下回复后才显示它（`M2-L18`），本地 Core 下回复落在该步第 7.5 s，连续 3 次失败 | `224cd1e`：等待覆盖约 10 s 回复的剩余时间，注释写明增长的是存下的回复；之后 3 次 22 / 22（与 `M2-L12` 的间歇失败不同：那是不同步、不确定的失败，仍 OPEN） |
 | M2-L18 | P2 | 运行中的回复不逐段出现在对话里：40 段、约 10 s 的回复，每 500 ms 采样主区一直 238 个字符，运行结束时一次增长 616（整条回复）。本地 Core `b21049c` 不发文本增量事件（`llm.delta` 只出现在 `durableEvent` 的非持久列表里，没有发送者）；Desktop 只在 `session.complete`、`tool.end` 等事件后重读消息。交互规格"流式输出：文本直接追加"未满足。钉住的 `v0.1.4` 未单独核对 | **OPEN**，Core 依赖：工作区 `TODO.md` `CORE-REQ-13`（P2，score 51） |
 | M2-L19 | P3 | [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md) 的 `AC-I` 行仍是 31 条：I3-T 的 `AC-I-32`–`AC-I-39` 与 I3-E1 的 `AC-I-40`–`AC-I-47` 已在模块 3 按条目验收，但没有计入矩阵的条数与汇总（`AC-I-40`–`AC-I-47` 也还没有写进 [LC_DESKTOP_ACCEPTANCE_CRITERIA.md](LC_DESKTOP_ACCEPTANCE_CRITERIA.md)）。A2-7 更新矩阵时发现 | **OPEN**：矩阵 §2 已写明未计入；下一次矩阵重新计数时补齐 |
+| M2-L20 | P2 | Notebook 视图里的资源检查只在挂载时读 Core：第一次运行后内核行已是活着的 Python 内核，资源检查仍写"此会话尚无 Kernel"、受控进程 0，要离开再回来才对（打包应用 `m2-a8`，运行 `2026-11-28T10-57-27Z-m2-a8` 快照 `03`）。同一处：受控进程列表的类名 `.pd-breakpoints` 在 D4-2a 删掉 `program-debug.css` 后没有规则，显示成浏览器默认列表 | `373a0f3`：内核列表作为刷新键、重读时保留内容；`.ri-processes` 样式。先红后绿：`ResourceInspector.test.tsx`；探针步骤 03 加断言，`2026-11-28T11-02-13Z-m2-a8` 起通过 |
+| M2-L21 | P3 | Notebook 单元格前的数字对代码格是内核执行序、对 Markdown 格是位置："Markdown、代码、代码、代码"读作 1、1、2、3（Chromium 原型截图） | `373a0f3`：数字一律是位置，执行序单列 `[n]`。先红后绿："numbers cells by position…" |
+| M2-L22 | P2 | `useExecutionEnabled` 在没有 Wails 绑定的宿主里让 `bridge.evalConfig()` 的同步抛错进入渲染，设计"读失败按关闭处理"不成立；路由与命令测试组 37 项失败。打包应用里绑定总在，用户到不了 | `373a0f3`：调用移进 promise 链。既有 37 项即红，修复后全量 Vitest 154 个文件 1176 项通过 |
 
 ### 独立审核
 

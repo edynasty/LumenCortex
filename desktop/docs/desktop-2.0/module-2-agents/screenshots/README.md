@@ -86,3 +86,12 @@
 | `timeline-560-detail-{dark,light}.png` | 560 × 900 | 深 / 浅 | 同上，详情覆盖。标题栏里"新对话"只露出"话"：Tab 条在 560 宽横向滚动、活动 Tab 完整可见，前一个 Tab 在渐隐里（Module 1 `AC-T-10` 的设计行为，与 A2-1b 的 `sessions-batch-560-light.png` 相同） |
 | `timeline-subagent-1440-dark.png` | 1440 × 900 | 深 | 选中 `reviewer`：事件列表换成它自己会话的事件（`read_file` 等） |
 | `timeline-task-1440-light-en.png` | 1440 × 900 | 浅 | 英文；选中任务"Review the provider tests"：依赖、执行者（链接到 `reviewer`）、租约持有者与到期；就绪前"Start worker"不可用，"Cancel worker"可用 |
+
+## Notebook 视图（A2-8）
+
+生成：`cd frontend && npx playwright test -c <本工作树开发服务的配置> visual-tests/notebook-view.spec.ts`。Chromium，不是 WKWebView；夹具 `?notebook=on`（桩默认执行关闭）。夹具 Notebook（`visual/fixture-data.ts`）："Markdown、代码、代码、代码"，三个代码格执行序 1、2、3，第三格（`py-2`）有 64 × 64 的图片输出，最后一格是错误。WKWebView 里真实 Core 的同一视图见 [../../verification/runs/](../../verification/runs/) `2026-11-28T11-08-36Z-m2-a8` 的两张快照。
+
+| 文件 | 宽 × 高 | 主题 | 状态 |
+|---|---|---|---|
+| `notebook-view-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 页顶栏第四段"Notebook"选中；工具条、两种语言的内核行；单元格序号 1–4 是位置，代码格的执行序在状态后单列 `[1]`–`[3]`；图片按自身尺寸。资源检查在页面下方，不在画面内（受控进程的样式见 WKWebView 快照 `06`） |
+| `notebook-view-560-dark.png` | 560 × 900 | 深 | 页顶栏分段只有图标；单元格头的元数据收起（`.is-compact`） |

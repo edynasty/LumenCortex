@@ -12,7 +12,7 @@
 |---|---|---|
 | P1 设计融合 | 读 Carbon 全部文档；26 项 + 认知方向裁决；统一设计；必要的视觉实验；Carbon 客观 Finding 核实 | DESIGN_COMPLETE、PROTOTYPE_COMPLETE（标题行、Tab、模式开关、活动指示的设计实验）、DOCUMENTATION_COMMITTED |
 | P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED、INDEPENDENT_REVIEW_PASSED（2026-11-27 关闭，§2.1 第 6 项）；MANUAL_UAT_REQUIRED：依赖 AppKit 与真实输入的项见 [module-1-shell/ACCEPTANCE.md](module-1-shell/ACCEPTANCE.md) 的 Owner 清单 |
-| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 模块 2 设计 §11 的切片全部实现并通过打包应用探针——A2-1 全部会话、A2-1b 列表多选与批量操作、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单、A2-6 会话页状态词汇（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；七个切片的独立审核均 PASS WITH FIXES，修复均已复核（`M2A6-V-F01` 的复核在 I3-T 审核里）。任务时间线、Hub、多 Agent 树的完整视图来自 Harness 分支，BLOCKED 于 §5 的 `OD-01` / Harness O-1、O-2 |
+| P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 模块 2 设计 §11 的切片全部实现并通过打包应用探针——A2-1 全部会话、A2-1b 列表多选与批量操作、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单、A2-6 会话页状态词汇（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；七个切片的独立审核均 PASS WITH FIXES，修复均已复核（`M2A6-V-F01` 的复核在 I3-T 审核里）。来自 Harness 分支、依赖本地 Core（`LC-D15`，不可发布）的两批：A2-7 时间线视图与 Agent Hub（任务、多 Agent 树）PACKAGED_APP_VERIFIED（`m2-a7`）、独立审核 PASSED WITH FIXES；A2-8 Notebook 视图 IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED（`m2-a8`，真实 Python 内核）、INDEPENDENT_REVIEW_PENDING、MANUAL_UAT_REQUIRED（验收 §11）。发布仍 BLOCKED 于 §5 的 `OD-01` / Harness O-1 |
 | P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分交付，见 §3：Agent 面板（`LC-D12`）、终端几何（`LC-D14`）、工作树系留（I3-T，独立审核 PASS WITH FIXES）、只读文件编辑器（I3-E1，本地 Core，独立审核 PASS WITH FIXES）；编辑与保存等 `CORE-REQ-02` 写入授权 |
 | P5 调试与认知（模块 4、5） | DAP、Agent 调试器、运行时事件、Context X-Ray、记忆、证据、WriteLease 协作 | 进行中，开发与验收依赖本地 Core（`LC-D15`，不可发布）：D4-1 Agent 执行调试 IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED（`m4-d1`）、独立审核 PASSED WITH FIXES（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.6）；程序调试（D4-2a–c）IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED（`m4-d2`，真实 `lldb-dap`，`AC-D-04`–`10`）、D4-2a–c 独立审核 PASSED WITH FIXES，打包验收中的修复 `M4-L12`–`L16` 独立审核 PASSED WITH FIXES（`D42P-IR-F01`–`F03` 已拣选）；其余未开始 |
 | P6 全局精修（模块 6） | 视觉一致性、动效、快捷键、响应式、无障碍、性能、真实 macOS 验收 | 未开始（各模块随做随对齐） |
@@ -94,3 +94,4 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | 2026-11-28 | A2-1b 与 A2-1 至 A2-6 的状态（§1 P3）；`LC-D13` 准入裁决：V1–V8 探针证据并入本分支，有条件准入（§3、§5） |
 | 2026-11-28 | P2 关闭（§1）；P3 七个切片的审核状态；I3-T 工作树系留已实现（§3）；Harness 整合的 O-1 / O-2 列入 §5 |
 | 2026-11-28 | Owner 选 `CORE-REQ-02` A 与 Harness H1（`LC-D15`）：两行改为进行中 |
+| 2026-11-28 | §1 P3：时间线与 Hub 不再写 BLOCKED（A2-7 已交付并审核）；A2-8 Notebook 视图的状态；发布仍等 `OD-01` |
