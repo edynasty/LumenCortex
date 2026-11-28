@@ -251,6 +251,8 @@ for (const [width, theme] of [[1440, "light"], [1440, "dark"], [560, "dark"]] as
     await paused(page, `&theme=${theme}`);
     if (width !== 1440) await page.setViewportSize({ width, height: 900 });
     await page.keyboard.press("Shift+Meta+Y");
+    // The console takes the keyboard in the next frame (D42c-IR-F03): typing before it loses the keys.
+    await expect(consoleInput(page)).toBeFocused();
     const results = panel(page).locator(".dc-line.is-value, .dc-line.is-refused, .dc-line.is-error");
     for (const [index, expression] of ["path", "engine", "path + 1", "missing"].entries()) {
       await page.keyboard.type(expression);
