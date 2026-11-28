@@ -28,7 +28,7 @@ import { chordLabel } from "../workbench/commands/keymap";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
 import type { SessionsFolder } from "../components/sessions/sessions-model";
-import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { routePage, threadRoute, threadView, type ThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { tabRoute } from "./route-tabs";
 
 /** Settings sheet state: `mounted` stays true after the first open so unsaved edits survive. */
@@ -70,6 +70,13 @@ type Input = {
 };
 
 const LOCALES = Object.keys(copy) as Locale[];
+
+/** The palette's session-view commands, in the order of the page bar's segmented control. */
+const SESSION_VIEW_COMMANDS: { view: ThreadView; icon: IconName; label: (labels: AppCopy) => string }[] = [
+  { view: "conversation", icon: "discussion", label: (l) => l.cmdShowConversation },
+  { view: "changes", icon: "changes", label: (l) => l.cmdShowChanges },
+  { view: "timeline", icon: "timeline", label: (l) => l.cmdShowTimeline },
+];
 
 function pageDefaultRoute(page: WorkspacePage): WorkspaceRoute {
   if (page === "threads") return { kind: "new-task" };
@@ -198,11 +205,13 @@ export function useWorkspaceCommands(input: Input) {
     ...(workspace && !inIde && canGoForward(active)
       ? [action("forward", "forward", (l) => l.navForward, () => execute("workbench.navigate.forward"), hint("workbench.navigate.forward"))]
       : []),
+    // The session tab's other views (module-2-agents DESIGN §14.1); the one in front is not listed.
     ...(current && route.kind === "thread"
-      ? [action("changes", "changes", (l) => l.changesView, () => {
-        workbench.dispatch({ type: "setMode", mode: "agents" });
-        input.onSetRoute({ kind: "review", sessionId: current.id });
-      })]
+      ? SESSION_VIEW_COMMANDS.filter(({ view }) => view !== threadView(route)).map(({ view, icon, label }) =>
+        action(`view-${view}`, icon, label, () => {
+          workbench.dispatch({ type: "setMode", mode: "agents" });
+          input.onSetRoute(threadRoute(current.id, view));
+        }))
       : []),
     // The window's panes: the same commands as the View menu.
     ...(shell ? [
@@ -237,8 +246,9 @@ export function useWorkspaceCommands(input: Input) {
       } else if (recoveryKind === "provider") {
         openSettings("models");
       } else if (recoveryKind === "permissions") {
-        if (route.kind !== "new-task" && route.kind !== "thread") {
-          input.onSetRoute(current ? { kind: "thread", sessionId: current.id } : { kind: "new-task" });
+        // The run settings live in the conversation's inspector.
+        if (route.kind !== "new-task" && !(route.kind === "thread" && threadView(route) === "conversation")) {
+          input.onSetRoute(current ? { kind: "thread", sessionId: current.id, view: "conversation" } : { kind: "new-task" });
         }
         input.onInspectorTabChange("run");
         input.onInspectorOpenChange(true);

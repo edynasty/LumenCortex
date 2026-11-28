@@ -1,0 +1,369 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import type { HubAgent, HubCommandOutcome, HubEventNotice, HubView, WorkerMessage } from "../../lib/hub-types";
+import type { RuntimeEvent, RuntimeEventPage } from "../../types";
+import { TimelineView } from "./TimelineView";
+
+const mocks = vi.hoisted(() => ({
+  hubView: vi.fn(),
+  controlHub: vi.fn(),
+  startHubEvents: vi.fn(),
+  stopHubEvents: vi.fn(),
+  workerMessages: vi.fn(),
+  configureHub: vi.fn(),
+  sendWorkerMessage: vi.fn(),
+  startProposedTask: vi.fn(),
+  cancelSubtree: vi.fn(),
+  resumeRuntimeEvents: vi.fn(),
+  runtimeEventDetails: vi.fn(),
+  onHubEvent: vi.fn(),
+  onRuntimeEvent: vi.fn(),
+}));
+
+vi.mock("../../lib/bridge", () => ({ bridge: mocks, onHubEvent: mocks.onHubEvent, onRuntimeEvent: mocks.onRuntimeEvent }));
+
+const labels = copy.en;
+
+function agent(patch: Partial<HubAgent> = {}): HubAgent {
+  return {
+    sessionId: "s1",
+    role: "main",
+    agent: "lead",
+    model: "test/a",
+    state: "running",
+    live: true,
+    boundary: { event: "BeforeModelCall", step: 2 },
+    startedAt: "2026-11-11T00:00:00Z",
+    spend: { requests: 2, promptTokens: 10, completionTokens: 5, totalTokens: 15, costKnown: false },
+    revision: 7,
+    ...patch,
+  };
+}
+
+function view(patch: Partial<HubView> = {}): HubView {
+  return {
+    root: "s1",
+    generatedAt: "2026-11-11T00:00:00Z",
+    cursor: 12,
+    agents: [
+      agent(),
+      agent({
+        sessionId: "c1",
+        parentSessionId: "s1",
+        role: "subagent",
+        agent: "scout",
+        boundary: { event: "BeforeToolCall", tool: "bash" },
+        currentTool: { name: "bash" },
+        revision: 3,
+      }),
+    ],
+    tasks: [{
+      id: "t1", goal: "read the logs", state: "running", workerId: "c1", dependsOn: [],
+      lease: { rootId: "s1", unitId: "t1", holder: "c1", leaseId: "l1", expiresAt: "2026-11-11T01:00:00Z", updatedAt: "2026-11-11T00:00:00Z" },
+    }],
+    ...patch,
+  };
+}
+
+function outcome(patch: Partial<HubCommandOutcome> = {}): HubCommandOutcome {
+  return { status: "accepted", verb: "pause", commandId: "cmd", agent: agent({ state: "pause_requested" }), expectedRevision: 7, revision: 8, ...patch };
+}
+
+function hubEvent(seq: number, type: string, data: Record<string, unknown> = {}) {
+  return { seq, at: "2026-11-11T00:00:00Z", type, sessionId: "s1", data };
+}
+
+function runtimeEvent(cursor: number, type: string, patch: Partial<RuntimeEvent> = {}): RuntimeEvent {
+  return { id: `e${cursor}`, seq: cursor, cursor, sessionId: "s1", runId: "r1", at: `2026-11-11T00:00:${String(cursor).padStart(2, "0")}Z`, type, data: {}, ...patch };
+}
+
+function page(events: RuntimeEvent[]): RuntimeEventPage {
+  const cursor = events.at(-1)?.cursor ?? 0;
+  return { events, cursor, highWatermark: cursor, prunedThrough: 0, hasMore: false };
+}
+
+const EVENTS = [
+  runtimeEvent(1, "run.started"),
+  runtimeEvent(2, "llm.request", { data: { step: 1, messages: 3 } }),
+  runtimeEvent(3, "tool.start", { data: { toolCallId: "k1", name: "bash", step: 2 } }),
+  runtimeEvent(5, "tool.end", { data: { toolCallId: "k1", name: "bash", ok: false, step: 2 } }),
+];
+
+let emit: (notice: HubEventNotice) => void;
+let width = 1440;
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.hubView.mockResolvedValue(view());
+  mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
+  mocks.startHubEvents.mockResolvedValue(true);
+  mocks.stopHubEvents.mockResolvedValue(undefined);
+  mocks.onHubEvent.mockImplementation((callback: (notice: HubEventNotice) => void) => {
+    emit = callback;
+    return () => undefined;
+  });
+  mocks.onRuntimeEvent.mockImplementation(() => () => undefined);
+  mocks.resumeRuntimeEvents.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(page(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })])));
+  mocks.runtimeEventDetails.mockResolvedValue({ event: EVENTS[3], contentStatus: "metadata_only" });
+  mocks.controlHub.mockResolvedValue(outcome());
+  width = 1440;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ width, height: 800, top: 0, left: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }));
+  // jsdom lays nothing out and has no scrollIntoView; the list calls it to keep the selected row visible.
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const onOpenSession = vi.fn();
+
+async function timeline() {
+  const result = render(<TimelineView rootSessionId="s1" labels={labels} onOpenSession={onOpenSession} />);
+  await screen.findByRole("heading", { name: "lead" });
+  return result;
+}
+
+const agentsColumn = () => screen.getByRole("navigation", { name: labels.hubAgents });
+const detail = () => screen.getByRole("region", { name: labels.tlDetails });
+
+describe("TimelineView: layout", () => {
+  it("lays out agents, events and detail side by side at 1440", async () => {
+    const { container } = await timeline();
+    expect(container.querySelector(".timeline")).toHaveAttribute("data-layout", "wide");
+    expect(within(agentsColumn()).getByRole("button", { name: /^lead/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(agentsColumn()).getByRole("button", { name: /^scout/ })).toBeInTheDocument();
+    expect(within(agentsColumn()).getByText("read the logs")).toBeInTheDocument();
+    expect(await screen.findByRole("listbox", { name: labels.tlEvents })).toBeInTheDocument();
+  });
+
+  it("moves the agent tree into a toolbar menu at 1024", async () => {
+    width = 1024;
+    const { container } = await timeline();
+    expect(container.querySelector(".timeline")).toHaveAttribute("data-layout", "medium");
+    expect(screen.queryByRole("navigation", { name: labels.hubAgents })).not.toBeInTheDocument();
+    expect(screen.getByRole("toolbar", { name: labels.tlToolbar })).toContainElement(screen.getByRole("button", { name: labels.hubAgents }));
+    // The root's tasks are reached from its detail.
+    expect(within(detail()).getByText("read the logs")).toBeInTheDocument();
+  });
+
+  it("opens the detail over the list at 560 and gives focus back on Escape", async () => {
+    width = 560;
+    const user = userEvent.setup();
+    render(<TimelineView rootSessionId="s1" labels={labels} onOpenSession={onOpenSession} />);
+    const list = await screen.findByRole("listbox", { name: labels.tlEvents });
+    expect(screen.queryByRole("region", { name: labels.tlDetails })).not.toBeInTheDocument();
+    list.focus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(await screen.findByRole("region", { name: labels.tlDetails })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(list).toHaveFocus());
+  });
+});
+
+describe("TimelineView: events", () => {
+  it("groups the window by run, pairs the tool call and says how it ended in words", async () => {
+    await timeline();
+    const list = await screen.findByRole("listbox", { name: labels.tlEvents });
+    const rows = within(list).getAllByRole("option");
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toHaveTextContent("bash");
+    expect(rows[2]).toHaveTextContent("step 2");
+    expect(rows[2]).toHaveTextContent(`2 s · ${labels.tlFailed}`);
+    expect(screen.getByText(labels.tlInProgress)).toBeInTheDocument();
+    expect(screen.getByText("3 events")).toBeInTheDocument();
+  });
+
+  it("follows the keyboard with the detail and reads Core's event details for the row", async () => {
+    const user = userEvent.setup();
+    await timeline();
+    const list = await screen.findByRole("listbox", { name: labels.tlEvents });
+    list.focus();
+    await user.keyboard("{End}");
+    expect(within(list).getAllByRole("option")[2]).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(mocks.runtimeEventDetails).toHaveBeenCalledWith("s1", "e5"));
+    expect(await within(detail()).findByText(labels.tlContentMetadata)).toBeInTheDocument();
+    await user.keyboard("{Home}");
+    expect(within(list).getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("filters the window to problems and writes the count with its denominator", async () => {
+    const user = userEvent.setup();
+    await timeline();
+    await screen.findByRole("listbox", { name: labels.tlEvents });
+    await user.click(screen.getByRole("radio", { name: labels.tlFilterProblems }));
+    expect(within(screen.getByRole("listbox", { name: labels.tlEvents })).getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByText("1 of 3 events")).toBeInTheDocument();
+  });
+
+  it("switches the event list to an agent's own session when the agent is chosen", async () => {
+    const user = userEvent.setup();
+    await timeline();
+    await user.click(within(agentsColumn()).getByRole("button", { name: /^scout/ }));
+    await waitFor(() => expect(mocks.resumeRuntimeEvents).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "c1" })));
+    expect(await screen.findByRole("listbox", { name: "Events of scout" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "scout" })).toBeInTheDocument();
+  });
+});
+
+describe("TimelineView: Hub", () => {
+  it("resumes the live stream from the cursor of the view it rendered", async () => {
+    await timeline();
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenCalledWith("s1", 12));
+    expect(mocks.startHubEvents).not.toHaveBeenCalledWith("s1", 0);
+  });
+
+  it("re-reads the view when a run stops outside a Hub command", async () => {
+    await timeline();
+    await within(agentsColumn()).findByText(labels.hubLive);
+    const before = mocks.hubView.mock.calls.length;
+    emit({ sessionId: "s1", cursor: 13, events: [hubEvent(13, "run.stopped", { reason: "completed" })] });
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("falls back to the view when the stream ends and reconnects from its cursor", async () => {
+    await timeline();
+    await within(agentsColumn()).findByText(labels.hubLive);
+    emit({ sessionId: "s1", cursor: 40, events: [hubEvent(40, "tool.end")] });
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(1));
+    const before = mocks.hubView.mock.calls.length;
+    emit({ sessionId: "s1", cursor: 40, events: [], closed: true, error: "the runtime closed the event stream" });
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", 40));
+    expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before);
+    expect(await within(agentsColumn()).findByText(labels.hubLive)).toBeInTheDocument();
+  });
+
+  it("says why the stream ended when it cannot reconnect, and polls", async () => {
+    mocks.startHubEvents.mockResolvedValueOnce(true).mockRejectedValue(new Error("no workspace is open"));
+    await timeline();
+    await within(agentsColumn()).findByText(labels.hubLive);
+    emit({ sessionId: "s1", cursor: 40, events: [hubEvent(40, "tool.end")] });
+    emit({ sessionId: "s1", cursor: 40, events: [], closed: true, error: "the runtime closed the event stream" });
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", 40));
+    expect(await within(agentsColumn()).findByText(/the runtime closed the event stream/)).toBeInTheDocument();
+    expect(await within(agentsColumn()).findByText(/no workspace is open/)).toBeInTheDocument();
+    expect(within(agentsColumn()).getByText(labels.tlPolling)).toBeInTheDocument();
+  });
+
+  it("shows the repaired gap when Core's live buffer dropped deliveries", async () => {
+    await timeline();
+    emit({ sessionId: "s1", events: [], cursor: 30, gap: { from: 13, to: 18, lost: 4 }, repaired: true });
+    expect(await screen.findByText(/dropped 4 events/)).toBeInTheDocument();
+    expect(screen.getByText(/Resumed from the cursor/)).toBeInTheDocument();
+  });
+
+  it("sends pause as a Hub command carrying the revision the view was read at", async () => {
+    const user = userEvent.setup();
+    await timeline();
+    await user.click(within(detail()).getByRole("button", { name: labels.hubPause }));
+    expect(mocks.controlHub).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: "s1", verb: "pause", expectedRevision: 7, commandId: expect.any(String),
+    }));
+  });
+
+  it("shows the stale-revision refusal and reads the view again without pretending the command ran", async () => {
+    const user = userEvent.setup();
+    mocks.controlHub.mockResolvedValue(outcome({ status: "rejected", code: "stale_revision", error: "hub command is stale", agent: undefined }));
+    await timeline();
+    const before = mocks.hubView.mock.calls.length;
+    await user.click(within(detail()).getByRole("button", { name: labels.hubPause }));
+    expect(await within(detail()).findByText(labels.hubCommandStale)).toBeInTheDocument();
+    expect(within(detail()).getByRole("button", { name: labels.hubPause })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("does not resend a command whose first execution has no recorded outcome", async () => {
+    const user = userEvent.setup();
+    mocks.controlHub.mockResolvedValue(outcome({ status: "pending", code: "pending", error: "hub command outcome is not recorded yet" }));
+    await timeline();
+    const before = mocks.hubView.mock.calls.length;
+    await user.click(within(detail()).getByRole("button", { name: labels.hubPause }));
+    expect(await within(detail()).findByText(labels.hubCommandPending)).toBeInTheDocument();
+    expect(mocks.controlHub).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("queues a steer and marks it applied from Core's steer events", async () => {
+    const user = userEvent.setup();
+    mocks.controlHub.mockResolvedValue(outcome({ status: "accepted", verb: "steer", note: "steer queued" }));
+    await timeline();
+    await user.type(within(detail()).getByLabelText(labels.hubSteer), "fix the rollback");
+    await user.click(within(detail()).getByRole("button", { name: labels.hubSteerSend }));
+    await waitFor(() => expect(within(detail()).getByText(labels.hubSteerQueued)).toBeInTheDocument());
+    const command = mocks.controlHub.mock.calls.at(-1)?.[0];
+    expect(command).toMatchObject({ verb: "steer", args: { text: "fix the rollback" }, expectedRevision: 7 });
+
+    emit({ sessionId: "s1", cursor: 21, events: [hubEvent(20, "agent.steer.queued", { commandId: command.commandId, steerSeq: 1 })] });
+    emit({ sessionId: "s1", cursor: 22, events: [hubEvent(21, "agent.steer.applied", { commandId: command.commandId, steerSeq: 1 })] });
+    expect(await within(detail()).findByText(labels.hubSteerApplied)).toBeInTheDocument();
+    expect(within(detail()).getByText("fix the rollback")).toBeInTheDocument();
+  });
+
+  it("treats a steer Core ran without recording its outcome as sent and re-reads the view", async () => {
+    const user = userEvent.setup();
+    mocks.controlHub.mockResolvedValue(outcome({ status: "accepted", verb: "steer", code: "unrecorded", error: "hub command ran but its outcome was not recorded" }));
+    await timeline();
+    await user.type(within(detail()).getByLabelText(labels.hubSteer), "fix the rollback");
+    const before = mocks.hubView.mock.calls.length;
+    await user.click(within(detail()).getByRole("button", { name: labels.hubSteerSend }));
+    expect(await within(detail()).findByText(labels.hubCommandUnrecorded)).toBeInTheDocument();
+    expect(within(detail()).getByLabelText(labels.hubSteer)).toHaveValue("");
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("hands off with a target session and a note", async () => {
+    const user = userEvent.setup();
+    mocks.controlHub.mockResolvedValue(outcome({ status: "accepted", verb: "handoff", target: "c1", note: "handoff started" }));
+    await timeline();
+    await user.click(within(detail()).getByText(labels.hubHandoff));
+    await user.selectOptions(within(detail()).getByLabelText(labels.hubHandoffTarget), "c1");
+    await user.type(within(detail()).getByLabelText(labels.hubHandoffNote), "continue in the worktree");
+    await user.click(within(detail()).getByRole("button", { name: labels.hubHandoffSend }));
+    expect(mocks.controlHub).toHaveBeenCalledWith(expect.objectContaining({
+      verb: "handoff", args: expect.objectContaining({ target: "c1", note: "continue in the worktree" }),
+    }));
+    expect(await within(detail()).findByText("Handed off to c1")).toBeInTheDocument();
+  });
+
+  it("messages the chosen agent and re-reads the view after the send", async () => {
+    const user = userEvent.setup();
+    mocks.sendWorkerMessage.mockResolvedValue({ seq: 2, rootId: "s1", senderId: "s1", recipientId: "c1", id: "m2", body: "go", createdAt: "2026-11-11T00:00:00Z" });
+    await timeline();
+    await user.click(within(agentsColumn()).getByRole("button", { name: /^scout/ }));
+    await screen.findByRole("heading", { name: "scout" });
+    await user.type(within(detail()).getByLabelText(labels.hubBody), "go");
+    const before = mocks.hubView.mock.calls.length;
+    await user.click(within(detail()).getByRole("button", { name: labels.hubSend }));
+    await waitFor(() => expect(mocks.sendWorkerMessage).toHaveBeenCalledWith("s1", "c1", expect.any(String), "go"));
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("does not offer the root agent a message box to itself", async () => {
+    await timeline();
+    expect(within(detail()).queryByLabelText(labels.hubBody)).not.toBeInTheDocument();
+  });
+
+  it("shows worker message delivery state", async () => {
+    const message: WorkerMessage = {
+      seq: 1, rootId: "s1", senderId: "s1", recipientId: "c1", id: "m1", body: "look here",
+      createdAt: "2026-11-11T00:00:00Z", delivery: "acked", ackedAt: "2026-11-11T00:01:00Z",
+    };
+    mocks.workerMessages.mockResolvedValue({ messages: [message], cursor: 1, hasMore: false });
+    await timeline();
+    expect(await within(detail()).findByText(labels.hubDeliveryAcked)).toBeInTheDocument();
+    expect(within(detail()).getByText("look here")).toBeInTheDocument();
+  });
+
+  it("shows a task's worker and lease, and starts a task only when it is ready", async () => {
+    const user = userEvent.setup();
+    await timeline();
+    await user.click(within(agentsColumn()).getByRole("button", { name: /^read the logs/ }));
+    const task = detail();
+    expect(within(task).getByText("read the logs")).toBeInTheDocument();
+    expect(within(task).getByRole("button", { name: "scout" })).toBeInTheDocument();
+    expect(within(task).getByText(/^c1 · /)).toBeInTheDocument();
+    expect(within(task).getByRole("button", { name: labels.hubStart })).toBeDisabled();
+  });
+});

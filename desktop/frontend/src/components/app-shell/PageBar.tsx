@@ -1,6 +1,6 @@
-/* The page bar: the row at the top of a thread's page. Left: the parent crumb and the runtime. Right: Stop or Start and the Conversation / Changes switch. Other tabs have no page bar. */
+/* The page bar: the row at the top of a thread's page. Left: the parent crumb and the runtime. Right: Stop or Start and the Conversation / Changes / Timeline switch. Other tabs have no page bar. */
 import { useState } from "react";
-import type { WorkspaceRoute } from "../../app/workspace-route";
+import { threadView, type ThreadView, type WorkspaceRoute } from "../../app/workspace-route";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { sessionUI } from "../../lib/session-ui";
 import type { Session, SessionRuntime } from "../../types";
@@ -108,14 +108,15 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
             {!narrow && startLabel}
           </Button>
         )}
-        <SegmentedControl
+        <SegmentedControl<ThreadView>
           size="sm"
           ariaLabel={labels.threadView}
-          value={route.kind === "review" ? "changes" : "conversation"}
-          onChange={(view) => onSetRoute(view === "changes" ? { kind: "review", sessionId: current.id } : { kind: "thread", sessionId: current.id })}
+          value={threadView(route)}
+          onChange={(view) => onSetRoute({ kind: "thread", sessionId: current.id, view })}
           options={[
             { value: "conversation", title: labels.conversationView, label: narrow ? <Icon name="discussion" size={14} /> : labels.conversationView },
             { value: "changes", title: labels.changesView, label: narrow ? <Icon name="changes" size={14} /> : labels.changesView },
+            { value: "timeline", title: labels.timelineView, label: narrow ? <Icon name="timeline" size={14} /> : labels.timelineView },
           ]}
         />
       </div>

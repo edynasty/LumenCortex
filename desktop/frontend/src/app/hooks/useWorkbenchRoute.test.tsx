@@ -40,26 +40,40 @@ describe("useWorkbenchRoute", () => {
     expect(result.current.workbenchState.agents.tabs).toHaveLength(2);
   });
 
-  it("pushes history when the active thread switches to Changes and back", () => {
+  it("pushes history when the active thread switches between its views", () => {
     const { result } = setup({ workspace: "/a", sessions: [session("s1")] });
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
-    act(() => result.current.setRoute({ kind: "review", sessionId: "s1" }));
-    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1", view: "changes" }));
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1", view: "timeline" }));
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1", view: "conversation" }));
     expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1" });
 
     act(() => workbench.dispatch({ type: "back" }));
-    expect(result.current.route).toEqual({ kind: "review", sessionId: "s1" });
+    expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1", view: "timeline" });
+    act(() => workbench.dispatch({ type: "back" }));
+    expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1", view: "changes" });
   });
 
   it("focuses a thread that is not active as it was left, still on Changes", () => {
     const { result } = setup({ workspace: "/a", sessions: [session("s1"), session("s2")] });
-    act(() => result.current.setRoute({ kind: "review", sessionId: "s1" }));
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1", view: "changes" }));
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s2" }));
     expect(result.current.route).toEqual({ kind: "thread", sessionId: "s2" });
 
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
 
-    expect(result.current.route).toEqual({ kind: "review", sessionId: "s1" });
+    expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1", view: "changes" });
+    expect(result.current.workbenchState.agents.tabs.filter((tab) => tab.ref.key === "s1")).toHaveLength(1);
+  });
+
+  it("shows the view a route names on a thread that is not active", () => {
+    const { result } = setup({ workspace: "/a", sessions: [session("s1"), session("s2")] });
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1", view: "changes" }));
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s2" }));
+
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1", view: "timeline" }));
+
+    expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1", view: "timeline" });
     expect(result.current.workbenchState.agents.tabs.filter((tab) => tab.ref.key === "s1")).toHaveLength(1);
   });
 
@@ -67,9 +81,9 @@ describe("useWorkbenchRoute", () => {
     const { result } = setup({ workspace: "/a", sessions: [session("s1")] });
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
     act(() => result.current.setRoute((current: WorkspaceRoute) =>
-      current.kind === "thread" ? { kind: "review", sessionId: current.sessionId } : current,
+      current.kind === "thread" ? { kind: "thread", sessionId: current.sessionId, view: "changes" } : current,
     ));
-    expect(result.current.route).toEqual({ kind: "review", sessionId: "s1" });
+    expect(result.current.route).toEqual({ kind: "thread", sessionId: "s1", view: "changes" });
   });
 
   it("saves each project's tabs and restores them when the project comes back", () => {

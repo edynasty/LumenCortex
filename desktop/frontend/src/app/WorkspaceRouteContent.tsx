@@ -7,7 +7,8 @@ import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../type
 import { ConversationView } from "./ConversationView";
 import type { Conversation } from "./hooks/useConversation";
 import { WorkspaceReviewRoute } from "./WorkspaceReviewRoute";
-import type { WorkspaceRoute } from "./workspace-route";
+import { threadView, type WorkspaceRoute } from "./workspace-route";
+import { TimelineView } from "../components/timeline/TimelineView";
 
 type Props = {
   route: WorkspaceRoute;
@@ -59,7 +60,13 @@ export function WorkspaceRouteContent({
   // The settings tab is shown by the settings host in the shell (WorkspaceLayers), not here.
   if (route.kind === "settings") return null;
 
-  if (route.kind === "review" && current) {
+  // The timeline reads Core by the route's session; until the conversation has loaded that session (or
+  // when it is unavailable) the conversation view shows the loading or unavailable state.
+  if (route.kind === "thread" && current?.id === route.sessionId && threadView(route) === "timeline") {
+    return <TimelineView key={route.sessionId} rootSessionId={route.sessionId} labels={labels} onOpenSession={onOpenSession} />;
+  }
+
+  if (route.kind === "thread" && current && threadView(route) === "changes") {
     return (
       <WorkspaceReviewRoute
         session={current}

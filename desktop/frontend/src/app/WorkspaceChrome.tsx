@@ -34,7 +34,7 @@ import type { IdeController } from "./hooks/useIdeController";
 import { openSessions } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import { useTerminalDock } from "./hooks/useTerminalDock";
-import { routePage, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { routePage, threadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ModeStack } from "../workbench/mode/ModeStack";
 import { TitleModeSwitch, type InboxRequest } from "./TitleModeSwitch";
@@ -104,12 +104,13 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const { route, current, labels, workbenchState, ide } = props;
   const mode = workbenchState.mode;
   const agents = mode === "agents";
-  const threadRoute = route.kind === "thread" || route.kind === "review";
+  const threadRoute = route.kind === "thread";
   const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent };
   const tab = activeTab(workbenchState.agents);
   const page = routePage(route);
-  // The Agents pages with an inspector; the inspector's toggle and ⌘I exist only on them.
-  const agentsInspectorPage = route.kind === "thread" || route.kind === "new-task";
+  // The Agents pages with an inspector; the inspector's toggle and ⌘I exist only on them. A session's
+  // Changes and Timeline views carry their own detail, so the inspector is the conversation's.
+  const agentsInspectorPage = (route.kind === "thread" && threadView(route) === "conversation") || route.kind === "new-task";
   const inspectorAvailable = agents && agentsInspectorPage;
   const attentionGroup = props.groups.find((group) => group.key === "attention");
   const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
@@ -201,7 +202,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       {page === "threads" ? (
         <ThreadsSidebar
           groups={props.groups}
-          selectedSessionId={route.kind === "thread" || route.kind === "review" ? props.selectedSessionId : ""}
+          selectedSessionId={route.kind === "thread" ? props.selectedSessionId : ""}
           composing={route.kind === "new-task"}
           locale={props.locale}
           labels={labels}

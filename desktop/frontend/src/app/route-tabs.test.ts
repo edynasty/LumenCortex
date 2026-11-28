@@ -7,7 +7,8 @@ import type { WorkspaceRoute } from "./workspace-route";
 const routes: WorkspaceRoute[] = [
   { kind: "new-task" },
   { kind: "thread", sessionId: "s1" },
-  { kind: "review", sessionId: "s1" },
+  { kind: "thread", sessionId: "s1", view: "changes" },
+  { kind: "thread", sessionId: "s1", view: "timeline" },
   { kind: "scm", checkout: "main" },
   { kind: "scm", checkout: "s2" },
   { kind: "context" },
@@ -47,11 +48,20 @@ describe("routeTarget and tabRoute", () => {
     expect(routeTarget({ kind: "new-task" })).toEqual({ ref: HOME_REF, position: {} });
   });
 
-  it("keeps the Changes view in the position, not the ref", () => {
-    expect(routeTarget({ kind: "review", sessionId: "s1" })).toEqual({
+  it("keeps a session's view in the position, not the ref", () => {
+    expect(routeTarget({ kind: "thread", sessionId: "s1", view: "changes" })).toEqual({
       ref: { kind: "session", key: "s1" },
       position: { view: "changes" },
     });
+    expect(routeTarget({ kind: "thread", sessionId: "s1", view: "conversation" })).toEqual({
+      ref: { kind: "session", key: "s1" },
+      position: {},
+    });
+  });
+
+  it("shows the conversation for a session view this build does not know", () => {
+    const tab = tabFor({ kind: "thread", sessionId: "s1" });
+    expect(tabRoute({ ...tab, history: [{ view: "notebook" }], cursor: 0 })).toEqual({ kind: "thread", sessionId: "s1" });
   });
 
   it("maps an scm tab without a view to the main checkout", () => {

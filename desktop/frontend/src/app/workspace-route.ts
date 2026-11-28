@@ -5,11 +5,18 @@ import type { SessionsFolder, SessionsLayout } from "../components/sessions/sess
 // tab while a project is open (the sheet remains on the welcome screen); the route only names the pane.
 export type WorkspacePage = "threads" | "sessions" | "scm" | "context";
 
+/**
+ * A session tab's views (module-2-agents DESIGN §14.1, LC-D17): what was said, what changed, and what
+ * happened and who is doing it. One tab, one history; the Notebook view joins with its batch.
+ */
+export type ThreadView = "conversation" | "changes" | "timeline";
+export const THREAD_VIEWS: readonly ThreadView[] = ["conversation", "changes", "timeline"];
+
 export type WorkspaceRoute =
   | { kind: "new-task" }
-  | { kind: "thread"; sessionId: string }
-  // The thread's Changes view (toolbar segmented control), reviewing its runtime's diff.
-  | { kind: "review"; sessionId: string }
+  // A session tab on one of its views. No view means "as the tab was left" when focusing another tab
+  // and the conversation when read back from a tab: a tab's route always names a non-default view.
+  | { kind: "thread"; sessionId: string; view?: ThreadView }
   // All Sessions: every session of the project, one folder at a time, as a list or a board.
   | { kind: "sessions"; folder: SessionsFolder; layout: SessionsLayout }
   // Source Control: the project checkout ("main") or one session's worktree.
@@ -19,7 +26,17 @@ export type WorkspaceRoute =
   | { kind: "settings"; pane: SettingsPane };
 
 export function routeSessionId(route: WorkspaceRoute): string {
-  return route.kind === "thread" || route.kind === "review" ? route.sessionId : "";
+  return route.kind === "thread" ? route.sessionId : "";
+}
+
+/** The view a session route shows; the conversation when it names none. */
+export function threadView(route: WorkspaceRoute): ThreadView {
+  return route.kind === "thread" ? route.view ?? "conversation" : "conversation";
+}
+
+/** A session route on a view, written the way a tab reads it back (the conversation names no view). */
+export function threadRoute(sessionId: string, view: ThreadView): WorkspaceRoute {
+  return view === "conversation" ? { kind: "thread", sessionId } : { kind: "thread", sessionId, view };
 }
 
 export function routePage(route: WorkspaceRoute): WorkspacePage {

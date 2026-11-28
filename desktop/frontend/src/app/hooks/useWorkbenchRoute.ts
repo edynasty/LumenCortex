@@ -30,9 +30,10 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
     const state = workbench.getState().agents;
     const resolved = typeof next === "function" ? next(tabRoute(activeTab(state))) : next;
     const { ref, position } = routeTarget(resolved);
-    // A thread that already has a tab is focused as it was left (Changes stays Changes).
+    // A thread that already has a tab is focused as it was left (Changes stays Changes), unless the
+    // route names the view to show.
     const existing = findTab(state, ref);
-    if (resolved.kind === "thread" && existing && existing.id !== state.activeTabId) {
+    if (resolved.kind === "thread" && !resolved.view && existing && existing.id !== state.activeTabId) {
       workbench.dispatch({ type: "activate", tabId: existing.id });
     } else {
       workbench.dispatch({ type: "open", ref, position });

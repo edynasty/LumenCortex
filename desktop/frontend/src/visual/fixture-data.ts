@@ -1,4 +1,5 @@
 import type { AppAPI } from "../lib/bridge";
+import type { HubAgent, HubView } from "../lib/hub-types";
 import type {
   ExecutionKernel,
   ExecutionNotebook,
@@ -399,18 +400,91 @@ const visualMCPConfig = {
   scope: "global" as const,
 };
 
-export const visualEvents: RuntimeEvent[] = [
-  { seq: 1, at: "2026-09-22T01:02:00Z", type: "run.started", sessionId: session.id, data: {} },
-  { seq: 2, at: "2026-09-22T01:03:00Z", type: "worktree.created", sessionId: session.id, data: { branch: runtime.branch } },
-  { seq: 3, at: "2026-09-22T01:05:00Z", type: "tool.end", sessionId: session.id, data: { name: "search_text", path: "frontend/src", exitCode: 0 } },
-  { seq: 4, at: "2026-09-22T01:08:00Z", type: "workflow.transition", sessionId: session.id, data: { title: "Refactor provider settings" } },
-  { seq: 5, at: "2026-09-22T01:11:00Z", type: "subagent.spawned", sessionId: session.id, data: { goal: "Review provider tests" } },
-  { seq: 6, at: "2026-09-22T01:16:00Z", type: "tool.end", sessionId: session.id, data: { name: "shell", command: "npm test", exitCode: 0 } },
-  // The task thread's last run fell back down its agent's model list (ADR-0009): Core's event shapes.
+// Core's event shapes (internal/agent emit and runtime publish). The demo session has an ended run and a
+// run in progress with a failed test, a steer and a tool still running; its subagent has its own session.
+// Each carries the id, cursor and reliability Core's bus gives a stored event, the same on the live
+// delivery (visual-main.tsx) as on a history read (app-stub.ts), as in runtime/events.go publish. A stored
+// event is Core's metadata projection (internal/session AppendRuntimeEvent): a tool call's arguments and
+// result are not in it; Core reads them from the transcript (GetRuntimeEventDetails, visualToolTranscript).
+const run1 = "run-demo-1";
+const run2 = "run-demo-2";
+const subRun = "run-subagent-1";
+const recorded = (event: RuntimeEvent): RuntimeEvent => ({
+  ...event, id: `visual-${event.seq}`, cursor: event.seq, sequence: event.seq, schemaVersion: 1, reliability: "durable",
+  // Core's correlation is the payload's tool call id (runtime/events.go publish).
+  ...(typeof event.data?.toolCallId === "string" ? { correlationId: event.data.toolCallId } : {}),
+});
+export const visualEvents: RuntimeEvent[] = ([
+  { seq: 1, at: "2026-09-22T01:02:00Z", type: "run.started", sessionId: session.id, runId: run1, data: {} },
+  { seq: 2, at: "2026-09-22T01:02:01Z", type: "worktree.created", sessionId: session.id, runId: run1, data: {} },
+  { seq: 3, at: "2026-09-22T01:02:05Z", type: "tool.start", sessionId: session.id, runId: run1, data: { toolCallId: "call_1", name: "search_text", step: 1 } },
+  { seq: 4, at: "2026-09-22T01:02:06Z", type: "tool.end", sessionId: session.id, runId: run1, data: { toolCallId: "call_1", name: "search_text", ok: true, step: 1 } },
+  { seq: 5, at: "2026-09-22T01:08:00Z", type: "workflow.transition", sessionId: session.id, runId: run1, data: { step: 2 } },
+  { seq: 6, at: "2026-09-22T01:08:02Z", type: "run.stopped", sessionId: session.id, runId: run1, data: {} },
+  // The task thread's last run fell back down its agent's model list (ADR-0009).
   { seq: 7, at: "2026-09-22T01:50:00Z", type: "run.started", sessionId: taskSession.id, data: {} },
-  { seq: 8, at: "2026-09-22T01:50:02Z", type: "provider.failover", sessionId: taskSession.id, data: { step: 1, modelRef: "openai/gpt-5.6", nextModelRef: "deepseek/deepseek-v4", class: "availability", error: "status 503" } },
+  { seq: 8, at: "2026-09-22T01:50:02Z", type: "provider.failover", sessionId: taskSession.id, data: { step: 1, modelRef: "openai/gpt-5.6", nextModelRef: "deepseek/deepseek-v4", class: "availability" } },
   { seq: 9, at: "2026-09-22T01:50:09Z", type: "llm.complete", sessionId: taskSession.id, data: { step: 1, modelRef: "deepseek/deepseek-v4" } },
-];
+  { seq: 10, at: "2026-09-22T01:10:00Z", type: "run.started", sessionId: session.id, runId: run2, data: {} },
+  { seq: 11, at: "2026-09-22T01:10:01Z", type: "llm.request", sessionId: session.id, runId: run2, data: { step: 1, provider: "openai", model: "gpt-5.6", messages: 8 } },
+  { seq: 12, at: "2026-09-22T01:10:09Z", type: "llm.complete", sessionId: session.id, runId: run2, data: { step: 1, model: "gpt-5.6", elapsedMs: 8200 } },
+  { seq: 13, at: "2026-09-22T01:11:00Z", type: "subagent.spawned", sessionId: session.id, runId: run2, data: { agent: "reviewer", childSessionId: "subagent-1" } },
+  { seq: 14, at: "2026-09-22T01:15:30Z", type: "tool.start", sessionId: session.id, runId: run2, data: { toolCallId: "call_2", name: "shell", step: 2 } },
+  { seq: 15, at: "2026-09-22T01:16:12Z", type: "tool.end", sessionId: session.id, runId: run2, data: { toolCallId: "call_2", name: "shell", ok: false, step: 2 } },
+  { seq: 16, at: "2026-09-22T01:16:13Z", type: "llm.request", sessionId: session.id, runId: run2, data: { step: 3, provider: "openai", model: "gpt-5.6", messages: 12 } },
+  { seq: 17, at: "2026-09-22T01:16:20Z", type: "llm.complete", sessionId: session.id, runId: run2, data: { step: 3, model: "gpt-5.6", elapsedMs: 6900 } },
+  { seq: 18, at: "2026-09-22T01:16:21Z", type: "tool.start", sessionId: session.id, runId: run2, data: { toolCallId: "call_3", name: "edit_file", step: 3 } },
+  { seq: 19, at: "2026-09-22T01:16:22Z", type: "tool.end", sessionId: session.id, runId: run2, data: { toolCallId: "call_3", name: "edit_file", ok: true, step: 3 } },
+  { seq: 20, at: "2026-09-22T01:17:00Z", type: "agent.steer.queued", sessionId: session.id, runId: run2, data: { commandId: "steer-1", steerSeq: 1 } },
+  { seq: 21, at: "2026-09-22T01:17:04Z", type: "agent.steer.applied", sessionId: session.id, runId: run2, data: { commandId: "steer-1", steerSeq: 1, step: 4 } },
+  { seq: 22, at: "2026-09-22T01:17:10Z", type: "tool.start", sessionId: session.id, runId: run2, data: { toolCallId: "call_4", name: "shell", step: 4 } },
+  { seq: 23, at: "2026-09-22T01:11:02Z", type: "run.started", sessionId: "subagent-1", runId: subRun, data: {} },
+  { seq: 24, at: "2026-09-22T01:11:03Z", type: "llm.request", sessionId: "subagent-1", runId: subRun, data: { step: 1, provider: "openai", model: "gpt-5.6-mini", messages: 3 } },
+  { seq: 25, at: "2026-09-22T01:11:07Z", type: "tool.start", sessionId: "subagent-1", runId: subRun, data: { toolCallId: "call_s1", name: "read_file", step: 1 } },
+  { seq: 26, at: "2026-09-22T01:11:07.400Z", type: "tool.end", sessionId: "subagent-1", runId: subRun, data: { toolCallId: "call_s1", name: "read_file", ok: true, step: 1 } },
+] as RuntimeEvent[]).map(recorded);
+
+/**
+ * What Core's transcript holds for each tool call (GetRuntimeEventDetails: the assistant message's call
+ * arguments and the tool message's content). The running call has its arguments and no result yet.
+ */
+export const visualToolTranscript: Record<string, { arguments: unknown; result?: unknown }> = {
+  call_1: { arguments: { pattern: "ProviderConfig", path: "internal/backend" }, result: { content: "internal/backend/provider_config.go:14: type ProviderConfig struct {\ninternal/backend/provider_config.go:52: func (c ProviderConfig) Merge(project ProviderConfig) ProviderConfig {" } },
+  call_2: { arguments: { command: "npm test -- provider" }, result: { content: "FAIL src/lib/provider.test.ts > merges the project scope over the global one\n  expected 3 providers, received 2\nTests: 1 failed, 11 passed" } },
+  call_3: { arguments: { path: "internal/backend/provider_config.go" }, result: { content: "edited internal/backend/provider_config.go (+12 -4)" } },
+  call_4: { arguments: { command: "go test ./internal/backend/..." } },
+  call_s1: { arguments: { path: "frontend/src/lib/provider.test.ts" }, result: { content: "import { describe, expect, it } from \"vitest\";\nimport { mergeProviders } from \"./provider\";" } },
+};
+
+/** Core's Hub projection of a root: the demo session runs with its reviewer subagent and a small task DAG. */
+export function visualHubView(rootId: string, root: Session): HubView {
+  const live = root.status === "running";
+  const main: HubAgent = {
+    sessionId: rootId, role: "main", agent: "build", model: root.modelRef ?? root.model, state: live ? "running" : "completed", live,
+    runId: live ? run2 : undefined, boundary: live ? { event: "BeforeToolCall", step: 4, tool: "shell" } : { event: "" },
+    currentTool: live ? { name: "shell", toolCallId: "call_4" } : undefined, startedAt: live ? "2026-09-22T01:10:00Z" : root.createdAt,
+    spend: { requests: 3, promptTokens: 18240, completionTokens: 2310, totalTokens: 20550, costKnown: false },
+    jobs: live ? [{ jobId: "job-1", source: "shell", state: "running", command: "go test ./internal/backend/..." }] : [], revision: 14,
+  };
+  if (rootId !== session.id) return { root: rootId, generatedAt: "2026-09-22T01:17:30Z", cursor: 26, agents: [main], tasks: [] };
+  const lease = { rootId, unitId: "review-tests", holder: "subagent-1", leaseId: "lease-1", expiresAt: "2026-09-22T01:41:00Z", updatedAt: "2026-09-22T01:11:00Z" };
+  return {
+    root: rootId,
+    generatedAt: "2026-09-22T01:17:30Z",
+    cursor: 26,
+    agents: [main, {
+      sessionId: "subagent-1", parentSessionId: rootId, role: "subagent", agent: "reviewer", model: "openai/gpt-5.6-mini", state: "running", live: true,
+      runId: subRun, boundary: { event: "BeforeModelCall", step: 2 }, startedAt: "2026-09-22T01:11:02Z",
+      spend: { requests: 1, promptTokens: 4100, completionTokens: 380, totalTokens: 4480, costKnown: false }, holdings: [lease], revision: 5,
+    }],
+    tasks: [
+      { id: "map-scopes", taskId: "task-1", goal: "Map where global and project provider scopes merge", state: "completed", workerId: rootId },
+      { id: "review-tests", taskId: "task-2", goal: "Review the provider tests for scope precedence", state: "running", workerId: "subagent-1", dependsOn: ["map-scopes"], lease },
+      { id: "update-docs", taskId: "task-3", goal: "Update the configuration docs once the refactor lands", state: "pending", dependsOn: ["review-tests"] },
+    ],
+    leases: [lease],
+  };
+}
 
 export const health: Health = {
   version: "0.1.0",

@@ -2,7 +2,7 @@ import { currentPosition } from "../workbench/store/reducer";
 import { HOME_REF, type Position, type ResourceRef, type Tab } from "../workbench/store/types";
 import type { SettingsPane } from "../components/settings/SettingsSheet";
 import { SESSIONS_FOLDERS } from "../components/sessions/sessions-model";
-import type { WorkspaceRoute } from "./workspace-route";
+import { THREAD_VIEWS, threadRoute, type ThreadView, type WorkspaceRoute } from "./workspace-route";
 
 const PAGE_KEYS = ["sessions", "scm", "context"];
 const PANES: SettingsPane[] = ["general", "models", "agents", "permissions", "mcp", "skills", "plugins", "workspace", "shortcuts", "about"];
@@ -30,9 +30,8 @@ export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position
     case "new-task":
       return { ref: { ...HOME_REF }, position: {} };
     case "thread":
-      return { ref: { kind: "session", key: route.sessionId }, position: {} };
-    case "review":
-      return { ref: { kind: "session", key: route.sessionId }, position: { view: "changes" } };
+      // The view is a place in the tab (module-2-agents DESIGN §14.1): each switch is a history entry.
+      return { ref: { kind: "session", key: route.sessionId }, position: route.view && route.view !== "conversation" ? { view: route.view } : {} };
     case "sessions":
       // The layout is the view and the folder the anchor: both are places, so each change is a history entry.
       return { ref: { kind: "page", key: "sessions" }, position: { view: route.layout, anchor: route.folder } };
@@ -50,9 +49,9 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
   const { ref } = tab;
   if (!knownRef(ref) || ref.kind === "home") return { kind: "new-task" };
   if (ref.kind === "session") {
-    return currentPosition(tab).view === "changes"
-      ? { kind: "review", sessionId: ref.key }
-      : { kind: "thread", sessionId: ref.key };
+    // A view this build does not know (say, from a newer build) shows the conversation.
+    const view = currentPosition(tab).view;
+    return threadRoute(ref.key, (THREAD_VIEWS as readonly string[]).includes(view ?? "") ? (view as ThreadView) : "conversation");
   }
   if (ref.kind === "settings") return { kind: "settings", pane: settingsPaneOf(currentPosition(tab).view) };
   // knownRef leaves the three pages.

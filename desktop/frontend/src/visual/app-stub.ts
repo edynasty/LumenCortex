@@ -13,6 +13,7 @@ import {
   visualAppStub,
   visualBuildInfo,
   visualEvents,
+  visualHubView,
   visualImportSources,
   visualNotebook,
   visualNotebookInfo,
@@ -25,6 +26,7 @@ import {
   visualPlugins,
   visualSaveConcurrency,
   visualSearchText,
+  visualToolTranscript,
   workspace,
 } from "./fixture-data";
 import { taskSession, taskThreadMessages, visualTaskList, visualTaskTree } from "./task-fixture";
@@ -263,8 +265,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
   let open = projectOpen;
   if (!withSessions) sessions = [];
   const queryEvents = async (query: RuntimeEventQuery) => {
-    const rows = visualEvents.filter(event => event.sessionId === query.sessionId).map(event => ({ ...event, id: `visual-${event.seq}`, cursor: event.seq, sequence: event.seq, schemaVersion: 1, reliability: "durable" as const }));
-    const matches = rows.filter(event => event.cursor > query.after && (!query.type || event.type === query.type) && (!query.search || JSON.stringify(event).includes(query.search)));
+    const rows = visualEvents.filter(event => event.sessionId === query.sessionId);
+    const matches = rows.filter(event => event.cursor! > query.after && (!query.type || event.type === query.type) && (!query.search || JSON.stringify(event).includes(query.search)));
     const events = matches.slice(0, query.limit ?? 200);
     return { events, cursor: events.at(-1)?.cursor ?? query.after, highWatermark: rows.at(-1)?.cursor ?? 0, prunedThrough: 0, hasMore: matches.length > events.length };
   };
@@ -272,7 +274,10 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     ...visualAppStub(),
     // ⌘W with no tab to close asks the window to hide; tests read the count to see the call happened.
     HideWindow: async () => { (window as unknown as { __lcxHideWindowCalls: number }).__lcxHideWindowCalls = ((window as unknown as { __lcxHideWindowCalls?: number }).__lcxHideWindowCalls ?? 0) + 1; },
-    GetHubView: async id => ({ root: id, generatedAt: new Date(0).toISOString(), cursor: 0, agents: [], tasks: [] }),
+    GetHubView: async id => {
+      const root = sessions.find((item) => item.id === id);
+      return root ? visualHubView(id, root) : { root: id, generatedAt: new Date(0).toISOString(), cursor: 0, agents: [], tasks: [] };
+    },
     ControlHub: async () => { throw new Error("Visual fixture has no live Hub run"); },
     StartHubEvents: async () => false,
     StopHubEvents: async () => undefined,
@@ -316,9 +321,12 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetContextGraph: async () => { throw new Error("Visual fixture has no grounded execution evidence"); },
     ExecutionResources: async () => { throw new Error("Visual fixture has no live kernel resource probe"); },
     GetRuntimeEventDetails: async (id, eventId) => {
-      const event = visualEvents.find(item => item.sessionId === id && `visual-${item.seq}` === eventId);
+      const event = visualEvents.find(item => item.sessionId === id && item.id === eventId);
       if (!event) throw new Error("visual event not found");
-      return { event, contentStatus: "metadata_only" };
+      // Core matches the event's correlation (its tool call) against the transcript's tool calls.
+      const call = event.correlationId ? visualToolTranscript[event.correlationId] : undefined;
+      if (!call) return { event, contentStatus: "metadata_only" };
+      return { event, contentStatus: "bounded_transcript", arguments: call.arguments, result: call.result };
     },
     PickWorkspace: async () => { open = true; return state(open); },
     // A recent entry under a removed folder is reported missing, so the greyed row can be seen.

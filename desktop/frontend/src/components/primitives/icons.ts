@@ -28,6 +28,7 @@ import {
   CircleDashed,
   CircleDot,
   CircleHelp,
+  ChartGantt,
   CircleMinus,
   CirclePause,
   CircleSlash,
@@ -85,6 +86,7 @@ import {
   Network,
   PanelLeft,
   PanelRight,
+  Pause,
   NotebookPen,
   Paperclip,
   PencilLine,
@@ -178,6 +180,8 @@ export const Icons = {
   worktree: GitBranch,
   commit: GitCommitHorizontal,
   changes: GitCompareArrows,
+  /** A session's execution record: runs, model requests and tool calls on a time axis (Timeline view). */
+  timeline: ChartGantt,
   apply: GitMerge,
   revert: Undo2,
   retry: RotateCcw,
@@ -220,6 +224,8 @@ export const Icons = {
   interrupted: CirclePause,
   idle: CircleDashed,
   gate: Hand,
+  /** A run held at a boundary by a pause command (Hub), as opposed to an interrupted run. */
+  paused: Pause,
   /** A debug session stopped where it needs the person (Focus Pulse). */
   breakpoint: Bug,
   checkmark: Check,
