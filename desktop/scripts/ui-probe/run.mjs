@@ -2,7 +2,7 @@
 // through the in-app probe inbox, takes window screenshots, and always shuts down what it started.
 // Node >= 22, standard library only. See README.md.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, renameSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync, copyFileSync } from "node:fs";
 import { dirname, join, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFakeModel } from "./fake-model.mjs";
@@ -22,7 +22,10 @@ const dirs = { home: join(runDir, "home"), project: join(runDir, "project"), pro
 const started = Date.now();
 const log = (...m) => console.error(`[probe ${((Date.now() - started) / 1000).toFixed(1)}s]`, ...m);
 
-const cleanup = { app: null, fake: null, appPid: null };
+// `owned`: processes the app started (seen as its descendants by a `host` action), by pid with the
+// command seen then; only these may be signalled, only while the pid still runs that command (a pid can
+// be reused), and those still alive at the end are ended with the app.
+const cleanup = { app: null, fake: null, appPid: null, owned: new Map() };
 const report = { scenario: scenarioDir, bundle: appBundle, runDir, startedAt: new Date(started).toISOString(), steps: [], screenshots: "unknown", rendering: null, hasFocus: null };
 const RENDER_GATE_MESSAGE = "probe window is not being rendered (occluded or hidden); screenshots would not show the app";
 
@@ -122,6 +125,75 @@ async function stopApp() {
     try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   }
   cleanup.appPid = null;
+}
+
+// Process ids under the app (children, grandchildren, ...), from one `ps` listing.
+function descendantsOf(root) {
+  const out = spawnSync("/bin/ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).stdout;
+  const children = new Map();
+  for (const line of out.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!pid) continue;
+    if (!children.has(ppid)) children.set(ppid, []);
+    children.get(ppid).push(pid);
+  }
+  const found = new Set();
+  const queue = [root];
+  while (queue.length) for (const child of children.get(queue.shift()) ?? []) if (!found.has(child)) { found.add(child); queue.push(child); }
+  return found;
+}
+
+function commandOf(pid) {
+  const r = spawnSync("/bin/ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : "";
+}
+
+// A step's `host` actions, run by the runner after the step: `{ action: "alive", pid }` says whether a
+// process exists and its command (any pid: a detached program is no longer under the app);
+// `{ action: "find", program }` lists the processes running that absolute program path, with whether each
+// is under the app (Core does not report the pid of a program a debugger launched: only an attach sets
+// `targetPid`); `{ action: "kill", pid, signal }` signals a process only when the app started it (a
+// descendant now, or seen as one by an earlier action) and it still runs the command seen then;
+// `{ action: "release" }` lets the fake model's next held answer go (see fake-model.mjs). Results reach
+// the next step as `__HOST__`.
+async function runHost(actions) {
+  const under = descendantsOf(cleanup.appPid);
+  for (const pid of under) if (!cleanup.owned.has(pid)) cleanup.owned.set(pid, commandOf(pid));
+  const results = [];
+  for (const action of actions) {
+    const pid = Number(action.pid);
+    const known = Number.isInteger(pid) && pid > 1;
+    if (action.action === "alive") {
+      results.push({ action: "alive", pid, alive: known && alive(pid), command: known ? commandOf(pid) : "", underApp: under.has(pid) });
+    } else if (action.action === "find") {
+      const program = String(action.program ?? "");
+      // The path as given and as the debugger may have resolved it (/tmp → /private/tmp).
+      const paths = program.startsWith("/") ? [...new Set([program, existsSync(program) ? realpathSync(program) : program])] : [];
+      const listing = paths.length ? spawnSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" }).stdout ?? "" : "";
+      const pids = listing.split("\n").map((line) => line.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean)
+        .filter(([, , command]) => paths.some((path) => command === path || command.startsWith(`${path} `)))
+        .map(([, id, command]) => ({ pid: Number(id), command, underApp: under.has(Number(id)) }));
+      results.push({ action: "find", program, pids });
+    } else if (action.action === "kill") {
+      const command = known ? commandOf(pid) : "";
+      if (!known || !cleanup.owned.has(pid) || !command || cleanup.owned.get(pid) !== command) {
+        results.push({ action: "kill", pid, ok: false, error: "not a process the app started" });
+        continue;
+      }
+      try {
+        process.kill(pid, action.signal ?? "SIGKILL");
+        results.push({ action: "kill", pid, ok: true, command, signal: action.signal ?? "SIGKILL" });
+      } catch (err) {
+        results.push({ action: "kill", pid, ok: false, command, error: String(err.message || err) });
+      }
+    } else if (action.action === "release") {
+      results.push({ action: "release", ok: true, wasWaiting: cleanup.fake.release() });
+    } else {
+      results.push({ action: action.action, ok: false, error: "unknown host action" });
+    }
+  }
+  log("host", JSON.stringify(results));
+  return results;
 }
 
 // Scripts are dropped into inbox/ and their results read from outbox/. A script that runs before the
@@ -322,6 +394,13 @@ async function main() {
   const project2Path = setupProject(dirs.project2, "fixture 2");
   report.projectPath = projectPath;
   report.project2Path = project2Path;
+  // A scenario's own fixture (e.g. a program to debug): `setup.mjs` in the scenario directory, default
+  // export `({ project, project2, sh }) => value`, run once before the app starts; its value is reported.
+  if (existsSync(join(scenarioDir, "setup.mjs"))) {
+    const { default: setup } = await import(join(scenarioDir, "setup.mjs"));
+    report.setup = await setup({ project: projectPath, project2: project2Path, sh });
+    log("setup", JSON.stringify(report.setup));
+  }
 
   const fake = await startFakeModel({ logFile: join(dirs.artifacts, "fake-model.log") });
   cleanup.fake = fake;
@@ -372,12 +451,13 @@ async function main() {
 
   const steps = readdirSync(scenarioDir).filter((f) => /^\d+-.*\.js$/.test(f)).sort();
   let lastNative = null;
+  let lastHost = null;
   for (const file of steps) {
     const raw = readFileSync(join(scenarioDir, file), "utf8");
     const dir = directives(raw);
     const id = file.replace(/\.js$/, "");
     const body = raw.replaceAll("__PROJECT2__", JSON.stringify(project2Path)).replaceAll("__PROJECT__", JSON.stringify(projectPath))
-      .replaceAll("__NATIVE__", JSON.stringify(lastNative));
+      .replaceAll("__NATIVE__", JSON.stringify(lastNative)).replaceAll("__HOST__", JSON.stringify(lastHost));
     const t0 = Date.now();
     const entry = { id, ok: false, durationMs: 0, value: null, screenshot: null };
     try {
@@ -405,6 +485,10 @@ async function main() {
       if (answer.value && typeof answer.value === "object" && Array.isArray(answer.value.native)) {
         entry.native = await runNative(answer.value.native);
         lastNative = entry.native;
+      }
+      if (answer.value && typeof answer.value === "object" && Array.isArray(answer.value.host)) {
+        entry.host = await runHost(answer.value.host);
+        lastHost = entry.host;
       }
       entry.ok = true;
       assertAppRunning(`during ${id}`);
@@ -462,6 +546,8 @@ function writeReports() {
 
 async function shutdown() {
   if (cleanup.appPid) stopPid(cleanup.appPid);
+  // A program the app started and left running (a detached debuggee) ends with the run.
+  for (const [pid, command] of cleanup.owned) if (alive(pid) && commandOf(pid) === command) stopPid(pid);
   if (cleanup.fake) await cleanup.fake.close().catch(() => undefined);
   if (!keep) {
     rmSync(dirs.home, { recursive: true, force: true });

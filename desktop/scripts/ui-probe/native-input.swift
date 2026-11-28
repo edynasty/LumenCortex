@@ -174,7 +174,7 @@ case "key":
         "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
         "o": 31, "u": 32, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "k": 40, "comma": 43, "n": 45, "m": 46,
         "tab": 48, "space": 49, "backtick": 50, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126,
-        "f6": 97, "f10": 109,
+        "f5": 96, "f6": 97, "f9": 101, "f10": 109, "f11": 103,
     ]
     guard args.count >= 3, let code = codes[args[2].lowercased()] else {
         emit(["ok": false, "error": "usage: native-input key <pid> <key> [cmd,shift,ctrl,alt]"])

@@ -37,10 +37,27 @@ button: WebKit's `contextmenu`), `{ action: "drag", x, y, dx, dy }`,
 the next step as `__NATIVE__`. Needs the Accessibility (post-event) permission for the process running the
 runner.
 
+A step may also return `{ host: [...] }`: process checks the runner makes after the step (after `native`).
+`{ action: "find", program }` lists the processes running that absolute program path, each marked whether it
+is under the app (a debuggee Core does not report the pid of). `{ action: "alive", pid }` reports whether the
+process exists and its command, for any pid (a detached debuggee is no longer under the app).
+`{ action: "kill", pid, signal }` (default `SIGKILL`) signals a
+process only if the app started it: a descendant of the app when an action ran, still running the command
+seen then (a pid can be reused); anything else is refused. The results reach the next step as `__HOST__`.
+Processes the app started that are still alive when the run ends are stopped with the app.
+`{ action: "release" }` lets the fake model's next held answer go: a user message with
+`[hold] [call <tool> <json>]` keeps that tool call back so the Agent's run stays alive between two calls
+(see `fake-model.mjs`).
+
+A scenario directory may hold `setup.mjs`, default export `async ({ project, project2, sh }) => value`,
+run once after the fixture projects are created and before the app starts (for example to compile a
+program to debug into the fixture). Its value is reported as `setup`.
+
 Tokens substituted in step files, JSON-encoded:
 
 - `__PROJECT__`: the first fixture project (a git repository with one commit, one modified file and one untracked file).
 - `__PROJECT2__`: a second fixture project, created the same way with one commit.
+- `__HOST__`: the previous step's `host` results (see above), or `null`.
 
 If the app exits on its own during a run (a crash or a quit), the run fails and the last 40 lines of `app.stderr` are reported.
 
