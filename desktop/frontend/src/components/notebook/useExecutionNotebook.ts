@@ -11,6 +11,7 @@ import type {
   NotebookCell,
   NotebookOutputExtension,
 } from "../../types";
+import { recallNotebookView, rememberNotebookView, settleNotebookDraft } from "./notebook-view-memory";
 
 /**
  * How many times one artifact is read before its failure is final. A read that keeps failing is a
@@ -75,6 +76,13 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
   const mutationTail = useRef<Promise<void>>(Promise.resolve());
 
   const set = useCallback((patch: Partial<Status>) => setStatus((prev) => ({ ...prev, ...patch })), []);
+
+  // What the view holds, for when the user comes back to it (§15.4). Only once a document is loaded:
+  // before that, an empty draft set would overwrite the text the memory still has to restore.
+  const notebookId = notebook?.id;
+  useEffect(() => {
+    if (notebookId) rememberNotebookView(sessionId, { notebookId, drafts });
+  }, [drafts, notebookId, sessionId]);
 
   const loadNotebooks = useCallback(async (): Promise<ExecutionNotebookInfo[]> => {
     const list = await bridge.executionNotebooks(sessionId);
@@ -195,12 +203,19 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
           set({ runtimesError: available.error });
         }
         setEvalConfig(config);
-        setDrafts({});
         setArtifacts({});
         setArtifactErrors({});
         artifactCache.current = {};
         artifactFailures.current = {};
-        setNotebook(list[0] ? await bridge.executionNotebook(sessionId, list[0].id) : null);
+        // Coming back to the view (§15.4): the notebook that was open, if it still exists, with the
+        // text its cells had not saved. The document and its drafts are set together, so the memory
+        // is never rewritten with an empty draft set for a document that has not loaded yet.
+        const memory = recallNotebookView(sessionId);
+        const ref = list.some((entry) => entry.id === memory?.notebookId) ? memory!.notebookId : list[0]?.id;
+        const next = ref ? await bridge.executionNotebook(sessionId, ref) : null;
+        if (cancelled) return;
+        setNotebook(next);
+        setDrafts(next && memory?.notebookId === next.id ? memory.drafts : {});
         await loadKernels();
         await loadRuns();
       } catch (err) {
@@ -314,11 +329,14 @@ export function useExecutionNotebook(sessionId: string, labels: AppCopy) {
       const cell = nb.document.cells.find((entry) => entry.id === cellId);
       if (!cell) return false;
       if ((cell.source ?? "") === source) {
+        settleNotebookDraft(sessionId, nb.id, cellId, source);
         setDrafts((prev) => (prev[cellId] === source ? without(prev, cellId) : prev));
         return true;
       }
       const saved = await write("save", () => bridge.updateExecutionCell(sessionId, nb.id, { ...cell, source }, nb.version));
       if (!saved) return false;
+      // Also when the view has already unmounted (a blur save that lands after a view switch).
+      settleNotebookDraft(sessionId, nb.id, cellId, source);
       setDrafts((prev) => (prev[cellId] === source ? without(prev, cellId) : prev));
       return true;
     })();

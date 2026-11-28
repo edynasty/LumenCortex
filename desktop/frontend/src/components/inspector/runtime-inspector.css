@@ -27,6 +27,11 @@
 .ri-evidence dl { font-size: var(--text-2xs); overflow-wrap: anywhere; }
 .ri-evidence dt { color: var(--fg-2); }
 .ri-evidence dd { margin: 0; font-family: var(--font-mono); }
+/* Core's census of managed processes: the pid and owner, then the state, then the bounds on a line of their own. */
+.ri-processes { list-style: none; margin: 0; padding: 0; }
+.ri-processes li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-3); row-gap: var(--sp-1); align-items: baseline; padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
+.ri-processes code { font-size: var(--text-2xs); }
+.ri-processes small { grid-column: 1 / -1; color: var(--fg-2); font-size: var(--text-2xs); }
 /* A selectable row and a value block, shared by the editing, kernel and resource panels. */
 .pd-row { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; text-align: left; border: 0; background: transparent; color: var(--fg); padding: var(--sp-2); border-radius: var(--r-xs); cursor: pointer; overflow-wrap: anywhere; font-size: var(--text-xs); }
 .pd-row:hover { background: var(--state-hover); }

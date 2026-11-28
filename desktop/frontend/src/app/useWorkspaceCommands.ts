@@ -13,6 +13,7 @@ import type { Session } from "../types";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import { installNativeMenu, menuCommandId } from "../lib/native-menu";
 import { bridge, onMenuCommand } from "../lib/bridge";
+import { useExecutionEnabled } from "../lib/execution-capability";
 import { errorRecoveryKind } from "./error-recovery";
 import { focusRegion, trackRegionFocus } from "./focus-regions";
 import { workbench } from "../workbench/store/store";
@@ -31,7 +32,7 @@ import { chordLabel } from "../workbench/commands/keymap";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
 import type { SessionsFolder } from "../components/sessions/sessions-model";
-import { routePage, threadRoute, threadView, type ThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
+import { routePage, shownThreadView, threadRoute, threadView, type ThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { tabRoute } from "./route-tabs";
 
 /** Settings sheet state: `mounted` stays true after the first open so unsaved edits survive. */
@@ -83,6 +84,7 @@ const SESSION_VIEW_COMMANDS: { view: ThreadView; icon: IconName; label: (labels:
   { view: "conversation", icon: "discussion", label: (l) => l.cmdShowConversation },
   { view: "changes", icon: "changes", label: (l) => l.cmdShowChanges },
   { view: "timeline", icon: "timeline", label: (l) => l.cmdShowTimeline },
+  { view: "notebook", icon: "notebook", label: (l) => l.cmdShowNotebook },
 ];
 
 function pageDefaultRoute(page: WorkspacePage): WorkspaceRoute {
@@ -106,6 +108,7 @@ function dispatchChanged(action: WorkbenchAction): boolean {
  */
 export function useWorkspaceCommands(input: Input) {
   const { route, current, workspace, labels, settings } = input;
+  const executionEnabled = useExecutionEnabled();
 
   // With a project open Settings is a tab in the main pane (an editor when the IDE is in front); the
   // sheet remains on the welcome screen. Without a pane, an open settings tab is only focused (it keeps
@@ -228,9 +231,10 @@ export function useWorkspaceCommands(input: Input) {
     ...(workspace && !inIde && canGoForward(active)
       ? [action("forward", "forward", (l) => l.navForward, () => execute("workbench.navigate.forward"), hint("workbench.navigate.forward"))]
       : []),
-    // The session tab's other views (module-2-agents DESIGN §14.1); the one in front is not listed.
+    // The session tab's other views (module-2-agents DESIGN §14.1, §15.1); the one in front is not
+    // listed, nor the Notebook while Core's execution runtimes are off.
     ...(current && route.kind === "thread"
-      ? SESSION_VIEW_COMMANDS.filter(({ view }) => view !== threadView(route)).map(({ view, icon, label }) =>
+      ? SESSION_VIEW_COMMANDS.filter(({ view }) => view !== shownThreadView(route, executionEnabled) && (view !== "notebook" || executionEnabled)).map(({ view, icon, label }) =>
         action(`view-${view}`, icon, label, () => {
           workbench.dispatch({ type: "setMode", mode: "agents" });
           input.onSetRoute(threadRoute(current.id, view));

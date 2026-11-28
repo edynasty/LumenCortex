@@ -35,6 +35,9 @@ if (params.get("menu") === "native") app.SetMenuLocale = async () => true;
 // ?debug=paused: a project opened with debugger discovery and a program paused at a breakpoint
 // (fixture data, visual/debug-fixture.ts); without it the project has no debugger.
 if (params.get("debug") === "paused") pausedDebugging(app);
+// ?notebook=on: Core's execution runtimes are on (as with LCX_EVAL_ENABLED=1), so a session tab offers
+// its Notebook view over the fixture notebook; without it execution is off, the host default.
+if (params.get("notebook") === "on") app.GetEvalConfig = async () => ({ enabled: true, python: "", javascript: "", pythonExplicit: false, javascriptExplicit: false });
 // Every call the App makes into Core, by method name, in order (window.__lcxCalls), so a test can see
 // what an action asked of Core, a workspace switch for one (it must ask nothing).
 const calls: string[] = [];

@@ -6,11 +6,12 @@ import type { SessionsFolder, SessionsLayout } from "../components/sessions/sess
 export type WorkspacePage = "threads" | "sessions" | "scm" | "context";
 
 /**
- * A session tab's views (module-2-agents DESIGN §14.1, LC-D17): what was said, what changed, and what
- * happened and who is doing it. One tab, one history; the Notebook view joins with its batch.
+ * A session tab's views (module-2-agents DESIGN §14.1, §15, LC-D17): what was said, what changed, what
+ * happened and who is doing it, and what was computed. One tab, one history. The Notebook view exists
+ * only while Core's execution runtimes are on; a tab left on it shows the conversation otherwise.
  */
-export type ThreadView = "conversation" | "changes" | "timeline";
-export const THREAD_VIEWS: readonly ThreadView[] = ["conversation", "changes", "timeline"];
+export type ThreadView = "conversation" | "changes" | "timeline" | "notebook";
+export const THREAD_VIEWS: readonly ThreadView[] = ["conversation", "changes", "timeline", "notebook"];
 
 export type WorkspaceRoute =
   | { kind: "new-task" }
@@ -32,6 +33,16 @@ export function routeSessionId(route: WorkspaceRoute): string {
 /** The view a session route shows; the conversation when it names none. */
 export function threadView(route: WorkspaceRoute): ThreadView {
   return route.kind === "thread" ? route.view ?? "conversation" : "conversation";
+}
+
+/**
+ * The view a session tab shows given what this host can run: a route left on the Notebook (an earlier
+ * process with execution on) shows the conversation while execution is off. The route is kept, so the
+ * view comes back when the host turns execution on again.
+ */
+export function shownThreadView(route: WorkspaceRoute, executionEnabled: boolean): ThreadView {
+  const view = threadView(route);
+  return view === "notebook" && !executionEnabled ? "conversation" : view;
 }
 
 /** A session route on a view, written the way a tab reads it back (the conversation names no view). */

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce } from "../workbench/store/reducer";
 import { HOME_REF, type Tab } from "../workbench/store/types";
 import { knownRef, retiredPageTarget, routeTarget, tabRoute } from "./route-tabs";
-import type { WorkspaceRoute } from "./workspace-route";
+import { shownThreadView, type WorkspaceRoute } from "./workspace-route";
 
 const routes: WorkspaceRoute[] = [
   { kind: "new-task" },
@@ -61,7 +61,15 @@ describe("routeTarget and tabRoute", () => {
 
   it("shows the conversation for a session view this build does not know", () => {
     const tab = tabFor({ kind: "thread", sessionId: "s1" });
-    expect(tabRoute({ ...tab, history: [{ view: "notebook" }], cursor: 0 })).toEqual({ kind: "thread", sessionId: "s1" });
+    expect(tabRoute({ ...tab, history: [{ view: "whiteboard" }], cursor: 0 })).toEqual({ kind: "thread", sessionId: "s1" });
+  });
+
+  it("keeps a tab left on the Notebook on the Notebook; the page shows the conversation while execution is off", () => {
+    const tab = tabFor({ kind: "thread", sessionId: "s1" });
+    const route = tabRoute({ ...tab, history: [{ view: "notebook" }], cursor: 0 });
+    expect(route).toEqual({ kind: "thread", sessionId: "s1", view: "notebook" });
+    expect(shownThreadView(route, true)).toBe("notebook");
+    expect(shownThreadView(route, false)).toBe("conversation");
   });
 
   it("maps an scm tab without a view to the main checkout", () => {

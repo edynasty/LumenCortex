@@ -1,6 +1,7 @@
-/* The page bar: the row at the top of a thread's page. Left: the parent crumb and the runtime. Right: Stop or Start and the Conversation / Changes / Timeline switch. Other tabs have no page bar. */
+/* The page bar: the row at the top of a thread's page. Left: the parent crumb and the runtime. Right: Stop or Start and the Conversation / Changes / Timeline (/ Notebook) switch. Other tabs have no page bar. */
 import { useState } from "react";
-import { threadView, type ThreadView, type WorkspaceRoute } from "../../app/workspace-route";
+import { shownThreadView, type ThreadView, type WorkspaceRoute } from "../../app/workspace-route";
+import { useExecutionEnabled } from "../../lib/execution-capability";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { sessionUI } from "../../lib/session-ui";
 import type { Session, SessionRuntime } from "../../types";
@@ -73,6 +74,7 @@ function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: 
 
 export function PageBar({ route, size, current, parent, runtime, running, busy, labels, onSetRoute, onCleanupWorktree, onCancelAgent, onStartAgent }: Props) {
   const { compact, narrow } = size;
+  const executionEnabled = useExecutionEnabled();
   const startable = !running && (current.status === "created" || current.status === "interrupted");
   const startLabel = current.status === "interrupted" ? labels.resume : labels.start;
   return (
@@ -111,12 +113,16 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
         <SegmentedControl<ThreadView>
           size="sm"
           ariaLabel={labels.threadView}
-          value={threadView(route)}
+          value={shownThreadView(route, executionEnabled)}
           onChange={(view) => onSetRoute({ kind: "thread", sessionId: current.id, view })}
           options={[
             { value: "conversation", title: labels.conversationView, label: narrow ? <Icon name="discussion" size={14} /> : labels.conversationView },
             { value: "changes", title: labels.changesView, label: narrow ? <Icon name="changes" size={14} /> : labels.changesView },
             { value: "timeline", title: labels.timelineView, label: narrow ? <Icon name="timeline" size={14} /> : labels.timelineView },
+            // Only while Core's execution runtimes are on (DESIGN §15.1): no switch to a view that cannot run.
+            ...(executionEnabled
+              ? [{ value: "notebook" as const, title: labels.notebookView, label: narrow ? <Icon name="notebook" size={14} /> : labels.notebookView }]
+              : []),
           ]}
         />
       </div>

@@ -6,7 +6,13 @@ import type { ProcessInfo } from "../../lib/eval-kernel-types";
 import { Button } from "../primitives/Button";
 import "./runtime-inspector.css";
 
-export function ResourceInspector({ sessionId, labels }: { sessionId: string; labels: AppCopy }) {
+/**
+ * Core's resource view of the session's kernels and its census of managed processes. A new `refreshKey`
+ * re-reads both: the Notebook view passes its kernels, which it reloads after every run, reset and close,
+ * so the usage and the process rows follow the cells. A re-read keeps what is shown until Core answers;
+ * clearing first would collapse the section and move the page under the reader on every run.
+ */
+export function ResourceInspector({ sessionId, labels, refreshKey }: { sessionId: string; labels: AppCopy; refreshKey?: unknown }) {
   const [resources, setResources] = useState<ExecutionResource[]>();
   const [processes, setProcesses] = useState<ProcessInfo[]>();
   const [error, setError] = useState("");
@@ -14,21 +20,21 @@ export function ResourceInspector({ sessionId, labels }: { sessionId: string; la
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let disposed = false;
-    setResources(undefined); setError(""); setLoading(true);
-    bridge.executionResources(sessionId).then(value => { if (!disposed) setResources(value); })
-      .catch(cause => { if (!disposed) setError(String(cause)); });
+    setLoading(true);
+    bridge.executionResources(sessionId).then(value => { if (!disposed) { setResources(value); setError(""); } })
+      .catch(cause => { if (!disposed) { setResources(undefined); setError(String(cause)); } });
     // Core's census is per host process: a Linux UID broker reports none, and that is shown as empty.
     // The probe is optional in a host that predates the census, so a missing binding reads as empty.
     (bridge.processCensus?.(sessionId) ?? Promise.resolve([])).then(value => { if (!disposed) setProcesses(value); })
       .catch(() => { if (!disposed) setProcesses([]); })
       .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; };
-  }, [sessionId, refresh]);
+  }, [sessionId, refresh, refreshKey]);
   const mib = (bytes: number | undefined) => bytes ? `${(bytes / 1048576).toFixed(2)} MiB` : labels.runtimeUnknown;
   return <section className="ri-evidence" aria-label={labels.resourceInspector}>
     <div className="ri-debug-actions"><h3>{labels.resourceInspector}</h3><Button size="sm" disabled={loading} onClick={() => setRefresh(n => n + 1)}>{labels.runtimeRefresh}</Button></div>
     <p>{labels.resourceHint}</p>
-    {loading && <p role="status">{labels.runtimeLoading}</p>}
+    {loading && resources === undefined && !error && <p role="status">{labels.runtimeLoading}</p>}
     {error && <p className="ri-error" role="alert">{labels.runtimeUnavailable}: {error}</p>}
     {resources?.length === 0 && <p>{labels.resourceEmpty}</p>}
     {resources?.map(item => <details key={item.kernel.sessionId} open>
@@ -44,7 +50,7 @@ export function ResourceInspector({ sessionId, labels }: { sessionId: string; la
     </details>)}
     <details open>
       <summary>{labels.resourceProcesses} <span className="tp-pane-count">{processes?.length ?? ""}</span></summary>
-      {!processes?.length ? <p>{labels.resourceProcessesEmpty}</p> : <ul className="pd-breakpoints">
+      {!processes?.length ? <p>{labels.resourceProcessesEmpty}</p> : <ul className="ri-processes">
         {processes.map(row => <li key={`${row.pid}:${row.state}`}>
           <code>#{row.pid} {row.owner.component || row.owner.objectId || ""}</code>
           <span>{row.state}{row.owner.runId ? ` · ${row.owner.runId.slice(0, 8)}` : ""}</span>

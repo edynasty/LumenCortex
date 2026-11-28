@@ -252,7 +252,7 @@ function SessionNotebookPage({ sessionId, labels, events }: Props) {
             <span className="nb-add-hint">{labels.notebookMarkdownNote}</span>
           </div>
         )}
-        <ResourceInspector key={`resources:${sessionId}`} sessionId={sessionId} labels={labels} />
+        <ResourceInspector key={`resources:${sessionId}`} sessionId={sessionId} labels={labels} refreshKey={kernels} />
       </div>
 
       <Dialog

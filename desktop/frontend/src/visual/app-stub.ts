@@ -1,5 +1,5 @@
 import type { AppAPI } from "../lib/bridge";
-import type { GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
+import type { ExecutionNotebook, GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
   health,
@@ -271,6 +271,10 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     const events = matches.slice(0, query.limit ?? 200);
     return { events, cursor: events.at(-1)?.cursor ?? query.after, highWatermark: rows.at(-1)?.cursor ?? 0, prunedThrough: 0, hasMore: matches.length > events.length };
   };
+  // The fixture notebook as Core would hold it: a cell edit lands with its expected version and bumps
+  // it, and a stale version is refused, so a view switch can show text that was saved (FIXTURE DATA).
+  let notebookDoc: ExecutionNotebook = JSON.parse(JSON.stringify(visualNotebook));
+  const notebookCopy = (): ExecutionNotebook => JSON.parse(JSON.stringify(notebookDoc));
   return {
     ...visualAppStub(),
     // ⌘W with no tab to close asks the window to hide; tests read the count to see the call happened.
@@ -487,23 +491,28 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       statePath: "/Users/demo/.config/lumencortex/plugins.json",
     }),
     GetBuildInfo: async () => visualBuildInfo,
-    // Execution notebook: one fixture notebook with a cell of each kind. The mutations are visual
-    // no-ops (the page is for layout QA); Core owns the real document and version.
+    // Execution notebook: one fixture notebook with a cell of each kind. Execution is off as on a
+    // host without LCX_EVAL_ENABLED; ?notebook=on turns it on (visual-main.tsx). Only a cell's text
+    // edit is kept; the other mutations are visual no-ops (the page is for layout QA).
     ExecutionNotebooks: async () => [visualNotebookInfo],
-    ExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    ExecutionNotebook: async () => notebookCopy(),
     ExecutionRuntimes: async () => visualNotebookRuntimes,
     ExecutionKernels: async () => visualNotebookKernels,
     ExecutionNotebookRuns: async () => visualNotebookRuns,
-    GetEvalConfig: async () => ({ enabled: true, python: "", javascript: "", pythonExplicit: false, javascriptExplicit: false }),
-    CreateExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
-    SaveExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    GetEvalConfig: async () => ({ enabled: false, python: "", javascript: "", pythonExplicit: false, javascriptExplicit: false }),
+    CreateExecutionNotebook: async () => notebookCopy(),
+    SaveExecutionNotebook: async () => notebookCopy(),
     DeleteExecutionNotebook: async () => undefined,
-    AddExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
-    UpdateExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
-    DeleteExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
-    MoveExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
-    RunExecutionCell: async () => JSON.parse(JSON.stringify(visualNotebook)),
-    RunExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    AddExecutionCell: async () => notebookCopy(),
+    UpdateExecutionCell: async (_sessionId, _ref, cell, expectedVersion) => {
+      if (expectedVersion !== notebookDoc.version) throw `execution notebook version conflict: have ${notebookDoc.version}, expected ${expectedVersion}`;
+      notebookDoc = { ...notebookDoc, version: notebookDoc.version + 1, document: { ...notebookDoc.document, cells: notebookDoc.document.cells.map((entry) => (entry.id === cell.id ? cell : entry)) } };
+      return notebookCopy();
+    },
+    DeleteExecutionCell: async () => notebookCopy(),
+    MoveExecutionCell: async () => notebookCopy(),
+    RunExecutionCell: async () => notebookCopy(),
+    RunExecutionNotebook: async () => notebookCopy(),
     InterruptExecutionNotebook: async () => undefined,
     ResetExecutionKernel: async () => undefined,
     CloseExecutionKernel: async () => undefined,
@@ -517,7 +526,7 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     }),
     PickNotebookFile: async () => "",
     PickNotebookExportPath: async () => "",
-    ImportExecutionNotebook: async () => JSON.parse(JSON.stringify(visualNotebook)),
+    ImportExecutionNotebook: async () => notebookCopy(),
     ExportExecutionNotebook: async (_sessionId, _ref, path) => path,
     SetPluginEnabled: async (id, enabled) => {
       const plugin = visualPlugins.find((row) => row.manifest.id === id);

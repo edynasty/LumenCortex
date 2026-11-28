@@ -46,4 +46,24 @@ describe("ResourceInspector", () => {
     await waitFor(() => expect(mocks.processCensus).toHaveBeenCalledWith("s1"));
     expect(await screen.findByText(labels.resourceProcessesEmpty)).toBeTruthy();
   });
+
+  // The Notebook view passes its kernels as `refreshKey`: they are re-read after every run, reset and
+  // close. Found in the packaged app (A2-8): after the first run the kernel row showed a live Python
+  // kernel while this section still said there was none, until the view was left and opened again.
+  it("re-reads Core when the refresh key changes, keeping what it shows until Core answers", async () => {
+    mocks.executionResources.mockResolvedValueOnce([]);
+    mocks.processCensus.mockResolvedValue([]);
+    const view = render(<ResourceInspector sessionId="s1" labels={labels} refreshKey={1} />);
+    expect(await screen.findByText(labels.resourceEmpty)).toBeTruthy();
+    let answer!: (value: ExecutionResource[]) => void;
+    mocks.executionResources.mockReturnValueOnce(new Promise<ExecutionResource[]>((resolve) => { answer = resolve; }));
+    view.rerender(<ResourceInspector sessionId="s1" labels={labels} refreshKey={2} />);
+    await waitFor(() => expect(mocks.executionResources).toHaveBeenCalledTimes(2));
+    // While Core has not answered, the section keeps its content: no collapse to a loading line.
+    expect(screen.getByText(labels.resourceEmpty)).toBeTruthy();
+    expect(screen.queryByText(labels.runtimeLoading)).toBeNull();
+    answer([resource]);
+    expect(await screen.findByText(/python · idle · 1/)).toBeTruthy();
+    expect(screen.queryByText(labels.resourceEmpty)).toBeNull();
+  });
 });

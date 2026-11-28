@@ -7,8 +7,10 @@ import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../type
 import { ConversationView } from "./ConversationView";
 import type { Conversation } from "./hooks/useConversation";
 import { WorkspaceReviewRoute } from "./WorkspaceReviewRoute";
-import { threadView, type WorkspaceRoute } from "./workspace-route";
+import { shownThreadView, type WorkspaceRoute } from "./workspace-route";
 import { TimelineView } from "../components/timeline/TimelineView";
+import { ExecutionNotebookWorkspace } from "../components/notebook/ExecutionNotebookWorkspace";
+import { useExecutionEnabled } from "../lib/execution-capability";
 
 type Props = {
   route: WorkspaceRoute;
@@ -55,18 +57,24 @@ export function WorkspaceRouteContent({
   onDelegationChange,
 }: Props) {
   const current = conversation.session;
+  const view = shownThreadView(route, useExecutionEnabled());
 
   if (route.kind === "sessions" || route.kind === "scm" || route.kind === "context") return <>{pageContent}</>;
   // The settings tab is shown by the settings host in the shell (WorkspaceLayers), not here.
   if (route.kind === "settings") return null;
 
-  // The timeline reads Core by the route's session; until the conversation has loaded that session (or
-  // when it is unavailable) the conversation view shows the loading or unavailable state.
-  if (route.kind === "thread" && current?.id === route.sessionId && threadView(route) === "timeline") {
+  // The timeline and the notebook read Core by the route's session; until the conversation has loaded
+  // that session (or when it is unavailable) the conversation view shows the loading or unavailable state.
+  if (route.kind === "thread" && current?.id === route.sessionId && view === "timeline") {
     return <TimelineView key={route.sessionId} rootSessionId={route.sessionId} labels={labels} onOpenSession={onOpenSession} />;
   }
 
-  if (route.kind === "thread" && current && threadView(route) === "changes") {
+  // The Notebook view (module-2-agents DESIGN §15): only while Core's execution runtimes are on.
+  if (route.kind === "thread" && current?.id === route.sessionId && view === "notebook") {
+    return <ExecutionNotebookWorkspace sessionId={route.sessionId} labels={labels} events={events} />;
+  }
+
+  if (route.kind === "thread" && current && view === "changes") {
     return (
       <WorkspaceReviewRoute
         session={current}

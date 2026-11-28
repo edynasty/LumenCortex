@@ -52,8 +52,9 @@ export function NotebookCellCard({
   return (
     <section className={`nb-cell ${isCode ? "is-code" : "is-text"} is-${status}`} aria-label={`${labels.notebookCell} ${index + 1}`}>
       <header className="nb-cell-head">
+        {/* The position, for every cell; a code cell's execution order is its own "[n]" below. */}
         <span className="nb-cell-index" title={labels.notebookCellCount.replace("{count}", String(index + 1))}>
-          {isCode && cell.execution_count ? cell.execution_count : index + 1}
+          {index + 1}
         </span>
         <span className="nb-cell-kind">{kindLabel(cell.cell_type, labels)}</span>
         {isCode && languages.length > 0 && (
@@ -75,6 +76,11 @@ export function NotebookCellCard({
         >
           {statusLabel(status, labels)}
         </span>
+        {isCode && cell.execution_count ? (
+          <span className="nb-cell-meta" title={labels.notebookCellExecution.replace("{count}", String(cell.execution_count))}>
+            [{cell.execution_count}]
+          </span>
+        ) : null}
         {cell.metadata?.lc?.durationMs ? (
           <span className="nb-cell-meta">{labels.notebookCellDuration.replace("{ms}", String(cell.metadata.lc.durationMs))}</span>
         ) : null}

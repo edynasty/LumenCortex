@@ -396,9 +396,13 @@ async function main() {
   report.project2Path = project2Path;
   // A scenario's own fixture (e.g. a program to debug): `setup.mjs` in the scenario directory, default
   // export `({ project, project2, sh }) => value`, run once before the app starts; its value is reported.
+  // A value with `appEnv` (name -> string) adds those variables to the app's environment, for a host
+  // switch the scenario exercises (LCX_EVAL_ENABLED=1 for the Notebook view); they are reported too.
+  let appEnv = {};
   if (existsSync(join(scenarioDir, "setup.mjs"))) {
     const { default: setup } = await import(join(scenarioDir, "setup.mjs"));
     report.setup = await setup({ project: projectPath, project2: project2Path, sh });
+    appEnv = report.setup?.appEnv ?? {};
     log("setup", JSON.stringify(report.setup));
   }
 
@@ -425,6 +429,7 @@ async function main() {
       "--env", `ZDOTDIR=${dirs.home}`,
       "--env", `LCX_UI_PROBE_DIR=${dirs.probe}`,
       "--env", "LCX_PROBE_API_KEY=probe-only-not-a-secret",
+      ...Object.entries(appEnv).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
       "--stdout", join(dirs.artifacts, "app.stdout"),
       "--stderr", join(dirs.artifacts, "app.stderr"),
     ]);

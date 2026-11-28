@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { ExecutionNotebook, ExecutionNotebookInfo, ExecutionRuntimeInfo, NotebookOutput, RuntimeEvent } from "../../types";
 import { ExecutionNotebookWorkspace } from "./ExecutionNotebookWorkspace";
+import { clearNotebookViewMemory } from "./notebook-view-memory";
 
 const mocks = vi.hoisted(() => ({
   executionNotebooks: vi.fn(),
@@ -86,6 +87,7 @@ function page(events: RuntimeEvent[] = []) {
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
+  clearNotebookViewMemory();
   mocks.executionNotebooks.mockResolvedValue([info]);
   mocks.executionNotebook.mockResolvedValue(notebook());
   mocks.executionRuntimes.mockResolvedValue(runtimes);
@@ -118,6 +120,30 @@ describe("execution notebook page", () => {
     expect(screen.getByText("READY")).toBeInTheDocument();
     expect(screen.getByText(/v3/)).toBeInTheDocument();
     expect(mocks.executionNotebook).toHaveBeenCalledWith("s1", "nb-1");
+  });
+
+  // The number before a cell is its position, for every cell; the order a code cell last ran in the
+  // kernel is a separate "[n]". Found on the A2-8 plate: Markdown 1, then code "1, 2, 3" from the
+  // execution count, so two cells both read "1" for two different reasons.
+  it("numbers cells by position and shows a code cell's execution order apart", async () => {
+    mocks.executionNotebook.mockResolvedValue(notebook({
+      document: {
+        ...notebook().document,
+        cells: [
+          notebook().document.cells[0],
+          { ...notebook().document.cells[1], execution_count: 7 },
+        ],
+      },
+    }));
+    render(page());
+    await screen.findByDisplayValue("print(1)");
+    const indexOf = (position: number) =>
+      screen.getByRole("region", { name: `${labels.notebookCell} ${position}` }).querySelector(".nb-cell-index")?.textContent;
+    expect(indexOf(1)).toBe("1");
+    expect(indexOf(2)).toBe("2");
+    const order = screen.getByText("[7]");
+    expect(order).toHaveAttribute("title", labels.notebookCellExecution.replace("{count}", "7"));
+    expect(within(screen.getByRole("region", { name: `${labels.notebookCell} 1` })).queryByText(/^\[\d+\]$/)).toBeNull();
   });
 
   it("never shows another session's document after the page switches session", async () => {
@@ -301,6 +327,42 @@ describe("execution notebook page", () => {
     gate.resolve();
     await waitFor(() => expect(mocks.updateExecutionCell).toHaveBeenCalled());
     expect(await screen.findByDisplayValue("print(23)")).toBeInTheDocument();
+  });
+
+  // The Notebook is one of a session tab's views (module-2-agents DESIGN §15.4): switching to another
+  // view unmounts it, and coming back must not lose or resurrect cell text.
+  it("keeps unsaved text across a view switch without writing it", async () => {
+    const first = render(page());
+    const editor = await screen.findByDisplayValue("print(1)");
+    // Typed and left with the keyboard (⌘[): no blur, so no save.
+    fireEvent.change(editor, { target: { value: "print(42)" } });
+    first.unmount();
+    render(page());
+    expect(await screen.findByDisplayValue("print(42)")).toBeInTheDocument();
+    expect(screen.getByText(labels.notebookCellDirty)).toBeInTheDocument();
+    expect(mocks.updateExecutionCell).not.toHaveBeenCalled();
+  });
+
+  it("does not bring back text whose save landed after the view closed", async () => {
+    const gate = Promise.withResolvers<void>();
+    mocks.updateExecutionCell.mockImplementationOnce(async (_sessionId, _ref, cell) => {
+      await gate.promise;
+      return notebook({ version: 4, document: { ...notebook().document, cells: [notebook().document.cells[0], { ...notebook().document.cells[1], source: cell.source }] } });
+    });
+    const first = render(page());
+    const editor = await screen.findByDisplayValue("print(1)");
+    fireEvent.change(editor, { target: { value: "print(2)" } });
+    fireEvent.blur(editor);
+    await waitFor(() => expect(mocks.updateExecutionCell).toHaveBeenCalledTimes(1));
+    first.unmount();
+    gate.resolve();
+    // Let the save finish its continuation (Core accepted the text) before the view comes back.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Meanwhile another writer (the Agent) changed the cell again.
+    mocks.executionNotebook.mockResolvedValue(notebook({ version: 5, document: { ...notebook().document, cells: [notebook().document.cells[0], { ...notebook().document.cells[1], source: "print(3)" }] } }));
+    render(page());
+    expect(await screen.findByDisplayValue("print(3)")).toBeInTheDocument();
+    expect(screen.queryByText(labels.notebookCellDirty)).not.toBeInTheDocument();
   });
 
   it("loads a durable artifact from the output's metadata extension", async () => {
