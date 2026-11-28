@@ -344,7 +344,7 @@ I3-E1（只读文件编辑器，`8a259ff`、`2bcff4b`、`3c3e30c`）：独立审
 
 ### 实现期间由实现负责人审阅发现并修复的问题（非独立审核）
 
-D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现 `M4-L01`–`L03`；D4-2a 实现与夹具截图中发现 `M4-L04`–`L06`（[module-4-debug/IMPLEMENTATION.md](module-4-debug/IMPLEMENTATION.md) D4-2a）；D4-2b 实现中发现 `M4-L07`–`L08`（同文件 D4-2b）。
+D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现 `M4-L01`–`L03`；D4-2a 实现与夹具截图中发现 `M4-L04`–`L06`（[module-4-debug/IMPLEMENTATION.md](module-4-debug/IMPLEMENTATION.md) D4-2a）；D4-2b 实现中发现 `M4-L07`–`L08`（同文件 D4-2b）；D4-2c 实现中发现 `M4-L09`–`L11`（同文件 D4-2c）；D4-2 打包验收（`m4-d2`，真实 Core 与 `lldb-dap`）中发现 `M4-L12`–`L16`（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §5.3）。
 
 | ID | 严重度 | 问题 | 修复提交 |
 |---|---|---|---|
@@ -356,6 +356,14 @@ D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4
 | M4-L06 | P3 | 1024 宽时调用栈每一帧的 `文件:行` 都被截断（`runtime.g…`），函数名占固定 60%；人靠位置判断在哪里停 | `71b919b`：函数名先让出宽度，位置不缩（最多 65%）；`run-debug.spec.ts`"plate: paused at 1024"断言没有被截断的位置，改前覆盖文件上红（4 个位置被截断）、改后绿 |
 | M4-L07 | P2 | D4-2b 按设计实现的浮动调试工具条（编辑器区顶部居中、Tab 行下 6 px）落在编辑器自己那一行上：1440 宽盖住面包屑，1024 宽盖住面包屑、检出范围标签与"在此文件中搜索"按钮。实现者用几何测量脚本发现 | D4-2b 提交：工具条改为最右编辑器组 Tab 行右端的占位条，DESIGN §3.11 修订；`run-debug.spec.ts` 在 1440 / 1024 断言无重叠，通过。红只有测量脚本，该断言未对浮动版本运行 |
 | M4-L08 | P2 | D4-2b 把配置读取移到窗口级后，每次切到 IDE 都调用 `GetProgramDebugHost`，违反模块 1"切换模式不向 Core 发请求" | D4-2b 提交：按"项目 · 开关 · 打开次数 · 重试"只读一次；红：`workspace-modes.spec.ts` 与 `ide-agent-panel.spec.ts` 的切换测试各 3 次多余调用而失败；绿：两文件与 `run-debug.spec.ts` 34 / 34 |
+| M4-L09 | P2 | D4-2c 设计的"允许副作用"开关关着时"计算没有副作用的表达式"；Core 的只读路径只按名字查变量、不执行目标代码，照设计做会把 Core 的正常拒绝显示成"调试失败" | `886e5ca`：改为"运行代码"，关时只按变量名查找，被拒写规则；DESIGN §3.12 同步 |
+| M4-L10 | P3 | Core 对"非变量名的只读求值"与"控制被拒"都回 `debug operation denied`，只看字符串会把后者也说成只读规则 | `886e5ca`：输入不是标识符时才归为只读规则 |
+| M4-L11 | P3 | 调试控制台输入框的全局 `:focus-visible` 描边与输入行的焦点线叠成两层框 | `886e5ca`：整行一圈焦点环 |
+| M4-L12 | P2 | 会话运行中才打开"允许有副作用的求值"：Core 读回为开，但该会话求值被 Core 以 `notGranted` 拒绝（Core 在会话启动时定下权限），界面却让开关可开并误写"需要授权" | `4deff80`：授权放宽前已有的会话写"需要重新启动"；"权限"写明只作用于之后启动的会话；打包 `m4-d2` 步骤 10、12 |
+| M4-L13 | P2 | 分离后写"程序继续运行"，但 Core 不报告启动的程序的 pid；打包实测 7 次中 1 次程序随即结束 | `4deff80`：只写调试器已放手，lldb 时写可能随之结束；`DEBUG-DETACH-001` 记录实测 |
+| M4-L14 | P2 | `lldb-dap` 在 `configurationDone` 后不发 `continued`，Core 一直报 `configuring`，没有断点的程序显示"配置中"、暂停不可用 | `4deff80`：本窗口已配置的会话显示为运行中；Core 侧 `CORE-REQ-15` |
+| M4-L15 | P3 | 授权卡说 Agent 可以用调试，但默认权限 / 未受信任项目下 Core 不给 Agent 调试工具 | `4deff80`：授权卡写明"完全访问"与受信任项目两个前提 |
+| M4-L16 | P2 | 你自己启动的会话也给"交还给 Agent"；Core 只让 Agent 控制它自己的运行启动的会话，交出去就没人能单步它。截图复查发现 | `d1d572d`：只在会话带 `runId` 时给；`m4-d2` 步骤 04 / 17 断言 |
 
 观察（不修）：Core 的 `omitempty` 对 `time.Time` 无效，同一形状的字段在 Core 里还有若干（`runtime/hub_control.go:112` 等）。Desktop 侧以 `coreTime` 统一处理时间线里的这一处；其它界面若显示 Core 的可选时间，应复用它。
 

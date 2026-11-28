@@ -169,3 +169,67 @@
 ### 4.4 独立审核
 
 **PASSED WITH FIXES**（`D42cReview`，2026-11-28，[reviews/d4-2c/REVIEW.md](../reviews/d4-2c/REVIEW.md)）：`D42c-IR-F01`（P2，"运行代码"求值的答复在换了会话 / 帧之后落地，重读了别的会话或把选中帧拉回）、`D42c-IR-F02`（P3，从 Agents 按 `⇧⌘Y` 打开再关闭后键盘落到 `<body>`）、`D42c-IR-F03`（P3，图版用例不等焦点就打字）已在 `review/desktop-2.0-d4-2c` 修复（`7e5de9d`、`0f04d87`、`c7fd20e`）并有红 / 绿，已由实现者拣选到 `feat/desktop-2.0-harness-views`（`e98d8e9`、`075a49e`、`088a641`，审核记录 `3629f4c`）；`O01`–`O08` 不阻塞。打包应用、真实 `lldb-dap`、`⇧⌘Y` 与"服务"快捷键的先后、VoiceOver 未在审核中运行。
+
+## 5. D4-2 打包验收（真实 Core、真实 `lldb-dap`）
+
+状态：**PACKAGED_APP_VERIFIED（`AC-D-04`–`AC-D-10`，条件见 §5.1）· MANUAL_UAT_REQUIRED（§5.5）· INDEPENDENT_REVIEW_PENDING（打包验收中的修复 `M4-L12`–`L16`）**。
+
+### 5.1 条件
+
+探针 `m4-d2`（21 步）在打包应用里运行。**Core 是本地开发分支** `wt/core-req-02-host-file-read`（报告里 `coreVersion (devel)`、`coreLocal: true`），不是钉住的 `v0.1.4`，**结果不能用于发布**（`LC-D15`）。调试器是本机 Xcode 的 `lldb-dap`（`/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap`），被调试程序由场景的 `setup.mjs` 用 `xcrun clang -g -O0`（Apple clang 21.0.0）编译进夹具项目：`src/main.c` 的 `main` 在第 13 行循环调用 `add`（第 6–7 行），之后按参数秒数睡眠，独立运行输出 `total=6`。模型是本地假模型：`[call <tool> <json>]` 让它调用一次工具，`[hold]` 把这次调用留到 runner 放行（[../../../scripts/ui-probe/README.md](../../../scripts/ui-probe/README.md)）。界面语言英文，与 Playwright 用同一套文字。
+
+输入的真实程度：
+
+| 动作 | 方式 |
+|---|---|
+| 在编辑器第 13 行的断点槽里设断点（步骤 03） | 真实鼠标点击（`CGEvent` 经窗口服务器），先点标题行拖动区让窗口成为活动窗口 |
+| `F11`、`F10`、`⇧F11`、`F5`（步骤 04–07，带 `fn`，与键盘实际发出的一致）、`⇧⌘Y`（步骤 08） | 真实按键 |
+| 授权、启动、停止对话框、控制台输入、设置里的信任、Agent 面板的权限、接管 | 页面内的 DOM 点击与输入，不是真实输入 |
+| 外部结束 `lldb-dap`（步骤 14） | runner 对该进程发 `SIGKILL`；只对应用启动的进程（应用的子孙、命令未变）执行 |
+| 程序是否仍在 / 已结束 | runner 读进程表（`find` / `alive`），不经 Core |
+
+### 5.2 设计要求的验收（DESIGN §3.15）
+
+| ID | 结果 | 证据（运行 `2026-11-28T09-04-36Z-m4-d2`） |
+|---|---|---|
+| `AC-D-04` | PASS | 步骤 02：Core 的调试配置来源 `setting`，`lldb` 可用并带版本；新项目没有对话，视图给"New Debug Conversation"且不自己创建（按下前 Core 的调试会话数 0）；按下后是授权卡"Allow program debugging in “Debug”"，没有启动表单、没有 Start，Core 的授权读回全关。步骤 03 只勾主授权，Core 读回 `enabled: true`、附加与副作用求值仍关。Agent 一侧：默认权限下 Agent 调用 `debug_start` 被 Core 拒绝（"tool is not allowed in the current working set"，开发运行 `/tmp/lcx-ui-probe/2026-11-28T08-51-36Z` 步骤 16 的失败快照，促成 `M4-L15`），授权卡写明前提 |
+| `AC-D-05` | PASS | 步骤 03 真实点击后断点槽第 13 行有断点、"Breakpoints"列出 `main.c:13`；步骤 04 以 `build/app 30` 启动：停在断点（"Paused · breakpoint"），调用栈 `main main.c:13` / `start`，编辑器 `main.c` 箭头与底色在第 13 行（底色只一行），局部变量 `argc 2`、`total 0`、`i 1`、`seconds 1`，"Controlled by you"，没有"Hand Back to Agent"（`M4-L16`，修复后的探针包重跑见 §5.4） |
+| `AC-D-06` | PASS | 真实按键逐步：`F11` 进入 `add main.c:6`（`a 0`、`b 1`、`sum 0`，栈 `add` / `main` / `start`）；`F10` 到 `main.c:7`（`sum 1`）；`⇧F11` 回到 `main main.c:13`，变量里有 `(Return Value) 1`；`F5` 再停在断点 `main.c:13`，`total 1`、`i 2`。每步编辑器当前行随之移动 |
+| `AC-D-07` | PASS | 步骤 08 真实 `⇧⌘Y` 打开调试控制台；步骤 09：`total` 答 `1`，`total + 1` 被拒并写只读规则，"Run code"不可用写"Needs grant"，记录里有会话事件（启动、停住、继续）。步骤 10：运行中打开"evaluation with side effects"，Core 授权读回为开，同一会话"Run code"不可用写"Restart needed"，"Permissions"写明只作用于之后启动的会话（`M4-L12`）。步骤 12：第二次启动（授权之后）停在断点，打开"Run code"，`i * 10 + total` 答 `10`，帧重读后局部变量不变 |
+| `AC-D-08` | PASS | 步骤 16：照用户做法信任项目（设置 > Workspace trust）、Agent 面板权限选 Full access，对话里的 Agent 经 `debug_start` 启动 `build/app 30`：Core 的会话 `owner: agent`、`epoch 1`、带 `runId`；视图"Controlled by the Agent"、说明、"Take Over"，单步按钮全不可用。步骤 17：接管后 Core `owner: human`、`epoch 2`，视图"Controlled by you"。步骤 18：runner 放行 Agent 留住的 `debug_continue`（带旧 `epoch 1`），工具结果为 Core 的 `debug control epoch is stale`；运行结束时 Core 关闭该运行启动的调试会话（包括已接管的），视图"Disconnected" |
+| `AC-D-09` | PASS | 步骤 11：停止对话框三个选项（Cancel / Detach, Keep Running / Terminate Program），只有一个对话框；取消后会话仍停住；分离后提示"Detached; the debugger no longer controls the program. A program lldb started may have ended with it."（`M4-L13`）。程序是否仍在只记录：本次仍在、已不在应用之下（7 次运行中 1 次随即结束，`DEBUG-DETACH-001`）。步骤 13：第二个会话"Terminate Program"，提示"The program was terminated."；步骤 14 runner 确认该程序的 pid 已不在 |
+| `AC-D-10` | PASS | 步骤 14：去掉断点后第三次启动，程序自由运行，Core 仍报 `configuring`，视图"Running"（`M4-L14`）；runner 对该会话的 `lldb-dap` 发 `SIGKILL`。步骤 15：状态"Disconnected"，提示"Debug session disconnected · adapter exited unexpectedly"，不是"Running"；控制台记录"Debugger disconnected: adapter exited unexpectedly"、"Debug session closed" |
+
+"Agent"小节（DESIGN §3.13）在真实 Hub 上：步骤 19 在 Agents 的时间线上加暂停点"Before a tool call · only read_file"；步骤 20 再发一轮，Core 让运行停在 `read_file` 之前，IDE 的 Run and Debug 出现"Agents"小节，行文"Before a tool call · read_file · step 3 · Reason: Pause point …"（停住之前没有这个小节）；步骤 21 点该行切到 Agents、打开该对话的时间线，在那里继续后运行完成，回到 IDE 小节消失。
+
+快照（1440 宽、深色，由 2880 宽的 WKWebView 快照缩小）：[../verification/runs/2026-11-28T09-04-36Z-m4-d2/](../verification/runs/2026-11-28T09-04-36Z-m4-d2/) 下 `02-d2-grant`、`04-d2-paused`、`09-d2-console-readonly`、`10-d2-console-restart`、`12-d2-console-code`、`15-d2-lost`、`16-d2-agent-controls`、`20-d2-agents-part`。
+
+### 5.3 打包验收中发现并修复的问题
+
+`M4-L12`–`M4-L16`，红 / 绿见 [IMPLEMENTATION.md](IMPLEMENTATION.md)"实现中发现并修复"：运行中放宽的授权不到达已在运行的会话（`L12`）；分离提示声称程序继续运行（`L13`）；`lldb-dap` 不发 `continued` 时启动的会话一直"配置中"（`L14`，Core 侧 `CORE-REQ-15`）；授权卡没写 Agent 使用调试工具的前提（`L15`）；你自己启动的会话也给"交还给 Agent"（`L16`，截图复查发现）。
+
+### 5.4 运行记录
+
+探针包都是 `LCX_CORE_SOURCE=wt/core-req-02-host-file-read scripts/with-local-core.sh scripts/build-probe-macos.sh` 构建，自检通过；macOS 27.0.1。
+
+| 运行 | 探针包 | 结果 |
+|---|---|---|
+| `/tmp/lcx-ui-probe/2026-11-28T08-27-41Z` 至 `…09-01-55Z`（12 次，只在本机） | `5767d03-dirty`，08:26Z–09:00Z | 开发中的运行：场景与修复逐步完成，失败分别促成 `M4-L12`–`L15` 或场景修正；其中 7 次到达分离步骤，用于 `M4-L13` 的计数 |
+| `2026-11-28T09-04-36Z-m4-d2` | `5767d03-dirty`，09:00:02Z；未提交的前端 / Go 改动即之后提交的 `4deff80`（场景脚本 `285f873` 不进探针包） | 21 / 21；8 张快照 |
+| `/tmp/lcx-ui-probe/2026-11-28T09-12-41Z`、`…09-14-11Z`（`m4-d2`），`…09-12-56Z`、`…09-14-23Z`（`m4-d1`） | `285f873-dirty`，09:11:13Z（未提交的只有本目录里的运行记录） | 未完成：步骤 03 的真实点击被 runner 拒绝，点击位置被"通知中心"的全屏窗口盖住（窗口服务器报告其 layer 21、覆盖整个屏幕），属环境，不是应用 |
+| `/tmp/lcx-ui-probe/2026-11-28T09-13-13Z-m3-panel` | 同上 | 13 / 14：步骤 14 读到的"重启前记下的期望"为空（重启前写入 `localStorage` 的键没有留下）；同一探针包重跑 `…09-14-39Z-m3-panel` 14 / 14，`M4` 改动不涉及重启路径，按偶发记录 |
+
+`M4-L16` 修复（`d1d572d`）之后的探针包重跑待通知中心窗口关闭后进行；在此之前 `M4-L16` 的证据只有 Vitest 红 / 绿与 Playwright 图版。
+
+### 5.5 MANUAL_UAT_REQUIRED（OWNER_CHECK）
+
+- 授权卡、调用栈、断点槽、调试控制台在打包应用里的观感（深浅两色；探针快照只有深色 1440）。
+- 键盘：未开"使用 F1、F2 等键作为标准功能键"时直接按 `F5` / `F10` / `F11`（探针按键带 `fn`，等同于开着该选项或按住 `fn`）；`⇧⌘Y` 与 macOS"服务 → 新建便笺"在用户自己的服务设置下谁先到。
+- 中文输入法在控制台输入框里按 `Enter` 确认候选不触发求值（只有 Vitest）。
+- VoiceOver 读状态行、主人、调用栈、断点槽与控制台记录。
+- 560 / 768 宽窗口里的 Run and Debug 与控制台（只有 Chromium 夹具截图）。
+- 分离后程序是否继续运行：观察到两种结果（`DEBUG-DETACH-001`），提示已不作断言。
+
+### 5.6 独立审核
+
+**INDEPENDENT_REVIEW_PENDING**：打包验收中的修复 `M4-L12`–`M4-L16`（`4deff80`、`d1d572d`）与探针 `m4-d2`（`285f873`）尚未独立审核。
