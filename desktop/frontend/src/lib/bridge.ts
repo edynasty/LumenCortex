@@ -324,8 +324,8 @@ export const bridge = {
   programDebugTakeover: (control: ProgramDebugControl, owner: string) => api().TakeoverProgramDebug(control, owner),
   // Continue/step/pause waits for the stop and returns its StopInfo; async returns reason "pending",
   // an expired wait returns "timeout" with the target still running. A stop action needs the caller's
-  // choice: terminateDebuggee true ends the program (reason "terminated"), false detaches and leaves it
-  // running (reason "detached").
+  // choice. The reason is what Core then did: "terminated" (terminateDebuggee true), "detached" (false,
+  // the program left running), or "killed" when the adapter missed the disconnect and Core killed it.
   programDebugControlWait: (control: ProgramDebugControl, timeoutSec: number, async: boolean, terminateDebuggee: boolean) =>
     api().ControlAndWaitProgramDebug(control, timeoutSec, async, terminateDebuggee),
   programDebugStop: (control: ProgramDebugControl, terminateDebuggee: boolean) => api().StopProgramDebug(control, terminateDebuggee),

@@ -45,3 +45,23 @@ func TestDebugHostConfigurationPreservesExplicitCatalog(t *testing.T) {
 		t.Fatalf("catalog changed: %+v", options)
 	}
 }
+
+// TestStopReasonReportsWhatCoreDid pins HB-08: the stop's reason comes from the cleanup Core ran, so
+// a detach the adapter did not answer in time reads "killed" rather than the "detached" that was asked.
+func TestStopReasonReportsWhatCoreDid(t *testing.T) {
+	for _, tc := range []struct {
+		cleanup   string
+		terminate bool
+		want      string
+	}{
+		{"disconnect", true, "terminated"},
+		{"disconnect", false, "detached"},
+		{"detach", true, "detached"},
+		{"kill", false, "killed"},
+		{"kill", true, "killed"},
+	} {
+		if got := stopReason(tc.cleanup, tc.terminate); got != tc.want {
+			t.Errorf("stopReason(%q, %v) = %q, want %q", tc.cleanup, tc.terminate, got, tc.want)
+		}
+	}
+}

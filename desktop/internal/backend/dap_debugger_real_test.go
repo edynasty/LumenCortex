@@ -339,6 +339,12 @@ func TestProgramDebuggerEvaluateWithoutGrant(t *testing.T) {
 // control-and-wait path must offer the same terminate-or-detach choice as StopProgramDebug. The
 // observable difference is the debuggee's life: a program stopped at a breakpoint and then detached
 // runs on and writes its marker file, where a terminated one never does.
+//
+// The stop is sent at the breakpoint, not while the program runs (HB-08): lldb-dap must first
+// interrupt a running program to detach it, and in 2 of 8 runs the program then ended anyway, once
+// after a disconnect Core counted as answered and once after the adapter missed Core's 2 s
+// disconnect deadline and was killed. The choice this test pins is Desktop's; that race is the
+// adapter's and Core's.
 func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler for the debuggee")
@@ -386,17 +392,14 @@ func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
 	if configured.Stop.Reason != "breakpoint" {
 		t.Fatalf("configure stop = %+v", configured.Stop)
 	}
-	// Let it run past the breakpoint, then stop the session without terminating the program.
-	running := ProgramDebugControl{SessionID: sessionID, DebugID: configured.Session.ID, Epoch: configured.Session.Epoch, Action: "continue", ThreadID: configured.Stop.ThreadID}
-	if _, err = r.ProgramDebugControlWait(ctx, running, ProgramDebugWait{Timeout: 20 * time.Second, Async: true}, false); err != nil {
-		t.Fatal(err)
-	}
+	// Stop the session where it is, at the breakpoint, without terminating the program.
+	asked := time.Now()
 	detached, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: configured.Session.ID, Epoch: configured.Session.Epoch, Action: "stop"}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if detached.Stop.Reason != "detached" {
-		t.Fatalf("a detaching stop reported %q", detached.Stop.Reason)
+		t.Fatalf("a detaching stop reported %q after %s", detached.Stop.Reason, time.Since(asked).Round(time.Millisecond))
 	}
 	if detached.Session.State != "closed" {
 		t.Fatalf("stop left the session %q", detached.Session.State)
