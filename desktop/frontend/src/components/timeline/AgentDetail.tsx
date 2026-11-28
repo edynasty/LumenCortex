@@ -6,7 +6,7 @@ import { Icon } from "../primitives/Icon";
 import { AgentPauseBar, PauseNextToggle, PausePoints, useRunDebug } from "./AgentDebug";
 import { boundaryWord } from "./agent-debug-copy";
 import { agentName, HubStateMark } from "./TimelineAgents";
-import { clockTime, fill, hubState } from "./timeline-copy";
+import { clockTime, coreTime, fill, hubState } from "./timeline-copy";
 import type { AgentHub } from "./useAgentHub";
 
 function deliveryWord(message: WorkerMessage, labels: AppCopy): string {
@@ -45,6 +45,7 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
   const [note, setNote] = useState("");
   const id = agent.sessionId;
   const state = hubState(agent.state, labels);
+  const startedAt = coreTime(agent.startedAt);
   const run = useRunDebug(agent);
   // A live run held at a boundary: its controls move into the pause bar. Core's interrupted(paused)
   // is a pause whose run ended with the app, so there is nothing left to continue (DESIGN §2.6).
@@ -87,7 +88,7 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
         <Fact label={labels.hubBoundaryLabel}>{[agent.boundary?.event ? boundaryWord(agent.boundary.event, labels) : "", agent.boundary?.step ? fill(labels.tlStep, { n: agent.boundary.step }) : ""].filter(Boolean).join(" · ") || "—"}</Fact>
         <Fact label={labels.hubToolLabel}>{agent.currentTool?.name || "—"}</Fact>
         <Fact label={labels.hubUsageLabel}>{agent.spend ? labels.tlUsage(agent.spend.totalTokens.toLocaleString(), agent.spend.requests) : labels.runtimeUnknown}</Fact>
-        <Fact label={labels.hubStartedLabel}>{agent.startedAt ? clockTime(agent.startedAt) : "—"}</Fact>
+        <Fact label={labels.hubStartedLabel}>{startedAt ? clockTime(startedAt) : "—"}</Fact>
         {/* What the agent holds open; the debug and kernel panels themselves live in their modules (PLAN §3). */}
         {Boolean(agent.jobs?.length) && <Fact label={labels.hubJobs}>{agent.jobs!.length}</Fact>}
         {Boolean(agent.debug?.length) && <Fact label={labels.hubDebugSessions}>{agent.debug!.length}</Fact>}

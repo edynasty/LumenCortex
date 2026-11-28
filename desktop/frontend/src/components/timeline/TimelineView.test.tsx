@@ -240,6 +240,13 @@ describe("TimelineView: Hub", () => {
     expect(mocks.startHubEvents).not.toHaveBeenCalledWith("s1", 0);
   });
 
+  it("writes no start time for an agent that is not running: Core sends Go's zero time for it", async () => {
+    mocks.hubView.mockResolvedValue(view({ agents: [agent({ state: "completed", live: false, startedAt: "0001-01-01T00:00:00Z" })] }));
+    await timeline();
+    const started = within(detail()).getByText(labels.hubStartedLabel).nextElementSibling;
+    expect(started).toHaveTextContent("—");
+  });
+
   it("re-reads the view when a run stops outside a Hub command", async () => {
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);

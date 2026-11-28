@@ -38,6 +38,14 @@ function debugStateWord(status: string, labels: AppCopy): string {
   }
 }
 
+/**
+ * Core's time, or undefined when it has none. Go writes a zero `time.Time` as "0001-01-01T00:00:00Z"
+ * even under `omitempty` (the Hub's `startedAt` for an agent that is not running).
+ */
+export function coreTime(iso: string | undefined): string | undefined {
+  return iso && !iso.startsWith("0001-01-01T") ? iso : undefined;
+}
+
 /** `HH:MM:SS` in the window's time zone; Core's time string when it does not parse. */
 export function clockTime(iso: string): string {
   const date = new Date(iso);
