@@ -38,4 +38,4 @@
 
 ### 未完成
 
-- 独立复核：未进行。
+- 独立复核：已进行，PASSED WITH FIXES（[../reviews/d4-1/REVIEW.md](../reviews/d4-1/REVIEW.md)，`D41-IR-F01`–`F03`）。

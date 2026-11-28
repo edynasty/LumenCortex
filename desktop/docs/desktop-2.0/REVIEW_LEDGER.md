@@ -354,6 +354,18 @@ D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4
 
 观察（不修）：Core 的 `omitempty` 对 `time.Time` 无效，同一形状的字段在 Core 里还有若干（`runtime/hub_control.go:112` 等）。Desktop 侧以 `coreTime` 统一处理时间线里的这一处；其它界面若显示 Core 的可选时间，应复用它。
 
+### 独立审核
+
+#### D4-1（2026-11-28）
+
+D4-1（`49f3a4b`、`314e1f0`、`c002242`（`M4-L01`）、`68f3cc2`（`M4-L03`）、`e7e6b25`（`M4-L02`）、`24a5b44`、`c10e2d8`）：**PASSED WITH FIXES**，审核者 `D41Review`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 D4-1 实现），报告 [reviews/d4-1/REVIEW.md](reviews/d4-1/REVIEW.md)。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 `review/desktop-2.0-d4-1`） | 状态 |
+|---|---|---|---|---|---|
+| D41-IR-F01 | P2 | 窗口高度不够（最小高度 540）时"单步到"菜单向上翻转后以按钮下方那一点为终点，盖住分体按钮；再点一次 `⌄` 落在"下一次请求之前"上，向 Core 发出 `step turn` | `D41Review` | `c20a251`（`ContextMenu` 的 `at.endY`，`AgentPauseBar` 传按钮上缘；DESIGN §2.1） | FIXED（红：Vitest `top` 收到 `160px`、Playwright 菜单下缘 361 > 按钮上缘 331，按钮中心命中"Next request"；绿） |
+| D41-IR-F02 | P3 | DESIGN §2.3 写会话删除后暂停点随之清除；删除会话后计划仍留在 `lcx-agent-debug`，占 64 个会话名额之一 | `D41Review` | `8a1eb25`（`forgetPausePlans`，`completeWorktreeCleanup` 对被删会话及其子会话调用；DESIGN §2.3） | FIXED（红：`pausePlan("session-1")` 仍有点；绿） |
+| D41-IR-F03 | P3 | ACCEPTANCE `AC-D-02` 的自动化写"四种单步各自的 `unit`"，所引测试只按了 `tool`；DESIGN §2.9 要求的"删除发整表"没有测试 | `D41Review` | `14591be`（两项新测试；ACCEPTANCE 引用） | FIXED（文档与测试对齐） |
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。

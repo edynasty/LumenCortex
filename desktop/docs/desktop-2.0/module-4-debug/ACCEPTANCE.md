@@ -63,4 +63,4 @@
 
 ### 1.6 独立审核
 
-INDEPENDENT_REVIEW_PENDING。
+**PASSED WITH FIXES**（`D41Review`，[../reviews/d4-1/REVIEW.md](../reviews/d4-1/REVIEW.md)）：`D41-IR-F01`（P2，最小窗口高度下"单步到"菜单盖住分体按钮）、`F02`（P3，删除会话不清暂停点）、`F03`（P3，`AC-D-02` 自动化引用不符）在审核分支修复；修复后打包重跑 `2026-11-28T05-09-51Z-m4-d1` 14 / 14、`…05-10-30Z-m2-a7` 6 / 6。

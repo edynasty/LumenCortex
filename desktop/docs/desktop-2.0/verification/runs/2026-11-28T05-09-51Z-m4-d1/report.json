@@ -1,0 +1,559 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-1/scripts/ui-probe/scenarios/m4-d1",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-1/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z",
+  "startedAt": "2026-11-28T05:09:51.914Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-save-point",
+      "ok": true,
+      "durationMs": 536,
+      "value": {
+        "status": "completed",
+        "saved": {
+          "points": [
+            {
+              "id": "pp-258a6dde-ef1f-435e-9c53-06612efaa4f1",
+              "event": "BeforeToolCall",
+              "tool": "read_file",
+              "enabled": true
+            }
+          ],
+          "pauseNext": false,
+          "usedAt": 1795842601224
+        },
+        "live": false,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-held-at-point",
+      "ok": true,
+      "durationMs": 3367,
+      "value": {
+        "boundary": {
+          "event": "BeforeToolCall",
+          "step": 3,
+          "tool": "read_file",
+          "toolCallId": "call_probe_1795842601554",
+          "agent": "agent"
+        },
+        "reason": "pp-258a6dde-ef1f-435e-9c53-06612efaa4f1",
+        "table": [
+          {
+            "id": "pp-258a6dde-ef1f-435e-9c53-06612efaa4f1",
+            "event": "BeforeToolCall",
+            "enabled": true,
+            "tool": "read_file"
+          }
+        ],
+        "where": "停在 工具调用之前 · read_file · 第 3 步",
+        "why": "原因：暂停点“每次工具调用之前 · 仅 read_file”",
+        "buttons": [
+          {
+            "text": "继续",
+            "label": null,
+            "disabled": false
+          },
+          {
+            "text": "下一个边界",
+            "label": null,
+            "disabled": false
+          },
+          {
+            "text": "",
+            "label": "单步到",
+            "disabled": false
+          }
+        ],
+        "differ": false,
+        "toolEnds": {
+          "before": 1,
+          "after": 1
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9387 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/03-held-at-point.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/03-held-at-point.web.png",
+        "bytes": 1941752
+      }
+    },
+    {
+      "id": "04-open-step-menu",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "native": [
+          {
+            "action": "click",
+            "x": 1030,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 1283,
+            "y": 336
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1030,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1374,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1283,
+            "y": 336
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1627,
+            "y": 399
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-step-menu",
+      "ok": true,
+      "durationMs": 1223,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1030,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1374,
+            "y": 83
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1283,
+            "y": 336
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1627,
+            "y": 399
+          },
+          "ok": true
+        },
+        "items": [
+          {
+            "label": "模型回复之后",
+            "sub": "停在模型回复之后；这一轮已经没有模型请求时停在交付之前",
+            "clipped": false
+          },
+          {
+            "label": "工具结束之后",
+            "sub": "停在工具调用结束之后；没有工具调用时停在交付之前",
+            "clipped": false
+          },
+          {
+            "label": "下一次请求之前",
+            "sub": "停在下一次模型请求之前；没有下一次时停在交付之前",
+            "clipped": false
+          }
+        ],
+        "expanded": "true",
+        "menu": {
+          "left": 995,
+          "right": 1295,
+          "top": 353
+        },
+        "split": {
+          "left": 1173,
+          "right": 1295,
+          "bottom": 349
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9387 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/05-step-menu.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/05-step-menu.web.png",
+        "bytes": 1984079
+      }
+    },
+    {
+      "id": "06-choose-tool-end",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "native": [
+          {
+            "action": "click",
+            "x": 1145,
+            "y": 355
+          },
+          {
+            "action": "click",
+            "x": 1145,
+            "y": 452
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1145,
+            "y": 355
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1489,
+            "y": 418
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1145,
+            "y": 452
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1489,
+            "y": 515
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-after-tool",
+      "ok": true,
+      "durationMs": 1136,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1145,
+            "y": 355
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1489,
+            "y": 418
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1145,
+            "y": 452
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1489,
+            "y": 515
+          },
+          "ok": true
+        },
+        "boundary": {
+          "event": "AfterToolCall",
+          "step": 3,
+          "tool": "read_file",
+          "toolCallId": "call_probe_1795842601554",
+          "agent": "agent"
+        },
+        "reason": "step_tool",
+        "where": "停在 工具调用之后 · read_file · 第 3 步",
+        "why": "原因：单步：到工具结束后",
+        "menuOpen": false,
+        "toolEnds": 2,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9387 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/07-after-tool-step.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/07-after-tool-step.web.png",
+        "bytes": 1992148
+      }
+    },
+    {
+      "id": "08-stale",
+      "ok": true,
+      "durationMs": 2228,
+      "value": {
+        "revisions": {
+          "shown": 4,
+          "before": 4,
+          "moved": 5,
+          "now": 5
+        },
+        "state": "paused",
+        "boundary": "AfterToolCall",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9387 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/08-stale.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/08-stale.web.png",
+        "bytes": 1982064
+      }
+    },
+    {
+      "id": "09-continue",
+      "ok": true,
+      "durationMs": 316,
+      "value": {
+        "status": "completed",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "10-disabled-point",
+      "ok": true,
+      "durationMs": 407,
+      "value": {
+        "saved": [
+          {
+            "id": "pp-258a6dde-ef1f-435e-9c53-06612efaa4f1",
+            "event": "BeforeToolCall",
+            "tool": "read_file",
+            "enabled": false
+          }
+        ],
+        "status": "completed",
+        "paused": {
+          "before": 3,
+          "after": 3
+        },
+        "toolEnds": 3,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "11-pause-next",
+      "ok": true,
+      "durationMs": 1416,
+      "value": {
+        "savedOn": true,
+        "savedAfter": false,
+        "switchChecked": false,
+        "boundary": {
+          "event": "BeforeModelCall",
+          "step": 7,
+          "agent": "agent"
+        },
+        "reason": "pause",
+        "where": "停在 模型请求之前 · 第 7 步",
+        "why": "原因：按请求暂停",
+        "runEvents": [
+          "session.message",
+          "run.started",
+          "debug.agent.state",
+          "agent.paused"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9387 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/11-pause-next.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/11-pause-next.web.png",
+        "bytes": 1949677
+      }
+    },
+    {
+      "id": "12-live-point",
+      "ok": true,
+      "durationMs": 1426,
+      "value": {
+        "table": [
+          {
+            "id": "pp-258a6dde-ef1f-435e-9c53-06612efaa4f1",
+            "event": "BeforeToolCall",
+            "enabled": false,
+            "tool": "read_file"
+          },
+          {
+            "id": "pp-8eb76bc5-a051-4c31-a974-3f48d844af3f",
+            "event": "BeforeDelivery",
+            "enabled": true
+          }
+        ],
+        "boundary": {
+          "event": "BeforeDelivery",
+          "step": 8,
+          "agent": "agent"
+        },
+        "reason": "pp-8eb76bc5-a051-4c31-a974-3f48d844af3f",
+        "where": "停在 交付之前 · 第 8 步",
+        "why": "原因：暂停点“每次交付之前”",
+        "toolEnds": 4,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9387 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/12-held-at-delivery.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/12-held-at-delivery.web.png",
+        "bytes": 1971118
+      }
+    },
+    {
+      "id": "13-before-restart",
+      "ok": true,
+      "durationMs": 914,
+      "value": {
+        "status": "completed",
+        "saved": {
+          "points": [
+            {
+              "id": "pp-258a6dde-ef1f-435e-9c53-06612efaa4f1",
+              "event": "BeforeToolCall",
+              "tool": "read_file",
+              "enabled": false
+            },
+            {
+              "id": "pp-8eb76bc5-a051-4c31-a974-3f48d844af3f",
+              "event": "BeforeDelivery",
+              "enabled": true
+            }
+          ],
+          "pauseNext": false,
+          "usedAt": 1795842619171
+        },
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "14-after-restart",
+      "ok": true,
+      "durationMs": 104,
+      "value": {
+        "listed": [
+          {
+            "text": "每次工具调用之前 · 仅 read_file",
+            "on": false
+          },
+          {
+            "text": "每次交付之前",
+            "on": true
+          }
+        ],
+        "next": false,
+        "open": true,
+        "bar": false,
+        "live": false,
+        "startedAt": "0001-01-01T00:00:00Z",
+        "started": "—",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9394 /tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/14-after-restart.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/artifacts/14-after-restart.web.png",
+        "bytes": 1953794
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T05:10:25.309Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-28T05-09-51-909Z/project2",
+  "fakeModelPort": 53959,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "14591be8e898e14e0da8feaac7569f356e8b95d9-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T05:08:10Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 62282,
+  "restarts": [
+    {
+      "fromPid": 62282,
+      "toPid": 62604,
+      "seconds": 3.36,
+      "afterStep": "13-before-restart"
+    }
+  ],
+  "result": "pass",
+  "finishedAt": "2026-11-28T05:10:25.984Z"
+}
