@@ -1,0 +1,612 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m3-tether",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z",
+  "startedAt": "2026-11-28T04:44:53.025Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 306,
+      "value": {
+        "a": "session_c1eccef03291f4fa8fc85392",
+        "b": "session_f6c8f3994ecf3c79f0045773",
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-open-a",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "runtime": {
+          "kind": "worktree",
+          "path": "/private/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/.project.lumencortex-worktrees/session_c1eccef03291f4fa8fc85392",
+          "branch": "lumencortex/c1eccef03291f4fa",
+          "base": "HEAD",
+          "head": "6f03c3a63b4f860365af97c6bf4f93f5b9863da7",
+          "owner": "session_c1eccef03291f4fa8fc85392"
+        },
+        "mode": "agents",
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-follow",
+      "ok": true,
+      "durationMs": 205,
+      "value": {
+        "label": "IDE 当前操作的检出: lumencortex/c1eccef03291f4fa. 跟随会话：Alpha worktree",
+        "head": "资源管理器lumencortex/c1eccef03291f4fa",
+        "rows": [
+          "docs",
+          "src",
+          "README.md"
+        ],
+        "listedByCore": [
+          "docs",
+          "src",
+          ".git",
+          "README.md"
+        ],
+        "glyph": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "backtick",
+            "modifiers": [
+              "ctrl"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9311 /tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/04-tether-follow-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/04-tether-follow-1440.web.png",
+        "bytes": 1814401
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "backtick",
+            "modifiers": [
+              "ctrl"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl",
+          "key": "backtick",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-terminal",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "head": "终端lumencortex/c1eccef03291f4fa",
+        "native": [
+          {
+            "action": "key",
+            "key": "t"
+          },
+          {
+            "action": "key",
+            "key": "o"
+          },
+          {
+            "action": "key",
+            "key": "u"
+          },
+          {
+            "action": "key",
+            "key": "c"
+          },
+          {
+            "action": "key",
+            "key": "h"
+          },
+          {
+            "action": "key",
+            "key": "space"
+          },
+          {
+            "action": "key",
+            "key": "t"
+          },
+          {
+            "action": "key",
+            "key": "e"
+          },
+          {
+            "action": "key",
+            "key": "t"
+          },
+          {
+            "action": "key",
+            "key": "h"
+          },
+          {
+            "action": "key",
+            "key": "e"
+          },
+          {
+            "action": "key",
+            "key": "r"
+          },
+          {
+            "action": "key",
+            "key": "w"
+          },
+          {
+            "action": "key",
+            "key": "t"
+          },
+          {
+            "action": "key",
+            "key": "return"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "t"
+          },
+          "active": false,
+          "flags": "",
+          "key": "t",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "o"
+          },
+          "active": false,
+          "flags": "",
+          "key": "o",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "u"
+          },
+          "active": false,
+          "flags": "",
+          "key": "u",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "c"
+          },
+          "active": false,
+          "flags": "",
+          "key": "c",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "h"
+          },
+          "active": false,
+          "flags": "",
+          "key": "h",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "space"
+          },
+          "active": false,
+          "flags": "",
+          "key": "space",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "t"
+          },
+          "active": false,
+          "flags": "",
+          "key": "t",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "e"
+          },
+          "active": false,
+          "flags": "",
+          "key": "e",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "t"
+          },
+          "active": false,
+          "flags": "",
+          "key": "t",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "h"
+          },
+          "active": false,
+          "flags": "",
+          "key": "h",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "e"
+          },
+          "active": false,
+          "flags": "",
+          "key": "e",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "r"
+          },
+          "active": false,
+          "flags": "",
+          "key": "r",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "w"
+          },
+          "active": false,
+          "flags": "",
+          "key": "w",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "t"
+          },
+          "active": false,
+          "flags": "",
+          "key": "t",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": false,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-marker",
+      "ok": true,
+      "durationMs": 210,
+      "value": {
+        "typed": 15,
+        "inA": true,
+        "inProject": false,
+        "listed": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 72,
+            "y": 56
+          },
+          {
+            "action": "click",
+            "x": 907,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 72,
+            "y": 56
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 416,
+            "y": 119
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 907,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1251,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-menu",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "clicks": [
+          {
+            "at": {
+              "x": 416,
+              "y": 119
+            },
+            "activeAfter": false
+          },
+          {
+            "at": {
+              "x": 1251,
+              "y": 83
+            },
+            "activeAfter": true
+          }
+        ],
+        "items": [
+          {
+            "role": "menuitemcheckbox",
+            "checked": "true",
+            "text": "跟随当前会话"
+          },
+          {
+            "role": "menuitemradio",
+            "checked": "false",
+            "text": "项目检出project"
+          },
+          {
+            "role": "menuitemradio",
+            "checked": "true",
+            "text": "lumencortex/c1eccef03291f4faAlpha worktree"
+          }
+        ],
+        "native": [
+          {
+            "action": "click",
+            "x": 929,
+            "y": 81
+          },
+          {
+            "action": "click",
+            "x": 929,
+            "y": 109
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9311 /tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/07-tether-menu-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/07-tether-menu-1440.web.png",
+        "bytes": 1712352
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 929,
+            "y": 81
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1273,
+            "y": 144
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 929,
+            "y": 109
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1273,
+            "y": 172
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-pinned",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "pinned": {
+          "label": "IDE 当前操作的检出: 项目检出. 已固定",
+          "head": "资源管理器project",
+          "shell": "终端lumencortex/c1eccef03291f4fa≠ IDE"
+        },
+        "fresh": "终端项目检出",
+        "typedInto": "xterm-helper-textarea",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9311 /tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/08-tether-pinned-project-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/08-tether-pinned-project-1440.web.png",
+        "bytes": 1692238
+      }
+    },
+    {
+      "id": "09-pin-a",
+      "ok": true,
+      "durationMs": 1218,
+      "value": {
+        "inProject": true,
+        "inA": false,
+        "held": "IDE 当前操作的检出: 项目检出. 已固定",
+        "pinnedA": "IDE 当前操作的检出: lumencortex/c1eccef03291f4fa. 已固定",
+        "saved": [
+          {
+            "tether": {
+              "followed": "session_f6c8f3994ecf3c79f0045773",
+              "pinned": "session_c1eccef03291f4fa8fc85392"
+            },
+            "checkout": {
+              "key": "/private/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/.project.lumencortex-worktrees/session_c1eccef03291f4fa8fc85392",
+              "session": "session_c1eccef03291f4fa8fc85392",
+              "branch": "lumencortex/c1eccef03291f4fa"
+            }
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "10-after-restart",
+      "ok": true,
+      "durationMs": 204,
+      "value": {
+        "restored": "IDE 当前操作的检出: lumencortex/c1eccef03291f4fa. 已固定",
+        "following": "IDE 当前操作的检出: 项目检出. 跟随会话：Bravo checkout",
+        "b": "session_f6c8f3994ecf3c79f0045773",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9320 /tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/10-tether-after-restart-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/artifacts/10-tether-after-restart-1440.web.png",
+        "bytes": 1816100
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T04:45:13.199Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-28T04-44-53-020Z/project2",
+  "fakeModelPort": 52868,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "314e1f0f34e84d5e4e5f85346198c1ef00be056d-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T04:35:51Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 31565,
+  "restarts": [
+    {
+      "fromPid": 31565,
+      "toPid": 31832,
+      "seconds": 3.337,
+      "afterStep": "09-pin-a"
+    }
+  ],
+  "result": "pass",
+  "finishedAt": "2026-11-28T04:45:13.921Z"
+}

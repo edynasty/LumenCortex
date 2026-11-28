@@ -340,6 +340,20 @@ I3-E1（只读文件编辑器，`8a259ff`、`2bcff4b`、`3c3e30c`）：独立审
 | I3E1-IR-O02 | — | 检出内指向外部的悬空符号链接显示为"不存在"而非越界错误：Core 的 `EvalSymlinks` 先因 ENOENT 失败，越界检查没有机会运行。不会读到检出外的内容 | — | 记录：Core 侧的检查顺序，Desktop 对哨兵的映射正确 | 观察 |
 | I3E1-IR-O03 | — | macOS"增强对比度"在编辑器打开期间变化时，颜色覆盖只在主题切换时重算 | — | 记录：触发条件：编辑器跟随系统对比度变化成为需求时，让 `engine.ts` 同时监听 `prefers-contrast` | 观察 |
 
+## 模块 4
+
+### 实现期间由实现负责人审阅发现并修复的问题（非独立审核）
+
+D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.3）中发现。
+
+| ID | 严重度 | 问题 | 修复提交 |
+|---|---|---|---|
+| M4-L01 | P3 | 没有活运行的 Agent 详情"启动于"写 `08:05:43`。Core 的 `HubAgent.StartedAt` 是带 `omitempty` 的 `time.Time`，零值仍被序列化为 `0001-01-01T00:00:00Z`（Core 只在有活运行时赋值，`runtime/hub_control.go` 约 293 行，所以凡是没有活运行的 Agent 都如此）；`clockTime` 按本地时区换算，得到上海 1 年的地方平时。打包快照 `2026-11-28T04-29-06Z-m4-d1/14-after-restart.png` 发现 | `c002242`：`coreTime` 把 Go 的零时间当作没有时间；新增 Vitest 用例修复前红、修复后绿；`m4-d1` 步骤 14 断言"—" |
+| M4-L02 | P3 | 打包回归 `m2-a7` 步骤 05 超时：场景在动作行找"继续"，D4-1（`49f3a4b`）把停住时的"继续"移到了边界条（module-4 DESIGN §2.1）。D4-1 的自检没有跑打包回归 | `e7e6b25`：场景到边界条里找"继续"并断言动作行已没有"暂停"；红 `2026-11-28T04-33-54Z-m2-a7`，绿 `…04-37-06Z-m2-a7` 6 / 6 |
+| M4-L03 | P3 | 过期提示写"请刷新后重试"，要人去刷新；Desktop 在 `stale_revision` 后已自动重读，设计写的是"已刷新，请重试"。界面与设计不一致 | `68f3cc2`：中英文改为"已重新读取，请再试一次"；DESIGN §2.1 同步；`m4-d1` 步骤 08 按新文字断言 |
+
+观察（不修）：Core 的 `omitempty` 对 `time.Time` 无效，同一形状的字段在 Core 里还有若干（`runtime/hub_control.go:112` 等）。Desktop 侧以 `coreTime` 统一处理时间线里的这一处；其它界面若显示 Core 的可选时间，应复用它。
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。

@@ -1,0 +1,66 @@
+# 模块 4：调试 · 验收
+
+> 设计见 [DESIGN.md](DESIGN.md)（§2.9 验收）；实现见 [IMPLEMENTATION.md](IMPLEMENTATION.md)。`AC-` 编号的完整定义见 [../LC_DESKTOP_ACCEPTANCE_CRITERIA.md](../LC_DESKTOP_ACCEPTANCE_CRITERIA.md) §3.8。
+> 三类证据分开记录，互不替代：自动化（Vitest / Playwright-Chromium）、打包应用探针（真实 WKWebView + 真实 Go 适配层 + 真实 Core + 本地假模型，方法见 [../verification/UI_PROBE.md](../verification/UI_PROBE.md)）、OWNER_CHECK（执行环境做不到，需要 Owner 在打包应用里亲手确认）。结果取值同 [../module-1-shell/ACCEPTANCE.md](../module-1-shell/ACCEPTANCE.md) §1。
+
+## 1. D4-1 Agent 执行调试
+
+### 1.1 条件
+
+探针 `m4-d1`（14 步，含一次退出重启）在打包应用里运行。**Core 是本地开发分支** `wt/core-req-02-host-file-read`（`b21049c` 系，`LC-D15`；报告里 `coreVersion (devel)`、`coreLocal: true`），不是钉住的 `v0.1.4`：`GetAgentDebugSnapshot` / `ControlAgentDebug` 与 Hub 命令只在这个 Core 上有。**这些结果不能用于发布**（`LC-D15`）。
+
+模型是本地假模型：`[tool]` 回一个 `read_file` 调用，工具结果送回后再回一段文字，所以每轮有两次模型请求、一次工具调用。
+
+输入的真实程度：
+
+| 动作 | 方式 |
+|---|---|
+| 打开"单步到"菜单（步骤 04） | 真实鼠标点击（`CGEvent` 经窗口服务器），先点标题行拖动区让窗口成为活动窗口 |
+| 在菜单里选"工具结束之后"（步骤 06） | 真实鼠标点击；激活窗口的那一下点在菜单自己的内边距上（在菜单内，不触发轻触关闭） |
+| 发送、切换视图、添加 / 勾选暂停点、"继续"、"下一轮开始时暂停" | 页面内的 DOM 点击，不是真实输入 |
+| 过期修订号（步骤 08） | 场景直接调用桥接 `ControlAgentDebug`，用当前修订号把运行自己的表再发一次，让 Core 的修订号前进；随即在界面上按"继续" |
+
+### 1.2 设计要求的验收（DESIGN §2.9）
+
+| 验收 | 要求 | 自动化 | 探针（打包应用，`m4-d1`） |
+|---|---|---|---|
+| `AC-D-01` | 发送前设暂停点"每次工具调用之前（`read_file`）"；运行停在 `BeforeToolCall`，边界条写出位置，原因是该暂停点；之后 2 s 内没有 `tool.end` | PASS（`TimelineView.test.tsx`"shows where a paused run stopped and why, in words…"；`agent-pause-points.test.ts`"…carries every point otherwise"） | PASS：步骤 02 在没有活运行时添加暂停点，只存在本机（`lcx-agent-debug`，Hub 报 `live: false`）；步骤 03 从对话发一轮：Core 这次运行的调试表正好是这一个点，运行停在 `BeforeToolCall`、`read_file`、第 3 步，`paused.reason` 是该点的 ID；边界条"停在 工具调用之前 · read_file · 第 3 步"、"原因：暂停点“每次工具调用之前 · 仅 read_file”"；三个按钮可用；不提示"应用到本次运行"；2 s 后 `tool.end` 仍是 1 个、状态仍是 `paused` |
+| `AC-D-02` | 按"到工具结束后"：停在 `AfterToolCall`；按"继续"：运行完成 | PASS（"continues and steps through the Hub, carrying the view's revision; the step menu says where each stops"：四种单步各自的 `unit`） | PASS：步骤 04–05 真实点击打开菜单：三项、说明行都没有截断，`aria-expanded="true"`，菜单在分体按钮下方、右缘与它对齐（菜单 995–1295，按钮 1173–1295）；步骤 06–07 真实点击"工具结束之后"：Core 执行了 `read_file`（`tool.end` 2 个），停在 `AfterToolCall`、原因 `step_tool`，边界条"停在 工具调用之后 · read_file · 第 3 步"、"原因：单步：到工具结束后"，菜单已关；步骤 09 按"继续"：运行 `completed`，边界条消失。"下一个边界"、"模型回复之后"、"下一次请求之前"三种单步只有自动化 |
+| `AC-D-03` | 用旧修订号发一次命令后再按按钮：界面写"状态已变化"并已重读，第二次按下成功 | PASS（Hub 命令："shows the stale-revision refusal and reads the view again without pretending the command ran"；暂停点表："keeps the edit and says the run moved on when Core finds the debug revision stale"） | PASS：步骤 08 桥接命令让修订号从 4 变为 5；带 4 的"继续"被 Core 拒绝（列表里"Hub 命令 · 被拒绝"），详情写"命令已过期：Agent 状态已经变化，已重新读取，请再试一次。"；1 s 后运行仍停在 `AfterToolCall`、修订号 5；步骤 09 再按一次成功 |
+| `AC-D-11` | 关闭暂停点后再发一轮：不停；"下一轮开始时暂停"打开后发一轮：停在第一个边界，开关已关上 | PASS（`agent-pause-points.test.ts`"…carries every point otherwise"：关掉的点以 `enabled: false` 进表；"turns pause-at-start off once a run took it, and keeps it when the start failed"） | PASS：步骤 10 取消勾选（本机保存 `enabled: false`）后发一轮：运行 `completed`，`agent.paused` 事件数不变，`tool.end` 3 个；步骤 11 打开开关后发一轮：停在 `BeforeModelCall` 第 7 步、原因 `pause`（"原因：按请求暂停"），这次运行里还没有 `tool.start` 与 `llm.complete`；本机保存的 `pauseNext` 与开关都已是关 |
+| `AC-D-12` | 运行中添加暂停点：Core 的快照立即有它；重启应用后暂停点仍在列表里 | PASS（"saves a new pause point and sends the live run the whole table at its debug revision"） | PASS：步骤 12 运行停住时添加"交付之前"：Core 的快照有两个点（`read_file` 那个仍是关），不提示不一致；按"继续"后运行越过关掉的点执行 `read_file`（`tool.end` 4 个），停在 `BeforeDelivery` 第 8 步，原因是新点的 ID；步骤 13 继续到 `completed` 后退出重启；步骤 14 两个点按原样列出（关、开），开关为关，没有边界条，Hub 报 `live: false`，"启动于"写"—"（`M4-L01`） |
+
+`AC-D-01` 与 `AC-D-02` 在 [../LC_DESKTOP_ACCEPTANCE_CRITERIA.md](../LC_DESKTOP_ACCEPTANCE_CRITERIA.md) 的原文是"打开 Agent 调试并暂停""每次单步恰好一步"。暂停本身在 A2-7 已于打包应用里验证（[../module-2-agents/ACCEPTANCE.md](../module-2-agents/ACCEPTANCE.md) §10，`AC-A-19`）；"恰好一步"在这里只验证了 `tool` 一种单位。
+
+### 1.3 实现负责人在验收中发现并修复的问题
+
+登记在 [../REVIEW_LEDGER.md](../REVIEW_LEDGER.md) 模块 4。
+
+| ID | 现象 | 红 | 绿 |
+|---|---|---|---|
+| `M4-L01` | 运行结束的 Agent 详情"启动于"写 `08:05:43`：Core 对没有活运行的 Agent 送出 Go 的零时间 `0001-01-01T00:00:00Z`（`time.Time` 的 `omitempty` 不省略它），按本地时区换算成了上海 1 年的地方平时 | 运行 `04-29-06Z-m4-d1` 的快照 `14-after-restart.png`；新增的 Vitest 用例在修复前失败 | 同一用例通过；运行 `04-36-36Z-m4-d1` 步骤 14 断言"—" |
+| `M4-L02` | 打包回归 `m2-a7` 步骤 05 超时：场景在动作行找"继续"，D4-1 已把停住时的"继续"移到边界条（DESIGN §2.1） | 运行 `04-33-54Z-m2-a7` | 运行 `04-37-06Z-m2-a7` 6 / 6 |
+| `M4-L03` | 过期提示写"请刷新后重试"，要人去刷新；而 Desktop 已经自动重读，设计写的是"已刷新，请重试" | — | 文字改为"已重新读取，请再试一次"；步骤 08 按新文字断言 |
+
+### 1.4 运行记录
+
+全部运行在 [../verification/runs/](../verification/runs/)。探针包都是 `LCX_CORE_SOURCE=wt/core-req-02-host-file-read scripts/with-local-core.sh scripts/build-probe-macos.sh` 构建，自检通过；macOS 27.0.1。
+
+| 运行 | 探针包 | 结果 |
+|---|---|---|
+| `2026-11-28T04-29-06Z-m4-d1` | `314e1f0-dirty`，04:28Z（未提交的只有 `m4-d1` 场景） | 14 / 14；快照 `14-after-restart` 暴露 `M4-L01` |
+| `2026-11-28T04-33-54Z-m2-a7` | `314e1f0-dirty`，04:33Z（加上 `M4-L01` 的修复） | 失败：步骤 05（`M4-L02`） |
+| `2026-11-28T04-36-36Z-m4-d1` | `314e1f0-dirty`，04:35:51Z（加上 `M4-L01`–`L03` 的修复） | 14 / 14；7 张快照 |
+| `2026-11-28T04-37-06Z-m2-a7` | 同上 | 6 / 6 |
+| `2026-11-28T04-38-36Z-smoke` 至 `…04-45-34Z-m3-editor-memory`（19 个场景，只存报告） | 同上 | 全部通过：`smoke` 5、`m1-s0` 26、`m1-r3` 16、`m1-s2` 8、`m1-s2r` 24、`m1-s3` 13、`m1-s4` 22、`m1-s5` 5、`m2-a1` 13、`m2-a1b` 9、`m2-a2` 8、`m2-a3` 7、`m2-a4` 6、`m2-a5` 7、`m2-a6` 5、`m3-panel` 14、`m3-tether` 10、`m3-editor` 15、`m3-editor-memory` 5。D4-1 改了启动路径（`useAgentActions`、`workflow-gate`）与 `ContextMenu`，这一轮是它的打包回归 |
+
+### 1.5 MANUAL_UAT_REQUIRED（OWNER_CHECK）
+
+- 边界条与"单步到"菜单的观感（深浅两色）、菜单展开的动效。
+- 键盘：`Tab` 到分体按钮右半、`↩` / `Space` 打开菜单、`↑↓` 选择、`Esc` 关闭并把焦点还给按钮（Vitest 与 Playwright 覆盖，打包应用里未用真实按键做）。
+- VoiceOver 读边界条（"Agent 停住的位置"分组、位置与原因）与分体按钮右半（"单步到"、已展开 / 已收起）。
+- 560 / 768 宽窗口里的边界条（只有 Chromium 夹具截图，[screenshots/README.md](screenshots/README.md)）。
+
+### 1.6 独立审核
+
+INDEPENDENT_REVIEW_PENDING。

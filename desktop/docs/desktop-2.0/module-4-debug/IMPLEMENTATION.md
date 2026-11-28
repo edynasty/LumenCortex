@@ -24,7 +24,18 @@
 | 边界条几何（Chromium 1440） | 详情栏 360 px；边界条 90 px 高（改前五个按钮折三行 122 px）；按钮行 244 / 301 px |
 | 截图 | [screenshots/README.md](screenshots/README.md)，已逐张目视检查 |
 
+### 打包应用验收与随之的修复
+
+打包应用对真实 Core（本地开发分支，`LC-D15`）的验收：探针 `m4-d1`（14 步）全部通过，`AC-D-01`–`AC-D-03`、`AC-D-11`、`AC-D-12` 的证据与真实输入的范围见 [ACCEPTANCE.md](ACCEPTANCE.md) §1。验收中发现并修复三项（[../REVIEW_LEDGER.md](../REVIEW_LEDGER.md) 模块 4）：
+
+| ID | 文件 | 修复 |
+|---|---|---|
+| `M4-L01` | `frontend/src/components/timeline/timeline-copy.ts`（`coreTime`）、`AgentDetail.tsx`、`TimelineView.test.tsx` | Core 的零时间（`0001-01-01T…`）当作没有时间，"启动于"写"—" |
+| `M4-L02` | `scripts/ui-probe/scenarios/m2-a7/05-pause.js`、`06-resume.js` | 停住时到边界条里找"继续"，并断言动作行已没有"暂停" |
+| `M4-L03` | `frontend/src/lib/i18n/app-copy.ts`（`hubCommandStale`，中英） | 过期提示写"已重新读取，请再试一次"，不再要人去刷新 |
+
+修复后：`npx tsc --noEmit` 通过；`npx vitest run` 144 个文件、1097 个测试通过；打包回归见 ACCEPTANCE.md §1.4。
+
 ### 未完成
 
-- 打包应用对真实 Core 的验收（`AC-D-01`–`AC-D-03`、`AC-D-11`、`AC-D-12`）：下一步，结果写入 ACCEPTANCE.md。
 - 独立复核：未进行。
