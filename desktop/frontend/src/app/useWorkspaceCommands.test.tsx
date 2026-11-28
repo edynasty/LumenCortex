@@ -111,6 +111,35 @@ describe("rail navigation", () => {
   });
 });
 
+// Run and Debug's Agents part (module-4-debug DESIGN §3.13): a held Agent opens on its conversation's
+// timeline in Agents. The route is the whole effect: the mode switch is the store's, and nothing is
+// sent to Core (module-1-shell: a switch stops no run, restarts no runtime, re-reads no model).
+describe("opening a held Agent's timeline", () => {
+  it("brings Agents forward on the conversation's timeline and keeps both workspaces as they were", () => {
+    workbench.load("commands-open-timeline");
+    openTabs("a");
+    workbench.dispatch({ type: "ideOpen", ref: { kind: "file", key: "src/a.ts" } });
+    workbench.dispatch({ type: "setMode", mode: "ide" });
+    const before = workbench.getState();
+    const { result, onSetRoute } = setup("", before);
+    act(() => result.current.openTimeline("root-a"));
+    const after = workbench.getState();
+    expect(after.mode).toBe("agents");
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "thread", sessionId: "root-a", view: "timeline" });
+    // A switch stops no run and loses nothing: the tabs and editors are the same objects.
+    expect(after.agents.tabs).toBe(before.agents.tabs);
+    expect(after.ide.groups).toBe(before.ide.groups);
+  });
+
+  it("opens a conversation the session list does not have yet; the route decides, not the list", () => {
+    workbench.load("commands-open-timeline-unknown");
+    const { result, onSetRoute } = setup("", workbench.getState());
+    act(() => result.current.openTimeline("session_not_listed"));
+    expect(onSetRoute).toHaveBeenCalledWith({ kind: "thread", sessionId: "session_not_listed", view: "timeline" });
+    expect(workbench.getState().mode).toBe("agents");
+  });
+});
+
 // Program debugging's keys (module-4-debug DESIGN §3.11) are VS Code's, and only while the IDE is in
 // front: in Agents, F5 or F10 is left to whatever has the focus.
 describe("the debug keys", () => {

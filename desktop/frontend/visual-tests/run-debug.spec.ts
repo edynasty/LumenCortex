@@ -277,12 +277,17 @@ test("Run and Debug lists the Agent held at a boundary and opens its run on the 
   const row = part.getByRole("button", { name: /^reviewer/ });
   await expect(row).toContainText("in Provider settings refactor");
   await expect(row).toContainText("Before a tool call · read_file · step 2");
+  // Who, where and why are separate words: an inline span's margin is not a space for a screen reader.
+  await expect(row).toHaveAccessibleName(/^reviewer in Provider settings refactor · Paused · Before a tool call/);
   // The part is the view's last.
   await expect(view(page).locator(".rd-section").last()).toContainText("reviewer");
+  // Opening the timeline starts nothing and asks Core for no run.
+  await calls(page);
   await row.click();
   await expect(page.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: /^Agents\b/ })).toHaveAttribute("aria-checked", "true");
   await expect(page.locator(".timeline")).toBeVisible();
   await expect(page.getByRole("tab", { name: /Provider settings refactor/, selected: true })).toBeVisible();
+  expect(await calls(page)).not.toContain("StartAgent");
 });
 
 for (const theme of ["light", "dark"] as const) {

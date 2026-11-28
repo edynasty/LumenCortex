@@ -25,14 +25,34 @@ export const MAX_PAUSED_ROOTS = 16;
 /** A burst of pauses and resumes (a step) is read once. */
 const SETTLE_MS = 150;
 
-/** The live agents of one Hub view that are held at a boundary. */
+/**
+ * The live agents of one Hub view that are held at a boundary. The conversation a held agent belongs to
+ * is the top of its branch in this view, so a sub-agent read from its parent's tree names the parent's
+ * conversation rather than itself (DESIGN §3.13).
+ */
 export function pausedOf(root: string, agents: readonly HubAgent[]): PausedAgent[] {
+  const parents = new Map(agents.map((agent) => [agent.sessionId, agent.parentSessionId ?? ""]));
+  const conversation = (sessionId: string) => {
+    let top = sessionId;
+    // The walk is bounded and cycle-safe: a malformed relation cannot loop here.
+    for (let step = 0; step < 32; step++) {
+      const parent = parents.get(top);
+      if (!parent || parent === top) break;
+      top = parent;
+    }
+    // A branch whose top is not this view's root lost its parent in the projection: it still belongs
+    // to the conversation the view was read for.
+    return top === sessionId && sessionId !== root ? root : top;
+  };
   return agents
     .filter((agent) => agent.live && agent.state === "paused")
     .map((agent) => {
+      // Everything the row says about the stop must be this run's: the durable pause row outlives the
+      // run that recorded it (Core clears it on resume or at the run's end, but a view can be read
+      // between the two), so an earlier run's row contributes nothing.
       const recorded = agent.paused && agent.paused.runId === agent.runId ? agent.paused : undefined;
       return {
-        root,
+        root: conversation(agent.sessionId),
         sessionId: agent.sessionId,
         agent: agent.agent,
         boundary: agent.boundary?.event || recorded?.boundary || "",
@@ -49,6 +69,8 @@ export function usePausedAgents(activeRunIds: ReadonlySet<string>): PausedAgent[
   const key = roots.join("\n");
   const generation = useRef(0);
   const readRef = useRef<() => void>(() => undefined);
+  const rootsRef = useRef(roots);
+  rootsRef.current = roots;
 
   readRef.current = () => {
     const mine = ++generation.current;
@@ -59,18 +81,22 @@ export function usePausedAgents(activeRunIds: ReadonlySet<string>): PausedAgent[
     // A run that ended between the list and the read has no view; the others still count.
     void Promise.allSettled(roots.map((root) => bridge.hubView(root))).then((results) => {
       if (mine !== generation.current) return;
-      const seen = new Set<string>();
-      const next: PausedAgent[] = [];
+      // A sub-agent's own run is also in its parent's tree: list it once. The entry that knows where
+      // it sits (its branch names a parent) wins over the one read from the agent's own run, where it
+      // is that view's root and so knows no conversation.
+      const held = new Map<string, PausedAgent>();
+      const order: string[] = [];
       results.forEach((result, index) => {
         if (result.status !== "fulfilled") return;
         for (const agent of pausedOf(roots[index], result.value.agents ?? [])) {
-          // A sub-agent's own run is also in its parent's tree: list it once.
-          if (seen.has(agent.sessionId)) continue;
-          seen.add(agent.sessionId);
-          next.push(agent);
+          const known = held.get(agent.sessionId);
+          if (!known) {
+            held.set(agent.sessionId, agent);
+            order.push(agent.sessionId);
+          } else if (known.root === known.sessionId && agent.root !== agent.sessionId) held.set(agent.sessionId, agent);
         }
       });
-      setAgents(next);
+      setAgents(order.map((id) => held.get(id)!));
     });
   };
 
@@ -81,7 +107,11 @@ export function usePausedAgents(activeRunIds: ReadonlySet<string>): PausedAgent[
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = onRuntimeEvent((event) => {
-      if (event.type !== "agent.paused" && event.type !== "agent.resumed") return;
+      // A pause or a resume anywhere changes what is held. A run that ends clears its pause without
+      // publishing either (runtime/hub_control.go noteDebugState), so a read run's own end counts too.
+      const settled = event.type === "agent.paused" || event.type === "agent.resumed";
+      const ended = event.type === "run.stopped" && rootsRef.current.includes(event.sessionId ?? "");
+      if (!settled && !ended) return;
       clearTimeout(timer);
       timer = setTimeout(() => readRef.current(), SETTLE_MS);
     });

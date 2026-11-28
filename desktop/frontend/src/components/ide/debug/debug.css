@@ -176,7 +176,9 @@
 .rd-agent-glyph { flex: none; margin-top: 2px; color: var(--warn); }
 .rd-agent-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .rd-agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: var(--text-xs); }
-.rd-agent-in { margin-left: 6px; color: var(--fg-4); font-size: var(--text-2xs); }
+/* Text, so --fg-3: --fg-4 is non-text only and fails 4.5:1 (DESIGN_SYSTEM §3). The space before it is
+   in the markup, so the words are separated for a copy or a speech synthesiser too. */
+.rd-agent-in { color: var(--fg-3); font-size: var(--text-2xs); }
 .rd-agent-where { color: var(--fg-3); font-size: var(--text-2xs); overflow-wrap: anywhere; }
 
 /* —— The debug toolbar (§3.11): in the rightmost group's tab row, after the scrolling tabs, as tall

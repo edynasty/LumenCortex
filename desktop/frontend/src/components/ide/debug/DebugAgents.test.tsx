@@ -112,6 +112,36 @@ describe("DebugAgents", () => {
     expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
   });
 
+  it("reads again when a run ends while the others carry on, so a cancelled pause leaves no row", async () => {
+    mocks.hubView.mockResolvedValue(view("root-a", [reviewer]));
+    render(<DebugAgents runs={{ activeRunIds: new Set(["root-a", "sub-1"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
+    await screen.findByRole("button", { name: /reviewer/ });
+
+    // Core publishes no agent.resumed for a run that ends: its pause is cleared as `closed` is projected
+    // (runtime/hub_control.go noteDebugState), and only run.stopped says the run is gone.
+    // One read is one view per run in progress: two roots, so two calls.
+    expect(mocks.hubView).toHaveBeenCalledTimes(2);
+    mocks.hubView.mockResolvedValue(view("root-a", []));
+    act(() => { emit("run.stopped"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(mocks.hubView).toHaveBeenCalledTimes(4);
+    expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
+  });
+
+  it("reads again when the same conversations go on in a new run, whose agent is held in a new place", async () => {
+    mocks.hubView.mockResolvedValue(view("root-a", [{ ...reviewer, state: "running", paused: undefined }]));
+    const { rerender } = render(<DebugAgents runs={{ activeRunIds: new Set(["root-a"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
+
+    // A second run of the same conversation reaches a boundary; the set of runs is unchanged.
+    mocks.hubView.mockResolvedValue(view("root-a", [reviewer]));
+    rerender(<DebugAgents runs={{ activeRunIds: new Set(["root-a"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
+    emit("agent.paused");
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(await screen.findByRole("button", { name: /reviewer/ })).toBeInTheDocument();
+  });
+
   it("drops a read that a newer one overtook", async () => {
     let first: (value: HubView) => void = () => {};
     mocks.hubView.mockImplementationOnce(() => new Promise<HubView>((resolve) => { first = resolve; }));
@@ -120,5 +150,61 @@ describe("DebugAgents", () => {
     rerender(<DebugAgents runs={{ activeRunIds: new Set(), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
     await act(async () => { first(view("root-a", [reviewer])); });
     expect(screen.queryByRole("button", { name: /reviewer/ })).toBeNull();
+  });
+});
+
+// A sub-agent's run is a run of the project too: Core lists it in the supervisor's active runs, so the
+// window reads its own Hub view as well as its parent's tree (§3.13, "子 Agent 同时出现在自己与父运行的树里时只列一次").
+describe("a holding seen from the sub-agent's own run and from its parent's tree", () => {
+  const held = agent({
+    sessionId: "sub-1", parentSessionId: "root-a", role: "subagent", agent: "reviewer", state: "paused", runId: "r2",
+    boundary: { event: "BeforeToolCall", step: 2, tool: "read_file" },
+    paused: { runId: "r2", reason: "step_tool", boundary: "BeforeToolCall", step: 2, pausedAt: "" },
+  });
+  // Its own view: the sub-agent is that view's root, so no parent is named there.
+  const own = agent({
+    sessionId: "sub-1", role: "main", agent: "reviewer", state: "paused", runId: "r2",
+    boundary: { event: "BeforeToolCall", step: 2, tool: "read_file" },
+    paused: { runId: "r2", reason: "step_tool", boundary: "BeforeToolCall", step: 2, pausedAt: "" },
+  });
+  // A child session carries its spawn goal as its title; the catalog agent names who it is.
+  const withChild = [...sessions, {
+    id: "sub-1", goal: "Review the provider tests for scope precedence",
+    metadata: { subagent: { parentSessionId: "root-a", mode: "read-only" } },
+  }] as unknown as Session[];
+
+  const answers = async (root: string) => (root === "root-a" ? view("root-a", [held]) : view(root, [own]));
+
+  it("keeps the conversation it is in when its own run answers first, and opens that conversation", async () => {
+    mocks.hubView.mockImplementation(answers);
+    const open = vi.fn();
+    // "sub-1" sorts before "root-a": its own view answers first, as it does for any child whose id does.
+    render(<DebugAgents runs={{ activeRunIds: new Set(["sub-1", "root-a"]), sessions: withChild }} labels={labels} onOpenTimeline={open} />);
+    const row = await screen.findByRole("button", { name: /reviewer/ });
+    expect(screen.getAllByRole("button", { name: /reviewer/ })).toHaveLength(1);
+    expect(row).toHaveTextContent("in Provider settings refactor");
+    await userEvent.click(row);
+    expect(open).toHaveBeenCalledWith("root-a");
+  });
+
+  it("names the catalog agent, not the goal the sub-agent was spawned with", async () => {
+    mocks.hubView.mockImplementation(async (root: string) => view(root, [root === "root-a" ? held : own]));
+    render(<DebugAgents runs={{ activeRunIds: new Set(["sub-1"]), sessions: withChild }} labels={labels} onOpenTimeline={vi.fn()} />);
+    const row = await screen.findByRole("button", { name: /reviewer/ });
+    expect(row).not.toHaveTextContent("Review the provider tests");
+    expect(row).toHaveTextContent("in Provider settings refactor");
+  });
+});
+
+describe("how a row reads", () => {
+  const fillReason = labels.dbgReason.replace("{reason}", labels.dbgReasonStepTool);
+  it("separates who, where and why as words, so a screen reader does not run them together", async () => {
+    mocks.hubView.mockResolvedValue(view("root-a", [reviewer]));
+    render(<DebugAgents runs={{ activeRunIds: new Set(["root-a"]), sessions }} labels={labels} onOpenTimeline={vi.fn()} />);
+    const row = await screen.findByRole("button", { name: /reviewer/ });
+    const name = row.getAttribute("aria-label") ?? row.textContent ?? "";
+    // The glyph is hidden from assistive technology, so the row says "paused" in words too.
+    expect(name).toBe(`reviewer in Provider settings refactor · ${labels.tlHubPaused} · ${labels.dbgEventBeforeToolCall} · read_file · step 2 · ${fillReason}`);
+    expect(name).not.toContain("reviewerin");
   });
 });
