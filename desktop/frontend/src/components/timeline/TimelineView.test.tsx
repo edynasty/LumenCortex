@@ -274,11 +274,14 @@ describe("TimelineView: Hub", () => {
     await within(agentsColumn()).findByText(labels.hubLive);
     emit({ sessionId: "s1", cursor: 40, events: [hubEvent(40, "tool.end")] });
     emit({ sessionId: "s1", cursor: 40, events: [], closed: true, error: "the runtime closed the event stream" });
-    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", 40));
-    expect(await within(agentsColumn()).findByText(/the runtime closed the event stream/)).toBeInTheDocument();
-    expect(await within(agentsColumn()).findByText(/no workspace is open/)).toBeInTheDocument();
+    // Generous waits: the reconnect runs through real timers, and a loaded full run (1 of 2 on
+    // 2026-11-28) took longer than Testing Library's default second.
+    const slow = { timeout: 5000 };
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", 40), slow);
+    expect(await within(agentsColumn()).findByText(/the runtime closed the event stream/, {}, slow)).toBeInTheDocument();
+    expect(await within(agentsColumn()).findByText(/no workspace is open/, {}, slow)).toBeInTheDocument();
     expect(within(agentsColumn()).getByText(labels.tlPolling)).toBeInTheDocument();
-  });
+  }, 15000);
 
   it("shows the repaired gap when Core's live buffer dropped deliveries", async () => {
     await timeline();
