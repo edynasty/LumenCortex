@@ -99,4 +99,4 @@
 
 ### 2.4 独立审核
 
-未进行。
+**PASSED WITH FIXES**（`D42aReview`，2026-11-28，[reviews/d4-2a/REVIEW.md](../reviews/d4-2a/REVIEW.md)）：`D42a-IR-F01`–`F10`（四条 P1、四条 P2、两条 P3）已在 `review/desktop-2.0-d4-2a` 修复并有红 / 绿，待实现者拣选；`O01`–`O04` 不阻塞。打包应用与真实 `lldb-dap` 未在审核中运行。

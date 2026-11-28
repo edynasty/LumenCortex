@@ -381,6 +381,32 @@ D4-1（`49f3a4b`、`314e1f0`、`c002242`（`M4-L01`）、`68f3cc2`（`M4-L03`）
 | D41-IR-O06 | 审核者已在 `96a564a` 改正 DESIGN |
 | D41-IR-O07、O08 | 记录，不属本区间 |
 
+#### D4-2a（2026-11-28）
+
+D4-2a（`fd92821`、`71b919b`、`e30c4e7`）：**PASSED WITH FIXES**，审核者 `D42aReview`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 D4-2a 实现），报告 [reviews/d4-2a/REVIEW.md](reviews/d4-2a/REVIEW.md)。工作树 `wt/desktop-2.0-review-d4-2a`，分支 `review/desktop-2.0-d4-2a`，起始 `e30c4e7`。终点 Vitest 149 文件 / 1118 项、Go build / vet / test 与 `-race`（`internal/backend`）通过、Playwright 全量 232 通过；没有运行打包应用。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支 `review/desktop-2.0-d4-2a`） | 状态 |
+|---|---|---|---|---|---|
+| D42a-IR-F01 | P2 | 停止 → 分离后提示写"程序已结束"：Core 对终止与分离都报清理值 `disconnect` | `D42aReview` | `7a22596`（`cleanupText` 按所选区分） | FIXED（红 / 绿：`DebugSessions.test.tsx`） |
+| D42a-IR-F02 | P1 | 适配器崩溃的会话被 Core 随即关闭并不再列出，视图里会话直接消失，不写"已断开"与原因（`AC-D-10`） | `D42aReview` | `46c9ef4`（依 `debug.session.lost` 保留只读行；DESIGN §3.8） | FIXED（红 / 绿） |
+| D42a-IR-F03 | P1 | 切换宿主后，旧宿主的启动结果选中其会话、停止结果的提示出现在新宿主下 | `D42aReview` | `53b19f2`（`act` 的 `current()` 护住选择与提示） | FIXED（红 / 绿） |
+| D42a-IR-F04 | P1 | 切换宿主的那一次渲染把新检出的断点发给旧宿主的会话并改写其"已发送"记录 | `D42aReview` | `408a9f7`（状态带所属宿主） | FIXED（红 / 绿） |
+| D42a-IR-F05 | P1 | 重新打开项目（含同一文件夹、设置页"重新打开"）后仍显示旧引擎的授权与会话及可用控制 | `D42aReview` | `6fa94f1`（`useProgramDebug({ opened })`） | FIXED（红 / 绿） |
+| D42a-IR-F06 | P2 | 变量只读第一页（Core 每次 ≤ 100），第 101 个起读不到且无提示 | `D42aReview` | `bb94bb7`（"加载更多变量"，`rdMoreVariables`） | FIXED（红 / 绿：`DebugInspection.test.tsx`） |
+| D42a-IR-F07 | P2 | 程序继续后才回来的停住读取被当作当前（不冻结） | `D42aReview` | `2409fab` | FIXED（红 / 绿） |
+| D42a-IR-F08 | P2 | 用户操作遇过期引用时静默重读，不写"程序已继续，请重新读取" | `D42aReview` | `06c9a3d` | FIXED（红 / 绿） |
+| D42a-IR-F09 | P3 | 超过 4096 字符的参数行被记住后读回为空（表单接受 16384） | `D42aReview` | `91d5841`（`MAX_PROGRAM` / `MAX_ARGS`） | FIXED（红 / 绿：`launch-memory.test.ts`） |
+| D42a-IR-F10 | P3 | DESIGN §3.1 / 注释把 Core 的会话上限写成每个对话；Core 按整个项目计数 | `D42aReview` | `09ab4cb`（DESIGN §3.1、§3.4，`debug-model.ts` 注释） | FIXED（文档） |
+
+验证测试（无行为变化）：`bb5b856` `lib/debug-discovery.test.ts` 钉住"每次打开项目前把开关交给 Go"。
+
+| ID | 处置 |
+|---|---|
+| D42a-IR-O01 | 记录（P3）：DESIGN §3.4"按检出与调试器记住"，实现每检出一条；由实现者在 D4-2b 前定 |
+| D42a-IR-O02 | 随 D4-2b：异常过滤器的保存与发送（§3.9） |
+| D42a-IR-O03 | 记录：`-race` 通过但无并发专测，锁的正确性来自读代码 |
+| D42a-IR-O04 | 与设计一致：`cleanup_failed` 不发控制 |
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。
