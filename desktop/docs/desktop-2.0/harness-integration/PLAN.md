@@ -55,6 +55,8 @@ Desktop 2.0 的约束：调试是独立的视图而不是更多的 Inspector 分
 
 这是整合里真正有设计成本的部分：每个面板进入对应模块时，按该模块的 Design → Build → Verify 循环处理，而不是一次性搬运。
 
+进展（2026-11-28）：前两行已安置。事件时间线与详情进入会话 Tab 的"时间线"视图；Worker 树由 Hub 的 Agent 树取代（不再读 `GetWorkerTree`，同一棵树不画两遍）；`AgentHubPanel` 的任务、Agent、动作与 Worker 消息进入同一视图的 Agent / 任务栏与详情栏（不进 Inspector）；旧的"运行时"页删除。切片 A2-7，[module-2-agents/DESIGN.md](../module-2-agents/DESIGN.md) §14、[验收](../module-2-agents/ACCEPTANCE.md) §10。其余面板仍未挂载。
+
 ## 4. 对各模块的影响
 
 | 模块 | 影响 |

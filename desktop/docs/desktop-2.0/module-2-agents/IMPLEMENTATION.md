@@ -450,3 +450,57 @@ A2-1b 的包上依次运行其余 14 个场景（`smoke`、`m1-s0`、`m1-s2`、`
 | 红 / 绿 `F02`（同上） | 把 `useSessionsBatch.ts` 换回 `d9459d5^`：新测试 1 failed（`bar()` 为 null）；复原后该文件 21 / 21 |
 | 摘入后的本分支（`c187351` + 本节文档） | `tsc` 通过；Vitest 131 个文件、966 项通过；Playwright `sessions-batch.spec.ts` 与 `app.spec.ts -g "session\|batch\|select"` 11 passed |
 | 打包应用回归（探针包 `c187351-dirty`，17:44Z UTC，应用代码即 `c187351`） | `m2-a1b` 9 / 9、`m2-a1` 13 / 13、`m2-a2` 8 / 8。两项修复走的路径（全部被跳过的归档、批量中途换项目）不在场景里，由 Vitest 证明 |
+
+## 13. A2-7 时间线视图与 Agent Hub（Harness 整合 PLAN 步骤 3–4 第一批）
+
+设计 §14、`LC-D17`。旧 Harness 分支的"运行时"页（`RuntimeInspectorWorkspace` + `AgentHubPanel`）在 2.0 上编译通过但从未挂载（[../harness-integration/INTEGRATION.md](../harness-integration/INTEGRATION.md)）；本切片把事件时间线与 Agent Hub 放进会话 Tab 的"时间线"视图，删除那一页。分支 `feat/desktop-2.0-harness-views`，本地 Core `wt/core-req-02-host-file-read`（`b21049c` 系，`LC-D15`）；钉住 `v0.1.4` 的发布构建没有这些绑定。提交 `b97aebc`（代码）、`5389396`（探针）。
+
+### 13.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| 路由 | `app/workspace-route.ts`、`route-tabs.ts`、`hooks/useWorkbenchRoute.ts`、`WorkspaceRouteContent.tsx`、`WorkspaceChrome.tsx`、`useWorkspaceCommands.ts`、`app-shell/PageBar.tsx` | `thread` 路由带 `view`（`changes` / `timeline`），取代 `review` 种类；`threadView` / `threadRoute` 是唯一的读写入口；对话视图不写 `view`，所以 Tab 位置的往返不变。页顶栏分段三项；命令面板"显示对话 / 变更 / 时间线"，当前视图不列出 |
+| 事件窗口 | `timeline/useTimelineEvents.ts`（新） | §14.6：从游标 0 分页读到最新，期间到达的实时事件暂存，读完再并入；按 ID 去重；500 条 / 2 MiB；每秒从游标续读一页；`prunedThrough`；读取失败保留窗口、停止续读，重试从游标继续；实时开关冻结显示 |
+| 读事件 | `timeline/timeline-model.ts`、`timeline-copy.ts`（新） | 纯函数：哪些事件成行、工具开始 / 结束配对、按运行分组、类别与"问题"；每种 Core 事件的人话标题、次要信息与结果词。**只读 Core 存下的元数据**（§13.2） |
+| 视图 | `timeline/TimelineView.tsx`、`TimelineToolbar.tsx`、`TimelineList.tsx`、`TimelineAgents.tsx`、`EventDetail.tsx`、`AgentDetail.tsx`、`TaskDetail.tsx`、`timeline.css`（新） | 按视图自身宽度三 / 二 / 一栏（`ResizeObserver`，绘制前测量）；`listbox` 与 `aria-activedescendant`；一栏时详情覆盖、`Esc` 还焦点 |
+| Hub | `timeline/useAgentHub.ts`（新）、`useHubStream.ts`（自 `inspector/` 移入，未改） | 从 `AgentHubPanel` 拆出的状态与命令：视图修订号、修订过期重读、首次执行无记录不重发、引导排队 → 送达、交接、Worker 消息、任务启动 / 取消执行者 |
+| 删除 | `inspector/RuntimeInspectorWorkspace.tsx`、`AgentHubPanel.tsx`（及 `Actions` / `Agents` / `Tasks`、测试、`agent-hub.css`）、`useExecutionInspector.ts`（及测试）；`runtime-inspector.css` 去掉整页布局 | 旧页的去向全部落地（§14.11）；剩下的 `.ri-*` 样式由仍待各自模块的面板（编辑租约、内核、资源）使用 |
+| 文案与图标 | `lib/i18n/app-copy.ts`、`primitives/icons.ts` | 中英：视图名、工具条、每种事件的标题、Hub 状态词全表、详情的事实名、状态与错误 |
+| 夹具 | `visual/fixture-data.ts`、`visual/app-stub.ts` | 两次运行、子 Agent、三个任务的 Hub 视图；事件只带 Core 存下的字段，工具的参数与结果在 `visualToolTranscript`，`GetRuntimeEventDetails` 按关联 ID 读出 |
+| 测试 | `timeline-model.test.ts`（12 项）、`useTimelineEvents.test.ts`（9 项）、`TimelineView.test.tsx`（22 项）、`route-tabs.test.ts`、`useWorkbenchRoute.test.tsx`、`workspace-route.test.ts`；`visual-tests/timeline.spec.ts`（4 项） | 见 §13.3。旧 `AgentHubPanel.test.tsx` 的 14 项中 12 项迁入 `TimelineView.test.tsx`（同名，两项名字补了一句：失败后"并轮询"、修订过期"并重读视图"）；"渲染树、租约与输出通道"由三种宽度与任务详情的测试覆盖；"命令平面之外的动作后重读"由"给选中的 Agent 发消息并在发送后重读视图"覆盖 |
+| 原型 | `design-lab/timeline-screens.lab.ts`（新） | 1440 / 1024 / 768 / 560 × 深浅、子 Agent、英文任务详情，见 [screenshots/README.md](screenshots/README.md) |
+| 探针 | `scripts/ui-probe/scenarios/m2-a7/`（新，6 步）；`fake-model.mjs`（`[tool]`）；`run.mjs`（探针模型上下文 8,000 → 32,000，§13.4） | 见 [ACCEPTANCE.md](ACCEPTANCE.md) §10 |
+
+### 13.2 实现中的决定
+
+| 决定 | 理由 |
+|---|---|
+| 行只读 Core 存下的元数据，不读实时事件里的内容字段 | Core 存事件时只留元数据投影（`internal/session` `journalPayloadStrings`）。第一版的行写"命令或路径摘要"和"运行结束（原因）"，夹具里一切正常；打包探针第一次运行（`m2-a7` 步骤 02）显示存下的 `tool.start` 只有 `name` / `step` / `toolCallId`、`run.stopped` 是 `{}`——同一行在运行中写 `README.md`、重开后变空，运行的"出错结束"重开后消失。改为行只读已存字段（工具名 + 第 n 步），参数与结果在详情（来自对话记录）。夹具随之改为与 Core 的存储投影一致。想在列表里直接看命令需要 Core 存一个有界、去敏的摘要（工作区 `TODO.md` `CORE-REQ-12`，P3） |
+| 运行怎样结束看终止事件的类型 | 同上：`run.stopped` 的错误不存。`session.failed` → "出错结束"、`session.interrupted` → "中断"，二者都是存下的事件类型 |
+| 一轮的 `session.start` 归入它打开的运行 | Core 在运行拿到 ID 之前发出它；按 `runId` 分组时每一轮前面多出一个只有"本轮开始"的"运行之外"组（探针步骤 02 第一次运行）。只在下一行就是该运行的 `run.started` 时归入，否则仍在"运行之外" |
+| 只用 Hub 的 Agent 树，不再读 `GetWorkerTree` | 同一棵树画两遍；Hub 的树带状态、修订与控制（§14.11） |
+| `useHubStream` 原样移入 | 它的游标与重连规则已有独立审核（Harness 分支）；本切片只改挂载位置 |
+| 布局按视图自身宽度，不按窗口宽度 | 侧栏与 Inspector 改变主区宽度；1024 窗口收起侧栏时视图 ≥ 760 是两栏，展开时 < 760 是一栏 |
+
+### 13.3 测试结果
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit`、`npm run build` | 通过 |
+| Vitest | 143 个文件、1077 项通过（`b97aebc` 工作树；`4f4ebe8` 之后再跑一次，同数通过，那次只在已有测试里加了一句断言）。时间线三个文件 43 项 |
+| Playwright（Chromium） | `timeline.spec.ts` 4 / 4（`4f4ebe8` 之后再跑一次 4 / 4）；全量 224 passed（4.6 min，`b97aebc`） |
+| 原型 | `timeline-screens.lab.ts` 12 / 12 |
+| Go | 本切片没有改 Go；探针构建的自检通过 |
+| 打包应用探针 | `m2-a7` 6 / 6 与其余 18 个场景的回归，见 [ACCEPTANCE.md](ACCEPTANCE.md) §10 |
+
+### 13.4 探针发现、提交前修正
+
+| 发现 | 处理 |
+|---|---|
+| 存下的事件没有内容字段（§13.2 第一行） | 行与组头改为只读已存字段；`timeline-model.test.ts` 新增"按类型、不按错误文本判断问题"与"运行的结束看终止事件类型"，实时 `run.stopped` 带 `error` 时不再标"出错结束" |
+| `session.start` 自成一组（§13.2 第三行） | 分组规则 + 单元测试"puts a turn's session.start … in the run it opens" |
+| 继续之后的运行失败：`window.overflow`，"newest group does not fit in 278 available tokens"（`session.failed` kind `window_overflow`） | 不是 Desktop 的缺陷：探针模型声明上下文 8,000、输出 1,000，Core 报告给最新一组只剩 278 个 Token，`[slow] [tool]` 的 40 段回复加 `README.md` 放不下（系统提示与工具定义各占多少没有单独测量）。探针模型的上下文改为 32,000（`run.mjs`，带注释）；改后步骤 06 通过，Core 报 `completed` |
+| 夹具与 Core 不一致 | 夹具的事件带着 Core 不存的参数、错误文本、路径与分支，原型因此显示了生产里不会出现的内容。已改为只带已存字段 |
+| 组的可访问名称把两个词连在一起：WebKit 读出"运行 · 11:04:46已结束"（`m2-a7` 步骤 02 的 `groups`） | 组头的标题与状态是两个 `span`，间距是 CSS；组以 `aria-labelledby` 指向组头，名称取文字。加一个视觉隐藏的" · "（`.sr-only`），可见的组头不变。`TimelineView.test.tsx` 断言组名以"数字 · 进行中"结尾：去掉分隔符为红，加上为绿。`4f4ebe8`；重建后的探针包读出"运行 · 11:24:43 · 已结束 · 192 毫秒" |
+| 回归中 `m1-s3` 两步失败 | 步骤 05 断言编辑器写着"缺少 CORE-REQ-02"：I3-E1（`8a259ff`）之后编辑器显示 Core 读到的内容，该步每次都失败。I3-E1 的回归没有跑 `m1-s3`，是那次漏掉的；改为断言 README.md 的文字与 Core 读到的一致、输入框标为只读。步骤 02 在 3 次中 2 次只数到 2 个 Tab：Core 列出新会话后约 50 ms 发送才打开它的 Tab（只含步骤 01–02 的诊断场景跑 4 次，2 次在中间读到，未存），场景改为等到该会话的 Tab。`224cd1e`；改后连跑 2 次与重建后 1 次 13 / 13 |
+| 回归中 `m1-s4` 步骤 17 连续 3 次失败 | 步骤假定对话在运行中逐段变长。实际对话只在 Core 存下回复后才显示它：诊断场景（步骤 01–16 加一个每 500 ms 采样主区的步骤，未存）里，运行中一直 238 个字符，运行结束时一次变为 854（多出 616，即整条回复）。之前钉住 `v0.1.4` 的通过也是 616，只是回复落在 6 s 等待之内；本地 Core 下落在第 7.5 s。场景的等待改为覆盖约 10 s 回复的剩余时间，注释写明增长的是存下的回复。`224cd1e`；改后连跑 2 次与重建后 1 次 22 / 22。对话不逐段显示回复本身见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md) `M2-L18` |

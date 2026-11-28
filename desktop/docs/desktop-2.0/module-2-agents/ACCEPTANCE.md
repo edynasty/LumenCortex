@@ -271,3 +271,39 @@ CORE-F-GATE-EQ，详见 [IMPLEMENTATION.md](IMPLEMENTATION.md) §8.3。初版场
 **MANUAL_UAT_REQUIRED（OWNER_CHECK）**：触控板上 `⇧`-点击范围选择；VoiceOver 读每行的选择框（"选择 <标题>"）与提示条（只读结果，不读进度）；提示条在指针悬停时不消失。
 
 **独立审核**：INDEPENDENT_REVIEW_PASSED WITH FIXES（`M2A1bReview`，[reviews/m2-a1b/REVIEW.md](../reviews/m2-a1b/REVIEW.md)）：一项 P2（`M2A1b-IR-F01`，批量中途换项目把旧项目的会话写进新项目的状态）、一项 P3（`F02`，全部被跳过的归档清空了选择）由审核者修复，实现负责人复核两项的红 / 绿均 **VERIFIED**；十项观察的裁决见 [REVIEW_LEDGER.md](../REVIEW_LEDGER.md) A2-1b。两项修复走的路径不在打包应用场景里，由 Vitest 证明。
+
+## 10. A2-7 时间线视图与 Agent Hub
+
+### 10.1 设计要求的验收（DESIGN §14.12）
+
+探针 `m2-a7`（6 步）在打包应用里运行，**Core 是本地开发分支** `wt/core-req-02-host-file-read`（`b21049c` 系，`LC-D15`；报告里 `coreVersion (devel)`、`coreLocal: true`），不是钉住的 `v0.1.4`：时间线读的 `ListRuntimeEvents` / `GetRuntimeEventDetails` 与 Hub 命令只在这个 Core 上有。模型是本地假模型：`[tool]` 回一个 `read_file` 调用，`[slow] [tool]` 先用约 10 s 流出 40 段再调用工具。选工具行是真实点击（`CGEvent` 经窗口服务器，先点标题行拖动区激活窗口）；发送、切到"时间线"、"暂停""继续"是页面内的 DOM 点击，不是真实输入。
+
+| 验收 | 要求 | 自动化 | 探针（打包应用，`m2-a7`） | 证据 |
+|---|---|---|---|---|
+| `AC-A-16` | 会话 Tab 的三个视图在页顶栏切换；每次切换是 Tab 历史的一步，后退回到上一个视图；不认识的视图显示对话 | PASS（`route-tabs.test.ts`、`workspace-route.test.ts`、`useWorkbenchRoute.test.tsx`；`TimelineView.test.tsx`） | 部分：步骤 02、05 从分段控件切到"时间线"（DOM 点击）；打包应用里没有按后退 | 步骤 02 |
+| `AC-A-17` | 时间线按运行分组列出 Core 存下的事件；工具的开始与结束配成一行，带时长与结果词；问题按事件类型判断 | PASS（`timeline-model.test.ts` 12 项：开始与结束配成一行且结束到达时行的键不变、缺工具调用 ID 时按关联 ID 配对、没有开始的结束单列、两边都没有 ID 不配对、按 Core 游标排序、按类型不按错误文本判断问题、运行怎样结束看终止事件；`visual-tests/timeline.spec.ts`） | PASS：步骤 02 一个运行组"运行 · 11:24:43 · 已结束 · 192 毫秒"（本轮的 `session.start` 在组内），14 个事件；`read_file` 一行"第 1 步 · 3 毫秒 · 成功" | 步骤 02；快照 `02-timeline-run` |
+| `AC-A-18` | 选中一行，详情读 Core 的事件详情：事实，以及来自对话记录、写明有界的参数与结果 | PASS（`TimelineView.test.tsx`"follows the keyboard with the detail and reads Core's event details for the row"） | PASS：步骤 03–04 真实点击工具行：类型"tool.start → tool.end"、运行、步骤 1、工具调用 ID 与 Core 的 `tool.end` 一致、可靠性"持久"；`contentStatus` 为 `bounded_transcript`，参数 `{"path": "README.md"}`，结果是该文件的内容；焦点留在列表 | 步骤 04；快照 `04-timeline-detail` |
+| `AC-A-19` | 从时间线暂停 / 继续一个运行中的 Agent：Core 在下一个边界停下，暂停期间不发模型请求，继续后运行完成；Hub 命令带视图的修订号，过期时重读、未记录结果时不重发 | PASS（`TimelineView.test.tsx` 中由旧 `AgentHubPanel.test.tsx` 迁入的 12 项：修订号、过期重读、未记录不重发、引导排队到送达、交接、Worker 消息） | PASS：步骤 05 运行中按"暂停"：Hub 报 `paused`、边界 `AfterModelCall` 第 1 步；详情的状态词为"已暂停"、出现可用的"继续"，列表有"已暂停"一行；此后再等 2.5 s，仍为 `paused`、运行仍在，`llm.request` 数保持 1（按下前 1、停下时 1、等后 1）。步骤 06 按"继续"：Core 调用工具、发出第 2 步请求，状态 `completed`，列表有"已继续"与成功的 `read_file` | 步骤 05–06；快照 `05-timeline-paused`、`06-timeline-resumed` |
+| `AC-A-20` | 布局按视图自身宽度：宽三栏、中两栏（Agent 树收进工具条菜单）、窄一栏（详情覆盖列表，`Esc` 返回）；`↑` / `↓` 在列表里移动并带动详情 | PASS（`TimelineView.test.tsx` 布局 3 项与键盘项；`timeline.spec.ts`） | 只验证宽三栏（窗口 1440）；中、窄两档与真实 `↑` / `↓` / `Esc` 未在打包应用里做 | 原型 1440 / 1024 / 768 / 560 × 深浅（Chromium 夹具，[screenshots/README.md](screenshots/README.md)） |
+
+`AC-A-13`（工具调用为 Inspector 主体、"返回"）不随本切片变化：工具调用的详情在时间线视图自己的详情栏，不是 Inspector 主体，仍为**部分**。
+
+### 10.2 运行记录
+
+全部运行在 [../verification/runs/](../verification/runs/)。探针包都是 `scripts/with-local-core.sh scripts/build-probe-macos.sh` 用上面的本地 Core 构建，自检通过；macOS 27.0.1。
+
+| 时间（UTC） | 探针包 | 场景 | 结果 | 记录 |
+|---|---|---|---|---|
+| 03:04–03:06 | `6f6a0f0-dirty`，03:03Z（应用代码即 `b97aebc`） | `m2-a7`、`smoke`、`m1-s0`、`m1-r3`、`m1-s3` | 6 / 6、5 / 5、26 / 26、16 / 16；`m1-s3` 步骤 02 只数到 2 个 Tab（FAIL） | `2026-11-28T03-04-38Z-m2-a7` 等；`…03-06-18Z-m1-s3` |
+| 03:06 | 同上 | `m1-s3` 重跑 | 步骤 02 通过，步骤 05 FAIL：断言 I3-E1 之前的"缺少 CORE-REQ-02" | `…03-06-43Z-m1-s3` |
+| 03:09–03:10 | 同上，场景改后（`224cd1e` 的 `m1-s3` 部分） | `m1-s3` × 2 | 13 / 13、13 / 13 | `…03-09-37Z-m1-s3`、`…03-10-06Z-m1-s3` |
+| 03:10–03:16 | 同上 | `m1-s2`、`m1-s2r`、`m1-s4`、`m1-s5`、`m2-a1`、`m2-a1b`、`m2-a2`–`m2-a6`、`m3-panel`、`m3-tether`、`m3-editor`、`m3-editor-memory` | 除 `m1-s4` 外全部通过（8 / 8、24 / 24、5 / 5、13 / 13、9 / 9、8 / 8、7 / 7、6 / 6、7 / 7、5 / 5、14 / 14、10 / 10、15 / 15、5 / 5）；`m1-s4`（22 步）前 16 步通过，步骤 17 FAIL、其后未执行 | `…03-10-42Z-m1-s2` 至 `…03-16-09Z-m3-editor-memory`，含 `…03-11-16Z-m1-s4` |
+| 03:17 | 同上 | `m1-s4` × 2 | 都同上：等对话变长 6 s 超时，失败快照里回复已完整、"本轮已结束" | `…03-17-07Z-m1-s4`（含失败快照）、`…03-17-44Z-m1-s4` |
+| 03:22–03:23 | 同上，场景改后（`224cd1e` 的 `m1-s4` 部分） | `m1-s4` × 2 | 22 / 22、22 / 22（步骤 17 对话增长 616 个字符） | `…03-22-16Z-m1-s4`、`…03-23-01Z-m1-s4` |
+| 03:24–03:26 | `5389396-dirty`，03:23Z（应用代码即 `4f4ebe8`，场景即 `224cd1e`） | `m2-a7`、`m1-s3`、`m1-s4` | 6 / 6、13 / 13、22 / 22；组名读出"运行 · 11:24:43 · 已结束 · 192 毫秒" | `…03-24-38Z-m2-a7`（4 张 WebKit 快照）、`…03-25-03Z-m1-s3`、`…03-25-31Z-m1-s4` |
+
+开发中另有未存的运行：`m2-a7` 第一次运行暴露存下的事件没有内容字段、`session.start` 自成一组、继续后 `window.overflow`（[IMPLEMENTATION.md](IMPLEMENTATION.md) §13.4）；两个诊断场景（`m1-s3` 步骤 02 的 Tab 计数时序、`m1-s4` 运行中主区的字数采样）。
+
+**MANUAL_UAT_REQUIRED（OWNER_CHECK）**：VoiceOver 读运行组名（"运行 · 时间 · 已结束 · 时长"）与行；真实键盘在列表里 `↑` / `↓` 与窄窗口的 `Esc` 返回；1024 与 768 宽下 Agent 树菜单与详情覆盖；真实鼠标按"暂停""继续"与分段控件后的后退。
+
+**独立审核**：INDEPENDENT_REVIEW_PENDING。

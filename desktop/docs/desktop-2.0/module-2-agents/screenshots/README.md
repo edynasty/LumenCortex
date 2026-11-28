@@ -72,3 +72,17 @@
 | `session-status-tasks-1440-light-en.png` | 1440 × 900 | 浅 | 同上，英文："Waiting for approval""Failed""Active""Turn ended"；Inspector 五个分页标签完整，权限选择器"Workspace"完整、说明在后截断 |
 | `session-status-tasks-560-dark.png` | 560 × 900 | 深 | 窄窗口，Inspector 不打开；卡片的标题换行，状态词保留 |
 | `session-status-gate-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 标题下的状态标签：中性底色里的手形图标与"等待确认"（只有文字着色），其后"未结案"；闸门卡片的按钮"确认并继续"，与收件箱同词 |
+
+## 时间线视图（A2-7）
+
+生成：`cd frontend && npx playwright test -c playwright.lab.config.ts design-lab/timeline-screens.lab.ts`。环境同上（Chromium，不是 WKWebView）；生成时的代码 `b97aebc`。夹具：运行中的"Provider settings refactor"有两次运行（第一次已结束，第二次进行中）、一个子 Agent `reviewer`、三个任务。**事件只带 Core 实际存下的字段**（标识、名称、步骤、状态、数字）；工具的参数与结果由夹具的对话记录（`visualToolTranscript`）经 `GetRuntimeEventDetails` 读出，与 Core 一致（DESIGN §14.4）。
+
+| 文件 | 宽 × 高 | 主题 | 状态 |
+|---|---|---|---|
+| `timeline-1440-{dark,light}.png` | 1440 × 900 | 深 / 浅 | 三栏：Agent 与任务 · 事件 · 详情。选中失败的 `shell`（第 2 步）："42 秒 · 失败"，详情的事实、参数（`npm test -- provider`）与结果来自对话记录，"原始事件"折叠。组头"运行 · 09:02:00 · 已结束 · 6 分 2 秒"与"进行中"；最后一行 `shell` 第 4 步"进行中"带活动环 |
+| `timeline-1024-{dark,light}.png` | 1024 × 900，侧栏收起 | 深 / 浅 | 两栏：事件 · 详情；Agent 树收进工具条左端的"build 运行中"菜单，类别收为"全部"下拉 |
+| `timeline-768-{dark,light}.png` | 768 × 900 | 深 / 浅 | 一栏：选中行后详情覆盖事件列表，左上"返回" |
+| `timeline-560-{dark,light}.png` | 560 × 900 | 深 / 浅 | 一栏的事件列表；页顶栏的视图分段只有图标 |
+| `timeline-560-detail-{dark,light}.png` | 560 × 900 | 深 / 浅 | 同上，详情覆盖。标题栏里"新对话"只露出"话"：Tab 条在 560 宽横向滚动、活动 Tab 完整可见，前一个 Tab 在渐隐里（Module 1 `AC-T-10` 的设计行为，与 A2-1b 的 `sessions-batch-560-light.png` 相同） |
+| `timeline-subagent-1440-dark.png` | 1440 × 900 | 深 | 选中 `reviewer`：事件列表换成它自己会话的事件（`read_file` 等） |
+| `timeline-task-1440-light-en.png` | 1440 × 900 | 浅 | 英文；选中任务"Review the provider tests"：依赖、执行者（链接到 `reviewer`）、租约持有者与到期；就绪前"Start worker"不可用，"Cancel worker"可用 |
