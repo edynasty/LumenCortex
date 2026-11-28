@@ -278,14 +278,19 @@ which temporarily uses the unreleased Core checkout and restores `go.mod` and
 
 ## Agent execution control
 
-The Inspector embeds run-owned safe-boundary debugger controls. The typed bridge
-forwards Session ID, Run ID and Revision to Core; the frontend never decides
-whether a step is authorized. Model/tool/turn stepping does not suspend Shell or
-replay a completed tool. Breakpoint conditions are exact metadata matches, not
-code. Once breakpoints disable when hit. Snapshots are bounded and refreshed at
-500 ms; failed reads stop polling until explicit refresh. New runs invalidate old
-controls. Agent startup accepts optional `debug.pauseOnStart` and breakpoints.
-Program debugging through DAP is a separate capability.
+Agent execution debugging lives in the session tab's Timeline view, in the Agent
+detail (`components/timeline/AgentDebug.tsx`; `LC-D18`). Pause, continue and step
+(next boundary; after model / after tool / before the next request) are Hub commands
+carrying the view's revision; a stale-revision answer re-reads the view and the
+command is not resent. State, boundary and reason come from the Hub
+view, which re-reads on `debug.` and `agent.` events; Core's breakpoint table is read
+once when a live Agent's detail opens and again when the revision changes. Nothing
+polls. Pause points and "pause when the next turn starts" are a per-session local
+preference (`lib/agent-pause-points.ts`, key `lcx-agent-debug`, at most 64 sessions;
+deleting a session forgets its points) merged into `debug` on start, continue, retry
+and gate resumption. The frontend never decides whether a step is authorized; model /
+tool / turn stepping does not suspend Shell or replay a completed tool. Program
+debugging through DAP is a separate capability.
 
 ## Program debugging
 

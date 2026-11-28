@@ -366,6 +366,18 @@ D4-1（`49f3a4b`、`314e1f0`、`c002242`（`M4-L01`）、`68f3cc2`（`M4-L03`）
 | D41-IR-F02 | P3 | DESIGN §2.3 写会话删除后暂停点随之清除；删除会话后计划仍留在 `lcx-agent-debug`，占 64 个会话名额之一 | `D41Review` | `8a1eb25`（`forgetPausePlans`，`completeWorktreeCleanup` 对被删会话及其子会话调用；DESIGN §2.3） | FIXED（红：`pausePlan("session-1")` 仍有点；绿） |
 | D41-IR-F03 | P3 | ACCEPTANCE `AC-D-02` 的自动化写"四种单步各自的 `unit`"，所引测试只按了 `tool`；DESIGN §2.9 要求的"删除发整表"没有测试 | `D41Review` | `14591be`（两项新测试；ACCEPTANCE 引用） | FIXED（文档与测试对齐） |
 
+整合（实现负责人，2026-11-28）：四个提交拣选到 `feat/desktop-2.0-harness-views`，依次为 `55b130a`（F01）、`96a564a`（F02）、`baa7586`（F03）、`8256183`（报告）；拣选后 `ContextMenu.test.tsx`、`TimelineView.test.tsx`、`useSessionMaintenanceActions.test.ts` 共 55 / 55 通过。观察的处置：
+
+| ID | 处置 |
+|---|---|
+| D41-IR-O01 | 记录（P3，只有措辞）：触发——再改 §2.3 的不一致提示时，把保存表里有、已关掉而运行表里仍开着的点另说为"本机已关、这次运行仍开着" |
+| D41-IR-O02 | 已修文档：DESIGN §2.3 改为按运行经过的顺序平铺（工具失败、权限被拒、工作流转换不属于"之前 / 之后"任何一组），与实现一致 |
+| D41-IR-O03 | 记录：Core 增加新的原因种类时按 §2.4 原样显示 |
+| D41-IR-O04 | 随 D4-2c（DESIGN §3.13） |
+| D41-IR-O05 | 已修：`DESIGN_DECISIONS.md` 增加 `LC-D18`（与 D4-2 设计的 `LC-D19` 同一提交）；`docs/architecture.md` 的"Agent execution control"一节改写为时间线里的实际做法（不再是 Inspector 的 500 ms 轮询控件） |
+| D41-IR-O06 | 审核者已在 `96a564a` 改正 DESIGN |
+| D41-IR-O07、O08 | 记录，不属本区间 |
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。
