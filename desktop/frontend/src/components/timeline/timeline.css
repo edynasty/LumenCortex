@@ -75,6 +75,7 @@
 }
 .tl-group-title { font-weight: var(--weight-semibold); color: var(--fg-2); }
 .tl-group-state.is-bad { color: var(--bad); }
+.tl-group-state.is-warn { color: var(--warn); }
 .tl-row {
   display: grid; grid-template-columns: 58px 16px minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; column-gap: 8px;
   min-height: 30px; padding: 0 16px; cursor: default; font-size: var(--text-xs); color: var(--fg-2);

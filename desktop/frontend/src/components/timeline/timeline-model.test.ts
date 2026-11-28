@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { RuntimeEvent } from "../../types";
@@ -5,6 +7,7 @@ import { describeRow, groupHeader, hubState } from "./timeline-copy";
 import { compareEvents, matchesFilter, timelineGroups, timelineRows } from "./timeline-model";
 
 const labels = copy.en;
+const timelineCss = readFileSync(resolve(process.cwd(), "src/components/timeline/timeline.css"), "utf8");
 
 let next = 0;
 function ev(type: string, patch: Partial<RuntimeEvent> = {}, data: Record<string, unknown> = {}): RuntimeEvent {
@@ -149,6 +152,10 @@ describe("timelineGroups", () => {
     const interrupted = timelineGroups(timelineRows([ev("run.started", { runId: "i" }), ev("session.interrupted", { runId: "i" }), ev("run.stopped", { runId: "i" })]));
     expect(groupHeader(interrupted[0], labels)).toMatchObject({ tone: "warn" });
     expect(groupHeader(interrupted[0], labels).state.startsWith(labels.tlInterrupted)).toBe(true);
+    // The colour repeats the word (DESIGN §14.4: "出错结束" --bad, "中断" --warn): each tone has its rule.
+    for (const tone of [groupHeader(failed[0], labels).tone, groupHeader(interrupted[0], labels).tone]) {
+      expect(timelineCss).toMatch(new RegExp(`\\.tl-group-state\\.is-${tone}\\s*\\{[^}]*color:\\s*var\\(--${tone}\\)`));
+    }
     // A live run.stopped's error text alone does not make the run "ended with an error".
     const live = timelineGroups(timelineRows([ev("run.started", { runId: "l" }), ev("session.complete", { runId: "l" }), ev("run.stopped", { runId: "l" }, { error: "boom" })]));
     expect(groupHeader(live[0], labels)).not.toHaveProperty("tone");
