@@ -132,4 +132,37 @@
 
 ### 3.4 独立审核
 
-**PASSED WITH FIXES**（`D42bReview`，2026-11-28，[reviews/d4-2b/REVIEW.md](../reviews/d4-2b/REVIEW.md)）：`D42b-IR-F01`（P2，停止对话框在其会话自己结束后仍"已询问"，下一个被选中的会话出现时自己弹出）已在 `review/desktop-2.0-d4-2b` 修复（`25f16dc`）并有红 / 绿，待实现者拣选；`O01`–`O04` 不阻塞。打包应用、真实 `lldb-dap` 与 VoiceOver 未在审核中运行。
+**PASSED WITH FIXES**（`D42bReview`，2026-11-28，[reviews/d4-2b/REVIEW.md](../reviews/d4-2b/REVIEW.md)）：`D42b-IR-F01`（P2，停止对话框在其会话自己结束后仍"已询问"，下一个被选中的会话出现时自己弹出）已在 `review/desktop-2.0-d4-2b` 修复（`25f16dc`）并有红 / 绿，已拣选到 `feat/desktop-2.0-harness-views`（`9d8a570`，审核记录 `ac43306`）；拣选后全量 Vitest 通过（IMPLEMENTATION D4-2c"已运行的检查"）。`O01`–`O04` 不阻塞。打包应用、真实 `lldb-dap` 与 VoiceOver 未在审核中运行。
+
+## 4. D4-2c 调试控制台与求值
+
+状态：**IMPLEMENTATION_COMPLETE（D4-2c）· AUTOMATED_TESTS_PASS · 打包验收未进行 · INDEPENDENT_REVIEW_PENDING**。
+
+### 4.1 设计要求的验收（DESIGN §3.15 中与本切片相关的部分）
+
+| ID | 自动化（Vitest / Playwright-Chromium，夹具） | 打包应用（真实 `lldb-dap`） |
+|---|---|---|
+| `AC-D-07` | 部分：关着"运行代码"时变量名求值成功、表达式被拒并写只读规则（不是"调试失败"）、未授权时开关不可用并写"需要授权"（`useDebugConsole.test.ts`、`DebugConsole.test.tsx`、`run-debug.spec.ts`"⇧⌘Y opens the Debug Console…"）；授权后求值走 `sideEffects: true` 并重读所选帧（`useDebugConsole.test.ts`"runs code only with the grant…"）。夹具按 Core 只读规则回答，值是夹具的 | 未进行 |
+
+### 4.2 设计中的其它约束
+
+| 约束 | 证据 |
+|---|---|
+| 只打开调试控制台不启动 shell | `run-debug.spec.ts`"⇧⌘Y opens the Debug Console without starting a shell…"：`__lcxCalls` 里没有 `StartTerminal` |
+| `⌃\`` 切换终端、`⇧⌘Y` 切换控制台、`⌘J` 停在上次的视图 | `run-debug.spec.ts`"⌃\` switches the panel to the terminal…"；`usePanelDock.test.ts` |
+| 控制台属于 IDE：Agents 的面板只有终端；从 Agents 按 `⇧⌘Y` 把 IDE 带到前台 | `run-debug.spec.ts`"the Debug Console is the IDE's…"；`useWorkspaceCommands.test.tsx` |
+| 记录 Core 的 `debug.*` 事件，按会话分开，每会话 500 行、窗口 16 个会话 | `useDebugConsole.test.ts`"records Core's session events…"与"keeps the newest 500 lines…" |
+| 输入法的 `Enter` 不求值；`↑` / `↓` 翻历史并还回草稿；不能求值时禁用并写原因 | `DebugConsole.test.tsx` |
+| 过期帧重读并写明 | `useDebugConsole.test.ts`"a stale frame is read again and said so" |
+| 窄窗口（560）不横向滚动 | `run-debug.spec.ts`"plate: the Debug Console at 560 (dark)" |
+| 切换模式不向 Core 发请求、终端不重建（模块 1 规则） | `workspace-modes.spec.ts` 全部通过（面板改为两个视图后） |
+
+### 4.3 MANUAL_UAT_REQUIRED（OWNER_CHECK）
+
+- 打包应用里真实 `lldb-dap`：变量名求值、表达式被拒、授权后表达式求值与重读帧。
+- `⇧⌘Y` 在打包应用里先到达本应用（macOS"服务 → 新建便笺"默认用同一组合键，取决于用户的服务设置）；中文输入法在求值框里按 `Enter` 确认候选不触发求值。
+- VoiceOver 读面板 Tab、记录（`role="log"`）与禁用原因。
+
+### 4.4 独立审核
+
+未进行。

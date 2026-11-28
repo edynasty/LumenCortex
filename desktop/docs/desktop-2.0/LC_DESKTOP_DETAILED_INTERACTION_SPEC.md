@@ -620,7 +620,8 @@ stateDiagram-v2
 | `⌘I` | `workbench.view.toggleAuxiliary` | 焦点不在代码编辑器 | 现有 |
 | `⌥⌘B` | `workbench.view.toggleAuxiliary` | — | 编辑器内可用的等价键 |
 | `⌘J` ★ | `workbench.view.togglePanel` | — | 新 |
-| `` ⌃` `` | `workbench.view.togglePanel`（并聚焦终端） | — | 现有 |
+| `` ⌃` `` | `workbench.view.toggleTerminal`（VS Code 的 Toggle Terminal：显示终端时关闭面板，否则在终端上打开并聚焦） | — | D4-2c 起；之前是 `togglePanel` |
+| `⇧⌘Y` | `workbench.view.toggleDebugConsole`（在调试控制台上打开 IDE 的面板并聚焦求值框；已显示时关闭） | 从 Agents 按会把 IDE 带到前台 | D4-2c，module-4-debug DESIGN §3.12 |
 | `F6` / `⇧F6` | `workbench.view.focusNextRegion` / `focusPreviousRegion` | — | §18 |
 | `⇧⌘E` | `workbench.view.show.explorer` | IDE 模式 | — |
 | `⇧⌘F` | `workbench.view.show.search` | IDE 模式 | — |
@@ -638,7 +639,7 @@ stateDiagram-v2
 
 **有意不占用的键**：`⌘.`（保留给将来的 Quick Fix，并避免与系统"取消"混淆）；`⌘E`、`⌘G`、`⌘F`（系统的查找族）；`⌘M`、`⌘H`、`⌘Q`、`` ⌘` ``（系统窗口管理）。
 
-**终端获得焦点时**，只有以下键位不交给 Shell：`` ⌃` ``、`⌘J`、`⌘K`、`⌘W`、`⌘T`、`⌘\`、`⌥⌘A`、`⌘L`、`F6`。
+**终端获得焦点时**，只有以下键位不交给 Shell：`` ⌃` ``、`⌘J`、`⌘K`、`⌘W`、`⌘T`、`⌘\`、`⌥⌘A`、`⌘L`、`F6`；IDE 在前时另有调试键 `F5`、`⇧F5`、`F10`、`F11`、`⇧F11`（D4-2b）与 `⇧⌘Y`（D4-2c）。
 
 ### 7.4 命令面板与快速打开
 

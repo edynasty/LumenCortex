@@ -119,6 +119,41 @@
 ### 未完成
 
 - D4-2 打包验收：真实 `lldb-dap` 下的断点验证、当前行、单步与 F 键（WKWebView 里 F 键是否先被系统或 Monaco 拿走也要在打包应用里确认）。
-- D4-2c 调试控制台与求值。
 - 每个检出 × 调试器记住上次的启动（D4-2a 审核 `O01`）：仍按检出记一份，未改。
+- 独立复核：已进行，PASSED WITH FIXES（[../reviews/d4-2b/REVIEW.md](../reviews/d4-2b/REVIEW.md)，`D42b-IR-F01`）；修复与审核记录已拣选到本分支（`9d8a570`、`ac43306`）。
+
+## D4-2c 调试控制台与求值（2026-11-28，同一工作树与分支）
+
+设计：[DESIGN.md §3.12](DESIGN.md)（按 Core 事实修订："运行代码"关时 Core 只按变量名查找，不执行目标代码）。Core 能力：`EvaluateProgramDebug`（D4-2a 已有的 Go 适配层，`internal/backend/dap_debugger.go`）与 Core 的 `debug.*` 事件；没有新的 Go 代码。对照的 Core 源码：`b21049c` `internal/debugger/manager.go` `Evaluate`（只读路径 `identifier` 正则、前 8 个作用域 × 每个前 100 个变量、`ErrDenied`、"not in bounded visible scopes"）与 `emit` 的事件名、字段。
+
+| 部分 | 文件 | 说明 |
+|---|---|---|
+| 底部面板 | `app/hooks/usePanelDock.ts`（新，取代 `useTerminalDock.ts`）、`app/WorkspacePanel.tsx`（新）、`WorkspaceChrome.tsx`、`WorkspaceView.tsx`、`components/inspector/TerminalPanel.tsx`（`title`）、`shell.css` | IDE 面板两个视图"终端 \| 调试控制台"，以分段控件作 Tab 行放在视图标题处；Agents 面板只有终端、没有 Tab 行。视图第一次显示时挂载，之后隐藏不卸载：只打开控制台不启动 shell，切视图或切模式不丢正在运行的命令和未发送的表达式。每个工作区记自己的开 / 关，关闭时焦点回到打开前的位置 |
+| 键位 | `default-keybindings.ts`、`useWorkspaceCommands.ts`、`command-titles.ts`、`EditorArea.tsx`（水印） | `⌃\`` 改为"切换终端"（显示终端时关闭，否则显示终端）；新增 `⇧⌘Y`"切换调试控制台"（从 Agents 按会把 IDE 带到前台）；`⌘J` 仍是切换面板、停在上次的视图。命令面板新增这两项 |
+| 记录 | `components/ide/debug/useDebugConsole.ts`（新） | 窗口一级收听 Core 的 `debug.session.started/attached/stopped/lost`、`debug.stopped/continued/exited/terminated`，按 `debugId` 分开；每会话至多 500 行、窗口至多 16 个会话（最近写入的保留），只在内存。`debug.output` 等不记 |
+| 求值 | 同上 + `useIdeDebug.ts`（`console`） | 在调用栈选中的帧求值，一次一个；"运行代码"按会话记、默认关，只有宿主会话有"允许有副作用的求值"授权时可开。关：Core 拒绝非变量名时写"只读求值只能查变量名"，变量不在可见作用域时写"所选帧里没有该变量"，其余错误照 Core 的话；开：成功后重读所选帧。`notGranted` / `stale` 各自写明，过期时重读该停顿。不能求值时（没有会话 / 已结束 / Agent 控制 / 运行中 / 正在读取或读到的是旧停顿）输入框禁用并写原因 |
+| 视图 | `components/ide/debug/DebugConsole.tsx`（新）、`debug.css`、`icons.ts`（`clearLog`） | 记录（`role="log"`，等宽，时间列）在上、输入行在下；首行固定说明"程序输出不在这里"（`CORE-REQ-14`）。输入：`Enter` 求值，输入法的 `Enter`（`isComposing` / `keyCode 229`）只确认候选；`↑` / `↓` 翻本会话历史并在走出历史时还回草稿；至多 1024 个字符。会话多于一个时标题里有选择器（与 Run and Debug 的选择是同一个）。读者滚上去时新行不拉回底部 |
+| 夹具 | `frontend/src/visual/debug-fixture.ts` | `EvaluateProgramDebug` 按 Core 的只读规则回答（名字查夹具变量，其余拒绝；要副作用时回 `notGranted`），值是夹具的 |
+
+### 实现中发现并修复
+
+| ID | 问题 | 修复 | 红 / 绿 |
+|---|---|---|---|
+| `M4-L09` | 原设计写"允许副作用"开关、关时"计算没有副作用的表达式"。Core 的只读路径不执行任何目标代码，只按名字查变量：`a + b` 关着时一定被拒，照原设计做会把 Core 的正常拒绝显示成"调试失败" | DESIGN §3.12 改为"运行代码"，关时占位"变量名"，被拒写规则而非失败 | 源码事实（`manager.go:1010-1013`）；`useDebugConsole.test.ts`"looks a name up without running code…"与 Playwright"⇧⌘Y opens the Debug Console…"断言拒绝写规则 |
+| `M4-L10` | Core 对"非变量名的只读求值"与"控制被拒"都返回 `debug operation denied`，只看字符串会把后者也说成只读规则 | 只有输入不是标识符时才归为只读规则，否则照 Core 的话 | `useDebugConsole.test.ts` 同一测试最后一步（名字被拒 → 显示 `rdErrorDenied`） |
+| `M4-L11` | 输入框自带的全局 `:focus-visible` 描边与输入行的焦点线叠成两层框（截图可见） | 输入不画自己的描边，整行一圈焦点环 | 目视：`d4-2c-console-1440-*` 重拍前后 |
+
+### 已运行的检查（实现者自检）
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run`（全量，含拣选的 D4-2b 审核修复） | 153 个文件 1147 个测试通过（新增 `useDebugConsole.test.ts` 6 个、`DebugConsole.test.tsx` 5 个、`usePanelDock.test.ts`、`useWorkspaceCommands.test.tsx` 中面板键 2 个；`useTerminalDock.test.ts` 随文件删除，其断言并入 `usePanelDock.test.ts`） |
+| Playwright `app`、`ide-agent-panel`、`shell-s4`、`titlebar-drag`、`workspace-modes`、`run-debug`（本工作树 dev 服务 34171，临时配置，跑完删除） | 193 / 193 通过（加控制台用例前）；`run-debug.spec.ts` 加 6 个控制台用例后 18 / 18 通过 |
+| 截图 | `d4-2c-console-{1440-light,1440-dark,560-dark}.png`，已逐张目视检查 |
+
+### 未完成
+
+- 打包应用对真实 `lldb-dap` 的求值（`AC-D-07`）与 `⇧⌘Y` 是否先到达本应用（macOS"服务 → 新建便笺"的默认键），并入 D4-2 打包验收。
+- 被调试程序的输出：Core 丢弃 DAP `output` 正文（`CORE-REQ-14`），控制台只写明这一点。
 - 独立复核：未进行。

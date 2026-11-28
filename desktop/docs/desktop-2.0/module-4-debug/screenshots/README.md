@@ -29,3 +29,14 @@ D4-2b 起四张都已重拍：编辑器按停止打开 `runtime.go`，第 34 行
 | `d4-2b-paused-editor-1440-{light,dark}.png` | 1440 × 900 | 浅 / 深 | 编辑器：`runtime.go` 停在第 34 行（整行警告色弱底 + 槽里箭头）；第 38 行在槽里点出的断点（实心红点，夹具的会话不是本窗口启动的，所以没有验证状态）；Tab 行右端工具条"Paused"、继续、三种单步、停止（红）。侧栏 Breakpoints 列出 `runtime.go:38`，"Break on Exceptions"列出 `lldb` 声明的 `cpp_throw` / `cpp_catch` |
 
 重拍：`visual-tests/run-debug.spec.ts` 的"plate: paused in the editor at 1440"。
+
+## D4-2c 调试控制台
+
+同一夹具 `?debug=paused`。`EvaluateProgramDebug` 在夹具里按 Core 的只读规则回答（名字查夹具变量，其它拒绝），值是夹具的，不是真实程序。
+
+| 文件 | 尺寸 | 主题 | 内容 |
+|---|---|---|---|
+| `d4-2c-console-1440-{light,dark}.png` | 1440 × 900 | 浅 / 深 | IDE 底部面板，Tab 行"Terminal \| Debug Console"选中后者，旁边"lldb · Paused"，右侧清除与关闭。首行说明程序输出不在这里；之后依次求值 `path`、`engine`（得到值）、`path + 1`（警告色：只读只能查变量名）、`missing`（警告色：所选帧里没有该变量），每行左侧时间。输入行聚焦（一圈焦点环），占位"Variable name"，右侧"Run code"不可用并写"Needs grant" |
+| `d4-2c-console-560-dark.png` | 560 × 900 | 深 | 同样四次求值后把窗口收窄到 560：Agent 面板按窄布局收起，面板占满宽度，长值与说明折行，不横向滚动 |
+
+重拍：`visual-tests/run-debug.spec.ts` 的"plate: the Debug Console at …"。
