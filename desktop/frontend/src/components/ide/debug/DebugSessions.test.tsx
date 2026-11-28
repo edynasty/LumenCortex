@@ -162,4 +162,23 @@ describe("Run and Debug sessions", () => {
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByText(labels.rdCleanupTerminated)).toBeNull();
   });
+
+  // D42a-IR-F04. Right after a host switch the sessions on screen are still the old host's; the saved
+  // breakpoints of the new checkout must not be sent to them under the new host.
+  it("never sends the new checkout's breakpoints to the previous host's sessions", async () => {
+    toggleBreakpoint("/wt/b", "b.c", 7);
+    mocks.state.mockImplementation(async (id: string) => (id === "s1"
+      ? { adapters: [], sessions: mocks.start.mock.calls.length ? [debugSession("d1", "s1", "running")] : [], grant: openGrant }
+      : { adapters: [], sessions: [], grant: openGrant }) satisfies ProgramDebugState);
+    mocks.start.mockResolvedValue(debugSession("d1", "s1", "configuring"));
+    mocks.controlWait.mockResolvedValue({ session: debugSession("d1", "s1", "running"), stop: { reason: "timeout" } });
+    const view = render(element());
+    await userEvent.type(await screen.findByRole("textbox", { name: labels.rdProgram }), "build/app");
+    await userEvent.click(screen.getByRole("button", { name: labels.rdStart }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(labels.rdStateRunning));
+    view.rerender(element({ checkout: { key: "/wt/b", session: "s2", branch: "b" } }));
+    await waitFor(() => expect(mocks.state).toHaveBeenCalledWith("s2"));
+    await act(async () => { await Promise.resolve(); });
+    expect(mocks.breakpoints.mock.calls.filter(([target]) => target.debugId === "d1" && target.sessionId === "s2")).toEqual([]);
+  });
 });

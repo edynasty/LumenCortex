@@ -43,7 +43,10 @@ function answers(asked: number[], result: { breakpoints: { line: number; verifie
 }
 
 export function useProgramDebug({ host, root, labels }: { host: string; root: string; labels: AppCopy }) {
-  const [state, setState] = useState<ProgramDebugState>();
+  // The state with the host it was read for: in the render right after a host change the hook still
+  // holds the previous host's answer, and its sessions must not meet the new host's id or checkout.
+  const [loaded, setLoaded] = useState<{ host: string; state: ProgramDebugState }>();
+  const state = loaded?.host === host ? loaded.state : undefined;
   const [loadError, setLoadError] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,7 +72,7 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
 
   useEffect(() => {
     generation.current++;
-    setState(undefined);
+    setLoaded(undefined);
     setLoadError("");
     setSelectedId("");
     setNotice(null);
@@ -85,7 +88,7 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
       (next) => {
         if (disposed) return;
         listedRef.current = next.sessions ?? NO_SESSIONS;
-        setState(next);
+        setLoaded({ host, state: next });
         setLoadError("");
         setSelectedId((current) => chooseSession(current, [...listedRef.current, ...Object.values(lostRef.current)]));
       },
