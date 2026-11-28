@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HubAgent, HubCommandOutcome, HubEventNotice, HubView, WorkerMessage } from "../../lib/hub-types";
 import type { RuntimeEvent, RuntimeEventPage } from "../../types";
+import { fill } from "./timeline-copy";
 import { TimelineView } from "./TimelineView";
 
 const mocks = vi.hoisted(() => ({
@@ -432,6 +433,26 @@ describe("TimelineView: agent debugging", () => {
     expect(within(detail()).queryByRole("group", { name: labels.dbgBar })).not.toBeInTheDocument();
   });
 
+  it("sends each step with its own unit: next boundary is agent, the menu's are model, tool and turn", async () => {
+    const user = userEvent.setup();
+    const held: Partial<HubAgent> = { state: "paused", boundary: { event: "AfterModelCall", step: 1 }, paused: { runId: "r1", reason: "pause", pausedAt: "2026-11-11T00:00:00Z" } };
+    withRoot(held);
+    // Core's answer keeps the agent held, so every step is pressed from the same bar.
+    mocks.controlHub.mockImplementation(async () => outcome({ verb: "step", agent: agent({ runId: "r1", ...held }) }));
+    await timeline();
+    await user.click(within(bar()).getByRole("button", { name: labels.dbgStepAgent }));
+    await waitFor(() => expect(mocks.controlHub).toHaveBeenCalledTimes(1));
+    for (const label of [labels.dbgStepModel, labels.dbgStepTool, labels.dbgStepTurn]) {
+      await waitFor(() => expect(within(bar()).getByRole("button", { name: labels.dbgStepTo })).toBeEnabled());
+      await user.click(within(bar()).getByRole("button", { name: labels.dbgStepTo }));
+      await user.click(within(screen.getByRole("menu", { name: labels.dbgStepTo })).getByRole("menuitem", { name: new RegExp(`^${label}`) }));
+    }
+    await waitFor(() => expect(mocks.controlHub).toHaveBeenCalledTimes(4));
+    expect(mocks.controlHub.mock.calls.map(([command]) => [command.verb, command.args, command.expectedRevision])).toEqual([
+      ["step", { unit: "agent" }, 7], ["step", { unit: "model" }, 7], ["step", { unit: "tool" }, 7], ["step", { unit: "turn" }, 7],
+    ]);
+  });
+
   it("says a stop at a pause point this machine did not set is one, and disables the steps while pausing", async () => {
     withRoot({ state: "paused", boundary: { event: "BeforeDelivery" }, paused: { runId: "r1", reason: "bp-elsewhere", pausedAt: "2026-11-11T00:00:00Z" } });
     const { unmount } = await timeline();
@@ -458,6 +479,19 @@ describe("TimelineView: agent debugging", () => {
       breakpoints: [{ id: expect.stringMatching(/^pp-/), event: "BeforeToolCall", tool: "bash", enabled: true }],
     });
     expect(within(detail()).getByRole("checkbox", { name: "Before a tool call · only bash" })).toBeChecked();
+  });
+
+  it("removes a pause point and sends the live run the rest of the table", async () => {
+    const user = userEvent.setup();
+    const other = { id: "pp-2", event: "BeforeDelivery", enabled: true };
+    savePlan([savedPoint, other]);
+    withRoot({});
+    mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 7, boundary: { event: "", step: 0 }, breakpoints: [savedPoint, other] });
+    await timeline();
+    await waitFor(() => expect(mocks.agentDebugSnapshot).toHaveBeenCalledWith("s1"));
+    await user.click(await within(detail()).findByRole("button", { name: fill(labels.dbgPointRemove, { point: "Before a tool call · only read_file" }) }));
+    expect(mocks.controlAgentDebug).toHaveBeenCalledWith({ sessionId: "s1", runId: "r1", revision: 7, action: "breakpoints", breakpoints: [other] });
+    expect(within(detail()).queryByRole("checkbox", { name: "Before a tool call · only read_file" })).not.toBeInTheDocument();
   });
 
   it("says when the live run did not start with the saved points and sends them only when asked", async () => {
