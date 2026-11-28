@@ -107,6 +107,21 @@ describe("useTimelineEvents", () => {
     expect(ids(result.current.events)).toEqual(["e1"]);
   });
 
+  it("shows a new read while live is off: another session, a search or a reload is not frozen as empty", async () => {
+    mocks.resumeRuntimeEvents.mockImplementation(({ sessionId }: { sessionId: string }) =>
+      Promise.resolve(page(sessionId === "s1" ? [ev(1)] : [ev(7, "tool.end", { sessionId: "c1" })], sessionId === "s1" ? 1 : 7)));
+    const { result, rerender } = renderHook(({ session }) => useTimelineEvents(session, ""), { initialProps: { session: "s1" } });
+    await elapse();
+    act(() => result.current.setLive(false));
+    rerender({ session: "c1" });
+    await elapse();
+    expect(ids(result.current.events)).toEqual(["e7"]);
+    expect(result.current.live).toBe(false);
+    act(() => result.current.reload());
+    await elapse();
+    expect(ids(result.current.events)).toEqual(["e7"]);
+  });
+
   it("reports Core's retention boundary", async () => {
     mocks.resumeRuntimeEvents.mockResolvedValue(page([ev(9)], 9, false, 8));
     const { result } = renderHook(() => useTimelineEvents("s1", ""));

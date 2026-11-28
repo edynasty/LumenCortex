@@ -40,7 +40,8 @@ function cursorExpired(cause: unknown): boolean {
  * the cursor each second and repairs missed notifications; a live notification never advances the
  * cursor. With a search, Core does the matching and the poll alone brings new matches.
  *
- * `live` off freezes what is shown; reading continues, and turning it back on shows the current window.
+ * `live` off freezes what is shown once the history read has caught up; reading continues, and turning it
+ * back on shows the current window.
  * A failed read keeps the window and stops until `retry`.
  */
 export function useTimelineEvents(sessionId: string, search: string) {
@@ -99,6 +100,9 @@ export function useTimelineEvents(sessionId: string, search: string) {
           const held = stash;
           stash = [];
           merge(held);
+          // A new read (another session, a search, a reload) is shown even while live is off: live off
+          // freezes the list being read, it does not keep showing the empty list the read started from.
+          setEvents(windowRef.current);
         }
         setError("");
       } catch (cause) {
