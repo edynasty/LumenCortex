@@ -98,6 +98,56 @@ type ProgramDebugInspection struct {
 // package, so the adapter matches the documented message; a mismatch degrades to a plain error.
 const staleReferenceMarker = "debug reference is from an earlier stop"
 
+// Where the open project's debugger configuration came from (module-4-debug DESIGN §3.1): the
+// host's LCX_DEBUG_CONFIG file, or the app's "find this Mac's debuggers" setting. "" = none.
+const (
+	DebugSourceEnvironment = "environment"
+	DebugSourceSetting     = "setting"
+)
+
+// ProgramDebugHost is the debugger configuration of this Mac and of the open project: whether
+// LCX_DEBUG_CONFIG decides it, whether discovery is switched on, what the open project was opened
+// with and the adapters that found. Core builds its debugger when a project opens, so a setting
+// changed since shows here as Discover disagreeing with Source.
+type ProgramDebugHost struct {
+	Environment bool                  `json:"environment"`
+	Discover    bool                  `json:"discover"`
+	Source      string                `json:"source"`
+	Adapters    []ProgramDebugAdapter `json:"adapters"`
+}
+
+// hostDebugOptions is the configuration a project opens with: LCX_DEBUG_CONFIG when set, else
+// Core's preset discovery when the setting is on (Core's defaults for sessions and lifetime), else
+// no debugger.
+func hostDebugOptions(discover bool) (*lcx.DebugOptions, string, error) {
+	if os.Getenv("LCX_DEBUG_CONFIG") != "" {
+		options, err := debugOptions()
+		return options, DebugSourceEnvironment, err
+	}
+	if discover {
+		return &lcx.DebugOptions{Discover: true}, DebugSourceSetting, nil
+	}
+	return nil, "", nil
+}
+
+// SetProgramDebugDiscovery records the app's setting; it takes effect when a project next opens.
+func (r *Runtime) SetProgramDebugDiscovery(on bool) {
+	r.mu.Lock()
+	r.debugDiscover = on
+	r.mu.Unlock()
+}
+
+func (r *Runtime) ProgramDebugHost() ProgramDebugHost {
+	r.mu.RLock()
+	engine, discover, source := r.engine, r.debugDiscover, r.debugSource
+	r.mu.RUnlock()
+	host := ProgramDebugHost{Environment: os.Getenv("LCX_DEBUG_CONFIG") != "", Discover: discover, Source: source, Adapters: []ProgramDebugAdapter{}}
+	if engine != nil {
+		host.Adapters = debugAdapters(engine)
+	}
+	return host
+}
+
 // Configuration is a host-selected file, never a repository auto-discovery or a
 // model tool input. Unconfigured hosts expose no adapters and launch nothing.
 func debugOptions() (*lcx.DebugOptions, error) {

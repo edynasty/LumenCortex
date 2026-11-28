@@ -2,6 +2,18 @@ package main
 
 import "github.com/edynasty/LumenCortex-Desktop/internal/backend"
 
+// SetProgramDebugDiscovery is the app's "find this Mac's debuggers" setting; the frontend sends it
+// before every project open, which is when Core builds its debugger (module-4-debug DESIGN §3.1).
+func (a *App) SetProgramDebugDiscovery(on bool) {
+	a.backend.SetProgramDebugDiscovery(on)
+}
+
+// GetProgramDebugHost reports the debugger configuration and the open project's adapters; it needs
+// no session, so Settings can show it.
+func (a *App) GetProgramDebugHost() backend.ProgramDebugHost {
+	return a.backend.ProgramDebugHost()
+}
+
 func (a *App) GetProgramDebugState(id string) (backend.ProgramDebugState, error) {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()

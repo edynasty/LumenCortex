@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,5 +64,60 @@ func TestStopReasonReportsWhatCoreDid(t *testing.T) {
 		if got := stopReason(tc.cleanup, tc.terminate); got != tc.want {
 			t.Errorf("stopReason(%q, %v) = %q, want %q", tc.cleanup, tc.terminate, got, tc.want)
 		}
+	}
+}
+
+// TestProgramDebugHostFollowsTheSettingAtOpen pins module-4-debug DESIGN §3.1: the discovery setting
+// takes effect when a project opens (Core builds its debugger then), LCX_DEBUG_CONFIG wins over it,
+// and the host reports which of the two the open project used.
+func TestProgramDebugHostFollowsTheSettingAtOpen(t *testing.T) {
+	writeFile(t, useConfigDir(t), `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`)
+	t.Setenv("LCX_DEBUG_CONFIG", "")
+	r := New()
+	t.Cleanup(func() { r.Close() })
+	workspace := t.TempDir()
+	open := func() {
+		t.Helper()
+		if _, err := r.OpenWorkspace(context.Background(), workspace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if host := r.ProgramDebugHost(); host.Source != "" || len(host.Adapters) != 0 || host.Adapters == nil {
+		t.Fatalf("no project: %+v", host)
+	}
+	open()
+	if host := r.ProgramDebugHost(); host.Source != "" || host.Discover || len(host.Adapters) != 0 {
+		t.Fatalf("setting off: %+v", host)
+	}
+
+	r.SetProgramDebugDiscovery(true)
+	if host := r.ProgramDebugHost(); !host.Discover || host.Source != "" || len(host.Adapters) != 0 {
+		t.Fatalf("setting on, project not reopened: %+v", host)
+	}
+	open()
+	host := r.ProgramDebugHost()
+	ids := map[string]bool{}
+	for _, adapter := range host.Adapters {
+		ids[adapter.ID] = adapter.Preset && (adapter.Available || adapter.Reason != "")
+	}
+	if host.Source != DebugSourceSetting || host.Environment || !ids["lldb"] || !ids["delve"] || !ids["debugpy"] || !ids["js-debug"] {
+		t.Fatalf("setting on, reopened: %+v", host)
+	}
+
+	path := filepath.Join(t.TempDir(), "debug.json")
+	// Core checks that the adapter's command exists; nothing is launched.
+	if err := os.WriteFile(path, []byte(`{"adapters":[{"id":"c","language":"C","command":"/usr/bin/true"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LCX_DEBUG_CONFIG", path)
+	open()
+	if host := r.ProgramDebugHost(); host.Source != DebugSourceEnvironment || !host.Environment || len(host.Adapters) != 1 || host.Adapters[0].ID != "c" {
+		t.Fatalf("environment wins: %+v", host)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if host := r.ProgramDebugHost(); host.Source != "" || len(host.Adapters) != 0 {
+		t.Fatalf("closed: %+v", host)
 	}
 }

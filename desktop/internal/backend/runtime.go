@@ -32,6 +32,10 @@ type Runtime struct {
 	engine     *lcx.Engine
 	supervisor *lcx.RunSupervisor
 	workspace  string
+	// debugDiscover is the app's "find this Mac's debuggers" setting; debugSource is what the open
+	// project's debugger was configured from (module-4-debug DESIGN §3.1).
+	debugDiscover bool
+	debugSource   string
 	// credentials is Core's file-backed secret store behind {secret:NAME} provider references.
 	credentials credentialStore
 	// agentsMu serializes read-modify-write of the Core agent catalog in the global file, and the
@@ -119,7 +123,10 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if err != nil {
 		return WorkspaceState{}, err
 	}
-	debug, err := debugOptions()
+	r.mu.RLock()
+	discover := r.debugDiscover
+	r.mu.RUnlock()
+	debug, debugSource, err := hostDebugOptions(discover)
 	if err != nil {
 		return WorkspaceState{}, err
 	}
@@ -143,6 +150,7 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	r.engine = next
 	r.supervisor = nextSupervisor
 	r.workspace = abs
+	r.debugSource = debugSource
 	r.mu.Unlock()
 
 	if previousSupervisor != nil {
@@ -161,6 +169,7 @@ func (r *Runtime) Close() error {
 	r.engine = nil
 	r.supervisor = nil
 	r.workspace = ""
+	r.debugSource = ""
 	r.mu.Unlock()
 
 	if supervisor != nil {
