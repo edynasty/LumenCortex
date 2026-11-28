@@ -58,6 +58,8 @@ export function useDebugInspection(host: string, session: ProgramDebugSession | 
 
   useEffect(() => {
     if (!readable || !controlRef.current) {
+      // A read still under way belongs to the stop that just ended: it must not land as current.
+      serial.current++;
       setView((current) => (current.threads.length ? { ...current, frozen: true } : current));
       return;
     }

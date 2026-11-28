@@ -80,4 +80,20 @@ describe("Run and Debug inspection", () => {
     expect(mocks.inspect).toHaveBeenCalledWith(target, "variables", 5, 100, 100);
     expect(screen.queryByRole("button", { name: labels.rdMoreVariables })).toBeNull();
   });
+
+  // D42a-IR-F07. A read that started at the stop and answers after the program ran on is the last
+  // stop's content: it is never shown as current (not frozen) while the program runs.
+  it("does not present a read that answers after the program resumed as current", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mocks.inspect.mockImplementation(async (_target, kind: string, reference: number) => {
+      if (kind === "threads") await gate;
+      return stop(kind, reference);
+    });
+    const { result, rerender } = renderHook(({ session }) => useDebugInspection("s1", session), { initialProps: { session: paused } });
+    await waitFor(() => expect(mocks.inspect).toHaveBeenCalledWith(target, "threads", 0));
+    rerender({ session: { ...paused, state: "running", stopEpoch: 2 } });
+    await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(result.current.view.threads.length === 0 || result.current.view.frozen).toBe(true);
+  });
 });
