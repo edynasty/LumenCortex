@@ -54,6 +54,11 @@ describe("timelineRows", () => {
     expect(rows.map((row) => row.event.type)).toEqual(["run.started", "llm.request"]);
   });
 
+  it("leaves Core's live relay of a sub-agent's events out of the parent's rows", () => {
+    const rows = timelineRows([ev("run.started"), ev("subagent.event", { cursor: undefined }, { childSessionId: "c1", eventType: "llm.request" })]);
+    expect(rows.map((row) => row.event.type)).toEqual(["run.started"]);
+  });
+
   it("flags failures, refusals, failover and an interrupted turn as problems, by type, never by error text", () => {
     const rows = timelineRows([
       ev("llm.complete", {}, { elapsedMs: 1200 }),

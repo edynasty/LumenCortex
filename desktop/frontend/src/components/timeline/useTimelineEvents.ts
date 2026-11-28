@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../lib/bridge";
 import type { RuntimeEvent } from "../../types";
-import { compareEvents, eventKey, isOutputEvent } from "./timeline-model";
+import { compareEvents, eventKey, isTimelineEvent } from "./timeline-model";
 
 export const WINDOW_EVENTS = 500;
 export const WINDOW_BYTES = 2 * 1024 * 1024;
@@ -91,7 +91,7 @@ export function useTimelineEvents(sessionId: string, search: string) {
           if (page.hasMore && page.cursor <= cursor) throw new Error("Core returned a page that does not advance the cursor");
           cursor = Math.max(cursor, page.cursor);
           setPrunedThrough(page.prunedThrough);
-          merge(page.events.filter((event) => !isOutputEvent(event.type)));
+          merge(page.events.filter((event) => isTimelineEvent(event.type)));
           if (!page.hasMore) break;
         }
         if (!caughtUp) {
@@ -123,7 +123,7 @@ export function useTimelineEvents(sessionId: string, search: string) {
 
     let pending: RuntimeEvent[] = [];
     const unsubscribe = search ? () => undefined : onRuntimeEvent((event) => {
-      if (event.sessionId !== sessionId || isOutputEvent(event.type)) return;
+      if (event.sessionId !== sessionId || !isTimelineEvent(event.type)) return;
       if (!caughtUp) {
         stash.push(event);
         if (stash.length > WINDOW_EVENTS) stash.shift();

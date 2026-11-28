@@ -96,6 +96,17 @@ describe("useTimelineEvents", () => {
     expect(ids(result.current.events)).toEqual(["e1"]);
   });
 
+  it("leaves out Core's live relay of a sub-agent's events to its parent", async () => {
+    // subagent.event is never stored (runtime durableEvent): it would be a row that disappears on reload,
+    // and every child output chunk would push the root's stored events out of the window.
+    mocks.resumeRuntimeEvents.mockResolvedValue(page([ev(1)], 1));
+    const { result } = renderHook(() => useTimelineEvents("s1", ""));
+    await elapse();
+    act(() => { live(ev(0, "subagent.event", { id: "relay", cursor: undefined, data: { childSessionId: "c1", eventType: "tool.output" } })); });
+    await elapse(150);
+    expect(ids(result.current.events)).toEqual(["e1"]);
+  });
+
   it("reports Core's retention boundary", async () => {
     mocks.resumeRuntimeEvents.mockResolvedValue(page([ev(9)], 9, false, 8));
     const { result } = renderHook(() => useTimelineEvents("s1", ""));

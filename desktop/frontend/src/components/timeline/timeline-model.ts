@@ -46,6 +46,15 @@ export function isOutputEvent(type: string): boolean {
   return type.endsWith(".output") || type === "llm.delta" || type === "model.output";
 }
 
+/**
+ * Whether an event is a timeline row: not live output, and not `subagent.event`, Core's live relay of each
+ * of a sub-agent's events (its output chunks included) to the parent session. Core never stores the relay;
+ * the sub-agent's own session has those events, and choosing the agent shows them.
+ */
+export function isTimelineEvent(type: string): boolean {
+  return !isOutputEvent(type) && type !== "subagent.event";
+}
+
 export function eventKey(event: RuntimeEvent): string {
   return event.id ?? `${event.sessionId}:${event.seq}`;
 }
@@ -100,7 +109,7 @@ export function compareEvents(a: RuntimeEvent, b: RuntimeEvent): number {
  * detail reads the arguments and result from the transcript (GetRuntimeEventDetails).
  */
 export function timelineRows(events: RuntimeEvent[]): TimelineRow[] {
-  const ordered = events.filter((event) => !isOutputEvent(event.type)).sort(compareEvents);
+  const ordered = events.filter((event) => isTimelineEvent(event.type)).sort(compareEvents);
   const ends = new Map<string, RuntimeEvent>();
   for (const event of ordered) {
     const id = event.type === "tool.end" ? toolCallId(event) : "";
