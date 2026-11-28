@@ -1,6 +1,7 @@
 import type { AppAPI } from "../lib/bridge";
 import type { HubAgent, HubView } from "../lib/hub-types";
 import type {
+  AgentDebugSnapshot,
   ExecutionKernel,
   ExecutionNotebook,
   ExecutionNotebookInfo,
@@ -456,6 +457,14 @@ export const visualToolTranscript: Record<string, { arguments: unknown; result?:
   call_s1: { arguments: { path: "frontend/src/lib/provider.test.ts" }, result: { content: "import { describe, expect, it } from \"vitest\";\nimport { mergeProviders } from \"./provider\";" } },
 };
 
+/** The reviewer's pause point, as its run's debug controller holds it (the stub's GetAgentDebugSnapshot). */
+export const visualReviewerPausePoint = { id: "pp-review", event: "BeforeToolCall", tool: "read_file", enabled: true };
+
+export function visualAgentDebugSnapshot(sessionId: string): AgentDebugSnapshot {
+  if (sessionId !== "subagent-1") return { runId: "", state: "inactive", revision: 0, boundary: { event: "", step: 0 }, breakpoints: [] };
+  return { runId: subRun, state: "paused", revision: 5, boundary: { event: "BeforeToolCall", step: 2, tool: "read_file" }, breakpoints: [visualReviewerPausePoint], reason: visualReviewerPausePoint.id };
+}
+
 /** Core's Hub projection of a root: the demo session runs with its reviewer subagent and a small task DAG. */
 export function visualHubView(rootId: string, root: Session): HubView {
   const live = root.status === "running";
@@ -473,8 +482,10 @@ export function visualHubView(rootId: string, root: Session): HubView {
     generatedAt: "2026-09-22T01:17:30Z",
     cursor: 26,
     agents: [main, {
-      sessionId: "subagent-1", parentSessionId: rootId, role: "subagent", agent: "reviewer", model: "openai/gpt-5.6-mini", state: "running", live: true,
-      runId: subRun, boundary: { event: "BeforeModelCall", step: 2 }, startedAt: "2026-09-22T01:11:02Z",
+      // Held by a pause point before its second tool call (module-4-debug DESIGN §2.1).
+      sessionId: "subagent-1", parentSessionId: rootId, role: "subagent", agent: "reviewer", model: "openai/gpt-5.6-mini", state: "paused", live: true,
+      runId: subRun, boundary: { event: "BeforeToolCall", step: 2, tool: "read_file" }, startedAt: "2026-09-22T01:11:02Z",
+      paused: { runId: subRun, reason: visualReviewerPausePoint.id, boundary: "BeforeToolCall", step: 2, pausedAt: "2026-09-22T01:12:40Z" },
       spend: { requests: 1, promptTokens: 4100, completionTokens: 380, totalTokens: 4480, costKnown: false }, holdings: [lease], revision: 5,
     }],
     tasks: [

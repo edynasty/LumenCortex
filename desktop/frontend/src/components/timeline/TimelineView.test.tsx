@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   runtimeEventDetails: vi.fn(),
   onHubEvent: vi.fn(),
   onRuntimeEvent: vi.fn(),
+  agentDebugSnapshot: vi.fn(),
+  controlAgentDebug: vi.fn(),
 }));
 
 vi.mock("../../lib/bridge", () => ({ bridge: mocks, onHubEvent: mocks.onHubEvent, onRuntimeEvent: mocks.onRuntimeEvent }));
@@ -96,6 +98,9 @@ let width = 1440;
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
+  localStorage.removeItem("lcx-agent-debug");
+  mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 7, boundary: { event: "", step: 0 }, breakpoints: [] });
+  mocks.controlAgentDebug.mockResolvedValue({ runId: "r1", state: "running", revision: 8, boundary: { event: "", step: 0 }, breakpoints: [] });
   mocks.hubView.mockResolvedValue(view());
   mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
   mocks.startHubEvents.mockResolvedValue(true);
@@ -385,5 +390,109 @@ describe("TimelineView: Hub", () => {
     expect(within(task).getByRole("button", { name: "scout" })).toBeInTheDocument();
     expect(within(task).getByText(/^c1 · /)).toBeInTheDocument();
     expect(within(task).getByRole("button", { name: labels.hubStart })).toBeDisabled();
+  });
+});
+
+describe("TimelineView: agent debugging", () => {
+  const savedPoint = { id: "pp-1", event: "BeforeToolCall", tool: "read_file", enabled: true };
+  const savePlan = (points: object[]) => localStorage.setItem("lcx-agent-debug", JSON.stringify({ s1: { points, pauseNext: false, usedAt: 1 } }));
+  const withRoot = (patch: Partial<HubAgent>) => mocks.hubView.mockResolvedValue(view({ agents: [agent({ runId: "r1", ...patch })] }));
+  const bar = () => within(detail()).getByRole("group", { name: labels.dbgBar });
+
+  it("shows where a paused run stopped and why, in words, with continue and the steps in place of pause", async () => {
+    savePlan([savedPoint]);
+    withRoot({ state: "paused", boundary: { event: "BeforeToolCall", tool: "read_file", step: 3 }, paused: { runId: "r1", reason: "pp-1", pausedAt: "2026-11-11T00:00:00Z" } });
+    await timeline();
+    expect(bar()).toHaveTextContent("Stopped: Before a tool call · read_file · step 3");
+    expect(bar()).toHaveTextContent("Reason: Pause point “Before a tool call · only read_file”");
+    expect(within(bar()).getByRole("button", { name: labels.dbgStepAgent })).toHaveAttribute("title", labels.dbgStepAgentHint);
+    expect(within(detail()).queryByRole("button", { name: labels.hubPause })).not.toBeInTheDocument();
+  });
+
+  it("continues and steps through the Hub, carrying the view's revision; the step menu says where each stops", async () => {
+    const user = userEvent.setup();
+    withRoot({ state: "paused", boundary: { event: "AfterModelCall", step: 1 }, paused: { runId: "r1", reason: "pause", pausedAt: "2026-11-11T00:00:00Z" } });
+    mocks.controlHub.mockResolvedValue(outcome({ verb: "step", agent: agent({ runId: "r1", state: "running" }) }));
+    await timeline();
+    expect(bar()).toHaveTextContent(`Reason: ${labels.dbgReasonPause}`);
+    await user.click(within(bar()).getByRole("button", { name: labels.dbgStepTo }));
+    const menu = screen.getByRole("menu", { name: labels.dbgStepTo });
+    expect(within(menu).getByRole("menuitem", { name: new RegExp(labels.dbgStepTool) })).toHaveTextContent(labels.dbgStepToolHint);
+    await user.click(within(menu).getByRole("menuitem", { name: new RegExp(labels.dbgStepTool) }));
+    expect(mocks.controlHub).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: "s1", runId: "r1", verb: "step", args: { unit: "tool" }, expectedRevision: 7 }));
+    // The answer put the agent back to running: the bar goes and pause comes back.
+    expect(await within(detail()).findByRole("button", { name: labels.hubPause })).toBeInTheDocument();
+    expect(within(detail()).queryByRole("group", { name: labels.dbgBar })).not.toBeInTheDocument();
+  });
+
+  it("says a stop at a pause point this machine did not set is one, and disables the steps while pausing", async () => {
+    withRoot({ state: "paused", boundary: { event: "BeforeDelivery" }, paused: { runId: "r1", reason: "bp-elsewhere", pausedAt: "2026-11-11T00:00:00Z" } });
+    const { unmount } = await timeline();
+    expect(bar()).toHaveTextContent(labels.dbgReasonOtherPoint);
+    unmount();
+    withRoot({ state: "pause_requested" });
+    await timeline();
+    expect(bar()).toHaveTextContent(labels.dbgPausing);
+    expect(within(bar()).getByRole("button", { name: labels.dbgContinue })).toBeDisabled();
+    expect(within(bar()).getByRole("button", { name: labels.dbgStepAgent })).toBeDisabled();
+  });
+
+  it("saves a new pause point and sends the live run the whole table at its debug revision", async () => {
+    const user = userEvent.setup();
+    withRoot({});
+    mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 9, boundary: { event: "", step: 0 }, breakpoints: [] });
+    await timeline();
+    await waitFor(() => expect(mocks.agentDebugSnapshot).toHaveBeenCalledWith("s1"));
+    await user.click(within(detail()).getByText(labels.dbgPoints));
+    await user.type(within(detail()).getByLabelText(labels.dbgPointTool), "bash");
+    await user.click(within(detail()).getByRole("button", { name: labels.dbgPointAdd }));
+    expect(mocks.controlAgentDebug).toHaveBeenCalledWith({
+      sessionId: "s1", runId: "r1", revision: 9, action: "breakpoints",
+      breakpoints: [{ id: expect.stringMatching(/^pp-/), event: "BeforeToolCall", tool: "bash", enabled: true }],
+    });
+    expect(within(detail()).getByRole("checkbox", { name: "Before a tool call · only bash" })).toBeChecked();
+  });
+
+  it("says when the live run did not start with the saved points and sends them only when asked", async () => {
+    const user = userEvent.setup();
+    savePlan([savedPoint]);
+    withRoot({});
+    await timeline();
+    expect(await within(detail()).findByText(labels.dbgPointsNotApplied, { exact: false })).toBeInTheDocument();
+    expect(mocks.controlAgentDebug).not.toHaveBeenCalled();
+    await user.click(within(detail()).getByRole("button", { name: labels.dbgPointsApply }));
+    expect(mocks.controlAgentDebug).toHaveBeenCalledWith(expect.objectContaining({ action: "breakpoints", revision: 7, breakpoints: [savedPoint] }));
+  });
+
+  it("counts the run's pause points this machine did not set, and clears them only when asked", async () => {
+    const user = userEvent.setup();
+    withRoot({});
+    mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 7, boundary: { event: "", step: 0 }, breakpoints: [savedPoint] });
+    await timeline();
+    expect(await within(detail()).findByText(labels.dbgPointsForeign(1), { exact: false })).toBeVisible();
+    expect(mocks.controlAgentDebug).not.toHaveBeenCalled();
+    await user.click(within(detail()).getByRole("button", { name: labels.dbgPointsClear }));
+    expect(mocks.controlAgentDebug).toHaveBeenCalledWith(expect.objectContaining({ action: "breakpoints", breakpoints: [] }));
+  });
+
+  it("keeps the edit and says the run moved on when Core finds the debug revision stale", async () => {
+    const user = userEvent.setup();
+    savePlan([savedPoint]);
+    withRoot({});
+    mocks.agentDebugSnapshot.mockResolvedValue({ runId: "r1", state: "running", revision: 7, boundary: { event: "", step: 0 }, breakpoints: [savedPoint] });
+    mocks.controlAgentDebug.mockRejectedValue(new Error("debug control is stale; refresh the run snapshot"));
+    await timeline();
+    const box = await within(detail()).findByRole("checkbox", { name: "Before a tool call · only read_file" });
+    await user.click(box);
+    expect(await within(detail()).findByRole("alert")).toHaveTextContent(labels.hubCommandStale);
+    expect(box).not.toBeChecked();
+  });
+
+  it("offers no steps for a pause whose run ended with the app, and says why", async () => {
+    withRoot({ state: "interrupted(paused)", live: false, paused: { runId: "r1", reason: "pause", pausedAt: "2026-11-11T00:00:00Z" } });
+    await timeline();
+    expect(within(detail()).getByText(labels.dbgInterruptedPaused)).toBeInTheDocument();
+    expect(within(detail()).queryByRole("group", { name: labels.dbgBar })).not.toBeInTheDocument();
+    expect(mocks.agentDebugSnapshot).not.toHaveBeenCalled();
   });
 });

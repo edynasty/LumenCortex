@@ -3,6 +3,8 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { HubAgent, WorkerMessage } from "../../lib/hub-types";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { AgentPauseBar, PauseNextToggle, PausePoints, useRunDebug } from "./AgentDebug";
+import { boundaryWord } from "./agent-debug-copy";
 import { agentName, HubStateMark } from "./TimelineAgents";
 import { clockTime, fill, hubState } from "./timeline-copy";
 import type { AgentHub } from "./useAgentHub";
@@ -43,7 +45,11 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
   const [note, setNote] = useState("");
   const id = agent.sessionId;
   const state = hubState(agent.state, labels);
-  const paused = agent.state === "paused" || agent.state === "pause_requested";
+  const run = useRunDebug(agent);
+  // A live run held at a boundary: its controls move into the pause bar. Core's interrupted(paused)
+  // is a pause whose run ended with the app, so there is nothing left to continue (DESIGN §2.6).
+  const held = agent.live && (agent.state === "paused" || agent.state === "pause_requested");
+  const interruptedPause = agent.state === "interrupted(paused)";
   const steers = hub.steers.filter((row) => row.sessionId === id);
   const messages = hub.messages.filter((message) => message.senderId === id || message.recipientId === id);
   const others = (hub.view?.agents ?? []).filter((row) => row.sessionId !== id && row.role !== "main");
@@ -78,25 +84,27 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
       </header>
       <dl className="tl-facts">
         <Fact label={labels.hubModelLabel}>{agent.model || labels.runtimeUnknown}</Fact>
-        <Fact label={labels.hubBoundaryLabel}>{[agent.boundary?.event, agent.boundary?.step ? fill(labels.tlStep, { n: agent.boundary.step }) : ""].filter(Boolean).join(" · ") || "—"}</Fact>
+        <Fact label={labels.hubBoundaryLabel}>{[agent.boundary?.event ? boundaryWord(agent.boundary.event, labels) : "", agent.boundary?.step ? fill(labels.tlStep, { n: agent.boundary.step }) : ""].filter(Boolean).join(" · ") || "—"}</Fact>
         <Fact label={labels.hubToolLabel}>{agent.currentTool?.name || "—"}</Fact>
-        <Fact label={labels.hubUsageLabel}>{agent.spend ? fill(labels.tlUsage, { tokens: agent.spend.totalTokens.toLocaleString(), requests: agent.spend.requests }) : labels.runtimeUnknown}</Fact>
+        <Fact label={labels.hubUsageLabel}>{agent.spend ? labels.tlUsage(agent.spend.totalTokens.toLocaleString(), agent.spend.requests) : labels.runtimeUnknown}</Fact>
         <Fact label={labels.hubStartedLabel}>{agent.startedAt ? clockTime(agent.startedAt) : "—"}</Fact>
         {/* What the agent holds open; the debug and kernel panels themselves live in their modules (PLAN §3). */}
         {Boolean(agent.jobs?.length) && <Fact label={labels.hubJobs}>{agent.jobs!.length}</Fact>}
         {Boolean(agent.debug?.length) && <Fact label={labels.hubDebugSessions}>{agent.debug!.length}</Fact>}
         {Boolean(agent.eval?.length) && <Fact label={labels.hubKernels}>{agent.eval!.length}</Fact>}
       </dl>
+      {held && <AgentPauseBar agent={agent} hub={hub} run={run} labels={labels} />}
       {hub.notice && <p className="tl-notice" role="status">{hub.notice}</p>}
+      {interruptedPause && <p className="tl-hint">{labels.dbgInterruptedPaused}</p>}
       <div className="tl-actions">
-        {paused ? (
-          <Button size="sm" disabled={hub.busy || agent.state === "pause_requested"} icon={<Icon name="run" size={13} />} onClick={() => void hub.command(id, "resume")}>{labels.hubResume}</Button>
-        ) : (
+        {!held && (
           <Button size="sm" disabled={hub.busy || !agent.live} title={agent.live ? undefined : labels.hubCommandInactive} icon={<Icon name="paused" size={13} />} onClick={() => void hub.command(id, "pause")}>{labels.hubPause}</Button>
         )}
         <Button size="sm" disabled={hub.busy || !agent.live} title={agent.live ? undefined : labels.hubCommandInactive} icon={<Icon name="stop" size={13} />} onClick={() => void hub.command(id, "cancel")}>{labels.hubCancel}</Button>
         <Button size="sm" disabled={hub.busy || agent.live} title={agent.live ? labels.tlStillRunning : undefined} icon={<Icon name="retry" size={13} />} onClick={() => void hub.command(id, "retry")}>{labels.hubRetry}</Button>
       </div>
+      <PauseNextToggle sessionId={id} labels={labels} />
+      <PausePoints agent={agent} run={run} labels={labels} onSent={hub.refresh} />
 
       <section className="tl-section">
         <div className="section-label">{labels.hubSteer}</div>

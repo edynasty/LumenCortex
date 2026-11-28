@@ -160,8 +160,8 @@ export function ProgramDebugPanel({ sessionId, labels }: { sessionId: string; la
           {lost && <strong className="ri-error">{labels.programDebugLost}{current.error ? `: ${current.error}` : ""}</strong>}
           <Button size="sm" disabled={busy || !owned || current.state !== "prepared" || !state!.grant.allowAttach} onClick={() => void act(() => bridge.programDebugAttach(control))}>{labels.programDebugAttach}</Button>
           <Button size="sm" disabled={busy || !owned || current.state !== "configuring"} onClick={() => command("configure")}>{labels.programDebugConfigure}</Button>
-          <Button size="sm" disabled={busy || !owned || !paused} onClick={() => command("continue")}>{labels.agentDebugContinue}</Button>
-          <Button size="sm" disabled={busy || !owned || current.state !== "running"} onClick={() => command("pause")}>{labels.agentDebugPause}</Button>
+          <Button size="sm" disabled={busy || !owned || !paused} onClick={() => command("continue")}>{labels.dbgContinue}</Button>
+          <Button size="sm" disabled={busy || !owned || current.state !== "running"} onClick={() => command("pause")}>{labels.hubPause}</Button>
           {([["step_over", labels.programDebugStepOver], ["step_into", labels.programDebugStepInto], ["step_out", labels.programDebugStepOut]] as const).map(([action, text]) => <Button key={action} size="sm" disabled={busy || !owned || !paused} onClick={() => command(action)}>{text}</Button>)}
           <Button size="sm" disabled={busy} onClick={() => void act(() => bridge.programDebugTakeover(control, owned ? "agent" : "human"))}>{owned ? labels.programDebugHandback : labels.programDebugTakeover}</Button>
           <Button size="sm" disabled={busy} onClick={() => command("stop", true)}>{labels.programDebugStop}</Button>

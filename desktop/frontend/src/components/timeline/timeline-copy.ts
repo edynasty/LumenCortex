@@ -151,7 +151,7 @@ export function describeRow(row: TimelineRow, labels: AppCopy): RowText {
       const estimated = Number(data?.estimatedTokens) || 0;
       const approx = `≈${estimated.toLocaleString()}`;
       const tokens = estimated > 0 ? (known > 0 ? `${known.toLocaleString()} + ${approx}` : approx) : known.toLocaleString();
-      return { title: labels.tlSpend, detail: fill(labels.tlUsage, { tokens, requests: text(data?.modelRequests) || "0" }), end: "", icon: "effort" };
+      return { title: labels.tlSpend, detail: labels.tlUsage(tokens, Number(data?.modelRequests) || 0), end: "", icon: "effort" };
     }
     case "debug.agent.state":
       return { title: labels.tlDebugControl, detail: joined(text(data?.phase), text(data?.name), step(data, labels)), end: debugStateWord(text(data?.status), labels), icon: "debug" };

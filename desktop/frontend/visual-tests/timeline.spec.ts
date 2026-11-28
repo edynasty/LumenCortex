@@ -95,3 +95,30 @@ test("at 560 the detail covers the list; Escape closes it and gives focus back t
   await expect(list(page)).toBeFocused();
   await expect(option(page, runningTest)).toHaveAttribute("aria-selected", "true");
 });
+
+// Agent execution debugging (module-4-debug DESIGN §2): the fixture's reviewer is held by a pause point
+// saved on this machine; its run's debug table already holds that point.
+test("a paused agent's detail says where and why it stopped, with continue and the steps", async ({ page }) => {
+  await openTimeline(page);
+  // The visual entry starts every load from clean storage; the plan is saved once the app is up.
+  await page.evaluate(() => localStorage.setItem("lcx-agent-debug", JSON.stringify({
+    "subagent-1": { points: [{ id: "pp-review", event: "BeforeToolCall", tool: "read_file", enabled: true }], pauseNext: false, usedAt: 1 },
+  })));
+  await page.getByRole("navigation", { name: "Agents" }).getByRole("button", { name: /^reviewer/ }).click();
+  const bar = details(page).getByRole("group", { name: "Where the agent stopped" });
+  await expect(bar).toContainText("Stopped: Before a tool call · read_file · step 2");
+  await expect(bar).toContainText("Reason: Pause point “Before a tool call · only read_file”");
+  for (const name of ["Continue", "Next boundary", "Step to"]) {
+    await expect(bar.getByRole("button", { name })).toBeEnabled();
+  }
+  // The three that run on to a kind of boundary are in the menu, each saying where it stops.
+  await bar.getByRole("button", { name: "Step to" }).click();
+  const menu = page.getByRole("menu", { name: "Step to" });
+  await expect(menu.getByRole("menuitem")).toHaveText([/^Model reply/, /^Tool end/, /^Next request/]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(details(page).getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
+  // The saved point is the run's: no apply offer, and the point is listed checked.
+  await expect(details(page).getByRole("checkbox", { name: "Before a tool call · only read_file" })).toBeChecked();
+  await expect(details(page)).not.toContainText("did not start with these pause points");
+});

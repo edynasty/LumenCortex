@@ -1,4 +1,5 @@
 import type { AgentConfig, WorkflowGateSummary, WorkflowSummary } from "../types";
+import { startAgentRun } from "./agent-pause-points";
 import { bridge } from "./bridge";
 
 /**
@@ -38,6 +39,6 @@ export async function approveGateAndContinue(
   const summary = await bridge.approveWorkflowGate(sessionId, gateId);
   await onApproved?.(summary);
   if (pendingHumanGates(summary).length > 0) return { summary, started: false };
-  await bridge.startAgent(sessionId, config());
+  await startAgentRun(sessionId, config());
   return { summary, started: true };
 }

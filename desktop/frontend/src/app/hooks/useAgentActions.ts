@@ -1,6 +1,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
 import { bridge } from "../../lib/bridge";
+import { continueAgentRun, startAgentRun } from "../../lib/agent-pause-points";
 import { approveGateAndContinue } from "../../lib/workflow-gate";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
@@ -64,7 +65,7 @@ export function useAgentActions({
     setBusy(true);
     setError("");
     try {
-      const session = await bridge.startAgent(sessionId, getAgentConfig());
+      const session = await startAgentRun(sessionId, getAgentConfig());
       const nextState = await bridge.state();
       setWorkspaceState({
         ...nextState,
@@ -89,7 +90,7 @@ export function useAgentActions({
       try {
         // Attachments ride in the message text: Core's continue input is plain text, and session
         // context paths exist only at creation. The chips show the user exactly what is appended.
-        await bridge.continueAgent(currentSession.id, composeFollowUpInput(task, contextPaths, contextLabel), getAgentConfig());
+        await continueAgentRun(currentSession.id, composeFollowUpInput(task, contextPaths, contextLabel), getAgentConfig());
         setGoal("");
         clearContextPaths();
         setWorkspaceState(await bridge.state());
@@ -119,7 +120,7 @@ export function useAgentActions({
       setRuntimeKind("local");
 
       try {
-        const started = await bridge.startAgent(session.id, getAgentConfig());
+        const started = await startAgentRun(session.id, getAgentConfig());
         const nextState = await bridge.state();
         setWorkspaceState({
           ...nextState,
@@ -175,7 +176,7 @@ export function useAgentActions({
     setBusy(true);
     setError("");
     try {
-      await bridge.continueAgent(
+      await continueAgentRun(
         currentSession.id,
         "Retry the previous incomplete attempt. Re-read the durable thread context, identify why the previous run stopped or failed, continue from the current workspace state, and verify the result.",
         getAgentConfig(),
@@ -200,7 +201,7 @@ export function useAgentActions({
         "",
         "Address this feedback in the current task, inspect the relevant code before editing, and verify the resulting change.",
       ].join("\n");
-      await bridge.continueAgent(currentSession.id, prompt, getAgentConfig());
+      await continueAgentRun(currentSession.id, prompt, getAgentConfig());
       setWorkspaceState(await bridge.state());
       onReviewSent(currentSession.id);
       await refreshCurrent(currentSession.id);

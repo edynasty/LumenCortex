@@ -107,6 +107,7 @@ import {
   SquareKanban,
   SquarePen,
   SquareTerminal,
+  StepForward,
   Sun,
   Trash2,
   TriangleAlert,
@@ -226,6 +227,8 @@ export const Icons = {
   gate: Hand,
   /** A run held at a boundary by a pause command (Hub), as opposed to an interrupted run. */
   paused: Pause,
+  /** Advance a paused run (or program) by one unit and stop again. */
+  step: StepForward,
   /** A debug session stopped where it needs the person (Focus Pulse). */
   breakpoint: Bug,
   checkmark: Check,

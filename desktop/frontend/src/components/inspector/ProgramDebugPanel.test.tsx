@@ -46,7 +46,7 @@ function section(name: string): HTMLElement {
 
 async function stopped(): Promise<void> {
   render(<ProgramDebugPanel sessionId="s1" labels={labels} />);
-  await waitFor(() => expect(screen.getByRole("button", { name: labels.agentDebugContinue })).not.toBeDisabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: labels.dbgContinue })).not.toBeDisabled());
 }
 
 async function readStack(): Promise<void> {
@@ -85,7 +85,7 @@ describe("ProgramDebugPanel", () => {
 
   it("continues with wait semantics and reports the stop reason and frames", async () => {
     await stopped();
-    await userEvent.click(screen.getByRole("button", { name: labels.agentDebugContinue }));
+    await userEvent.click(screen.getByRole("button", { name: labels.dbgContinue }));
     await waitFor(() => expect(mocks.programDebugControlWait).toHaveBeenCalled());
     const [control, timeout, async] = mocks.programDebugControlWait.mock.calls[0];
     expect(control.action).toBe("continue");

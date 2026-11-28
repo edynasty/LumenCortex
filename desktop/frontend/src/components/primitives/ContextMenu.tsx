@@ -12,10 +12,16 @@ export type ContextMenuItem =
 
 type Props = {
   open: boolean;
-  at: { x: number; y: number };
+  /**
+   * Where the menu's top left goes. A menu opened from a control also gives `endX`, the control's right
+   * edge: flipped, the menu ends there instead of at `x`, so it stays under the control.
+   */
+  at: { x: number; y: number; endX?: number };
   label: string;
   items: ContextMenuItem[];
   onClose: () => void;
+  /** A menu variant from base.css: "option-menu" gives a fixed width with each detail wrapped in full. */
+  className?: string;
 };
 
 const ENABLED_ITEM = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
@@ -25,7 +31,7 @@ const ENABLED_ITEM = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:n
  * dismissed (Escape, Tab, a press outside, the focus leaving it), and focus goes back to whatever had it
  * when the menu opened, unless it was sent somewhere else.
  */
-export function ContextMenu({ open, at, label, items, onClose }: Props) {
+export function ContextMenu({ open, at, label, items, onClose, className }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ left: number; top: number } | null>(null);
   const closeRef = useRef(onClose);
@@ -39,7 +45,7 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
       return;
     }
     const { offsetWidth: width, offsetHeight: height } = menu;
-    const left = at.x + width > window.innerWidth ? at.x - width : at.x;
+    const left = at.x + width > window.innerWidth ? (at.endX ?? at.x) - width : at.x;
     const top = at.y + height > window.innerHeight ? at.y - height : at.y;
     const next = {
       left: Math.max(0, Math.min(left, window.innerWidth - width)),
@@ -47,7 +53,7 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
     };
     // Same position: keep the state, so a parent that re-renders with new item arrays costs no extra render.
     setPlaced((current) => (current && current.left === next.left && current.top === next.top ? current : next));
-  }, [open, at.x, at.y, items]);
+  }, [open, at.x, at.y, at.endX, items]);
 
   // Declared before the focus return: React cleans effects up in order, so the listener is gone before the
   // focus goes back to the opener, which is outside the menu and would close it a second time.
@@ -115,7 +121,7 @@ export function ContextMenu({ open, at, label, items, onClose }: Props) {
       ref={menuRef}
       role="menu"
       aria-label={label}
-      className="popover menu is-fixed-menu"
+      className={`popover menu is-fixed-menu${className ? ` ${className}` : ""}`}
       style={{ left: placed?.left ?? at.x, top: placed?.top ?? at.y }}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => {
