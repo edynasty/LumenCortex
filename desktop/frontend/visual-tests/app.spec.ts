@@ -260,11 +260,23 @@ test.describe("window shell", () => {
     await page.keyboard.press("ControlOrMeta+i");
     const drawer = page.locator(".drawer-end");
     await expect(drawer).toHaveAttribute("data-state", "open");
+    // The closed-but-mounted state lasts one --dur-fast exit, shorter than a few round trips to the
+    // page, so asserting it attribute by attribute raced the unmount (1 in 3 runs alone). An observer,
+    // installed before Escape, records the layer at the commit that closes it - no polling.
+    await drawer.evaluate((el) => {
+      (window as unknown as { drawerClosing: Promise<unknown> }).drawerClosing = new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (el.getAttribute("data-state") !== "closed") return;
+          observer.disconnect();
+          resolve({ inert: el.hasAttribute("inert"), pointerEvents: getComputedStyle(el).pointerEvents });
+        });
+        observer.observe(el, { attributes: true, attributeFilter: ["data-state"] });
+      });
+    });
     await page.keyboard.press("Escape");
     // Right after Escape the layer is still mounted, closed, inert and click-through; focus is back.
-    await expect(drawer).toHaveAttribute("data-state", "closed");
-    await expect(drawer).toHaveAttribute("inert", "");
-    expect(await drawer.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+    expect(await page.evaluate(() => (window as unknown as { drawerClosing: Promise<unknown> }).drawerClosing))
+      .toEqual({ inert: true, pointerEvents: "none" });
     await expect(toggle).toBeFocused();
     await expect(drawer).toHaveCount(0);
   });
