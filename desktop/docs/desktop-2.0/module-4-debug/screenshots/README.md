@@ -39,7 +39,9 @@ D4-2b 起四张都已重拍：编辑器按停止打开 `runtime.go`，第 34 行
 | `d4-2c-console-1440-{light,dark}.png` | 1440 × 900 | 浅 / 深 | IDE 底部面板，Tab 行"Terminal \| Debug Console"选中后者，旁边"lldb · Paused"，右侧清除与关闭。首行说明程序输出不在这里；之后依次求值 `path`、`engine`（得到值）、`path + 1`（警告色：只读只能查变量名）、`missing`（警告色：所选帧里没有该变量），每行左侧时间。输入行聚焦（一圈焦点环），占位"Variable name"，右侧"Run code"不可用并写"Needs grant" |
 | `d4-2c-console-560-dark.png` | 560 × 900 | 深 | 同样四次求值后把窗口收窄到 560：Agent 面板按窄布局收起，面板占满宽度，长值与说明折行，不横向滚动 |
 
-重拍：`visual-tests/run-debug.spec.ts` 的"plate: the Debug Console at …"。
+重拍：`visual-tests/run-debug.spec.ts` 的"plate: the Debug Console at …"。控制台每行带时刻，所以图版的时钟固定在 `2026-11-28T10:00:00Z`（`page.clock.setFixedTime`，计时器照常走），按本机时区显示。
+
+**已知限制（2026-11-28，3 次有效复现后停止，`LC-D20` 的节奏）**：编辑器右缘概览标尺上的一个 Monaco 自己画的标记（约 13 × 2 px，蓝色，LC 没有给任何装饰设 `overviewRuler`）晚于其它内容出现，时有时无。证据：同一代码连跑，`1440-light` 第 1 次有、第 2 次无；`settled()` 加"两次相隔 400 ms 读概览标尺画布一致"之后，`1440-{light,dark}` 第 3、4、5 次一致，`560-dark` 第 3、4 次无、第 5 次有（`x 547–560, y 433–435`）。原因：该标记在之后某一帧绘制，没有可等待的 DOM 状态，来源未定位。影响：只是图版上的这几个像素；没有断言依赖它，功能测试不受影响。重拍后这几个像素的差异不需要再追。
 
 ### "Agent"小节（§3.13）
 

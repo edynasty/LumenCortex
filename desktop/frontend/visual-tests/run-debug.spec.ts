@@ -101,8 +101,10 @@ const breakpoints = (page: Page) => view(page).locator(".rd-section").filter({ h
 
 /**
  * A plate waits for the editor to settle. VS Code tokenizes in a worker, so a file's first paint is
- * one colour (the default token, mtk1) for a frame or two before its tokens arrive; and revealing the
- * paused line scrolls, which shows the scrollbar for a moment before it fades out over 800 ms.
+ * one colour (the default token, mtk1) for a frame or two before its tokens arrive; revealing the
+ * paused line scrolls, which shows the scrollbar for a moment before it fades out over 800 ms; and
+ * the overview ruler (a canvas at the editor's right edge) paints its marks a little later, so the
+ * plate waits until two reads of that canvas 400 ms apart agree (at most 5 s).
  */
 async function settled(page: Page) {
   await expect(code(page).locator(".view-line span span:not(.mtk1)").first()).toBeVisible();
@@ -110,6 +112,18 @@ async function settled(page: Page) {
   await expect
     .poll(() => code(page).locator(".scrollbar").evaluateAll((bars) => Math.max(0, ...bars.map((bar) => Number(getComputedStyle(bar).opacity)))))
     .toBe(0);
+  const ruler = () => code(page).locator("canvas.decorationsOverviewRuler").evaluateAll((canvases) => canvases.map((canvas) => {
+    const element = canvas as HTMLCanvasElement;
+    const data = element.getContext("2d")?.getImageData(0, 0, element.width, element.height).data ?? [];
+    let painted = 0;
+    for (let index = 3; index < data.length; index += 4) if (data[index]) painted++;
+    return painted;
+  }).join());
+  await expect.poll(async () => {
+    const before = await ruler();
+    await page.waitForTimeout(400);
+    return before === (await ruler());
+  }, { timeout: 5_000 }).toBe(true);
 }
 
 async function paused(page: Page, query = "", width = 1440) {
@@ -266,7 +280,10 @@ test("the Debug Console is the IDE's: in Agents the panel is the terminal alone,
 
 for (const [width, theme] of [[1440, "light"], [1440, "dark"], [560, "dark"]] as const) {
   test(`plate: the Debug Console at ${width} (${theme})`, async ({ page }) => {
-    // The conversation is chosen in the docked Agent panel; a narrow window then shows the result.
+    // The console stamps each line with the wall clock; a fixed clock keeps the plate the same from
+    // run to run (timers still run). The conversation is chosen in the docked Agent panel; a narrow
+    // window then shows the result.
+    await page.clock.setFixedTime(new Date("2026-11-28T10:00:00Z"));
     await paused(page, `&theme=${theme}`);
     if (width !== 1440) await page.setViewportSize({ width, height: 900 });
     await page.keyboard.press("Shift+Meta+Y");
