@@ -66,7 +66,7 @@ const STEP_TO = [
  */
 export function AgentPauseBar({ agent, hub, run, labels }: { agent: HubAgent; hub: AgentHub; run: RunDebug; labels: AppCopy }) {
   const plan = usePausePlan(agent.sessionId);
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number; endX: number }>();
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; endX: number; endY: number }>();
   const pausing = agent.state === "pause_requested";
   const boundary = agent.boundary;
   const where = [
@@ -80,10 +80,11 @@ export function AgentPauseBar({ agent, hub, run, labels }: { agent: HubAgent; hu
   const reason = pauseReasonWord(recorded ?? run.snapshot?.reason, plan.points, labels);
   const disabled = pausing || hub.busy;
   const step = (unit: string) => void hub.command(agent.sessionId, "step", { unit });
-  // The menu opens under the split as a whole: from its left edge, or ending at its right one.
+  // The menu opens under the split as a whole, from its left edge or ending at its right one; with no
+  // room under it, above it. It never covers the split, so a second press cannot land on a step.
   const openMenu = (event: MouseEvent<HTMLButtonElement>) => {
     const rect = (event.currentTarget.parentElement ?? event.currentTarget).getBoundingClientRect();
-    setMenuAt({ x: rect.left, y: rect.bottom + 4, endX: rect.right });
+    setMenuAt({ x: rect.left, y: rect.bottom + 4, endX: rect.right, endY: rect.top - 4 });
   };
   return (
     <section className={`dbg-bar${pausing ? " is-pausing" : ""}`} role="group" aria-label={labels.dbgBar}>

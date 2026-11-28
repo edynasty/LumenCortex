@@ -13,10 +13,11 @@ export type ContextMenuItem =
 type Props = {
   open: boolean;
   /**
-   * Where the menu's top left goes. A menu opened from a control also gives `endX`, the control's right
-   * edge: flipped, the menu ends there instead of at `x`, so it stays under the control.
+   * Where the menu's top left goes. A menu opened from a control also gives `endX` and `endY`, the
+   * control's right and top edges: flipped left or up, the menu ends there instead of at `x` / `y`, so it
+   * never covers the control.
    */
-  at: { x: number; y: number; endX?: number };
+  at: { x: number; y: number; endX?: number; endY?: number };
   label: string;
   items: ContextMenuItem[];
   onClose: () => void;
@@ -46,14 +47,14 @@ export function ContextMenu({ open, at, label, items, onClose, className }: Prop
     }
     const { offsetWidth: width, offsetHeight: height } = menu;
     const left = at.x + width > window.innerWidth ? (at.endX ?? at.x) - width : at.x;
-    const top = at.y + height > window.innerHeight ? at.y - height : at.y;
+    const top = at.y + height > window.innerHeight ? (at.endY ?? at.y) - height : at.y;
     const next = {
       left: Math.max(0, Math.min(left, window.innerWidth - width)),
       top: Math.max(0, Math.min(top, window.innerHeight - height)),
     };
     // Same position: keep the state, so a parent that re-renders with new item arrays costs no extra render.
     setPlaced((current) => (current && current.left === next.left && current.top === next.top ? current : next));
-  }, [open, at.x, at.y, at.endX, items]);
+  }, [open, at.x, at.y, at.endX, at.endY, items]);
 
   // Declared before the focus return: React cleans effects up in order, so the listener is gone before the
   // focus goes back to the opener, which is outside the menu and would close it a second time.

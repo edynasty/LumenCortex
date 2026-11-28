@@ -160,4 +160,24 @@ describe("ContextMenu", () => {
     );
     expect(screen.getByRole("menuitem", { name: "Close ⌘W" })).toHaveClass("is-danger");
   });
+  it("keeps a menu opened from a control clear of it: flipped, it ends at the control's far edges", () => {
+    const size = { width: 300, height: 200 };
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(size.width);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(size.height);
+    const viewport = { w: window.innerWidth, h: window.innerHeight };
+    Object.assign(window, { innerWidth: 1000, innerHeight: 540 });
+    try {
+      // The control spans x 800–950 and y 330–356; the menu goes under it at y 360, which does not fit.
+      render(
+        <ContextMenu open at={{ x: 800, y: 360, endX: 950, endY: 326 }} label="Step to" items={[{ id: "a", label: "A", run: vi.fn() }]} onClose={vi.fn()} />,
+      );
+      const menu = screen.getByRole("menu", { name: "Step to" });
+      expect(menu.style.left).toBe("650px");
+      expect(menu.style.top).toBe("126px");
+    } finally {
+      Object.assign(window, { innerWidth: viewport.w, innerHeight: viewport.h });
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
 });

@@ -122,3 +122,19 @@ test("a paused agent's detail says where and why it stopped, with continue and t
   await expect(details(page).getByRole("checkbox", { name: "Before a tool call · only read_file" })).toBeChecked();
   await expect(details(page)).not.toContainText("did not start with these pause points");
 });
+
+// At the window's minimum height there is no room for the step menu under the split button: it opens
+// above it, never over it, so a second press on the chevron cannot land on a step (D41-IR-F01).
+test("the step menu opens above the split button when there is no room under it", async ({ page }) => {
+  await openTimeline(page);
+  await page.getByRole("navigation", { name: "Agents" }).getByRole("button", { name: /^reviewer/ }).click();
+  await page.setViewportSize({ width: 1440, height: 540 });
+  const chevron = details(page).getByRole("group", { name: "Where the agent stopped" }).getByRole("button", { name: "Step to" });
+  await chevron.click();
+  const menu = page.getByRole("menu", { name: "Step to" });
+  await expect(menu).toBeVisible();
+  const split = (await chevron.locator("..").boundingBox())!;
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(split.y);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+});
