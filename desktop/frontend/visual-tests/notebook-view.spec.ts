@@ -100,6 +100,28 @@ test("leaving through the command palette blurs the cell, which saves its text",
   expect(writes).toEqual(["UpdateExecutionCell"]);
 });
 
+// A tab left on the Notebook while Core's execution runtimes are off shows the conversation (DESIGN
+// §15.1). It must keep its position - so the Notebook comes back when execution is on - and the page in
+// front must be a conversation in every way: the inspector's toggle and ⌘I are its, not only the
+// content's.
+test("a tab left on the Notebook shows the conversation while execution is off, and keeps its position", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openThread(page, { execution: true });
+  await openNotebook(page);
+  // The workbench saves the tab's position after its debounce.
+  await page.waitForTimeout(900);
+  // The next process opens the same project without LCX_EVAL_ENABLED=1.
+  await page.goto("/visual.html?locale=en&theme=light&tabs=keep");
+  await expect(page.locator(".lc-window")).toBeVisible();
+  await expect(views(page).getByRole("radio", { name: "Conversation" })).toHaveAttribute("aria-checked", "true");
+  await expect(notebook(page)).toHaveCount(0);
+  // The position is untouched: the saved tab still says notebook.
+  const saved = await page.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((key) => key.startsWith("lcx-workbench:v2:"))!));
+  expect(saved).toContain('"view":"notebook"');
+  // The conversation in front has its inspector: the toggle, as on any other conversation.
+  await expect(page.getByRole("button", { name: /Activity panel/ })).toHaveCount(1);
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`plate: the Notebook view at 1440 (${theme})`, async ({ page }) => {
     // The side bar shows relative times; a fixed clock keeps the plate the same from day to day.
