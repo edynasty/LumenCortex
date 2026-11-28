@@ -13,7 +13,7 @@
 | P1 设计融合 | 读 Carbon 全部文档；26 项 + 认知方向裁决；统一设计；必要的视觉实验；Carbon 客观 Finding 核实 | DESIGN_COMPLETE、PROTOTYPE_COMPLETE（标题行、Tab、模式开关、活动指示的设计实验）、DOCUMENTATION_COMMITTED |
 | P2 模块 1 收尾 | 标题栏、模式开关、模式控制器、Tab 与拖动、活动栏、侧栏宿主、面板宿主、命令面板、设置、动效、布局持久化、Focus Pulse 基础设施 | IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED、INDEPENDENT_REVIEW_PASSED（2026-11-27 关闭，§2.1 第 6 项）；MANUAL_UAT_REQUIRED：依赖 AppKit 与真实输入的项见 [module-1-shell/ACCEPTANCE.md](module-1-shell/ACCEPTANCE.md) 的 Owner 清单 |
 | P3 Agents 工作区（模块 2） | 输入优先首页、会话、全部会话（列表 / 看板）、多 Agent、任务时间线、审批、Inspector、证据交付、通知收件箱 | 模块 2 设计 §11 的切片全部实现并通过打包应用探针——A2-1 全部会话、A2-1b 列表多选与批量操作、A2-2 首页、A2-3 收件箱与就地确认、A2-4 Inspector 主体与钉住、A2-5 交付清单、A2-6 会话页状态词汇（[模块 2 验收](module-2-agents/ACCEPTANCE.md)）；七个切片的独立审核均 PASS WITH FIXES，修复均已复核（`M2A6-V-F01` 的复核在 I3-T 审核里）。任务时间线、Hub、多 Agent 树的完整视图来自 Harness 分支，BLOCKED 于 §5 的 `OD-01` / Harness O-1、O-2 |
-| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分交付，见 §3：Agent 面板（`LC-D12`）、终端几何（`LC-D14`）、工作树系留（I3-T，独立审核 PASS WITH FIXES）；编辑器表面 BLOCKED 于 `CORE-REQ-02` |
+| P4 IDE 工作区（模块 3） | 资源管理器、编辑器、搜索、源代码管理、终端、差异、Agent Chat、工作树系留、引用总线 | 部分交付，见 §3：Agent 面板（`LC-D12`）、终端几何（`LC-D14`）、工作树系留（I3-T，独立审核 PASS WITH FIXES）、只读文件编辑器（I3-E1，本地 Core，独立审核 PASS WITH FIXES）；编辑与保存等 `CORE-REQ-02` 写入授权 |
 | P5 调试与认知（模块 4、5） | DAP、Agent 调试器、运行时事件、Context X-Ray、记忆、证据、WriteLease 协作 | 进行中，开发与验收依赖本地 Core（`LC-D15`，不可发布）：D4-1 Agent 执行调试 IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED（`m4-d1`）、独立审核 PASSED WITH FIXES（[module-4-debug/ACCEPTANCE.md](module-4-debug/ACCEPTANCE.md) §1.6）；程序调试（D4-2a–c）IMPLEMENTATION_COMPLETE、AUTOMATED_TESTS_PASS、PACKAGED_APP_VERIFIED（`m4-d2`，真实 `lldb-dap`，`AC-D-04`–`10`）、D4-2a–c 独立审核 PASSED WITH FIXES，打包验收中的修复 `M4-L12`–`L16` INDEPENDENT_REVIEW_PENDING；其余未开始 |
 | P6 全局精修（模块 6） | 视觉一致性、动效、快捷键、响应式、无障碍、性能、真实 macOS 验收 | 未开始（各模块随做随对齐） |
 
@@ -57,7 +57,8 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 | Agent 面板（`LC-D12`）：自己的会话 Tab、同一个 Core 会话、Composer、`⌘L` / `⌥⌘B`、窄窗抽屉、按项目保存 | 已实现 | `2cce87c`、`c0d01ed`；Chromium `ide-agent-panel.spec.ts`；探针 `m3-panel`（14 / 14）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) |
 | 终端几何（`LC-D14`） | 已实现 | 同上（`AC-I-27`） |
 | 编辑器工作台复用 VS Code（`LC-D13`） | 准入验证已做（打包探针，[module-3-ide/VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md)）；2026-11-28 **有条件准入**，条件 C1–C6 见 [module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4。编辑器表面的生产接入等 `CORE-REQ-02`（C1），V4 输入法为 Owner 验收（C5） | `081033e`–`1afcfe9`（探针，从 `lab/desktop-2.0-vscode-probe` cherry-pick） |
-| 文件内容的读取与编辑、WriteLease、CAS | BLOCKED：`CORE-REQ-02`，等待 Owner 在 §5 的 A / B / C 中选择 | — |
+| 文件内容的读取 | 已实现（I3-E1，`8a259ff`、`2bcff4b`、`3c3e30c`）：VS Code 文本编辑器只读显示 Core 读到的内容，经本地 Core（`CORE-REQ-02` 读取，`LC-D15`，不可发布）；独立审核 PASS WITH FIXES | [module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) §5a |
+| 文件的编辑与保存、WriteLease、CAS | 未授权：`CORE-REQ-02` 的**写入**需要 Owner 另行授权（`LC-D15`） | — |
 | 工作树系留（`INN-TETHER`，I3-T）：跟随 / 钉住 / 手动选择检出；资源管理器、搜索、源代码管理、差异与新终端按检出取数；终端不改目录、标出"≠ IDE"；按检出暂存编辑器布局 | 已实现（[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §4，`AC-I-32`–`AC-I-39`）；独立审核 PASS WITH FIXES（`I3TReview`，`I3T-IR-F01` 已复核） | `cf2cae6`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`02e1ac2`；探针 `m3-tether` 10 / 10（真实 Core、真实工作树）；[module-3-ide/ACCEPTANCE.md](module-3-ide/ACCEPTANCE.md) §5 |
 | 引用总线的引用芯片、状态栏、底部面板的多分页 | 设计完成；随 VS Code 工作台实现，不手写 | — |
 
@@ -76,7 +77,7 @@ Owner 2026-11-25 的 IDE 修正（`LC-D12`–`LC-D14`）把 IDE 的一部分提�
 
 | 事项 | 影响 | 需要谁 | 现在怎么做 |
 |---|---|---|---|
-| `CORE-REQ-02` 宿主文件读写 | IDE 打开与编辑文件、资源管理器的增删改、WriteLease 共编 | **Owner 2026-11-28 选 A**（`LC-D15`）：读取在 Core 功能分支 `feat/core-req-02-host-file-read` 实现，Desktop 在 `feat/desktop-2.0-harness` 上经本地 Core 接入；不发版、不打 Tag、不改 Core `main`。**写入仍需另行授权** | 进行中：Core 侧设计与实现，见 Core 的 `docs/reports/core-req-02-host-file-read-20261128.md` |
+| `CORE-REQ-02` 宿主文件读写 | IDE 打开与编辑文件、资源管理器的增删改、WriteLease 共编 | **Owner 2026-11-28 选 A**（`LC-D15`）：读取在 Core 功能分支 `feat/core-req-02-host-file-read` 实现，Desktop 在 `feat/desktop-2.0-harness` 上经本地 Core 接入；不发版、不打 Tag、不改 Core `main`。**写入仍需另行授权** | 读取已完成：Core `feat/core-req-02-host-file-read` `6180347`（独立审核 PASSED WITH FIXES，`CR02-IR-F01`/`F02` 已关闭，见 Core 的 `docs/reports/core-req-02-host-file-read-20261128.md`）；Desktop I3-E1 接入。写入未授权，编辑器保持只读 |
 | `OD-01` Core 发版与升级钉住版本 | P5 的大部分（WriteLease、调试、X-Ray、Hub、`VerifyDelivery`）；Harness 分支界面的发布 | Owner（本轮明确不授权发版） | 界面按真实能力显示；允许在独立环境用精确 Core 提交做兼容实验，不发版、不打 Tag、不改 Core `main` |
 | `CORE-REQ-06` 未保存缓冲区覆盖层（LSP） | 未保存缓冲区的基础 LSP 同步（2.0 目标，`RC-DEF-02`） | Core | 先交付磁盘态的跳转、引用、诊断 |
 | `LC-D13` VS Code 工作台准入 | P4 编辑器；取代原 `OD-05`（CodeMirror 6 隔离实验） | 已裁决：有条件准入（2026-11-28，[module-3-ide/DESIGN.md](module-3-ide/DESIGN.md) §2.4）；V4 中文输入法需 Owner 按 [VSCODE_PROBE.md](module-3-ide/VSCODE_PROBE.md) §5.4 验收 | 生产接入受 C1（`CORE-REQ-02`）、C2（内存不超过 +505 MiB）、C5（V4）约束 |

@@ -66,31 +66,31 @@ LumenCortex Desktop 是一个**本机优先的开发环境**：开发者和 Agen
 | # | 页面 | 工作区 / 模块 | 现状 | 原型 / 截图 | 主要阻塞 |
 |---|---|---|---|---|---|
 | 1 | Welcome | 窗口 / 模块 1 | 已实现：打开项目、最近项目（缺失目录置灰） | [screenshots](module-1-shell/screenshots/README.md) `welcome-*` | — |
-| 2 | Agents 首页（输入优先） | Agents / 模块 2 | 1.x 已有输入优先首页；2.0 改版待设计 | `agents-home-560-dark` | — |
-| 3 | 全部会话 · 列表 | Agents / 模块 2 | 未实现（侧栏列表是 1.x 的） | — | — |
-| 4 | 全部会话 · 看板 | Agents / 模块 2 | 未实现 | — | 看板只是 Core 状态的分组视图，不拖卡改状态（`RC-DEL-02`） |
-| 5 | Agent 会话 | Agents / 模块 2 | 1.x 对话页 + 2.0 Tab、历史、流光环 | `agents-thread-1440-*` | 子会话、复制会话：`CORE-REQ-09` |
-| 6 | IDE 工作区 | IDE / 模块 1 S3 → 模块 3 | 外壳已实现（活动栏、侧栏视图、编辑器组、命令中心、终端）；右侧 Agent 面板已实现（`LC-D12`）；编辑器工作台改为复用 VS Code，待 V1–V8 准入（`LC-D13`） | `ide-*`；[module-3-ide/screenshots](module-3-ide/screenshots/README.md) `ide-panel-*` | 文件编辑：`CORE-REQ-02` |
+| 2 | Agents 首页（输入优先） | Agents / 模块 2 | 已实现（A2-2）：没有会话时只有居中的输入框；有会话时输入框下两个分区，与侧栏"需要你"同源 | [module-2-agents/screenshots](module-2-agents/screenshots/README.md) | — |
+| 3 | 全部会话 · 列表 | Agents / 模块 2 | 已实现（A2-1、A2-1b）：`ListSessions` 的列表，多选与批量固定 / 归档 / 撤销 | 同上 | — |
+| 4 | 全部会话 · 看板 | Agents / 模块 2 | 已实现（A2-1）：按 Core 状态分列 | 同上 | 看板只是 Core 状态的分组视图，不拖卡改状态（`RC-DEL-02`） |
+| 5 | Agent 会话 | Agents / 模块 2 | 已实现：会话 Tab 的对话 / 变更 / 时间线三种视图（`LC-D17`），交付清单（A2-5），状态词汇（A2-6） | 同上 | 子会话、复制会话：`CORE-REQ-09`；Notebook 视图见模块 5 |
+| 6 | IDE 工作区 | IDE / 模块 1 S3 → 模块 3 | 外壳已实现（活动栏、侧栏视图、编辑器组、命令中心、终端）；右侧 Agent 面板（`LC-D12`）；工作树系留（I3-T）；VS Code 文本编辑器只读显示真实内容（I3-E1，本地 Core） | `ide-*`；[module-3-ide/screenshots](module-3-ide/screenshots/README.md) | 编辑与保存：`CORE-REQ-02` 写入未授权 |
 | 7 | 资源管理器 | IDE / S3 | 已实现：目录树（适配层 `ListDir`）、Git 状态标记、预览 / 固定、在 Finder 中显示 | `ide-explorer-*` | 新建 / 删除 / 重命名：`CORE-REQ-02` |
 | 8 | 搜索 | IDE / S3 | 已实现：Core `SearchText`（固定字符串，按文件分组） | — | 正则、大小写、Glob：`CORE-REQ-04` |
 | 9 | 源代码管理 | IDE / S3；Agents 页 1.x | 已实现：暂存 / 取消暂存 / 还原 / 提交，每次操作后重读状态 | `ide-scm-diff-*` | 分支、同步：`CORE-REQ-05` |
 | 10 | 差异评审 | IDE / S3；Agents 变更评审 1.x | 已实现：差异编辑器（Core `GitDiff`）；会话变更评审页 | `ide-scm-diff-*` | Hunk 级暂存：`CORE-REQ-05` |
 | 11 | 终端 | 两个工作区 / S3 → 模块 3 | 已实现：一个窗口一个真实 PTY，切换不重建 | `ide-explorer-terminal-*` | — |
-| 12 | 调试工作台 | IDE / 模块 4 | 未实现 | — | DAP、Agent 调试在 Core HEAD；发版 `OD-01` |
+| 12 | 调试工作台 | 时间线 / IDE / 模块 4 | 已实现（本地 Core）：Agent 执行调试在时间线的 Agent 详情（D4-1）；程序调试在 IDE 的"运行和调试"、断点槽、调试工具条、调试控制台（D4-2，真实 `lldb-dap` 打包验收） | [module-4-debug/screenshots](module-4-debug/screenshots/README.md) | 发版 `OD-01`；被调试程序的输出 `CORE-REQ-14` |
 | 13 | 设置 | 两个工作区 / S2、S2-R | 已实现：Tab / Sheet 双宿主；分组导航、搜索（注册表）、作用域标签、草稿与保存条、未保存标记；智能体与插件分页 | `settings-general-*`、`settings-search-1440-dark` | 应用外修改的冲突提示：MCP、技能的写入在 Core，接口没有摘要（`AC-G-06`） |
-| 14 | 运行时检查器 | Agents / 模块 2 | 1.x Inspector；主体协议与钉住待做（`RC-ENH-02`） | — | Hub 事件：Core HEAD |
+| 14 | 运行时检查器 | Agents / 模块 2 | 已实现：Inspector 主体与钉住（A2-4，`RC-ENH-02`）；运行时事件与 Agent Hub 在会话的时间线视图（A2-7，本地 Core） | 同模块 2 | Hub 事件：发版 `OD-01` |
 | 15 | 认知检查器 | Agents / 模块 5 | 1.x 上下文页（任务状态图）；X-Ray 未实现 | — | `GetContextGraph` 在 Core HEAD |
 
 ## 5. LC 独有能力
 
 | 能力 | 裁决 | 现状 | 下一步 |
 |---|---|---|---|
-| Focus Pulse（跨工作区注意力） | `RC-NEW-05`、`LC-D06` | 基础设施已实现：非当前模式的分段上显示"数字 + 最急项的形状"，不闪烁；来源：待审批、失败、阻塞 | 模块 2：点开的"需要你"列表与就地审批；模块 4：断点命中 |
-| 工作树系留（Active Worktree Tether） | `INN-TETHER`，[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1 | 设计完成；IDE 命令中心已常显"项目 · 检出" | 模块 3：跟随 / 钉住 / 手动，脏缓冲保护，终端目录永不改写 |
+| Focus Pulse（跨工作区注意力） | `RC-NEW-05`、`LC-D06` | 已实现：非当前模式的分段上显示"数字 + 最急项的形状"，不闪烁；收件箱与就地确认（A2-3） | 断点命中进入脉冲（模块 4 之后） |
+| 工作树系留（Active Worktree Tether） | `INN-TETHER`，[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) §3.1 | 已实现（I3-T）：跟随 / 钉住 / 手动，终端目录永不改写，按检出暂存编辑器布局 | 脏缓冲保护随编辑（写入授权后） |
 | WriteLease + CAS 共编 | `RC-NEW-01` | 设计完成 | Core 阻塞：`WriteLeases` 在 Core HEAD；宿主文件读写 `CORE-REQ-02` |
-| 证据驱动交付 | `RC-NEW-04` | 设计完成 | 模块 2 先用现有接口（交接计划、冲突、检查结果）；`VerifyDelivery` 钉住前不显示"已验证" |
+| 证据驱动交付 | `RC-NEW-04` | 交付清单已实现（A2-5）：五个条件，每行写来源，不下"已验证"结论 | `VerifyDelivery` 接入（模块 5） |
 | Context Budget X-Ray | `RC-NEW-03` | 设计完成 | Core 阻塞（`GetContextGraph`）；只显示实际 / 估算，不显示隐藏推理 |
-| 双栖调试器 | `RC-NEW-02` | 设计完成 | 模块 4；两种协议各自的状态、权限、生命周期，复用 Harness 分支适配层 |
+| 双栖调试器 | `RC-NEW-02` | 已实现（模块 4，本地 Core）：两种协议各自的状态、权限、生命周期；彼此只留入口（`LC-D18`） | 发版 `OD-01` |
 | 引用总线（`⌘L`） | `RC-NEW-06`、`LC-D12` | `⌘L` = 询问 Agent 已实现（IDE：面板 Composer；Agents：对话 Composer）；引用芯片未实现 | 随 VS Code 编辑器：有选区时附加带项目、工作树、路径、行范围、修订的引用 |
 
 ## 6. 视觉语言（摘要）
