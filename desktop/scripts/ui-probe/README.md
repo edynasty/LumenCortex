@@ -47,7 +47,7 @@ seen then (a pid can be reused); anything else is refused. The results reach the
 Processes the app started that are still alive when the run ends are stopped with the app.
 `{ action: "release" }` lets the fake model's next held answer go: a user message with
 `[hold] [call <tool> <json>]` keeps that tool call back so the Agent's run stays alive between two calls
-(see `fake-model.mjs`).
+(see `fake-model.mjs`); one still held when the run ends is dropped unanswered with the fake model.
 
 A scenario directory may hold `setup.mjs`, default export `async ({ project, project2, sh }) => value`,
 run once after the fixture projects are created and before the app starts (for example to compile a

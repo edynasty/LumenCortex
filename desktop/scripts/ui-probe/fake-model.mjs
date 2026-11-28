@@ -5,28 +5,29 @@
 // both are given), and the request after its result with the usual reply; "[call <tool> <json>]", one
 // or more, answers each request after the last user message with the next call in order (the probe's
 // way to have the Agent use a tool, e.g. debug_start), then the usual reply. "[hold]" before a call
-// keeps that answer back until `release()` (the runner's `release` host action; at most 120 s), so the
-// run stays alive between two calls. "$debug_id" and "$epoch" in a call's arguments are the `id` and
+// keeps that answer back until `release()` (the runner's `release` host action; at most 120 s; `close()`
+// drops it unanswered), so the run stays alive between two calls. "$debug_id" and "$epoch" in a call's arguments are the `id` and
 // `epoch` of the newest tool result that has them. Anything else streams three chunks at once.
 // Requests are logged, never their content.
 import http from "node:http";
 import { appendFileSync } from "node:fs";
 
 export function startFakeModel({ logFile }) {
-  // Releases not yet taken by a held answer, and the held answers waiting for one.
+  // Releases not yet taken by a held answer, and the held answers waiting for one. A held answer ends
+  // "released", "timed out" or, when the server closes, "closed" (nothing then outlives the run).
   let released = 0;
   const waiting = [];
   const hold = () => new Promise((resolve) => {
     if (released > 0) {
       released -= 1;
-      resolve(true);
+      resolve("released");
       return;
     }
     const timer = setTimeout(() => {
       waiting.splice(waiting.indexOf(take), 1);
-      resolve(false);
+      resolve("timed out");
     }, 120_000);
-    const take = () => { clearTimeout(timer); resolve(true); };
+    const take = (how) => { clearTimeout(timer); resolve(how); };
     waiting.push(take);
   });
   const server = http.createServer(async (req, res) => {
@@ -78,9 +79,10 @@ export function startFakeModel({ logFile }) {
       // SSE comments keep the client's idle timer from ending the attempt; its whole-request cap
       // (timeoutSeconds, 30 s in the probe config) still applies, so a probe releases well before.
       const ping = setInterval(() => { if (!res.destroyed) res.write(": held\n\n"); }, 5000);
-      const ok = await hold();
+      const how = await hold();
       clearInterval(ping);
-      appendFileSync(logFile, `${new Date().toISOString()} hold ${ok ? "released" : "timed out"} before ${named[2]}\n`);
+      appendFileSync(logFile, `${new Date().toISOString()} hold ${how} before ${named[2]}\n`);
+      if (how === "closed") res.destroy();
       if (res.destroyed) return;
     }
     for (const piece of pieces) {
@@ -110,11 +112,16 @@ export function startFakeModel({ logFile }) {
       const { port } = server.address();
       resolve({
         port,
-        close: () => new Promise((done) => server.close(() => done())),
+        // Held answers end unanswered with the server: their timers and connections never outlive it.
+        close: () => new Promise((done) => {
+          for (const take of waiting.splice(0)) take("closed");
+          server.close(() => done());
+          server.closeAllConnections();
+        }),
         // Lets one held answer go (now, or the next one to be held).
         release: () => {
           const take = waiting.shift();
-          if (take) take();
+          if (take) take("released");
           else released += 1;
           return Boolean(take);
         },
