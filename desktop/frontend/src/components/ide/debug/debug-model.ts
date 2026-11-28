@@ -6,7 +6,11 @@
 import type { ProgramDebugSession } from "../../../lib/program-debug-types";
 import type { Checkout } from "../../../workbench/store/types";
 
-/** Core's default number of debug sessions per conversation (internal/debugger Options.MaxSessions). */
+/**
+ * Core's default debug-session limit (internal/debugger Options.MaxSessions). Core counts every
+ * conversation's sessions in the project's engine; the view sees only the host's, so reaching it here
+ * means the limit is reached, and sessions elsewhere are Core's refusal to say (DESIGN §3.4).
+ */
 export const MAX_DEBUG_SESSIONS = 4;
 
 /**

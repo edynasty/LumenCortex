@@ -173,7 +173,7 @@ Agent 详情里一个可折叠小节"暂停点（n）"，有暂停点时默认�
 ### 3.1 调试器配置
 
 - 设置新增"调试"分页，一项开关"查找本机调试器"（本机，默认关）。打开后，**下次打开项目时** Core 探测 lldb（macOS 上经 `xcrun --find lldb-dap`）、delve、debugpy、js-debug 四个预设；只探测，不安装（Core `discover`，§0）。
-- 值存在本机（`localStorage` 的 `lcx-debug-discover`，与主题、语言同一类"本机"设置）。Go 层在打开项目时需要它：Desktop 在每次打开项目之前（`lib/bridge.ts` 的 `pickWorkspace` / `openWorkspace`）调用 `SetProgramDebugDiscovery(on)`，Go 层据此生成 `DebugOptions{discover: true}`，其余用 Core 的默认值（每个对话至多 4 个调试会话、每个至多 15 分钟）。仓库文件不参与（`docs/architecture.md` 的约束不变）。
+- 值存在本机（`localStorage` 的 `lcx-debug-discover`，与主题、语言同一类"本机"设置）。Go 层在打开项目时需要它：Desktop 在每次打开项目之前（`lib/bridge.ts` 的 `pickWorkspace` / `openWorkspace`）调用 `SetProgramDebugDiscovery(on)`，Go 层据此生成 `DebugOptions{discover: true}`，其余用 Core 的默认值（整个项目至多 4 个调试会话——上限算的是项目引擎里所有对话的会话，`internal/debugger/manager.go` `Start` 的 `len(m.sessions)`；每个至多 15 分钟）。仓库文件不参与（`docs/architecture.md` 的约束不变）。
 - `LCX_DEBUG_CONFIG` 仍优先（测试与高级用户）。此时开关不可改，写"由环境变量 LCX_DEBUG_CONFIG 配置"。
 - 生效时机是新的一类"下次打开项目时"（设置注册表的 `effect: "nextOpen"`）。当前项目打开时的配置与开关不同，分页与"运行和调试"视图都写"重新打开项目后生效"，并给"重新打开项目"按钮（走项目切换已有的确认：有运行中的 Agent 时先问）。
 - 分页列出本项目找到的调试器：名称、语言、可用（版本）/ 不可用（Core 给的原因原文）。从访达启动的应用只有系统 `PATH`（`/usr/bin:/bin:/usr/sbin:/sbin`），装在 `~/go/bin` 的 `dlv` 因此"不可用"；分页把这句写在列表下面，而不是让人去猜。
@@ -201,7 +201,7 @@ Agent 详情里一个可折叠小节"暂停点（n）"，有暂停点时默认�
 
 - 表单三行：调试器（下拉；可用的在前，不可用的标"不可用"，选中时下面写 Core 的原因）、程序（相对检出的路径，例如 `build/app`）、参数（一行，按 shell 的引号规则拆分）。按检出与调试器记住上次的程序与参数。
 - "启动"（`F5`）：`Start` → 状态 `configuring` → 发送本检出保存的断点（逐文件，记下适配器的验证结果，失败的文件不中止启动）→ 发送保存的异常过滤器 → `configure` 并等待至多 2 s 的停顿（§3.5）。
-- Core 的拒绝原文显示在表单下；已知的几种译成人话："debug target must be a workspace file" → "程序必须是这个检出里的文件"；"program debugging is disabled or not authorized" → "这个对话没有授权调试"；达到会话上限 → "这个对话已有 4 个调试会话"。
+- Core 的拒绝原文显示在表单下；已知的几种译成人话："debug target must be a workspace file" → "程序必须是这个检出里的文件"；"program debugging is disabled or not authorized" → "这个对话没有授权调试"；达到会话上限：宿主自己已有 4 个时启动不可用并写"这个对话已有 4 个调试会话"；会话分散在几个对话（或 `LCX_DEBUG_CONFIG` 的 `maxSessions` 更小）时 Desktop 只看得到宿主的会话（Core `List` 按对话过滤），启动由 Core 以 `debug operation denied` 拒绝，写"Core 拒绝了这个操作：不归你控制，或超出上限"（`D42a-IR-F10`）。
 
 ### 3.5 状态与控制
 
@@ -294,3 +294,4 @@ Agent 详情里一个可折叠小节"暂停点（n）"，有暂停点时默认�
 | 2026-11-28 | D4-1 独立审核后：单步菜单在下方放不下时在上方展开（§2.1，`D41-IR-F01`）；删除会话清除暂停点（§2.3，`D41-IR-F02`）；事件选择按运行顺序平铺（§2.3，`D41-IR-O02`） |
 | 2026-11-28 | D4-2 详细设计：程序调试的调试器设置（§3.1，`LC-D19`）、宿主对话（§3.2）、授权、启动、状态与控制、调用栈与变量、停止、断开（§3.3–§3.8）、断点、当前行、工具条与键位（§3.9–§3.11）、调试控制台与"Agent"小节（§3.12–§3.13）、状态一览与验收（§3.14–§3.15） |
 | 2026-11-28 | D4-2a 独立审核：断开的会话由 Desktop 依 `debug.session.lost` 保留（§3.8，`D42a-IR-F02`）——Core 对适配器崩溃的会话随即关闭并不再列出 |
+| 2026-11-28 | D4-2a 独立审核：调试会话上限是整个项目的，不是每个对话的（§3.1、§3.4，`D42a-IR-F10`） |
