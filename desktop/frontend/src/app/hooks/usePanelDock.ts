@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { WorkbenchMode } from "../../workbench/store/types";
 
 /** The bottom panel's views: the terminal in both workspaces, the Debug Console in the IDE only. */
@@ -12,7 +12,8 @@ export type PanelView = "terminal" | "console";
  * remembers which is in front; the Agents panel only has the terminal. Each workspace remembers whether
  * its panel is open (DESIGN_DECISIONS.md RC-KEEP-01). Showing a view moves the keyboard into it
  * (terminalFocus / consoleFocus); a workspace switch that reveals it does not. Closing returns focus to
- * where it was before the panel opened.
+ * where it was in that workspace before the panel opened: opened from the other workspace (⇧⌘Y from
+ * Agents), that is where the IDE put focus on arrival.
  */
 export function usePanelDock(mode: WorkbenchMode) {
   const [open, setOpenState] = useState<Record<WorkbenchMode, boolean>>({ agents: false, ide: false });
@@ -22,13 +23,32 @@ export function usePanelDock(mode: WorkbenchMode) {
   const [focus, setFocus] = useState<Record<PanelView, number>>({ terminal: 0, console: 0 });
   // Per workspace, like the open state: each closes its own panel back to where it opened it.
   const focusBefore = useRef<Partial<Record<WorkbenchMode, HTMLElement>>>({});
+  // A workspace whose panel was opened from the other one: its "before" is read once it is in front.
+  const arriving = useRef<WorkbenchMode | null>(null);
   const shown: PanelView = mode === "ide" ? ideView : "terminal";
+
+  const remember = (target: WorkbenchMode) => {
+    const active = document.activeElement;
+    focusBefore.current[target] = active instanceof HTMLElement && active !== document.body ? active : undefined;
+  };
+
+  // The switch has landed and useModeFocus (WorkspaceChrome, a child: its layout effect runs first)
+  // has put focus in this workspace; the panel's own focus request comes after, in a frame.
+  useLayoutEffect(() => {
+    if (arriving.current !== mode) return;
+    arriving.current = null;
+    remember(mode);
+  }, [mode]);
 
   const reveal = (target: WorkbenchMode, view: PanelView) => {
     // Only when the panel opens: a second request while it is open must not remember a spot inside it.
+    // Focus still in the other workspace is no place to return to: it is inert once this one is in front.
     if (!open[target]) {
-      const active = document.activeElement;
-      focusBefore.current[target] = active instanceof HTMLElement && active !== document.body ? active : undefined;
+      if (target === mode) remember(target);
+      else {
+        focusBefore.current[target] = undefined;
+        arriving.current = target;
+      }
     }
     if (view === "terminal") setTerminalMounted(true);
     else setConsoleMounted(true);
@@ -39,6 +59,7 @@ export function usePanelDock(mode: WorkbenchMode) {
   const close = (target: WorkbenchMode) => {
     const back = focusBefore.current[target];
     focusBefore.current[target] = undefined;
+    if (arriving.current === target) arriving.current = null;
     if (back?.isConnected) requestAnimationFrame(() => back.focus());
     setOpenState((state) => (state[target] ? { ...state, [target]: false } : state));
   };

@@ -94,4 +94,23 @@ describe("usePanelDock", () => {
     act(() => result.current.setOpen(false));
     expect(editor).toHaveFocus();
   });
+
+  // D42c-IR-F02: ⇧⌘Y from Agents opens the IDE's panel before the IDE is in front. The place to come
+  // back to is where the IDE puts focus on arrival (useModeFocus), not the Agents element left behind.
+  it("from Agents, remembers where the IDE put focus on arrival, not the Agents element", () => {
+    const composer = button("composer");
+    const editor = button("editor");
+    const inside = button("console input");
+    const { result, rerender } = dock("agents");
+    composer.focus();
+    act(() => result.current.toggleConsole());
+    // The switch lands: the IDE takes focus (useModeFocus, a child's layout effect, runs first).
+    editor.focus();
+    rerender({ mode: "ide" });
+    inside.focus();
+    act(() => result.current.toggleConsole());
+    expect(result.current.open).toBe(false);
+    expect(editor).toHaveFocus();
+  });
 });
+

@@ -293,3 +293,22 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-agents-1440-${theme}.png` });
   });
 }
+
+// D42c-IR-F02 (module-1-shell DESIGN §6.11): closing the panel gives the keyboard back to where it was
+// in that workspace. ⇧⌘Y from Agents opens the IDE's panel while focus is still in Agents, which turns
+// inert behind the IDE: closing must land in the IDE, not on the window's body.
+test("⇧⌘Y from Agents and ⇧⌘Y again: the keyboard stays in the IDE", async ({ page }) => {
+  await paused(page);
+  await page.keyboard.press("Control+Meta+1");
+  const composer = page.getByRole("textbox", { name: /Describe a coding task/ });
+  await composer.focus();
+  await page.keyboard.press("Shift+Meta+Y");
+  await expect(consoleInput(page)).toBeFocused();
+  await page.keyboard.press("Shift+Meta+Y");
+  await expect(panel(page)).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) return "body";
+    return active.closest("[inert], [hidden]") ? "hidden" : "shown";
+  })).toBe("shown");
+});
