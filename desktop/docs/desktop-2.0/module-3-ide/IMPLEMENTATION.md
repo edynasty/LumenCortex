@@ -138,3 +138,53 @@
 | 2026-11-27 17:23–17:30（UTC） | 打包应用探针 `m3-tether` 与 16 个回归场景 | 探针包 `d863c3f-dirty`（不含 `M3-L07`、`M3-L08`） | 17 个场景、198 步全部通过，见 [ACCEPTANCE.md](ACCEPTANCE.md) §4 |
 | 2026-11-28 | Vitest（全部，`M3-L07`、`M3-L08` 之后） | 同上 | 第一次 131 个文件、964 项中 963 项通过：`useSessionsPage.test.tsx`"reads Core's pages to the end…"5847 ms 超时（A2-1 的测试，渲染 503 行；记为 `M2-L13`，给出明确时限）；之后全量 964 / 964 |
 | 2026-11-28 | Playwright（全部，同上） | 同上；复用工作树里已在运行的 `vite` 开发服务器（34115 端口被一个 33 小时前启动的进程占用，不是本任务启动的，没有停止它） | 220 passed（4.2 min） |
+
+## 6. 切片 I3-E1：只读文件编辑器（`CORE-REQ-02` 读取，2026-11-28）
+
+设计见 [DESIGN.md](DESIGN.md) §2.5（`LC-D16`）；验收条目 `AC-I-40`–`AC-I-47`（[ACCEPTANCE.md](ACCEPTANCE.md) §5a）。分支 `feat/desktop-2.0-ide-editor`（起于 `feat/desktop-2.0-harness` `86ef5c3`），经 `scripts/with-local-core.sh` 用本地 Core `wt/core-req-02-host-file-read` 构建；`go.mod` 仍钉 `v0.1.4`，该分支**不可发布**（`LC-D15`）。
+
+提交：`9438a02`（`HB-08` 停止原因，见 [harness-integration/INTEGRATION.md](../harness-integration/INTEGRATION.md) §4）、`8a259ff`（本切片的代码、测试与探针场景）、`2bcff4b`（过大文件写出大小）、`3c3e30c`（`AC-I-41` 的路由测试覆盖 `readFile`）、`8e90ada`（`HB-08` 测试修订），以及本节与验收记录所在的文档提交。
+
+### 6.1 变更文件
+
+| 部分 | 文件 | 作用 |
+|---|---|---|
+| Go 适配 | `internal/backend/files.go`、`app_inspector.go` | `ReadWorkspaceFile` / `SessionReadWorkspaceFile` 及其绑定；按 Core 的哨兵分成五种原因（`not_found`、`too_large`、`not_regular`、`protected`、`worktree_missing`），其余作为错误返回；过大文件的大小取自同一检出的目录列表（`listedSize`） |
+| | `internal/backend/file_read_test.go`（新） | 文本 / BOM / CRLF / 二进制、五种原因、越出检出为错误、过大文件的大小；会话的工作树与项目检出读出各自的内容；工作树删除后为 `worktree_missing`；没有项目时 `ErrNoWorkspace` |
+| 调用面 | `components/ide/checkout-endpoint.ts`、`lib/bridge.ts`、`types.ts`、`test/fake-endpoint.ts` | 端点新增 `readFile`：项目检出走 `readWorkspaceFile`，工作树走 `sessionReadWorkspaceFile(<会话>)`；`FileRead`、`WorkspaceFile`、`FileReadProblem` |
+| 读取 | `components/ide/code/useWorkspaceFile.ts`（新） | 显示一个文件 Tab 时读取；检出的状态修订变化、窗口重获焦点、`edit.committed` 命中同一路径时再读；同一路径同一修订的答案不换状态对象（编辑器据此保留光标、滚动与选区）；最近的答案按文件缓存，有上限，错误不缓存 |
+| 编辑器 | `components/ide/code/engine.ts`（新）、`CodeView.tsx`（新）、`code.css`（新） | `monaco-vscode-api` 的服务只初始化一次：配置、主题、语言、TextMate、扩展服务（`enableWorkerExtensionHost: false`）；随包的语法与默认主题扩展；34 项编辑器颜色映射到 LC token，随 LC 主题切换；一个编辑器部件，按文件换模型并保存 / 恢复视图状态；`readOnly` 与说明原因的 `readOnlyMessage`；小地图关闭；骨架在 `--dur-fast` 之后才出现 |
+| | `components/ide/editors.tsx`、`EditorArea.tsx`、`ide.css` | 文件编辑器改用 `CodeView`；Core 的五种原因、二进制、读取失败各一句说明，失败带"重试"；编辑器头的"只读"标记；去掉旧的"文件内容尚不可用"占位与行号文字 |
+| 键位 | `app/hooks/useKeybindings.ts`、`.test.tsx` | 代码编辑器不算文本框：`⌘F`、`⌘G` 等仍归 VS Code（LC 不绑定它们），`⌥⌘←/→` 等 LC 的键在编辑器里照常生效 |
+| 构建 | `vite.config.ts`、`package.json`、`package-lock.json` | `@codingame/monaco-vscode-*` 40.1.1（`monaco-editor` 指向其 `editor-api`）；Worker 以 ES 模块输出；开发服务器预打包时改写 VS Code 包里 `new URL("./…", import.meta.url)` 的相对路径；生产构建对 TextMate 动态导入的写法做一次替换（见下"设计随实现修订"），表达式不在时构建失败 |
+| 文案 | `lib/i18n/app-copy.ts` | 中英：只读标记与原因、五种原因与二进制的说明、读取失败 |
+| 视觉夹具 | `visual/fixture-data.ts` | 夹具里 `README.md`、`runtime.go`、`logo.png` 等的读取答案（标明为夹具数据），供 Playwright 用 |
+| 端到端 | `visual-tests/workspace-modes.spec.ts` | 资源管理器打开 `README.md`：高亮、只读提示、内容不变；二进制说明；搜索结果打开到第 42 行 |
+| 探针 | `scripts/ui-probe/scenarios/m3-editor/`（新，15 步）、`m3-editor-memory/`（新，5 步） | 打包应用里经真实 Core 的端到端与 C2 内存，见 ACCEPTANCE §5a |
+
+### 6.2 设计随实现修订的地方
+
+| 原设计（DESIGN.md §2.5） | 现在 | 原因 |
+|---|---|---|
+| 注册 `lcx-checkout` 文件系统提供者 | 不注册；模型内容由读取钩子给出 | 本步 VS Code 不打开、不保存、不监视文件；提供者会成为同一文件的第二条读取路径与第二份错误分类 |
+| 小地图 | 关闭 | 1440 宽下编辑器组约 690px，小地图占去约十分之一 |
+| 过大文件"显示大小" | 大小取自目录列表 | Core 只在错误文字里给大小；适配层按设计不解析错误文字 |
+| C3：首屏字节与 `c19d7cb` 相同 | 编辑器块不进首屏 | 入口长了 8.0 KiB（包装组件、读取钩子、文案）；C3 防的是 7.3 MiB 的编辑器 |
+| 生产构建原样打包 VS Code 的 TextMate 服务 | 构建时把 `await import(x).then((n) => n.main)` 改写为 `(await import(x)).main` | 打包应用里文件没有着色：Vite 的构建把前一种写法当作对 `import(x)` 的解构，丢掉 `.then`，TextMate 分词器拿到 `undefined`；开发服务器的预打包不这样改写，所以只在打包应用里出现（原因记在 `vite.config.ts` 的 `textmateImportShape` 注释）。改写后仍是动态导入（VS Code 自己的拆分）；升级包时表达式变了会让构建失败，而不是悄悄发一个没有颜色的编辑器 |
+
+### 6.3 实际运行的检查
+
+| 日期 | 检查 | 基线 | 结果 |
+|---|---|---|---|
+| 2026-11-28 | `go build ./...`、`go vet ./...`、`go test -count=1 ./...`（`with-local-core.sh`，Core `wt/core-req-02-host-file-read`） | `7aed37e` + 本切片未提交修改（即 `9438a02`、`8a259ff` 的内容） | 通过：根包 14.8 s，`internal/backend` 48.5 s；`TestProgramDebuggerStopInTheWaitPathCanDetach` 另连跑 5 次全过 |
+| 2026-11-28 | 最终树：`go build ./...`、`go vet ./...`、`go test -count=1 ./...`（同上） | `8a259ff` + 未提交的 `listedSize` 与 HB-08 测试修订 | 通过：根包 14.3 s，`internal/backend` 51.7 s；`go.mod` / `go.sum` 无变化。此前一次全量（与 Playwright 并行）`TestProgramDebuggerStopInTheWaitPathCanDetach` 失败——`9438a02` 的 HB-08 结论不成立，原因与修订见 [harness-integration/INTEGRATION.md](../harness-integration/INTEGRATION.md) §4"HB-08" |
+| 2026-11-28 | 最终树：`tsc --noEmit` | 同上 | 通过 |
+| 2026-11-28 | 最终树：Vitest（全部） | 同上 | 142 个文件、1047 项全部通过（47 s） |
+| 2026-11-28 | 最终树：Playwright（全部；临时配置 `tmp-pw.config.ts` 用 34315 端口，因为 34115 被一个不是本任务启动的开发服务器（pid 23846）占用，没有停止它；跑完删除该配置） | 同上 | 220 passed（5.1 min） |
+| 2026-11-28 | 红 / 绿：`useWorkspaceFile.test.ts`（同一修订不换状态） | 去掉 `settle` 的同修订规则 | 1 failed / 4 passed；恢复后 5 / 5 |
+| 2026-11-28 | 红 / 绿：`checkout-endpoint.test.ts`（`readFile` 的检出路由） | 工作树一侧的 `readFile` 改成项目调用 | 2 failed / 2 passed；恢复后 4 / 4 |
+| 2026-11-28 | 红 / 绿：`TestReadWorkspaceFileReturnsTheFileOrCoresReason`（过大文件的大小） | 去掉 `listedSize` | `too large: size 0, want 4194305`；恢复后通过 |
+| 2026-11-28 | 生产构建首屏对比（一次性：`7aed37e` 的分离工作树与 HEAD 各 `vite build`，比较 `index.html` 引用的资源） | `7aed37e` / `8a259ff` | 首屏资源都是 2 个；1088.6 KiB → 1096.6 KiB；入口不引用 `@codingame`；编辑器块 7.3 MiB（gzip 1.89 MiB）只被动态导入 |
+| 2026-11-28 | 打包应用探针 `m3-editor`、回归 `m3-tether`、`m3-panel`、`smoke`；`m3-editor-memory` 与外部 RSS 采样 | 探针包 `8a259ff-dirty`（01:00Z，应用代码即 `8a259ff`） | 15 / 15、10 / 10、14 / 14、5 / 5、5 / 5；RSS 增量 +417.1 MiB（≤ +505） |
+| 2026-11-28 | 打包应用探针 `m3-editor`（过大文件的大小） | 探针包 `8a259ff-dirty`（01:08Z，另含 `listedSize`） | 15 / 15；第 11 步"大小 4.8 MB；" |
+| 2026-11-28 | Vitest `src/components/ide`、`src/app/hooks`；Go `internal/backend` 的读取测试（`listedSize` 之后） | 同上 | 通过；25 个文件、141 项；Go 3 项 |

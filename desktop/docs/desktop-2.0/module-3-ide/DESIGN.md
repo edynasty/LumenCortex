@@ -88,20 +88,20 @@ Devin 的 IDE 视图（Owner 截图；`../research/DEVIN_AX_MEASUREMENTS.md` §2
 
 `CORE-REQ-02` 的读取在 Core 功能分支实现之后（`LC-D15`），C1 对"打开"一项的前提满足；写入未授权，所以这一步只做**只读**。
 
-**结构决定（`LC-D16`）：编辑器组与 Tab 仍归 LC，VS Code 提供组内的编辑器部件。** LC 的 Store 继续决定打开了哪些编辑器、在哪个组、顺序、关闭后重开、导航历史、按检出保存的布局（§4.6）；每个文件编辑器的内容区是一个 VS Code 文本编辑器（`monaco-vscode-api` 的编辑器服务：TextMate 高亮、查找、折叠、括号匹配、粘性滚动、小地图、多光标、跳转行，颜色来自 LC token），不是手写的文本视图。差异编辑器本步不换（它已显示真实差异；VS Code 的差异编辑器需要变更前的全文，Core 没有读取 Git 对象的接口，E2 再定）。
+**结构决定（`LC-D16`）：编辑器组与 Tab 仍归 LC，VS Code 提供组内的编辑器部件。** LC 的 Store 继续决定打开了哪些编辑器、在哪个组、顺序、关闭后重开、导航历史、按检出保存的布局（§4.6）；每个文件编辑器的内容区是一个 VS Code 文本编辑器（`monaco-vscode-api` 的编辑器服务：TextMate 高亮、查找、折叠、括号匹配、粘性滚动、多光标、跳转行，颜色来自 LC token），不是手写的文本视图。小地图关闭：编辑器组在 1440 宽下约 690px，小地图占去约十分之一，而文件本身已有滚动条与粘性滚动。差异编辑器本步不换（它已显示真实差异；VS Code 的差异编辑器需要变更前的全文，Core 没有读取 Git 对象的接口，E2 再定）。
 
 为什么不在这一步挂 VS Code 的整个编辑器部件（`renderEditorPart`）：它自带编辑器组、Tab、历史与重开，并持久化在它自己的存储里；LC 已经有按检出切换的编辑器布局（I3-T）、`⌘⇧T` 重开、导航历史与命令面板的接入。同时挂两套就有两份"打开了什么"的状态和一层双向同步——一个持续的错误来源。§2.2 原把"编辑器组"列为等 VS Code 部件替换，这里修订为：**编辑器内核用 VS Code，组与 Tab 用 LC 的**；E2 若要换成 VS Code 的编辑器部件，先用原型证明检出切换时整组状态的换入换出可靠。
 
 | 项 | 规格 |
 |---|---|
 | 数据 | `ReadWorkspaceFile(path)` / `SessionReadWorkspaceFile(sessionID, path)`（Core `runtime`），经 Desktop 适配层与桥接；端点（§4.5）新增 `readFile`，项目检出与工作树各走各的调用，与 `AC-I-32` 同一规则 |
-| 文件系统提供者 | 方案 `lcx-checkout`：`lcx-checkout://<检出键的编码>/<检出内相对路径>`；能力只读（`Readonly`）；`readFile` → 端点 `readFile`，`stat` 由同一读取给出大小与修订，目录由 `listDir` 给出；`writeFile` / `delete` / `rename` / `mkdir` 一律拒绝（`NoPermissions`）；`watch` 不做（Core 没有监视） |
-| 错误 | Desktop 适配层用 Core 的哨兵分类，不匹配消息文字：`not_found`（`fs.ErrNotExist`）、`too_large`（`ErrFileTooLarge`，显示大小）、`not_regular`、`protected`（`ErrProtectedPath`）、`worktree_missing`（`*WorktreeMissingError`，交给系留的现有处理）、其余为 `error`（原文 + 重试） |
+| 模型 | 文本模型的内容就是端点读到的 `content`，由 LC 的读取钩子交给编辑器；URI 为 `lcx-checkout:/<检出内相对路径>?<检出键>`（路径保留扩展名以选语言，查询把检出分开）。**不注册文件系统提供者**（2026-11-28 实现时修订）：VS Code 在本步不打开、不保存、不监视文件——打开由 LC 的 Store 决定，新鲜度由读取钩子决定（下面"新鲜度"一行）；再挂一个提供者就是同一文件的第二条读取路径与第二份错误分类。E2 接入写入时若改用 VS Code 的文本文件服务，提供者随之加入，能力仍按 Core 的授权 |
+| 错误 | Desktop 适配层用 Core 的哨兵分类，不匹配消息文字：`not_found`（`fs.ErrNotExist`）、`too_large`（`ErrFileTooLarge`，显示大小：Core 只在错误文字里给大小，适配层改从同一检出的目录列表取该文件的 `size`，列表里已没有它时不写大小）、`not_regular`、`protected`（`ErrProtectedPath`）、`worktree_missing`（`*WorktreeMissingError`，交给系留的现有处理）、其余为 `error`（原文 + 重试） |
 | 二进制 | Core 的 `binary` 为真时不建模型，显示"二进制文件，不显示内容"与大小 |
 | 文本 | 模型内容是 Core 的 `content`（已去 BOM，行尾原样）；状态行不手写，BOM / 行尾随 VS Code 编辑器自己的显示 |
 | 只读 | 编辑器 `readOnly`，输入时出现 VS Code 自带的"不能在只读编辑器中编辑"提示；`readOnlyMessage` 写明"编辑与保存需要 Core 的宿主写入（未授权）" |
 | 新鲜度 | 激活一个文件 Tab、窗口重新获得焦点、收到这个检出里该路径的 `edit.committed` 时重新读取；**修订没变就不动模型**（光标、滚动、选区保持）；变了才替换内容并保持视图状态。Core 没有文件监视，所以不承诺"磁盘一变立即可见" |
-| 加载 | 工作台服务与编辑器只在第一次打开文件时动态加载（C3）；加载期间编辑器区显示骨架，不白屏；Agents 工作区首屏字节不变 |
+| 加载 | 工作台服务与编辑器只在第一次打开文件时动态加载（C3）；加载期间编辑器区显示骨架（延迟 `--dur-fast` 出现，快的读取不闪灰条），不白屏；Agents 工作区首屏字节不变。VS Code 的扩展服务只用来注册随包的语法与主题扩展，不启动扩展宿主（C6）；TextMate 服务在服务初始化后立即创建（它原本由工作台在 `BlockRestore` 阶段创建，单独的编辑器到不了那个阶段） |
 | 键位 | 按 C4：编辑器聚焦时文本作用域的键归 VS Code（`⌘F`、`⌘G`、`⌘D`、`⌘/`…）；`⌘L` 仍归 LC（询问 Agent）；`⌘W` / `⌘⇧T` / `⌃Tab` 归 LC 的 Tab；`⌘P`、`⇧⌘P`、`⌃⌘1/2`、`⌘B`、`⌘J` 归 LC 单一派发 |
 | 不包含 | 写入与保存、CAS / WriteLease、新建 / 重命名 / 删除、LSP 接入编辑器、差异编辑器替换、状态栏部件、扩展宿主（C6） |
 
@@ -298,3 +298,5 @@ IDE 现在只操作项目检出（`GitStatus` / `ListDir` / `SearchText` 都是�
 | 2026-11-25 | Agent 面板实现（§3）；§1 结构图与 §3.1 加"通高"：终端只在编辑器区之下（`LC-D14`）。实现与验收见 [IMPLEMENTATION.md](IMPLEMENTATION.md)、[ACCEPTANCE.md](ACCEPTANCE.md) |
 | 2026-11-28 | §2.4 VS Code 工作台准入裁决（有条件准入，C1–C6）；§4 工作树系留的实现规格（切片 I3-T），对 `DESIGN_DECISIONS.md` §3.1 的三处细化（§4.10） |
 | 2026-11-28 | §2.5 只读文件编辑器（切片 I3-E1）：编辑器组与 Tab 归 LC、VS Code 提供编辑器部件（`LC-D16`，修订 §2.2）；§5 第一行改为指向 §2.5 |
+| 2026-11-28 | §2.5 随实现修订：不注册 `lcx-checkout` 文件系统提供者，模型内容由 LC 的读取钩子给出；小地图关闭；加载一行写明扩展服务与 TextMate 服务的创建方式。理由写在对应行 |
+| 2026-11-28 | §2.5 验收后修订：过大文件的大小取自目录列表（"错误"一行）；C3 的验收写法从"首屏字节与 `c19d7cb` 相同"改为"编辑器块不进首屏"——入口因包装组件、读取钩子与文案长了 8.0 KiB，C3 要防的是 7.3 MiB 的编辑器进首屏（[ACCEPTANCE.md](ACCEPTANCE.md) `AC-I-45`） |

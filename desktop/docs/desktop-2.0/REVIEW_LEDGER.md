@@ -304,6 +304,12 @@ I3-T（`cf2cae6`、`fb9ef76`、`3cbd061`、`37087d0`、`d097c15`、`b6c7487`、`
 
 `aadf023` 的六项处理由实现负责人完成，属于对观察项的清理，不是独立审核结论；下一次模块 3 审核时一并复看。
 
+I3-E1（只读文件编辑器，`8a259ff` 及其验收提交）：**独立审核待做**。实现负责人自验的内容（红 / 绿三处、全量检查、打包应用探针）见 [module-3-ide/IMPLEMENTATION.md](module-3-ide/IMPLEMENTATION.md) §6.3；审核者结论写在本节下方。
+
 ## 旧 Harness 集成分支
 
 独立只读审计的发现记录在 [harness-integration/AUDIT.md](harness-integration/AUDIT.md)。该审计是只读的（分支不在本任务的修改授权范围内），其发现的修复随整合进行，届时在此登记。
+
+| ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
+|---|---|---|---|---|---|
+| HB-08 | P3 | HB-01 的回归测试在程序运行中分离，8 次失败 2 次；同时 `ProgramDebugControlWait` 按请求而不是按 Core 实际的清理方式报告停止原因，Core 杀掉适配器时仍报"已分离"。之后发现停在断点时分离也会失败：分离后的程序收到 SIGHUP 而结束。程序调试面板目前未挂载，界面没有用户可见影响 | 实现负责人（发现者） | `9438a02`：原因取自 Core 的清理方式（`stopReason`）。`8e90ada`：停在断点时分离，被调试程序忽略 SIGHUP（红 3 / 3、绿 10 / 10 与并行负载下 20 / 20）。SIGHUP 的来源未核实，记为 Core / 适配器依赖（工作区 `TODO.md` `DEBUG-DETACH-001`）。证据见 [harness-integration/INTEGRATION.md](harness-integration/INTEGRATION.md) §4"HB-08"、§5 | Desktop 部分已修，自验；`9438a02` 的"断点处稳定"结论已更正；**独立复核待做** |

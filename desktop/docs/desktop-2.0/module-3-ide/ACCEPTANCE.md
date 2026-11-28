@@ -73,18 +73,30 @@
 
 ## 5a. 只读文件编辑器（切片 I3-E1，DESIGN §2.5）
 
-只在 `feat/desktop-2.0-harness` 上、经本地 Core（`CORE-REQ-02` 读取提交）构建；该分支不可发布（`LC-D15`）。
+在 `feat/desktop-2.0-ide-editor`（起于 `feat/desktop-2.0-harness` `86ef5c3`）上、经本地 Core（`wt/core-req-02-host-file-read`，`CORE-REQ-02` 读取）构建；该分支不可发布（`LC-D15`）。打包应用的运行在探针包 `8a259ff-dirty` 上：01:00Z 一次的应用代码即 `8a259ff`，01:08Z 一次另含本节末"补充"的 `listedSize`；记录在 [verification/runs/](../verification/runs/README.md)。
 
-| 验收 | 条件 | 自动化 | 打包应用 |
+| 验收 | 条件 | 自动化 | 打包应用 | 备注 |
+|---|---|---|---|---|
+| AC-I-40 打开真实内容 | 从资源管理器、搜索结果、转到文件、源代码管理打开一个文件：显示 Core 读到的内容，TextMate 高亮；`L<n>` 位置滚到并高亮该行；`⌘F` 查找可用 | PASS（`workspace-modes.spec.ts`"Explorer: a click previews…"：资源管理器打开 `README.md`，`mtk*` 记号类多于 3 种；搜索结果打开 `runtime.go`，活动行号为 42） | PASS（`m3-editor/03`：资源管理器双击 `util.ts`，第一次打开 540 ms、着色 697 ms，7 种记号类；`/07`：真实 `⌘F` 进入编辑器的查找框；`/11`：真实 `⌘P` 打开 LC 的转到文件并从中打开 `big.txt`） | 从源代码管理打开没有逐一点开：它与资源管理器走同一个 `openFile` 动作 |
+| AC-I-41 走对检出 | 跟随工作树会话时读工作树里的版本，固定到项目检出时读项目检出的版本；两个检出同一路径内容不同时各显示各的 | PASS（`checkout-endpoint.test.ts`：工作树的 `readFile` 只走 `sessionReadWorkspaceFile(<会话>)`，项目检出只走 `readWorkspaceFile`；把工作树一侧改成项目调用时 2 项失败；Go `TestSessionReadWorkspaceFileReadsTheSessionsCheckout`：同一路径在工作树与项目检出读出不同内容） | 未覆盖 | 打包应用的系留场景（`m3-tether`）没有在工作树里打开文件 |
+| AC-I-42 只读 | 键入、粘贴、删除都不改变内容，出现只读提示，提示写明原因；没有保存入口 | PASS（Playwright：键入 `x` 后内容不变、提示原文"Editing and saving need Core's host write…"，可访问名带"read-only"） | PASS（`m3-editor/05–06`：真实点击编辑器、真实按 `x`；内容不变，提示"编辑与保存需要 Core 的宿主写入，尚未授权。"） | 粘贴与删除没有单独按：VS Code 的 `readOnly` 对所有编辑命令是同一道闸，三者走同一路径 `[INFERENCE]` |
+| AC-I-43 读不出来的文件 | 二进制、超过 4 MiB（写出大小）、LumenCortex 状态文件、不存在（已删除，可关闭 Tab）、非普通文件各有一句说明；其他错误显示原文与"重试" | PASS（Go `TestReadWorkspaceFileReturnsTheFileOrCoresReason`：五种原因与越出检出的错误；过大文件的大小取自 Core 的目录列表，去掉时红"size 0, want 4194305"；`useWorkspaceFile.test.ts`：删除后成为 `not_found`、失败显示原文、"重试"再读；Playwright：`logo.png` 显示"Binary file…"） | PASS（`m3-editor/10`：打包的适配层对七个路径给出 `too_large`、`binary`、`protected`、`text`（`.lumencortex/mcp.json` 不受保护，与 Core 测试一致）、`not_regular`、`not_found`、越出检出为错误；`/11`、`/12`：过大与二进制的说明） | 过大文件的大小见本节末"2026-11-28 补充" |
+| AC-I-44 新鲜度 | 磁盘上的文件被改后，重新激活 Tab 或窗口重获焦点显示新内容；修订没变时重新激活不动光标、滚动与选区 | PASS（`useWorkspaceFile.test.ts`：同一修订再读时状态对象不变（编辑器据此保留视图状态），新修订替换；把这条规则去掉时该项失败；`edit.committed` 只对同一路径再读） | PASS（`m3-editor/04–05`：探针终端改写 `util.ts`，修订 `tw4ezu3d` → `yccfmbbx`；切走再真实点回 Tab，显示新内容） | 光标与滚动的保留由状态对象不变推出，打包应用里没有逐项量 |
+| AC-I-45 首次加载 | 第一次打开文件前不加载编辑器代码；加载期间显示骨架、不白屏；之后打开文件不再等待加载 | PASS（生产构建对比：`index.html` 首屏资源 2 个，HEAD 1096.6 KiB、`7aed37e` 1088.6 KiB；入口不引用 `@codingame`、不静态导入 `engine-*`；编辑器块 `engine-*.js` 7.3 MiB（gzip 1.89 MiB）只被动态导入） | PASS（`m3-editor/02`：Agents 在前时页面里没有 `engine-*` 的 `link` / `script`，`MonacoEnvironment` 未定义；`m3-editor-memory/03`：IDE 在前、资源管理器已列出、未打开文件时 `MonacoEnvironment` 仍未定义；`m3-editor/03` 打开文件后才加载 `engine-*`） | **条件修订**：原写"首屏字节与 `c19d7cb` 相同"。入口长了 8.0 KiB（包装组件、读取钩子、文案），不可能逐字节相同；C3 要守的是 7.3 MiB 的编辑器不进首屏，这一条成立。见 DESIGN 修订记录。加载中的骨架没有截到：第一次打开 540 ms 内完成，探针在就绪后才截图 |
+| AC-I-46 键位 | 编辑器聚焦时 `⌘F`、`⌘G`、`⌘/` 归编辑器；`⌘L` 询问 Agent；`⌘W` 关闭 LC 的 Tab；`⌘P` 打开 LC 的转到文件；`⌃⌘1` 回到 Agents | PASS（`useKeybindings.test.tsx`：代码编辑器不算文本框，`⌥⌘←/→` 仍在编辑器之间切换） | PASS（真实按键：`/07` `⌘F` 进查找；`/08` `⌘L` 焦点到 Composer；`/09` `⌘W` 关掉 LC 的 `util.ts` Tab；`/10–11` `⌘P` 打开 LC 的转到文件） | `⌘G`、`⌘/`、`⌃⌘1`（从编辑器内）没有在打包应用里按；`⌘G`、`⌘/` 是 VS Code 自己的键，LC 不绑定 |
+| AC-I-47 外观与内存 | 浅 / 深两套界面颜色来自 LC token；560 / 1024 / 1440 宽不裁切；打包应用 IDE 就绪后 WebContent RSS 增量不超过 +505 MiB（C2）；没有扩展宿主 Worker（C6） | PASS（Playwright 的 IDE 用例在 1440 宽；`engine.ts` 把编辑器背景、行号、光标、选区、查找、滚动条、浮层等 34 项映射到 LC token；C6 由代码保证：`getExtensionServiceOverride({ enableWorkerExtensionHost: false })`，`getWorker` 只建编辑器与 TextMate 两种 Worker） | PASS（`/03` 深色 1440、`/14` 浅色 1440（背景 `rgb(255, 255, 255)` 即浅色 `--surface-content-solid`）、`/15` 浅色 560：编辑器头的范围标记与动作都在组内，页面里没有 `iframe`。内存见下） | 语法颜色来自 VS Code 默认主题（Dark / Light Modern），不是 LC token：LC 只有五个语法色，表达不了 TextMate 主题（`engine.ts` 注释）。1024 宽没有在打包应用里截；打包应用里没有枚举运行中的 Worker |
+
+**C2 内存（`m3-editor-memory`，探针包 `8a259ff-dirty`）。** 外部采样器每 250 ms 读一次本次新起的 WebContent 进程的 RSS（`ps`），每个状态保持 8 s，取其中位数：
+
+| 状态 | 样本 | RSS 中位数 | 相对"IDE 在前、未打开文件" |
 |---|---|---|---|
-| AC-I-40 打开真实内容 | 从资源管理器、搜索结果、转到文件、源代码管理打开一个文件：显示 Core 读到的内容，TextMate 高亮；`L<n>` 位置滚到并高亮该行；`⌘F` 查找可用 | 待执行 | 待执行 |
-| AC-I-41 走对检出 | 跟随工作树会话时读工作树里的版本，固定到项目检出时读项目检出的版本；两个检出同一路径内容不同时各显示各的 | 待执行 | 待执行 |
-| AC-I-42 只读 | 键入、粘贴、删除都不改变内容，出现只读提示，提示写明原因；没有保存入口 | 待执行 | 待执行 |
-| AC-I-43 读不出来的文件 | 二进制、超过 4 MiB（写出大小）、LumenCortex 状态文件、不存在（已删除，可关闭 Tab）、非普通文件各有一句说明；其他错误显示原文与"重试" | 待执行 | 待执行 |
-| AC-I-44 新鲜度 | 磁盘上的文件被改后，重新激活 Tab 或窗口重获焦点显示新内容；修订没变时重新激活不动光标、滚动与选区 | 待执行 | 待执行 |
-| AC-I-45 首次加载 | 第一次打开文件前不加载编辑器代码（Agents 工作区首屏字节与 `c19d7cb` 相同）；加载期间显示骨架、不白屏；之后打开文件不再等待加载 | 待执行 | 待执行 |
-| AC-I-46 键位 | 编辑器聚焦时 `⌘F`、`⌘G`、`⌘/` 归编辑器；`⌘L` 询问 Agent；`⌘W` 关闭 LC 的 Tab；`⌘P` 打开 LC 的转到文件；`⌃⌘1` 回到 Agents | 待执行 | 待执行（真实按键，§1） |
-| AC-I-47 外观与内存 | 浅 / 深两套颜色来自 LC token；560 / 1024 / 1440 宽不裁切；打包应用 IDE 就绪后 WebContent RSS 增量不超过 +505 MiB（C2）；没有扩展宿主 Worker（C6） | 待执行 | 待执行 |
+| IDE 在前、资源管理器已列出、未打开文件 | 23 | 102.6 MiB | — |
+| 打开并着色 `util.ts` | 22 | 455.9 MiB | +353.3 MiB |
+| 再打开 `README.md` | 25 | 519.4 MiB | +416.9 MiB |
+
+整次运行的峰值比基线高 +417.1 MiB，低于 C2 的 +505 MiB。原始采样（`rss.log`，时间戳 / pid / KiB）与运行前已有的 WebContent pid 一并存档：[verification/runs/2026-11-28T01-02-26Z-m3-editor-memory](../verification/runs/2026-11-28T01-02-26Z-m3-editor-memory/report.md)。只量了两个小文件；大文件与多组的内存没有量。
+
+**2026-11-28 补充：过大文件写出大小（`2bcff4b`）。** 第一次验收时 `too_large` 的说明没有大小（Core 只在错误文字里给大小，适配层按设计不解析错误文字）。现在适配层从同一检出的目录列表取该文件的大小（`listedSize`，Core 的 `DirEntry.Size`），页面写"大小 4.8 MB；超过 4 MiB 的文件…"；列表里已经没有它时不写大小。Go 测试见上；打包应用 `m3-editor/11` 断言该文字（运行 `2026-11-28T01-08-48Z-m3-editor`，15 / 15）。
 
 ## 6. 需要 Owner 在打包应用里确认的（OWNER_CHECK）
 
@@ -93,3 +105,4 @@
 3. VoiceOver：面板的会话 Tab（标题、运行中）、历史菜单（标题、状态、时间）的朗读。
 4. 观感：1440 宽下面板的密度与留白；窄窗抽屉的出现与收起（参考截图 [screenshots/](screenshots/README.md)）。
 5. 系留：在一个真实的工作树会话里切到 IDE，检出段与资源管理器写的是你预期的分支；固定 / 跟随在你的日常切换里是否打扰；终端里用拼音输入时组字与提交正常（探针没有走输入法）；VoiceOver 读检出段（"IDE 当前操作的检出：…，跟随会话：…"）。
+6. 只读编辑器：真实打开几个你常用语言的文件，看语法颜色与 LC 的深浅主题是否协调（语法色来自 VS Code 默认主题，`AC-I-47` 备注）；在编辑器里按 `⌘G`、`⌘/`、`⌃⌘1`；用拼音输入法在只读编辑器里按键，提示照常出现、没有残留的组字框。
