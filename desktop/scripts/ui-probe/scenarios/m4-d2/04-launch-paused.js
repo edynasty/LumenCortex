@@ -20,12 +20,14 @@ probe.click(start());
 const stop = await d.stopped("breakpoint", "main", "main.c:13", "launch");
 const session = (await d.debugState()).sessions.find((s) => s.state === "stopped");
 localStorage.setItem("lcx-probe-m4d2", JSON.stringify({ ...JSON.parse(localStorage.getItem("lcx-probe-m4d2")), first: session.id }));
+// A session you launched has no Agent run to hand it back to (M4-L16).
+const handBack = Boolean(d.buttonIn(probe.q(".rd-view .rd-controls"), (t) => t === "Hand Back to Agent"));
 return {
-  clicked, listed, stop, owner: d.owner(),
+  clicked, listed, stop, owner: d.owner(), handBack,
   session: { id: session.id, state: session.state, owner: session.owner, targetPid: session.targetPid, adapterPid: session.adapterPid, stopReason: session.stopReason },
   host: [{ action: "find", program: `${__PROJECT__}/build/app` }, { action: "alive", pid: session.adapterPid }],
   native: [{ action: "key", key: "f11", modifiers: ["fn"] }],
   pass: clicked.breakpoints.some((b) => b.line === 13) && listed.some((t) => t.includes("main.c:13"))
     && stop.marks.top[0] === 13 && stop.marks.shaded === 1 && stop.vars.total === "0" && stop.vars.i === "1"
-    && d.owner() === "Controlled by you" && Boolean(stop.tab?.includes("main.c")),
+    && d.owner() === "Controlled by you" && !handBack && Boolean(stop.tab?.includes("main.c")),
 };

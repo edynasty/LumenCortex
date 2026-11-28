@@ -41,6 +41,9 @@ export function DebugSessionBar({ debug, labels, onStop }: Props) {
   const live = !isGone(session);
   const paused = session.state === "stopped";
   const can = mine && live && !busy;
+  // Core lets an Agent control only the sessions its own run started (runtime/dap_tools.go): a session
+  // you launched has no run, and handed over it would have nobody to step it (M4-L16).
+  const agentRun = Boolean(session.runId);
   const run = (action: DebugCommand) => void debug.command(action);
   const deadline = live ? deadlineText(session, labels) : "";
   const exception = paused && stop?.exception ? stop.exception.description || stop.exception.message || stop.exception.id : "";
@@ -93,7 +96,7 @@ export function DebugSessionBar({ debug, labels, onStop }: Props) {
           <IconButton size="sm" className="rd-stop" label={`${labels.rdStop} (⇧F5)`} icon={<Icon name="stop" size={13} />} disabled={!can} onClick={onStop} />
           <span className="rd-controls-gap" />
           {mine ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void debug.transfer("agent")}>{labels.rdHandBack}</Button>
+            agentRun ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void debug.transfer("agent")}>{labels.rdHandBack}</Button> : null
           ) : (
             <Button size="sm" disabled={busy} onClick={() => void debug.transfer("human")}>{labels.rdTakeover}</Button>
           )}

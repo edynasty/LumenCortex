@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   inspect: vi.fn(),
   stop: vi.fn(),
   grant: vi.fn(),
+  takeover: vi.fn(),
   listeners: new Set<(event: RuntimeEvent) => void>(),
 }));
 
@@ -37,6 +38,7 @@ vi.mock("../../../lib/bridge", () => ({
     programDebugInspect: mocks.inspect,
     programDebugStop: mocks.stop,
     programDebugGrant: mocks.grant,
+    programDebugTakeover: mocks.takeover,
   },
   onRuntimeEvent: (listener: (event: RuntimeEvent) => void) => {
     mocks.listeners.add(listener);
@@ -79,7 +81,7 @@ const emit = (event: RuntimeEvent) => act(() => { mocks.listeners.forEach((liste
 beforeEach(() => {
   localStorage.clear();
   mocks.listeners.clear();
-  for (const mock of [mocks.host, mocks.state, mocks.start, mocks.breakpoints, mocks.controlWait, mocks.inspect, mocks.stop, mocks.grant]) mock.mockReset();
+  for (const mock of [mocks.host, mocks.state, mocks.start, mocks.breakpoints, mocks.controlWait, mocks.inspect, mocks.stop, mocks.grant, mocks.takeover]) mock.mockReset();
   mocks.host.mockResolvedValue(configured);
   mocks.inspect.mockResolvedValue({ threads: [], truncated: false });
   mocks.breakpoints.mockResolvedValue({ path: "", breakpoints: [], exceptionFilters: [] });
@@ -230,5 +232,24 @@ describe("Run and Debug sessions", () => {
     // A refusal Core gave for d3 anyway turns it off too.
     act(() => result.current.startedBeforeEvaluate("d3"));
     expect(runs("d3")).toBe(false);
+  });
+
+  // M4-L16. Core lets an Agent control only the debug sessions its own run started
+  // (runtime/dap_tools.go runDebugger.control: "debug session belongs to another run"). A session you
+  // launched has no run, so handing it to the Agent would leave it with nobody able to step it until
+  // you took it over again: it offers no hand-back. An Agent's session you took over does.
+  it("offers Hand Back to Agent only on a session the Agent's run started", async () => {
+    const yours = debugSession("d1", "s1", "stopped");
+    const taken = { ...debugSession("d2", "s1", "stopped"), runId: "r1", epoch: 2 };
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [yours], grant: openGrant } satisfies ProgramDebugState);
+    const { unmount } = render(element());
+    await screen.findByRole("toolbar", { name: labels.rdControls });
+    expect(screen.queryByRole("button", { name: labels.rdHandBack })).toBeNull();
+    unmount();
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [taken], grant: openGrant } satisfies ProgramDebugState);
+    mocks.takeover.mockResolvedValue({ ...taken, owner: "agent", epoch: 3 });
+    render(element());
+    await userEvent.click(await screen.findByRole("button", { name: labels.rdHandBack }));
+    expect(mocks.takeover).toHaveBeenCalledWith({ sessionId: "s1", debugId: "d2", epoch: 2 }, "agent");
   });
 });
