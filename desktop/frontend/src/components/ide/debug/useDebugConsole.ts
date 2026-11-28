@@ -30,7 +30,7 @@ export type ConsoleEntry =
   | { kind: "event"; event: ConsoleEvent; reason?: string; threadId?: number; exitCode?: number; cleanupFailed?: boolean }
   | { kind: "input"; text: string; code: boolean }
   | { kind: "value"; text: string }
-  | { kind: "refused"; why: "readOnly" | "notFound" | "notGranted" | "stale"; name?: string }
+  | { kind: "refused"; why: "readOnly" | "notFound" | "notGranted" | "startedBefore" | "stale"; name?: string }
   | { kind: "error"; text: string };
 export type ConsoleLine = ConsoleEntry & { id: number; at: string };
 export type ConsoleLogs = { order: string[]; lines: Record<string, ConsoleLine[]> };
@@ -72,12 +72,27 @@ type Input = {
   /** The debug session selected in Run and Debug: the console shows and evaluates in it. */
   session: ProgramDebugSession | undefined;
   inspection: DebugInspection;
-  /** The host's grant to evaluate with side effects ("Run code" needs it). */
+  /** Whether this session may run code ("Run code"): the host allows it and the session started after. */
   codeGranted: boolean;
+  /** Core refused code in a session while the conversation allows it: the session started before the grant. */
+  onStartedBefore: (debugId: string) => void;
   labels: AppCopy;
 };
 
-export function useDebugConsole({ host, session, inspection, codeGranted, labels }: Input) {
+/**
+ * Why Core refused code (M4-L12): the conversation's grant read now says whether it was taken back or
+ * the session kept the grant it started with (Core runtime/dap_debugger.go: a session's AllowEvaluate is
+ * fixed at start). An unreadable grant is said as the missing grant.
+ */
+async function refusalOf(host: string): Promise<"notGranted" | "startedBefore"> {
+  try {
+    return (await bridge.programDebugState(host)).grant.allowEvaluate ? "startedBefore" : "notGranted";
+  } catch {
+    return "notGranted";
+  }
+}
+
+export function useDebugConsole({ host, session, inspection, codeGranted, onStartedBefore, labels }: Input) {
   const [logs, setLogs] = useState<ConsoleLogs>(EMPTY_LOGS);
   const [codeOn, setCodeOn] = useState<Record<string, boolean>>({});
   const [evaluating, setEvaluating] = useState(false);
@@ -144,8 +159,11 @@ export function useDebugConsole({ host, session, inspection, codeGranted, labels
       setEvaluating(true);
       try {
         const result = await bridge.programDebugEvaluate({ sessionId: host, debugId, epoch: session.epoch }, frame, asked, code);
-        if (result.notGranted) add(debugId, { kind: "refused", why: "notGranted" });
-        else if (result.stale) {
+        if (result.notGranted) {
+          const why = await refusalOf(host);
+          add(debugId, { kind: "refused", why });
+          if (why === "startedBefore") onStartedBefore(debugId);
+        } else if (result.stale) {
           add(debugId, { kind: "refused", why: "stale" });
           // Only the session asked in: another one shown meanwhile has its own stop and reads it itself.
           if (shown.current.session?.id === debugId) shown.current.inspection.reload();

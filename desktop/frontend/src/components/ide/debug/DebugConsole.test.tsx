@@ -18,7 +18,8 @@ const paused: ProgramDebugSession = {
   stopReason: "breakpoint", startedAt: "", deadline: "", droppedOutput: 0,
 };
 
-function debugWith(console: Partial<ConsoleState>, allowEvaluate = false) {
+// `before`: sessions that started before the grant to evaluate with side effects (M4-L12).
+function debugWith(console: Partial<ConsoleState>, allowEvaluate = false, before: string[] = []) {
   const state: ConsoleState = {
     lines: [], blocked: "", evaluating: false, code: false, setCode: vi.fn(), history: [], clear: vi.fn(), evaluate: vi.fn(async () => undefined),
     ...console,
@@ -29,6 +30,7 @@ function debugWith(console: Partial<ConsoleState>, allowEvaluate = false) {
     program: {
       selected: paused, sessions: [paused], programs: { d1: "./demo" }, select: vi.fn(),
       state: { adapters: [], sessions: [paused], grant: { enabled: true, allowAttach: false, allowEvaluate } },
+      runsCode: (session: ProgramDebugSession) => allowEvaluate && !before.includes(session.id),
     },
     console: state,
   };
@@ -81,6 +83,16 @@ describe("the Debug Console", () => {
     const toggle = screen.getByRole("checkbox", { name: new RegExp(labels.dcRunCode) });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAccessibleDescription(labels.dcNeedsGrant);
+  });
+
+  it("\"Run code\" says a session started before the grant needs a restart (M4-L12)", () => {
+    const { unmount } = show(debugWith({}, true, ["d1"]).debug);
+    const toggle = screen.getByRole("checkbox", { name: new RegExp(labels.dcRunCode) });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(labels.dcNeedsRestart);
+    unmount();
+    show(debugWith({}, true).debug);
+    expect(screen.getByRole("checkbox", { name: new RegExp(labels.dcRunCode) })).toBeEnabled();
   });
 
   it("states that the program's output is not here, rather than showing an empty record", () => {

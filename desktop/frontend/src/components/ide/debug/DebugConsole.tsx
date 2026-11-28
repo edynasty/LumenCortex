@@ -10,6 +10,7 @@ import { fill } from "../../timeline/timeline-copy";
 import { Icon } from "../../primitives/Icon";
 import { IconButton } from "../../primitives/IconButton";
 import { reasonWord, stateWord } from "./debug-copy";
+import { isGone } from "./debug-model";
 import { EXPRESSION_MAX, type ConsoleLine } from "./useDebugConsole";
 import type { IdeDebug } from "./useIdeDebug";
 import "./debug.css";
@@ -58,6 +59,7 @@ function lineText(line: ConsoleLine, what: string, labels: AppCopy): string {
         case "readOnly": return labels.dcReadOnly;
         case "notFound": return fill(labels.dcNotFound, { name: line.name ?? "" });
         case "notGranted": return labels.dcNotGranted;
+        case "startedBefore": return labels.dcStartedBefore;
         case "stale": return labels.dcStale;
       }
   }
@@ -82,9 +84,12 @@ export function DebugConsole({ debug, title, visible, focusRequest, onClose, lab
   const atEnd = useRef(true);
   const reasonId = useId();
   const grantId = useId();
-  const codeGranted = Boolean(program.state?.grant.allowEvaluate);
-  // The grant is the host conversation's: said only once Core's answer for it is in.
-  const needsGrant = Boolean(program.state) && !codeGranted;
+  const grantAllows = Boolean(program.state?.grant.allowEvaluate);
+  const codeGranted = Boolean(session && program.runsCode(session));
+  // The grant is the host conversation's: said only once Core's answer for it is in. A session that
+  // started before it was given keeps the grant it started with (M4-L12).
+  const needsGrant = Boolean(program.state) && !grantAllows;
+  const needsRestart = Boolean(session && grantAllows && !codeGranted && !isGone(session));
 
   useLayoutEffect(() => {
     const element = list.current;
@@ -222,16 +227,16 @@ export function DebugConsole({ debug, title, visible, focusRequest, onClose, lab
           }}
           onKeyDown={onKeyDown}
         />
-        <label className={`dc-code${codeGranted && session ? "" : " is-disabled"}`} title={needsGrant ? labels.dcNotGranted : labels.dcRunCodeHint}>
+        <label className={`dc-code${codeGranted ? "" : " is-disabled"}`} title={needsGrant ? labels.dcNotGranted : needsRestart ? labels.dcStartedBefore : labels.dcRunCodeHint}>
           <input
             type="checkbox"
             checked={log.code}
-            disabled={!codeGranted || !session}
-            aria-describedby={needsGrant ? grantId : undefined}
+            disabled={!codeGranted}
+            aria-describedby={needsGrant || needsRestart ? grantId : undefined}
             onChange={(event) => log.setCode(event.target.checked)}
           />
           <span>{labels.dcRunCode}</span>
-          {needsGrant ? <span id={grantId} className="dc-grant-note">{labels.dcNeedsGrant}</span> : null}
+          {needsGrant || needsRestart ? <span id={grantId} className="dc-grant-note">{needsGrant ? labels.dcNeedsGrant : labels.dcNeedsRestart}</span> : null}
         </label>
       </div>
     </div>

@@ -65,6 +65,7 @@ export function DebugPermissions({ grant, live, busy, labels, onGrant }: Permiss
         {row("enabled", labels.rdGrantEnabled)}
         {row("allowAttach", labels.rdGrantAttach)}
         {row("allowEvaluate", labels.rdGrantEvaluate)}
+        {live > 0 ? <p className="rd-hint">{labels.rdGrantLater}</p> : null}
       </div>
       <Dialog
         open={pending !== null}

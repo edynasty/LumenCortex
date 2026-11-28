@@ -26,6 +26,7 @@ export type DebugNotice = { tone: "info" | "error"; text: string };
 export type DebugCommand = "continue" | "pause" | "step_over" | "step_into" | "step_out";
 export type LaunchRequest = { adapterId: string; program: string; args: string[] };
 const NO_SESSIONS: ProgramDebugSession[] = [];
+const NO_IDS: ReadonlySet<string> = new Set();
 
 function chooseSession(current: string, sessions: readonly ProgramDebugSession[]): string {
   if (sessions.some((session) => session.id === current)) return current;
@@ -76,6 +77,18 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
   const [lost, setLost] = useState<Record<string, ProgramDebugSession>>({});
   const lostRef = useRef<Record<string, ProgramDebugSession>>({});
   const listedRef = useRef<readonly ProgramDebugSession[]>(NO_SESSIONS);
+  // Sessions Core listed while "Allow evaluation with side effects" was off (M4-L12). Core gives a debug
+  // session the grant it starts with (runtime/dap_debugger.go startProgramDebug: opts.AllowEvaluate);
+  // turning the permission on later reaches only sessions started after, so these never run code.
+  const [beforeEvaluate, setBeforeEvaluate] = useState<ReadonlySet<string>>(NO_IDS);
+  const noteBeforeEvaluate = (ids: readonly string[]) => {
+    if (ids.length) setBeforeEvaluate((current) => (ids.every((id) => current.has(id)) ? current : new Set([...current, ...ids])));
+  };
+  // Sessions this window launched whose "configure" Core carried out (M4-L14): the adapter answered
+  // configurationDone, so the program runs. Core moves a session to "running" only on the adapter's
+  // `continued` event (internal/debugger/manager.go events), which lldb-dap does not send after
+  // configurationDone; Core keeps saying "configuring" until the first stop or exit (CORE-REQ-15).
+  const [configured, setConfigured] = useState<ReadonlySet<string>>(NO_IDS);
 
   useEffect(() => {
     generation.current++;
@@ -86,6 +99,8 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
     lostRef.current = {};
     listedRef.current = NO_SESSIONS;
     setLost({});
+    setBeforeEvaluate(NO_IDS);
+    setConfigured(NO_IDS);
   }, [scope]);
 
   useEffect(() => {
@@ -95,6 +110,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
       (next) => {
         if (disposed) return;
         listedRef.current = next.sessions ?? NO_SESSIONS;
+        if (!next.grant.allowEvaluate) noteBeforeEvaluate(listedRef.current.map((session) => session.id));
         setLoaded({ scope, state: next });
         setLoadError("");
         setSelectedId((current) => chooseSession(current, [...listedRef.current, ...Object.values(lostRef.current)]));
@@ -125,9 +141,12 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
 
   const listed = state?.sessions ?? NO_SESSIONS;
   const sessions = useMemo(() => {
+    const shown = configured.size
+      ? listed.map((session) => (session.state === "configuring" && configured.has(session.id) ? { ...session, state: "running" } : session))
+      : listed;
     const kept = Object.values(lost).filter((row) => !listed.some((session) => session.id === row.id));
-    return kept.length ? [...listed, ...kept].sort(byStart) : listed;
-  }, [listed, lost]);
+    return kept.length ? [...shown, ...kept].sort(byStart) : shown;
+  }, [listed, lost, configured]);
   const selected = sessions.find((session) => session.id === selectedId);
 
   // A change to the saved breakpoints reaches every live session this window launched, file by file.
@@ -195,7 +214,22 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
     verification: selected ? verification[selected.id] : undefined,
     programs,
     reload: () => setNonce((value) => value + 1),
-    grant: (next: ProgramDebugGrant) => act(() => bridge.programDebugGrant(host, next)),
+    /**
+     * Whether code may run in this session: the conversation allows it and the session started after
+     * that (Core keeps the grant a session started with; M4-L12).
+     */
+    runsCode: (session: ProgramDebugSession) => Boolean(state?.grant.allowEvaluate) && !beforeEvaluate.has(session.id),
+    /** Core refused code in a session the window thought could run it: it started before the grant. */
+    startedBeforeEvaluate: (debugId: string) => noteBeforeEvaluate([debugId]),
+    grant: (next: ProgramDebugGrant) => act(async () => {
+      // Turning the permission on: every session alive now keeps its old grant. Read Core's list just
+      // before, so a session the Agent started since the last read is counted too.
+      if (next.allowEvaluate && !state?.grant.allowEvaluate) {
+        const now = await bridge.programDebugState(host);
+        noteBeforeEvaluate((now.sessions ?? NO_SESSIONS).map((session) => session.id));
+      }
+      await bridge.programDebugGrant(host, next);
+    }),
     /**
      * Start, send the saved breakpoints file by file (a failing file does not stop the launch) and the
      * debugger's remembered exception filters the adapter declared, configure.
@@ -229,7 +263,9 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
           filterProblem = coreErrorText(cause, labels);
         }
       }
-      record(await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false), current);
+      const configuredAnswer = await bridge.programDebugControlWait({ ...target, action: "configure" }, ADVANCE_WAIT, false, false);
+      setConfigured((ids) => new Set([...ids, snapshot.id]));
+      record(configuredAnswer, current);
       if (filterProblem && current()) setNotice({ tone: "error", text: fill(labels.rdFiltersFailed, { reason: filterProblem }) });
     }),
     command: (action: DebugCommand) => {
@@ -260,7 +296,7 @@ export function useProgramDebug({ host, opened, root, labels }: { host: string; 
       if (!session) return Promise.resolve();
       return act(async (current) => {
         const result = await bridge.programDebugStop(control(session), terminate);
-        if (current()) setNotice({ tone: "info", text: cleanupText(result.cleanup, terminate, labels) });
+        if (current()) setNotice({ tone: "info", text: cleanupText(result.cleanup, terminate, session.adapterId, labels) });
       });
     },
   };

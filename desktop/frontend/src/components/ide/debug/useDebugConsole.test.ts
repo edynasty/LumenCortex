@@ -12,10 +12,10 @@ import type { RuntimeEvent } from "../../../types";
 import { appendLine, CONSOLE_LINES, CONSOLE_SESSIONS, eventEntry, useDebugConsole, type ConsoleLine, type ConsoleLogs } from "./useDebugConsole";
 import { useDebugInspection, type DebugInspection } from "./useDebugInspection";
 
-const mocks = vi.hoisted(() => ({ evaluate: vi.fn(), inspect: vi.fn(), listeners: [] as ((event: RuntimeEvent) => void)[] }));
+const mocks = vi.hoisted(() => ({ evaluate: vi.fn(), inspect: vi.fn(), state: vi.fn(), startedBefore: vi.fn(), listeners: [] as ((event: RuntimeEvent) => void)[] }));
 
 vi.mock("../../../lib/bridge", () => ({
-  bridge: { programDebugEvaluate: mocks.evaluate, programDebugInspect: mocks.inspect },
+  bridge: { programDebugEvaluate: mocks.evaluate, programDebugInspect: mocks.inspect, programDebugState: mocks.state },
   onRuntimeEvent: (callback: (event: RuntimeEvent) => void) => {
     mocks.listeners.push(callback);
     return () => { mocks.listeners = mocks.listeners.filter((item) => item !== callback); };
@@ -43,7 +43,7 @@ function inspection(overrides: Partial<DebugInspection["view"]> = {}) {
 // `null`: no debug session selected.
 function setup(session: ProgramDebugSession | null = paused, codeGranted = false, view = inspection()) {
   const hook = renderHook((props: { session: ProgramDebugSession | undefined; codeGranted: boolean }) =>
-    useDebugConsole({ host: "s1", session: props.session, inspection: view, codeGranted: props.codeGranted, labels }), { initialProps: { session: session ?? undefined, codeGranted } });
+    useDebugConsole({ host: "s1", session: props.session, inspection: view, codeGranted: props.codeGranted, onStartedBefore: mocks.startedBefore, labels }), { initialProps: { session: session ?? undefined, codeGranted } });
   return { ...hook, view };
 }
 
@@ -56,6 +56,8 @@ const kinds = (lines: readonly ConsoleLine[]) => lines.map((line) => (line.kind 
 beforeEach(() => {
   mocks.evaluate.mockReset();
   mocks.inspect.mockReset();
+  mocks.state.mockReset();
+  mocks.startedBefore.mockReset();
   mocks.listeners = [];
 });
 
@@ -130,10 +132,32 @@ describe("evaluating in the Debug Console", () => {
     expect(view.openFrame).toHaveBeenCalledWith(1, 9);
     expect(result.current.lines[0]).toMatchObject({ kind: "input", code: true });
 
-    // Core's own answer when the grant went away meanwhile.
+    // Core's own answer when the grant went away meanwhile: Core's grant, read again, is off.
     mocks.evaluate.mockResolvedValueOnce({ expression: "n", value: "", notGranted: true });
+    mocks.state.mockResolvedValueOnce({ adapters: [], sessions: [paused], grant: { enabled: true, allowAttach: false, allowEvaluate: false } });
     await act(() => result.current.evaluate("n"));
     expect(kinds(result.current.lines).at(-1)).toBe("refused:notGranted");
+    expect(mocks.startedBefore).not.toHaveBeenCalled();
+  });
+
+  // M4-L12, found by the packaged D4-2 run over the real lldb-dap: Core fixes a debug session's
+  // permission to evaluate with side effects when it starts. Allowing it later and running code in a
+  // session started before is refused while the conversation's grant reads on; that is said as such
+  // (stop and start again), not as a missing grant, and the window is told so "Run code" turns off.
+  it("says a session started before the grant keeps its old permissions", async () => {
+    const { result } = setup(paused, true);
+    act(() => result.current.setCode(true));
+    mocks.evaluate.mockResolvedValueOnce({ expression: "n * 2", value: "", notGranted: true });
+    mocks.state.mockResolvedValueOnce({ adapters: [], sessions: [paused], grant: { enabled: true, allowAttach: false, allowEvaluate: true } });
+    await act(() => result.current.evaluate("n * 2"));
+    expect(kinds(result.current.lines)).toEqual(["input", "refused:startedBefore"]);
+    expect(mocks.startedBefore).toHaveBeenCalledWith("d1");
+    // Core's grant unreadable: said as the missing grant, nothing reported.
+    mocks.evaluate.mockResolvedValueOnce({ expression: "n * 2", value: "", notGranted: true });
+    mocks.state.mockRejectedValueOnce(new Error("runtime closed"));
+    await act(() => result.current.evaluate("n * 2"));
+    expect(kinds(result.current.lines).at(-1)).toBe("refused:notGranted");
+    expect(mocks.startedBefore).toHaveBeenCalledTimes(1);
   });
 
   it("a stale frame is read again and said so", async () => {
@@ -174,7 +198,7 @@ describe("evaluating in the Debug Console", () => {
       });
       return renderHook(({ session }: { session: ProgramDebugSession }) => {
         const inspection = useDebugInspection("s1", session);
-        return { inspection, console: useDebugConsole({ host: "s1", session, inspection, codeGranted: true, labels }) };
+        return { inspection, console: useDebugConsole({ host: "s1", session, inspection, codeGranted: true, onStartedBefore: mocks.startedBefore, labels }) };
       }, { initialProps: { session: paused } });
     }
     function pendingAnswer() {

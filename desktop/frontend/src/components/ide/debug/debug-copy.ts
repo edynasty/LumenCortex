@@ -51,12 +51,15 @@ export function deadlineText(session: Pick<ProgramDebugSession, "deadline">, lab
 /**
  * What Core did when the session was stopped (DESIGN §3.7). Core reports "disconnect" whenever the
  * adapter answered the disconnect request, with or without terminateDebuggee
- * (internal/debugger/control.go Disconnect), so what was asked tells the two apart.
+ * (internal/debugger/control.go Disconnect), so what was asked tells the two apart. A detach says only
+ * that the debugger let go: whether the program still runs is not known here (Core reports no pid for a
+ * launched program), and one lldb started can end with it (M4-L13, `DEBUG-DETACH-001`).
  */
-export function cleanupText(cleanup: string, terminate: boolean, labels: AppCopy): string {
+export function cleanupText(cleanup: string, terminate: boolean, adapterId: string, labels: AppCopy): string {
+  const detached = adapterId === "lldb" ? labels.rdCleanupDetachedLldb : labels.rdCleanupDetached;
   switch (cleanup) {
-    case "disconnect": return terminate ? labels.rdCleanupTerminated : labels.rdCleanupDetached;
-    case "detach": return labels.rdCleanupDetached;
+    case "disconnect": return terminate ? labels.rdCleanupTerminated : detached;
+    case "detach": return detached;
     case "kill": return labels.rdCleanupKilled;
     default: return cleanup;
   }

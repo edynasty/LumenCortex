@@ -86,7 +86,11 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   const debug = useProgramDebug({ host: hostId, opened: opens, root, labels });
   const inspection = useDebugInspection(hostId, debug.selected);
   const breakpoints = useBreakpoints(root);
-  const debugConsole = useDebugConsole({ host: hostId, session: debug.selected, inspection, codeGranted: Boolean(debug.state?.grant.allowEvaluate), labels });
+  const debugConsole = useDebugConsole({
+    host: hostId, session: debug.selected, inspection, labels,
+    codeGranted: Boolean(debug.selected && debug.runsCode(debug.selected)),
+    onStartedBefore: debug.startedBeforeEvaluate,
+  });
 
   const session = debug.selected;
   const view = inspection.view;

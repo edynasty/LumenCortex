@@ -3,7 +3,7 @@
  * what a stop reports, a session Core drops after its adapter died, a host switch while an action
  * is in flight, and the project opened again. Independent review D4-2a (D42a-IR-F01–F05).
  */
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { noteProjectOpened } from "../../../lib/debug-discovery";
@@ -13,6 +13,7 @@ import { toggleBreakpoint } from "../../../lib/program-breakpoints";
 import type { RuntimeEvent, Session } from "../../../types";
 import { DebugHarness } from "../../../test/debug-harness";
 import type { Checkout } from "../../../workbench/store/types";
+import { useProgramDebug } from "./useProgramDebug";
 
 const mocks = vi.hoisted(() => ({
   host: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   controlWait: vi.fn(),
   inspect: vi.fn(),
   stop: vi.fn(),
+  grant: vi.fn(),
   listeners: new Set<(event: RuntimeEvent) => void>(),
 }));
 
@@ -34,6 +36,7 @@ vi.mock("../../../lib/bridge", () => ({
     programDebugControlWait: mocks.controlWait,
     programDebugInspect: mocks.inspect,
     programDebugStop: mocks.stop,
+    programDebugGrant: mocks.grant,
   },
   onRuntimeEvent: (listener: (event: RuntimeEvent) => void) => {
     mocks.listeners.add(listener);
@@ -76,7 +79,7 @@ const emit = (event: RuntimeEvent) => act(() => { mocks.listeners.forEach((liste
 beforeEach(() => {
   localStorage.clear();
   mocks.listeners.clear();
-  for (const mock of [mocks.host, mocks.state, mocks.start, mocks.breakpoints, mocks.controlWait, mocks.inspect, mocks.stop]) mock.mockReset();
+  for (const mock of [mocks.host, mocks.state, mocks.start, mocks.breakpoints, mocks.controlWait, mocks.inspect, mocks.stop, mocks.grant]) mock.mockReset();
   mocks.host.mockResolvedValue(configured);
   mocks.inspect.mockResolvedValue({ threads: [], truncated: false });
   mocks.breakpoints.mockResolvedValue({ path: "", breakpoints: [], exceptionFilters: [] });
@@ -84,7 +87,7 @@ beforeEach(() => {
 
 describe("Run and Debug sessions", () => {
   // D42a-IR-F01. Core answers "disconnect" for a detach too (internal/debugger/control.go Disconnect):
-  // the disconnect request carried terminateDebuggee=false and the program keeps running.
+  // the disconnect request carried terminateDebuggee=false.
   it("reports a detach as a detach, not as a terminated program", async () => {
     const paused = debugSession("d1", "s1", "stopped");
     mocks.state.mockResolvedValue({ adapters: [], sessions: [paused], grant: openGrant } satisfies ProgramDebugState);
@@ -93,7 +96,9 @@ describe("Run and Debug sessions", () => {
     await userEvent.click(await screen.findByRole("button", { name: /^Stop/ }));
     await userEvent.click(await screen.findByRole("button", { name: labels.rdStopDetach }));
     expect(mocks.stop).toHaveBeenCalledWith({ sessionId: "s1", debugId: "d1", epoch: 1 }, false);
-    expect(await screen.findByText(labels.rdCleanupDetached)).toBeInTheDocument();
+    // lldb: the notice also says the program it started may have ended (M4-L13; the packaged D4-2 run
+    // saw it end, DEBUG-DETACH-001), never that it keeps running.
+    expect(await screen.findByText(labels.rdCleanupDetachedLldb)).toBeInTheDocument();
     expect(screen.queryByText(labels.rdCleanupTerminated)).toBeNull();
   });
 
@@ -181,5 +186,49 @@ describe("Run and Debug sessions", () => {
     act(() => noteProjectOpened());
     expect(await screen.findByRole("button", { name: labels.rdGrantAllow })).toBeInTheDocument();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  // M4-L14, found by the packaged D4-2 run over the real lldb-dap: launched with no breakpoint, the
+  // program runs, but lldb-dap sends no `continued` after configurationDone and Core keeps the session
+  // "configuring" until a stop. A session whose configure Core carried out is running; one the window
+  // did not configure (an Agent's) keeps Core's word.
+  it("shows a launched session running once Core carried out its configure", async () => {
+    mocks.state.mockImplementation(async () => ({
+      adapters: [], grant: openGrant,
+      sessions: mocks.start.mock.calls.length ? [debugSession("d1", "s1", "configuring"), { ...debugSession("d2", "s1", "configuring"), owner: "agent", startedAt: "2026-11-28T05:10:00Z" }] : [],
+    }) satisfies ProgramDebugState);
+    mocks.start.mockResolvedValue(debugSession("d1", "s1", "configuring"));
+    mocks.controlWait.mockResolvedValue({ session: debugSession("d1", "s1", "configuring"), stop: { reason: "timeout" } });
+    render(element());
+    await userEvent.type(await screen.findByRole("textbox", { name: labels.rdProgram }), "build/app");
+    await userEvent.click(screen.getByRole("button", { name: labels.rdStart }));
+    expect(mocks.controlWait).toHaveBeenCalledWith(expect.objectContaining({ debugId: "d1", action: "configure" }), expect.anything(), false, false);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(labels.rdStateRunning));
+    const rows = screen.getAllByRole("option").map((row) => row.textContent);
+    expect(rows).toEqual([`build/app${labels.rdStateRunning}`, `lldb${labels.rdStateConfiguring}`]);
+  });
+
+  // M4-L12, found by the packaged D4-2 run over the real lldb-dap. Core fixes what a debug session may
+  // do when it starts (runtime/dap_debugger.go startProgramDebug). Turning "evaluation with side
+  // effects" on reaches only sessions started afterwards, including one the Agent started since the
+  // window's last read; those may run code, the earlier ones not.
+  it("lets only sessions started after the grant run code", async () => {
+    const evaluate = { ...openGrant, allowEvaluate: true };
+    const listing = (sessions: ProgramDebugSession[], grant = openGrant) => ({ adapters: [], sessions, grant }) satisfies ProgramDebugState;
+    mocks.state.mockResolvedValue(listing([debugSession("d1", "s1", "stopped")]));
+    const { result } = renderHook(() => useProgramDebug({ host: "s1", opened: 0, root: ROOT, labels }));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(1));
+    // The Agent started d2 meanwhile; Core lists it on the read just before the grant changes.
+    mocks.state.mockResolvedValueOnce(listing([debugSession("d1", "s1", "stopped"), debugSession("d2", "s1", "running")]));
+    mocks.state.mockResolvedValue(listing([debugSession("d1", "s1", "stopped"), debugSession("d2", "s1", "running"), debugSession("d3", "s1", "stopped")], evaluate));
+    mocks.grant.mockResolvedValue(undefined);
+    await act(() => result.current.grant(evaluate));
+    expect(mocks.grant).toHaveBeenCalledWith("s1", evaluate);
+    await waitFor(() => expect(result.current.sessions).toHaveLength(3));
+    const runs = (id: string) => result.current.runsCode(result.current.sessions.find((session) => session.id === id)!);
+    expect([runs("d1"), runs("d2"), runs("d3")]).toEqual([false, false, true]);
+    // A refusal Core gave for d3 anyway turns it off too.
+    act(() => result.current.startedBeforeEvaluate("d3"));
+    expect(runs("d3")).toBe(false);
   });
 });
