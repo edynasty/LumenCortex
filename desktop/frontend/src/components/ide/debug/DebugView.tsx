@@ -162,7 +162,7 @@ export function DebugView({ workspace, checkout, chatActive, sessions, visible, 
   }
 
   const adapters = config.adapters;
-  const live = debug.sessions.filter((session) => session.state !== "closed").length;
+  const live = debug.live;
   const anyLive = debug.sessions.some((session) => !isGone(session));
   const selected = debug.selected;
 

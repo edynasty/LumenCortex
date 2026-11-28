@@ -4,7 +4,7 @@
  * events, never polled. Actions go one at a time. Every advancing command waits briefly for the stop
  * Core reports (ControlAndWait); a longer wait would hold Core's per-session lock and block Pause.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../../lib/bridge";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { checkoutBreakpoints, enabledLines, useBreakpoints } from "../../../lib/program-breakpoints";
@@ -30,6 +30,8 @@ function chooseSession(current: string, sessions: readonly ProgramDebugSession[]
   if (sessions.some((session) => session.id === current)) return current;
   return (sessions.find((session) => !isGone(session)) ?? sessions[0])?.id ?? "";
 }
+
+const byStart = (a: ProgramDebugSession, b: ProgramDebugSession) => a.startedAt.localeCompare(b.startedAt);
 
 function answers(asked: number[], result: { breakpoints: { line: number; verified: boolean; message?: string }[] }): BreakpointAnswer[] {
   return asked.map((line, index) => {
@@ -58,6 +60,12 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
   // breakpoints follow the saved ones. An Agent's session keeps the Agent's.
   const sent = useRef<Record<string, Record<string, string>>>({});
   const saved = useBreakpoints(root);
+  // Sessions whose adapter died (DESIGN §3.8). Core closes and unlists such a session right after
+  // `debug.session.lost` (internal/debugger/manager.go events → stopSession), so the row the person was
+  // looking at is kept here, read-only, with Core's reason, until the host changes.
+  const [lost, setLost] = useState<Record<string, ProgramDebugSession>>({});
+  const lostRef = useRef<Record<string, ProgramDebugSession>>({});
+  const listedRef = useRef<readonly ProgramDebugSession[]>(NO_SESSIONS);
 
   useEffect(() => {
     generation.current++;
@@ -65,6 +73,9 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     setLoadError("");
     setSelectedId("");
     setNotice(null);
+    lostRef.current = {};
+    listedRef.current = NO_SESSIONS;
+    setLost({});
   }, [host]);
 
   useEffect(() => {
@@ -73,9 +84,10 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     bridge.programDebugState(host).then(
       (next) => {
         if (disposed) return;
+        listedRef.current = next.sessions ?? NO_SESSIONS;
         setState(next);
         setLoadError("");
-        setSelectedId((current) => chooseSession(current, next.sessions ?? []));
+        setSelectedId((current) => chooseSession(current, [...listedRef.current, ...Object.values(lostRef.current)]));
       },
       (cause) => { if (!disposed) setLoadError(errorMessage(cause)); },
     );
@@ -90,12 +102,22 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
       const debugId = typeof event.data?.debugId === "string" ? event.data.debugId : "";
       const exitCode = event.data?.exitCode;
       if (event.type === "debug.exited" && debugId && typeof exitCode === "number") setExits((current) => ({ ...current, [debugId]: exitCode }));
+      const last = event.type === "debug.session.lost" ? listedRef.current.find((session) => session.id === debugId) : undefined;
+      if (last) {
+        const reason = typeof event.data?.reason === "string" ? event.data.reason : "";
+        lostRef.current = { ...lostRef.current, [last.id]: { ...last, state: "lost", error: last.error || reason } };
+        setLost(lostRef.current);
+      }
       if (!timer) timer = window.setTimeout(() => { timer = 0; setNonce((value) => value + 1); }, EVENT_COALESCE_MS);
     });
     return () => { off(); window.clearTimeout(timer); };
   }, [host]);
 
-  const sessions = state?.sessions ?? NO_SESSIONS;
+  const listed = state?.sessions ?? NO_SESSIONS;
+  const sessions = useMemo(() => {
+    const kept = Object.values(lost).filter((row) => !listed.some((session) => session.id === row.id));
+    return kept.length ? [...listed, ...kept].sort(byStart) : listed;
+  }, [listed, lost]);
   const selected = sessions.find((session) => session.id === selectedId);
 
   // A change to the saved breakpoints reaches every live session this window launched, file by file.
@@ -147,6 +169,8 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
     state,
     loadError,
     sessions,
+    /** Sessions Core still holds (closed aside): they count towards its limit and end with a grant change. */
+    live: listed.filter((session) => session.state !== "closed").length,
     selected,
     select: setSelectedId,
     busy,

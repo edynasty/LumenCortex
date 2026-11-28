@@ -225,7 +225,7 @@ Agent 详情里一个可折叠小节"暂停点（n）"，有暂停点时默认�
 
 ### 3.8 断开
 
-`lost` / `cleanup_failed`：状态行写"调试会话已断开"与原因（Core 的 `error`）；保留最后一次读到的调用栈与变量，只读；不再发任何控制命令（Core 对 `cleanup_failed` 仍接受控制，Desktop 不发）。行一直留到 Core 不再列出它。
+`lost` / `cleanup_failed`：状态行写"调试会话已断开"与原因（Core 的 `error`，没有时用 `debug.session.lost` 事件的 `reason`）；保留最后一次读到的调用栈与变量，只读；不再发任何控制命令（Core 对 `cleanup_failed` 仍接受控制，Desktop 不发）。`cleanup_failed` 的行留到 Core 不再列出它；`lost` 的会话 Core 随即关闭并不再列出（`internal/debugger/manager.go` 的 `events` → `stopSession`，`TestAdapterCrashPublishesLost`），所以 Desktop 收到 `debug.session.lost` 时自己留下这一行，直到宿主变化或项目重新打开；它不计入 Core 的会话上限（`D42a-IR-F02`）。
 
 ### 3.9 断点（D4-2b）
 
@@ -293,3 +293,4 @@ Agent 详情里一个可折叠小节"暂停点（n）"，有暂停点时默认�
 | 2026-11-28 | 打包验收后：过期提示的文字按实现改正（§2.1，`M4-L03`）；验收结果见 [ACCEPTANCE.md](ACCEPTANCE.md) |
 | 2026-11-28 | D4-1 独立审核后：单步菜单在下方放不下时在上方展开（§2.1，`D41-IR-F01`）；删除会话清除暂停点（§2.3，`D41-IR-F02`）；事件选择按运行顺序平铺（§2.3，`D41-IR-O02`） |
 | 2026-11-28 | D4-2 详细设计：程序调试的调试器设置（§3.1，`LC-D19`）、宿主对话（§3.2）、授权、启动、状态与控制、调用栈与变量、停止、断开（§3.3–§3.8）、断点、当前行、工具条与键位（§3.9–§3.11）、调试控制台与"Agent"小节（§3.12–§3.13）、状态一览与验收（§3.14–§3.15） |
+| 2026-11-28 | D4-2a 独立审核：断开的会话由 Desktop 依 `debug.session.lost` 保留（§3.8，`D42a-IR-F02`）——Core 对适配器崩溃的会话随即关闭并不再列出 |

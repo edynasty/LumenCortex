@@ -107,4 +107,24 @@ describe("Run and Debug sessions", () => {
     expect(await screen.findByText(labels.rdCleanupDetached)).toBeInTheDocument();
     expect(screen.queryByText(labels.rdCleanupTerminated)).toBeNull();
   });
+
+  // D42a-IR-F02. Core closes and unlists a session as soon as its adapter dies
+  // (internal/debugger/manager.go events → stopSession; TestAdapterCrashPublishesLost): the view keeps
+  // the row from the debug.session.lost event and says why, instead of dropping it without a word.
+  it("keeps a session whose adapter died, says it disconnected and why, after Core stops listing it", async () => {
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [debugSession("d1", "s1", "running")], grant: openGrant } satisfies ProgramDebugState);
+    render(element());
+    expect(await screen.findByRole("status")).toHaveTextContent(labels.rdStateRunning);
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [], grant: openGrant } satisfies ProgramDebugState);
+    const calls = mocks.state.mock.calls.length;
+    emit({ type: "debug.session.lost", sessionId: "s1", seq: 1, at: "", data: { debugId: "d1", reason: "adapter exited unexpectedly" } });
+    emit({ type: "debug.session.stopped", sessionId: "s1", seq: 2, at: "", data: { debugId: "d1", status: "closed" } });
+    await waitFor(() => expect(mocks.state.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(labels.rdStateLost));
+    expect(screen.getByRole("status")).not.toHaveTextContent(labels.rdStateRunning);
+    expect(screen.getByRole("alert")).toHaveTextContent(`${labels.rdLost} · adapter exited unexpectedly`);
+    expect(screen.queryByRole("toolbar", { name: labels.rdControls })).toBeNull();
+    // Core no longer counts it: it does not stand in for a live session.
+    expect(screen.getByRole("button", { name: labels.rdStart })).toBeInTheDocument();
+  });
 });
