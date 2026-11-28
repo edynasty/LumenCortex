@@ -152,6 +152,10 @@ describe("hubState", () => {
       expect(new Set(words).size).toBe(states.length);
       expect(words.every((word) => word && !states.includes(word))).toBe(true);
     }
+    // Core's state for a paused run whose process ended (runtime HubStateInterruptedStop): the table's "Paused".
+    for (const locale of [copy.en, copy["zh-CN"]]) {
+      expect(hubState("interrupted(paused)", locale)).toMatchObject({ word: locale.tlHubPaused, icon: "paused" });
+    }
     expect(hubState("running", labels).icon).toBe("ring");
     expect(hubState("something_new", labels).word).toBe("something_new");
   });

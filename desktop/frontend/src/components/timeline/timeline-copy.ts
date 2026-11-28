@@ -181,7 +181,9 @@ export function hubState(state: string, labels: AppCopy): { word: string; icon: 
   switch (state) {
     case "running": return { word: labels.tlHubRunning, icon: "ring", tone: "is-running" };
     case "pause_requested": return { word: labels.tlHubPausing, icon: "paused", tone: "is-idle" };
-    case "paused": return { word: labels.tlHubPaused, icon: "paused", tone: "is-idle" };
+    // "interrupted(paused)": the run was paused when its process ended (Core HubStateInterruptedStop).
+    case "paused":
+    case "interrupted(paused)": return { word: labels.tlHubPaused, icon: "paused", tone: "is-idle" };
     case "cancelling": return { word: labels.tlHubCancelling, icon: "stop", tone: "is-idle" };
     case "waiting_gate": return { word: labels.tlHubGate, icon: "gate", tone: "is-gate" };
     case "completed": return { word: labels.tlHubCompleted, icon: "done", tone: "is-ended" };
