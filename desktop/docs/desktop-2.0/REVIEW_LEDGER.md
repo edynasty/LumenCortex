@@ -272,6 +272,26 @@ A2-1b（`c322b10`、`4c66425`、`cd6c6b1`（`M2A1-IR-O05`）、`816febe`、`cb75
 | M2A1b-IR-O09 | P3 | `m1-s4/11` 的 `.then(() => true, () => false)` 被认为会把脚本错误也当成"没关" | — | **不成立**：`probe.wait` 吞掉谓词里的异常、只以超时拒绝（`scripts/ui-probe/prelude.js` 第 28–30 行）；页面重载时整段步骤脚本失去应答，运行器报"no answer from the app"，不会走到这个分支。不改 | 已处理（不成立） |
 | M2A1b-IR-O10 | — | `cb753da` 的诊断监听器只读不改，记录由步骤 10 重置 | — | 不影响行为 | 观察 |
 
+#### A2-7（2026-11-28）
+
+A2-7（`b97aebc`、`5389396`、`4f4ebe8`（`M2-L14`）、`224cd1e`（`M2-L15`–`L17`）、`27c5163`、`9baa42c`）：**PASSED WITH FIXES**，审核者 `M2A7Review`（运行模型 `local-anthropic/combo/claude-opus-5-5`，未参与 A2-7 实现），报告 [reviews/m2-a7/REVIEW.md](reviews/m2-a7/REVIEW.md)；审核分支 `review/desktop-2.0-a2-7`（起于 `9baa42c`，工作树 `wt/desktop-2.0-review-a2-7`）。修复尚未摘入实现分支；状态待实现负责人复核后填写。
+
+| ID | 严重度 | 问题 | 负责人 | 修复（审核分支） | 状态 |
+|---|---|---|---|---|---|
+| M2A7-IR-F01 | P2 | Core 把子 Agent 的每个事件（含输出片段）以 `subagent.event` 实时转发给父会话且不存储；时间线把每条列成一行，重开后消失，并把根会话存下的事件挤出 500 条窗口 | `M2A7Review` | `de49596`（`isTimelineEvent`：读页、实时并入、成行三处排除 `subagent.event`；DESIGN §14.6） | FIXED（红：`['run.started', 'subagent.event']`、`['relay', 'e1']`；绿） |
+| M2A7-IR-F02 | P2 | 实时开关关掉后换 Agent / 搜索 / 刷新，新读取不显示，列表写"没有事件" | `M2A7Review` | `dc64ba2`（历史读完时显示当前窗口，之后才冻结；DESIGN §14.3） | FIXED（红：`expected [] to deeply equal ['e7']`；绿） |
+| M2A7-IR-F03 | P3 | Core 的 `interrupted(paused)` 写成原始字符串与空闲图标，DESIGN §14.8 为"已暂停" | `M2A7Review` | `5caba89` | FIXED（红 / 绿，中英） |
+| M2A7-IR-F04 | P3 | 无游标事件按时间字符串 `localeCompare` 排序，Core 去掉小数尾零后 `.1` 排在 `.12` 之后 | `M2A7Review` | `1b866ee`（按毫秒 + 纳秒比较） | FIXED（红 / 绿） |
+| M2A7-IR-F05 | P3 | 中断运行的组头色调 `warn` 没有 CSS 规则，"中断"不是警示色 | `M2A7Review` | `6199b5b` | FIXED（红 / 绿） |
+| M2A7-IR-F06 | P3 | AC-A-18 的"标明有界"记为 PASS，但界面对 `bounded_transcript` 不写任何话 | `M2A7Review` | `38f3b89`（`tlContentBounded` 中英）；ACCEPTANCE §10 的 AC-A-18 行随报告提交改写 | FIXED（红 / 绿；打包应用 `2026-11-28T03-51-44Z-m2-a7` 快照可见） |
+| M2A7-IR-F07 | P3 | 折叠区的展开标记是 CSS 文本字形 `"›"`，不是 Lucide 图标 | `M2A7Review` | `7b23937`（`expand` 图标，展开时旋转） | FIXED（红 / 绿） |
+| M2A7-IR-F08 | P3 | DESIGN §14.3 写工具条 36px，实现与"变更"视图同为 44px | `M2A7Review` | 随报告提交（DESIGN §14.3 与修订记录） | FIXED（文档） |
+| M2A7-IR-O01 | — | 文档里的测试数、迁移的测试名、归档运行的结果与提交逐项核对成立 | — | — | 观察 |
+| M2A7-IR-O02 | P3 | `m2-a7` 的快照是 WebKit 网页快照，窗口截图失败、`document.hasFocus()` 为假（本审核重跑相同） | — | runs README 已说明 | 观察 |
+| M2A7-IR-O03 | — | 第一次归档的组头"11:04:46已结束"是 `M2-L14` 的证据，修复后的归档有分隔 | — | — | 观察 |
+| M2A7-IR-O04 | — | 本切片没有改 Go；Go build / vet / test 在本地 Core 上通过 | — | — | 观察 |
+| M2A7-IR-O05 | P3 | VoiceOver 读出为 OWNER_CHECK，审核未核对 | Owner | — | 观察 |
+
 ## 模块 3
 
 ### 实现期间由实现负责人审阅发现并修复的问题（非独立审核）
