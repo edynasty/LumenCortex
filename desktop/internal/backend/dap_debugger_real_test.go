@@ -340,11 +340,12 @@ func TestProgramDebuggerEvaluateWithoutGrant(t *testing.T) {
 // observable difference is the debuggee's life: a program stopped at a breakpoint and then detached
 // runs on and writes its marker file, where a terminated one never does.
 //
-// The stop is sent at the breakpoint, not while the program runs (HB-08): lldb-dap must first
-// interrupt a running program to detach it, and in 2 of 8 runs the program then ended anyway, once
-// after a disconnect Core counted as answered and once after the adapter missed Core's 2 s
-// disconnect deadline and was killed. The choice this test pins is Desktop's; that race is the
-// adapter's and Core's.
+// The stop is sent at the breakpoint (HB-08): lldb-dap must first interrupt a running program to
+// detach it. The debuggee ignores SIGHUP (HB-08): some detached debuggees ended anyway, and one that
+// caught the signal recorded 1, SIGHUP; with it ignored none did. Where the SIGHUP comes from is not
+// verified (presumably the adapter's terminal hanging up as it exits) and is recorded as a Core /
+// adapter dependency. This test pins only Desktop's choice, the terminateDebuggee flag the wait path
+// passes, and a terminated program still fails it with SIGHUP ignored.
 func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler for the debuggee")
@@ -369,7 +370,7 @@ func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
 	}
 	workspace := r.WorkspacePath()
 	source := filepath.Join(workspace, "alive.c")
-	if err = os.WriteFile(source, []byte("#include <unistd.h>\n#include <stdio.h>\nint main(void) {\n  int x = 1;\n  sleep(3);\n  FILE *f = fopen(\"alive.txt\", \"w\");\n  fputs(\"alive\\n\", f);\n  fclose(f);\n  return x - 1;\n}\n"), 0o600); err != nil {
+	if err = os.WriteFile(source, []byte("#include <unistd.h>\n#include <stdio.h>\n#include <signal.h>\nint main(void) { signal(SIGHUP, SIG_IGN); int x = 1;\n  sleep(3);\n  FILE *f = fopen(\"alive.txt\", \"w\");\n  fputs(\"alive\\n\", f);\n  fclose(f);\n  return x - 1;\n}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	build := exec.CommandContext(ctx, "cc", "-g", "-O0", "alive.c", "-o", "alive")
@@ -377,6 +378,18 @@ func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v %s", err, out)
 	}
+	detached, took := detachAtBreakpoint(t, r, sessionID, workspace, source)
+	if !waitForFile(filepath.Join(workspace, "alive.txt"), 20*time.Second) {
+		t.Fatalf("the detached debuggee never wrote its marker: the stop through the wait path terminated it (stop=%+v, took %s)", detached.Stop, took)
+	}
+	t.Logf("DETACHED: stop=%+v, took %s", detached.Stop, took)
+}
+
+// detachAtBreakpoint starts the debuggee, lets it stop at the breakpoint before its sleep, then stops
+// the session through the control-and-wait path without terminating the program.
+func detachAtBreakpoint(t *testing.T, r *Runtime, sessionID, workspace, source string) (ProgramDebugStop, time.Duration) {
+	t.Helper()
+	ctx := context.Background()
 	snapshot, err := r.ProgramDebugStart(ctx, ProgramDebugStart{SessionID: sessionID, AdapterID: "lldb", Program: filepath.Join(workspace, "alive")})
 	if err != nil {
 		t.Fatal(err)
@@ -392,28 +405,31 @@ func TestProgramDebuggerStopInTheWaitPathCanDetach(t *testing.T) {
 	if configured.Stop.Reason != "breakpoint" {
 		t.Fatalf("configure stop = %+v", configured.Stop)
 	}
-	// Stop the session where it is, at the breakpoint, without terminating the program.
 	asked := time.Now()
 	detached, err := r.ProgramDebugControlWait(ctx, ProgramDebugControl{SessionID: sessionID, DebugID: configured.Session.ID, Epoch: configured.Session.Epoch, Action: "stop"}, ProgramDebugWait{Timeout: 20 * time.Second}, false)
+	took := time.Since(asked).Round(time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if detached.Stop.Reason != "detached" {
-		t.Fatalf("a detaching stop reported %q after %s", detached.Stop.Reason, time.Since(asked).Round(time.Millisecond))
+		t.Fatalf("a detaching stop reported %q after %s", detached.Stop.Reason, took)
 	}
 	if detached.Session.State != "closed" {
 		t.Fatalf("stop left the session %q", detached.Session.State)
 	}
-	marker := filepath.Join(workspace, "alive.txt")
-	deadline := time.Now().Add(20 * time.Second)
+	return detached, took
+}
+
+// waitForFile reports whether path exists within d.
+func waitForFile(path string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
 	for {
-		if _, err := os.Stat(marker); err == nil {
-			break
+		if _, err := os.Stat(path); err == nil {
+			return true
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the detached debuggee never wrote its marker: the stop through the wait path terminated it (stop=%+v)", detached.Stop)
+			return false
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Logf("DETACHED: stop=%+v", detached.Stop)
 }
