@@ -1,0 +1,110 @@
+/*
+ * Run and Debug's debug sessions over their lifetime (module-4-debug DESIGN §3.2, §3.7, §3.8):
+ * what a stop reports, a session Core drops after its adapter died, a host switch while an action
+ * is in flight, and the project opened again. Independent review D4-2a (D42a-IR-F01–F05).
+ */
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { noteProjectOpened } from "../../../lib/debug-discovery";
+import { copy } from "../../../lib/i18n/app-copy";
+import type { ProgramDebugHost, ProgramDebugSession, ProgramDebugState } from "../../../lib/program-debug-types";
+import { toggleBreakpoint } from "../../../lib/program-breakpoints";
+import type { RuntimeEvent, Session } from "../../../types";
+import { PROJECT_CHECKOUT, type Checkout } from "../../../workbench/store/types";
+import { DebugView } from "./DebugView";
+
+const mocks = vi.hoisted(() => ({
+  host: vi.fn(),
+  state: vi.fn(),
+  start: vi.fn(),
+  breakpoints: vi.fn(),
+  controlWait: vi.fn(),
+  inspect: vi.fn(),
+  stop: vi.fn(),
+  listeners: new Set<(event: RuntimeEvent) => void>(),
+}));
+
+vi.mock("../../../lib/bridge", () => ({
+  bridge: {
+    programDebugHost: mocks.host,
+    programDebugState: mocks.state,
+    programDebugStart: mocks.start,
+    programDebugBreakpoints: mocks.breakpoints,
+    programDebugControlWait: mocks.controlWait,
+    programDebugInspect: mocks.inspect,
+    programDebugStop: mocks.stop,
+  },
+  onRuntimeEvent: (listener: (event: RuntimeEvent) => void) => {
+    mocks.listeners.add(listener);
+    return () => mocks.listeners.delete(listener);
+  },
+}));
+
+const labels = copy.en;
+const ROOT = "/repo";
+const configured: ProgramDebugHost = {
+  environment: false, discover: true, source: "setting",
+  adapters: [{ id: "lldb", language: "c", available: true, version: "lldb-dap 19" }],
+};
+const openGrant = { enabled: true, allowAttach: false, allowEvaluate: false };
+const closedGrant = { enabled: false, allowAttach: false, allowEvaluate: false };
+
+function conversation(id: string): Session {
+  return { id, createdAt: "", updatedAt: "", status: "idle", goal: id };
+}
+
+function debugSession(id: string, sessionId: string, state: string): ProgramDebugSession {
+  return {
+    id, sessionId, adapterId: "lldb", state, owner: "human", epoch: 1, threadId: 1, stopEpoch: 1,
+    stopReason: state === "stopped" ? "breakpoint" : undefined, startedAt: "2026-11-28T05:20:00Z", deadline: "", droppedOutput: 0,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function element(props: { chatActive?: string; checkout?: Checkout } = {}) {
+  return (
+    <DebugView
+      workspace={ROOT}
+      checkout={props.checkout ?? PROJECT_CHECKOUT}
+      chatActive={props.chatActive ?? "s1"}
+      sessions={[conversation("s1"), conversation("s2")]}
+      visible
+      links={{ onOpenConversation: vi.fn(), onOpenSettings: vi.fn(), onReopenProject: vi.fn(), onCreateConversation: vi.fn(async () => "new") }}
+      labels={labels}
+      onOpenFile={() => {}}
+    />
+  );
+}
+
+const emit = (event: RuntimeEvent) => act(() => { mocks.listeners.forEach((listener) => listener(event)); });
+
+beforeEach(() => {
+  localStorage.clear();
+  mocks.listeners.clear();
+  for (const mock of [mocks.host, mocks.state, mocks.start, mocks.breakpoints, mocks.controlWait, mocks.inspect, mocks.stop]) mock.mockReset();
+  mocks.host.mockResolvedValue(configured);
+  mocks.inspect.mockResolvedValue({ threads: [], truncated: false });
+  mocks.breakpoints.mockResolvedValue({ path: "", breakpoints: [], exceptionFilters: [] });
+});
+
+describe("Run and Debug sessions", () => {
+  // D42a-IR-F01. Core answers "disconnect" for a detach too (internal/debugger/control.go Disconnect):
+  // the disconnect request carried terminateDebuggee=false and the program keeps running.
+  it("reports a detach as a detach, not as a terminated program", async () => {
+    const paused = debugSession("d1", "s1", "stopped");
+    mocks.state.mockResolvedValue({ adapters: [], sessions: [paused], grant: openGrant } satisfies ProgramDebugState);
+    mocks.stop.mockResolvedValue({ session: { ...paused, state: "closed" }, cleanup: "disconnect" });
+    render(element());
+    await userEvent.click(await screen.findByRole("button", { name: /^Stop/ }));
+    await userEvent.click(await screen.findByRole("button", { name: labels.rdStopDetach }));
+    expect(mocks.stop).toHaveBeenCalledWith({ sessionId: "s1", debugId: "d1", epoch: 1 }, false);
+    expect(await screen.findByText(labels.rdCleanupDetached)).toBeInTheDocument();
+    expect(screen.queryByText(labels.rdCleanupTerminated)).toBeNull();
+  });
+});

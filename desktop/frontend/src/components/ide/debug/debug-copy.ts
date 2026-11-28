@@ -48,10 +48,14 @@ export function deadlineText(session: Pick<ProgramDebugSession, "deadline">, lab
   return fill(labels.rdDeadline, { time: `${pad(at.getHours())}:${pad(at.getMinutes())}` });
 }
 
-/** What Core did when the session was stopped (DESIGN §3.7). */
-export function cleanupText(cleanup: string, labels: AppCopy): string {
+/**
+ * What Core did when the session was stopped (DESIGN §3.7). Core reports "disconnect" whenever the
+ * adapter answered the disconnect request, with or without terminateDebuggee
+ * (internal/debugger/control.go Disconnect), so what was asked tells the two apart.
+ */
+export function cleanupText(cleanup: string, terminate: boolean, labels: AppCopy): string {
   switch (cleanup) {
-    case "disconnect": return labels.rdCleanupTerminated;
+    case "disconnect": return terminate ? labels.rdCleanupTerminated : labels.rdCleanupDetached;
     case "detach": return labels.rdCleanupDetached;
     case "kill": return labels.rdCleanupKilled;
     default: return cleanup;

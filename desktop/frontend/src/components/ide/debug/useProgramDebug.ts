@@ -198,7 +198,7 @@ export function useProgramDebug({ host, root, labels }: { host: string; root: st
       if (!session) return Promise.resolve();
       return act(async () => {
         const result = await bridge.programDebugStop(control(session), terminate);
-        setNotice({ tone: "info", text: cleanupText(result.cleanup, labels) });
+        setNotice({ tone: "info", text: cleanupText(result.cleanup, terminate, labels) });
       });
     },
   };
