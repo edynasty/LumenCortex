@@ -86,6 +86,7 @@ for (const theme of ["light", "dark"] as const) {
     expect(cut).toEqual([]);
     // The stop opened its file (D4-2b): the plate waits for the paused line, not the editor's loading state.
     await expect(page.locator(".ide-editor-area .code-view-host .lc-frame-line.is-top")).toHaveCount(1);
+    await settled(page);
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2a-paused-1024-${theme}.png` });
   });
 }
@@ -95,11 +96,26 @@ const code = (page: Page) => page.locator(".ide-editor-area .code-view-host");
 const lineNumber = (page: Page, line: number) => code(page).locator(".line-numbers", { hasText: new RegExp(`^${line}$`) });
 const breakpoints = (page: Page) => view(page).locator(".rd-section").filter({ has: page.getByRole("button", { name: /^Breakpoints/ }) });
 
+/**
+ * A plate waits for the editor to settle. VS Code tokenizes in a worker, so a file's first paint is
+ * one colour (the default token, mtk1) for a frame or two before its tokens arrive; and revealing the
+ * paused line scrolls, which shows the scrollbar for a moment before it fades out over 800 ms.
+ */
+async function settled(page: Page) {
+  await expect(code(page).locator(".view-line span span:not(.mtk1)").first()).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(() => code(page).locator(".scrollbar").evaluateAll((bars) => Math.max(0, ...bars.map((bar) => Number(getComputedStyle(bar).opacity)))))
+    .toBe(0);
+}
+
 async function paused(page: Page, query = "", width = 1440) {
   await open(page, `&debug=paused${query}`, width);
   await page.keyboard.press("Shift+Meta+D");
   await page.locator(".agent-panel").getByText("Provider settings refactor").click();
-  await expect(code(page).locator(".lc-frame.is-top")).toHaveCount(1);
+  // The first editor starts VS Code's services and workers; under a loaded machine that takes longer
+  // than the default wait (as in workspace-modes.spec.ts).
+  await expect(code(page).locator(".lc-frame.is-top")).toHaveCount(1, { timeout: 20_000 });
 }
 
 /** Clicks the glyph margin, left of the line numbers, on a line. */
@@ -189,7 +205,7 @@ for (const theme of ["light", "dark"] as const) {
     await paused(page, `&theme=${theme}`);
     await clickGutter(page, 38);
     await expect(breakpoints(page).locator(".rd-bp")).toHaveCount(1);
-    await page.mouse.move(0, 0);
+    await settled(page);
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2b-paused-editor-1440-${theme}.png` });
   });
 }
@@ -263,7 +279,7 @@ for (const [width, theme] of [[1440, "light"], [1440, "dark"], [560, "dark"]] as
     // Nothing in the panel scrolls sideways.
     const overflow = await panel(page).locator(".dc-pane").evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
-    await page.mouse.move(0, 0);
+    await settled(page);
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-console-${width}-${theme}.png` });
   });
 }
@@ -296,7 +312,7 @@ for (const theme of ["light", "dark"] as const) {
     // Variables and Call Stack fold so the Agents part is in view under Breakpoints.
     for (const name of [/^Variables/, /^Call Stack/]) await view(page).getByRole("button", { name }).click();
     await expect(view(page).getByRole("button", { name: /^reviewer/ })).toBeVisible();
-    await page.mouse.move(0, 0);
+    await settled(page);
     await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-agents-1440-${theme}.png` });
   });
 }
