@@ -150,6 +150,15 @@ export function setPauseNext(sessionId: string, pauseNext: boolean) {
   update(sessionId, (plan) => ({ ...plan, pauseNext }));
 }
 
+/** A deleted session's plan goes with it (DESIGN §2.3). */
+export function forgetPausePlans(sessionIds: string[]) {
+  const all = stored();
+  if (!sessionIds.some((id) => id in all)) return;
+  const next = { ...all };
+  for (const id of sessionIds) delete next[id];
+  write(next);
+}
+
 export function newPausePointId(): string {
   return `pp-${crypto.randomUUID()}`;
 }

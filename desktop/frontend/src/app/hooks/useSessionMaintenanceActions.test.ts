@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { pausePlan, setPauseNext, setPausePoints } from "../../lib/agent-pause-points";
 import { useSessionMaintenanceActions } from "./useSessionMaintenanceActions";
 
 const mocks = vi.hoisted(() => ({
@@ -65,6 +66,7 @@ function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions
 describe("useSessionMaintenanceActions", () => {
   beforeEach(() => {
     for (const fn of Object.values(mocks)) fn.mockReset();
+    localStorage.removeItem("lcx-agent-debug");
     mocks.state.mockResolvedValue({
       workspace: "/repo",
       sessions: [session],
@@ -100,6 +102,22 @@ describe("useSessionMaintenanceActions", () => {
     expect(spies.closeSessionTabs).toHaveBeenCalledWith(["parent-1", "session-1"], "deleted");
     expect(spies.resetSessionRuntime).toHaveBeenCalled();
     expect(spies.setWorkspaceState).toHaveBeenCalledWith(expect.objectContaining({ workspace: "/repo" }));
+  });
+
+  it("forgets the pause points of every deleted session, and only theirs", async () => {
+    setPausePoints("session-1", [{ id: "pp-1", event: "BeforeToolCall", enabled: true }]);
+    setPauseNext("child-1", true);
+    setPausePoints("session-2", [{ id: "pp-2", event: "BeforeDelivery", enabled: true }]);
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.completeWorktreeCleanup(["session-1", "child-1"]);
+    });
+
+    expect(pausePlan("session-1")).toEqual({ points: [], pauseNext: false });
+    expect(pausePlan("child-1")).toEqual({ points: [], pauseNext: false });
+    expect(pausePlan("session-2").points).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem("lcx-agent-debug") ?? "{}")).not.toHaveProperty("session-1");
   });
 
   it("keeps the runtime of a thread that is not selected when it was deleted", async () => {

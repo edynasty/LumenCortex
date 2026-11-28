@@ -6,7 +6,7 @@
 
 | 部分 | 文件 | 说明 |
 |---|---|---|
-| 暂停计划 | `frontend/src/lib/agent-pause-points.ts` | 本机按会话保存暂停点与"下一轮开始时暂停"（键 `lcx-agent-debug`，读时逐项校验，最多 64 个会话、每会话 64 个点）；`withRunDebug` 把启用的点与一次性的 `pauseOnStart` 合并进 `AgentConfig.debug`；`startAgentRun` / `continueAgentRun` 发出后清掉 `pauseNext`；`sameBreakpoints` 按"哪里会停"比较 |
+| 暂停计划 | `frontend/src/lib/agent-pause-points.ts` | 本机按会话保存暂停点与"下一轮开始时暂停"（键 `lcx-agent-debug`，读时逐项校验，最多 64 个会话、每会话 64 个点）；`withRunDebug` 把启用的点与一次性的 `pauseOnStart` 合并进 `AgentConfig.debug`；`startAgentRun` / `continueAgentRun` 发出后清掉 `pauseNext`；`sameBreakpoints` 按"哪里会停"比较；`forgetPausePlans` 在删除会话后（`useSessionMaintenanceActions.completeWorktreeCleanup`）清掉这些会话的计划（独立审核 `D41-IR-F02`） |
 | 启动路径 | `frontend/src/app/hooks/useAgentActions.ts`、`frontend/src/lib/workflow-gate.ts` | 启动、继续、重试、评审反馈、确认闸门后继续都经上面两个函数；IDE 的 Agent 面板走同一个 Hook |
 | 边界条与暂停点 | `frontend/src/components/timeline/AgentDebug.tsx`、`agent-debug-copy.ts`、`AgentDetail.tsx`、`timeline.css` | `AgentPauseBar`（停在哪里、原因、继续、"下一个边界"分体按钮 + "单步到"菜单）；`PauseNextToggle`；`PausePoints`（增删、启用、与运行的表不一致时"应用到本次运行" / "清除"）；`useRunDebug` 只在活的运行上读快照，随 Hub 视图修订号重读，不轮询 |
 | 菜单 | `frontend/src/components/primitives/ContextMenu.tsx` | 新增可选 `className`（用 `option-menu` 变体让说明行完整换行）与 `at.endX` / `at.endY`（从控件打开的菜单向左 / 向上翻转时以控件右缘 / 上缘为终点，不盖住控件；`endY` 由独立审核 `D41-IR-F01` 补上）；不传时行为不变 |

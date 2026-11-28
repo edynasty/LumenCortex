@@ -1,4 +1,5 @@
 import { useRef, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { forgetPausePlans } from "../../lib/agent-pause-points";
 import { bridge } from "../../lib/bridge";
 import type { Session, SessionUIPatch, WorkspaceState } from "../../types";
 import type { WorktreeCleanupTarget } from "../../components/worktree/WorktreeCleanupDialog";
@@ -57,6 +58,7 @@ export function useSessionMaintenanceActions({
   async function completeWorktreeCleanup(deletedSessionIds: string[]) {
     setWorktreeCleanupTarget(null);
     closeSessionTabs(deletedSessionIds, "deleted");
+    forgetPausePlans(deletedSessionIds);
     if (deletedSessionIds.includes(selectedSessionId)) {
       resetSessionRuntime();
     }
