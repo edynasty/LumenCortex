@@ -55,7 +55,9 @@ Desktop 2.0 的约束：调试是独立的视图而不是更多的 Inspector 分
 
 这是整合里真正有设计成本的部分：每个面板进入对应模块时，按该模块的 Design → Build → Verify 循环处理，而不是一次性搬运。
 
-进展（2026-11-28）：前两行已安置。事件时间线与详情进入会话 Tab 的"时间线"视图；Worker 树由 Hub 的 Agent 树取代（不再读 `GetWorkerTree`，同一棵树不画两遍）；`AgentHubPanel` 的任务、Agent、动作与 Worker 消息进入同一视图的 Agent / 任务栏与详情栏（不进 Inspector）；旧的"运行时"页删除。切片 A2-7，[module-2-agents/DESIGN.md](../module-2-agents/DESIGN.md) §14、[验收](../module-2-agents/ACCEPTANCE.md) §10。其余面板仍未挂载。
+进展（2026-11-28）：前两行已安置。事件时间线与详情进入会话 Tab 的"时间线"视图；Worker 树由 Hub 的 Agent 树取代（不再读 `GetWorkerTree`，同一棵树不画两遍）；`AgentHubPanel` 的任务、Agent、动作与 Worker 消息进入同一视图的 Agent / 任务栏与详情栏（不进 Inspector）；旧的"运行时"页删除。切片 A2-7，[module-2-agents/DESIGN.md](../module-2-agents/DESIGN.md) §14、[验收](../module-2-agents/ACCEPTANCE.md) §10。
+
+第三行（`AgentDebuggerControls`）按模块 4 的设计改了去向：Agent 执行调试不是对话工具栏的开关加 Inspector 主体，而是时间线视图里 Agent 详情的一部分（暂停点、"下一轮开始时暂停"、停住时的边界条与单步），因为停住的位置、原因与单步都是对某个 Agent 的某次运行说的，时间线已经把它选中（[module-4-debug/DESIGN.md](../module-4-debug/DESIGN.md) §1、§2，`LC-D18`）。旧组件在 `49f3a4b` 删除；切片 D4-1，[验收](../module-4-debug/ACCEPTANCE.md) §1。其余面板（`ProgramDebugPanel`、`EditingPanel`、`ContextEvidencePanel`、`ResourceInspector`、`KernelPanel`、`ExecutionNotebookWorkspace`）仍在 `components/inspector/`、`components/notebook/` 里，未挂载。
 
 ## 4. 对各模块的影响
 
