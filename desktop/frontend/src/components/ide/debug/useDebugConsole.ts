@@ -84,6 +84,10 @@ export function useDebugConsole({ host, session, inspection, codeGranted, labels
   const busy = useRef(false);
   const serial = useRef(0);
   const history = useRef<Record<string, string[]>>({});
+  // The session and frame shown now. An answer lands after an await (a side-effect evaluation waits on
+  // the adapter): by then the person may have selected another session or frame.
+  const shown = useRef({ session, inspection });
+  shown.current = { session, inspection };
 
   const add = (debugId: string, entry: ConsoleEntry, at = new Date().toISOString()) => {
     const line = { ...entry, id: ++serial.current, at } as ConsoleLine;
@@ -133,7 +137,6 @@ export function useDebugConsole({ host, session, inspection, codeGranted, labels
       const frame = view.frameId;
       if (!asked || !session || blocked || busy.current || frame === undefined) return;
       const debugId = session.id;
-      const threadId = view.threadId;
       const earlier = (history.current[debugId] ?? []).filter((item) => item !== asked);
       history.current[debugId] = [...earlier, asked].slice(-HISTORY);
       add(debugId, { kind: "input", text: asked, code });
@@ -144,11 +147,18 @@ export function useDebugConsole({ host, session, inspection, codeGranted, labels
         if (result.notGranted) add(debugId, { kind: "refused", why: "notGranted" });
         else if (result.stale) {
           add(debugId, { kind: "refused", why: "stale" });
-          inspection.reload();
+          // Only the session asked in: another one shown meanwhile has its own stop and reads it itself.
+          if (shown.current.session?.id === debugId) shown.current.inspection.reload();
         } else {
           add(debugId, { kind: "value", text: result.value });
-          // Code ran in the program: what the selected frame shows may have changed.
-          if (code) inspection.openFrame(threadId, frame);
+          // Code ran in the program: what the selected frame shows may have changed. Re-read the frame
+          // selected now in the same session and stop (DESIGN §3.12 "keeps the selected frame"), never
+          // the frame asked in once the person has moved on, and nothing in another session.
+          const now = shown.current;
+          const current = now.inspection.view;
+          if (code && now.session?.id === debugId && current.frameId !== undefined && !current.frozen && current.stop === now.session.stopEpoch) {
+            now.inspection.openFrame(current.threadId, current.frameId);
+          }
         }
       } catch (cause) {
         const message = errorMessage(cause);

@@ -4,18 +4,18 @@
  * up and anything else is Core's refusal, said as the read-only rule; "Run code" needs the grant; a
  * stale frame is read again. The record is Core's debug events, bounded per session and per window.
  */
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../../lib/i18n/app-copy";
 import type { ProgramDebugSession } from "../../../lib/program-debug-types";
 import type { RuntimeEvent } from "../../../types";
 import { appendLine, CONSOLE_LINES, CONSOLE_SESSIONS, eventEntry, useDebugConsole, type ConsoleLine, type ConsoleLogs } from "./useDebugConsole";
-import type { DebugInspection } from "./useDebugInspection";
+import { useDebugInspection, type DebugInspection } from "./useDebugInspection";
 
-const mocks = vi.hoisted(() => ({ evaluate: vi.fn(), listeners: [] as ((event: RuntimeEvent) => void)[] }));
+const mocks = vi.hoisted(() => ({ evaluate: vi.fn(), inspect: vi.fn(), listeners: [] as ((event: RuntimeEvent) => void)[] }));
 
 vi.mock("../../../lib/bridge", () => ({
-  bridge: { programDebugEvaluate: mocks.evaluate },
+  bridge: { programDebugEvaluate: mocks.evaluate, programDebugInspect: mocks.inspect },
   onRuntimeEvent: (callback: (event: RuntimeEvent) => void) => {
     mocks.listeners.push(callback);
     return () => { mocks.listeners = mocks.listeners.filter((item) => item !== callback); };
@@ -55,6 +55,7 @@ const kinds = (lines: readonly ConsoleLine[]) => lines.map((line) => (line.kind 
 
 beforeEach(() => {
   mocks.evaluate.mockReset();
+  mocks.inspect.mockReset();
   mocks.listeners = [];
 });
 
@@ -155,4 +156,86 @@ describe("evaluating in the Debug Console", () => {
     await act(() => reading.result.current.evaluate("count"));
     expect(mocks.evaluate).not.toHaveBeenCalled();
   });
+
+  // D42c-IR-F01: the answer can land after the person selected another session or frame (a side-effect
+  // evaluation waits on the adapter up to Core's 15 s). Re-reading must follow what is shown now, never
+  // put the asked frame's id into another session's view or pull the call stack back to it.
+  describe("an answer that lands after the selection moved", () => {
+    const other: ProgramDebugSession = { ...paused, id: "d2", epoch: 7, stopEpoch: 5 };
+    // Each session's adapter has its own frames: d1 has 9 and 10, d2 has 50.
+    const framesOf: Record<string, number[]> = { d1: [9, 10], d2: [50] };
+    const frame = (id: number) => ({ id, name: `f${id}`, line: id, source: { path: "/w/main.go" } });
+    function live() {
+      mocks.inspect.mockImplementation(async (control: { debugId: string }, kind: string, reference: number) => {
+        if (kind === "threads") return { threads: [{ id: 1, name: "main" }], truncated: false };
+        if (kind === "stackTrace") return { stackFrames: framesOf[control.debugId].map(frame), truncated: false };
+        if (kind === "scopes") return { scopes: [{ name: "Locals", variablesReference: reference * 10 }], truncated: false };
+        return { variables: [], truncated: false };
+      });
+      return renderHook(({ session }: { session: ProgramDebugSession }) => {
+        const inspection = useDebugInspection("s1", session);
+        return { inspection, console: useDebugConsole({ host: "s1", session, inspection, codeGranted: true, labels }) };
+      }, { initialProps: { session: paused } });
+    }
+    function pendingAnswer() {
+      let answer: (value: unknown) => void = () => undefined;
+      mocks.evaluate.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      return (value: unknown) => answer(value);
+    }
+
+    it("re-reads nothing in another session after code ran in the one asked", async () => {
+      const { result, rerender } = live();
+      await waitFor(() => expect(result.current.inspection.view.frameId).toBe(9));
+      act(() => result.current.console.setCode(true));
+      const answer = pendingAnswer();
+      let evaluation: Promise<void> = Promise.resolve();
+      act(() => { evaluation = result.current.console.evaluate("n = 3"); });
+      rerender({ session: other });
+      await waitFor(() => expect(result.current.inspection.view.frameId).toBe(50));
+      mocks.inspect.mockClear();
+      await act(async () => {
+        answer({ expression: "n = 3", value: "3" });
+        await evaluation;
+      });
+      expect(mocks.inspect).not.toHaveBeenCalled();
+      expect(result.current.inspection.view.frameId).toBe(50);
+    });
+
+    it("keeps the frame selected meanwhile and re-reads that one", async () => {
+      const { result } = live();
+      await waitFor(() => expect(result.current.inspection.view.frameId).toBe(9));
+      act(() => result.current.console.setCode(true));
+      const answer = pendingAnswer();
+      let evaluation: Promise<void> = Promise.resolve();
+      act(() => { evaluation = result.current.console.evaluate("n = 3"); });
+      act(() => result.current.inspection.openFrame(1, 10));
+      await waitFor(() => expect(result.current.inspection.view.frameId).toBe(10));
+      mocks.inspect.mockClear();
+      await act(async () => {
+        answer({ expression: "n = 3", value: "3" });
+        await evaluation;
+      });
+      await waitFor(() => expect(mocks.inspect).toHaveBeenCalledWith(expect.objectContaining({ debugId: "d1" }), "scopes", 10));
+      expect(mocks.inspect).not.toHaveBeenCalledWith(expect.anything(), "scopes", 9);
+      expect(result.current.inspection.view.frameId).toBe(10);
+    });
+
+    it("a stale answer for a session no longer shown does not re-read the one shown", async () => {
+      const { result, rerender } = live();
+      await waitFor(() => expect(result.current.inspection.view.frameId).toBe(9));
+      const answer = pendingAnswer();
+      let evaluation: Promise<void> = Promise.resolve();
+      act(() => { evaluation = result.current.console.evaluate("count"); });
+      rerender({ session: other });
+      await waitFor(() => expect(result.current.inspection.view.frameId).toBe(50));
+      mocks.inspect.mockClear();
+      await act(async () => {
+        answer({ expression: "count", value: "", stale: true });
+        await evaluation;
+      });
+      expect(mocks.inspect).not.toHaveBeenCalled();
+      expect(result.current.inspection.view.frozen).toBe(false);
+    });
+  });
 });
+
