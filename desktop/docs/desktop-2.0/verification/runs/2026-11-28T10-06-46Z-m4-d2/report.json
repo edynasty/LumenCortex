@@ -1,0 +1,1122 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m4-d2",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z",
+  "startedAt": "2026-11-28T10:06:46.538Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 104,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-grant-card",
+      "ok": true,
+      "durationMs": 1019,
+      "value": {
+        "source": "setting",
+        "discover": true,
+        "lldb": {
+          "id": "lldb",
+          "language": "c",
+          "available": true,
+          "version": "lldb-dap: LLVM (http://llvm.org/):",
+          "preset": true
+        },
+        "noHost": "No conversation to debug in",
+        "sessionsBefore": 0,
+        "sessionsWhileOffered": 0,
+        "sessionsAfter": 1,
+        "hostLine": "InDebug",
+        "grantTitle": "Allow program debugging in “Debug”",
+        "grantBody": "The grant lasts while the project stays open. When the conversation's Agent runs with Full access in a trusted project, it can use the grant to start and control debugging too.",
+        "grant": {
+          "enabled": false,
+          "allowAttach": false,
+          "allowEvaluate": false
+        },
+        "sessions": [],
+        "launchForm": false,
+        "startButton": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/02-d2-grant-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/02-d2-grant-1440.web.png",
+        "bytes": 1955774
+      }
+    },
+    {
+      "id": "03-allow-and-open",
+      "ok": true,
+      "durationMs": 1265,
+      "value": {
+        "extras": [
+          false,
+          false
+        ],
+        "granted": {
+          "enabled": true,
+          "allowAttach": false,
+          "allowEvaluate": false
+        },
+        "offered": "delvego · 1.27.2",
+        "adapter": "lldbc · lldb-dap: LLVM (http://llvm.org/):",
+        "point": {
+          "x": 326,
+          "y": 366
+        },
+        "drag": {
+          "length": 321,
+          "x": 1177.5,
+          "y": 20
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 326,
+            "y": 366
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 326,
+            "y": 366
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 670,
+            "y": 429
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-launch-paused",
+      "ok": true,
+      "durationMs": 1440,
+      "value": {
+        "clicked": {
+          "breakpoints": [
+            {
+              "line": 13,
+              "cls": "cgmr codicon lc-glyph lc-bp is-set"
+            }
+          ],
+          "top": [],
+          "shaded": 0
+        },
+        "listed": [
+          "main.c:13"
+        ],
+        "stop": {
+          "status": "Paused · breakpoint",
+          "frames": [
+            {
+              "name": "main",
+              "where": "main.c:13",
+              "selected": true
+            },
+            {
+              "name": "start",
+              "where": "start:1673",
+              "selected": false
+            }
+          ],
+          "vars": {
+            "argc": "2",
+            "argv": "0x000000016fc87c08",
+            "total": "0",
+            "seconds": "1",
+            "i": "1"
+          },
+          "marks": {
+            "breakpoints": [
+              {
+                "line": 13,
+                "cls": "cgmr codicon lc-glyph lc-bp is-verified lc-frame is-top"
+              }
+            ],
+            "top": [
+              13
+            ],
+            "shaded": 1
+          },
+          "tab": "main.c"
+        },
+        "owner": "Controlled by you",
+        "handBack": false,
+        "session": {
+          "id": "b14631dadee3c7c35cb7f1cbf762e285",
+          "state": "stopped",
+          "owner": "human",
+          "adapterPid": 67736,
+          "stopReason": "breakpoint"
+        },
+        "host": [
+          {
+            "action": "find",
+            "program": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app"
+          },
+          {
+            "action": "alive",
+            "pid": 67736
+          }
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "f11",
+            "modifiers": [
+              "fn"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/04-d2-paused-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/04-d2-paused-1440.web.png",
+        "bytes": 1602286
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f11",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f11",
+          "ok": true
+        }
+      ],
+      "host": [
+        {
+          "action": "find",
+          "program": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app",
+          "pids": [
+            {
+              "pid": 67775,
+              "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+              "underApp": true
+            }
+          ]
+        },
+        {
+          "action": "alive",
+          "pid": 67736,
+          "alive": true,
+          "command": "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
+          "underApp": true
+        }
+      ]
+    },
+    {
+      "id": "05-step-into",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "found": {
+          "action": "find",
+          "program": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app",
+          "pids": [
+            {
+              "pid": 67775,
+              "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+              "underApp": true
+            }
+          ]
+        },
+        "adapter": {
+          "action": "alive",
+          "pid": 67736,
+          "alive": true,
+          "command": "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
+          "underApp": true
+        },
+        "stop": {
+          "status": "Paused · step",
+          "frames": [
+            {
+              "name": "add",
+              "where": "main.c:6",
+              "selected": true
+            },
+            {
+              "name": "main",
+              "where": "main.c:13",
+              "selected": false
+            },
+            {
+              "name": "start",
+              "where": "start:1673",
+              "selected": false
+            }
+          ],
+          "vars": {
+            "a": "0",
+            "b": "1",
+            "sum": "0"
+          },
+          "marks": {
+            "breakpoints": [
+              {
+                "line": 13,
+                "cls": "cgmr codicon lc-glyph lc-bp is-verified"
+              }
+            ],
+            "top": [
+              6
+            ],
+            "shaded": 1
+          },
+          "tab": "main.c"
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "f10",
+            "modifiers": [
+              "fn"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f10",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f10",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-step-over",
+      "ok": true,
+      "durationMs": 120,
+      "value": {
+        "stop": {
+          "status": "Paused · step",
+          "frames": [
+            {
+              "name": "add",
+              "where": "main.c:7",
+              "selected": true
+            },
+            {
+              "name": "main",
+              "where": "main.c:13",
+              "selected": false
+            },
+            {
+              "name": "start",
+              "where": "start:1673",
+              "selected": false
+            }
+          ],
+          "vars": {
+            "a": "0",
+            "b": "1",
+            "sum": "1"
+          },
+          "marks": {
+            "breakpoints": [
+              {
+                "line": 13,
+                "cls": "cgmr codicon lc-glyph lc-bp is-verified"
+              }
+            ],
+            "top": [
+              7
+            ],
+            "shaded": 1
+          },
+          "tab": "main.c"
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "f11",
+            "modifiers": [
+              "fn",
+              "shift"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f11",
+            "modifiers": [
+              "fn",
+              "shift"
+            ]
+          },
+          "active": false,
+          "flags": "fn,shift",
+          "key": "f11",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-step-out",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "stop": {
+          "status": "Paused · step",
+          "frames": [
+            {
+              "name": "main",
+              "where": "main.c:13",
+              "selected": true
+            },
+            {
+              "name": "start",
+              "where": "start:1673",
+              "selected": false
+            }
+          ],
+          "vars": {
+            "(Return Value)": "1",
+            "argc": "2",
+            "argv": "0x000000016fc87c08",
+            "total": "0",
+            "seconds": "1",
+            "i": "1"
+          },
+          "marks": {
+            "breakpoints": [
+              {
+                "line": 13,
+                "cls": "cgmr codicon lc-glyph lc-bp is-verified lc-frame is-top"
+              }
+            ],
+            "top": [
+              13
+            ],
+            "shaded": 1
+          },
+          "tab": "main.c"
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "f5",
+            "modifiers": [
+              "fn"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f5",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f5",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-continue",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "stop": {
+          "status": "Paused · breakpoint",
+          "frames": [
+            {
+              "name": "main",
+              "where": "main.c:13",
+              "selected": true
+            },
+            {
+              "name": "start",
+              "where": "start:1673",
+              "selected": false
+            }
+          ],
+          "vars": {
+            "argc": "2",
+            "argv": "0x000000016fc87c08",
+            "total": "1",
+            "seconds": "1",
+            "i": "2"
+          },
+          "marks": {
+            "breakpoints": [
+              {
+                "line": 13,
+                "cls": "cgmr codicon lc-glyph lc-bp is-verified lc-frame is-top"
+              }
+            ],
+            "top": [
+              13
+            ],
+            "shaded": 1
+          },
+          "tab": "main.c"
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "y",
+            "modifiers": [
+              "cmd",
+              "shift"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "y",
+            "modifiers": [
+              "cmd",
+              "shift"
+            ]
+          },
+          "active": false,
+          "flags": "cmd,shift",
+          "key": "y",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "09-console-readonly",
+      "ok": true,
+      "durationMs": 304,
+      "value": {
+        "name": [
+          {
+            "kind": "input",
+            "text": "total"
+          },
+          {
+            "kind": "value",
+            "text": "1"
+          }
+        ],
+        "expression": [
+          {
+            "kind": "input",
+            "text": "total + 1"
+          },
+          {
+            "kind": "refused",
+            "text": "Without “Run code” only a variable name can be looked up; turn on “Run code” to evaluate an expression."
+          }
+        ],
+        "events": [
+          "Debug session started: build/app",
+          "Paused: breakpoint (thread 12091234)",
+          "Continued",
+          "Paused: step (thread 12091234)",
+          "Continued",
+          "Paused: step (thread 12091234)",
+          "Continued",
+          "Paused: step (thread 12091234)",
+          "Continued",
+          "Paused: breakpoint (thread 12091234)"
+        ],
+        "runCode": {
+          "disabled": true,
+          "note": "Needs grant"
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/09-d2-console-readonly-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/09-d2-console-readonly-1440.web.png",
+        "bytes": 1744820
+      }
+    },
+    {
+      "id": "10-console-grant-later",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "grant": {
+          "enabled": true,
+          "allowAttach": false,
+          "allowEvaluate": true
+        },
+        "hint": "A permission turned on applies to debug sessions started afterwards; sessions already running keep the permissions they started with.",
+        "toggle": {
+          "disabled": true,
+          "checked": false,
+          "title": "This debug session started before evaluation with side effects was allowed and keeps the permissions it started with. Stop it and start again to run code.",
+          "note": "Restart needed"
+        },
+        "status": "Paused · breakpoint",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/10-d2-console-restart-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/10-d2-console-restart-1440.web.png",
+        "bytes": 1805354
+      }
+    },
+    {
+      "id": "11-stop-detach",
+      "ok": true,
+      "durationMs": 1123,
+      "value": {
+        "choices": [
+          "Cancel",
+          "Detach, Keep Running",
+          "Terminate Program"
+        ],
+        "dialogs": [
+          {
+            "cls": "modal dialog",
+            "label": "",
+            "w": 480,
+            "h": 173,
+            "text": "Stop DebuggingEnd the program being debugged too?A program l"
+          }
+        ],
+        "buttons": [
+          {
+            "cls": "icon-btn is-sm",
+            "label": "Cancel",
+            "w": 26,
+            "h": 26,
+            "text": ""
+          },
+          {
+            "cls": "btn btn-secondary btn-md",
+            "label": "",
+            "w": 67,
+            "h": 30,
+            "text": "Cancel"
+          },
+          {
+            "cls": "btn btn-secondary btn-md",
+            "label": "",
+            "w": 161,
+            "h": 30,
+            "text": "Detach, Keep Running"
+          },
+          {
+            "cls": "btn btn-danger btn-md",
+            "label": "",
+            "w": 142,
+            "h": 30,
+            "text": "Terminate Program"
+          }
+        ],
+        "afterCancel": {
+          "status": "Paused · breakpoint",
+          "state": "stopped"
+        },
+        "notice": "Detached; the debugger no longer controls the program. A program lldb started may have ended with it.",
+        "session": null,
+        "targetPid": 67775,
+        "host": [
+          {
+            "action": "alive",
+            "pid": 67775
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "host": [
+        {
+          "action": "alive",
+          "pid": 67775,
+          "alive": true,
+          "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+          "underApp": false
+        }
+      ]
+    },
+    {
+      "id": "12-console-code",
+      "ok": true,
+      "durationMs": 1977,
+      "value": {
+        "detached": {
+          "action": "alive",
+          "pid": 67775,
+          "alive": true,
+          "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+          "underApp": false
+        },
+        "remembered": {
+          "program": "build/app",
+          "args": "30"
+        },
+        "stop": {
+          "status": "Paused · breakpoint",
+          "top": [
+            13
+          ]
+        },
+        "noteGone": true,
+        "answer": [
+          {
+            "kind": "input",
+            "code": true,
+            "text": "i * 10 + total"
+          },
+          {
+            "kind": "value",
+            "code": false,
+            "text": "10"
+          }
+        ],
+        "vars": {
+          "argc": "2",
+          "argv": "0x000000016d0cfc08",
+          "total": "0",
+          "seconds": "1",
+          "i": "1"
+        },
+        "status": "Paused · breakpoint",
+        "host": [
+          {
+            "action": "find",
+            "program": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/12-d2-console-code-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/12-d2-console-code-1440.web.png",
+        "bytes": 1764968
+      },
+      "host": [
+        {
+          "action": "find",
+          "program": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app",
+          "pids": [
+            {
+              "pid": 67775,
+              "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+              "underApp": false
+            },
+            {
+              "pid": 67860,
+              "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+              "underApp": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "13-stop-terminate",
+      "ok": true,
+      "durationMs": 636,
+      "value": {
+        "found": {
+          "action": "find",
+          "program": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app",
+          "pids": [
+            {
+              "pid": 67775,
+              "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+              "underApp": false
+            },
+            {
+              "pid": 67860,
+              "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+              "underApp": true
+            }
+          ]
+        },
+        "secondPid": 67860,
+        "detachedSurvived": true,
+        "notice": "The program was terminated.",
+        "host": [
+          {
+            "action": "alive",
+            "pid": 67860
+          },
+          {
+            "action": "alive",
+            "pid": 67775
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "host": [
+        {
+          "action": "alive",
+          "pid": 67860,
+          "alive": false,
+          "command": "",
+          "underApp": false
+        },
+        {
+          "action": "alive",
+          "pid": 67775,
+          "alive": true,
+          "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+          "underApp": false
+        }
+      ]
+    },
+    {
+      "id": "14-lost-setup",
+      "ok": true,
+      "durationMs": 3013,
+      "value": {
+        "terminated": {
+          "action": "alive",
+          "pid": 67860,
+          "alive": false,
+          "command": "",
+          "underApp": false
+        },
+        "detached": {
+          "action": "alive",
+          "pid": 67775,
+          "alive": true,
+          "command": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project/build/app 30",
+          "underApp": false
+        },
+        "status": "Running",
+        "session": {
+          "id": "8e981b2a4746d33c03039d22b1057a0a",
+          "coreState": "configuring",
+          "adapterPid": 67885
+        },
+        "host": [
+          {
+            "action": "kill",
+            "pid": 67885,
+            "signal": "SIGKILL"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "host": [
+        {
+          "action": "kill",
+          "pid": 67885,
+          "ok": true,
+          "command": "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
+          "signal": "SIGKILL"
+        }
+      ]
+    },
+    {
+      "id": "15-lost-shown",
+      "ok": true,
+      "durationMs": 206,
+      "value": {
+        "kill": {
+          "action": "kill",
+          "pid": 67885,
+          "ok": true,
+          "command": "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
+          "signal": "SIGKILL"
+        },
+        "status": "Disconnected",
+        "callout": "Debug session disconnected · adapter exited unexpectedly",
+        "core": {},
+        "consoleLast": [
+          "Debug session started: build/app",
+          "Debugger disconnected: adapter exited unexpectedly",
+          "Debug session closed"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/15-d2-lost-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/15-d2-lost-1440.web.png",
+        "bytes": 1750151
+      }
+    },
+    {
+      "id": "16-agent-start",
+      "ok": true,
+      "durationMs": 3033,
+      "value": {
+        "agentSession": {
+          "id": "62cb8e9288731e870744a86559b9706a",
+          "state": "configuring",
+          "owner": "agent",
+          "epoch": 1,
+          "runId": "81343f8ed482ab6cf8426645da878d24"
+        },
+        "trusted": true,
+        "owner": "Controlled by the Agent",
+        "status": "Configuring",
+        "hint": "The Agent is controlling this debug session; take over to control it yourself.",
+        "controls": [
+          {
+            "label": "Pause",
+            "disabled": true
+          },
+          {
+            "label": "Step Over (F10)",
+            "disabled": true
+          },
+          {
+            "label": "Step Into (F11)",
+            "disabled": true
+          },
+          {
+            "label": "Step Out (⇧F11)",
+            "disabled": true
+          },
+          {
+            "label": "Stop (⇧F5)",
+            "disabled": true
+          },
+          {
+            "label": "Take Over",
+            "disabled": false
+          }
+        ],
+        "runAlive": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/16-d2-agent-controls-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/16-d2-agent-controls-1440.web.png",
+        "bytes": 1832437
+      }
+    },
+    {
+      "id": "17-takeover",
+      "ok": true,
+      "durationMs": 204,
+      "value": {
+        "before": 1,
+        "after": {
+          "owner": "human",
+          "epoch": 2,
+          "state": "configuring"
+        },
+        "owner": "Controlled by you",
+        "handBack": true,
+        "host": [
+          {
+            "action": "release"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "host": [
+        {
+          "action": "release",
+          "ok": true,
+          "wasWaiting": true
+        }
+      ]
+    },
+    {
+      "id": "18-agent-refused",
+      "ok": true,
+      "durationMs": 818,
+      "value": {
+        "release": {
+          "action": "release",
+          "ok": true,
+          "wasWaiting": true
+        },
+        "tools": [
+          "{\"role\":\"tool\",\"content\":\"{\\\"id\\\":\\\"62cb8e9288731e870744a86559b9706a\\\",\\\"sessionId\\\":\\\"session_0864918604cdeb5dd3fb49c8\\\",\\\"runId\\\":\\\"81343f8ed482ab6cf8426645da878d24\\\",\\\"adapterId\\\":\\\"lldb\\\",\\\"state\\\":\\\"configuring\\\",\\\"owner\\\":\\\"agent\\\",\\\"epoch\\\":1,\\\"startedAt\\\":\\\"2026-11-28T10:07:21.900573Z\\\",\\\"deadline\\\":\\\"2026-11-28T18:22:21.90057+08:00\\\",\\\"droppedOutput\\\":0,\\\"adapterPid\\\":67923,\\\"exceptionFil",
+          "{\"role\":\"tool\",\"content\":\"{\\\"error\\\":\\\"debug control epoch is stale\\\"}\",\"name\":\"debug_continue\",\"tool_call_id\":\"call_probe_1795860445297\"}"
+        ],
+        "refused": "{\"role\":\"tool\",\"content\":\"{\\\"error\\\":\\\"debug control epoch is stale\\\"}\",\"name\":\"debug_continue\",\"tool_call_id\":\"call_probe_1795860445297\"}",
+        "status": "Disconnected",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "19-agent-point",
+      "ok": true,
+      "durationMs": 638,
+      "value": {
+        "session": "session_8ae0d13e49d2c500b7fde2e0",
+        "point": "Before a tool call · only read_file",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "20-agent-held",
+      "ok": true,
+      "durationMs": 1607,
+      "value": {
+        "rows": [
+          {
+            "name": "[tool] probe agent part",
+            "where": "Before a tool call · read_file · step 3 · Reason: Pause point “Before a tool call · only read_file”"
+          }
+        ],
+        "last": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10118 /tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/20-d2-agents-part-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/artifacts/20-d2-agents-part-1440.web.png",
+        "bytes": 1878894
+      }
+    },
+    {
+      "id": "21-agent-open",
+      "ok": true,
+      "durationMs": 513,
+      "value": {
+        "tab": "[tool] probe agent part, Active",
+        "status": "completed",
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T10:06:59.337Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-28T10-06-46-534Z/project2",
+  "setup": {
+    "program": "build/app",
+    "source": "src/main.c",
+    "lines": {
+      "addBody": 6,
+      "addReturn": 7,
+      "loopCall": 13,
+      "print": 15
+    },
+    "ranAlone": "total=6",
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "lldbDap": "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap"
+  },
+  "fakeModelPort": 64930,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "1effe07c04063eb4123863a1805bbca0dab98ba7-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T10:04:25Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 67480,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T10:07:29.568Z"
+}

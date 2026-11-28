@@ -54,7 +54,10 @@ test("a paused program: the top frame is selected, frames outside the checkout a
   // An expandable value opens its children in place.
   await variables.getByRole("button", { name: /^engine/ }).click();
   await expect(variables.getByRole("button", { name: /^sessions:\s*6$/ })).toBeVisible();
-  // The side bar never scrolls sideways, at its narrowest width too.
+  // The side bar never scrolls sideways, at its narrowest width too - with the Launch form open, whose
+  // debugger select carries lldb-dap's long version (M4-L17: the packaged app scrolled 28 px).
+  await view(page).getByRole("button", { name: /^Launch/ }).click();
+  await expect(view(page).locator(".rd-launch .desktop-select-trigger")).toContainText("lldb-dap: LLVM");
   const overflow = await view(page).locator(".rd-body").evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });

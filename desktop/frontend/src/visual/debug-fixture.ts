@@ -54,7 +54,8 @@ export function pausedDebugging(app: AppAPI): void {
   app.GetProgramDebugHost = async () => ({
     environment: false, discover: true, source: "setting",
     adapters: [
-      { id: "lldb", language: "c", available: true, version: "lldb-dap 19.1", preset: true },
+      // What Xcode's lldb-dap reports as its version (packaged run m4-d2): long enough to test the Launch form's width.
+      { id: "lldb", language: "c", available: true, version: "lldb-dap: LLVM (http://llvm.org/):", preset: true },
       { id: "delve", language: "go", available: false, reason: "exec: \"dlv\": executable file not found in $PATH", preset: true },
       { id: "debugpy", language: "python", available: false, reason: "python3 -m debugpy: No module named debugpy", preset: true },
     ],

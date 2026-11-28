@@ -16,8 +16,11 @@
 .desktop-popover-content.place-bottom { top: calc(100% + 6px); }
 
 /* —— Select —— */
+/* An inline-flex box is never narrower than its min-content, here the whole nowrap value and
+   description, so min-width: 0 alone lets a long description push the trigger past its container
+   (M4-L17). max-width keeps it inside; the description then gives way, then the value. */
 .desktop-select-trigger {
-  min-width: 0; min-height: var(--ctl-md); display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0; max-width: 100%; min-height: var(--ctl-md); display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 0 8px; border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-2); font-size: var(--text-sm);
   transition: background var(--dur-fast) var(--ease-standard);
 }

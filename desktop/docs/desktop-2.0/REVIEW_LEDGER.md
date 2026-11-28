@@ -363,7 +363,8 @@ D4-1 Agent 执行调试的打包验收（[module-4-debug/ACCEPTANCE.md](module-4
 | M4-L13 | P2 | 分离后写"程序继续运行"，但 Core 不报告启动的程序的 pid；打包实测 7 次中 1 次程序随即结束 | `4deff80`：只写调试器已放手，lldb 时写可能随之结束；`DEBUG-DETACH-001` 记录实测 |
 | M4-L14 | P2 | `lldb-dap` 在 `configurationDone` 后不发 `continued`，Core 一直报 `configuring`，没有断点的程序显示"配置中"、暂停不可用 | `4deff80`：本窗口已配置的会话显示为运行中；Core 侧 `CORE-REQ-15` |
 | M4-L15 | P3 | 授权卡说 Agent 可以用调试，但默认权限 / 未受信任项目下 Core 不给 Agent 调试工具 | `4deff80`：授权卡写明"完全访问"与受信任项目两个前提 |
-| M4-L16 | P2 | 你自己启动的会话也给"交还给 Agent"；Core 只让 Agent 控制它自己的运行启动的会话，交出去就没人能单步它。截图复查发现 | `d1d572d`：只在会话带 `runId` 时给；`m4-d2` 步骤 04 / 17 断言 |
+| M4-L16 | P2 | 你自己启动的会话也给"交还给 Agent"；Core 只让 Agent 控制它自己的运行启动的会话，交出去就没人能单步它。截图复查发现 | `d1d572d`：只在会话带 `runId` 时给；`m4-d2` 步骤 04 / 17 断言；打包重跑 `2026-11-28T10-06-46Z-m4-d2` 步骤 04 `handBack: false`、步骤 17 `true` |
+| M4-L17 | P2 | 真实 `lldb-dap` 的版本串 `lldb-dap: LLVM (http://llvm.org/):` 让启动表单的"Debugger"下拉比侧栏宽：Run and Debug 横向滚动 28 px、下拉箭头不可见（打包 `m4-d2` 两次运行的步骤 15、20 快照）。根因是 `DesktopSelect` 触发按钮（`inline-flex`）不比其不换行内容窄；夹具版本串短、断言在启动表单收起时做 | 本提交：`.desktop-select-trigger { max-width: 100% }`；夹具改用真实版本串，`run-debug.spec.ts` 展开启动表单后量侧栏，修复前 31（红）、后 0（绿）。INDEPENDENT_REVIEW_PENDING |
 
 观察（不修）：Core 的 `omitempty` 对 `time.Time` 无效，同一形状的字段在 Core 里还有若干（`runtime/hub_control.go:112` 等）。Desktop 侧以 `coreTime` 统一处理时间线里的这一处；其它界面若显示 Core 的可选时间，应复用它。
 

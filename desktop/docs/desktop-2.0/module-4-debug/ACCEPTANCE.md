@@ -190,10 +190,10 @@
 
 ### 5.2 设计要求的验收（DESIGN §3.15）
 
-| ID | 结果 | 证据（运行 `2026-11-28T09-04-36Z-m4-d2`） |
+| ID | 结果 | 证据（运行 `2026-11-28T09-04-36Z-m4-d2`；`AC-D-05` 的"交还给 Agent"见重跑 `2026-11-28T10-06-46Z-m4-d2`） |
 |---|---|---|
 | `AC-D-04` | PASS | 步骤 02：Core 的调试配置来源 `setting`，`lldb` 可用并带版本；新项目没有对话，视图给"New Debug Conversation"且不自己创建（按下前 Core 的调试会话数 0）；按下后是授权卡"Allow program debugging in “Debug”"，没有启动表单、没有 Start，Core 的授权读回全关。步骤 03 只勾主授权，Core 读回 `enabled: true`、附加与副作用求值仍关。Agent 一侧：默认权限下 Agent 调用 `debug_start` 被 Core 拒绝（"tool is not allowed in the current working set"，开发运行 `/tmp/lcx-ui-probe/2026-11-28T08-51-36Z` 步骤 16 的失败快照，促成 `M4-L15`），授权卡写明前提 |
-| `AC-D-05` | PASS | 步骤 03 真实点击后断点槽第 13 行有断点、"Breakpoints"列出 `main.c:13`；步骤 04 以 `build/app 30` 启动：停在断点（"Paused · breakpoint"），调用栈 `main main.c:13` / `start`，编辑器 `main.c` 箭头与底色在第 13 行（底色只一行），局部变量 `argc 2`、`total 0`、`i 1`、`seconds 1`，"Controlled by you"。这次运行的探针包早于 `M4-L16`（`d1d572d`）：步骤 04 的快照 `04-d2-paused` 里你自己启动的会话上**仍有**"Hand Back to Agent"（`M4-L16` 正是从这张快照发现的），步骤 04 当时也不断言它；修复后不再给出该按钮的证据目前只有 Vitest 红 / 绿与 Playwright 图版，探针包重跑见 §5.4（`D42P-IR-F03`） |
+| `AC-D-05` | PASS | 步骤 03 真实点击后断点槽第 13 行有断点、"Breakpoints"列出 `main.c:13`；步骤 04 以 `build/app 30` 启动：停在断点（"Paused · breakpoint"），调用栈 `main main.c:13` / `start`，编辑器 `main.c` 箭头与底色在第 13 行（底色只一行），局部变量 `argc 2`、`total 0`、`i 1`、`seconds 1`，"Controlled by you"。`09-04-36Z` 的探针包早于 `M4-L16`（`d1d572d`），其快照 `04-d2-paused` 里你自己启动的会话上**仍有**"Hand Back to Agent"（`M4-L16` 正是从这张快照发现的），步骤 04 当时也不断言它（`D42P-IR-F03`）。重跑 `10-06-46Z`（探针包 `1effe07`，含 `M4-L16` 与 `D42P-IR-F01`）：步骤 04 断言并读到 `owner: "Controlled by you"`、`handBack: false`，快照 `04-d2-paused` 上没有该按钮；步骤 17 接管 Agent 的会话后按钮出现（`handBack: true`），21 / 21 |
 | `AC-D-06` | PASS | 真实按键逐步：`F11` 进入 `add main.c:6`（`a 0`、`b 1`、`sum 0`，栈 `add` / `main` / `start`）；`F10` 到 `main.c:7`（`sum 1`）；`⇧F11` 回到 `main main.c:13`，变量里有 `(Return Value) 1`；`F5` 再停在断点 `main.c:13`，`total 1`、`i 2`。每步编辑器当前行随之移动 |
 | `AC-D-07` | PASS | 步骤 08 真实 `⇧⌘Y` 打开调试控制台；步骤 09：`total` 答 `1`，`total + 1` 被拒并写只读规则，"Run code"不可用写"Needs grant"，记录里有会话事件（启动、停住、继续）。步骤 10：运行中打开"evaluation with side effects"，Core 授权读回为开，同一会话"Run code"不可用写"Restart needed"，"Permissions"写明只作用于之后启动的会话（`M4-L12`）。步骤 12：第二次启动（授权之后）停在断点，打开"Run code"，`i * 10 + total` 答 `10`，帧重读后局部变量不变 |
 | `AC-D-08` | PASS | 步骤 16：照用户做法信任项目（设置 > Workspace trust）、Agent 面板权限选 Full access，对话里的 Agent 经 `debug_start` 启动 `build/app 30`：Core 的会话 `owner: agent`、`epoch 1`、带 `runId`；视图"Controlled by the Agent"、说明、"Take Over"，单步按钮全不可用。步骤 17：接管后 Core `owner: human`、`epoch 2`，视图"Controlled by you"。步骤 18：runner 放行 Agent 留住的 `debug_continue`（带旧 `epoch 1`），工具结果为 Core 的 `debug control epoch is stale`；运行结束时 Core 关闭该运行启动的调试会话（包括已接管的），视图"Disconnected" |
@@ -202,11 +202,13 @@
 
 "Agent"小节（DESIGN §3.13）在真实 Hub 上：步骤 19 在 Agents 的时间线上加暂停点"Before a tool call · only read_file"；步骤 20 再发一轮，Core 让运行停在 `read_file` 之前，IDE 的 Run and Debug 出现"Agents"小节，行文"Before a tool call · read_file · step 3 · Reason: Pause point …"（停住之前没有这个小节）；步骤 21 点该行切到 Agents、打开该对话的时间线，在那里继续后运行完成，回到 IDE 小节消失。
 
-快照（1440 宽、深色，由 2880 宽的 WKWebView 快照缩小）：[../verification/runs/2026-11-28T09-04-36Z-m4-d2/](../verification/runs/2026-11-28T09-04-36Z-m4-d2/) 下 `02-d2-grant`、`04-d2-paused`、`09-d2-console-readonly`、`10-d2-console-restart`、`12-d2-console-code`、`15-d2-lost`、`16-d2-agent-controls`、`20-d2-agents-part`。
+快照（1440 宽、深色，由 2880 宽的 WKWebView 快照缩小）：[../verification/runs/2026-11-28T09-04-36Z-m4-d2/](../verification/runs/2026-11-28T09-04-36Z-m4-d2/) 与重跑 [../verification/runs/2026-11-28T10-06-46Z-m4-d2/](../verification/runs/2026-11-28T10-06-46Z-m4-d2/) 下 `02-d2-grant`、`04-d2-paused`、`09-d2-console-readonly`、`10-d2-console-restart`、`12-d2-console-code`、`15-d2-lost`、`16-d2-agent-controls`、`20-d2-agents-part`。两次运行的 `15-d2-lost` 与 `20-d2-agents-part`（启动表单展开）里，Run and Debug 侧栏底部有横向滚动条（`M4-L17`，见 §5.3）。
 
 ### 5.3 打包验收中发现并修复的问题
 
 `M4-L12`–`M4-L16`，红 / 绿见 [IMPLEMENTATION.md](IMPLEMENTATION.md)"实现中发现并修复"：运行中放宽的授权不到达已在运行的会话（`L12`）；分离提示声称程序继续运行（`L13`）；`lldb-dap` 不发 `continued` 时启动的会话一直"配置中"（`L14`，Core 侧 `CORE-REQ-15`）；授权卡没写 Agent 使用调试工具的前提（`L15`）；你自己启动的会话也给"交还给 Agent"（`L16`，截图复查发现）。
+
+`M4-L17`（重跑 `10-06-46Z` 的快照复查发现，两次运行都有）：真实 `lldb-dap` 报的版本是 `lldb-dap: LLVM (http://llvm.org/):`，启动表单"Debugger"下拉的描述因此比侧栏宽，侧栏横向滚动、下拉的箭头被挤出可见区。夹具的版本是 `lldb-dap 19.1`，Playwright 的"侧栏不横向滚动"断言又是在启动表单收起时做的，所以没发现。根因在 `DesktopSelect` 原语：`inline-flex` 的触发按钮不会比它的最小内容窄，描述与值都不换行，`min-width: 0` 不起作用。修复：触发按钮 `max-width: 100%`（`primitives.css`），描述先让出、再截断值。回归：夹具改用真实版本串，`run-debug.spec.ts`"a paused program …"展开启动表单后再量侧栏——修复前 `scrollWidth − clientWidth = 31`（红），修复后 0（绿）。
 
 ### 5.4 运行记录
 
@@ -216,10 +218,11 @@
 |---|---|---|
 | `/tmp/lcx-ui-probe/2026-11-28T08-27-41Z` 至 `…09-01-55Z`（12 次，只在本机） | `5767d03-dirty`，08:26Z–09:00Z | 开发中的运行：场景与修复逐步完成，失败分别促成 `M4-L12`–`L15` 或场景修正；其中 7 次到达分离步骤，用于 `M4-L13` 的计数 |
 | `2026-11-28T09-04-36Z-m4-d2` | `5767d03-dirty`，09:00:02Z；未提交的前端 / Go 改动即之后提交的 `4deff80`（场景脚本 `285f873` 不进探针包） | 21 / 21；8 张快照 |
+| `2026-11-28T10-06-46Z-m4-d2` | `1effe07-dirty`，10:04:25Z（含 `M4-L16` `d1d572d`、`D42P-IR-F01`–`F03` 与 D4-2c 审核修复；`-dirty` 只因工作树里已跟踪的 `frontend/dist/.keep` 被构建删除，非源码改动）；不含 `M4-L17` | 21 / 21；8 张快照。步骤 04 断言并读到 `handBack: false`，步骤 17 接管后 `handBack: true` |
 | `/tmp/lcx-ui-probe/2026-11-28T09-12-41Z`、`…09-14-11Z`（`m4-d2`），`…09-12-56Z`、`…09-14-23Z`（`m4-d1`） | `285f873-dirty`，09:11:13Z（未提交的只有本目录里的运行记录） | 未完成：步骤 03 的真实点击被 runner 拒绝，点击位置被"通知中心"的全屏窗口盖住（窗口服务器报告其 layer 21、覆盖整个屏幕），属环境，不是应用 |
 | `/tmp/lcx-ui-probe/2026-11-28T09-13-13Z-m3-panel` | 同上 | 13 / 14：步骤 14 读到的"重启前记下的期望"为空（重启前写入 `localStorage` 的键没有留下）；同一探针包重跑 `…09-14-39Z-m3-panel` 14 / 14，`M4` 改动不涉及重启路径，按偶发记录 |
 
-`M4-L16` 修复（`d1d572d`）之后的探针包重跑待通知中心窗口关闭后进行；在此之前 `M4-L16` 的证据只有 Vitest 红 / 绿与 Playwright 图版。
+`M4-L16` 修复（`d1d572d`）之后的打包证据是重跑 `10-06-46Z`。`D42P-IR-F01`（换宿主再回来）不在 `m4-d2` 的步骤里，证据只有 Vitest 红 / 绿；`M4-L17` 的证据是 Playwright 红 / 绿，修复后尚未在打包应用里重拍。
 
 ### 5.5 MANUAL_UAT_REQUIRED（OWNER_CHECK）
 
