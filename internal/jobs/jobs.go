@@ -268,21 +268,14 @@ func (m *Manager) recover(ctx context.Context) error {
 			continue
 		}
 		running, err := m.store.ListJobs(ctx, session.JobFilter{
-			RunnerID: runner.ID, States: []string{session.JobRunning}, Limit: 500,
+			RunnerID: runner.ID, States: []string{session.JobRunning}, AllActive: true,
 		})
 		if err != nil {
 			return err
 		}
 		for _, job := range running {
-			reason := "the process that ran this job exited before recording how it ended"
-			moved, err := m.store.UpdateJob(ctx, job.ID, session.JobRunning, session.JobChange{
-				State: session.JobOutcomeUnknown, Error: &reason, FinishedAt: &now, ExpectedRunnerID: runner.ID,
-			})
-			if err != nil {
+			if _, err := m.settleDeadJob(ctx, job, now); err != nil {
 				return err
-			}
-			if moved {
-				m.emit(job.ID)
 			}
 		}
 		if _, err := m.store.CancelOrphanedQueuedJobs(ctx, runner.ID, now); err != nil {
@@ -290,6 +283,19 @@ func (m *Manager) recover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// settleDeadJob records a running job whose owner is confirmed dead as outcome_unknown. The change is
+// guarded by the owner's runner id, so a job that already moved on is left as it is.
+func (m *Manager) settleDeadJob(ctx context.Context, job Job, now time.Time) (bool, error) {
+	reason := "the process that ran this job exited before recording how it ended"
+	moved, err := m.store.UpdateJob(ctx, job.ID, session.JobRunning, session.JobChange{
+		State: session.JobOutcomeUnknown, Error: &reason, FinishedAt: &now, ExpectedRunnerID: job.RunnerID,
+	})
+	if moved && err == nil {
+		m.emit(job.ID)
+	}
+	return moved, err
 }
 
 // Submit validates and commits a queued job. The row is committed before any worker can see it, so a
@@ -457,7 +463,7 @@ func (m *Manager) waitStopped(ctx context.Context, id string, deadline time.Time
 	if remaining <= 0 {
 		return Job{}, fmt.Errorf("job %s has not stopped: %w", id, context.DeadlineExceeded)
 	}
-	job, ended, err := m.Wait(ctx, []string{id}, remaining)
+	job, ended, err := m.wait(ctx, []string{id}, remaining, true)
 	if err != nil {
 		return Job{}, err
 	}
@@ -596,6 +602,12 @@ func (m *Manager) cancelJobs(ctx context.Context, active []Job, reason string) (
 // their own committed transitions; all rows are also polled for external transitions. An empty id list
 // waits for nothing.
 func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration) (Job, bool, error) {
+	return m.wait(ctx, ids, timeout, false)
+}
+
+// wait is Wait. With reconcile, a watched job whose foreign owner is confirmed dead is settled as
+// outcome_unknown first; a cancel waiter uses it, so a dead owner does not hold the caller to the bound.
+func (m *Manager) wait(ctx context.Context, ids []string, timeout time.Duration, reconcile bool) (Job, bool, error) {
 	if len(ids) == 0 {
 		return Job{}, false, nil
 	}
@@ -616,6 +628,15 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 			job, err := m.store.GetJob(ctx, id)
 			if err != nil {
 				return Job{}, false, err
+			}
+			if reconcile && job.State == session.JobRunning && job.RunnerID != "" && job.RunnerID != m.runnerID && job.RunnerPID > 0 && !processAlive(job.RunnerPID) {
+				if _, err := m.settleDeadJob(ctx, job, m.now()); err != nil {
+					return Job{}, false, err
+				}
+				job, err = m.store.GetJob(ctx, id)
+				if err != nil {
+					return Job{}, false, err
+				}
 			}
 			if session.JobTerminal(job.State) {
 				return job, true, nil

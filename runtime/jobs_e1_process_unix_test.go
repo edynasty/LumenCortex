@@ -329,16 +329,21 @@ func TestE1EngineProcess(t *testing.T) {
 		e1Gone(t, group, 5*time.Second)
 		ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 		defer cancel()
-		if _, err := peer.CancelJob(ctx, owner.ready.Running[0]); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("existing peer claimed to know dead owner's result: %v", err)
+		info, err := peer.CancelJob(ctx, owner.ready.Running[0])
+		if err != nil || info.State != session.JobOutcomeUnknown {
+			t.Fatalf("existing peer cancel of a dead owner's job: state=%q err=%v, want outcome_unknown", info.State, err)
 		}
-		if row := e1JobState(t, peer, owner.ready.Running[0]); row.State != session.JobRunning || !row.CancelRequested {
-			t.Fatalf("existing peer invented a terminal state: %+v", row)
+		if row := e1JobState(t, peer, owner.ready.Running[0]); row.State != session.JobOutcomeUnknown || !row.CancelRequested {
+			t.Fatalf("existing peer row after cancel: %+v", row)
 		}
 		reopened := e1Peer(t, s)
 		running := e1JobState(t, reopened, owner.ready.Running[0])
 		if running.State != session.JobOutcomeUnknown {
 			t.Fatalf("running job of a dead owner after reopen: state=%q, want outcome_unknown", running.State)
+		}
+		second := e1JobState(t, reopened, owner.ready.Running[1])
+		if second.State != session.JobOutcomeUnknown {
+			t.Fatalf("second running job of a dead owner after reopen: state=%q, want outcome_unknown", second.State)
 		}
 		queued := e1JobState(t, reopened, owner.ready.Queued[0])
 		if queued.State != session.JobCancelled {

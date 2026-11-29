@@ -33,13 +33,12 @@ func signalGroup(cmd *execCommand, sig syscall.Signal) error {
 	return cmd.managed.Kill()
 }
 
-// processAlive reports whether pid names a live process (signal 0 succeeds or is refused as another
-// user's). A zombie of this process still counts as alive until it is reaped, which the job manager
-// does through Wait.
+// processAlive reports whether pid may name a live process. Only "no such process" proves death; any other
+// probe result, including a refused one, counts as alive, so a live owner is never settled as dead. A zombie
+// of this process still counts as alive until it is reaped, which the job manager does through Wait.
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
