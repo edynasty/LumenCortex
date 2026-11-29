@@ -136,6 +136,16 @@ func (s *Store) Get(ctx context.Context, id string) (Session, error) {
 	return getSession(ctx, s.db, id)
 }
 
+// RunStatus reads only the durable phase, without loading message bodies, results or credentials.
+func (s *Store) RunStatus(ctx context.Context, id string) (string, error) {
+	var status string
+	err := s.db.QueryRowContext(ctx, `SELECT status FROM sessions WHERE id = ?`, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return status, err
+}
+
 // rowQuerier is the part of *sql.DB and *sql.Conn that a single-row read needs, so
 // the same read can run inside a transaction.
 type rowQuerier interface {

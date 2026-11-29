@@ -631,15 +631,11 @@ func (s *RunSupervisor) activeChildren(ctx context.Context, parentID string) (in
 	}
 	count := 0
 	for _, r := range relations {
-		if s.Active(r.ChildSessionID) {
-			count++
-			continue
-		}
-		row, err := s.engine.store.Get(ctx, r.ChildSessionID)
+		active, err := s.observesRun(ctx, r.ChildSessionID)
 		if err != nil {
 			return 0, err
 		}
-		if row.Status == agent.StatusRunning {
+		if active {
 			count++
 		}
 	}

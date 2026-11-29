@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -37,6 +38,7 @@ type SubagentNode struct {
 	Status   string          `json:"status"`
 	Final    string          `json:"final,omitempty"`
 	Delivery *DeliveryResult `json:"delivery,omitempty"`
+	// Active means locally executing or durably running and not yet settled. It grants no control over another Engine.
 	// Withdrawn is true when a revocation or privacy fence names the child: its goal and final are not
 	// returned, to the host or to the list_subagents/wait_subagent tools, and no edge cites it.
 	Withdrawn bool `json:"withdrawn,omitempty"`
@@ -74,13 +76,13 @@ func (s *RunSupervisor) subagentNode(ctx context.Context, childID, parentID, kin
 	}
 	node := SubagentNode{
 		SessionID: value.ID, ParentSessionID: parentID, Kind: kind, Agent: value.AgentID, Status: value.Status,
-		Withdrawn: withdrawn, Active: s.Active(value.ID), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, Runtime: identity,
+		Withdrawn: withdrawn, Active: s.Active(value.ID) || value.Status == agent.StatusRunning, CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, Runtime: identity,
 	}
 	if !withdrawn {
 		node.ModelRef, node.Usage = value.ModelRef, inspectorJSON(value.Usage)
-		s.engine.events.mu.Lock()
-		node.RunID = s.engine.events.runs[childID]
-		s.engine.events.mu.Unlock()
+		if value.Status == agent.StatusRunning {
+			node.RunID = value.CurrentRunID
+		}
 		state, err := s.engine.loadTaskState(ctx, value.ID)
 		if err != nil {
 			return SubagentNode{}, err
@@ -290,28 +292,33 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 
-	for c.supervisor.Active(childSessionID) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		active, err := c.supervisor.observesRun(ctx, childSessionID)
+		if err != nil {
+			return nil, err
+		}
+		if !active || waitCtx.Err() != nil {
+			node, err := c.summary(ctx, childSessionID)
+			if err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !node.Active || waitCtx.Err() != nil {
+				return SubagentWaitResult{Node: node, TimedOut: node.Active}, nil
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-waitCtx.Done():
-			// waitCtx also ends with ctx: a cancelled caller is never reported as a timeout.
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			node, summaryErr := c.summary(context.Background(), childSessionID)
-			if summaryErr != nil {
-				return nil, summaryErr
-			}
-			return SubagentWaitResult{Node: node, TimedOut: true}, nil
 		case <-ticker.C:
 		}
 	}
-	node, err := c.summary(ctx, childSessionID)
-	if err != nil {
-		return nil, err
-	}
-	return SubagentWaitResult{Node: node}, nil
 }
 
 // explorePrompt is the fixed prompt of a read-only child (the explore agent). The launch, not the
@@ -369,6 +376,16 @@ func (c *subagentController) summary(ctx context.Context, childID string) (Subag
 	return c.supervisor.subagentNode(ctx, childID, c.parentID, RelationSubagent)
 }
 
+// observesRun reports whether a child is locally executing or durably running. Local execution is what this supervisor
+// owns; the durable row is aggregate observation only, so a foreign or stale run is seen but never controlled here.
+func (s *RunSupervisor) observesRun(ctx context.Context, id string) (bool, error) {
+	if s.Active(id) {
+		return true, nil
+	}
+	status, err := s.engine.store.RunStatus(ctx, id)
+	return status == agent.StatusRunning, err
+}
+
 func (s *RunSupervisor) HasActiveSubagents(ctx context.Context, parentSessionID string) (bool, error) {
 	if s == nil || s.engine == nil {
 		return false, ErrRunSupervisorClosed
@@ -378,7 +395,14 @@ func (s *RunSupervisor) HasActiveSubagents(ctx context.Context, parentSessionID 
 		return false, err
 	}
 	for _, relation := range relations {
-		if relation.Kind == RelationSubagent && s.Active(relation.ChildSessionID) {
+		if relation.Kind != RelationSubagent {
+			continue
+		}
+		active, err := s.observesRun(ctx, relation.ChildSessionID)
+		if err != nil {
+			return false, err
+		}
+		if active {
 			return true, nil
 		}
 	}
