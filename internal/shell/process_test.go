@@ -4,6 +4,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -160,16 +161,30 @@ func readPID(t *testing.T, path string) int {
 
 // alive reports whether pid still runs; a zombie awaiting its reaper counts as gone.
 func alive(pid int) bool {
-	if syscall.Kill(pid, 0) != nil {
+	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 		return false
 	}
+	return aliveAfterPositiveProbe(pid)
+}
+
+// The process can disappear between the signal probe and proc/ps. A failed read is not proof in either direction.
+func aliveAfterPositiveProbe(pid int) bool {
 	out, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err == nil {
-		return !strings.Contains(string(out), ") Z ")
+		raw := string(out)
+		if i := strings.LastIndexByte(raw, ')'); i >= 0 {
+			fields := strings.Fields(raw[i+1:])
+			if len(fields) > 0 {
+				return fields[0] != "Z" && fields[0] != "X"
+			}
+		}
+		return true
 	}
-	// No /proc (macOS): ps reports Z for a zombie.
 	state, err := psState(pid)
-	return err != nil || !strings.HasPrefix(state, "Z")
+	if err != nil || state == "" {
+		return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	}
+	return !strings.HasPrefix(state, "Z") && !strings.HasPrefix(state, "X")
 }
 
 func psState(pid int) (string, error) {
