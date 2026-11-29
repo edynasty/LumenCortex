@@ -328,7 +328,9 @@ func samePath(a, b string) bool {
 // written.
 type cleanupPlan struct {
 	remove, force, prune, deleteBranch bool
-	result                             WorktreeCleanupResult
+	// expectBranchHead, when set, deletes the branch only while it still points at this commit.
+	expectBranchHead string
+	result           WorktreeCleanupResult
 }
 
 func (p cleanupPlan) touchesDisk() bool { return p.remove || p.prune || p.deleteBranch }
@@ -416,8 +418,14 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 		}
 	}
 	if plan.deleteBranch {
-		if err := e.repo.GitDeleteBranch(ctx, plan.result.Branch); err != nil {
-			return err
+		var branchErr error
+		if plan.expectBranchHead != "" {
+			branchErr = e.repo.GitDeleteBranchAt(ctx, plan.result.Branch, plan.expectBranchHead)
+		} else {
+			branchErr = e.repo.GitDeleteBranch(ctx, plan.result.Branch)
+		}
+		if branchErr != nil {
+			return branchErr
 		}
 		plan.result.BranchDeleted = true
 	}
@@ -474,10 +482,16 @@ func (e *Engine) leaseWorkspace(ctx context.Context, sessionID string) (string, 
 // lock the caller holds: role, exclusive lease for an owner, fresh inspection,
 // plan, disk work. The returned lease (nil unless an owner) is released by the
 // caller after its database write.
-func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, beforeDisk func() error) (cleanupPlan, *runlock.Lock, error) {
+func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, beforeDisk func() error, receipt *provisionReceipt) (cleanupPlan, *runlock.Lock, error) {
 	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil {
 		return cleanupPlan{}, nil, err
+	}
+	if receipt != nil {
+		identity, err = receipt.rollbackBinding(sessionID, identity)
+		if err != nil {
+			return cleanupPlan{}, nil, err
+		}
 	}
 	var lease *runlock.Lock
 	if identity.Kind == RuntimeWorktree {
@@ -495,7 +509,26 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		_ = lease.Release()
 		return cleanupPlan{}, nil, err
 	}
-	inspection, err := e.inspectWorktree(ctx, sessionID, identity)
+	// With a receipt, an inspection must still show the checkout this invocation created: the same registration, branch
+	// and head, clean and unignored, or the compensation is refused.
+	inspect := func() (WorktreeInspection, error) {
+		in, err := e.inspectWorktree(ctx, sessionID, identity)
+		if err != nil || receipt == nil || !receipt.attempted {
+			return in, err
+		}
+		if in.Role != WorktreeOwner || !in.Exists || !in.Registered || !in.BranchExists || in.Head != receipt.created.Head || in.IgnoredTruncated {
+			return in, ErrWorktreeOwnership
+		}
+		head, err := e.repo.GitBranchHead(ctx, identity.Branch)
+		if err != nil {
+			return in, err
+		}
+		if head != in.Head {
+			return in, ErrWorktreeOwnership
+		}
+		return in, nil
+	}
+	inspection, err := inspect()
 	if err != nil {
 		return fail(err)
 	}
@@ -515,13 +548,16 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		if beforeDisk != nil {
 			// A job's last write can land while its worktree is drained: re-inspect and replan under the same lease,
 			// so a discard authorized by the earlier digest is refused rather than executed.
-			if inspection, err = e.inspectWorktree(ctx, sessionID, identity); err != nil {
+			if inspection, err = inspect(); err != nil {
 				return fail(err)
 			}
 			if plan, err = planCleanup(inspection, opts); err != nil {
 				return fail(err)
 			}
 		}
+	}
+	if receipt != nil && receipt.attempted {
+		plan.expectBranchHead = receipt.created.Head
 	}
 	if err := e.executeCleanup(ctx, &plan); err != nil {
 		return fail(err)
@@ -550,7 +586,11 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 		return WorktreeCleanupResult{}, err
 	}
 	defer lock.Release()
-	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, nil)
+	// A pending reservation is not a worktree the caller can unbind: it is refused whatever the cleanup options say.
+	if _, err := e.SessionRuntime(ctx, sessionID); err != nil {
+		return WorktreeCleanupResult{}, err
+	}
+	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, nil, nil)
 	if err != nil {
 		return WorktreeCleanupResult{}, err
 	}
@@ -578,10 +618,13 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 // being truncated it fails with ErrDeletionPending; either way the deletion stays pending. A nil error
 // means every local copy in the database files is gone.
 func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, sessionID, opts, false)
+	return e.deleteSession(ctx, sessionID, opts, false, nil)
 }
 
-func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool) (DeleteSessionResult, error) {
+func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt) (DeleteSessionResult, error) {
+	if receipt != nil && !unstartedOnly {
+		return DeleteSessionResult{}, ErrWorktreeOwnership
+	}
 	// A pending deletion is resumed first: its last batches remove the session rows, so the root may
 	// be gone while the file still owes its rebuild.
 	pending, err := e.store.PendingPrivacyDeletion(ctx, sessionID)
@@ -635,7 +678,7 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 			}
 		}
 		return stopErr
-	})
+	}, receipt)
 	if err != nil {
 		return DeleteSessionResult{}, errors.Join(err, releaseAll())
 	}
@@ -853,4 +896,21 @@ func firstN(items []string, n int) []string {
 		return items[:n]
 	}
 	return items
+}
+
+// rollbackBinding proves that recorded is the planned reservation of this invocation, and returns the identity whose
+// compensation may be attempted. A reservation this invocation never gave to Git is compensated in the database only.
+func (r *provisionReceipt) rollbackBinding(id string, recorded SessionRuntime) (SessionRuntime, error) {
+	p, c := r.planned, r.created
+	if !recorded.Provisioning || recorded.Kind != RuntimeWorktree || p.Kind != runtimeWorktreeProvisioning ||
+		recorded.Owner != id || p.Owner != id || recorded.Path != p.Path || recorded.Branch != p.Branch || recorded.Base != p.Base {
+		return SessionRuntime{}, fmt.Errorf("%w: reservation changed", ErrWorktreeOwnership)
+	}
+	if !r.attempted {
+		return SessionRuntime{Kind: RuntimeLocal}, nil
+	}
+	if c.Kind != RuntimeWorktree || c.Provisioning || c.Owner != id || c.Path != p.Path || c.Branch != p.Branch || c.Base != p.Base || c.Head == "" || c.Head != p.Base {
+		return SessionRuntime{}, fmt.Errorf("%w: created checkout cannot be proven", ErrWorktreeOwnership)
+	}
+	return c, nil
 }

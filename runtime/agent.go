@@ -107,11 +107,14 @@ type AgentOptions struct {
 	sharedEvalLease   time.Duration
 	// childAgent is a child run's default agent: explore for a read-only subagent, worker for an
 	// execution task. "" for a thread.
-	childAgent       string
-	tasks            agent.TaskStarter
-	parentSessionID  string
-	disableSubagents bool
-	disableMCP       bool
+	childAgent string
+	// announceExecutionLaunch marks the first Run of an execution child: its session and worktree are announced only
+	// after that Run commits.
+	announceExecutionLaunch bool
+	tasks                   agent.TaskStarter
+	parentSessionID         string
+	disableSubagents        bool
+	disableMCP              bool
 	// maintenance marks the maintainer's run (runtime/cognition.go). Only a session Core created for
 	// maintenance runs with it, and such a session runs with nothing else.
 	maintenance bool
@@ -383,6 +386,16 @@ func newRunID() (string, error) {
 func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOptions) (prepared *preparedRun, err error) {
 	if err := e.events.persistenceError(); err != nil {
 		return nil, err
+	}
+	var launchBinding SessionRuntime
+	if opts.announceExecutionLaunch {
+		launchBinding, err = e.SessionRuntime(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if launchBinding.Kind != RuntimeWorktree || launchBinding.Owner != sessionID {
+			return nil, fmt.Errorf("%w: execution child %s has no owned worktree", ErrWorktreeMissing, sessionID)
+		}
 	}
 	if opts.admission == nil {
 		opts, err = e.admitCognitionRun(ctx, sessionID, opts)
@@ -811,6 +824,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	committed, seqs, err := e.store.BeginRun(ctx, sessionID, start)
 	if err != nil {
 		return nil, err
+	}
+	if opts.announceExecutionLaunch && committed.RunEpoch == 1 {
+		e.announceSession(ctx, sessionID, committed.Goal)
+		e.announceWorktree(sessionID, launchBinding)
 	}
 	loopOpts.RecoveryState = committed.Retry
 	loopOpts.RecoveryOwner = session.RunOwner{SessionID: sessionID, RunID: start.RunID, Epoch: committed.RunEpoch}

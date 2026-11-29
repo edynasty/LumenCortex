@@ -108,10 +108,10 @@ func (e *Engine) AttachWorktree(ctx context.Context, sessionID, base string) (Se
 	if err != nil {
 		return SessionRuntime{}, err
 	}
-	identity, created, err := e.provisionWorktree(ctx, sessionID, planned)
+	identity, receipt, err := e.provisionWorktree(ctx, sessionID, planned)
 	if err != nil {
-		if created {
-			_ = e.repo.GitRemoveWorktree(context.Background(), identity.Path, true)
+		if receipt.created.Path != "" {
+			_ = e.repo.GitRemoveWorktree(context.Background(), receipt.created.Path, true)
 		}
 		return SessionRuntime{}, err
 	}
@@ -137,15 +137,25 @@ func (e *Engine) plannedWorktree(sessionID, base string) (SessionRuntime, error)
 	return SessionRuntime{Kind: RuntimeWorktree, Path: path, Branch: "lumencortex/" + short, Base: base, Owner: sessionID}, nil
 }
 
-// provisionWorktree creates the planned Git worktree and commits its binding. created reports whether the worktree
-// exists on disk after the call, so the caller can decide whether a failure leaves it behind.
-func (e *Engine) provisionWorktree(ctx context.Context, sessionID string, planned SessionRuntime) (identity SessionRuntime, created bool, err error) {
+// provisionReceipt is what one provisioning invocation proved about its own Git effects. It is ephemeral: the caller
+// uses it to compensate exactly what it created, never anything it did not.
+type provisionReceipt struct {
+	planned   SessionRuntime
+	created   SessionRuntime
+	attempted bool
+}
+
+// provisionWorktree creates the planned Git worktree and commits its binding. The receipt proves only what this
+// invocation did: a checkout it did not create is never attributed to it.
+func (e *Engine) provisionWorktree(ctx context.Context, sessionID string, planned SessionRuntime) (identity SessionRuntime, receipt provisionReceipt, err error) {
+	receipt.planned = planned
 	if err := os.MkdirAll(e.worktreeRoot, 0o755); err != nil {
-		return SessionRuntime{}, false, err
+		return SessionRuntime{}, receipt, err
 	}
+	receipt.attempted = true
 	worktree, err := e.repo.GitCreateWorktree(ctx, planned.Path, planned.Branch, planned.Base)
 	if err != nil {
-		return SessionRuntime{}, false, err
+		return SessionRuntime{}, receipt, err
 	}
 	identity = SessionRuntime{
 		Kind:   RuntimeWorktree,
@@ -158,14 +168,15 @@ func (e *Engine) provisionWorktree(ctx context.Context, sessionID string, planne
 	if identity.Branch == "" {
 		identity.Branch = planned.Branch
 	}
+	receipt.created = identity
 	raw, err := json.Marshal(identity)
 	if err != nil {
-		return identity, true, err
+		return identity, receipt, err
 	}
 	if err := e.store.SetCoreMetadataKey(ctx, sessionID, session.MetadataKeyRuntime, raw); err != nil {
-		return identity, true, err
+		return identity, receipt, err
 	}
-	return identity, true, nil
+	return identity, receipt, nil
 }
 
 // announceWorktree publishes a worktree that is bound. It is called only after the binding committed.

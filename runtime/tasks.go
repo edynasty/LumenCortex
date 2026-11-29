@@ -338,7 +338,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	}
 	defer func() { _ = releaseBootstrap() }()
 	planned.Kind, planned.Provisioning = runtimeWorktreeProvisioning, true
-	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID})
+	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID, "announceOnFirstRun": true})
 	handle, err := e.persistSession(ctx, id, SessionOptions{
 		Goal: objective,
 		Metadata: map[string]any{
@@ -357,12 +357,17 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		return ExecutionTask{}, errors.Join(err, releaseErr, unlinkErr)
 	}
 	child := handle.ID
-	identity, _, err := e.provisionWorktree(ctx, child, planned)
+	identity, receipt, err := e.provisionWorktree(ctx, child, planned)
 	if err != nil {
-		return ExecutionTask{}, fmt.Errorf("execution child %s: worktree not provisioned; its pending binding is kept for inspection: %w", child, err)
+		cause := fmt.Errorf("execution child %s: worktree not provisioned: %w", child, err)
+		if releaseErr := releaseBootstrap(); releaseErr != nil {
+			return ExecutionTask{}, errors.Join(cause, releaseErr)
+		}
+		if _, cleanErr := e.deleteSession(context.WithoutCancel(ctx), child, WorktreeCleanup{}, true, &receipt); cleanErr != nil {
+			return ExecutionTask{}, errors.Join(cause, fmt.Errorf("rollback of execution child %s not confirmed: %w", child, cleanErr))
+		}
+		return ExecutionTask{}, cause
 	}
-	e.announceSession(ctx, child, objective)
-	e.announceWorktree(child, identity)
 	if err := releaseBootstrap(); err != nil {
 		return ExecutionTask{}, err
 	}
@@ -492,7 +497,8 @@ func (e *Engine) constrainChild(ctx context.Context, sessionID string, opts Agen
 	switch relation.Kind {
 	case RelationExecution:
 		var assignment struct {
-			TaskID string `json:"taskId"`
+			TaskID             string `json:"taskId"`
+			AnnounceOnFirstRun bool   `json:"announceOnFirstRun"`
 		}
 		if err := json.Unmarshal(relation.Metadata, &assignment); err != nil {
 			return opts, err
@@ -512,6 +518,7 @@ func (e *Engine) constrainChild(ctx context.Context, sessionID string, opts Agen
 			}
 		}
 		opts.Policy = toolset.PolicyWorkspace
+		opts.announceExecutionLaunch = assignment.AnnounceOnFirstRun
 		// The launcher's agent (unexported: never a host's) is kept for the first Start; later
 		// Starts run the agent the child pinned, which outranks this default.
 		opts.childAgent = cmp.Or(opts.childAgent, config.AgentWorker)

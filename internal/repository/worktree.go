@@ -15,12 +15,12 @@ import (
 const MaxWorktreeOutputBytes = 256 << 10
 
 type GitWorktree struct {
-	Path      string `json:"path"`
-	Head      string `json:"head,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Detached  bool   `json:"detached,omitempty"`
-	Locked    bool   `json:"locked,omitempty"`
-	Prunable  bool   `json:"prunable,omitempty"`
+	Path     string `json:"path"`
+	Head     string `json:"head,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Detached bool   `json:"detached,omitempty"`
+	Locked   bool   `json:"locked,omitempty"`
+	Prunable bool   `json:"prunable,omitempty"`
 }
 
 func (s *Service) GitRoot(ctx context.Context) (string, error) {
@@ -174,6 +174,19 @@ func (s *Service) GitDeleteBranch(ctx context.Context, branch string) error {
 		return err
 	}
 	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "branch", "-D", branch)
+	return err
+}
+
+// GitDeleteBranchAt deletes the branch only while it still points at expected, so a tip that moved since it was
+// inspected is kept rather than lost.
+func (s *Service) GitDeleteBranchAt(ctx context.Context, branch, expected string) error {
+	if err := s.checkBranchName(ctx, branch); err != nil {
+		return err
+	}
+	if expected == "" {
+		return errors.New("expected branch head is required")
+	}
+	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "update-ref", "-d", "refs/heads/"+branch, expected)
 	return err
 }
 

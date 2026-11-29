@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +18,18 @@ func TestExecutionChildProvisionFailureRemainsIdentifiableAfterReopen(t *testing
 	ctx := context.Background()
 	root := t.TempDir()
 	initGitRepo(t, root)
+	hooks, excludes := t.TempDir(), filepath.Join(t.TempDir(), "excludes")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\nprintf '%s' preserved > retained.txt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(excludes, []byte("retained.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range [][2]string{{"core.hooksPath", hooks}, {"core.excludesFile", excludes}} {
+		if out, err := exec.Command("git", "-C", root, "config", kv[0], kv[1]).CombinedOutput(); err != nil {
+			t.Fatalf("git config %s: %v %s", kv[0], err, out)
+		}
+	}
 	e, s := openTaskEngine(t, root)
 	p := &executionRetryProvider{}
 	parent := newParentSession(t, e, p)
@@ -26,8 +39,8 @@ func TestExecutionChildProvisionFailureRemainsIdentifiableAfterReopen(t *testing
 	events, unsubscribe := e.Events(64)
 	defer unsubscribe()
 	_, err := s.startExecutionTask(ctx, parent, "work in a test checkout", "", "", AgentOptions{})
-	if err == nil || !strings.Contains(err.Error(), "fixture execution binding refused") {
-		t.Fatalf("did not reach the binding refusal: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "fixture execution binding refused") || !errors.Is(err, ErrWorktreeIgnored) {
+		t.Fatalf("binding refusal with a retained ignored file: %v, want the fixture refusal and ErrWorktreeIgnored", err)
 	}
 	for drained := false; !drained; {
 		select {
@@ -81,6 +94,9 @@ func TestExecutionChildProvisionFailureRemainsIdentifiableAfterReopen(t *testing
 	if kind != runtimeWorktreeProvisioning {
 		t.Fatalf("persisted pending kind = %q, want %q", kind, runtimeWorktreeProvisioning)
 	}
+	if body, err := os.ReadFile(filepath.Join(plannedPath, "retained.txt")); err != nil || string(body) != "preserved" {
+		t.Fatalf("ignored file changed before reopen: %q %v", body, err)
+	}
 	s.Close()
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
@@ -117,6 +133,15 @@ func TestExecutionChildProvisionFailureRemainsIdentifiableAfterReopen(t *testing
 	}
 	if _, err := os.Stat(plannedPath); err != nil {
 		t.Fatalf("pending worktree files changed by a refused discard: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(plannedPath, "retained.txt")); err != nil || string(body) != "preserved" {
+		t.Fatalf("ignored file changed after reopen and discard: %q %v", body, err)
+	}
+	if _, err := reopened.RemoveSessionWorktree(ctx, child, WorktreeCleanup{KeepBranch: true}); !errors.Is(err, ErrWorktreeMissing) {
+		t.Fatalf("keep-branch unbind of a pending child: %v, want ErrWorktreeMissing", err)
+	}
+	if got, err := reopened.store.Get(ctx, child); err != nil || got.Status != "created" {
+		t.Fatalf("pending child row after refused unbind: %+v %v", got, err)
 	}
 }
 
