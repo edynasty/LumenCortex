@@ -252,3 +252,93 @@ func TestJobsAreDeletedWithTheirSession(t *testing.T) {
 		t.Fatalf("job survived its session: err=%v", err)
 	}
 }
+
+// A revocation refuses new jobs of the session and of every session it reaches, until that session's projection is
+// acknowledged. An acknowledged reached session is admitted again; the directly revoked source stays refused.
+// A running job of the revoked session is only asked to stop, and an unrelated or terminal row is untouched.
+func TestJobAdmissionIsOrderedWithSessionRevocation(t *testing.T) {
+	ctx := context.Background()
+	store := openJobsStore(t)
+	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	if err := store.Create(ctx, Session{ID: "session_reader", Goal: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddRelation(ctx, Relation{ParentSessionID: "session_jobs", ChildSessionID: "session_reader", Kind: "subagent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, jobRow("job_active", JobRunning, created), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, jobRow("job_done", JobCompleted, created), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	rev, _, err := store.RevokeSessionAndStopJobs(ctx, "session_jobs", "user_revoked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, err := store.GetJob(ctx, "job_active"); err != nil || row.State != JobRunning || !row.CancelRequested {
+		t.Fatalf("running job after revocation: %+v %v, want still running with a cancel request", row, err)
+	}
+	reader := jobRow("job_reader", JobQueued, created.Add(time.Second))
+	reader.SessionID = "session_reader"
+	if err := store.InsertJob(ctx, reader, 0, 0); !errors.Is(err, ErrFenced) {
+		t.Fatalf("job of a reached session before its projection: %v, want ErrFenced", err)
+	}
+	if err := store.AcknowledgeProjection(ctx, "session_reader", rev.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, reader, 0, 0); err != nil {
+		t.Fatalf("job of an acknowledged reached session: %v", err)
+	}
+	if row, err := store.GetJob(ctx, "job_reader"); err != nil || row.State != JobQueued || row.CancelRequested {
+		t.Fatalf("acknowledged reached session's job: %+v %v", row, err)
+	}
+	if err := store.AcknowledgeProjection(ctx, "session_jobs", rev.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, jobRow("job_direct", JobQueued, created.Add(2*time.Second)), 0, 0); !errors.Is(err, ErrFenced) {
+		t.Fatalf("the directly revoked source after its own acknowledgement: %v, want ErrFenced", err)
+	}
+	other := jobRow("job_other", JobQueued, created.Add(3*time.Second))
+	other.SessionID = "session_other"
+	if err := store.Create(ctx, Session{ID: "session_other", Goal: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, other, 0, 0); err != nil {
+		t.Fatalf("unrelated session's job refused: %v", err)
+	}
+	if row, err := store.GetJob(ctx, "job_done"); err != nil || row.State != JobCompleted {
+		t.Fatalf("terminal control changed: %+v %v", row, err)
+	}
+}
+
+// A job write that fails inside a revocation rolls back the fence and the queued cancel with it: the session stays
+// unfenced, its queued job stays queued, and its running job is not reported as stopped.
+func TestRevocationJobWriteFailureRollsBackFence(t *testing.T) {
+	ctx := context.Background()
+	store := openJobsStore(t)
+	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	if err := store.InsertJob(ctx, jobRow("job_run", JobRunning, created), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, jobRow("job_wait", JobQueued, created.Add(time.Second)), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER refuse_revoke_job BEFORE UPDATE OF cancel_requested ON jobs
+		WHEN NEW.cancel_requested = 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RevokeSessionAndStopJobs(ctx, "session_jobs", "user_revoked"); err == nil {
+		t.Fatal("revocation succeeded although its job write failed")
+	}
+	var fences int
+	if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM source_fences WHERE scope_kind = 'session' AND scope_ref = 'session_jobs'`).Scan(&fences); err != nil || fences != 0 {
+		t.Fatalf("fence survived the failed revocation: %d %v", fences, err)
+	}
+	if row, err := store.GetJob(ctx, "job_wait"); err != nil || row.State != JobQueued {
+		t.Fatalf("queued job after the rollback: %+v %v", row, err)
+	}
+	if row, err := store.GetJob(ctx, "job_run"); err != nil || row.State != JobRunning || row.CancelRequested {
+		t.Fatalf("running job misreported after the rollback: %+v %v", row, err)
+	}
+}

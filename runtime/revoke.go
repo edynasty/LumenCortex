@@ -34,12 +34,14 @@ type ExposureReport struct {
 // the linearization point: after it no new request or side-effect tool call of a fenced session is
 // admitted, and no new edge citing one is stored. Then the runs of fenced sessions executing in this
 // Engine are cancelled and waited for. A run in another process is not cancelled: its next admission
-// is refused, and what it admitted before is in the report. reason is a short machine code.
+// is refused, and what it admitted before is in the report. reason is a short machine code. A non-nil
+// error after the commit means the fence stands, and some cleanup is not confirmed; it is not a
+// rollback of the revocation.
 func (e *Engine) RevokeSource(ctx context.Context, kind, ref, reason string) (ExposureReport, error) {
 	if kind != SourceSession {
 		return ExposureReport{}, fmt.Errorf("%w: %q", ErrUnsupportedSource, kind)
 	}
-	rev, err := e.store.RevokeSession(ctx, ref, reason)
+	rev, jobsToSettle, err := e.store.RevokeSessionAndStopJobs(ctx, ref, reason)
 	if err != nil {
 		return ExposureReport{}, err
 	}
@@ -47,36 +49,39 @@ func (e *Engine) RevokeSource(ctx context.Context, kind, ref, reason string) (Ex
 	for _, id := range rev.Sessions {
 		fenced[id] = true
 	}
-	// Sessions holds every fenced session unless the walk expanded; then every run is fenced.
-	if err := e.cancelRuns(ctx, func(id string) bool { return rev.Expanded || fenced[id] }); err != nil {
-		return ExposureReport{}, err
+	// The fence and the job requests are committed. Every cleanup below runs, even after an earlier one failed, and
+	// every failure is joined into the returned error. Sessions holds every fenced session unless the walk expanded;
+	// then every run is fenced.
+	cleanupErr := e.cancelRuns(ctx, func(id string) bool { return rev.Expanded || fenced[id] })
+	if len(jobsToSettle) > 0 {
+		if e.jobs == nil {
+			cleanupErr = errors.Join(cleanupErr, ErrJobsUnavailable)
+		} else {
+			cleanupErr = errors.Join(cleanupErr, e.jobs.WaitRevoked(ctx, jobsToSettle))
+		}
 	}
 	if e.dapManager != nil {
 		if rev.Expanded {
-			if err := e.dapManager.Close(); err != nil {
-				return ExposureReport{}, err
-			}
+			cleanupErr = errors.Join(cleanupErr, e.dapManager.Close())
 		} else {
 			for _, id := range rev.Sessions {
-				if err := e.dapManager.CloseOwner(id); err != nil {
-					return ExposureReport{}, err
-				}
+				cleanupErr = errors.Join(cleanupErr, e.dapManager.CloseOwner(id))
 			}
 		}
 	}
 	if rev.Expanded {
-		if err := e.closeEval(); err != nil {
-			return ExposureReport{}, err
-		}
+		cleanupErr = errors.Join(cleanupErr, e.closeEval())
 	} else {
 		for _, id := range rev.Sessions {
-			if err := e.closeEvalOwner(id); err != nil {
-				return ExposureReport{}, err
-			}
+			cleanupErr = errors.Join(cleanupErr, e.closeEvalOwner(id))
 		}
 	}
 	e.events.publish("source.revoked", ref, map[string]any{"epoch": rev.Epoch, "sessions": rev.SessionCount, "expanded": rev.Expanded})
-	return e.ExposureReport(ctx, rev.Epoch)
+	report, readErr := e.ExposureReport(ctx, rev.Epoch)
+	if readErr != nil {
+		report = ExposureReport{Revocation: rev}
+	}
+	return report, errors.Join(cleanupErr, readErr)
 }
 
 // ExposureReport reads the report of the revocation committed with epoch.

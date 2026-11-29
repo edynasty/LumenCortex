@@ -194,6 +194,13 @@ func (s *Store) InsertJob(ctx context.Context, job Job, maxQueued, maxRunActive 
 		job.State = JobQueued
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		if job.SessionID != "" {
+			if _, blocked, err := consumerFence(ctx, conn, job.SessionID); err != nil {
+				return err
+			} else if blocked {
+				return ErrFenced
+			}
+		}
 		if maxQueued > 0 {
 			var queued int
 			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state = ?`, JobQueued).Scan(&queued); err != nil {
@@ -484,4 +491,24 @@ func (s *Store) RequestJobCancel(ctx context.Context, id, reason string) (bool, 
 	}
 	n, err := result.RowsAffected()
 	return n > 0, err
+}
+
+// stopJobsIn settles the jobs of the session fences committed with epoch, on the revocation's transaction. The
+// queued ones are cancelled at once; a running one is only asked to stop, and its owner records the outcome. The
+// running ids are returned for the caller to wait on.
+func stopJobsIn(ctx context.Context, conn *sql.Conn, epoch int64) ([]string, error) {
+	const scoped = "session_id IN (SELECT scope_ref FROM source_fences WHERE scope_kind = 'session' AND epoch = ?)"
+	running, err := selectStrings(ctx, conn, "SELECT job_id FROM jobs WHERE state = 'running' AND "+scoped+" ORDER BY job_id", epoch)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE jobs SET state = 'cancelled', error = 'session revoked', finished_at = ? WHERE state = 'queued' AND "+scoped,
+		jobTime(time.Now().UTC()), epoch); err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE jobs SET cancel_requested = 1, error = CASE WHEN cancel_requested = 0 THEN 'session revoked' ELSE error END WHERE state = 'running' AND "+scoped,
+		epoch); err != nil {
+		return nil, err
+	}
+	return running, nil
 }

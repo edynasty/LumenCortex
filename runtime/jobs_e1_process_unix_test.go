@@ -448,3 +448,47 @@ func TestE1EngineProcess(t *testing.T) {
 		}
 	})
 }
+
+// Revoking a session stops its running and queued jobs in another process before the revocation returns. A job of
+// another session is untouched, and a job submitted to the revoked session afterwards is refused.
+func TestSessionRevokeStopsForeignJobs(t *testing.T) {
+	s := e1NewShared(t)
+	owner := e1StartOwner(t, s.workspace, s.repo)
+	peer := e1Peer(t, s)
+	ctx := context.Background()
+	unrelated, err := peer.NewSession(ctx, SessionOptions{Goal: "unrelated"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := peer.SubmitJob(ctx, JobRequest{SessionID: unrelated.ID, Command: "sleep 90"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = peer.CancelJob(context.Background(), other.ID) })
+	waitJobState(t, peer, other.ID, session.JobRunning, 10*time.Second)
+	first := e1Group(t, s, 0, e1JobState(t, peer, owner.ready.Running[0]))
+	second := e1Group(t, s, 1, e1JobState(t, peer, owner.ready.Running[1]))
+	if _, err := peer.RevokeSource(ctx, SourceSession, owner.ready.SessionID, "user_revoked"); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	// The groups must already be gone when the revocation returns: no grace period after the return.
+	e1Gone(t, first, 0)
+	e1Gone(t, second, 0)
+	for _, id := range owner.ready.Running {
+		if row := e1JobState(t, peer, id); row.State != session.JobCancelled || !row.CancelRequested {
+			t.Fatalf("running job after revoke: %+v", row)
+		}
+	}
+	if row := e1JobState(t, peer, owner.ready.Queued[0]); row.State != session.JobCancelled || row.PID != 0 {
+		t.Fatalf("queued job after revoke: %+v", row)
+	}
+	if _, err := os.Stat(filepath.Join(s.workspace, "ids-2")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a queued job of the revoked session ran: %v", err)
+	}
+	if row := e1JobState(t, peer, other.ID); row.State != session.JobRunning {
+		t.Fatalf("unrelated job touched by the revocation: %+v", row)
+	}
+	if _, err := peer.SubmitJob(ctx, JobRequest{SessionID: owner.ready.SessionID, Command: "true"}); !errors.Is(err, session.ErrFenced) {
+		t.Fatalf("submit to the revoked session: %v, want ErrFenced", err)
+	}
+}

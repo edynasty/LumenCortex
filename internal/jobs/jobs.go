@@ -1260,3 +1260,24 @@ func newJobID() (string, error) {
 	}
 	return "job_" + hex.EncodeToString(buf), nil
 }
+
+// WaitRevoked waits until each job a session revocation asked to stop has ended, under one shared bound. The
+// requests are already durable. It reads what the owners record, and reconciles an owner that is confirmed dead
+// to outcome_unknown. A job that ended first, on its own, is terminal and not reported as cancelled. Nothing is
+// started, signalled from a stored pid, or retried.
+func (m *Manager) WaitRevoked(ctx context.Context, ids []string) error {
+	deadline := time.Now().Add(10 * time.Second)
+	var errs []error
+	for _, id := range ids {
+		row, err := m.waitStopped(ctx, id, deadline)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("job %s: %w", id, err))
+			continue
+		}
+		switch row.State {
+		case session.JobOutcomeUnknown, session.JobFailed, session.JobTimedOut:
+			errs = append(errs, fmt.Errorf("job %s %s: %s", id, row.State, row.Error))
+		}
+	}
+	return errors.Join(errs...)
+}

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -196,5 +197,39 @@ func TestRevokedSessionDoesNotCallTheAutoJudge(t *testing.T) {
 	_, err := engine.RunAgent(ctx, handle.ID, AgentOptions{Effort: config.EffortAuto, MaxSteps: 2})
 	if !errors.Is(err, session.ErrFenced) || judge.calls.Load() != 0 || main.calls.Load() != 0 {
 		t.Fatalf("auto run of a revoked session: err %v, judge %d, main %d calls", err, judge.calls.Load(), main.calls.Load())
+	}
+}
+
+// A revocation that commits while its job cannot be settled still returns the committed fence: the epoch and
+// source are reported, the error is ErrJobsUnavailable, and the running row keeps its request. The fixture has no
+// Manager, so it cannot signal any process.
+func TestRevocationReturnsCommittedFence(t *testing.T) {
+	store, err := session.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	e := &Engine{store: store, events: newEventBus()}
+	defer e.events.close()
+	ctx := context.Background()
+	const id = "revocation_fixture"
+	if err := store.Create(ctx, session.Session{ID: id, Goal: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertJob(ctx, session.Job{ID: "job_unknown_fixture", Kind: "shell", Source: session.JobSourceHost,
+		SessionID: id, Workspace: t.TempDir(), Command: "fixture-not-executed", State: session.JobRunning,
+		RunnerID: "synthetic", RunnerPID: os.Getpid(), CreatedAt: time.Now().UTC()}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	report, err := e.RevokeSource(ctx, SourceSession, id, "user_revoked")
+	if !errors.Is(err, ErrJobsUnavailable) || report.Epoch <= 0 || report.Source != id {
+		t.Fatalf("revoke without a job manager: report=%+v err=%v, want the committed epoch and ErrJobsUnavailable", report, err)
+	}
+	durable, err := store.Revocation(ctx, report.Epoch)
+	if err != nil || durable.Source != id {
+		t.Fatalf("durable revocation: %+v %v", durable, err)
+	}
+	if row, err := store.GetJob(ctx, "job_unknown_fixture"); err != nil || row.State != session.JobRunning || !row.CancelRequested {
+		t.Fatalf("running row after the committed revocation: %+v %v", row, err)
 	}
 }

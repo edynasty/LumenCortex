@@ -58,22 +58,35 @@ type Revocation struct {
 // shared a maintenance batch with a fenced session is queued for maintenance again in the same
 // transaction (requeueCoBatchedSources).
 func (s *Store) RevokeSession(ctx context.Context, sourceID, reason string) (Revocation, error) {
+	rev, _, err := s.RevokeSessionAndStopJobs(ctx, sourceID, reason)
+	return rev, err
+}
+
+// RevokeSessionAndStopJobs is RevokeSession that also settles the jobs of the fenced sessions in the same
+// transaction: queued jobs are cancelled, and running ones have a durable cancel request. It returns the ids of
+// the running jobs the caller must wait on. A failure rolls back the fences and the job writes together.
+func (s *Store) RevokeSessionAndStopJobs(ctx context.Context, sourceID, reason string) (Revocation, []string, error) {
 	if err := checkID("session id", sourceID); err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	if !reasonRE.MatchString(reason) {
-		return Revocation{}, invalid("reason must match %s", reasonRE)
+		return Revocation{}, nil, invalid("reason must match %s", reasonRE)
 	}
 	var rev Revocation
+	var running []string
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		var err error
 		rev, err = revokeIn(ctx, conn, sourceID, reason)
+		if err != nil {
+			return err
+		}
+		running, err = stopJobsIn(ctx, conn, rev.Epoch)
 		return err
 	})
 	if err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
-	return rev, nil
+	return rev, running, nil
 }
 
 // revokeIn is RevokeSession on the caller's write transaction.
