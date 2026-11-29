@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -46,7 +48,7 @@ func TestInvalidReviewBlocksCompletionAndKeepsUsage(t *testing.T) {
 			}, err: test.err}
 			loop := Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}, Reviewer: reviewer}
 			result, err := loop.Run(context.Background(), "review", Options{
-				Session: testRef, MaxSteps: 5, Verification: VerificationOptions{Review: true, MaxRepairs: 1},
+				Session: testRef, MaxSteps: 5, Verification: VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1},
 			})
 			if !errors.Is(err, ErrSemanticUnverified) || result.Status != StatusInterrupted {
 				t.Fatalf("invalid review accepted: result=%+v err=%v", result, err)
@@ -84,7 +86,7 @@ func TestReviewFailureCanBeRepairedWithFreshHostEvidence(t *testing.T) {
 				return taskstate.Evidence{Fingerprint: fingerprint}, nil
 			}}
 			r := &run{ts: store.ts, spend: &Spend{}}
-			opts := Options{Verification: VerificationOptions{Review: true, MaxRepairs: 2}}
+			opts := Options{Verification: VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 2}}
 			feedback, cause := loop.verificationGate(context.Background(), "repair-review", r, opts, 1, "done", nil, nil)
 			if feedback == "" || cause != nil {
 				t.Fatalf("first failed review: %q %v", feedback, cause)
@@ -110,11 +112,85 @@ func TestUnadmittedReviewFailureDoesNotInventModelRequest(t *testing.T) {
 	loop := Loop{Store: store, Reviewer: &resultReviewer{err: errors.New("no configured reviewer")}}
 	r := &run{ts: store.ts, spend: &Spend{}}
 	feedback, cause := loop.verificationGate(context.Background(), "unadmitted-review", r,
-		Options{Verification: VerificationOptions{Review: true, MaxRepairs: 1}}, 1, "done", nil, nil)
+		Options{Verification: VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1}}, 1, "done", nil, nil)
 	if feedback == "" || cause != nil {
 		t.Fatalf("failure did not block: %q %v", feedback, cause)
 	}
 	if r.spend.ModelRequests != 0 || r.spend.UnknownCostRequests != 0 || r.spend.KnownTokens != 0 {
 		t.Fatalf("invented consumption: %+v", r.spend)
+	}
+}
+
+// An optional review is a host advisory: a negative opinion is recorded and reported on the review event, but it
+// neither compels another model step nor blocks completion, and it never becomes a hard repair.
+func TestOptionalReviewAdvisesOnceWithoutCertifyingItself(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		checks          *scriptedChecks
+		verifier        *scriptedVerifier
+		requireSemantic bool
+		budget          config.Budget
+		reviews         int
+		skipped         int
+	}{
+		{name: "no gate", reviews: 1},
+		{name: "required build passing", checks: &scriptedChecks{verdicts: []evaluator.Verdict{{Result: evaluator.Result{Check: "build", Kind: evaluator.KindBuild, Status: evaluator.StatusPassed}, Passed: true}}}, reviews: 1},
+		{name: "hard semantic already satisfied", requireSemantic: true,
+			verifier: &scriptedVerifier{results: [][]verify.Verdict{{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "approved", Status: verify.StatusPassed}}}}, reviews: 1},
+		{name: "no model budget for the opinion", budget: config.Budget{MaxModelRequests: 1}, skipped: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newRunningStore("optional-review")
+			provider := &scriptedProvider{responses: []protocol.ProviderResponse{{Message: protocol.Message{Content: "done"}}}}
+			reviewer := &resultReviewer{result: verify.ReviewResult{Passed: false, Source: verify.SourceIndependent, Model: "test/review", RequestID: "review-1",
+				Findings: []verify.ReviewFinding{{Severity: verify.SeverityMajor, Issue: "the answer skips the cited file"}}}}
+			var reviewEvents, skippedEvents []map[string]any
+			loop := Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}, Reviewer: reviewer, Emit: func(e Event) {
+				switch e.Type {
+				case "verification.review":
+					reviewEvents = append(reviewEvents, e.Data)
+				case "verification.review_skipped":
+					skippedEvents = append(skippedEvents, e.Data)
+				}
+			}}
+			if test.checks != nil {
+				loop.Checks = test.checks
+			}
+			if test.verifier != nil {
+				loop.Verifier = test.verifier
+			}
+			result, err := loop.Run(context.Background(), "optional-review", Options{
+				Session: testRef, MaxSteps: 1, Budget: test.budget,
+				Verification: VerificationOptions{Review: true, RequireSemantic: test.requireSemantic},
+			})
+			if err != nil || result.Status != StatusCompleted || result.Final != "done" {
+				t.Fatalf("optional opinion blocked completion: result=%+v err=%v", result, err)
+			}
+			if blocked := completionBlocked(store); len(blocked) != 0 {
+				t.Fatalf("advisory compelled a correction: %+v", blocked)
+			}
+			if reviewer.calls != test.reviews || len(reviewEvents) != test.reviews || len(skippedEvents) != test.skipped {
+				t.Fatalf("reviews calls=%d events=%d skipped=%d, want %d %d %d", reviewer.calls, len(reviewEvents), len(skippedEvents), test.reviews, test.reviews, test.skipped)
+			}
+			if test.skipped == 1 && skippedEvents[0]["reason"] != "budget" {
+				t.Fatalf("skip reason=%v, want budget", skippedEvents[0]["reason"])
+			}
+			record := store.ts.Verification
+			if test.reviews == 0 {
+				if record != nil && record.Review != nil {
+					t.Fatalf("a refused opinion was recorded: %+v", record.Review)
+				}
+				return
+			}
+			if reviewEvents[0]["advisory"] != true || reviewEvents[0]["passed"] != false {
+				t.Fatalf("review event = %+v, want advisory and failed", reviewEvents[0])
+			}
+			if record == nil || record.Review == nil || record.Review.Passed {
+				t.Fatalf("failed optional review was not recorded: %+v", record)
+			}
+			if len(record.Attempts) != 0 {
+				t.Fatalf("advisory created a hard repair attempt: %+v", record.Attempts)
+			}
+		})
 	}
 }

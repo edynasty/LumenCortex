@@ -85,15 +85,6 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		l.emit("verification.claims_invalidated", sessionID, map[string]any{"step": step, "claims": changed})
 	}
 
-	if r.review != nil {
-		// A moved workspace needs fresh host semantic evidence, not another review
-		// and not the old verdict. Keep that review in the durable history.
-		if fingerprint != "" && r.reviewFingerprint != "" && fingerprint != r.reviewFingerprint {
-			requireSemantic = true
-		} else {
-			semantic = append(semantic, r.review.Verdict())
-		}
-	}
 	gateIn := verify.GateInput{
 		Execution:          execution,
 		Semantic:           semantic,
@@ -103,6 +94,18 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		RequireIndependent: opts.Verification.RequireIndependent,
 		MaxRepairs:         opts.Verification.MaxRepairs,
 		Attempts:           append([]verify.Attempt(nil), r.attempts...),
+	}
+	// An optional opinion never decides the gate. A required semantic level that an approved check already
+	// satisfies needs no opinion; RequireIndependent always requires one when a review was requested.
+	reviewRequired := opts.Verification.RequireIndependent || (requireSemantic && !verify.Evaluate(gateIn, time.Now().UTC()).Passed)
+	if r.review != nil && reviewRequired {
+		// A moved workspace needs fresh host semantic evidence, not another review
+		// and not the old verdict. Keep that review in the durable history.
+		if fingerprint != "" && r.reviewFingerprint != "" && fingerprint != r.reviewFingerprint {
+			gateIn.RequireSemantic = true
+		} else {
+			gateIn.Semantic = append(gateIn.Semantic, r.review.Verdict())
+		}
 	}
 	result := verify.Evaluate(gateIn, time.Now().UTC())
 
@@ -122,57 +125,63 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		// before it is sent, so a request limit or token budget cannot be overrun by it.
 		reviewModel, reviewInput := l.reviewAdmission(ctx, opts, request)
 		if cause := r.spend.admitRequest(opts.Budget, reviewModel, reviewInput); cause != nil {
-			return "", cause
-		}
-		reviewed, err := l.Reviewer.Review(ctx, request)
-		if err != nil {
-			// A review that could not run is UNKNOWN, never a pass: the gate keeps the semantic level
-			// undecided and says so.
-			l.emit("verification.review_failed", sessionID, map[string]any{"step": step, "error": err.Error()})
-			reviewed.Passed = false
-			reviewed.Source = verify.SourceIndependent
-			reviewed.Findings = []verify.ReviewFinding{{Severity: verify.SeverityMajor, Issue: "the independent review could not complete: " + err.Error()}}
-		}
-		normalized, normErr := verify.NormalizeReview(reviewed, time.Now().UTC())
-		if normErr != nil {
-			l.emit("verification.review_invalid", sessionID, map[string]any{"step": step, "error": normErr.Error()})
-			reviewed.Passed = false
-			reviewed.Source = verify.SourceIndependent
-			reviewed.Findings = []verify.ReviewFinding{{Severity: verify.SeverityMajor, Issue: "the independent review was invalid: " + normErr.Error()}}
-			normalized, _ = verify.NormalizeReview(reviewed, time.Now().UTC())
-		}
-		r.review = &normalized
-		r.reviewFingerprint = fingerprint
-		r.ts.SetReview(normalized, time.Now().UTC())
-		// Only an admitted model request has usage to meter. Configuration/factory
-		// failures still block acceptance but must not invent request consumption.
-		var total int64
-		if normalized.RequestID != "" {
-			if usage != nil {
-				usage.Requests++
-				addUsage(usage, normalized.Usage)
+			if reviewRequired {
+				return "", cause
 			}
-			r.spend.ModelRequests++
-			total = r.spend.recordTokens(normalized.Usage, reviewInput, 0)
-			if normalized.CostKnown {
-				r.spend.KnownCostUSD += normalized.CostUSD
-			} else {
-				if normalized.CostUSD > 0 {
-					r.spend.EstimatedCostUSD += normalized.CostUSD
-				}
-				if normalized.CostUSD <= 0 || normalized.CostUnpriced {
-					r.spend.UnknownCostRequests++
-				}
+			l.emit("verification.review_skipped", sessionID, map[string]any{"step": step, "reason": "budget"})
+		} else {
+			reviewed, err := l.Reviewer.Review(ctx, request)
+			if err != nil {
+				// A review that could not run is UNKNOWN, never a pass: the gate keeps the semantic level
+				// undecided and says so.
+				l.emit("verification.review_failed", sessionID, map[string]any{"step": step, "error": err.Error()})
+				reviewed.Passed = false
+				reviewed.Source = verify.SourceIndependent
+				reviewed.Findings = []verify.ReviewFinding{{Severity: verify.SeverityMajor, Issue: "the independent review could not complete: " + err.Error()}}
 			}
-			// The review is settled here; a cost warning it makes due is reported now, because the run
-			// may end without settling another request.
-			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
+			normalized, normErr := verify.NormalizeReview(reviewed, time.Now().UTC())
+			if normErr != nil {
+				l.emit("verification.review_invalid", sessionID, map[string]any{"step": step, "error": normErr.Error()})
+				reviewed.Passed = false
+				reviewed.Source = verify.SourceIndependent
+				reviewed.Findings = []verify.ReviewFinding{{Severity: verify.SeverityMajor, Issue: "the independent review was invalid: " + normErr.Error()}}
+				normalized, _ = verify.NormalizeReview(reviewed, time.Now().UTC())
+			}
+			r.review = &normalized
+			r.reviewFingerprint = fingerprint
+			r.ts.SetReview(normalized, time.Now().UTC())
+			// Only an admitted model request has usage to meter. Configuration/factory
+			// failures still block acceptance but must not invent request consumption.
+			var total int64
+			if normalized.RequestID != "" {
+				if usage != nil {
+					usage.Requests++
+					addUsage(usage, normalized.Usage)
+				}
+				r.spend.ModelRequests++
+				total = r.spend.recordTokens(normalized.Usage, reviewInput, 0)
+				if normalized.CostKnown {
+					r.spend.KnownCostUSD += normalized.CostUSD
+				} else {
+					if normalized.CostUSD > 0 {
+						r.spend.EstimatedCostUSD += normalized.CostUSD
+					}
+					if normalized.CostUSD <= 0 || normalized.CostUnpriced {
+						r.spend.UnknownCostRequests++
+					}
+				}
+				// The review is settled here; a cost warning it makes due is reported now, because the run
+				// may end without settling another request.
+				l.budgetWarning(sessionID, step, opts.Budget, r.spend)
+			}
+			if reviewRequired {
+				gateIn.Semantic = append(gateIn.Semantic, normalized.Verdict())
+				result = verify.Evaluate(gateIn, time.Now().UTC())
+			}
+			l.emit("verification.review", sessionID, map[string]any{"step": step, "passed": normalized.Passed, "advisory": !reviewRequired,
+				"findings": len(normalized.Findings), "model": normalized.Model,
+				"tokens": total, "costUsd": normalized.CostUSD, "costKnown": normalized.CostKnown})
 		}
-		gateIn.Semantic = append(gateIn.Semantic, normalized.Verdict())
-		result = verify.Evaluate(gateIn, time.Now().UTC())
-		l.emit("verification.review", sessionID, map[string]any{"step": step, "passed": normalized.Passed,
-			"findings": len(normalized.Findings), "model": normalized.Model,
-			"tokens": total, "costUsd": normalized.CostUSD, "costKnown": normalized.CostKnown})
 	}
 
 	r.attempts = append([]verify.Attempt(nil), result.Attempts...)
@@ -217,6 +226,26 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		return hookFeedback(completion), nil
 	}
 	return "", nil
+}
+
+// requiredCheckRepair records a failing required check as a verification attempt against the run's repair
+// budget. A stable failure ends as unverified at the host's limit rather than at the step budget.
+func (l *Loop) requiredCheckRepair(ctx context.Context, sessionID string, r *run, opts Options, failed []evaluator.Verdict) (string, *ExitCause) {
+	execution, semantic := CheckVerdicts(failed)
+	res := verify.Evaluate(verify.GateInput{
+		Execution: execution, Semantic: semantic, RequireSemantic: len(semantic) > 0,
+		MaxRepairs: opts.Verification.MaxRepairs, Attempts: r.attempts,
+	}, time.Now().UTC())
+	r.attempts = res.Attempts
+	r.ts.SetVerification(res, l.currentFingerprint(ctx), time.Now().UTC())
+	if err := l.flush(ctx, sessionID, r, taskstate.ReasonStep); err != nil {
+		return "", storeExit(err)
+	}
+	if res.Exhausted {
+		return "", &ExitCause{Status: StatusInterrupted, Kind: KindSemanticUnverified,
+			Err: fmt.Errorf("%w: %s", ErrSemanticUnverified, res.Feedback)}
+	}
+	return checksCorrection(failed), nil
 }
 
 // verificationOffered reports that the host opted this run into the verification levels: it asked

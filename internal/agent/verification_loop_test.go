@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -322,5 +323,37 @@ func TestVerificationRecordIsDurable(t *testing.T) {
 	}
 	if state.Verification.UpdatedAt.IsZero() || state.Verification.UpdatedAt.After(time.Now().Add(time.Minute)) {
 		t.Fatalf("updatedAt=%v", state.Verification.UpdatedAt)
+	}
+}
+
+// Required checks that keep failing stop at the host's repair limit as unverified, not at the step budget.
+func TestRequiredChecksStopAtRepairLimit(t *testing.T) {
+	for _, tc := range []struct {
+		maxRepairs, want int
+	}{{0, 3}, {1, 2}, {99, 6}} {
+		t.Run(fmt.Sprintf("maxRepairs=%d", tc.maxRepairs), func(t *testing.T) {
+			store := newRunningStore("required-repair")
+			provider := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return answer("done"), nil
+			}}
+			checks := &scriptedChecks{verdicts: []evaluator.Verdict{{Result: evaluator.Result{Check: "compile", Kind: evaluator.KindBuild, Status: evaluator.StatusFailed}}}}
+			loop := Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}, Checks: checks}
+			result, err := loop.Run(context.Background(), "required-repair", Options{
+				Session: testRef, MaxSteps: 20, Verification: VerificationOptions{MaxRepairs: tc.maxRepairs},
+			})
+			if !errors.Is(err, ErrSemanticUnverified) || result.Status != StatusInterrupted {
+				t.Fatalf("result=%+v err=%v, want unverified and interrupted", result, err)
+			}
+			if provider.n != tc.want || checks.decided != tc.want {
+				t.Fatalf("proposals=%d decided=%d, want %d", provider.n, checks.decided, tc.want)
+			}
+			if blocked := completionBlocked(store); len(blocked) != tc.want-1 {
+				t.Fatalf("corrections=%d, want %d", len(blocked), tc.want-1)
+			}
+			record := store.ts.Verification
+			if record == nil || record.Status != string(verify.StatusFailed) || len(record.Attempts) != tc.want {
+				t.Fatalf("failed attempts not persisted: %+v", record)
+			}
+		})
 	}
 }

@@ -189,7 +189,7 @@ func TestBudgetCostWarningIsReportedWhenTheReviewMakesItDue(t *testing.T) {
 			}
 			result, err := (&Loop{Models: map[config.ModelRef]Model{testRef: model}, Store: store, Tools: fakeTools{}, Reviewer: reviewer, Emit: emit}).Run(
 				context.Background(), "review-warning", Options{Session: testRef, MaxSteps: 5, Budget: test.budget,
-					Verification: VerificationOptions{Review: true, MaxRepairs: 1}})
+					Verification: VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1}})
 			if test.kind != "" {
 				assertBudgetExit(t, store, result, err, test.kind)
 			} else if err != nil || result.Status != StatusCompleted {

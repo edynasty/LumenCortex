@@ -464,8 +464,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						Err: fmt.Errorf("%w: %s", ErrChecksUnapproved, strings.Join(unapproved, ", "))})
 				}
 				if len(failed) > 0 {
-					correction = checksCorrection(failed)
 					l.emit("checks.blocked_final", sessionID, map[string]any{"step": step, "checks": verdictViews(failed)})
+					var cause *ExitCause
+					if correction, cause = l.requiredCheckRepair(ctx, sessionID, r, opts, failed); cause != nil {
+						return l.exit(ctx, state, usage, *cause)
+					}
 				}
 			}
 			if correction == "" && cut {
@@ -480,7 +483,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				// an explicit verifier keeps the pre-existing completion path. When they are on, they
 				// run before the evidence rule, so a delivery or execution pass never becomes a
 				// semantic pass.
-				if l.verificationRequested(opts, r) {
+				if l.verificationRequested(opts, r) || len(r.attempts) > 0 {
 					var cause *ExitCause
 					if correction, cause = l.verificationGate(ctx, sessionID, r, opts, step, assistant.Content, &usage, decided); cause != nil {
 						return l.exit(ctx, state, usage, *cause)

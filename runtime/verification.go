@@ -360,7 +360,9 @@ type VerificationOptions struct {
 	RequireIndependent bool `json:"requireIndependent,omitempty"`
 	// MaxRepairs bounds the feedback → repair → recheck loop. Zero takes the runtime default.
 	MaxRepairs int `json:"maxRepairs,omitempty"`
-	// Review enables the single independent review, when ReviewOptions is also enabled.
+	// Review requests one independent opinion. Without a required semantic or independent level the opinion is
+	// advisory: it is reported on the verification.review event and in the durable review record, and it never
+	// compels another step or blocks completion.
 	Review bool `json:"review,omitempty"`
 }
 

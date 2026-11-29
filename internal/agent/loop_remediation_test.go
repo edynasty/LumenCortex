@@ -562,7 +562,7 @@ func TestReviewIsAdmittedAgainstTheRunBudget(t *testing.T) {
 	loop := Loop{Models: testModels(provider), Store: newRunningStore("budget-review"), Tools: fakeTools{}, Reviewer: reviewer}
 	result, err := loop.Run(context.Background(), "budget-review", Options{Session: testRef, MaxSteps: 4,
 		Budget:       config.Budget{MaxModelRequests: 1},
-		Verification: VerificationOptions{Review: true, MaxRepairs: 1}})
+		Verification: VerificationOptions{Review: true, RequireIndependent: true, MaxRepairs: 1}})
 	if !errors.Is(err, ErrBudgetExhausted) {
 		t.Fatalf("the review overran MaxModelRequests=1: err=%v requests=%d", err, result.Spend.ModelRequests)
 	}
