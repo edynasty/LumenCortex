@@ -424,9 +424,9 @@ func mustNewestSeq(t *testing.T, e *Engine, id string) int64 {
 	return seq
 }
 
-// A child is owned by the parent's run. It is cancelled when that run ends; explicit host Resume
-// still keeps the child's authority and delivers a new transition without replaying completed tools.
-func TestIsolatedTaskStopsWithParentAndCanBeResumed(t *testing.T) {
+// An interrupted child keeps its identity and result. A host Start cannot
+// synthesize the missing launch limits from new options or replay the task.
+func TestIsolatedTaskStopsWithParentAndRefusesUncontractedResume(t *testing.T) {
 	root, _ := taskRepo(t)
 	engine, supervisor := openTaskEngine(t, root)
 	defer engine.Close()
@@ -475,19 +475,26 @@ func TestIsolatedTaskStopsWithParentAndCanBeResumed(t *testing.T) {
 		t.Fatalf("parent view after its task stopped = %+v, %v", info, err)
 	}
 
-	// The host resumes the child explicitly, asking for full authority and delegation.
+	// The provider could complete; refusal must precede that boundary.
 	blockOnce.Do(func() { close(block) })
-	if _, err := supervisor.Start(ctx, child, AgentOptions{Policy: "full", Delegation: DelegationIsolated, Interactive: true}); err != nil {
+	checkpoints, err := engine.store.Checkpoints(ctx, child, 200)
+	if err != nil {
 		t.Fatal(err)
 	}
-	waitInactive(t, supervisor, child)
+	if _, err := supervisor.Start(ctx, child, AgentOptions{Policy: "full", Delegation: DelegationIsolated, Interactive: true}); !errors.Is(err, ErrChildLaunchContract) {
+		t.Fatalf("uncontracted resume: %v", err)
+	}
+	after, err := engine.store.Checkpoints(ctx, child, 200)
+	if err != nil || len(checkpoints) != len(after) || supervisor.Active(child) {
+		t.Fatalf("rejected start changed child: checkpoints %d -> %d, err=%v", len(checkpoints), len(after), err)
+	}
 	if tools := fake.childTools; contains(tools, "bash") || contains(tools, "start_task") || contains(tools, "spawn_subagent") {
 		t.Fatalf("a resumed child widened its authority: %v", tools)
 	}
 	startAndWait(t, supervisor, parent, "", DelegationIsolated)
 	rows = taskResultRows(t, engine, parent)
-	if len(rows) != 2 || rows[1].Status == "interrupted" || rows[1].Final != "resumed" {
-		t.Fatalf("rows after resume = %+v", rows)
+	if len(rows) != 1 || rows[0].Status != "interrupted" {
+		t.Fatalf("refused resume invented a result = %+v", rows)
 	}
 }
 

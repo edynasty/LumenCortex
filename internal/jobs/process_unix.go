@@ -15,17 +15,21 @@ const (
 	sigKill = syscall.SIGKILL
 )
 
-// setProcessGroup makes the command lead its own process group, so signalling the group reaches every
-// process the shell started, not only the shell.
-func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+// controlPID is the id of the process group the shell's crash guard leads; the command runs in it, and
+// it is the id a manager in another process signals.
+func controlPID(cmd *exec.Cmd) int {
+	return cmd.SysProcAttr.Pgid
 }
 
-// signalGroup sends sig to the process group led by pid. cmd is used when pid is unknown. A group that
-// is already gone is not an error.
+// signalGroup sends sig to the command's group. A command this process started is signalled through its
+// managed process, which knows that group and the guard's pid; a remote owner's group is named by pid
+// alone, and a group that is already gone is not an error.
 func signalGroup(cmd *execCommand, pid int, sig syscall.Signal) error {
-	if pid <= 0 && cmd != nil && cmd.cmd.Process != nil {
-		pid = cmd.cmd.Process.Pid
+	if cmd != nil {
+		if sig == sigTerm {
+			return cmd.managed.Terminate()
+		}
+		return cmd.managed.Kill()
 	}
 	if pid <= 0 {
 		return nil

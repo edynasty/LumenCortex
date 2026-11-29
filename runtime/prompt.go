@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -124,6 +125,9 @@ type EffectivePromptRequest struct {
 	EvalEnabled bool `json:"evalEnabled,omitempty"`
 }
 
+// PromptProjection is the projection a recorded step was answered with (see EffectivePromptResult).
+type PromptProjection = agent.PromptProjection
+
 // EffectivePromptResult is the canonical prompt view for the request, layer by layer and tool by
 // tool. It is what the host shows; it is never a second implementation of the prompt.
 type EffectivePromptResult struct {
@@ -137,6 +141,11 @@ type EffectivePromptResult struct {
 	Delegation string        `json:"delegation"`
 	Layers     []PromptLayer `json:"layers"`
 	Tools      []PromptTool  `json:"tools"`
+	// LastProjection describes the request the session's newest recorded step was answered with: the
+	// projection that was sent, not a preview of the next request, and no basis for predicting one. It
+	// is nil without a session, before its first answered step, and for records written before
+	// projections were recorded.
+	LastProjection *PromptProjection `json:"lastProjection,omitempty"`
 	// Warnings lists what the host should surface: a truncated instruction file, a withheld project
 	// layer, an unreadable skill registry.
 	Warnings []string `json:"warnings,omitempty"`
@@ -456,11 +465,26 @@ func snapshottedSkillIDs(items []skills.SnapshottedSkill) []string {
 	return ids
 }
 
+// lastStepProjection decodes only the projection of a step record; nil when the record has none.
+func lastStepProjection(raw json.RawMessage) (*PromptProjection, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var step struct {
+		Projection *PromptProjection `json:"projection"`
+	}
+	if err := json.Unmarshal(raw, &step); err != nil {
+		return nil, err
+	}
+	return step.Projection, nil
+}
+
 // EffectivePrompt reports the canonical prompt view for a run of req: the layers of its system
 // prefix, the Task State block, and every tool its step could offer with the filter that withholds
 // each one. It describes the run, it does not start one: it takes no run lock, reconciles nothing,
 // resolves no automatic effort, builds no provider client and writes no row. It reads configuration,
-// the instruction files, the skill registry and the session's Task State.
+// the instruction files, the skill registry, the session's Task State and the projection of its
+// newest recorded step.
 func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest) (EffectivePromptResult, error) {
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
@@ -563,6 +587,13 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 			Kind: LayerTaskState, Source: "session:" + sessionID, Scope: scopeSession,
 			Included: true, Bytes: len(block), Text: block,
 		})
+		raw, stepErr := e.store.LatestStep(ctx, sessionID)
+		if stepErr != nil {
+			return EffectivePromptResult{}, stepErr
+		}
+		if result.LastProjection, err = lastStepProjection(raw); err != nil {
+			return EffectivePromptResult{}, err
+		}
 	}
 
 	allowlist := protocol.CanonicalToolNames(req.ToolAllowlist)
@@ -635,7 +666,9 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 	}
 	var knowledgeTools toolset.KnowledgeReader
 	var cognitiveTools toolset.CognitiveAccess
-	if _, err := e.store.ReadMaintenanceState(ctx); err == nil {
+	if on, err := e.store.PreviewCognition(ctx, sessionID); err != nil {
+		return nil, err
+	} else if on {
 		purpose, err := e.store.SessionPurpose(ctx, sessionID)
 		if err != nil && sessionID != "" {
 			return nil, err
@@ -644,8 +677,6 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 			knowledgeTools = knowledgeReader{engine: e, sessionID: sessionID, workspace: workspace}
 			cognitiveTools = cognitiveAccess{engine: e, sessionID: sessionID}
 		}
-	} else if !errors.Is(err, session.ErrMaintenanceOff) {
-		return nil, err
 	}
 	tools, err := toolset.New(toolset.Options{
 		Workspace:      workspace,

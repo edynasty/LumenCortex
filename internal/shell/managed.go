@@ -53,6 +53,16 @@ func (p *ManagedProcess) Kill() error {
 	return p.killErr
 }
 
+// Terminate asks the contained tree to exit with SIGTERM; the guard ignores it. Kill is the forced stop.
+func (p *ManagedProcess) Terminate() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.finished || p.killed {
+		return p.killErr
+	}
+	return p.group.term()
+}
+
 // Wait reaps the server, then its complete contained tree, even when a descendant
 // kept stdout or stderr open. Callers must set exec.Cmd.WaitDelay to bound pipes.
 func (p *ManagedProcess) Wait() error {

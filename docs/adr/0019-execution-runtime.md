@@ -149,8 +149,8 @@ stateDiagram-v2
   both move a job. If a cancel reads `queued` but loses its transition to a worker's claim, it
   re-reads the row and cancels the running job through the normal stop-and-wait path; single-job,
   run-end and session-deletion cancellation do not silently drop that race.
-- `runner_id`/`runner_pid` name the owning manager. At open, a manager adopts queued jobs of runners whose
-  process is gone and marks their running jobs `outcome_unknown`; such a job is never re-run automatically.
+- `runner_id`/`runner_pid` name the owning manager. At open, a manager cancels the queued jobs of runners whose
+  process is gone (`owner_exited_before_start`, never run) and marks their running jobs `outcome_unknown`; such a job is never re-run automatically. Unix jobs run under the shell crash guard, so their process group ends with its owner. The stored `pid` of a Unix job is that group's id, not the shell's pid. Jobs recorded before this change have no guard: their groups are not checked, not signalled from the stored pid, and need manual inspection (E6 remains open).
 - Workers: `execution.maxConcurrentJobs` (default 2). Queue: `execution.maxQueuedJobs` (default 32); a
   submission beyond it is refused with a clear error, never dropped. At most 8 active jobs per run.
 - Output: per stream at most `execution.jobOutputBytes` on disk (head + tail, middle cut) under

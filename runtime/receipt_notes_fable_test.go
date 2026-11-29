@@ -5,7 +5,9 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -116,6 +118,7 @@ func fableRuntimeMode(t *testing.T, label, goal string, w fableRuntimeWire) stri
 }
 
 type fableEnvelopeRow struct {
+	RequestID         string
 	Step, Attempt     int64
 	ProjectionVersion int
 	Refs              []string
@@ -129,7 +132,7 @@ func fableMainEnvelopes(t *testing.T, engine *Engine, sessionID string) []fableE
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT step, attempt, projection_version, refs_json, state FROM request_envelopes WHERE session_id = ? AND purpose = 'main' ORDER BY created_at, step, attempt`, sessionID)
+	rows, err := db.Query(`SELECT request_id, step, attempt, projection_version, refs_json, state FROM request_envelopes WHERE session_id = ? AND purpose = 'main' ORDER BY created_at, step, attempt`, sessionID)
 	if err != nil {
 		t.Fatalf("read envelopes: %v", err)
 	}
@@ -138,7 +141,7 @@ func fableMainEnvelopes(t *testing.T, engine *Engine, sessionID string) []fableE
 	for rows.Next() {
 		var e fableEnvelopeRow
 		var refs string
-		if err := rows.Scan(&e.Step, &e.Attempt, &e.ProjectionVersion, &refs, &e.State); err != nil {
+		if err := rows.Scan(&e.RequestID, &e.Step, &e.Attempt, &e.ProjectionVersion, &refs, &e.State); err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal([]byte(refs), &e.Refs); err != nil {
@@ -152,6 +155,70 @@ func fableMainEnvelopes(t *testing.T, engine *Engine, sessionID string) []fableE
 	return out
 }
 
+// fableLastProjection is the public JSON of EffectivePromptResult.lastProjection, as a host reads it.
+type fableLastProjection struct {
+	RequestID     string   `json:"requestId"`
+	Mode          string   `json:"mode"`
+	ReceiptNotes  bool     `json:"receiptNotes"`
+	FloorRelaxed  bool     `json:"floorRelaxed"`
+	PrefixDigests []string `json:"prefixDigests"`
+	ToolsDigest   string   `json:"toolsDigest"`
+}
+
+func fableEffectiveLastProjection(t *testing.T, engine *Engine, sessionID string) *fableLastProjection {
+	t.Helper()
+	prompt, err := engine.EffectivePrompt(context.Background(), EffectivePromptRequest{SessionID: sessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		LastProjection *fableLastProjection `json:"lastProjection"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	return view.LastProjection
+}
+
+// fableSentPrefix recomputes, from the bytes the provider received, the ordered digests of the system
+// messages and the visible Task State message, and the digest of the offered tool specs.
+func fableSentPrefix(t *testing.T, req protocol.ProviderRequest) ([]string, string) {
+	t.Helper()
+	digest := func(b []byte) string {
+		sum := sha256.Sum256(b)
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	var out []string
+	for _, m := range req.Messages {
+		if m.Role != "system" {
+			break
+		}
+		out = append(out, digest([]byte(m.Content)))
+	}
+	if len(out) == len(req.Messages) {
+		t.Fatalf("request has no visible state message after its system messages")
+	}
+	out = append(out, digest([]byte(req.Messages[len(out)].Content)))
+	type visible struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		Parameters  map[string]any `json:"parameters"`
+	}
+	list := make([]visible, len(req.Tools))
+	for i, s := range req.Tools {
+		list[i] = visible{s.Name, s.Description, s.Parameters}
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, digest(raw)
+}
+
 func TestFableProbeRuntimeReceiptProjectionEndToEnd(t *testing.T) {
 	useGlobalConfig(t, modelConfig(""))
 	engine, root := gitEngine(t)
@@ -161,6 +228,9 @@ func TestFableProbeRuntimeReceiptProjectionEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	const goal = "Investigate duplicate uploads"
 	thread := newTestSession(t, engine, goal)
+	if before := fableEffectiveLastProjection(t, engine, thread.ID); before != nil {
+		t.Fatalf("a session with no step reports a projection: %+v", before)
+	}
 
 	p := &fableRuntimeProvider{engine: engine, sessionID: thread.ID, responses: []protocol.ProviderResponse{
 		toolCalls(tc("w1", "note_write", `{"text":"Upload retries must stay off.","cites":["retry.go"]}`)),
@@ -211,6 +281,18 @@ func TestFableProbeRuntimeReceiptProjectionEndToEnd(t *testing.T) {
 	}
 	if !slices.Contains(envs[3].Refs, "ts:note:n1") || !slices.Contains(envs[3].Refs, "ts:note:n2") {
 		t.Fatalf("run 1 last envelope refs lack the note refs: %v", envs[3].Refs)
+	}
+
+	// The report of the answered step is the request the provider received last, not a preview.
+	reported := fableEffectiveLastProjection(t, engine, thread.ID)
+	if reported == nil {
+		t.Fatal("EffectivePrompt reports no projection after an answered run")
+	}
+	last := p.wires[3].req
+	digests, toolsDigest := fableSentPrefix(t, last)
+	if reported.RequestID != envs[3].RequestID || reported.Mode != "full" || reported.ReceiptNotes != (envs[3].ProjectionVersion == 3) ||
+		!reported.ReceiptNotes || reported.FloorRelaxed || !slices.Equal(reported.PrefixDigests, digests) || reported.ToolsDigest != toolsDigest {
+		t.Fatalf("reported projection %+v does not match the final request (request %s, digests %v, tools %s)", reported, envs[3].RequestID, digests, toolsDigest)
 	}
 
 	// The host view and the prompt preview stay canonical.
@@ -267,6 +349,12 @@ func TestFableProbeRuntimeReceiptProjectionEndToEnd(t *testing.T) {
 	envs = fableMainEnvelopes(t, engine, thread.ID)
 	if last := envs[len(envs)-1]; last.ProjectionVersion != 2 {
 		t.Fatalf("run 2 envelope projection version = %d, want 2", last.ProjectionVersion)
+	}
+	reported = fableEffectiveLastProjection(t, engine, thread.ID)
+	digests, toolsDigest = fableSentPrefix(t, p.wires[0].req)
+	if reported == nil || reported.RequestID != envs[len(envs)-1].RequestID || reported.ReceiptNotes ||
+		!slices.Equal(reported.PrefixDigests, digests) || reported.ToolsDigest != toolsDigest {
+		t.Fatalf("run 2 reported projection %+v does not match its request", reported)
 	}
 }
 

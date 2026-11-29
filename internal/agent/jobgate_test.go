@@ -48,27 +48,37 @@ func (t specTools) Specs([]string) []protocol.ToolSpec {
 // A final answer while the run's job is running is refused with a correction naming the job; once the
 // job has ended the next answer completes the run.
 func TestJobGateRefusesFinalWhileARunJobIsActive(t *testing.T) {
-	store := newState("jg")
-	jobs := &scriptedJobs{answers: [][]ActiveJob{
-		{{ID: "job_1", State: "running", Command: "make test"}},
-		nil,
-	}}
-	provider := &funcProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-		return answer("done"), nil
-	}}
-	tools := specTools{scriptTools: okTools(), names: []string{"bash", "job_wait"}}
-	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: tools, Jobs: jobs}).Run(context.Background(), "jg",
-		Options{Session: testRef, MaxSteps: 5, RunID: "run-j"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertExit(t, store, result, StatusCompleted, "")
-	blocked := blockedRows(store)
-	if len(blocked) != 1 || !strings.Contains(blocked[0], "job_1 running: make test") || !strings.Contains(blocked[0], "job_wait") {
-		t.Fatalf("corrections = %q, want one naming job_1 and job_wait", blocked)
-	}
-	if provider.n != 2 || jobs.runIDs[0] != "run-j" {
-		t.Fatalf("requests=%d runIDs=%v, want 2 requests asked for run-j", provider.n, jobs.runIDs)
+	for _, c := range []struct {
+		name        string
+		interactive bool
+	}{
+		{"task", false},
+		{"interactive", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			store := newState("jg")
+			jobs := &scriptedJobs{answers: [][]ActiveJob{
+				{{ID: "job_1", State: "running", Command: "make test"}},
+				nil,
+			}}
+			provider := &funcProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				return answer("done"), nil
+			}}
+			tools := specTools{scriptTools: okTools(), names: []string{"bash", "job_wait"}}
+			result, err := (&Loop{Models: testModels(provider), Store: store, Tools: tools, Jobs: jobs}).Run(context.Background(), "jg",
+				Options{Session: testRef, MaxSteps: 5, RunID: "run-j", Interactive: c.interactive})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertExit(t, store, result, StatusCompleted, "")
+			blocked := blockedRows(store)
+			if len(blocked) != 1 || !strings.Contains(blocked[0], "job_1 running: make test") || !strings.Contains(blocked[0], "job_wait") {
+				t.Fatalf("corrections = %q, want one naming job_1 and job_wait", blocked)
+			}
+			if provider.n != 2 || jobs.runIDs[0] != "run-j" {
+				t.Fatalf("requests=%d runIDs=%v, want 2 requests asked for run-j", provider.n, jobs.runIDs)
+			}
+		})
 	}
 }
 

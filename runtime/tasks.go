@@ -416,7 +416,7 @@ const workerPrompt = `You are a LumenCortex execution worker with one assigned o
 - Inspect before editing. Prefer editing existing files; do not create documentation files unless the objective asks for one.
 - Avoid full-file reads: read the sections the objective names.
 - Keep changes scoped to the objective, and verify with evidence before claiming completion.
-- Record what later steps need, such as a root cause, a decision or an approach that failed, with note_write.
+- Record what later steps need, such as a root cause, a decision or an approach that failed, using the session tools available.
 - When a Workflow Contract is active, obey its current action, tool boundary, outcomes, routes, and gates.
 - Your final message is the minimum useful result for the parent: what changed with paths, what you verified, and anything left.`
 

@@ -54,19 +54,21 @@ func JobTerminal(state string) bool {
 // of truth; the output lives in files beside the database and only its byte counts are kept here.
 // SessionID, RunID, ToolCallID and ScheduleID are "" when the column is NULL.
 type Job struct {
-	ID              string
-	Kind            string
-	Source          string
-	SessionID       string
-	RunID           string
-	ToolCallID      string
-	ScheduleID      string
-	Workspace       string
-	Command         string
-	Timeout         time.Duration
-	State           string
-	ExitCode        *int
-	Error           string
+	ID         string
+	Kind       string
+	Source     string
+	SessionID  string
+	RunID      string
+	ToolCallID string
+	ScheduleID string
+	Workspace  string
+	Command    string
+	Timeout    time.Duration
+	State      string
+	ExitCode   *int
+	Error      string
+	// PID is the control id of a running command: on POSIX the id of its process group (the crash guard
+	// leads it), not the shell's own pid. Signals to it name the group; cleanup must revalidate it.
 	PID             int
 	RunnerID        string
 	RunnerPID       int
@@ -387,12 +389,12 @@ func (s *Store) JobRunners(ctx context.Context) ([]JobRunner, error) {
 	return out, rows.Err()
 }
 
-// AdoptQueuedJobs moves the queued jobs of a dead runner to the manager that found them, so it runs
-// them. A job that never started has had no effect and is safe to run.
-func (s *Store) AdoptQueuedJobs(ctx context.Context, fromRunnerID, toRunnerID string, toPID int) (int64, error) {
+// CancelOrphanedQueuedJobs cancels the queued jobs of a dead runner. A job that never started has had no
+// effect, and no other manager runs it: its row keeps the runner that queued it.
+func (s *Store) CancelOrphanedQueuedJobs(ctx context.Context, runnerID string, at time.Time) (int64, error) {
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE jobs SET runner_id = ?, runner_pid = ? WHERE state = ? AND runner_id = ?`,
-		toRunnerID, toPID, JobQueued, fromRunnerID)
+		`UPDATE jobs SET state = ?, error = ?, finished_at = ? WHERE state = ? AND runner_id = ?`,
+		JobCancelled, "owner_exited_before_start", jobTime(at), JobQueued, runnerID)
 	if err != nil {
 		return 0, err
 	}

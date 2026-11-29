@@ -122,9 +122,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, err
 		}
 	} else {
-		var err error
-		admission.Enabled, err = resolveCognition(ctx, conn, CognitionInherit)
-		if err != nil {
+		if err := bindPosture(ctx, conn, &admission, nil, ""); err != nil {
 			return Session{}, nil, err
 		}
 	}

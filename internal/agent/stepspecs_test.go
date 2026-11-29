@@ -45,10 +45,11 @@ func TestStepToolsReportsWithheldTools(t *testing.T) {
 	tools := catalogFake{visible: []string{"read_file", "lsp_hover", "mcp__helper__lookup"}}
 	in := StepToolsInput{Allowlist: []string{"read_file", "lsp_hover", "mcp__helper__lookup", "work_unit_list", "note_write"}, Denylist: []string{"lsp_hover"}}
 
+	// StepSpecs keeps its composition order (toolset tools, then task tools) and is not the wire order:
+	// Loop.Run sends IncludedStepTools, which StepTools sorts by name.
 	specs := StepSpecs(tools, in)
 	names := specNames(specs)
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"mcp__helper__lookup", "note_write", "read_file", "work_unit_list"}) {
+	if !slices.Equal(names, []string{"read_file", "mcp__helper__lookup", "work_unit_list", "note_write"}) {
 		t.Fatalf("step specs=%v", names)
 	}
 

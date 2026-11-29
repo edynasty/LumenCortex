@@ -8,6 +8,18 @@
 
 ## Context
 
+### Session posture on continuation
+
+A new session inherits current activation at admission. A continuation intersects the newest
+executed posture with current activation and the requested restriction; enabling a project cannot
+grant an existing session cognitive tools, writes or settlement it previously lacked. An explicit
+opt-out also remains an opt-out for host-origin use. Admission and execution start are separate
+checkpoints: failed preparation is not a grant. A child's first delegated start requires the live
+parent credential; a host-approved deferred launch can instead use the related parent's committed
+ceiling. Parent deletion and revocation invalidate the grant. A relation or posture alone does not
+restore a child's budget, deadline or tool authority: an uncontracted child restart is refused
+before preparation pending the session launch contract.
+
 The imported `91af861` candidate has scoped evidence, native graph revisions, privacy fences and conditional Experience APIs. Ordinary Agent runs did not traverse the Experience lifecycle; unrelated successful tools could be mistaken for strategy reuse. Graph retention, pinned dependencies and evidence-aware decisions needed a shared execution/state boundary.
 
 ## Decision

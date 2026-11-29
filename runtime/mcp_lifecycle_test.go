@@ -1313,6 +1313,14 @@ func TestToolSchemaCost(t *testing.T) {
 	if builtinOnly.MCPBytes["helper"] != 0 {
 		t.Fatalf("a server that was never started contributes %d bytes", builtinOnly.MCPBytes["helper"])
 	}
+	cold, err := json.Marshal(builtinOnly)
+	if err != nil || !strings.Contains(string(cold), `"undiscoveredMcp":["helper"]`) {
+		t.Errorf("a cold catalog must be distinguished from a known zero: %s, %v", cold, err)
+	}
+	denied, err := engine.ToolSchemaCost(context.Background(), CapabilityQuery{Denylist: []string{"shell", "helper"}})
+	if err != nil || denied.BuiltinTools != builtinOnly.BuiltinTools-1 || denied.BuiltinBytes >= builtinOnly.BuiltinBytes {
+		t.Errorf("denied bash is still charged: before=%+v after=%+v err=%v", builtinOnly, denied, err)
+	}
 	if _, err := engine.mcpRegistry.CallTool(context.Background(), engine.workspace, "helper", "echo", map[string]any{"text": "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1322,6 +1330,22 @@ func TestToolSchemaCost(t *testing.T) {
 	}
 	if withServer.MCPBytes["helper"] <= 0 || withServer.TotalBytes <= builtinOnly.TotalBytes {
 		t.Fatalf("cost with the server = %#v (built-in only %#v)", withServer, builtinOnly)
+	}
+	hidden, err := engine.ToolSchemaCost(context.Background(), CapabilityQuery{Denylist: []string{"helper"}})
+	if err != nil || hidden.MCPTools["helper"] != 0 || hidden.TotalBytes != builtinOnly.TotalBytes {
+		t.Fatalf("a denied warm provider contributed cost: %+v err=%v", hidden, err)
+	}
+	for _, tc := range []struct {
+		allow        []string
+		builtin, mcp int
+	}{
+		{[]string{}, 0, 0}, {[]string{"shell", "mcp__helper__echo"}, 1, 1}, {[]string{"claim_write"}, 1, 0},
+	} {
+		filtered, err := engine.ToolSchemaCost(context.Background(), CapabilityQuery{Allowlist: tc.allow})
+		if err != nil || filtered.BuiltinTools != tc.builtin || filtered.MCPTools["helper"] != tc.mcp || len(filtered.UndiscoveredMCP) != 0 ||
+			(len(tc.allow) == 0 && filtered.TotalBytes != 0) {
+			t.Fatalf("allow=%v cost=%+v err=%v", tc.allow, filtered, err)
+		}
 	}
 	t.Logf("tool schema bytes: built-ins %d (%d tools), + helper %d (%d tools), total %d",
 		withServer.BuiltinBytes, withServer.BuiltinTools, withServer.MCPBytes["helper"], withServer.MCPTools["helper"], withServer.TotalBytes)

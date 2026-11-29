@@ -47,6 +47,7 @@ LumenCortex 采纳 **方案 F2**——基于当步标量预算的无状态二元
 - **静态预筛（`CandidatesByStaticPrefix`）：** 仅检查 `ToolCalling`、健康度建议与最小静态可行性 `c.Context >= compactFixed(c) + GuardTokens(c) + OutputBudget(maxTokens, c)`。
 - **7 步单向无环 `projectCandidate`：**（1）新切片构造 `Full` 与 `Compact` 两套静态前缀（零原地污染）；（2）计算 `fullFixed`、`compactFixed`、`outBudget`、`guard`、`poolBeforeSlack`、`requiredRepairTokens`、`requiredTranscript`；（3）计算 `baseSlackFull/Compact`；（4）计算 `effSlackFull/Compact`；（5）叠加 `r.transcriptCap[cand.Ref]` 得出 `marginFull/Compact` 与 `usableFull/Compact`；（6）无状态执行 `WindowPrefixDecision`；（7）对选定模式唯一调用一次 `window.Build`，执行 `built.FirstSeq <= minRequiredSeq` 下界硬守卫，并生成 `r.requestEcho(built, cand.Ref)`。
 - **受约束紧凑呈现：** `<globalDir>/AGENTS.md` 零二次截断且严守 `toolset/path.go` 沙箱；受信项目指令 `> 12 KiB` 生成「首 `6 KiB` + CommonMark 围栏感知 1-based 标题/200 行大纲 + 尾 `2 KiB` + `read_file(..., anchors=true)` 指引」。预算触发 `ModeCompact` 下，`builtin/task/delegation` 与非只读外部工具 100% 保留原文，完整保留 `(MCP server: <id>)`，只读 `mcp:*/lsp` 默认保留全部代码围栏，仅满足四项正证条件时替换纯示例围栏为 `[example omitted]`。显式 `ProfileCompact`（`REV-F06`）强制保留 `read_file`、`write_file`、`replace_in_file`、`edit_lines`、`bash`、`eval` 六类内置工具防呆与分页前提。
+- **接收边界来源（规范性）：** 引入新的笔记接收投影边界的 transcript origin MUST 在引入它的同一变更中归类到 `receiptBoundaryOrigin`（`internal/agent/receipt_notes.go`）。transcript 含已归类 origin 的请求 MUST NOT 使用接收投影；每个已归类 origin MUST 具备隔离测试（边界之前的接收不投影到边界之后）与前缀稳定性测试（第一条新行之前的请求字节不变）。`TestReceiptsMatchNotesAndFailClosed` 覆盖当前的 `imported`、`resume` 与 `turn` origin。
 
 ## 6. Context Budget 与 JSON 序列化膨胀守卫
 

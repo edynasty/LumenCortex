@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -102,6 +103,9 @@ func TestEngineAutoBudgetAdmission(t *testing.T) {
 	if err == nil && result.Status == "completed" {
 		t.Fatal("an explicit high effort that the 4096 cap cannot hold was run")
 	}
+	if err == nil || !strings.Contains(err.Error(), "needs 9216 output tokens but this request reserves 4096") {
+		t.Fatalf("refusal cause = %v, want the effort budget refusal", err)
+	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	if n := len(server.bodies); n != 1 {
@@ -156,6 +160,9 @@ func TestEngineAdaptiveConfiguredOutputLimitRefusesWithoutMetering(t *testing.T)
 	})
 	if runErr == nil && result.Status == "completed" {
 		t.Fatalf("adaptive run exceeding configured limit.output succeeded: %+v", result)
+	}
+	if runErr == nil || !strings.Contains(runErr.Error(), "is above the configured output limit 4096") {
+		t.Fatalf("refusal cause = %v, want the configured output limit refusal", runErr)
 	}
 	if result.Usage.Requests != 0 {
 		t.Fatalf("local pre-HTTP refusal recorded Usage.Requests = %d, want 0", result.Usage.Requests)
@@ -285,6 +292,9 @@ func TestEngineLegacyEffortOutsideTheListIsFitted(t *testing.T) {
 			if c.wantBudget == 0 {
 				if runErr == nil && result.Status == "completed" {
 					t.Fatal("a fitted effort the configured output cannot hold was run")
+				}
+				if runErr == nil || !strings.Contains(runErr.Error(), "needs 9216 output tokens but this request reserves 4096") {
+					t.Fatalf("refusal cause = %v, want the effort budget refusal", runErr)
 				}
 				if len(bodies) != 0 || result.Usage.Requests != 0 || result.Spend.ModelRequests != 0 {
 					t.Fatalf("the refused run sent %d request(s) and accounted usage.requests=%d spend=%+v, want none",

@@ -3,29 +3,53 @@
 package jobs
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 )
 
-// Windows has no POSIX process groups: a stop kills the shell process, and WaitDelay bounds the wait
-// for the pipes a surviving child holds.
+// Windows has no POSIX process groups: a stop kills the command's managed tree, and WaitDelay bounds the
+// wait for the pipes a surviving child holds.
 const (
 	sigTerm = syscall.Signal(15)
 	sigKill = syscall.Signal(9)
 )
 
-func setProcessGroup(*exec.Cmd) {}
+// errorInvalidParameter is ERROR_INVALID_PARAMETER: OpenProcess answers it for a process id that names no
+// process. The syscall package does not export the constant.
+const errorInvalidParameter = syscall.Errno(87)
 
-// signalGroup kills the command's process; a job owned by another process cannot be signalled here.
+// controlPID is the pid of the managed command's shell. Windows has no process group to name, so stops
+// go through the managed tree instead of this pid.
+func controlPID(cmd *exec.Cmd) int { return cmd.Process.Pid }
+
+// signalGroup stops the command this process started through its managed tree. A job owned by another
+// process cannot be signalled here.
 func signalGroup(cmd *execCommand, pid int, sig syscall.Signal) error {
 	_ = pid
 	_ = sig
-	if cmd == nil || cmd.cmd.Process == nil {
+	if cmd == nil {
 		return nil
 	}
-	return cmd.cmd.Process.Kill()
+	return cmd.managed.Kill()
 }
 
-// processAlive cannot be answered with signal 0 on Windows; an owner of another process is treated as
-// gone, so its running jobs become outcome_unknown instead of being killed.
-func processAlive(pid int) bool { return false }
+// processAlive reports whether pid names a process that has not exited. A handle that opens
+// synchronizes with the process: it is signalled once the process exits. A pid that names no process is
+// gone; any other failure to open it (access denied) is not proof of death, so the process counts as alive
+// and its jobs are not settled.
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	handle, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return !errors.Is(err, errorInvalidParameter)
+	}
+	defer syscall.CloseHandle(handle)
+	event, err := syscall.WaitForSingleObject(handle, 0)
+	if err != nil {
+		return true
+	}
+	return event == syscall.WAIT_TIMEOUT
+}

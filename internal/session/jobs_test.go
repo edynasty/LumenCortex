@@ -152,8 +152,8 @@ func TestInsertJobEnforcesLimitsInItsTransaction(t *testing.T) {
 	}
 }
 
-// A manager adopts the queued jobs of a dead runner and leaves the running ones where they are.
-func TestAdoptQueuedJobsMovesOnlyQueued(t *testing.T) {
+// A dead runner's queued jobs are cancelled under that runner; its running jobs and other runners' jobs stay.
+func TestCancelOrphanedQueuedJobsCancelsOnlyQueuedOfThatRunner(t *testing.T) {
 	ctx := context.Background()
 	store := openJobsStore(t)
 	base := time.Now().UTC()
@@ -163,23 +163,34 @@ func TestAdoptQueuedJobsMovesOnlyQueued(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	moved, err := store.AdoptQueuedJobs(ctx, "runner_1", "runner_2", 4242)
+	other := jobRow("job_other_queued", JobQueued, base)
+	other.RunnerID = "runner_2"
+	if err := store.InsertJob(ctx, other, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	cancelled, err := store.CancelOrphanedQueuedJobs(ctx, "runner_1", at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moved != 1 {
-		t.Fatalf("adopted=%d, want only the queued job", moved)
+	if cancelled != 1 {
+		t.Fatalf("cancelled=%d, want only the queued job of runner_1", cancelled)
 	}
-	for state, wantRunner := range map[string]string{JobQueued: "runner_2", JobRunning: "runner_1", JobCompleted: "runner_1"} {
-		job, err := store.GetJob(ctx, "job_"+state)
+	job, err := store.GetJob(ctx, "job_"+JobQueued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != JobCancelled || job.Error != "owner_exited_before_start" || job.RunnerID != "runner_1" ||
+		job.FinishedAt.IsZero() || !job.StartedAt.IsZero() {
+		t.Fatalf("cancelled queued job = %+v", job)
+	}
+	for id, want := range map[string]string{"job_" + JobRunning: JobRunning, "job_" + JobCompleted: JobCompleted, "job_other_queued": JobQueued} {
+		got, err := store.GetJob(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if job.RunnerID != wantRunner {
-			t.Fatalf("%s runner=%q, want %q", state, job.RunnerID, wantRunner)
-		}
-		if state == JobQueued && job.RunnerPID != 4242 {
-			t.Fatalf("adopted pid=%d", job.RunnerPID)
+		if got.State != want {
+			t.Fatalf("%s state=%q, want %q", id, got.State, want)
 		}
 	}
 }

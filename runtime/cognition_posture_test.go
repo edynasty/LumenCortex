@@ -349,10 +349,8 @@ func TestCognitionPostureAdmitFirstFreezesRunWhileAnotherEngineEnables(t *testin
 	postureNoCognitionRecords(t, b)
 }
 
-// TestCognitionPostureResumeReAdmitsCurrentDurableState: a resume is a new admission, not a copy of
-// the historical posture. The first run is admitted off and interrupted; after EnableCognition an
-// independent Engine resumes the same session and sees the enabled catalog and writes its source.
-func TestCognitionPostureResumeReAdmitsCurrentDurableState(t *testing.T) {
+// A new Engine may narrow the committed posture, never expand it on this session.
+func TestCognitionPostureResumeCannotExpandAfterEnable(t *testing.T) {
 	ctx := context.Background()
 	workspace := t.TempDir()
 	engine := openEngineAt(t, workspace)
@@ -395,12 +393,20 @@ func TestCognitionPostureResumeReAdmitsCurrentDurableState(t *testing.T) {
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("resume = %+v, %v", result, err)
 	}
-	if names := toolNames(provider.request(t, 0)); len(names) != postureEnabledTools {
-		t.Fatalf("resumed run offered %d tools, want %d: %v", len(names), postureEnabledTools, names)
+	assertPostureCatalog(t, provider, postureBaselineTools, false)
+	report, err := other.EffectivePrompt(ctx, EffectivePromptRequest{SessionID: handle.ID, Policy: "full"})
+	if err != nil || provider.calls() != 1 {
+		t.Fatalf("resume preview err=%v provider calls=%d", err, provider.calls())
 	}
-	if postureDirty(t, other) != 1 {
-		t.Fatal("a resumed enabled run did not queue its terminal source")
+	for _, tool := range report.Tools {
+		if tool.Included && containsString(postureCognitiveTools, tool.Name) {
+			t.Fatalf("canonical capability preview widened: %s", tool.Name)
+		}
 	}
+	if postureDirty(t, other) != 0 || result.Cognition != nil {
+		t.Fatalf("resumed ordinary run performed cognitive settlement: %+v", result.Cognition)
+	}
+	postureNoCognitionRecords(t, other)
 }
 
 // TestCognitionPostureIndirectReadThreadStaysOrdinary: hiding the six direct tools is not enough if

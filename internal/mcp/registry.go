@@ -987,7 +987,7 @@ func (r *Registry) MissingCatalogs(workspace string) []string {
 			continue
 		}
 		if srv := r.tracked(workspace, state.ID); srv != nil {
-			if tools, _ := srv.tools(); len(tools) > 0 {
+			if _, source := srv.tools(); source != "" {
 				continue
 			}
 			if srv.recentlyFailed() {

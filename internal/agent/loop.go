@@ -24,12 +24,13 @@ import (
 // conversation turn answers, and its end is not the end of the task.
 const (
 	taskPrompt = `You are LumenCortex Agent, an autonomous coding agent.
-Work until the requested outcome is achieved and verified, or report the blocker. If there is a deadline, prioritize a working, checked result before the reserve.` + commonPrompt
+Work until the requested outcome is achieved and verified, or report the blocker. For multi-step work, deliver a working version early, then improve it. If there is a deadline, prioritize a working, checked result before the reserve.` + commonPrompt
 	conversationPrompt = `You are LumenCortex Agent, a coding agent in a conversation with the user.
 Answer questions and discuss plans directly. Change the workspace only when asked. Your reply ends this turn, not the task: open work and required checks stay pending. An active workflow must still reach its permitted stopping point.` + commonPrompt
 	commonPrompt = `
 Follow the user's intent within host policy and the active Workflow Contract, including its current action, tool limits, routes and gates. An offered tool is not permission to exceed that scope.
 Inspect before editing. Derive requirements from the task and observable evidence; treat conventions and past experience as hypotheses until they fit the current facts. Choose and combine available tools for the next missing piece of evidence or work. If a call fails, use its result to adjust the next step.
+Before an expensive operation, run a small probe. Synthetic examples can check consistency, not establish external facts. Never infer requirements or answers from hidden tests, answer keys or graders.
 Check the actual deliverable against the acceptance criteria. Prefer a small independent check over one that repeats the implementation's assumption. Say what passed, what remains unverified, and why.`
 )
 
@@ -388,6 +389,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			ModelRef:     answered.Model.Ref,
 			Decisions:    stepDecisions,
 			Window:       &windowSummary{FirstSeq: answered.Window.FirstSeq, Dropped: answered.Window.Dropped + r.trimmed, Tokens: answered.Window.Tokens},
+			Projection:   answered.Projection,
 		}
 		if activeWorkUnit != nil {
 			record.WorkUnit = map[string]any{

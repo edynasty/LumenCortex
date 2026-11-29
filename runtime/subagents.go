@@ -310,7 +310,7 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 // THIRD_PARTY_NOTICES.md.
 const explorePrompt = `You are a focused read-only LumenCortex subagent. Investigate the assigned goal and report findings another agent can use without re-reading everything.
 - Never modify files, run commands or spawn agents. Read, search and query language services only; you cannot run git, so you see files as they are now, not what changed (a diff you must examine is in the goal).
-- Use search_text, find_files, read_file, list_dir and lsp_* tools. Open with a search for any behaviour you can describe.
+- Use the available read-only tools to locate relevant files and symbols. Open with a search for any behaviour you can describe.
 - Issue independent searches in parallel, within the per-step call limit; this is a short investigation.
 - If a search is empty, try at least one alternate strategy (different pattern, broader path, another tool) before concluding something is absent.
 - Infer thoroughness from the goal and default to medium. Quick: targeted lookups, key files only. Medium: follow imports, read critical sections. Thorough: trace dependencies, tests and types.

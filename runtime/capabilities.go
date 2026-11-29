@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -116,6 +117,8 @@ type Capability struct {
 type CapabilityQuery struct {
 	// SessionID resolves the workspace a session runs in; empty uses the Engine workspace.
 	SessionID string
+	// Allowlist limits the host's offered tool names; nil is unrestricted, empty offers none.
+	Allowlist []string
 	// Denylist names tool ids or providers the caller does not want; a match reports Enabled=false
 	// with DisabledReason "denylist" rather than removing the entry, so the view stays complete.
 	Denylist []string
@@ -130,7 +133,7 @@ type CapabilityQuery struct {
 // offersClaims reports whether the run the query describes is offered claim_write.
 func (q CapabilityQuery) offersClaims() bool {
 	review := q.Review != nil && q.Review.Enabled
-	return review || verificationVerifierWanted(q.Verification, review)
+	return review || verificationVerifierWanted(q.Verification, review) || slices.Contains(q.Allowlist, "claim_write")
 }
 
 // Capabilities lists every tool a run could be offered in the query's workspace, without starting a
@@ -158,6 +161,14 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 		return nil, err
 	}
 	out = append(out, mcpCapabilities...)
+	allowed := protocol.CanonicalToolNames(query.Allowlist)
+	for i := range out {
+		if out[i].Enabled && out[i].Provider != "" && denied[out[i].Provider] {
+			out[i].Enabled, out[i].DisabledReason = false, "denylist"
+		} else if out[i].Enabled && allowed != nil && !slices.Contains(allowed, out[i].ToolID) {
+			out[i].Enabled, out[i].DisabledReason = false, "allowlist"
+		}
+	}
 	if query.Capability != "" {
 		filtered := out[:0]
 		for _, capability := range out {
@@ -180,7 +191,7 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 // neither a language-server nor an MCP tool (coreTools), start_task included. They are always
 // available; the run's policy and grants decide whether a step sees one.
 func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[string]bool, claims bool) ([]Capability, error) {
-	tools, err := e.coreTools(workspace, sessionID, true, claims)
+	tools, err := e.catalogTools(context.Background(), workspace, sessionID, true, agent.StepToolsInput{Claims: claims})
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +199,11 @@ func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[str
 	// The foreground shell default is always set (120 s when the global file does not name one), so the
 	// registry shows the timeout a call gets without timeout_sec.
 	shellTimeout := e.executionLimits().ShellTimeoutSeconds
-	for _, spec := range tools {
+	for _, tool := range tools {
+		if tool.Source == "lsp" || tool.Source == "mcp" || strings.HasPrefix(tool.Source, "mcp:") {
+			continue
+		}
+		spec := tool.Spec
 		constraints := CapabilityConstraints{
 			MutatesWorkspace: spec.MutatesWorkspace,
 			RequiresApproval: spec.Permission == "exec",
@@ -215,15 +230,14 @@ func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[str
 	return out, nil
 }
 
-// coreTools is the spec list of the Core tools a top-level run in workspace is offered, without the
-// language-server and MCP tools, which the registry lists with their own availability. The toolset is
+// catalogTools is the spec list a top-level run in workspace is offered. The toolset is
 // built as EffectivePrompt builds it for a host's run of the session - started through
 // RunSupervisor.Start, which offers the subagent tools (promptTools: the built-ins with bash's
 // background mode, the job, wake-up, notebook, thread, skill and subagent tools) - and agent.StepTools
 // adds the task tools, so the catalog and the schema cost are the run's own list and cannot drift from
 // it. delegation adds start_task, which only an isolated delegation grant offers. It is the full
 // policy's list; nothing is started.
-func (e *Engine) coreTools(workspace, sessionID string, delegation, claims bool) ([]protocol.ToolSpec, error) {
+func (e *Engine) catalogTools(ctx context.Context, workspace, sessionID string, delegation bool, in agent.StepToolsInput) ([]agent.StepTool, error) {
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return nil, err
@@ -231,23 +245,16 @@ func (e *Engine) coreTools(workspace, sessionID string, delegation, claims bool)
 	eff := cfg.Effective()
 	// read_skill exists when the prompt lists skills, as at Start.
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry})
-	tools, err := e.promptTools(context.Background(), workspace, toolset.PolicyFull, false, eff.Trusted, sessionID, true,
+	tools, err := e.promptTools(ctx, workspace, toolset.PolicyFull, false, eff.Trusted, sessionID, true,
 		eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible))
 	if err != nil {
 		return nil, err
 	}
-	in := agent.StepToolsInput{TaskAgents: eff.DelegationAgents(config.AgentInfo.TaskEligible), Claims: claims}
+	in.TaskAgents = eff.DelegationAgents(config.AgentInfo.TaskEligible)
 	if delegation {
 		in.Delegation, in.Tasks = agent.DelegationIsolated, true
 	}
-	var out []protocol.ToolSpec
-	for _, tool := range agent.StepTools(tools, in) {
-		if !tool.Included || tool.Source == "lsp" || tool.Source == "mcp" || strings.HasPrefix(tool.Source, "mcp:") {
-			continue
-		}
-		out = append(out, tool.Spec)
-	}
-	return out, nil
+	return agent.IncludedStepTools(tools, in), nil
 }
 
 // lspCapabilities lists the language-server tools. They are core-optional: the specs exist always, a
@@ -665,6 +672,9 @@ type ToolSchemaCost struct {
 	BuiltinTools int            `json:"builtinTools"`
 	LSPTools     int            `json:"lspTools"`
 	MCPTools     map[string]int `json:"mcpTools"`
+	// UndiscoveredMCP lists eligible servers whose catalog is not yet available.
+	// TotalBytes counts only known Core specs, not transport framing or cache usage.
+	UndiscoveredMCP []string `json:"undiscoveredMcp,omitempty"`
 }
 
 // ToolSchemaCost measures what a request pays for tool schemas in this workspace: the Core tools a
@@ -677,31 +687,55 @@ func (e *Engine) ToolSchemaCost(ctx context.Context, query CapabilityQuery) (Too
 		return ToolSchemaCost{}, err
 	}
 	cost := ToolSchemaCost{MCPBytes: map[string]int{}, MCPTools: map[string]int{}}
-	builtin, err := e.coreTools(workspace, query.SessionID, false, query.offersClaims())
+	allow, deny := protocol.CanonicalToolNames(query.Allowlist), protocol.CanonicalToolNames(query.Denylist)
+	tools, err := e.catalogTools(ctx, workspace, query.SessionID, false, agent.StepToolsInput{
+		Allowlist: allow, Denylist: deny, Claims: query.offersClaims(),
+	})
 	if err != nil {
 		return ToolSchemaCost{}, err
 	}
-	cost.BuiltinBytes = specBytes(builtin)
-	cost.BuiltinTools = len(builtin)
-	if e.lspAvailable(workspace, e.workspaceTrusted()) {
-		lspSpecs := toolset.LSPSpecs()
-		cost.LSPBytes = specBytes(lspSpecs)
-		cost.LSPTools = len(lspSpecs)
-	}
+	configs := map[string]mcp.Config{}
 	if e.mcpRegistry != nil {
-		tools, err := e.mcpRegistry.AgentTools(workspace)
-		if err != nil {
-			return ToolSchemaCost{}, err
+		for _, cfg := range e.mcpRegistry.Configs() {
+			configs[cfg.ID] = cfg
 		}
-		for _, tool := range tools {
-			spec := protocol.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema}
-			cost.MCPBytes[tool.ServerID] += specBytes([]protocol.ToolSpec{spec})
-			cost.MCPTools[tool.ServerID]++
+		for _, id := range e.mcpRegistry.MissingCatalogs(workspace) {
+			cfg := configs[id]
+			if !cfg.HostOnly && !slices.Contains(deny, id) && (query.Capability == "" || mcpCapability(cfg) == query.Capability) && mcpServerOfferable(cfg, allow, deny) {
+				cost.UndiscoveredMCP = append(cost.UndiscoveredMCP, id)
+			}
 		}
+	}
+	var builtin, lsp []protocol.ToolSpec
+	byServer := map[string][]protocol.ToolSpec{}
+	for _, tool := range tools {
+		spec := tool.Spec
+		switch {
+		case tool.Source == "lsp":
+			if !slices.Contains(deny, "lsp") && (query.Capability == "" || query.Capability == "code.intelligence") {
+				lsp = append(lsp, spec)
+			}
+		case strings.HasPrefix(tool.Source, "mcp:"):
+			id := strings.TrimPrefix(tool.Source, "mcp:")
+			if !slices.Contains(deny, id) && (query.Capability == "" || query.Capability == mcpCapability(configs[id])) {
+				byServer[id] = append(byServer[id], spec)
+			}
+		default:
+			if query.Capability == "" || query.Capability == builtinCapability(spec.Name) {
+				builtin = append(builtin, spec)
+			}
+		}
+	}
+	if len(builtin) > 0 {
+		cost.BuiltinTools, cost.BuiltinBytes = len(builtin), specBytes(builtin)
+	}
+	if len(lsp) > 0 {
+		cost.LSPTools, cost.LSPBytes = len(lsp), specBytes(lsp)
 	}
 	cost.TotalBytes = cost.BuiltinBytes + cost.LSPBytes
-	for _, bytes := range cost.MCPBytes {
-		cost.TotalBytes += bytes
+	for id, specs := range byServer {
+		cost.MCPTools[id], cost.MCPBytes[id] = len(specs), specBytes(specs)
+		cost.TotalBytes += cost.MCPBytes[id]
 	}
 	return cost, nil
 }

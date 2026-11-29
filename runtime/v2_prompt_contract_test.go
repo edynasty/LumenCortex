@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+func TestReadOnlyAndChildPromptDescribeAvailableAuthority(t *testing.T) {
+	if policy := policyAuthority("read-only"); !strings.Contains(policy, "read and search") || !strings.Contains(policy, "cannot change project files") {
+		t.Fatalf("read-only authority: %s", policy)
+	}
+	for _, tc := range []struct{ prompt, absent string }{{explorePrompt, "lsp_*"}, {workerPrompt, "note_write"}} {
+		if strings.Contains(tc.prompt, tc.absent) {
+			t.Fatalf("child assumed optional tool %s", tc.absent)
+		}
+	}
+}
+
 func TestV2VerificationVerifierWanted(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -99,7 +99,7 @@ func main() {
 		_ = f.Close()
 		os.Exit(0)
 
-	case "atomic_after_signal":
+	case "atomic_after_signal", "atomic_keep_alias":
 		extTmp := target + ".foreign-tmp"
 		if err := os.WriteFile(extTmp, payload, 0o644); err != nil {
 			os.Exit(2)
@@ -113,7 +113,9 @@ func main() {
 			os.Exit(3)
 		}
 		err := os.Link(extTmp, target)
-		_ = os.Remove(extTmp)
+		if mode == "atomic_after_signal" {
+			_ = os.Remove(extTmp)
+		}
 		if err != nil {
 			if errors.Is(err, os.ErrExist) {
 				os.Exit(10)
@@ -181,6 +183,9 @@ func main() {
 		// LC verified its atomic swap while the pre-existing external descriptor was still empty;
 		// the late external write landed on the displaced unlinked descriptor after Commit returned.
 		displacedOpenFDAfterVerified = "displaced_open_fd_after_verified"
+		// An external process linked a second name to the target before LC's commit: LC refused the
+		// update before it wrote anything, and the external bytes stay.
+		hardlinkRefused = "hardlink_refused"
 		// Legacy broken outcomes kept out of valid sets so any regression fails immediately.
 		pre02MixedReportedDirty       = "pre02_mixed_bytes_reported_dirty"
 		pre02ExternalWriteOverwritten = "pre02_external_write_overwritten"
@@ -269,6 +274,11 @@ func main() {
 				t.Fatalf("staged no-replace loser invariant violated: err=%v rec=%+v disk=%q", commitErr, rec, got)
 			}
 			return stagedPublishRefused
+		case atomic && !exclusive && CodeOf(commitErr) == CodeUnsupportedFilesystem && strings.Contains(commitErr.Error(), "the file has 2 hard links;"):
+			if !clean || rf.Staged || rf.PublishState != PublishUnsupported || rf.Created || rf.Verified || rf.Wrote || !bytes.Equal(got, foreign) {
+				t.Fatalf("hard-link refusal invariant violated: err=%v rec=%+v disk=%q", commitErr, rec, got)
+			}
+			return hardlinkRefused
 		case exclusive || atomic:
 			t.Fatalf("unexpected existing-file failure: exclusive=%v atomic=%v err=%v rec=%+v", exclusive, atomic, commitErr, rec)
 		case rf.OldSHA256 != emptySHA || rf.PublishState != PublishExternalModification:
@@ -381,7 +391,14 @@ func main() {
 		if !wait {
 			childExit = childExitCode(t, cmd.Wait())
 		}
-		return raceOutcome(t, root, target, preCommitInfo, e, actor, res, rec, commitErr, childExit, exclusive, mode == "atomic_after_signal")
+		if mode == "atomic_keep_alias" {
+			targetInfo, targetErr := os.Lstat(target)
+			aliasInfo, aliasErr := os.Lstat(target + ".foreign-tmp")
+			if targetErr != nil || aliasErr != nil || !os.SameFile(targetInfo, aliasInfo) {
+				t.Fatalf("keep-alias fixture lost its second name: target=%v alias=%v", targetErr, aliasErr)
+			}
+		}
+		return raceOutcome(t, root, target, preCommitInfo, e, actor, res, rec, commitErr, childExit, exclusive, mode == "atomic_after_signal" || mode == "atomic_keep_alias")
 	}
 
 	// One interleaving each: the external process runs to its end at the release point.
@@ -403,6 +420,8 @@ func main() {
 		{"outcome_b4_external_creates_empty_writes_inside_truncate_window", false, "create_empty_wait_then_write", afterTruncate, inplaceRefusedBeforeTruncate},
 		// The external file was whole before LC looked: LC replaces it and records what it read.
 		{"outcome_b5_external_complete_before_prepare_replaced_as_read", false, "excl_after_signal", beforeCommit, lcReplacedReadForeign},
+		// The alias outlives the external link, so the target has two names when LC prepares.
+		{"outcome_b6_external_hardlink_alias_before_prepare_refused", false, "atomic_keep_alias", beforeCommit, hardlinkRefused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.want == inplaceOverlapForeignWhole || tc.want == lcReplacedReadForeign {
@@ -458,7 +477,7 @@ func main() {
 
 	t.Run("concurrent_atomic_allow_create_stress", func(t *testing.T) {
 		for _, step := range []raceStep{
-			{"atomic_after_signal", beforeCommit, append([]string{lcReplacedReadForeign}, staged...)},
+			{"atomic_after_signal", beforeCommit, append([]string{lcReplacedReadForeign, hardlinkRefused}, staged...)},
 			{"atomic_after_signal", afterPrepare, staged},
 			{"atomic_after_signal", beforePublish, staged},
 		} {

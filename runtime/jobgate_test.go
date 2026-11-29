@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +54,13 @@ func TestRunJobsGateCancelAndIndexRow(t *testing.T) {
 	}
 	defer engine.CancelJob(ctx, host.ID)
 	waitJobState(t, engine, host.ID, session.JobRunning, 20*time.Second)
+	now := time.Now().UTC()
+	prior := session.Job{ID: "job_prior_unknown", Kind: "shell", Source: session.JobSourceAgent, Workspace: engine.workspace,
+		SessionID: handle.ID, RunID: "prior-run", State: session.JobOutcomeUnknown, Command: "printf replayed > must-not-replay",
+		RunnerID: "fixture", RunnerPID: os.Getpid(), CreatedAt: now, StartedAt: now, FinishedAt: now}
+	if err := engine.store.InsertJob(ctx, prior, 0, 0); err != nil {
+		t.Fatal(err)
+	}
 	next := &recordingProvider{final: "checked"}
 	if _, err := engine.runAgentWith(ctx, handle.ID, next, AgentOptions{Input: "carry on", Policy: "read-only", MaxSteps: 2}); err != nil {
 		t.Fatal(err)
@@ -64,6 +73,19 @@ func TestRunJobsGateCancelAndIndexRow(t *testing.T) {
 	}
 	if !strings.Contains(row, host.ID+" running (sleep 30)") || strings.Contains(row, jobs[0].ID) {
 		t.Fatalf("jobs row = %q, want the running host job and not the cancelled one", row)
+	}
+	if !strings.Contains(row, prior.ID+" outcome_unknown ("+prior.Command+")") {
+		t.Fatalf("jobs row = %q, want the prior run's outcome_unknown job as an entry", row)
+	}
+	after, err := engine.store.GetJob(ctx, prior.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State != session.JobOutcomeUnknown || after.RunnerID != prior.RunnerID || !after.FinishedAt.Equal(prior.FinishedAt) {
+		t.Fatalf("prior job after resume = %+v, want its terminal outcome_unknown state unchanged", after)
+	}
+	if _, err := os.Stat(filepath.Join(engine.workspace, "must-not-replay")); !os.IsNotExist(err) {
+		t.Fatalf("the prior run's command was replayed: %v", err)
 	}
 	if job, _ := engine.Job(ctx, host.ID); job.State != session.JobRunning {
 		t.Fatalf("host job state after a run = %q: a run cancels only its own jobs", job.State)

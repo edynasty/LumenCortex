@@ -21,6 +21,7 @@ const (
 var ErrCognitionPostureConflict = errors.New("explicitly disabled Run refused: persistent cognition is already enabled")
 var ErrRunAdmission = errors.New("Run admission does not match")
 var ErrRunCognitionDisabled = errors.New("cognition is disabled for this Run")
+var ErrChildLaunchContract = errors.New("child execution requires its original launch authority and limits")
 var ErrSessionStarted = errors.New("session has already started; refusing initialization cleanup")
 
 // RunAdmission is a body-free credential, committed before preparation can run
@@ -41,6 +42,12 @@ type RunAdmission struct {
 // the session run lock, as for BeginRun. A child may inherit only an exact,
 // currently running parent's credential, never a host-supplied boolean.
 func (s *Store) AdmitRun(ctx context.Context, id, runID string, mode CognitionMode, parent *RunAdmission) (RunAdmission, error) {
+	return s.AdmitLaunch(ctx, id, runID, mode, parent, "")
+}
+
+// launchParent is set only by Core's child launcher, never by a host Start.
+// An approved deferred proposal may first start after its parent run has ended.
+func (s *Store) AdmitLaunch(ctx context.Context, id, runID string, mode CognitionMode, parent *RunAdmission, launchParent string) (RunAdmission, error) {
 	if err := checkID("run id", runID); err != nil {
 		return RunAdmission{}, err
 	}
@@ -49,21 +56,8 @@ func (s *Store) AdmitRun(ctx context.Context, id, runID string, mode CognitionMo
 	}
 	a := RunAdmission{SessionID: id, RunID: runID, Requested: mode}
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
-		if err := sessionExists(ctx, conn, id); err != nil {
+		if err := bindPosture(ctx, conn, &a, parent, launchParent); err != nil {
 			return err
-		}
-		if parent != nil {
-			if err := checkParentAdmission(ctx, conn, id, *parent); err != nil {
-				return err
-			}
-			a.Enabled, a.ParentID, a.ParentRun = parent.Enabled, parent.SessionID, parent.RunID
-			a.Requested = parent.Requested
-		} else {
-			var err error
-			a.Enabled, err = resolveCognition(ctx, conn, mode)
-			if err != nil {
-				return err
-			}
 		}
 		raw, err := json.Marshal(a)
 		if err != nil {
@@ -80,6 +74,136 @@ func (s *Store) AdmitRun(ctx context.Context, id, runID string, mode CognitionMo
 		return RunAdmission{}, err
 	}
 	return a, nil
+}
+
+func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *RunAdmission, launchParent string) error {
+	id, mode := a.SessionID, a.Requested
+	previous, err := executedPosture(ctx, conn, id)
+	if err != nil {
+		return err
+	}
+	var marked, related, status string
+	err = conn.QueryRowContext(ctx, `SELECT COALESCE(json_extract(metadata_json,'$.subagent.parentSessionId'),''),
+			COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),''),status
+			FROM sessions s WHERE id=?`, id).Scan(&marked, &related, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if (marked != "" && marked != related) || (launchParent != "" && launchParent != related) ||
+		(previous != nil && previous.ParentID != "" && previous.ParentID != related) {
+		return ErrRunAdmission
+	}
+	if related != "" {
+		if err := checkParentSession(ctx, conn, related); err != nil {
+			return err
+		}
+	}
+	// Neither a relation nor a previous cognitive credential proves the original
+	// denylist, deadline, remaining budget or execution grant. Do not silently
+	// substitute host defaults, even when the parent is still running.
+	if previous != nil && (marked != "" || previous.ParentID != "") {
+		return ErrChildLaunchContract
+	}
+	if marked != "" && parent == nil && launchParent == "" {
+		return ErrChildLaunchContract
+	}
+	if parent != nil {
+		if err := checkParentAdmission(ctx, conn, id, *parent); err != nil {
+			return err
+		}
+		a.ParentID, a.ParentRun = parent.SessionID, parent.RunID
+		if mode == CognitionInherit {
+			mode = parent.Requested
+		}
+		a.Enabled, a.Requested, err = resumeCognition(ctx, conn, mode, *parent)
+	} else if related != "" {
+		// A host-approved proposal can narrow the parent's executed posture,
+		// not replace it with today's global activation.
+		ceiling, readErr := executedPosture(ctx, conn, related)
+		if readErr != nil {
+			return readErr
+		}
+		if ceiling == nil {
+			ceiling = &RunAdmission{}
+		}
+		if previous != nil && !previous.Enabled {
+			ceiling.Enabled = false
+		}
+		if previous != nil && previous.Requested == CognitionDisabled {
+			ceiling.Requested = CognitionDisabled
+		}
+		a.Enabled, a.Requested, err = resumeCognition(ctx, conn, mode, *ceiling)
+		if marked != "" {
+			a.ParentID, a.ParentRun = related, ceiling.RunID
+		}
+	} else if previous != nil || status != "created" {
+		if previous == nil {
+			previous = &RunAdmission{} // pre-posture session: no evidence of an enabled ceiling
+		}
+		a.Enabled, a.Requested, err = resumeCognition(ctx, conn, mode, *previous)
+	} else {
+		a.Enabled, err = resolveCognition(ctx, conn, mode)
+	}
+	return err
+}
+
+// The newest executed start is protected by pruneCheckpoints. A later failed
+// preparation is not an executed grant. Legacy start records prove no authority.
+func executedPosture(ctx context.Context, q rowQuerier, id string) (*RunAdmission, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT json FROM session_checkpoints
+		WHERE session_id=? AND reason='agent.start' ORDER BY seq DESC LIMIT 1`, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var cp struct {
+		RunID     string        `json:"runId"`
+		Admission *RunAdmission `json:"cognition"`
+	}
+	if err := json.Unmarshal([]byte(raw), &cp); err != nil {
+		return nil, err
+	}
+	if cp.Admission == nil {
+		return &RunAdmission{SessionID: id, RunID: cp.RunID}, nil
+	}
+	if cp.RunID == "" || cp.Admission.SessionID != id || cp.Admission.RunID != cp.RunID {
+		return nil, ErrRunAdmission
+	}
+	return cp.Admission, nil
+}
+
+func resumeCognition(ctx context.Context, q rowQuerier, mode CognitionMode, previous RunAdmission) (bool, CognitionMode, error) {
+	if mode == CognitionEnabled && !previous.Enabled {
+		return false, mode, ErrRunCognitionDisabled
+	}
+	if mode == CognitionDisabled || previous.Requested == CognitionDisabled {
+		return false, CognitionDisabled, nil
+	}
+	on, err := resolveCognition(ctx, q, mode)
+	return on && previous.Enabled, mode, err
+}
+
+func checkParentSession(ctx context.Context, q rowQuerier, id string) error {
+	var status string
+	err := q.QueryRowContext(ctx, `SELECT status FROM sessions WHERE id=?`, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || status == "closed" {
+		return ErrRunAdmission
+	}
+	if err != nil {
+		return err
+	}
+	if _, revoked, err := sessionFence(ctx, q, id); err != nil {
+		return err
+	} else if revoked {
+		return ErrFenced
+	}
+	return nil
 }
 
 func resolveCognition(ctx context.Context, q rowQuerier, mode CognitionMode) (bool, error) {
@@ -146,7 +270,33 @@ func checkRunAdmission(ctx context.Context, q rowQuerier, id, runID string, a Ru
 	if saved != a {
 		return ErrRunAdmission
 	}
+	if a.ParentID != "" {
+		var match bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_relations
+			WHERE child_session_id=? AND parent_session_id=?)`, id, a.ParentID).Scan(&match); err != nil {
+			return err
+		}
+		if !match {
+			return ErrRunAdmission
+		}
+		return checkParentSession(ctx, q, a.ParentID)
+	}
 	return nil
+}
+
+// PreviewCognition reads the same executed ceiling without writing an admission.
+// A canonical catalog for a session without an executed start uses current activation.
+func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
+	current, err := resolveCognition(ctx, s.db, CognitionInherit)
+	if err != nil || !current || id == "" {
+		return current, err
+	}
+	var allowed bool
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(
+		(SELECT COALESCE(json_extract(json,'$.cognition.enabled'),0) FROM session_checkpoints
+		 WHERE session_id=s.id AND reason='agent.start' ORDER BY seq DESC LIMIT 1),
+		s.status='created') FROM sessions s WHERE s.id=?`, id).Scan(&allowed)
+	return allowed, err
 }
 
 // runCognitionAllowed reads the newest executed Run's immutable flag, in the

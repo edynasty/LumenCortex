@@ -297,10 +297,13 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 		if system.Role != "system" || task == interactive || turn != interactive {
 			t.Fatalf("interactive=%v system prompt: %q", interactive, system.Content)
 		}
-		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check"} {
+		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check", "small probe", "Synthetic examples", "hidden tests", "answer keys", "graders"} {
 			if strings.Count(system.Content, text) != 1 {
 				t.Errorf("interactive=%v: expected %q once", interactive, text)
 			}
+		}
+		if strings.Contains(system.Content, "deliver a working version early") == interactive {
+			t.Fatalf("task-only delivery instruction has wrong scope: interactive=%v", interactive)
 		}
 	}
 }

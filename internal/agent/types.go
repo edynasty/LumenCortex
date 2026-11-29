@@ -342,6 +342,20 @@ type stepRecord struct {
 	TaskState int64 `json:"taskStateVersion,omitempty"`
 	// Window summarizes the request that was answered (design §5).
 	Window *windowSummary `json:"window,omitempty"`
+	// Projection describes the request that answered the step; nil for records written before it existed.
+	Projection *PromptProjection `json:"projection,omitempty"`
+}
+
+// PromptProjection describes the request that answered one recorded step: the projection that was
+// sent, not a preview of the next request. PrefixDigests are the SHA-256 digests of the content of
+// each system message in order, then of the visible Task State message; no prompt text is stored.
+type PromptProjection struct {
+	RequestID     string         `json:"requestId"`
+	Mode          ProjectionMode `json:"mode"`
+	ReceiptNotes  bool           `json:"receiptNotes"`
+	FloorRelaxed  bool           `json:"floorRelaxed"`
+	PrefixDigests []string       `json:"prefixDigests"`
+	ToolsDigest   string         `json:"toolsDigest"`
 }
 
 // windowSummary is the request window of one step: the oldest transcript row it held (-1 for none),

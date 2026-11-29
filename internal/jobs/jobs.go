@@ -68,7 +68,7 @@ type Store interface {
 	UpdateJob(ctx context.Context, id, from string, change session.JobChange) (bool, error)
 	ActiveJobsForRun(ctx context.Context, runID string) ([]session.Job, error)
 	JobRunners(ctx context.Context) ([]session.JobRunner, error)
-	AdoptQueuedJobs(ctx context.Context, fromRunnerID, toRunnerID string, toPID int) (int64, error)
+	CancelOrphanedQueuedJobs(ctx context.Context, runnerID string, at time.Time) (int64, error)
 	DeleteFinishedJobsBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 }
 
@@ -202,7 +202,7 @@ func (m *Manager) Logger() *slog.Logger { return m.logger }
 // RunnerID is this manager's identity in the jobs table.
 func (m *Manager) RunnerID() string { return m.runnerID }
 
-// Start recovers the queue and opens the worker pool. Recovery adopts the queued jobs of runners whose
+// Start recovers the queue and opens the worker pool. Recovery cancels the queued jobs of runners whose
 // process is gone and records their running jobs as outcome_unknown: such a job may have had effects,
 // so it is never run again. The pool size is execution.maxConcurrentJobs as it is now; a later change
 // applies to the next Start, that is the next Engine open.
@@ -240,8 +240,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	return nil
 }
 
-// recover settles the jobs of dead owners. A runner is dead when its process is gone (signal 0 fails);
-// this manager's own runner id is always live.
+// recover settles the jobs of dead owners. A runner is dead when its process is gone; this manager's own
+// runner id is always live. A running job is outcome_unknown and is never run again. A job started under
+// the crash guard (every Unix job since this change) has had its command group killed with its owner; a
+// job recorded before the guard is not checked here (ADR-0019 documents the legacy residue). A queued
+// job never started: it is cancelled under its runner and no manager runs its command.
 func (m *Manager) recover(ctx context.Context) error {
 	runners, err := m.store.JobRunners(ctx)
 	if err != nil {
@@ -270,7 +273,7 @@ func (m *Manager) recover(ctx context.Context) error {
 				m.emit(job.ID)
 			}
 		}
-		if _, err := m.store.AdoptQueuedJobs(ctx, runner.ID, m.runnerID, m.runnerPID); err != nil {
+		if _, err := m.store.CancelOrphanedQueuedJobs(ctx, runner.ID, now); err != nil {
 			return err
 		}
 	}

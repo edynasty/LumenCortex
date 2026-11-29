@@ -4,10 +4,12 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -46,8 +48,10 @@ func TestHelperRunsJobsAndWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(dir, "ran.txt")
+	pidFile := filepath.Join(dir, "command.pid")
+	// $$ is the command's own pid: exec makes the sleep that the job runs take that pid.
 	first, err := manager.Submit(context.Background(), Spec{
-		Command:   fmt.Sprintf("echo ran >> %s; sleep 300", marker),
+		Command:   fmt.Sprintf("printf '%%s\\n' $$ > %s; echo ran >> %s; exec sleep 300", pidFile, marker),
 		Workspace: dir,
 	})
 	if err != nil {
@@ -60,10 +64,12 @@ func TestHelperRunsJobsAndWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Ready means the first command really started (its line is in the marker), not only that its job
-	// row says running: bash -lc reads the user's profile first, which takes long enough under load for
-	// the adopted job to finish before the first one writes its line.
-	for range 1000 {
+	// Ready means the first command really started and recorded its pid, not only that its job row says
+	// running: bash -lc reads the user's profile first, which takes long enough under load. Ready is
+	// written only when that holds; a timeout fails the helper and the parent reports it.
+	ready := false
+	readyDeadline := time.Now().Add(60 * time.Second)
+	for !ready && time.Now().Before(readyDeadline) {
 		running, err := manager.Get(context.Background(), first.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -73,10 +79,15 @@ func TestHelperRunsJobsAndWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 		ran, _ := os.ReadFile(marker)
-		if running.State == session.JobRunning && queued.State == session.JobQueued && strings.Contains(string(ran), "ran") {
-			break
+		pid, _ := os.ReadFile(pidFile)
+		ready = running.State == session.JobRunning && queued.State == session.JobQueued &&
+			strings.Contains(string(ran), "ran") && strings.TrimSpace(string(pid)) != ""
+		if !ready {
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("the first command never recorded its pid while running, with the second queued")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "ids.txt"), []byte(first.ID+"\n"+second.ID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -88,9 +99,20 @@ func TestHelperRunsJobsAndWaits(t *testing.T) {
 	time.Sleep(5 * time.Minute)
 }
 
+// processGone reports whether pid names no process. A zombie still counts as present until it is reaped.
+func processGone(pid int) bool {
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
+// groupGone reports whether no process is left in the process group pgid.
+func groupGone(pgid int) bool {
+	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+}
+
 // TestRestartAfterOwnerDeath kills a real process that owns a running and a queued job, then opens a
-// manager on the same database: the running job becomes outcome_unknown and is never run again, the
-// queued one is adopted and runs exactly once.
+// manager on the same database: the running job's command dies with its owner and the job becomes
+// outcome_unknown, never run again; the queued job never started and is cancelled under its original
+// runner; neither job's command has an effect after the restart.
 func TestRestartAfterOwnerDeath(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperRunsJobsAndWaits$", "-test.timeout=120s")
@@ -120,6 +142,14 @@ func TestRestartAfterOwnerDeath(t *testing.T) {
 		t.Fatalf("ids=%q", raw)
 	}
 	firstID, secondID := lines[0], lines[1]
+	pidRaw, err := os.ReadFile(filepath.Join(dir, "command.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandPID, err := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+	if err != nil || commandPID <= 0 {
+		t.Fatalf("command pid %q: %v", pidRaw, err)
+	}
 
 	// The owner dies the way a crashed process does: no cleanup, no terminal transition.
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
@@ -132,10 +162,33 @@ func TestRestartAfterOwnerDeath(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	// The job's process group survived its owner; kill it so the test leaves nothing behind.
-	if first, err := store.GetJob(context.Background(), firstID); err == nil && first.PID > 0 {
-		defer func() { _ = syscall.Kill(-first.PID, syscall.SIGKILL) }()
+	before, err := store.GetJob(context.Background(), firstID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	queuedBefore, err := store.GetJob(context.Background(), secondID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.PID <= 0 {
+		t.Fatalf("running job records no process group: %+v", before)
+	}
+	// Cleanup only: the fixture's own command, and only while it still belongs to the recorded group.
+	defer func() {
+		if pgid, err := syscall.Getpgid(commandPID); err == nil && pgid == before.PID {
+			_ = syscall.Kill(-before.PID, syscall.SIGKILL)
+		}
+	}()
+	// The owner's death must take the command's process group with it: nothing it started survives.
+	settle := time.Now().Add(10 * time.Second)
+	for !(processGone(commandPID) && groupGone(before.PID)) {
+		if time.Now().After(settle) {
+			t.Fatalf("the command of the dead owner survived its owner: pid %d alive=%t, group %d alive=%t",
+				commandPID, !processGone(commandPID), before.PID, !groupGone(before.PID))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
 	manager, err := New(Options{Store: store, StateDir: dir, Limits: func() config.Execution {
 		return config.Execution{MaxConcurrentJobs: 2, MaxQueuedJobs: 8, JobOutputBytes: 64 << 10, JobRetentionDays: 7}
 	}})
@@ -154,29 +207,22 @@ func TestRestartAfterOwnerDeath(t *testing.T) {
 	if unknown.State != session.JobOutcomeUnknown {
 		t.Fatalf("running job of the dead owner: state=%q error=%q", unknown.State, unknown.Error)
 	}
-	if unknown.FinishedAt.IsZero() {
-		t.Fatal("outcome_unknown job has no finish time")
+	if unknown.FinishedAt.IsZero() || !unknown.StartedAt.Equal(before.StartedAt) {
+		t.Fatalf("outcome_unknown job = %+v, want a finish time and its original start", unknown)
 	}
-	adopted, ok, err := manager.Wait(context.Background(), []string{secondID}, 30*time.Second)
-	if err != nil || !ok {
-		t.Fatalf("wait adopted: ok=%v err=%v", ok, err)
+	cancelled, err := manager.Get(context.Background(), secondID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if adopted.State != session.JobCompleted || adopted.RunnerID != manager.RunnerID() {
-		t.Fatalf("adopted job=%+v", adopted)
+	if cancelled.State != session.JobCancelled || cancelled.RunnerID != queuedBefore.RunnerID ||
+		cancelled.FinishedAt.IsZero() || !cancelled.StartedAt.IsZero() {
+		t.Fatalf("queued job of the dead owner = %+v, want cancelled under %q with a finish time and no start", cancelled, queuedBefore.RunnerID)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "ran.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Fields(string(body)); len(got) != 2 || got[0] != "ran" || got[1] != "adopted" {
-		t.Fatalf("marker=%q: the running job was re-run or the queued one was not", got)
-	}
-	// The outcome_unknown job's row is untouched by the new owner: never re-run, never re-started.
-	again, err := manager.Get(context.Background(), firstID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.State != session.JobOutcomeUnknown || !again.StartedAt.Equal(unknown.StartedAt) {
-		t.Fatalf("outcome_unknown job changed: %+v", again)
+	if got := strings.Fields(string(body)); len(got) != 1 || got[0] != "ran" {
+		t.Fatalf("marker=%q: the dead owner's commands had effects other than their single first run", got)
 	}
 }

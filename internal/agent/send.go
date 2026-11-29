@@ -51,6 +51,8 @@ type attempt struct {
 	// store kept that envelope lineage-complete (a cut ref list lowers it).
 	RequestID string
 	Lineage   bool
+	// Projection is the projection of the answered request (nil without a request ID).
+	Projection *PromptProjection
 }
 
 // canonicalStepInput holds the immutable step-level canonical prefix and filtered tools before
@@ -94,6 +96,27 @@ type candidateProjection struct {
 	Budget                 window.Budget
 	Window                 window.Result
 	Echo                   []protocol.Echo
+}
+
+// receipt describes the projection sent as request id: the digests of the system messages and the
+// visible State message the window carries, and the digest of the offered tools. Nil without an id.
+func (p candidateProjection) receipt(id string) *PromptProjection {
+	n := len(p.System) + 1
+	if id == "" || len(p.Window.Messages) < n {
+		return nil
+	}
+	digests := make([]string, n)
+	for i, msg := range p.Window.Messages[:n] {
+		digests[i] = digestOf([]byte(msg.Content))
+	}
+	return &PromptProjection{
+		RequestID:     id,
+		Mode:          p.Mode,
+		ReceiptNotes:  p.ReceiptNotes,
+		FloorRelaxed:  p.FloorRelaxed,
+		PrefixDigests: digests,
+		ToolsDigest:   toolSpecsDigest(p.Tools),
+	}
 }
 
 func projectLayers(layers []SystemLayer, mode ProjectionMode) []SystemLayer {
@@ -555,15 +578,15 @@ func projectCandidate(
 	}
 	receiptNotes := false
 	if receiptNotesProjectionEligible(r, opts, mode, repair, canonical, sentState, built, txGroups) {
-		candidate := sentState
-		candidate.Content = canonical.ReceiptBase + receiptNotesHint
-		delta := window.Estimate(candidate) - window.Estimate(sentState)
-		if len(candidate.Content) <= taskstate.MaxBlockBytes && built.Tokens+delta <= usableInput {
-			built.Messages[len(sentSystem)] = candidate
-			built.Tokens += delta
-			built.Available -= delta
-			candFixed += delta
-			receiptNotes = true
+		receiptInput := candIn
+		receiptInput.State.Content = canonical.ReceiptBase + receiptNotesHint
+		if len(receiptInput.State.Content) <= taskstate.MaxBlockBytes {
+			receiptWindow, receiptErr := window.Build(receiptInput, candBudget)
+			if receiptErr == nil && receiptWindow.FirstSeq == built.FirstSeq && receiptWindow.LastSeq == built.LastSeq && receiptWindow.Dropped == built.Dropped {
+				built = receiptWindow
+				candFixed = window.Fixed(receiptInput)
+				receiptNotes = true
+			}
 		}
 	}
 	var echo []protocol.Echo
@@ -1059,7 +1082,7 @@ func (l *Loop) send(
 					"outageMs": time.Since(down.start).Milliseconds(),
 				})
 			}
-			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage}, nil
+			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: proj.receipt(requestID)}, nil
 		}
 		// A request that failed after it was sent may still be billed: its input is estimated.
 		r.spend.record(m, protocol.Usage{}, built.Tokens, 0)

@@ -473,8 +473,8 @@ func TestOutputIsReadableWhileRunning(t *testing.T) {
 }
 
 // A job whose owner process died while it ran is never run again: the next manager records
-// outcome_unknown. Queued jobs of the dead owner are adopted and run.
-func TestRecoveryAdoptsQueuedAndNeverRerunsRunning(t *testing.T) {
+// outcome_unknown. Queued jobs of the dead owner are cancelled and never run.
+func TestRecoveryCancelsQueuedAndNeverRerunsRunning(t *testing.T) {
 	stateDir := t.TempDir()
 	store, err := session.Open(filepath.Join(stateDir, "state"))
 	if err != nil {
@@ -516,23 +516,17 @@ func TestRecoveryAdoptsQueuedAndNeverRerunsRunning(t *testing.T) {
 	if unknown.State != session.JobOutcomeUnknown || unknown.FinishedAt.IsZero() {
 		t.Fatalf("running job of a dead owner: %+v", unknown)
 	}
-	adopted, ok, err := manager.Wait(context.Background(), []string{queued.ID}, 20*time.Second)
-	if err != nil || !ok {
-		t.Fatalf("wait adopted: ok=%v err=%v", ok, err)
-	}
-	if adopted.State != session.JobCompleted {
-		t.Fatalf("adopted job state=%q error=%q", adopted.State, adopted.Error)
-	}
-	if adopted.RunnerID != manager.RunnerID() {
-		t.Fatalf("adopted runner=%q, want %q", adopted.RunnerID, manager.RunnerID())
-	}
-	raw, err := os.ReadFile(marker)
+	// A queued job of a dead owner never started, so recovery cancels it under its original runner
+	// instead of adopting it: its command has no effect.
+	cancelled, err := manager.Get(context.Background(), queued.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 1 || lines[0] != "adopted" {
-		t.Fatalf("marker=%q: a job of a dead owner was re-run", lines)
+	if cancelled.State != session.JobCancelled || cancelled.RunnerID != dead.ID || cancelled.FinishedAt.IsZero() || !cancelled.StartedAt.IsZero() {
+		t.Fatalf("queued job of a dead owner = %+v, want cancelled under %q with a finish time and no start", cancelled, dead.ID)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a job of a dead owner had an effect: %v", err)
 	}
 }
 

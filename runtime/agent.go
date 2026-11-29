@@ -906,7 +906,7 @@ func policyAuthority(policy string) string {
 	case toolset.PolicyWorkspace:
 		return "Workspace policy permits workspace changes; it does not grant shell execution."
 	default:
-		return "This run is read-only: it cannot change project files or run commands. Describe a needed change instead of making it. Permitted session-state updates do not grant workspace writes."
+		return "This run is read-only: it can read and search the workspace and plan changes, but cannot change project files or run commands. Describe a needed change instead of making it. Permitted session-state updates do not grant workspace writes."
 	}
 }
 

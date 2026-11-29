@@ -159,6 +159,11 @@ func TestT1_BidirectionalCandidateProjectionAndFailover(t *testing.T) {
 
 func assertT1Requests(t *testing.T, req32, req200 protocol.ProviderRequest, fullProj, compactProj, fullSkills, compactSkills string) {
 	t.Helper()
+	for _, req := range []protocol.ProviderRequest{req32, req200} {
+		if len(req.Messages) == 0 || req.Messages[0].Role != "system" || req.Messages[0].Content != SystemPrompt(false, "") {
+			t.Fatal("candidate projection changed the built-in system prefix")
+		}
+	}
 	// m-32k receives ModeCompact: folded pure example fence, intact "(MCP server: ext)", outlined project & compact skills.
 	foundMCP32 := 0
 	for _, spec := range req32.Tools {
@@ -446,6 +451,21 @@ func TestT3A_RepairFloorFailoverAndControlledWindowOverflow(t *testing.T) {
 		steps := replayAll(t, store)
 		if !hasRule(steps[0].Decisions, RuleFailoverPrefix+"capacity") || !hasRule(steps[0].Decisions, RuleWindowFloorRelaxed) {
 			t.Fatalf("A2a decisions %+v want capacity failover + %s", steps[0].Decisions, RuleWindowFloorRelaxed)
+		}
+		got := steps[0].Projection
+		if got == nil || got.RequestID == "" || !got.FloorRelaxed || got.ReceiptNotes {
+			t.Fatalf("A2a projection = %+v, want a floor-relaxed request without receipt notes", got)
+		}
+		sent := p64.seen[0].Messages
+		sys := 0
+		for sys < len(sent) && sent[sys].Role == "system" {
+			sys++
+		}
+		if sys+1 > len(sent) || len(got.PrefixDigests) != sys+1 {
+			t.Fatalf("A2a prefix digests = %d for %d system messages and %d sent messages", len(got.PrefixDigests), sys, len(sent))
+		}
+		if got.PrefixDigests[sys] != digestOf([]byte(sent[sys].Content)) {
+			t.Fatalf("A2a state digest %s does not match the sent Task State message", got.PrefixDigests[sys])
 		}
 		if steps[0].Window.FirstSeq <= seqBash || steps[0].Window.FirstSeq > blockSeq {
 			t.Fatalf("A2a FirstSeq=%d, want (%d < FirstSeq <= %d)", steps[0].Window.FirstSeq, seqBash, blockSeq)
