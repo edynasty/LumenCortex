@@ -203,6 +203,16 @@ func TestFailedChildStartRevokesTheSharedKernelGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := engine.store.AddRelation(ctx, session.Relation{ParentSessionID: parent.ID, ChildSessionID: child.ID, Kind: RelationSubagent}); err != nil {
+		t.Fatal(err)
+	}
+	admission, err := engine.store.AdmitRun(ctx, parent.ID, "grant-owner", CognitionDisabled, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := engine.store.BeginRun(ctx, parent.ID, session.RunStart{RunID: admission.RunID, Admission: &admission}); err != nil {
+		t.Fatal(err)
+	}
 	kernel, err := engine.CreateEvalSession(ctx, parent.ID, pythonRuntime(t, engine).ID)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +231,7 @@ func TestFailedChildStartRevokesTheSharedKernelGrant(t *testing.T) {
 		}
 	}
 	defer func() { testHookBeforeBeginRun = nil }()
-	_, err = engine.prepareRun(ctx, child.ID, AgentOptions{parentSessionID: parent.ID, EvalEnabled: true,
+	_, err = engine.prepareRun(ctx, child.ID, AgentOptions{parentSessionID: parent.ID, parentAdmission: &admission, EvalEnabled: true,
 		sharedEvalSession: kernel.ID, sharedEvalLease: time.Minute})
 	if !errors.Is(err, session.ErrFenced) {
 		t.Fatalf("failed Start: %v", err)
