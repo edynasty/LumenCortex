@@ -159,6 +159,20 @@ func TestAutoJudgeAdmitsOneEnvelopeBeforeEachRequest(t *testing.T) {
 	if len(inFlight) != 1 || inFlight[0].Purpose != session.PurposeAutoEffort || inFlight[0].State != string(session.RequestAdmitted) {
 		t.Fatalf("during the judge call the session held %+v; want exactly the admitted auto_effort request", inFlight)
 	}
+	admissions, err := readEnvelopes(engine.store.Path(), handle.ID)
+	if err != nil || len(admissions) != 2 {
+		t.Fatalf("main and judge evidence: %+v, %v", admissions, err)
+	}
+	for _, row := range admissions {
+		want := session.RequestEffort{Source: "judge_request"}
+		if row.Purpose == session.PurposeMain {
+			want = session.RequestEffort{Requested: "auto", Resolved: "high", Effective: "high", Source: "judge", Encoding: "named:high"}
+		}
+		env, err := engine.store.Request(context.Background(), row.RequestID)
+		if err != nil || env.Effort == nil || *env.Effort != want {
+			t.Fatalf("durable %s effort = %+v, %v; want %+v", row.Purpose, env.Effort, err, want)
+		}
+	}
 
 	first := storedEnvelopes(t, engine, handle.ID)
 	if len(first) != 1 {

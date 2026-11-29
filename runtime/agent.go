@@ -639,6 +639,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// the previous request and last reply are in the transcript, and a cancelled judge call leaves
 	// no new row or running session behind.
 	effortDefault, effortOverride, effortCeiling := plan.effort, opts.Effort, config.Effort("")
+	var autoSource string
 	decisions := []agent.Decision{plan.agentDecision, plan.decision}
 	var candidateEfforts map[config.ModelRef]agent.CandidateEffort
 	if opts.Effort == "" {
@@ -654,6 +655,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			return nil, err
 		}
 		decisions = append(decisions, auto.decision)
+		_, autoSource, _ = agent.AutoDecisionLevel(auto.decision)
 		if opts.Effort == config.EffortAuto {
 			// An auto override applies the one level to every candidate.
 			effortOverride, effortDefault, effortCeiling, candidateEfforts = "", auto.level, auto.ceiling, nil
@@ -685,6 +687,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		EffortDefault:           effortDefault,
 		Effort:                  effortOverride,
 		EffortAutoCeiling:       effortCeiling,
+		EffortAutoSource:        autoSource,
 		CandidateEfforts:        candidateEfforts,
 		Decisions:               decisions,
 		Interactive:             interactive,

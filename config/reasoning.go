@@ -7,6 +7,25 @@ import (
 	"strings"
 )
 
+// ValidEffortEncoding accepts only comparable semantic keys, never adapter-supplied prose.
+func ValidEffortEncoding(level Effort, key string) bool {
+	if !level.IsLevel() {
+		return false
+	}
+	if level == EffortNone {
+		return key == "off"
+	}
+	if key == "named:"+string(level) {
+		return true
+	}
+	raw, ok := strings.CutPrefix(key, "budget:")
+	if !ok {
+		return false
+	}
+	n, err := strconv.ParseInt(raw, 10, 32)
+	return err == nil && n > 0 && raw == strconv.FormatInt(n, 10)
+}
+
 // reasoningFormats lists the reasoning.format values each normalized provider package accepts, the
 // package default first (""). A format names the wire encoding of effort, so it is a property of
 // the package: a value an adapter does not implement would otherwise be silently ignored, which is
@@ -46,8 +65,8 @@ var adaptiveEfforts = []Effort{EffortLow, EffortMedium, EffortHigh, EffortXHigh,
 
 // ReasoningEfforts returns the effort levels a model of the provider package may list under the
 // given reasoning.format, lowest first: adaptive thinking accepts low … max, every other format
-// accepts every level (its adapter maps or sends them). nil for a package or format this build
-// does not accept. The caller owns the copy.
+// permits the full ladder in the catalog. Declaration does not guarantee that a particular
+// adapter encodes a level. Unknown packages and formats return nil. The caller owns the copy.
 func ReasoningEfforts(pkg, format string) []Effort {
 	normalized, err := NormalizePackage(pkg)
 	if err != nil {

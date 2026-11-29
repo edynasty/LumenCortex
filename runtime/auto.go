@@ -97,11 +97,17 @@ func (e *Engine) resolveAutoEffort(ctx context.Context, sessionID, runID, input 
 		// The admission is the last write before the call and is committed before it: a request the
 		// store did not admit is not sent (R-1). A fenced session gets its failed envelope from the
 		// store, and ErrFenced ends the Start here, without a judge call.
-		requestID, err := e.admitAutoJudge(ctx, sessionID, runID, auto.judge.Ref, turn)
+		supported := agent.WireEfforts(judge, auto.judge.Efforts)
+		judgeEffort := config.Effort(agent.JudgeEffort(supported))
+		receipt := session.RequestEffort{Requested: judgeEffort, Effective: judgeEffort, Source: "judge_request"}
+		if judgeEffort != "" {
+			receipt.Encoding = judge.(protocol.EffortEncoder).EffortEncoding(string(judgeEffort))
+		}
+		requestID, err := e.admitAutoJudge(ctx, sessionID, runID, auto.judge.Ref, turn, &receipt)
 		if err != nil {
 			return autoResolution{}, err
 		}
-		classified, classifier, reason, judgeErr := agent.ClassifyWithJudge(ctx, judge, auto.judge.Efforts, auto.timeout,
+		classified, classifier, reason, judgeErr := agent.ClassifyWithJudge(ctx, judge, supported, auto.timeout,
 			turn.newInput, turn.prevUser, turn.lastAssistant)
 		if judgeErr != nil {
 			// The request was admitted and may have been delivered: unknown, never failed. The
@@ -169,7 +175,7 @@ func inputDigest(input string) string {
 // digest are all computed before the call; the store's transaction only reads the session's fence
 // and inserts the row. A session that has been fenced gets a failed envelope from the store and
 // ErrFenced, and the caller must not send the request.
-func (e *Engine) admitAutoJudge(ctx context.Context, sessionID, runID string, judgeRef config.ModelRef, turn autoTurn) (string, error) {
+func (e *Engine) admitAutoJudge(ctx context.Context, sessionID, runID string, judgeRef config.ModelRef, turn autoTurn, effort *session.RequestEffort) (string, error) {
 	id, err := newAutoRequestID()
 	if err != nil {
 		return "", err
@@ -180,6 +186,7 @@ func (e *Engine) admitAutoJudge(ctx context.Context, sessionID, runID string, ju
 	}
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: runID, Purpose: session.PurposeAutoEffort,
+		Effort:      effort,
 		PrevUserSeq: turn.prevUserSeq, LastAssistantSeq: turn.lastAssistantSeq,
 		// The judge's input is named by exactly one pointer: the stored row as a one-row window, or
 		// the digest of the input BeginRun has not stored yet. A turn without new input has neither.

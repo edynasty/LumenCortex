@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/internal/window"
@@ -1026,7 +1027,7 @@ func (l *Loop) send(
 		}
 		planner, _ := m.Client.(protocol.EffortOutputPlanner)
 		sent, reserved, effortDecision, cause := planEffortOutput(effortPlanInput{
-			ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: m.Efforts,
+			ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: WireEfforts(m.Client, m.Efforts),
 			taskState: taskStateVersion, planner: planner,
 			explicit: opts.MaxTokens, limit: m.Output, limitSet: m.OutputSet,
 			reserve: OutputBudget(opts.MaxTokens, cand), maxTokens: maxTokens,
@@ -1044,7 +1045,21 @@ func (l *Loop) send(
 		req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
 			(opts.Budget.CostLimitUSD > 0 &&
 				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
-		requestID, lineage, cause := l.admit(ctx, sessionID, step, attempts, opts, cand.Ref, proj.SentLayers, proj.Mode, taskStateVersion, canonical.StateRefs, built, proj.Tools, proj.ReceiptNotes)
+		receipt := session.RequestEffort{Requested: def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
+		switch {
+		case opts.Effort != "":
+			receipt.Requested, receipt.Source = opts.Effort, "override"
+		case ceiling != "":
+			receipt.Requested, receipt.Resolved, receipt.Source = config.EffortAuto, def, opts.EffortAutoSource
+			if receipt.Source == "" {
+				receipt.Source = "auto"
+			}
+		default:
+			if _, ok := opts.CandidateEfforts[cand.Ref]; ok {
+				receipt.Source = "candidate"
+			}
+		}
+		requestID, lineage, cause := l.admit(ctx, sessionID, step, attempts, opts, cand.Ref, receipt, proj.SentLayers, proj.Mode, taskStateVersion, canonical.StateRefs, built, proj.Tools, proj.ReceiptNotes)
 		if cause != nil {
 			return attempt{}, cause
 		}
@@ -1056,6 +1071,7 @@ func (l *Loop) send(
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 			"messages": len(built.Messages), "tools": toolNames(proj.Tools), "reasoningEffort": req.ReasoningEffort,
+			"requestId": requestID, "effort": receipt,
 			"candidateIndex": i, "windowFirstSeq": built.FirstSeq, "windowTokens": built.Tokens,
 			"projectionMode": string(proj.Mode), "projectionReason": proj.Reason,
 		})

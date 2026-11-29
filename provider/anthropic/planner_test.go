@@ -22,12 +22,12 @@ func TestPlannedOutputForLegacyEffort(t *testing.T) {
 	}{
 		{"", 1, true},
 		{"none", 1, true},
-		{"minimal", 2048, true},
+		{"minimal", 0, false},
 		{"low", 2048, true},
 		{"medium", 5120, true},
 		{"high", 9216, true},
-		{"xhigh", 13312, true},
-		{"max", 17408, true},
+		{"xhigh", 0, false},
+		{"max", 0, false},
 		{"ultra", 0, false},
 	}
 	for _, c := range cases {

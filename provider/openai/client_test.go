@@ -126,8 +126,8 @@ func TestReasoningWireFormats(t *testing.T) {
 		t.Fatalf("reasoning-object=%#v", object)
 	}
 
-	// reasoning-effort sends each level verbatim: the model's efforts list declares what the
-	// endpoint accepts (OMP sends the same levels to the same gateways). none sends nothing.
+	// reasoning-effort sends each concrete level verbatim. none is omitted, not an off signal; an unknown level
+	// is not encoded at all.
 	for effort, want := range map[string]string{"minimal": "minimal", "high": "high", "xhigh": "xhigh", "max": "max", "none": "", "ultra": ""} {
 		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "reasoning-effort", "")
 		if got.ReasoningEffort != want || got.Reasoning != nil {
@@ -139,11 +139,17 @@ func TestReasoningWireFormats(t *testing.T) {
 	if deepseek.ReasoningEffort != "none" || deepseek.Thinking == nil || deepseek.Thinking.Type != "disabled" {
 		t.Fatalf("deepseek none=%#v", deepseek)
 	}
-	// DeepSeek accepts none, low, high and max: the levels between fold onto them.
-	for effort, want := range map[string]string{"minimal": "low", "medium": "high", "xhigh": "high", "max": "max"} {
+	// DeepSeek carries low, high and max verbatim. The aliases minimal, medium and xhigh are not encoded at all.
+	for effort, want := range map[string]string{"low": "low", "high": "high", "max": "max"} {
 		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
 		if got.ReasoningEffort != want || got.Thinking == nil || got.Thinking.Type != "enabled" {
 			t.Fatalf("deepseek %s=%#v, want %q", effort, got, want)
+		}
+	}
+	for _, effort := range []string{"minimal", "medium", "xhigh"} {
+		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
+		if got.ReasoningEffort != "" || got.Thinking != nil {
+			t.Fatalf("deepseek alias %s encoded: %#v", effort, got)
 		}
 	}
 

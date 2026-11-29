@@ -27,6 +27,9 @@ type exitProvider struct {
 	fn func(ctx context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error)
 }
 
+// EffortEncoding carries every concrete level as a named key, as the fixture catalogs declare.
+func (p *exitProvider) EffortEncoding(level string) string { return fixtureNamedEffort(level) }
+
 func (p *exitProvider) Model() string { return "exit-test" }
 
 func (p *exitProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {

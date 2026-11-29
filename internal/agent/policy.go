@@ -418,7 +418,7 @@ func legacyEffortFor(def, override config.Effort, esc *legacyEscalation, stall l
 	return effortOrder[idx], RuleEffortEscalated
 }
 
-// ClampEffort fits a requested effort to one model's reasoning.efforts: the lowest listed level not
+// ClampEffort replays historical decisions: the lowest listed level not
 // below the request, else the highest listed level. No list leaves the request unchanged, and ""
 // (send nothing) is never changed.
 func ClampEffort(e config.Effort, supported []config.Effort) config.Effort {
@@ -440,8 +440,22 @@ func ClampEffort(e config.Effort, supported []config.Effort) config.Effort {
 	return up
 }
 
+// floorEffort never promotes a classification or a profile default to reach a sparse model capability.
+func floorEffort(want, ceiling config.Effort, supported []config.Effort) (best config.Effort) {
+	limit := effortIndex(want)
+	if ceiling.IsLevel() {
+		limit = min(limit, effortIndex(ceiling))
+	}
+	for _, level := range supported {
+		if i := effortIndex(level); i >= 0 && i <= limit && i > effortIndex(best) {
+			best = level
+		}
+	}
+	return best
+}
+
 // CappedAutoEffort applies the auto ceiling to a classified level: min(level, ceiling). A ceiling
-// that is not a concrete level means the documented default, high; a level that is not concrete
+// that is not a concrete level means the configured package default; a level that is not concrete
 // resolves to "" (send no reasoning parameter).
 func CappedAutoEffort(level, ceiling config.Effort) config.Effort {
 	if !ceiling.IsLevel() {
@@ -616,6 +630,7 @@ type candidatesOutput struct {
 }
 
 type effortInputs struct {
+	Selection  string            `json:"selection,omitempty"`
 	Default    config.Effort     `json:"default"`
 	Override   config.Effort     `json:"override"`
 	Escalation *legacyEscalation `json:"escalation,omitempty"`
@@ -796,20 +811,22 @@ func availableExcept(unavailable []config.ModelRef) func(config.ModelRef) bool {
 	return func(ref config.ModelRef) bool { return !slices.Contains(unavailable, ref) }
 }
 
-// EffortDecision applies the explicit override/default and candidate clamp. Historical escalation
+// EffortDecision selects an exact override or a bounded default. Historical escalation
 // inputs are accepted only by ReplayDecision, never from live configuration or tool outcomes.
 func EffortDecision(def, override config.Effort, taskState int64, supported []config.Effort, autoCeiling config.Effort) (config.Effort, Decision) {
 	requested, rule := def, RuleEffortDefault
 	if override != "" {
 		requested, rule = override, RuleEffortOverride
 	}
-	sent := ClampEffort(requested, supported)
-	if autoCeiling != "" && len(supported) > 0 && !effortAtOrBelow(supported, autoCeiling) {
+	sent := floorEffort(requested, autoCeiling, supported)
+	if override != "" && sent != override {
 		sent = ""
+	}
+	if autoCeiling != "" && sent == "" {
 		rule = RuleEffortAutoUnavailable
 	}
 	return sent, newDecision(DecisionEffort, rule,
-		effortInputs{Default: def, Override: override, TaskState: taskState, Efforts: sliceOrEmpty(supported), Ceiling: autoCeiling},
+		effortInputs{Selection: "downward_v1", Default: def, Override: override, TaskState: taskState, Efforts: sliceOrEmpty(supported), Ceiling: autoCeiling},
 		effortOutput{Requested: requested, Sent: sent})
 }
 
@@ -1156,6 +1173,23 @@ func ReplayDecision(d Decision) error {
 		var out effortOutput
 		if err := decodeDecision(d, &in, &out); err != nil {
 			return err
+		}
+		if in.Selection != "" {
+			if in.Selection != "downward_v1" || in.Escalation != nil || in.Stall != (legacyStall{}) {
+				return fmt.Errorf("invalid effort selection %q", in.Selection)
+			}
+			sent, live := EffortDecision(in.Default, in.Override, in.TaskState, in.Efforts, in.Ceiling)
+			requested := in.Default
+			if in.Override != "" {
+				requested = in.Override
+				if sent != requested {
+					return fmt.Errorf("unsupported explicit effort %q", requested)
+				}
+			}
+			if requested != out.Requested || sent != out.Sent || live.Rule != d.Rule {
+				return fmt.Errorf("effort decision: expected %q/%q via %s", requested, sent, live.Rule)
+			}
+			return nil
 		}
 		requested, rule := legacyEffortFor(in.Default, in.Override, in.Escalation, in.Stall)
 		sent := ClampEffort(requested, in.Efforts)

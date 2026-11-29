@@ -39,7 +39,7 @@ func (adaptivePlanner) MinimumOutputForEffort(string) (int, bool) { return 0, fa
 func legacyPlanInput(override, ceiling config.Effort, reserve int) effortPlanInput {
 	return effortPlanInput{
 		ref: "m/x", def: config.EffortHigh, override: override, ceiling: ceiling,
-		planner: legacyPlanner{}, reserve: reserve, maxTokens: reserve, spend: &Spend{},
+		efforts: config.EffortLevels(), planner: legacyPlanner{}, reserve: reserve, maxTokens: reserve, spend: &Spend{},
 	}
 }
 
@@ -67,14 +67,15 @@ func TestPlanEffortOutputForLegacyBudgets(t *testing.T) {
 		{name: "the tighter run limit names the stop: tokens", in: withRunTokensAndCost(legacyPlanInput(config.EffortHigh, "", 16384), 4000, 0.011, 1000), wantKind: KindBudgetTokens},
 		{name: "run tokens cannot hold any listed auto level", in: withEfforts(withRunTokens(legacyPlanInput("", config.EffortHigh, 9216), 2500, 1000), []config.Effort{config.EffortLow, config.EffortHigh}), wantKind: KindBudgetTokens},
 		{name: "neither the output nor the run tokens hold explicit high", in: withRunTokens(legacyPlanInput(config.EffortHigh, "", 4096), 3000, 1000), wantKind: KindProviderBadRequest},
-		// A level the model does not list is fitted to its list (ClampEffort), and the fitted level is planned.
-		{name: "explicit max above the list is fitted to high", in: withEfforts(legacyPlanInput(config.EffortMax, "", 16384), []config.Effort{config.EffortLow, config.EffortMedium, config.EffortHigh}), wantEffort: config.EffortHigh, wantMax: 16384},
-		{name: "explicit minimal below the list is fitted to low", in: withEfforts(legacyPlanInput(config.EffortMinimal, "", 16384), []config.Effort{config.EffortLow, config.EffortMedium, config.EffortHigh}), wantEffort: config.EffortLow, wantMax: 16384},
-		{name: "explicit medium between the listed levels is fitted to high", in: withEfforts(legacyPlanInput(config.EffortMedium, "", 16384), []config.Effort{config.EffortLow, config.EffortHigh}), wantEffort: config.EffortHigh, wantMax: 16384},
+		// A configured default the model does not list is lowered to the highest listed level at or below it; an explicit
+		// level the list does not carry is refused.
+		{name: "explicit max above the list is refused", in: withEfforts(legacyPlanInput(config.EffortMax, "", 16384), []config.Effort{config.EffortLow, config.EffortMedium, config.EffortHigh}), wantKind: KindProviderBadRequest},
+		{name: "explicit minimal below the list is refused", in: withEfforts(legacyPlanInput(config.EffortMinimal, "", 16384), []config.Effort{config.EffortLow, config.EffortMedium, config.EffortHigh}), wantKind: KindProviderBadRequest},
+		{name: "explicit medium between the listed levels is refused", in: withEfforts(legacyPlanInput(config.EffortMedium, "", 16384), []config.Effort{config.EffortLow, config.EffortHigh}), wantKind: KindProviderBadRequest},
 		{name: "default max above the list is fitted to high", in: withDefault(withEfforts(legacyPlanInput("", "", 16384), []config.Effort{config.EffortLow, config.EffortMedium, config.EffortHigh}), config.EffortMax), wantEffort: config.EffortHigh, wantMax: 16384},
-		{name: "max above the list at an output that holds high and not max is fitted", in: withEfforts(legacyPlanInput(config.EffortMax, "", 9216), []config.Effort{config.EffortLow, config.EffortHigh}), wantEffort: config.EffortHigh, wantMax: 9216},
-		{name: "a fitted level the output cannot hold is refused", in: withEfforts(legacyPlanInput(config.EffortMedium, "", 4096), []config.Effort{config.EffortLow, config.EffortHigh}), wantKind: KindProviderBadRequest},
-		{name: "a fitted level only the run tokens cannot hold is a budget stop", in: withRunTokens(withEfforts(legacyPlanInput(config.EffortMedium, "", 16384), []config.Effort{config.EffortLow, config.EffortHigh}), 9000, 1000), wantKind: KindBudgetTokens},
+		{name: "explicit max above the list is refused at an output that holds high", in: withEfforts(legacyPlanInput(config.EffortMax, "", 9216), []config.Effort{config.EffortLow, config.EffortHigh}), wantKind: KindProviderBadRequest},
+		{name: "a listed explicit level the output cannot hold is refused", in: withEfforts(legacyPlanInput(config.EffortHigh, "", 4096), []config.Effort{config.EffortLow, config.EffortHigh}), wantKind: KindProviderBadRequest},
+		{name: "a listed explicit level only the run tokens cannot hold is a budget stop", in: withRunTokens(withEfforts(legacyPlanInput(config.EffortHigh, "", 16384), []config.Effort{config.EffortLow, config.EffortHigh}), 9000, 1000), wantKind: KindBudgetTokens},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -206,6 +207,17 @@ type plannedProvider struct {
 	legacyPlanner
 }
 
+// EffortEncoding is the budget encoding of the levels this planned fixture declares; other levels are unsupported.
+func (plannedProvider) EffortEncoding(level string) string {
+	switch level {
+	case "low":
+		return "budget:1024"
+	case "high":
+		return "budget:8192"
+	}
+	return ""
+}
+
 // A run budget that leaves less output than the effort needs, on a model whose own output holds that
 // effort, stops the run as a budget does (ADR-0019 §6): interrupted with the budget's kind, never a failed
 // bad request, and the request that is not sent is not accounted.
@@ -220,15 +232,15 @@ func TestRunBudgetThatCannotHoldTheEffortIsABudgetStop(t *testing.T) {
 		kind    string
 	}{
 		// Every request settles 21000 tokens: two leave under 8000 of the 50000, below high's 9216.
-		{name: "explicit effort and token budget", opts: Options{Effort: config.EffortHigh, Budget: config.Budget{TokenBudget: 50_000}}, sent: 2, kind: KindBudgetTokens},
-		{name: "default effort and token budget", opts: Options{EffortDefault: config.EffortHigh, Budget: config.Budget{TokenBudget: 50_000}}, sent: 2, kind: KindBudgetTokens},
+		{name: "explicit effort and token budget", opts: Options{Effort: config.EffortHigh, Budget: config.Budget{TokenBudget: 50_000}}, efforts: []config.Effort{config.EffortHigh}, sent: 2, kind: KindBudgetTokens},
+		{name: "default effort and token budget", opts: Options{EffortDefault: config.EffortHigh, Budget: config.Budget{TokenBudget: 50_000}}, efforts: []config.Effort{config.EffortHigh}, sent: 2, kind: KindBudgetTokens},
 		// Two leave under 2000 of the 44000, below low's 2048, the lowest level the model lists.
 		{name: "auto effort and token budget", opts: Options{EffortDefault: config.EffortHigh, EffortAutoCeiling: config.EffortHigh, Budget: config.Budget{TokenBudget: 44_000}},
 			efforts: []config.Effort{config.EffortLow, config.EffortHigh}, sent: 2, kind: KindBudgetTokens},
 		// $1/M input and $10/M output: a request costs $0.03, and four leave about $0.08 of the $0.20,
 		// which buys under 8000 output tokens.
 		{name: "explicit effort and cost limit", opts: Options{Effort: config.EffortHigh, Budget: config.Budget{CostLimitUSD: 0.20}},
-			price: &config.Cost{Input: 1, Output: 10, CacheRead: &cacheRate, CacheWrite: &cacheRate}, sent: 4, kind: KindBudgetCost},
+			efforts: []config.Effort{config.EffortHigh}, price: &config.Cost{Input: 1, Output: 10, CacheRead: &cacheRate, CacheWrite: &cacheRate}, sent: 4, kind: KindBudgetCost},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

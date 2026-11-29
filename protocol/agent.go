@@ -177,3 +177,10 @@ type Provider interface {
 type EffortOutputPlanner interface {
 	MinimumOutputForEffort(effort string) (tokens int, known bool)
 }
+
+// EffortEncoder is implemented by an adapter that can faithfully carry a reasoning effort on its wire. A non-empty
+// result is a closed semantic key (for example "named:max", "budget:8192", "off"), not endpoint text. An empty result
+// means the level is unsupported, including an unknown level.
+type EffortEncoder interface {
+	EffortEncoding(level string) string
+}

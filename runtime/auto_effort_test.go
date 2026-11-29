@@ -20,10 +20,11 @@ func autoConfig(main, judge, max, mainExtra string) string {
 	if judge != "" {
 		auto = fmt.Sprintf(`{"model": %q, "max": %q, "timeoutSeconds": 1}`, judge, max)
 	}
-	extra := ""
-	if mainExtra != "" {
-		extra = ", " + mainExtra
+	// Without a caller's settings the session model declares its full catalog, so an explicit level is representable.
+	if mainExtra == "" {
+		mainExtra = `"reasoning": {"format": "reasoning-object", "efforts": ["none", "low", "medium", "high", "xhigh", "max"]}`
 	}
+	extra := ", " + mainExtra
 	// 16 000 tokens, not 8 000: the run's tool catalog now carries the editing tools (edit_lines,
 	// edit_go), and a real prompt with the full catalog no longer fits an 8 000-token window. These
 	// fixtures test effort, provenance and envelopes, not the window, so the window is set to fit.

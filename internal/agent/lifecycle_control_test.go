@@ -32,7 +32,11 @@ func TestUnlimitedStepsDoNotInferProgress(t *testing.T) {
 			tools := &scriptTools{fn: func(context.Context, string, map[string]any) (protocol.ToolResult, error) {
 				return protocol.ToolResult{OK: false, Content: `{"error":"same failure"}`}, nil
 			}}
-			result, err := (&Loop{Models: testModels(p), Store: store, Tools: tools}).Run(context.Background(), "unlimited", Options{Session: testRef, MaxSteps: limit, EffortDefault: config.EffortLow})
+			models := testModels(encodedFixture{p, map[string]string{"low": "named:low"}})
+			m := models[testRef]
+			m.Efforts = []config.Effort{config.EffortLow}
+			models[testRef] = m
+			result, err := (&Loop{Models: models, Store: store, Tools: tools}).Run(context.Background(), "unlimited", Options{Session: testRef, MaxSteps: limit, EffortDefault: config.EffortLow})
 			if limit > 0 {
 				if err == nil || p.n != limit || store.cause["kind"] != KindMaxSteps {
 					t.Fatalf("explicit: %+v n=%d err=%v", result, p.n, err)

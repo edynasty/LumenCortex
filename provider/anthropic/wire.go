@@ -58,14 +58,12 @@ const defaultAnthropicVersion = "2023-06-01"
 // thinkingOutputReserve is the output a budget request keeps beyond its thinking budget.
 const thinkingOutputReserve = 1024
 
-// thinkingBudgets maps the provider-neutral effort levels to thinking budget tokens.
+// thinkingBudgets maps the levels the legacy budget encoding can carry faithfully to thinking budget tokens.
+// minimal, xhigh and max have no budget here: they are refused rather than mapped to another level's budget.
 var thinkingBudgets = map[string]int{
-	"minimal": 1024,
-	"low":     1024,
-	"medium":  4096,
-	"high":    8192,
-	"xhigh":   12288,
-	"max":     16384,
+	"low":    1024,
+	"medium": 4096,
+	"high":   8192,
 }
 
 type messagesRequest struct {
@@ -139,6 +137,9 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 	format, err := normalizeReasoningFormat(reasoningFormat)
 	if err != nil {
 		return messagesRequest{}, err
+	}
+	if level := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); level != "" && effortEncoding(format, level) == "" {
+		return messagesRequest{}, &badRequestError{fmt.Errorf("reasoning effort %q is not supported by this wire encoding", level)}
 	}
 	var system []string
 	type merged struct {
@@ -255,6 +256,8 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 			// dropped instead of silently sending a value that would be refused.
 			temperature = nil
 			downgradeChoice()
+		} else if strings.EqualFold(strings.TrimSpace(req.ReasoningEffort), "none") {
+			out.Thinking = &thinkingConfig{Type: "disabled"}
 		}
 	}
 	out.ToolChoice = toolChoice
@@ -332,11 +335,37 @@ func normalizeReasoningFormat(format string) (string, error) {
 	}
 }
 
+// effortEncoding is the semantic key a reasoning format carries for a normalized level: "named:<level>" for an
+// adaptive level, "off" or "budget:<tokens>" for the legacy budget encoding. "" means the level is unsupported.
+func effortEncoding(format, level string) string {
+	if format == config.ReasoningAdaptive {
+		switch level {
+		case "low", "medium", "high", "xhigh", "max":
+			return "named:" + level
+		}
+		return ""
+	}
+	if level == "none" {
+		return "off"
+	}
+	if n, ok := thinkingBudgets[level]; ok {
+		return fmt.Sprintf("budget:%d", n)
+	}
+	return ""
+}
+
+// EffortEncoding is the semantic key this adapter's format carries for a reasoning level; "" means unsupported.
+func (c *Client) EffortEncoding(level string) string {
+	format, err := normalizeReasoningFormat(c.reasoningFormat)
+	if err != nil {
+		return ""
+	}
+	return effortEncoding(format, strings.ToLower(strings.TrimSpace(level)))
+}
+
 // adaptiveThinking maps a reasoning effort to the adaptive thinking parameters: low, medium, high,
-// xhigh and max become output_config.effort. none, an empty effort and an unknown level send neither
-// parameter, so the model decides how much to think. (Config validation keeps none out of an
-// adaptive model's efforts list; this is what happens when it arrives anyway, e.g. from a model
-// with no efforts list.)
+// xhigh and max become output_config.effort. Only an empty effort sends neither parameter, leaving the
+// model's native default; an explicit level the adapter does not carry is refused before this point.
 func adaptiveThinking(effort string) (*thinkingConfig, *outputConfig) {
 	switch effort = strings.ToLower(strings.TrimSpace(effort)); effort {
 	case "low", "medium", "high", "xhigh", "max":

@@ -76,8 +76,9 @@ func TestJudgeClassifiesAnthropic(t *testing.T) {
 		}
 		_, tools := body["tools"]
 		sawTools.Store(tools)
-		if _, thinking := body["thinking"]; thinking {
-			t.Error("the judge request asked for thinking despite effort none")
+		thinking, ok := body["thinking"].(map[string]any)
+		if !ok || thinking["type"] != "disabled" || thinking["budget_tokens"] != nil {
+			t.Errorf("judge must explicitly disable thinking without a budget: %v", body["thinking"])
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":%q}],"model":"judge","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`, current.Load().(string))

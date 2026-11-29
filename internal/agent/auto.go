@@ -52,8 +52,7 @@ const AutoContextLimit = 2000
 const (
 	// AutoJudgeMaxTokens is the fixed output of a judge request.
 	AutoJudgeMaxTokens = 64
-	// autoJudgePrompt states the rubric over five coarse levels of config's ladder; ClampEffort
-	// then fits the capped level to the model's reasoning.efforts (e.g. high to xhigh).
+	// The classifier chooses a level; admission can only lower it to a supported level.
 	autoJudgePrompt = `You classify how much reasoning effort a coding-agent turn needs.
 Reply with exactly one JSON object and nothing else: {"level":"none|low|medium|high|max"}.
 - none: no reasoning; a trivial acknowledgement or a single lookup.
@@ -188,9 +187,6 @@ func truncateRunes(s string, limit int) string {
 // model lists, else "" (send no reasoning parameter). The judge is a small classification
 // call and must not spend a large reasoning budget.
 func JudgeEffort(supported []config.Effort) string {
-	if len(supported) == 0 {
-		return string(config.EffortNone)
-	}
 	for _, want := range []config.Effort{config.EffortNone, config.EffortMinimal, config.EffortLow} {
 		if slices.Contains(supported, want) {
 			return string(want)
@@ -209,7 +205,7 @@ func JudgeOutputFits(p protocol.Provider, configured config.ResolvedModel) bool 
 	if !ok {
 		return true
 	}
-	need, known := planner.MinimumOutputForEffort(JudgeEffort(configured.Efforts))
+	need, known := planner.MinimumOutputForEffort(JudgeEffort(WireEfforts(p, configured.Efforts)))
 	return !known || need <= AutoJudgeMaxTokens
 }
 

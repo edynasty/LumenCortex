@@ -336,7 +336,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			StateRefs:     renderedState.ItemRefs,
 			IncludedTools: includedTools,
 		}
-		cands, candidatesDecision := l.candidatesByStaticPrefix(opts, canonical)
+		candidateOpts := opts
+		candidateOpts.Failover, err = l.lockedFailover(opts)
+		if err != nil {
+			return l.exit(ctx, state, usage, exitFor(protocol.ClassBadRequest, err))
+		}
+		cands, candidatesDecision := l.candidatesByStaticPrefix(candidateOpts, canonical)
 		stepDecisions := append(append([]Decision(nil), opts.Decisions...), candidatesDecision)
 		if len(cands) == 0 {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindWindowOverflow,

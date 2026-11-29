@@ -213,7 +213,7 @@ func (s *memoryStore) AdmitRequest(_ context.Context, a session.RequestAdmission
 	env := session.RequestEnvelope{
 		RequestID: a.RequestID, SessionID: a.SessionID, RunID: a.RunID, Step: a.Step, Attempt: a.Attempt, Purpose: a.Purpose,
 		State: session.RequestAdmitted, FirstSeq: a.FirstSeq, LastSeq: a.LastSeq, Refs: a.Refs, ToolSpecsDigest: a.ToolSpecsDigest,
-		ProjectionVersion: a.ProjectionVersion, LineageComplete: a.LineageComplete && !s.incompleteEnvelopes,
+		Effort: a.Effort, ProjectionVersion: a.ProjectionVersion, LineageComplete: a.LineageComplete && !s.incompleteEnvelopes,
 	}
 	if errors.Is(s.admitErr, session.ErrFenced) {
 		env.State, env.Reason = session.RequestFailed, session.ReasonFenced

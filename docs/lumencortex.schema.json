@@ -31,7 +31,7 @@
           "$ref": "#/$defs/effortRequest"
         },
         "auto": {
-          "description": "Auto effort resolver, used when effort.default or a run's effort is \"auto\". A judge model classifies each user turn (new input plus the previous request and last reply, truncated) into none|low|medium|high|max; a judge failure, timeout, unusable answer or absent model falls back to a deterministic heuristic. The result is capped at max, then fitted to each candidate's reasoning.efforts; a candidate whose list offers nothing at or below max sends no reasoning parameter (rule effort.auto_unavailable).",
+          "description": "Auto effort resolver, used when effort.default or a run's effort is \"auto\". A judge model classifies each user turn (new input plus the previous request and last reply, truncated) into none|low|medium|high|max; a judge failure, timeout, unusable answer or absent model falls back to a deterministic heuristic. The result is capped at max, then lowered to the highest level at or below it that the candidate's reasoning.efforts and adapter both carry; a candidate with no such level sends no reasoning parameter (rule effort.auto_unavailable). An explicit effort the candidate does not carry is refused, not fitted upward.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -40,7 +40,7 @@
               "$ref": "#/$defs/modelRef"
             },
             "max": {
-              "description": "Ceiling for the classified level. Absent → high.",
+              "description": "Ceiling for the classified level. Absent → xhigh (the highest level the default ceiling allows).",
               "$ref": "#/$defs/effort"
             },
             "timeoutSeconds": {

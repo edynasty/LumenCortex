@@ -125,8 +125,8 @@ func TestEffortDecisionAutoUnavailable(t *testing.T) {
 		{"nothing at or below the ceiling", "medium", "high", []config.Effort{"max"}, "", RuleEffortAutoUnavailable},
 		{"ceiling none", "low", "none", []config.Effort{"low"}, "", RuleEffortAutoUnavailable},
 		{"a level below the ceiling exists", "low", "high", []config.Effort{"low", "max"}, "low", RuleEffortDefault},
-		{"clamp raises but a level below the ceiling exists", "high", "high", []config.Effort{"low", "max"}, "max", RuleEffortDefault},
-		{"no efforts list leaves the level", "low", "high", nil, "low", RuleEffortDefault},
+		{"clamp raises but a level below the ceiling exists", "high", "high", []config.Effort{"low", "max"}, "low", RuleEffortDefault},
+		{"no efforts list means no auto level", "low", "high", nil, "", RuleEffortAutoUnavailable},
 	}
 	for _, c := range cases {
 		sent, decision := EffortDecision(c.def, "", 0, c.supported, c.ceiling)
@@ -191,6 +191,7 @@ func TestCappedAutoEffort(t *testing.T) {
 		{"medium", "none", "none"},
 		{"", "high", ""},
 		{"high", "", "high"}, // an invalid ceiling means the default, high
+		{"max", "", "xhigh"}, // the default ceiling is xhigh
 	}
 	for _, c := range cases {
 		if got := CappedAutoEffort(c.level, c.ceiling); got != c.want {

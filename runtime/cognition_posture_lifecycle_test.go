@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// The shipped schema is version 18 (run epoch, SR-01d); the receipt asserts the exact version.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 18 {
+	// Schema 19 adds request effort evidence without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 19 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

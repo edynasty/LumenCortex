@@ -3,6 +3,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -335,6 +336,13 @@ func TestAdaptiveReasoningFormat(t *testing.T) {
 				Temperature:     &temperature,
 				ReasoningEffort: effort,
 			}, stream, 4096, config.ReasoningAdaptive)
+			if effort == "none" || effort == "minimal" {
+				var bad *badRequestError
+				if !errors.As(err, &bad) {
+					t.Fatalf("adaptive stream=%v accepted %q: %v", stream, effort, err)
+				}
+				continue
+			}
 			if err != nil {
 				t.Fatalf("stream=%v effort=%q: %v", stream, effort, err)
 			}
@@ -410,16 +418,20 @@ func TestUnimplementedReasoningFormatIsRefused(t *testing.T) {
 	}
 }
 
-// Every concrete level above none has a budget, and the budgets never shrink as the level rises,
-// so a request clamped up the ladder never thinks less.
+// Legacy budget levels are distinct, ordered and not aliases for native adaptive levels.
 func TestThinkingBudgetFollowsTheLadder(t *testing.T) {
 	previous := 0
-	for _, level := range config.EffortLevels()[1:] {
-		budget, err := thinkingBudget(string(level), 64000)
-		if err != nil || budget < previous {
+	for _, level := range []string{"low", "medium", "high"} {
+		budget, err := thinkingBudget(level, 64000)
+		if err != nil || budget <= previous {
 			t.Fatalf("%s: budget=%d err=%v, previous=%d", level, budget, err, previous)
 		}
 		previous = budget
+	}
+	for _, level := range []string{"minimal", "xhigh", "max"} {
+		if _, err := thinkingBudget(level, 64000); err == nil {
+			t.Fatalf("unsupported legacy budget for %s", level)
+		}
 	}
 	if budget, err := thinkingBudget("none", 64000); err != nil || budget != 0 {
 		t.Fatal("none must send no thinking")

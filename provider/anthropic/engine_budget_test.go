@@ -222,25 +222,24 @@ func TestEngineAdaptiveConfiguredOutputLimitRefusesWithoutMetering(t *testing.T)
 	}
 }
 
-// A model's reasoning.efforts lists the levels its endpoint accepts and every request is fitted to it
-// (docs/go-provider.md): the lowest listed level not below the request, else the highest listed one. On a
-// legacy budget model the fitted level is the one whose output is planned, so a level the model does not
-// list is sent as the fitted level's budget and never ends the run by itself. A fitted level the configured
-// output cannot hold is refused before any request, and nothing is accounted.
-func TestEngineLegacyEffortOutsideTheListIsFitted(t *testing.T) {
+// An explicit effort the legacy budget list does not represent is refused before any request, and a configured
+// default above the list is fitted to the highest listed level that fits. A supported explicit level the configured
+// output cannot hold keeps the original budget error.
+func TestEngineLegacyEffortLockAndDefault(t *testing.T) {
 	cases := []struct {
 		name       string
 		def        string
 		output     int
 		efforts    string
 		effort     config.Effort
-		wantBudget int // 0: the run is refused before any request
+		wantBudget int    // 0: the run is refused before any request
+		wantErr    string // the refusal's text when wantBudget is 0
 	}{
-		{name: "explicit max above the list", output: 20000, efforts: `["low", "medium", "high"]`, effort: config.EffortMax, wantBudget: 8192},
-		{name: "explicit minimal below the list", output: 20000, efforts: `["low", "medium", "high"]`, effort: config.EffortMinimal, wantBudget: 1024},
-		{name: "explicit medium between the listed levels", output: 20000, efforts: `["low", "high"]`, effort: config.EffortMedium, wantBudget: 8192},
+		{name: "explicit max is not represented", output: 20000, efforts: `["low", "medium", "high"]`, effort: config.EffortMax, wantErr: "cannot faithfully represent"},
+		{name: "explicit minimal is not represented", output: 20000, efforts: `["low", "medium", "high"]`, effort: config.EffortMinimal, wantErr: "cannot faithfully represent"},
+		{name: "explicit medium is not represented", output: 20000, efforts: `["low", "high"]`, effort: config.EffortMedium, wantErr: "cannot faithfully represent"},
 		{name: "configured default above the list", def: `"effort": {"default": "max"},`, output: 20000, efforts: `["low", "medium", "high"]`, wantBudget: 8192},
-		{name: "fitted level the output cannot hold", output: 4096, efforts: `["low", "high"]`, effort: config.EffortMedium},
+		{name: "supported explicit high the output cannot hold", output: 4096, efforts: `["low", "high"]`, effort: config.EffortHigh, wantErr: "needs 9216 output tokens but this request reserves 4096"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -293,8 +292,8 @@ func TestEngineLegacyEffortOutsideTheListIsFitted(t *testing.T) {
 				if runErr == nil && result.Status == "completed" {
 					t.Fatal("a fitted effort the configured output cannot hold was run")
 				}
-				if runErr == nil || !strings.Contains(runErr.Error(), "needs 9216 output tokens but this request reserves 4096") {
-					t.Fatalf("refusal cause = %v, want the effort budget refusal", runErr)
+				if runErr == nil || !strings.Contains(runErr.Error(), c.wantErr) {
+					t.Fatalf("refusal cause = %v, want %q", runErr, c.wantErr)
 				}
 				if len(bodies) != 0 || result.Usage.Requests != 0 || result.Spend.ModelRequests != 0 {
 					t.Fatalf("the refused run sent %d request(s) and accounted usage.requests=%d spend=%+v, want none",

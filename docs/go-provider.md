@@ -69,9 +69,11 @@ adapter, all inside the adapter:
 - `max_tokens` is required by the API, so it is always sent: the run's value, else the model's
   `limit.output`, else 4096. A run's value above a configured `limit.output` is refused before sending.
   For a legacy budget-encoded model the runtime plans the output from the effort the request sends. An
-  explicit or default effort is fitted to the model's `reasoning.efforts` like every request (`ClampEffort`)
-  and refused when the fitted level's minimum output (budget + 1024) does not fit: it is never lowered to
-  make it fit. An `auto` effort is lowered only among the levels that fit the output the request reserves,
+  explicit effort (a run's `AgentOptions.Effort` or a locked override) is never fitted: it is refused with
+  `cannot faithfully represent` when the candidate's `reasoning.efforts` or adapter does not carry that exact
+  level, and refused when its minimum output (budget + 1024) does not fit. A configured default is only
+  lowered to the highest listed level at or below it. For a legacy budget encoding, high is 8192 thinking
+  tokens; the adapter does not claim a native max level. An `auto` effort is lowered only among the levels that fit the output the request reserves,
   and the run's token and cost limits reduce that reserve (never raise it). A list with no level at or
   below `effort.auto.max` has no auto level to lower: the request carries no reasoning parameter
   (`effort.auto_unavailable`, below) and is planned as the request without thinking that it is. An effort
@@ -82,15 +84,16 @@ adapter, all inside the adapter:
 - thinking is encoded by the model's `reasoning.format`, because the accepted encoding is a property
   of the model and not of a family of models (ADR-0004 amendment, 2026-10-22):
   - `""` (the package default, and what a model that declares no format resolves to) is the budget
-    encoding: reasoning effort maps to the `thinking` parameter (minimal/low/medium/high/xhigh/max =
-    1024/1024/4096/8192/12288/16384 budget tokens; none or empty omits it. The request's `max_tokens`
+    encoding: low, medium and high map to 1024, 4096 and 8192 thinking tokens. A locked
+    `none` explicitly disables thinking; an unspecified level omits the parameter. Fixed budgets
+    do not implement native `xhigh` or `max`, and `minimal` has no distinct encoding. The request's `max_tokens`
     must be at least budget + 1024, else the request is refused as `bad_request` before it is sent:
     the budget is never clamped, thinking is never silently dropped, and `max_tokens` is never raised.
-    For example high needs 9216 and low needs 2048). While thinking is on,
+    For example high needs 9216 and low needs 2048. While thinking is on,
     `temperature` is dropped and a forced `tool_choice` is downgraded to `auto`, as the API requires;
   - `"adaptive"` is adaptive thinking, for models that refuse the budget encoding: low/medium/high/xhigh/max
-    are sent as `output_config: {effort}` with `thinking: {type: "adaptive"}`; none, an empty effort
-    and a level adaptive thinking lacks (minimal) send neither parameter, so the model decides how much to think. These
+    are sent as `output_config: {effort}` with `thinking: {type: "adaptive"}`. An empty effort
+    sends neither parameter; explicit `none` and `minimal` are refused before HTTP. These
     models refuse a non-default `temperature` even without a level and refuse `thinking: disabled`,
     so `temperature` is always dropped and a forced `tool_choice` is always downgraded to `auto`;
   - any other value is refused before a request is sent (`bad_request`), rather than silently
@@ -136,7 +139,7 @@ Each step record in `agent_steps.json` carries a `decisions` list (`model.*`, `m
 
 ### Auto effort
 
-`effort.default: "auto"` or `AgentOptions.Effort: "auto"` resolves one concrete level per Start (one user turn), under the run lock and before the first request. An explicit concrete override wins; `auto` is an override value like any other. The resolved default is fitted to each candidate's `reasoning.efforts`; tool results never infer progress or raise effort. The former `effort.escalation` configuration is removed and rejected as an unknown key: remove it from old config files. Historical escalation decisions remain replayable without affecting new runs.
+`effort.default: "auto"` or `AgentOptions.Effort: "auto"` resolves one concrete level per Start (one user turn), under the run lock and before the first request. Only `AgentOptions.Effort` is locked: an explicit concrete level the candidate does not carry is refused, while an ordinary configured default is lowered per candidate, never raised, and is not locked. `auto` resolves downward only. Each candidate's `reasoning.efforts` bounds the result; tool results never infer progress or raise effort. The former `effort.escalation` configuration is removed and rejected as an unknown key: remove it from old config files. Historical escalation decisions remain replayable without affecting new runs.
 
 Configuration:
 
@@ -146,14 +149,14 @@ Configuration:
     "default": "auto",
     "auto": {
       "model": "local/judge",   // optional; absent → heuristic only
-      "max": "high",            // optional; default high; classifier result is capped here
+      "max": "xhigh",           // optional; default xhigh; classifier result is capped here
       "timeoutSeconds": 8       // optional; default 8, 1..60
     }
   }
 }
 ```
 
-The classifier reads the turn's new input plus the previous substantive user request and the last assistant reply, each truncated to 2000 characters, so follow-ups such as "continue" are judged in context. With a judge model, one non-streaming, tool-less request goes through the normal provider factory (both wire protocols); it asks for a short JSON answer `{"level":"none|low|medium|high|max"}`, tolerates a fenced or bare level, and is bounded by `timeoutSeconds` and the run context. The judge call is not a transcript row, not a step, and writes no message; only the `effort.auto` decision is recorded. A cancelled run cancels the judge and writes nothing. A resumed turn with no new input reuses the level its earlier run recorded (`reused: true`) instead of calling the judge again.
+The classifier reads the turn's new input plus the previous substantive user request and the last assistant reply, each truncated to 2000 characters, so follow-ups such as "continue" are judged in context. With a judge model, one non-streaming, tool-less request goes through the normal provider factory (both wire protocols); it asks for a short JSON answer `{"level":"none|low|medium|high|max"}`, tolerates a fenced or bare level, and is bounded by `timeoutSeconds` and the run context. The judge call writes no transcript message or response step. If the run is cancelled after the judge request is admitted, its envelope survives as `unknown`; the decision log does not store classifier text. A resumed turn with no new input reuses the level its earlier run recorded (`reused: true`) instead of calling the judge again.
 
 A judge failure, timeout, unusable answer or absent model falls back to the deterministic heuristic. The decision records `source` (`judge` or `heuristic`) and `fallbackReason` (a class only: `no_model`, `timeout`, `unparsable`, `error`, or the adapter's error class); it never records the input text, the assistant text or the judge's reply.
 
@@ -177,7 +180,9 @@ Heuristic rules (deterministic; score → level):
 
 `score ≥ 3` → `high`, `score ≥ 1` → `medium`, otherwise `low`; the heuristic never returns `none` or `max`. A ceiling of `none` or `low` is therefore honored conservatively.
 
-Per candidate, the capped level is fitted with `ClampEffort`. If the candidate's non-empty `reasoning.efforts` list has no level at or below `effort.auto.max`, no reasoning parameter is sent and the step logs `effort.auto_unavailable`. A model without an efforts list keeps the level. The ceiling bounds classification; the existing model capability clamp may choose the nearest supported level.
+Auto selects the highest level at or below the classified target and ceiling that both the catalog and adapter support. Without such a level (including missing capability evidence), it sends no reasoning parameter and logs `effort.auto_unavailable`. It never raises a classification to fit a sparse list.
+
+Schema 19 records the requested level, effective level, source, wire encoding and resolved Auto target in `request_envelopes.effort_json` at admission. The same envelope identifies the candidate model. Historical rows retain `NULL`. An answered judge's classification uses a separate `decision_json`. Neither field records the classifier input, raw response text or private reasoning.
 
 The decision log carries `effort.auto` in the first step record (source, fallback class, input length, ceiling, judge model ref, `reused`; output: resolved level) and `effort.default`/`effort.override` or `effort.auto_unavailable` per request. Historical `effort.escalated`/`effort.capped` are replay-only.
 
@@ -314,9 +319,15 @@ One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both
   providers runs the same check, `config.ValidateProviderReasoning`, before saving.
 - Effort levels, lowest first: none, minimal, low, medium, high, xhigh, max (`config.EffortLevels()`),
   plus the request value `auto`. A model's `reasoning.efforts` lists the levels its endpoint accepts
-  and `ClampEffort` fits every request to it. `reasoning-object` and `reasoning-effort` send the
-  level verbatim (`reasoning-effort` sends nothing for none; before 0.1.2 it sent max as high);
-  `deepseek` folds minimal to low, medium and xhigh to high.
+  and the adapter encodes only the levels it can carry exactly; levels it does not carry are not sent. Defaults and Auto only lower; an explicit level is never silently moved. `reasoning-object` and `reasoning-effort` send the
+  level verbatim (`reasoning-effort` refuses explicit `none`; before 0.1.2 it sent max as high);
+  `deepseek` carries exactly none, low, high and max; other levels are not encoded and are refused.
+  A concrete `AgentOptions.Effort` that the candidate's
+  `reasoning.efforts` or its adapter does not carry is refused before any request is sent
+  (`cannot faithfully represent`), never fitted upward or downward. A configured default is fitted to the
+  highest listed level at or below it. Failover skips candidates whose adapter encodes the explicit level
+  differently and keeps equivalent ones in order. An adapter that implements `protocol.EffortEncoder`
+  declares its encoding; an injected client that does not implement it carries no effort.
   The check runs on the merged catalog, so a trusted workspace that changes the package a global
   model's format is checked against is caught as well.
 - `config.Save(path, file, expectedDigest)` validates against the schema, takes a per-file lock, compares the file's digest with `expectedDigest` (`config.ErrConflict`), writes a temporary file and renames it. The digest comes from `Document.Digest` of `ReadDocument`/`Config.Global()`/`Config.Workspace()`; `""` means the file did not exist.

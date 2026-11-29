@@ -9,7 +9,7 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// Effort maps to the thinking parameter: none and empty omit it, and low/medium/high/max map to budgets
+// Effort maps to the thinking parameter: none disables it, empty omits it, and low/medium/high map to budgets
 // that max_tokens must hold with 1024 output tokens. An insufficient max_tokens is a bad_request, never a
 // clamp or a silent drop. While thinking is on temperature is dropped and a forced tool_choice is
 // downgraded to auto.
@@ -31,9 +31,9 @@ func TestThinkingMapping(t *testing.T) {
 		wantErr     bool
 	}{
 		{"", 8192, false, 0, false},
-		{"none", 8192, false, 0, false},
+		{"none", 8192, true, 0, false},
 		{"low", 2048, true, 1024, false},
-		{"minimal", 2048, true, 1024, false},
+		{"minimal", 2048, false, 0, true},
 		{"low", 2047, false, 0, true},
 		{"medium", 5120, true, 4096, false},
 		{"medium", 5119, false, 0, true},
@@ -41,9 +41,9 @@ func TestThinkingMapping(t *testing.T) {
 		{"high", 9215, false, 0, true},
 		{"high", 8192, false, 0, true},
 		{"high", 4096, false, 0, true},
-		{"max", 17408, true, 16384, false},
+		{"max", 17408, false, 0, true},
 		{"max", 17407, false, 0, true},
-		{"max", 65536, true, 16384, false},
+		{"max", 65536, false, 0, true},
 		{"max", 4096, false, 0, true},
 	}
 	for _, c := range cases {
@@ -68,6 +68,12 @@ func TestThinkingMapping(t *testing.T) {
 			continue
 		}
 		configured := thinking.(map[string]any)
+		if c.effort == "none" {
+			if configured["type"] != "disabled" || configured["budget_tokens"] != nil {
+				t.Fatalf("explicit off encoded as %v", configured)
+			}
+			continue
+		}
 		if configured["type"] != "enabled" || configured["budget_tokens"] != float64(c.wantBudget) {
 			t.Fatalf("effort %s max %d: thinking=%v", c.effort, c.maxTokens, configured)
 		}

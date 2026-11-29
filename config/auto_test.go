@@ -24,8 +24,8 @@ func TestAutoEffortDefaults(t *testing.T) {
 	if auto == nil {
 		t.Fatal("effort.auto missing from the effective configuration")
 	}
-	if auto.Model != "p/m" || auto.Max != EffortHigh || auto.Timeout != 8*time.Second {
-		t.Fatalf("auto=%+v, want p/m high 8s", auto)
+	if auto.Model != "p/m" || auto.Max != EffortXHigh || auto.Timeout != 8*time.Second {
+		t.Fatalf("auto=%+v, want p/m xhigh 8s", auto)
 	}
 }
 

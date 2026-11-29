@@ -129,7 +129,7 @@ func TestEngineRunThroughFakeAnthropic(t *testing.T) {
 		"model": "fake/claude",
 		"providers": {"fake": {"package": "anthropic-messages",
 			"settings": {"baseURL": %q, "apiKey": "{env:FAKE_ANTHROPIC_KEY}"},
-			"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": 9216}}}}}
+			"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": 9216}, "reasoning": {"efforts": ["low", "high"]}}}}}
 	}`, api.URL)
 	if err := os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)

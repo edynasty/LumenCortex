@@ -373,34 +373,53 @@ func (b *streamBuilder) result(echo string) protocol.ProviderResponse {
 	}
 }
 
-// applyReasoning encodes a reasoning effort for the model's reasoning.format. reasoning-object and
-// reasoning-effort send every level verbatim: the model's reasoning.efforts list is what declares
-// the levels its endpoint accepts, and ClampEffort has already fitted the request to it. deepseek
-// accepts none, low, high and max, so the levels between are folded onto them.
+// effortEncoding is the semantic key an OpenAI-compatible wire format carries for a concrete level, or "" when the
+// format cannot carry it faithfully. The "none" level of the reasoning-effort field is omitted, not an off signal.
+func effortEncoding(format, level string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case config.ReasoningObject:
+		if config.Effort(level) == config.EffortNone {
+			return "off"
+		}
+		if config.Effort(level).IsLevel() {
+			return "named:" + level
+		}
+	case config.ReasoningEffortField:
+		if config.Effort(level) != config.EffortNone && config.Effort(level).IsLevel() {
+			return "named:" + level
+		}
+	case config.ReasoningDeepSeek:
+		switch config.Effort(level) {
+		case config.EffortNone:
+			return "off"
+		case config.EffortLow, config.EffortHigh, config.EffortMax:
+			return "named:" + level
+		}
+	}
+	return ""
+}
+
+// EffortEncoding reports how this client's wire carries a reasoning effort level; "" means unsupported.
+func (c *Client) EffortEncoding(level string) string {
+	return effortEncoding(c.reasoningFormat, strings.ToLower(strings.TrimSpace(level)))
+}
+
 func applyReasoning(out *chatRequest, format, effort string) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
-	if !config.Effort(effort).IsLevel() {
+	if effortEncoding(format, effort) == "" {
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case config.ReasoningObject:
 		out.Reasoning = &reasoningOptions{Effort: effort}
 	case config.ReasoningEffortField:
-		if effort != string(config.EffortNone) {
-			out.ReasoningEffort = effort
-		}
+		out.ReasoningEffort = effort
 	case config.ReasoningDeepSeek:
-		switch config.Effort(effort) {
-		case config.EffortNone:
-			out.ReasoningEffort = effort
+		out.ReasoningEffort = effort
+		if config.Effort(effort) == config.EffortNone {
 			out.Thinking = &thinkingOptions{Type: "disabled"}
 			return
-		case config.EffortMinimal:
-			effort = string(config.EffortLow)
-		case config.EffortMedium, config.EffortXHigh:
-			effort = string(config.EffortHigh)
 		}
-		out.ReasoningEffort = effort
 		out.Thinking = &thinkingOptions{Type: "enabled"}
 	}
 }

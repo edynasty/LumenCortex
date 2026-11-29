@@ -354,9 +354,9 @@ func cloneFile(f File) File {
 	return out
 }
 
-// resolvedAutoPolicy applies the documented defaults to effort.auto: a high ceiling, an 8 second
+// resolvedAutoPolicy applies the documented defaults to effort.auto: an xhigh ceiling, an 8 second
 // judge timeout, clamped to the schema's 1..60 range. A ceiling that is not a concrete level falls
-// back to high; the schema rejects it before it gets here.
+// back to the default; the schema rejects it before it gets here.
 func resolvedAutoPolicy(a *AutoEffort) *AutoEffortPolicy {
 	if a == nil {
 		return nil

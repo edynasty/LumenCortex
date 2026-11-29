@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -65,6 +67,7 @@ type RequestAdmission struct {
 	Refs              []string
 	ToolSpecsDigest   string
 	ProjectionVersion int
+	Effort            *RequestEffort
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }
@@ -80,6 +83,7 @@ type RequestEnvelope struct {
 	Refs                                                          []string
 	ToolSpecsDigest                                               string
 	ProjectionVersion                                             int
+	Effort                                                        *RequestEffort
 	LineageComplete                                               bool
 	FenceEpoch                                                    int64
 	// Decision is the bounded host decision of a non-main answered request, e.g. {"level":"high"}.
@@ -87,6 +91,43 @@ type RequestEnvelope struct {
 	Reason    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// RequestEffort is the observable admission policy. It is not the provider's response or private reasoning.
+type RequestEffort struct {
+	Requested config.Effort `json:"requested"`
+	Resolved  config.Effort `json:"resolved,omitempty"` // classified and capped target for Auto
+	Effective config.Effort `json:"effective"`          // empty means no effort field
+	Source    string        `json:"source"`
+	Encoding  string        `json:"encoding,omitempty"`
+}
+
+func (e RequestEffort) valid() bool {
+	target := e.Requested
+	switch e.Source {
+	case "judge", "heuristic", "auto":
+		if e.Requested != config.EffortAuto || !e.Resolved.IsLevel() {
+			return false
+		}
+		target = e.Resolved
+	case "override", "default", "candidate", "judge_request":
+		if e.Resolved != "" || (target != "" && !target.IsLevel()) {
+			return false
+		}
+		if (e.Source == "override" || e.Source == "judge_request") && target != e.Effective {
+			return false
+		}
+	default:
+		return false
+	}
+	if e.Effective == "" {
+		return e.Encoding == ""
+	}
+	if !config.ValidEffortEncoding(e.Effective, e.Encoding) {
+		return false
+	}
+	levels := config.EffortLevels()
+	return slices.Index(levels, e.Effective) <= slices.Index(levels, target)
 }
 
 func (a RequestAdmission) validate() error {
@@ -101,6 +142,9 @@ func (a RequestAdmission) validate() error {
 	}
 	if !knownPurposes[a.Purpose] {
 		return invalid("unknown purpose %q", a.Purpose)
+	}
+	if a.Effort != nil && (!a.Effort.valid() || (a.Effort.Source == "judge_request") != (a.Purpose == PurposeAutoEffort)) {
+		return invalid("invalid request effort evidence")
 	}
 	if a.Step < 0 || a.Attempt < 0 || a.ProjectionVersion < 0 {
 		return invalid("step, attempt and projection version must not be negative")
@@ -169,12 +213,20 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		// Unreachable with the strict ref charset; kept so the DDL bound is never the first check.
 		return RequestEnvelope{}, invalid("refs exceed %d bytes", MaxRefsJSONBytes)
 	}
+	var effort any
+	if a.Effort != nil {
+		encoded, err := json.Marshal(a.Effort)
+		if err != nil {
+			return RequestEnvelope{}, err
+		}
+		effort = string(encoded)
+	}
 	at := now()
 	env := RequestEnvelope{
 		RequestID: a.RequestID, SessionID: a.SessionID, RunID: a.RunID, Step: a.Step, Attempt: a.Attempt, Purpose: a.Purpose,
 		State: RequestAdmitted, FirstSeq: a.FirstSeq, LastSeq: a.LastSeq, PrevUserSeq: a.PrevUserSeq, LastAssistantSeq: a.LastAssistantSeq,
 		PendingInputDigest: a.PendingInputDigest, Refs: refs, ToolSpecsDigest: a.ToolSpecsDigest, ProjectionVersion: a.ProjectionVersion,
-		LineageComplete: complete, CreatedAt: parseTime(at), UpdatedAt: parseTime(at),
+		Effort: a.Effort, LineageComplete: complete, CreatedAt: parseTime(at), UpdatedAt: parseTime(at),
 	}
 	err = s.writeTx(ctx, func(conn *sql.Conn) error {
 		if err := sessionExists(ctx, conn, a.SessionID); err != nil {
@@ -199,12 +251,12 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO request_envelopes(
 			request_id, session_id, run_id, step, attempt, purpose, state, first_seq, last_seq, prev_user_seq, last_assistant_seq,
-			pending_input_digest, refs_json, tool_specs_digest, projection_version, lineage_complete, fence_epoch, reason, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			pending_input_digest, refs_json, tool_specs_digest, projection_version, lineage_complete, fence_epoch, effort_json, reason, created_at, updated_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.RequestID, a.SessionID, nullString(a.RunID), a.Step, a.Attempt, a.Purpose, string(env.State),
 			nullInt(a.FirstSeq), nullInt(a.LastSeq), nullInt(a.PrevUserSeq), nullInt(a.LastAssistantSeq),
 			nullString(a.PendingInputDigest), string(raw), nullString(a.ToolSpecsDigest), a.ProjectionVersion, boolInt(complete), epoch,
-			reason, at, at); err != nil {
+			effort, reason, at, at); err != nil {
 			return err
 		}
 		if fenced {
@@ -419,18 +471,18 @@ func checkDecision(d json.RawMessage) error {
 
 const requestColumns = `request_id, session_id, COALESCE(run_id,''), COALESCE(step,0), COALESCE(attempt,0), purpose, state,
 	first_seq, last_seq, prev_user_seq, last_assistant_seq, COALESCE(pending_input_digest,''), refs_json, COALESCE(tool_specs_digest,''),
-	projection_version, lineage_complete, fence_epoch, answered_seq, COALESCE(decision_json,''), COALESCE(reason,''), created_at, updated_at`
+	projection_version, lineage_complete, fence_epoch, answered_seq, COALESCE(decision_json,''), COALESCE(reason,''), created_at, updated_at, COALESCE(effort_json,'')`
 
 // Request returns one envelope, or ErrRequestNotFound.
 func (s *Store) Request(ctx context.Context, requestID string) (RequestEnvelope, error) {
 	var e RequestEnvelope
 	var first, last, prev, lastAsst, answered sql.NullInt64
-	var refs, decision, created, updated string
+	var refs, decision, created, updated, effort string
 	var complete int
 	err := s.db.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM request_envelopes WHERE request_id = ?`, requestID).Scan(
 		&e.RequestID, &e.SessionID, &e.RunID, &e.Step, &e.Attempt, &e.Purpose, &e.State,
 		&first, &last, &prev, &lastAsst, &e.PendingInputDigest, &refs, &e.ToolSpecsDigest,
-		&e.ProjectionVersion, &complete, &e.FenceEpoch, &answered, &decision, &e.Reason, &created, &updated)
+		&e.ProjectionVersion, &complete, &e.FenceEpoch, &answered, &decision, &e.Reason, &created, &updated, &effort)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RequestEnvelope{}, ErrRequestNotFound
 	}
@@ -443,6 +495,13 @@ func (s *Store) Request(ctx context.Context, requestID string) (RequestEnvelope,
 	}
 	if decision != "" {
 		e.Decision = json.RawMessage(decision)
+	}
+	if effort != "" {
+		var receipt RequestEffort
+		if err := json.Unmarshal([]byte(effort), &receipt); err != nil || !receipt.valid() {
+			return RequestEnvelope{}, invalid("invalid stored request effort")
+		}
+		e.Effort = &receipt
 	}
 	e.LineageComplete = complete == 1
 	e.CreatedAt, e.UpdatedAt = parseTime(created), parseTime(updated)

@@ -45,7 +45,7 @@ type Effort string
 // The effort levels, lowest first: the OpenAI reasoning_effort ladder (none, minimal … xhigh,
 // max), which also covers Anthropic adaptive thinking (low … max). No single endpoint accepts every
 // level: a model's reasoning.efforts lists the ones it accepts, ReasoningEfforts bounds that list
-// per reasoning.format, and ClampEffort fits a request to it.
+// per reasoning.format, and admission intersects it with the actual adapter's encodings.
 const (
 	EffortNone    Effort = "none"
 	EffortMinimal Effort = "minimal"
@@ -62,8 +62,7 @@ var effortLevels = []Effort{EffortNone, EffortMinimal, EffortLow, EffortMedium, 
 func EffortLevels() []Effort { return slices.Clone(effortLevels) }
 
 // EffortAuto asks the runtime to classify a user turn's difficulty and resolve one of the
-// levels above before the first request. It is a request value, not a level: EffortFor and
-// ClampEffort never see it.
+// levels above before the first main request. It is a request value, not a wire level.
 const EffortAuto Effort = "auto"
 
 // IsLevel reports whether e is one of the concrete effort levels. "" and "auto" are not.
@@ -461,7 +460,7 @@ type AutoEffort struct {
 
 // Auto effort defaults.
 const (
-	DefaultAutoMax     = EffortHigh
+	DefaultAutoMax     = EffortXHigh
 	DefaultAutoTimeout = 8
 )
 

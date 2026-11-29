@@ -384,6 +384,7 @@ func (l *Loop) admit(
 	attempt int,
 	opts Options,
 	modelRef config.ModelRef,
+	effort session.RequestEffort,
 	sentLayers []SystemLayer,
 	mode ProjectionMode,
 	taskStateVersion int64,
@@ -418,6 +419,7 @@ func (l *Loop) admit(
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
 		Refs:              requestRefs(modelRefs, opts, sentLayers, mode, taskStateVersion, renderedStateRefs),
 		ToolSpecsDigest:   toolSpecsDigest(specs),
+		Effort:            &effort,
 		ProjectionVersion: version,
 		LineageComplete:   true,
 	}

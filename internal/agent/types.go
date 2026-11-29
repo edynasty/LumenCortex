@@ -181,6 +181,7 @@ type Options struct {
 	// was not. A candidate whose reasoning.efforts offers nothing at or below it sends no
 	// reasoning parameter (rule effort.auto_unavailable).
 	EffortAutoCeiling config.Effort
+	EffortAutoSource  string // judge or heuristic, retained across the steps of this Start
 	// CandidateEfforts are the candidates whose default differs from EffortDefault: an agent list
 	// entry with its own effort (ADR-0009), auto already resolved.
 	CandidateEfforts map[config.ModelRef]CandidateEffort

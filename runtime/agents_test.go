@@ -24,6 +24,9 @@ type recordingProvider struct {
 	final    string
 }
 
+// EffortEncoding carries every concrete level as a named key, as the fixture catalogs declare.
+func (p *recordingProvider) EffortEncoding(level string) string { return fixtureNamedEffort(level) }
+
 func (p *recordingProvider) Model() string { return "recording" }
 
 func (p *recordingProvider) Complete(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
@@ -392,7 +395,10 @@ func TestAgentListFailoverWithPerEntryEffort(t *testing.T) {
 // A child runs its own agent (explore) and, when that agent has no list, falls back through the
 // parent agent's list; it never inherits the thread's per-run effort override (ADR-0009 §7).
 func TestChildInheritsParentListButNotEffortOverride(t *testing.T) {
-	useGlobalConfig(t, agentsConfig(`{"docs": {"models": [{"model": "test/a"}, {"model": "test/c"}]}}`))
+	configured := strings.Replace(agentsConfig(`{"docs": {"models": [{"model": "test/a"}, {"model": "test/c"}]}}`),
+		`"a": {"modelID": "a", "limit": {"context": 8000, "output": 1000}}`,
+		`"a": {"modelID": "a", "limit": {"context": 8000, "output": 1000}, "reasoning": {"format": "reasoning-object", "efforts": ["low", "medium", "high", "max"]}}`, 1)
+	useGlobalConfig(t, configured)
 	engine := openTestEngine(t)
 	supervisor, err := NewRunSupervisor(engine)
 	if err != nil {

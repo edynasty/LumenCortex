@@ -318,6 +318,9 @@ func (a activityReader) Read(p []byte) (int, error) {
 }
 
 func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	if req.ReasoningEffort != "" && c.EffortEncoding(req.ReasoningEffort) == "" {
+		return protocol.ProviderResponse{}, &badRequestError{fmt.Errorf("reasoning effort %q is not supported by this wire encoding", req.ReasoningEffort)}
+	}
 	wireReq := requestFromProtocol(c.model, req, c.stream, c.reasoningFormat, c.echo)
 	body, err := json.Marshal(wireReq)
 	if err != nil {

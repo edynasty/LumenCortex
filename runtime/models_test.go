@@ -41,6 +41,21 @@ type answering struct {
 	last  atomic.Value // protocol.ProviderRequest
 }
 
+// fixtureNamedEffort is the semantic key the named-level fixtures carry for a concrete level, or "" when the
+// level is unknown. none is the off key.
+func fixtureNamedEffort(level string) string {
+	if config.Effort(level).IsLevel() {
+		if level == "none" {
+			return "off"
+		}
+		return "named:" + level
+	}
+	return ""
+}
+
+// EffortEncoding carries every concrete level as a named key, so a test model that declares the levels sends them.
+func (a *answering) EffortEncoding(level string) string { return fixtureNamedEffort(level) }
+
 func (p *answering) Model() string { return "answering" }
 func (p *answering) Complete(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	p.calls.Add(1)
@@ -541,7 +556,7 @@ func TestHiddenReasoningIsNeverPersisted(t *testing.T) {
 // for capacity checks does not turn into a wire value.
 func TestMaxTokensIsSentOnlyWhenRequestedOrConfigured(t *testing.T) {
 	configured := strings.Replace(modelConfig(""), `"a": {"modelID": "a", "limit": {"context": 8000, "output": 1000}}`,
-		`"a": {"modelID": "a", "limit": {"context": 8000, "output": 1000}}, "d": {"modelID": "d", "limit": {"context": 32768}}`, 1)
+		`"a": {"modelID": "a", "limit": {"context": 8000, "output": 1000}}, "d": {"modelID": "d", "limit": {"context": 32768}, "reasoning": {"format": "reasoning-object", "efforts": ["max"]}}`, 1)
 	useGlobalConfig(t, configured)
 	engine := openTestEngine(t)
 	pa, pd := &answering{final: "a"}, &answering{final: "d"}
@@ -566,7 +581,14 @@ func TestMaxTokensIsSentOnlyWhenRequestedOrConfigured(t *testing.T) {
 		t.Fatalf("an unconfigured output limit was sent as max_tokens=%d", sent(pd))
 	}
 	// Effort never scales it.
-	run(t, engine, h2.ID, AgentOptions{Input: "y", Effort: "max"})
+	before := pd.calls.Load()
+	result, err := engine.RunAgent(context.Background(), h2.ID, AgentOptions{Input: "y", Effort: "max", MaxSteps: 3})
+	if err != nil || result.Status != "completed" || pd.calls.Load() != before+1 {
+		t.Fatalf("explicit max run: %+v err=%v calls %d->%d", result, err, before, pd.calls.Load())
+	}
+	if got := pd.last.Load().(protocol.ProviderRequest).ReasoningEffort; got != "max" {
+		t.Fatalf("explicit max sent as %q", got)
+	}
 	if sent(pd) != 0 {
 		t.Fatalf("effort scaled max_tokens to %d", sent(pd))
 	}
