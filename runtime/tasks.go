@@ -149,9 +149,6 @@ func (t *taskStarter) StartTask(ctx context.Context, objective, agentID string) 
 	if err != nil {
 		return "", nil, err
 	}
-	if task.Status == "created" {
-		return "", nil, fmt.Errorf("execution child %s is reserved but has not started: %w", task.SessionID, ErrChildLaunchContract)
-	}
 	return task.SessionID, task, nil
 }
 
@@ -471,6 +468,9 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 func (e *Engine) executionTask(ctx context.Context, parentID, child, taskID string) (ExecutionTask, error) {
 	row, err := e.store.Get(ctx, child)
 	if err != nil {
+		return ExecutionTask{}, err
+	}
+	if err := requireStartedChild(row); err != nil {
 		return ExecutionTask{}, err
 	}
 	identity, err := e.recordedRuntime(ctx, child)

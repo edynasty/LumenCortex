@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -13,6 +15,14 @@ import (
 // Re-delivering one already admitted child-creation call is not a second
 // delegation. A different objective cannot be attached to that identity.
 func TestRepeatedAdmittedSpawnDoesNotStartAnotherChild(t *testing.T) {
+	checkRepeatedAdmittedSpawn(t, false)
+}
+
+func TestRepeatedRefusedSpawnHasNoStartedRun(t *testing.T) {
+	checkRepeatedAdmittedSpawn(t, true)
+}
+
+func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 	ctx := context.Background()
 	root := t.TempDir()
 	initGitRepo(t, root)
@@ -54,6 +64,32 @@ func TestRepeatedAdmittedSpawnDoesNotStartAnotherChild(t *testing.T) {
 	}
 	inner := session.WithSpawnRef(ctx, session.SpawnRef{ParentRunID: a.RunID, ParentEpoch: row.RunEpoch, ToolCallID: call.ID, ExecutionID: "dispatch-1"})
 	c := subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{admission: &a, MaxSteps: 2}}
+	if refuseFirst {
+		faultSQL(t, e, `CREATE TRIGGER reject_first_read_only_run BEFORE UPDATE OF run_epoch ON sessions
+			WHEN NEW.run_epoch > OLD.run_epoch AND json_extract(OLD.metadata_json,'$.subagent.mode')='read-only'
+			BEGIN SELECT RAISE(ABORT,'fixture rejected first read-only Run'); END`)
+		if _, err := c.Spawn(inner, "inspect the README", ""); err == nil || !strings.Contains(err.Error(), "fixture rejected first read-only Run") {
+			t.Fatalf("first launch did not reach the injected failure: %v", err)
+		}
+		edges, err := e.store.AllChildRelations(ctx, parent)
+		if err != nil || len(edges) != 1 {
+			t.Fatalf("after failed admission: edges=%d err=%v", len(edges), err)
+		}
+		row, err := e.store.Get(ctx, edges[0].ChildSessionID)
+		if err != nil || row.Status != "interrupted" || row.RunEpoch != 0 || row.CurrentRunID != "" {
+			t.Fatalf("fixture did not retain an unstarted child: status=%s epoch=%d err=%v", row.Status, row.RunEpoch, err)
+		}
+		faultSQL(t, e, `DROP TRIGGER reject_first_read_only_run`)
+		_, err = c.Spawn(inner, "inspect the README", "")
+		edges2, readErr := e.store.AllChildRelations(ctx, parent)
+		if readErr != nil || len(edges2) != 1 || edges2[0].ChildSessionID != row.ID || p.requests != 0 {
+			t.Fatalf("duplicate changed durable result: edges=%d requests=%d err=%v", len(edges2), p.requests, readErr)
+		}
+		if !errors.Is(err, ErrChildLaunchContract) {
+			t.Fatalf("replayed native spawn reported success without a committed Run: err=%v, status=%s, epoch=%d, requests=%d", err, row.Status, row.RunEpoch, p.requests)
+		}
+		return
+	}
 	one, err := c.Spawn(inner, "inspect the README", "")
 	if err != nil {
 		t.Fatalf("original launch: %v", err)

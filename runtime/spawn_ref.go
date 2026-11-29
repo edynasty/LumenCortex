@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -75,4 +76,12 @@ func existingSpawnID(err error) string {
 		return prev.ChildID
 	}
 	return ""
+}
+
+// requireStartedChild refuses a claimed child that has no committed first Run: its launch result is not a success.
+func requireStartedChild(row session.Session) error {
+	if row.Status == "created" || row.RunEpoch <= 0 || row.CurrentRunID == "" {
+		return fmt.Errorf("%w: child %s has no committed first Run", ErrChildLaunchContract, row.ID)
+	}
+	return nil
 }

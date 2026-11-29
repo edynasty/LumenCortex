@@ -199,3 +199,54 @@ func allChildren(t *testing.T, e *Engine, parent string) []session.Relation {
 	}
 	return children
 }
+
+// A proposal's child that never committed a first Run is not a started task, even when it is interrupted: the approval is
+// refused with no new checkout, request or mark, and the lone edge stays as it was.
+func TestProposalCannotRecordUnstartedInterruptedChild(t *testing.T) {
+	useGlobalConfig(t, catalogWithAgents(delegationAgents))
+	ctx := context.Background()
+	root, _ := taskRepo(t)
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	parent := newParentSession(t, e, &scriptedParent{call: call("start", "start_task", `{"objective":"CHILD: check the file","agent":"fixer"}`)})
+	startAndWait(t, s, parent, "propose the check", DelegationPropose)
+	child, err := e.createSession(ctx, SessionOptions{Goal: "fixture", Metadata: map[string]any{
+		session.MetadataKeySubagent: map[string]any{"parentSessionId": parent, "mode": RelationExecution},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.AddRelation(ctx, session.Relation{ParentSessionID: parent, ChildSessionID: child.ID, Kind: RelationExecution,
+		Metadata: json.RawMessage(`{"taskId":"t1"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := "interrupted"
+	if err := e.store.Update(ctx, child.ID, session.Patch{Status: &interrupted}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := e.store.Get(ctx, child.ID)
+	if err != nil || row.RunEpoch != 0 || row.CurrentRunID != "" || row.Status != "interrupted" {
+		t.Fatalf("fixture child = %+v (%v), want interrupted with no committed Run", row, err)
+	}
+	original := latestVersion(t, e, parent)
+	trees := worktreeCount(t, root)
+	worker := &workerFake{}
+	bindRef(e, "b62", worker)
+	item, err := s.StartProposedTask(ctx, parent, "t1")
+	if !errors.Is(err, ErrChildLaunchContract) || item.SessionID != "" {
+		t.Fatalf("approval of an unstarted interrupted child: item=%q err=%v, want ErrChildLaunchContract and no item", item.SessionID, err)
+	}
+	worker.mu.Lock()
+	sends := len(worker.requests)
+	worker.mu.Unlock()
+	if sends != 0 || worktreeCount(t, root) != trees {
+		t.Fatalf("refused approval had effects: requests=%d worktrees %d->%d", sends, trees, worktreeCount(t, root))
+	}
+	if latestVersion(t, e, parent) != original {
+		t.Fatal("refused approval recorded a parent mark")
+	}
+	if edges := allChildren(t, e, parent); len(edges) != 1 || edges[0].ChildSessionID != child.ID {
+		t.Fatalf("edges after the refused approval = %+v, want the lone original", edges)
+	}
+}

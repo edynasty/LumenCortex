@@ -195,7 +195,7 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		return nil, err
 	}
 	if old != "" {
-		return c.summary(ctx, old)
+		return c.claimedSummary(ctx, old)
 	}
 	if err := c.supervisor.checkChildLimit(ctx, c.parentID); err != nil {
 		return nil, err
@@ -213,7 +213,7 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 	}, &edge)
 	if err != nil {
 		if old := existingSpawnID(err); old != "" {
-			return c.summary(ctx, old)
+			return c.claimedSummary(ctx, old)
 		}
 		return nil, err
 	}
@@ -351,6 +351,18 @@ func (c *subagentController) childOptions(childRef config.ModelRef, agentID stri
 		disableSubagents:  true,
 		disableMCP:        true,
 	}, c.parentOpts)
+}
+
+// claimedSummary reports a child an earlier identical dispatch claimed, only once that child has a committed first Run.
+func (c *subagentController) claimedSummary(ctx context.Context, id string) (any, error) {
+	row, err := c.supervisor.engine.store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireStartedChild(row); err != nil {
+		return nil, err
+	}
+	return c.summary(ctx, id)
 }
 
 func (c *subagentController) summary(ctx context.Context, childID string) (SubagentNode, error) {
