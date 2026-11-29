@@ -111,6 +111,11 @@ or is named twice, refuses the whole rename with nothing changed. Resource opera
 edit (`create`, `rename`, `delete` of a file) are refused rather than applied: only text edits are
 written. A batch that fails while writing is rolled back as `apply_patch`'s is.
 
+The host's own read of a checkout file (`Engine.ReadWorkspaceFile` / `SessionReadWorkspaceFile`,
+CORE-REQ-02, through `toolset.ReadHostFile`) runs this same guard, not a copy: the same resolve, the
+same descriptor identity check, and the descriptor re-checked against the path's resolution inside the
+checkout. It refuses state with `runtime.ErrProtectedPath`, which aliases `toolset.ErrProtectedPath`.
+
 ## Not provided
 
 **This is not a sandbox.** `shell` runs with the user's permissions and can open the database, change

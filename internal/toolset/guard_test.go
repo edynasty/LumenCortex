@@ -98,7 +98,14 @@ func (f *guardFixture) mutations(path string) map[string]func() error {
 			return f.call("apply_patch", map[string]any{"patches": []any{map[string]any{"path": path, "operation": "delete"}}})
 		},
 		"read_file": func() error { return f.call("read_file", map[string]any{"path": path}) },
+		"host read": func() error { return f.hostRead(path) },
 	}
+}
+
+// hostRead reads path the way the host's editor does (ReadHostFile), under the fixture's protection.
+func (f *guardFixture) hostRead(path string) error {
+	_, _, err := ReadHostFile(context.Background(), f.ws, f.set.protected, path)
+	return err
 }
 
 func (f *guardFixture) assertStateIntact(t *testing.T, when string) {
@@ -289,6 +296,9 @@ func TestOrdinaryWorkspaceFilesAreNotAffected(t *testing.T) {
 		if err := f.call("read_file", map[string]any{"path": rel}); err != nil {
 			t.Errorf("read_file %s: %v", rel, err)
 		}
+		if err := f.hostRead(rel); err != nil {
+			t.Errorf("host read %s: %v", rel, err)
+		}
 	}
 	if err := f.call("list_dir", map[string]any{"path": ".lumencortex"}); err != nil {
 		t.Errorf("list_dir .lumencortex: %v", err)
@@ -299,6 +309,10 @@ func TestOrdinaryWorkspaceFilesAreNotAffected(t *testing.T) {
 	if err := os.Link(filepath.Join(f.ws, "a.txt"), filepath.Join(f.ws, "a-hard.txt")); err == nil {
 		if err := f.call("write_file", map[string]any{"path": "a-hard.txt", "content": "via the link"}); err != nil {
 			t.Errorf("write through a hard link between ordinary files: %v", err)
+		}
+		// Unlike an eval artifact import, the host reads a hard-linked source file (pnpm stores, cp -l).
+		if err := f.hostRead("a-hard.txt"); err != nil {
+			t.Errorf("host read through a hard link between ordinary files: %v", err)
 		}
 	}
 	if err := f.call("apply_patch", map[string]any{"patches": []any{map[string]any{"path": "other/lumencortex.db", "operation": "delete"}}}); err != nil {
@@ -331,6 +345,7 @@ func TestPathSwappedAfterResolveIsRefused(t *testing.T) {
 	for name, swap := range swaps {
 		for tool, run := range map[string]func(path string) error{
 			"read_file":  func(p string) error { return f.call("read_file", map[string]any{"path": p}) },
+			"host read":  func(p string) error { return f.hostRead(p) },
 			"write_file": func(p string) error { return f.call("write_file", map[string]any{"path": p, "content": "overwritten"}) },
 			"replace_in_file": func(p string) error {
 				return f.call("replace_in_file", map[string]any{"path": p, "old_text": "ordinary", "new_text": "x"})

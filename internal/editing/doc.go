@@ -70,9 +70,9 @@ type Doc struct {
 // with utf8.Valid and refuse a non-UTF-8 file without writing it.
 func DecodeDoc(raw []byte) Doc {
 	d := Doc{Raw: raw, Rev: RevOf(raw)}
+	d.BOM, d.EOL = Shape(raw)
 	body := raw
-	if bytes.HasPrefix(body, []byte(bomUTF8)) {
-		d.BOM = true
+	if d.BOM {
 		body = body[len(bomUTF8):]
 	}
 	start := 0
@@ -96,14 +96,19 @@ func DecodeDoc(raw []byte) Doc {
 		d.EOLs = append(d.EOLs, "")
 		d.Starts = append(d.Starts, offset)
 	}
-	d.EOL = "lf"
-	for _, eol := range d.EOLs {
-		if eol == "\r\n" {
-			d.EOL = "crlf"
-			break
-		}
-	}
 	return d
+}
+
+// Shape reports the BOM and dominant terminator DecodeDoc gives raw, without splitting it into lines:
+// a leading UTF-8 byte order mark, and "crlf" when any line ends with CRLF, else "lf". A host that
+// shows a file uses it so it agrees with the edit engine on both.
+func Shape(raw []byte) (bom bool, eol string) {
+	if bytes.Contains(raw, []byte("\r\n")) {
+		eol = "crlf"
+	} else {
+		eol = "lf"
+	}
+	return bytes.HasPrefix(raw, []byte(bomUTF8)), eol
 }
 
 // textEOL is the terminator inserted lines take.
