@@ -21,8 +21,9 @@ import (
 
 // These tests exercise the native Go cognition graph through the host APIs a consumer can reach:
 // Engine.Open, a scripted run, CognitiveScopeFor, Put/Verify/ReadCognitiveNode, PutCognitiveEdge and
-// the three Governor reads. They never create the legacy Node graph tables. The only direct SQL is
-// fault injection into rows first written by those APIs.
+// the three Governor reads. They never create the legacy Node graph tables. The direct SQL is fault
+// injection into rows first written by those APIs, plus one historical schema-15 fixture: a completed
+// legacy session row an older binary could have written, so the upgrade path reads it with no epoch.
 
 func TestCognitiveGraphUpgradeReopenAndRestart(t *testing.T) {
 	ctx := context.Background()
@@ -38,11 +39,6 @@ func TestCognitiveGraphUpgradeReopenAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := handle.ID
-	result, err := engine.runAgentWith(ctx, owner, cogAnswer("checked 8080"), AgentOptions{MaxSteps: 6, Policy: "workspace"})
-	if err != nil || result.Status != "completed" {
-		t.Fatalf("seed run = %+v, %v", result, err)
-	}
-
 	path := engine.store.Path()
 	stateDir := filepath.Dir(path)
 	if err := engine.Close(); err != nil {
@@ -60,6 +56,7 @@ func TestCognitiveGraphUpgradeReopenAndRestart(t *testing.T) {
 	if from != set.Latest() || now != 15 {
 		t.Fatalf("downgrade moved %d -> %d, want %d -> 15", from, now, set.Latest())
 	}
+	cognitiveInstallLegacyCompletion(ctx, t, path, owner)
 
 	engine, err = Open(Options{Workspace: root})
 	if err != nil {
@@ -68,6 +65,14 @@ func TestCognitiveGraphUpgradeReopenAndRestart(t *testing.T) {
 	current, closed = engine, false
 	if got := cognitiveSchemaVersion(t, path); got != set.Latest() {
 		t.Fatalf("schema after upgrade = %d, want %d", got, set.Latest())
+	}
+	cognitiveCheckLegacyCompletion(ctx, t, engine, owner)
+	upgraded, err := engine.runAgentWith(ctx, owner, cogAnswer("checked 8080"), AgentOptions{MaxSteps: 6, Policy: "workspace", Input: "verify the upgraded project"})
+	if err != nil || upgraded.Status != "completed" {
+		t.Fatalf("upgraded run = %+v, %v", upgraded, err)
+	}
+	if row, err := engine.store.Get(ctx, owner); err != nil || row.RunEpoch != 1 || row.CurrentRunID == "" {
+		t.Fatalf("upgraded run epoch: %+v %v", row, err)
 	}
 
 	scope := cognitiveMustScope(t, engine, owner, "project")
@@ -690,5 +695,60 @@ func cognitiveExecFault(t *testing.T, path, statement string) {
 	defer db.Close()
 	if _, err := db.Exec(statement); err != nil {
 		t.Fatalf("inject corruption: %v", err)
+	}
+}
+
+// cognitiveInstallLegacyCompletion writes the completed state a schema-15 binary leaves behind: a final
+// answer and its assistant row, with no run epoch. It refuses any other schema, so it can never stand in
+// for a current row.
+func cognitiveInstallLegacyCompletion(ctx context.Context, t *testing.T, path, owner string) {
+	t.Helper()
+	const legacyFinal = "checked 8080"
+	const legacyMessage = `{"role":"assistant","content":"checked 8080"}`
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=rw&_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 15 {
+		t.Fatalf("legacy fixture schema=%d: %v", version, err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET status='completed',final=? WHERE id=?", legacyFinal, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO session_messages(session_id,seq,role,json) SELECT ?,COALESCE(MAX(seq),-1)+1,'assistant',? FROM session_messages WHERE session_id=?", owner, legacyMessage, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cognitiveCheckLegacyCompletion reads the schema-15 completion back through the host API: the row is the
+// completed session with its final answer, no run epoch, and its exact assistant message.
+func cognitiveCheckLegacyCompletion(ctx context.Context, t *testing.T, engine *Engine, owner string) {
+	t.Helper()
+	const legacyFinal = "checked 8080"
+	const legacyMessage = `{"role":"assistant","content":"checked 8080"}`
+	legacy, err := engine.store.Get(ctx, owner)
+	if err != nil || legacy.Status != "completed" || legacy.Goal != "inspect port" || legacy.Final == nil ||
+		*legacy.Final != legacyFinal || legacy.RunEpoch != 0 || legacy.CurrentRunID != "" {
+		t.Fatalf("legacy completion after upgrade: %+v %v", legacy, err)
+	}
+	var rows []session.Message
+	if err := engine.store.EachMessageFrom(ctx, owner, 0, func(m session.Message) error {
+		rows = append(rows, m)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Role != "user" || rows[1].Role != "assistant" || string(rows[1].JSON) != legacyMessage {
+		t.Fatalf("legacy rows after upgrade: %+v", rows)
 	}
 }
