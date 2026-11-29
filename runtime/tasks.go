@@ -148,6 +148,9 @@ func (t *taskStarter) StartTask(ctx context.Context, objective, agentID string) 
 	if err != nil {
 		return "", nil, err
 	}
+	if task.Status == "created" {
+		return "", nil, fmt.Errorf("execution child %s is reserved but has not started: %w", task.SessionID, ErrChildLaunchContract)
+	}
 	return task.SessionID, task, nil
 }
 
@@ -289,9 +292,6 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if err := e.delegationAgent(agentID, config.AgentInfo.TaskEligible); err != nil {
 		return ExecutionTask{}, err
 	}
-	if err := s.checkChildLimit(ctx, parentID); err != nil {
-		return ExecutionTask{}, err
-	}
 	parentRuntime, err := e.SessionRuntime(ctx, parentID)
 	if err != nil {
 		return ExecutionTask{}, err
@@ -308,6 +308,23 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if err != nil {
 		return ExecutionTask{}, err
 	}
+	var spawnRef *session.SpawnRef
+	if taskID == "" {
+		if spawnRef, err = childSpawnRef(ctx, parentID, parentOpts); err != nil {
+			return ExecutionTask{}, err
+		}
+	}
+	childOpts := executionOptions(parentOpts, ref, units, parentID, agentID)
+	edge, claimed, err := e.prepareSpawn(ctx, parentID, RelationExecution, objective, agentID, parentRuntime, base, childOpts, spawnRef)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	if claimed != "" {
+		return e.executionTask(ctx, parentID, claimed, taskID)
+	}
+	if err := s.checkChildLimit(ctx, parentID); err != nil {
+		return ExecutionTask{}, err
+	}
 
 	id, err := newSessionID()
 	if err != nil {
@@ -316,12 +333,6 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	planned, err := e.plannedWorktree(id, base)
 	if err != nil {
 		return ExecutionTask{}, err
-	}
-	var spawnRef *session.SpawnRef
-	if taskID == "" {
-		if spawnRef, err = childSpawnRef(ctx, parentID, parentOpts); err != nil {
-			return ExecutionTask{}, err
-		}
 	}
 	// The bootstrap lock fences the new child before its first commit and is released before Start.
 	bootstrap, err := runlock.TryAcquire(e.runDir(), id)
@@ -339,13 +350,14 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	defer func() { _ = releaseBootstrap() }()
 	planned.Kind, planned.Provisioning = runtimeWorktreeProvisioning, true
 	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID, "announceOnFirstRun": true})
+	edge.Metadata = relationMeta
 	handle, err := e.persistSession(ctx, id, SessionOptions{
 		Goal: objective,
 		Metadata: map[string]any{
 			session.MetadataKeySubagent: map[string]any{"parentSessionId": parentID, "mode": RelationExecution},
 			session.MetadataKeyRuntime:  planned,
 		},
-	}, &session.Relation{ParentSessionID: parentID, Kind: RelationExecution, Metadata: relationMeta, SpawnRef: spawnRef})
+	}, &edge)
 	if err != nil {
 		// Only a refused insert with no row is safe to unlink the lock: a retained or unknown row keeps its lock.
 		releaseErr := releaseBootstrap()
@@ -353,6 +365,9 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		var unlinkErr error
 		if releaseErr == nil && errors.Is(readErr, session.ErrNotFound) {
 			unlinkErr = runlock.Remove(e.runDir(), id)
+		}
+		if claimed := existingSpawnID(err); claimed != "" && releaseErr == nil && errors.Is(readErr, session.ErrNotFound) && unlinkErr == nil {
+			return e.executionTask(ctx, parentID, claimed, taskID)
 		}
 		return ExecutionTask{}, errors.Join(err, releaseErr, unlinkErr)
 	}
@@ -371,7 +386,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if err := releaseBootstrap(); err != nil {
 		return ExecutionTask{}, err
 	}
-	if _, err := s.Start(ctx, child, executionOptions(parentOpts, ref, units, parentID, agentID)); err != nil {
+	if _, err := s.Start(ctx, child, childOpts); err != nil {
 		if errors.Is(err, ErrRunHeld) || errors.Is(err, ErrSessionStarted) {
 			return ExecutionTask{}, err
 		}

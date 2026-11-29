@@ -44,7 +44,7 @@ func TestSpawnRefAcceptsNullRelationMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := SpawnRef{ParentRunID: "run-1", ParentEpoch: 1, ToolCallID: "spawn-1", ExecutionID: "ex-1"}
-	rel := Relation{ParentSessionID: "p", ChildSessionID: "c-null", Kind: "subagent", Metadata: json.RawMessage("null"), SpawnRef: &ref}
+	rel := Relation{ParentSessionID: "p", ChildSessionID: "c-null", Kind: "subagent", Metadata: json.RawMessage("null"), SpawnRef: &ref, SpawnDigest: testSpawnDigest}
 	if err := store.CreateChildWithMessage(ctx, Session{ID: "c-null", Goal: "g", Status: "created"}, protocol.Message{Role: "user", Content: "task"}, rel); err != nil {
 		t.Fatalf("valid null metadata with a valid reference: %v", err)
 	}

@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Schema 20 adds the retry contract without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 20 {
+	// Schema 21 adds the spawn claim without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 21 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

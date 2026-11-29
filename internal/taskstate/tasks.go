@@ -84,6 +84,16 @@ func (s *State) ProposeTask(objective, agent string, bounds *TaskBounds, at time
 
 // AddStartedTask records a task that was started directly (delegation isolated).
 func (s *State) AddStartedTask(objective, agent, sessionID string, at time.Time) (Task, error) {
+	if sessionID != "" {
+		for _, old := range s.Tasks {
+			if old.SessionID == sessionID {
+				if old.Objective != strings.TrimSpace(objective) || old.Agent != agent {
+					return Task{}, errors.New("conflicting execution task identity")
+				}
+				return old, nil
+			}
+		}
+	}
 	return s.addTask(objective, agent, TaskStarted, sessionID, nil, at)
 }
 

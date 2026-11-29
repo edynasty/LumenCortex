@@ -154,10 +154,6 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		return nil, err
 	}
 
-	if err := c.supervisor.checkChildLimit(ctx, c.parentID); err != nil {
-		return nil, err
-	}
-
 	identity, err := engine.SessionRuntime(ctx, c.parentID)
 	if err != nil {
 		return nil, err
@@ -193,16 +189,26 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 	if err != nil {
 		return nil, err
 	}
+	childOpts := c.childOptions(childRef, agentID)
+	edge, old, err := engine.prepareSpawn(ctx, c.parentID, RelationSubagent, goal, agentID, identity, "", childOpts, spawnRef)
+	if err != nil {
+		return nil, err
+	}
+	if old != "" {
+		return c.summary(ctx, old)
+	}
+	if err := c.supervisor.checkChildLimit(ctx, c.parentID); err != nil {
+		return nil, err
+	}
+	edge.Metadata = relationMetadata
 	handle, err := engine.createLinkedSession(ctx, SessionOptions{
 		Goal:     goal,
 		Metadata: metadata,
-	}, &session.Relation{
-		ParentSessionID: c.parentID,
-		Kind:            RelationSubagent,
-		Metadata:        relationMetadata,
-		SpawnRef:        spawnRef,
-	})
+	}, &edge)
 	if err != nil {
+		if old := existingSpawnID(err); old != "" {
+			return c.summary(ctx, old)
+		}
 		return nil, err
 	}
 	// The checkpoint follows the child by identifier only: the goal it was spawned for is already
@@ -214,7 +220,6 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		"agent":          agentID,
 	})
 
-	childOpts := c.childOptions(childRef, agentID)
 	if _, err := c.supervisor.Start(ctx, handle.ID, childOpts); err != nil {
 		status := "interrupted"
 		errorRaw, _ := json.Marshal(map[string]any{

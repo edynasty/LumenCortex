@@ -17,6 +17,8 @@ type Relation struct {
 	// SpawnRef, when non-nil, is the transient input naming the admitted parent execution that created the child.
 	// createWithMessage verifies it and stores it in Metadata; it is never serialized as relation JSON itself.
 	SpawnRef *SpawnRef `json:"-"`
+	// SpawnDigest fingerprints the launch inputs of the dispatch (not permission). Required with SpawnRef.
+	SpawnDigest string `json:"-"`
 }
 
 type Checkpoint struct {

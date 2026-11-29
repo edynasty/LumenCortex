@@ -120,11 +120,14 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 		if err != nil {
 			return protocol.ToolResult{OK: false, Content: toolErrorContent(err.Error())}
 		}
+		before := len(r.ts.Tasks)
 		task, err := r.ts.AddStartedTask(objective, agentID, sessionID, at)
 		if err != nil {
 			return protocol.ToolResult{OK: false, Content: toolErrorContent(err.Error())}
 		}
-		r.ts.Reopen(at)
+		if len(r.ts.Tasks) > before {
+			r.ts.Reopen(at)
+		}
 		payload = map[string]any{"status": "started", "task": task, "child": detail,
 			"message": "The task runs on its own. Its outcome arrives in a later turn as a task_result row."}
 	}

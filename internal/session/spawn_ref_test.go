@@ -10,6 +10,8 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+const testSpawnDigest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+
 // A child edge names the admitted parent execution that created it. A mismatch, a superseded epoch or an unadmitted
 // execution refuses the creation with no child, message or edge left behind, and the persisted reference survives reopen.
 func TestSpawnRefRequiresAdmittedCurrentParent(t *testing.T) {
@@ -48,7 +50,7 @@ func TestSpawnRefRequiresAdmittedCurrentParent(t *testing.T) {
 	ref := SpawnRef{ParentRunID: "run-1", ParentEpoch: 1, ToolCallID: "spawn-1", ExecutionID: "ex-1"}
 	first := protocol.Message{Role: "user", Content: "task"}
 	edge := func(child string, r SpawnRef) Relation {
-		return Relation{ParentSessionID: "p", ChildSessionID: child, Kind: "subagent", SpawnRef: &r}
+		return Relation{ParentSessionID: "p", ChildSessionID: child, Kind: "subagent", SpawnRef: &r, SpawnDigest: testSpawnDigest}
 	}
 	if err := store.CreateChildWithMessage(ctx, Session{ID: "c-good", Goal: "g", Status: "created"}, first, edge("c-good", ref)); err != nil {
 		t.Fatalf("positive attempt: %v", err)
