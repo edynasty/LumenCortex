@@ -201,7 +201,7 @@ func (e *Engine) SubmitJob(ctx context.Context, req JobRequest) (JobInfo, error)
 	if req.TimeoutSeconds < 0 || req.TimeoutSeconds > config.MaxShellTimeoutSeconds {
 		return JobInfo{}, fmt.Errorf("timeoutSeconds must be between 0 and %d", config.MaxShellTimeoutSeconds)
 	}
-	job, err := e.jobs.Submit(ctx, jobs.Spec{
+	job, err := e.submitOwnedJob(ctx, jobs.Spec{
 		Command:   req.Command,
 		Workspace: workspace,
 		SessionID: req.SessionID,
@@ -270,7 +270,7 @@ func (e *Engine) SubmitScheduled(ctx context.Context, scheduleID, sessionID, com
 		}
 		defer lease.Release()
 	}
-	job, err := e.jobs.Submit(ctx, jobs.Spec{
+	job, err := e.submitOwnedJob(ctx, jobs.Spec{
 		Command:    command,
 		Workspace:  workspace,
 		SessionID:  sessionID,
@@ -308,6 +308,7 @@ var ErrJobsUnavailable = errors.New("job manager is not available")
 // runJobs is the job controller one run's tools see: it binds the run's session, run id and workspace,
 // and refuses a job of another session.
 type runJobs struct {
+	engine    *Engine
 	manager   *jobs.Manager
 	sessionID string
 	runID     string
@@ -317,7 +318,7 @@ type runJobs struct {
 
 // Submit queues a background command of this run. The tool call that started it is recorded on the row.
 func (r runJobs) Submit(ctx context.Context, command string, timeout time.Duration) (toolset.JobInfo, error) {
-	job, err := r.manager.Submit(ctx, jobs.Spec{
+	job, err := r.engine.submitOwnedJob(ctx, jobs.Spec{
 		Command:    command,
 		Workspace:  r.workspace,
 		SessionID:  r.sessionID,
@@ -470,6 +471,7 @@ func (e *Engine) runJobs(sessionID, runID, workspace string) toolset.JobControll
 		return nil
 	}
 	return runJobs{
+		engine:    e,
 		manager:   e.jobs,
 		sessionID: sessionID,
 		runID:     runID,
@@ -561,4 +563,24 @@ func jobsIndexRow(open []session.Job) (protocol.Message, bool) {
 		}
 	}
 	return protocol.Message{Role: "user", Origin: protocol.OriginJobs, Content: truncateUTF8(jobsIndexPrefix+entries[0]+jobsIndexTail, maxJobsIndexBytes)}, true
+}
+
+// submitOwnedJob admits a job only while the Engine is not closing, and counts the admission until the manager has
+// committed the row, so Shutdown inventories it. runsMu is never held across the insert.
+func (e *Engine) submitOwnedJob(ctx context.Context, spec jobs.Spec) (session.Job, error) {
+	e.runsMu.Lock()
+	if e.closing {
+		e.runsMu.Unlock()
+		return session.Job{}, jobs.ErrClosed
+	}
+	e.jobAdmissions++
+	e.jobAdmissionRevision++
+	e.runsMu.Unlock()
+	defer func() {
+		e.runsMu.Lock()
+		e.jobAdmissions--
+		e.jobAdmissionRevision++
+		e.runsMu.Unlock()
+	}()
+	return e.jobs.Submit(ctx, spec)
 }

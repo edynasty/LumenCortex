@@ -108,19 +108,25 @@ type Options struct {
 }
 
 type Engine struct {
-	closeOnce    sync.Once
-	closeErr     error
-	workspace    string
-	repoDir      string
-	state        StateInfo
-	protected    toolset.Protected
-	worktreeRoot string
-	store        *session.Store
-	resources    *resource.Manager
-	repo         *repository.Service
-	events       *eventBus
-	plugins      *PluginRegistry
-	hooks        *hookDispatcher
+	// shutdownDone is closed when the one teardown started by Close or Shutdown finishes; closeErr is written before
+	// that close. Both are guarded by runsMu, which also counts jobAdmissions in flight.
+	shutdownDone  chan struct{}
+	shutdownInv   ShutdownInventory
+	closeErr      error
+	jobAdmissions int
+	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
+	jobAdmissionRevision uint64
+	workspace            string
+	repoDir              string
+	state                StateInfo
+	protected            toolset.Protected
+	worktreeRoot         string
+	store                *session.Store
+	resources            *resource.Manager
+	repo                 *repository.Service
+	events               *eventBus
+	plugins              *PluginRegistry
+	hooks                *hookDispatcher
 	// lifecycleHooks are separate from plugin hooks and never grant authority.
 	lifecycleHooksMu sync.RWMutex
 	lifecycleHooks   *verify.Registry
@@ -530,20 +536,43 @@ func (e *Engine) reconcileRunning(ctx context.Context) error {
 	return nil
 }
 
+// Close is the synchronous resource finalizer: it starts the one teardown and returns its error once that
+// teardown finished. It never reports a successful shutdown while a resource is still held. The user-facing normal
+// close with a confirmation step is Shutdown (shutdown.go).
 func (e *Engine) Close() error {
-	e.closeOnce.Do(func() { e.closeErr = e.close() })
+	e.runsMu.Lock()
+	done := e.beginShutdownLocked()
+	e.runsMu.Unlock()
+	<-done
 	return e.closeErr
 }
 
+// beginShutdownLocked starts the teardown once and returns the channel that closes when it has finished. The
+// caller holds runsMu.
+func (e *Engine) beginShutdownLocked() <-chan struct{} {
+	if e.shutdownDone == nil {
+		e.closing = true
+		e.shutdownDone = make(chan struct{})
+		done := e.shutdownDone
+		go func() {
+			e.closeErr = e.close()
+			close(done)
+		}()
+	}
+	return e.shutdownDone
+}
+
 func (e *Engine) close() error {
+	// Running jobs are asked to stop first, TERM before a grace period (ADR-0019 §3), before the scheduler and runs
+	// stop: a run's cancellation must not bypass the graceful stop.
+	if e.jobs != nil {
+		e.jobs.BeginDrain()
+	}
 	var closeErr error
-	// The scheduler goes first: it starts jobs and runs, which the managers below own.
+	// The scheduler stops next: it starts jobs and runs, which the managers below own. The job drain began above.
 	if e.schedules != nil {
 		closeErr = errors.Join(closeErr, e.schedules.Close())
 	}
-	e.runsMu.Lock()
-	e.closing = true
-	e.runsMu.Unlock()
 	e.stopCognition()
 	if runner := e.agentRunnerRef(); runner != nil {
 		runner.Close()

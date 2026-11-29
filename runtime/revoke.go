@@ -118,7 +118,10 @@ func (e *Engine) trackRun(ctx context.Context, sessionID string) (context.Contex
 	run := &trackedRun{cancel: cancel, done: make(chan struct{})}
 	e.runsMu.Lock()
 	if e.closing {
+		// A run that arrives after shutdown started is never registered as active.
+		e.runsMu.Unlock()
 		cancel()
+		return ctx, func() {}
 	}
 	if e.runs == nil {
 		e.runs = map[string]*trackedRun{}

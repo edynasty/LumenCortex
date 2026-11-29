@@ -736,19 +736,29 @@ func (m *Manager) Close() error {
 	return m.closeErr
 }
 
-func (m *Manager) close() error {
+// BeginDrain closes the manager to new work and asks every running job it owns to stop, TERM first on Unix. It
+// does not close the stop channel, the workers or the store; Close finishes the teardown. A second call is a no-op.
+func (m *Manager) BeginDrain() {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
 	m.closed = true
 	active := make([]*runningJob, 0, len(m.active))
 	for _, rj := range m.active {
 		active = append(active, rj)
 	}
 	m.mu.Unlock()
-	close(m.stop)
-	m.admissions.Wait()
 	for _, rj := range active {
 		m.terminate(rj, stopReason{kind: stopClosed, message: "engine closed"})
 	}
+}
+
+func (m *Manager) close() error {
+	m.BeginDrain()
+	close(m.stop)
+	m.admissions.Wait()
 	var closeErr error
 	if err := m.cancelQueued(context.Background(), "engine closed"); err != nil {
 		closeErr = fmt.Errorf("cancel queued jobs on close: %w", err)
@@ -1114,7 +1124,7 @@ func (m *Manager) cancelRunning(ctx context.Context, job Job, stop stopReason) (
 }
 
 // terminate asks a running job to stop. A timeout sends SIGTERM to the group, then SIGKILL after the
-// grace period; every other kind kills the group at once. Only the first stop reason counts.
+// grace period; an explicit cancel or a crash-guard stop kills the group at once. Only the first stop reason counts.
 func (m *Manager) terminate(rj *runningJob, stop stopReason) {
 	rj.startMu.Lock()
 	defer rj.startMu.Unlock()
@@ -1129,7 +1139,7 @@ func (m *Manager) stopLocked(rj *runningJob, stop stopReason) {
 	}
 	rj.stop = &stop
 	cmd := rj.cmd
-	if stop.kind == stopTimed && cmd != nil {
+	if (stop.kind == stopTimed || stop.kind == stopClosed) && cmd != nil {
 		rj.killTimer = time.AfterFunc(killGrace, func() {
 			m.mu.Lock()
 			done := rj.done
@@ -1140,7 +1150,7 @@ func (m *Manager) stopLocked(rj *runningJob, stop stopReason) {
 		})
 	}
 	m.mu.Unlock()
-	if stop.kind == stopTimed {
+	if stop.kind == stopTimed || stop.kind == stopClosed {
 		signalGroup(cmd, sigTerm)
 		return
 	}

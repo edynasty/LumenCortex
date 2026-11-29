@@ -161,6 +161,12 @@ stateDiagram-v2
   Already-effective cancellation bars launch. The owner holds the lock through starting and publishing
   the handle; cancellation after admission is a stop request for that owner. SQLite and OS process
   creation are **not** one atomic operation.
+- Shutdown (ADR-0019 §3, E6/Q14): `Engine.Close` is the synchronous resource finalizer and keeps its error.
+  `Engine.Shutdown` is the user-facing normal close. With owned work and no confirmation it changes nothing and
+  returns `confirmation_required` with the owned sessions and jobs (no command, output or pid). After confirmation,
+  Unix sends TERM to the managed group, then KILL after the two-second grace if needed. Windows terminates the
+  managed tree. The call reports `closed`, `draining` at its bound, or `unconfirmed` on a cleanup error.
+  Other Engines' work is never inventoried or stopped. Non-UI: no Desktop caller is changed by this stage.
 - A top-level run that waits at a gate, or an interactive Turn that completes without a workflow, keeps its
   session's jobs for the next explicit Run; every other ending cancels the run's jobs. Ending a Turn is not a
   hard check or a delivery: the completion gate does not certify the jobs.
