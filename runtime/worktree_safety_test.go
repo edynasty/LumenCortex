@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -175,32 +174,25 @@ func TestWorktreeOfARunningSessionCannotBeRemoved(t *testing.T) {
 	waitUntilIdle(t, supervisor, handle.ID, 5*time.Second)
 }
 
-// spawningProvider makes the parent spawn one read-only child and answer after the
-// tool result; the child blocks until release is closed. Parent and child share it
-// concurrently, so it keeps no state.
+// spawningProvider is a child's model: it answers once release is closed and returns when its run is
+// cancelled. It keeps no state.
 type spawningProvider struct{ release <-chan struct{} }
 
 func (spawningProvider) Model() string { return "spawning-test" }
 
-func (p spawningProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-	if strings.Contains(req.Messages[0].Content, "read-only LumenCortex subagent") {
-		select {
-		case <-p.release:
-			return protocol.ProviderResponse{Message: protocol.Message{Content: "child finding"}}, nil
-		case <-ctx.Done():
-			return protocol.ProviderResponse{}, ctx.Err()
-		}
+func (p spawningProvider) Complete(ctx context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	select {
+	case <-p.release:
+		return protocol.ProviderResponse{Message: protocol.Message{Content: "child finding"}}, nil
+	case <-ctx.Done():
+		return protocol.ProviderResponse{}, ctx.Err()
 	}
-	if req.Messages[len(req.Messages)-1].Role == "tool" {
-		return protocol.ProviderResponse{Message: protocol.Message{Content: "parent answered"}}, nil
-	}
-	return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{
-		{ID: "spawn-1", Name: "spawn_subagent", Arguments: json.RawMessage(`{"goal":"look around"}`)},
-	}}, FinishReason: "tool_calls"}, nil
 }
 
-// spawnBorrower explicitly resumes the stopped child as a host-owned run after its owner ended.
-// The independent borrower's lease remains live until release is closed.
+// spawnBorrower starts the owner as a finished run of its own, binds its recorded model to a child
+// model that blocks until release is closed, and starts the child for the first time through the
+// production launcher: the child borrows the owner's worktree on the owner's ceiling and holds its
+// lease while it runs. The owner must have ended before the child starts.
 func spawnBorrower(t *testing.T, engine *Engine, ownerID string) (*RunSupervisor, string, chan struct{}) {
 	t.Helper()
 	supervisor, err := NewRunSupervisor(engine)
@@ -208,21 +200,25 @@ func spawnBorrower(t *testing.T, engine *Engine, ownerID string) (*RunSupervisor
 		t.Fatal(err)
 	}
 	t.Cleanup(supervisor.Close)
-	release := make(chan struct{})
-	if _, err := supervisor.startWith(context.Background(), ownerID, spawningProvider{release: release}, AgentOptions{}); err != nil {
+	ctx := context.Background()
+	owner := &recordingProvider{final: "owner done"}
+	if _, err := supervisor.startWith(ctx, ownerID, owner, AgentOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntilIdle(t, supervisor, ownerID, 10*time.Second)
-	tree, err := supervisor.SubagentTree(context.Background(), ownerID)
-	if err != nil || len(tree) != 1 {
-		t.Fatalf("subagent tree=%v err=%v", tree, err)
+	state, _ := sessionState(t, engine, ownerID)
+	if state.Status != "completed" || len(owner.requests) != 1 {
+		t.Fatalf("owner state=%q requests=%d, want one completed request", state.Status, len(owner.requests))
 	}
-	child := tree[0].SessionID
-	if supervisor.Active(child) {
-		t.Fatal("owned child survived its parent")
-	}
-	if _, err := supervisor.Start(context.Background(), child, AgentOptions{}); err != nil {
+	release := make(chan struct{})
+	bindRef(engine, strings.TrimPrefix(state.ModelRef, "test/"), spawningProvider{release: release})
+	value, err := (&subagentController{supervisor: supervisor, parentID: ownerID}).Spawn(ctx, "inspect", "explore")
+	if err != nil {
 		t.Fatal(err)
+	}
+	child := value.(SubagentNode).SessionID
+	if supervisor.Active(ownerID) || !supervisor.Active(child) {
+		t.Fatalf("after the first child start: owner active=%t child active=%t", supervisor.Active(ownerID), supervisor.Active(child))
 	}
 	return supervisor, child, release
 }
@@ -646,56 +642,73 @@ func TestWorktreeLeaseAcrossEngines(t *testing.T) {
 // deletion or is refused; the deletion either waits (ErrWorktreeBusy) or completes,
 // and nothing runs in a removed worktree.
 func TestConcurrentWorktreeUseAndDeletion(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	engine, root := worktreeEngine(t)
 	handle, identity := attachedSession(t, engine, "race")
+	gate := t.TempDir()
+	t.Setenv("LC_TEST_LEASE_GATE", gate)
+	t.Setenv("LC_TEST_LEASE_WORKTREE", identity.Path)
 
-	stop := make(chan struct{})
+	// Four real host shells each hold a shared lease on the worktree until the gate file is written.
 	var wg sync.WaitGroup
-	var unexpected []error
-	var mu sync.Mutex
-	for range 4 {
+	results := make(chan error, 4)
+	for i := range 4 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-time.After(2 * time.Millisecond): // host writes are bursts, not a saturated loop
-				}
-				result, err := handle.RunShell(ctx, "test -d .")
-				if err == nil && result.ExitCode != 0 {
-					err = errors.New("a shell ran without its worktree")
-				}
-				if err != nil && !errors.Is(err, ErrWorktreeBusy) && !errors.Is(err, session.ErrNotFound) {
-					mu.Lock()
-					unexpected = append(unexpected, err)
-					mu.Unlock()
-				}
+			cmd := fmt.Sprintf(`test . -ef "$LC_TEST_LEASE_WORKTREE" && printf ready > "$LC_TEST_LEASE_GATE/ready-%d" && while test ! -f "$LC_TEST_LEASE_GATE/release"; do sleep 0.02; done && test . -ef "$LC_TEST_LEASE_WORKTREE"`, i)
+			result, err := handle.RunShell(ctx, cmd)
+			if err == nil && result.ExitCode != 0 {
+				err = fmt.Errorf("real shell exited %d", result.ExitCode)
 			}
+			results <- err
 		}()
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		_, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{})
-		if err == nil {
-			break
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	for i := range 4 {
+		for !pathExists(filepath.Join(gate, fmt.Sprintf("ready-%d", i))) {
+			select {
+			case <-ctx.Done():
+				t.Fatal("four shells never acquired their worktree leases", ctx.Err())
+			case err := <-results:
+				t.Fatalf("shell exited before release: %v", err)
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
-		if !errors.Is(err, ErrWorktreeBusy) || time.Now().After(deadline) {
-			close(stop)
-			wg.Wait()
-			t.Fatalf("delete: %v", err)
-		}
-		time.Sleep(time.Millisecond)
 	}
-	close(stop)
+
+	// While the readers hold their leases, deletion is refused and changes nothing.
+	if _, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeBusy) {
+		t.Fatalf("active readers: %v", err)
+	}
+	if !pathExists(identity.Path) || !branchExists(root, identity.Branch) {
+		t.Fatal("busy delete changed binding")
+	}
+	if err := os.WriteFile(filepath.Join(gate, "release"), []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	wg.Wait()
-	if len(unexpected) > 0 {
-		t.Fatalf("shell errors outside the contract: %v", unexpected)
+	for range 4 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := engine.DeleteSession(ctx, handle.ID, WorktreeCleanup{}); err != nil {
+		t.Fatal(err)
 	}
 	if pathExists(identity.Path) || branchExists(root, identity.Branch) {
 		t.Fatal("the worktree survived the deletion")
+	}
+	if _, err := handle.RunShell(ctx, `printf unexpected > "$LC_TEST_LEASE_GATE/after"`); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("shell on deleted session: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(gate, "after")); !os.IsNotExist(err) {
+		t.Fatalf("shell ran after deletion: %v", err)
 	}
 }
 

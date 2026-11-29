@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -127,17 +128,28 @@ func TestSubagentRunsAreNeverInteractive(t *testing.T) {
 	engine := openTestEngine(t)
 	p := &answering{final: "found it"}
 	bindRef(engine, "a", p)
+	ctx := context.Background()
 	for _, c := range []struct {
-		parent string
-		want   string
-		calls  int32
-	}{{"", "completed", 1}, {"parent", "interrupted", 2}} {
+		withParent bool
+		want       string
+		calls      int32
+	}{{false, "completed", 1}, {true, "interrupted", 2}} {
 		p.calls.Store(0)
 		h := newTestSession(t, engine, "investigate")
-		result, _ := engine.RunAgent(context.Background(), h.ID, AgentOptions{Interactive: true, MaxSteps: 2,
-			WorkUnits: json.RawMessage(`{"workUnits":[{"id":"u","goal":"investigate"}]}`), parentSessionID: c.parent})
-		if result.Status != c.want || p.calls.Load() != c.calls {
-			t.Fatalf("parent %q: status %s after %d requests, want %s after %d", c.parent, result.Status, p.calls.Load(), c.want, c.calls)
+		parentID := ""
+		if c.withParent {
+			// A real parent with a recorded subagent relation: the child is held to the completion gate.
+			parent := newTestSession(t, engine, "parent")
+			if err := engine.store.AddRelation(ctx, session.Relation{ParentSessionID: parent.ID, ChildSessionID: h.ID, Kind: RelationSubagent}); err != nil {
+				t.Fatal(err)
+			}
+			parentID = parent.ID
+		}
+		result, err := engine.RunAgent(ctx, h.ID, AgentOptions{Interactive: true, MaxSteps: 2,
+			WorkUnits: json.RawMessage(`{"workUnits":[{"id":"u","goal":"investigate"}]}`), parentSessionID: parentID})
+		if result.Status != c.want || p.calls.Load() != c.calls || (err != nil) != c.withParent {
+			t.Fatalf("parent %v: status %s err %v after %d requests, want %s with error %t after %d",
+				c.withParent, result.Status, err, p.calls.Load(), c.want, c.withParent, c.calls)
 		}
 	}
 }

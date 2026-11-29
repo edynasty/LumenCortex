@@ -146,8 +146,10 @@ bounded, under `<state>/jobs/<job_id>/`; the database holds byte counts only. Th
 a final answer while the run's own jobs are queued or running (a correction naming them, at most twice per
 run), and every run end cancels the run's remaining jobs (`run_ended`); host and schedule jobs are never
 cancelled by a run. A run whose session has queued, running or `outcome_unknown` jobs starts with one
-runtime row (origin `jobs`, ≤ 600 bytes) naming them. The manager that opens a database adopts the queued
-jobs of a dead process and records its running jobs `outcome_unknown` rather than running them again.
+runtime row (origin `jobs`, ≤ 600 bytes) naming them. The manager that opens a database cancels never-started
+jobs of a dead owner; it records running jobs as `outcome_unknown` and does not replay either command. On Unix a
+newly managed job's guard reaps its contained group on owner death or job exit. Older unguarded job groups require
+manual inspection.
 
 LSP tools when a language server can serve the workspace (see LSP below):
 

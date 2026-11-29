@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -159,8 +160,9 @@ func TestDelegationToolsOfferOnlyEligibleAgents(t *testing.T) {
 
 // Acceptance 2 and 5: spawn with a custom read-only agent pins it on the child, which runs its own
 // model with the agent's instructions after the launch prompt and no write tool. After a crash and
-// Reconcile, a host resume asking for full policy keeps the agent and its read-only authority.
-// Ineligible and unknown agents start nothing.
+// Reconcile, a host resume asking for full policy is refused with ErrChildLaunchContract: the child
+// keeps its agent and read-only authority, sends no request and writes no step. Ineligible and unknown
+// agents start nothing.
 func TestSpawnRunsTheChosenAgentAndResumeKeepsIt(t *testing.T) {
 	useGlobalConfig(t, catalogWithAgents(delegationAgents))
 	workspace := t.TempDir()
@@ -203,6 +205,12 @@ func TestSpawnRunsTheChosenAgentAndResumeKeepsIt(t *testing.T) {
 			t.Fatalf("read-only child has %s", forbidden)
 		}
 	}
+	// The launch records the agent it pinned as the launch kind's default, the pin the refused resume below
+	// must leave unchanged.
+	launched := steps(t, engine, childID)
+	if rule := agentRule(launched[len(launched)-1]); rule != agent.RuleAgentDefault {
+		t.Fatalf("launch agent rule %q", rule)
+	}
 
 	// Crash: the child is recorded running when its process dies; the next Open reconciles it.
 	running := agent.StatusRunning
@@ -222,22 +230,24 @@ func TestSpawnRunsTheChosenAgentAndResumeKeepsIt(t *testing.T) {
 	}
 	resumed := &recordingProvider{final: "resumed"}
 	bindRef(engine, "b63", resumed)
-	// The host asks for full policy, delegation and the full-authority "agent" (what a client sends
-	// when it shows a child like a thread); the child keeps its agent and read-only authority.
-	if _, err := supervisor.Start(ctx, childID, AgentOptions{Input: "continue", Policy: "full", Delegation: DelegationIsolated, Agent: config.AgentDefault, MaxSteps: 2}); err != nil {
-		t.Fatal(err)
+	// A child's authority is fixed by its launch contract, which a host resume does not carry: the host's
+	// full policy, delegation and "agent" are refused with ErrChildLaunchContract, the child stays
+	// interrupted under its audit agent and model, no request is sent and no step is written.
+	before := steps(t, engine, childID)
+	if _, err := supervisor.Start(ctx, childID, AgentOptions{Input: "continue", Policy: "full", Delegation: DelegationIsolated, Agent: config.AgentDefault, MaxSteps: 2}); !errors.Is(err, ErrChildLaunchContract) {
+		t.Fatalf("uncontracted child resume: %v", err)
 	}
-	waitUntilIdle(t, supervisor, childID, 5*time.Second)
-	if info, _ := sessionState(t, engine, childID); info.Agent != "audit" || info.ModelRef != "test/b63" {
-		t.Fatalf("resumed child %+v", info)
+	if info, _ := sessionState(t, engine, childID); info.Status != "interrupted" || info.Agent != "audit" || info.ModelRef != "test/b63" {
+		t.Fatalf("refused child resume changed the child: %+v", info)
 	}
-	names := toolNames(resumed.requests[0])
-	if containsString(names, "write_file") || containsString(names, "bash") || containsString(names, "start_task") {
-		t.Fatalf("resume widened the read-only agent: %v", names)
+	if len(resumed.requests) != 0 {
+		t.Fatalf("refused child resume sent %d requests", len(resumed.requests))
 	}
-	entries := steps(t, engine, childID)
-	if rule := agentRule(entries[len(entries)-1]); rule != agent.RuleAgentSession {
-		t.Fatalf("resume agent rule %q", rule)
+	if supervisor.Active(childID) {
+		t.Fatal("refused child resume left the child active")
+	}
+	if !reflect.DeepEqual(before, steps(t, engine, childID)) {
+		t.Fatal("refused child resume wrote a step")
 	}
 }
 
