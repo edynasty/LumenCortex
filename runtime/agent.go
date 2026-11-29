@@ -481,6 +481,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
+	if err := e.verifyFirstLaunch(ctx, sessionID, plan, &opts); err != nil {
+		return nil, err
+	}
 	// The agent's ceilings only narrow what the host granted (ADR-0009).
 	policy, delegation = plan.grant.Policy, plan.grant.Delegation
 	state, err := agentStore{store: e.store}.Get(ctx, sessionID)

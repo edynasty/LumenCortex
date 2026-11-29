@@ -360,6 +360,13 @@ func (s *Store) RunCognitionAllowed(ctx context.Context, id string) (bool, error
 	return runCognitionAllowed(ctx, s.db, id)
 }
 
+// ChildCognitionCeiling requires an executed parent admission. The compatibility
+// default for reading legacy records is not a grant to a new child.
+func (s *Store) ChildCognitionCeiling(ctx context.Context, parent string) (bool, error) {
+	a, err := executedPosture(ctx, s.db, parent)
+	return a != nil && a.Enabled && a.Requested != CognitionDisabled, err
+}
+
 func requireRunCognition(ctx context.Context, q rowQuerier, id string) error {
 	// Host APIs deliberately create cognition from ordinary historical records,
 	// including Runs that predate persistent activation. Only explicit opt-out

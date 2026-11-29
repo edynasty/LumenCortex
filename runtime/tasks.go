@@ -307,6 +307,19 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 	if child == "" {
 		return s.startExecutionTask(ctx, parentID, task.Objective, task.ID, agentID, opts)
 	}
+	basis, err := s.engine.store.ChildLaunch(ctx, child)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	if basis == nil {
+		return ExecutionTask{}, ErrChildLaunchContract
+	}
+	if d := basis.Deadline; d != nil && (opts.Deadline == nil || d.Before(*opts.Deadline)) {
+		if !time.Now().Before(*d) {
+			return ExecutionTask{}, agent.ErrRunDeadline
+		}
+		opts.Deadline = d
+	}
 	units, err := s.engine.taskUnits(row.Goal)
 	if err != nil {
 		return ExecutionTask{}, err
@@ -398,6 +411,15 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	planned.Kind, planned.Provisioning = runtimeWorktreeProvisioning, true
 	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID, "announceOnFirstRun": true})
 	edge.Metadata = relationMeta
+	binding := planned
+	binding.Kind, binding.Owner = RuntimeWorktree, id
+	edge.ChildSessionID = id
+	launch, err := s.engine.snapshotChildLaunch(ctx, edge, agentID, childOpts, binding)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	edge.Launch = launch
+	childOpts.Deadline = launch.Deadline
 	handle, err := e.persistSession(ctx, id, SessionOptions{
 		Goal: objective,
 		Metadata: map[string]any{

@@ -246,7 +246,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace, sessionID string, 
 	// read_skill exists when the prompt lists skills, as at Start.
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry})
 	tools, err := e.promptTools(ctx, workspace, toolset.PolicyFull, false, eff.Trusted, sessionID, true,
-		eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible))
+		eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible), nil)
 	if err != nil {
 		return nil, err
 	}

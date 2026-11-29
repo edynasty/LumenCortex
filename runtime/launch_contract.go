@@ -1,0 +1,239 @@
+package runtime
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// launchBinding is the normalized workspace binding a contract compares: never the mutable head or provisioning state.
+func launchBinding(r SessionRuntime) session.LaunchBinding {
+	kind := r.Kind
+	if kind == "" {
+		kind = RuntimeLocal
+	}
+	return session.LaunchBinding{Kind: kind, Path: filepath.Clean(r.Path), Branch: r.Branch, Base: r.Base, Owner: r.Owner}
+}
+
+// snapshotChildLaunch records the immutable basis of a native child's first Run from the configuration and the binding in
+// force now. It starts nothing and reads no provider credentials.
+func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, agentID string, opts AgentOptions, binding SessionRuntime) (*session.ChildLaunchContract, error) {
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return nil, err
+	}
+	eff := cfg.Effective()
+	def, ok := eff.Agent(agentID)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, agentID)
+	}
+	model, err := cfg.Resolve(cmp.Or(opts.ModelRef, eff.Model))
+	if err != nil {
+		return nil, err
+	}
+	role, err := json.Marshal([2]string{opts.SystemPrompt, def.Instructions})
+	if err != nil {
+		return nil, err
+	}
+	workspace := binding.Path
+	if r.Kind == RelationExecution {
+		// Its new checkout does not exist yet. Snapshot the originating workspace;
+		// actual registration in the child's checkout can remove, not add, tools.
+		parent, err := e.SessionRuntime(ctx, r.ParentSessionID)
+		if err != nil {
+			return nil, err
+		}
+		workspace = parent.Path
+	}
+	cognition, err := e.store.ChildCognitionCeiling(ctx, r.ParentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if a := opts.parentAdmission; a != nil {
+		cognition = cognition && a.SessionID == r.ParentSessionID && a.Enabled && a.Requested != session.CognitionDisabled
+	}
+	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, base: opts.SystemPrompt, agentID: agentID, agentSource: def.Source, agentInstructions: def.Instructions, skills: e.skillRegistry})
+	tools, err := e.promptTools(ctx, workspace, opts.Policy, true, eff.Trusted, r.ParentSessionID, false, nil, newSkillReader(prompt.Skills.Eligible), &cognition)
+	if err != nil {
+		return nil, err
+	}
+	if opts.EvalEnabled {
+		if e.evalOptions == nil {
+			return nil, ErrEvalDisabled
+		}
+		if err := tools.BindEval(runEval{engine: e, sessionID: r.ParentSessionID}); err != nil {
+			return nil, err
+		}
+	}
+	deny := slices.Clone(protocol.CanonicalToolNames(opts.ToolDenylist))
+	slices.Sort(deny)
+	deny = slices.Compact(deny)
+	names := make([]string, 0)
+	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(opts.ToolAllowlist), Denylist: deny}) {
+		names = append(names, st.Spec.Name)
+	}
+	budget := runBudget(model.Profile, eff.Execution.Budget, opts.Budget)
+	if over := opts.proposalBudgetCeiling; over != nil {
+		budget = intersectProposalBudget(budget, *over)
+	}
+	var deadline *time.Time
+	if opts.Deadline != nil {
+		d := opts.Deadline.UTC()
+		deadline = &d
+	}
+	if ctxDeadline, ok := ctx.Deadline(); ok {
+		d := ctxDeadline.UTC()
+		if deadline == nil || d.Before(*deadline) {
+			deadline = &d
+		}
+	}
+	effort := cmp.Or(opts.Effort, def.Effort, eff.EffortDefault)
+	models := def.Models
+	if len(models) == 0 {
+		parent, err := e.store.Get(ctx, r.ParentSessionID)
+		if err != nil {
+			return nil, err
+		}
+		if inherited, ok := eff.Agent(parent.AgentID); ok {
+			models = inherited.Models
+		}
+	}
+	for _, m := range models {
+		if m.Model == model.Ref && m.Effort != "" {
+			effort = cmp.Or(opts.Effort, m.Effort)
+		}
+	}
+	autoCeiling := config.DefaultAutoMax
+	if eff.Auto != nil && eff.Auto.Max != "" {
+		autoCeiling = eff.Auto.Max
+	}
+	var kernel string
+	var lease int64
+	if opts.sharedEvalSession != "" {
+		kernel, lease = config.Digest([]byte(opts.sharedEvalSession)), int64(opts.sharedEvalLease)
+	}
+	return &session.ChildLaunchContract{
+		Version: 1, ChildID: r.ChildSessionID, Kind: r.Kind, ParentID: r.ParentSessionID, Agent: agentID, Model: string(model.Ref),
+		RoleDigest: config.Digest(role), Policy: opts.Policy, SpawnRef: r.SpawnRef,
+		Tools: names, Deny: deny, NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
+		EvalKernelDigest: kernel, EvalLeaseNanos: lease,
+		MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep, MaxTokens: opts.MaxTokens, Temperature: opts.Temperature,
+		Budget: budget, Deadline: deadline, Effort: string(effort), AutoCeiling: string(autoCeiling), Cache: model.PromptCache,
+		Workspace: launchBinding(binding),
+	}, nil
+}
+
+// verifyFirstLaunch refuses a native child whose recorded basis no longer matches the plan and binding a Run would use.
+// A native child without a verifiable basis never starts. It narrows the options the Run uses; it never widens them.
+func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, plan *modelPlan, opts *AgentOptions) error {
+	row, err := e.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	native := nativeChildMarker(row.Metadata)
+	c, err := e.store.ChildLaunch(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		if native {
+			return fmt.Errorf("%w: native child %s has no recorded launch basis", ErrChildLaunchContract, sessionID)
+		}
+		return nil
+	}
+	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrChildLaunchContract, why) }
+	if !native || opts.parentSessionID != c.ParentID || !opts.disableMCP || !opts.disableSubagents || opts.EvalEnabled && !c.EvalEnabled {
+		return refuse("the native launch identity or grant changed")
+	}
+	if opts.sharedEvalSession != "" && (config.Digest([]byte(opts.sharedEvalSession)) != c.EvalKernelDigest || int64(opts.sharedEvalLease) > c.EvalLeaseNanos) {
+		return refuse("the shared eval grant changed since reservation")
+	}
+	if c.Agent != plan.agentID || config.ModelRef(c.Model) != plan.session || c.Policy != plan.grant.Policy {
+		return refuse("the agent, model or policy changed since reservation")
+	}
+	role, err := json.Marshal([2]string{opts.SystemPrompt, plan.instructions})
+	if err != nil {
+		return err
+	}
+	if config.Digest(role) != c.RoleDigest {
+		return refuse("the agent's role changed since reservation")
+	}
+	if plan.resolved.PromptCache != c.Cache {
+		return refuse("the cache policy changed since reservation")
+	}
+	if string(cmp.Or(opts.Effort, plan.effortFor[plan.session], plan.effort)) != c.Effort {
+		return refuse("the primary effort changed since reservation")
+	}
+	plan.auto.max = agent.CappedAutoEffort(plan.auto.max, config.Effort(c.AutoCeiling))
+	identity, err := e.SessionRuntime(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if launchBinding(identity) != c.Workspace {
+		return refuse("the workspace binding changed since reservation")
+	}
+	if opts.admission != nil && opts.admission.Enabled && !c.CognitionCeiling {
+		return refuse("cognition was not allowed when the child was reserved")
+	}
+	if c.Deadline != nil {
+		if !time.Now().Before(*c.Deadline) {
+			return agent.ErrRunDeadline
+		}
+		if opts.Deadline == nil || opts.Deadline.After(*c.Deadline) {
+			return refuse("the deadline is missing or later than the reserved one")
+		}
+	}
+	ceiling := c.Budget
+	if opts.proposalBudgetCeiling != nil {
+		ceiling = intersectProposalBudget(ceiling, *opts.proposalBudgetCeiling)
+	}
+	opts.proposalBudgetCeiling = &ceiling
+	allow := protocol.CanonicalToolNames(opts.ToolAllowlist)
+	bounded := make([]string, 0, len(c.Tools))
+	for _, name := range c.Tools {
+		if allow == nil || slices.Contains(allow, name) {
+			bounded = append(bounded, name)
+		}
+	}
+	opts.ToolAllowlist = bounded
+	opts.ToolDenylist = sortedUnion(c.Deny, protocol.CanonicalToolNames(opts.ToolDenylist))
+	narrow := func(current, limit int) int {
+		if limit > 0 && (current <= 0 || limit < current) {
+			return limit
+		}
+		return current
+	}
+	opts.MaxSteps = narrow(opts.MaxSteps, c.MaxSteps)
+	opts.MaxToolCallsPerStep = narrow(opts.MaxToolCallsPerStep, c.MaxToolCallsPerStep)
+	opts.MaxTokens = narrow(opts.MaxTokens, c.MaxTokens)
+	if opts.Temperature != nil && (c.Temperature == nil || *opts.Temperature != *c.Temperature) {
+		return refuse("the sampling temperature changed since reservation")
+	}
+	opts.Temperature = c.Temperature
+	return nil
+}
+
+// nativeChildMarker reports whether a session was created as a native child by the runtime.
+func nativeChildMarker(metadata json.RawMessage) bool {
+	var m struct {
+		Subagent struct {
+			ParentSessionID string `json:"parentSessionId"`
+		} `json:"subagent"`
+	}
+	return json.Unmarshal(metadata, &m) == nil && m.Subagent.ParentSessionID != ""
+}
+
+func sortedUnion(a, b []string) []string {
+	out := append(slices.Clone(a), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}

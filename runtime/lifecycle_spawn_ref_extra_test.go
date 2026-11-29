@@ -105,6 +105,10 @@ func TestHostProposalDoesNotClaimAgentSpawnRef(t *testing.T) {
 	if meta.TaskID != tasks[0].ID || meta.SpawnRef != nil {
 		t.Fatalf("host proposal child names task %q with reference %+v, want task %q and no reference", meta.TaskID, meta.SpawnRef, tasks[0].ID)
 	}
+	c, err := engine.store.ChildLaunch(ctx, started.SessionID)
+	if err != nil || c == nil || c.ParentID != parent || c.SpawnRef != nil {
+		t.Fatalf("approved proposal has the wrong launch provenance: %+v %v", c, err)
+	}
 }
 
 // An agent-admitted parent must carry a reference that names its own current Run, call and session.

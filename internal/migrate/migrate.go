@@ -271,13 +271,15 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (? < 19 OR EXISTS(SELECT 1 FROM pragma_table_info('request_envelopes') WHERE name='effort_json'))
 		AND (? < 20 OR (EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='retry_contract_json')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('request_envelopes') WHERE name='recovery_charged')))
-		AND (? < 21 OR EXISTS(SELECT 1 FROM pragma_table_info('derived_origins') WHERE name='spawn_claim_json'))`,
-		version, version, version, version, version, version, version, version).Scan(&valid)
+		AND (? < 21 OR EXISTS(SELECT 1 FROM pragma_table_info('derived_origins') WHERE name='spawn_claim_json'))
+		AND (? < 23 OR ((SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('contract_version','contract_digest','contract_json')) = 3
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='session_contract_immutable')))`,
+		version, version, version, version, version, version, version, version, version).Scan(&valid)
 	if err != nil {
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

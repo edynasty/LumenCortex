@@ -758,6 +758,11 @@ func (e *Engine) persistSession(ctx context.Context, id string, opts SessionOpti
 	case relation != nil:
 		edge := *relation
 		edge.ChildSessionID = id
+		if relation.Launch != nil {
+			launch := *relation.Launch
+			launch.ChildID = id
+			edge.Launch = &launch
+		}
 		err = e.store.CreateChildWithMessage(ctx, v, msg, edge)
 	case len(derivedFrom) > 0:
 		err = e.store.CreateDerivedSession(ctx, v, msg, derivedFrom)

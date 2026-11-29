@@ -124,6 +124,11 @@ func TestRepeatedAdmittedExecutionTaskDoesNotProvisionAgain(t *testing.T) {
 		t.Fatalf("original launch: %v", err)
 	}
 	waitInactive(t, s, first.SessionID)
+	c, err := e.store.ChildLaunch(ctx, first.SessionID)
+	expected, ok := session.SpawnRefFrom(inner)
+	if err != nil || !ok || c == nil || c.SpawnRef == nil || *c.SpawnRef != expected {
+		t.Fatalf("child contract lost its admitted execution: %+v %v", c, err)
+	}
 	treesBefore, createdBefore, startsBefore, requestsBefore := trees(), countEvents("worktree.created"), starts(), p.requests
 	if requestsBefore == 0 || createdBefore != 1 || startsBefore != 1 {
 		t.Fatalf("original launch: requests=%d creations=%d task.started checkpoints=%d, want requests>0, one creation, one checkpoint",

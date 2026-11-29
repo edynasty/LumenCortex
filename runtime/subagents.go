@@ -201,6 +201,12 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		return nil, err
 	}
 	edge.Metadata = relationMetadata
+	launch, err := engine.snapshotChildLaunch(ctx, edge, agentID, childOpts, identity)
+	if err != nil {
+		return nil, err
+	}
+	edge.Launch = launch
+	childOpts.Deadline = launch.Deadline
 	handle, err := engine.createLinkedSession(ctx, SessionOptions{
 		Goal:     goal,
 		Metadata: metadata,

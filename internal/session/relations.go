@@ -19,6 +19,8 @@ type Relation struct {
 	SpawnRef *SpawnRef `json:"-"`
 	// SpawnDigest fingerprints the launch inputs of the dispatch (not permission). Required with SpawnRef.
 	SpawnDigest string `json:"-"`
+	// Launch, when set, is the child's launch contract, recorded in the creation transaction only.
+	Launch *ChildLaunchContract `json:"-"`
 }
 
 type Checkpoint struct {

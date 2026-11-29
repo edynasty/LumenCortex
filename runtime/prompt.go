@@ -601,7 +601,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		allowlist = wf.EffectiveAllowlist(allowlist)
 	}
 	reviewEnabled := req.Review != nil && req.Review.Enabled
-	tools, err := e.promptTools(ctx, workspace, policy, child, eff.Trusted, sessionID, req.Subagents, eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible))
+	tools, err := e.promptTools(ctx, workspace, policy, child, eff.Trusted, sessionID, req.Subagents, eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible), nil)
 	if err != nil {
 		return EffectivePromptResult{}, err
 	}
@@ -637,7 +637,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 // server is launched and no provider client is built. The toolset only registers what is already
 // running, which is exactly what a run would see. trusted is the workspace's trust, which decides the
 // language-server tools as at Start (ADR-0013).
-func (e *Engine) promptTools(ctx context.Context, workspace, policy string, child, trusted bool, sessionID string, subagents bool, spawnAgents []config.AgentInfo, skillTools toolset.SkillReader) (*toolset.Set, error) {
+func (e *Engine) promptTools(ctx context.Context, workspace, policy string, child, trusted bool, sessionID string, subagents bool, spawnAgents []config.AgentInfo, skillTools toolset.SkillReader, launchCognition *bool) (*toolset.Set, error) {
 	runner := e.shell
 	if workspace != e.workspace {
 		runner = shell.New(workspace)
@@ -654,6 +654,10 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 	if child {
 		// A child runs without MCP, without spawn tools and without threads of its own.
 		registry = nil
+		if launchCognition != nil {
+			// Like prepareRun, the launch catalog includes scoped thread readers.
+			threads = threadReader{engine: e, sessionID: sessionID, workspace: workspace}
+		}
 	} else {
 		if subagents {
 			controller = reportSubagents{}
@@ -666,9 +670,16 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 	}
 	var knowledgeTools toolset.KnowledgeReader
 	var cognitiveTools toolset.CognitiveAccess
-	if on, err := e.store.PreviewCognition(ctx, sessionID); err != nil {
-		return nil, err
-	} else if on {
+	var on bool
+	if launchCognition != nil {
+		on = *launchCognition
+	} else {
+		var err error
+		if on, err = e.store.PreviewCognition(ctx, sessionID); err != nil {
+			return nil, err
+		}
+	}
+	if on {
 		purpose, err := e.store.SessionPurpose(ctx, sessionID)
 		if err != nil && sessionID != "" {
 			return nil, err

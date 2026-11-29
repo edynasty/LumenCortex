@@ -235,7 +235,12 @@ func (s *Store) createWithMessage(ctx context.Context, v Session, first protocol
 			return err
 		}
 		if relation != nil {
-			return addRelation(ctx, conn, *relation)
+			if err := addRelation(ctx, conn, *relation); err != nil {
+				return err
+			}
+			if relation.Launch != nil {
+				return saveChildLaunch(ctx, conn, v.ID, *relation)
+			}
 		}
 		return nil
 	})
