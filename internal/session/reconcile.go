@@ -180,24 +180,58 @@ func (s *Store) RunningSessionIDs(ctx context.Context) ([]string, error) {
 // CreateWithMessage inserts the session and its first transcript row in one
 // transaction.
 func (s *Store) CreateWithMessage(ctx context.Context, v Session, first protocol.Message) error {
+	return s.createWithMessage(ctx, v, first, nil)
+}
+
+// CreateChildWithMessage is CreateWithMessage for a child session and its relation to its parent, in one write
+// transaction: the child row, its first row and the edge commit together or not at all. The parent must exist and not be
+// fenced at write time; otherwise ErrNotFound or ErrFenced is returned and nothing is written.
+func (s *Store) CreateChildWithMessage(ctx context.Context, v Session, first protocol.Message, relation Relation) error {
+	if err := checkID("parent session id", relation.ParentSessionID); err != nil {
+		return err
+	}
+	if err := checkID("child session id", relation.ChildSessionID); err != nil {
+		return err
+	}
+	if relation.ChildSessionID != v.ID {
+		return invalid("the relation's child %s is not the created session %s", relation.ChildSessionID, v.ID)
+	}
+	if relation.ParentSessionID == relation.ChildSessionID {
+		return invalid("session cannot be related to itself")
+	}
+	return s.createWithMessage(ctx, v, first, &relation)
+}
+
+// createWithMessage is the shared creation: the row, its first message and, when relation is non-nil, its edge.
+func (s *Store) createWithMessage(ctx context.Context, v Session, first protocol.Message, relation *Relation) error {
 	raw, err := json.Marshal(first)
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := insertSession(ctx, tx, v); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO session_messages(session_id, seq, role, json) VALUES(?, 0, ?, ?)`,
-		v.ID, first.Role, string(raw)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		if relation != nil {
+			if err := sessionExists(ctx, conn, relation.ParentSessionID); err != nil {
+				return err
+			}
+			if _, fenced, err := sessionFence(ctx, conn, relation.ParentSessionID); err != nil {
+				return err
+			} else if fenced {
+				return fmt.Errorf("%w: parent %s", ErrFenced, relation.ParentSessionID)
+			}
+		}
+		if err := insertSession(ctx, conn, v); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx,
+			`INSERT INTO session_messages(session_id, seq, role, json) VALUES(?, 0, ?, ?)`,
+			v.ID, first.Role, string(raw)); err != nil {
+			return err
+		}
+		if relation != nil {
+			return addRelation(ctx, conn, *relation)
+		}
+		return nil
+	})
 }
 
 // CreateDerivedSession is CreateWithMessage for a first row Core composed from other sessions'

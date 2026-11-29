@@ -185,24 +185,19 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		return nil, err
 	}
 
-	handle, err := engine.createSession(ctx, SessionOptions{
-		Goal:     goal,
-		Metadata: metadata,
-	})
-	if err != nil {
-		return nil, err
-	}
-
 	relationMetadata, _ := json.Marshal(map[string]any{
 		"mode":  "read-only",
 		"agent": agentID,
 	})
-	if err := engine.store.AddRelation(ctx, session.Relation{
+	handle, err := engine.createLinkedSession(ctx, SessionOptions{
+		Goal:     goal,
+		Metadata: metadata,
+	}, &session.Relation{
 		ParentSessionID: c.parentID,
-		ChildSessionID:  handle.ID,
 		Kind:            RelationSubagent,
 		Metadata:        relationMetadata,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 	// The checkpoint follows the child by identifier only: the goal it was spawned for is already

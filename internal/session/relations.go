@@ -25,6 +25,11 @@ type Checkpoint struct {
 }
 
 func (s *Store) AddRelation(ctx context.Context, relation Relation) error {
+	return addRelation(ctx, s.db, relation)
+}
+
+// addRelation writes the edge on q: the public AddRelation on the store's handle, or inside a creation transaction.
+func addRelation(ctx context.Context, q execer, relation Relation) error {
 	if relation.ParentSessionID == "" || relation.ChildSessionID == "" {
 		return errors.New("parent and child session ids are required")
 	}
@@ -37,7 +42,7 @@ func (s *Store) AddRelation(ctx context.Context, relation Relation) error {
 	if relation.CreatedAt.IsZero() {
 		relation.CreatedAt = time.Now().UTC()
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 INSERT INTO session_relations(child_session_id, parent_session_id, kind, created_at, metadata_json)
 VALUES(?, ?, ?, ?, ?)
 ON CONFLICT(child_session_id) DO UPDATE SET

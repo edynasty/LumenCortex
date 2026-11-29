@@ -708,6 +708,15 @@ func (e *Engine) NewSession(ctx context.Context, opts SessionOptions) (*SessionH
 // composed from other sessions' content, derivedFrom names them: the row is recorded as derived from
 // each in the creating transaction, so revoking one of them reaches the new session.
 func (e *Engine) createSession(ctx context.Context, opts SessionOptions, derivedFrom ...string) (*SessionHandle, error) {
+	return e.createLinkedSession(ctx, opts, nil, derivedFrom...)
+}
+
+// createLinkedSession creates a session. With relation, the child and its edge to the parent commit in one transaction;
+// a session is either linked to a parent or derived from sources, never both.
+func (e *Engine) createLinkedSession(ctx context.Context, opts SessionOptions, relation *session.Relation, derivedFrom ...string) (*SessionHandle, error) {
+	if relation != nil && len(derivedFrom) != 0 {
+		return nil, errors.New("a linked session cannot also be derived from other sessions")
+	}
 	if strings.TrimSpace(opts.Goal) == "" {
 		return nil, errors.New("session goal is required")
 	}
@@ -733,9 +742,14 @@ func (e *Engine) createSession(ctx context.Context, opts SessionOptions, derived
 		first = opts.Goal
 	}
 	msg := protocol.Message{Role: "user", Content: first}
-	if len(derivedFrom) > 0 {
+	switch {
+	case relation != nil:
+		edge := *relation
+		edge.ChildSessionID = id
+		err = e.store.CreateChildWithMessage(ctx, v, msg, edge)
+	case len(derivedFrom) > 0:
 		err = e.store.CreateDerivedSession(ctx, v, msg, derivedFrom)
-	} else {
+	default:
 		err = e.store.CreateWithMessage(ctx, v, msg)
 	}
 	if err != nil {
