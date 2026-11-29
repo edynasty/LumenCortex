@@ -422,3 +422,28 @@ func TestStage2CacheTTLValidation(t *testing.T) {
 		t.Fatal("unsupported cache TTL accepted")
 	}
 }
+
+func TestMarkedWireRequestGolden(t *testing.T) {
+	const want = `{"model":"m","max_tokens":64,"system":[{"type":"text","text":"policy","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":[{"type":"text","text":"first","cache_control":{"type":"ephemeral","ttl":"1h"}}]},{"role":"assistant","content":[{"type":"text","text":"seen"}]},{"role":"user","content":[{"type":"text","text":"next","cache_control":{"type":"ephemeral","ttl":"1h"}}]}],"tools":[{"name":"read","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral","ttl":"1h"}}]}`
+	body := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		body <- string(b)
+		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`)
+	}))
+	defer srv.Close()
+	c, err := New(Config{Model: "m", BaseURL: srv.URL, DisableStreaming: true, PromptCache: "1h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := protocol.ProviderRequest{MaxTokens: 64, Messages: []protocol.Message{{Role: "system", Content: "policy"}, {Role: "user", Content: "first"}, {Role: "assistant", Content: "seen"}, {Role: "user", Content: "next"}}, Tools: []protocol.ToolSpec{{Name: "read", Parameters: map[string]any{"type": "object"}}}}
+	if _, err := c.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-body; got != want {
+		t.Fatalf("marked body changed:\n got %s\nwant %s", got, want)
+	}
+}

@@ -306,10 +306,7 @@ task (ADR-0006 D3). Both follow the user's intent within host policy and the act
 inspect before editing; derive requirements from the task and observable evidence, with conventions and
 past experience as hypotheses; choose among the offered tools for the next missing piece of evidence or
 work and adjust after a failed call; check the actual deliverable against the acceptance criteria,
-prefer an independent check, and say what passed and what remains unverified. The strategy list this
-section stated before (a working version early, a plan and handoff in a notebook, bounded experiments,
-long commands as background jobs) is no longer prompt text: a tool the run is offered is described by
-its own schema. The runtime enforces what can be enforced (deadline, budget, the jobs gate, the
+prefer an independent check, and say what passed and what remains unverified. Task runs are explicitly asked to deliver a working version early. Both purposes ask for a small probe before expensive operations. Notebook and background-job mechanics belong to the schemas of the tools actually offered, not unconditional prompt instructions. The runtime enforces what can be enforced (deadline, budget, the jobs gate, the
 repeated-failure hint of the Task State, `max_steps`). No gate loops a run
 without bound: the jobs gate refuses every final answer while a job is active and never lapses, so the
 workflow, work-unit, check and job corrections are bounded by `max_steps`, the deadline, cancellation and the
