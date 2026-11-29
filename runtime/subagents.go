@@ -189,6 +189,10 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		"mode":  "read-only",
 		"agent": agentID,
 	})
+	spawnRef, err := childSpawnRef(ctx, c.parentID, c.parentOpts)
+	if err != nil {
+		return nil, err
+	}
 	handle, err := engine.createLinkedSession(ctx, SessionOptions{
 		Goal:     goal,
 		Metadata: metadata,
@@ -196,6 +200,7 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		ParentSessionID: c.parentID,
 		Kind:            RelationSubagent,
 		Metadata:        relationMetadata,
+		SpawnRef:        spawnRef,
 	})
 	if err != nil {
 		return nil, err

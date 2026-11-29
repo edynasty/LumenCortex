@@ -14,6 +14,9 @@ type Relation struct {
 	Kind            string          `json:"kind"`
 	CreatedAt       time.Time       `json:"createdAt"`
 	Metadata        json.RawMessage `json:"metadata,omitempty"`
+	// SpawnRef, when non-nil, is the transient input naming the admitted parent execution that created the child.
+	// createWithMessage verifies it and stores it in Metadata; it is never serialized as relation JSON itself.
+	SpawnRef *SpawnRef `json:"-"`
 }
 
 type Checkpoint struct {

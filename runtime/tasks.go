@@ -275,8 +275,9 @@ func (s *RunSupervisor) resumeUnstartedTask(ctx context.Context, parentID, child
 }
 
 // startExecutionTask creates and starts one execution child of parentID. It refuses beyond
-// concurrency.maxChildrenPerParent running children. If anything fails before the child's first run
-// has started, the child is removed with its fresh worktree and branch: no partial task is left behind.
+// concurrency.maxChildrenPerParent running children. A failure before the child's row is inserted leaves nothing
+// behind. After the insert, a child whose binding is not confirmed stays identifiable and unexecutable; a failed start
+// after a committed binding is discarded through DiscardUnstartedSession.
 func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, objective, taskID, agentID string, parentOpts AgentOptions) (ExecutionTask, error) {
 	objective, err := taskstate.ValidTaskObjective(objective)
 	if err != nil {
@@ -316,6 +317,12 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if err != nil {
 		return ExecutionTask{}, err
 	}
+	var spawnRef *session.SpawnRef
+	if taskID == "" {
+		if spawnRef, err = childSpawnRef(ctx, parentID, parentOpts); err != nil {
+			return ExecutionTask{}, err
+		}
+	}
 	// The bootstrap lock fences the new child before its first commit and is released before Start.
 	bootstrap, err := runlock.TryAcquire(e.runDir(), id)
 	if err != nil {
@@ -338,7 +345,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 			session.MetadataKeySubagent: map[string]any{"parentSessionId": parentID, "mode": RelationExecution},
 			session.MetadataKeyRuntime:  planned,
 		},
-	}, &session.Relation{ParentSessionID: parentID, Kind: RelationExecution, Metadata: relationMeta})
+	}, &session.Relation{ParentSessionID: parentID, Kind: RelationExecution, Metadata: relationMeta, SpawnRef: spawnRef})
 	if err != nil {
 		// Only a refused insert with no row is safe to unlink the lock: a retained or unknown row keeps its lock.
 		releaseErr := releaseBootstrap()

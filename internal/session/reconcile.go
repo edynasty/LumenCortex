@@ -218,6 +218,13 @@ func (s *Store) createWithMessage(ctx context.Context, v Session, first protocol
 			} else if fenced {
 				return fmt.Errorf("%w: parent %s", ErrFenced, relation.ParentSessionID)
 			}
+			if relation.SpawnRef != nil {
+				bound, err := bindSpawnRef(ctx, conn, *relation)
+				if err != nil {
+					return err
+				}
+				relation = &bound
+			}
 		}
 		if err := insertSession(ctx, conn, v); err != nil {
 			return err

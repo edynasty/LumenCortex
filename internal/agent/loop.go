@@ -669,6 +669,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 							return l.exit(ctx, state, usage, *cause)
 						}
 					}
+					dispatchCtx := ctx
+					if (call.Name == toolSpawnSubagent || call.Name == toolStartTask) && x != nil {
+						dispatchCtx = session.WithSpawnRef(ctx, session.SpawnRef{ParentRunID: opts.RunID, ParentEpoch: opts.RecoveryOwner.Epoch, ToolCallID: call.ID, ExecutionID: x.id})
+					}
 					var toolErr error
 					toolStarted := time.Now()
 					spend.ToolCalls++
@@ -677,7 +681,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 					}
 					if call.Name == toolStartTask {
-						toolResult = l.startTask(ctx, r, opts, args, time.Now().UTC())
+						toolResult = l.startTask(dispatchCtx, r, opts, args, time.Now().UTC())
 						if ctx.Err() != nil {
 							// Cancelled while starting: the call stays unanswered and the run ends. A child
 							// that did start is still delivered through its relation.
@@ -694,7 +698,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					} else {
 						// The tool sees its call id (a job names the call that started it) and the time by
 						// which it must be done (ADR-0019 §2); the run's own deadline stays the hard stop.
-						toolCtx := protocol.WithToolCallID(ctx, call.ID)
+						toolCtx := protocol.WithToolCallID(dispatchCtx, call.ID)
 						if until, ok := clock.toolDeadline(); ok {
 							toolCtx = protocol.WithToolDeadline(toolCtx, until)
 						}
