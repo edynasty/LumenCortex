@@ -27,7 +27,7 @@
 | Capability | Public host / SDK path | Normal production trigger | v1.0 limit |
 |---|---|---|---|
 | Working / episodic memory | Session, Task State, Notes, executions and checks | Existing Agent loop and durable terminal state | Does not retain private reasoning. |
-| Semantic candidate maintenance | `EnableCognition`, `MaintainCognition`, `CognitionOptions.Auto` | Explicit pass, or opt-in bounded pass after top-level completion | `cognition_candidates` is not automatically converted into native graph. Auto may call the configured model; it was not enabled for paid testing here. |
+| Semantic candidate maintenance | `EnableCognition`, `MaintainCognition`, `CognitionOptions.Auto` | Explicit pass; `CognitionOptions.Auto` is an opt-in SDK background pass after top-level completion for a long-lived Engine; the CLI `LCX_COGNITION_AUTO` runs a bounded pass synchronously before close | `cognition_candidates` is not automatically converted into native graph. Auto may call the configured model; it was not enabled for paid testing here. |
 | Candidate Start attention | `ReadKnowledge` diagnostics | Top-level `knowledgeIndexRow` and `BeginRun(Notices, NoticeSources)` | Up to 6 locators / 2048 bytes; excludes Experience. |
 | Experience discovery | `RecallExperiences`, `ReadExperience` | Model-selected `recall_experiences` or `read_thread` | No automatic opening index or guaranteed model selection. |
 | Experience proposal / extraction | `ExtractExperience`, `ValidateExperience` | Model `propose_experience`; framework finalizes after any eligible run, including children | Complete observed origin plus approved checks required; not prose-only learning. |

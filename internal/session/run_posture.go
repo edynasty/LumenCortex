@@ -284,19 +284,46 @@ func checkRunAdmission(ctx context.Context, q rowQuerier, id, runID string, a Ru
 	return nil
 }
 
-// PreviewCognition reads the same executed ceiling without writing an admission.
-// A canonical catalog for a session without an executed start uses current activation.
+// PreviewCognition reads activation and the session's and parent's executed ceilings
+// in one SQLite snapshot. It describes the tool catalog, not permission to start a run.
 func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
-	current, err := resolveCognition(ctx, s.db, CognitionInherit)
-	if err != nil || !current || id == "" {
-		return current, err
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
 	}
-	var allowed bool
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(
-		(SELECT COALESCE(json_extract(json,'$.cognition.enabled'),0) FROM session_checkpoints
-		 WHERE session_id=s.id AND reason='agent.start' ORDER BY seq DESC LIMIT 1),
-		s.status='created') FROM sessions s WHERE s.id=?`, id).Scan(&allowed)
-	return allowed, err
+	defer tx.Rollback()
+	on, err := resolveCognition(ctx, tx, CognitionInherit)
+	if err != nil || !on || id == "" {
+		return on, err
+	}
+	var status, marked, related string
+	err = tx.QueryRowContext(ctx, `SELECT s.status, COALESCE(json_extract(s.metadata_json,'$.subagent.parentSessionId'),''), COALESCE((SELECT parent_session_id FROM session_relations WHERE child_session_id=s.id),'') FROM sessions s WHERE s.id=?`, id).Scan(&status, &marked, &related)
+	if err != nil {
+		return false, err
+	}
+	previous, err := executedPosture(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	if (marked != "" && marked != related) || (previous != nil && previous.ParentID != "" && previous.ParentID != related) {
+		return false, ErrRunAdmission
+	}
+	if related != "" {
+		if err := checkParentSession(ctx, tx, related); err != nil {
+			return false, err
+		}
+		ceiling, err := executedPosture(ctx, tx, related)
+		if err != nil {
+			return false, err
+		}
+		if ceiling == nil || !ceiling.Enabled || ceiling.Requested == CognitionDisabled {
+			return false, nil
+		}
+	}
+	if previous != nil {
+		return previous.Enabled && previous.Requested != CognitionDisabled, nil
+	}
+	return status == "created", nil
 }
 
 // runCognitionAllowed reads the newest executed Run's immutable flag, in the

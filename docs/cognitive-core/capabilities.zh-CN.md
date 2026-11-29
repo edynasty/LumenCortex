@@ -27,7 +27,7 @@
 | 能力 | 公开宿主 / SDK 入口 | 正常生产触发方式 | v1.0 限制 |
 |---|---|---|---|
 | 工作 / 情景记忆 | Session、Task State、Notes、执行与检查 | 既有 Agent Loop 和持久终态 | 不保存私有推理。 |
-| 语义候选维护 | `EnableCognition`、`MaintainCognition`、`CognitionOptions.Auto` | 显式批次，或选择 Auto 后顶层运行结束触发有界批次 | `cognition_candidates` 不自动转为原生 Graph。Auto 可调用配置模型，本轮未启用付费测试。 |
+| 语义候选维护 | `EnableCognition`、`MaintainCognition`、`CognitionOptions.Auto` | 显式批次；`CognitionOptions.Auto` 是长期运行 Engine 的 SDK 可选后台批次（顶层运行结束后触发）；CLI `LCX_COGNITION_AUTO` 在关闭前同步运行一次有界批次 | `cognition_candidates` 不自动转为原生 Graph。Auto 可调用配置模型，本轮未启用付费测试。 |
 | 候选启动注意力 | `ReadKnowledge` 诊断 | 顶层 `knowledgeIndexRow` 与 `BeginRun(Notices, NoticeSources)` | 最多 6 条 / 2048 字节，不包含 Experience。 |
 | 经验发现 | `RecallExperiences`、`ReadExperience` | 模型选择 `recall_experiences` 或 `read_thread` | 没有自动开局索引，不保证模型一定调用。 |
 | 经验提案 / 提取 | `ExtractExperience`、`ValidateExperience` | 模型调用 `propose_experience`；含子会话在内的合格 Run 结束后自动结算 | 必须有完整真实来源和获准检查，不能只学一段总结。 |
