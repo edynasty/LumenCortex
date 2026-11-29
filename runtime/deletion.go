@@ -64,7 +64,7 @@ func (e *Engine) DeletionPreview(ctx context.Context, sessionID string) (Deletio
 		p.Outside = append(p.Outside, OutsideCopy{Kind: "backup", Path: filepath.Join(e.repoDir, "backups", b.Name())})
 	}
 	for _, id := range p.Deleted {
-		if identity, err := e.SessionRuntime(ctx, id); err == nil && identity.Kind == RuntimeWorktree {
+		if identity, err := e.recordedRuntime(ctx, id); err == nil && identity.Kind == RuntimeWorktree {
 			p.Outside = append(p.Outside, OutsideCopy{Kind: "worktree", Path: identity.Path})
 		}
 	}

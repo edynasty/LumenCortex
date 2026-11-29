@@ -64,7 +64,7 @@ func (s *RunSupervisor) subagentNode(ctx context.Context, childID, parentID, kin
 	if err != nil {
 		return SubagentNode{}, err
 	}
-	identity, err := s.engine.SessionRuntime(ctx, value.ID)
+	identity, err := s.engine.recordedRuntime(ctx, value.ID)
 	if err != nil {
 		return SubagentNode{}, err
 	}

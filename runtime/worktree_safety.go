@@ -180,11 +180,14 @@ func (e *Engine) worktreeRole(ctx context.Context, sessionID string, identity Se
 	if filepath.Clean(filepath.Dir(identity.Path)) != filepath.Clean(e.worktreeRoot) {
 		return WorktreeUncertain, "", "worktree is not directly under the managed root", nil
 	}
+	if identity.Provisioning {
+		return WorktreeUncertain, "", "child worktree provisioning not confirmed", nil
+	}
 	owner = identity.Owner
 	if owner == "" {
 		owner = dir
 		if owner != sessionID {
-			other, err := e.SessionRuntime(ctx, owner)
+			other, err := e.recordedRuntime(ctx, owner)
 			if errors.Is(err, session.ErrNotFound) {
 				return WorktreeUncertain, "", "no session owns the directory", nil
 			}
@@ -208,7 +211,7 @@ func (e *Engine) worktreeRole(ctx context.Context, sessionID string, identity Se
 // InspectSessionWorktree reads, without locks, what removing the session's worktree
 // would affect.
 func (e *Engine) InspectSessionWorktree(ctx context.Context, sessionID string) (WorktreeInspection, error) {
-	identity, err := e.SessionRuntime(ctx, sessionID)
+	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil {
 		return WorktreeInspection{}, err
 	}
@@ -221,6 +224,10 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 		return out, nil
 	}
 	out.Path, out.Branch = identity.Path, identity.Branch
+	if identity.Provisioning {
+		// A planned path and branch are not proof that they belong to this launch: nothing conventional may act on them.
+		return markUncertain(out, "child worktree provisioning not confirmed"), nil
+	}
 	role, owner, reason, err := e.worktreeRole(ctx, sessionID, identity)
 	if err != nil {
 		return out, err
@@ -468,7 +475,7 @@ func (e *Engine) leaseWorkspace(ctx context.Context, sessionID string) (string, 
 // plan, disk work. The returned lease (nil unless an owner) is released by the
 // caller after its database write.
 func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, beforeDisk func() error) (cleanupPlan, *runlock.Lock, error) {
-	identity, err := e.SessionRuntime(ctx, sessionID)
+	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil {
 		return cleanupPlan{}, nil, err
 	}
@@ -818,7 +825,7 @@ func (e *Engine) temporaryDescendants(ctx context.Context, sessionID string) ([]
 
 // descendantWorktreeReason is "" when the descendant has no worktree or borrows one.
 func (e *Engine) descendantWorktreeReason(ctx context.Context, sessionID string) (string, error) {
-	identity, err := e.SessionRuntime(ctx, sessionID)
+	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil || identity.Kind != RuntimeWorktree {
 		return "", err
 	}

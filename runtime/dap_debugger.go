@@ -127,16 +127,16 @@ func (e *Engine) startProgramDebug(ctx, owner context.Context, opts DebugStartOp
 	if err != nil {
 		return DebugSnapshot{}, err
 	}
+	identity, err := e.SessionRuntime(ctx, opts.SessionID)
+	if err != nil {
+		return DebugSnapshot{}, err
+	}
 	pre, err := e.DispatchExecutionHook(ctx, LifecycleRequest{Event: LifecycleBeforeDebugStart, SessionID: opts.SessionID, RunID: opts.RunID})
 	if err != nil {
 		return DebugSnapshot{}, err
 	}
 	if pre.Denied() {
 		return DebugSnapshot{}, errors.New("debug start denied: " + pre.FeedbackText())
-	}
-	identity, err := e.SessionRuntime(ctx, opts.SessionID)
-	if err != nil {
-		return DebugSnapshot{}, err
 	}
 	opts.Workspace = identity.Path
 	opts.Actor = actor

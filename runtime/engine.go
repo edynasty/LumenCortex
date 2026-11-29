@@ -724,6 +724,17 @@ func (e *Engine) createLinkedSession(ctx context.Context, opts SessionOptions, r
 	if err != nil {
 		return nil, err
 	}
+	handle, err := e.persistSession(ctx, id, opts, relation, derivedFrom...)
+	if err != nil {
+		return nil, err
+	}
+	e.announceSession(ctx, id, opts.Goal)
+	return handle, nil
+}
+
+// persistSession commits the session row, its first message and, when relation is non-nil, its edge. It publishes
+// nothing: the caller announces the session once the commit has happened.
+func (e *Engine) persistSession(ctx context.Context, id string, opts SessionOptions, relation *session.Relation, derivedFrom ...string) (*SessionHandle, error) {
 	metadata := []byte("{}")
 	if opts.Metadata != nil {
 		var err error
@@ -742,6 +753,7 @@ func (e *Engine) createLinkedSession(ctx context.Context, opts SessionOptions, r
 		first = opts.Goal
 	}
 	msg := protocol.Message{Role: "user", Content: first}
+	var err error
 	switch {
 	case relation != nil:
 		edge := *relation
@@ -755,9 +767,13 @@ func (e *Engine) createLinkedSession(ctx context.Context, opts SessionOptions, r
 	if err != nil {
 		return nil, err
 	}
-	e.events.publish("session.start", id, map[string]any{"goal": opts.Goal})
-	_ = e.store.Journal(ctx, "session.start", map[string]any{"sessionId": id, "goal": opts.Goal})
 	return &SessionHandle{engine: e, ID: id}, nil
+}
+
+// announceSession publishes a committed session's creation: its event and journal row.
+func (e *Engine) announceSession(ctx context.Context, id, goal string) {
+	e.events.publish("session.start", id, map[string]any{"goal": goal})
+	_ = e.store.Journal(ctx, "session.start", map[string]any{"sessionId": id, "goal": goal})
 }
 
 func sessionInfo(v session.Session) SessionInfo {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,9 @@ import (
 const (
 	RuntimeLocal    = "local"
 	RuntimeWorktree = "worktree"
+	// runtimeWorktreeProvisioning is the persisted kind of a planned binding whose worktree is not confirmed. Older
+	// readers do not recognize it and fail closed, so the pending state can never be read as an ordinary worktree.
+	runtimeWorktreeProvisioning = "worktree_provisioning"
 )
 
 type SessionRuntime struct {
@@ -26,9 +30,24 @@ type SessionRuntime struct {
 	// apply it. A read-only subagent shares its parent's worktree as a borrower. Rows
 	// written before W1 have none; worktreeRole derives it (ADR-0005 §1).
 	Owner string `json:"owner,omitempty"`
+	// Provisioning marks a planned binding whose Git worktree and its confirmation are not committed yet. A pending
+	// binding is never usable: it is not a worktree for any tool, lease or conventional cleanup.
+	Provisioning bool `json:"provisioning,omitempty"`
 }
 
+// SessionRuntime is the operational reader: a planned binding that is not confirmed is refused, so no live caller can
+// use its path or branch. Descriptive and guarded-cleanup readers use recordedRuntime.
 func (e *Engine) SessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
+	r, err := e.recordedRuntime(ctx, sessionID)
+	if err == nil && r.Provisioning {
+		return SessionRuntime{}, fmt.Errorf("%w: worktree for %s is not ready", ErrWorktreeMissing, sessionID)
+	}
+	return r, err
+}
+
+// recordedRuntime decodes the binding the session row records, including a planned one. Only descriptive or guarded
+// cleanup readers may use it.
+func (e *Engine) recordedRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
 	current, err := e.store.Get(ctx, sessionID)
 	if err != nil {
 		return SessionRuntime{}, err
@@ -50,6 +69,13 @@ func (e *Engine) SessionRuntime(ctx context.Context, sessionID string) (SessionR
 	var identity SessionRuntime
 	if err := json.Unmarshal(raw, &identity); err != nil {
 		return SessionRuntime{}, err
+	}
+	pending := identity.Kind == runtimeWorktreeProvisioning
+	if pending != identity.Provisioning {
+		return SessionRuntime{}, errors.New("ambiguous session worktree binding")
+	}
+	if pending {
+		identity.Kind = RuntimeWorktree
 	}
 	if identity.Kind == "" || identity.Kind == RuntimeLocal {
 		return SessionRuntime{Kind: RuntimeLocal, Path: e.workspace}, nil
@@ -78,53 +104,76 @@ func (e *Engine) AttachWorktree(ctx context.Context, sessionID, base string) (Se
 	if existing.Kind == RuntimeWorktree {
 		return existing, nil
 	}
+	planned, err := e.plannedWorktree(sessionID, base)
+	if err != nil {
+		return SessionRuntime{}, err
+	}
+	identity, created, err := e.provisionWorktree(ctx, sessionID, planned)
+	if err != nil {
+		if created {
+			_ = e.repo.GitRemoveWorktree(context.Background(), identity.Path, true)
+		}
+		return SessionRuntime{}, err
+	}
+	e.announceWorktree(sessionID, identity)
+	return identity, nil
+}
+
+// plannedWorktree is the binding a session's worktree will have: its base, path and branch. It reads no disk state and
+// creates nothing.
+func (e *Engine) plannedWorktree(sessionID, base string) (SessionRuntime, error) {
 	base = strings.TrimSpace(base)
 	if base == "" {
 		base = "HEAD"
-	}
-	if err := os.MkdirAll(e.worktreeRoot, 0o755); err != nil {
-		return SessionRuntime{}, err
 	}
 	short := strings.TrimPrefix(sessionID, "session_")
 	if len(short) > 16 {
 		short = short[:16]
 	}
-	branch := "lumencortex/" + short
 	path := filepath.Join(e.worktreeRoot, sessionID)
 	if err := e.validateManagedWorktreePath(path); err != nil {
 		return SessionRuntime{}, err
 	}
-	worktree, err := e.repo.GitCreateWorktree(ctx, path, branch, base)
-	if err != nil {
-		return SessionRuntime{}, err
+	return SessionRuntime{Kind: RuntimeWorktree, Path: path, Branch: "lumencortex/" + short, Base: base, Owner: sessionID}, nil
+}
+
+// provisionWorktree creates the planned Git worktree and commits its binding. created reports whether the worktree
+// exists on disk after the call, so the caller can decide whether a failure leaves it behind.
+func (e *Engine) provisionWorktree(ctx context.Context, sessionID string, planned SessionRuntime) (identity SessionRuntime, created bool, err error) {
+	if err := os.MkdirAll(e.worktreeRoot, 0o755); err != nil {
+		return SessionRuntime{}, false, err
 	}
-	identity := SessionRuntime{
+	worktree, err := e.repo.GitCreateWorktree(ctx, planned.Path, planned.Branch, planned.Base)
+	if err != nil {
+		return SessionRuntime{}, false, err
+	}
+	identity = SessionRuntime{
 		Kind:   RuntimeWorktree,
 		Path:   filepath.Clean(worktree.Path),
 		Branch: worktree.Branch,
-		Base:   base,
+		Base:   planned.Base,
 		Head:   worktree.Head,
 		Owner:  sessionID,
 	}
 	if identity.Branch == "" {
-		identity.Branch = branch
+		identity.Branch = planned.Branch
 	}
-
 	raw, err := json.Marshal(identity)
 	if err != nil {
-		_ = e.repo.GitRemoveWorktree(context.Background(), identity.Path, true)
-		return SessionRuntime{}, err
+		return identity, true, err
 	}
 	if err := e.store.SetCoreMetadataKey(ctx, sessionID, session.MetadataKeyRuntime, raw); err != nil {
-		_ = e.repo.GitRemoveWorktree(context.Background(), identity.Path, true)
-		return SessionRuntime{}, err
+		return identity, true, err
 	}
+	return identity, true, nil
+}
+
+// announceWorktree publishes a worktree that is bound. It is called only after the binding committed.
+func (e *Engine) announceWorktree(sessionID string, identity SessionRuntime) {
 	e.events.publish("worktree.created", sessionID, map[string]any{
 		"path": identity.Path, "branch": identity.Branch, "base": identity.Base,
 	})
-	return identity, nil
 }
-
 
 func (e *Engine) agentWorkspace(ctx context.Context, sessionID string) (string, error) {
 	identity, err := e.SessionRuntime(ctx, sessionID)

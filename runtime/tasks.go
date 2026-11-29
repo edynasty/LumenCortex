@@ -308,27 +308,63 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		return ExecutionTask{}, err
 	}
 
-	handle, err := e.createSession(ctx, SessionOptions{
-		Goal:     objective,
-		Metadata: map[string]any{session.MetadataKeySubagent: map[string]any{"parentSessionId": parentID, "mode": RelationExecution}},
-	})
+	id, err := newSessionID()
 	if err != nil {
 		return ExecutionTask{}, err
+	}
+	planned, err := e.plannedWorktree(id, base)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	// The bootstrap lock fences the new child before its first commit and is released before Start.
+	bootstrap, err := runlock.TryAcquire(e.runDir(), id)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	bootstrapHeld := true
+	releaseBootstrap := func() error {
+		if !bootstrapHeld {
+			return nil
+		}
+		bootstrapHeld = false
+		return bootstrap.Release()
+	}
+	defer func() { _ = releaseBootstrap() }()
+	planned.Kind, planned.Provisioning = runtimeWorktreeProvisioning, true
+	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID})
+	handle, err := e.persistSession(ctx, id, SessionOptions{
+		Goal: objective,
+		Metadata: map[string]any{
+			session.MetadataKeySubagent: map[string]any{"parentSessionId": parentID, "mode": RelationExecution},
+			session.MetadataKeyRuntime:  planned,
+		},
+	}, &session.Relation{ParentSessionID: parentID, Kind: RelationExecution, Metadata: relationMeta})
+	if err != nil {
+		// Only a refused insert with no row is safe to unlink the lock: a retained or unknown row keeps its lock.
+		releaseErr := releaseBootstrap()
+		_, readErr := e.store.Get(context.WithoutCancel(ctx), id)
+		var unlinkErr error
+		if releaseErr == nil && errors.Is(readErr, session.ErrNotFound) {
+			unlinkErr = runlock.Remove(e.runDir(), id)
+		}
+		return ExecutionTask{}, errors.Join(err, releaseErr, unlinkErr)
 	}
 	child := handle.ID
-	identity, err := e.AttachWorktree(ctx, child, base)
+	identity, _, err := e.provisionWorktree(ctx, child, planned)
 	if err != nil {
-		e.discardUnstartedTask(child, SessionRuntime{})
-		return ExecutionTask{}, err
+		return ExecutionTask{}, fmt.Errorf("execution child %s: worktree not provisioned; its pending binding is kept for inspection: %w", child, err)
 	}
-	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID})
-	if err := e.store.AddRelation(ctx, session.Relation{ParentSessionID: parentID, ChildSessionID: child, Kind: RelationExecution, Metadata: relationMeta}); err != nil {
-		e.discardUnstartedTask(child, identity)
+	e.announceSession(ctx, child, objective)
+	e.announceWorktree(child, identity)
+	if err := releaseBootstrap(); err != nil {
 		return ExecutionTask{}, err
 	}
 	if _, err := s.Start(ctx, child, executionOptions(parentOpts, ref, units, parentID, agentID)); err != nil {
-		e.discardUnstartedTask(child, identity)
-		return ExecutionTask{}, err
+		if errors.Is(err, ErrRunHeld) || errors.Is(err, ErrSessionStarted) {
+			return ExecutionTask{}, err
+		}
+		_, cleanupErr := e.DiscardUnstartedSession(context.WithoutCancel(ctx), child, WorktreeCleanup{})
+		return ExecutionTask{}, errors.Join(err, cleanupErr)
 	}
 	payload := map[string]any{"childSessionId": child, "taskId": taskID, "base": base, "branch": identity.Branch, "agent": agentID}
 	_, _ = e.store.AppendCheckpoint(context.Background(), parentID, "task.started", payload)
@@ -336,25 +372,12 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	return e.executionTask(ctx, parentID, child, taskID)
 }
 
-// discardUnstartedTask removes a child whose first run never started: its worktree (fresh, holding
-// nothing), its branch, its rows and its lock files. Errors are ignored; this is a failure path.
-func (e *Engine) discardUnstartedTask(child string, identity SessionRuntime) {
-	ctx := context.Background()
-	if identity.Kind == RuntimeWorktree {
-		_ = e.repo.GitRemoveWorktree(ctx, identity.Path, true)
-		_ = e.repo.GitDeleteBranch(ctx, identity.Branch)
-		_ = runlock.Remove(e.runDir(), worktreeLeaseID(identity.Path))
-	}
-	_ = e.store.Delete(ctx, child)
-	_ = runlock.Remove(e.runDir(), child)
-}
-
 func (e *Engine) executionTask(ctx context.Context, parentID, child, taskID string) (ExecutionTask, error) {
 	row, err := e.store.Get(ctx, child)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
-	identity, err := e.SessionRuntime(ctx, child)
+	identity, err := e.recordedRuntime(ctx, child)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
