@@ -854,7 +854,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		loop: agent.Loop{
 			Models:    plan.models,
 			Health:    e.health,
-			Store:     agentStore{store: e.store},
+			Store:     agentStore{store: e.store, owner: session.RunOwner{SessionID: sessionID, RunID: start.RunID, Epoch: committed.RunEpoch}},
 			Tools:     tools,
 			Snapshots: snapshots,
 			Jobs:      e.jobGate(),
@@ -981,6 +981,9 @@ func rawMessagePtr(value []byte) *json.RawMessage {
 
 type agentStore struct {
 	store *session.Store
+	// owner fences this store's writes to one Run. The zero owner matches no session, so an unbound store
+	// refuses every fenced write.
+	owner session.RunOwner
 }
 
 func (s agentStore) Get(ctx context.Context, id string) (agent.SessionState, error) {
@@ -1188,6 +1191,7 @@ func (s agentStore) Update(ctx context.Context, id string, patch agent.SessionPa
 		Final:      patch.Final,
 		ClearFinal: patch.ClearFinal,
 		ClearError: patch.ClearError,
+		Owner:      &s.owner,
 	}
 	if patch.Usage != nil {
 		raw, err := json.Marshal(patch.Usage)

@@ -265,12 +265,14 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (? < 16 OR ((SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
 		('cognition_nodes','cognition_edges')) = 2 AND EXISTS(SELECT 1 FROM pragma_table_info('eval_results') WHERE name='cognition_epoch')))
 		AND (? < 17 OR (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
-		('cognition_applications','cognition_proposals','cognition_decisions','cognition_access')) = 4)`, version, version, version, version).Scan(&valid)
+		('cognition_applications','cognition_proposals','cognition_decisions','cognition_access')) = 4)
+		AND (? < 18 OR (SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN
+		('run_epoch','current_run_id')) = 2)`, version, version, version, version, version).Scan(&valid)
 	if err != nil {
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

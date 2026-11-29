@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -19,6 +20,19 @@ type Patch struct {
 	Usage      *json.RawMessage
 	Error      *json.RawMessage
 	ClearError bool
+	// Owner fences the write to one Run: it applies only while that Run is still the session's current run and
+	// the session is running. A nil Owner keeps the lifecycle behaviour.
+	Owner *RunOwner
+}
+
+// ErrRunSuperseded means the Run that issued a write no longer owns its session.
+var ErrRunSuperseded = errors.New("run no longer owns session")
+
+// RunOwner names the Run and the run epoch a write is made for.
+type RunOwner struct {
+	SessionID string
+	RunID     string
+	Epoch     int64
 }
 
 func (s *Store) NextStep(ctx context.Context, sessionID string) (int64, error) {
@@ -75,15 +89,29 @@ func (s *Store) Update(ctx context.Context, sessionID string, patch Patch) error
 	}
 	args = append(args, sessionID)
 	statement := "UPDATE sessions SET " + strings.Join(sets, ", ") + " WHERE id = ?"
+	if owner := patch.Owner; owner != nil {
+		if owner.SessionID != sessionID || owner.RunID == "" || owner.Epoch <= 0 {
+			return ErrRunSuperseded
+		}
+		statement += " AND run_epoch = ? AND current_run_id = ? AND status = 'running'"
+		args = append(args, owner.Epoch, owner.RunID)
+	}
+	update := func(db execer) error {
+		err := updateOne(ctx, db, statement, args)
+		if patch.Owner != nil && errors.Is(err, ErrNotFound) {
+			return ErrRunSuperseded
+		}
+		return err
+	}
 	if patch.Status != nil || patch.Final != nil || patch.ClearFinal {
 		return s.writeTx(ctx, func(conn *sql.Conn) error {
-			if err := updateOne(ctx, conn, statement, args); err != nil {
+			if err := update(conn); err != nil {
 				return err
 			}
 			return enqueueSourceChange(ctx, conn, sessionID, now)
 		})
 	}
-	return updateOne(ctx, s.db, statement, args)
+	return update(s.db)
 }
 
 // updateOne runs an UPDATE of one session and reports ErrNotFound when it changed no row.

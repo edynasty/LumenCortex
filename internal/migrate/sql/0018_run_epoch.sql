@@ -1,0 +1,2 @@
+ALTER TABLE sessions ADD COLUMN run_epoch INTEGER NOT NULL DEFAULT 0 CHECK (run_epoch >= 0);
+ALTER TABLE sessions ADD COLUMN current_run_id TEXT NOT NULL DEFAULT '';

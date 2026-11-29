@@ -209,8 +209,8 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		}
 		next++
 	}
-	sets := `status = 'running', final = NULL, error_json = NULL, updated_at = ?`
-	args := []any{runAt}
+	sets := `status = 'running', final = NULL, error_json = NULL, updated_at = ?, run_epoch = run_epoch + 1, current_run_id = ?`
+	args := []any{runAt, start.RunID}
 	if start.Provider != nil {
 		sets += `, provider = NULLIF(?, '')`
 		args = append(args, *start.Provider)

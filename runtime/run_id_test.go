@@ -2,16 +2,18 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
 var runIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// Every Start draws a fresh 128-bit run id after Reconcile and hands it to the loop; it is not a
-// session column.
+// Every Start draws a fresh 128-bit run id after Reconcile, hands it to the loop, and records it as the
+// session's current run with its epoch (SR-01d).
 func TestPrepareRunDrawsAFreshRunIDAfterReconcile(t *testing.T) {
 	ctx := context.Background()
 	engine := openTestEngine(t)
@@ -54,7 +56,18 @@ func TestPrepareRunDrawsAFreshRunIDAfterReconcile(t *testing.T) {
 	if first.loopOpts.RunID == second.loopOpts.RunID {
 		t.Fatalf("two Starts share the run id %q", first.loopOpts.RunID)
 	}
-
+	finished := "completed"
+	stale := "stale final"
+	if err := first.loop.Store.Update(context.Background(), handle.ID, agent.SessionPatch{Status: &finished, Final: &stale}); !errors.Is(err, session.ErrRunSuperseded) {
+		t.Fatalf("stale terminal write: %v, want ErrRunSuperseded", err)
+	}
+	row, err := engine.store.Get(secondCtx, handle.ID)
+	if err != nil || row.Status != "running" || row.Final != nil {
+		t.Fatalf("stale owner changed successor: %+v %v", row, err)
+	}
+	if err := second.loop.Store.Update(secondCtx, handle.ID, agent.SessionPatch{Status: &finished}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A Start that fails at Reconcile (no such session) builds no run.

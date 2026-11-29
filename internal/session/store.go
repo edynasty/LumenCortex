@@ -43,6 +43,10 @@ type Session struct {
 	Final    *string         `json:"final,omitempty"`
 	Usage    json.RawMessage `json:"usage,omitempty"`
 	Error    json.RawMessage `json:"error,omitempty"`
+	// RunEpoch counts the Runs this session has begun; CurrentRunID is the newest one. A terminal or usage
+	// write that names a Run is applied only while both still match (SR-01d).
+	RunEpoch     int64  `json:"-"`
+	CurrentRunID string `json:"-"`
 }
 
 type Message struct {
@@ -143,9 +147,9 @@ func getSession(ctx context.Context, q rowQuerier, id string) (Session, error) {
 	var metadata string
 	var final, usage, errJSON sql.NullString
 	err := q.QueryRowContext(ctx, `
-SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json
+SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id
 FROM sessions WHERE id = ?
-`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON)
+`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
