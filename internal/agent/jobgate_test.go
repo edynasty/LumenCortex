@@ -72,6 +72,13 @@ func TestJobGateRefusesFinalWhileARunJobIsActive(t *testing.T) {
 			}
 			assertExit(t, store, result, StatusCompleted, "")
 			blocked := blockedRows(store)
+			// A plain conversation Turn ends with its answer (ADR-0006 D3, ADR-0019 §3): its job is kept, not refused.
+			if c.interactive {
+				if len(blocked) != 0 || provider.n != 1 || jobs.calls != 0 {
+					t.Fatalf("ordinary turn: corrections=%q requests=%d jobChecks=%d", blocked, provider.n, jobs.calls)
+				}
+				return
+			}
 			if len(blocked) != 1 || !strings.Contains(blocked[0], "job_1 running: make test") || !strings.Contains(blocked[0], "job_wait") {
 				t.Fatalf("corrections = %q, want one naming job_1 and job_wait", blocked)
 			}
