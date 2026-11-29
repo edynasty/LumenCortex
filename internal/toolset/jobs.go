@@ -122,16 +122,17 @@ func (s *Set) registerJobTools() {
 	}, s.jobList)
 }
 
-// runShellBackground submits a command as a background job and returns at once with its id. The run
-// cannot deliver a final answer while its jobs are active: wait for them, read them or cancel them.
+const agentBackgroundLifetime = time.Hour
+
+// runShellBackground submits an explicitly backgrounded command and returns its durable id.
 func (s *Set) runShellBackground(ctx context.Context, command string, args map[string]any) (protocol.ToolResult, error) {
-	var timeout time.Duration
+	timeout := agentBackgroundLifetime
 	if _, present := args["timeout_sec"]; present {
 		seconds := intArg(args, "timeout_sec", 0)
 		if seconds < 1 || seconds > 86400 {
 			return protocol.ToolResult{}, errors.New("timeout_sec must be an integer between 1 and 86400")
 		}
-		timeout = time.Duration(seconds) * time.Second
+		timeout = min(timeout, time.Duration(seconds)*time.Second)
 	}
 	job, err := s.jobs.Submit(ctx, command, timeout)
 	if err != nil {

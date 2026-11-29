@@ -481,3 +481,31 @@ func TestJobToolsAreExecPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestBackgroundShellLifetimeCeiling(t *testing.T) {
+	ws := t.TempDir()
+	set, manager := jobSet(t, ws, func(m *jobs.Manager) JobController {
+		return testJobs{manager: m, sessionID: "session_a", runID: "run_a", workspace: ws}
+	})
+	for _, tc := range []struct {
+		name string
+		sec  float64
+		want time.Duration
+	}{{"default", 0, time.Hour}, {"shorter", 7, 7 * time.Second}, {"longer", 7200, time.Hour}, {"equal", 3600, time.Hour}} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"mode": "background", "command": "echo bounded"}
+			if tc.sec != 0 {
+				args["timeout_sec"] = tc.sec
+			}
+			r, err := set.Execute(context.Background(), "bash", args, nil)
+			if err != nil || !r.OK {
+				t.Fatalf("submit: %+v %v", r, err)
+			}
+			id := decode(t, r)["jobId"].(string)
+			j, err := manager.Get(context.Background(), id)
+			if err != nil || j.Timeout != tc.want {
+				t.Fatalf("persisted lifetime %v, want %v: %v", j.Timeout, tc.want, err)
+			}
+		})
+	}
+}

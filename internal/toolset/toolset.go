@@ -340,7 +340,7 @@ func bashSpec(interp shell.Interpreter, background bool) protocol.ToolSpec {
 		bashParams["mode"] = map[string]any{"type": "string", "enum": []string{"foreground", "background"}}
 		description += " mode \"background\" starts it as a durable background job and returns its job id at once: use it for " +
 			"long builds and test runs, then job_wait, job_status or job_cancel it. A run cannot deliver its " +
-			"answer while its background jobs are active. timeout_sec bounds a background job's run time; its " +
+			"answer while its background jobs are active. For an explicitly backgrounded command the total limit is one hour unless a shorter timeout is requested; timeout_sec bounds a background job's run time; its " +
 			"output is kept head and tail only."
 	}
 	return protocol.ToolSpec{Name: protocol.ToolBash, Description: description, Permission: "exec", MutatesWorkspace: true, Parameters: obj(bashParams, "command")}

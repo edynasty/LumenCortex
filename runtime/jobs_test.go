@@ -458,3 +458,16 @@ func TestAResumedDeletionRemovesItsJobOutput(t *testing.T) {
 		t.Fatalf("job output survived the resumed deletion: err=%v", err)
 	}
 }
+
+func TestHostJobZeroLifetimeStaysUnbounded(t *testing.T) {
+	e, _ := trustedProject(t, `{}`, false)
+	ctx := context.Background()
+	info, err := e.SubmitJob(ctx, JobRequest{Command: "echo host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := e.store.GetJob(ctx, info.ID)
+	if err != nil || job.Timeout != 0 {
+		t.Fatalf("host job lifetime %v, want unbounded (0): %v", job.Timeout, err)
+	}
+}
