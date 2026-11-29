@@ -127,6 +127,10 @@ type PrivacyDeletion struct {
 	Epoch   int64    `json:"epoch"`
 }
 
+// ErrJobsStillActive refuses a privacy deletion while a job of the session is queued or running: the deletion
+// writes nothing, and the caller can retry once the job is terminal.
+var ErrJobsStillActive = errors.New("session has queued or running jobs")
+
 // BeginPrivacyDeletion commits the fences of a deletion of ids (root first; each must exist): the
 // revocation of the root, which fences it, its descendants and every session that read one of them,
 // and a privacy row per id in state cleanup_pending, the root's carrying the deletion. A deletion of
@@ -153,6 +157,13 @@ func (s *Store) BeginPrivacyDeletion(ctx context.Context, ids []string) (Privacy
 		for _, id := range ids {
 			if err := sessionExists(ctx, conn, id); err != nil {
 				return err
+			}
+			var active bool
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE session_id = ? AND state IN ('queued', 'running'))`, id).Scan(&active); err != nil {
+				return err
+			}
+			if active {
+				return ErrJobsStillActive
 			}
 		}
 		if rev, err = revokeIn(ctx, conn, ids[0], ReasonPrivacyDelete); err != nil {

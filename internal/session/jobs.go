@@ -512,3 +512,10 @@ func stopJobsIn(ctx context.Context, conn *sql.Conn, epoch int64) ([]string, err
 	}
 	return running, nil
 }
+
+// WorkspaceHasActiveJob reports whether a queued or running job uses workspace: a live process may be writing it.
+func (s *Store) WorkspaceHasActiveJob(ctx context.Context, workspace string) (bool, error) {
+	var busy bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE workspace = ? AND state IN ('queued', 'running'))`, workspace).Scan(&busy)
+	return busy, err
+}

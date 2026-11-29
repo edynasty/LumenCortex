@@ -467,7 +467,7 @@ func (e *Engine) leaseWorkspace(ctx context.Context, sessionID string) (string, 
 // lock the caller holds: role, exclusive lease for an owner, fresh inspection,
 // plan, disk work. The returned lease (nil unless an owner) is released by the
 // caller after its database write.
-func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup) (cleanupPlan, *runlock.Lock, error) {
+func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, beforeDisk func() error) (cleanupPlan, *runlock.Lock, error) {
 	identity, err := e.SessionRuntime(ctx, sessionID)
 	if err != nil {
 		return cleanupPlan{}, nil, err
@@ -496,10 +496,42 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	if err != nil {
 		return fail(err)
 	}
+	if beforeDisk != nil {
+		if err := beforeDisk(); err != nil {
+			return fail(err)
+		}
+	}
+	if lease != nil && plan.touchesDisk() {
+		if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
+			return fail(err)
+		}
+		if beforeDisk != nil {
+			// A job's last write can land while its worktree is drained: re-inspect and replan under the same lease,
+			// so a discard authorized by the earlier digest is refused rather than executed.
+			if inspection, err = e.inspectWorktree(ctx, sessionID, identity); err != nil {
+				return fail(err)
+			}
+			if plan, err = planCleanup(inspection, opts); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	if err := e.executeCleanup(ctx, &plan); err != nil {
 		return fail(err)
 	}
 	return plan, lease, nil
+}
+
+// checkWorkspaceJobs refuses a worktree that a queued or running job uses: its files are in use by a process.
+func (e *Engine) checkWorkspaceJobs(ctx context.Context, path string) error {
+	busy, err := e.store.WorkspaceHasActiveJob(ctx, path)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return fmt.Errorf("%w: queued or running job uses this worktree", ErrWorktreeBusy)
+	}
+	return nil
 }
 
 // RemoveSessionWorktree unbinds the session from its worktree and, for the owner,
@@ -511,7 +543,7 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 		return WorktreeCleanupResult{}, err
 	}
 	defer lock.Release()
-	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts)
+	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, nil)
 	if err != nil {
 		return WorktreeCleanupResult{}, err
 	}
@@ -583,19 +615,22 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	if len(dependents) > 0 {
 		return DeleteSessionResult{}, errors.Join(&DependentsError{SessionID: sessionID, Dependents: dependents}, releaseAll())
 	}
-	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts)
-	if err != nil {
-		return DeleteSessionResult{}, errors.Join(err, releaseAll())
-	}
 	ids := append([]string{sessionID}, children...)
-	// The session's background jobs end with it: a queued job never starts, a running one has its
-	// process group killed, before the rows and the content go (ADR-0019 §3).
-	if e.jobs != nil {
-		for _, id := range ids {
-			if _, err := e.jobs.CancelSession(ctx, id); err != nil {
-				return DeleteSessionResult{}, errors.Join(err, lease.Release(), releaseAll())
+	// The session's background jobs end before its worktree or content goes: a queued job never starts, a running
+	// one has its process group killed (ADR-0019 §3). They are cancelled before any disk change.
+	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, func() error {
+		var stopErr error
+		if e.jobs != nil {
+			for _, id := range ids {
+				if _, err := e.jobs.CancelSession(ctx, id); err != nil {
+					stopErr = errors.Join(stopErr, err)
+				}
 			}
 		}
+		return stopErr
+	})
+	if err != nil {
+		return DeleteSessionResult{}, errors.Join(err, releaseAll())
 	}
 	deletion, _, err := e.store.BeginPrivacyDeletion(ctx, ids)
 	if err == nil {

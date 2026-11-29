@@ -342,3 +342,31 @@ func TestRevocationJobWriteFailureRollsBackFence(t *testing.T) {
 		t.Fatalf("running job misreported after the rollback: %+v %v", row, err)
 	}
 }
+
+// A privacy deletion of a session with a queued or running job refuses before it fences or deletes anything: the
+// job is not deleted from under its process. Once the job is terminal the deletion goes through.
+func TestPrivacyDeletionRefusesConcurrentActiveJob(t *testing.T) {
+	ctx := context.Background()
+	store := openJobsStore(t)
+	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	if err := store.InsertJob(ctx, jobRow("job_live", JobRunning, created), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BeginPrivacyDeletion(ctx, []string{"session_jobs"}); !errors.Is(err, ErrJobsStillActive) {
+		t.Fatalf("privacy deletion with an active job: %v, want ErrJobsStillActive", err)
+	}
+	if row, err := store.GetJob(ctx, "job_live"); err != nil || row.State != JobRunning {
+		t.Fatalf("active job after refused deletion: %+v %v", row, err)
+	}
+	if _, err := store.Revocation(ctx, 1); !errors.Is(err, ErrNoRevocation) {
+		t.Fatalf("refused deletion committed a fence: %v", err)
+	}
+	now := time.Now().UTC()
+	reason := "done"
+	if _, err := store.UpdateJob(ctx, "job_live", JobRunning, JobChange{State: JobCancelled, Error: &reason, FinishedAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BeginPrivacyDeletion(ctx, []string{"session_jobs"}); err != nil {
+		t.Fatalf("deletion after the job is terminal: %v", err)
+	}
+}

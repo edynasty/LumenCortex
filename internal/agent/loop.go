@@ -413,7 +413,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			// Background jobs the run started come first: their results may be what the rest of the gate
 			// needs (ADR-0019 §3).
-			jobsCorrection, jobsErr := l.jobsCorrection(ctx, sessionID, step, opts, specs)
+			// An interactive Turn without a host workflow ends with its answer: its jobs stay for the session (ADR-0019 §3).
+			var jobsCorrection string
+			var jobsErr error
+			if !opts.Interactive || r.wf != nil {
+				jobsCorrection, jobsErr = l.jobsCorrection(ctx, sessionID, step, opts, specs)
+			}
 			if jobsErr != nil {
 				if ctx.Err() != nil {
 					return l.exit(ctx, state, usage, debugFailureExit(ctx.Err()))

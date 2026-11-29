@@ -282,7 +282,13 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 	if r.parentSessionID != "" {
 		observeEnd(LifecycleBeforeSubagentEnd)
 	}
-	r.engine.endRunJobs(ctx, r.sessionID, r.loopOpts.RunID)
+	// A top-level run that waits at a gate, or an interactive Turn that completed without a workflow, keeps its
+	// session's jobs for the next explicit Run. Every other ending cancels the run's jobs.
+	keepSessionJobs := ctx.Err() == nil && r.parentSessionID == "" && (result.Status == agent.StatusWaitingGate ||
+		(result.Status == agent.StatusCompleted && r.loopOpts.Interactive && result.Workflow == nil))
+	if !keepSessionJobs {
+		err = errors.Join(err, r.engine.endRunJobs(ctx, r.sessionID, r.loopOpts.RunID))
+	}
 	if r.engine.dapManager != nil {
 		err = errors.Join(err, r.engine.dapManager.CloseRun(r.sessionID, r.loopOpts.RunID))
 	}

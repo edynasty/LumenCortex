@@ -161,6 +161,13 @@ stateDiagram-v2
   Already-effective cancellation bars launch. The owner holds the lock through starting and publishing
   the handle; cancellation after admission is a stop request for that owner. SQLite and OS process
   creation are **not** one atomic operation.
+- A top-level run that waits at a gate, or an interactive Turn that completes without a workflow, keeps its
+  session's jobs for the next explicit Run; every other ending cancels the run's jobs. Ending a Turn is not a
+  hard check or a delivery: the completion gate does not certify the jobs.
+- A queued or running job protects its workspace: a worktree removal or Apply that would change disk is refused
+  with `ErrWorktreeBusy` while such a job uses it. Submissions hold the session's workspace lease through
+  admission. A public `DeleteSession` cancels the session's jobs after its preflight and drains them before any
+  disk change; the privacy transaction refuses (`ErrJobsStillActive`) only if a job is still queued or running then.
 - Owner PID and terminal updates compare both running state and runner identity. A deleted, terminal,
   superseded or unreadable row stops the old live handle; a failed store operation is not cleanup
   confirmation. Unknown outcomes remain unknown. Waiters observe external writes as well as local wakes.
@@ -175,12 +182,12 @@ stateDiagram-v2
   `<state>/jobs/<job_id>/`, bounded memory per job, readable while the job runs. The database holds byte
   counts only. Retention: finished jobs older than `execution.jobRetentionDays` are deleted with their
   files; files whose row is gone (a deleted session) are removed.
-- A run's active jobs: the completion gate refuses a final answer on every attempt while the run still has
+- For a non-interactive run or an active workflow, the completion gate refuses a final answer while the run has
   queued or running jobs (the correction names the controls the step offers: wait, status or cancel). There
   is no two-refusal bypass: a job that never ends is bounded only by the host's step limit, the run deadline
   and cancellation. A job state that cannot be read is not a certificate that the run owns no jobs: the run
-  fails with the lookup error (`storage`) and no correction is sent. When the run ends, however it ends,
-  its remaining active jobs are cancelled (reason `run_ended`, event `jobs.run_ended`):
+  fails with the lookup error (`storage`) and no correction is sent. When the run ends its remaining active
+  jobs are cancelled (reason `run_ended`, event `jobs.run_ended`), except the session-keeping endings above:
   no job outlives the run that wanted it unobserved. Host and schedule jobs are not tied to a run and are
   never cancelled by a run's end. Engine close cancels the jobs it runs.
 - Resume: a run whose session has queued, running or `outcome_unknown` jobs gets one runtime user row

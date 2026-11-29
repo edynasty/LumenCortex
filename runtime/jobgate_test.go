@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -90,4 +91,119 @@ func TestRunJobsGateCancelAndIndexRow(t *testing.T) {
 	if job, _ := engine.Job(ctx, host.ID); job.State != session.JobRunning {
 		t.Fatalf("host job state after a run = %q: a run cancels only its own jobs", job.State)
 	}
+}
+
+// An interactive Turn ends with its answer: a background job it started is kept, and the next explicit Run of the
+// session sees it as a live job rather than a duplicate.
+func TestInteractiveTurnKeepsExplicitBackgroundJob(t *testing.T) {
+	engine, _ := trustedProject(t, `{}`, false)
+	ctx := context.Background()
+	handle, err := engine.NewSession(ctx, SessionOptions{Goal: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			args, _ := json.Marshal(map[string]string{"command": "sleep 90", "mode": "background"})
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bg1", Name: "bash", Arguments: args}}}, FinishReason: "tool_calls"}, nil
+		}
+		return protocol.ProviderResponse{Message: protocol.Message{Content: "started it"}, FinishReason: "stop"}, nil
+	}}
+	result, err := engine.runAgentWith(ctx, handle.ID, turn, AgentOptions{Input: "start it", Policy: "full", MaxSteps: 2, Interactive: true})
+	if err != nil || result.Status != "completed" || turn.n != 2 {
+		t.Fatalf("interactive turn: result=%+v requests=%d err=%v, want completed in two requests", result, turn.n, err)
+	}
+	jobs, err := engine.Jobs(ctx, JobQuery{SessionID: handle.ID})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs after the Turn = %+v %v, want the one background job", jobs, err)
+	}
+	defer engine.CancelJob(ctx, jobs[0].ID)
+	waitJobState(t, engine, jobs[0].ID, session.JobRunning, 20*time.Second)
+
+	var lookedUp bool
+	next := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			args, _ := json.Marshal(map[string]string{"job_id": jobs[0].ID})
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "st1", Name: "job_status", Arguments: args}}}, FinishReason: "tool_calls"}, nil
+		}
+		lookedUp = sawLiveJobStatus(req, "st1", jobs[0].ID)
+		return protocol.ProviderResponse{Message: protocol.Message{Content: "still running"}, FinishReason: "stop"}, nil
+	}}
+	if result, err := engine.runAgentWith(ctx, handle.ID, next, AgentOptions{Input: "check it", Policy: "full", MaxSteps: 3}); err != nil || result.Status != "completed" || !lookedUp {
+		t.Fatalf("next Run lookup: result=%+v lookedUp=%v err=%v", result, lookedUp, err)
+	}
+	if job, err := engine.Job(ctx, jobs[0].ID); err != nil || job.State != session.JobRunning {
+		t.Fatalf("job after the next Run = %+v %v, want the same live job", job, err)
+	}
+	if row, err := engine.store.Get(ctx, handle.ID); err != nil || row.CurrentRunID == "" || row.CurrentRunID == jobs[0].RunID {
+		t.Fatalf("next Run reused the job's run: current=%q job=%q %v", row.CurrentRunID, jobs[0].RunID, err)
+	}
+}
+
+// A background job the run started survives a human gate: the run waits, the host approves, and the resumed
+// run reads the original live job through the same session instead of starting a duplicate.
+func TestWaitingGateKeepsBackgroundJobThroughApproval(t *testing.T) {
+	engine, _ := trustedProject(t, `{}`, false)
+	ctx := context.Background()
+	handle, err := engine.NewSession(ctx, SessionOptions{Goal: "ship"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := json.RawMessage(`{"id":"ship-workflow","entry":"first","facts":{"started":false,"approved":false},"actions":{"first":{"allowedTools":["bash"],"outcomes":[{"when":{"tool":"bash","ok":true},"set":{"started":true}}],"completeWhen":{"fact":"started","equals":true},"routes":[{"to":"next"}]},"next":{"terminal":true,"allowedTools":["job_status"],"completeWhen":{"fact":"started","equals":true},"gates":[{"id":"ship","type":"human","fact":"approved","equals":true}]}}}`)
+	first := &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			args, _ := json.Marshal(map[string]string{"command": "sleep 90", "mode": "background"})
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "bg1", Name: "bash", Arguments: args}}}, FinishReason: "tool_calls"}, nil
+		}
+		return protocol.ProviderResponse{Message: protocol.Message{Content: "ready for approval"}, FinishReason: "stop"}, nil
+	}}
+	result, err := engine.runAgentWith(ctx, handle.ID, first, AgentOptions{Input: "ship it", Policy: "full", MaxSteps: 4, Workflow: workflow})
+	if err != nil || result.Status != agent.StatusWaitingGate {
+		t.Fatalf("run to the gate: result=%+v err=%v, want waiting_gate", result, err)
+	}
+	jobs, err := engine.Jobs(ctx, JobQuery{SessionID: handle.ID})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs at the gate = %+v %v, want one job", jobs, err)
+	}
+	defer engine.CancelJob(ctx, jobs[0].ID)
+	waitJobState(t, engine, jobs[0].ID, session.JobRunning, 20*time.Second)
+	if _, err := engine.ApproveWorkflowGate(ctx, handle.ID, "ship", "host"); err != nil {
+		t.Fatalf("approve gate: %v", err)
+	}
+	var sawJob bool
+	resumed := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			args, _ := json.Marshal(map[string]string{"job_id": jobs[0].ID})
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "st1", Name: "job_status", Arguments: args}}}, FinishReason: "tool_calls"}, nil
+		}
+		sawJob = sawLiveJobStatus(req, "st1", jobs[0].ID)
+		return protocol.ProviderResponse{Message: protocol.Message{Content: "shipped"}, FinishReason: "stop"}, nil
+	}}
+	if result, err := engine.runAgentWith(ctx, handle.ID, resumed, AgentOptions{Policy: "full", MaxSteps: 4}); err != nil || result.Status != "completed" || !sawJob {
+		t.Fatalf("resumed run: result=%+v sawJob=%v err=%v", result, sawJob, err)
+	}
+	after, err := engine.Jobs(ctx, JobQuery{SessionID: handle.ID})
+	if err != nil || len(after) != 1 || after[0].ID != jobs[0].ID || after[0].State != session.JobRunning {
+		t.Fatalf("jobs after approval = %+v %v, want the same live job and no duplicate", after, err)
+	}
+	if row, err := engine.store.Get(ctx, handle.ID); err != nil || row.CurrentRunID == "" || row.CurrentRunID == jobs[0].RunID {
+		t.Fatalf("resumed run reused the gated run: current=%q job=%q %v", row.CurrentRunID, jobs[0].RunID, err)
+	}
+}
+
+// sawLiveJobStatus reports whether the tool result answering callID is a job_status of id that reports it running.
+func sawLiveJobStatus(req protocol.ProviderRequest, callID, id string) bool {
+	for _, m := range req.Messages {
+		if m.Role != "tool" || m.ToolCallID != callID {
+			continue
+		}
+		var row struct {
+			JobID string `json:"jobId"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal([]byte(m.Content), &row) == nil && row.JobID == id && row.State == session.JobRunning {
+			return true
+		}
+	}
+	return false
 }

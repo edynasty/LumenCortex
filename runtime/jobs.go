@@ -11,6 +11,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/jobs"
+	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -188,12 +189,14 @@ func (e *Engine) SubmitJob(ctx context.Context, req JobRequest) (JobInfo, error)
 		return JobInfo{}, ErrJobsUnavailable
 	}
 	workspace := e.workspace
+	var lease *runlock.Lock
 	if req.SessionID != "" {
-		agentWorkspace, err := e.agentWorkspace(ctx, req.SessionID)
+		var err error
+		workspace, lease, err = e.leaseWorkspace(ctx, req.SessionID)
 		if err != nil {
 			return JobInfo{}, err
 		}
-		workspace = agentWorkspace
+		defer lease.Release()
 	}
 	if req.TimeoutSeconds < 0 || req.TimeoutSeconds > config.MaxShellTimeoutSeconds {
 		return JobInfo{}, fmt.Errorf("timeoutSeconds must be between 0 and %d", config.MaxShellTimeoutSeconds)
@@ -225,7 +228,8 @@ func (e *Engine) CancelJob(ctx context.Context, id string) (JobInfo, error) {
 }
 
 // ActiveJobsForRun reports a run's queued and running jobs. The run's completion gate uses it to refuse
-// a final answer while a job is unobserved; the run's end cancels them through CancelRunJobs.
+// a final answer while a job is unobserved; the run's end cancels them through endRunJobs unless the run keeps
+// its session's jobs (ADR-0019 §3).
 func (e *Engine) ActiveJobsForRun(ctx context.Context, runID string) ([]JobInfo, error) {
 	if e.jobs == nil {
 		return nil, ErrJobsUnavailable
@@ -257,12 +261,14 @@ func (e *Engine) SubmitScheduled(ctx context.Context, scheduleID, sessionID, com
 		return "", ErrJobsUnavailable
 	}
 	workspace := e.workspace
+	var lease *runlock.Lock
 	if sessionID != "" {
-		agentWorkspace, err := e.agentWorkspace(ctx, sessionID)
+		var err error
+		workspace, lease, err = e.leaseWorkspace(ctx, sessionID)
 		if err != nil {
 			return "", err
 		}
-		workspace = agentWorkspace
+		defer lease.Release()
 	}
 	job, err := e.jobs.Submit(ctx, jobs.Spec{
 		Command:    command,
@@ -495,23 +501,24 @@ func (e *Engine) jobGate() agent.RunJobs {
 	return runJobGate{manager: e.jobs}
 }
 
-// endRunJobs cancels the jobs a run left queued or running when it ended, however it ended (ADR-0019
-// §3): no job outlives the run that wanted it unobserved. It runs after the loop returned, on a context
-// of its own, so a cancelled run still cancels its jobs.
-func (e *Engine) endRunJobs(ctx context.Context, sessionID, runID string) {
+// endRunJobs cancels the jobs a run left queued or running when it ended (ADR-0019 §3), unless the caller keeps
+// the session's jobs for an interactive Turn or a gate. It runs after the loop returned, on a context of its
+// own, so a cancelled run still cancels its jobs; a failure is returned to the caller, never logged as success.
+func (e *Engine) endRunJobs(ctx context.Context, sessionID, runID string) error {
 	if e.jobs == nil || runID == "" {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	n, err := e.jobs.CancelRun(ctx, runID, "run_ended")
 	if err != nil {
 		e.events.publish("jobs.cancel_failed", sessionID, map[string]any{"runId": runID, "error": err.Error()})
-		return
+		return fmt.Errorf("cancel jobs for run %s: %w", runID, err)
 	}
 	if n > 0 {
 		e.events.publish("jobs.run_ended", sessionID, map[string]any{"runId": runID, "cancelled": n})
 	}
+	return nil
 }
 
 // The run-start row of the session's open background jobs (ADR-0019 §3): queued and running jobs (a
