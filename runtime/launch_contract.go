@@ -32,15 +32,24 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		return nil, err
 	}
 	eff := cfg.Effective()
-	def, ok := eff.Agent(agentID)
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, agentID)
-	}
-	model, err := cfg.Resolve(cmp.Or(opts.ModelRef, eff.Model))
+	parent, err := e.store.Get(ctx, r.ParentSessionID)
 	if err != nil {
 		return nil, err
 	}
-	role, err := json.Marshal([2]string{opts.SystemPrompt, def.Instructions})
+	plan, err := resolveModelPlan(cfg, startRequest{model: opts.ModelRef, effort: opts.Effort, defaultAgent: agentID,
+		child: true, parentAgent: parent.AgentID, grant: agent.AgentGrant{Policy: opts.Policy}})
+	if err != nil {
+		return nil, err
+	}
+	if !plan.childEligible {
+		return nil, fmt.Errorf("%w: agent %s is not eligible for this child", ErrChildLaunchContract, agentID)
+	}
+	model := plan.resolved
+	routeDigest, err := plan.childRouteDigest(opts.Effort)
+	if err != nil {
+		return nil, err
+	}
+	role, err := json.Marshal([2]string{opts.SystemPrompt, plan.instructions})
 	if err != nil {
 		return nil, err
 	}
@@ -61,8 +70,8 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	if a := opts.parentAdmission; a != nil {
 		cognition = cognition && a.SessionID == r.ParentSessionID && a.Enabled && a.Requested != session.CognitionDisabled
 	}
-	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, base: opts.SystemPrompt, agentID: agentID, agentSource: def.Source, agentInstructions: def.Instructions, skills: e.skillRegistry})
-	tools, err := e.promptTools(ctx, workspace, opts.Policy, true, eff.Trusted, r.ParentSessionID, false, nil, newSkillReader(prompt.Skills.Eligible), &cognition)
+	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry})
+	tools, err := e.promptTools(ctx, workspace, opts.Policy, true, plan.trusted, r.ParentSessionID, false, nil, newSkillReader(prompt.Skills.Eligible), &cognition)
 	if err != nil {
 		return nil, err
 	}
@@ -96,40 +105,62 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 			deadline = &d
 		}
 	}
-	effort := cmp.Or(opts.Effort, def.Effort, eff.EffortDefault)
-	models := def.Models
-	if len(models) == 0 {
-		parent, err := e.store.Get(ctx, r.ParentSessionID)
-		if err != nil {
-			return nil, err
-		}
-		if inherited, ok := eff.Agent(parent.AgentID); ok {
-			models = inherited.Models
-		}
-	}
-	for _, m := range models {
-		if m.Model == model.Ref && m.Effort != "" {
-			effort = cmp.Or(opts.Effort, m.Effort)
-		}
-	}
-	autoCeiling := config.DefaultAutoMax
-	if eff.Auto != nil && eff.Auto.Max != "" {
-		autoCeiling = eff.Auto.Max
-	}
+	effort := cmp.Or(opts.Effort, plan.effortFor[plan.session], plan.effort)
+	autoCeiling := plan.auto.max
 	var kernel string
 	var lease int64
 	if opts.sharedEvalSession != "" {
 		kernel, lease = config.Digest([]byte(opts.sharedEvalSession)), int64(opts.sharedEvalLease)
 	}
 	return &session.ChildLaunchContract{
-		Version: 1, ChildID: r.ChildSessionID, Kind: r.Kind, ParentID: r.ParentSessionID, Agent: agentID, Model: string(model.Ref),
-		RoleDigest: config.Digest(role), Policy: opts.Policy, SpawnRef: r.SpawnRef,
+		Version: 1, ChildID: r.ChildSessionID, RouteDigest: routeDigest, Kind: r.Kind, ParentID: r.ParentSessionID, Agent: plan.agentID, Model: string(plan.session),
+		RoleDigest: config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
 		Tools: names, Deny: deny, NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
 		EvalKernelDigest: kernel, EvalLeaseNanos: lease,
 		MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep, MaxTokens: opts.MaxTokens, Temperature: opts.Temperature,
 		Budget: budget, Deadline: deadline, Effort: string(effort), AutoCeiling: string(autoCeiling), Cache: model.PromptCache,
 		Workspace: launchBinding(binding),
 	}, nil
+}
+
+// childRouteDigest fingerprints the model route a child would send through: the candidate models in send order with
+// their upstream identity, endpoint, cache policy, reasoning format and efforts, and the judge when auto applies. It
+// stores no credential reference, header or raw endpoint.
+func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
+	type route struct {
+		Ref         config.ModelRef
+		ModelID     string
+		Package     string
+		BaseURL     string
+		Endpoint    string
+		Cache       string
+		Format      string
+		ToolCalling bool
+		Default     config.Effort
+		Efforts     []config.Effort
+	}
+	entry := func(m config.ResolvedModel, effort config.Effort) route {
+		return route{Ref: m.Ref, ModelID: m.ModelID, Package: m.Package, BaseURL: m.BaseURL, Endpoint: m.Endpoint,
+			Cache: m.PromptCache, Format: m.ReasoningFormat, ToolCalling: m.ToolCalling, Default: effort, Efforts: m.Efforts}
+	}
+	routes := make([]route, 0, len(p.candidates))
+	for _, m := range p.candidates {
+		routes = append(routes, entry(m, cmp.Or(override, p.effortFor[m.Ref], p.effort)))
+	}
+	var judge *route
+	if p.needsAuto(override) && p.auto != nil && p.auto.judge.Ref != "" {
+		j := entry(p.auto.judge, "")
+		judge = &j
+	}
+	raw, err := json.Marshal(struct {
+		Version    int
+		Candidates []route
+		Judge      *route
+	}{1, routes, judge})
+	if err != nil {
+		return "", err
+	}
+	return config.Digest(raw), nil
 }
 
 // verifyFirstLaunch refuses a native child whose recorded basis no longer matches the plan and binding a Run would use.
@@ -151,6 +182,16 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, plan *
 		return nil
 	}
 	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrChildLaunchContract, why) }
+	if !plan.childEligible || c.RouteDigest == "" {
+		return refuse("unverified child model route or delegation grant")
+	}
+	routeDigest, err := plan.childRouteDigest(opts.Effort)
+	if err != nil {
+		return err
+	}
+	if c.RouteDigest != routeDigest {
+		return refuse("the child model route changed since reservation")
+	}
 	if !native || opts.parentSessionID != c.ParentID || !opts.disableMCP || !opts.disableSubagents || opts.EvalEnabled && !c.EvalEnabled {
 		return refuse("the native launch identity or grant changed")
 	}

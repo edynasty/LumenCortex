@@ -23,7 +23,7 @@ func TestChildLaunchCannotBindAnotherSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	contract := ChildLaunchContract{Version: 1, ChildID: "other", ParentID: "p", Kind: "subagent", Agent: "explore", Model: "test/b62",
-		RoleDigest: "sha256:8888888888888888888888888888888888888888888888888888888888888888", Policy: "read-only",
+		RoleDigest: "sha256:8888888888888888888888888888888888888888888888888888888888888888", RouteDigest: "sha256:7777777777777777777777777777777777777777777777777777777777777777", Policy: "read-only",
 		NoDelegation: true, NoMCP: true, Tools: []string{}, AutoCeiling: "high", Workspace: LaunchBinding{Kind: "local", Path: filepath.Join(t.TempDir(), "work")}}
 	err = store.CreateChildWithMessage(ctx, Session{ID: "c-new", Goal: "g", Status: "created"}, protocol.Message{Role: "user", Content: "t"},
 		Relation{ParentSessionID: "p", ChildSessionID: "c-new", Kind: "subagent", Launch: &contract})

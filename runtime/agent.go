@@ -473,7 +473,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 		parentAgent = parent.AgentID
 	}
-	plan, err := e.planModels(startRequest{
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := resolveModelPlan(cfg, startRequest{
 		model: opts.ModelRef, storedModel: config.ModelRef(row.ModelRef), effort: opts.Effort,
 		agent: strings.TrimSpace(opts.Agent), storedAgent: row.AgentID, defaultAgent: defaultAgent, child: child, parentAgent: parentAgent,
 		grant: agent.AgentGrant{Policy: policy, Delegation: delegation},
@@ -482,6 +486,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		return nil, err
 	}
 	if err := e.verifyFirstLaunch(ctx, sessionID, plan, &opts); err != nil {
+		return nil, err
+	}
+	if err := plan.bindClients(e.providerFactory); err != nil {
 		return nil, err
 	}
 	// The agent's ceilings only narrow what the host granted (ADR-0009).

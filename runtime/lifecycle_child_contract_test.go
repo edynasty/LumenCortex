@@ -85,6 +85,9 @@ func checkRecordedChild(t *testing.T, kind string) {
 	if err := db.QueryRowContext(ctx, `SELECT contract_json FROM sessions WHERE id = ?`, id).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
+	if c.RouteDigest == "" || strings.Contains(raw, "http://127.0.0.1") || strings.Contains(raw, "baseURL") {
+		t.Fatal("stored child route is missing or contains a raw endpoint")
+	}
 	if strings.Contains(raw, objective) || strings.Contains(raw, explorePrompt) || strings.Contains(raw, strings.Split(workerPrompt, "\n")[0]) {
 		t.Fatal("the stored contract carries the objective or raw role")
 	}

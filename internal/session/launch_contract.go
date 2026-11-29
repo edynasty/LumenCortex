@@ -34,6 +34,7 @@ type ChildLaunchContract struct {
 	Agent               string        `json:"agent"`
 	Model               string        `json:"model"`
 	RoleDigest          string        `json:"roleDigest"`
+	RouteDigest         string        `json:"routeDigest,omitempty"`
 	Policy              string        `json:"policy"`
 	SpawnRef            *SpawnRef     `json:"spawnRef,omitempty"`
 	Tools               []string      `json:"tools"`
@@ -101,6 +102,11 @@ func validChildLaunch(c ChildLaunchContract) error {
 	if err := checkDigest("role digest", c.RoleDigest); err != nil {
 		return bad("role digest")
 	}
+	if c.RouteDigest != "" {
+		if err := checkDigest("route digest", c.RouteDigest); err != nil {
+			return bad("route digest")
+		}
+	}
 	finite := func(v float64) bool { return v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v) }
 	if !finite(c.Budget.CostWarningUSD) || !finite(c.Budget.CostLimitUSD) || c.Budget.MaxToolCalls < 0 ||
 		c.Budget.MaxModelRequests < 0 || c.Budget.TokenBudget < 0 {
@@ -144,6 +150,9 @@ func saveChildLaunch(ctx context.Context, q querier, id string, r Relation) erro
 	c := *r.Launch
 	if err := validChildLaunch(c); err != nil {
 		return err
+	}
+	if c.RouteDigest == "" {
+		return fmt.Errorf("%w: a new contract records its model route", ErrChildLaunchContract)
 	}
 	sameRef := (c.SpawnRef == nil && r.SpawnRef == nil) || (c.SpawnRef != nil && r.SpawnRef != nil && *c.SpawnRef == *r.SpawnRef)
 	if c.ChildID != id || r.ChildSessionID != id || c.ParentID != r.ParentSessionID || c.Kind != r.Kind || !sameRef {

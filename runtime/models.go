@@ -72,6 +72,11 @@ type modelPlan struct {
 	// failover is the agent's own list, else the configured failover; it follows the session model.
 	failover []config.ModelRef
 	models   map[config.ModelRef]agent.Model
+	// candidates are the distinct models a Run may send, primary first then fallbacks in send order.
+	candidates []config.ResolvedModel
+	// childEligible is whether the agent may run a child of the grant's launch kind, checked against the configuration
+	// this plan was resolved from.
+	childEligible bool
 	// effort is the default of every candidate effortFor does not name: the agent's effort, else
 	// effort.default. effortFor holds the list entries with their own effort.
 	effort    config.Effort
@@ -102,20 +107,11 @@ type autoPlan struct {
 	judge   config.ResolvedModel
 }
 
-// planModels resolves the session's agent, its model and candidate list, and builds the required
-// clients (design §4.4, D7, ADR-0009). Every failure leaves the database untouched. The configuration
-// is read from the Engine workspace, never from a session worktree.
-//
-// A list reference outside the catalog fails the Start, and so does one whose API key variable is
-// unset: a configuration that would only break during the first outage is refused up front. A list
-// model without tool calling is kept for the decision log but gets no client.
-func (e *Engine) planModels(req startRequest) (*modelPlan, error) {
+// resolveModelPlan describes the candidates and grants from one configuration snapshot.
+// It does not construct clients or resolve credentials; bindClients runs after launch verification.
+func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) {
 	if !agent.ValidEffortRequest(req.effort) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidEffort, req.effort)
-	}
-	cfg, err := config.Load(e.workspace)
-	if err != nil {
-		return nil, err
 	}
 	eff := cfg.Effective()
 	if !agent.ValidEffortRequest(eff.EffortDefault) {
@@ -185,6 +181,8 @@ func (e *Engine) planModels(req startRequest) (*modelPlan, error) {
 		trusted:     eff.Trusted,
 		globalDir:   eff.GlobalDir,
 		agentSource: def.Source,
+		childEligible: (req.grant.Policy == config.PolicyReadOnly && def.SpawnEligible()) ||
+			(req.grant.Policy == config.PolicyWorkspace && def.TaskEligible()),
 	}
 	if def.Effort != "" {
 		plan.effort = def.Effort
@@ -218,14 +216,27 @@ func (e *Engine) planModels(req startRequest) (*modelPlan, error) {
 			ToolCalling: m.ToolCalling, Efforts: m.Efforts, Price: m.Cost,
 			ProviderPkg: m.Package, Presentation: pres,
 		}
-		if m.ToolCalling {
-			if built.Client, err = e.providerFactory(m); err != nil {
-				return nil, fmt.Errorf("model %s: %w", candidate, err)
-			}
-		}
+		plan.candidates = append(plan.candidates, m)
 		plan.models[candidate] = built
 	}
 	return plan, nil
+}
+
+// bindClients builds the provider client of every tool-calling candidate. It runs once the Run is admitted.
+func (p *modelPlan) bindClients(factory ProviderFactory) error {
+	for _, m := range p.candidates {
+		if !m.ToolCalling {
+			continue
+		}
+		v := p.models[m.Ref]
+		client, err := factory(m)
+		if err != nil {
+			return fmt.Errorf("model %s: %w", m.Ref, err)
+		}
+		v.Client = client
+		p.models[m.Ref] = v
+	}
+	return nil
 }
 
 // needsAuto reports whether any candidate of the run would request "auto": the override, or with no

@@ -24,7 +24,7 @@ func TestChildLaunchContractRoundTripAndImmutable(t *testing.T) {
 	first := protocol.Message{Role: "user", Content: "private objective"}
 	contract := ChildLaunchContract{
 		Version: 1, ChildID: "c-1", ParentID: "p", Kind: "subagent", Agent: "explore", Model: "test/b62",
-		RoleDigest: "sha256:8888888888888888888888888888888888888888888888888888888888888888", Policy: "read-only",
+		RoleDigest: "sha256:8888888888888888888888888888888888888888888888888888888888888888", RouteDigest: "sha256:7777777777777777777777777777777777777777777777777777777777777777", Policy: "read-only",
 		Tools: []string{"read_file"}, Deny: []string{"bash"}, NoDelegation: true, NoMCP: true,
 		Budget: config.Budget{MaxModelRequests: 1}, Effort: "medium", AutoCeiling: "high", Cache: "on",
 		Workspace: LaunchBinding{Kind: "local", Path: filepath.Join(t.TempDir(), "work")},
@@ -85,7 +85,7 @@ func TestChildLaunchContractFailureRollsBackClaim(t *testing.T) {
 	}
 	ref := SpawnRef{ParentRunID: "run-1", ParentEpoch: 1, ToolCallID: "spawn-1", ExecutionID: "ex-1"}
 	contract := ChildLaunchContract{Version: 1, ChildID: "c-x", ParentID: "p", Kind: "subagent", Agent: "explore", Model: "test/b62",
-		RoleDigest: "sha256:8888888888888888888888888888888888888888888888888888888888888888", Policy: "read-only",
+		RoleDigest: "sha256:8888888888888888888888888888888888888888888888888888888888888888", RouteDigest: "sha256:7777777777777777777777777777777777777777777777777777777777777777", Policy: "read-only",
 		NoDelegation: true, NoMCP: true, SpawnRef: &ref, Tools: []string{}, AutoCeiling: "high", Workspace: LaunchBinding{Kind: "local", Path: filepath.Join(t.TempDir(), "work")}}
 	err = store.CreateChildWithMessage(ctx, Session{ID: "c-x", Goal: "g", Status: "created"}, protocol.Message{Role: "user", Content: "t"},
 		Relation{ParentSessionID: "p", ChildSessionID: "c-x", Kind: "subagent", SpawnRef: &ref, SpawnDigest: testSpawnDigest, Launch: &contract})
