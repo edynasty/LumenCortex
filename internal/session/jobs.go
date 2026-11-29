@@ -97,6 +97,8 @@ type JobFilter struct {
 	Source    string
 	States    []string
 	Limit     int
+	// AllActive is for lifecycle cleanup, never the paginated job-list API.
+	AllActive bool
 }
 
 // JobChange is the field set of one transition. State is always written; every other field is written
@@ -104,16 +106,17 @@ type JobFilter struct {
 // the state the row already has updates fields without moving it: the UPDATE is guarded by that state
 // either way.
 type JobChange struct {
-	State           string
-	ExitCode        *int
-	Error           *string
-	PID             *int
-	StdoutBytes     *int64
-	StderrBytes     *int64
-	OutputTruncated *bool
-	CancelRequested *bool
-	StartedAt       *time.Time
-	FinishedAt      *time.Time
+	ExpectedRunnerID string
+	State            string
+	ExitCode         *int
+	Error            *string
+	PID              *int
+	StdoutBytes      *int64
+	StderrBytes      *int64
+	OutputTruncated  *bool
+	CancelRequested  *bool
+	StartedAt        *time.Time
+	FinishedAt       *time.Time
 }
 
 // jobColumns is the read projection of a row, in the order scanJob consumes it. Nullable columns are
@@ -274,8 +277,23 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]Job, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	query += ` ORDER BY created_at DESC, job_id DESC LIMIT ?`
-	args = append(args, limit)
+	query += ` ORDER BY created_at DESC, job_id DESC`
+	if filter.AllActive {
+		if filter.SessionID == "" && filter.RunID == "" && filter.RunnerID == "" {
+			return nil, errors.New("unscoped job cleanup")
+		}
+		if len(filter.States) == 0 {
+			return nil, errors.New("missing active job states")
+		}
+		for _, state := range filter.States {
+			if state != JobQueued && state != JobRunning {
+				return nil, errors.New("cleanup selection includes inactive jobs")
+			}
+		}
+	} else {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -351,8 +369,12 @@ func (s *Store) UpdateJob(ctx context.Context, id, from string, change JobChange
 		add("finished_at", jobTime(*change.FinishedAt))
 	}
 	args = append(args, id, from)
-	result, err := s.db.ExecContext(ctx,
-		`UPDATE jobs SET `+strings.Join(sets, ", ")+` WHERE job_id = ? AND state = ?`, args...)
+	where := ` WHERE job_id = ? AND state = ?`
+	if change.ExpectedRunnerID != "" {
+		where += ` AND runner_id = ?`
+		args = append(args, change.ExpectedRunnerID)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET `+strings.Join(sets, ", ")+where, args...)
 	if err != nil {
 		return false, err
 	}
@@ -448,4 +470,18 @@ func jobStrings(values []string) []any {
 		out[i] = value
 	}
 	return out
+}
+
+// RequestJobCancel records a cancel request on a running job, for the worker that owns it to act on. The
+// first request's reason stays; a repeated request still reports success while the job is running.
+func (s *Store) RequestJobCancel(ctx context.Context, id, reason string) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE jobs SET cancel_requested = 1, error = CASE WHEN cancel_requested = 0 THEN ? ELSE error END
+		 WHERE job_id = ? AND state = ?`,
+		reason, id, JobRunning)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
 }

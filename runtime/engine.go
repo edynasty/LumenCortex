@@ -108,6 +108,8 @@ type Options struct {
 }
 
 type Engine struct {
+	closeOnce    sync.Once
+	closeErr     error
 	workspace    string
 	repoDir      string
 	state        StateInfo
@@ -529,6 +531,11 @@ func (e *Engine) reconcileRunning(ctx context.Context) error {
 }
 
 func (e *Engine) Close() error {
+	e.closeOnce.Do(func() { e.closeErr = e.close() })
+	return e.closeErr
+}
+
+func (e *Engine) close() error {
 	var closeErr error
 	// The scheduler goes first: it starts jobs and runs, which the managers below own.
 	if e.schedules != nil {
@@ -558,10 +565,10 @@ func (e *Engine) Close() error {
 	e.lspManagers = make(map[string]*lsp.Manager)
 	e.lspMu.Unlock()
 	for _, manager := range managers {
-		_ = manager.Close()
+		closeErr = errors.Join(closeErr, manager.Close())
 	}
 	if e.mcpRegistry != nil {
-		_ = e.mcpRegistry.Close()
+		closeErr = errors.Join(closeErr, e.mcpRegistry.Close())
 	}
 	// The job manager goes before the store: Close cancels the jobs this Engine runs and records their
 	// state while the database is still open.

@@ -149,6 +149,19 @@ stateDiagram-v2
   both move a job. If a cancel reads `queued` but loses its transition to a worker's claim, it
   re-reads the row and cancels the running job through the normal stop-and-wait path; single-job,
   run-end and session-deletion cancellation do not silently drop that race.
+- Running cancellation records `cancel_requested`, preserving the first reason. Only the owner stops its
+  live managed handle and reaps it. A peer never signals a stored PID. If the owner does not respond,
+  the peer reports a bounded error; an old binary may not observe the request at all.
+- Start admission is the owner's read of the running, still-owned row under a per-job launch lock.
+  Already-effective cancellation bars launch. The owner holds the lock through starting and publishing
+  the handle; cancellation after admission is a stop request for that owner. SQLite and OS process
+  creation are **not** one atomic operation.
+- Owner PID and terminal updates compare both running state and runner identity. A deleted, terminal,
+  superseded or unreadable row stops the old live handle; a failed store operation is not cleanup
+  confirmation. Unknown outcomes remain unknown. Waiters observe external writes as well as local wakes.
+- Batch cancellation requests every eligible sibling, waits under a shared deadline and counts confirmed
+  cancellations, not requests. Engine close drains local admissions and workers before closing storage,
+  and reports persistence failures and remaining owner rows instead of claiming quiescence.
 - `runner_id`/`runner_pid` name the owning manager. At open, a manager cancels the queued jobs of runners whose
   process is gone (`owner_exited_before_start`, never run) and marks their running jobs `outcome_unknown`; such a job is never re-run automatically. Unix jobs run under the shell crash guard, so their process group ends with its owner. The stored `pid` of a Unix job is that group's id, not the shell's pid. Jobs recorded before this change have no guard: their groups are not checked, not signalled from the stored pid, and need manual inspection (E6 remains open).
 - Workers: `execution.maxConcurrentJobs` (default 2). Queue: `execution.maxQueuedJobs` (default 32); a

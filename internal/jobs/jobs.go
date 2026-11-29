@@ -23,6 +23,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
 // Job is one row of the jobs table; the manager's API speaks it directly.
@@ -69,6 +70,7 @@ type Store interface {
 	ActiveJobsForRun(ctx context.Context, runID string) ([]session.Job, error)
 	JobRunners(ctx context.Context) ([]session.JobRunner, error)
 	CancelOrphanedQueuedJobs(ctx context.Context, runnerID string, at time.Time) (int64, error)
+	RequestJobCancel(ctx context.Context, id, reason string) (bool, error)
 	DeleteFinishedJobsBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 }
 
@@ -118,14 +120,19 @@ type Manager struct {
 	closed  bool
 	started bool
 	active  map[string]*runningJob
-	// pending holds a stop asked for a job a worker claimed but has not registered yet: the worker
-	// reads it before it starts the command, so a cancel in that window still kills the command.
-	pending     map[string]*stopReason
-	watchers    map[uint64]*watcher
-	nextWatcher uint64
-	queue       chan struct{}
-	stop        chan struct{}
-	wg          sync.WaitGroup
+	// beforeAdmission is an instance-only seam for deterministic tests: it runs after a job is registered and
+	// before its start admission. Nil in production.
+	beforeAdmission func(jobID string)
+	start           func(string, string, io.Writer, io.Writer) (*execCommand, error)
+	watchers        map[uint64]*watcher
+	nextWatcher     uint64
+	queue           chan struct{}
+	stop            chan struct{}
+	wg              sync.WaitGroup
+	admissions      sync.WaitGroup
+	closeOnce       sync.Once
+	closeErr        error
+	cleanupErr      error
 }
 
 type watcher struct {
@@ -141,14 +148,17 @@ type stopReason struct {
 }
 
 type runningJob struct {
+	settled   chan struct{}
 	jobID     string
 	output    *jobOutput
 	cmd       *execCommand
-	pid       int
 	stop      *stopReason
 	timeout   *time.Timer
 	killTimer *time.Timer
 	done      bool
+	// startMu serialises the start of the command with terminate: a stop waits until the handle is
+	// published, so it is either seen before the start or stops the started command.
+	startMu sync.Mutex
 }
 
 // New returns a manager that has not started any work yet: call Start to recover the queue and open
@@ -187,10 +197,10 @@ func New(opts Options) (*Manager, error) {
 		logger:    logger,
 		notify:    notify,
 		now:       now,
+		start:     startCommand,
 		runnerID:  runnerID,
 		runnerPID: os.Getpid(),
 		active:    map[string]*runningJob{},
-		pending:   map[string]*stopReason{},
 		watchers:  map[uint64]*watcher{},
 		stop:      make(chan struct{}),
 	}, nil
@@ -217,6 +227,8 @@ func (m *Manager) Start(ctx context.Context) error {
 		return nil
 	}
 	m.started = true
+	m.admissions.Add(1)
+	defer m.admissions.Done()
 	workers := m.limits().MaxConcurrentJobs
 	if workers < 1 {
 		workers = 1
@@ -264,7 +276,7 @@ func (m *Manager) recover(ctx context.Context) error {
 		for _, job := range running {
 			reason := "the process that ran this job exited before recording how it ended"
 			moved, err := m.store.UpdateJob(ctx, job.ID, session.JobRunning, session.JobChange{
-				State: session.JobOutcomeUnknown, Error: &reason, FinishedAt: &now,
+				State: session.JobOutcomeUnknown, Error: &reason, FinishedAt: &now, ExpectedRunnerID: runner.ID,
 			})
 			if err != nil {
 				return err
@@ -288,12 +300,6 @@ func (m *Manager) Submit(ctx context.Context, spec Spec) (Job, error) {
 		return Job{}, err
 	}
 	limits := m.limits()
-	m.mu.Lock()
-	closed := m.closed
-	m.mu.Unlock()
-	if closed {
-		return Job{}, ErrClosed
-	}
 	source := spec.Source
 	if source == "" {
 		source = session.JobSourceHost
@@ -318,7 +324,16 @@ func (m *Manager) Submit(ctx context.Context, spec Spec) (Job, error) {
 		RunnerPID:  m.runnerPID,
 		CreatedAt:  m.now(),
 	}
-	if err := m.store.InsertJob(ctx, job, limits.MaxQueuedJobs, MaxActivePerRun); err != nil {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return Job{}, ErrClosed
+	}
+	m.admissions.Add(1)
+	m.mu.Unlock()
+	defer m.admissions.Done()
+	err = m.store.InsertJob(ctx, job, limits.MaxQueuedJobs, MaxActivePerRun)
+	if err != nil {
 		return Job{}, err
 	}
 	m.emit(id)
@@ -401,7 +416,7 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 		return Job{}, err
 	}
 	if session.JobTerminal(job.State) {
-		return job, nil
+		return job, m.waitLocalCleanup(ctx, job, time.Now().Add(10*time.Second))
 	}
 	if job.State == session.JobQueued {
 		now := m.now()
@@ -419,16 +434,57 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 		// A worker may have claimed the queued row after our read. Cancel its running
 		// state instead of treating the lost compare-and-set as a completed cancel.
 		job, err = m.store.GetJob(ctx, id)
-		if err != nil || session.JobTerminal(job.State) {
-			return job, err
+		if err != nil {
+			return Job{}, err
+		}
+		if session.JobTerminal(job.State) {
+			return job, m.waitLocalCleanup(ctx, job, time.Now().Add(10*time.Second))
 		}
 	}
-	if !m.cancelRunning(ctx, job, stopReason{kind: stopCancel, message: "cancelled"}) {
-		return m.store.GetJob(ctx, id)
+	_, err = m.cancelRunning(ctx, job, stopReason{kind: stopCancel, message: "cancelled"})
+	if err != nil {
+		return Job{}, err
 	}
-	// The worker that owns a running job records its final state; wait for it to land.
-	_, _, _ = m.Wait(ctx, []string{id}, 10*time.Second)
-	return m.store.GetJob(ctx, id)
+	// The worker that owns a running job records its final state; wait for it to land. A job whose owner
+	// does not act within the bound is reported as such, not as cancelled.
+	return m.waitStopped(ctx, id, time.Now().Add(10*time.Second))
+}
+
+// waitStopped waits until the job is terminal or deadline passes. A deadline that passes first is an error
+// wrapping context.DeadlineExceeded: the owner did not act on the request in time.
+func (m *Manager) waitStopped(ctx context.Context, id string, deadline time.Time) (Job, error) {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return Job{}, fmt.Errorf("job %s has not stopped: %w", id, context.DeadlineExceeded)
+	}
+	job, ended, err := m.Wait(ctx, []string{id}, remaining)
+	if err != nil {
+		return Job{}, err
+	}
+	if !ended {
+		return Job{}, fmt.Errorf("job %s has not stopped: %w", id, context.DeadlineExceeded)
+	}
+	return job, m.waitLocalCleanup(ctx, job, deadline)
+}
+
+// A legacy peer can write a terminal state while our process is still alive.
+// A normal Wait reports durable state; local cleanup callers also join the worker.
+func (m *Manager) waitLocalCleanup(ctx context.Context, job Job, deadline time.Time) error {
+	m.mu.Lock()
+	rj := m.active[job.ID]
+	m.mu.Unlock()
+	if rj != nil {
+		t := time.NewTimer(time.Until(deadline))
+		defer t.Stop()
+		select {
+		case <-rj.settled:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return fmt.Errorf("job %s still cleaning up: %w", job.ID, context.DeadlineExceeded)
+		}
+	}
+	return nil
 }
 
 // CancelRun cancels every queued and running job of a run, with reason recorded on the cancelled jobs,
@@ -451,7 +507,7 @@ func (m *Manager) CancelSession(ctx context.Context, sessionID string) (int, err
 		return 0, nil
 	}
 	active, err := m.store.ListJobs(ctx, session.JobFilter{
-		SessionID: sessionID, States: session.JobActiveStates, Limit: 500,
+		SessionID: sessionID, States: session.JobActiveStates, AllActive: true,
 	})
 	if err != nil {
 		return 0, err
@@ -461,7 +517,12 @@ func (m *Manager) CancelSession(ctx context.Context, sessionID string) (int, err
 
 func (m *Manager) cancelJobs(ctx context.Context, active []Job, reason string) (int, error) {
 	moved := 0
-	var stopping []string
+	var errs []error
+	type stopWait struct {
+		id        string
+		requested bool
+	}
+	var stopping []stopWait
 	for _, job := range active {
 		if session.JobTerminal(job.State) {
 			continue
@@ -472,47 +533,67 @@ func (m *Manager) cancelJobs(ctx context.Context, active []Job, reason string) (
 				State: session.JobCancelled, Error: &reason, FinishedAt: &now,
 			})
 			if err != nil {
-				return moved, err
+				errs = append(errs, fmt.Errorf("job %s: %w", job.ID, err))
+				continue
 			}
 			if ok {
 				moved++
 				m.emit(job.ID)
 				continue
 			}
-			// Claim won the queued-state CAS; the run/session still owns this job,
-			// so include it in running cancellation and the terminal-state wait.
-			job, err = m.store.GetJob(ctx, job.ID)
+			fresh, err := m.store.GetJob(ctx, job.ID)
 			if err != nil {
-				return moved, err
+				errs = append(errs, fmt.Errorf("job %s: %w", job.ID, err))
+				continue
 			}
-			if session.JobTerminal(job.State) {
+			job = fresh
+		}
+		requested, err := m.cancelRunning(ctx, job, stopReason{kind: stopCancel, message: reason})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("job %s: %w", job.ID, err))
+			if !requested {
 				continue
 			}
 		}
-		if m.cancelRunning(ctx, job, stopReason{kind: stopCancel, message: reason}) {
-			moved++
-			stopping = append(stopping, job.ID)
-		}
+		// Every attempted job is waited for, requested or not, so its outcome is inspected.
+		stopping = append(stopping, stopWait{id: job.ID, requested: requested})
 	}
-	// The workers that own the running jobs record their terminal state; wait for every one of them,
-	// under one shared bound, so a caller that cancelled a run's jobs sees them cancelled when it
-	// returns. Wait ends at the first terminal job of its list, so each job is waited for on its own.
+	// Each job is waited for concurrently under one shared bound; one job's failure or timeout cannot skip
+	// the others. A job counts as moved only when it is confirmed cancelled after this request.
+	type result struct {
+		n   int
+		err error
+	}
+	results := make(chan result, len(stopping))
 	deadline := time.Now().Add(10 * time.Second)
-	for _, id := range stopping {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			break
-		}
-		if _, _, err := m.Wait(ctx, []string{id}, remaining); err != nil {
-			break
+	for _, w := range stopping {
+		go func(w stopWait) {
+			row, err := m.waitStopped(ctx, w.id, deadline)
+			switch {
+			case err != nil:
+				results <- result{err: fmt.Errorf("job %s: %w", w.id, err)}
+			case row.State == session.JobOutcomeUnknown || row.State == session.JobFailed || row.State == session.JobTimedOut:
+				results <- result{err: fmt.Errorf("job %s %s: %s", w.id, row.State, row.Error)}
+			case row.State == session.JobCancelled && w.requested:
+				results <- result{n: 1}
+			default:
+				results <- result{}
+			}
+		}(w)
+	}
+	for range stopping {
+		r := <-results
+		moved += r.n
+		if r.err != nil {
+			errs = append(errs, r.err)
 		}
 	}
-	return moved, nil
+	return moved, errors.Join(errs...)
 }
 
 // Wait blocks until one of the named jobs is terminal, the timeout passes or ctx ends. It reports the
 // job that ended and whether one did; a timeout is not an error. Jobs this manager runs wake it through
-// their own committed transitions; a job of another process is re-read once a second. An empty id list
+// their own committed transitions; all rows are also polled for external transitions. An empty id list
 // waits for nothing.
 func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration) (Job, bool, error) {
 	if len(ids) == 0 {
@@ -526,10 +607,11 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 		defer timer.Stop()
 		deadline = timer.C
 	}
-	poll := time.NewTimer(time.Second)
-	defer poll.Stop()
+	// Every watched job is re-read on a ticker: a terminal row written by another writer is observed even
+	// when no local transition wakes this waiter.
+	ticker := time.NewTicker(cancelPollInterval)
+	defer ticker.Stop()
 	for {
-		foreign := false
 		for _, id := range ids {
 			job, err := m.store.GetJob(ctx, id)
 			if err != nil {
@@ -538,14 +620,6 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 			if session.JobTerminal(job.State) {
 				return job, true, nil
 			}
-			if job.RunnerID != m.runnerID {
-				foreign = true
-			}
-		}
-		var pollC <-chan time.Time
-		if foreign {
-			poll.Reset(time.Second)
-			pollC = poll.C
 		}
 		select {
 		case <-ctx.Done():
@@ -555,7 +629,7 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 		case <-deadline:
 			return Job{}, false, nil
 		case <-w.ch:
-		case <-pollC:
+		case <-ticker.C:
 		}
 	}
 }
@@ -637,11 +711,12 @@ func (m *Manager) OutputDirs(ctx context.Context, sessionIDs []string) ([]string
 // (which would otherwise wait for a process that is going away), waits for its workers and its sweep
 // goroutine, and leaves no child process behind.
 func (m *Manager) Close() error {
+	m.closeOnce.Do(func() { m.closeErr = m.close() })
+	return m.closeErr
+}
+
+func (m *Manager) close() error {
 	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil
-	}
 	m.closed = true
 	active := make([]*runningJob, 0, len(m.active))
 	for _, rj := range m.active {
@@ -649,36 +724,46 @@ func (m *Manager) Close() error {
 	}
 	m.mu.Unlock()
 	close(m.stop)
+	m.admissions.Wait()
 	for _, rj := range active {
 		m.terminate(rj, stopReason{kind: stopClosed, message: "engine closed"})
 	}
+	var closeErr error
 	if err := m.cancelQueued(context.Background(), "engine closed"); err != nil {
-		m.logger.Warn("cancel queued jobs on close", "error", err)
+		closeErr = fmt.Errorf("cancel queued jobs on close: %w", err)
 	}
 	m.wg.Wait()
-	return nil
+	activeRows, err := m.store.ListJobs(context.Background(), session.JobFilter{
+		RunnerID: m.runnerID, States: session.JobActiveStates, AllActive: true,
+	})
+	for _, row := range activeRows {
+		err = errors.Join(err, fmt.Errorf("job %s still %s after close", row.ID, row.State))
+	}
+	return errors.Join(closeErr, m.cleanupErr, err)
 }
 
 func (m *Manager) cancelQueued(ctx context.Context, reason string) error {
 	queued, err := m.store.ListJobs(ctx, session.JobFilter{
-		RunnerID: m.runnerID, States: []string{session.JobQueued}, Limit: 500,
+		RunnerID: m.runnerID, States: []string{session.JobQueued}, AllActive: true,
 	})
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, job := range queued {
 		now := m.now()
 		moved, err := m.store.UpdateJob(ctx, job.ID, session.JobQueued, session.JobChange{
-			State: session.JobCancelled, Error: &reason, FinishedAt: &now,
+			State: session.JobCancelled, Error: &reason, FinishedAt: &now, ExpectedRunnerID: m.runnerID,
 		})
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("cancel queued job %s: %w", job.ID, err))
+			continue
 		}
 		if moved {
 			m.emit(job.ID)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (m *Manager) retentionLoop() {
@@ -733,7 +818,7 @@ func (m *Manager) claim() (Job, bool) {
 		}
 		now := m.now()
 		moved, err := m.store.UpdateJob(context.Background(), job.ID, session.JobQueued, session.JobChange{
-			State: session.JobRunning, StartedAt: &now,
+			State: session.JobRunning, StartedAt: &now, ExpectedRunnerID: m.runnerID,
 		})
 		if err != nil {
 			m.logger.Warn("claim job", "job_id", job.ID, "error", err)
@@ -750,6 +835,52 @@ func (m *Manager) claim() (Job, bool) {
 	return Job{}, false
 }
 
+// cancelPollInterval bounds how long a request recorded on a running row waits before its owner's worker
+// acts on it.
+const cancelPollInterval = 250 * time.Millisecond
+
+// waitCommand waits for the command to exit. While it runs, the worker reads the job's row every
+// cancelPollInterval and stops the command once a request is recorded there. The single goroutine that
+// calls cmd.Wait is joined before waitCommand returns, so no background work outlives the call.
+func (m *Manager) waitCommand(ctx context.Context, id string, rj *runningJob, cmd *execCommand) (error, error) {
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	ticker := time.NewTicker(cancelPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-waited:
+			return err, nil
+		case <-ticker.C:
+			row, err := m.store.GetJob(ctx, id)
+			if err != nil || row.State != session.JobRunning || row.RunnerID != m.runnerID {
+				// Loss of authority is a reason to stop our handle, not proof of cleanup.
+				// finish's owner CAS protects an externally changed or deleted record.
+				m.terminate(rj, stopReason{kind: stopCancel, message: "job no longer owned"})
+				if err == nil && row.State == session.JobOutcomeUnknown {
+					err = fmt.Errorf("external outcome unknown: %s", row.Error)
+				}
+				if errors.Is(err, session.ErrNotFound) {
+					err = nil
+				}
+				return <-waited, err
+			}
+			if row.CancelRequested {
+				m.terminate(rj, stopReason{kind: stopCancel, message: cancelMessage(row.Error)})
+				return <-waited, nil
+			}
+		}
+	}
+}
+
+// cancelMessage is the reason a recorded request carries, or the generic one when it carries none.
+func cancelMessage(reason string) string {
+	if reason == "" {
+		return "cancelled"
+	}
+	return reason
+}
+
 // testHookAfterClaim, when set, runs between a claim and the start of the command. A test uses it to
 // cancel in that window.
 var testHookAfterClaim func()
@@ -757,6 +888,7 @@ var testHookAfterClaim func()
 // execute runs one claimed job: the command in its own process group, its output to the job's files,
 // and one terminal transition when it ends.
 func (m *Manager) execute(ctx context.Context, job Job) {
+	defer m.wake(job)
 	if hook := testHookAfterClaim; hook != nil {
 		hook()
 	}
@@ -765,26 +897,24 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 		m.finish(job, nil, session.JobFailed, intPtr(-1), "job output: "+err.Error())
 		return
 	}
-	rj := &runningJob{jobID: job.ID, output: out}
+	rj := &runningJob{jobID: job.ID, output: out, settled: make(chan struct{})}
 	m.mu.Lock()
 	if m.closed {
-		delete(m.pending, job.ID)
 		m.mu.Unlock()
 		_ = out.Close()
 		m.finish(job, nil, session.JobCancelled, intPtr(-1), "engine closed")
 		return
 	}
-	if pending := m.pending[job.ID]; pending != nil {
-		delete(m.pending, job.ID)
-		rj.stop = pending
-	}
 	m.active[job.ID] = rj
 	m.mu.Unlock()
+	if m.beforeAdmission != nil {
+		m.beforeAdmission(job.ID)
+	}
 	defer func() {
 		m.mu.Lock()
 		rj.done = true
 		delete(m.active, job.ID)
-		delete(m.pending, job.ID)
+		close(rj.settled)
 		timeout, killTimer := rj.timeout, rj.killTimer
 		m.mu.Unlock()
 		if timeout != nil {
@@ -794,43 +924,85 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 			killTimer.Stop()
 		}
 	}()
-
-	cmd, err := startCommand(job.Workspace, job.Command, out.stdout, out.stderr)
+	// Start admission: startMu serialises the start with terminate. The row is read once: a cancel request
+	// already on it, a local stop, or Close stops the command before it starts. This is a read then start
+	// decision, not an atomic transaction over the OS start; a request recorded after the read is caught by
+	// waitCommand while the command runs.
+	rj.startMu.Lock()
+	current, err := m.store.GetJob(ctx, job.ID)
 	if err != nil {
+		rj.startMu.Unlock()
+		_ = out.Close()
+		m.finish(job, nil, session.JobFailed, intPtr(-1), "read job before start: "+err.Error())
+		return
+	}
+	if current.State != session.JobRunning || current.RunnerID != m.runnerID {
+		// Terminal, stale or superseded: this worker does not start it, and does not change its outcome.
+		rj.startMu.Unlock()
+		_ = out.Close()
+		if current.State == session.JobOutcomeUnknown {
+			m.recordCleanupError(job.ID, fmt.Errorf("external outcome unknown: %s", current.Error))
+		}
+		return
+	}
+	m.mu.Lock()
+	if rj.stop == nil && current.CancelRequested {
+		rj.stop = &stopReason{kind: stopCancel, message: cancelMessage(current.Error)}
+	}
+	if rj.stop == nil && m.closed {
+		rj.stop = &stopReason{kind: stopClosed, message: "engine closed"}
+	}
+	preStop := rj.stop
+	m.mu.Unlock()
+	if preStop != nil {
+		rj.startMu.Unlock()
+		_ = out.Close()
+		m.finish(job, nil, session.JobCancelled, intPtr(-1), preStop.message)
+		return
+	}
+	cmd, err := m.start(job.Workspace, job.Command, out.stdout, out.stderr)
+	if err != nil {
+		rj.startMu.Unlock()
 		_ = out.Close()
 		m.finish(job, nil, session.JobFailed, intPtr(-1), "start: "+err.Error())
 		return
 	}
 	pid := cmd.Pid()
 	m.mu.Lock()
-	rj.cmd, rj.pid = cmd, pid
-	stop := rj.stop
-	if stop == nil && job.Timeout > 0 {
+	rj.cmd = cmd
+	if job.Timeout > 0 {
 		rj.timeout = time.AfterFunc(job.Timeout, func() {
 			m.terminate(rj, stopReason{kind: stopTimed, message: timedOutMessage(job.Timeout)})
 		})
 	}
 	m.mu.Unlock()
-	if stop != nil {
-		// Asked to stop between the claim and the start: kill it now.
-		signalGroup(cmd, pid, sigKill)
+	rj.startMu.Unlock()
+	moved, persistErr := m.store.UpdateJob(ctx, job.ID, session.JobRunning, session.JobChange{
+		State: session.JobRunning, PID: &pid, ExpectedRunnerID: m.runnerID,
+	})
+	var waitErr, monitorErr error
+	if persistErr != nil || !moved {
+		m.terminate(rj, stopReason{kind: stopCancel, message: "could not register owned process"})
+		waitErr = cmd.Wait()
+		monitorErr = persistErr
+	} else {
+		waitErr, monitorErr = m.waitCommand(ctx, job.ID, rj, cmd)
 	}
-	if _, err := m.store.UpdateJob(ctx, job.ID, session.JobRunning, session.JobChange{
-		State: session.JobRunning, PID: &pid,
-	}); err != nil {
-		m.logger.Warn("record job pid", "job_id", job.ID, "error", err)
-	}
-
-	waitErr := cmd.Wait()
 	_ = out.Close()
 	m.mu.Lock()
-	stop = rj.stop
+	rj.done = true
+	stop := rj.stop
 	m.mu.Unlock()
+	if errors.Is(waitErr, shell.ErrCleanup) {
+		monitorErr = errors.Join(monitorErr, waitErr)
+	}
 	if stop != nil {
-		if err := waitStoppedGroup(pid); err != nil {
-			m.finish(job, out, session.JobFailed, intPtr(-1), err.Error())
-			return
-		}
+		monitorErr = errors.Join(monitorErr, waitStoppedGroup(pid))
+	}
+	if monitorErr != nil {
+		m.recordCleanupError(job.ID, monitorErr)
+		m.finish(job, out, session.JobOutcomeUnknown, intPtr(-1), monitorErr.Error())
+		return
 	}
 
 	exitCode := -1
@@ -856,8 +1028,9 @@ func timedOutMessage(timeout time.Duration) string {
 // finish commits a job's terminal state with its output totals. A job another writer already moved
 // stays where that writer put it.
 func (m *Manager) finish(job Job, out *jobOutput, state string, exitCode *int, errText string) {
+	defer m.wake(job)
 	now := m.now()
-	change := session.JobChange{State: state, ExitCode: exitCode, Error: &errText, FinishedAt: &now}
+	change := session.JobChange{State: state, ExitCode: exitCode, Error: &errText, FinishedAt: &now, ExpectedRunnerID: m.runnerID}
 	if out != nil {
 		stdoutTotal, stderrTotal, truncated := out.Totals()
 		change.StdoutBytes = &stdoutTotal
@@ -866,81 +1039,91 @@ func (m *Manager) finish(job Job, out *jobOutput, state string, exitCode *int, e
 	}
 	moved, err := m.store.UpdateJob(context.Background(), job.ID, session.JobRunning, change)
 	if err != nil {
-		m.logger.Error("finish job", "job_id", job.ID, "error", err)
+		m.recordCleanupError(job.ID, fmt.Errorf("persist terminal %s: %w", state, err))
 		return
 	}
 	if !moved {
-		m.logger.Warn("job was already moved by another writer", "job_id", job.ID)
+		row, readErr := m.store.GetJob(context.Background(), job.ID)
+		if readErr != nil && !errors.Is(readErr, session.ErrNotFound) {
+			m.recordCleanupError(job.ID, fmt.Errorf("read after lost terminal transition: %w", readErr))
+		} else if row.State == session.JobOutcomeUnknown {
+			m.recordCleanupError(job.ID, fmt.Errorf("external outcome unknown: %s", row.Error))
+		}
 		return
 	}
 	m.emit(job.ID)
 }
 
-// cancelRunning stops a running job; it reports whether this caller moved it. A job this manager runs
-// is killed here and its worker records the state. A job another live process runs has its recorded
-// process group killed and its row moved here; a job whose owner is gone is left for recovery.
-func (m *Manager) cancelRunning(ctx context.Context, job Job, stop stopReason) bool {
+func (m *Manager) recordCleanupError(id string, err error) {
+	m.logger.Error("job cleanup unconfirmed", "job_id", id, "error", err)
+	m.mu.Lock()
+	m.cleanupErr = errors.Join(m.cleanupErr, fmt.Errorf("job %s: %w", id, err))
+	m.mu.Unlock()
+}
+
+// cancelRunning asks a running job to stop and reports whether the request was recorded. A job this manager
+// runs is stopped here through its live handle, and its worker records the state. A job another manager
+// owns gets a durable cancel request on its still-running row: the owner's worker reads it and acts, and no
+// process is signalled from a stored pid, because this manager cannot prove that pid still names the
+// owner's group. A row already terminal is not requested again.
+func (m *Manager) cancelRunning(ctx context.Context, job Job, stop stopReason) (bool, error) {
+	requested, err := m.store.RequestJobCancel(ctx, job.ID, stop.message)
+	if err != nil || !requested {
+		return requested, err
+	}
 	m.mu.Lock()
 	rj := m.active[job.ID]
-	if rj != nil {
-		m.mu.Unlock()
-		m.terminate(rj, stop)
-		return true
-	}
-	if job.RunnerID == m.runnerID {
-		// A worker claimed the job and has not registered it yet: it reads this before it starts the
-		// command, so the cancel still reaches the process group.
-		m.pending[job.ID] = &stop
-		m.mu.Unlock()
-		return true
-	}
 	m.mu.Unlock()
-	if !processAlive(job.RunnerPID) {
-		return false
+	if rj != nil {
+		row, err := m.store.GetJob(ctx, job.ID)
+		if err != nil {
+			return true, err
+		}
+		if row.RunnerID == m.runnerID && row.State == session.JobRunning {
+			stop.message = cancelMessage(row.Error)
+			// A start already admitted under startMu consumes the durable request
+			// after publishing its handle. Do not block cancellation's deadline on exec.
+			if rj.startMu.TryLock() {
+				m.stopLocked(rj, stop)
+				rj.startMu.Unlock()
+			}
+		}
 	}
-	if job.PID > 0 {
-		_ = signalGroup(nil, job.PID, sigKill)
-	}
-	now := m.now()
-	moved, err := m.store.UpdateJob(ctx, job.ID, session.JobRunning, session.JobChange{
-		State: session.JobCancelled, Error: &stop.message, FinishedAt: &now,
-	})
-	if err != nil {
-		m.logger.Warn("cancel running job", "job_id", job.ID, "error", err)
-		return false
-	}
-	if moved {
-		m.emit(job.ID)
-	}
-	return moved
+	return true, nil
 }
 
 // terminate asks a running job to stop. A timeout sends SIGTERM to the group, then SIGKILL after the
 // grace period; every other kind kills the group at once. Only the first stop reason counts.
 func (m *Manager) terminate(rj *runningJob, stop stopReason) {
+	rj.startMu.Lock()
+	defer rj.startMu.Unlock()
+	m.stopLocked(rj, stop)
+}
+
+func (m *Manager) stopLocked(rj *runningJob, stop stopReason) {
 	m.mu.Lock()
 	if rj.done || rj.stop != nil {
 		m.mu.Unlock()
 		return
 	}
 	rj.stop = &stop
-	cmd, pid := rj.cmd, rj.pid
-	if stop.kind == stopTimed && (pid > 0 || cmd != nil) {
+	cmd := rj.cmd
+	if stop.kind == stopTimed && cmd != nil {
 		rj.killTimer = time.AfterFunc(killGrace, func() {
 			m.mu.Lock()
 			done := rj.done
 			m.mu.Unlock()
 			if !done {
-				signalGroup(cmd, pid, sigKill)
+				signalGroup(cmd, sigKill)
 			}
 		})
 	}
 	m.mu.Unlock()
 	if stop.kind == stopTimed {
-		signalGroup(cmd, pid, sigTerm)
+		signalGroup(cmd, sigTerm)
 		return
 	}
-	signalGroup(cmd, pid, sigKill)
+	signalGroup(cmd, sigKill)
 }
 
 // emit reads a job back after a committed transition, logs it with its correlation fields, and tells

@@ -16,28 +16,21 @@ const (
 )
 
 // controlPID is the id of the process group the shell's crash guard leads; the command runs in it, and
-// it is the id a manager in another process signals.
+// the id is diagnostic. Only the owner signals the managed handle.
 func controlPID(cmd *exec.Cmd) int {
 	return cmd.SysProcAttr.Pgid
 }
 
-// signalGroup sends sig to the command's group. A command this process started is signalled through its
-// managed process, which knows that group and the guard's pid; a remote owner's group is named by pid
-// alone, and a group that is already gone is not an error.
-func signalGroup(cmd *execCommand, pid int, sig syscall.Signal) error {
-	if cmd != nil {
-		if sig == sigTerm {
-			return cmd.managed.Terminate()
-		}
-		return cmd.managed.Kill()
-	}
-	if pid <= 0 {
+// signalGroup sends sig to a command this process started, through its managed process, which knows the
+// group and the guard's pid. A nil command has no process to signal and is not an error.
+func signalGroup(cmd *execCommand, sig syscall.Signal) error {
+	if cmd == nil {
 		return nil
 	}
-	if err := syscall.Kill(-pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return err
+	if sig == sigTerm {
+		return cmd.managed.Terminate()
 	}
-	return nil
+	return cmd.managed.Kill()
 }
 
 // processAlive reports whether pid names a live process (signal 0 succeeds or is refused as another

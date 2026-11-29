@@ -18,9 +18,10 @@ type execCommand struct {
 	managed *shell.ManagedProcess
 }
 
-// Pid is the control id of the command: on POSIX the id of the process group that holds it, which
-// is what a manager in another process signals (the shell's own pid is not that id). Windows has no
-// process groups: it reports the managed shell's pid, and stops go through the managed tree.
+// Pid is the diagnostic process id recorded on the job row: on POSIX the id of the process group that
+// holds the command, on Windows the managed shell's pid. No other manager signals it: stops reach the
+// command only through the owner's live managed handle, and a stored pid is not proof the process is
+// still the owner's.
 func (c *execCommand) Pid() int { return controlPID(c.cmd) }
 
 // Wait waits for the command to exit and its pipes to close (bounded by the wait delay the start set).

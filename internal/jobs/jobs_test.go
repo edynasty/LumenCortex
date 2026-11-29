@@ -684,18 +684,13 @@ func goroutines() int { return runtime.NumGoroutine() }
 // A cancel that lands between the claim and the start still kills the command: the worker reads the
 // pending stop before it starts the process group.
 func TestCancelDuringClaimWindowKillsTheCommand(t *testing.T) {
+	claimed, release := blockFirstClaim(t)
+	defer release()
 	limits := defaultLimits()
 	limits.MaxConcurrentJobs = 1
 	manager, _, _ := newManager(t, limits)
 	workspace := t.TempDir()
 	marker := filepath.Join(workspace, "ran.txt")
-	claimed := make(chan struct{})
-	release := make(chan struct{})
-	testHookAfterClaim = func() {
-		close(claimed)
-		<-release
-	}
-	defer func() { testHookAfterClaim = nil }()
 
 	job, err := manager.Submit(context.Background(), Spec{Command: "echo ran >> " + marker, Workspace: workspace})
 	if err != nil {
@@ -714,8 +709,21 @@ func TestCancelDuringClaimWindowKillsTheCommand(t *testing.T) {
 		}
 		cancelled <- job
 	}()
-	time.Sleep(100 * time.Millisecond)
-	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		row, err := manager.Get(context.Background(), job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.CancelRequested {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancel request never reached the parked owner")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	release()
 	select {
 	case done := <-cancelled:
 		if done.State != session.JobCancelled {
