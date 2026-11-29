@@ -438,11 +438,15 @@ func (l *Loop) admit(
 // cannot be written is left for Reconcile, which turns every admitted envelope into unknown at the
 // next start; the loop reports the original error, not this one.
 func (l *Loop) settle(sessionID, requestID, reason string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), settleTimeout)
-	defer cancel()
-	if err := l.Store.SettleRequest(ctx, requestID, session.Settlement{To: session.RequestUnknown, Reason: reason}); err != nil {
+	if err := l.settleWithin(context.Background(), requestID, session.Settlement{To: session.RequestUnknown, Reason: reason}); err != nil {
 		l.emit("request.settle_failed", sessionID, map[string]any{"requestId": requestID, "reason": reason})
 	}
+}
+
+func (l *Loop) settleWithin(ctx context.Context, requestID string, st session.Settlement) error {
+	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	return l.Store.SettleRequest(write, requestID, st)
 }
 
 // settleReason is the machine code for the error that ended a Complete call.
@@ -466,8 +470,5 @@ func (l *Loop) complete(ctx context.Context, sessionID, requestID string, m Mode
 			panic(recovered)
 		}
 	}()
-	if err := ctx.Err(); err != nil {
-		return protocol.ProviderResponse{}, err
-	}
 	return m.Client.Complete(ctx, req)
 }

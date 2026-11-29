@@ -510,6 +510,20 @@ func (h *Health) Available(ref config.ModelRef) bool {
 	return !ok || !h.now().Before(until)
 }
 
+// RetryNotBefore restores an absolute provider hint without renewing it on every Start.
+func (h *Health) RetryNotBefore(ref config.ModelRef, until time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if until.After(h.now()) {
+		if until.After(h.notBefore[ref]) {
+			h.notBefore[ref] = until
+		}
+		if until.After(h.until[ref]) {
+			h.until[ref] = until
+		}
+	}
+}
+
 // Fail marks ref unavailable for retryAfter, or DefaultUnhealthyFor when the provider named no delay.
 func (h *Health) Fail(ref config.ModelRef, retryAfter time.Duration) {
 	h.mu.Lock()

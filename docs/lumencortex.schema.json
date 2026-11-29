@@ -157,7 +157,7 @@
           }
         },
         "retry": {
-          "description": "Finite availability recovery within one response step after the initial failover sweep. Every recovery request is admitted separately; all candidates share maxRetries. Backoff uses 75-100% jitter and honours each candidate's Retry-After. Deadline, cancellation and an optional outage window also stop recovery. No whole-run token or cost budget is set here.",
+          "description": "Availability recovery is shared across steps, candidates and same-contract Resume. Initial candidate sweeps and bounded protocol adaptation are separate. Every send is admitted and metered. Retry-After, deadline, cancellation and an optional outage window still apply; a wait longer than five minutes interrupts without an early retry.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -166,7 +166,7 @@
               "type": "boolean"
             },
             "maxRetries": {
-              "description": "Additional availability recovery requests per response step across all candidates, after the initial failover sweep. Absent or zero uses 6; zero never means unlimited. disabled prevents recovery requests.",
+              "description": "Additional availability recovery dispatches shared by an execution contract after its initial sweeps. Absent or zero uses six; positive values tighten that ceiling. No-input Resume cannot replenish it. disabled prevents availability recovery, not bounded protocol negotiation.",
               "type": "integer",
               "minimum": 0
             },

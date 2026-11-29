@@ -47,6 +47,8 @@ type Session struct {
 	// write that names a Run is applied only while both still match (SR-01d).
 	RunEpoch     int64  `json:"-"`
 	CurrentRunID string `json:"-"`
+	// Retry is the session's recovery contract (migration 0020). It is internal: no public JSON exposes it.
+	Retry *RetryContract `json:"-"`
 }
 
 type Message struct {
@@ -145,11 +147,11 @@ func getSession(ctx context.Context, q rowQuerier, id string) (Session, error) {
 	var created, updated string
 	var provider, model, modelRef, agentID sql.NullString
 	var metadata string
-	var final, usage, errJSON sql.NullString
+	var final, usage, errJSON, retry sql.NullString
 	err := q.QueryRowContext(ctx, `
-SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id
+SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id, retry_contract_json
 FROM sessions WHERE id = ?
-`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID)
+`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID, &retry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -171,6 +173,13 @@ FROM sessions WHERE id = ?
 	}
 	if errJSON.Valid {
 		v.Error = json.RawMessage(errJSON.String)
+	}
+	if retry.Valid {
+		contract, err := decodeRetryContract(retry.String)
+		if err != nil {
+			return Session{}, err
+		}
+		v.Retry = contract
 	}
 	return v, nil
 }

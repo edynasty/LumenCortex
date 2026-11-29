@@ -18,7 +18,7 @@ import (
 // no earlier than its own Retry-After; a candidate that capacity rejected for good is not sent again.
 // The wait is an exponential backoff from BaseDelay, doubling up to MaxDelay, scaled by a 75-100% jitter
 // so concurrent runs do not retry in lockstep, or the chosen candidate's remaining Retry-After when that
-// is longer. All candidates share a finite MaxRetries allowance for the response step; the run's
+// is longer. All candidates and response steps share the contract's MaxRetries allowance; the run's
 // deadline, cancellation and an optional MaxOutage also bound recovery.
 //
 // The zero value never retries.
@@ -31,7 +31,7 @@ type Recovery struct {
 	MaxOutage time.Duration
 }
 
-// RecoveryFrom resolves finite per-step recovery independently of the presence of a deadline.
+// RecoveryFrom resolves availability recovery independently of the presence of a deadline.
 func RecoveryFrom(r config.Retry) Recovery {
 	if r.Disabled {
 		return Recovery{}
@@ -51,7 +51,7 @@ func RecoveryFrom(r config.Retry) Recovery {
 	if maxRetries <= 0 {
 		maxRetries = config.DefaultRetryMaxRetries
 	}
-	return Recovery{BaseDelay: base, MaxDelay: maxDelay, MaxRetries: maxRetries,
+	return Recovery{BaseDelay: base, MaxDelay: maxDelay, MaxRetries: min(maxRetries, config.DefaultRetryMaxRetries),
 		MaxOutage: time.Duration(r.MaxOutageSeconds) * time.Second}
 }
 
@@ -77,7 +77,11 @@ const (
 	RecoveryStopMaxRetries  = "max_retries"
 	RecoveryStopOutage      = "outage_window"
 	RecoveryStopDeadline    = "deadline"
+	RecoveryStopLongWait    = "wait_too_long"
 )
+
+// maxRecoveryWait is the longest wait a step sleeps or sends after. A longer one interrupts the run instead.
+const maxRecoveryWait = 5 * time.Minute
 
 // stopFor returns why the step stops instead of waiting wait before it sends candidate pick again:
 // retrying is disabled, no candidate is left to retry (pick < 0), the wait would take the outage past
@@ -94,13 +98,15 @@ func (p Recovery) stopFor(pick int, wait time.Duration, start, now, deadline tim
 		return RecoveryStopOutage
 	case !deadline.IsZero() && !at.Before(deadline):
 		return RecoveryStopDeadline
+	case wait > maxRecoveryWait:
+		return RecoveryStopLongWait
 	}
 	return ""
 }
 
 func (p Recovery) retryLimit() int {
 	if p.MaxRetries > 0 {
-		return p.MaxRetries
+		return min(p.MaxRetries, config.DefaultRetryMaxRetries)
 	}
 	return config.DefaultRetryMaxRetries
 }
@@ -236,13 +242,15 @@ func (e *RecoveryError) Error() string {
 	case RecoveryStopDisabled:
 		why = "retries are disabled"
 	case RecoveryStopMaxRetries:
-		why = "the per-step retry limit was reached"
+		why = "the recovery retry limit was reached"
 	case RecoveryStopNoCandidate:
 		why = "no unavailable candidate is left to retry"
 	case RecoveryStopOutage:
 		why = fmt.Sprintf("the next retry in %s would pass the outage window", e.Wait.Round(time.Millisecond))
 	case RecoveryStopDeadline:
 		why = fmt.Sprintf("the next retry in %s would pass the run's deadline", e.Wait.Round(time.Millisecond))
+	case RecoveryStopLongWait:
+		why = fmt.Sprintf("the provider asks to wait %s, longer than the %s recovery limit: retry later", e.Wait.Round(time.Second), maxRecoveryWait)
 	default:
 		why = e.Stop
 	}
@@ -283,11 +291,18 @@ func (l *Loop) waitForCooldown(ctx context.Context, sessionID string, step int64
 			stop = RecoveryStopOutage
 		} else if !deadline.IsZero() && !now.Add(delay).Before(deadline) {
 			stop = RecoveryStopDeadline
+		} else if delay > maxRecoveryWait {
+			stop = RecoveryStopLongWait
 		}
 		data := map[string]any{"step": step, "modelRef": ref, "delayMs": ceilMs(delay)}
 		if stop != "" {
 			data["stop"] = stop
 			l.emit("provider.retry_stopped", sessionID, data)
+			if stop == RecoveryStopLongWait {
+				cause := exitFor(protocol.ClassAvailability, &RecoveryError{Stop: stop, Wait: delay, Last: &protocol.ProviderError{
+					Class: protocol.ClassAvailability, RetryAfter: delay, Err: fmt.Errorf("model %s Retry-After is %s", ref, delay.Round(time.Second))}})
+				return &cause
+			}
 			cause := exitFor(protocol.ClassAvailability, &protocol.ProviderError{Class: protocol.ClassAvailability,
 				RetryAfter: delay, Err: fmt.Errorf("model %s Retry-After cannot fit %s", ref, stop)})
 			return &cause

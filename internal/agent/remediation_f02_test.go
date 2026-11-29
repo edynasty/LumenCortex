@@ -82,6 +82,10 @@ func (a realSQLiteAgentStore) AdmitRequest(ctx context.Context, adm session.Requ
 	return a.s.AdmitRequest(ctx, adm)
 }
 
+func (a realSQLiteAgentStore) ChargeRecovery(ctx context.Context, owner session.RunOwner, id string) error {
+	return a.s.ChargeRecovery(ctx, owner, id)
+}
+
 func (a realSQLiteAgentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error) {
 	return a.s.AppendAnswered(ctx, sessionID, requestID, m)
 }

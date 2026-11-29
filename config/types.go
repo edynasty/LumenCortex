@@ -211,14 +211,13 @@ type Execution struct {
 	Retry *Retry `json:"retry,omitempty"`
 }
 
-// Retry bounds availability recovery within one response step. The first candidate sweep and one
-// capacity reduction per candidate are separate; retries after that sweep share MaxRetries, never
-// multiplying it by the model count. Deadline, cancellation and an explicit outage window also apply.
-// Zero fields mean absent, not unlimited. This is not a whole-run request, token or cost budget.
+// Retry bounds availability recovery across steps, candidates and Resume of one execution contract.
+// Initial candidate sweeps and bounded protocol adaptation are separate. Zero fields mean absent.
+// Request, token and cost limits still apply independently.
 type Retry struct {
 	// Disabled ends the run at the first availability failure no failover candidate answered.
 	Disabled bool `json:"disabled,omitempty"`
-	// MaxRetries bounds additional recovery requests after the initial failover sweep. Absent: 6.
+	// MaxRetries may tighten the six-request recovery allowance. It cannot renew a live contract.
 	MaxRetries int `json:"maxRetries,omitempty"`
 	// BaseDelayMs is the first backoff; each further one doubles. Absent: 1000.
 	BaseDelayMs int `json:"baseDelayMs,omitempty"`

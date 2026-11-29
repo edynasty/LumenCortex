@@ -47,6 +47,9 @@ type RunStart struct {
 	// NoticeSources names source sessions whose content is carried by knowledge notices.
 	// Their fences and dependencies commit atomically with Start.
 	NoticeSources []string
+	// RetryLimit, when non-nil, sets the session's recovery contract (migration 0020). A nil value leaves the stored
+	// contract as it is. A zero value disables recovery for the Start's runs.
+	RetryLimit *int
 }
 
 // BeginRun is the Start transaction. The caller holds the session's run lock and
@@ -226,6 +229,22 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	if start.AgentID != nil {
 		sets += `, agent_id = NULLIF(?, '')`
 		args = append(args, *start.AgentID)
+	}
+	if start.RetryLimit != nil {
+		current, err := getSession(ctx, conn, sessionID)
+		if err != nil {
+			return Session{}, nil, err
+		}
+		contract, err := nextRetryContract(ctx, conn, current, admission, start, time.Now().UTC())
+		if err != nil {
+			return Session{}, nil, err
+		}
+		raw, err := contract.encode()
+		if err != nil {
+			return Session{}, nil, err
+		}
+		sets += `, retry_contract_json = ?`
+		args = append(args, raw)
 	}
 	args = append(args, sessionID)
 	if _, err := conn.ExecContext(ctx, `UPDATE sessions SET `+sets+` WHERE id = ?`, args...); err != nil {

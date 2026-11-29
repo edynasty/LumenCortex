@@ -63,8 +63,8 @@ func TestStage2CacheFallbackHonorsRetryAndRequestLimits(t *testing.T) {
 			}
 		}}
 		_, err, store := runCacheFallbackTest(t, context.Background(), provider, Options{}, &config.Cost{Input: 1, Output: 1})
-		if err == nil || provider.n != 1 || store.admissions != 1 {
-			t.Fatalf("retry-disabled calls=%d admissions=%d err=%v", provider.n, store.admissions, err)
+		if err == nil || provider.n != 2 || store.admissions != 2 {
+			t.Fatalf("retry-disabled calls=%d admissions=%d err=%v, want the first rejection and one protocol adaptation", provider.n, store.admissions, err)
 		}
 	})
 	t.Run("request-budget", func(t *testing.T) {

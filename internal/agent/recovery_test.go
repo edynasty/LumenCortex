@@ -325,7 +325,7 @@ func TestCancelDuringBackoffEndsTheRun(t *testing.T) {
 			cancel()
 		}
 	}}
-	opts := Options{Session: testRef, MaxSteps: 2, RunID: "r", Recovery: Recovery{BaseDelay: time.Hour, MaxDelay: time.Hour}}
+	opts := Options{Session: testRef, MaxSteps: 2, RunID: "r", Recovery: Recovery{BaseDelay: time.Minute, MaxDelay: time.Minute}}
 	start := time.Now()
 	result, _ := loop.Run(ctx, "cx", opts)
 	if result.Status != StatusInterrupted || store.cause["kind"] != KindCancelled {

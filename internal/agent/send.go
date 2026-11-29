@@ -699,9 +699,22 @@ func (l *Loop) send(
 	// After the failover chain has ended once, the step is recovering: every failure goes to
 	// recoverFrom. exhausted holds the candidates capacity rejected for good; they are not sent again.
 	var down outage
-	recovering := false
+	recovering := r.resumeRecovery
 	exhausted := map[int]bool{}
-	pendingRetry := false
+	pendingRetry := r.resumeRecovery
+	r.resumeRecovery = false
+	if pendingRetry {
+		if err := ctx.Err(); err != nil {
+			cause := exitFor(protocol.ClassCancelled, err)
+			return attempt{}, &cause
+		}
+		deadline, _ := ctx.Deadline()
+		now := time.Now()
+		if stop := opts.Recovery.stopFor(0, 0, now, now, deadline, r.recoveryUsed); stop != "" {
+			cause := exitFor(protocol.ClassAvailability, &RecoveryError{Stop: stop, Last: session.ErrRecoveryLimit})
+			return attempt{}, &cause
+		}
+	}
 	strictFloorOverflowed := map[int]bool{}
 	unavailableForRelax := make([]bool, len(cands))
 	floorRelaxedMode := false
@@ -772,7 +785,7 @@ func (l *Loop) send(
 			cause := exitFor(class, fmt.Errorf("model %s: %w", cands[failed].Ref, err))
 			return -1, &cause
 		}
-		stop := opts.Recovery.stopFor(next, wait, down.start, now, deadline, down.retries)
+		stop := opts.Recovery.stopFor(next, wait, down.start, now, deadline, r.recoveryUsed)
 		reason, status := failureDetail(err)
 		if failure != nil {
 			if stop == "" {
@@ -784,18 +797,21 @@ func (l *Loop) send(
 			"step": step, "modelRef": cands[failed].Ref, "class": class, "failure": reason, "status": status,
 			"error": err.Error(), "failedRequests": down.failures, "retries": down.retries,
 			"retryAfterMs": retryAfter(err).Milliseconds(), "delayMs": wait.Milliseconds(),
-			"outageMs": now.Sub(down.start).Milliseconds(),
+			"outageMs":     now.Sub(down.start).Milliseconds(),
+			"recoveryUsed": r.recoveryUsed, "recoveryRemaining": max(0, opts.Recovery.retryLimit()-r.recoveryUsed),
 		}
 		if stop != "" {
 			unavailableForRelax[failed] = true
 			for k := range down.ready {
 				unavailableForRelax[k] = true
 			}
-			if nextIdx, ok := tryEnterFloorRelaxation(failed); ok {
-				retry["stop"] = stop
-				retry["floorFallbackModelRef"] = cands[nextIdx].Ref
-				l.emit("provider.retry_stopped", sessionID, retry)
-				return nextIdx, nil
+			if stop != RecoveryStopMaxRetries && stop != RecoveryStopLongWait {
+				if nextIdx, ok := tryEnterFloorRelaxation(failed); ok {
+					retry["stop"] = stop
+					retry["floorFallbackModelRef"] = cands[nextIdx].Ref
+					l.emit("provider.retry_stopped", sessionID, retry)
+					return nextIdx, nil
+				}
 			}
 			retry["stop"] = stop
 			l.emit("provider.retry_stopped", sessionID, retry)
@@ -888,7 +904,8 @@ func (l *Loop) send(
 			now := time.Now()
 			deadline, _ := ctx.Deadline()
 			blocked := (!deadline.IsZero() && !now.Add(delay).Before(deadline)) ||
-				(opts.Recovery.MaxOutage > 0 && now.Add(delay).Sub(down.start) > opts.Recovery.MaxOutage)
+				(opts.Recovery.MaxOutage > 0 && now.Add(delay).Sub(down.start) > opts.Recovery.MaxOutage) ||
+				delay > maxRecoveryWait
 			if blocked {
 				ready := down.readyIn(len(cands), exhausted, now)
 				for other, remaining := range ready {
@@ -898,7 +915,7 @@ func (l *Loop) send(
 				}
 				// The upper jitter bound is conservative: if it fits, recoverFrom's sampled wait fits.
 				next, wait := recoveryPick(ready, i, opts.Recovery.backoff(down.retries+1, 1))
-				if opts.Recovery.stopFor(next, wait, down.start, now, deadline, down.retries) == "" {
+				if opts.Recovery.stopFor(next, wait, down.start, now, deadline, r.recoveryUsed) == "" {
 					recovering = true
 					next, cause := recoverFrom(i, protocol.ClassAvailability, down.last, nil)
 					if cause != nil {
@@ -1064,10 +1081,6 @@ func (l *Loop) send(
 			return attempt{}, cause
 		}
 		attempts++
-		if pendingRetry {
-			down.retries++
-			pendingRetry = false
-		}
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 			"messages": len(built.Messages), "tools": toolNames(proj.Tools), "reasoningEffort": req.ReasoningEffort,
@@ -1079,6 +1092,27 @@ func (l *Loop) send(
 			l.settle(sessionID, requestID, reasonCancelled)
 			cause := exitFor(protocol.ClassCancelled, err)
 			return attempt{}, &cause
+		}
+		if pendingRetry {
+			if opts.RecoveryState != nil {
+				if err := l.Store.ChargeRecovery(ctx, opts.RecoveryOwner, requestID); err != nil {
+					if serr := l.settleWithin(ctx, requestID, session.Settlement{To: session.RequestFailed, Reason: "recovery_not_dispatched"}); serr != nil {
+						err = errors.Join(err, serr)
+					}
+					if ctx.Err() != nil {
+						cause := exitFor(protocol.ClassCancelled, ctx.Err())
+						return attempt{}, &cause
+					}
+					if errors.Is(err, session.ErrRecoveryLimit) {
+						cause := exitFor(protocol.ClassAvailability, &RecoveryError{Stop: RecoveryStopMaxRetries, Last: err})
+						return attempt{}, &cause
+					}
+					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
+				}
+			}
+			down.retries++
+			r.recoveryUsed++
+			pendingRetry = false
 		}
 		usage.Requests++
 		started := time.Now()
@@ -1104,8 +1138,22 @@ func (l *Loop) send(
 		r.spend.record(m, protocol.Usage{}, built.Tokens, 0)
 		l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 		class := Classify(ctx, err)
+		var providerErr *protocol.ProviderError
+		cacheRefused := class == protocol.ClassBadRequest && !req.DisablePromptCache &&
+			errors.As(err, &providerErr) && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonCacheUnsupported
 		// The request was sent; an error does not prove it was not delivered, so it is unknown.
-		l.settle(sessionID, requestID, settleReason(class))
+		if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused) {
+			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref,
+				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused}
+			if delay := retryAfter(err); obs.AvailableFailure && delay > 0 {
+				obs.NotBefore = time.Now().UTC().Add(delay)
+			}
+			if serr := l.settleWithin(ctx, requestID, session.Settlement{To: session.RequestUnknown, Reason: settleReason(class), Retry: &obs}); serr != nil {
+				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: serr}
+			}
+		} else {
+			l.settle(sessionID, requestID, settleReason(class))
+		}
 		if pauseErr := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step, Failed: true}); pauseErr != nil {
 			cause := debugFailureExit(pauseErr)
 			return attempt{}, &cause
@@ -1114,21 +1162,12 @@ func (l *Loop) send(
 			cause := exitFor(class, ctx.Err())
 			return attempt{}, &cause
 		}
-		var providerErr *protocol.ProviderError
-		if class == protocol.ClassBadRequest && !req.DisablePromptCache &&
-			errors.As(err, &providerErr) && providerErr.Status == 400 &&
-			providerErr.Reason == protocol.ReasonCacheUnsupported {
-			start := down.start
-			if start.IsZero() {
-				start = started
-			}
-			deadline, _ := ctx.Deadline()
-			if ctx.Err() == nil && opts.Recovery.stopFor(i, 0, start, time.Now(), deadline, down.retries) == "" {
+		if cacheRefused {
+			if ctx.Err() == nil {
 				if r.cacheUnsupported == nil {
 					r.cacheUnsupported = make(map[config.ModelRef]bool)
 				}
 				r.cacheUnsupported[cand.Ref] = true
-				pendingRetry = true
 				l.emit("provider.cache_fallback", sessionID, map[string]any{
 					"step": step, "modelRef": cand.Ref, "candidateIndex": i,
 				})

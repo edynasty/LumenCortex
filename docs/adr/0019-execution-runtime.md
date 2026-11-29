@@ -15,7 +15,8 @@ unconditional end-of-Run cleanup below describe the E1 baseline, not the target 
 default unlimited execution policy; positive step/tool-batch limits are explicit host controls. No
 global Deadline is implicit. Deadline/cancellation cover preparation (including the auto-effort request),
 Loop, recovery waits, tools and owned children; Engine close waits for tracked preparation before
-closing storage. Operation-level timeouts, explicit budgets and finite per-step provider recovery remain.
+closing storage. Operation-level timeouts, explicit budgets and finite provider recovery remain.
+The availability allowance is shared across steps and same-contract Resume (ADR-0025); it is not a fee cap.
 No inferred progress/repetition detector or delivery-correction count decides when work ends. See the
 [current contract](../agent-runtime.md#runtime-loop) and [verification report](../reports/execution-retry-review-2026-11-03.md).
 

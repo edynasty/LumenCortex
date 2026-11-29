@@ -65,6 +65,7 @@ type Store interface {
 	// means the request is admitted and may be sent; session.ErrFenced means the failed envelope
 	// is committed and nothing may be sent or retried.
 	AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error)
+	ChargeRecovery(context.Context, session.RunOwner, string) error
 	// AppendAnswered stores the assistant message of an admitted main request and marks the
 	// request answered in one transaction. session.ErrFenced means the message was not stored and
 	// the envelope is committed as unknown.
@@ -191,6 +192,9 @@ type Options struct {
 	// Resumed reports that the session was interrupted before this Start; the run
 	// records an agent.resume checkpoint. Start sets it from the status it found.
 	Resumed bool
+	// RecoveryState and its owner come only from the committed BeginRun transaction.
+	RecoveryState *session.RetryContract
+	RecoveryOwner session.RunOwner
 	// RunID identifies this run: a 128-bit random hex value drawn by the runtime's Start after Reconcile.
 	// It lives in memory for the run's lifetime and is the nullable run_id column of request and
 	// execution rows; it is not a session field. "" means the caller supplied none.

@@ -41,7 +41,7 @@ func resolveJudgeFor(t *testing.T, judge protocol.Provider, model config.Resolve
 	e.providerFactory = func(config.ResolvedModel) (protocol.Provider, error) { return judge, nil }
 	model.Ref = "p/judge"
 	plan := &autoPlan{max: config.EffortHigh, timeout: time.Second, judge: model}
-	resolved, err := e.resolveAutoEffort(context.Background(), handle.ID, "run-judge", "explain the transaction path", plan, budget)
+	resolved, err := e.resolveAutoEffort(context.Background(), handle.ID, "run-judge", "explain the transaction path", plan, budget, false)
 	if err != nil {
 		t.Fatal(err)
 	}

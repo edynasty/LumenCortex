@@ -279,6 +279,24 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 // admission the message is NOT stored: the envelope becomes 'unknown' (reason fenced_before_answer),
 // that is committed, and ErrFenced is returned. T3 may refine this branch; until then it fails closed.
 func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error) {
+	return s.appendAnswered(ctx, sessionID, requestID, m, nil)
+}
+
+// AppendAnsweredForRun is AppendAnswered bound to the run that sent the request. The answer is stored only while the
+// owner's run and epoch still own the session and the request belongs to that run; then the owner's recovery owed is
+// cleared in the same transaction. A superseded owner gets ErrRunSuperseded and nothing is written.
+func (s *Store) AppendAnsweredForRun(ctx context.Context, owner RunOwner, requestID string, m protocol.Message) (int64, error) {
+	if err := checkID("session id", owner.SessionID); err != nil {
+		return 0, err
+	}
+	if err := checkID("run id", owner.RunID); err != nil {
+		return 0, err
+	}
+	return s.appendAnswered(ctx, owner.SessionID, requestID, m, &owner)
+}
+
+// appendAnswered stores an answer. A nil owner is the unbound form and clears no recovery contract.
+func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, owner *RunOwner) (int64, error) {
 	if m.Role != "assistant" {
 		return 0, invalid("AppendAnswered stores an assistant message, not %q", m.Role)
 	}
@@ -297,6 +315,11 @@ func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string,
 		}
 		if state != RequestAdmitted {
 			return transitionError(state, RequestAnswered)
+		}
+		if owner != nil {
+			if err := checkAnswerOwner(ctx, conn, *owner, requestID); err != nil {
+				return err
+			}
 		}
 		epoch, fenced, err := consumerFence(ctx, conn, sessionID)
 		if err != nil {
@@ -318,7 +341,17 @@ func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string,
 		if err != nil {
 			return err
 		}
-		return requireOne(res, requestID)
+		if err := requireOne(res, requestID); err != nil {
+			return err
+		}
+		if owner == nil {
+			return nil
+		}
+		// The owner's answer clears the recovery owed to its run and epoch. An ordinary answer writes nothing here.
+		_, err = conn.ExecContext(ctx, `UPDATE sessions SET retry_contract_json = json_set(retry_contract_json, '$.pending', json('false'))
+			WHERE id = ? AND run_epoch = ? AND current_run_id = ? AND status = 'running' AND retry_contract_json IS NOT NULL
+			AND json_extract(retry_contract_json, '$.pending') = 1`, sessionID, owner.Epoch, owner.RunID)
+		return err
 	})
 	if err != nil {
 		return 0, err
@@ -335,6 +368,10 @@ type Settlement struct {
 	// {"level":"high"}): a flat JSON object of short strings, numbers and booleans, at most
 	// MaxDecisionBytes. It is rejected for any other target state.
 	Decision json.RawMessage
+	// Retry, when non-nil, is the host's observation of a failed main request. It is applied to the owner's recovery
+	// contract in the same transaction as the settlement. It is valid only for an unknown target: a request that was sent
+	// and then failed is unknown, never failed.
+	Retry *RetryObservation
 }
 
 // SettleRequest ends an admitted request. The allowed moves are admitted -> unknown, admitted -> failed
@@ -356,9 +393,21 @@ func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settleme
 		if len(st.Decision) != 0 {
 			return invalid("only an answered request carries a decision")
 		}
+		if st.Retry != nil {
+			// A request that was sent and rejected or cut off is unknown, never failed: a retry observation records that.
+			if st.To != RequestUnknown {
+				return invalid("a retry observation is recorded only on an unknown settlement")
+			}
+			if err := validateRetryObservation(*st.Retry); err != nil {
+				return err
+			}
+		}
 	case RequestAnswered:
 		if st.Reason != "" {
 			return invalid("an answered request has no reason")
+		}
+		if st.Retry != nil {
+			return invalid("an answered request carries no retry observation")
 		}
 		if err := checkDecision(st.Decision); err != nil {
 			return err
@@ -382,6 +431,11 @@ func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settleme
 		epoch, _, err := consumerFence(ctx, conn, sessionID)
 		if err != nil {
 			return err
+		}
+		if st.Retry != nil {
+			if err := applyRetryFor(ctx, conn, requestID, sessionID, purpose, *st.Retry); err != nil {
+				return err
+			}
 		}
 		return settle(ctx, conn, requestID, st.To, st.Reason, st.Decision, epoch)
 	})

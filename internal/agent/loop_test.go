@@ -206,6 +206,10 @@ func (s *memoryStore) AppendMessage(_ context.Context, _ string, m protocol.Mess
 	s.messages = append(s.messages, m)
 	return int64(len(s.messages) - 1), version, nil
 }
+func (*memoryStore) ChargeRecovery(context.Context, session.RunOwner, string) error {
+	return errors.New("memory fixture has no durable recovery contract")
+}
+
 func (s *memoryStore) AdmitRequest(_ context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

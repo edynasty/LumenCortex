@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -92,10 +93,13 @@ type Loop struct {
 //
 // It also holds the window's source, see transcript.go.
 type run struct {
-	ts    taskstate.State
-	wf    *workflow.Runtime
-	units *taskstate.WorkUnitManager
-	saved json.RawMessage
+	// recoveryUsed includes dispatches by earlier runs of this execution contract.
+	recoveryUsed   int
+	resumeRecovery bool
+	ts             taskstate.State
+	wf             *workflow.Runtime
+	units          *taskstate.WorkUnitManager
+	saved          json.RawMessage
 	// mutated: a tool call of this run changed the workspace successfully.
 	mutated bool
 	// spend is what the run used against opts.Budget (ADR-0019 §6).
@@ -241,6 +245,18 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}
 	r := &run{ts: ts, wf: wf, units: ts.Units(), saved: saved, spend: spend}
+	if c := opts.RecoveryState; c != nil {
+		r.recoveryUsed, r.resumeRecovery = c.Used, c.Pending
+		r.cacheUnsupported = maps.Clone(c.CacheOff)
+		if c.Limit == 0 {
+			opts.Recovery = Recovery{}
+		} else {
+			opts.Recovery.MaxRetries = min(opts.Recovery.retryLimit(), c.Limit)
+		}
+		for ref, until := range c.NotBefore {
+			l.Health.RetryNotBefore(ref, until)
+		}
+	}
 	if err := r.load(ctx, l.Store, sessionID, opts.Withheld, l.maxContext()); err != nil {
 		kind := KindStorage
 		if errors.Is(err, window.ErrUnpaired) {

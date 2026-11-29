@@ -79,9 +79,8 @@ type AgentOptions struct {
 	// execution.budget, which bounds every run, child runs included. The result's spend reports what
 	// the run used.
 	Budget *config.Budget `json:"budget,omitempty"`
-	// Retry overrides global execution.retry field by field; response-step recovery is finite.
-	// Immediate children inherit a copy. Deferred proposal Starts and explicit Resume use current
-	// execution policy instead of persisting this transient override in task state.
+	// Retry overrides the global recovery policy. Immediate children inherit a copy; a same-contract
+	// Resume can narrow the durable allowance, never renew it by switching models or restarting.
 	Retry *config.Retry `json:"retry,omitempty"`
 	// ChildExecution overrides execution controls of immediately spawned children, not authority.
 	// A host may also set AgentOptions directly when explicitly starting/resuming an existing child.
@@ -650,7 +649,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	budget := runBudget(plan.resolved.Profile, execution.Budget, opts.Budget)
 	if plan.needsAuto(opts.Effort) {
-		auto, err := e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget)
+		auto, err := e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget, row.Retry != nil && row.Retry.Pending)
 		if err != nil {
 			return nil, err
 		}
@@ -777,6 +776,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// State to the running transition. The earlier body-free admission alone is
 	// never a started/source Run.
 	start := session.RunStart{RunID: runID, Admission: opts.admission, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
+	retryLimit := loopOpts.Recovery.MaxRetries
+	start.RetryLimit = &retryLimit
 	// The working notebooks of the session (ADR-0020) become one short index row in this Start: their
 	// titles, versions and sections, never a body. A session without notebooks gets no row.
 	if infos, err := e.store.ListNotebooks(ctx, sessionID); err != nil {
@@ -811,6 +812,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
+	loopOpts.RecoveryState = committed.Retry
+	loopOpts.RecoveryOwner = session.RunOwner{SessionID: sessionID, RunID: start.RunID, Epoch: committed.RunEpoch}
 	noticeFrom := len(seqs) - len(start.Notices)
 	for i, seq := range seqs {
 		switch {
@@ -865,7 +868,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		loop: agent.Loop{
 			Models:    plan.models,
 			Health:    e.health,
-			Store:     agentStore{store: e.store, owner: session.RunOwner{SessionID: sessionID, RunID: start.RunID, Epoch: committed.RunEpoch}},
+			Store:     agentStore{store: e.store, owner: loopOpts.RecoveryOwner},
 			Tools:     tools,
 			Snapshots: snapshots,
 			Jobs:      e.jobGate(),
@@ -1112,7 +1115,17 @@ func (s agentStore) AppendAnswered(ctx context.Context, sessionID, requestID str
 	if testHookBeforeAnswer != nil {
 		testHookBeforeAnswer()
 	}
-	return s.store.AppendAnswered(ctx, sessionID, requestID, message)
+	if s.owner.SessionID != sessionID {
+		return 0, session.ErrRunSuperseded
+	}
+	return s.store.AppendAnsweredForRun(ctx, s.owner, requestID, message)
+}
+
+func (s agentStore) ChargeRecovery(ctx context.Context, owner session.RunOwner, requestID string) error {
+	if s.owner != owner {
+		return session.ErrRunSuperseded
+	}
+	return s.store.ChargeRecovery(ctx, owner, requestID)
 }
 
 func (s agentStore) SettleRequest(ctx context.Context, requestID string, st session.Settlement) error {

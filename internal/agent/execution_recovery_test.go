@@ -83,7 +83,7 @@ func TestRecoveryLimitIsSharedAcrossCandidates(t *testing.T) {
 	}
 }
 
-func TestSuccessfulStepRenewsRecoveryAllowance(t *testing.T) {
+func TestSuccessfulStepDoesNotRenewExplicitRecoveryAllowance(t *testing.T) {
 	failure := unavailable(protocol.ReasonOverloaded, 503, 0)
 	p := &flakyProvider{script: []any{failure, protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "once", Name: "bash", Arguments: []byte(`{"command":"true"}`)}}}}, failure, answer("complete")}}
 	tools := &countingTools{}
@@ -91,8 +91,10 @@ func TestSuccessfulStepRenewsRecoveryAllowance(t *testing.T) {
 	result, err := (&Loop{Models: testModels(p), Store: store, Tools: tools}).Run(context.Background(), "renew", Options{
 		Session: testRef, RunID: "r", MaxSteps: 2, Recovery: Recovery{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, MaxRetries: 1},
 	})
-	if err != nil || result.Status != StatusCompleted || len(p.seen) != 4 || tools.calls.Load() != 1 {
-		t.Fatalf("renewed allowance: %+v requests=%d tools=%d err=%v", result, len(p.seen), tools.calls.Load(), err)
+	var stopped *RecoveryError
+	if !errors.As(err, &stopped) || stopped.Stop != RecoveryStopMaxRetries || result.Status != StatusInterrupted ||
+		len(p.seen) != 3 || store.admissions != 3 || tools.calls.Load() != 1 {
+		t.Fatalf("explicit allowance: %+v requests=%d admissions=%d tools=%d err=%v", result, len(p.seen), store.admissions, tools.calls.Load(), err)
 	}
 	replayAll(t, store)
 }
@@ -101,7 +103,11 @@ func TestCooldownCannotPassDeadlineOrCancellation(t *testing.T) {
 	for _, cancelWait := range []bool{false, true} {
 		p := &flakyProvider{}
 		h := NewHealth(nil)
-		h.Fail(testRef, time.Hour)
+		delay := time.Hour
+		if cancelWait {
+			delay = time.Minute
+		}
+		h.Fail(testRef, delay)
 		ctx, cancel := context.WithCancel(context.Background())
 		opts := Options{Session: testRef}
 		if !cancelWait {
