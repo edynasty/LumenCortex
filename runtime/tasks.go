@@ -439,6 +439,7 @@ func executionOptions(parent AgentOptions, ref config.ModelRef, units json.RawMe
 		Temperature:       parent.Temperature,
 		parentSessionID:   parentID,
 		ownerRun:          parent.ownerRun,
+		sessionTask:       true,
 		childAgent:        agentID,
 		disableSubagents:  true,
 		disableMCP:        true,

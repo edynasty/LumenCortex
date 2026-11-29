@@ -727,4 +727,7 @@ func TestParentCompletionCancelsItsRunningChild(t *testing.T) {
 	if supervisor.Active(tree[0].SessionID) {
 		t.Fatal("child run still active")
 	}
+	if fields := sessionErrorFields(t, engine, tree[0].SessionID); fields["kind"] != "cancelled" || fields["endCause"] != "parent_ended" {
+		t.Fatalf("child end cause = %+v, want cancelled because its parent ended", fields)
+	}
 }

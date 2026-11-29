@@ -98,6 +98,8 @@ type AgentOptions struct {
 	// Debug configures safe-boundary observation; it never grants tool authority.
 	Debug    *AgentDebugOptions `json:"debug,omitempty"`
 	ownerRun *managedRun
+	// sessionTask marks an execution child launched under its parent Session, not the creating Turn.
+	sessionTask bool
 
 	subagents toolset.SubagentController
 	// sharedEvalSession and sharedEvalLease are the host's grant of a parent kernel to this child,

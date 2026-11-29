@@ -126,6 +126,29 @@ func (p *taskFake) Complete(ctx context.Context, req protocol.ProviderRequest) (
 	return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "parent answer"}, FinishReason: "stop"}, nil
 }
 
+// parentRequestCount counts the parent's model requests, so a test can show a stopped child woke nothing.
+func (p *taskFake) parentRequestCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.parentTools)
+}
+
+// sessionErrorFields reads a session's durable error record: its kind and its end cause, when it has one.
+func sessionErrorFields(t *testing.T, engine *Engine, id string) map[string]any {
+	t.Helper()
+	row, err := engine.store.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if len(row.Error) > 0 {
+		if err := json.Unmarshal(row.Error, &fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fields
+}
+
 func (p *taskFake) lastParentTools() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -461,9 +484,30 @@ func TestIsolatedTaskStopsWithParentAndRefusesUncontractedResume(t *testing.T) {
 		t.Fatalf("tasks = %+v", tasks)
 	}
 	child := tasks[0].SessionID
-	waitInactive(t, supervisor, child)
+	// An isolated child is not stopped by an ordinary completed Turn of its parent.
+	supervisor.mu.Lock()
+	childRun := supervisor.runs[child]
+	supervisor.mu.Unlock()
+	if childRun == nil {
+		t.Fatal("an ordinary parent Turn stopped its isolated child")
+	}
+	before := fake.parentRequestCount()
+	if !supervisor.Cancel(parent) {
+		t.Fatal("explicit cancel of the idle parent reached no child")
+	}
+	select {
+	case <-childRun.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the isolated child did not finish after the explicit cancel")
+	}
+	if got := fake.parentRequestCount(); got != before || supervisor.Active(parent) {
+		t.Fatalf("stopping the child woke its parent: requests %d -> %d", before, got)
+	}
 	if row, err := engine.store.Get(ctx, child); err != nil || row.Status != "interrupted" {
 		t.Fatalf("owned child did not stop: %+v %v", row, err)
+	}
+	if fields := sessionErrorFields(t, engine, child); fields["kind"] != "cancelled" || fields["endCause"] != "user_stopped" {
+		t.Fatalf("child end cause = %+v, want cancelled by the user", fields)
 	}
 	startAndWait(t, supervisor, parent, "", DelegationIsolated)
 	rows := taskResultRows(t, engine, parent)

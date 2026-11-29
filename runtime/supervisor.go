@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/resource"
 )
 
@@ -23,7 +24,7 @@ type ActiveRun struct {
 }
 
 type managedRun struct {
-	cancel          context.CancelFunc
+	stop            context.CancelCauseFunc
 	done            chan struct{}
 	startedAt       time.Time
 	cancelRequested bool
@@ -104,11 +105,34 @@ func (s *RunSupervisor) Start(
 	sessionID string,
 	opts AgentOptions,
 ) (info SessionInfo, err error) {
-	ctx, cancel := executionContext(ctx, opts)
+	callerCtx := ctx
+	if err := callerCtx.Err(); err != nil {
+		return SessionInfo{}, err
+	}
+	if opts.sessionTask {
+		// A session task keeps the caller's values and deadline, but not its cancellation once Start commits.
+		if d, ok := ctx.Deadline(); ok && (opts.Deadline == nil || d.Before(*opts.Deadline)) {
+			opts.Deadline = &d
+		}
+		ctx = context.WithoutCancel(ctx)
+	}
+	base, cancelBase := executionContext(ctx, opts)
+	ctx, stop := context.WithCancelCause(base)
+	cancel := func() {
+		stop(context.Canceled)
+		cancelBase()
+	}
+	var detach func() bool
+	if opts.sessionTask {
+		detach = context.AfterFunc(callerCtx, func() { stop(context.Cause(callerCtx)) })
+	}
 	handedOff := false
 	defer func() {
 		if !handedOff {
 			cancel()
+			if detach != nil {
+				detach()
+			}
 		}
 	}()
 
@@ -166,7 +190,7 @@ func (s *RunSupervisor) Start(
 
 	runCtx := ctx
 	run := &managedRun{
-		cancel:       cancel,
+		stop:         stop,
 		done:         make(chan struct{}),
 		startedAt:    time.Now().UTC(),
 		releaseAgent: releaseAgent,
@@ -178,6 +202,18 @@ func (s *RunSupervisor) Start(
 		s.mu.Unlock()
 		cancel()
 		return SessionInfo{}, ErrRunSupervisorClosed
+	}
+	if opts.sessionTask {
+		if callerCtx.Err() != nil {
+			s.mu.Unlock()
+			return SessionInfo{}, callerCtx.Err()
+		}
+		// The launching run must still be the parent's active run, and not already cancelled.
+		if origin := opts.ownerRun; origin != nil && (s.runs[opts.parentSessionID] != origin || origin.cancelRequested) {
+			s.mu.Unlock()
+			return SessionInfo{}, context.Canceled
+		}
+		run.ownerRun = nil
 	}
 	s.runs[sessionID] = run
 	s.stopping.Add(1)
@@ -217,6 +253,9 @@ func (s *RunSupervisor) Start(
 	// returned info comes from the transaction itself.
 	info = prepared.info
 	handedOff = true
+	if detach != nil {
+		detach()
+	}
 
 	// The Hub's retry verb reuses the options of a session's most recent run; the record is bounded and
 	// process-local (a restart reconciles the session, and a retry after it needs explicit options).
@@ -328,7 +367,7 @@ func (s *RunSupervisor) stopChildren(owner *managedRun) {
 	for _, run := range s.runs {
 		if run.ownerRun == owner {
 			run.cancelRequested = true
-			run.cancel()
+			run.stop(agent.ErrParentRunEnded)
 			children = append(children, run)
 		}
 	}
@@ -342,6 +381,7 @@ func (s *RunSupervisor) stopChildren(owner *managedRun) {
 // Context cancellation also reaches children started concurrently from the parent's run context.
 func (s *RunSupervisor) Cancel(sessionID string) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	ids := map[string]bool{sessionID: true}
 	for changed := true; changed; {
 		changed = false
@@ -351,19 +391,16 @@ func (s *RunSupervisor) Cancel(sessionID string) bool {
 			}
 		}
 	}
-	var cancels []context.CancelFunc
+	n := 0
 	for id, run := range s.runs {
 		if ids[id] {
 			run.cancelRequested = true
 			run.hostCancelled = true
-			cancels = append(cancels, run.cancel)
+			run.stop(agent.ErrUserStopped)
+			n++
 		}
 	}
-	s.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-	return len(cancels) > 0
+	return n > 0
 }
 
 // hostCancelled reports that the host cancelled the session's supervised run. A run is still registered
@@ -420,7 +457,7 @@ func (s *RunSupervisor) Close() {
 			s.engine.markRunShutdown(sessionID)
 		}
 		run.cancelRequested = true
-		run.cancel()
+		run.stop(agent.ErrHostShutdown)
 	}
 	s.mu.Unlock()
 

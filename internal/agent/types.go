@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -309,13 +311,49 @@ type ExitCause struct {
 	Err    error
 }
 
-// errorData is the sessions.error_json payload: {"kind", "message", "at"}.
+// Controlled stops name why a run's context was cancelled. Each wraps context.Canceled, so every existing
+// cancellation check still matches; the end cause recorded for the session is the only difference.
+var (
+	ErrParentRunEnded = fmt.Errorf("parent run ended: %w", context.Canceled)
+	ErrUserStopped    = fmt.Errorf("user stopped run: %w", context.Canceled)
+	ErrHostShutdown   = fmt.Errorf("host shutdown: %w", context.Canceled)
+)
+
+// controlledStop returns the controlled stop that cancelled ctx, or nil.
+func controlledStop(ctx context.Context) error {
+	cause := context.Cause(ctx)
+	for _, stopped := range []error{ErrParentRunEnded, ErrUserStopped, ErrHostShutdown} {
+		if errors.Is(cause, stopped) {
+			return stopped
+		}
+	}
+	return nil
+}
+
+// endCauseLabel is the finite label a controlled stop records as the session's end cause.
+func endCauseLabel(err error) string {
+	switch {
+	case errors.Is(err, ErrParentRunEnded):
+		return "parent_ended"
+	case errors.Is(err, ErrUserStopped):
+		return "user_stopped"
+	case errors.Is(err, ErrHostShutdown):
+		return "host_cancelled"
+	}
+	return ""
+}
+
+// errorData is the sessions.error_json payload: {"kind", "message", "at"}, plus endCause for a controlled stop.
 func (c ExitCause) errorData(at time.Time) map[string]any {
 	message := ""
 	if c.Err != nil {
 		message = c.Err.Error()
 	}
-	return map[string]any{"kind": c.Kind, "message": message, "at": at.UTC().Format(time.RFC3339Nano)}
+	data := map[string]any{"kind": c.Kind, "message": message, "at": at.UTC().Format(time.RFC3339Nano)}
+	if label := endCauseLabel(c.Err); label != "" {
+		data["endCause"] = label
+	}
+	return data
 }
 
 // returnErr is the error Run reports: only interrupted and failed exits are errors.

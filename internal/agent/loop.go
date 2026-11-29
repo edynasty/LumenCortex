@@ -1048,6 +1048,8 @@ func (l *Loop) exit(ctx context.Context, state SessionState, usage protocol.Usag
 	if ctx.Err() != nil && (cause.Kind == KindCancelled || cause.Kind == KindStorage || strings.HasPrefix(cause.Kind, "provider:")) {
 		if errors.Is(context.Cause(ctx), ErrRunDeadline) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			cause = ExitCause{Status: StatusInterrupted, Kind: KindDeadline, Err: ErrRunDeadline}
+		} else if stopped := controlledStop(ctx); stopped != nil {
+			cause = ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: stopped}
 		} else if cause.Kind != KindCancelled {
 			cause = ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: ctx.Err()}
 		}

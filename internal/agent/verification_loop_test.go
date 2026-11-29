@@ -357,3 +357,27 @@ func TestRequiredChecksStopAtRepairLimit(t *testing.T) {
 		})
 	}
 }
+
+// A controlled stop records only its own end cause: a provider error that arrives after the stop is not written
+// to the durable record, nor returned as the run's error.
+func TestControlledStopDoesNotPersistLateProviderError(t *testing.T) {
+	store := newRunningStore("controlled-stop")
+	ctx, stop := context.WithCancelCause(context.Background())
+	stop(ErrUserStopped)
+	const opaque = "opaque-provider-test-sentinel"
+	loop := Loop{Store: store}
+	result, err := loop.exit(ctx, SessionState{ID: "controlled-stop", Status: "running"}, protocol.Usage{},
+		ExitCause{Status: StatusFailed, Kind: KindProviderAvailability, Err: errors.New(opaque)})
+	if result.Status != StatusInterrupted || !errors.Is(err, context.Canceled) || !errors.Is(err, ErrUserStopped) {
+		t.Fatalf("result=%s err=%v, want interrupted by the user stop", result.Status, err)
+	}
+	if strings.Contains(fmt.Sprint(err), opaque) {
+		t.Fatalf("the returned error carries the late provider error: %v", err)
+	}
+	if store.cause["kind"] != KindCancelled || store.cause["endCause"] != "user_stopped" {
+		t.Fatalf("durable cause = %+v, want cancelled by the user", store.cause)
+	}
+	if strings.Contains(fmt.Sprint(store.cause), opaque) {
+		t.Fatalf("the durable record carries the late provider error: %+v", store.cause)
+	}
+}
