@@ -574,12 +574,14 @@ func (s *Store) RequestsExposing(ctx context.Context, sessionID string, seq int6
 			return nil, err
 		}
 	}
+	// Envelopes are inserted once, under the admission writer lock. The rowid follows that order;
+	// formatted wall times need not sort chronologically, and request IDs are opaque.
 	rows, err := s.db.QueryContext(ctx, `SELECT request_id FROM request_envelopes
 		WHERE session_id = ? AND state <> ?
 		  AND ((first_seq IS NOT NULL AND first_seq <= ? AND ? <= last_seq)
 		    OR prev_user_seq = ? OR last_assistant_seq = ?
 		    OR (? <> '' AND pending_input_digest = ?))
-		ORDER BY created_at, request_id`,
+		ORDER BY rowid`,
 		sessionID, string(RequestFailed), seq, seq, seq, seq, contentDigest, contentDigest)
 	if err != nil {
 		return nil, err
