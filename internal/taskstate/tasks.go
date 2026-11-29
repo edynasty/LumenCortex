@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 // Execution tasks (ADR-0006 D4, C2): a task the thread proposed waits for the user's Start; a started
@@ -52,6 +54,12 @@ type TaskBounds struct {
 	MaxToolCallsPerStep int      `json:"maxToolCallsPerStep,omitempty"`
 	MaxTokens           int      `json:"maxTokens,omitempty"`
 	ToolDenylist        []string `json:"toolDenylist,omitempty"`
+	// DeadlineKnown is set by every proposal recorded with its deadline policy. An absent value is not proof of unlimited
+	// time: an older proposal is inspectable but never starts new work.
+	DeadlineKnown bool       `json:"deadlineKnown,omitempty"`
+	Deadline      *time.Time `json:"deadline,omitempty"`
+	// Budget is the proposing run's effective per-run ceilings. A new agent proposal records it even when unlimited.
+	Budget *config.Budget `json:"budget,omitempty"`
 }
 
 // TaskMark identifies one terminal transition of a child: its newest transcript seq and its status.

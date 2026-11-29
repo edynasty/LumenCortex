@@ -108,6 +108,9 @@ type AgentOptions struct {
 	// childAgent is a child run's default agent: explore for a read-only subagent, worker for an
 	// execution task. "" for a thread.
 	childAgent string
+	// proposalBudgetCeiling is the effective budget a proposal recorded. It only narrows a deferred child's budget and
+	// is never a host control.
+	proposalBudgetCeiling *config.Budget
 	// announceExecutionLaunch marks the first Run of an execution child: its session and worktree are announced only
 	// after that Run commits.
 	announceExecutionLaunch bool
@@ -164,6 +167,10 @@ func inheritChildExecution(child, parent AgentOptions) AgentOptions {
 	if parent.Budget != nil {
 		value := *parent.Budget
 		child.Budget = &value
+	}
+	if parent.proposalBudgetCeiling != nil {
+		value := *parent.proposalBudgetCeiling
+		child.proposalBudgetCeiling = &value
 	}
 	if parent.Deadline != nil {
 		value := *parent.Deadline
@@ -661,6 +668,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 	}
 	budget := runBudget(plan.resolved.Profile, execution.Budget, opts.Budget)
+	if ceiling := opts.proposalBudgetCeiling; ceiling != nil {
+		budget = intersectProposalBudget(budget, *ceiling)
+	}
 	if plan.needsAuto(opts.Effort) {
 		auto, err := e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget, row.Retry != nil && row.Retry.Pending)
 		if err != nil {
@@ -1285,6 +1295,29 @@ func cloneRetry(r *config.Retry) *config.Retry {
 
 // runBudget is a run's effective budget (ADR-0019 §6): the session profile's, replaced by the global file's,
 // then overridden field by field by the host's.
+// intersectProposalBudget narrows a run's effective budget by a proposal's recorded ceiling, field by field. Zero is no
+// limit, so the tighter positive value wins, and a ceiling never relaxes a limit the current configuration sets.
+func intersectProposalBudget(current, ceiling config.Budget) config.Budget {
+	return config.Budget{
+		MaxToolCalls:     minPositiveLimit(current.MaxToolCalls, ceiling.MaxToolCalls),
+		MaxModelRequests: minPositiveLimit(current.MaxModelRequests, ceiling.MaxModelRequests),
+		TokenBudget:      minPositiveLimit(current.TokenBudget, ceiling.TokenBudget),
+		CostWarningUSD:   minPositiveLimit(current.CostWarningUSD, ceiling.CostWarningUSD),
+		CostLimitUSD:     minPositiveLimit(current.CostLimitUSD, ceiling.CostLimitUSD),
+	}
+}
+
+// minPositiveLimit is the tighter of two limits, where zero or less means no limit.
+func minPositiveLimit[T ~int | ~int64 | ~float64](a, b T) T {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 {
+		return a
+	}
+	return min(a, b)
+}
+
 func runBudget(profile *config.ModelProfile, global *config.Budget, over *config.Budget) config.Budget {
 	var budget config.Budget
 	if profile != nil && profile.Budget != nil {

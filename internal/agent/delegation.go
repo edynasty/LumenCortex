@@ -108,7 +108,17 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 	var payload map[string]any
 	if grant == DelegationPropose {
 		bounds := &taskstate.TaskBounds{MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep,
-			MaxTokens: opts.MaxTokens, ToolDenylist: slices.Clone(opts.ToolDenylist)}
+			MaxTokens: opts.MaxTokens, ToolDenylist: slices.Clone(opts.ToolDenylist), DeadlineKnown: true}
+		until := opts.Deadline
+		if d, ok := ctx.Deadline(); ok && (until.IsZero() || d.Before(until)) {
+			until = d
+		}
+		if !until.IsZero() {
+			d := until.UTC()
+			bounds.Deadline = &d
+		}
+		budget := opts.Budget
+		bounds.Budget = &budget
 		task, err := r.ts.ProposeTask(objective, agentID, bounds, at)
 		if err != nil {
 			return protocol.ToolResult{OK: false, Content: toolErrorContent(err.Error())}

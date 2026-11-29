@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -196,15 +197,10 @@ func (s *RunSupervisor) StartProposedTask(ctx context.Context, parentID, taskID 
 		return ExecutionTask{}, err
 	}
 	var started ExecutionTask
-	// The proposal's agent and durable task bounds apply. Deferred Starts use current execution.retry;
-	// a transient override of the proposing run is not persisted. Older proposals use worker defaults.
+	// The proposal's agent and recorded bounds apply. A proposal without a recorded deadline policy is refused, not
+	// started with defaults.
 	agentID := cmp.Or(task.Agent, config.AgentWorker)
-	bounds := proposalBounds(task.Bounds)
-	if child != "" {
-		started, err = s.resumeUnstartedTask(ctx, parentID, child, taskID, agentID, bounds)
-	} else {
-		started, err = s.startExecutionTask(ctx, parentID, task.Objective, taskID, agentID, bounds)
-	}
+	started, err = s.materializeProposedTask(ctx, parentID, child, agentID, task)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
@@ -243,38 +239,89 @@ func (e *Engine) proposalChild(ctx context.Context, parentID, taskID string) (st
 	return "", nil
 }
 
-// proposalBounds are the run options a proposal's recorded bounds stand for.
-func proposalBounds(b *taskstate.TaskBounds) AgentOptions {
-	if b == nil {
-		return AgentOptions{}
+// proposalStartOptions are the run options a proposal's recorded bounds stand for. A proposal without a recorded deadline
+// policy starts nothing, and a recorded deadline already past refuses before any effect. Hub work has no proposing Run.
+func proposalStartOptions(task taskstate.Task) (AgentOptions, error) {
+	b := task.Bounds
+	if b == nil && task.WorkUnitID != "" {
+		return AgentOptions{}, nil
 	}
-	return AgentOptions{MaxSteps: b.MaxSteps, MaxToolCallsPerStep: b.MaxToolCallsPerStep, MaxTokens: b.MaxTokens,
+	if b == nil || !b.DeadlineKnown {
+		return AgentOptions{}, fmt.Errorf("proposal %s has no recorded deadline policy: %w", task.ID, ErrChildLaunchContract)
+	}
+	opts := AgentOptions{MaxSteps: b.MaxSteps, MaxToolCallsPerStep: b.MaxToolCallsPerStep, MaxTokens: b.MaxTokens,
 		ToolDenylist: slices.Clone(b.ToolDenylist)}
+	if b.Deadline != nil {
+		d := b.Deadline.UTC()
+		if !d.After(time.Now()) {
+			return AgentOptions{}, fmt.Errorf("proposal %s: %w", task.ID, agent.ErrRunDeadline)
+		}
+		opts.Deadline = &d
+	}
+	if b.Budget == nil {
+		return AgentOptions{}, fmt.Errorf("proposal %s has no recorded budget: %w", task.ID, ErrChildLaunchContract)
+	}
+	if !validProposalBudget(*b.Budget) {
+		return AgentOptions{}, fmt.Errorf("proposal %s has a malformed budget: %w", task.ID, ErrChildLaunchContract)
+	}
+	ceiling := *b.Budget
+	opts.proposalBudgetCeiling = &ceiling
+	return opts, nil
 }
 
-// resumeUnstartedTask completes an earlier start of child: a child that never ran is started now.
-func (s *RunSupervisor) resumeUnstartedTask(ctx context.Context, parentID, child, taskID, agentID string, parentOpts AgentOptions) (ExecutionTask, error) {
-	row, err := s.engine.store.Get(ctx, child)
+// validProposalBudget reports whether every recorded ceiling is a finite, non-negative value: a malformed one must not
+// become unlimited.
+func validProposalBudget(b config.Budget) bool {
+	finite := func(v float64) bool { return v >= 0 && !math.IsInf(v, 0) }
+	return b.MaxToolCalls >= 0 && b.MaxModelRequests >= 0 && b.TokenBudget >= 0 && finite(b.CostWarningUSD) && finite(b.CostLimitUSD)
+}
+
+// materializeProposedTask starts a proposal's child, or completes an earlier start of it. A child that has left its
+// unstarted state is observed and never started again; one still reserved while this process holds it is refused.
+func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, child, agentID string, task taskstate.Task) (ExecutionTask, error) {
+	var row session.Session
+	if child != "" {
+		var err error
+		if row, err = s.engine.store.Get(ctx, child); err != nil {
+			return ExecutionTask{}, err
+		}
+		if row.Status != "created" {
+			return s.engine.executionTask(ctx, parentID, child, task.ID)
+		}
+		if s.Active(child) {
+			return ExecutionTask{}, fmt.Errorf("proposal %s child %s is reserved and not started: %w", task.ID, child, ErrChildLaunchContract)
+		}
+	}
+	opts, err := proposalStartOptions(task)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
-	if row.Status == "created" && !s.Active(child) {
-		units, err := s.engine.taskUnits(row.Goal)
-		if err != nil {
-			return ExecutionTask{}, err
-		}
-		if err := s.engine.delegationAgent(agentID, config.AgentInfo.TaskEligible); err != nil {
-			return ExecutionTask{}, err
-		}
-		ref, err := s.engine.childModelRef(ctx, parentID, agentID)
-		if err != nil {
-			return ExecutionTask{}, err
-		}
-		if _, err := s.Start(ctx, child, executionOptions(parentOpts, ref, units, parentID, agentID)); err != nil {
-			return ExecutionTask{}, err
+	if opts.Deadline != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadlineCause(ctx, *opts.Deadline, agent.ErrRunDeadline)
+		defer cancel()
+		if ctx.Err() != nil {
+			return ExecutionTask{}, context.Cause(ctx)
 		}
 	}
-	return s.engine.executionTask(ctx, parentID, child, taskID)
+	if child == "" {
+		return s.startExecutionTask(ctx, parentID, task.Objective, task.ID, agentID, opts)
+	}
+	units, err := s.engine.taskUnits(row.Goal)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	if err := s.engine.delegationAgent(agentID, config.AgentInfo.TaskEligible); err != nil {
+		return ExecutionTask{}, err
+	}
+	ref, err := s.engine.childModelRef(ctx, parentID, agentID)
+	if err != nil {
+		return ExecutionTask{}, err
+	}
+	if _, err := s.Start(ctx, child, executionOptions(opts, ref, units, parentID, agentID)); err != nil {
+		return ExecutionTask{}, err
+	}
+	return s.engine.executionTask(ctx, parentID, child, task.ID)
 }
 
 // startExecutionTask creates and starts one execution child of parentID. It refuses beyond

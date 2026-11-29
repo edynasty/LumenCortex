@@ -314,6 +314,11 @@ estimate, and a provider-side retry inside one attempt is not visible to the run
 is admitted, not what a provider bills for a request in flight. Budgets are per run and in memory: a resumed
 run starts a new allowance.
 
+A proposal records the effective limits of the run that proposed it, with its absolute time until approval. When the
+user starts it, the child's budget is the tighter of the current child budget and the recorded limits, field by
+field; zero is no limit. A proposal recorded before this format has no recorded policy and cannot start new work.
+Approved host-only Hub jobs keep their existing admission.
+
 ### 7. Agent strategy
 
 The default prompt (`agent.SystemPrompt`, a host prompt replaces it) states the run's purpose and a

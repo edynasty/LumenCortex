@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Schema 21 adds the spawn claim without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 21 {
+	// Format 22 records the proposal deadline policy without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 22 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {
