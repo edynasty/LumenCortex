@@ -1,5 +1,10 @@
 # ADR-0019: Execution runtime — tool timeouts, run deadlines, background jobs, timers, diagnostics, run budgets (schema v8)
 
+[ADR-0025](0025-subagent-recovery-contract.md) specifies the successor lifecycle: an ordinary
+turn and an explicit Run stop are different events. Run epochs fence terminal writes; a later
+execution never acquires authority to kill a process from a stored PID. The descriptions of
+unconditional end-of-Run cleanup below describe the E1 baseline, not the target contract.
+
 - **Status:** Proposed (implemented on `rt/execution-runtime`)
 - **Date:** 2026-11-01
 - **Owners:** project maintainers

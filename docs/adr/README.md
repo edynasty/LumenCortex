@@ -40,6 +40,8 @@ Use [0000-template.md](0000-template.md) as the starting point.
 
 ## Accepted decisions
 
+- [0025 — Subagent launch, recovery and result delivery](0025-subagent-recovery-contract.md) (contract; not implementation acceptance)
+
 - [0001 — Go runtime migration](0001-go-runtime-migration.md)
 - [0002 — Bounded-memory runtime invariants](0002-bounded-memory-runtime.md)
 - [0003 — Adaptive cognitive control plane](0003-adaptive-cognitive-control-plane.md)

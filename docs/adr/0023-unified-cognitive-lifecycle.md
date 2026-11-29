@@ -1,5 +1,9 @@
 # ADR-0023: Unified cognitive lifecycle and observed application
 
+On child continuation, [ADR-0025](0025-subagent-recovery-contract.md) requires the original
+launch contract and current parent authority. Its barrier uses this ADR's existing settlement
+path; neither recovery nor a later project activation can widen the admitted posture.
+
 - **Status:** Accepted for the isolated completion candidate; merge/release approval remains with Owner.
 - **Date:** 2026-11-13
 - **Owners:** Astra, Cognitive Core implementation owner

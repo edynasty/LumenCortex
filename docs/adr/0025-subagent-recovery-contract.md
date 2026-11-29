@@ -1,0 +1,35 @@
+# ADR-0025: Subagent launch, recovery and result delivery
+
+- **Status:** Accepted architectural direction; implementation and independent verification are tracked separately.
+- **Baseline:** the integrated E1 commit `017488f`. Schema at that baseline: 0017.
+- **Authority:** the Core planner's SR-00..SR-06 decisions and Q12..Q19 ruling, 2026-11-29. This record does not approve a release or the pending ADR-0024 specification revision.
+
+## Ownership and lifetime
+
+A Session, not a process ID, owns its execution contract. A new execution obtains a new Run ID and monotonically advancing Session epoch at `BeginRun`. The terminal write and the resulting notification must compare against the owning epoch in the **same SQLite transaction** as their side effects. A stale writer cannot settle its successor. The OS run lock and worktree lease serve different purposes: neither replaces the durable epoch. A stored PID never grants authority to signal a process.
+
+A synchronous child is scoped to its parent's Run; a deliberately background child belongs to its parent Session. An ordinary conversation turn can leave explicitly backgrounded work running. An explicit Run stop cancels that Run's Jobs. Session cancellation, revocation and deletion cascade under the appropriate owner and lease checks. `waiting_gate` is not a successful completion or implicit user stop. A surviving Job must retain the protection needed to keep its workspace from being removed or applied underneath it. For Core shutdown the host needs an inventory of active Runs and Jobs before confirmation and bounded drain. A crashed Engine's queued work is not adopted; uncertain executed effects are not replayed.
+
+## Launch and recovery
+
+Persist a Session-scoped, immutable launch contract: role, child mode, model identity, requested/effective Effort and its source, tool and write ceilings, cognition posture, remaining budget, absolute deadline, workspace or worktree, parent and spawn reference. Reuse `sessions` for the contract/epoch, `session_relations` for the spawn edge, and checkpoints for observable Run events. A spawn retry resolves to the same child only when the identity **and contract** match. Child creation, relation and contract must commit together; an uncommitted worktree requires compensation. No independent `agent_runs` state machine. Missing relation or unverifiable legacy contract fails closed.
+
+Before any recovery execution, hold the child's Run lock and apply the same concurrency and worktree admission as Start:
+
+1. **Quiesce:** establish that the predecessor and its managed process groups can no longer act. If this cannot be established, do not launch.
+2. **Reconcile:** classify persisted requests and tool executions; an admitted request without an answer is not evidence of non-delivery.
+3. **Settle:** use the existing execution and cognition settlement paths; preserve recorded terminal results. Do not replay a completed tool.
+4. **Inspect:** consult externally observable pre/post evidence appropriate to the operation. Append the inspection result without overwriting the original unknown outcome. An uninspectable external write needs host disposition.
+5. **Classify:** verify workspace identity, parent authority, remaining budget, deadline, retention and tombstone. Refuse unresolved side effects, permission widening, missing authority or expired budgets. No automatic recovery of idle parents or children. The default five fault recoveries are not five fresh budgets; ordinary first starts are not charged as recovery.
+
+The child may only maintain or narrow its execution contract on resume. Model suggestions are not authorization. A newer global activation does not raise cognition; a new response step does not replenish the shared six-request availability-recovery allowance. Protocol adaptation is separately bounded. The initial foreground interval counts toward a command's total lifetime.
+
+## Delivery and stable context
+
+Extend the existing TaskMark / Task State ledger rather than introducing Outbox/Inbox or treating worker messages as a second lifecycle ledger. Commit a terminal transition with its stable notification identity and state version. Re-delivery uses the same ID. Bind ACK to the actual admitted request; observation of delivery is **not** disposition of the result. Pulling, accepting or otherwise disposing a result must be idempotent and independent of duplicate notices. A completed child is never re-executed to retrieve a result.
+
+Use one durable Runtime Notice source for E4 and SR-04 and record its origin in the actual RequestEnvelope. Record stable context baselines by epoch; append notices through the durable transcript, not an ephemeral suffix reconstructed just for a request. Preserve the immutable prefix of unchanged inputs and report observed shape changes without claiming provider-side cache hits. Notifications update an idle parent's state without making a model call. Raw model-private reasoning, credentials and provider echo data are neither launch-contract fields nor recovery or delivery evidence.
+
+## Compatibility and acceptance
+
+Each schema step must upgrade real earlier schemas transactionally, roll back a failed upgrade, and refuse a downgrade that would discard live authority or a delivery obligation. Pruning ordinary checkpoints must not remove the only surviving contract or result. Deletion must fence late arrivals and respect privacy dependencies. New semantics must be exercised against two Engines and on restart, including duplicate spawn, old-epoch writes, crash during a tool, a lost ACK, conflicting leases, budget exhaustion, revocation and deletion. A compiled artifact is not an OS process test, and the accepted direction is not evidence that these cases pass.

@@ -1,5 +1,8 @@
 # ADR-0006: Task context, resolution and conversational execution
 
+For the lifetime of explicitly backgrounded work across conversation turns and the distinction
+between a Run-scoped child and a Session-scoped one, see [ADR-0025](0025-subagent-recovery-contract.md).
+
 - **Status:** Accepted (owner decisions D1′–D4 and final Decisions 1–4, 2026-10-15). D3/D4 implementation is gated on the validation items below. D3 is implemented as C1 (2026-10-18, local); see [the C1 report](../reports/C1-interactive-2026-10-18.md), including one implementation-level decision for owner review (required checks after a turn that changed the workspace). D4 is implemented as C2 (2026-10-18, local); see [the C2 report](../reports/C2-execution-tasks-2026-10-18.md) for the validation results and the implementation-level decisions listed there for owner review. The Desktop side (C3: grant line, proposal and task cards, subtree Stop, run status vs resolution) is implemented against Core `aa12861` (2026-10-18, local); see the Desktop report `LumenCortex-Desktop/docs/reports/C3-desktop-execution-tasks-2026-10-18.md`.
 - **Date:** 2026-10-15
 - **Owners:** project owner

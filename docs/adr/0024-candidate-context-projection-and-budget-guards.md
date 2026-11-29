@@ -1,5 +1,10 @@
 # ADR-0024: Candidate-specific context projection, causal repair floors, and deterministic budget guards
 
+[ADR-0025](0025-subagent-recovery-contract.md) requires an explicitly classified, durable
+Runtime Notice origin for recovery delivery. A notice must participate in receipt boundary
+classification and request provenance; never construct a temporary snapshot delta as a substitute.
+This cross-reference does not change the approval status of the Context Space specification.
+
 - **Status:** The Owner authorized Partial Commit First for R7. The R7R2 remediation (`fc1c4368`), its follow-up R7R2 Carbon P3 remediation (`fix/adr-0024-r7r2-carbon-p3-20261121`) and the R7R2 final audit of that follow-up (`fix/adr-0024-r7r2-opus-final-20261121`) are pending independent review. The specification revision `v0.4-rc3.8` is `PENDING_OWNER_APPROVAL`. See the [design decision, prior art, limitations and finding ledger](../reports/adr-0024-r7-partial-commit.md).
 - **Date:** 2026-11-20 (R7); 2026-11-21 (R7R2 remediation, Carbon P3 follow-up and final audit)
 - **Owners:** Astra, Context Space implementation owner
