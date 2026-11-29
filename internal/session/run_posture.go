@@ -20,6 +20,18 @@ const (
 
 var ErrCognitionPostureConflict = errors.New("explicitly disabled Run refused: persistent cognition is already enabled")
 var ErrRunAdmission = errors.New("Run admission does not match")
+
+// ErrOrphanChild is a child whose marker or executed parent does not match its parent relation.
+var ErrOrphanChild = fmt.Errorf("%w: child has no matching parent relation", ErrRunAdmission)
+
+// checkChildRelation refuses a child whose durable marker or previous credential names a parent other than its relation.
+func checkChildRelation(marked, related string, previous *RunAdmission) error {
+	if (marked != "" && marked != related) || (previous != nil && previous.ParentID != "" && previous.ParentID != related) {
+		return ErrOrphanChild
+	}
+	return nil
+}
+
 var ErrRunCognitionDisabled = errors.New("cognition is disabled for this Run")
 var ErrChildLaunchContract = errors.New("child execution requires its original launch authority and limits")
 var ErrSessionStarted = errors.New("session has already started; refusing initialization cleanup")
@@ -92,8 +104,10 @@ func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *
 	if err != nil {
 		return err
 	}
-	if (marked != "" && marked != related) || (launchParent != "" && launchParent != related) ||
-		(previous != nil && previous.ParentID != "" && previous.ParentID != related) {
+	if err := checkChildRelation(marked, related, previous); err != nil {
+		return err
+	}
+	if launchParent != "" && launchParent != related {
 		return ErrRunAdmission
 	}
 	if related != "" {
@@ -277,7 +291,7 @@ func checkRunAdmission(ctx context.Context, q rowQuerier, id, runID string, a Ru
 			return err
 		}
 		if !match {
-			return ErrRunAdmission
+			return ErrOrphanChild
 		}
 		return checkParentSession(ctx, q, a.ParentID)
 	}
@@ -293,7 +307,7 @@ func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
 	}
 	defer tx.Rollback()
 	on, err := resolveCognition(ctx, tx, CognitionInherit)
-	if err != nil || !on || id == "" {
+	if err != nil || id == "" {
 		return on, err
 	}
 	var status, marked, related string
@@ -305,8 +319,8 @@ func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if (marked != "" && marked != related) || (previous != nil && previous.ParentID != "" && previous.ParentID != related) {
-		return false, ErrRunAdmission
+	if err := checkChildRelation(marked, related, previous); err != nil {
+		return false, err
 	}
 	if related != "" {
 		if err := checkParentSession(ctx, tx, related); err != nil {
@@ -319,6 +333,9 @@ func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
 		if ceiling == nil || !ceiling.Enabled || ceiling.Requested == CognitionDisabled {
 			return false, nil
 		}
+	}
+	if !on {
+		return false, nil
 	}
 	if previous != nil {
 		return previous.Enabled && previous.Requested != CognitionDisabled, nil

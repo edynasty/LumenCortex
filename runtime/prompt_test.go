@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -581,5 +583,21 @@ func TestFenceAwareHeadingsNeedThreeFenceChars(t *testing.T) {
 	want := []string{"# Setup", "## Build", "## Test", "## Release", "## After fence"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("headings=%q, want %q", got, want)
+	}
+}
+
+func TestEffectivePromptRejectsOrphanWithCognitionOff(t *testing.T) {
+	f := newPromptFixture(t, true)
+	ctx := context.Background()
+	h := newTestSession(t, f.engine, "orphan")
+	if err := f.engine.store.SetCoreMetadataKey(ctx, h.ID, session.MetadataKeySubagent, json.RawMessage(`{"parentSessionId":"missing","mode":"execution"}`)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := f.engine.EffectivePrompt(ctx, EffectivePromptRequest{SessionID: h.ID, Policy: "full", Subagents: true})
+	if !errors.Is(err, ErrOrphanChild) || len(report.Tools) != 0 {
+		t.Fatalf("orphan preview returned catalog of %d tools: %v", len(report.Tools), err)
+	}
+	if _, err := f.engine.RunAgent(ctx, h.ID, AgentOptions{Policy: "full"}); !errors.Is(err, ErrOrphanChild) {
+		t.Fatalf("orphan execution: %v", err)
 	}
 }

@@ -22,6 +22,7 @@ const (
 var ErrCognitionPostureConflict = session.ErrCognitionPostureConflict
 var ErrRunCognitionDisabled = session.ErrRunCognitionDisabled
 var ErrChildLaunchContract = session.ErrChildLaunchContract
+var ErrOrphanChild = session.ErrOrphanChild
 var ErrSessionStarted = session.ErrSessionStarted
 
 type cognitionRunKey struct{}
