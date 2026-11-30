@@ -27,6 +27,11 @@ const (
 // goal-only transcript. Restart preserves the original worktree. A repeated
 // command observes the same result; no invocation resumes an idle parent.
 func (s *RunSupervisor) RecoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (ChildRecoveryResult, error) {
+	return s.recoverNativeChild(session.WithHostRecovery(ctx, c), c)
+}
+
+// Internal callers do not acquire the Host's authority by entering dispatch.
+func (s *RunSupervisor) recoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (ChildRecoveryResult, error) {
 	e := s.engine
 	prior, found, err := e.store.ChildCommandResult(ctx, c)
 	if err != nil {

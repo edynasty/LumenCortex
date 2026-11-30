@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 28 adds durable notices without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 28 {
+	// Format 29 binds Host recovery grants without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 29 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

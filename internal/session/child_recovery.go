@@ -166,6 +166,30 @@ func checkReviewedEffects(ctx context.Context, q rowQuerier, id, parent string) 
 }
 
 func checkRecovery(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (*ChildLaunchContract, bool, bool, error) {
+	launch, on, fault, err := classifyRecovery(ctx, q, c)
+	if err != nil || !fault {
+		return launch, on, fault, err
+	}
+	remaining, err := remainingFaultRecoveries(ctx, q, c.ChildID)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if remaining == 0 {
+		if !isHostRecovery(ctx, c) {
+			return nil, false, false, ErrRecoveryLimit
+		}
+		ok, err := recoveryGrant(ctx, q, c)
+		if err != nil {
+			return nil, false, false, err
+		}
+		if !ok {
+			return nil, false, false, ErrRecoveryLimit
+		}
+	}
+	return launch, on, fault, nil
+}
+
+func classifyRecovery(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (*ChildLaunchContract, bool, bool, error) {
 	if err := c.valid(); err != nil {
 		return nil, false, false, err
 	}
@@ -221,22 +245,17 @@ func checkRecovery(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (*
 		fault = true
 	case "cancelled":
 		switch stop {
-		case "", "user_stopped", "parent_ended", "host_cancelled":
+		case "parent_ended":
+		case "", "user_stopped", "host_cancelled":
+			if !isHostRecovery(ctx, c) {
+				return nil, false, false, ErrRunAdmission
+			}
 		default:
 			return nil, false, false, ErrInvalidTransition
 		}
 	case "max_steps", "budget:model_requests", "budget:tool_calls", "budget:tokens", "budget:cost", "output_limit":
 	default:
 		return nil, false, false, fmt.Errorf("%w: interruption does not admit resume", ErrInvalidTransition)
-	}
-	if fault {
-		var debits int
-		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM child_recovery_commands WHERE child_id=? AND fault_debit=1`, c.ChildID).Scan(&debits); err != nil {
-			return nil, false, false, err
-		}
-		if debits >= DefaultChildFaultRecoveries {
-			return nil, false, false, ErrRecoveryLimit
-		}
 	}
 	return launch, cognition, fault, nil
 }

@@ -61,11 +61,12 @@ func recoveryTree(t *testing.T, b config.Budget, until *time.Time) (*Store, Chil
 }
 func recoveryBegin(t *testing.T, s *Store, c ChildRecoveryCommand, run string) (Session, error) {
 	t.Helper()
-	a, _, err := s.AdmitChildRecovery(context.Background(), c, run)
+	ctx := WithHostRecovery(context.Background(), c)
+	a, _, err := s.AdmitChildRecovery(ctx, c, run)
 	if err != nil {
 		return Session{}, err
 	}
-	row, _, err := s.BeginRun(context.Background(), c.ChildID, RunStart{RunID: run, Admission: &a, Recovery: &c})
+	row, _, err := s.BeginRun(ctx, c.ChildID, RunStart{RunID: run, Admission: &a, Recovery: &c})
 	return row, err
 }
 
