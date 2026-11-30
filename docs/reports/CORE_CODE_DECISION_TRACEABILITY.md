@@ -4,7 +4,7 @@ Authoritative starting point for the evolution branch. The JSON beside this file
 
 Baseline: `c91cd2be54689a0d8ecabb7820b118169b2ef56a` / tree `f992c902ecd732811516361017364fbba46857c8`. Accepted main: `017488f556c713fac67fbe68092f2120b6194029`.
 
-Initial source assessment; per-test terminals are historical on the stated baseline, never a final L4.
+Initial assessment and its baseline terminals remain bound to the original SHA. Delivery fields identify subsequent published implementations and their measured scope; none is a final L4.
 
 No independent verification of the evolution range. Only E1's reviewed scope is inherited.
 
@@ -43,39 +43,39 @@ Window builder owns substitution accounting and preserves transcript boundaries.
 - Baseline terminals: `TestT1_BidirectionalCandidateProjectionAndFailover` pass; `TestReceiptNotesProjectionUsesTypedHistory` pass
 - Acceptance: Window builder owns substitution accounting and preserves transcript boundaries.
 
-### E2-03 — PARTIAL
+### E2-03 — IMPLEMENTED_SELF_VERIFIED
 
 Classify recovery boundaries and preserve unaffected request bytes.
 
-- Current: Imported, resume and turn rows disable receipt projection; no durable recovery-notice origin yet.
+- Current: Typed runtime notices form a receipt boundary. Projection withholds revoked results and preserves the ordinary receipt behavior.
 - Cross-references: SR-N4, EVO-11, CS-3
 - Code: `internal/agent/receipt_notes.go:145` (`receiptBoundaryOrigin`)
 - Sources: `CORE_EVOLUTION_TODO.md:179`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:210`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:672`
 - Baseline terminals: `TestReceiptsMatchNotesAndFailClosed` pass
-- Still missing: Wire test the new notice and its origin; do not change receipt semantics for normal tool results.
+- Delivery: 732ded0e17: TestRuntimeNoticeRefsRejectTextImpersonationAndWithholding, TestReceiptsMatchNotesAndFailClosed, TestContextEpochRealHTTPNoticeACKReopenReset — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t06/integrated-f48c263/race.jsonl
 - Dependencies: SR-04
 - Acceptance: Classify recovery boundaries and preserve unaffected request bytes.
 
-### E2-04 — DECISION_MISSING
+### E2-04 — DECISION_FROZEN
 
-Formal signature for ADR-0024 v0.4-rc3.8 is not evidenced.
+Identify the exact approved ADR-0024 revision and preserve its integration conditions.
 
-- Current: Existing code is not evidence that the pending spec revision was signed.
+- Current: The separate November 22 Owner ledger approves rc3.8 draft 2 for the named development integration. Its SHA-256 matches the unmodified draft. The draft’s pending header is not a later refusal; this does not approve another revision, release or production.
 - Cross-references: DRM-11, G-13, CS-4
-- Sources: `CORE_EVOLUTION_TODO.md:180`; `CORE_EVOLUTION_TODO.md:440`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:191`
-- Still missing: Planner record only; leave normative current constraints in place.
-- Acceptance: Formal signature for ADR-0024 v0.4-rc3.8 is not evidenced.
+- Sources: `CORE_EVOLUTION_TODO.md:180`; `CORE_EVOLUTION_TODO.md:440`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:191`; `docs/adr/governance/0024-owner-approval-2026-11-22.md:3-6`; `docs/adr/governance/0024-context-space-v0.4-rc3.8-draft2.zh-CN.md`
+- Delivery: Document check: docs/adr/governance/0024-owner-approval-2026-11-22.md:3–6,17–21; exact draft SHA-256 4a56762c9b74b5ad2065082f8dc12ad9fd12ca93ab70b56ee510461b0971da9b. No new approval or test claim.
+- Acceptance: Match the signed scope to the exact draft hash; retain all original conditions and separate historical finding statuses.
 
-### E2-05 — PARTIAL
+### E2-05 — IMPLEMENTED_SELF_VERIFIED
 
 Stable baseline plus durable changes; never infer paid cache hits from byte similarity.
 
-- Current: Window/receipt projection exists; mutable task state is still in front of history.
+- Current: Run epoch pins the initial Task State; later changes are transcript deltas. Reopen, explicit context reset and provider failover are distinguished on loopback HTTP.
 - Cross-references: E4-07, DRM-03, G-10, EVO-08, CS-5
 - Code: `internal/window/window.go:158` (`Build`); `internal/agent/send.go:433` (`projectCandidate`)
 - Sources: `CORE_EVOLUTION_TODO.md:181`; `CORE_EVOLUTION_TODO.md:227`; `CORE_EVOLUTION_TODO.md:432`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:188`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:669`
 - Baseline terminals: `TestFableProbeRuntimeReceiptProjectionEndToEnd` pass
-- Still missing: Persist ContextEpoch baseline and changes.
+- Delivery: 732ded0e17: TestContextEpochPinnedAcrossRetentionReopenAndReset, TestContextEpochRealHTTPNoticeACKReopenReset — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t06/integrated-f48c263/race.jsonl
 - Dependencies: SR-04, SR-05
 - Acceptance: Reopen, failover and notices preserve the unchanged bytes; compare real wire before/after.
 
@@ -90,16 +90,16 @@ Executed cognition posture intersected with current authority; off never becomes
 - Baseline terminals: `TestCognitionPostureResumeCannotExpandAfterEnable` pass; `TestCognitionPostureIndependentProcessesBothOrders` pass
 - Acceptance: Executed cognition posture intersected with current authority; off never becomes on.
 
-### E3-02 — PARTIAL
+### E3-02 — IMPLEMENTED_SELF_VERIFIED
 
 Distinguish first child start from a fresh grant on recovery.
 
-- Current: First launch binds parent admission; child recovery with a stopped parent is not admitted.
+- Current: Host and parent-dispatch recovery preserve the original cognition ceiling; an OFF child cannot gain cognition after global enable. Ancestor authority is rechecked by the recovery writer.
 - Cross-references: EVO-05, EV-17, CC-2
 - Code: `internal/session/run_posture.go:62` (`AdmitLaunch`); `runtime/launch_contract.go:168` (`verifyFirstLaunch`)
 - Sources: `CORE_EVOLUTION_TODO.md:200`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:666`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:394`
 - Baseline terminals: `TestUnverifiedNativeChildCannotStart` pass
-- Still missing: Ancestor-bound Host admission on resume.
+- Delivery: c65e48c87a: TestHostResumeExecutionPolicy, TestParentResumeToolOwnsChildUntilParentEnds — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: SR-03-PARENT
 - Acceptance: Distinguish first child start from a fresh grant on recovery.
 
@@ -114,15 +114,16 @@ Use the admitted run posture for settlement, including restart.
 - Baseline terminals: `TestCognitionPostureDisabledOriginsAndPostRunWritesSurviveRestart` pass
 - Acceptance: Use the admitted run posture for settlement, including restart.
 
-### E3-04 — IMPLEMENTED
+### E3-04 — IMPLEMENTED_SELF_VERIFIED
 
 Keep durable activation, current execution and recovery separate.
 
-- Current: ADR-0023 and executed admission are separate from global activation.
+- Current: The SQLite admission records run posture, independently of global activation.
 - Cross-references: EV-19, CC-4
 - Code: `internal/session/run_posture.go:56` (`AdmitRun`)
 - Sources: `CORE_EVOLUTION_TODO.md:202`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:396`
 - Baseline terminals: `TestCognitionPostureSQLiteReceipt` pass
+- Delivery: f48c263cf5: TestCognitionPostureSQLiteReceipt — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t05/integrated-5ef0bfc/race.jsonl
 - Acceptance: Keep durable activation, current execution and recovery separate.
 
 ### E3-05 — IMPLEMENTED_SELF_VERIFIED
@@ -169,15 +170,15 @@ Price the actually offered tool schemas, distinguish undiscovered tools.
 - Baseline terminals: `TestToolSchemaCost` pass
 - Acceptance: Price the actually offered tool schemas, distinguish undiscovered tools.
 
-### E4-06 — NOT_IMPLEMENTED
+### E4-06 — IMPLEMENTED_SELF_VERIFIED
 
 One durable Runtime Notice: cite observed unknown effects, not a generated guess.
 
-- Current: ResumeContent is still one fixed sentence. Inspector receipts exist; they are not delivered by that sentence.
+- Current: BeginRun appends one bounded runtime notice from stored inspection, spawn and removed-tool evidence. Its origin reaches the admitted request; it does not authorize replay.
 - Cross-references: SR-N3, G-09, DRM-04
 - Code: `protocol/agent.go:71` (`ResumeContent`); `runtime/child_inspector.go:162` (`GetNativeChildInspection`)
 - Sources: `CORE_EVOLUTION_TODO.md:226`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:209`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:187`; `CORE_EVOLUTION_TODO.md:433`
-- Still missing: Produce bounded notice from stored receipts, include in actual request provenance.
+- Delivery: c65e48c87a: TestRecoveryNoticeCitesOnlySealedInspectorEvidence, TestRecoveryNoticeIdentifiesOnlyProvenSpawn, TestHostResumeExecutionPolicy — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: SR-03, SR-04
 - Acceptance: One durable Runtime Notice: cite observed unknown effects, not a generated guess.
 
@@ -274,26 +275,27 @@ Research proportional to risk; no new default monetary caps; formal TB2 has its 
 - Sources: `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:46`; `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:48`; `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:49`; `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:55`
 - Acceptance: Research proportional to risk; no new default monetary caps; formal TB2 has its own explicit profile.
 
-### Q2 — CODE_GAP
+### Q2 — IMPLEMENTED_SELF_VERIFIED
 
 Layered timeouts. At 300s yield the foreground bash process in place; preserve group/output/owner.
 
-- Current: Foreground shellTimeout and explicit background submit remain separate; historical cutoff fixture demonstrates 120s.
+- Current: Inline bash promotion hands the same running process, output streams and owner to a Job at 300 seconds; it never reruns the command.
 - Cross-references: Q5
 - Code: `internal/toolset/shell.go:31` (`shellTimeout`); `internal/toolset/jobs.go:128` (`runShellBackground`); `internal/shell/managed.go:24` (`StartManaged`)
 - Sources: `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:47`; `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:50`; `bench/evidence/core-post-a4-20261129/q12-foreground-cutoff-red.stdout`
-- Still missing: No in-place promotion. Explicit shorter deadline wins; time before promotion counts.
+- Delivery: 5ef0bfc328: TestForegroundWithoutExplicitLimitCanReachHandoff, TestForegroundPromotesSameProcessAndStreams — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t03/integrated-3805343/race.jsonl
 - Dependencies: Q12, Q13
 - Acceptance: Handshake test on one real process and PID; partial output, cancellation and total lifetime unchanged.
 
-### Q6 — IMPLEMENTED
+### Q6 — IMPLEMENTED_SELF_VERIFIED
 
 No implicit ordinary run deadline/step count; tool timeout returns its own result.
 
-- Current: Tool timeout is scoped to the command; a caller may supply a shorter limit.
+- Current: A command timeout reports its result; an earlier Run deadline still ends the Run.
 - Cross-references: Q7
 - Code: `internal/toolset/shell.go:60` (`runShell`)
 - Sources: `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:51`; `bench/evidence/runtime-agent-architecture-evolution-20261126/DECISION_TREE.md:52`
+- Delivery: 5ef0bfc328: TestShellTimeoutIsAToolResultAndTheRunContinues, TestRunDeadlineDuringShellEndsDeadlineWithoutATurnAfterIt — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t03/integrated-3805343/race.jsonl
 - Acceptance: Ordinary Run survives tool timeout, with partial output; test separately from Q5.
 
 ### Q8 — OBSOLETE
@@ -326,28 +328,28 @@ Required checks hard, MaxRepairs default 2 cap 5; subjective review advisory onc
 - Baseline terminals: `TestRequiredChecksStopAtRepairLimit` pass; `TestOptionalReviewAdvisesOnceWithoutCertifyingItself` pass
 - Acceptance: Required checks hard, MaxRepairs default 2 cap 5; subjective review advisory once.
 
-### Q12 — PARTIAL
+### Q12 — IMPLEMENTED_SELF_VERIFIED
 
 New agent jobs limited to 3600s from first execution including foreground; preserve Host/legacy zero.
 
-- Current: Explicit background path applies ceiling; promoted foreground path absent.
+- Current: The default cumulative limit is 3600 seconds from first execution, including foreground time. A shorter explicit limit wins.
 - Code: `internal/toolset/jobs.go:128` (`runShellBackground`)
 - Sources: `bench/evidence/core-program-20261129/GPT62_Q12_Q19_RULING.md:12`; `bench/evidence/core-post-a4-20261129/e9-q12-publication.json`
 - Baseline terminals: `TestBackgroundShellLifetimeCeiling` pass
-- Still missing: Prove cumulative deadline on in-place promotion.
+- Delivery: 5ef0bfc328: TestForegroundPromotionStopsWithinOriginalDeadline, TestBackgroundShellLifetimeCeiling — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t03/integrated-3805343/race.jsonl
 - Dependencies: Q5
 - Acceptance: New agent jobs limited to 3600s from first execution including foreground; preserve Host/legacy zero.
 
-### Q13 — PARTIAL
+### Q13 — IMPLEMENTED_SELF_VERIFIED
 
 Separate turn completion, run stop, parent session cancellation and background child lifetime.
 
-- Current: Ordinary turns retain explicit jobs. Revoke fences admission; worktree cleanup revalidates after drain.
+- Current: Parent-triggered recovery is scoped to the live parent Run. Host-triggered recovery survives a normal parent turn; explicit cancellation records the stop cause. Native Windows process containment is tracked separately.
 - Cross-references: SR-01e, SR-01f
 - Code: `runtime/jobs.go:509` (`endRunJobs`); `internal/session/fences.go:68` (`RevokeSessionAndStopJobs`)
 - Sources: `bench/evidence/core-program-20261129/GPT62_Q12_Q19_RULING.md:13`; `bench/evidence/core-post-a4-20261129/q13-lifetime-publication.json`
 - Baseline terminals: `TestRetainedJobBlocksPeerWorktreeCleanup` pass; `TestCleanupRevalidatesDiscardAfterJobDrain` pass
-- Still missing: Recovery-created child and cross-platform final cascade still require integration.
+- Delivery: bdae6d5c47: TestParentResumeToolOwnsChildUntilParentEnds, TestParentCompletionCancelsItsRunningChild — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-parent-tool/joined-fix-20261130-141728/race.jsonl
 - Dependencies: SR-03
 - Acceptance: Separate turn completion, run stop, parent session cancellation and background child lifetime.
 
@@ -371,26 +373,26 @@ Auto cap xhigh, faithful wire semantics, equivalent failover, observable request
 - Baseline terminals: `TestExplicitEffortUsesOnlyFaithfulCandidates` pass
 - Acceptance: Auto cap xhigh, faithful wire semantics, equivalent failover, observable requested/effective.
 
-### Q16 — CODE_GAP
+### Q16 — IMPLEMENTED_SELF_VERIFIED
 
 Host lock, bounded suggestion, profile, parent resolved fallback; respect parent/host and subagentMax ceilings.
 
-- Current: Launch route is bound, but inheritChildExecution does not implement the four-way resolution.
+- Current: Both native launchers bind the Host lock, bounded suggestion, profile or actual parent request fallback. Proposals keep their original evidence; recovery pins a provable route and effort.
 - Code: `runtime/agent.go:162` (`inheritChildExecution`); `runtime/launch_contract.go:29` (`snapshotChildLaunch`)
 - Sources: `bench/evidence/core-program-20261129/GPT62_Q12_Q19_RULING.md:16`; `bench/evidence/core-post-a4-20261129/q16-child-fallback-red.stdout`
-- Still missing: Missing explicit source, inheritance and ceiling evidence at dispatch and resume.
+- Delivery: 3805343677: TestChildEffortAdmittedAtActualSubagentRequest, TestChildEffortAdmittedAtExecutionAndProposalRequest, TestChildEffortSecondEngineRestoresDispatchedFallback, TestChildWithoutProfileEffortUsesParentsResolvedLevel — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t04/integrated-b6a5c0e/race.jsonl
 - Dependencies: Q15, SR-02
 - Acceptance: Assert actual child request/receipt for each precedence and rejection case; no client on denied launch.
 
-### Q17 — PARTIAL
+### Q17 — IMPLEMENTED_SELF_VERIFIED
 
 Top-level availability contract survives steps, candidates and same-contract resumes. Protocol adaptation separate.
 
-- Current: ChargeRecovery and durable cooldown implemented per session; child inheritance of the top-level budget not established.
+- Current: The top-level generation owns the shared availability allowance; an old child cannot borrow the next turn’s allowance. Fault recovery and protocol adaptation are accounted separately.
 - Code: `internal/session/retry_contract.go:179` (`ChargeRecovery`); `internal/session/retry_contract.go:274` (`nextRetryContract`)
 - Sources: `bench/evidence/core-program-20261129/GPT62_Q12_Q19_RULING.md:17`; `bench/evidence/core-post-a4-20261129/q17-final-gate.json`
 - Baseline terminals: `TestRecoveryContractChargesOncePerRequestAndRefusesStaleRuns` pass; `TestRecoveryContractChargeRollsBackOnInjectedFailure` pass
-- Still missing: Share authority without independent child allowance; do not replay unknown work.
+- Delivery: f48c263cf5: TestChildRecoveryRootAllowanceRacesAndNewTurn, TestRecoveryContractChargesOncePerRequestAndRefusesStaleRuns — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t05/integrated-5ef0bfc/race.jsonl
 - Dependencies: SR-02, SR-03
 - Acceptance: Top-level availability contract survives steps, candidates and same-contract resumes. Protocol adaptation separate.
 
@@ -404,37 +406,40 @@ v0.2.0 baseline then v0.3.0 recovery/effort; same Core/Desktop version at releas
 - Sources: `bench/evidence/core-program-20261129/GPT62_Q12_Q19_RULING.md:19`; `CORE_EVOLUTION_TODO.md:435`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:411`
 - Acceptance: v0.2.0 baseline then v0.3.0 recovery/effort; same Core/Desktop version at release.
 
-### SR-00 — IMPLEMENTED
+### SR-00 — IMPLEMENTED_SELF_VERIFIED
 
 One lifecycle authority: sessions and run epoch. Do not introduce agent_executions.state.
 
-- Current: No parallel recovery state table in migrations 18-25; Inspector classification is a receipt, not session status.
+- Current: Session status, Run ID and epoch remain the lifecycle authority; a stale owner cannot settle its successor.
 - Cross-references: DRM-02, C-02, H-12
 - Code: `internal/session/start.go:77` (`BeginRun`); `internal/session/child_inspector.go:59` (`ChildInspectionReceipt`)
 - Sources: `CORE_EVOLUTION_TODO.md:431`; `CORE_EVOLUTION_TODO.md:412`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:701`; `wt/core-evolution-delivery/docs/adr/0025-subagent-recovery-contract.md`
 - Baseline terminals: `TestRunEpochFencesTerminalAndUsageWrites` pass
+- Delivery: ebdcb07410: TestRunEpochFencesTerminalAndUsageWrites, TestChildReconciliationRollsBackAndRetainsUnknownEffects — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl
 - Acceptance: One lifecycle authority: sessions and run epoch. Do not introduce agent_executions.state.
 
 ### SR-01a — PARTIAL
 
 Never signal from an old database PID or replay a dead owner's queued work.
 
-- Current: New Unix processes guarded; fe5d7ae reconciles dead owners on an already open peer.
+- Current: Local Unix owner death and peer cleanup use live ownership evidence. Unsettled Jobs block recovery. Windows has its own gate; no legacy PID or cross-platform result is inferred.
 - Cross-references: SR-01b, G-12, NEON-E1-010
 - Code: `internal/shell/managed.go:24` (`StartManaged`); `internal/jobs/jobs.go:524` (`cancelJobs`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:190`; `bench/evidence/core-post-a4-20261129/sr01a-publication.json`
 - Baseline terminals: `TestRestartAfterOwnerDeath` pass
-- Still missing: No native Windows proof; legacy owner death does not prove OS tree cleanup.
+- Delivery: ebdcb07410: TestOwnerKillStopsTheRunningCommand, TestRestartAfterOwnerDeath, TestRetainedJobBlocksPeerWorktreeCleanup — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl
+- Still missing: Native Windows execution is separate; ordinary Unix process cleanup is not a delegated Linux guard replacement test.
 - Acceptance: Never signal from an old database PID or replay a dead owner's queued work.
 
 ### SR-01-WINDOWS — PARTIAL
 
 Windows cleanup needs a native live-process tree test.
 
-- Current: Platform-specific signalGroup exists; Darwin/Ubuntu results do not exercise it.
+- Current: Windows managed commands use kernel process-tree containment. The workflow can run live descendant, timeout, owner-death and unrelated-process checks on the exact evolution SHA; compilation is not execution.
 - Code: `internal/jobs/process_windows.go:28` (`signalGroup`)
 - Sources: `CORE_EVOLUTION_TODO.md:282`
-- Still missing: Windows native execution NOT_RUN.
+- Delivery: Native Windows gate not yet executed. Compile-only receipt: bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/windows-compile.exit
+- Still missing: Exact frozen SHA, native Windows run and required per-test terminals.
 - Acceptance: Hold real descendant, exercise timeout/kill and lost owner under windows; verify tree and unrelated process.
 
 ### SR-01c — IMPLEMENTED_SELF_VERIFIED
@@ -457,48 +462,48 @@ Run ID and epoch fence terminal and usage writes on the owning session.
 - Baseline terminals: `TestRunEpochFencesTerminalAndUsageWrites` pass
 - Acceptance: Run ID and epoch fence terminal and usage writes on the owning session.
 
-### NEON-E1-009 — PARTIAL
+### NEON-E1-009 — IMPLEMENTED_SELF_VERIFIED
 
 Determine natural exit vs concurrent cancellation from actual process observation.
 
-- Current: waitCommand still has competing completion and stop; terminal observation and late stop classification need an ordered fixture.
+- Current: The real process exit is observed before classifying a late stop. Tests distinguish ordinary exit 0, exit 7, and cancel-first.
 - Code: `internal/jobs/jobs.go:876` (`waitCommand`)
 - Sources: `bench/evidence/core-program-20261129/neon-review/NEON_JOB_CANCELLATION_REVIEW.md`
-- Still missing: Do not assert a current failing interleaving without a same-tree reproducer.
+- Delivery: ebdcb07410: TestObservedJobExitPrecedesLateCancellation — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl
 - Acceptance: Deterministic handshakes for both orderings; clean exit code retained when exit wins.
 
-### NEON-E1-INC-NOTE-01 — PARTIAL
+### NEON-E1-INC-NOTE-01 — IMPLEMENTED_SELF_VERIFIED
 
 Deletion must distinguish a failed/timed-out process from unconfirmed cleanup.
 
-- Current: cancelJobs groups failed, timed-out and unknown. A conservative error can be legitimate when group cleanup failed.
+- Current: An earlier active snapshot is reconciled against the joined terminal result, separating ordinary exit and timeout from unconfirmed cleanup.
 - Code: `internal/jobs/jobs.go:524` (`cancelJobs`)
 - Sources: `bench/evidence/core-program-20261129/neon-review/incremental-r2/NEON_E1_INCREMENTAL_REVIEW.md`
-- Still missing: Separate confirmed reaping vs failed stop before modifying deletion.
+- Delivery: ebdcb07410: TestCleanupAfterSnapshotClassifiesTerminalEvidence, TestSessionCancelFailsWhenSnapshotLosesToUnknownOutcome — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl
 - Acceptance: Two orderings for natural failure vs failed cleanup; do not treat all failed jobs as safe.
 
-### SR-N6 — PARTIAL
+### SR-N6 — IMPLEMENTED_SELF_VERIFIED
 
 Keep unreadable job state fail-closed; diagnose and bound impact.
 
-- Current: jobsCorrection emits jobs.gate_error; ActiveJobs queries the current run. A global single-row outage is not proven.
+- Current: An invalid owned Job state causes a scoped storage error and cannot certify completion or retry. Unrelated sessions remain usable.
 - Code: `internal/agent/jobgate.go:46` (`jobsCorrection`); `runtime/jobs.go:486` (`ActiveJobs`)
 - Sources: `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:212`
 - Baseline terminals: `TestJobGateUnreadableStateCannotCertifyCompletion` pass
-- Still missing: V-17 still needs an actual isolated SQLite corruption fixture, not a fake callback.
+- Delivery: ebdcb07410: TestInvalidJobStateIsConfinedToItsOwner, TestResumedRunWithCorruptJobCannotCertifyCompletion, TestJobGateUnreadableStateCannotCertifyCompletion — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl
 - Dependencies: SR-06
 - Acceptance: Keep unreadable job state fail-closed; diagnose and bound impact.
 
-### SR-02 — PARTIAL
+### SR-02 — IMPLEMENTED_SELF_VERIFIED
 
 Bind immutable launch identity, tools, model policy, cognition, remaining resources and deadline.
 
-- Current: Versioned session contract gates first launch; legacy without proof cannot silently start. This is not a resume contract.
+- Current: Native first launch and recovery use the immutable role, model, tool ceilings, cognition, effort and resources. A relation determines capacity but never authorizes an ordinary Host to consume a reservation.
 - Cross-references: EV-26, G-01, OSR-09, OSR-10
 - Code: `internal/session/launch_contract.go:29` (`ChildLaunchContract`); `runtime/launch_contract.go:168` (`verifyFirstLaunch`)
 - Sources: `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:404`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:179`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:565`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:566`
 - Baseline terminals: `TestNativeChildLaunchContractSurvivesReopen` pass; `TestUnverifiedNativeChildCannotStart` pass; `TestFirstChildRequestCannotAddToolsToItsReservation` pass
-- Still missing: Bind actual child effort and recovery budget/debits.
+- Delivery: c65e48c87a: TestFirstChildRequestCannotAddToolsToItsReservation, TestUnverifiedNativeChildCannotStart, TestChildEffortSecondEngineRestoresDispatchedFallback, TestHostResumeExecutionPolicy — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: Q16, SR-01d
 - Acceptance: Bind immutable launch identity, tools, model policy, cognition, remaining resources and deadline.
 
@@ -534,65 +539,65 @@ Observe one bounded effect, classify independently of historical execution; exte
 - Baseline terminals: `TestSR03InspectorSI15ReceiptWriteFailureLeavesNoTrace` pass; `TestSR03InspectorSI17RetentionAndOriginalOutcome` pass
 - Acceptance: Observe one bounded effect, classify independently of historical execution; external effect without receipt unverifiable.
 
-### SR-03-PARENT — PARTIAL
+### SR-03-PARENT — IMPLEMENTED_SELF_VERIFIED
 
 Persist parent/ancestor binding, distinguish Host from live parent; never grant on lookup.
 
-- Current: Immediate parent checked for inspector; not an ancestor-chain resume authorization. Missing-relation OSR-15 is separate.
+- Current: The parent tool binds to a live admitted dispatch, child epoch, required delegation capability and complete ancestor chain. The public Host path is separate; read-only plans initiate nothing.
 - Cross-references: G-04, OSR-06, OSR-07, OSR-08, OSR-12, EV-25
 - Code: `internal/session/child_inspector.go:154` (`pin`); `runtime/launch_contract.go:168` (`verifyFirstLaunch`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:182`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:562`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:563`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:564`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:568`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:403`
 - Baseline terminals: `TestSR03InspectorLedgerAuth` pass
-- Still missing: Validate every ancestor, revoke/delete fences, original spawn evidence and caller in admission transaction.
+- Delivery: bdae6d5c47: TestParentResumeRejectsDispatchOrOwnerRaceAtCommit, TestParentResumeCannotRetargetOrSerializeAuthority, TestParentRecoveryPlanPagedPrivateAndInert, TestParentResumeImportedGrandchildHasNoNativeAuthority — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-parent-tool/joined-fix-20261130-141728/race.jsonl
 - Dependencies: SR-02
 - Acceptance: Persist parent/ancestor binding, distinguish Host from live parent; never grant on lookup.
 
-### SR-03-BUDGET — NOT_IMPLEMENTED
+### SR-03-BUDGET — IMPLEMENTED_SELF_VERIFIED
 
 Five fault recoveries, not five fresh budgets. Distinguish cause; no debit on first start.
 
-- Current: Persisted availability retry contract and first-launch ceilings exist but are not the recovery counter.
+- Current: The initial five fault recoveries and later exact Host authorization use the fault ledger, not the availability allowance; counters and epoch change with a successful BeginRun.
 - Cross-references: G-06, EVO-06, OSR-11, C-11
 - Code: `internal/session/retry_contract.go:179` (`ChargeRecovery`); `internal/session/start.go:77` (`BeginRun`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:184`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:667`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:567`; `CORE_EVOLUTION_TODO.md:421`
-- Still missing: Atomic charge/epoch/command, actual resource balance and absolute deadline.
+- Delivery: bdae6d5c47: TestChildRecoveryAtomicFaultBudgetAndReopen, TestChildRecoveryResourceDeadlineAndTerminal, TestChildRecoveryGrantDoesNotWidenLimits, TestHostChildGrantAfterFiveCrashRecoveries — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-parent-tool/joined-fix-20261130-141728/race.jsonl
 - Dependencies: SR-02, SR-03-PARENT
 - Acceptance: Five fault recoveries, not five fresh budgets. Distinguish cause; no debit on first start.
 
-### SR-03-ACTIONS — NOT_IMPLEMENTED
+### SR-03-ACTIONS — IMPLEMENTED_SELF_VERIFIED
 
 Resume same child/transcript/worktree with fresh Run; Abandon closes; Restart and Re-explore allocate a different child.
 
-- Current: First launch is verified; explicit reconciliation and inspection do not start a new child run.
+- Current: Resume allocates a new Run/epoch on the same child. A new successor uses a distinct session and preserves the predecessor checkout; exhausted or drifted runs require exact Host evidence.
 - Cross-references: OSR-02, OSR-18
 - Code: `runtime/child_reconciliation.go:23` (`ReconcileNativeChild`); `runtime/launch_contract.go:168` (`verifyFirstLaunch`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:558`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:574`
-- Still missing: Implement guarded verbs, five end causes, terminal refusal and authorization.
+- Delivery: c65e48c87a: TestHostChildRecoveryReopenWithoutToolReplay, TestHostChildRestartRetainsOriginalWorktree, TestNativeChildWorktreeDriftColdReopen, TestHostChildGrantAfterFiveCrashRecoveries — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: SR-03-BUDGET, SR-03-PARENT, Q16
 - Acceptance: Resume same child/transcript/worktree with fresh Run; Abandon closes; Restart and Re-explore allocate a different child.
 
-### G-07 — PARTIAL
+### G-07 — IMPLEMENTED_SELF_VERIFIED
 
 Existing Hub retry is deliberately same-process; native recovery requires durable evidence. Do not persist Go options or callbacks.
 
-- Current: Original Hub report explicitly refuses retry after restart. Reissuing a journalled command is not recovering a child. Proposed Hub verb rename lacks a frozen compatibility ruling.
+- Current: Hub retry remains intentionally process-local. Explicit native recovery uses durable identity, command and epoch after a cold reopen; it does not serialize Host callbacks.
 - Cross-references: SR-N2, OSR-01
 - Code: `runtime/hub_control.go:595` (`hubRetry`); `runtime/supervisor.go:59` (`RunSupervisor`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:185`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:208`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:557`; `wt/core-evolution-delivery/docs/reports/harness-evolution-hub-20261110.md:192`
 - Baseline terminals: `TestHubCommandCancelAndRetry` pass; `TestHubCommandWithoutARecordedOutcomeIsNotRunAfterRestart` pass
-- Still missing: Separate durable explicit recovery path; preserve public verb contract unless separately ruled.
+- Delivery: c65e48c87a: TestHostChildRecoveryReopenWithoutToolReplay — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: SR-03-ACTIONS
 - Acceptance: Existing Hub retry is deliberately same-process; native recovery requires durable evidence. Do not persist Go options or callbacks.
 
-### SR-04 — NOT_IMPLEMENTED
+### SR-04 — IMPLEMENTED_SELF_VERIFIED
 
 Stable terminal notification in same transaction; delivery ACK bound to admitted request, separate disposition, max three redeliveries.
 
-- Current: Existing TaskMark/taskResults is execution-specific; job_output/readonly result delivery not the unified ledger.
+- Current: Execution children, read-only children and Jobs share the TaskMark path. Terminal, request ACK and read disposition are separate. Stale projections cannot dispatch or acknowledge.
 - Cross-references: G-08, SR-N1, OSR-19, DRM-01
 - Code: `internal/taskstate/tasks.go:68` (`TaskMark`); `runtime/tasks.go:691` (`taskResults`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:186`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:207`; `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:575`; `CORE_EVOLUTION_TODO.md:430`
-- Still missing: Both relations + Job, task_inspect/job_output, idempotent delivery and disposition; no idle parent wake.
+- Delivery: c65e48c87a: TestTaskNoticeTerminalRollbackReopenAndLostACK, TestTaskNoticeNativeResumeDeliversBothGenerations, TestNoticeAdmissionProjectionFI, TestNoticeProcessFaultBoundaries — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: SR-03-ACTIONS
 - Acceptance: Stable terminal notification in same transaction; delivery ACK bound to admitted request, separate disposition, max three redeliveries.
 
@@ -600,24 +605,25 @@ Stable terminal notification in same transaction; delivery ACK bound to admitted
 
 Unify start/resume resource slots, isolation, fairness, epoch, retention, tombstone and erasure.
 
-- Current: Workspace delete and ResetContext exist; inspector retention is not lifecycle deletion policy.
+- Current: Synchronous and supervised starts share Engine capacity. Live per-parent leases also cover uncommitted first starts and Host recovery across Engines. Refusal creates no child, request, recovery command or notice.
 - Cross-references: OSR-16
 - Code: `runtime/supervisor.go:347` (`checkChildLimit`); `runtime/taskstate.go:141` (`ResetContext`); `runtime/worktree_safety.go:620` (`DeleteSession`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:572`
 - Baseline terminals: `TestRetainedJobBlocksPeerWorktreeCleanup` pass
-- Still missing: Reject late resume and parent/child crash races across Engines; prove retention and deletion.
+- Delivery: c65e48c87a: TestSyncAndAsyncShareAdmissionBeforeDurableWrites, TestPeerChildQuotaIncludesUncommittedStart, TestHostRecoverySharesSiblingCapacityAcrossEngines — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
+- Still missing: Combined checkpoint pruning, live recovery deletion preview and late-command erasure regression pending.
 - Dependencies: SR-03-ACTIONS, SR-04
 - Acceptance: Unify start/resume resource slots, isolation, fairness, epoch, retention, tombstone and erasure.
 
-### H-08 — PARTIAL
+### H-08 — IMPLEMENTED_SELF_VERIFIED
 
 Assess lock behavior only on the supported state-directory filesystem.
 
-- Current: OS advisory locks plus SQLite owner/epoch checks; local process tests do not prove NFS locking.
+- Current: Local filesystem process locks and SQLite epoch checks are in scope. Releasing or killing a real owner permits a later admission. No NFS, SMB or distributed lock guarantee.
 - Code: `internal/runlock/runlock.go:34` (`TryAcquire`); `internal/session/start.go:77` (`BeginRun`)
 - Sources: `OPUS_SUBAGENT_RECOVERY_ARCHITECTURE_RESEARCH.md:697`
 - Baseline terminals: `TestExplicitNativeChildReconciliationDoesNotReplay` pass
-- Still missing: No distributed-filesystem guarantee or reproduced NFS bug; state the platform limit.
+- Delivery: c65e48c87a: TestCrossProcessKill, TestNativeRecoveryCompetingHostProcesses — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
 - Dependencies: SR-05
 - Acceptance: Assess lock behavior only on the supported state-directory filesystem.
 
@@ -625,12 +631,13 @@ Assess lock behavior only on the supported state-directory filesystem.
 
 Deduplicate crash, two-owner and SQLite fault fixtures by invariant, not by report label.
 
-- Current: Atomic spawn rollback and real child-owner SIGKILL now exist; actual post-kill child Resume with new epoch is not proven.
+- Current: Actual owner death and a pre-commit crash, competing Host processes and a committed tool result are exercised. Do not count isolated platform checks or missing original Carbon cases as passed.
 - Cross-references: SR-06
 - Code: `runtime/child_reconciliation.go:23` (`ReconcileNativeChild`); `internal/session/start.go:77` (`BeginRun`)
 - Sources: `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:211`
 - Baseline terminals: `TestExplicitNativeChildReconciliationDoesNotReplay` pass; `TestSpawnRelationFailurePublishesNoPartialChild` pass
-- Still missing: Exercise remaining R/V assertions including actual resume/ACK/deletion and Windows; do not invent missing Carbon FI definitions.
+- Delivery: c65e48c87a: TestNativeRecoveryTransactionOwnerKilled, TestNativeRecoveryCompetingHostProcesses, TestNoticeProcessFaultBoundaries, TestWorktreeConfirmationMigrationOwnerDeath — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl
+- Still missing: Final R/V index and native/platform dispositions; Carbon original FI definitions unavailable.
 - Dependencies: SR-05, Q17
 - Acceptance: Deduplicate crash, two-owner and SQLite fault fixtures by invariant, not by report label.
 

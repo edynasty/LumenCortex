@@ -3,7 +3,7 @@
   "baseline_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
   "baseline_tree": "f992c902ecd732811516361017364fbba46857c8",
   "accepted_main": "017488f556c713fac67fbe68092f2120b6194029",
-  "scope": "Initial source assessment; per-test terminals are historical on the stated baseline, never a final L4.",
+  "scope": "Initial assessment and its baseline terminals remain bound to the original SHA. Delivery fields identify subsequent published implementations and their measured scope; none is a final L4.",
   "statuses": [
     "IMPLEMENTED_SELF_VERIFIED",
     "IMPLEMENTED",
@@ -222,8 +222,8 @@
       ],
       "additional_sources": [],
       "decision": "Classify recovery boundaries and preserve unaffected request bytes.",
-      "status": "PARTIAL",
-      "current_implementation": "Imported, resume and turn rows disable receipt projection; no durable recovery-notice origin yet.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Typed runtime notices form a receipt boundary. Projection withholds revoked results and preserves the ordinary receipt behavior.",
       "code": [
         {
           "file": "internal/agent/receipt_notes.go",
@@ -239,7 +239,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:2334"
         }
       ],
-      "missing": "Wire test the new notice and its origin; do not change receipt semantics for normal tool results.",
+      "missing": null,
       "depends_on": [
         "SR-04"
       ],
@@ -249,7 +249,28 @@
       "module": [
         "internal/agent"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "732ded0e17b6a7bcc22d17433fbf425bd65abdc4",
+      "delivery_tree": "e6e68d24b5ea0bc1430feaf1bf6bf3662b675292",
+      "delivery": "732ded0e17: TestRuntimeNoticeRefsRejectTextImpersonationAndWithholding, TestReceiptsMatchNotesAndFailClosed, TestContextEpochRealHTTPNoticeACKReopenReset — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t06/integrated-f48c263/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/agent",
+          "name": "TestReceiptsMatchNotesAndFailClosed",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/agent",
+          "name": "TestRuntimeNoticeRefsRejectTextImpersonationAndWithholding",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestContextEpochRealHTTPNoticeACKReopenReset",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "c43ee95169edd653a46e9dc80104cd397c2f5ec71ec930d71edc4e72fff03cd3"
     },
     {
       "id": "E2-04",
@@ -275,19 +296,23 @@
           "disposition": "See E2-04"
         }
       ],
-      "additional_sources": [],
-      "decision": "Formal signature for ADR-0024 v0.4-rc3.8 is not evidenced.",
-      "status": "DECISION_MISSING",
-      "current_implementation": "Existing code is not evidence that the pending spec revision was signed.",
+      "additional_sources": [
+        "docs/adr/governance/0024-owner-approval-2026-11-22.md:3-6",
+        "docs/adr/governance/0024-context-space-v0.4-rc3.8-draft2.zh-CN.md"
+      ],
+      "decision": "Identify the exact approved ADR-0024 revision and preserve its integration conditions.",
+      "status": "DECISION_FROZEN",
+      "current_implementation": "The separate November 22 Owner ledger approves rc3.8 draft 2 for the named development integration. Its SHA-256 matches the unmodified draft. The draft’s pending header is not a later refusal; this does not approve another revision, release or production.",
       "code": [],
       "tests_on_baseline": [],
-      "missing": "Planner record only; leave normative current constraints in place.",
+      "missing": null,
       "depends_on": [],
-      "acceptance": "Formal signature for ADR-0024 v0.4-rc3.8 is not evidenced.",
+      "acceptance": "Match the signed scope to the exact draft hash; retain all original conditions and separate historical finding statuses.",
       "assessed_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
       "assessed_tree": "f992c902ecd732811516361017364fbba46857c8",
       "module": [],
-      "decision_authority": "DECISION_MISSING"
+      "decision_authority": "OWNER_APPROVED_FOR_NAMED_DRAFT_AND_DEVELOPMENT_INTEGRATION_ONLY",
+      "delivery": "Document check: docs/adr/governance/0024-owner-approval-2026-11-22.md:3–6,17–21; exact draft SHA-256 4a56762c9b74b5ad2065082f8dc12ad9fd12ca93ab70b56ee510461b0971da9b. No new approval or test claim."
     },
     {
       "id": "E2-05",
@@ -327,8 +352,8 @@
       ],
       "additional_sources": [],
       "decision": "Stable baseline plus durable changes; never infer paid cache hits from byte similarity.",
-      "status": "PARTIAL",
-      "current_implementation": "Window/receipt projection exists; mutable task state is still in front of history.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Run epoch pins the initial Task State; later changes are transcript deltas. Reopen, explicit context reset and provider failover are distinguished on loopback HTTP.",
       "code": [
         {
           "file": "internal/window/window.go",
@@ -349,7 +374,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:16314"
         }
       ],
-      "missing": "Persist ContextEpoch baseline and changes.",
+      "missing": null,
       "depends_on": [
         "SR-04",
         "SR-05"
@@ -361,7 +386,23 @@
         "internal/agent",
         "internal/window"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "732ded0e17b6a7bcc22d17433fbf425bd65abdc4",
+      "delivery_tree": "e6e68d24b5ea0bc1430feaf1bf6bf3662b675292",
+      "delivery": "732ded0e17: TestContextEpochPinnedAcrossRetentionReopenAndReset, TestContextEpochRealHTTPNoticeACKReopenReset — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t06/integrated-f48c263/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestContextEpochPinnedAcrossRetentionReopenAndReset",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestContextEpochRealHTTPNoticeACKReopenReset",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "c43ee95169edd653a46e9dc80104cd397c2f5ec71ec930d71edc4e72fff03cd3"
     },
     {
       "id": "E3-01",
@@ -454,8 +495,8 @@
       ],
       "additional_sources": [],
       "decision": "Distinguish first child start from a fresh grant on recovery.",
-      "status": "PARTIAL",
-      "current_implementation": "First launch binds parent admission; child recovery with a stopped parent is not admitted.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Host and parent-dispatch recovery preserve the original cognition ceiling; an OFF child cannot gain cognition after global enable. Ancestor authority is rechecked by the recovery writer.",
       "code": [
         {
           "file": "internal/session/run_posture.go",
@@ -476,7 +517,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:15444"
         }
       ],
-      "missing": "Ancestor-bound Host admission on resume.",
+      "missing": null,
       "depends_on": [
         "SR-03-PARENT"
       ],
@@ -487,7 +528,23 @@
         "internal/session",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestHostResumeExecutionPolicy, TestParentResumeToolOwnsChildUntilParentEnds — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostResumeExecutionPolicy",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestParentResumeToolOwnsChildUntilParentEnds",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "E3-03",
@@ -550,8 +607,8 @@
       ],
       "additional_sources": [],
       "decision": "Keep durable activation, current execution and recovery separate.",
-      "status": "IMPLEMENTED",
-      "current_implementation": "ADR-0023 and executed admission are separate from global activation.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "The SQLite admission records run posture, independently of global activation.",
       "code": [
         {
           "file": "internal/session/run_posture.go",
@@ -575,7 +632,18 @@
       "module": [
         "internal/session"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "f48c263cf5d15a1cc8af3e3a5cba32d40516ab25",
+      "delivery_tree": "f687af6f0bb1fbb6fadce5c87b8c6ef8f7faf675",
+      "delivery": "f48c263cf5: TestCognitionPostureSQLiteReceipt — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t05/integrated-5ef0bfc/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestCognitionPostureSQLiteReceipt",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "029bcbfafe88d96c5adeab620c595b1fdfb3a44e5adceb1ff4c0ab56df84932d"
     },
     {
       "id": "E3-05",
@@ -859,8 +927,8 @@
       ],
       "additional_sources": [],
       "decision": "One durable Runtime Notice: cite observed unknown effects, not a generated guess.",
-      "status": "NOT_IMPLEMENTED",
-      "current_implementation": "ResumeContent is still one fixed sentence. Inspector receipts exist; they are not delivered by that sentence.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "BeginRun appends one bounded runtime notice from stored inspection, spawn and removed-tool evidence. Its origin reaches the admitted request; it does not authorize replay.",
       "code": [
         {
           "file": "protocol/agent.go",
@@ -874,7 +942,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Produce bounded notice from stored receipts, include in actual request provenance.",
+      "missing": null,
       "depends_on": [
         "SR-03",
         "SR-04"
@@ -886,7 +954,28 @@
         "protocol",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestRecoveryNoticeCitesOnlySealedInspectorEvidence, TestRecoveryNoticeIdentifiesOnlyProvenSpawn, TestHostResumeExecutionPolicy — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestRecoveryNoticeCitesOnlySealedInspectorEvidence",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestRecoveryNoticeIdentifiesOnlyProvenSpawn",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostResumeExecutionPolicy",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "E4-08",
@@ -907,22 +996,25 @@
       ],
       "additional_sources": [],
       "decision": "Record reason(s) for differences from the preceding admitted main request's prefix shape.",
-      "status": "NOT_IMPLEMENTED",
-      "current_implementation": "Projection mode reasons explain the current candidate only. Envelope contains refs, not a predecessor comparison.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Main request admission compares the observed projection to the immediately preceding possibly dispatched main request of this session, in one SQLite transaction. Unknown outcomes stay in the chain; legacy NULL stops comparison. Digests describe observed shape, not equality of all bytes or a provider cache hit.",
       "code": [
         {
           "file": "internal/session/requests.go",
-          "symbol": "RequestEnvelope",
-          "line": 76
+          "symbol": "Store.AdmitRequest",
+          "line": 207
         },
         {
-          "file": "internal/agent/envelope.go",
-          "symbol": "requestRefs",
-          "line": 340
+          "file": "internal/session/prefix_shape.go",
+          "symbol": "prefixForAdmission",
+          "line": 144
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Persist bounded comparison at admission; avoid claiming provider hits or unchanged unobserved bytes.",
+      "delivery_commit": "b6a5c0eb63056d3ecf4b5569a449041be5dc501c",
+      "delivery_tree": "e93abcfc19f7fe598c113393aeff9983c65baea5",
+      "delivery": "b6a5c0eb63: TestPrefixEvidenceMatchesFailoverAndReopenedWire failed on 38f094f after three HTTP requests (no stored comparison), then passed under race. TestPrefixPredecessorIsOrderedDurableAndSessionScoped killed the answered-only predecessor mutant. Darwin: 28 top-level and 12 subtests passed under focused race in five packages; build/vet passed. Raw terminals and checksums: bench/evidence/core-post-a4-20261129/e4-prefix-shape/.",
+      "missing": "Independent review on the integrated candidate remains pending. SR-04 delivery and ContextEpoch are separate decisions.",
       "depends_on": [],
       "acceptance": "Compare actual consecutive requests, including failover, reordered tools, changed state and legacy unknowns; survive reopen.",
       "assessed_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
@@ -1263,8 +1355,8 @@
         "bench/evidence/core-post-a4-20261129/q12-foreground-cutoff-red.stdout"
       ],
       "decision": "Layered timeouts. At 300s yield the foreground bash process in place; preserve group/output/owner.",
-      "status": "CODE_GAP",
-      "current_implementation": "Foreground shellTimeout and explicit background submit remain separate; historical cutoff fixture demonstrates 120s.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Inline bash promotion hands the same running process, output streams and owner to a Job at 300 seconds; it never reruns the command.",
       "code": [
         {
           "file": "internal/toolset/shell.go",
@@ -1283,7 +1375,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "No in-place promotion. Explicit shorter deadline wins; time before promotion counts.",
+      "missing": null,
       "depends_on": [
         "Q12",
         "Q13"
@@ -1295,7 +1387,23 @@
         "internal/shell",
         "internal/toolset"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "5ef0bfc328b0428cf59ce9d0a18d56273d6fe38c",
+      "delivery_tree": "961569d3513abdb94c63c44f57da19e634e7ac57",
+      "delivery": "5ef0bfc328: TestForegroundWithoutExplicitLimitCanReachHandoff, TestForegroundPromotesSameProcessAndStreams — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t03/integrated-3805343/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/toolset",
+          "name": "TestForegroundWithoutExplicitLimitCanReachHandoff",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/toolset",
+          "name": "TestForegroundPromotesSameProcessAndStreams",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "14bab7f1db4f73ca4d2924e359d0e63e61624c0da3cbf5218c714af279cd0907"
     },
     {
       "id": "Q6",
@@ -1316,8 +1424,8 @@
       ],
       "additional_sources": [],
       "decision": "No implicit ordinary run deadline/step count; tool timeout returns its own result.",
-      "status": "IMPLEMENTED",
-      "current_implementation": "Tool timeout is scoped to the command; a caller may supply a shorter limit.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "A command timeout reports its result; an earlier Run deadline still ends the Run.",
       "code": [
         {
           "file": "internal/toolset/shell.go",
@@ -1334,7 +1442,28 @@
       "module": [
         "internal/toolset"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "5ef0bfc328b0428cf59ce9d0a18d56273d6fe38c",
+      "delivery_tree": "961569d3513abdb94c63c44f57da19e634e7ac57",
+      "delivery": "5ef0bfc328: TestShellTimeoutIsAToolResultAndTheRunContinues, TestRunDeadlineDuringShellEndsDeadlineWithoutATurnAfterIt — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t03/integrated-3805343/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/agent",
+          "name": "TestShellTimeoutIsAToolResultAndTheRunContinues",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestShellTimeoutIsAToolResultAndTheRunContinues",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestRunDeadlineDuringShellEndsDeadlineWithoutATurnAfterIt",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "14bab7f1db4f73ca4d2924e359d0e63e61624c0da3cbf5218c714af279cd0907"
     },
     {
       "id": "Q8",
@@ -1480,8 +1609,8 @@
         "bench/evidence/core-post-a4-20261129/e9-q12-publication.json"
       ],
       "decision": "New agent jobs limited to 3600s from first execution including foreground; preserve Host/legacy zero.",
-      "status": "PARTIAL",
-      "current_implementation": "Explicit background path applies ceiling; promoted foreground path absent.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "The default cumulative limit is 3600 seconds from first execution, including foreground time. A shorter explicit limit wins.",
       "code": [
         {
           "file": "internal/toolset/jobs.go",
@@ -1497,7 +1626,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:10087"
         }
       ],
-      "missing": "Prove cumulative deadline on in-place promotion.",
+      "missing": null,
       "depends_on": [
         "Q5"
       ],
@@ -1507,7 +1636,23 @@
       "module": [
         "internal/toolset"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "5ef0bfc328b0428cf59ce9d0a18d56273d6fe38c",
+      "delivery_tree": "961569d3513abdb94c63c44f57da19e634e7ac57",
+      "delivery": "5ef0bfc328: TestForegroundPromotionStopsWithinOriginalDeadline, TestBackgroundShellLifetimeCeiling — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t03/integrated-3805343/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/toolset",
+          "name": "TestBackgroundShellLifetimeCeiling",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/toolset",
+          "name": "TestForegroundPromotionStopsWithinOriginalDeadline",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "14bab7f1db4f73ca4d2924e359d0e63e61624c0da3cbf5218c714af279cd0907"
     },
     {
       "id": "Q13",
@@ -1526,8 +1671,8 @@
         "bench/evidence/core-post-a4-20261129/q13-lifetime-publication.json"
       ],
       "decision": "Separate turn completion, run stop, parent session cancellation and background child lifetime.",
-      "status": "PARTIAL",
-      "current_implementation": "Ordinary turns retain explicit jobs. Revoke fences admission; worktree cleanup revalidates after drain.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Parent-triggered recovery is scoped to the live parent Run. Host-triggered recovery survives a normal parent turn; explicit cancellation records the stop cause. Native Windows process containment is tracked separately.",
       "code": [
         {
           "file": "runtime/jobs.go",
@@ -1554,7 +1699,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:16959"
         }
       ],
-      "missing": "Recovery-created child and cross-platform final cascade still require integration.",
+      "missing": null,
       "depends_on": [
         "SR-03"
       ],
@@ -1565,7 +1710,23 @@
         "internal/session",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "bdae6d5c473e447105f7ac353f023a04ac8495bf",
+      "delivery_tree": "5bd70e8e530d326f7c607bd74cdc5d527a1447bd",
+      "delivery": "bdae6d5c47: TestParentResumeToolOwnsChildUntilParentEnds, TestParentCompletionCancelsItsRunningChild — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-parent-tool/joined-fix-20261130-141728/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestParentResumeToolOwnsChildUntilParentEnds",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestParentCompletionCancelsItsRunningChild",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "b956654946314a3fa85109f9a8a736bc86020ed9d52e67b1322e09da7c753a0a"
     },
     {
       "id": "Q14",
@@ -1679,8 +1840,8 @@
         "bench/evidence/core-post-a4-20261129/q16-child-fallback-red.stdout"
       ],
       "decision": "Host lock, bounded suggestion, profile, parent resolved fallback; respect parent/host and subagentMax ceilings.",
-      "status": "CODE_GAP",
-      "current_implementation": "Launch route is bound, but inheritChildExecution does not implement the four-way resolution.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Both native launchers bind the Host lock, bounded suggestion, profile or actual parent request fallback. Proposals keep their original evidence; recovery pins a provable route and effort.",
       "code": [
         {
           "file": "runtime/agent.go",
@@ -1694,7 +1855,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Missing explicit source, inheritance and ceiling evidence at dispatch and resume.",
+      "missing": null,
       "depends_on": [
         "Q15",
         "SR-02"
@@ -1705,7 +1866,33 @@
       "module": [
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "38053436774d05c813a6c6cff61adf2970f05b7d",
+      "delivery_tree": "1823a6c72bb55a62b3760afc29f9ae204ce987e2",
+      "delivery": "3805343677: TestChildEffortAdmittedAtActualSubagentRequest, TestChildEffortAdmittedAtExecutionAndProposalRequest, TestChildEffortSecondEngineRestoresDispatchedFallback, TestChildWithoutProfileEffortUsesParentsResolvedLevel — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t04/integrated-b6a5c0e/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestChildWithoutProfileEffortUsesParentsResolvedLevel",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestChildEffortAdmittedAtActualSubagentRequest",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestChildEffortAdmittedAtExecutionAndProposalRequest",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestChildEffortSecondEngineRestoresDispatchedFallback",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5db369812bc9b5908b107f633b124450e19f0f28fb03a549090960b8f4c11721"
     },
     {
       "id": "Q17",
@@ -1721,8 +1908,8 @@
         "bench/evidence/core-post-a4-20261129/q17-final-gate.json"
       ],
       "decision": "Top-level availability contract survives steps, candidates and same-contract resumes. Protocol adaptation separate.",
-      "status": "PARTIAL",
-      "current_implementation": "ChargeRecovery and durable cooldown implemented per session; child inheritance of the top-level budget not established.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "The top-level generation owns the shared availability allowance; an old child cannot borrow the next turn’s allowance. Fault recovery and protocol adaptation are accounted separately.",
       "code": [
         {
           "file": "internal/session/retry_contract.go",
@@ -1749,7 +1936,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:12523"
         }
       ],
-      "missing": "Share authority without independent child allowance; do not replay unknown work.",
+      "missing": null,
       "depends_on": [
         "SR-02",
         "SR-03"
@@ -1760,7 +1947,23 @@
       "module": [
         "internal/session"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "f48c263cf5d15a1cc8af3e3a5cba32d40516ab25",
+      "delivery_tree": "f687af6f0bb1fbb6fadce5c87b8c6ef8f7faf675",
+      "delivery": "f48c263cf5: TestChildRecoveryRootAllowanceRacesAndNewTurn, TestRecoveryContractChargesOncePerRequestAndRefusesStaleRuns — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t05/integrated-5ef0bfc/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestChildRecoveryRootAllowanceRacesAndNewTurn",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestRecoveryContractChargesOncePerRequestAndRefusesStaleRuns",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "029bcbfafe88d96c5adeab620c595b1fdfb3a44e5adceb1ff4c0ab56df84932d"
     },
     {
       "id": "Q19",
@@ -1835,8 +2038,8 @@
         "wt/core-evolution-delivery/docs/adr/0025-subagent-recovery-contract.md"
       ],
       "decision": "One lifecycle authority: sessions and run epoch. Do not introduce agent_executions.state.",
-      "status": "IMPLEMENTED",
-      "current_implementation": "No parallel recovery state table in migrations 18-25; Inspector classification is a receipt, not session status.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Session status, Run ID and epoch remain the lifecycle authority; a stale owner cannot settle its successor.",
       "code": [
         {
           "file": "internal/session/start.go",
@@ -1865,7 +2068,23 @@
       "module": [
         "internal/session"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "ebdcb07410d9d98dce57f3ba3b2fe2e8f9cc1156",
+      "delivery_tree": "dd6a22935567a0cfa66c06f4508071d55718b6c8",
+      "delivery": "ebdcb07410: TestRunEpochFencesTerminalAndUsageWrites, TestChildReconciliationRollsBackAndRetainsUnknownEffects — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestChildReconciliationRollsBackAndRetainsUnknownEffects",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestRunEpochFencesTerminalAndUsageWrites",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "44b8517ed0473be4b0486e5a168022055a6d5e9ed99dd02b7e0a243f4098dbea"
     },
     {
       "id": "SR-01a",
@@ -1886,7 +2105,7 @@
       ],
       "decision": "Never signal from an old database PID or replay a dead owner's queued work.",
       "status": "PARTIAL",
-      "current_implementation": "New Unix processes guarded; fe5d7ae reconciles dead owners on an already open peer.",
+      "current_implementation": "Local Unix owner death and peer cleanup use live ownership evidence. Unsettled Jobs block recovery. Windows has its own gate; no legacy PID or cross-platform result is inferred.",
       "code": [
         {
           "file": "internal/shell/managed.go",
@@ -1907,7 +2126,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:7728"
         }
       ],
-      "missing": "No native Windows proof; legacy owner death does not prove OS tree cleanup.",
+      "missing": "Native Windows execution is separate; ordinary Unix process cleanup is not a delegated Linux guard replacement test.",
       "depends_on": [],
       "acceptance": "Never signal from an old database PID or replay a dead owner's queued work.",
       "assessed_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
@@ -1916,7 +2135,28 @@
         "internal/jobs",
         "internal/shell"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "ebdcb07410d9d98dce57f3ba3b2fe2e8f9cc1156",
+      "delivery_tree": "dd6a22935567a0cfa66c06f4508071d55718b6c8",
+      "delivery": "ebdcb07410: TestOwnerKillStopsTheRunningCommand, TestRestartAfterOwnerDeath, TestRetainedJobBlocksPeerWorktreeCleanup — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/shell",
+          "name": "TestOwnerKillStopsTheRunningCommand",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/jobs",
+          "name": "TestRestartAfterOwnerDeath",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestRetainedJobBlocksPeerWorktreeCleanup",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "44b8517ed0473be4b0486e5a168022055a6d5e9ed99dd02b7e0a243f4098dbea"
     },
     {
       "id": "SR-01-WINDOWS",
@@ -1927,7 +2167,7 @@
       ],
       "decision": "Windows cleanup needs a native live-process tree test.",
       "status": "PARTIAL",
-      "current_implementation": "Platform-specific signalGroup exists; Darwin/Ubuntu results do not exercise it.",
+      "current_implementation": "Windows managed commands use kernel process-tree containment. The workflow can run live descendant, timeout, owner-death and unrelated-process checks on the exact evolution SHA; compilation is not execution.",
       "code": [
         {
           "file": "internal/jobs/process_windows.go",
@@ -1936,7 +2176,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Windows native execution NOT_RUN.",
+      "missing": "Exact frozen SHA, native Windows run and required per-test terminals.",
       "depends_on": [],
       "acceptance": "Hold real descendant, exercise timeout/kill and lost owner under windows; verify tree and unrelated process.",
       "assessed_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
@@ -1944,7 +2184,10 @@
       "module": [
         "internal/jobs"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "ebdcb07410d9d98dce57f3ba3b2fe2e8f9cc1156",
+      "delivery_tree": "dd6a22935567a0cfa66c06f4508071d55718b6c8",
+      "delivery": "Native Windows gate not yet executed. Compile-only receipt: bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/windows-compile.exit"
     },
     {
       "id": "SR-01c",
@@ -2037,8 +2280,8 @@
         "bench/evidence/core-program-20261129/neon-review/NEON_JOB_CANCELLATION_REVIEW.md"
       ],
       "decision": "Determine natural exit vs concurrent cancellation from actual process observation.",
-      "status": "PARTIAL",
-      "current_implementation": "waitCommand still has competing completion and stop; terminal observation and late stop classification need an ordered fixture.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "The real process exit is observed before classifying a late stop. Tests distinguish ordinary exit 0, exit 7, and cancel-first.",
       "code": [
         {
           "file": "internal/jobs/jobs.go",
@@ -2047,7 +2290,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Do not assert a current failing interleaving without a same-tree reproducer.",
+      "missing": null,
       "depends_on": [],
       "acceptance": "Deterministic handshakes for both orderings; clean exit code retained when exit wins.",
       "assessed_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
@@ -2055,7 +2298,18 @@
       "module": [
         "internal/jobs"
       ],
-      "decision_authority": "Historical observation; not itself an approved change"
+      "decision_authority": "Historical observation; not itself an approved change",
+      "delivery_commit": "ebdcb07410d9d98dce57f3ba3b2fe2e8f9cc1156",
+      "delivery_tree": "dd6a22935567a0cfa66c06f4508071d55718b6c8",
+      "delivery": "ebdcb07410: TestObservedJobExitPrecedesLateCancellation — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/jobs",
+          "name": "TestObservedJobExitPrecedesLateCancellation",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "44b8517ed0473be4b0486e5a168022055a6d5e9ed99dd02b7e0a243f4098dbea"
     },
     {
       "id": "NEON-E1-INC-NOTE-01",
@@ -2065,8 +2319,8 @@
         "bench/evidence/core-program-20261129/neon-review/incremental-r2/NEON_E1_INCREMENTAL_REVIEW.md"
       ],
       "decision": "Deletion must distinguish a failed/timed-out process from unconfirmed cleanup.",
-      "status": "PARTIAL",
-      "current_implementation": "cancelJobs groups failed, timed-out and unknown. A conservative error can be legitimate when group cleanup failed.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "An earlier active snapshot is reconciled against the joined terminal result, separating ordinary exit and timeout from unconfirmed cleanup.",
       "code": [
         {
           "file": "internal/jobs/jobs.go",
@@ -2075,7 +2329,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Separate confirmed reaping vs failed stop before modifying deletion.",
+      "missing": null,
       "depends_on": [],
       "acceptance": "Two orderings for natural failure vs failed cleanup; do not treat all failed jobs as safe.",
       "assessed_commit": "c91cd2be54689a0d8ecabb7820b118169b2ef56a",
@@ -2083,7 +2337,23 @@
       "module": [
         "internal/jobs"
       ],
-      "decision_authority": "Historical observation; not itself an approved change"
+      "decision_authority": "Historical observation; not itself an approved change",
+      "delivery_commit": "ebdcb07410d9d98dce57f3ba3b2fe2e8f9cc1156",
+      "delivery_tree": "dd6a22935567a0cfa66c06f4508071d55718b6c8",
+      "delivery": "ebdcb07410: TestCleanupAfterSnapshotClassifiesTerminalEvidence, TestSessionCancelFailsWhenSnapshotLosesToUnknownOutcome — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/jobs",
+          "name": "TestCleanupAfterSnapshotClassifiesTerminalEvidence",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/jobs",
+          "name": "TestSessionCancelFailsWhenSnapshotLosesToUnknownOutcome",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "44b8517ed0473be4b0486e5a168022055a6d5e9ed99dd02b7e0a243f4098dbea"
     },
     {
       "id": "SR-N6",
@@ -2097,8 +2367,8 @@
       ],
       "additional_sources": [],
       "decision": "Keep unreadable job state fail-closed; diagnose and bound impact.",
-      "status": "PARTIAL",
-      "current_implementation": "jobsCorrection emits jobs.gate_error; ActiveJobs queries the current run. A global single-row outage is not proven.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "An invalid owned Job state causes a scoped storage error and cannot certify completion or retry. Unrelated sessions remain usable.",
       "code": [
         {
           "file": "internal/agent/jobgate.go",
@@ -2119,7 +2389,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:1624"
         }
       ],
-      "missing": "V-17 still needs an actual isolated SQLite corruption fixture, not a fake callback.",
+      "missing": null,
       "depends_on": [
         "SR-06"
       ],
@@ -2130,7 +2400,28 @@
         "internal/agent",
         "runtime"
       ],
-      "decision_authority": "Historical observation; not itself an approved change"
+      "decision_authority": "Historical observation; not itself an approved change",
+      "delivery_commit": "ebdcb07410d9d98dce57f3ba3b2fe2e8f9cc1156",
+      "delivery_tree": "dd6a22935567a0cfa66c06f4508071d55718b6c8",
+      "delivery": "ebdcb07410: TestInvalidJobStateIsConfinedToItsOwner, TestResumedRunWithCorruptJobCannotCertifyCompletion, TestJobGateUnreadableStateCannotCertifyCompletion — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-t07/integrated-732ded0/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/agent",
+          "name": "TestJobGateUnreadableStateCannotCertifyCompletion",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestInvalidJobStateIsConfinedToItsOwner",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestResumedRunWithCorruptJobCannotCertifyCompletion",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "44b8517ed0473be4b0486e5a168022055a6d5e9ed99dd02b7e0a243f4098dbea"
     },
     {
       "id": "SR-02",
@@ -2164,8 +2455,8 @@
       ],
       "additional_sources": [],
       "decision": "Bind immutable launch identity, tools, model policy, cognition, remaining resources and deadline.",
-      "status": "PARTIAL",
-      "current_implementation": "Versioned session contract gates first launch; legacy without proof cannot silently start. This is not a resume contract.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Native first launch and recovery use the immutable role, model, tool ceilings, cognition, effort and resources. A relation determines capacity but never authorizes an ordinary Host to consume a reservation.",
       "code": [
         {
           "file": "internal/session/launch_contract.go",
@@ -2198,7 +2489,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:15456"
         }
       ],
-      "missing": "Bind actual child effort and recovery budget/debits.",
+      "missing": null,
       "depends_on": [
         "Q16",
         "SR-01d"
@@ -2210,7 +2501,33 @@
         "internal/session",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestFirstChildRequestCannotAddToolsToItsReservation, TestUnverifiedNativeChildCannotStart, TestChildEffortSecondEngineRestoresDispatchedFallback, TestHostResumeExecutionPolicy — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostResumeExecutionPolicy",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestChildEffortSecondEngineRestoresDispatchedFallback",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestUnverifiedNativeChildCannotStart",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestFirstChildRequestCannotAddToolsToItsReservation",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "SR-02-SPAWN",
@@ -2425,8 +2742,8 @@
       ],
       "additional_sources": [],
       "decision": "Persist parent/ancestor binding, distinguish Host from live parent; never grant on lookup.",
-      "status": "PARTIAL",
-      "current_implementation": "Immediate parent checked for inspector; not an ancestor-chain resume authorization. Missing-relation OSR-15 is separate.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "The parent tool binds to a live admitted dispatch, child epoch, required delegation capability and complete ancestor chain. The public Host path is separate; read-only plans initiate nothing.",
       "code": [
         {
           "file": "internal/session/child_inspector.go",
@@ -2447,7 +2764,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:8416"
         }
       ],
-      "missing": "Validate every ancestor, revoke/delete fences, original spawn evidence and caller in admission transaction.",
+      "missing": null,
       "depends_on": [
         "SR-02"
       ],
@@ -2458,7 +2775,33 @@
         "internal/session",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "bdae6d5c473e447105f7ac353f023a04ac8495bf",
+      "delivery_tree": "5bd70e8e530d326f7c607bd74cdc5d527a1447bd",
+      "delivery": "bdae6d5c47: TestParentResumeRejectsDispatchOrOwnerRaceAtCommit, TestParentResumeCannotRetargetOrSerializeAuthority, TestParentRecoveryPlanPagedPrivateAndInert, TestParentResumeImportedGrandchildHasNoNativeAuthority — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-parent-tool/joined-fix-20261130-141728/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestParentResumeRejectsDispatchOrOwnerRaceAtCommit",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestParentResumeCannotRetargetOrSerializeAuthority",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestParentRecoveryPlanPagedPrivateAndInert",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestParentResumeImportedGrandchildHasNoNativeAuthority",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "b956654946314a3fa85109f9a8a736bc86020ed9d52e67b1322e09da7c753a0a"
     },
     {
       "id": "SR-03-BUDGET",
@@ -2492,8 +2835,8 @@
       ],
       "additional_sources": [],
       "decision": "Five fault recoveries, not five fresh budgets. Distinguish cause; no debit on first start.",
-      "status": "NOT_IMPLEMENTED",
-      "current_implementation": "Persisted availability retry contract and first-launch ceilings exist but are not the recovery counter.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "The initial five fault recoveries and later exact Host authorization use the fault ledger, not the availability allowance; counters and epoch change with a successful BeginRun.",
       "code": [
         {
           "file": "internal/session/retry_contract.go",
@@ -2507,7 +2850,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Atomic charge/epoch/command, actual resource balance and absolute deadline.",
+      "missing": null,
       "depends_on": [
         "SR-02",
         "SR-03-PARENT"
@@ -2518,7 +2861,33 @@
       "module": [
         "internal/session"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "bdae6d5c473e447105f7ac353f023a04ac8495bf",
+      "delivery_tree": "5bd70e8e530d326f7c607bd74cdc5d527a1447bd",
+      "delivery": "bdae6d5c47: TestChildRecoveryAtomicFaultBudgetAndReopen, TestChildRecoveryResourceDeadlineAndTerminal, TestChildRecoveryGrantDoesNotWidenLimits, TestHostChildGrantAfterFiveCrashRecoveries — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-parent-tool/joined-fix-20261130-141728/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestChildRecoveryGrantDoesNotWidenLimits",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestChildRecoveryAtomicFaultBudgetAndReopen",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestChildRecoveryResourceDeadlineAndTerminal",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostChildGrantAfterFiveCrashRecoveries",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "b956654946314a3fa85109f9a8a736bc86020ed9d52e67b1322e09da7c753a0a"
     },
     {
       "id": "SR-03-ACTIONS",
@@ -2540,8 +2909,8 @@
       ],
       "additional_sources": [],
       "decision": "Resume same child/transcript/worktree with fresh Run; Abandon closes; Restart and Re-explore allocate a different child.",
-      "status": "NOT_IMPLEMENTED",
-      "current_implementation": "First launch is verified; explicit reconciliation and inspection do not start a new child run.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Resume allocates a new Run/epoch on the same child. A new successor uses a distinct session and preserves the predecessor checkout; exhausted or drifted runs require exact Host evidence.",
       "code": [
         {
           "file": "runtime/child_reconciliation.go",
@@ -2555,7 +2924,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Implement guarded verbs, five end causes, terminal refusal and authorization.",
+      "missing": null,
       "depends_on": [
         "SR-03-BUDGET",
         "SR-03-PARENT",
@@ -2567,7 +2936,33 @@
       "module": [
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestHostChildRecoveryReopenWithoutToolReplay, TestHostChildRestartRetainsOriginalWorktree, TestNativeChildWorktreeDriftColdReopen, TestHostChildGrantAfterFiveCrashRecoveries — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostChildGrantAfterFiveCrashRecoveries",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostChildRecoveryReopenWithoutToolReplay",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostChildRestartRetainsOriginalWorktree",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestNativeChildWorktreeDriftColdReopen",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "G-07",
@@ -2596,8 +2991,8 @@
         "wt/core-evolution-delivery/docs/reports/harness-evolution-hub-20261110.md:192"
       ],
       "decision": "Existing Hub retry is deliberately same-process; native recovery requires durable evidence. Do not persist Go options or callbacks.",
-      "status": "PARTIAL",
-      "current_implementation": "Original Hub report explicitly refuses retry after restart. Reissuing a journalled command is not recovering a child. Proposed Hub verb rename lacks a frozen compatibility ruling.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Hub retry remains intentionally process-local. Explicit native recovery uses durable identity, command and epoch after a cold reopen; it does not serialize Host callbacks.",
       "code": [
         {
           "file": "runtime/hub_control.go",
@@ -2624,7 +3019,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:15133"
         }
       ],
-      "missing": "Separate durable explicit recovery path; preserve public verb contract unless separately ruled.",
+      "missing": null,
       "depends_on": [
         "SR-03-ACTIONS"
       ],
@@ -2634,7 +3029,18 @@
       "module": [
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestHostChildRecoveryReopenWithoutToolReplay — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostChildRecoveryReopenWithoutToolReplay",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "SR-04",
@@ -2668,8 +3074,8 @@
       ],
       "additional_sources": [],
       "decision": "Stable terminal notification in same transaction; delivery ACK bound to admitted request, separate disposition, max three redeliveries.",
-      "status": "NOT_IMPLEMENTED",
-      "current_implementation": "Existing TaskMark/taskResults is execution-specific; job_output/readonly result delivery not the unified ledger.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Execution children, read-only children and Jobs share the TaskMark path. Terminal, request ACK and read disposition are separate. Stale projections cannot dispatch or acknowledge.",
       "code": [
         {
           "file": "internal/taskstate/tasks.go",
@@ -2683,7 +3089,7 @@
         }
       ],
       "tests_on_baseline": [],
-      "missing": "Both relations + Job, task_inspect/job_output, idempotent delivery and disposition; no idle parent wake.",
+      "missing": null,
       "depends_on": [
         "SR-03-ACTIONS"
       ],
@@ -2694,7 +3100,33 @@
         "internal/taskstate",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestTaskNoticeTerminalRollbackReopenAndLostACK, TestTaskNoticeNativeResumeDeliversBothGenerations, TestNoticeAdmissionProjectionFI, TestNoticeProcessFaultBoundaries — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/agent",
+          "name": "TestNoticeAdmissionProjectionFI",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/session",
+          "name": "TestTaskNoticeTerminalRollbackReopenAndLostACK",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestTaskNoticeNativeResumeDeliversBothGenerations",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestNoticeProcessFaultBoundaries",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "SR-05",
@@ -2711,7 +3143,7 @@
       "additional_sources": [],
       "decision": "Unify start/resume resource slots, isolation, fairness, epoch, retention, tombstone and erasure.",
       "status": "PARTIAL",
-      "current_implementation": "Workspace delete and ResetContext exist; inspector retention is not lifecycle deletion policy.",
+      "current_implementation": "Synchronous and supervised starts share Engine capacity. Live per-parent leases also cover uncommitted first starts and Host recovery across Engines. Refusal creates no child, request, recovery command or notice.",
       "code": [
         {
           "file": "runtime/supervisor.go",
@@ -2737,7 +3169,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:16955"
         }
       ],
-      "missing": "Reject late resume and parent/child crash races across Engines; prove retention and deletion.",
+      "missing": "Combined checkpoint pruning, live recovery deletion preview and late-command erasure regression pending.",
       "depends_on": [
         "SR-03-ACTIONS",
         "SR-04"
@@ -2748,7 +3180,28 @@
       "module": [
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestSyncAndAsyncShareAdmissionBeforeDurableWrites, TestPeerChildQuotaIncludesUncommittedStart, TestHostRecoverySharesSiblingCapacityAcrossEngines — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestSyncAndAsyncShareAdmissionBeforeDurableWrites",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestPeerChildQuotaIncludesUncommittedStart",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestHostRecoverySharesSiblingCapacityAcrossEngines",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "H-08",
@@ -2762,8 +3215,8 @@
       ],
       "additional_sources": [],
       "decision": "Assess lock behavior only on the supported state-directory filesystem.",
-      "status": "PARTIAL",
-      "current_implementation": "OS advisory locks plus SQLite owner/epoch checks; local process tests do not prove NFS locking.",
+      "status": "IMPLEMENTED_SELF_VERIFIED",
+      "current_implementation": "Local filesystem process locks and SQLite epoch checks are in scope. Releasing or killing a real owner permits a later admission. No NFS, SMB or distributed lock guarantee.",
       "code": [
         {
           "file": "internal/runlock/runlock.go",
@@ -2784,7 +3237,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:15497"
         }
       ],
-      "missing": "No distributed-filesystem guarantee or reproduced NFS bug; state the platform limit.",
+      "missing": null,
       "depends_on": [
         "SR-05"
       ],
@@ -2795,7 +3248,23 @@
         "internal/runlock",
         "internal/session"
       ],
-      "decision_authority": "Historical observation; not itself an approved change"
+      "decision_authority": "Historical observation; not itself an approved change",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestCrossProcessKill, TestNativeRecoveryCompetingHostProcesses — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/runlock",
+          "name": "TestCrossProcessKill",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestNativeRecoveryCompetingHostProcesses",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "SR-N5",
@@ -2812,7 +3281,7 @@
       "additional_sources": [],
       "decision": "Deduplicate crash, two-owner and SQLite fault fixtures by invariant, not by report label.",
       "status": "PARTIAL",
-      "current_implementation": "Atomic spawn rollback and real child-owner SIGKILL now exist; actual post-kill child Resume with new epoch is not proven.",
+      "current_implementation": "Actual owner death and a pre-commit crash, competing Host processes and a committed tool result are exercised. Do not count isolated platform checks or missing original Carbon cases as passed.",
       "code": [
         {
           "file": "runtime/child_reconciliation.go",
@@ -2839,7 +3308,7 @@
           "source": "bench/evidence/core-post-a4-20261129/si24-final-normal.stdout:15464"
         }
       ],
-      "missing": "Exercise remaining R/V assertions including actual resume/ACK/deletion and Windows; do not invent missing Carbon FI definitions.",
+      "missing": "Final R/V index and native/platform dispositions; Carbon original FI definitions unavailable.",
       "depends_on": [
         "SR-05",
         "Q17"
@@ -2851,7 +3320,33 @@
         "internal/session",
         "runtime"
       ],
-      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion"
+      "decision_authority": "See cited ruling, ADR or scoped delivery; authority does not imply completion",
+      "delivery_commit": "c65e48c87a06ae5097f7604cc3eea205bb890ded",
+      "delivery_tree": "0fff59f43b92e27df14f027659c083f796bc1cf1",
+      "delivery": "c65e48c87a: TestNativeRecoveryTransactionOwnerKilled, TestNativeRecoveryCompetingHostProcesses, TestNoticeProcessFaultBoundaries, TestWorktreeConfirmationMigrationOwnerDeath — PASS, scoped Darwin race. bench/evidence/core-post-a4-20261129/unified-sr05/joined-after-import-sEJBLQAD/race.jsonl",
+      "delivery_tests": [
+        {
+          "package": "github.com/edynasty/LumenCortex/internal/migrate",
+          "name": "TestWorktreeConfirmationMigrationOwnerDeath",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestNativeRecoveryTransactionOwnerKilled",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestNativeRecoveryCompetingHostProcesses",
+          "action": "pass"
+        },
+        {
+          "package": "github.com/edynasty/LumenCortex/runtime",
+          "name": "TestNoticeProcessFaultBoundaries",
+          "action": "pass"
+        }
+      ],
+      "delivery_log_sha256": "5c1802feacbe6bfb84c547d19a9dd7df689ba16570e09fc9b6258f201c6a9078"
     },
     {
       "id": "G-05",
