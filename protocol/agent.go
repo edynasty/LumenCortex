@@ -11,6 +11,9 @@ const (
 	// OriginToolInterrupted marks a tool row that reconciliation appended for a
 	// call whose result was never saved.
 	OriginToolInterrupted = "tool_interrupted"
+	// OriginToolNotStarted marks a tool row the loop wrote for a call refused before dispatch (unparsable arguments or an
+	// output-token cut). The tool never ran; it is durable proof of a not-started call, unlike a result a tool reported as denied.
+	OriginToolNotStarted = "tool_not_started"
 	// OriginCompletionBlocked marks a user row the completion gate appended when it
 	// refused the model's completion proposal.
 	OriginCompletionBlocked = "completion_blocked"

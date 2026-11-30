@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 23 records the immutable child launch contract without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 23 {
+	// Format 25 records immutable inspection receipts without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 25 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

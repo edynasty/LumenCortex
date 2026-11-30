@@ -657,6 +657,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
+	var inspection *repository.Service
+	if child {
+		inspection = snapshots.WithInspectionStateDir(e.repoDir)
+	}
 	// A revocation that reached the session is projected here, under the run lock and before anything
 	// is admitted for this Start (the auto judge included): the run withholds the rows that carry
 	// revoked content, or the Start is refused when the thread cannot be projected.
@@ -903,19 +907,20 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		experienceTools: cognitionOn && !maintenance,
 		evalEnabled:     opts.EvalEnabled,
 		loop: agent.Loop{
-			Models:    plan.models,
-			Health:    e.health,
-			Store:     agentStore{store: e.store, owner: loopOpts.RecoveryOwner},
-			Tools:     tools,
-			Snapshots: snapshots,
-			Jobs:      e.jobGate(),
-			Evidence:  e.runEvidence(sessionID, checks),
-			Checks:    checks,
-			Tasks:     taskStarterFor(delegation, opts.tasks),
-			Cite:      citeIn(agentWorkspace),
-			Hooks:     e.hookRegistryForRun(),
-			Verifier:  verifier,
-			Reviewer:  reviewer,
+			Models:              plan.models,
+			Health:              e.health,
+			Store:               agentStore{store: e.store, owner: loopOpts.RecoveryOwner},
+			Tools:               tools,
+			Snapshots:           snapshots,
+			InspectionSnapshots: inspection,
+			Jobs:                e.jobGate(),
+			Evidence:            e.runEvidence(sessionID, checks),
+			Checks:              checks,
+			Tasks:               taskStarterFor(delegation, opts.tasks),
+			Cite:                citeIn(agentWorkspace),
+			Hooks:               e.hookRegistryForRun(),
+			Verifier:            verifier,
+			Reviewer:            reviewer,
 			DebugBoundary: func(ctx context.Context, point agent.DebugBoundary) error {
 				point.Agent = plan.agentID
 				// A worker renews its Task Lease claims at the model step boundary: the lease then expires

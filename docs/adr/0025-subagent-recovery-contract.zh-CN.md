@@ -40,6 +40,14 @@ E4 和 SR-04 共用一个持久化 Runtime Notice 来源，并在实际 RequestE
 
 `wait_subagent` 和子任务树只观察状态：即使本 Engine 不持有 Run，也会把已提交的 `running` 子任务报告为活动。观察不授予停止权或租约。Owner 已死亡的 `running` 行是待对账的记录，不是重放依据。
 
-`ReconcileNativeChild` 是 Host 对指定父会话的一个原生子任务进行显式对账的入口。持有子 Run 锁后，它在一个事务里补上未获结果的工具行，将未回答的请求与未结算执行分别记为 `unknown` 和 `outcome_unknown`。有 `queued`、`running` 或 `outcome_unknown` Job 时返回 `needs_repair`，不结算子任务。普通 Engine 重开也不越过这项 Job 检查；无未清 Job 的子任务及普通根会话保留原有的重开对账行为。`reconciled` 只说明数据库记录已经分类：不发请求、不执行工具、不取消 Job，也不授予 Resume。未知请求仍可能已送达，未知工具副作用仍需核验。副作用核验、恢复预算和 Resume 准入是既有裁决下的后续实施项。
+`ReconcileNativeChild` 是 Host 对指定父会话的一个原生子任务进行显式对账的入口。持有子 Run 锁后，它在一个事务里补上未获结果的工具行，将未回答的请求与未结算执行分别记为 `unknown` 和 `outcome_unknown`。有 `queued`、`running` 或 `outcome_unknown` Job 时返回 `needs_repair`，不结算子任务。普通 Engine 重开也不越过这项 Job 检查；无未清 Job 的子任务及普通根会话保留原有的重开对账行为。`reconciled` 只说明数据库记录已经分类：不发请求、不执行工具、不取消 Job，也不授予 Resume。未知请求仍可能已送达，未知工具副作用仍需核验。恢复预算和 Resume 准入是独立的后续步骤。
 
 对账后，Host 可向 `ListNativeChildUnknownEffects` 传入父子会话、当前 Run ID 和 epoch，分页查看未知工具记录。每项只含执行 ID、原 Run ID（如已记录）、工具名、参数摘要及是否有执行前记录；以前 Run 的未决效果也会列出。每页默认 32 项，最多 100 项；将返回的 `Next` 作为下一页的 `After`，`Next` 为零时结束。每次读取都重新检查 Run、Job、未结算准入和撤销标记。空页不能证明请求未送达。此接口不检查工作区，不判定副作用，也不授权重试。
+
+### 核验一次工具执行
+
+`InspectNativeChildEffect` 接收清单中的一个执行 ID 和 Host 命令 ID。在子 Run 锁下核对父子关系、撤销标记和当前 Run/epoch，在 SQLite 写事务外采样，追加结果前再次核对原始记录。受管工作树须仍登记给该子会话，并能获得独占租约。格式 24 在新的原生子任务文件及工作区执行准入时保存有界前态；不能用旧版摘要倒推出历史。文件按受限相对路径比较存在性、权限和内容；工作区比较分支、HEAD、暂存区、已跟踪、未跟踪及忽略文件的内容。没有可靠前态或采样不完整时只能返回 `unverifiable`。`unchanged` 和 `changed` 都不是成功证明，不会触发修复或重放。
+
+Spawn 只读原执行、认领记录、父子关系、启动契约及子 Run 事实；预留不等于已启动。外部 MCP 没有可信收据时留待 Host 处置，不会再次访问外部服务。`ObserveNativeChildRead` 按请求和工具调用查看已持久化的只读结果，不另记核验行；中断占位行不是完成凭据。已完成的子会话不会被重新启动。
+
+格式 25 禁止更新 `hub_commands` 中的 `effect.inspect` 和 `effect.review` 回执，并将它们排除在普通命令裁剪之外。`GetNativeChildInspection` 和 `ListNativeChildInspections` 只返回摘要，后者按命令 ID 分页（默认 32，最多 100）。`ReviewNativeChildEffect` 对特定核验追加确认、请求修复或请求授权；相同命令重试返回原回执，同一 ID 改变意图会被拒绝。原 `outcome_unknown` 和会话状态均不变，Host 处置不是 Resume，也不会放宽原契约。

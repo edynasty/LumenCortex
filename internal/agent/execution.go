@@ -737,18 +737,25 @@ func (l *Loop) admitExecution(ctx context.Context, sessionID string, opts Option
 	started := time.Now()
 	sctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	var preRef string
+	var inspection json.RawMessage
 	switch tier {
 	case tierFiles:
 		x.targets = fileTargets(call.Name, args)
 		if l.Snapshots != nil {
 			if snap, err := l.Snapshots.SnapshotFiles(sctx, x.targets); err == nil {
 				x.files, x.preOK, preRef = snap, snap.Complete, snap.Ref()
+				if x.preOK && l.InspectionSnapshots != nil && !strings.HasPrefix(call.Name, "mcp__") {
+					inspection = l.InspectionSnapshots.CaptureInspection(sctx, id, preRef, snap, repository.WorkspaceSnapshot{})
+				}
 			}
 		}
 	case tierWorkspace:
 		if l.Snapshots != nil {
 			x.ws = l.Snapshots.SnapshotWorkspace(sctx)
 			x.preOK, preRef = x.ws.OK && x.ws.Complete, x.ws.Ref()
+			if x.preOK && l.InspectionSnapshots != nil && !strings.HasPrefix(call.Name, "mcp__") {
+				inspection = l.InspectionSnapshots.CaptureInspection(sctx, id, preRef, repository.FilesSnapshot{}, x.ws)
+			}
 		}
 	}
 	cancel()
@@ -764,6 +771,7 @@ func (l *Loop) admitExecution(ctx context.Context, sessionID string, opts Option
 	if tier != tierAdmit {
 		if x.preOK {
 			a.PreRef = preRef
+			a.InspectionPre = inspection
 			x.preRef = preRef
 		} else {
 			a.PreUnavailable = true

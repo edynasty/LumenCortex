@@ -529,13 +529,16 @@ ON CONFLICT(command_id) DO NOTHING`, r.CommandID, r.SessionID, r.RunID, r.Verb, 
 				Scan(&record.CommandID, &record.SessionID, &record.RunID, &record.Verb, &raw, &created); err != nil {
 				return err
 			}
+			if isInspectionVerb(record.Verb) {
+				return ErrInvalid
+			}
 			record.Result, record.CreatedAt = []byte(raw), parseTime(created)
 			return nil
 		}
 		record, reserved = r, true
 		// Retention: a command record is only useful while a host may retry it.
-		_, err = conn.ExecContext(ctx, `DELETE FROM hub_commands WHERE session_id=? AND command_id NOT IN
-(SELECT command_id FROM hub_commands WHERE session_id=? ORDER BY created_at DESC LIMIT 1000)`, r.SessionID, r.SessionID)
+		_, err = conn.ExecContext(ctx, `DELETE FROM hub_commands WHERE session_id=? AND verb NOT IN ('effect.inspect','effect.review') AND command_id NOT IN
+(SELECT command_id FROM hub_commands WHERE session_id=? AND verb NOT IN ('effect.inspect','effect.review') ORDER BY created_at DESC LIMIT 1000)`, r.SessionID, r.SessionID)
 		return err
 	})
 	if err != nil {
@@ -568,7 +571,16 @@ func (s *Store) CompleteHubCommand(ctx context.Context, r HubCommandRecord) erro
 	})
 }
 
+// isInspectionVerb reports the reserved verbs of inspection receipts: they are written only by the inspector, never by
+// the generic reserve or complete, and they are exempt from ordinary command retention.
+func isInspectionVerb(verb string) bool {
+	return verb == verbInspect || verb == verbReview
+}
+
 func validHubCommandRecord(r HubCommandRecord) error {
+	if isInspectionVerb(r.Verb) {
+		return ErrInvalid
+	}
 	if r.CommandID == "" || len(r.CommandID) > 128 || r.SessionID == "" || len(r.RunID) > 128 || r.Verb == "" || len(r.Verb) > 32 ||
 		len(r.Result) == 0 || len(r.Result) > MaxHubCommandResultBytes {
 		return ErrInvalid

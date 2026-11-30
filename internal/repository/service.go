@@ -25,6 +25,20 @@ const (
 
 type Service struct {
 	workspace string
+	// stateDir, when set, is an absolute private directory no inspection may read or hash (see WithInspectionStateDir).
+	stateDir string
+}
+
+// WithInspectionStateDir returns a copy of the service that refuses to inspect any path at or under dir, the engine's
+// private state. It is a shallow copy: the service itself is unchanged, and no generic method reads the directory.
+func (s *Service) WithInspectionStateDir(dir string) *Service {
+	c := *s
+	if dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			c.stateDir = filepath.Clean(abs)
+		}
+	}
+	return &c
 }
 
 type SearchMatch struct {

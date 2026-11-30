@@ -73,6 +73,9 @@ type ExecutionAdmission struct {
 	ArgsDigest       string
 	PreRef           string
 	PreUnavailable   bool
+	// InspectionPre is the bounded recovery witness of a native child's effect, written once with the admission. Empty
+	// when no witness was captured; it is never derived from PreRef.
+	InspectionPre json.RawMessage
 }
 
 const (
@@ -177,10 +180,10 @@ func (s *Store) AdmitExecution(ctx context.Context, a ExecutionAdmission) error 
 		at := now()
 		_, err := conn.ExecContext(ctx, `INSERT INTO derived_origins(
 			session_id, run_id, kind, target_ref, source_kind, source_ref, origin_class, derived_from, lineage_complete,
-			execution_id, tool_name, args_digest, pre_ref, pre_unavailable, outcome, created_at, updated_at)
-			VALUES(?, ?, 'execution', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admitted', ?, ?)`,
+			execution_id, tool_name, args_digest, pre_ref, pre_unavailable, inspection_pre_json, outcome, created_at, updated_at)
+			VALUES(?, ?, 'execution', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admitted', ?, ?)`,
 			a.SessionID, nullString(a.RunID), a.ExecutionID, SourceRequest, a.RequestID, OriginToolExecution, nullString(callRef), boolInt(!a.PreUnavailable),
-			a.ExecutionID, a.ToolName, a.ArgsDigest, nullString(a.PreRef), boolInt(a.PreUnavailable), at, at)
+			a.ExecutionID, a.ToolName, a.ArgsDigest, nullString(a.PreRef), boolInt(a.PreUnavailable), nullString(string(a.InspectionPre)), at, at)
 		return err
 	})
 }

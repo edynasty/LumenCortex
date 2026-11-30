@@ -13,6 +13,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/evaluator"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
@@ -74,6 +75,8 @@ type Loop struct {
 	// Snapshots take the pre- and post-state of side-effect tools in the run's workspace (plan T1-S4).
 	// nil records every such execution with its pre-state unavailable.
 	Snapshots Snapshots
+	// InspectionSnapshots is set only for a native child's run: its file effects then carry a recovery witness.
+	InspectionSnapshots *repository.Service
 	// Jobs lists the run's active background jobs for the completion gate (ADR-0019 §3); nil means the
 	// run has no jobs to wait for.
 	Jobs RunJobs
@@ -585,7 +588,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			if refusal != "" {
 				rejected := protocol.ToolResult{OK: false, Content: clock.annotate(toolErrorContent(refusal), time.Now())}
-				if _, err := l.persistToolResult(ctx, sessionID, opts.RunID, call, rejected, nil, nil, nil, r); err != nil {
+				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, call, rejected, protocol.OriginToolNotStarted, nil, nil, nil, r); err != nil {
 					return l.exit(ctx, state, usage, *storeExit(err))
 				}
 				for _, point := range []string{"AfterToolCall", "ToolFailure"} {
@@ -602,6 +605,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				post       *session.ExecutionResult
 				edges      []session.DerivedEdge
 				cb         *callbackDispatcher
+				// notStarted is set only by a branch that returns before admission or dispatch.
+				notStarted bool
 				// Lineage is extracted from the ORIGINAL result before any display compaction, hook
 				// feedback, clock annotation or error preservation. It is persisted through the
 				// existing session edges; incomplete extraction fails closed (ADR-0024 R6-F03).
@@ -615,6 +620,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					content = toolErrorContent(fmt.Sprintf("tool %s was renamed to %s: call %s with the same arguments", call.Name, replacement, replacement))
 				}
 				toolResult = protocol.ToolResult{OK: false, Denied: true, Permission: "workflow", Content: content}
+				notStarted = true
 			} else {
 				// Lifecycle hooks run before any admission or execution (spec §20). A deny answers the
 				// call without running it; a mutable hook may replace arguments, never policy. Each
@@ -655,6 +661,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				if hookDenied {
 					toolResult = protocol.ToolResult{OK: false, Denied: true, Permission: "hook",
 						Content: appendHookFeedback(toolErrorContent("denied by a lifecycle hook"), hookFeedback(pre))}
+					notStarted = true
 				} else {
 					// A side-effect tool runs only after its admission is durable (plan T1-S4). From here
 					// until the result commits, a crash or cancellation leaves the execution admitted, and
@@ -822,7 +829,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			edges = append(edges, l.sessionSourceEdges(ctx, call, answered.RequestID, answered.Lineage, resultSourceSessions, resultSourceComplete)...)
 			toolResult.Content = clock.annotate(toolResult.Content, time.Now())
-			messageSeq, err := l.persistToolResult(ctx, sessionID, opts.RunID, call, toolResult, change, post, edges, r)
+			origin := ""
+			if notStarted {
+				origin = protocol.OriginToolNotStarted
+			}
+			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, call, toolResult, origin, change, post, edges, r)
 			if err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))
 			}
@@ -969,11 +980,14 @@ func (l *Loop) putTaskState(ctx context.Context, sessionID string, r *run, chang
 	return nil
 }
 
-// persistToolResult commits a tool row with, when change is non-nil, the Task State version it caused,
-// the execution's post record (post is nil for a call that was not admitted) and its derived edges,
-// in one transaction; the run's state then carries the stored version.
-func (l *Loop) persistToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, r *run) (int64, error) {
-	row := protocol.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: result.Content}
+// persistOriginToolResult commits a tool row with the given origin: OriginToolNotStarted only for a call a pre-dispatch branch
+// refused, and empty for every row a tool produced, including one that reported itself denied after running.
+func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, r *run) (int64, error) {
+	row := protocol.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: result.Content, Origin: origin}
+	return l.commitToolRow(ctx, sessionID, runID, row, change, post, edges, r)
+}
+
+func (l *Loop) commitToolRow(ctx context.Context, sessionID, runID string, row protocol.Message, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, r *run) (int64, error) {
 	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, Change: change, Execution: post, Edges: edges})
 	if err != nil {
 		return 0, err

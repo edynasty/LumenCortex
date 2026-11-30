@@ -121,6 +121,7 @@ type Engine struct {
 	state                StateInfo
 	protected            toolset.Protected
 	worktreeRoot         string
+	afterEffectSample    func() // per-Engine fault-injection boundary, before the receipt transaction
 	store                *session.Store
 	resources            *resource.Manager
 	repo                 *repository.Service
