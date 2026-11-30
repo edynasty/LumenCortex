@@ -77,7 +77,7 @@ func TestReadExitsAfterRevokingASubagent(t *testing.T) {
 	provider := &exitsProvider{}
 	parent := newParentSession(t, engine, provider)
 	controller := &subagentController{supervisor: supervisor, parentID: parent}
-	value, err := controller.Spawn(ctx, exitGoal, "")
+	value, err := controller.Spawn(ctx, exitGoal, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

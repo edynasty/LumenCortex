@@ -130,7 +130,7 @@ func ValidDelegation(d string) bool {
 // objective on its own. It returns the child's session id and a summary for the tool result.
 type TaskStarter interface {
 	// agentID is the catalog agent the child runs; the loop has checked it against Options.TaskAgents.
-	StartTask(ctx context.Context, objective, agentID string) (sessionID string, detail any, err error)
+	StartTask(ctx context.Context, objective, agentID string, suggestion config.Effort) (sessionID string, detail any, err error)
 }
 
 type Event struct {
@@ -183,6 +183,9 @@ type Options struct {
 	// reasoning parameter (rule effort.auto_unavailable).
 	EffortAutoCeiling config.Effort
 	EffortAutoSource  string // judge or heuristic, retained across the steps of this Start
+	ChildEffort       *session.ChildEffortPolicy
+	RestoredEffort    *session.RequestEffort
+	DelegatedEffort   taskstate.ChildEffortInputs
 	// CandidateEfforts are the candidates whose default differs from EffortDefault: an agent list
 	// entry with its own effort (ADR-0009), auto already resolved.
 	CandidateEfforts map[config.ModelRef]CandidateEffort

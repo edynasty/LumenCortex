@@ -50,6 +50,7 @@ func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 	if _, err := e.store.AdmitRequest(ctx, session.RequestAdmission{
 		RequestID: "request-1", SessionID: parent, RunID: a.RunID, Purpose: session.PurposeMain,
 		Step: 1, FirstSeq: &seq, LastSeq: &seq, ProjectionVersion: 2, LineageComplete: true,
+		Effort: &session.RequestEffort{Source: "default"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 		faultSQL(t, e, `CREATE TRIGGER reject_first_read_only_run BEFORE UPDATE OF run_epoch ON sessions
 			WHEN NEW.run_epoch > OLD.run_epoch AND json_extract(OLD.metadata_json,'$.subagent.mode')='read-only'
 			BEGIN SELECT RAISE(ABORT,'fixture rejected first read-only Run'); END`)
-		if _, err := c.Spawn(inner, "inspect the README", ""); err == nil || !strings.Contains(err.Error(), "fixture rejected first read-only Run") {
+		if _, err := c.Spawn(inner, "inspect the README", "", ""); err == nil || !strings.Contains(err.Error(), "fixture rejected first read-only Run") {
 			t.Fatalf("first launch did not reach the injected failure: %v", err)
 		}
 		edges, err := e.store.AllChildRelations(ctx, parent)
@@ -80,7 +81,7 @@ func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 			t.Fatalf("fixture did not retain an unstarted child: status=%s epoch=%d err=%v", row.Status, row.RunEpoch, err)
 		}
 		faultSQL(t, e, `DROP TRIGGER reject_first_read_only_run`)
-		_, err = c.Spawn(inner, "inspect the README", "")
+		_, err = c.Spawn(inner, "inspect the README", "", "")
 		edges2, readErr := e.store.AllChildRelations(ctx, parent)
 		if readErr != nil || len(edges2) != 1 || edges2[0].ChildSessionID != row.ID || p.requests != 0 {
 			t.Fatalf("duplicate changed durable result: edges=%d requests=%d err=%v", len(edges2), p.requests, readErr)
@@ -90,7 +91,7 @@ func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 		}
 		return
 	}
-	one, err := c.Spawn(inner, "inspect the README", "")
+	one, err := c.Spawn(inner, "inspect the README", "", "")
 	if err != nil {
 		t.Fatalf("original launch: %v", err)
 	}
@@ -105,7 +106,7 @@ func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 	if first == 0 {
 		t.Fatal("original child made no observable request")
 	}
-	two, err := c.Spawn(inner, "inspect the README", "")
+	two, err := c.Spawn(inner, "inspect the README", "", "")
 	if err != nil {
 		t.Fatalf("identical admitted dispatch: %v", err)
 	}
@@ -114,7 +115,7 @@ func checkRepeatedAdmittedSpawn(t *testing.T, refuseFirst bool) {
 	if second != id || requests() != first {
 		t.Fatalf("identical admitted dispatch started another child: same ID=%t, requests %d -> %d", second == id, first, requests())
 	}
-	if _, err := c.Spawn(inner, "a different objective", ""); err == nil {
+	if _, err := c.Spawn(inner, "a different objective", "", ""); err == nil {
 		t.Fatal("different contract reused the same admitted spawn")
 	}
 	if edges, err := e.store.AllChildRelations(ctx, parent); err != nil || len(edges) != 1 || requests() != first {

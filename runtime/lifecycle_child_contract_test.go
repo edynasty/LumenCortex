@@ -41,7 +41,7 @@ func checkRecordedChild(t *testing.T, kind string) {
 		id = task.SessionID
 	} else {
 		ctrl := subagentController{supervisor: s, parentID: parent, parentOpts: opts}
-		node, err := ctrl.Spawn(ctx, objective, "")
+		node, err := ctrl.Spawn(ctx, objective, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -14,7 +14,7 @@ import (
 
 type spawnRecorder struct{ agents []string }
 
-func (r *spawnRecorder) Spawn(_ context.Context, _ string, agentID string) (any, error) {
+func (r *spawnRecorder) Spawn(_ context.Context, _ string, agentID string, _ config.Effort) (any, error) {
 	r.agents = append(r.agents, agentID)
 	return map[string]string{"agent": agentID}, nil
 }

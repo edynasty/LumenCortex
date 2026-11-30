@@ -688,7 +688,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 					}
 					if call.Name == toolStartTask {
-						toolResult = l.startTask(dispatchCtx, r, opts, args, time.Now().UTC())
+						toolResult = l.startTask(dispatchCtx, r, opts, args, answered.RequestID, time.Now().UTC())
 						if ctx.Err() != nil {
 							// Cancelled while starting: the call stays unanswered and the run ends. A child
 							// that did start is still delivered through its relation.

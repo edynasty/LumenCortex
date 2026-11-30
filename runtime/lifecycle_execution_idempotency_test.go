@@ -61,6 +61,7 @@ func newAdmittedStart(t *testing.T) admittedStart {
 	if _, err := e.store.AdmitRequest(ctx, session.RequestAdmission{
 		RequestID: "request-1", SessionID: parent, RunID: a.RunID, Purpose: session.PurposeMain,
 		Step: 1, FirstSeq: &seq, LastSeq: &seq, ProjectionVersion: 2, LineageComplete: true,
+		Effort: &session.RequestEffort{Source: "default"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestRepeatedAdmittedPendingTaskIsNotStarted(t *testing.T) {
 	events, unsubscribe := e.Events(512)
 	defer unsubscribe()
 	starter := taskStarter{supervisor: s, parentID: parent, parentOpts: opts}
-	id, detail, err := starter.StartTask(inner, admittedStartGoal, "")
+	id, detail, err := starter.StartTask(inner, admittedStartGoal, "", "")
 	if err == nil || !errors.Is(err, ErrWorktreeDirty) || id != "" || detail != nil {
 		t.Fatalf("first start of the reserved child: id=%q detail=%v err=%v, want the refusal cause and ErrWorktreeDirty", id, detail, err)
 	}
@@ -197,7 +198,7 @@ func TestRepeatedAdmittedPendingTaskIsNotStarted(t *testing.T) {
 		t.Fatalf("retained file before the repeat: %q %v", before, err)
 	}
 	requestsBefore := p.requests
-	id, detail, err = starter.StartTask(inner, admittedStartGoal, "")
+	id, detail, err = starter.StartTask(inner, admittedStartGoal, "", "")
 	if err == nil || id != "" || detail != nil {
 		t.Fatalf("repeated start reported a reserved child as started: id=%q detail=%v err=%v", id, detail, err)
 	}

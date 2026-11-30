@@ -622,7 +622,7 @@ func TestEngineCloseWaitsForAChildStopCheckpoint(t *testing.T) {
 	testHookBeforeStopCheckpoint = func() { close(held); <-release }
 	defer func() { testHookBeforeStopCheckpoint = nil }()
 	controller := &subagentController{supervisor: sup, parentID: parentID, parentOpts: AgentOptions{}}
-	if _, err := controller.Spawn(context.Background(), "finish quickly", ""); err != nil {
+	if _, err := controller.Spawn(context.Background(), "finish quickly", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if closeWhileHeld(t, e, held, release) {

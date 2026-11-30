@@ -50,7 +50,7 @@ func AgentParameter(agents []config.AgentInfo, defaultID string) map[string]any 
 // SubagentController runs spawn_subagent's children. agentID is a catalog agent the loop's tool
 // checked against the eligible list (read-only ceiling, delegation use).
 type SubagentController interface {
-	Spawn(ctx context.Context, goal, agentID string) (any, error)
+	Spawn(ctx context.Context, goal, agentID string, suggestion config.Effort) (any, error)
 	List(ctx context.Context) (any, error)
 	Wait(ctx context.Context, childSessionID string, timeout time.Duration) (any, error)
 }
@@ -60,7 +60,7 @@ func (s *Set) registerSubagentTools() {
 		return
 	}
 	description := "Spawn one bounded read-only child agent for a focused research, search, diagnostic, or analysis task. Child agents cannot modify files or recursively spawn more agents."
-	properties := map[string]any{"goal": str()}
+	properties := map[string]any{"goal": str(), "effort": ChildEffortParameter()}
 	if len(s.subagentAgents) > 0 {
 		description += " Agents that can run it:" + AgentCatalogLines(s.subagentAgents)
 		properties["agent"] = AgentParameter(s.subagentAgents, config.AgentExplore)
@@ -104,7 +104,11 @@ func (s *Set) spawnSubagent(ctx context.Context, args map[string]any, _ func(pro
 		return protocol.ToolResult{}, fmt.Errorf("spawn_subagent cannot run agent %q; choose one of: %s",
 			agentID, strings.Join(AgentIDs(s.subagentAgents), ", "))
 	}
-	result, err := s.subagents.Spawn(ctx, goal, agentID)
+	suggestion, err := ChildEffortSuggestion(args)
+	if err != nil {
+		return protocol.ToolResult{}, err
+	}
+	result, err := s.subagents.Spawn(ctx, goal, agentID, suggestion)
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}

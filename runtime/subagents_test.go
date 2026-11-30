@@ -121,7 +121,7 @@ func TestSubagentControllerEnforcesConfiguredChildLimit(t *testing.T) {
 		parentOpts: AgentOptions{},
 	}
 	spawn := func(goal string) (string, error) {
-		value, err := controller.Spawn(context.Background(), goal, "")
+		value, err := controller.Spawn(context.Background(), goal, "", "")
 		if err != nil {
 			return "", err
 		}
@@ -207,13 +207,13 @@ func TestSubagentUsesGlobalMaxAgentsBudget(t *testing.T) {
 		parentID:   parentID,
 		parentOpts: AgentOptions{},
 	}
-	first, err := controller.Spawn(context.Background(), "first child", "")
+	first, err := controller.Spawn(context.Background(), "first child", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	firstNode := first.(SubagentNode)
 
-	if _, err := controller.Spawn(context.Background(), "second child", ""); !errors.Is(err, resource.ErrAgentLimitExceeded) {
+	if _, err := controller.Spawn(context.Background(), "second child", "", ""); !errors.Is(err, resource.ErrAgentLimitExceeded) {
 		t.Fatalf("second child err=%v", err)
 	}
 
@@ -250,7 +250,7 @@ func TestSubagentPersistsRelationEventsAndCheckpoints(t *testing.T) {
 		parentID:   parentID,
 		parentOpts: AgentOptions{},
 	}
-	value, err := controller.Spawn(context.Background(), "finish quickly", "")
+	value, err := controller.Spawn(context.Background(), "finish quickly", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +463,7 @@ func TestWaitSubagentReturnsCompletedResult(t *testing.T) {
 		parentID:   parentID,
 		parentOpts: AgentOptions{},
 	}
-	value, err := controller.Spawn(context.Background(), "finish for wait", "")
+	value, err := controller.Spawn(context.Background(), "finish for wait", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestWaitSubagentTimeoutReturnsActiveNode(t *testing.T) {
 		parentID:   parentID,
 		parentOpts: AgentOptions{},
 	}
-	value, err := controller.Spawn(context.Background(), "block for timeout", "")
+	value, err := controller.Spawn(context.Background(), "block for timeout", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestWaitSubagentIsBoundedByTheToolDeadlineAndCancellation(t *testing.T) {
 
 	parentID := newParentSession(t, engine, &multiBlockingProvider{})
 	controller := &subagentController{supervisor: supervisor, parentID: parentID, parentOpts: AgentOptions{}}
-	value, err := controller.Spawn(context.Background(), "block while the parent waits", "")
+	value, err := controller.Spawn(context.Background(), "block while the parent waits", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +609,7 @@ func TestWaitSubagentRejectsForeignChild(t *testing.T) {
 		parentID:   parentA,
 		parentOpts: AgentOptions{},
 	}
-	value, err := controllerA.Spawn(context.Background(), "belongs to A", "")
+	value, err := controllerA.Spawn(context.Background(), "belongs to A", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

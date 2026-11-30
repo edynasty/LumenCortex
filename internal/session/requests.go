@@ -97,14 +97,27 @@ type RequestEnvelope struct {
 
 // RequestEffort is the observable admission policy. It is not the provider's response or private reasoning.
 type RequestEffort struct {
-	Requested config.Effort `json:"requested"`
-	Resolved  config.Effort `json:"resolved,omitempty"` // classified and capped target for Auto
-	Effective config.Effort `json:"effective"`          // empty means no effort field
-	Source    string        `json:"source"`
-	Encoding  string        `json:"encoding,omitempty"`
+	Requested      config.Effort `json:"requested"`
+	Resolved       config.Effort `json:"resolved,omitempty"` // classified and capped target for Auto
+	Effective      config.Effort `json:"effective"`          // empty means no effort field
+	Source         string        `json:"source"`
+	Encoding       string        `json:"encoding,omitempty"`
+	ChildSource    string        `json:"childSource,omitempty"` // Selection authority, independent of an Auto classifier's source.
+	ChildRequested config.Effort `json:"childRequested,omitempty"`
+	SubagentMax    config.Effort `json:"subagentMax,omitempty"` // Host/config child ceiling at the time this parent request was sent.
 }
 
 func (e RequestEffort) valid() bool {
+	if e.SubagentMax != "" && !e.SubagentMax.IsLevel() {
+		return false
+	}
+	if e.ChildSource != "" {
+		if !validChildSource(e.ChildSource, e.ChildRequested) || (e.ChildSource == ChildEffortHost && e.ChildRequested != e.Effective) {
+			return false
+		}
+	} else if e.ChildRequested != "" {
+		return false
+	}
 	target := e.Requested
 	switch e.Source {
 	case "judge", "heuristic", "auto":

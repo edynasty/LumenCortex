@@ -144,8 +144,10 @@ type taskStarter struct {
 	parentOpts AgentOptions
 }
 
-func (t *taskStarter) StartTask(ctx context.Context, objective, agentID string) (string, any, error) {
-	task, err := t.supervisor.startExecutionTask(ctx, t.parentID, objective, "", agentID, t.parentOpts)
+func (t *taskStarter) StartTask(ctx context.Context, objective, agentID string, suggestion config.Effort) (string, any, error) {
+	opts := t.parentOpts
+	opts.childEffortInputs.Suggestion = suggestion
+	task, err := t.supervisor.startExecutionTask(ctx, t.parentID, objective, "", agentID, opts)
 	if err != nil {
 		return "", nil, err
 	}
@@ -248,6 +250,10 @@ func proposalStartOptions(task taskstate.Task) (AgentOptions, error) {
 	}
 	opts := AgentOptions{MaxSteps: b.MaxSteps, MaxToolCallsPerStep: b.MaxToolCallsPerStep, MaxTokens: b.MaxTokens,
 		ToolDenylist: slices.Clone(b.ToolDenylist)}
+	if b.ChildEffort == nil || b.ChildEffort.RequestID == "" {
+		return AgentOptions{}, fmt.Errorf("proposal %s has no recorded parent effort basis: %w", task.ID, ErrChildLaunchContract)
+	}
+	opts.childEffortInputs = *b.ChildEffort
 	if b.Deadline != nil {
 		d := b.Deadline.UTC()
 		if !d.After(time.Now()) {

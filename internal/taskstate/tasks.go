@@ -59,7 +59,16 @@ type TaskBounds struct {
 	DeadlineKnown bool       `json:"deadlineKnown,omitempty"`
 	Deadline      *time.Time `json:"deadline,omitempty"`
 	// Budget is the proposing run's effective per-run ceilings. A new agent proposal records it even when unlimited.
-	Budget *config.Budget `json:"budget,omitempty"`
+	Budget      *config.Budget     `json:"budget,omitempty"`
+	ChildEffort *ChildEffortInputs `json:"childEffort,omitempty"`
+}
+
+// ChildEffortInputs ties a proposal to the specific answered parent request, not a later parent turn.
+type ChildEffortInputs struct {
+	RequestID  string        `json:"requestId,omitempty"`
+	Lock       config.Effort `json:"lock,omitempty"`
+	Max        config.Effort `json:"max,omitempty"`
+	Suggestion config.Effort `json:"suggestion,omitempty"`
 }
 
 // TaskMark identifies one terminal transition of a child: its newest transcript seq and its status.

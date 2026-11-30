@@ -54,7 +54,7 @@ func TestReadOnlyChildInheritsUnlimitedOrExplicitSteps(t *testing.T) {
 			defer s.Close()
 			parent := newParentSession(t, engine, p)
 			c := &subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{MaxSteps: limit}}
-			value, err := c.Spawn(context.Background(), "inspect workspace", "")
+			value, err := c.Spawn(context.Background(), "inspect workspace", "", "")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -178,7 +178,7 @@ func TestSpawnRunsTheChosenAgentAndResumeKeepsIt(t *testing.T) {
 	controller := &subagentController{supervisor: supervisor, parentID: parent}
 
 	for agentID, want := range map[string]error{"fixer": ErrAgentUseMismatch, "chat": ErrAgentUseMismatch, "nobody": ErrUnknownAgent} {
-		if _, err := controller.Spawn(ctx, "inspect", agentID); !errors.Is(err, want) {
+		if _, err := controller.Spawn(ctx, "inspect", agentID, ""); !errors.Is(err, want) {
 			t.Fatalf("%s: err=%v, want %v", agentID, err, want)
 		}
 	}
@@ -186,7 +186,7 @@ func TestSpawnRunsTheChosenAgentAndResumeKeepsIt(t *testing.T) {
 		t.Fatalf("a refused spawn left a child: %+v", tree)
 	}
 
-	value, err := controller.Spawn(ctx, "inspect", "audit")
+	value, err := controller.Spawn(ctx, "inspect", "audit", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestChildRunsItsAgentEffortNotTheThreadOverride(t *testing.T) {
 		t.Fatalf("parent effort %q", got)
 	}
 	controller := &subagentController{supervisor: supervisor, parentID: handle.ID, parentOpts: parentOpts}
-	value, err := controller.Spawn(context.Background(), "inspect", "")
+	value, err := controller.Spawn(context.Background(), "inspect", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

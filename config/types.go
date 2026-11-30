@@ -441,8 +441,9 @@ func (l *LSP) Limits() LSP {
 // EffortPolicy is the reasoning effort policy. Default may be "auto": each Start then resolves a
 // concrete level from Auto's judge (or the heuristic fallback) before its first request.
 type EffortPolicy struct {
-	Default Effort      `json:"default,omitempty"`
-	Auto    *AutoEffort `json:"auto,omitempty"`
+	Default     Effort      `json:"default,omitempty"`
+	Auto        *AutoEffort `json:"auto,omitempty"`
+	SubagentMax Effort      `json:"subagentMax,omitempty"`
 }
 
 // AutoEffort configures the auto effort resolver. Absent Model means the deterministic heuristic

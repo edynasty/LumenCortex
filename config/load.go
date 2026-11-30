@@ -121,6 +121,7 @@ type Effective struct {
 	// name. Preset conversion filters the oh-my-pi roles with it.
 	Catalog       []ModelInfo
 	EffortDefault Effort
+	SubagentMax   Effort // Hard ceiling; a workspace may narrow the global setting, never raise it.
 	// Auto is effort.auto with its defaults applied, nil when the configuration has no such object.
 	Auto *AutoEffortPolicy
 	// Concurrency is the global file's concurrency with its defaults applied.

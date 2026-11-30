@@ -19,7 +19,7 @@ func TestSpawnRelationFailureLeavesNoResidueAfterReopen(t *testing.T) {
 	faultSQL(t, e, `CREATE TRIGGER reject_child_edge BEFORE INSERT ON session_relations
 		BEGIN SELECT RAISE(ABORT,'fixture child edge refused'); END`)
 	c := &subagentController{supervisor: s, parentID: parent}
-	if _, err := c.Spawn(ctx, "child with an uncommittable edge", ""); err == nil {
+	if _, err := c.Spawn(ctx, "child with an uncommittable edge", "", ""); err == nil {
 		t.Fatal("spawn with a refused edge succeeded")
 	}
 	s.Close()

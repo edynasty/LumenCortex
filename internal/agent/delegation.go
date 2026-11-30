@@ -51,6 +51,7 @@ func delegationSpec(grant string, agents []config.AgentInfo) protocol.ToolSpec {
 	}
 	properties := map[string]any{
 		"objective": map[string]any{"type": "string", "description": "the complete, self-contained task: what to change and how to know it is done"},
+		"effort":    toolset.ChildEffortParameter(),
 	}
 	if len(agents) > 0 {
 		description += " Agents that can run it:" + toolset.AgentCatalogLines(agents)
@@ -82,7 +83,7 @@ func delegationSpecs(granted string, allow []string, agents []config.AgentInfo) 
 // it the call is denied and nothing changes. Under propose the proposal is recorded in the run's Task
 // State, committed with the tool row; under isolated the child is started first and recorded after,
 // and a started task reopens the thread.
-func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[string]any, at time.Time) protocol.ToolResult {
+func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[string]any, requestID string, at time.Time) protocol.ToolResult {
 	grant := l.delegationGranted(opts.Delegation)
 	if grant == DelegationNone {
 		return protocol.ToolResult{OK: false, Denied: true, Permission: "delegate", Content: toolErrorContent("start_task requires a delegation grant")}
@@ -96,8 +97,12 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 		return protocol.ToolResult{OK: false, Content: toolErrorContent(fmt.Sprintf("start_task cannot run agent %q; choose one of: %s",
 			agentID, strings.Join(toolset.AgentIDs(opts.TaskAgents), ", ")))}
 	}
+	suggestion, err := toolset.ChildEffortSuggestion(args)
+	if err != nil {
+		return protocol.ToolResult{OK: false, Content: toolErrorContent(err.Error())}
+	}
 	objective, _ := args["objective"].(string)
-	objective, err := taskstate.ValidTaskObjective(objective)
+	objective, err = taskstate.ValidTaskObjective(objective)
 	if err == nil && len(r.ts.Tasks) >= taskstate.MaxTasks {
 		// Checked before a child is started, so an isolated child is never left unrecorded.
 		err = taskstate.ErrTooManyTasks
@@ -109,6 +114,10 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 	if grant == DelegationPropose {
 		bounds := &taskstate.TaskBounds{MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep,
 			MaxTokens: opts.MaxTokens, ToolDenylist: slices.Clone(opts.ToolDenylist), DeadlineKnown: true}
+		inputs := opts.DelegatedEffort
+		inputs.Suggestion = suggestion
+		inputs.RequestID = requestID
+		bounds.ChildEffort = &inputs
 		until := opts.Deadline
 		if d, ok := ctx.Deadline(); ok && (until.IsZero() || d.Before(until)) {
 			until = d
@@ -126,7 +135,7 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 		payload = map[string]any{"status": "approval_required", "task": task,
 			"message": "The proposal is recorded. The user decides whether to start it; do not propose it again."}
 	} else {
-		sessionID, detail, err := l.Tasks.StartTask(ctx, objective, agentID)
+		sessionID, detail, err := l.Tasks.StartTask(ctx, objective, agentID, suggestion)
 		if err != nil {
 			return protocol.ToolResult{OK: false, Content: toolErrorContent(err.Error())}
 		}

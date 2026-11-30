@@ -193,6 +193,10 @@ func (c *Config) merge() error {
 	if effort != nil {
 		c.eff.EffortDefault = effort.Default
 		c.eff.Auto = resolvedAutoPolicy(effort.Auto)
+		c.eff.SubagentMax = effort.SubagentMax
+		if g.Effort != nil {
+			c.eff.SubagentMax = MinEffort(c.eff.SubagentMax, g.Effort.SubagentMax)
+		}
 	}
 	c.eff.Checks = checks
 	return nil

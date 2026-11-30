@@ -138,7 +138,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 	if err != nil {
 		return messagesRequest{}, err
 	}
-	if level := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); level != "" && effortEncoding(format, level) == "" {
+	if level := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); level != "" && EffortEncoding(format, level) == "" {
 		return messagesRequest{}, &badRequestError{fmt.Errorf("reasoning effort %q is not supported by this wire encoding", level)}
 	}
 	var system []string
@@ -335,9 +335,8 @@ func normalizeReasoningFormat(format string) (string, error) {
 	}
 }
 
-// effortEncoding is the semantic key a reasoning format carries for a normalized level: "named:<level>" for an
-// adaptive level, "off" or "budget:<tokens>" for the legacy budget encoding. "" means the level is unsupported.
-func effortEncoding(format, level string) string {
+// EffortEncoding reports the wire semantics of a configured format without creating a client.
+func EffortEncoding(format, level string) string {
 	if format == config.ReasoningAdaptive {
 		switch level {
 		case "low", "medium", "high", "xhigh", "max":
@@ -360,7 +359,7 @@ func (c *Client) EffortEncoding(level string) string {
 	if err != nil {
 		return ""
 	}
-	return effortEncoding(format, strings.ToLower(strings.TrimSpace(level)))
+	return EffortEncoding(format, strings.ToLower(strings.TrimSpace(level)))
 }
 
 // adaptiveThinking maps a reasoning effort to the adaptive thinking parameters: low, medium, high,

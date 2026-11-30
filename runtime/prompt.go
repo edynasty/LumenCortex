@@ -727,7 +727,7 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 // starts a run.
 type reportSubagents struct{}
 
-func (reportSubagents) Spawn(context.Context, string, string) (any, error) {
+func (reportSubagents) Spawn(context.Context, string, string, config.Effort) (any, error) {
 	return nil, errors.New("effective prompt does not spawn subagents")
 }
 

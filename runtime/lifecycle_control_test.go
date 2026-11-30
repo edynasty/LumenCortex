@@ -111,7 +111,7 @@ func TestCancelledChildRetryWaitSendsNothingMore(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := &subagentController{supervisor: s, parentID: id, parentOpts: AgentOptions{Retry: &config.Retry{BaseDelayMs: 60000, MaxDelayMs: 60000}}}
-	v, err := c.Spawn(ctx, "inspect", "")
+	v, err := c.Spawn(ctx, "inspect", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestHostChildExecutionOverride(t *testing.T) {
 			defer s.Close()
 			id := newParentSession(t, engine, p)
 			c := &subagentController{supervisor: s, parentID: id, parentOpts: AgentOptions{MaxSteps: 1, ChildExecution: &ChildExecutionOptions{MaxSteps: limit}}}
-			v, err := c.Spawn(context.Background(), "inspect", "")
+			v, err := c.Spawn(context.Background(), "inspect", "", "")
 			if err != nil {
 				t.Fatal(err)
 			}

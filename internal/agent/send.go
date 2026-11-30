@@ -1079,6 +1079,15 @@ func (l *Loop) send(
 				receipt.Source = "candidate"
 			}
 		}
+		if opts.DelegatedEffort.Max.IsLevel() {
+			receipt.SubagentMax = opts.DelegatedEffort.Max
+		}
+		if child := opts.ChildEffort; child != nil {
+			receipt.ChildSource, receipt.ChildRequested = child.Source, child.Requested
+			if prior := opts.RestoredEffort; prior != nil && (sent != prior.Effective || receipt.Encoding != prior.Encoding) {
+				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
+			}
+		}
 		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, canonical.StateRefs, &proj, req.DisablePromptCache)
 		if cause != nil {
 			return attempt{}, cause

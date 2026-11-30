@@ -45,7 +45,12 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		return nil, fmt.Errorf("%w: agent %s is not eligible for this child", ErrChildLaunchContract, agentID)
 	}
 	model := plan.resolved
-	routeDigest, err := plan.childRouteDigest(opts.Effort)
+	policy, effort, err := e.childLaunchEffort(ctx, r, plan, opts)
+	if err != nil {
+		return nil, err
+	}
+	plan.effort, plan.effortFor = effort, nil
+	routeDigest, err := plan.childRouteDigest(effort)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +110,6 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 			deadline = &d
 		}
 	}
-	effort := cmp.Or(opts.Effort, plan.effortFor[plan.session], plan.effort)
 	autoCeiling := plan.auto.max
 	var kernel string
 	var lease int64
@@ -114,7 +118,8 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	}
 	return &session.ChildLaunchContract{
 		Version: 1, ChildID: r.ChildSessionID, RouteDigest: routeDigest, Kind: r.Kind, ParentID: r.ParentSessionID, Agent: plan.agentID, Model: string(plan.session),
-		RoleDigest: config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
+		ChildEffort: policy,
+		RoleDigest:  config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
 		Tools: names, Deny: deny, NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
 		EvalKernelDigest: kernel, EvalLeaseNanos: lease,
 		MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep, MaxTokens: opts.MaxTokens, Temperature: opts.Temperature,
@@ -165,7 +170,7 @@ func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
 
 // verifyFirstLaunch refuses a native child whose recorded basis no longer matches the plan and binding a Run would use.
 // A native child without a verifiable basis never starts. It narrows the options the Run uses; it never widens them.
-func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, plan *modelPlan, opts *AgentOptions) error {
+func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *config.Config, plan *modelPlan, opts *AgentOptions) error {
 	row, err := e.store.Get(ctx, sessionID)
 	if err != nil {
 		return err
@@ -185,7 +190,25 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, plan *
 	if !plan.childEligible || c.RouteDigest == "" {
 		return refuse("unverified child model route or delegation grant")
 	}
-	routeDigest, err := plan.childRouteDigest(opts.Effort)
+	if c.ChildEffort == nil {
+		return refuse("child reservation predates effort provenance")
+	}
+	if row.RunEpoch > 0 && opts.restoredEffort == nil {
+		return refuse("subsequent child execution requires verified recovery admission")
+	}
+	routePlan := plan
+	if opts.restoredEffort != nil {
+		routePlan, err = e.originalChildPlan(ctx, cfg, c)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(routePlan.candidates, func(m config.ResolvedModel) bool { return m.Ref == plan.session && m.ToolCalling }) {
+			return refuse("recovered model no longer in reserved route")
+		}
+	}
+	reserved := config.Effort(c.Effort)
+	routePlan.effort, routePlan.effortFor = reserved, nil
+	routeDigest, err := routePlan.childRouteDigest(reserved)
 	if err != nil {
 		return err
 	}
@@ -198,7 +221,7 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, plan *
 	if opts.sharedEvalSession != "" && (config.Digest([]byte(opts.sharedEvalSession)) != c.EvalKernelDigest || int64(opts.sharedEvalLease) > c.EvalLeaseNanos) {
 		return refuse("the shared eval grant changed since reservation")
 	}
-	if c.Agent != plan.agentID || config.ModelRef(c.Model) != plan.session || c.Policy != plan.grant.Policy {
+	if c.Agent != plan.agentID || config.ModelRef(c.Model) != routePlan.session || c.Policy != plan.grant.Policy {
 		return refuse("the agent, model or policy changed since reservation")
 	}
 	role, err := json.Marshal([2]string{opts.SystemPrompt, plan.instructions})
@@ -208,11 +231,11 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, plan *
 	if config.Digest(role) != c.RoleDigest {
 		return refuse("the agent's role changed since reservation")
 	}
-	if plan.resolved.PromptCache != c.Cache {
+	if routePlan.resolved.PromptCache != c.Cache {
 		return refuse("the cache policy changed since reservation")
 	}
-	if string(cmp.Or(opts.Effort, plan.effortFor[plan.session], plan.effort)) != c.Effort {
-		return refuse("the primary effort changed since reservation")
+	if err := applyChildEffort(plan, opts, c); err != nil {
+		return err
 	}
 	plan.auto.max = agent.CappedAutoEffort(plan.auto.max, config.Effort(c.AutoCeiling))
 	identity, err := e.SessionRuntime(ctx, sessionID)

@@ -77,7 +77,7 @@ func newDeletionFixture(t *testing.T) deletionFixture {
 	ctx := context.Background()
 	provider := &deletionProvider{}
 	parent := newParentSession(t, engine, provider)
-	value, err := (&subagentController{supervisor: supervisor, parentID: parent}).Spawn(ctx, "child task", "")
+	value, err := (&subagentController{supervisor: supervisor, parentID: parent}).Spawn(ctx, "child task", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

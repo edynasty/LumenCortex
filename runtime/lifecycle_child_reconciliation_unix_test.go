@@ -34,7 +34,7 @@ func TestHelperNativeChildRecoveryOwner(t *testing.T) {
 	p := &lifecycleProvider{entered: make(chan struct{})}
 	parent := newParentSession(t, engine, p)
 	c := subagentController{supervisor: s, parentID: parent}
-	res, err := c.Spawn(context.Background(), "hold the child", "")
+	res, err := c.Spawn(context.Background(), "hold the child", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

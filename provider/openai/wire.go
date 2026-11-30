@@ -373,9 +373,8 @@ func (b *streamBuilder) result(echo string) protocol.ProviderResponse {
 	}
 }
 
-// effortEncoding is the semantic key an OpenAI-compatible wire format carries for a concrete level, or "" when the
-// format cannot carry it faithfully. The "none" level of the reasoning-effort field is omitted, not an off signal.
-func effortEncoding(format, level string) string {
+// EffortEncoding reports the wire semantics of a configured format without creating a client.
+func EffortEncoding(format, level string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case config.ReasoningObject:
 		if config.Effort(level) == config.EffortNone {
@@ -401,12 +400,12 @@ func effortEncoding(format, level string) string {
 
 // EffortEncoding reports how this client's wire carries a reasoning effort level; "" means unsupported.
 func (c *Client) EffortEncoding(level string) string {
-	return effortEncoding(c.reasoningFormat, strings.ToLower(strings.TrimSpace(level)))
+	return EffortEncoding(c.reasoningFormat, strings.ToLower(strings.TrimSpace(level)))
 }
 
 func applyReasoning(out *chatRequest, format, effort string) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
-	if effortEncoding(format, effort) == "" {
+	if EffortEncoding(format, effort) == "" {
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(format)) {

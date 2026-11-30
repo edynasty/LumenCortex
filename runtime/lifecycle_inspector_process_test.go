@@ -17,7 +17,7 @@ func TestSR03InspectorProcesses(t *testing.T) {
 		p := &recordingProvider{final: "done"}
 		parent := newParentSession(t, e, p)
 		ctrl := subagentController{supervisor: s, parentID: parent}
-		res, err := ctrl.Spawn(ctx, "check the file", "")
+		res, err := ctrl.Spawn(ctx, "check the file", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestSR03InspectorProcesses(t *testing.T) {
 		p := &recordingProvider{final: "done"}
 		parent := newParentSession(t, e, p)
 		ctrl := subagentController{supervisor: s, parentID: parent}
-		res, err := ctrl.Spawn(ctx, "check the file", "")
+		res, err := ctrl.Spawn(ctx, "check the file", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestSR03InspectorProcesses(t *testing.T) {
 		p := &recordingProvider{final: "done"}
 		parent := newParentSession(t, e, p)
 		ctrl := subagentController{supervisor: s, parentID: parent}
-		res, err := ctrl.Spawn(ctx, "check the file", "")
+		res, err := ctrl.Spawn(ctx, "check the file", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

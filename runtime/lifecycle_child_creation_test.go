@@ -21,7 +21,7 @@ func TestSpawnRelationFailurePublishesNoPartialChild(t *testing.T) {
 	faultSQL(t, e, `CREATE TRIGGER reject_child_edge BEFORE INSERT ON session_relations
 		BEGIN SELECT RAISE(ABORT,'fixture child edge refused'); END`)
 	c := &subagentController{supervisor: s, parentID: parent}
-	if _, err := c.Spawn(ctx, "child with an uncommittable edge", ""); err == nil || !strings.Contains(err.Error(), "fixture child edge refused") {
+	if _, err := c.Spawn(ctx, "child with an uncommittable edge", "", ""); err == nil || !strings.Contains(err.Error(), "fixture child edge refused") {
 		t.Fatalf("did not reach the relation failure: %v", err)
 	}
 	rows, err := e.ListSessions(ctx, 50, 0)

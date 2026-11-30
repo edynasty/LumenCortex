@@ -80,8 +80,10 @@ type modelPlan struct {
 	childEligible bool
 	// effort is the default of every candidate effortFor does not name: the agent's effort, else
 	// effort.default. effortFor holds the list entries with their own effort.
-	effort    config.Effort
-	effortFor map[config.ModelRef]config.Effort
+	effort             config.Effort
+	effortFor          map[config.ModelRef]config.Effort
+	childProfileEffort config.Effort
+	subagentMax        config.Effort
 	// auto is the auto effort resolver's configuration with defaults applied. It is always set;
 	// the judge client is built only when a Start actually resolves auto.
 	auto *autoPlan
@@ -184,6 +186,14 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 		agentSource: def.Source,
 		childEligible: (req.grant.Policy == config.PolicyReadOnly && def.SpawnEligible()) ||
 			(req.grant.Policy == config.PolicyWorkspace && def.TaskEligible()),
+	}
+	plan.subagentMax = eff.SubagentMax
+	plan.childProfileEffort = def.Effort
+	for _, entry := range def.Models {
+		if entry.Model == ref && entry.Effort != "" {
+			plan.childProfileEffort = entry.Effort
+			break
+		}
 	}
 	if def.Effort != "" {
 		plan.effort = def.Effort

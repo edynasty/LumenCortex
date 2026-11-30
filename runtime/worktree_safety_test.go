@@ -212,7 +212,7 @@ func spawnBorrower(t *testing.T, engine *Engine, ownerID string) (*RunSupervisor
 	}
 	release := make(chan struct{})
 	bindRef(engine, strings.TrimPrefix(state.ModelRef, "test/"), spawningProvider{release: release})
-	value, err := (&subagentController{supervisor: supervisor, parentID: ownerID}).Spawn(ctx, "inspect", "explore")
+	value, err := (&subagentController{supervisor: supervisor, parentID: ownerID}).Spawn(ctx, "inspect", "explore", "")
 	if err != nil {
 		t.Fatal(err)
 	}

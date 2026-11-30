@@ -30,6 +30,10 @@
           "description": "Effort requested unless overridden for a run. Absent → provider default. Auto resolves one concrete level before the first request. Tool failure counts never change it. Each model fits the level to reasoning.efforts and encodes it with reasoning.format.",
           "$ref": "#/$defs/effortRequest"
         },
+        "subagentMax": {
+          "description": "Maximum reasoning effort for native children. A workspace may lower the global limit. Omission adds no limit and never raises the selected effort.",
+          "$ref": "#/$defs/effort"
+        },
         "auto": {
           "description": "Auto effort resolver, used when effort.default or a run's effort is \"auto\". A judge model classifies each user turn (new input plus the previous request and last reply, truncated) into none|low|medium|high|max; a judge failure, timeout, unusable answer or absent model falls back to a deterministic heuristic. The result is capped at max, then lowered to the highest level at or below it that the candidate's reasoning.efforts and adapter both carry; a candidate with no such level sends no reasoning parameter (rule effort.auto_unavailable). An explicit effort the candidate does not carry is refused, not fitted upward.",
           "type": "object",
@@ -327,7 +331,7 @@
           "maxLength": 16384
         },
         "effort": {
-          "description": "Default effort of every candidate without its own. Absent → effort.default. A thread's per-run override still wins; children never inherit it.",
+          "description": "Default effort of every candidate without its own. A child uses its own profile before falling back to the parent's dispatched effort. The parent and host ceilings still apply.",
           "$ref": "#/$defs/effortRequest"
         },
         "models": {

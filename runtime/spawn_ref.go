@@ -58,7 +58,8 @@ func (e *Engine) prepareSpawn(ctx context.Context, parent, kind, goal, agentID s
 		"cognition": child.Cognition, "parentPosture": child.parentAdmission,
 		"role": config.Digest([]byte(child.SystemPrompt)), "units": config.Digest(child.WorkUnits),
 		"workspace": workspace, "base": base, "effort": child.Effort,
-		"globalCfg": cfg.Global().Digest, "workspaceCfg": cfg.Workspace().Digest, "trusted": cfg.Effective().Trusted,
+		"childEffort": child.childEffortInputs,
+		"globalCfg":   cfg.Global().Digest, "workspaceCfg": cfg.Workspace().Digest, "trusted": cfg.Effective().Trusted,
 	}
 	raw, err := json.Marshal(inputs)
 	if err != nil {

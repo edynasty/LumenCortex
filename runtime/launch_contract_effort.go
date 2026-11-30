@@ -1,0 +1,208 @@
+package runtime
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/provider"
+)
+
+func (o AgentOptions) delegatedEffortInputs() taskstate.ChildEffortInputs {
+	in := o.childEffortInputs
+	if host := o.ChildExecution; host != nil {
+		in.Lock, in.Max = host.Effort, host.EffortMax
+	}
+	return in
+}
+
+// The parent's option can be Auto, a default, or a primary model that never answered. Only the
+// answered envelope of this call proves the actual parent effort. Host-only launches have no such call.
+func (e *Engine) childLaunchEffort(ctx context.Context, edge session.Relation, plan *modelPlan, opts AgentOptions) (*session.ChildEffortPolicy, config.Effort, error) {
+	in := opts.childEffortInputs
+	for _, v := range []config.Effort{in.Lock, in.Max, in.Suggestion} {
+		if v != "" && !v.IsLevel() {
+			return nil, "", fmt.Errorf("%w: invalid child effort %q", ErrChildLaunchContract, v)
+		}
+	}
+	if ref := edge.SpawnRef; ref != nil {
+		x, err := e.store.Execution(ctx, ref.ExecutionID)
+		if err != nil {
+			return nil, "", err
+		}
+		if x.SessionID != edge.ParentSessionID || x.RunID != ref.ParentRunID || x.ToolCallID != ref.ToolCallID || x.RequestID == "" {
+			return nil, "", ErrChildLaunchContract
+		}
+		in.RequestID = x.RequestID
+	}
+	policy := &session.ChildEffortPolicy{Ceiling: config.MinEffort(cmp.Or(in.Max, config.EffortMax), plan.subagentMax), Source: session.ChildEffortUnspecified}
+	if in.RequestID != "" {
+		r, err := e.store.Request(ctx, in.RequestID)
+		if err != nil {
+			return nil, "", err
+		}
+		if r.SessionID != edge.ParentSessionID || r.Purpose != session.PurposeMain || r.State != session.RequestAnswered || r.Effort == nil {
+			return nil, "", fmt.Errorf("%w: unverified parent effort", ErrChildLaunchContract)
+		}
+		policy.Source, policy.Requested = session.ChildEffortParent, r.Effort.Effective
+		// A model that sent no field did not grant a higher level than its declared request ceiling.
+		parentMax := cmp.Or(r.Effort.Effective, r.Effort.Resolved, r.Effort.Requested)
+		policy.Ceiling = config.MinEffort(policy.Ceiling, r.Effort.SubagentMax)
+		policy.Ceiling = config.MinEffort(policy.Ceiling, parentMax)
+	}
+	switch {
+	case in.Lock != "":
+		policy.Source, policy.Requested = session.ChildEffortHost, in.Lock
+	case in.Suggestion != "":
+		policy.Source, policy.Requested = session.ChildEffortSuggestion, in.Suggestion
+	case plan.childProfileEffort != "":
+		policy.Source, policy.Requested = session.ChildEffortProfile, plan.childProfileEffort
+	}
+	target := policy.Requested
+	if target.IsLevel() {
+		target = config.MinEffort(target, policy.Ceiling)
+	}
+	if policy.Source == session.ChildEffortHost && (target != policy.Requested || provider.EffortEncoding(plan.resolved, target) == "") {
+		return nil, "", fmt.Errorf("%w: model %s cannot honor host effort %q within ceiling %q", ErrChildLaunchContract, plan.session, policy.Requested, policy.Ceiling)
+	}
+	return policy, target, nil
+}
+
+func (e *Engine) originalChildPlan(ctx context.Context, cfg *config.Config, c *session.ChildLaunchContract) (*modelPlan, error) {
+	parent, err := e.store.Get(ctx, c.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	return resolveModelPlan(cfg, startRequest{model: config.ModelRef(c.Model), defaultAgent: c.Agent, child: true, parentAgent: parent.AgentID, grant: agent.AgentGrant{Policy: c.Policy}})
+}
+
+func applyChildEffort(plan *modelPlan, opts *AgentOptions, c *session.ChildLaunchContract) error {
+	policy := c.ChildEffort
+	target := config.Effort(c.Effort)
+	ceiling := config.MinEffort(policy.Ceiling, plan.subagentMax)
+	if target == config.EffortAuto {
+		ceiling = config.MinEffort(ceiling, config.MinEffort(plan.auto.max, config.Effort(c.AutoCeiling)))
+	}
+	if prior := opts.restoredEffort; prior != nil {
+		target = prior.Effective
+		if opts.ModelRef != plan.session {
+			return ErrChildLaunchContract
+		}
+		// Do not dispatch a new candidate during recovery. The recorded ref, not the original primary, actually answered.
+		plan.failover = nil
+		plan.candidates = plan.candidates[:1]
+	} else if opts.Effort != "" && opts.Effort != target {
+		return fmt.Errorf("%w: conflicting first-start effort", ErrChildLaunchContract)
+	}
+	if target.IsLevel() {
+		target = config.MinEffort(target, ceiling)
+	}
+	if policy.Source == session.ChildEffortHost && (target != policy.Requested || provider.EffortEncoding(plan.resolved, target) == "") {
+		return fmt.Errorf("%w: current policy cannot honor child effort lock", ErrChildLaunchContract)
+	}
+	if prior := opts.restoredEffort; prior != nil && prior.Effective != target {
+		return fmt.Errorf("%w: current ceiling no longer permits recorded effort", ErrChildLaunchContract)
+	}
+	opts.childEffort = policy
+	plan.effort, plan.effortFor = target, nil
+	opts.Effort = ""
+	// A derived default is fitted down by each candidate's actual adapter, never up.
+	// An explicit lock and a restored request must be carried exactly (including the off vs omitted distinction).
+	if policy.Source == session.ChildEffortHost || opts.restoredEffort != nil {
+		opts.Effort = target
+	}
+	plan.auto.max = config.MinEffort(plan.auto.max, ceiling)
+	return nil
+}
+
+// restoreChildEffort restores only the model/effort portion of a native child contract. Its caller
+// must hold the run lock and independently establish recovery authority; an answer is not that grant.
+func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *AgentOptions) error {
+	c, err := e.store.ChildLaunch(ctx, childID)
+	if err != nil {
+		return err
+	}
+	if c == nil || c.ChildEffort == nil || c.RouteDigest == "" {
+		return ErrChildLaunchContract
+	}
+	r, err := e.store.LastMainRequest(ctx, childID)
+	if err != nil {
+		return err
+	}
+	if r == nil || r.State != session.RequestAnswered || r.Effort == nil || r.Effort.ChildSource != c.ChildEffort.Source || r.Effort.ChildRequested != c.ChildEffort.Requested {
+		return fmt.Errorf("%w: no verified dispatched child effort", ErrChildLaunchContract)
+	}
+	ref, err := agent.DecodeEnvelopeModelRef(r.Refs)
+	if err != nil || ref == "" {
+		return fmt.Errorf("%w: unverified dispatched model", ErrChildLaunchContract)
+	}
+	if opts.ModelRef != "" && opts.ModelRef != ref || opts.Effort != "" && opts.Effort != r.Effort.Effective {
+		return fmt.Errorf("%w: recovery cannot replace the dispatched model or effort", ErrChildLaunchContract)
+	}
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return err
+	}
+	plan, err := e.originalChildPlan(ctx, cfg, c)
+	if err != nil {
+		return err
+	}
+	reserved := config.Effort(c.Effort)
+	plan.effort, plan.effortFor = reserved, nil
+	digest, err := plan.childRouteDigest(reserved)
+	if err != nil {
+		return err
+	}
+	if !plan.childEligible || digest != c.RouteDigest {
+		return fmt.Errorf("%w: recovery route or eligibility changed", ErrChildLaunchContract)
+	}
+	max := config.MinEffort(plan.subagentMax, c.ChildEffort.Ceiling)
+	if reserved.IsLevel() {
+		max = config.MinEffort(max, reserved)
+	}
+	if reserved == config.EffortAuto {
+		max = config.MinEffort(max, config.MinEffort(plan.auto.max, config.Effort(c.AutoCeiling)))
+	}
+	for _, candidate := range plan.candidates {
+		if candidate.Ref != ref || !candidate.ToolCalling {
+			continue
+		}
+		prior := *r.Effort
+		if provider.EffortEncoding(candidate, prior.Effective) != prior.Encoding {
+			return fmt.Errorf("%w: recorded effort encoding changed", ErrChildLaunchContract)
+		}
+		if prior.Effective != "" && (reserved == "" || reserved.IsLevel() && config.MinEffort(prior.Effective, reserved) != prior.Effective || config.MinEffort(prior.Effective, c.ChildEffort.Ceiling) != prior.Effective) {
+			return fmt.Errorf("%w: receipt exceeds original grant", ErrChildLaunchContract)
+		}
+		if prior.Effective != "" && config.MinEffort(prior.Effective, max) != prior.Effective {
+			if c.ChildEffort.Source == session.ChildEffortHost || opts.Effort != "" {
+				return fmt.Errorf("%w: current ceiling excludes exact effort", ErrChildLaunchContract)
+			}
+			levels := config.EffortLevels()
+			narrowed := false
+			for i := len(levels) - 1; i >= 0; i-- {
+				level := levels[i]
+				if config.MinEffort(level, max) != level {
+					continue
+				}
+				if key := provider.EffortEncoding(candidate, level); key != "" {
+					prior.Effective, prior.Encoding, narrowed = level, key, true
+					break
+				}
+			}
+			if !narrowed {
+				return fmt.Errorf("%w: no faithful narrower recovery effort", ErrChildLaunchContract)
+			}
+		}
+		opts.childAgent = c.Agent
+		opts.ModelRef = ref
+		opts.Effort = prior.Effective
+		opts.restoredEffort = &prior
+		return nil
+	}
+	return fmt.Errorf("%w: dispatched model is no longer a candidate", ErrChildLaunchContract)
+}

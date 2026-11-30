@@ -27,34 +27,35 @@ type LaunchBinding struct {
 // ChildLaunchContract is the immutable basis of a native child's first Run, recorded with its reservation. It holds only
 // the observable launch facts: never a goal, a prompt, instructions, provider options or credentials.
 type ChildLaunchContract struct {
-	Version             int           `json:"version"`
-	ChildID             string        `json:"childId"`
-	ParentID            string        `json:"parentId"`
-	Kind                string        `json:"kind"`
-	Agent               string        `json:"agent"`
-	Model               string        `json:"model"`
-	RoleDigest          string        `json:"roleDigest"`
-	RouteDigest         string        `json:"routeDigest,omitempty"`
-	Policy              string        `json:"policy"`
-	SpawnRef            *SpawnRef     `json:"spawnRef,omitempty"`
-	Tools               []string      `json:"tools"`
-	Deny                []string      `json:"deny"`
-	NoDelegation        bool          `json:"noDelegation"`
-	NoMCP               bool          `json:"noMcp"`
-	EvalEnabled         bool          `json:"evalEnabled"`
-	EvalKernelDigest    string        `json:"evalKernelDigest,omitempty"`
-	EvalLeaseNanos      int64         `json:"evalLeaseNanos,omitempty"`
-	CognitionCeiling    bool          `json:"cognitionCeiling"`
-	MaxSteps            int           `json:"maxSteps"`
-	MaxToolCallsPerStep int           `json:"maxToolCallsPerStep"`
-	MaxTokens           int           `json:"maxTokens"`
-	Temperature         *float64      `json:"temperature,omitempty"`
-	Budget              config.Budget `json:"budget"`
-	Deadline            *time.Time    `json:"deadline,omitempty"`
-	Effort              string        `json:"effort"`
-	AutoCeiling         string        `json:"autoCeiling"`
-	Cache               string        `json:"cache"`
-	Workspace           LaunchBinding `json:"workspace"`
+	Version             int                `json:"version"`
+	ChildID             string             `json:"childId"`
+	ParentID            string             `json:"parentId"`
+	Kind                string             `json:"kind"`
+	Agent               string             `json:"agent"`
+	Model               string             `json:"model"`
+	RoleDigest          string             `json:"roleDigest"`
+	RouteDigest         string             `json:"routeDigest,omitempty"`
+	Policy              string             `json:"policy"`
+	SpawnRef            *SpawnRef          `json:"spawnRef,omitempty"`
+	Tools               []string           `json:"tools"`
+	Deny                []string           `json:"deny"`
+	NoDelegation        bool               `json:"noDelegation"`
+	NoMCP               bool               `json:"noMcp"`
+	EvalEnabled         bool               `json:"evalEnabled"`
+	EvalKernelDigest    string             `json:"evalKernelDigest,omitempty"`
+	EvalLeaseNanos      int64              `json:"evalLeaseNanos,omitempty"`
+	CognitionCeiling    bool               `json:"cognitionCeiling"`
+	MaxSteps            int                `json:"maxSteps"`
+	MaxToolCallsPerStep int                `json:"maxToolCallsPerStep"`
+	MaxTokens           int                `json:"maxTokens"`
+	Temperature         *float64           `json:"temperature,omitempty"`
+	Budget              config.Budget      `json:"budget"`
+	Deadline            *time.Time         `json:"deadline,omitempty"`
+	Effort              string             `json:"effort"`
+	AutoCeiling         string             `json:"autoCeiling"`
+	Cache               string             `json:"cache"`
+	Workspace           LaunchBinding      `json:"workspace"`
+	ChildEffort         *ChildEffortPolicy `json:"childEffort,omitempty"`
 }
 
 const maxChildLaunchBytes = 64 << 10
@@ -125,6 +126,9 @@ func validChildLaunch(c ChildLaunchContract) error {
 	}
 	if !config.Effort(c.AutoCeiling).IsLevel() || (c.Effort != "" && c.Effort != string(config.EffortAuto) && !config.Effort(c.Effort).IsLevel()) {
 		return bad("invalid effort policy")
+	}
+	if c.ChildEffort != nil && !c.ChildEffort.valid(config.Effort(c.Effort)) {
+		return bad("invalid child effort binding")
 	}
 	for _, list := range [][]string{c.Tools, c.Deny} {
 		if !slices.IsSorted(list) {

@@ -22,7 +22,7 @@ func TestPeerWaitObservesCommittedChildWithoutOwningIt(t *testing.T) {
 	p := &lifecycleProvider{entered: make(chan struct{})}
 	parent := newParentSession(t, owner, p)
 	c := subagentController{supervisor: local, parentID: parent}
-	v, err := c.Spawn(ctx, "observe one running child", "")
+	v, err := c.Spawn(ctx, "observe one running child", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

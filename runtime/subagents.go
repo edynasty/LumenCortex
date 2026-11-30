@@ -142,7 +142,7 @@ type subagentController struct {
 	parentOpts AgentOptions
 }
 
-func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (any, error) {
+func (c *subagentController) Spawn(ctx context.Context, goal, agentID string, suggestion config.Effort) (any, error) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
 		return nil, errors.New("subagent goal is required")
@@ -192,6 +192,7 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string) (a
 		return nil, err
 	}
 	childOpts := c.childOptions(childRef, agentID)
+	childOpts.childEffortInputs.Suggestion = suggestion
 	edge, old, err := engine.prepareSpawn(ctx, c.parentID, RelationSubagent, goal, agentID, identity, "", childOpts, spawnRef)
 	if err != nil {
 		return nil, err

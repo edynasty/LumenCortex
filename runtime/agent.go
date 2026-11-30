@@ -107,7 +107,10 @@ type AgentOptions struct {
 	sharedEvalLease   time.Duration
 	// childAgent is a child run's default agent: explore for a read-only subagent, worker for an
 	// execution task. "" for a thread.
-	childAgent string
+	childAgent        string
+	childEffortInputs taskstate.ChildEffortInputs
+	childEffort       *session.ChildEffortPolicy
+	restoredEffort    *session.RequestEffort
 	// proposalBudgetCeiling is the effective budget a proposal recorded. It only narrows a deferred child's budget and
 	// is never a host control.
 	proposalBudgetCeiling *config.Budget
@@ -126,9 +129,12 @@ type AgentOptions struct {
 // ChildExecutionOptions overrides inherited limits; zero/nil inherits, -1 removes a step/batch cap.
 // Deadline cannot extend the parent's deadline or detach cancellation.
 type ChildExecutionOptions struct {
-	MaxSteps            int        `json:"maxSteps,omitempty"`
-	MaxToolCallsPerStep int        `json:"maxToolCallsPerStep,omitempty"`
-	Deadline            *time.Time `json:"deadline,omitempty"`
+	// Effort is an exact child lock. EffortMax can only narrow the other child ceilings.
+	Effort              config.Effort `json:"effort,omitempty"`
+	EffortMax           config.Effort `json:"effortMax,omitempty"`
+	MaxSteps            int           `json:"maxSteps,omitempty"`
+	MaxToolCallsPerStep int           `json:"maxToolCallsPerStep,omitempty"`
+	Deadline            *time.Time    `json:"deadline,omitempty"`
 	// EvalEnabled grants a child the host's execution tools. nil or false keeps them off: a child
 	// never inherits its parent's EvalEnabled, and its model can never grant itself anything.
 	EvalEnabled *bool `json:"evalEnabled,omitempty"`
@@ -161,6 +167,7 @@ func childEvalGrant(parent AgentOptions) (bool, string, time.Duration) {
 
 func inheritChildExecution(child, parent AgentOptions) AgentOptions {
 	child.parentAdmission = parent.admission
+	child.childEffortInputs = parent.delegatedEffortInputs()
 	child.MaxSteps, child.MaxToolCallsPerStep = parent.MaxSteps, parent.MaxToolCallsPerStep
 	child.DeadlineReserveSeconds = parent.DeadlineReserveSeconds
 	child.Retry = cloneRetry(parent.Retry)
@@ -485,7 +492,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
-	if err := e.verifyFirstLaunch(ctx, sessionID, plan, &opts); err != nil {
+	if err := e.verifyFirstLaunch(ctx, sessionID, cfg, plan, &opts); err != nil {
 		return nil, err
 	}
 	if err := plan.bindClients(e.providerFactory); err != nil {
@@ -724,6 +731,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		Effort:                  effortOverride,
 		EffortAutoCeiling:       effortCeiling,
 		EffortAutoSource:        autoSource,
+		ChildEffort:             opts.childEffort,
+		RestoredEffort:          opts.restoredEffort,
+		DelegatedEffort:         opts.delegatedEffortInputs(),
 		CandidateEfforts:        candidateEfforts,
 		Decisions:               decisions,
 		Interactive:             interactive,
@@ -733,6 +743,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		WorkerRoot:              workerRoot,
 		Withheld:                withheld,
 		DeadlineReserve:         time.Duration(opts.DeadlineReserveSeconds) * time.Second,
+	}
+	if loopOpts.DelegatedEffort.Max == "" || loopOpts.DelegatedEffort.Max.IsLevel() {
+		loopOpts.DelegatedEffort.Max = config.MinEffort(loopOpts.DelegatedEffort.Max, plan.subagentMax)
 	}
 	if opts.Deadline != nil {
 		loopOpts.Deadline = *opts.Deadline

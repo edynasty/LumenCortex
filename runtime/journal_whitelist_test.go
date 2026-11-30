@@ -97,7 +97,7 @@ func TestJournalAndParentCheckpointHoldNoBodySentinels(t *testing.T) {
 	}
 
 	controller := &subagentController{supervisor: supervisor, parentID: handle.ID}
-	spawned, err := controller.Spawn(context.Background(), "child goal "+journalSentinelChild, "audit")
+	spawned, err := controller.Spawn(context.Background(), "child goal "+journalSentinelChild, "audit", "")
 	if err != nil {
 		t.Fatal(err)
 	}

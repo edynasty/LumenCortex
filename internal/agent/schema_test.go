@@ -18,13 +18,15 @@ import (
 
 type schemaSubagents struct{}
 
-func (schemaSubagents) Spawn(context.Context, string, string) (any, error)       { return nil, nil }
+func (schemaSubagents) Spawn(context.Context, string, string, config.Effort) (any, error) {
+	return nil, nil
+}
 func (schemaSubagents) List(context.Context) (any, error)                        { return nil, nil }
 func (schemaSubagents) Wait(context.Context, string, time.Duration) (any, error) { return nil, nil }
 
 type schemaStarter struct{}
 
-func (schemaStarter) StartTask(context.Context, string, string) (string, any, error) {
+func (schemaStarter) StartTask(context.Context, string, string, config.Effort) (string, any, error) {
 	return "", nil, nil
 }
 
