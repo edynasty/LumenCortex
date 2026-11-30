@@ -16,6 +16,8 @@ import (
 type execCommand struct {
 	cmd     *exec.Cmd
 	managed *shell.ManagedProcess
+	// A promoted command already has a waiter; join it instead of calling Cmd.Wait twice.
+	foreground *shell.Foreground
 }
 
 // Pid is the diagnostic process id recorded on the job row: on POSIX the id of the process group that
@@ -29,6 +31,9 @@ func (c *execCommand) Pid() int { return controlPID(c.cmd) }
 // succeeded: exec reports that as ErrWaitDelay, which Wait drops, as the foreground runner does
 // (shell.Runner). A failed cleanup of the command's tree is still an error.
 func (c *execCommand) Wait() error {
+	if c.foreground != nil {
+		return c.foreground.Wait()
+	}
 	err := c.managed.Wait()
 	if errors.Is(err, exec.ErrWaitDelay) && !errors.Is(err, shell.ErrCleanup) {
 		return nil

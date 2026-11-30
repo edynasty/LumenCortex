@@ -8,6 +8,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -23,6 +24,28 @@ func bashDescription(interp shell.Interpreter) string {
 		runs = "No bash was found on this Windows host: commands run in cmd.exe (" + interp.String() + "), one process per call; POSIX syntax fails."
 	}
 	return "Run a command in the workspace with bounded retained output. " + runs + " A command that runs past timeout_sec (or the configured default, or the run's deadline) has its process group terminated and returns its partial output with timedOut: true; its effects are then unknown."
+}
+
+// ShellTimeouts resolves omitted settings for the command executor and capability
+// registry. A job-capable call gets one lifetime; configured limits still narrow it.
+func ShellTimeouts(def, limit time.Duration, managed bool) (time.Duration, time.Duration) {
+	if managed {
+		if limit <= 0 {
+			limit = agentBackgroundLifetime
+		}
+		limit = min(limit, agentBackgroundLifetime)
+		if def <= 0 {
+			def = agentBackgroundLifetime
+		}
+	} else {
+		if limit <= 0 {
+			limit = config.DefaultShellMaxTimeoutSeconds * time.Second
+		}
+		if def <= 0 {
+			def = config.DefaultShellTimeoutSeconds * time.Second
+		}
+	}
+	return min(def, limit), limit
 }
 
 // shellTimeout is the timeout of one foreground shell call and what set it: the call's timeout_sec, else
@@ -81,15 +104,38 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 	// A command changed the workspace only if its state differs afterwards. When the state cannot be read
 	// either time, the command counts as a change.
 	before, known := s.repository.WorkspaceState(ctx)
-	result, err := s.shell.RunTimeout(ctx, command, timeout, func(chunk shell.StreamEvent) {
-		if onOutput != nil {
+	var stream func(shell.StreamEvent)
+	if onOutput != nil {
+		stream = func(chunk shell.StreamEvent) {
 			onOutput(protocol.ToolOutput{Stream: chunk.Stream, Chunk: string(chunk.Chunk)})
 		}
-	})
+	}
+	// Workspace inspection consumes real time from an absolute tool deadline.
+	deadline, limited := protocol.ToolDeadline(ctx)
+	if host, ok := ctx.Deadline(); ok && (!limited || host.Before(deadline)) {
+		deadline, limited = host, true
+	}
+	if limited {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return protocol.ToolResult{Content: `{"error":"not run: tool deadline passed"}`}, nil
+		}
+		if remaining < timeout {
+			timeout, source = remaining, "deadline"
+		}
+	}
+	var promote func(context.Context, *shell.Foreground) (string, error)
+	if s.jobs != nil && timeout > s.foregroundWait {
+		promote = func(admit context.Context, p *shell.Foreground) (string, error) {
+			job, err := s.jobs.Promote(admit, command, timeout, p)
+			return job.ID, err
+		}
+	}
+	result, id, err := s.shell.RunForeground(ctx, command, timeout, s.foregroundWait, s.jobOutputBytes, stream, promote)
 	// A cancelled runner call still carries the output it read and the reason, and so does a command
 	// whose containment could not be removed afterwards; only a call that could not run at all is an
 	// error.
-	if err != nil && !result.Cancelled && !errors.Is(err, shell.ErrCleanup) {
+	if err != nil && !result.Cancelled && !errors.Is(err, shell.ErrCleanup) && !errors.Is(err, shell.ErrPromotion) {
 		return protocol.ToolResult{}, err
 	}
 	out := map[string]any{
@@ -109,6 +155,20 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 			"total":     result.Stderr.Total,
 			"truncated": result.Stderr.Truncated,
 		},
+	}
+	if id != "" {
+		delete(out, "exitCode") // The command has not reported an exit status.
+		out["jobId"], out["backgrounded"], out["mode"], out["state"] = id, true, "background", "running"
+		content, _ := json.Marshal(out)
+		return protocol.ToolResult{OK: true, Content: string(content), MutatesWorkspace: true}, nil
+	}
+	if errors.Is(err, shell.ErrPromotion) {
+		out["error"] = fmt.Sprintf("%v; command interrupted; effects may be partial. Inspect before retrying.", err)
+		if result.CleanupError != "" {
+			out["cleanupError"] = result.CleanupError
+		}
+		content, _ := json.Marshal(out)
+		return protocol.ToolResult{Interrupted: true, Content: string(content), MutatesWorkspace: true}, nil
 	}
 	if result.CleanupError != "" {
 		out["cleanupError"] = result.CleanupError

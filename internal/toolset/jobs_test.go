@@ -12,6 +12,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -34,6 +35,11 @@ func (j testJobs) Submit(ctx context.Context, command string, timeout time.Durat
 		return JobInfo{}, err
 	}
 	return jobInfo(job), nil
+}
+
+func (j testJobs) Promote(ctx context.Context, command string, timeout time.Duration, p *shell.Foreground) (JobInfo, error) {
+	job, err := j.manager.Promote(ctx, jobs.Spec{Command: command, Workspace: j.workspace, SessionID: j.sessionID, RunID: j.runID, ToolCallID: protocol.ToolCallID(ctx), Source: session.JobSourceAgent, Timeout: timeout}, p)
+	return jobInfo(job), err
 }
 
 func (j testJobs) Get(ctx context.Context, id string) (JobInfo, error) {

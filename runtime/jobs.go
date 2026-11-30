@@ -13,6 +13,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -318,7 +319,15 @@ type runJobs struct {
 
 // Submit queues a background command of this run. The tool call that started it is recorded on the row.
 func (r runJobs) Submit(ctx context.Context, command string, timeout time.Duration) (toolset.JobInfo, error) {
-	job, err := r.engine.submitOwnedJob(ctx, jobs.Spec{
+	return r.admit(ctx, command, timeout, nil)
+}
+
+func (r runJobs) Promote(ctx context.Context, command string, timeout time.Duration, p *shell.Foreground) (toolset.JobInfo, error) {
+	return r.admit(ctx, command, timeout, p)
+}
+
+func (r runJobs) admit(ctx context.Context, command string, timeout time.Duration, p *shell.Foreground) (toolset.JobInfo, error) {
+	job, err := r.engine.admitOwnedJob(ctx, jobs.Spec{
 		Command:    command,
 		Workspace:  r.workspace,
 		SessionID:  r.sessionID,
@@ -326,7 +335,7 @@ func (r runJobs) Submit(ctx context.Context, command string, timeout time.Durati
 		ToolCallID: protocol.ToolCallID(ctx),
 		Source:     session.JobSourceAgent,
 		Timeout:    timeout,
-	})
+	}, p)
 	if err != nil {
 		r.log(ctx, "job.submit_failed", nil, err)
 		return toolset.JobInfo{}, err
@@ -568,6 +577,10 @@ func jobsIndexRow(open []session.Job) (protocol.Message, bool) {
 // submitOwnedJob admits a job only while the Engine is not closing, and counts the admission until the manager has
 // committed the row, so Shutdown inventories it. runsMu is never held across the insert.
 func (e *Engine) submitOwnedJob(ctx context.Context, spec jobs.Spec) (session.Job, error) {
+	return e.admitOwnedJob(ctx, spec, nil)
+}
+
+func (e *Engine) admitOwnedJob(ctx context.Context, spec jobs.Spec, p *shell.Foreground) (session.Job, error) {
 	e.runsMu.Lock()
 	if e.closing {
 		e.runsMu.Unlock()
@@ -582,5 +595,17 @@ func (e *Engine) submitOwnedJob(ctx context.Context, spec jobs.Spec) (session.Jo
 		e.jobAdmissionRevision++
 		e.runsMu.Unlock()
 	}()
+	if p != nil {
+		return e.jobs.Promote(ctx, spec, p)
+	}
 	return e.jobs.Submit(ctx, spec)
+}
+
+// Preserve absence: the legacy foreground default (120s) is not an explicit
+// host limit on a managed command. The global file alone configures execution.
+func shellSettings(cfg *config.Config) (time.Duration, time.Duration) {
+	if raw := cfg.Global().File.Execution; raw != nil {
+		return time.Duration(raw.ShellTimeoutSeconds) * time.Second, time.Duration(raw.ShellMaxTimeoutSeconds) * time.Second
+	}
+	return 0, 0
 }

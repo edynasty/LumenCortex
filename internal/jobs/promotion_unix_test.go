@@ -1,0 +1,87 @@
+//go:build !windows
+
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/shell"
+	"github.com/edynasty/LumenCortex/internal/streambuf"
+)
+
+func TestPromotionOutputFailureReapsAndClosesRunningRow(t *testing.T) {
+	m, _, stateDir := newManager(t, defaultLimits())
+	ws := t.TempDir()
+	// Jobs have not been submitted yet; make creation of the per-job output directory fail.
+	if err := os.WriteFile(filepath.Join(stateDir, "jobs"), []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := shell.New(ws)
+	r.Interpreter = shell.System()
+	r.Interpreter.Args = []string{"-c"}
+	const command = `echo $$; exec sleep 20`
+	res, id, err := r.RunForeground(context.Background(), command, 6*time.Second, 300*time.Millisecond, 65536, nil, func(ctx context.Context, p *shell.Foreground) (string, error) {
+		j, e := m.Promote(ctx, Spec{Command: command, Workspace: ws, Source: session.JobSourceAgent, Timeout: 6 * time.Second}, p)
+		return j.ID, e
+	})
+	if id != "" || !errors.Is(err, shell.ErrPromotion) {
+		t.Fatalf("unexpected handoff %q %v", id, err)
+	}
+	pid, e := strconv.Atoi(strings.TrimSpace(string(res.Stdout.Head)))
+	if e != nil || pid <= 0 {
+		t.Fatalf("missing pid: %+v", res)
+	}
+	if e := syscall.Kill(pid, 0); !errors.Is(e, syscall.ESRCH) {
+		t.Fatalf("untracked live process %d: %v", pid, e)
+	}
+	rows, e := m.List(context.Background(), Filter{RunnerID: m.RunnerID()})
+	if e != nil || len(rows) != 1 || rows[0].State != session.JobOutcomeUnknown || rows[0].FinishedAt.IsZero() || rows[0].PID <= 0 {
+		t.Fatalf("uncertain effects not durably closed: %+v %v", rows, e)
+	}
+}
+
+func TestPromotionRetainsBoundedHeadTailAndExactCounts(t *testing.T) {
+	const n = 1 << 17
+	for _, preLen := range []int{0, 4097, 49152, n} {
+		t.Run(fmt.Sprint(preLen), func(t *testing.T) {
+			pre := make([]byte, preLen)
+			for i := range pre {
+				pre[i] = byte(i % 251)
+			}
+			post := []byte("post-handoff")
+			// The foreground capture can be smaller than the new job's retention budget
+			// after a host config edit. Missing bytes must not be invented or double-counted.
+			buf := streambuf.New(8192, 24576)
+			_, _ = buf.Write(pre)
+			dir := t.TempDir()
+			out, err := newJobOutput(dir, 65536)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			if err := out.stdout.seed(buf.Snapshot()); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = out.stdout.Write(post)
+			if err := out.Close(); err != nil {
+				t.Fatal(err)
+			}
+			total, _, truncated := out.Totals()
+			got := readStream(dir, "stdout", 65536, total, truncated)
+			all := string(pre) + string(post)
+			if got.Total != int64(len(all)) || !strings.HasPrefix(all, got.Head) || !strings.HasSuffix(all, got.Tail) || got.Truncated != (preLen > 32768) || got.Omitted != max(0, int64(len(all)-len(got.Head)-len(got.Tail))) {
+				t.Fatalf("incorrect boundaries: total=%d head=%d tail=%d omitted=%d truncated=%v", got.Total, len(got.Head), len(got.Tail), got.Omitted, got.Truncated)
+			}
+		})
+	}
+}

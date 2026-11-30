@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -76,6 +77,7 @@ type JobOutput struct {
 // Output and Cancel refuse a job of another session; Active is this run's queued and running jobs.
 type JobController interface {
 	Submit(ctx context.Context, command string, timeout time.Duration) (JobInfo, error)
+	Promote(ctx context.Context, command string, timeout time.Duration, p *shell.Foreground) (JobInfo, error)
 	Get(ctx context.Context, id string) (JobInfo, error)
 	Output(ctx context.Context, id string) (JobOutput, error)
 	Cancel(ctx context.Context, id string) (JobInfo, error)

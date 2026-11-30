@@ -4,7 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+
+	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
 
 // Stream is one output stream of a job as a reader sees it: a bounded head, a bounded tail, the byte
@@ -66,8 +69,7 @@ func newJobOutput(dir string, limit int) (*jobOutput, error) {
 		return nil, err
 	}
 	out := &jobOutput{}
-	streams := make([]*outStream, 0, 2)
-	for _, name := range []string{"stdout", "stderr"} {
+	for i, name := range [...]string{"stdout", "stderr"} {
 		headFile, err := os.OpenFile(filepath.Join(dir, name+".head"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			out.Close()
@@ -80,10 +82,41 @@ func newJobOutput(dir string, limit int) (*jobOutput, error) {
 			return nil, err
 		}
 		s := &outStream{headLimit: head, tailLimit: tail, headFile: headFile, tailFile: tailFile}
-		streams = append(streams, s)
+		if i == 0 {
+			out.stdout = s
+		} else {
+			out.stderr = s
+		}
 	}
-	out.stdout, out.stderr = streams[0], streams[1]
 	return out, nil
+}
+
+// seed restores a bounded foreground capture without inventing bytes for the
+// omitted middle or counting the overlap of head and tail twice.
+func (s *outStream) seed(pre streambuf.Snapshot) error {
+	head, tail := pre.Head, pre.Tail
+	// A capture may use a larger head/tail than today's job retention limit.
+	if !pre.Truncated && len(head) < min(int(pre.Total), s.headLimit) {
+		n := min(int(pre.Total), s.headLimit) - len(head)
+		overlap := len(head) + len(tail) - int(pre.Total)
+		head = append(head, tail[overlap:overlap+n]...)
+	}
+	if !pre.Truncated && len(tail) < min(int(pre.Total), s.tailLimit) {
+		n := min(int(pre.Total), s.tailLimit) - len(tail)
+		end := int(pre.Total) - len(tail)
+		tail = append(slices.Clone(head[end-n:end]), tail...)
+	}
+	s.head = head[:min(len(head), s.headLimit)]
+	s.tail = tail[max(0, len(tail)-s.tailLimit):]
+	s.total = pre.Total
+	s.truncated = s.total > int64(len(s.head)+len(s.tail))
+	if s.truncated {
+		s.headLimit = len(s.head)
+	} // no subsequent bytes belong in a prefix with a gap
+	if _, err := s.headFile.Write(s.head); err != nil {
+		return err
+	}
+	return s.flushTail()
 }
 
 // Write keeps one stream's bounded head and tail; it never fails, so a command's own output handling is

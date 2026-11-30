@@ -11,12 +11,25 @@ import (
 // crash supervision as shell commands. Wait must be called exactly once.
 // Unlike a shell's optional background release, server exit always reaps its tree.
 type ManagedProcess struct {
-	cmd      *exec.Cmd
-	group    *guardedGroup
-	mu       sync.Mutex
-	finished bool
-	killed   bool
-	killErr  error
+	cmd        *exec.Cmd
+	group      *guardedGroup
+	mu         sync.Mutex
+	finished   bool
+	killed     bool
+	killErr    error
+	cleanupErr error
+}
+
+// release is called by the sole waiter after cmd.Wait. Hold the same lock as
+// Kill/Terminate so a late timer cannot signal a released process group.
+func (p *ManagedProcess) release(reap bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.finished {
+		p.cleanupErr = p.group.release(reap)
+		p.finished = true
+	}
+	return p.cleanupErr
 }
 
 // StartManaged starts behind the existing admission gate. No server instruction
@@ -67,10 +80,7 @@ func (p *ManagedProcess) Terminate() error {
 // kept stdout or stderr open. Callers must set exec.Cmd.WaitDelay to bound pipes.
 func (p *ManagedProcess) Wait() error {
 	err := p.cmd.Wait()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	cleanup := p.group.release(true)
-	p.finished = true
+	cleanup := p.release(true)
 	if cleanup != nil {
 		return errors.Join(err, fmt.Errorf("%w: %w", ErrCleanup, cleanup))
 	}

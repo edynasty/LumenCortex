@@ -196,9 +196,12 @@ func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[str
 		return nil, err
 	}
 	out := make([]Capability, 0, len(tools))
-	// The foreground shell default is always set (120 s when the global file does not name one), so the
-	// registry shows the timeout a call gets without timeout_sec.
-	shellTimeout := e.executionLimits().ShellTimeoutSeconds
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return nil, err
+	}
+	def, maxTimeout := shellSettings(cfg)
+	shellTimeout, _ := toolset.ShellTimeouts(def, maxTimeout, e.jobs != nil)
 	for _, tool := range tools {
 		if tool.Source == "lsp" || tool.Source == "mcp" || strings.HasPrefix(tool.Source, "mcp:") {
 			continue
@@ -209,7 +212,7 @@ func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[str
 			RequiresApproval: spec.Permission == "exec",
 		}
 		if spec.Name == protocol.ToolBash {
-			constraints.TimeoutSeconds = shellTimeout
+			constraints.TimeoutSeconds = int(shellTimeout / time.Second)
 		}
 		capability := Capability{
 			ToolID:               spec.Name,

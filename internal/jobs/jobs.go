@@ -302,6 +302,16 @@ func (m *Manager) settleDeadJob(ctx context.Context, job Job, now time.Time) (bo
 // crash after Submit never loses the job. The queue limit is global (execution.maxQueuedJobs) and the
 // run's active limit is MaxActivePerRun; both are counted in the insert's transaction.
 func (m *Manager) Submit(ctx context.Context, spec Spec) (Job, error) {
+	return m.submit(ctx, spec, nil)
+}
+
+// Promote registers a running foreground command directly; no queued row can
+// ever cause a worker (or another Engine) to execute it a second time.
+func (m *Manager) Promote(ctx context.Context, spec Spec, p *shell.Foreground) (Job, error) {
+	return m.submit(ctx, spec, p)
+}
+
+func (m *Manager) submit(ctx context.Context, spec Spec, p *shell.Foreground) (Job, error) {
 	if err := validate(spec); err != nil {
 		return Job{}, err
 	}
@@ -338,6 +348,9 @@ func (m *Manager) Submit(ctx context.Context, spec Spec) (Job, error) {
 	m.admissions.Add(1)
 	m.mu.Unlock()
 	defer m.admissions.Done()
+	if p != nil {
+		return m.promote(ctx, job, p, limits.JobOutputBytes)
+	}
 	err = m.store.InsertJob(ctx, job, limits.MaxQueuedJobs, MaxActivePerRun)
 	if err != nil {
 		return Job{}, err
@@ -941,20 +954,7 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 	if m.beforeAdmission != nil {
 		m.beforeAdmission(job.ID)
 	}
-	defer func() {
-		m.mu.Lock()
-		rj.done = true
-		delete(m.active, job.ID)
-		close(rj.settled)
-		timeout, killTimer := rj.timeout, rj.killTimer
-		m.mu.Unlock()
-		if timeout != nil {
-			timeout.Stop()
-		}
-		if killTimer != nil {
-			killTimer.Stop()
-		}
-	}()
+	defer m.removeRunning(job.ID, rj)
 	// Start admission: startMu serialises the start with terminate. The row is read once: a cancel request
 	// already on it, a local stop, or Close stops the command before it starts. This is a read then start
 	// decision, not an atomic transaction over the OS start; a request recorded after the read is caught by
@@ -1019,6 +1019,11 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 	} else {
 		waitErr, monitorErr = m.waitCommand(ctx, job.ID, rj, cmd)
 	}
+	m.settleProcess(job, rj, cmd, waitErr, monitorErr)
+}
+
+func (m *Manager) settleProcess(job Job, rj *runningJob, cmd *execCommand, waitErr, monitorErr error) {
+	out, pid := rj.output, cmd.Pid()
 	_ = out.Close()
 	m.mu.Lock()
 	rj.done = true
@@ -1049,6 +1054,21 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 		m.finish(job, out, session.JobCompleted, intPtr(0), "")
 	default:
 		m.finish(job, out, session.JobFailed, intPtr(exitCode), waitErr.Error())
+	}
+}
+
+func (m *Manager) removeRunning(id string, rj *runningJob) {
+	m.mu.Lock()
+	rj.done = true
+	delete(m.active, id)
+	close(rj.settled)
+	timeout, killTimer := rj.timeout, rj.killTimer
+	m.mu.Unlock()
+	if timeout != nil {
+		timeout.Stop()
+	}
+	if killTimer != nil {
+		killTimer.Stop()
 	}
 }
 

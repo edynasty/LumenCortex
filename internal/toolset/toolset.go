@@ -52,12 +52,13 @@ type Options struct {
 	// Protected is the state the file tools refuse to reach (ADR-0016). The zero value protects nothing.
 	Protected Protected
 	// ShellTimeout is the default timeout of a foreground shell call (execution.shellTimeoutSeconds);
-	// 0 selects the default, 120 s. A call's timeout_sec replaces it; ShellMaxTimeout bounds both.
+	// 0 selects 120s without jobs, or the one-hour lifetime with managed jobs.
 	ShellTimeout time.Duration
-	// ShellMaxTimeout bounds every foreground shell call (execution.shellMaxTimeoutSeconds); 0 selects
-	// the default, 1800 s, and a lower value also lowers ShellTimeout. A call's timeout_sec above it is
-	// clamped to it; the run's tool deadline still bounds every call.
+	// ShellMaxTimeout bounds the call's effective timeout. The unmanaged default
+	// is 1800s; a managed call never exceeds one hour from its start.
 	ShellMaxTimeout time.Duration
+	// JobOutputBytes retains bounded output across promotion; zero selects the global default.
+	JobOutputBytes int
 	// Jobs is the background job queue of the run's session (ADR-0019 §3); nil offers no job tools and
 	// no background mode.
 	Jobs JobController
@@ -93,6 +94,8 @@ type Set struct {
 	skills         SkillReader
 	notebooks      NotebookStore
 	protected      Protected
+	foregroundWait time.Duration
+	jobOutputBytes int
 	// shellTimeoutDefault is Options.ShellTimeout with its default applied.
 	shellTimeoutDefault time.Duration
 	// shellMaxTimeout is Options.ShellMaxTimeout with its default applied.
@@ -159,18 +162,13 @@ func New(opts Options) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	shellTimeout := opts.ShellTimeout
-	if shellTimeout <= 0 {
-		shellTimeout = config.DefaultShellTimeoutSeconds * time.Second
-	}
-	shellMaxTimeout := opts.ShellMaxTimeout
-	if shellMaxTimeout <= 0 {
-		shellMaxTimeout = config.DefaultShellMaxTimeoutSeconds * time.Second
-	}
-	if shellTimeout > shellMaxTimeout {
-		shellTimeout = shellMaxTimeout
-	}
+	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
+	s.foregroundWait = 5 * time.Minute
+	s.jobOutputBytes = opts.JobOutputBytes
+	if s.jobOutputBytes <= 0 {
+		s.jobOutputBytes = config.DefaultJobOutputBytes
+	}
 	// Every write goes through one editing engine. The runtime passes a shared one (so a session's
 	// snapshots and the collaboration layer's leases outlive a run); a toolset built on its own gets a
 	// private one, which keeps the same commit path in tests and in the capability catalog.
@@ -340,8 +338,7 @@ func bashSpec(interp shell.Interpreter, background bool) protocol.ToolSpec {
 		bashParams["mode"] = map[string]any{"type": "string", "enum": []string{"foreground", "background"}}
 		description += " mode \"background\" starts it as a durable background job and returns its job id at once: use it for " +
 			"long builds and test runs, then job_wait, job_status or job_cancel it. A run cannot deliver its " +
-			"answer while its background jobs are active. For an explicitly backgrounded command the total limit is one hour unless a shorter timeout is requested; timeout_sec bounds a background job's run time; its " +
-			"output is kept head and tail only."
+			"answer while its background jobs are active. A foreground command still running at 300s continues as the same job and returns its ID and partial output. The total limit is one hour from first execution, including foreground time; shorter deadlines win. Output is retained head and tail only."
 	}
 	return protocol.ToolSpec{Name: protocol.ToolBash, Description: description, Permission: "exec", MutatesWorkspace: true, Parameters: obj(bashParams, "command")}
 }

@@ -576,7 +576,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if mcpRegistry != nil {
 		e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
-	execution := e.executionLimits()
+	execution := cfg.Effective().Execution
+	shellTimeout, shellMaxTimeout := shellSettings(cfg)
 	// read_knowledge is offered once the project enabled cognition, to every run but the maintainer's.
 	var knowledgeAccess toolset.KnowledgeReader
 	var cognitiveTools toolset.CognitiveAccess
@@ -599,8 +600,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		Skills:          newSkillReader(prompt.Skills.Eligible),
 		Notebook:        newNotebookAccess(e, sessionID, runID),
 		Protected:       e.protected,
-		ShellTimeout:    time.Duration(execution.ShellTimeoutSeconds) * time.Second,
-		ShellMaxTimeout: time.Duration(execution.ShellMaxTimeoutSeconds) * time.Second,
+		ShellTimeout:    shellTimeout,
+		ShellMaxTimeout: shellMaxTimeout,
+		JobOutputBytes:  execution.JobOutputBytes,
 		// The run's background job queue: its session, its run id and the workspace its commands run in.
 		// The completion gate and the run's end use the same binding through the Engine (ADR-0019 §3).
 		Jobs:    e.runJobs(sessionID, runID, agentWorkspace),
