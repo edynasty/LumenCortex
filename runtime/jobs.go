@@ -175,6 +175,17 @@ func (e *Engine) JobOutput(ctx context.Context, id string) (JobOutput, error) {
 	if err != nil {
 		return JobOutput{}, err
 	}
+	if session.JobTerminal(out.State) {
+		job, err := e.jobs.Get(ctx, id)
+		if err != nil {
+			return JobOutput{}, err
+		}
+		if job.SessionID != "" {
+			if err := e.store.ReadJobDisposition(ctx, job.SessionID, id, out.State); err != nil {
+				return JobOutput{}, err
+			}
+		}
+	}
 	return JobOutput{
 		JobID:  out.JobID,
 		State:  out.State,
@@ -360,6 +371,9 @@ func (r runJobs) Output(ctx context.Context, id string) (toolset.JobOutput, erro
 	}
 	out, err := r.manager.Output(ctx, id, 32<<10)
 	if err != nil {
+		return toolset.JobOutput{}, err
+	}
+	if err := r.engine.store.ReadJobDisposition(ctx, r.sessionID, id, out.State); err != nil {
 		return toolset.JobOutput{}, err
 	}
 	return toolset.JobOutput{

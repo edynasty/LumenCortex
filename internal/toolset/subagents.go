@@ -55,6 +55,17 @@ type SubagentController interface {
 	Wait(ctx context.Context, childSessionID string, timeout time.Duration) (any, error)
 }
 
+// BindTaskInspector attaches the owning session's pull capability without granting a spawn capability.
+func (s *Set) BindTaskInspector(inspect func(context.Context, string) (map[string]any, error)) {
+	s.add(protocol.ToolSpec{Name: "task_inspect", Description: "Retrieve the recorded terminal child result named by a runtime notification and mark it read. Does not restart the child.", Permission: "read", Parameters: obj(map[string]any{"notification_id": str()}, "notification_id")}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+		view, err := inspect(ctx, stringArg(args, "notification_id"))
+		if err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return jsonResult(view)
+	})
+}
+
 func (s *Set) registerSubagentTools() {
 	if s.subagents == nil {
 		return

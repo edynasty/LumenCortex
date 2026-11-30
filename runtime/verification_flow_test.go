@@ -29,7 +29,7 @@ func (p *taskProvider) Complete(ctx context.Context, req protocol.ProviderReques
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)
-	last := req.Messages[len(req.Messages)-1]
+	last := lastFixtureInput(req)
 	if last.Role == "tool" {
 		var started struct {
 			Child ExecutionTask `json:"child"`
@@ -67,7 +67,7 @@ func (p *evalChildProvider) Model() string { return "eval-child" }
 func (p *evalChildProvider) Complete(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	last := req.Messages[len(req.Messages)-1]
+	last := lastFixtureInput(req)
 	switch p.step {
 	case 3:
 		if last.Role != "tool" {
@@ -351,7 +351,7 @@ func TestScenarioCExecutionChildSharedKernelAndReview(t *testing.T) {
 	delivered := false
 	for _, row := range rows {
 		var message protocol.Message
-		if json.Unmarshal(row.JSON, &message) == nil && message.Origin == protocol.OriginTaskResult &&
+		if json.Unmarshal(row.JSON, &message) == nil && message.Origin == protocol.OriginRuntimeNotice &&
 			strings.Contains(message.Content, "child computed 10") {
 			delivered = true
 		}

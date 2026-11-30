@@ -45,8 +45,9 @@ type Session struct {
 	Error    json.RawMessage `json:"error,omitempty"`
 	// RunEpoch counts the Runs this session has begun; CurrentRunID is the newest one. A terminal or usage
 	// write that names a Run is applied only while both still match (SR-01d).
-	RunEpoch     int64  `json:"-"`
-	CurrentRunID string `json:"-"`
+	RunEpoch            int64  `json:"-"`
+	CurrentRunID        string `json:"-"`
+	StartRecoveryNotice bool   `json:"-"` // result of BeginRun only, not a session field
 	// Retry is the session's recovery contract (migration 0020). It is internal: no public JSON exposes it.
 	Retry *RetryContract `json:"-"`
 }

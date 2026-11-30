@@ -283,7 +283,7 @@ func edgeRows(ctx context.Context, tx *sql.Tx, sessionID, target string) ([]int6
 		}
 		child := target[len("task_result:"):at]
 		rows, err := tx.QueryContext(ctx, `SELECT seq, json FROM session_messages
-			WHERE session_id = ? AND role = 'user' AND json_extract(json, '$.origin') = 'task_result'`, sessionID)
+			WHERE session_id = ? AND role = 'user' AND json_extract(json, '$.origin') IN ('task_result','runtime_notice')`, sessionID)
 		if err != nil {
 			return nil, err
 		}

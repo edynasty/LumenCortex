@@ -1,0 +1,11 @@
+CREATE TEMP TABLE task_notice_guard (safe INTEGER CHECK(safe=1));
+INSERT INTO task_notice_guard SELECT NOT EXISTS(SELECT 1 FROM task_state_inbox WHERE notification_id IS NOT NULL);
+INSERT INTO task_notice_guard SELECT NOT EXISTS (SELECT 1 FROM session_messages WHERE json_extract(json,'$.origin')='runtime_notice');
+INSERT INTO task_notice_guard SELECT NOT EXISTS (SELECT 1 FROM sessions WHERE status='running' AND context_base_version>0);
+DROP TABLE task_notice_guard;
+DROP TRIGGER job_terminal_notice;
+DROP TRIGGER task_terminal_notice;
+DROP INDEX idx_task_notification_source;
+DROP INDEX idx_task_notification;
+ALTER TABLE task_state_inbox DROP COLUMN notification_id;
+ALTER TABLE sessions DROP COLUMN context_base_version;

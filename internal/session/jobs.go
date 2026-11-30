@@ -438,7 +438,7 @@ func (s *Store) DeleteFinishedJobsBefore(ctx context.Context, cutoff time.Time) 
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		rows, err := conn.QueryContext(ctx,
 			`SELECT job_id, COALESCE(finished_at, '') FROM jobs WHERE state IN (`+
-				jobPlaceholders(len(JobTerminalStates))+`)`, jobStrings(JobTerminalStates)...)
+				jobPlaceholders(len(JobTerminalStates))+`) AND NOT EXISTS(SELECT 1 FROM task_state_inbox i WHERE i.session_id=jobs.session_id AND i.notification_id IS NOT NULL AND json_extract(i.json,'$.source')='job' AND json_extract(i.json,'$.sourceId')=jobs.job_id AND json_extract(i.json,'$.disposition') IS NULL)`, jobStrings(JobTerminalStates)...)
 		if err != nil {
 			return err
 		}

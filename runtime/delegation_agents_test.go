@@ -43,13 +43,24 @@ type scriptedParent struct {
 	results  []string
 }
 
+// A durable state-change notice can follow a tool reply; it does not request another tool call.
+func lastFixtureInput(req protocol.ProviderRequest) protocol.Message {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		m := req.Messages[i]
+		if m.Origin != protocol.OriginRuntimeNotice || !strings.HasPrefix(m.Content, "[runtime] Task State update") {
+			return m
+		}
+	}
+	return protocol.Message{}
+}
+
 func (p *scriptedParent) Model() string { return "scripted-parent" }
 
 func (p *scriptedParent) Complete(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)
-	last := req.Messages[len(req.Messages)-1]
+	last := lastFixtureInput(req)
 	if last.Role == "tool" {
 		p.results = append(p.results, last.Content)
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "parent done"}, FinishReason: "stop"}, nil
@@ -69,7 +80,7 @@ func (p *workerFake) Complete(_ context.Context, req protocol.ProviderRequest) (
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)
-	if req.Messages[len(req.Messages)-1].Role == "tool" {
+	if lastFixtureInput(req).Role == "tool" {
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "child done"}, FinishReason: "stop"}, nil
 	}
 	return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{

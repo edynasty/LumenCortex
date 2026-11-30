@@ -98,6 +98,7 @@ func (s *Set) registerJobTools() {
 		Permission: "exec",
 		Parameters: obj(map[string]any{"job_id": str()}, "job_id"),
 	}, s.jobStatus)
+	s.add(protocol.ToolSpec{Name: "job_output", Description: "Read the bounded stdout and stderr of this session's job; consuming a terminal result records its disposition.", Permission: "exec", Parameters: obj(map[string]any{"job_id": str()}, "job_id")}, s.jobStatus)
 	s.add(protocol.ToolSpec{
 		Name: "job_wait",
 		Description: "Wait until one of the named background jobs ends, or any active job of this run when no id is " +

@@ -417,7 +417,7 @@ func TestJobToolsRefuseAnotherSessionsJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"job_status", "job_cancel"} {
+	for _, tool := range []string{"job_status", "job_output", "job_cancel"} {
 		_, err := set.Execute(context.Background(), tool, map[string]any{"job_id": other.ID}, nil)
 		if err == nil || !strings.Contains(err.Error(), "another session") {
 			t.Fatalf("%s: err=%v, want a refusal naming the other session", tool, err)
@@ -451,7 +451,7 @@ func TestNoJobToolsWithoutAController(t *testing.T) {
 			if _, ok := properties["mode"]; ok {
 				t.Fatal("shell offers a background mode without a job queue")
 			}
-		case "job_status", "job_wait", "job_cancel", "job_list":
+		case "job_status", "job_output", "job_wait", "job_cancel", "job_list":
 			t.Fatalf("%s registered without a job queue", spec.Name)
 		}
 	}
@@ -465,14 +465,14 @@ func TestJobToolsAreExecPermission(t *testing.T) {
 	})
 	seen := map[string]bool{}
 	for _, spec := range set.Specs(nil) {
-		if spec.Name == "job_status" || spec.Name == "job_wait" || spec.Name == "job_cancel" || spec.Name == "job_list" {
+		if spec.Name == "job_status" || spec.Name == "job_output" || spec.Name == "job_wait" || spec.Name == "job_cancel" || spec.Name == "job_list" {
 			seen[spec.Name] = true
 			if spec.Permission != "exec" {
 				t.Fatalf("%s permission=%q, want exec", spec.Name, spec.Permission)
 			}
 		}
 	}
-	if len(seen) != 4 {
+	if len(seen) != 5 {
 		t.Fatalf("registered job tools=%v", seen)
 	}
 	readOnly, err := New(Options{Workspace: workspace, Policy: PolicyWorkspace, Jobs: testJobs{

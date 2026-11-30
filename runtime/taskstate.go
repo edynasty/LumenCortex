@@ -39,6 +39,8 @@ type TaskStateInfo struct {
 	// PendingEdits counts queued edits that no run has applied yet; State already includes them.
 	PendingEdits int             `json:"pendingEdits"`
 	State        taskstate.State `json:"state"`
+	// Runtime-owned marks are projected from Task State's inbox, not replaced by a stale state write.
+	Notifications []taskstate.TaskMark `json:"notifications,omitempty"`
 	// Obligations is what keeps the thread open; ReadyForReview is the derived "ready for review"
 	// value. Neither is stored. EvidenceError reports a workspace that could not be inspected, in
 	// which case both leave pending application out.
@@ -62,6 +64,11 @@ func (e *Engine) TaskState(ctx context.Context, sessionID string) (TaskStateInfo
 	}
 	state.Apply(edits)
 	info := TaskStateInfo{SessionID: sessionID, Version: state.Version, PendingEdits: len(edits), State: state}
+	info.Notifications, err = e.store.TaskNotifications(ctx, sessionID)
+	if err != nil {
+		return TaskStateInfo{}, err
+	}
+	info.State.Notifications = info.Notifications
 	ev, err := e.taskEvidence(ctx, sessionID, state)
 	if err != nil {
 		info.EvidenceError = err.Error()

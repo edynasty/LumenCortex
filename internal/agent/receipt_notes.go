@@ -143,7 +143,7 @@ func isNoteTool(name string) bool {
 }
 
 func receiptBoundaryOrigin(origin string) bool {
-	return strings.HasPrefix(origin, "imported") || origin == protocol.OriginResume || origin == protocol.OriginTurn
+	return strings.HasPrefix(origin, "imported") || origin == protocol.OriginResume || origin == protocol.OriginTurn || origin == protocol.OriginRuntimeNotice
 }
 
 func validAgentNote(note taskstate.Note) bool {

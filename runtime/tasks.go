@@ -699,6 +699,19 @@ func (e *Engine) taskResults(ctx context.Context, parentID string, state *taskst
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(relations) == 0 {
+		return nil, nil, nil
+	}
+	marks, err := e.store.TaskNotifications(ctx, parentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	latest := make(map[string]taskstate.TaskMark)
+	for _, m := range marks {
+		if m.Source == RelationExecution {
+			latest[m.SourceID] = m
+		}
+	}
 	for _, r := range relations {
 		if r.Kind != RelationExecution {
 			continue
@@ -729,6 +742,11 @@ func (e *Engine) taskResults(ctx context.Context, parentID string, state *taskst
 		if state.Delivered(child.ID, mark) {
 			continue
 		}
+		m := latest[child.ID]
+		first := m.NotificationID != "" && m.Status == child.Status && m.Generation == child.RunEpoch
+		if first && m.Attempts > 0 && mark.Delivery == "" {
+			continue
+		}
 		fenced, err := e.store.SessionWithdrawn(ctx, child.ID)
 		if err != nil {
 			return nil, nil, err
@@ -746,11 +764,21 @@ func (e *Engine) taskResults(ctx context.Context, parentID string, state *taskst
 		if !fenced {
 			result.Delivery = childState.DeliveryResult
 		}
-		raw, err := json.Marshal(result)
+		origin := protocol.OriginTaskResult
+		var payload any = result
+		if first && m.Attempts == 0 {
+			origin = protocol.OriginRuntimeNotice
+			payload = struct {
+				TaskResult
+				NotificationID string `json:"notificationId"`
+				Pull           string `json:"pull"`
+			}{result, m.NotificationID, "task_inspect"}
+		}
+		raw, err := json.Marshal(payload)
 		if err != nil {
 			return nil, nil, err
 		}
-		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginTaskResult, Content: protocol.TaskResultHeader + "\n" + string(raw)})
+		rows = append(rows, protocol.Message{Role: "user", Origin: origin, Content: protocol.TaskResultHeader + "\n" + string(raw)})
 		state.MarkDelivered(child.ID, mark)
 	}
 	return rows, withdrawn, nil

@@ -178,6 +178,10 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	).Scan(&next, &newestRole); err != nil {
 		return Session{}, nil, err
 	}
+	var recovering bool
+	if err := conn.QueryRowContext(ctx, `SELECT status='interrupted' FROM sessions WHERE id=?`, sessionID).Scan(&recovering); err != nil {
+		return Session{}, nil, err
+	}
 	rows := append([]protocol.Message(nil), start.Results...)
 	if len(rows) > 0 {
 		newestRole = sql.NullString{String: "user", Valid: true}
@@ -192,8 +196,19 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: protocol.ResumeContent})
 	}
 	rows = append(rows, start.Notices...)
+	var recoveryAdded bool
+	if recovering {
+		notice, ok, err := recoveryNotice(ctx, conn, sessionID)
+		if err != nil {
+			return Session{}, nil, err
+		}
+		if ok {
+			rows = append(rows, notice)
+			recoveryAdded = true
+		}
+	}
 	seqs := make([]int64, 0, len(rows))
-	for _, row := range rows {
+	for index, row := range rows {
 		raw, err := json.Marshal(row)
 		if err != nil {
 			return Session{}, nil, err
@@ -202,6 +217,11 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			`INSERT INTO session_messages(session_id, seq, role, json) VALUES(?, ?, ?, ?)`,
 			sessionID, next, row.Role, string(raw)); err != nil {
 			return Session{}, nil, err
+		}
+		if index < len(start.Results) {
+			if err := stampStartResult(ctx, conn, sessionID, start.RunID, next, row); err != nil {
+				return Session{}, nil, err
+			}
 		}
 		seqs = append(seqs, next)
 		if row.Origin == protocol.OriginKnowledge {
@@ -264,6 +284,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, err
 		}
 	}
+	if _, err := conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=coalesce((SELECT max(version) FROM task_states WHERE session_id=?),0) WHERE id=?`, sessionID, sessionID); err != nil {
+		return Session{}, nil, err
+	}
 	// Read the row that is about to commit; this is the last fallible step before it.
 	row, err := getSession(ctx, conn, sessionID)
 	if err != nil {
@@ -273,5 +296,6 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		return Session{}, nil, err
 	}
 	committed = true
+	row.StartRecoveryNotice = recoveryAdded
 	return row, seqs, nil
 }

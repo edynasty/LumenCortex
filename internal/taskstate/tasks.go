@@ -79,6 +79,17 @@ type TaskMark struct {
 	Status string `json:"status"`
 	// Delivery identifies independently settled verification evidence, without replaying the child.
 	Delivery string `json:"delivery,omitempty"`
+	// Runtime delivery is distinct from the legacy execution-result cursor above.
+	NotificationID string `json:"notificationId,omitempty"`
+	Source         string `json:"source,omitempty"`
+	SourceID       string `json:"sourceId,omitempty"`
+	Generation     int64  `json:"generation,omitempty"`
+	SourceRunID    string `json:"sourceRunId,omitempty"`
+	Attempts       int    `json:"attempts,omitempty"`
+	LastRunID      string `json:"lastRunId,omitempty"`
+	NoticeSeq      int64  `json:"noticeSeq,omitempty"`
+	AckRequestID   string `json:"ackRequestId,omitempty"`
+	Disposition    string `json:"disposition,omitempty"`
 }
 
 // ValidTaskObjective trims and checks an objective.

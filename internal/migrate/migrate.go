@@ -277,14 +277,17 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (? < 26 OR (EXISTS(SELECT 1 FROM pragma_table_info('request_envelopes') WHERE name='prefix_evidence_json') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_main_prefix_order')))
 		AND (? < 27 OR ((SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('retry_allowances','retry_members','child_recovery_commands','child_run_spend')) = 4
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='child_retry_member')))
+		AND (? < 28 OR (EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='context_base_version')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('task_state_inbox') WHERE name='notification_id')
+		AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('task_terminal_notice','job_terminal_notice')) = 2))
 		AND (? < 23 OR ((SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('contract_version','contract_digest','contract_json')) = 3
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='session_contract_immutable')))`,
-		version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
+		version, version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
 	if err != nil {
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

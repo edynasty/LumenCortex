@@ -428,7 +428,7 @@ func (l *Loop) admit(
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs:              requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, renderedStateRefs),
+		Refs:              runtimeNoticeRefs(requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, renderedStateRefs), proj.Window),
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,
 		Effort:            &effort,

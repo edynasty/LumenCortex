@@ -100,6 +100,7 @@ type run struct {
 	recoveryUsed   int
 	resumeRecovery bool
 	ts             taskstate.State
+	epoch          *runContextEpoch
 	wf             *workflow.Runtime
 	units          *taskstate.WorkUnitManager
 	saved          json.RawMessage
@@ -248,6 +249,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}
 	r := &run{ts: ts, wf: wf, units: ts.Units(), saved: saved, spend: spend}
+	if err := l.openContextEpoch(ctx, sessionID, state.Goal, r, opts); err != nil {
+		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+	}
 	if c := opts.RecoveryState; c != nil {
 		r.recoveryUsed, r.resumeRecovery = c.Used, c.Pending
 		r.cacheUnsupported = maps.Clone(c.CacheOff)
@@ -341,11 +345,15 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if _, err := r.deriveRepairContext(ctx, l.Store, sessionID); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
+		currentState := taskstate.RenderBlock(state.Goal, r.ts, r.wf)
+		renderedState, err := l.epochInput(ctx, sessionID, r, currentState)
+		if err != nil {
+			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+		}
 		groups, err := r.groups(l.maxContext())
 		if err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: err})
 		}
-		renderedState := taskstate.RenderBlock(state.Goal, r.ts, r.wf)
 		canonical := canonicalStepInput{
 			SystemPrompt:  opts.SystemPrompt,
 			Layers:        opts.SystemLayers,
@@ -354,6 +362,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			ReceiptBase:   renderedState.ReceiptBase,
 			StateRefs:     renderedState.ItemRefs,
 			IncludedTools: includedTools,
+		}
+		if r.epoch != nil && r.epoch.deltaSeq >= 0 {
+			canonical.epochSeq = r.epoch.deltaSeq + 1
+			canonical.current = currentState
 		}
 		candidateOpts := opts
 		candidateOpts.Failover, err = l.lockedFailover(opts)

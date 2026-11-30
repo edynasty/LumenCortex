@@ -103,6 +103,10 @@ func TestEngineJobsLifecycle(t *testing.T) {
 	if !strings.Contains(output.Stdout.Head, "engine-job") || !strings.Contains(output.Stderr.Head, "to-stderr") {
 		t.Fatalf("output=%+v", output)
 	}
+	state, err := engine.TaskState(ctx, handle.ID)
+	if err != nil || len(state.Notifications) != 1 || state.Notifications[0].SourceID != submitted.ID || state.Notifications[0].AckRequestID != "" || state.Notifications[0].Disposition != "read" {
+		t.Fatalf("host output without any model admission: %+v %v", state.Notifications, err)
+	}
 	listed, err := engine.Jobs(ctx, JobQuery{SessionID: handle.ID})
 	if err != nil {
 		t.Fatal(err)

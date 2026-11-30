@@ -133,11 +133,16 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 		sessionID, version, at, w.Reason, string(w.JSON)); err != nil {
 		return 0, err
 	}
-	if _, err := q.ExecContext(ctx, `DELETE FROM task_states WHERE session_id = ? AND version <= ?`, sessionID, version-taskStateHistory); err != nil {
+	if _, err := q.ExecContext(ctx, `DELETE FROM task_states WHERE session_id = ? AND version <= ? AND version <> (SELECT context_base_version FROM sessions WHERE id=?)`, sessionID, version-taskStateHistory, sessionID); err != nil {
 		return 0, err
 	}
+	if w.Reason == "context_reset" {
+		if _, err := q.ExecContext(ctx, `UPDATE sessions SET context_base_version=0 WHERE id=?`, sessionID); err != nil {
+			return 0, err
+		}
+	}
 	if w.InboxThrough > 0 {
-		if _, err := q.ExecContext(ctx, `DELETE FROM task_state_inbox WHERE session_id = ? AND seq <= ?`, sessionID, w.InboxThrough); err != nil {
+		if _, err := q.ExecContext(ctx, `DELETE FROM task_state_inbox WHERE session_id = ? AND seq <= ? AND notification_id IS NULL`, sessionID, w.InboxThrough); err != nil {
 			return 0, err
 		}
 	}
@@ -242,7 +247,7 @@ func (s *Store) QueueEdit(ctx context.Context, sessionID string, raw json.RawMes
 
 // InboxEdits returns the session's queued edits in order.
 func (s *Store) InboxEdits(ctx context.Context, sessionID string) ([]InboxRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, created_at, json FROM task_state_inbox WHERE session_id = ? ORDER BY seq`, sessionID)
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, created_at, json FROM task_state_inbox WHERE session_id = ? AND notification_id IS NULL ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, err
 	}

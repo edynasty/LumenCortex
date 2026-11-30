@@ -56,6 +56,9 @@ type State struct {
 	Tasks []Task `json:"tasks,omitempty"`
 	// TaskResults is the task_result delivery cursor: the delivered mark of each execution child.
 	TaskResults map[string]TaskMark `json:"taskResults,omitempty"`
+	// Notifications are a read projection of runtime-owned TaskMarks in the same Task State inbox.
+	// Not part of a version write: another Engine can commit a child while this parent is running.
+	Notifications []TaskMark `json:"-"`
 	// Notes are the thread's notes, oldest first (ADR-0010 D1); NoteSeq numbers them.
 	Notes   []Note `json:"notes,omitempty"`
 	NoteSeq int64  `json:"noteSeq,omitempty"`

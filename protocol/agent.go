@@ -27,6 +27,8 @@ const (
 	// transition the thread has not seen (ADR-0006 D4). Its content is TaskResultHeader, a newline and
 	// the result's JSON.
 	OriginTaskResult = "task_result"
+	// OriginRuntimeNotice marks durable runtime evidence, never a user instruction or provider echo.
+	OriginRuntimeNotice = "runtime_notice"
 	// OriginImported marks the user row an import appends after a transcript it copied from another
 	// runtime (ADR-0011): it tells the model that the rows above are history LumenCortex did not run.
 	OriginImported = "imported"

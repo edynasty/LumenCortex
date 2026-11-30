@@ -196,6 +196,7 @@ func TestReceiptsMatchNotesAndFailClosed(t *testing.T) {
 		{name: "imported transcript", groups: [][]window.Entry{{{Seq: 0, Msg: protocol.Message{Role: "user", Origin: protocol.OriginImported}}}}, notes: []taskstate.Note{note}},
 		{name: "resume boundary", groups: [][]window.Entry{{{Seq: 0, Msg: protocol.Message{Role: "user", Origin: protocol.OriginResume}}}}, notes: []taskstate.Note{note}},
 		{name: "turn boundary", groups: [][]window.Entry{{{Seq: 0, Msg: protocol.Message{Role: "user", Origin: protocol.OriginTurn}}}}, notes: []taskstate.Note{note}},
+		{name: "runtime notice breaks otherwise valid proof", groups: [][]window.Entry{group(toolNoteWrite, toolNoteWrite, receipt, ""), {{Seq: 3, Msg: protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice}}}}, notes: []taskstate.Note{note}},
 		{name: "user-authored note", groups: [][]window.Entry{group(toolNoteWrite, toolNoteWrite, receipt, "")}, notes: []taskstate.Note{{ID: "n1", Text: note.Text, By: taskstate.ByUser, At: note.At}}},
 		{name: "missing receipt", notes: []taskstate.Note{note}},
 	}

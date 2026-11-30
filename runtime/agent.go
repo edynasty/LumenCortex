@@ -630,6 +630,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
+	if opts.parentSessionID == "" {
+		tools.BindTaskInspector(threadReader{engine: e, sessionID: sessionID}.inspectTask)
+	}
 	// The execution runtimes' tools are bound only when the host enabled them for this run. Their
 	// controller is the run's own; a cell's tool callback comes from the loop's context, never from
 	// model input (internal/toolset/eval.go, runtime/eval.go).
@@ -880,10 +883,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	loopOpts.RecoveryState = committed.Retry
 	loopOpts.RecoveryOwner = session.RunOwner{SessionID: sessionID, RunID: start.RunID, Epoch: committed.RunEpoch}
 	noticeFrom := len(seqs) - len(start.Notices)
+	if committed.StartRecoveryNotice {
+		noticeFrom--
+	}
 	for i, seq := range seqs {
 		switch {
 		case i < len(results):
-			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": protocol.OriginTaskResult})
+			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": results[i].Origin})
+		case committed.StartRecoveryNotice && i == len(seqs)-1:
+			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": protocol.OriginRuntimeNotice})
 		case i >= noticeFrom:
 			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": start.Notices[i-noticeFrom].Origin})
 		case start.Input != nil:

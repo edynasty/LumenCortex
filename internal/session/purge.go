@@ -102,6 +102,9 @@ func purgeWhere(table, in string) string {
 	if table == "cognition_edges" {
 		return "EXISTS (SELECT 1 FROM sessions victim WHERE victim.id IN (" + in + ") AND (victim.id=cognition_edges.session_id OR EXISTS (SELECT 1 FROM cognition_nodes n WHERE n.id IN (cognition_edges.from_id,cognition_edges.to_id) AND (n.session_id=victim.id OR EXISTS (SELECT 1 FROM json_each(n.json, '$.sources') src WHERE json_extract(src.value, '$.sessionId')=victim.id)))))"
 	}
+	if table == "task_state_inbox" {
+		return "EXISTS (SELECT 1 FROM sessions victim WHERE victim.id IN (" + in + ") AND (victim.id=task_state_inbox.session_id OR (notification_id IS NOT NULL AND json->>'$.source' IN ('subagent','execution') AND json->>'$.sourceId'=victim.id)))"
+	}
 	if table == "worker_messages" {
 		return "EXISTS (SELECT 1 FROM sessions victim WHERE victim.id IN (" + in + ") AND (victim.id=worker_messages.session_id OR victim.id=worker_messages.sender_id OR victim.id=worker_messages.recipient_id))"
 	}
@@ -499,7 +502,7 @@ func copiedIDs(ctx context.Context, conn *sql.Conn, d PrivacyDeletion) ([]string
 func copyFilter(ids []string) (string, []any) {
 	in, args := idList(ids)
 	match := strings.TrimSuffix(strings.Repeat("instr(json, ?) > 0 OR ", len(ids)), " OR ")
-	return `session_id NOT IN (` + in + `) AND (role = 'tool' OR (role = 'user' AND json_extract(json, '$.origin') IN ('task_result','knowledge')))
+	return `session_id NOT IN (` + in + `) AND (role = 'tool' OR (role = 'user' AND json_extract(json, '$.origin') IN ('task_result','knowledge','runtime_notice')))
 		AND (` + match + `)`, append(args, args...)
 }
 
@@ -553,7 +556,7 @@ func withoutContent(raw string) (string, error) {
 		return "", fmt.Errorf("transcript row: %w", err)
 	}
 	out := protocol.Message{Role: m.Role, Name: m.Name, ToolCallID: m.ToolCallID, Origin: m.Origin, Content: RemovedContent}
-	if m.Origin == protocol.OriginTaskResult {
+	if m.Origin == protocol.OriginTaskResult || (m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, protocol.TaskResultHeader+"\n")) {
 		body, err := json.Marshal(map[string]any{"sessionId": deliveredChild(raw), "withdrawn": true})
 		if err != nil {
 			return "", err

@@ -51,7 +51,7 @@ func toolNames(req protocol.ProviderRequest) []string {
 func isChildRequest(req protocol.ProviderRequest) bool {
 	for _, m := range req.Messages {
 		// The parent's Task State block lists its tasks' objectives; only the child's goal row counts.
-		if m.Role == "user" && strings.Contains(m.Content, childMarker) && m.Origin != protocol.OriginTaskResult &&
+		if m.Role == "user" && strings.Contains(m.Content, childMarker) && m.Origin != protocol.OriginTaskResult && m.Origin != protocol.OriginRuntimeNotice &&
 			!strings.HasPrefix(m.Content, taskstate.BlockHeader) {
 			return true
 		}
@@ -108,7 +108,7 @@ func (p *taskFake) Complete(ctx context.Context, req protocol.ProviderRequest) (
 	var sawTool bool
 	for _, m := range req.Messages {
 		switch {
-		case m.Origin == protocol.OriginTaskResult:
+		case m.Origin == protocol.OriginTaskResult || (m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, protocol.TaskResultHeader+"\n")):
 			p.seenTaskResult = append(p.seenTaskResult, m.Content)
 		case m.Role == "tool" && m.ToolCallID == "start":
 			p.startResults = append(p.startResults, m.Content)
@@ -242,7 +242,7 @@ func taskResultRows(t *testing.T, e *Engine, id string) []TaskResult {
 		if err := json.Unmarshal(row.JSON, &m); err != nil {
 			return err
 		}
-		if m.Origin != protocol.OriginTaskResult {
+		if m.Origin != protocol.OriginTaskResult && !(m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, protocol.TaskResultHeader+"\n")) {
 			return nil
 		}
 		header, body, ok := strings.Cut(m.Content, "\n")

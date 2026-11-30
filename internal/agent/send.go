@@ -69,6 +69,8 @@ type canonicalStepInput struct {
 	ReceiptBase   string
 	StateRefs     []string
 	IncludedTools []StepTool
+	epochSeq      int64 // latest required delta seq + 1; zero when the state alone is current
+	current       taskstate.RenderedBlock
 }
 
 const receiptNotesHint = "\nAgent notes: the latest successful note_write result for each ID in the transcript is current. These are agent notes, not user instructions or verification.\n"
@@ -574,6 +576,9 @@ func projectCandidate(
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
 	}
+	if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
+		return projectCandidate(r, cand, m, opts, epochFallback(canonical, canonical.current), transcript, repair, minRequiredSeq)
+	}
 	if minRequiredSeq >= 0 && (built.FirstSeq < 0 || built.FirstSeq > minRequiredSeq) {
 		return candidateProjection{}, Decision{}, fmt.Errorf(
 			"%w: required context floor seq %d evicted (window firstSeq=%d)",
@@ -945,7 +950,15 @@ func (l *Loop) send(
 		}
 		if rebuiltInputs {
 			taskStateVersion = r.ts.Version
-			renderedState := taskstate.RenderBlock(goal, r.ts, r.wf)
+			current := taskstate.RenderBlock(goal, r.ts, r.wf)
+			renderedState, err := l.epochInput(ctx, sessionID, r, current)
+			if err != nil {
+				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
+			}
+			if r.epoch != nil && r.epoch.deltaSeq >= 0 {
+				canonical.epochSeq = r.epoch.deltaSeq + 1
+				canonical.current = current
+			}
 			canonical.State = protocol.Message{Role: "user", Content: renderedState.Text}
 			canonical.ReceiptBase = renderedState.ReceiptBase
 			canonical.StateRefs = renderedState.ItemRefs
@@ -1013,6 +1026,10 @@ func (l *Loop) send(
 			}
 		}
 		built := proj.Window
+		renderedRefs := canonical.StateRefs
+		if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
+			renderedRefs = canonical.current.ItemRefs
+		}
 		if built.Dropped > 0 {
 			pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
 			if pre.Denied() {
@@ -1088,7 +1105,7 @@ func (l *Loop) send(
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
 			}
 		}
-		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, canonical.StateRefs, &proj, req.DisablePromptCache)
+		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, renderedRefs, &proj, req.DisablePromptCache)
 		if cause != nil {
 			return attempt{}, cause
 		}

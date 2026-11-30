@@ -489,7 +489,7 @@ func builtinCapability(name string) string {
 		return "repo.read"
 	case "write_file", "replace_in_file", "apply_patch", "edit_lines", "edit_go":
 		return "repo.write"
-	case protocol.ToolBash, "job_status", "job_wait", "job_cancel", "job_list":
+	case protocol.ToolBash, "job_status", "job_output", "job_wait", "job_cancel", "job_list":
 		// The job tools act on the commands bash started in the background.
 		return "process.exec"
 	case "read_thread", "recall", "read_skill", "read_knowledge":
@@ -497,7 +497,7 @@ func builtinCapability(name string) string {
 	case "notebook_list", "notebook_read", "notebook_update", "wakeup_schedule", "wakeup_cancel",
 		"work_unit_list", "work_unit_create", "work_unit_update", "reference_suggest", "note_write", "note_remove":
 		return "agent.state"
-	case "spawn_subagent", "list_subagents", "wait_subagent", "start_task":
+	case "spawn_subagent", "list_subagents", "wait_subagent", "task_inspect", "start_task":
 		return "agent.delegation"
 	default:
 		return "repo.read"

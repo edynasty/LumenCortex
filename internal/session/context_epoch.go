@@ -1,0 +1,133 @@
+package session
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// ContextBaseline reuses the pinned Task State version, not a copy of its content.
+func (s *Store) ContextBaseline(ctx context.Context, owner RunOwner) (taskstate.State, error) {
+	var version int64
+	var raw []byte
+	err := s.db.QueryRowContext(ctx, `SELECT s.context_base_version,t.json FROM sessions s LEFT JOIN task_states t ON t.session_id=s.id AND t.version=s.context_base_version WHERE s.id=? AND s.current_run_id=? AND s.run_epoch=? AND s.status='running'`, owner.SessionID, owner.RunID, owner.Epoch).Scan(&version, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return taskstate.State{}, ErrRunSuperseded
+	}
+	if err != nil {
+		return taskstate.State{}, err
+	}
+	if version > 0 && len(raw) == 0 {
+		return taskstate.State{}, errors.New("missing ContextEpoch baseline")
+	}
+	return taskstate.Decode(version, raw)
+}
+
+// A recovery notice projects bounded inspection receipts and verified local spawn identities.
+// Never includes arguments, pre-state, output, error text, reasoning, or an inferred side effect.
+func recoveryNotice(ctx context.Context, conn *sql.Conn, id string) (protocol.Message, bool, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT d.execution_id, d.tool_name, coalesce((SELECT h.result FROM hub_commands h WHERE h.session_id=d.session_id AND h.verb='effect.inspect' AND h.result->>'$.executionId'=d.execution_id ORDER BY h.created_at DESC,h.command_id DESC LIMIT 1),'') FROM derived_origins d WHERE d.session_id=? AND d.kind='execution' AND d.outcome='outcome_unknown' ORDER BY d.id LIMIT 9`, id)
+	if err != nil {
+		return protocol.Message{}, false, err
+	}
+	defer rows.Close()
+	type item struct {
+		ExecutionID string `json:"executionId"`
+		Tool        string `json:"tool"`
+		InspectorID string `json:"inspectionId,omitempty"`
+		Observation string `json:"observation,omitempty"`
+		Decision    string `json:"decision,omitempty"`
+		ChildID     string `json:"childId,omitempty"`
+	}
+	var effects []item
+	var more bool
+	for rows.Next() {
+		var it item
+		var raw string
+		if err := rows.Scan(&it.ExecutionID, &it.Tool, &raw); err != nil {
+			return protocol.Message{}, false, err
+		}
+		if len(effects) == 8 {
+			more = true
+			break
+		}
+		if err := checkID("execution id", it.ExecutionID); err != nil {
+			return protocol.Message{}, false, err
+		}
+		if len(it.Tool) == 0 || len(it.Tool) > 128 || !validToolName(it.Tool) {
+			return protocol.Message{}, false, ErrInvalid
+		}
+		if raw != "" {
+			r, err := decodeReceipt(raw, verbInspect)
+			if err != nil {
+				return protocol.Message{}, false, err
+			}
+			if r.SessionID != id || r.ExecutionID != it.ExecutionID || r.Tool != it.Tool || checkID("inspection id", r.CommandID) != nil {
+				return protocol.Message{}, false, ErrInvalid
+			}
+			it.InspectorID, it.Observation, it.Decision = r.CommandID, r.Observation, r.Decision
+			if r.Observation == "child_created" {
+				if checkID("spawned child", r.ChildID) != nil {
+					return protocol.Message{}, false, ErrInvalid
+				}
+				it.ChildID = r.ChildID
+			}
+		}
+		effects = append(effects, it)
+	}
+	if err := rows.Err(); err != nil {
+		return protocol.Message{}, false, err
+	}
+	if len(effects) == 0 {
+		return protocol.Message{}, false, nil
+	}
+	// A top-level parent has no parent-scoped Inspector receipt of its own. Only
+	// the original dispatch's claim, matching relation and native launch contract
+	// can identify its child. A missing tool response alone proves nothing.
+	for i := range effects {
+		it := &effects[i]
+		if it.InspectorID != "" || (it.Tool != "spawn_subagent" && it.Tool != "start_task") {
+			continue
+		}
+		var observed ChildInspectionReceipt
+		if err := conn.QueryRowContext(ctx, `SELECT coalesce(current_run_id,''),run_epoch FROM sessions WHERE id=?`, id).Scan(&observed.RunID, &observed.RunEpoch); err != nil {
+			return protocol.Message{}, false, err
+		}
+		src, err := loadSource(ctx, conn, id, it.ExecutionID)
+		if err != nil {
+			return protocol.Message{}, false, err
+		}
+		if err := resolveSpawn(ctx, conn, id, src, &observed); err != nil {
+			return protocol.Message{}, false, err
+		}
+		it.ChildID, it.Observation, it.Decision = observed.ChildID, observed.Observation, observed.Decision
+	}
+	raw, err := json.Marshal(struct {
+		Effects []item `json:"unknownEffects"`
+		More    bool   `json:"more"`
+	}{effects, more})
+	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: "[runtime] Recovery evidence: these execution outcomes remain unknown. Inspection is not authorization to replay.\n" + string(raw)}, true, err
+}
+
+// ContextDelta is relative to the fixed baseline, never to another delta. A later notice
+// therefore needs no earlier notice to interpret it. Keep unchanged surrounding lines out of storage.
+func ContextDelta(base, current string, epoch int64) protocol.Message {
+	before, after := strings.Split(base, "\n"), strings.Split(current, "\n")
+	prefix := 0
+	for prefix < len(before) && prefix < len(after) && before[prefix] == after[prefix] {
+		prefix++
+	}
+	b, a := len(before), len(after)
+	for b > prefix && a > prefix && before[b-1] == after[a-1] {
+		b--
+		a--
+	}
+	text := fmt.Sprintf("[runtime] Task State update for run epoch %d. This replaces earlier updates in this run. In the original Task State block, after line %d replace %d lines with:\n%s", epoch, prefix, b-prefix, strings.Join(after[prefix:a], "\n"))
+	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: text}
+}

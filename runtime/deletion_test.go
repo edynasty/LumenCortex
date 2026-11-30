@@ -197,7 +197,7 @@ func TestDeletingASessionRemovesEveryCopyOfItsContent(t *testing.T) {
 	if !slices.Equal(p.Deleted, []string{f.child, f.grandchild}) || len(p.Dependents) != 0 {
 		t.Fatalf("preview deleted %v dependents %v", p.Deleted, p.Dependents)
 	}
-	if !slices.Contains(p.Readers, f.parent) || !slices.Contains(p.Readers, f.reader) || p.Copies != 3 || p.ParentCheckpoints != 3 ||
+	if !slices.Contains(p.Readers, f.parent) || !slices.Contains(p.Readers, f.reader) || p.Copies != 4 || p.ParentCheckpoints != 3 ||
 		p.Rows["agent_steps"] == 0 || p.Rows["artifacts"] != 1 || p.Rows["sessions"] != 2 || p.JournalRows < 3 {
 		t.Fatalf("preview %+v", p.DeletionPreview)
 	}
@@ -236,8 +236,14 @@ func TestDeletingASessionRemovesEveryCopyOfItsContent(t *testing.T) {
 	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id = ?`, f.reader); n != readerRows {
 		t.Fatalf("reader rows %d -> %d", readerRows, n)
 	}
-	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id = ? AND json_extract(json, '$.content') = ?`, f.parent, session.RemovedContent); n != 1 {
-		t.Fatalf("parent tool rows rewritten: %d, want the wait_subagent row", n)
+	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id = ? AND role='tool' AND json_extract(json, '$.content') = ?`, f.parent, session.RemovedContent); n != 1 {
+		t.Fatalf("parent wait_subagent rows rewritten: %d", n)
+	}
+	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id=? AND json->>'$.origin'='runtime_notice' AND json->>'$.content'=?`, f.parent, session.RemovedContent); n != 1 {
+		t.Fatalf("child's terminal notice was not erased: %d", n)
+	}
+	if n := countRows(t, f.engine, `SELECT count(*) FROM task_state_inbox WHERE session_id=? AND notification_id IS NOT NULL AND json->>'$.sourceId'=?`, f.parent, f.child); n != 0 {
+		t.Fatalf("child's pull result survived deletion: %d", n)
 	}
 	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id = ? AND json_extract(json, '$.origin') = 'task_result'
 		AND json_extract(json, '$.content') = ?`, f.parent, protocol.TaskResultHeader+"\n"+`{"sessionId":"`+f.child+`","withdrawn":true}`); n != 1 {

@@ -711,6 +711,9 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 	if err != nil {
 		return nil, err
 	}
+	if !child {
+		tools.BindTaskInspector(threadReader{engine: e, sessionID: sessionID}.inspectTask)
+	}
 	if _, err := e.bindWorkerMessages(ctx, sessionID, tools); err != nil {
 		return nil, err
 	}

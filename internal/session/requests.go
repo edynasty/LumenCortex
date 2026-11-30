@@ -295,7 +295,7 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		if fenced {
 			return commitThen{ErrFenced}
 		}
-		return nil
+		return ackNoticeRefs(ctx, conn, env)
 	})
 	if err != nil && !errors.Is(err, ErrFenced) {
 		return RequestEnvelope{}, err
