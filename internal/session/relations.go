@@ -170,35 +170,33 @@ func (s *Store) CountChildren(ctx context.Context, parentSessionID, kind string)
 	return count, err
 }
 
+// AppendCheckpoint allocates the session's next checkpoint seq, inserts the checkpoint and prunes the
+// retained window in one BEGIN IMMEDIATE transaction (writeTx). Taking the write lock first makes a
+// writer on another connection a wait bounded by the busy timeout: a deferred transaction would read
+// and then fail at once with SQLITE_BUSY when it upgrades while that writer holds the lock.
 func (s *Store) AppendCheckpoint(ctx context.Context, sessionID, reason string, payload any) (Checkpoint, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return Checkpoint{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Checkpoint{}, err
-	}
-	defer tx.Rollback()
-
 	var seq int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(seq), -1) + 1 FROM session_checkpoints WHERE session_id = ?`,
-		sessionID,
-	).Scan(&seq); err != nil {
-		return Checkpoint{}, err
-	}
-	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `
+	var now time.Time
+	if err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := conn.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(seq), -1) + 1 FROM session_checkpoints WHERE session_id = ?`,
+			sessionID,
+		).Scan(&seq); err != nil {
+			return err
+		}
+		now = time.Now().UTC()
+		if _, err := conn.ExecContext(ctx, `
 INSERT INTO session_checkpoints(session_id, seq, at, reason, json)
 VALUES(?, ?, ?, ?, ?)
 `, sessionID, seq, now.Format(time.RFC3339Nano), reason, string(raw)); err != nil {
-		return Checkpoint{}, err
-	}
-	if err := pruneCheckpoints(ctx, tx, sessionID); err != nil {
-		return Checkpoint{}, err
-	}
-	if err := tx.Commit(); err != nil {
+			return err
+		}
+		return pruneCheckpoints(ctx, conn, sessionID)
+	}); err != nil {
 		return Checkpoint{}, err
 	}
 	return Checkpoint{
