@@ -157,7 +157,12 @@ func (s *RunSupervisor) Start(
 		_ = lock.Release()
 		return SessionInfo{}, err
 	}
-	if opts, err = s.engine.admitCognitionRun(ctx, sessionID, opts); err != nil {
+	if opts.recovery != nil {
+		opts, err = s.engine.admitChildRecovery(ctx, sessionID, opts)
+	} else {
+		opts, err = s.engine.admitCognitionRun(ctx, sessionID, opts)
+	}
+	if err != nil {
 		_ = lock.Release()
 		return SessionInfo{}, err
 	}
@@ -260,6 +265,7 @@ func (s *RunSupervisor) Start(
 	// The Hub's retry verb reuses the options of a session's most recent run; the record is bounded and
 	// process-local (a restart reconciles the session, and a retry after it needs explicit options).
 	if tracked := s.engine.trackedRun(sessionID); tracked != nil && tracked.debug != nil {
+		opts.recovery = nil // A process-local Hub retry never inherits a Host recovery command.
 		s.rememberRun(sessionID, tracked.debug.Snapshot().RunID, opts)
 	}
 

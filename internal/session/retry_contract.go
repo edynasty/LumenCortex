@@ -213,6 +213,17 @@ func (s *Store) ChargeRecovery(ctx context.Context, owner RunOwner, requestID st
 		if contract.Used >= contract.Limit {
 			return ErrRecoveryLimit
 		}
+		// Every member pays the pinned top-level generation, including the root.
+		// One writer wins the last shared credit before any caller may dispatch.
+		shared, err := conn.ExecContext(ctx, `UPDATE retry_allowances SET used=used+1 WHERE (root_id,generation)=(SELECT root_id,generation FROM retry_members WHERE session_id=?) AND used<ceiling`, owner.SessionID)
+		if err != nil {
+			return err
+		}
+		if n, err := shared.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return ErrRecoveryLimit
+		}
 		res, err := conn.ExecContext(ctx, `UPDATE request_envelopes SET recovery_charged = 1, updated_at = ?
 			WHERE request_id = ? AND session_id = ? AND run_id = ? AND purpose = 'main' AND state = 'admitted' AND recovery_charged = 0`,
 			now(), requestID, owner.SessionID, owner.RunID)
@@ -339,7 +350,47 @@ func nextRetryContract(ctx context.Context, conn *sql.Conn, current Session, adm
 	if len(next.NotBefore) == 0 {
 		next.NotBefore = nil
 	}
+	if err := bindSharedAllowance(ctx, conn, current, topLevel, freshTurn, &next); err != nil {
+		return RetryContract{}, err
+	}
 	return next, nil
+}
+
+func bindSharedAllowance(ctx context.Context, conn *sql.Conn, current Session, root, fresh bool, next *RetryContract) error {
+	var generation int64
+	var ceiling, used int
+	err := conn.QueryRowContext(ctx, `SELECT a.generation,a.ceiling,a.used FROM retry_members m JOIN retry_allowances a USING(root_id,generation) WHERE m.session_id=?`, current.ID).Scan(&generation, &ceiling, &used)
+	missing := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !missing {
+		return err
+	}
+	if !root {
+		// No parent contract at reservation (legacy or host-created parent): no
+		// independent child allowance. The ordinary first request remains valid.
+		if missing {
+			next.Limit = 0
+		}
+		return nil
+	}
+	if !fresh && !missing {
+		_, err = conn.ExecContext(ctx, `UPDATE retry_allowances SET ceiling=min(ceiling,?) WHERE root_id=? AND generation=?`, next.Limit, current.ID, generation)
+		next.Used = used
+		next.Limit = min(next.Limit, ceiling)
+		return err
+	}
+	_, err = conn.ExecContext(ctx, `INSERT INTO retry_allowances(root_id,generation,ceiling,used) VALUES(?,?,?,?)`, current.ID, current.RunEpoch+1, next.Limit, next.Used)
+	if err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(ctx, `INSERT INTO retry_members(session_id,root_id,generation) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation`, current.ID, current.ID, current.RunEpoch+1)
+	if err != nil {
+		return err
+	}
+	if !fresh {
+		return nil
+	}
+	_, err = conn.ExecContext(ctx, `DELETE FROM retry_allowances WHERE root_id=? AND NOT EXISTS(SELECT 1 FROM retry_members m WHERE m.root_id=retry_allowances.root_id AND m.generation=retry_allowances.generation)`, current.ID)
+	return err
 }
 
 // applyRetryFor applies a host observation of the main request requestID to the contract of the request's owner, in the

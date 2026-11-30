@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 26 adds request prefix evidence without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 26 {
+	// Format 27 binds recovery and shared retry allowances without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 27 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

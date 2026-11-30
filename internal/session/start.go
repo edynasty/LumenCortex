@@ -50,6 +50,8 @@ type RunStart struct {
 	// RetryLimit, when non-nil, sets the session's recovery contract (migration 0020). A nil value leaves the stored
 	// contract as it is. A zero value disables recovery for the Start's runs.
 	RetryLimit *int
+	// Recovery is set only by the explicit Host child action, never by ordinary Start.
+	Recovery *ChildRecoveryCommand
 }
 
 // BeginRun is the Start transaction. The caller holds the session's run lock and
@@ -129,6 +131,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, err
 		}
 	}
+	if err := commitChildAdmission(ctx, conn, admission, start); err != nil {
+		return Session{}, nil, err
+	}
 	runAt := time.Now().UTC().Format(time.RFC3339Nano)
 	if start.RunID != "" {
 		var cpSeq int64
@@ -179,6 +184,10 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	}
 	if start.Input != nil {
 		rows = append(rows, *start.Input)
+	} else if start.Recovery != nil && start.Recovery.Action == ChildResume {
+		// Even when the predecessor left only a user row, make this a new Host
+		// request, not a resend of the predecessor's unanswered envelope.
+		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: "Host authorized a new Run to continue this task. Prior unanswered requests may have reached the provider. Do not repeat earlier tool effects; use the recorded results and verify current state."})
 	} else if newestRole.Valid && newestRole.String != "user" {
 		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: protocol.ResumeContent})
 	}

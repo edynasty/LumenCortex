@@ -29,6 +29,7 @@ type AgentOptions struct {
 	Cognition       CognitionMode `json:"cognition,omitempty"`
 	admission       *session.RunAdmission
 	parentAdmission *session.RunAdmission
+	recovery        *session.ChildRecoveryCommand
 	// Input is a user message appended to the session's transcript under the run
 	// lock, after Reconcile. It is the only way a host adds to an existing
 	// transcript.
@@ -289,6 +290,13 @@ type preparedRun struct {
 func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 	ctx = withCognitionRun(ctx, r.admission.Enabled)
 	result, err := r.loop.Run(ctx, r.sessionID, r.loopOpts)
+	if r.parentSessionID != "" {
+		s := result.Spend
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		spendErr := r.engine.store.RecordChildSpend(persistCtx, r.loopOpts.RecoveryOwner, session.ChildSpend{Requests: s.ModelRequests, Tools: s.ToolCalls, Tokens: s.KnownTokens + s.EstimatedTokens, Cost: s.KnownCostUSD + s.EstimatedCostUSD, Unpriced: s.UnknownCostRequests})
+		cancel()
+		err = errors.Join(err, spendErr)
+	}
 	// Terminal observers also run after cancellation, under a separate bounded context.
 	observeEnd := func(event LifecycleEvent) {
 		hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -828,6 +836,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// State to the running transition. The earlier body-free admission alone is
 	// never a started/source Run.
 	start := session.RunStart{RunID: runID, Admission: opts.admission, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
+	start.Recovery = opts.recovery
 	retryLimit := loopOpts.Recovery.MaxRetries
 	start.RetryLimit = &retryLimit
 	// The working notebooks of the session (ADR-0020) become one short index row in this Start: their

@@ -40,12 +40,13 @@ var ErrSessionStarted = errors.New("session has already started; refusing initia
 // checks or call a provider. BeginRun binds it to the execution start. A failed
 // preparation leaves only this record, never a started/source Run.
 type RunAdmission struct {
-	SessionID string        `json:"sessionId"`
-	RunID     string        `json:"runId"`
-	Requested CognitionMode `json:"requested"`
-	Enabled   bool          `json:"enabled"`
-	ParentID  string        `json:"parentId,omitempty"`
-	ParentRun string        `json:"parentRun,omitempty"`
+	SessionID       string        `json:"sessionId"`
+	RunID           string        `json:"runId"`
+	Requested       CognitionMode `json:"requested"`
+	Enabled         bool          `json:"enabled"`
+	ParentID        string        `json:"parentId,omitempty"`
+	ParentRun       string        `json:"parentRun,omitempty"`
+	RecoveryCommand string        `json:"recoveryCommand,omitempty"`
 }
 
 // AdmitRun creates the Run and fixes its posture in the same BEGIN IMMEDIATE
@@ -71,21 +72,25 @@ func (s *Store) AdmitLaunch(ctx context.Context, id, runID string, mode Cognitio
 		if err := bindPosture(ctx, conn, &a, parent, launchParent); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(a)
-		if err != nil {
-			return err
-		}
-		_, err = conn.ExecContext(ctx, `INSERT INTO session_checkpoints(session_id,seq,at,reason,json)
-			VALUES(?,(SELECT COALESCE(MAX(seq),-1)+1 FROM session_checkpoints WHERE session_id=?),?,'agent.admission',?)`, id, id, now(), string(raw))
-		if err != nil {
-			return err
-		}
-		return pruneCheckpoints(ctx, conn, id)
+		return recordRunAdmission(ctx, conn, a)
 	})
 	if err != nil {
 		return RunAdmission{}, err
 	}
 	return a, nil
+}
+
+func recordRunAdmission(ctx context.Context, conn *sql.Conn, a RunAdmission) error {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(ctx, `INSERT INTO session_checkpoints(session_id,seq,at,reason,json)
+		VALUES(?,(SELECT COALESCE(MAX(seq),-1)+1 FROM session_checkpoints WHERE session_id=?),?,'agent.admission',?)`, a.SessionID, a.SessionID, now(), string(raw))
+	if err != nil {
+		return err
+	}
+	return pruneCheckpoints(ctx, conn, a.SessionID)
 }
 
 func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *RunAdmission, launchParent string) error {
