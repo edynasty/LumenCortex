@@ -48,12 +48,14 @@ func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, out
 	m.mu.Lock()
 	m.active[job.ID] = rj
 	closed := m.closed
-	rj.timeout = time.AfterFunc(time.Until(p.StartedAt.Add(job.Timeout)), func() { m.terminate(rj, stopReason{kind: stopTimed, message: timedOutMessage(job.Timeout)}) })
+	if job.Timeout > 0 {
+		rj.timeout = time.AfterFunc(time.Until(p.StartedAt.Add(job.Timeout)), func() { m.terminate(rj, stopReason{kind: stopTimed, message: timedOutMessage(job.Timeout)}) })
+	}
 	m.wg.Add(1) // Close joins admissions before it waits for promoted monitors.
 	m.mu.Unlock()
 	if closed {
 		m.terminate(rj, stopReason{kind: stopClosed, message: "engine closed"})
-	} else if !time.Now().Before(p.StartedAt.Add(job.Timeout)) {
+	} else if job.Timeout > 0 && !time.Now().Before(p.StartedAt.Add(job.Timeout)) {
 		m.terminate(rj, stopReason{kind: stopTimed, message: timedOutMessage(job.Timeout)})
 	} else if ctx.Err() != nil {
 		m.terminate(rj, stopReason{kind: stopCancel, message: "foreground cancelled during promotion"})

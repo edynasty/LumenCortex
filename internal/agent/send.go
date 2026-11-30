@@ -1119,7 +1119,7 @@ func (l *Loop) send(
 			"projectionMode": string(proj.Mode), "projectionReason": proj.Reason,
 		})
 		if err := ctx.Err(); err != nil {
-			l.settle(sessionID, requestID, reasonCancelled)
+			l.settleFailed(sessionID, requestID, reasonCancelled)
 			cause := exitFor(protocol.ClassCancelled, err)
 			return attempt{}, &cause
 		}

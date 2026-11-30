@@ -471,20 +471,50 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 }
 
 // waitStopped waits until the job is terminal or deadline passes. A deadline that passes first is an error
-// wrapping context.DeadlineExceeded: the owner did not act on the request in time.
+// wrapping context.DeadlineExceeded: the owner did not act on the request in time. When the shared deadline
+// has already passed on a live context, one bounded non-blocking durable check still observes an already-ended
+// job or reconciles a confirmed dead foreign owner without passing timeout <= 0 into wait.
 func (m *Manager) waitStopped(ctx context.Context, id string, deadline time.Time) (Job, error) {
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return Job{}, fmt.Errorf("job %s has not stopped: %w", id, context.DeadlineExceeded)
+	if err := ctx.Err(); err != nil {
+		return Job{}, err
 	}
-	job, ended, err := m.wait(ctx, []string{id}, remaining, true)
+	if remaining := time.Until(deadline); remaining > 0 {
+		job, ended, err := m.wait(ctx, []string{id}, remaining, true)
+		if err != nil {
+			return Job{}, err
+		}
+		if ended {
+			return job, m.waitLocalCleanup(ctx, job, deadline)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Job{}, err
+	}
+	job, err := m.readOrReconcileJob(ctx, id, true)
 	if err != nil {
 		return Job{}, err
 	}
-	if !ended {
+	if !session.JobTerminal(job.State) {
 		return Job{}, fmt.Errorf("job %s has not stopped: %w", id, context.DeadlineExceeded)
 	}
 	return job, m.waitLocalCleanup(ctx, job, deadline)
+}
+
+func (m *Manager) readOrReconcileJob(ctx context.Context, id string, reconcile bool) (Job, error) {
+	job, err := m.store.GetJob(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	if reconcile && job.State == session.JobRunning && job.RunnerID != "" && job.RunnerID != m.runnerID && job.RunnerPID > 0 && !processAlive(job.RunnerPID) {
+		if _, err := m.settleDeadJob(ctx, job, m.now()); err != nil {
+			return Job{}, err
+		}
+		job, err = m.store.GetJob(ctx, id)
+		if err != nil {
+			return Job{}, err
+		}
+	}
+	return job, nil
 }
 
 // A legacy peer can write a terminal state while our process is still alive.
@@ -493,18 +523,36 @@ func (m *Manager) waitLocalCleanup(ctx context.Context, job Job, deadline time.T
 	m.mu.Lock()
 	rj := m.active[job.ID]
 	m.mu.Unlock()
-	if rj != nil {
-		t := time.NewTimer(time.Until(deadline))
-		defer t.Stop()
+	if rj == nil {
+		return nil
+	}
+	select {
+	case <-rj.settled:
+		return nil
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return fmt.Errorf("job %s still cleaning up: %w", job.ID, context.DeadlineExceeded)
+	}
+	t := time.NewTimer(remaining)
+	defer t.Stop()
+	select {
+	case <-rj.settled:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
 		select {
 		case <-rj.settled:
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-			return fmt.Errorf("job %s still cleaning up: %w", job.ID, context.DeadlineExceeded)
+			return nil
+		default:
 		}
+		return fmt.Errorf("job %s still cleaning up: %w", job.ID, context.DeadlineExceeded)
 	}
-	return nil
 }
 
 // CancelRun cancels every queued and running job of a run, with reason recorded on the cancelled jobs,
@@ -639,18 +687,9 @@ func (m *Manager) wait(ctx context.Context, ids []string, timeout time.Duration,
 	defer ticker.Stop()
 	for {
 		for _, id := range ids {
-			job, err := m.store.GetJob(ctx, id)
+			job, err := m.readOrReconcileJob(ctx, id, reconcile)
 			if err != nil {
 				return Job{}, false, err
-			}
-			if reconcile && job.State == session.JobRunning && job.RunnerID != "" && job.RunnerID != m.runnerID && job.RunnerPID > 0 && !processAlive(job.RunnerPID) {
-				if _, err := m.settleDeadJob(ctx, job, m.now()); err != nil {
-					return Job{}, false, err
-				}
-				job, err = m.store.GetJob(ctx, id)
-				if err != nil {
-					return Job{}, false, err
-				}
 			}
 			if session.JobTerminal(job.State) {
 				return job, true, nil
@@ -1304,23 +1343,35 @@ func newJobID() (string, error) {
 	return "job_" + hex.EncodeToString(buf), nil
 }
 
+var waitRevokedTimeout = 10 * time.Second
+
 // WaitRevoked waits until each job a session revocation asked to stop has ended, under one shared bound. The
-// requests are already durable. It reads what the owners record, and reconciles an owner that is confirmed dead
-// to outcome_unknown. A job that ended first, on its own, is terminal and not reported as cancelled. Nothing is
-// started, signalled from a stored pid, or retried.
+// requests are already durable. Each job is checked concurrently so one unresponsive owner cannot block
+// settling a confirmed dead owner or observing a sibling that already ended. It reads what the owners record,
+// and reconciles an owner that is confirmed dead to outcome_unknown. A job that ended first, on its own, is
+// terminal and not reported as cancelled. Nothing is started, signalled from a stored pid, or retried.
 func (m *Manager) WaitRevoked(ctx context.Context, ids []string) error {
-	deadline := time.Now().Add(10 * time.Second)
-	var errs []error
-	for _, id := range ids {
-		row, err := m.waitStopped(ctx, id, deadline)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("job %s: %w", id, err))
-			continue
-		}
-		if unconfirmedStop(row) {
-			errs = append(errs, fmt.Errorf("job %s %s: %s", id, row.State, row.Error))
-		}
+	if len(ids) == 0 {
+		return nil
 	}
+	deadline := time.Now().Add(waitRevokedTimeout)
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			row, err := m.waitStopped(ctx, id, deadline)
+			if err != nil {
+				errs[i] = fmt.Errorf("job %s: %w", id, err)
+				return
+			}
+			if unconfirmedStop(row) {
+				errs[i] = fmt.Errorf("job %s %s: %s", id, row.State, row.Error)
+			}
+		}(i, id)
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 

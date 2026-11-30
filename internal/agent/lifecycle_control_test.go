@@ -124,7 +124,9 @@ func TestCancellationAfterAdmissionSendsNoRequest(t *testing.T) {
 	if err == nil || r.Status != StatusInterrupted || len(p.seen) != 0 || r.Usage.Requests != 0 {
 		t.Fatalf("cancel result=%+v requests=%d err=%v", r, len(p.seen), err)
 	}
-	if got := states(store.envelopes()); fmt.Sprint(got) != "[unknown:cancelled]" {
+	// Client.Complete was certainly never called (len(p.seen) == 0), so ADR-0018 settles the
+	// envelope to failed (never unknown), allowing any stamped runtime-notice ACK to unbind.
+	if got := states(store.envelopes()); fmt.Sprint(got) != "[failed:cancelled]" {
 		t.Fatalf("envelope=%v", got)
 	}
 }
