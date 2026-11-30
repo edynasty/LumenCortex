@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -32,7 +31,7 @@ type managedRun struct {
 	cancelRequested bool
 	parentID        string
 	ownerRun        *managedRun
-	releaseAgent    func()
+	capacity        runCapacity
 	// hostCancelled marks a run the host cancelled (Cancel), as opposed to one its supervisor or Engine
 	// shut down: it ends cancelled, so its pause clears even when the Engine closes meanwhile. Guarded by mu.
 	hostCancelled bool
@@ -96,7 +95,7 @@ func NewRunSupervisor(engine *Engine) (*RunSupervisor, error) {
 
 // Start begins an agent run and returns once its goroutine has started.
 //
-//	take run lock → admit posture → Reconcile → validate → execution Start → loop
+//	take run lock → reserve capacity → admit posture → Reconcile → validate → execution Start → loop
 //
 // When another Engine (in this process or another) holds the session's run lock,
 // including this supervisor's own active run, Start returns ErrRunHeld and writes
@@ -107,6 +106,12 @@ func (s *RunSupervisor) Start(
 	sessionID string,
 	opts AgentOptions,
 ) (info SessionInfo, err error) {
+	var capacity runCapacity
+	defer capacity.release()
+	return s.startWithCapacity(ctx, sessionID, opts, &capacity)
+}
+
+func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity) (info SessionInfo, err error) {
 	callerCtx := ctx
 	if err := callerCtx.Err(); err != nil {
 		return SessionInfo{}, err
@@ -152,11 +157,15 @@ func (s *RunSupervisor) Start(
 	ctx, done := s.engine.trackRun(ctx, sessionID)
 	defer func() {
 		if !handedOff {
+			_ = lock.Release()
 			done()
 		}
 	}()
 	if err := ctx.Err(); err != nil {
-		_ = lock.Release()
+		return SessionInfo{}, err
+	}
+	relation, err := s.engine.reserveRunCapacity(ctx, sessionID, capacity)
+	if err != nil {
 		return SessionInfo{}, err
 	}
 	if opts.recovery != nil {
@@ -165,11 +174,9 @@ func (s *RunSupervisor) Start(
 		opts, err = s.engine.admitCognitionRun(ctx, sessionID, opts)
 	}
 	if err != nil {
-		_ = lock.Release()
 		return SessionInfo{}, err
 	}
-	if opts, err = s.engine.constrainChild(ctx, sessionID, opts); err != nil {
-		_ = lock.Release()
+	if opts, err = s.engine.constrainChild(ctx, relation, opts); err != nil {
 		return SessionInfo{}, err
 	}
 	// The worktree lease (ADR-0005 §2) is held from here until the run has left the
@@ -179,22 +186,11 @@ func (s *RunSupervisor) Start(
 	exclusive := opts.recovery != nil && opts.recovery.Action == ChildResume && opts.Policy == toolset.PolicyWorkspace
 	_, lease, err := s.engine.leaseWorkspaceMode(ctx, sessionID, exclusive)
 	if err != nil {
-		_ = lock.Release()
-		return SessionInfo{}, err
-	}
-	// The limits are read at every Start, so a saved change applies to the next run. A lower limit
-	// never stops a running agent; a Start beyond it is refused at once, never queued (ADR-0008).
-	releaseAgent, err := s.acquireAgent()
-	if err != nil {
-		_ = lease.Release()
-		_ = lock.Release()
 		return SessionInfo{}, err
 	}
 	defer func() {
 		if !handedOff {
-			releaseAgent()
 			_ = lease.Release()
-			_ = lock.Release()
 		}
 	}()
 
@@ -203,7 +199,6 @@ func (s *RunSupervisor) Start(
 		stop:         stop,
 		done:         make(chan struct{}),
 		startedAt:    time.Now().UTC(),
-		releaseAgent: releaseAgent,
 		parentID:     opts.parentSessionID,
 		ownerRun:     opts.ownerRun,
 	}
@@ -266,6 +261,8 @@ func (s *RunSupervisor) Start(
 	// fallible may sit between here and the goroutine that owns the run, so the
 	// returned info comes from the transaction itself.
 	info = prepared.info
+	run.capacity = *capacity
+	*capacity = runCapacity{}
 	handedOff = true
 	if detach != nil {
 		detach()
@@ -289,6 +286,7 @@ func (s *RunSupervisor) Start(
 		// the supervisor, so a host that sees the run stopped can Start again.
 		defer func() {
 			_ = lease.Release()
+			run.capacity.release()
 			_ = lock.Release()
 			// A finished or cancelled worker leaves no Task Lease behind: its units are ready for the next
 			// worker without waiting for the expiry. A run stopped for handoff keeps them only after cleanup
@@ -317,7 +315,6 @@ func (s *RunSupervisor) Start(
 			if testHookAfterRunLeaves != nil {
 				testHookAfterRunLeaves()
 			}
-			run.releaseAgent()
 			cancel()
 			if testHookBeforeRunStopped != nil {
 				testHookBeforeRunStopped()
@@ -348,31 +345,6 @@ func (s *RunSupervisor) Start(
 	}()
 
 	return info, nil
-}
-
-func (s *RunSupervisor) acquireAgent() (func(), error) {
-	if _, err := s.engine.concurrency(); err != nil {
-		return nil, err
-	}
-	return s.engine.resources.AcquireAgent()
-}
-
-// checkChildLimit refuses another child of parentID once its running children, of both kinds,
-// reach concurrency.maxChildrenPerParent.
-func (s *RunSupervisor) checkChildLimit(ctx context.Context, parentID string) error {
-	limits, err := s.engine.concurrency()
-	if err != nil {
-		return err
-	}
-	active, err := s.activeChildren(ctx, parentID)
-	if err != nil {
-		return err
-	}
-	if active >= limits.MaxChildrenPerParent {
-		return fmt.Errorf("%w (%d running, limit %d): let a running child finish (wait_subagent waits for a read-only one), then retry",
-			ErrSubagentLimitExceeded, active, limits.MaxChildrenPerParent)
-	}
-	return nil
 }
 
 // stopChildren settles owned child runs before publishing the parent's stopped state.

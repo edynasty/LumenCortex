@@ -50,9 +50,6 @@ func (c *subagentController) Resume(ctx context.Context, childID string, epoch i
 		return nil, session.ErrRunSuperseded
 	}
 	cmd := session.NewParentResumeCommand(c.parentID, childID, row.CurrentRunID, epoch, d.Ref)
-	if err := s.checkChildLimit(ctx, c.parentID); err != nil {
-		return nil, err
-	}
 	opts := inheritChildExecution(recoveryOptions(launch), parent)
 	opts.ownerRun = parent.ownerRun
 	opts.recovery = &cmd

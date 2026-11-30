@@ -86,7 +86,7 @@ func TestTaskNoticeTerminalRollbackReopenAndLostACK(t *testing.T) {
 			t.Fatal(err)
 		}
 		owner := RunOwner{SessionID: "parent", RunID: rid, Epoch: r.RunEpoch}
-		out, err := peer.AppendTaskNotices(ctx, owner)
+		out, basis, err := peer.AppendTaskNotices(ctx, owner)
 		want := 1
 		if i == 1 {
 			want = 3
@@ -96,12 +96,14 @@ func TestTaskNoticeTerminalRollbackReopenAndLostACK(t *testing.T) {
 		if err != nil || len(out) != want {
 			t.Fatalf("run %d: %+v %v (want %d)", i, out, err, want)
 		}
-		if repeat, err := s.AppendTaskNotices(ctx, owner); err != nil || len(repeat) != 0 {
+		if repeat, _, err := s.AppendTaskNotices(ctx, owner); err != nil || len(repeat) != 0 {
 			t.Fatalf("duplicate %+v %v", repeat, err)
 		}
 		if i == 1 {
 			seq := out[0].Seq
 			adm := RequestAdmission{RequestID: "req", Purpose: PurposeMain, RunID: rid, SessionID: "parent", FirstSeq: &seq, LastSeq: &seq, Refs: []string{"origin:runtime_notice", "notice:id:" + marks[0].NotificationID}}
+			basis.Visible = []ProjectedNotice{{Seq: seq, Content: out[0].Message.Content, ID: marks[0].NotificationID}}
+			adm.Notices = basis
 			exec(`CREATE TRIGGER fi BEFORE UPDATE ON task_state_inbox WHEN NEW.json->>'$.ackRequestId' IS NOT NULL BEGIN SELECT RAISE(ABORT,'ack-fi'); END`)
 			if _, err := s.AdmitRequest(ctx, adm); err == nil || !strings.Contains(err.Error(), "ack-fi") {
 				t.Fatalf("ack injection %v", err)

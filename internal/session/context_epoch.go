@@ -29,9 +29,36 @@ func (s *Store) ContextBaseline(ctx context.Context, owner RunOwner) (taskstate.
 	return taskstate.Decode(version, raw)
 }
 
-// A recovery notice projects bounded inspection receipts and verified local spawn identities.
+type removedRecoveryTools struct {
+	Names   []string `json:"removedTools,omitempty"`
+	Omitted int      `json:"omittedTools,omitempty"`
+}
+
+// DescribeRecoveryTools projects the original catalog minus this Run's tool
+// grant in contract order. Keep names only; malformed legacy identifiers and
+// overflow contribute to the omitted count, never to the transcript body.
+func (start *RunStart) DescribeRecoveryTools(reserved []string, offered []protocol.ToolSpec) {
+	available := make(map[string]struct{}, len(offered))
+	for _, tool := range offered {
+		available[tool.Name] = struct{}{}
+	}
+	var removed removedRecoveryTools
+	for _, name := range reserved {
+		if _, ok := available[name]; ok {
+			continue
+		}
+		if len(removed.Names) == 16 || name == "" || len(name) > 128 || !validToolName(name) {
+			removed.Omitted++
+			continue
+		}
+		removed.Names = append(removed.Names, name)
+	}
+	start.removedTools = removed
+}
+
+// A recovery notice projects bounded tool removals, inspection receipts and verified local spawn identities.
 // Never includes arguments, pre-state, output, error text, reasoning, or an inferred side effect.
-func recoveryNotice(ctx context.Context, conn *sql.Conn, id string) (protocol.Message, bool, error) {
+func recoveryNotice(ctx context.Context, conn *sql.Conn, id string, removed removedRecoveryTools) (protocol.Message, bool, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT d.execution_id, d.tool_name, coalesce((SELECT h.result FROM hub_commands h WHERE h.session_id=d.session_id AND h.verb='effect.inspect' AND h.result->>'$.executionId'=d.execution_id ORDER BY h.created_at DESC,h.command_id DESC LIMIT 1),'') FROM derived_origins d WHERE d.session_id=? AND d.kind='execution' AND d.outcome='outcome_unknown' ORDER BY d.id LIMIT 9`, id)
 	if err != nil {
 		return protocol.Message{}, false, err
@@ -84,7 +111,8 @@ func recoveryNotice(ctx context.Context, conn *sql.Conn, id string) (protocol.Me
 	if err := rows.Err(); err != nil {
 		return protocol.Message{}, false, err
 	}
-	if len(effects) == 0 {
+	hasRemovals := len(removed.Names) != 0 || removed.Omitted != 0
+	if len(effects) == 0 && !hasRemovals {
 		return protocol.Message{}, false, nil
 	}
 	// A top-level parent has no parent-scoped Inspector receipt of its own. Only
@@ -111,8 +139,13 @@ func recoveryNotice(ctx context.Context, conn *sql.Conn, id string) (protocol.Me
 	raw, err := json.Marshal(struct {
 		Effects []item `json:"unknownEffects"`
 		More    bool   `json:"more"`
-	}{effects, more})
-	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: "[runtime] Recovery evidence: these execution outcomes remain unknown. Inspection is not authorization to replay.\n" + string(raw)}, true, err
+		removedRecoveryTools
+	}{effects, more, removed})
+	header := "[runtime] Recovery evidence: these execution outcomes remain unknown. Inspection is not authorization to replay.\n"
+	if hasRemovals {
+		header = "[runtime] Recovery evidence: removed tools are unavailable in this run. Any listed execution outcomes remain unknown. This notice is not authorization to act or replay.\n"
+	}
+	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: header + string(raw)}, true, err
 }
 
 // ContextDelta is relative to the fixed baseline, never to another delta. A later notice

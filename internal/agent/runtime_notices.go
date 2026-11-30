@@ -4,22 +4,26 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
+	"strings"
+
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
-	"slices"
-	"strings"
 )
 
 type runtimeNoticeStore interface {
-	AppendTaskNotices(context.Context, string) ([]session.RuntimeRow, error)
+	AppendTaskNotices(context.Context, string) ([]session.RuntimeRow, session.NoticeBasis, error)
 }
 
-func runtimeNoticeRefs(refs []string, built window.Result) []string {
-	for _, m := range built.Messages {
+func runtimeNoticeRefs(refs []string, built window.Result, basis *session.NoticeBasis) []string {
+	for i, m := range built.Messages {
 		if m.Role != "user" || m.Origin != protocol.OriginRuntimeNotice || m.Content == window.WithheldContent {
 			continue
 		}
+		// Window.Build selects a contiguous transcript suffix after the system and state.
+		seq := built.LastSeq - int64(len(built.Messages)-1-i)
+		basis.Visible = append(basis.Visible, session.ProjectedNotice{Seq: seq, Content: m.Content})
 		if !slices.Contains(refs, "origin:runtime_notice") {
 			refs = append(refs, "origin:runtime_notice")
 		}
@@ -36,6 +40,7 @@ func runtimeNoticeRefs(refs []string, built window.Result) []string {
 		if _, err := hex.DecodeString(notice.ID); err != nil {
 			continue
 		}
+		basis.Visible[len(basis.Visible)-1].ID = notice.ID
 		ref := "notice:id:" + notice.ID
 		if !slices.Contains(refs, ref) {
 			refs = append(refs, ref)

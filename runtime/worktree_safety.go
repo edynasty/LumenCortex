@@ -790,6 +790,7 @@ func (e *Engine) acquireDeleted(ctx context.Context, ids []string) ([]*runlock.L
 func (e *Engine) removeRunLocks(ids []string) {
 	for _, id := range ids {
 		_ = runlock.Remove(e.runDir(), id)
+		e.store.RemoveChildSlots(id)
 	}
 }
 

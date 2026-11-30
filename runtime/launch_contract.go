@@ -168,6 +168,19 @@ func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
 	return config.Digest(raw), nil
 }
 
+// A new reservation or successor must qualify for its launch kind. Only a
+// Resume of the original execution child can keep that identity at a newly
+// read-only ceiling. spawnAgents comes from the same config snapshot and
+// contains only read-only agents still eligible for delegation.
+func (p *modelPlan) permitsChildPolicy(c *session.ChildLaunchContract, cmd *session.ChildRecoveryCommand) bool {
+	if p.childEligible && p.grant.Policy == c.Policy {
+		return true
+	}
+	return cmd != nil && cmd.Action == ChildResume && cmd.ChildID == c.ChildID &&
+		c.Kind == RelationExecution && c.Policy == config.PolicyWorkspace && p.grant.Policy == config.PolicyReadOnly &&
+		p.agentID == c.Agent && slices.ContainsFunc(p.spawnAgents, func(a config.AgentInfo) bool { return a.ID == c.Agent })
+}
+
 // verifyFirstLaunch refuses a native child whose recorded basis no longer matches the plan and binding a Run would use.
 // A native child without a verifiable basis never starts. It narrows the options the Run uses; it never widens them.
 func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *config.Config, plan *modelPlan, opts *AgentOptions) error {
@@ -187,7 +200,7 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 		return nil
 	}
 	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrChildLaunchContract, why) }
-	if !plan.childEligible || c.RouteDigest == "" {
+	if !plan.permitsChildPolicy(c, opts.recovery) || c.RouteDigest == "" {
 		return refuse("unverified child model route or delegation grant")
 	}
 	if c.ChildEffort == nil {
@@ -221,8 +234,8 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 	if opts.sharedEvalSession != "" && (config.Digest([]byte(opts.sharedEvalSession)) != c.EvalKernelDigest || int64(opts.sharedEvalLease) > c.EvalLeaseNanos) {
 		return refuse("the shared eval grant changed since reservation")
 	}
-	if c.Agent != plan.agentID || config.ModelRef(c.Model) != routePlan.session || c.Policy != plan.grant.Policy {
-		return refuse("the agent, model or policy changed since reservation")
+	if c.Agent != plan.agentID || config.ModelRef(c.Model) != routePlan.session {
+		return refuse("the agent or model changed since reservation")
 	}
 	role, err := json.Marshal([2]string{opts.SystemPrompt, plan.instructions})
 	if err != nil {
@@ -264,14 +277,20 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 		ceiling = intersectProposalBudget(ceiling, *opts.proposalBudgetCeiling)
 	}
 	opts.proposalBudgetCeiling = &ceiling
-	allow := protocol.CanonicalToolNames(opts.ToolAllowlist)
-	bounded := make([]string, 0, len(c.Tools))
-	for _, name := range c.Tools {
-		if allow == nil || slices.Contains(allow, name) {
-			bounded = append(bounded, name)
-		}
+	if opts.recovery != nil && opts.recovery.Action == ChildResume {
+		opts.resumeToolCeiling = c.Tools
 	}
-	opts.ToolAllowlist = bounded
+	allow := protocol.CanonicalToolNames(opts.ToolAllowlist)
+	opts.ToolAllowlist = c.Tools
+	if allow != nil {
+		bounded := make([]string, 0, min(len(c.Tools), len(allow)))
+		for _, name := range c.Tools {
+			if slices.Contains(allow, name) {
+				bounded = append(bounded, name)
+			}
+		}
+		opts.ToolAllowlist = bounded
+	}
 	opts.ToolDenylist = sortedUnion(c.Deny, protocol.CanonicalToolNames(opts.ToolDenylist))
 	narrow := func(current, limit int) int {
 		if limit > 0 && (current <= 0 || limit < current) {

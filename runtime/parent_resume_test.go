@@ -112,6 +112,7 @@ func TestParentResumeToolOwnsChildUntilParentEnds(t *testing.T) {
 	if !hasTool(original, "read_file") || hasTool(resumed, "read_file") || hasTool(resumed, "resume_subagent") || hasTool(resumed, "spawn_subagent") || hasTool(resumed, "start_task") || !slices.Equal(systemContents(original.Messages), systemContents(resumed.Messages)) {
 		t.Fatalf("resumed role/tool set widened or changed")
 	}
+	checkRemovedToolNotice(t, resumed, before.Tools)
 	after, err := e.store.ChildLaunch(ctx, child)
 	a, _ := json.Marshal(before)
 	b, _ := json.Marshal(after)

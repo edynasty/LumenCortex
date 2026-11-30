@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -385,9 +384,11 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if claimed != "" {
 		return e.executionTask(ctx, parentID, claimed, taskID)
 	}
-	if err := s.checkChildLimit(ctx, parentID); err != nil {
+	capacity, err := e.reserveCapacity(ctx, parentID)
+	if err != nil {
 		return ExecutionTask{}, err
 	}
+	defer capacity.release()
 
 	id, err := newSessionID()
 	if err != nil {
@@ -458,7 +459,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if err := releaseBootstrap(); err != nil {
 		return ExecutionTask{}, err
 	}
-	if _, err := s.Start(ctx, child, childOpts); err != nil {
+	if _, err := s.startWithCapacity(ctx, child, childOpts, &capacity); err != nil {
 		if errors.Is(err, ErrRunHeld) || errors.Is(err, ErrSessionStarted) {
 			return ExecutionTask{}, err
 		}
@@ -576,14 +577,7 @@ func executionOptions(parent AgentOptions, ref config.ModelRef, units json.RawMe
 // delegation, and never another agent (the requested one is ignored, as for every child). A spawn
 // child stays read-only; an execution child stays at workspace in its worktree. Other sessions are
 // unchanged.
-func (e *Engine) constrainChild(ctx context.Context, sessionID string, opts AgentOptions) (AgentOptions, error) {
-	relation, err := e.store.ParentRelation(ctx, sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return opts, nil
-	}
-	if err != nil {
-		return opts, err
-	}
+func (e *Engine) constrainChild(ctx context.Context, relation session.Relation, opts AgentOptions) (AgentOptions, error) {
 	switch relation.Kind {
 	case RelationExecution:
 		var assignment struct {
@@ -744,7 +738,7 @@ func (e *Engine) taskResults(ctx context.Context, parentID string, state *taskst
 		}
 		m := latest[child.ID]
 		first := m.NotificationID != "" && m.Status == child.Status && m.Generation == child.RunEpoch
-		if first && m.Attempts > 0 && mark.Delivery == "" {
+		if first && (m.Attempts > 0 || m.Disposition != "") && mark.Delivery == "" {
 			continue
 		}
 		fenced, err := e.store.SessionWithdrawn(ctx, child.ID)
@@ -766,7 +760,7 @@ func (e *Engine) taskResults(ctx context.Context, parentID string, state *taskst
 		}
 		origin := protocol.OriginTaskResult
 		var payload any = result
-		if first && m.Attempts == 0 {
+		if first && m.Attempts == 0 && m.Disposition == "" {
 			origin = protocol.OriginRuntimeNotice
 			payload = struct {
 				TaskResult

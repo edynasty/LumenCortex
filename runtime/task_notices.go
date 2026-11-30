@@ -6,9 +6,9 @@ import (
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 )
 
-func (s agentStore) AppendTaskNotices(ctx context.Context, id string) ([]session.RuntimeRow, error) {
+func (s agentStore) AppendTaskNotices(ctx context.Context, id string) ([]session.RuntimeRow, session.NoticeBasis, error) {
 	if s.owner.SessionID != id {
-		return nil, session.ErrRunSuperseded
+		return nil, session.NoticeBasis{}, session.ErrRunSuperseded
 	}
 	return s.store.AppendTaskNotices(ctx, s.owner)
 }

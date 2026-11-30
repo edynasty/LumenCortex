@@ -63,6 +63,28 @@ func TryAcquireShared(dir, id string) (*Lock, error) {
 	return &Lock{f: f}, nil
 }
 
+// ExclusiveHeld tests an existing exclusive owner without creating a lock file or
+// writing diagnostic metadata. The answer is a snapshot, not authority to act.
+func ExclusiveHeld(dir, id string) (bool, error) {
+	if !validID.MatchString(id) {
+		return false, fmt.Errorf("runlock: invalid id %q", id)
+	}
+	f, err := os.Open(filepath.Join(dir, id+".lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := lockShared(f); err != nil {
+		if errors.Is(err, ErrHeld) {
+			return true, f.Close()
+		}
+		return false, errors.Join(err, f.Close())
+	}
+	return false, errors.Join(unlock(f), f.Close())
+}
+
 func openLockFile(dir, id string) (*os.File, error) {
 	if !validID.MatchString(id) {
 		return nil, fmt.Errorf("runlock: invalid id %q", id)

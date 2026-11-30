@@ -101,6 +101,7 @@ type run struct {
 	resumeRecovery bool
 	ts             taskstate.State
 	epoch          *runContextEpoch
+	notices        session.NoticeBasis
 	wf             *workflow.Runtime
 	units          *taskstate.WorkUnitManager
 	saved          json.RawMessage

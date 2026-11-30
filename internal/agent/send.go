@@ -1105,7 +1105,7 @@ func (l *Loop) send(
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
 			}
 		}
-		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, renderedRefs, &proj, req.DisablePromptCache)
+		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, renderedRefs, &proj, req.DisablePromptCache, r.notices)
 		if cause != nil {
 			return attempt{}, cause
 		}

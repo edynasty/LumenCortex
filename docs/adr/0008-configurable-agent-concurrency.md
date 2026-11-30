@@ -29,7 +29,7 @@ What an agent run costs: one goroutine, a bounded request window (≤ 32 k-token
 
 2. **Global only.** Concurrency bounds the machine, not a project. A workspace file that sets it, trusted or not, gets a `global_only` warning and is ignored, so a cloned repository can never raise the user's limits.
 
-3. **Read at every start, applied without a restart.** `RunSupervisor.Start` reads the effective limits before taking a slot; `spawn_subagent`/`start_task` read the per-parent limit before creating anything. A saved change therefore applies to the next start in every open Engine. A lower limit never stops a running agent: it only refuses new ones until enough have finished. `Engine.Health()` refreshes and reports the limit in force.
+3. **Read at every start, applied without a restart.** Synchronous runs and supervised runs share one Engine limit. New children reserve both limits before creation; recovery uses the same slots before writing an admission. A saved limit applies to the next start. Lowering it never stops running work. `Engine.Health()` refreshes and reports the Engine limit in force.
 
 4. **Refuse at once; no queue.** A start beyond a limit fails immediately with the existing sentinels (`ErrAgentLimitExceeded`, `ErrSubagentLimitExceeded`), now carrying `(<running> running, limit <n>)`. For a child, the tool result tells the model to let a child finish (`wait_subagent` for a read-only one) and retry. A refused start writes nothing: no session status change, no child, no worktree, and a refused proposal stays `proposed`.
 
@@ -73,7 +73,7 @@ Saves a small file read per start but makes CLI hand edits invisible until resta
 
 - Each start and each spawn reads the configuration once more (a bounded file read and schema validation).
 - The global default rises from 3 to 4 concurrent runs; the per-parent default falls from 4 to 3 (the old 4 was unreachable under the old global 3).
-- A host resume of an interrupted child (an explicit `Start` of that child) is bounded by `maxAgents` but not by `maxChildrenPerParent`, as before this change.
+- Per-parent capacity is shared by Engines on the same local state directory. The allocation transaction counts live kernel leases, including preparations not yet visible as running sessions. A process death releases its leases. Explicit Host recovery is not exempt (ADR-0025).
 
 ## Security and trust impact
 

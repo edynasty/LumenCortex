@@ -35,7 +35,7 @@ func TestRecoveryNoticeIdentifiesOnlyProvenSpawn(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			msg, ok, err := recoveryNotice(ctx, conn, "c")
+			msg, ok, err := recoveryNotice(ctx, conn, "c", removedRecoveryTools{})
 			if err != nil || !ok {
 				t.Fatalf("notice %v: %v", ok, err)
 			}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
@@ -47,6 +48,21 @@ func (e *Engine) DeletionPreview(ctx context.Context, sessionID string) (Deletio
 		for _, r := range relations {
 			if r.Kind != RelationSubagent {
 				p.Dependents = append(p.Dependents, SessionDependent{SessionID: r.ChildSessionID, Kind: r.Kind, Reason: "independent"})
+				continue
+			}
+			held, err := runlock.ExclusiveHeld(e.runDir(), r.ChildSessionID)
+			if err != nil {
+				return DeletionPreview{}, err
+			}
+			reason := "running"
+			if !held {
+				reason, err = e.descendantWorktreeReason(ctx, r.ChildSessionID)
+				if err != nil {
+					return DeletionPreview{}, err
+				}
+			}
+			if reason != "" {
+				p.Dependents = append(p.Dependents, SessionDependent{SessionID: r.ChildSessionID, Kind: r.Kind, Reason: reason})
 				continue
 			}
 			p.Deleted = append(p.Deleted, r.ChildSessionID)

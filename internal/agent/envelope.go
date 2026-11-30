@@ -388,6 +388,7 @@ func (l *Loop) admit(
 	renderedStateRefs []string,
 	proj *candidateProjection,
 	disableCache bool,
+	basis session.NoticeBasis,
 ) (*PromptProjection, bool, *ExitCause) {
 	id, err := newRequestID()
 	if err != nil {
@@ -425,10 +426,11 @@ func (l *Loop) admit(
 	if proj.ReceiptNotes {
 		version = receiptProjectionVersion
 	}
+	refs := runtimeNoticeRefs(requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, renderedStateRefs), proj.Window, &basis)
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs:              runtimeNoticeRefs(requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, renderedStateRefs), proj.Window),
+		Refs: refs, Notices: basis,
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,
 		Effort:            &effort,

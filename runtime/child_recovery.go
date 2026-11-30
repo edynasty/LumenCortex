@@ -192,9 +192,11 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 	if c.Action == ChildReexplore && old.Kind != RelationSubagent {
 		return session.ErrRunAdmission
 	}
-	if err := s.checkChildLimit(ctx, c.ParentID); err != nil {
+	capacity, err := e.reserveCapacity(ctx, c.ParentID)
+	if err != nil {
 		return err
 	}
+	defer capacity.release()
 	id := reserved
 	if id == "" {
 		id, err = newSessionID()
@@ -279,6 +281,6 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 		}
 		held = false
 	}
-	_, err = s.Start(ctx, id, opts)
+	_, err = s.startWithCapacity(ctx, id, opts, &capacity)
 	return err
 }

@@ -200,9 +200,11 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string, su
 	if old != "" {
 		return c.claimedSummary(ctx, old)
 	}
-	if err := c.supervisor.checkChildLimit(ctx, c.parentID); err != nil {
+	capacity, err := engine.reserveCapacity(ctx, c.parentID)
+	if err != nil {
 		return nil, err
 	}
+	defer capacity.release()
 	edge.Metadata = relationMetadata
 	launch, err := engine.snapshotChildLaunch(ctx, edge, agentID, childOpts, identity)
 	if err != nil {
@@ -229,7 +231,7 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string, su
 		"agent":          agentID,
 	})
 
-	if _, err := c.supervisor.Start(ctx, handle.ID, childOpts); err != nil {
+	if _, err := c.supervisor.startWithCapacity(ctx, handle.ID, childOpts, &capacity); err != nil {
 		status := "interrupted"
 		errorRaw, _ := json.Marshal(map[string]any{
 			"kind":    "subagent_start_failed",

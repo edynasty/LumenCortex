@@ -51,7 +51,8 @@ type RunStart struct {
 	// contract as it is. A zero value disables recovery for the Start's runs.
 	RetryLimit *int
 	// Recovery is set only by explicit Host action or an admitted parent resume dispatch.
-	Recovery *ChildRecoveryCommand
+	Recovery     *ChildRecoveryCommand
+	removedTools removedRecoveryTools // descriptive only; not read by admission
 	// WorktreeDigest is the measured state under the execution child's lease, never Host input.
 	WorktreeDigest string
 }
@@ -200,7 +201,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	rows = append(rows, start.Notices...)
 	var recoveryAdded bool
 	if recovering {
-		notice, ok, err := recoveryNotice(ctx, conn, sessionID)
+		notice, ok, err := recoveryNotice(ctx, conn, sessionID, start.removedTools)
 		if err != nil {
 			return Session{}, nil, err
 		}

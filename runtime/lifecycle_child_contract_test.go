@@ -153,6 +153,14 @@ func TestFirstChildRequestCannotAddToolsToItsReservation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// A stored relation and contract determine the slot and maximum tools,
+			// but neither authorizes a Host to consume this unstarted reservation.
+			if _, err := e.RunAgent(ctx, child.ID, AgentOptions{}); !errors.Is(err, ErrChildLaunchContract) {
+				t.Fatalf("ordinary synchronous Host consumed a reserved child: %v", err)
+			}
+			if _, err := s.Start(ctx, child.ID, AgentOptions{}); !errors.Is(err, ErrChildLaunchContract) {
+				t.Fatalf("ordinary supervised Host consumed a reserved child: %v", err)
+			}
 			if _, err := s.Start(ctx, child.ID, opts); err != nil {
 				t.Fatal(err)
 			}

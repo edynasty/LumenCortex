@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -20,6 +21,23 @@ type RuntimeRow struct {
 	Seq     int64
 	Message protocol.Message
 }
+
+// NoticeBasis is a precondition for one admission, not another delivery ledger.
+// TerminalID identifies the owner's newest mark even when status or rowid is reused.
+type NoticeBasis struct {
+	Epoch      int64
+	TerminalID string
+	Visible    []ProjectedNotice
+}
+
+// ProjectedNotice borrows the actual outgoing content only until the admission transaction ends.
+type ProjectedNotice struct {
+	Seq     int64
+	Content string
+	ID      string // empty for context deltas and other notices without a terminal mark
+}
+
+const noticeTip = `coalesce((SELECT notification_id FROM task_state_inbox WHERE session_id=? AND notification_id IS NOT NULL ORDER BY seq DESC LIMIT 1),'')`
 
 type markReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -64,11 +82,12 @@ func requireNoticeOwner(ctx context.Context, q rowQuerier, owner RunOwner) error
 
 // AppendTaskNotices runs only at the owning loop's complete step boundary, never on a worker thread.
 // One initial attempt and up to three redeliveries in different runs. A rolled back append costs no attempt.
-func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]RuntimeRow, error) {
+func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]RuntimeRow, NoticeBasis, error) {
 	const from = ` FROM task_state_inbox WHERE session_id=? AND ` + pendingMarks
+	basis := NoticeBasis{Epoch: owner.Epoch}
 	var pending bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+from+`)`, owner.SessionID, owner.RunID).Scan(&pending); err != nil || !pending {
-		return nil, err
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+from+`),`+noticeTip, owner.SessionID, owner.RunID, owner.SessionID).Scan(&pending, &basis.TerminalID); err != nil || !pending {
+		return nil, basis, err
 	}
 	var out []RuntimeRow
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
@@ -79,6 +98,10 @@ func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]Runtim
 			return err
 		} else if f {
 			return ErrFenced
+		}
+		// The terminal set may have changed since the read-only fast path.
+		if err := conn.QueryRowContext(ctx, `SELECT `+noticeTip, owner.SessionID).Scan(&basis.TerminalID); err != nil {
+			return err
 		}
 		marks, err := taskMarks(ctx, conn, `SELECT notification_id,json`+from+` ORDER BY seq LIMIT 8`, owner.SessionID, owner.RunID)
 		if err != nil {
@@ -118,27 +141,53 @@ func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]Runtim
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, NoticeBasis{}, err
 	}
-	return out, nil
+	return out, basis, nil
 }
 
-func ackNoticeRefs(ctx context.Context, conn *sql.Conn, env RequestEnvelope) error {
-	if env.Purpose != PurposeMain {
+// Compare inside the envelope writer. A peer can retire the run, publish a terminal
+// or redact a notice after window construction but before request admission.
+func admitNoticeBasis(ctx context.Context, conn *sql.Conn, a RequestAdmission, refs []string) error {
+	b := a.Notices
+	if b.Epoch == 0 {
+		for _, ref := range a.Refs {
+			if strings.HasPrefix(ref, "notice:id:") {
+				return invalid("notice acknowledgement without a projection")
+			}
+		}
 		return nil
 	}
-	for _, ref := range env.Refs {
-		id, ok := strings.CutPrefix(ref, "notice:id:")
-		if !ok {
+	if a.Purpose != PurposeMain {
+		return invalid("notice projection outside main request")
+	}
+	var tip string
+	err := conn.QueryRowContext(ctx, `SELECT `+noticeTip+` FROM sessions WHERE id=? AND status='running' AND current_run_id=? AND run_epoch=?`, a.SessionID, a.SessionID, a.RunID, b.Epoch).Scan(&tip)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrRunSuperseded
+	}
+	if err != nil {
+		return err
+	}
+	if tip != b.TerminalID {
+		return fmt.Errorf("%w: terminal notice set changed", ErrTaskStateConflict)
+	}
+	for _, row := range b.Visible {
+		if row.Seq < *a.FirstSeq || row.Seq > *a.LastSeq {
+			return invalid("notice outside transcript window")
+		}
+		var same bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_messages WHERE session_id=? AND seq=? AND role='user' AND json->>'$.origin'='runtime_notice' AND json->>'$.content'=?)`, a.SessionID, row.Seq, row.Content).Scan(&same); err != nil {
+			return err
+		}
+		if !same {
+			return fmt.Errorf("%w: runtime notice at seq %d changed", ErrTaskStateConflict, row.Seq)
+		}
+		if row.ID == "" || !slices.Contains(refs, "notice:id:"+row.ID) {
 			continue
 		}
-		if len(id) != 32 {
-			return ErrInvalid
-		}
-		// A text-shaped ID alone cannot acknowledge anything: the stamped transcript row of this mark
-		// must be inside the actual admitted window, and the recipient must still own the Run.
-		_, err := conn.ExecContext(ctx, `UPDATE task_state_inbox SET json=json_set(json,'$.ackRequestId',?) WHERE notification_id=? AND session_id=? AND json_extract(json,'$.ackRequestId') IS NULL AND json_extract(json,'$.noticeSeq') BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=task_state_inbox.session_id AND m.seq=json_extract(task_state_inbox.json,'$.noticeSeq') AND m.json->>'$.origin'='runtime_notice') AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=task_state_inbox.session_id AND s.status='running' AND s.current_run_id=?)`, env.RequestID, id, env.SessionID, *env.FirstSeq, *env.LastSeq, env.RunID)
-		if err != nil {
+		// A historical copy may be visible more than once. Only the mark's stamped row can ACK it.
+		if _, err := conn.ExecContext(ctx, `UPDATE task_state_inbox SET json=json_set(json,'$.ackRequestId',?) WHERE session_id=? AND notification_id=? AND json->>'$.noticeSeq'=? AND json->>'$.ackRequestId' IS NULL`, a.RequestID, a.SessionID, row.ID, row.Seq); err != nil {
 			return err
 		}
 	}
@@ -216,7 +265,7 @@ func stampStartResult(ctx context.Context, conn *sql.Conn, parent, runID string,
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
 		return err
 	}
-	res, err := conn.ExecContext(ctx, `UPDATE task_state_inbox SET json=json_set(json,'$.attempts',1,'$.lastRunId',?,'$.noticeSeq',?) WHERE session_id=? AND notification_id=? AND json->>'$.sourceId'=? AND json->>'$.status'=? AND json_extract(json,'$.attempts') IS NULL AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=? AND s.status=? AND s.run_epoch=task_state_inbox.json->>'$.generation')`, runID, seq, parent, r.ID, r.Child, r.Status, r.Child, r.Status)
+	res, err := conn.ExecContext(ctx, `UPDATE task_state_inbox SET json=json_set(json,'$.attempts',1,'$.lastRunId',?,'$.noticeSeq',?) WHERE session_id=? AND notification_id=? AND json->>'$.sourceId'=? AND json->>'$.status'=? AND json_extract(json,'$.attempts') IS NULL AND json_extract(json,'$.disposition') IS NULL AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=? AND s.status=? AND s.run_epoch=task_state_inbox.json->>'$.generation')`, runID, seq, parent, r.ID, r.Child, r.Status, r.Child, r.Status)
 	if err != nil {
 		return err
 	}

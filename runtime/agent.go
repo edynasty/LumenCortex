@@ -26,10 +26,11 @@ import (
 type AgentOptions struct {
 	// Cognition is resolved once at Runtime admission, before preparation can
 	// execute checks or call a model. Zero inherits persistent activation.
-	Cognition       CognitionMode `json:"cognition,omitempty"`
-	admission       *session.RunAdmission
-	parentAdmission *session.RunAdmission
-	recovery        *session.ChildRecoveryCommand
+	Cognition         CognitionMode `json:"cognition,omitempty"`
+	admission         *session.RunAdmission
+	parentAdmission   *session.RunAdmission
+	recovery          *session.ChildRecoveryCommand
+	resumeToolCeiling []string // immutable contract names, for the recovery notice only
 	// Input is a user message appended to the session's transcript under the run
 	// lock, after Reconcile. It is the only way a host adds to an existing
 	// transcript.
@@ -240,10 +241,16 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 	if err := ctx.Err(); err != nil {
 		return AgentResult{}, err
 	}
+	var capacity runCapacity
+	relation, err := e.reserveRunCapacity(ctx, sessionID, &capacity)
+	if err != nil {
+		return AgentResult{}, err
+	}
+	defer capacity.release()
 	if opts, err = e.admitCognitionRun(ctx, sessionID, opts); err != nil {
 		return AgentResult{}, err
 	}
-	if opts, err = e.constrainChild(ctx, sessionID, opts); err != nil {
+	if opts, err = e.constrainChild(ctx, relation, opts); err != nil {
 		return AgentResult{}, err
 	}
 	_, lease, err := e.leaseWorkspace(ctx, sessionID)
@@ -860,6 +867,12 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// never a started/source Run.
 	start := session.RunStart{RunID: runID, Admission: opts.admission, Provider: &plan.resolved.ProviderID, Model: &plan.resolved.ModelID, TaskState: taskState, Results: results}
 	start.Recovery = opts.recovery
+	if opts.resumeToolCeiling != nil {
+		// Compare the verified ceiling against the registry actually bound to
+		// this Run. A workflow's per-step filter is not a revocation of a tool.
+		specs := agent.StepSpecs(tools, agent.StepToolsInput{Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist})
+		start.DescribeRecoveryTools(opts.resumeToolCeiling, specs)
+	}
 	retryLimit := loopOpts.Recovery.MaxRetries
 	start.RetryLimit = &retryLimit
 	// The working notebooks of the session (ADR-0020) become one short index row in this Start: their

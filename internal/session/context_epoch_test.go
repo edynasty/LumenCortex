@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/edynasty/LumenCortex/protocol"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,10 +77,27 @@ func TestRecoveryNoticeCitesOnlySealedInspectorEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, ok, err := recoveryNotice(ctx, conn, child)
+	// Removal facts and uncertain effects belong in one bounded, body-free row.
+	reserved := []string{"private input: do not project", strings.Repeat("s", 129), "read_file"}
+	var expected []string
+	for i := 0; i < 19; i++ {
+		name := fmt.Sprintf("tool_%02d", i)
+		reserved = append(reserved, name)
+		if i < 16 {
+			expected = append(expected, name)
+		}
+	}
+	var start RunStart
+	start.DescribeRecoveryTools(reserved, []protocol.ToolSpec{{Name: "read_file", Description: "private tool body"}})
+	msg, ok, err := recoveryNotice(ctx, conn, child, start.removedTools)
 	conn.Close()
 	if err != nil || !ok {
 		t.Fatalf("inspection projection %+v %v", msg, err)
+	}
+	_, body, _ := strings.Cut(msg.Content, "\n")
+	var tools removedRecoveryTools
+	if err := json.Unmarshal([]byte(body), &tools); err != nil || !slices.Equal(tools.Names, expected) || tools.Omitted != 5 || strings.Contains(body, "private") || strings.Contains(body, reserved[1]) {
+		t.Fatalf("unsafe or incomplete tool-removal projection %q: %v", body, err)
 	}
 	for _, want := range []string{r.ExecutionID, r.CommandID, r.Observation, r.Decision} {
 		if !strings.Contains(msg.Content, want) {

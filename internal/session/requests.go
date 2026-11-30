@@ -69,6 +69,7 @@ type RequestAdmission struct {
 	ProjectionVersion int
 	Effort            *RequestEffort
 	Prefix            *PrefixShape // final projection of a main request, nil for an unmeasured request
+	Notices           NoticeBasis  `json:"-"` // ephemeral; the envelope stores only provenance refs
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }
@@ -295,7 +296,7 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		if fenced {
 			return commitThen{ErrFenced}
 		}
-		return ackNoticeRefs(ctx, conn, env)
+		return admitNoticeBasis(ctx, conn, a, env.Refs)
 	})
 	if err != nil && !errors.Is(err, ErrFenced) {
 		return RequestEnvelope{}, err

@@ -29,6 +29,7 @@ func TestReservedWorkerKeepsItsModelRoute(t *testing.T) {
 		{"upstream_id", base, strings.Replace(base, `"b62": {"modelID": "b62"}`, `"b62": {"modelID": "b63"}`, 1), false, true},
 		{"new_failover", base, withBackup, true, true},
 		{"delegation_withdrawn", base, strings.Replace(base, `"fixer": {"use": "delegation"`, `"fixer": {"use": "conversation"`, 1), false, true},
+		{"policy_narrowed_before_first_start", base, strings.Replace(base, `"policy": "workspace"`, `"policy": "read-only"`, 1), false, true},
 		{"recorded_failover", withBackup, strings.Replace(withBackup, `"Talks."`, `"Still talks."`, 1), true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -147,7 +147,7 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 	if err != nil {
 		return err
 	}
-	if !plan.childEligible || digest != c.RouteDigest {
+	if !plan.permitsChildPolicy(c, opts.recovery) || digest != c.RouteDigest {
 		return fmt.Errorf("%w: recovery route or eligibility changed", ErrChildLaunchContract)
 	}
 	// An unknown envelope proves the admission plan, not delivery, usage or an

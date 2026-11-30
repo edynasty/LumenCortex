@@ -60,10 +60,11 @@ func (l *Loop) applyPendingInputs(ctx context.Context, sessionID, goal string, o
 	}
 	changed = changed || messages
 	if store, ok := l.Store.(runtimeNoticeStore); ok {
-		rows, err := store.AppendTaskNotices(ctx, sessionID)
+		rows, basis, err := store.AppendTaskNotices(ctx, sessionID)
 		if err != nil {
 			return false, err
 		}
+		r.notices = basis
 		for _, row := range rows {
 			r.appendRow(row.Seq, row.Message)
 		}
