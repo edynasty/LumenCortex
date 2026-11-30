@@ -41,3 +41,5 @@ E4 和 SR-04 共用一个持久化 Runtime Notice 来源，并在实际 RequestE
 `wait_subagent` 和子任务树只观察状态：即使本 Engine 不持有 Run，也会把已提交的 `running` 子任务报告为活动。观察不授予停止权或租约。Owner 已死亡的 `running` 行是待对账的记录，不是重放依据。
 
 `ReconcileNativeChild` 是 Host 对指定父会话的一个原生子任务进行显式对账的入口。持有子 Run 锁后，它在一个事务里补上未获结果的工具行，将未回答的请求与未结算执行分别记为 `unknown` 和 `outcome_unknown`。有 `queued`、`running` 或 `outcome_unknown` Job 时返回 `needs_repair`，不结算子任务。普通 Engine 重开也不越过这项 Job 检查；无未清 Job 的子任务及普通根会话保留原有的重开对账行为。`reconciled` 只说明数据库记录已经分类：不发请求、不执行工具、不取消 Job，也不授予 Resume。未知请求仍可能已送达，未知工具副作用仍需核验。副作用核验、恢复预算和 Resume 准入是既有裁决下的后续实施项。
+
+对账后，Host 可向 `ListNativeChildUnknownEffects` 传入父子会话、当前 Run ID 和 epoch，分页查看未知工具记录。每项只含执行 ID、原 Run ID（如已记录）、工具名、参数摘要及是否有执行前记录；以前 Run 的未决效果也会列出。每页默认 32 项，最多 100 项；将返回的 `Next` 作为下一页的 `After`，`Next` 为零时结束。每次读取都重新检查 Run、Job、未结算准入和撤销标记。空页不能证明请求未送达。此接口不检查工作区，不判定副作用，也不授权重试。

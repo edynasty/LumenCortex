@@ -36,3 +36,29 @@ func (e *Engine) ReconcileNativeChild(ctx context.Context, parentID, childID str
 	}
 	return out, nil
 }
+
+// ChildEffectQuery, UnknownChildEffect and ChildEffectPage are the public view of a native child's unknown tool effects.
+type (
+	ChildEffectQuery   = session.ChildEffectQuery
+	UnknownChildEffect = session.UnknownChildEffect
+	ChildEffectPage    = session.ChildEffectPage
+)
+
+// ListNativeChildUnknownEffects reads one bounded page of a native child's unknown tool effects. It changes nothing and
+// authorizes no effect: it holds the child's run lock for the read, as the explicit reconciliation does.
+func (e *Engine) ListNativeChildUnknownEffects(ctx context.Context, parentID, childID string, query ChildEffectQuery) (out ChildEffectPage, err error) {
+	lock, err := e.acquireRun(ctx, childID)
+	if err != nil {
+		return ChildEffectPage{}, err
+	}
+	defer func() {
+		if releaseErr := lock.Release(); releaseErr != nil {
+			out, err = ChildEffectPage{}, errors.Join(err, releaseErr)
+		}
+	}()
+	out, err = e.store.ListNativeChildUnknownEffects(ctx, parentID, childID, query)
+	if err != nil {
+		return ChildEffectPage{}, err
+	}
+	return out, nil
+}

@@ -37,30 +37,11 @@ func (s *Store) ReconcileNativeChild(ctx context.Context, parentID, id string) (
 	}
 	var out ChildReconciliation
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
-		if err := checkParentSession(ctx, conn, parentID); err != nil {
-			return err
-		}
-		if _, fenced, err := sessionFence(ctx, conn, id); err != nil {
-			return err
-		} else if fenced {
-			return ErrFenced
-		}
-		c, err := childLaunch(ctx, conn, id)
+		state, err := nativeChildState(ctx, conn, parentID, id)
 		if err != nil {
 			return err
 		}
-		if c == nil || c.ParentID != parentID || c.RouteDigest == "" {
-			return ErrChildLaunchContract
-		}
-		var marker string
-		if err := conn.QueryRowContext(ctx, `SELECT status, current_run_id, run_epoch, COALESCE(json_extract(metadata_json, '$.subagent.parentSessionId'), '') FROM sessions WHERE id = ?`, id).
-			Scan(&out.Status, &out.RunID, &out.RunEpoch, &marker); err != nil {
-			return err
-		}
-		if marker != parentID || parentID == id {
-			return ErrChildLaunchContract
-		}
-		out.SessionID = id
+		out = state
 		if (out.Status != "interrupted" && out.Status != "running") || out.RunEpoch <= 0 || out.RunID == "" {
 			out.Decision = ChildNotInterrupted
 			return nil
@@ -95,6 +76,43 @@ func (s *Store) ReconcileNativeChild(ctx context.Context, parentID, id string) (
 	if err != nil {
 		return ChildReconciliation{}, err
 	}
+	return out, nil
+}
+
+// nativeChildState reads one native child of parentID on q: its parent, fence, launch contract, marker and durable phase.
+// It changes nothing and returns a zero value on any refusal.
+func nativeChildState(ctx context.Context, q rowQuerier, parentID, id string) (ChildReconciliation, error) {
+	if err := checkID("parent session id", parentID); err != nil {
+		return ChildReconciliation{}, err
+	}
+	if err := checkID("child session id", id); err != nil {
+		return ChildReconciliation{}, err
+	}
+	if err := checkParentSession(ctx, q, parentID); err != nil {
+		return ChildReconciliation{}, err
+	}
+	if _, fenced, err := sessionFence(ctx, q, id); err != nil {
+		return ChildReconciliation{}, err
+	} else if fenced {
+		return ChildReconciliation{}, ErrFenced
+	}
+	c, err := childLaunch(ctx, q, id)
+	if err != nil {
+		return ChildReconciliation{}, err
+	}
+	if c == nil || c.ParentID != parentID || c.RouteDigest == "" {
+		return ChildReconciliation{}, ErrChildLaunchContract
+	}
+	var out ChildReconciliation
+	var marker string
+	if err := q.QueryRowContext(ctx, `SELECT status, current_run_id, run_epoch, COALESCE(json_extract(metadata_json, '$.subagent.parentSessionId'), '') FROM sessions WHERE id = ?`, id).
+		Scan(&out.Status, &out.RunID, &out.RunEpoch, &marker); err != nil {
+		return ChildReconciliation{}, err
+	}
+	if marker != parentID || parentID == id {
+		return ChildReconciliation{}, ErrChildLaunchContract
+	}
+	out.SessionID = id
 	return out, nil
 }
 

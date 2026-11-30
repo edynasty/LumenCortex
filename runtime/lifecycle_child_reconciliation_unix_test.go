@@ -101,6 +101,9 @@ func TestExplicitNativeChildReconciliationDoesNotReplay(t *testing.T) {
 	if _, err := peer.ReconcileNativeChild(ctx, hs.Parent, hs.Child); !errors.Is(err, ErrRunHeld) {
 		t.Fatalf("reconciling a held child: %v, want ErrRunHeld", err)
 	}
+	if page, err := peer.ListNativeChildUnknownEffects(ctx, hs.Parent, hs.Child, ChildEffectQuery{RunID: "held-run", RunEpoch: 1}); !errors.Is(err, ErrRunHeld) || len(page.Effects) != 0 {
+		t.Fatalf("listing effects of a held child: %+v (%v), want ErrRunHeld and no effects", page, err)
+	}
 	if got := envelopeRows(t, peer, hs.Child); len(got) != 1 || got[0].ID != before[0].ID || got[0].State != "admitted" {
 		t.Fatalf("a refused reconciliation changed the envelopes: %+v", got)
 	}
@@ -190,7 +193,17 @@ func TestExplicitNativeChildReconciliationDoesNotReplay(t *testing.T) {
 	}
 
 	second, err := peer.ReconcileNativeChild(ctx, hs.Parent, hs.Child)
-	if err != nil || second != first || second.AppendedToolRows != 0 || messages() != seqBefore {
+	if err != nil {
+		t.Fatal(err)
+	}
+	effects, err := peer.ListNativeChildUnknownEffects(ctx, hs.Parent, hs.Child, ChildEffectQuery{RunID: runID, RunEpoch: 1})
+	if err != nil || len(effects.Effects) != 0 || effects.Next != 0 {
+		t.Fatalf("effect page after reconciliation = %+v (%v), want an empty stable page", effects, err)
+	}
+	if got := envelopeRows(t, peer, hs.Child); len(got) != 1 || got[0].ID != before[0].ID || got[0].State != "unknown" {
+		t.Fatalf("effect read changed the envelope: %+v", got)
+	}
+	if second != first || second.AppendedToolRows != 0 || messages() != seqBefore {
 		t.Fatalf("second reconciliation = %+v (%v), want identical facts and nothing appended", second, err)
 	}
 	raw, err := json.Marshal(second)
