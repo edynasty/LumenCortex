@@ -9,13 +9,18 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
-const waitRevokedDecoyEnv = "LCX_TEST_WAIT_REVOKED_DECOY"
+const (
+	waitRevokedDecoyEnv = "LCX_TEST_WAIT_REVOKED_DECOY"
+	// waitRevokedDecoyExit bounds how long a released decoy may take to exit by itself.
+	waitRevokedDecoyExit = 10 * time.Second
+)
 
 // TestWaitRevokedDecoyHelper is a cross-platform live OS process used to verify
 // WaitRevoked treats unresponsive foreign owners as live and never signals stored PIDs.
@@ -26,7 +31,17 @@ func TestWaitRevokedDecoyHelper(t *testing.T) {
 	_, _ = io.ReadAll(os.Stdin)
 }
 
-func startWaitRevokedLiveDecoy(t *testing.T) (*exec.Cmd, io.WriteCloser) {
+// waitRevokedDecoy stands in for a live foreign owner whose PID is stored in a job row.
+// Its single cmd.Wait runs from Start, so the test learns how the process actually ended
+// without reaping it twice.
+type waitRevokedDecoy struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	done  chan struct{} // closed once cmd.Wait has returned
+	check sync.Once
+}
+
+func startWaitRevokedLiveDecoy(t *testing.T) *waitRevokedDecoy {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestWaitRevokedDecoyHelper$")
 	cmd.Env = append(os.Environ(), waitRevokedDecoyEnv+"=1")
@@ -38,14 +53,39 @@ func startWaitRevokedLiveDecoy(t *testing.T) (*exec.Cmd, io.WriteCloser) {
 		_ = stdin.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		if cmd.ProcessState == nil && cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+	d := &waitRevokedDecoy{cmd: cmd, stdin: stdin, done: make(chan struct{})}
+	go func() {
 		_ = cmd.Wait()
+		close(d.done)
+	}()
+	t.Cleanup(func() { d.requireUnsignalled(t) })
+	return d
+}
+
+func (d *waitRevokedDecoy) pid() int { return d.cmd.Process.Pid }
+
+// requireUnsignalled releases the decoy and requires that it then exits by itself with
+// status 0. A decoy that was signalled or killed while the test ran ends with a signal or a
+// non-zero status instead; unlike kill(pid, 0), an unreaped zombie cannot pass. A decoy that
+// ignores its release is killed through its own os.Process, which never signals once Wait
+// has reaped the PID, so a reused PID is never hit. The first call decides; the cleanup
+// call after an explicit check does nothing.
+func (d *waitRevokedDecoy) requireUnsignalled(t *testing.T) {
+	t.Helper()
+	d.check.Do(func() {
+		_ = d.stdin.Close()
+		select {
+		case <-d.done:
+		case <-time.After(waitRevokedDecoyExit):
+			_ = d.cmd.Process.Kill()
+			<-d.done
+			t.Errorf("decoy pid %d did not exit within %v of its release", d.pid(), waitRevokedDecoyExit)
+			return
+		}
+		if state := d.cmd.ProcessState; !state.Success() {
+			t.Errorf("foreign owner decoy pid %d was terminated during the test: %v", d.pid(), state)
+		}
 	})
-	return cmd, stdin
 }
 
 func setWaitRevokedTimeout(t *testing.T, d time.Duration) {
@@ -106,13 +146,13 @@ func TestWaitRevokedConcurrentSharedDeadlineAndOrders(t *testing.T) {
 			manager, store, _ := newManager(t, defaultLimits())
 			workspace := t.TempDir()
 
-			decoy1, _ := startWaitRevokedLiveDecoy(t)
-			decoy2, _ := startWaitRevokedLiveDecoy(t)
+			decoy1 := startWaitRevokedLiveDecoy(t)
+			decoy2 := startWaitRevokedLiveDecoy(t)
 
-			e1InsertForeignRunning(t, store, workspace, "job_hung_1", "runner_hung_1", decoy1.Process.Pid)
-			e1InsertForeignRunning(t, store, workspace, "job_hung_2", "runner_hung_2", decoy2.Process.Pid)
+			e1InsertForeignRunning(t, store, workspace, "job_hung_1", "runner_hung_1", decoy1.pid())
+			e1InsertForeignRunning(t, store, workspace, "job_hung_2", "runner_hung_2", decoy2.pid())
 			e1InsertForeignRunning(t, store, workspace, "job_dead", "runner_dead", e1DeadRunnerPID(t))
-			insertTerminalJob(t, store, workspace, "job_stopped", session.JobCancelled, decoy1.Process.Pid)
+			insertTerminalJob(t, store, workspace, "job_stopped", session.JobCancelled, decoy1.pid())
 
 			started := time.Now()
 			err := manager.WaitRevoked(context.Background(), tc.order)
@@ -143,10 +183,8 @@ func TestWaitRevokedConcurrentSharedDeadlineAndOrders(t *testing.T) {
 				t.Fatalf("dead owner not settled to outcome_unknown: %+v %v", rowDead, getErr)
 			}
 			// WaitRevoked must never signal stored historical PIDs.
-			if !processAlive(decoy1.Process.Pid) || !processAlive(decoy2.Process.Pid) {
-				t.Fatalf("WaitRevoked signalled a foreign owner PID (alive1=%v alive2=%v)",
-					processAlive(decoy1.Process.Pid), processAlive(decoy2.Process.Pid))
-			}
+			decoy1.requireUnsignalled(t)
+			decoy2.requireUnsignalled(t)
 		})
 	}
 }
@@ -158,11 +196,11 @@ func TestWaitRevokedExpiredDeadlineBoundedCheckAndLocalCleanup(t *testing.T) {
 	ctx := context.Background()
 	manager, store, _ := newManager(t, defaultLimits())
 	workspace := t.TempDir()
-	decoy, _ := startWaitRevokedLiveDecoy(t)
+	decoy := startWaitRevokedLiveDecoy(t)
 
 	e1InsertForeignRunning(t, store, workspace, "job_exp_dead", "runner_exp_dead", e1DeadRunnerPID(t))
-	e1InsertForeignRunning(t, store, workspace, "job_exp_live", "runner_exp_live", decoy.Process.Pid)
-	insertTerminalJob(t, store, workspace, "job_exp_done", session.JobCompleted, decoy.Process.Pid)
+	e1InsertForeignRunning(t, store, workspace, "job_exp_live", "runner_exp_live", decoy.pid())
+	insertTerminalJob(t, store, workspace, "job_exp_done", session.JobCompleted, decoy.pid())
 	insertTerminalJob(t, store, workspace, "job_local_pending", session.JobCancelled, os.Getpid())
 	insertTerminalJob(t, store, workspace, "job_local_settled", session.JobCancelled, os.Getpid())
 
@@ -232,6 +270,8 @@ func TestWaitRevokedExpiredDeadlineBoundedCheckAndLocalCleanup(t *testing.T) {
 			t.Fatalf("unexpected error for settled/completed %s: %v", unwanted, err)
 		}
 	}
+	// Neither the expired check nor WaitRevoked may signal the live foreign owner.
+	decoy.requireUnsignalled(t)
 }
 
 // CARBON-FINAL-001: SQLite write refusal during dead-owner reconciliation is propagated
@@ -240,11 +280,11 @@ func TestWaitRevokedSQLiteWriteRefusalAggregatesErrors(t *testing.T) {
 	setWaitRevokedTimeout(t, 150*time.Millisecond)
 	manager, store, _ := newManager(t, defaultLimits())
 	workspace := t.TempDir()
-	decoy, _ := startWaitRevokedLiveDecoy(t)
+	decoy := startWaitRevokedLiveDecoy(t)
 
-	e1InsertForeignRunning(t, store, workspace, "job_refuse_hung", "runner_refuse_hung", decoy.Process.Pid)
+	e1InsertForeignRunning(t, store, workspace, "job_refuse_hung", "runner_refuse_hung", decoy.pid())
 	e1InsertForeignRunning(t, store, workspace, "job_refuse_dead", "runner_refuse_dead", e1DeadRunnerPID(t))
-	insertTerminalJob(t, store, workspace, "job_refuse_done", session.JobCompleted, decoy.Process.Pid)
+	insertTerminalJob(t, store, workspace, "job_refuse_done", session.JobCompleted, decoy.pid())
 
 	db, err := sql.Open("sqlite3", store.Path())
 	if err != nil {
@@ -274,5 +314,6 @@ func TestWaitRevokedSQLiteWriteRefusalAggregatesErrors(t *testing.T) {
 	if getErr != nil || row.State != session.JobRunning {
 		t.Fatalf("row should remain running after refused write: %+v %v", row, getErr)
 	}
+	decoy.requireUnsignalled(t)
 	_ = fmt.Sprint(row.ID)
 }
