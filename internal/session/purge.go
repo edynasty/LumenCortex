@@ -161,6 +161,9 @@ func (s *Store) BeginPrivacyDeletion(ctx context.Context, ids []string) (Privacy
 			if err := sessionExists(ctx, conn, id); err != nil {
 				return err
 			}
+			if err := checkSessionJobStates(ctx, conn, id); err != nil {
+				return err
+			}
 			var active bool
 			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE session_id = ? AND state IN ('queued', 'running'))`, id).Scan(&active); err != nil {
 				return err

@@ -143,8 +143,9 @@ type watcher struct {
 // stopReason is why a running job was asked to end: the kind decides the signal and the final state,
 // the message is recorded on the row.
 type stopReason struct {
-	kind    string
-	message string
+	kind      string
+	message   string
+	afterExit bool // the owned command had already exited before this stop
 }
 
 type runningJob struct {
@@ -591,7 +592,7 @@ func (m *Manager) cancelJobs(ctx context.Context, active []Job, reason string) (
 			switch {
 			case err != nil:
 				results <- result{err: fmt.Errorf("job %s: %w", w.id, err)}
-			case row.State == session.JobOutcomeUnknown || row.State == session.JobFailed || row.State == session.JobTimedOut:
+			case unconfirmedStop(row):
 				results <- result{err: fmt.Errorf("job %s %s: %s", w.id, row.State, row.Error)}
 			case row.State == session.JobCancelled && w.requested:
 				results <- result{n: 1}
@@ -1046,9 +1047,9 @@ func (m *Manager) settleProcess(job Job, rj *runningJob, cmd *execCommand, waitE
 		exitCode = state.ExitCode()
 	}
 	switch {
-	case stop != nil && stop.kind == stopTimed:
+	case stop != nil && !stop.afterExit && stop.kind == stopTimed:
 		m.finish(job, out, session.JobTimedOut, intPtr(-1), stop.message)
-	case stop != nil:
+	case stop != nil && !stop.afterExit:
 		m.finish(job, out, session.JobCancelled, intPtr(-1), stop.message)
 	case waitErr == nil:
 		m.finish(job, out, session.JobCompleted, intPtr(0), "")
@@ -1156,6 +1157,18 @@ func (m *Manager) stopLocked(rj *runningJob, stop stopReason) {
 	if rj.done || rj.stop != nil {
 		m.mu.Unlock()
 		return
+	}
+	// Stop the tree even if a descendant kept a pipe open after the command
+	// exited. In that order the request did not cause the root's exit.
+	if rj.cmd != nil {
+		cmd := rj.cmd
+		m.mu.Unlock() // waiting on this command's cleanup must not stall unrelated jobs
+		stop.afterExit = cmd.managed.RootExited()
+		m.mu.Lock()
+		if rj.done {
+			m.mu.Unlock()
+			return
+		}
 	}
 	rj.stop = &stop
 	cmd := rj.cmd
@@ -1304,10 +1317,24 @@ func (m *Manager) WaitRevoked(ctx context.Context, ids []string) error {
 			errs = append(errs, fmt.Errorf("job %s: %w", id, err))
 			continue
 		}
-		switch row.State {
-		case session.JobOutcomeUnknown, session.JobFailed, session.JobTimedOut:
+		if unconfirmedStop(row) {
 			errs = append(errs, fmt.Errorf("job %s %s: %s", id, row.State, row.Error))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// A normal failed command has its observed nonnegative exit code. Failure
+// without such an observation (including legacy failed cleanup) is not a
+// teardown receipt. The timeout writer checks cleanup before settling and
+// writes its stop time; retain a conservative result for incomplete rows.
+func unconfirmedStop(row Job) bool {
+	switch row.State {
+	case session.JobFailed:
+		return row.ExitCode == nil || *row.ExitCode < 0 || row.FinishedAt.IsZero()
+	case session.JobTimedOut:
+		return row.Timeout <= 0 || row.ExitCode == nil || *row.ExitCode != -1 || row.FinishedAt.IsZero()
+	default:
+		return row.State == session.JobOutcomeUnknown
+	}
 }

@@ -2,6 +2,6 @@
 
 package jobs
 
-// These backends retain their documented process-group/process-only contract;
-// they do not offer Linux /proc membership observation.
+// No /proc observer here. Windows ManagedProcess.Wait verifies its job is empty;
+// Darwin retains process-group containment.
 func waitStoppedGroup(int) error { return nil }

@@ -51,6 +51,14 @@ func StartManaged(cmd *exec.Cmd) (*ManagedProcess, error) {
 	return p, nil
 }
 
+// RootExited observes the command without reaping it. A remaining descendant
+// still belongs to the group: this observation is for attribution, not cleanup.
+func (p *ManagedProcess) RootExited() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.finished || p.group.rootExited(p.cmd)
+}
+
 // Kill is serialized with releasing the pinned group leader. After Wait returns
 // no stale numeric process group is ever signalled.
 func (p *ManagedProcess) Kill() error {

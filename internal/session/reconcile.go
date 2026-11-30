@@ -186,6 +186,13 @@ func (s *Store) ReconcileOnOpen(ctx context.Context, id string) error {
 		}
 		if native {
 			blocked, err := hasUnsettledChildJobs(ctx, conn, id)
+			// Leave this child alone, as for an unresolved live job. An explicit
+			// reconciliation or Start reports its damaged row, without preventing
+			// the Engine from opening unrelated sessions.
+			var corrupt invalidJobState
+			if errors.As(err, &corrupt) {
+				return nil
+			}
 			if err != nil || blocked {
 				return err
 			}

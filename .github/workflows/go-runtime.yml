@@ -3,9 +3,16 @@ name: go-runtime
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full SHA of the integrated evolution branch tip
+        required: true
+        type: string
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,3 +24,41 @@ jobs:
       - run: go test -count=1 -timeout=30m ./...
       - run: go vet ./...
       - run: go build ./cmd/lcx-go
+
+  windows-process:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require the exact evolution branch revision
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/feat/core-evolution-delivery' -or
+              $env:EXPECTED_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:EXPECTED_SHA -cne $env:GITHUB_SHA) {
+            throw 'Dispatch must name the exact evolution branch SHA.'
+          }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Native Windows process tree and stale-owner checks
+        shell: pwsh
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (go env GOOS) -ne 'windows') { throw 'Wrong checkout or platform' }
+          $tests = @('TestWindowsManagedProcessTree','TestWindowsManagedProcessTree/kill','TestWindowsManagedProcessTree/timeout','TestWindowsManagedProcessTree/owner_crash','TestWindowsDeadOwnerDoesNotSignalStoredPID')
+          go test -p=1 -count=1 -timeout=2m -json -run '^(TestWindowsManagedProcessTree|TestWindowsDeadOwnerDoesNotSignalStoredPID)$' ./internal/shell ./internal/jobs | Tee-Object -FilePath "$env:RUNNER_TEMP/windows-process.jsonl"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $events = Get-Content "$env:RUNNER_TEMP/windows-process.jsonl" | ForEach-Object { ConvertFrom-Json $_ }
+          foreach ($name in $tests) {
+            if (@($events | Where-Object { $_.Test -ceq $name -and $_.Action -ceq 'pass' }).Count -ne 1) { throw "Missing PASS: $name" }
+          }

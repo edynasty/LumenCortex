@@ -170,6 +170,9 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
+	if job.State != JobQueued && job.State != JobRunning && !JobTerminal(job.State) {
+		return Job{}, invalidJobState{job.ID}
+	}
 	job.Timeout = time.Duration(timeoutMS) * time.Millisecond
 	if exitCode.Valid {
 		code := int(exitCode.Int64)
@@ -275,7 +278,11 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]Job, error) {
 		args = append(args, filter.Source)
 	}
 	if len(filter.States) > 0 {
-		query += ` AND state IN (` + jobPlaceholders(len(filter.States)) + `)`
+		query += ` AND (state IN (` + jobPlaceholders(len(filter.States)) + `)`
+		if filter.SessionID != "" || filter.RunID != "" {
+			query += ` OR ` + invalidJobStateSQL
+		}
+		query += `)`
 		for _, state := range filter.States {
 			args = append(args, state)
 		}
@@ -284,7 +291,12 @@ func (s *Store) ListJobs(ctx context.Context, filter JobFilter) ([]Job, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	query += ` ORDER BY created_at DESC, job_id DESC`
+	query += ` ORDER BY `
+	if len(filter.States) > 0 && (filter.SessionID != "" || filter.RunID != "") {
+		// Even a bounded index preview must surface an older damaged row.
+		query += `(` + invalidJobStateSQL + `) DESC, `
+	}
+	query += `created_at DESC, job_id DESC`
 	if filter.AllActive {
 		if filter.SessionID == "" && filter.RunID == "" && filter.RunnerID == "" {
 			return nil, errors.New("unscoped job cleanup")
@@ -515,7 +527,16 @@ func stopJobsIn(ctx context.Context, conn *sql.Conn, epoch int64) ([]string, err
 
 // WorkspaceHasActiveJob reports whether a queued or running job uses workspace: a live process may be writing it.
 func (s *Store) WorkspaceHasActiveJob(ctx context.Context, workspace string) (bool, error) {
-	var busy bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE workspace = ? AND state IN ('queued', 'running'))`, workspace).Scan(&busy)
-	return busy, err
+	var id, state string
+	err := s.db.QueryRowContext(ctx, `SELECT job_id,state FROM jobs WHERE workspace = ? AND (state IN ('queued','running') OR `+invalidJobStateSQL+`) LIMIT 1`, workspace).Scan(&id, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if state != JobQueued && state != JobRunning {
+		return false, invalidJobState{id}
+	}
+	return true, nil
 }

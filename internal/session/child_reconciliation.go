@@ -118,6 +118,9 @@ func nativeChildState(ctx context.Context, q rowQuerier, parentID, id string) (C
 
 // hasUnsettledChildJobs reports whether a child still owns a queued, running or unknown job.
 func hasUnsettledChildJobs(ctx context.Context, q rowQuerier, id string) (bool, error) {
+	if err := checkSessionJobStates(ctx, q, id); err != nil {
+		return false, err
+	}
 	var found bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE session_id = ? AND state IN ('queued','running','outcome_unknown'))`, id).Scan(&found)
 	return found, err
