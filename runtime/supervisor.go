@@ -196,11 +196,11 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 
 	runCtx := ctx
 	run := &managedRun{
-		stop:         stop,
-		done:         make(chan struct{}),
-		startedAt:    time.Now().UTC(),
-		parentID:     opts.parentSessionID,
-		ownerRun:     opts.ownerRun,
+		stop:      stop,
+		done:      make(chan struct{}),
+		startedAt: time.Now().UTC(),
+		parentID:  opts.parentSessionID,
+		ownerRun:  opts.ownerRun,
 	}
 	s.mu.Lock()
 	if s.closed {

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/cognition"
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -112,6 +113,20 @@ func TestExperienceSettlementOutlastsEveryWriterOfAFullRecord(t *testing.T) {
 func TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord(t *testing.T) {
 	f := newCognitionFixture(t, true)
 	ctx := context.Background()
+	// Exercise every writer simultaneously without relying on a bypass of the
+	// Engine's admission limit. Change only this fixture's private global catalog.
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := config.ReadDocument(filepath.Join(dir, config.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.File.Concurrency = &config.Concurrency{MaxAgents: knowledge.MaxExperienceUses}
+	if _, err := config.Save(doc.Path, doc.File, doc.Digest); err != nil {
+		t.Fatal(err)
+	}
 	n, _ := expValidated(t, f, "build marker procedure every consumer reuses")
 	type consumer struct {
 		id, adoption string

@@ -14,67 +14,42 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// migrationStore opens a fresh Store on a minimal pre-M3.1 Go database that is then upgraded.
-func migrationStore(t *testing.T) *Store {
+// versionTwoDB creates the actual Go v2 schema, including the relationship and
+// checkpoint tables introduced by v1. Callers seed it before opening the Store.
+func versionTwoDB(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	dir := t.TempDir()
-	if _, err := os.Create(filepath.Join(dir, ".git")); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".git"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	statedir := filepath.Join(dir, ".lumencortex")
 	if err := os.MkdirAll(statedir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Build a pre-migration database
 	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(statedir, "lumencortex.db"))+"?_journal_mode=WAL&_foreign_keys=on&_synchronous=NORMAL")
 	if err != nil {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	ddl := `-- Minimal Go pre-M3.1 schema (version 2: model_ref)
-CREATE TABLE metadata (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-) STRICT;
-CREATE TABLE sessions(
-  id TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  status TEXT NOT NULL,
-  provider TEXT NOT NULL,
-  model TEXT NOT NULL,
-  model_ref TEXT,
-  goal TEXT NOT NULL,
-  metadata_json TEXT NOT NULL,
-  final INTEGER,
-  usage_json TEXT,
-  error_json TEXT
-) STRICT;
-CREATE TABLE session_messages(
-  session_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  role TEXT NOT NULL,
-  json TEXT NOT NULL CHECK (json_valid(json)),
-  PRIMARY KEY (session_id, seq),
-  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE agent_steps(
-  session_id TEXT NOT NULL,
-  step INTEGER NOT NULL,
-  json TEXT NOT NULL CHECK (json_valid(json)),
-  PRIMARY KEY (session_id, step),
-  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE journal(
-  seq INTEGER PRIMARY KEY,
-  at TEXT NOT NULL,
-  event TEXT NOT NULL,
-  payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
-) STRICT;
-PRAGMA user_version = 2;`
-	if _, err := db.Exec(ddl); err != nil {
+	t.Cleanup(func() { _ = db.Close() })
+	for _, name := range []string{"0001_v1.sql", "0002_model_ref.sql"} {
+		body, err := os.ReadFile(filepath.Join("..", "migrate", "sql", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 2`); err != nil {
 		t.Fatal(err)
 	}
+	return statedir, db
+}
+
+func migrationStore(t *testing.T) *Store {
+	t.Helper()
+	statedir, db := versionTwoDB(t)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -118,61 +93,7 @@ func qInt(t *testing.T, db *sql.DB, query string, args ...any) int {
 // (an assistant row with calls that are partly unanswered before the next non-tool row), while a
 // session without gaps and a tail gap (closed by Reconcile at the next Start) stay 0.
 func TestWindowStartSeqGapRepair(t *testing.T) {
-	// Build a pre-migration database with sessions and transcript gaps
-	dir := t.TempDir()
-	if _, err := os.Create(filepath.Join(dir, ".git")); err != nil {
-		t.Fatal(err)
-	}
-	statedir := filepath.Join(dir, ".lumencortex")
-	if err := os.MkdirAll(statedir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(statedir, "lumencortex.db"))+"?_journal_mode=WAL&_foreign_keys=on&_synchronous=NORMAL")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	// Schema at user_version=2
-	ddl := `CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-CREATE TABLE sessions(
-  id TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  status TEXT NOT NULL,
-  provider TEXT NOT NULL,
-  model TEXT NOT NULL,
-  model_ref TEXT,
-  goal TEXT NOT NULL,
-  metadata_json TEXT NOT NULL,
-  final INTEGER,
-  usage_json TEXT,
-  error_json TEXT
-) STRICT;
-CREATE TABLE session_messages(
-  session_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  role TEXT NOT NULL,
-  json TEXT NOT NULL CHECK (json_valid(json)),
-  PRIMARY KEY (session_id, seq),
-  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE agent_steps(
-  session_id TEXT NOT NULL,
-  step INTEGER NOT NULL,
-  json TEXT NOT NULL CHECK (json_valid(json)),
-  PRIMARY KEY (session_id, step),
-  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE journal(
-  seq INTEGER PRIMARY KEY,
-  at TEXT NOT NULL,
-  event TEXT NOT NULL,
-  payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
-) STRICT;
-PRAGMA user_version = 2;`
-	if _, err := db.Exec(ddl); err != nil {
-		t.Fatal(err)
-	}
+	statedir, db := versionTwoDB(t)
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	// Three sessions with different gap patterns
@@ -292,57 +213,7 @@ func TestReconcileInterruptedSession(t *testing.T) {
 // TestGoalRowFollowsTrimSpace checks that migration 0003 inserts a goal row (role=user,
 // content=session.Goal) only when strings.TrimSpace(goal) != "".
 func TestGoalRowFollowsTrimSpace(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := os.Create(filepath.Join(dir, ".git")); err != nil {
-		t.Fatal(err)
-	}
-	statedir := filepath.Join(dir, ".lumencortex")
-	if err := os.MkdirAll(statedir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Build a pre-migration database
-	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(statedir, "lumencortex.db"))+"?_journal_mode=WAL&_foreign_keys=on&_synchronous=NORMAL")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	ddl := `-- Minimal Go pre-M3.1 schema (version 2: model_ref)
-CREATE TABLE metadata (
-	key TEXT PRIMARY KEY,
-	value TEXT NOT NULL
-) STRICT;
-CREATE TABLE sessions(
-	id TEXT PRIMARY KEY,
-	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL,
-	status TEXT NOT NULL,
-	provider TEXT NOT NULL,
-	model TEXT NOT NULL,
-	model_ref TEXT,
-	goal TEXT NOT NULL,
-	metadata_json TEXT NOT NULL,
-	final INTEGER,
-	usage_json TEXT,
-	error_json TEXT
-) STRICT;
-CREATE TABLE session_messages (
-	session_id TEXT NOT NULL,
-	seq INTEGER NOT NULL,
-	role TEXT NOT NULL,
-	json TEXT NOT NULL CHECK (json_valid(json)),
-	PRIMARY KEY (session_id, seq),
-	FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE journal(
-	seq INTEGER PRIMARY KEY,
-	at TEXT NOT NULL,
-	event TEXT NOT NULL,
-	payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
-) STRICT;
-PRAGMA user_version = 2;`
-	if _, err := db.Exec(ddl); err != nil {
-		t.Fatal(err)
-	}
+	statedir, db := versionTwoDB(t)
 
 	goals := []struct {
 		text string
@@ -359,8 +230,8 @@ PRAGMA user_version = 2;`
 		{"\u2028\u2029", false},
 		{"\u202f\u205f", false},
 		{"\u3000", false},
-		{"\u200b", true},  // not white space for unicode.IsSpace
-		{"\ufeff", true},  // not white space for unicode.IsSpace
+		{"\u200b", true}, // not white space for unicode.IsSpace
+		{"\ufeff", true}, // not white space for unicode.IsSpace
 	}
 	for i, g := range goals {
 		id := fmt.Sprintf("session_goal_%02d", i)

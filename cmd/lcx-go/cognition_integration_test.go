@@ -178,6 +178,25 @@ func wireToolNames(t *testing.T, body map[string]any) []string {
 	return names
 }
 
+// Compare capabilities by name: replacing a tool with another is a regression
+// even if the number of tools is unchanged. This fixture uses the full policy.
+func assertCLIWireTools(t *testing.T, body map[string]any, cognition bool) {
+	t.Helper()
+	want := strings.Fields(`apply_patch bash edit_go edit_lines find_files job_cancel job_list job_output job_status job_wait
+		list_dir note_remove note_write notebook_list notebook_read notebook_update read_file read_thread recall reference_suggest
+		replace_in_file search_text task_inspect wakeup_cancel wakeup_schedule work_unit_create work_unit_list work_unit_update
+		worker_inbox worker_send_message write_file`)
+	if cognition {
+		want = append(want, "read_knowledge", "recall_experiences", "adopt_experience", "apply_experience", "propose_experience", "assess_cognition")
+	}
+	got := wireToolNames(t, body)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("cognition=%t wire tools:\n got %v\nwant %v", cognition, got, want)
+	}
+}
+
 func wireToolOutputByID(body map[string]any, callID string) string {
 	msgs, _ := body["messages"].([]any)
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -315,15 +334,7 @@ func TestRedGreenCLICognitionDefaultActivation(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("expected 1 wire request, got %d", len(reqs))
 	}
-	toolNames := wireToolNames(t, reqs[0].Body)
-	if len(toolNames) != 35 {
-		t.Fatalf("expected 35 tools on wire, got %d: %v", len(toolNames), toolNames)
-	}
-	for _, want := range []string{"read_knowledge", "recall_experiences", "adopt_experience", "apply_experience", "propose_experience", "assess_cognition"} {
-		if !slices.Contains(toolNames, want) {
-			t.Fatalf("missing cognitive tool %q on wire", want)
-		}
-	}
+	assertCLIWireTools(t, reqs[0].Body, true)
 
 	db, _ := openWorkspaceDB(t, ws, true)
 	if n := countTableRows(t, db, "maintenance_state"); n != 1 {
@@ -407,7 +418,7 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 	})
 	writeConfig(t, globalFile, globalFor32K(srv.URL))
 
-	// 1. Fresh workspace with LCX_COGNITION=0 preserves exact 29-tool baseline and 0 cognitive state.
+	// A fresh workspace with cognition disabled exposes only its baseline tools and writes no cognitive state.
 	out, errOut, err := runCLISubprocess(t, ws, map[string]string{"LCX_COGNITION": "0"}, "agent", "say hello")
 	if err != nil {
 		t.Fatalf("agent with LCX_COGNITION=0: %v\nstdout=%s\nstderr=%s", err, out, errOut)
@@ -426,15 +437,7 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 	if stream, _ := reqs[0].Body["stream"].(bool); !stream {
 		t.Fatalf("expected stream=true, got %v", reqs[0].Body["stream"])
 	}
-	tools := wireToolNames(t, reqs[0].Body)
-	if len(tools) != 29 {
-		t.Fatalf("expected 29 baseline tools when LCX_COGNITION=0, got %d: %v", len(tools), tools)
-	}
-	for _, hidden := range []string{"read_knowledge", "recall_experiences", "adopt_experience", "apply_experience", "propose_experience", "assess_cognition"} {
-		if slices.Contains(tools, hidden) {
-			t.Fatalf("unexpected cognitive tool %q when LCX_COGNITION=0", hidden)
-		}
-	}
+	assertCLIWireTools(t, reqs[0].Body, false)
 	db, _ := openWorkspaceDB(t, ws, true)
 	for _, tbl := range []string{"maintenance_state", "maintenance_sources", "cognition_nodes", "cognition_proposals", "cognition_decisions", "cognition_applications", "derived_origins"} {
 		if n := countTableRows(t, db, tbl); n != 0 {
@@ -467,9 +470,7 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 	if err := json.Unmarshal([]byte(out2), &cogRes); err != nil {
 		t.Fatal(err)
 	}
-	if gotTools := wireToolNames(t, srv.requests()[1].Body); len(gotTools) != 35 {
-		t.Fatalf("expected 35 tools after enabling cognition, got %d", len(gotTools))
-	}
+	assertCLIWireTools(t, srv.requests()[1].Body, true)
 
 	// 3. CC-TB2-002A regression: once persistent cognition is enabled in this workspace DB,
 	// LCX_COGNITION=0 must fail closed before creating any session or sending any model request.

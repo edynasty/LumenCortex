@@ -363,9 +363,9 @@ func TestCancelDuringToolThenStartWithInputLeavesAPairedTranscript(t *testing.T)
 	after := transcript(t, handle)
 	assertPaired(t, after)
 	assertPaired(t, sent)
-	// goal, assistant(call), tool(cancelled), follow-up, assistant: the run closed the call, Reconcile
-	// added nothing at the next Start.
-	if len(after) != 5 {
+	// Only one tool result closes the call. The recovery notice is a separate
+	// user-role row: stopping the process cannot certify its external effects.
+	if len(after) != 6 || after[5].Role != "assistant" || after[5].Content != "continued" {
 		t.Fatalf("transcript = %+v", after)
 	}
 	closer, input := after[2], after[3]
@@ -374,6 +374,27 @@ func TestCancelDuringToolThenStartWithInputLeavesAPairedTranscript(t *testing.T)
 	}
 	if input.Role != "user" || input.Content != "now just list the files" || input.Origin != "" {
 		t.Fatalf("row 3 = %+v, want the follow-up input", input)
+	}
+	notice := after[4]
+	_, raw, ok := strings.Cut(notice.Content, "\n")
+	var evidence struct {
+		UnknownEffects []struct{ ExecutionID, Tool string }
+	}
+	if notice.Role != "user" || notice.Origin != protocol.OriginRuntimeNotice || !ok || json.Unmarshal([]byte(raw), &evidence) != nil || len(evidence.UnknownEffects) != 1 || evidence.UnknownEffects[0].Tool != "bash" {
+		t.Fatalf("missing recovery evidence for the cancelled command: %+v", notice)
+	}
+	record, err := engine.store.Execution(context.Background(), evidence.UnknownEffects[0].ExecutionID)
+	if err != nil || record.SessionID != handle.ID || record.ToolCallID != closer.ToolCallID || record.Outcome != session.OutcomeUnknown {
+		t.Fatalf("notice does not identify the original unknown execution: %+v, %v", record, err)
+	}
+	var delivered int
+	for _, m := range sent {
+		if m.Content == notice.Content {
+			delivered++
+		}
+	}
+	if delivered != 1 {
+		t.Fatalf("next request contained %d copies of the recovery evidence", delivered)
 	}
 	info, _ := sessionState(t, engine, handle.ID)
 	if info.Status != "completed" {

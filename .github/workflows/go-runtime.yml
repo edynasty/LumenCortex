@@ -24,6 +24,17 @@ jobs:
       - run: go test -count=1 -timeout=30m ./...
       - run: go vet ./...
       - run: go build ./cmd/lcx-go
+      - name: Record native shell ownership cases on the evolution branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/core-evolution-delivery'
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'checkout=%s kernel=%s uid=%s\n' "$(git rev-parse HEAD)" "$(uname -sr)" "$(id -u)"
+          # Use only a user manager that already exists on the ordinary runner.
+          user_runtime=/run/user/$(id -u)
+          if [[ -z ${XDG_RUNTIME_DIR:-} && -S $user_runtime/bus ]]; then export XDG_RUNTIME_DIR=$user_runtime; fi
+          go test -race -count=1 -timeout=60s -json -run '^(TestGuardReplacement|TestReleasedBackgroundKeepsItsHelpersUntilTheOwnerDies)$' ./internal/shell |
+            jq -c 'select(.Action == "pass" or .Action == "fail" or .Action == "skip" or .Action == "output" or .Action == "build-output")'
 
   windows-process:
     if: github.event_name == 'workflow_dispatch'

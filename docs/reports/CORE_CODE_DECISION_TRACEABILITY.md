@@ -182,15 +182,16 @@ One durable Runtime Notice: cite observed unknown effects, not a generated guess
 - Dependencies: SR-03, SR-04
 - Acceptance: One durable Runtime Notice: cite observed unknown effects, not a generated guess.
 
-### E4-08 — NOT_IMPLEMENTED
+### E4-08 — IMPLEMENTED_SELF_VERIFIED
 
 Record reason(s) for differences from the preceding admitted main request's prefix shape.
 
-- Current: Projection mode reasons explain the current candidate only. Envelope contains refs, not a predecessor comparison.
+- Current: Main request admission compares the observed projection to the immediately preceding possibly dispatched main request of this session, in one SQLite transaction. Unknown outcomes stay in the chain; legacy NULL stops comparison. Digests describe observed shape, not equality of all bytes or a provider cache hit.
 - Cross-references: EV-22
-- Code: `internal/session/requests.go:76` (`RequestEnvelope`); `internal/agent/envelope.go:340` (`requestRefs`)
+- Code: `internal/session/requests.go:207` (`Store.AdmitRequest`); `internal/session/prefix_shape.go:144` (`prefixForAdmission`)
 - Sources: `CORE_EVOLUTION_TODO.md:228`; `OPUS_CORE_EVOLUTION_MASTER_PLAN.md:386`
-- Still missing: Persist bounded comparison at admission; avoid claiming provider hits or unchanged unobserved bytes.
+- Delivery: b6a5c0eb63: TestPrefixEvidenceMatchesFailoverAndReopenedWire failed on 38f094f after three HTTP requests (no stored comparison), then passed under race. TestPrefixPredecessorIsOrderedDurableAndSessionScoped killed the answered-only predecessor mutant. Darwin: 28 top-level and 12 subtests passed under focused race in five packages; build/vet passed. Raw terminals and checksums: bench/evidence/core-post-a4-20261129/e4-prefix-shape/.
+- Still missing: Independent review on the integrated candidate remains pending. SR-04 delivery and ContextEpoch are separate decisions.
 - Acceptance: Compare actual consecutive requests, including failover, reordered tools, changed state and legacy unknowns; survive reopen.
 
 ### E4-09 — IMPLEMENTED_SELF_VERIFIED

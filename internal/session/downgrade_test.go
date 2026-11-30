@@ -16,61 +16,7 @@ import (
 
 // TestDowngradeRoundTrip: upgrade → progress → downgrade → core reads legacy metadata → upgrade → still valid
 func TestDowngradeRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := os.Create(filepath.Join(dir, ".git")); err != nil {
-		t.Fatal(err)
-	}
-	statedir := filepath.Join(dir, ".lumencortex")
-	if err := os.MkdirAll(statedir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// Start from user_version=2
-	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(statedir, "lumencortex.db"))+"?_journal_mode=WAL&_foreign_keys=on&_synchronous=NORMAL")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	ddl := `CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-CREATE TABLE sessions(
-  id TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  status TEXT NOT NULL,
-  provider TEXT NOT NULL,
-  model TEXT NOT NULL,
-  model_ref TEXT,
-  goal TEXT NOT NULL,
-  metadata_json TEXT NOT NULL,
-  final INTEGER,
-  usage_json TEXT,
-  error_json TEXT
-) STRICT;
-CREATE TABLE session_messages(
-  session_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  role TEXT NOT NULL,
-  json TEXT NOT NULL CHECK (json_valid(json)),
-  PRIMARY KEY (session_id, seq),
-  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE agent_steps(
-  session_id TEXT NOT NULL,
-  step INTEGER NOT NULL,
-  json TEXT NOT NULL CHECK (json_valid(json)),
-  PRIMARY KEY (session_id, step),
-  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-) STRICT;
-CREATE TABLE journal(
-  seq INTEGER PRIMARY KEY,
-  at TEXT NOT NULL,
-  event TEXT NOT NULL,
-  payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
-) STRICT;
-PRAGMA user_version = 2;`
-	if _, err := db.Exec(ddl); err != nil {
-		t.Fatal(err)
-	}
+	statedir, db := versionTwoDB(t)
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := db.Exec(`INSERT INTO sessions (id, created_at, updated_at, status, provider, model, goal, metadata_json) VALUES ('s1', ?, ?, 'running', 'p', 'm', 'goal', '{}')`, now, now); err != nil {
 		t.Fatal(err)
@@ -79,7 +25,7 @@ PRAGMA user_version = 2;`
 		t.Fatal(err)
 	}
 
-	// Open → upgrades to user_version=3
+	// Open upgrades the populated v2 database to the current schema.
 	store, err := Open(statedir)
 	if err != nil {
 		t.Fatal(err)

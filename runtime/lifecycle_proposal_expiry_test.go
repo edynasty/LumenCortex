@@ -35,8 +35,16 @@ func TestExpiredProposalDoesNotStartAnExecution(t *testing.T) {
 	if err := json.Unmarshal(state["tasks"], &tasks); err != nil || len(tasks) != 1 {
 		t.Fatalf("expected one recorded proposal: %v (%v)", tasks, err)
 	}
-	// Model an old but still-proposed task without waiting for wall time to pass.
-	tasks[0]["bounds"] = json.RawMessage(`{"maxSteps":4,"deadlineKnown":true,"deadline":"2001-01-01T00:00:00Z"}`)
+	// Expire the real proposal without erasing its recorded effort or budget:
+	// an unrelated missing authority must not mask the deadline under test.
+	var bounds map[string]json.RawMessage
+	if err := json.Unmarshal(tasks[0]["bounds"], &bounds); err != nil || bounds == nil {
+		t.Fatalf("missing recorded proposal bounds: %v", err)
+	}
+	bounds["deadline"] = json.RawMessage(`"2001-01-01T00:00:00Z"`)
+	if tasks[0]["bounds"], err = json.Marshal(bounds); err != nil {
+		t.Fatal(err)
+	}
 	if state["tasks"], err = json.Marshal(tasks); err != nil {
 		t.Fatal(err)
 	}
