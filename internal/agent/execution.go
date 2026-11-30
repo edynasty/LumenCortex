@@ -57,6 +57,7 @@ const (
 )
 
 const toolSpawnSubagent = "spawn_subagent"
+const toolResumeSubagent = "resume_subagent"
 
 // executionTierOf classifies a call by name and, for an MCP tool, by the effective permission its spec
 // carries: the server annotation or the user override resolved at registration (ADR-0013); an MCP
@@ -83,7 +84,7 @@ func executionTierOf(name string, specs []protocol.ToolSpec) executionTier {
 		// records no workspace pre/post snapshot. Its spec still reports MutatesWorkspace, which the
 		// loop uses to reopen the thread and to retire a closed check episode.
 		return tierNone
-	case toolStartTask, toolSpawnSubagent:
+	case toolStartTask, toolSpawnSubagent, toolResumeSubagent:
 		return tierAdmit
 	}
 	if strings.HasPrefix(name, "debug_") {

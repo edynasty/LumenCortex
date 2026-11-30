@@ -27,6 +27,9 @@ const (
 // goal-only transcript. Restart preserves the original worktree. A repeated
 // command observes the same result; no invocation resumes an idle parent.
 func (s *RunSupervisor) RecoverNativeChild(ctx context.Context, c ChildRecoveryCommand) (ChildRecoveryResult, error) {
+	if c.IsParentResume() {
+		return ChildRecoveryResult{}, session.ErrRunAdmission
+	}
 	return s.recoverNativeChild(session.WithHostRecovery(ctx, c), c)
 }
 
@@ -129,6 +132,11 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 		if c.ChildID != id {
 			return opts, session.ErrRunAdmission
 		}
+		if c.IsParentResume() {
+			if err := e.store.CheckParentResume(ctx, c); err != nil {
+				return opts, err
+			}
+		}
 		if err := e.reconcileRecoveryOwner(ctx, c); err != nil {
 			return opts, err
 		}
@@ -141,6 +149,9 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 			return opts, err
 		}
 		opts.admission = &a
+		if ceiling := opts.proposalBudgetCeiling; ceiling != nil {
+			b = intersectProposalBudget(b, *ceiling)
+		}
 		opts.proposalBudgetCeiling = &b
 	} else {
 		r, found, err := e.store.ChildCommandResult(ctx, c)
@@ -160,6 +171,11 @@ func (e *Engine) admitChildRecovery(ctx context.Context, id string, opts AgentOp
 	// at the current model/profile default, or to re-run an auto effort judge.
 	if err := e.restoreChildEffort(ctx, c.ChildID, &opts); err != nil {
 		return opts, err
+	}
+	if c.IsParentResume() {
+		if err := e.checkParentResumeEffort(ctx, opts); err != nil {
+			return opts, err
+		}
 	}
 	return opts, nil
 }

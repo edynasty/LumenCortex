@@ -157,7 +157,7 @@ func isEvalTool(name string) bool {
 // bridge, in one place.
 func callbackSpec(spec protocol.ToolSpec) bool {
 	name := spec.Name
-	if isEvalTool(name) || name == toolStartTask || name == toolSpawnSubagent || name == "wait_subagent" || name == "list_subagents" {
+	if isEvalTool(name) || name == toolStartTask || name == toolSpawnSubagent || name == toolResumeSubagent || name == "wait_subagent" || name == "list_subagents" {
 		return false
 	}
 	for _, prefix := range callbackDeniedPrefixes {

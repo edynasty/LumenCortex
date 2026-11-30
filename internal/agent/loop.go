@@ -585,7 +585,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			if err := l.debugBoundary(ctx, DebugBoundary{Event: "BeforeToolCall", Step: step, Tool: call.Name, ToolCallID: call.ID}); err != nil {
 				return l.exit(ctx, state, usage, debugFailureExit(err))
 			}
-			if call.Name == toolStartTask || call.Name == toolSpawnSubagent {
+			if call.Name == toolStartTask || call.Name == toolSpawnSubagent || call.Name == toolResumeSubagent {
 				if err := l.debugBoundary(ctx, DebugBoundary{Event: "BeforeSubagentStart", Step: step, Tool: call.Name, ToolCallID: call.ID}); err != nil {
 					return l.exit(ctx, state, usage, debugFailureExit(err))
 				}
@@ -691,6 +691,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					dispatchCtx := ctx
 					if (call.Name == toolSpawnSubagent || call.Name == toolStartTask) && x != nil {
 						dispatchCtx = session.WithSpawnRef(ctx, session.SpawnRef{ParentRunID: opts.RunID, ParentEpoch: opts.RecoveryOwner.Epoch, ToolCallID: call.ID, ExecutionID: x.id})
+					} else if call.Name == toolResumeSubagent && x != nil {
+						ref := session.SpawnRef{ParentRunID: opts.RunID, ParentEpoch: opts.RecoveryOwner.Epoch, ToolCallID: call.ID, ExecutionID: x.id}
+						dispatchCtx = session.WithParentResumeDispatch(ctx, ref, containsTool(specs, toolSpawnSubagent), l.delegationGranted(opts.Delegation) == DelegationIsolated && containsTool(specs, toolStartTask), opts.Budget)
 					}
 					var toolErr error
 					toolStarted := time.Now()

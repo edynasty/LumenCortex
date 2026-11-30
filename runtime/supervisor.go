@@ -10,6 +10,8 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/resource"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 var (
@@ -172,7 +174,10 @@ func (s *RunSupervisor) Start(
 	}
 	// The worktree lease (ADR-0005 §2) is held from here until the run has left the
 	// supervisor, so no process can remove the worktree while the run uses it.
-	_, lease, err := s.engine.leaseWorkspace(ctx, sessionID)
+	// A retained execution checkout must not admit another Core writer between
+	// the Host's worktree comparison and the resumed worker's execution.
+	exclusive := opts.recovery != nil && opts.recovery.Action == ChildResume && opts.Policy == toolset.PolicyWorkspace
+	_, lease, err := s.engine.leaseWorkspaceMode(ctx, sessionID, exclusive)
 	if err != nil {
 		_ = lock.Release()
 		return SessionInfo{}, err
@@ -207,6 +212,10 @@ func (s *RunSupervisor) Start(
 		s.mu.Unlock()
 		cancel()
 		return SessionInfo{}, ErrRunSupervisorClosed
+	}
+	if origin := opts.ownerRun; opts.recovery != nil && opts.recovery.IsParentResume() && (origin == nil || s.runs[opts.parentSessionID] != origin || origin.cancelRequested) {
+		s.mu.Unlock()
+		return SessionInfo{}, session.ErrRunAdmission
 	}
 	if opts.sessionTask {
 		if callerCtx.Err() != nil {

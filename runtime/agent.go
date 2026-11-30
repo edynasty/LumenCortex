@@ -112,6 +112,7 @@ type AgentOptions struct {
 	childEffortInputs taskstate.ChildEffortInputs
 	childEffort       *session.ChildEffortPolicy
 	restoredEffort    *session.RequestEffort
+	worktreeLaunch    *session.ChildLaunchContract
 	// proposalBudgetCeiling is the effective budget a proposal recorded. It only narrows a deferred child's budget and
 	// is never a host control.
 	proposalBudgetCeiling *config.Budget
@@ -273,6 +274,7 @@ type preparedRun struct {
 	runID           string
 	parentSessionID string
 	admission       session.RunAdmission
+	worktreeLaunch  *session.ChildLaunchContract
 	// evalEnabled reports that this run could have opened execution kernels: its owner is closed on
 	// an abnormal end or when the run is a child.
 	evalEnabled bool
@@ -374,6 +376,14 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 		// Delivery can change the source version after the terminal status.
 		// Start maintenance only after those writes have also committed.
 		r.engine.triggerCognition()
+	}
+	if r.worktreeLaunch != nil && result.Status == agent.StatusInterrupted {
+		// Sample only after owned jobs and hooks finish, before releasing the run and workspace.
+		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), inspectionTimeout)
+		if digest, sampleErr := r.engine.childWorktreeDigest(persist, r.worktreeLaunch); sampleErr == nil {
+			err = errors.Join(err, r.engine.store.RecordInterruptedWorktree(persist, r.loopOpts.RecoveryOwner, digest))
+		}
+		cancel()
 	}
 	return AgentResult{
 		SessionID:   result.SessionID,
@@ -502,6 +512,16 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	if err := e.verifyFirstLaunch(ctx, sessionID, cfg, plan, &opts); err != nil {
 		return nil, err
+	}
+	resumingWorktree := opts.worktreeLaunch != nil && opts.recovery != nil && opts.recovery.Action == ChildResume
+	if resumingWorktree {
+		measured, err := e.childWorktreeDigest(ctx, opts.worktreeLaunch)
+		if err != nil {
+			return nil, err
+		}
+		if err := e.store.CheckChildWorktree(ctx, *opts.recovery, measured); err != nil {
+			return nil, err
+		}
 	}
 	if err := plan.bindClients(e.providerFactory); err != nil {
 		return nil, err
@@ -872,6 +892,14 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if testHookBeforeBeginRun != nil {
 		testHookBeforeBeginRun()
 	}
+	if opts.worktreeLaunch != nil {
+		// Incomplete first-start evidence must not block an ordinary launch, but
+		// can never be used to silently admit a later Resume.
+		start.WorktreeDigest, err = e.childWorktreeDigest(ctx, opts.worktreeLaunch)
+		if err != nil && resumingWorktree {
+			return nil, err
+		}
+	}
 	committed, seqs, err := e.store.BeginRun(ctx, sessionID, start)
 	if err != nil {
 		return nil, err
@@ -935,6 +963,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		runID:           runID,
 		admission:       *opts.admission,
 		parentSessionID: opts.parentSessionID,
+		worktreeLaunch:  opts.worktreeLaunch,
 		cognitionSource: cognitionOn && opts.parentSessionID == "" && !maintenance,
 		experienceTools: cognitionOn && !maintenance,
 		evalEnabled:     opts.EvalEnabled,

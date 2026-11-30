@@ -21,6 +21,8 @@ type schemaSubagents struct{}
 func (schemaSubagents) Spawn(context.Context, string, string, config.Effort) (any, error) {
 	return nil, nil
 }
+func (schemaSubagents) Resume(context.Context, string, int64) (any, error)       { return nil, nil }
+func (schemaSubagents) RecoveryPlan(context.Context, string) (any, error)        { return nil, nil }
 func (schemaSubagents) List(context.Context) (any, error)                        { return nil, nil }
 func (schemaSubagents) Wait(context.Context, string, time.Duration) (any, error) { return nil, nil }
 
@@ -83,7 +85,7 @@ func TestRequestToolSchemasAreValidJSONSchema(t *testing.T) {
 					t.Errorf("%s: %v in %s", spec.Name, err, raw)
 				}
 			}
-			for _, want := range []string{"list_subagents", "spawn_subagent", "wait_subagent", "bash",
+			for _, want := range []string{"list_subagents", "spawn_subagent", "resume_subagent", "wait_subagent", "bash",
 				"apply_patch", "lsp_hover", "lsp_rename", "work_unit_update", "start_task"} {
 				if !slices.Contains(names, want) {
 					t.Errorf("request tools lack %s: %v", want, names)

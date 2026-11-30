@@ -50,8 +50,10 @@ type RunStart struct {
 	// RetryLimit, when non-nil, sets the session's recovery contract (migration 0020). A nil value leaves the stored
 	// contract as it is. A zero value disables recovery for the Start's runs.
 	RetryLimit *int
-	// Recovery is set only by the explicit Host child action, never by ordinary Start.
+	// Recovery is set only by explicit Host action or an admitted parent resume dispatch.
 	Recovery *ChildRecoveryCommand
+	// WorktreeDigest is the measured state under the execution child's lease, never Host input.
+	WorktreeDigest string
 }
 
 // BeginRun is the Start transaction. The caller holds the session's run lock and
@@ -243,6 +245,13 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	}
 	sets := `status = 'running', final = NULL, error_json = NULL, updated_at = ?, run_epoch = run_epoch + 1, current_run_id = ?`
 	args := []any{runAt, start.RunID}
+	if start.WorktreeDigest != "" {
+		if !digestRE.MatchString(start.WorktreeDigest) {
+			return Session{}, nil, ErrWorktreeUnverifiable
+		}
+		sets += `, metadata_json=json_set(metadata_json,'$.subagent.worktreeWitness',json_object('runId',?,'epoch',run_epoch+1,'digest',?))`
+		args = append(args, start.RunID, start.WorktreeDigest)
+	}
 	if start.Provider != nil {
 		sets += `, provider = NULLIF(?, '')`
 		args = append(args, *start.Provider)

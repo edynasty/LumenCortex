@@ -734,6 +734,14 @@ func (reportSubagents) Spawn(context.Context, string, string, config.Effort) (an
 	return nil, errors.New("effective prompt does not spawn subagents")
 }
 
+func (reportSubagents) Resume(context.Context, string, int64) (any, error) {
+	return nil, errors.New("effective prompt does not resume subagents")
+}
+
+func (reportSubagents) RecoveryPlan(context.Context, string) (any, error) {
+	return nil, errors.New("effective prompt does not inspect subagents")
+}
+
 func (reportSubagents) List(context.Context) (any, error) {
 	return nil, errors.New("effective prompt does not spawn subagents")
 }

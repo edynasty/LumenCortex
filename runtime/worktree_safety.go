@@ -456,6 +456,10 @@ func (e *Engine) acquireWorktreeLease(path string, exclusive bool) (*runlock.Loc
 // directory cannot be removed while the caller uses it. The caller releases the
 // lease (nil for the main workspace).
 func (e *Engine) leaseWorkspace(ctx context.Context, sessionID string) (string, *runlock.Lock, error) {
+	return e.leaseWorkspaceMode(ctx, sessionID, false)
+}
+
+func (e *Engine) leaseWorkspaceMode(ctx context.Context, sessionID string, exclusive bool) (string, *runlock.Lock, error) {
 	identity, err := e.SessionRuntime(ctx, sessionID)
 	if err != nil {
 		return "", nil, err
@@ -463,7 +467,7 @@ func (e *Engine) leaseWorkspace(ctx context.Context, sessionID string) (string, 
 	if identity.Kind != RuntimeWorktree {
 		return e.workspace, nil, nil
 	}
-	lease, err := e.acquireWorktreeLease(identity.Path, false)
+	lease, err := e.acquireWorktreeLease(identity.Path, exclusive)
 	if err != nil {
 		return "", nil, err
 	}

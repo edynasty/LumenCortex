@@ -245,6 +245,9 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 	if launchBinding(identity) != c.Workspace {
 		return refuse("the workspace binding changed since reservation")
 	}
+	if c.Kind == RelationExecution {
+		opts.worktreeLaunch = c
+	}
 	if opts.admission != nil && opts.admission.Enabled && !c.CognitionCeiling {
 		return refuse("cognition was not allowed when the child was reserved")
 	}

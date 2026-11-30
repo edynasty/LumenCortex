@@ -51,6 +51,8 @@ func AgentParameter(agents []config.AgentInfo, defaultID string) map[string]any 
 // checked against the eligible list (read-only ceiling, delegation use).
 type SubagentController interface {
 	Spawn(ctx context.Context, goal, agentID string, suggestion config.Effort) (any, error)
+	Resume(ctx context.Context, childID string, epoch int64) (any, error)
+	RecoveryPlan(ctx context.Context, after string) (any, error)
 	List(ctx context.Context) (any, error)
 	Wait(ctx context.Context, childSessionID string, timeout time.Duration) (any, error)
 }
@@ -83,10 +85,15 @@ func (s *Set) registerSubagentTools() {
 		Parameters:  obj(properties, "goal"),
 	}, s.spawnSubagent)
 	s.add(protocol.ToolSpec{
+		Name: "resume_subagent", Permission: "read",
+		Description: "Resume one interrupted direct child under this running parent, using the epoch from its recovery plan. Cannot grant authority or undo a user stop. The child stops when this run ends.",
+		Parameters:  obj(map[string]any{"child_session_id": str(), "epoch": map[string]any{"type": "integer", "minimum": 1}}, "child_session_id", "epoch"),
+	}, s.resumeSubagent)
+	s.add(protocol.ToolSpec{
 		Name:        "list_subagents",
-		Description: "List durable child-agent sessions and their current statuses for this task.",
+		Description: "List child sessions. Set recovery_plan to read up to 16 direct-child recovery summaries in ID order without starting anything. Pass the last sessionId as after for the next page.",
 		Permission:  "read",
-		Parameters:  obj(map[string]any{}),
+		Parameters:  obj(map[string]any{"recovery_plan": map[string]any{"type": "boolean"}, "after": str()}),
 	}, s.listSubagents)
 	s.add(protocol.ToolSpec{
 		Name:        "wait_subagent",
@@ -130,8 +137,26 @@ func (s *Set) spawnSubagent(ctx context.Context, args map[string]any, _ func(pro
 	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
 }
 
-func (s *Set) listSubagents(ctx context.Context, _ map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-	result, err := s.subagents.List(ctx)
+func (s *Set) listSubagents(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	if boolArg(args, "recovery_plan") {
+		return childToolResult(s.subagents.RecoveryPlan(ctx, stringArg(args, "after")))
+	}
+	if _, ok := args["after"]; ok {
+		return protocol.ToolResult{}, errors.New("after requires recovery_plan")
+	}
+	return childToolResult(s.subagents.List(ctx))
+}
+
+func (s *Set) resumeSubagent(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	id := stringArg(args, "child_session_id")
+	n, ok := args["epoch"].(float64)
+	if !ok || n < 1 || n > 1<<53-1 || n != float64(int64(n)) || id == "" || len(args) != 2 {
+		return protocol.ToolResult{}, errors.New("resume requires only child_session_id and a positive integer epoch")
+	}
+	return childToolResult(s.subagents.Resume(ctx, id, int64(n)))
+}
+
+func childToolResult(result any, err error) (protocol.ToolResult, error) {
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}

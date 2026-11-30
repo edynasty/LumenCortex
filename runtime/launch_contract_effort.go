@@ -92,7 +92,7 @@ func applyChildEffort(plan *modelPlan, opts *AgentOptions, c *session.ChildLaunc
 		if opts.ModelRef != plan.session {
 			return ErrChildLaunchContract
 		}
-		// Do not dispatch a new candidate during recovery. The recorded ref, not the original primary, actually answered.
+		// Pin the selected route on recovery, whether or not its previous request was answered.
 		plan.failover = nil
 		plan.candidates = plan.candidates[:1]
 	} else if opts.Effort != "" && opts.Effort != target {
@@ -133,16 +133,6 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 	if err != nil {
 		return err
 	}
-	if r == nil || r.State != session.RequestAnswered || r.Effort == nil || r.Effort.ChildSource != c.ChildEffort.Source || r.Effort.ChildRequested != c.ChildEffort.Requested {
-		return fmt.Errorf("%w: no verified dispatched child effort", ErrChildLaunchContract)
-	}
-	ref, err := agent.DecodeEnvelopeModelRef(r.Refs)
-	if err != nil || ref == "" {
-		return fmt.Errorf("%w: unverified dispatched model", ErrChildLaunchContract)
-	}
-	if opts.ModelRef != "" && opts.ModelRef != ref || opts.Effort != "" && opts.Effort != r.Effort.Effective {
-		return fmt.Errorf("%w: recovery cannot replace the dispatched model or effort", ErrChildLaunchContract)
-	}
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return err
@@ -160,6 +150,42 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 	if !plan.childEligible || digest != c.RouteDigest {
 		return fmt.Errorf("%w: recovery route or eligibility changed", ErrChildLaunchContract)
 	}
+	// An unknown envelope proves the admission plan, not delivery, usage or an
+	// answer. Never skip it in favor of a potentially different earlier route.
+	var ref config.ModelRef
+	var prior session.RequestEffort
+	if r != nil {
+		if (r.State != session.RequestAnswered && r.State != session.RequestUnknown) || r.Effort == nil || r.Effort.ChildSource != c.ChildEffort.Source || r.Effort.ChildRequested != c.ChildEffort.Requested {
+			return fmt.Errorf("%w: no verified admitted child effort", ErrChildLaunchContract)
+		}
+		ref, err = agent.DecodeEnvelopeModelRef(r.Refs)
+		if err != nil || ref == "" {
+			return fmt.Errorf("%w: unverified admitted model", ErrChildLaunchContract)
+		}
+		prior = *r.Effort
+	} else {
+		// No possibly-sent main request: only the original committed Start and a
+		// deterministic reservation can authorize the next request. An unresolved
+		// Auto selection cannot be reproduced by running its judge again.
+		row, err := e.store.Get(ctx, childID)
+		if err != nil {
+			return err
+		}
+		ref = config.ModelRef(c.Model)
+		cmd := opts.recovery
+		if cmd == nil || cmd.Action != ChildResume || cmd.ChildID != childID || row.RunEpoch < 1 || row.RunEpoch != cmd.Epoch || row.CurrentRunID != cmd.RunID ||
+			row.ModelRef != c.Model || row.Provider != plan.resolved.ProviderID || row.Model != plan.resolved.ModelID || reserved == config.EffortAuto {
+			return fmt.Errorf("%w: no verified pre-request model and effort", ErrChildLaunchContract)
+		}
+		prior.Effective = reserved
+		prior.Encoding = provider.EffortEncoding(plan.resolved, reserved)
+		if reserved != "" && prior.Encoding == "" {
+			return fmt.Errorf("%w: reserved effort cannot be represented exactly", ErrChildLaunchContract)
+		}
+	}
+	if opts.ModelRef != "" && opts.ModelRef != ref || opts.Effort != "" && opts.Effort != prior.Effective {
+		return fmt.Errorf("%w: recovery cannot replace the pinned model or effort", ErrChildLaunchContract)
+	}
 	max := config.MinEffort(plan.subagentMax, c.ChildEffort.Ceiling)
 	if reserved.IsLevel() {
 		max = config.MinEffort(max, reserved)
@@ -171,7 +197,6 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 		if candidate.Ref != ref || !candidate.ToolCalling {
 			continue
 		}
-		prior := *r.Effort
 		if provider.EffortEncoding(candidate, prior.Effective) != prior.Encoding {
 			return fmt.Errorf("%w: recorded effort encoding changed", ErrChildLaunchContract)
 		}

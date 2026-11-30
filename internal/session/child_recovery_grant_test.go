@@ -53,7 +53,7 @@ func exhaustFaults(t *testing.T, s *Store, c ChildRecoveryCommand) ChildRecovery
 func TestChildRecoveryGrantRollbackAndCompetingOwners(t *testing.T) {
 	ctx := context.Background()
 	s, c := recoveryTree(t, config.Budget{}, nil)
-	if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, c), c); !errors.Is(err, ErrInvalidTransition) {
+	if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, c), c, ""); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("stockpiled early grant: %v", err)
 	}
 	c = exhaustFaults(t, s, c)
@@ -72,7 +72,7 @@ func TestChildRecoveryGrantRollbackAndCompetingOwners(t *testing.T) {
 	results := make(chan decision, 2)
 	for i, cmd := range []ChildRecoveryCommand{c, competitor} {
 		st := []*Store{s, peer}[i]
-		go func() { <-gate; results <- decision{cmd, st.AuthorizeChildRecovery(WithHostRecovery(ctx, cmd), cmd)} }()
+		go func() { <-gate; results <- decision{cmd, st.AuthorizeChildRecovery(WithHostRecovery(ctx, cmd), cmd, "")} }()
 	}
 	close(gate)
 	var approved, denied int
@@ -92,7 +92,7 @@ func TestChildRecoveryGrantRollbackAndCompetingOwners(t *testing.T) {
 		t.Fatalf("decisions %d approved, %d denied", approved, denied)
 	}
 	host := WithHostRecovery(ctx, c)
-	if err := peer.AuthorizeChildRecovery(host, c); err != nil {
+	if err := peer.AuthorizeChildRecovery(host, c, ""); err != nil {
 		t.Fatal(err)
 	}
 	// Grant and debit survive ordinary checkpoint pruning, not just process memory.
@@ -154,7 +154,7 @@ func TestChildRecoveryGrantRollbackAndCompetingOwners(t *testing.T) {
 	if _, err := recoveryBegin(t, peer, next, "ungranted"); !errors.Is(err, ErrRecoveryLimit) {
 		t.Fatalf("sixth grant leaked into next epoch: %v", err)
 	}
-	if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, next), next); err != nil {
+	if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, next), next, ""); err != nil {
 		t.Fatalf("distinct Host decision in next epoch: %v", err)
 	}
 	abort := next
@@ -168,7 +168,7 @@ func TestChildRecoveryGrantRollbackAndCompetingOwners(t *testing.T) {
 	if err := s.Delete(ctx, c.ChildID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, next), next); err == nil {
+	if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, next), next, ""); err == nil {
 		t.Fatal("authorized deleted subject")
 	}
 	if count(t, s, `SELECT count(*) FROM child_recovery_grants`) != 0 {
@@ -182,7 +182,7 @@ func TestChildRecoveryGrantDoesNotWidenLimits(t *testing.T) {
 			ctx := context.Background()
 			s, c := recoveryTree(t, config.Budget{MaxModelRequests: 1}, nil)
 			c = exhaustFaults(t, s, c)
-			if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, c), c); err != nil {
+			if err := s.AuthorizeChildRecovery(WithHostRecovery(ctx, c), c, ""); err != nil {
 				t.Fatal(err)
 			}
 			switch stop {

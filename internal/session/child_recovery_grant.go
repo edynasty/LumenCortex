@@ -19,7 +19,7 @@ func WithHostRecovery(ctx context.Context, c ChildRecoveryCommand) context.Conte
 
 func isHostRecovery(ctx context.Context, c ChildRecoveryCommand) bool {
 	host, ok := ctx.Value(hostRecoveryKey{}).(ChildRecoveryCommand)
-	return ok && host == c
+	return !c.IsParentResume() && ok && host == c
 }
 
 // remainingFaultRecoveries reports the ordinary allowance. A scoped Host grant
@@ -65,7 +65,7 @@ func recoveryGrant(ctx context.Context, q rowQuerier, c ChildRecoveryCommand) (b
 
 // AuthorizeChildRecovery records permission, not execution. A grant cannot be
 // stockpiled before exhaustion, transferred, or renewed at the same epoch.
-func (s *Store) AuthorizeChildRecovery(ctx context.Context, c ChildRecoveryCommand) error {
+func (s *Store) AuthorizeChildRecovery(ctx context.Context, c ChildRecoveryCommand, measured string) error {
 	if c.Action != ChildResume || !isHostRecovery(ctx, c) {
 		return ErrRunAdmission
 	}
@@ -95,6 +95,13 @@ func (s *Store) AuthorizeChildRecovery(ctx context.Context, c ChildRecoveryComma
 		}
 		if _, err := remainingChildBudget(ctx, conn, c.ChildID, launch.Budget); err != nil {
 			return err
+		}
+		if launch.Kind == "execution" {
+			if err := checkChildWorktree(ctx, conn, c, measured); err != nil {
+				return err
+			}
+		} else if c.ConfirmWorktreeDigest != "" {
+			return ErrRunAdmission
 		}
 		digest, err := grantIntentDigest(c)
 		if err != nil {

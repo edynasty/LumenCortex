@@ -50,17 +50,16 @@ const (
 
 // cpResult is what a helper process reports on its CP RESULT line.
 type cpResult struct {
-	Status            string   `json:"status"`
-	Error             string   `json:"error,omitempty"`
-	Conflict          bool     `json:"conflict,omitempty"`
-	Calls             int      `json:"calls"`
-	ToolCounts        []int    `json:"toolCounts,omitempty"`
-	FirstTools        []string `json:"firstTools,omitempty"`
-	Denied            string   `json:"denied,omitempty"`
-	MessagesBefore    int      `json:"messagesBefore,omitempty"`
-	MessagesAfter     int      `json:"messagesAfter,omitempty"`
-	SessionStatusFrom string   `json:"sessionStatusBefore,omitempty"`
-	SessionStatusTo   string   `json:"sessionStatusAfter,omitempty"`
+	Status            string     `json:"status"`
+	Error             string     `json:"error,omitempty"`
+	Conflict          bool       `json:"conflict,omitempty"`
+	Calls             int        `json:"calls"`
+	Tools             [][]string `json:"tools,omitempty"`
+	Denied            string     `json:"denied,omitempty"`
+	MessagesBefore    int        `json:"messagesBefore,omitempty"`
+	MessagesAfter     int        `json:"messagesAfter,omitempty"`
+	SessionStatusFrom string     `json:"sessionStatusBefore,omitempty"`
+	SessionStatusTo   string     `json:"sessionStatusAfter,omitempty"`
 }
 
 // TestHelperCognitionPosture is the child process of the pipe-barrier tests. It is inert when
@@ -106,10 +105,9 @@ func cpRunRole(t *testing.T, role string) {
 		result, err := engine.runAgentWith(ctx, session, provider, AgentOptions{Policy: "full", MaxSteps: 6, Cognition: CognitionMode(os.Getenv(cpModeEnv))})
 		report := cpResult{Status: result.Status, Calls: provider.calls()}
 		for i := range provider.calls() {
-			report.ToolCounts = append(report.ToolCounts, len(toolNames(provider.request(t, i))))
+			report.Tools = append(report.Tools, toolNames(provider.request(t, i)))
 		}
 		if provider.calls() > 0 {
-			report.FirstTools = toolNames(provider.request(t, 0))
 			report.Denied = lastToolResult(provider.request(t, provider.calls()-1), "cog-1")
 		}
 		if err != nil {
@@ -144,7 +142,7 @@ func cpRunRole(t *testing.T, role string) {
 			SessionStatusTo:   cpStatus(t, engine, handle.ID),
 		}
 		if provider.calls() > 0 {
-			report.ToolCounts = []int{len(provider.request(t, 0).Tools)}
+			report.Tools = [][]string{toolNames(provider.request(t, 0))}
 		}
 		if runErr != nil {
 			report.Error = runErr.Error()
@@ -306,15 +304,11 @@ func TestCognitionPostureIndependentProcessesBothOrders(t *testing.T) {
 				if result.Calls < 4 {
 					t.Fatalf("held run made %d requests, want the full script", result.Calls)
 				}
-				for i, count := range result.ToolCounts {
-					if count != postureBaselineTools {
-						t.Fatalf("held run request %d offered %d tools, want %d: %v", i, count, postureBaselineTools, result.FirstTools)
-					}
+				if len(result.Tools) != result.Calls {
+					t.Fatalf("missing catalogs for held run: %+v", result)
 				}
-				for _, name := range postureCognitiveTools {
-					if containsString(result.FirstTools, name) {
-						t.Fatalf("held run was offered %s after a concurrent enable: %v", name, result.FirstTools)
-					}
+				for _, names := range result.Tools {
+					assertPostureTools(t, names, false)
 				}
 				if !strings.Contains(result.Denied, "not allowed") {
 					t.Fatalf("held run's read_knowledge call was not refused by the working set: %q", result.Denied)
@@ -333,9 +327,10 @@ func TestCognitionPostureIndependentProcessesBothOrders(t *testing.T) {
 				disabled := cpStart(t, workspace, cpRoleDisabled, "", mode)
 				result := disabled.result(t)
 				if mode == CognitionInherit {
-					if result.Error != "" || result.Calls != 1 || len(result.ToolCounts) != 1 || result.ToolCounts[0] != postureEnabledTools || result.SessionStatusTo != "completed" || postureDirty(t, engine) != 1 {
+					if result.Error != "" || result.Calls != 1 || len(result.Tools) != 1 || result.SessionStatusTo != "completed" || postureDirty(t, engine) != 1 {
 						t.Fatalf("inherited activation did not apply to new Run: %+v", result)
 					}
+					assertPostureTools(t, result.Tools[0], true)
 					return
 				}
 				if !result.Conflict {

@@ -194,7 +194,7 @@ func loadSource(ctx context.Context, q rowQuerier, childID, executionID string) 
 	var preUnavailable int
 	var identities int
 	err := q.QueryRowContext(ctx, `SELECT d.id, d.run_id, source_ref, derived_from, tool_name, args_digest, pre_ref, pre_unavailable,
-		inspection_pre_json, outcome, spawn_claim_json, COALESCE(json_extract(s.metadata_json,'$.runtime'),'') || ':' || s.contract_digest,
+		inspection_pre_json, outcome, spawn_claim_json, COALESCE(json_extract(s.metadata_json,'$.runtime'),'') || ':' || COALESCE(s.contract_digest,''),
 		(SELECT count(*) FROM (SELECT 1 FROM derived_origins WHERE session_id=? AND kind='execution' AND execution_id=? LIMIT 2))
 		FROM derived_origins d JOIN sessions s ON s.id=d.session_id WHERE d.session_id = ? AND d.kind = 'execution' AND d.execution_id = ?`, childID, executionID, childID, executionID).
 		Scan(&originID, &runID, &requestID, &callRef, &src.Tool, &src.ArgsDigest, &preRef, &preUnavailable, &witness, &src.Outcome, &claim, &src.BindingDigest, &identities)

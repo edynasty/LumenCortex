@@ -19,7 +19,7 @@ const (
 	MaxRecoveryDepth            = 4
 )
 
-// ChildRecoveryCommand is explicit Host intent. No model-facing tool accepts it.
+// ChildRecoveryCommand carries Host intent or a private, single-dispatch parent resume.
 // The previous Run and epoch are mandatory even for a terminal action.
 type ChildRecoveryCommand struct {
 	CommandID string `json:"commandId"`
@@ -28,6 +28,9 @@ type ChildRecoveryCommand struct {
 	RunID     string `json:"runId"`
 	Epoch     int64  `json:"epoch"`
 	Action    string `json:"action"`
+	// ConfirmWorktreeDigest is explicit Host acceptance of one measured retained checkout.
+	ConfirmWorktreeDigest string `json:"confirmWorktreeDigest,omitempty"`
+	parentDispatch *SpawnRef
 }
 type ChildRecoveryResult struct {
 	SessionID  string `json:"sessionId"`
@@ -37,12 +40,18 @@ type ChildRecoveryResult struct {
 }
 
 func (c ChildRecoveryCommand) valid() error {
+	if err := c.validParentOrigin(); err != nil {
+		return err
+	}
 	for _, id := range [...]string{c.CommandID, c.ParentID, c.ChildID, c.RunID} {
 		if err := checkID("recovery identity", id); err != nil {
 			return err
 		}
 	}
 	if c.Epoch < 1 || c.ParentID == c.ChildID {
+		return ErrRunAdmission
+	}
+	if c.ConfirmWorktreeDigest != "" && (c.Action != ChildResume || c.IsParentResume() || !digestRE.MatchString(c.ConfirmWorktreeDigest)) {
 		return ErrRunAdmission
 	}
 	switch c.Action {
@@ -193,6 +202,12 @@ func classifyRecovery(ctx context.Context, q rowQuerier, c ChildRecoveryCommand)
 	if err := c.valid(); err != nil {
 		return nil, false, false, err
 	}
+	if c.ConfirmWorktreeDigest != "" && !isHostRecovery(ctx, c) {
+		return nil, false, false, ErrRunAdmission
+	}
+	if err := checkParentResumeDispatch(ctx, q, c); err != nil {
+		return nil, false, false, err
+	}
 	launch, cognition, err := recoveryChain(ctx, q, c)
 	if err != nil {
 		return nil, false, false, err
@@ -244,6 +259,9 @@ func classifyRecovery(ctx context.Context, q rowQuerier, c ChildRecoveryCommand)
 	case KindStaleRunRecovered, "provider:availability", "storage":
 		fault = true
 	case "cancelled":
+		if c.parentDispatch != nil && stop != "parent_ended" {
+			return nil, false, false, ErrInvalidTransition
+		}
 		switch stop {
 		case "parent_ended":
 		case "", "user_stopped", "host_cancelled":
@@ -282,6 +300,9 @@ func (s *Store) AdmitChildRecovery(ctx context.Context, c ChildRecoveryCommand, 
 			return ErrRunAdmission
 		}
 		a = RunAdmission{SessionID: c.ChildID, RunID: newRun, ParentID: c.ParentID, ParentRun: old.ParentRun, RecoveryCommand: c.CommandID}
+		if c.parentDispatch != nil {
+			a.ParentRun = c.parentDispatch.ParentRunID
+		}
 		a.Enabled, a.Requested, err = resumeCognition(ctx, conn, CognitionInherit, *old)
 		if err != nil {
 			return err
@@ -345,13 +366,20 @@ func commitChildAdmission(ctx context.Context, conn *sql.Conn, a RunAdmission, s
 	if a.Enabled && !on {
 		return ErrRunAdmission
 	}
+	if launch.Kind == "execution" {
+		if err := checkChildWorktree(ctx, conn, *c, start.WorktreeDigest); err != nil {
+			return err
+		}
+	} else if c.ConfirmWorktreeDigest != "" {
+		return ErrRunAdmission
+	}
 	if _, err := remainingChildBudget(ctx, conn, c.ChildID, launch.Budget); err != nil {
 		return err
 	}
 	return recordChildCommand(ctx, conn, *c, c.ChildID, start.RunID, fault)
 }
 func recordChildCommand(ctx context.Context, conn *sql.Conn, c ChildRecoveryCommand, resultID, run string, debit bool) error {
-	_, err := conn.ExecContext(ctx, `INSERT INTO child_recovery_commands(command_id,child_id,parent_id,previous_run,previous_epoch,action,result_session,result_run,fault_debit) VALUES(?,?,?,?,?,?,?,?,?)`, c.CommandID, c.ChildID, c.ParentID, c.RunID, c.Epoch, c.Action, resultID, run, debit)
+	_, err := conn.ExecContext(ctx, `INSERT INTO child_recovery_commands(command_id,child_id,parent_id,previous_run,previous_epoch,action,result_session,result_run,fault_debit,confirm_worktree_digest) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,''))`, c.CommandID, c.ChildID, c.ParentID, c.RunID, c.Epoch, c.Action, resultID, run, debit, c.ConfirmWorktreeDigest)
 	return err
 }
 
@@ -360,6 +388,9 @@ func recordChildCommand(ctx context.Context, conn *sql.Conn, c ChildRecoveryComm
 func (s *Store) ChildCommandResult(ctx context.Context, c ChildRecoveryCommand) (ChildRecoveryResult, bool, error) {
 	if err := c.valid(); err != nil {
 		return ChildRecoveryResult{}, false, err
+	}
+	if c.ConfirmWorktreeDigest != "" && !isHostRecovery(ctx, c) {
+		return ChildRecoveryResult{}, false, ErrRunAdmission
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -372,13 +403,14 @@ func (s *Store) ChildCommandResult(ctx context.Context, c ChildRecoveryCommand) 
 	var stored ChildRecoveryCommand
 	stored.CommandID = c.CommandID
 	var r ChildRecoveryResult
-	err = tx.QueryRowContext(ctx, `SELECT child_id,parent_id,previous_run,previous_epoch,action,result_session,result_run,fault_debit FROM child_recovery_commands WHERE command_id=?`, c.CommandID).Scan(&stored.ChildID, &stored.ParentID, &stored.RunID, &stored.Epoch, &stored.Action, &r.SessionID, &r.RunID, &r.FaultDebit)
+	err = tx.QueryRowContext(ctx, `SELECT child_id,parent_id,previous_run,previous_epoch,action,result_session,result_run,fault_debit,COALESCE(confirm_worktree_digest,'') FROM child_recovery_commands WHERE command_id=?`, c.CommandID).Scan(&stored.ChildID, &stored.ParentID, &stored.RunID, &stored.Epoch, &stored.Action, &r.SessionID, &r.RunID, &r.FaultDebit, &stored.ConfirmWorktreeDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
 	if err != nil {
 		return ChildRecoveryResult{}, false, err
 	}
+	stored.parentDispatch = c.parentDispatch // Private dispatch evidence is verified at Start, not deserialized.
 	if stored != c {
 		return ChildRecoveryResult{}, false, ErrRunAdmission
 	}

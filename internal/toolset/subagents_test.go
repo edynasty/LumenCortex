@@ -18,6 +18,8 @@ func (r *spawnRecorder) Spawn(_ context.Context, _ string, agentID string, _ con
 	r.agents = append(r.agents, agentID)
 	return map[string]string{"agent": agentID}, nil
 }
+func (*spawnRecorder) Resume(context.Context, string, int64) (any, error)         { return nil, nil }
+func (*spawnRecorder) RecoveryPlan(context.Context, string) (any, error)          { return nil, nil }
 func (r *spawnRecorder) List(context.Context) (any, error)                        { return nil, nil }
 func (r *spawnRecorder) Wait(context.Context, string, time.Duration) (any, error) { return nil, nil }
 

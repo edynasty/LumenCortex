@@ -497,7 +497,7 @@ func builtinCapability(name string) string {
 	case "notebook_list", "notebook_read", "notebook_update", "wakeup_schedule", "wakeup_cancel",
 		"work_unit_list", "work_unit_create", "work_unit_update", "reference_suggest", "note_write", "note_remove":
 		return "agent.state"
-	case "spawn_subagent", "list_subagents", "wait_subagent", "task_inspect", "start_task":
+	case "spawn_subagent", "list_subagents", "wait_subagent", "resume_subagent", "task_inspect", "start_task":
 		return "agent.delegation"
 	default:
 		return "repo.read"

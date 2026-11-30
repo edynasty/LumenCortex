@@ -305,7 +305,7 @@ func TestChildRecoveryReservationRequiresOriginalCommand(t *testing.T) {
 func TestChildRecoveryReviewIsNotAReplayGrant(t *testing.T) {
 	s, id := inspectorFixture(t)
 	ctx := context.Background()
-	c := ChildRecoveryCommand{"go", "p", id, "run1", 1, ChildResume}
+	c := ChildRecoveryCommand{CommandID: "go", ParentID: "p", ChildID: id, RunID: "run1", Epoch: 1, Action: ChildResume}
 	if _, _, _, err := checkRecovery(ctx, s.db, c); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("unknown effect: %v", err)
 	}

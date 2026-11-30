@@ -29,6 +29,7 @@ func (f *callbackFakeTools) Specs([]string) []protocol.ToolSpec {
 		{Name: "eval", Permission: "exec", MutatesWorkspace: true},
 		{Name: "eval_create", Permission: "exec"},
 		{Name: "spawn_subagent"},
+		{Name: "resume_subagent", Permission: "read"},
 		{Name: "mcp__docs__read", Permission: "read"},
 		{Name: "mcp__shell__run", Permission: "exec"},
 	}
@@ -75,7 +76,7 @@ func TestCallbackRefusesExecAndRecursion(t *testing.T) {
 	tools := &callbackFakeTools{}
 	d := &callbackDispatcher{loop: callbackLoop(tools), specs: callbackSpecs(), spend: &Spend{},
 		budget: config.Budget{}, journal: &callbackJournal{}}
-	for _, name := range []string{"bash", "eval", "eval_create", "spawn_subagent", "mcp__shell__run"} {
+	for _, name := range []string{"bash", "eval", "eval_create", "spawn_subagent", "resume_subagent", "mcp__shell__run"} {
 		result, err := d.Call(context.Background(), name, map[string]any{})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

@@ -170,7 +170,7 @@ func resultSessions(name, own string, result protocol.ToolResult) (sessions []st
 				sessions = append(sessions, message.SenderID)
 			}
 		}
-	case toolSpawnSubagent, "task_inspect":
+	case toolSpawnSubagent, toolResumeSubagent, "task_inspect":
 		var n subagentNode
 		if err := json.Unmarshal([]byte(result.Content), &n); err != nil || n.SessionID == "" {
 			return nil, false
