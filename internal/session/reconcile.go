@@ -377,8 +377,10 @@ func reconcileProvenance(ctx context.Context, conn *sql.Conn, sessionID, at stri
 		ReasonRestartNoAnswer, at, sessionID); err != nil {
 		return err
 	}
-	_, err := conn.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		`UPDATE derived_origins SET outcome = 'outcome_unknown', lineage_complete = 0, updated_at = ?
-		 WHERE session_id = ? AND kind = 'execution' AND outcome = 'admitted'`, at, sessionID)
-	return err
+		 WHERE session_id = ? AND kind = 'execution' AND outcome = 'admitted'`, at, sessionID); err != nil {
+		return err
+	}
+	return clearResidualFailedNoticeAcks(ctx, conn, sessionID)
 }

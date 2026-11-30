@@ -17,6 +17,32 @@ import (
 // The projected mark is body-free. Its bounded observable child result is accessible only via the fenced pull.
 const pendingMarks = `notification_id IS NOT NULL AND json_extract(json,'$.ackRequestId') IS NULL AND json_extract(json,'$.disposition') IS NULL AND coalesce(json_extract(json,'$.attempts'),0)<4 AND coalesce(json_extract(json,'$.lastRunId'),'')<>?`
 
+const residualFailedNoticeAck = `notification_id IS NOT NULL AND json_extract(json,'$.ackRequestId') IS NOT NULL AND EXISTS(SELECT 1 FROM request_envelopes e WHERE e.session_id=task_state_inbox.session_id AND e.request_id=json_extract(task_state_inbox.json,'$.ackRequestId') AND e.state='failed')`
+
+// clearNoticeAckForRequest unbinds runtime-notice ACKs stamped by a request that was certainly never sent
+// (RequestFailed). It runs inside SettleRequest's write transaction so the envelope state and notice ACK
+// commit or roll back atomically.
+func clearNoticeAckForRequest(ctx context.Context, q querier, sessionID, requestID string) error {
+	_, err := q.ExecContext(ctx,
+		`UPDATE task_state_inbox
+		 SET json = json_remove(json, '$.ackRequestId')
+		 WHERE session_id = ? AND notification_id IS NOT NULL AND json_extract(json, '$.ackRequestId') = ?`,
+		sessionID, requestID)
+	return err
+}
+
+// clearResidualFailedNoticeAcks removes stale ackRequestId pointers left by pre-fix databases whose
+// request_envelopes row is already durably terminal in state 'failed'. It is idempotent and leaves
+// 'unknown', 'answered', and 'admitted' acknowledgements, disposition, attempts, and transcripts intact.
+func clearResidualFailedNoticeAcks(ctx context.Context, q querier, sessionID string) error {
+	_, err := q.ExecContext(ctx,
+		`UPDATE task_state_inbox
+		 SET json = json_remove(json, '$.ackRequestId')
+		 WHERE session_id = ? AND `+residualFailedNoticeAck,
+		sessionID)
+	return err
+}
+
 type RuntimeRow struct {
 	Seq     int64
 	Message protocol.Message
@@ -85,8 +111,8 @@ func requireNoticeOwner(ctx context.Context, q rowQuerier, owner RunOwner) error
 func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]RuntimeRow, NoticeBasis, error) {
 	const from = ` FROM task_state_inbox WHERE session_id=? AND ` + pendingMarks
 	basis := NoticeBasis{Epoch: owner.Epoch}
-	var pending bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+from+`),`+noticeTip, owner.SessionID, owner.RunID, owner.SessionID).Scan(&pending, &basis.TerminalID); err != nil || !pending {
+	var pending, stale bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+from+`),EXISTS(SELECT 1 FROM task_state_inbox WHERE session_id=? AND `+residualFailedNoticeAck+`),`+noticeTip, owner.SessionID, owner.RunID, owner.SessionID, owner.SessionID).Scan(&pending, &stale, &basis.TerminalID); err != nil || (!pending && !stale) {
 		return nil, basis, err
 	}
 	var out []RuntimeRow
@@ -98,6 +124,9 @@ func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]Runtim
 			return err
 		} else if f {
 			return ErrFenced
+		}
+		if err := clearResidualFailedNoticeAcks(ctx, conn, owner.SessionID); err != nil {
+			return err
 		}
 		// The terminal set may have changed since the read-only fast path.
 		if err := conn.QueryRowContext(ctx, `SELECT `+noticeTip, owner.SessionID).Scan(&basis.TerminalID); err != nil {

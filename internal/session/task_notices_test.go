@@ -10,6 +10,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func TestTaskNoticeTerminalRollbackReopenAndLostACK(t *testing.T) {
@@ -159,4 +162,334 @@ func TestTaskNoticeTerminalRollbackReopenAndLostACK(t *testing.T) {
 	if err != nil || len(after) != 3 || after[1].NotificationID != marks[1].NotificationID {
 		t.Fatalf("host edit lost/invented mark %+v %v", after, err)
 	}
+}
+
+// CARBON-FINAL-002: settling an admitted request to RequestFailed unbinds only its own
+// session/request ACK in the same SQLite write transaction, preserves notification identity,
+// disposition, other ACKs, conservative RequestUnknown semantics, and the delivery cap (<4),
+// and rolls back atomically on SQLite write failure.
+func TestTaskNoticeRequestFailedUnbindsAckAtomically(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state")
+	open := func() *Store {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	peer := open()
+	defer func() { _ = peer.Close() }()
+	defer func() { _ = s.Close() }()
+
+	for _, id := range []string{"parent", "c_fail", "c_other", "c_unknown", "c_disposed"} {
+		gapSession(t, s, id, "created", "")
+	}
+	for _, child := range []string{"c_fail", "c_other", "c_unknown", "c_disposed"} {
+		if err := s.AddRelation(ctx, Relation{ParentSessionID: "parent", ChildSessionID: child, Kind: "subagent"}); err != nil {
+			t.Fatal(err)
+		}
+		done, final := "completed", "final-"+child
+		if err := s.Update(ctx, child, Patch{Status: &done, Final: &final}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	marks, err := s.TaskNotifications(ctx, "parent")
+	if err != nil || len(marks) != 4 {
+		t.Fatalf("seed marks: %+v %v", marks, err)
+	}
+	bySource := func(list []taskstate.TaskMark) map[string]taskstate.TaskMark {
+		out := make(map[string]taskstate.TaskMark, len(list))
+		for _, m := range list {
+			out[m.SourceID] = m
+		}
+		return out
+	}
+	seedBySource := bySource(marks)
+
+	// Run 1: deliver all 4 marks and admit distinct requests acknowledging each mark.
+	r1, _, err := s.BeginRun(ctx, "parent", RunStart{RunID: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner1 := RunOwner{SessionID: "parent", RunID: "run-1", Epoch: r1.RunEpoch}
+	out1, basis1, err := s.AppendTaskNotices(ctx, owner1)
+	if err != nil || len(out1) != 4 {
+		t.Fatalf("run-1 AppendTaskNotices: len=%d err=%v", len(out1), err)
+	}
+	rowForNotice := func(rows []RuntimeRow, notifID string) RuntimeRow {
+		for _, r := range rows {
+			if strings.Contains(r.Message.Content, notifID) {
+				return r
+			}
+		}
+		t.Fatalf("missing runtime notice row for %s", notifID)
+		return RuntimeRow{}
+	}
+	admitOne := func(runID, reqID, notifID string, basis NoticeBasis, rr RuntimeRow) {
+		seq := rr.Seq
+		b := basis
+		b.Visible = []ProjectedNotice{{Seq: seq, Content: rr.Message.Content, ID: notifID}}
+		adm := RequestAdmission{
+			RequestID: reqID, Purpose: PurposeMain, RunID: runID, SessionID: "parent",
+			FirstSeq: &seq, LastSeq: &seq,
+			Refs:    []string{"origin:runtime_notice", "notice:id:" + notifID},
+			Notices: b,
+		}
+		if _, err := s.AdmitRequest(ctx, adm); err != nil {
+			t.Fatalf("AdmitRequest(%s): %v", reqID, err)
+		}
+	}
+	admitOne("run-1", "req-fail", seedBySource["c_fail"].NotificationID, basis1, rowForNotice(out1, seedBySource["c_fail"].NotificationID))
+	admitOne("run-1", "req-other", seedBySource["c_other"].NotificationID, basis1, rowForNotice(out1, seedBySource["c_other"].NotificationID))
+	admitOne("run-1", "req-unknown", seedBySource["c_unknown"].NotificationID, basis1, rowForNotice(out1, seedBySource["c_unknown"].NotificationID))
+	admitOne("run-1", "req-disposed", seedBySource["c_disposed"].NotificationID, basis1, rowForNotice(out1, seedBySource["c_disposed"].NotificationID))
+
+	// Mark c_disposed as read before settling req-disposed as RequestFailed.
+	if _, err := s.InspectTaskResult(ctx, "parent", seedBySource["c_disposed"].NotificationID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Atomicity: a SQLite write failure on task_state_inbox must roll back request_envelopes too.
+	if _, err := s.db.Exec(`CREATE TRIGGER fi_clear_ack_fail BEFORE UPDATE ON task_state_inbox WHEN OLD.json->>'$.ackRequestId' = 'req-fail' BEGIN SELECT RAISE(ABORT, 'ack-unbind-fi'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, "req-fail", Settlement{To: RequestFailed, Reason: "cancelled"}); err == nil || !strings.Contains(err.Error(), "ack-unbind-fi") {
+		t.Fatalf("expected rollback fault, got %v", err)
+	}
+	if env, err := peer.Request(ctx, "req-fail"); err != nil || env.State != RequestAdmitted {
+		t.Fatalf("request_envelopes did not roll back on ACK unbind failure: %+v %v", env, err)
+	}
+	if m := bySource(mustTaskNotifications(t, peer, "parent"))["c_fail"]; m.AckRequestID != "req-fail" {
+		t.Fatalf("task_state_inbox did not roll back: %+v", m)
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER fi_clear_ack_fail`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now settle: req-fail -> RequestFailed, req-disposed -> RequestFailed, req-unknown -> RequestUnknown; leave req-other admitted.
+	if err := s.SettleRequest(ctx, "req-fail", Settlement{To: RequestFailed, Reason: "cancelled"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, "req-disposed", Settlement{To: RequestFailed, Reason: "recovery_not_dispatched"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, "req-unknown", Settlement{To: RequestUnknown, Reason: "provider_error"}); err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, "parent", "interrupted")
+
+	// Close and reopen DB to verify durability across restart and peer connection visibility.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	after1 := bySource(mustTaskNotifications(t, peer, "parent"))
+	mFail := after1["c_fail"]
+	origFail := seedBySource["c_fail"]
+	if mFail.AckRequestID != "" || mFail.NotificationID != origFail.NotificationID || mFail.Source != origFail.Source ||
+		mFail.SourceID != origFail.SourceID || mFail.Status != origFail.Status || mFail.Generation != origFail.Generation ||
+		mFail.Attempts != 1 || mFail.LastRunID != "run-1" || mFail.Disposition != "" {
+		t.Fatalf("c_fail after RequestFailed: got=%+v orig=%+v", mFail, origFail)
+	}
+	if mOther := after1["c_other"]; mOther.AckRequestID != "req-other" {
+		t.Fatalf("other request ACK modified: %+v", mOther)
+	}
+	if mUnk := after1["c_unknown"]; mUnk.AckRequestID != "req-unknown" {
+		t.Fatalf("RequestUnknown conservative ACK cleared: %+v", mUnk)
+	}
+	if mDisp := after1["c_disposed"]; mDisp.AckRequestID != "" || mDisp.Disposition != "read" {
+		t.Fatalf("disposed mark after RequestFailed: %+v", mDisp)
+	}
+
+	// Runs 2..5: only c_fail redelivers, up to attempts == 4 cap; Run 5 delivers nothing.
+	for runNum := 2; runNum <= 5; runNum++ {
+		rid := fmt.Sprintf("run-%d", runNum)
+		r, _, err := s.BeginRun(ctx, "parent", RunStart{RunID: rid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := RunOwner{SessionID: "parent", RunID: rid, Epoch: r.RunEpoch}
+		out, basis, err := s.AppendTaskNotices(ctx, owner)
+		wantCount := 1
+		if runNum == 5 {
+			wantCount = 0
+		}
+		if err != nil || len(out) != wantCount {
+			t.Fatalf("run %d AppendTaskNotices: len=%d want=%d err=%v", runNum, len(out), wantCount, err)
+		}
+		if runNum <= 4 {
+			if !strings.Contains(out[0].Message.Content, origFail.NotificationID) {
+				t.Fatalf("run %d redelivered wrong notice: %q", runNum, out[0].Message.Content)
+			}
+			reqID := fmt.Sprintf("req-fail-%d", runNum)
+			admitOne(rid, reqID, origFail.NotificationID, basis, out[0])
+			if err := s.SettleRequest(ctx, reqID, Settlement{To: RequestFailed, Reason: "cancelled"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		finish(t, s, "parent", "interrupted")
+	}
+	finalMarks := bySource(mustTaskNotifications(t, s, "parent"))
+	if finalMarks["c_fail"].Attempts != 4 || finalMarks["c_fail"].AckRequestID != "" {
+		t.Fatalf("delivery cap violated or stale ACK left: %+v", finalMarks["c_fail"])
+	}
+	if finalMarks["c_unknown"].Attempts != 1 || finalMarks["c_unknown"].AckRequestID != "req-unknown" {
+		t.Fatalf("RequestUnknown mark changed during redeliveries: %+v", finalMarks["c_unknown"])
+	}
+	if finalMarks["c_disposed"].Attempts != 1 || finalMarks["c_disposed"].Disposition != "read" {
+		t.Fatalf("disposed mark was redelivered or lost disposition: %+v", finalMarks["c_disposed"])
+	}
+	// Verify the bounded observable final result of c_fail remained intact after RequestFailed unbind & redeliveries.
+	view, err := s.InspectTaskResult(ctx, "parent", origFail.NotificationID)
+	if err != nil || view["final"] != "final-c_fail" || view["generation"] != origFail.Generation || view["status"] != "completed" {
+		t.Fatalf("c_fail observable result corrupted: %+v %v", view, err)
+	}
+}
+
+// CARBON-FINAL-002: pre-fix RC1 databases containing stale ackRequestId pointers to
+// already-failed request_envelopes are repaired minimally, accurately, and idempotently
+// via both Reconcile and AppendTaskNotices without rewriting historical transcripts.
+func TestTaskNoticeResidualFailedAckRepair(t *testing.T) {
+	for _, repairVia := range []string{"reconcile", "append_task_notices"} {
+		t.Run(repairVia, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+
+			for _, id := range []string{"parent", "c_stale", "c_unk", "c_ans"} {
+				gapSession(t, s, id, "created", "")
+			}
+			for _, child := range []string{"c_stale", "c_unk", "c_ans"} {
+				if err := s.AddRelation(ctx, Relation{ParentSessionID: "parent", ChildSessionID: child, Kind: "subagent"}); err != nil {
+					t.Fatal(err)
+				}
+				done, final := "completed", "res-"+child
+				if err := s.Update(ctx, child, Patch{Status: &done, Final: &final}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r1, _, err := s.BeginRun(ctx, "parent", RunStart{RunID: "run-rc1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out1, basis1, err := s.AppendTaskNotices(ctx, RunOwner{SessionID: "parent", RunID: "run-rc1", Epoch: r1.RunEpoch})
+			if err != nil || len(out1) != 3 {
+				t.Fatalf("seed AppendTaskNotices: len=%d err=%v", len(out1), err)
+			}
+			marks := mustTaskNotifications(t, s, "parent")
+			bySrc := map[string]taskstate.TaskMark{}
+			for _, m := range marks {
+				bySrc[m.SourceID] = m
+			}
+			admit := func(reqID, notifID string) {
+				for _, rr := range out1 {
+					if strings.Contains(rr.Message.Content, notifID) {
+						seq := rr.Seq
+						b := basis1
+						b.Visible = []ProjectedNotice{{Seq: seq, Content: rr.Message.Content, ID: notifID}}
+						if _, err := s.AdmitRequest(ctx, RequestAdmission{
+							RequestID: reqID, Purpose: PurposeMain, RunID: "run-rc1", SessionID: "parent",
+							FirstSeq: &seq, LastSeq: &seq, Refs: []string{"origin:runtime_notice", "notice:id:" + notifID}, Notices: b,
+						}); err != nil {
+							t.Fatal(err)
+						}
+						return
+					}
+				}
+				t.Fatalf("missing row for %s", notifID)
+			}
+			admit("req-rc1-failed", bySrc["c_stale"].NotificationID)
+			admit("req-rc1-unknown", bySrc["c_unk"].NotificationID)
+			admit("req-rc1-answered", bySrc["c_ans"].NotificationID)
+			if err := s.SettleRequest(ctx, "req-rc1-unknown", Settlement{To: RequestUnknown, Reason: "provider_error"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.AppendAnswered(ctx, "parent", "req-rc1-answered", protocol.Message{Role: "assistant", Content: "ok"}); err != nil {
+				t.Fatal(err)
+			}
+			// Simulate pre-fix RC1 state: request_envelopes is already 'failed' while task_state_inbox still holds ackRequestId.
+			if _, err := s.db.Exec(`UPDATE request_envelopes SET state = 'failed', reason = 'recovery_not_dispatched' WHERE request_id = 'req-rc1-failed'`); err != nil {
+				t.Fatal(err)
+			}
+			finish(t, s, "parent", "interrupted")
+
+			snapshotTranscript := func() []string {
+				var rows []string
+				if err := s.EachMessageFrom(ctx, "parent", 0, func(m Message) error {
+					rows = append(rows, fmt.Sprintf("%d:%s:%s", m.Seq, m.Role, string(m.JSON)))
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			beforeTranscript := snapshotTranscript()
+
+			if repairVia == "reconcile" {
+				if inserted, err := s.Reconcile(ctx, "parent"); err != nil || inserted != 0 {
+					t.Fatalf("Reconcile: inserted=%d err=%v", inserted, err)
+				}
+				// Second Reconcile must be a no-op and never rewrite transcript.
+				if inserted, err := s.Reconcile(ctx, "parent"); err != nil || inserted != 0 {
+					t.Fatalf("repeat Reconcile: inserted=%d err=%v", inserted, err)
+				}
+				afterTranscript := snapshotTranscript()
+				if len(afterTranscript) != len(beforeTranscript) {
+					t.Fatalf("Reconcile rewrote transcript: before=%d after=%d", len(beforeTranscript), len(afterTranscript))
+				}
+				for i := range beforeTranscript {
+					if beforeTranscript[i] != afterTranscript[i] {
+						t.Fatalf("transcript row %d modified by Reconcile", i)
+					}
+				}
+				repaired := map[string]taskstate.TaskMark{}
+				for _, m := range mustTaskNotifications(t, s, "parent") {
+					repaired[m.SourceID] = m
+				}
+				if repaired["c_stale"].AckRequestID != "" || repaired["c_unk"].AckRequestID != "req-rc1-unknown" || repaired["c_ans"].AckRequestID != "req-rc1-answered" {
+					t.Fatalf("unexpected marks after Reconcile repair: %+v", repaired)
+				}
+			}
+
+			// Next run redelivers ONLY c_stale (whether healed via Reconcile or directly by AppendTaskNotices).
+			r2, _, err := s.BeginRun(ctx, "parent", RunStart{RunID: "run-2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out2, _, err := s.AppendTaskNotices(ctx, RunOwner{SessionID: "parent", RunID: "run-2", Epoch: r2.RunEpoch})
+			if err != nil || len(out2) != 1 || !strings.Contains(out2[0].Message.Content, bySrc["c_stale"].NotificationID) {
+				t.Fatalf("run-2 redelivery after %s repair: len=%d err=%v", repairVia, len(out2), err)
+			}
+			afterTranscript := snapshotTranscript()
+			for i := range beforeTranscript {
+				if beforeTranscript[i] != afterTranscript[i] {
+					t.Fatalf("historical transcript row %d altered during %s repair", i, repairVia)
+				}
+			}
+			finalMap := map[string]taskstate.TaskMark{}
+			for _, m := range mustTaskNotifications(t, s, "parent") {
+				finalMap[m.SourceID] = m
+			}
+			if finalMap["c_stale"].Attempts != 2 || finalMap["c_stale"].AckRequestID != "" ||
+				finalMap["c_unk"].Attempts != 1 || finalMap["c_unk"].AckRequestID != "req-rc1-unknown" ||
+				finalMap["c_ans"].Attempts != 1 || finalMap["c_ans"].AckRequestID != "req-rc1-answered" {
+				t.Fatalf("final marks after %s repair: %+v", repairVia, finalMap)
+			}
+		})
+	}
+}
+
+func mustTaskNotifications(t *testing.T, s *Store, sessionID string) []taskstate.TaskMark {
+	t.Helper()
+	marks, err := s.TaskNotifications(context.Background(), sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return marks
 }

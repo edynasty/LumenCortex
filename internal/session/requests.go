@@ -471,7 +471,13 @@ func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settleme
 				return err
 			}
 		}
-		return settle(ctx, conn, requestID, st.To, st.Reason, st.Decision, epoch)
+		if err := settle(ctx, conn, requestID, st.To, st.Reason, st.Decision, epoch); err != nil {
+			return err
+		}
+		if st.To == RequestFailed {
+			return clearNoticeAckForRequest(ctx, conn, sessionID, requestID)
+		}
+		return nil
 	})
 }
 
