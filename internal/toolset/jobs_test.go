@@ -133,6 +133,13 @@ func jobInfo(job session.Job) JobInfo {
 // jobSet is a full-policy toolset bound to one run's job queue.
 func jobSet(t *testing.T, workspace string, controller func(*jobs.Manager) JobController) (*Set, *jobs.Manager) {
 	t.Helper()
+	set, manager, _ := jobStoreSet(t, workspace, controller)
+	return set, manager
+}
+
+// jobStoreSet is jobSet with the store the queue writes to.
+func jobStoreSet(t *testing.T, workspace string, controller func(*jobs.Manager) JobController) (*Set, *jobs.Manager, *session.Store) {
+	t.Helper()
 	stateDir := t.TempDir()
 	store, err := session.Open(filepath.Join(stateDir, "state"))
 	if err != nil {
@@ -163,7 +170,7 @@ func jobSet(t *testing.T, workspace string, controller func(*jobs.Manager) JobCo
 	if err != nil {
 		t.Fatal(err)
 	}
-	return set, manager
+	return set, manager, store
 }
 
 func decode(t *testing.T, result protocol.ToolResult) map[string]any {

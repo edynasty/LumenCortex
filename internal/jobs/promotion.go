@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -17,6 +18,11 @@ func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, out
 	cmd := &execCommand{cmd: p.Cmd, managed: p.Process, foreground: p}
 	job.State, job.StartedAt, job.PID = session.JobRunning, p.StartedAt, cmd.Pid()
 	if err := m.store.InsertJob(ctx, job, 0, MaxActivePerRun); err != nil {
+		if errors.Is(err, ErrRunJobLimit) {
+			// Refused inside the insert transaction, before any row, file or stream
+			// changed hands: the foreground runner still owns the process.
+			err = fmt.Errorf("%w: %w", shell.ErrPromotionDeclined, err)
+		}
 		return Job{}, err
 	}
 	out, err := newJobOutput(m.jobDir(job.ID), outputLimit)

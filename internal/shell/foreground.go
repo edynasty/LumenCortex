@@ -95,9 +95,18 @@ func (p *Foreground) wait(reap bool) error {
 // automatic retry: the process can already have produced effects.
 var ErrPromotion = errors.New("background job admission failed")
 
+// ErrPromotionDeclined marks a handoff the new owner refused before it took
+// anything over: no job row, output file or stream changed hands. A promote
+// callback returns it (wrapped) only for such a refusal. The runner then keeps
+// the same process in the foreground until it exits, its context ends or its
+// original deadline passes, and does not ask again.
+var ErrPromotionDeclined = errors.New("background job capacity unavailable")
+
 // RunForeground returns either the ordinary inline result or the admission ID of
 // this same command. Promotion does not start or queue another process. Until
 // promotion succeeds, this call owns cancellation and must join even on failure.
+// A declined promotion (ErrPromotionDeclined) leaves the command running here;
+// any other handoff failure stops it.
 func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yield time.Duration, jobOutputBytes int, onChunk func(StreamEvent), promote func(context.Context, *Foreground) (string, error)) (Result, string, error) {
 	started := time.Now()
 	result := Result{Command: command, ExitCode: -1, StartedAt: started.UTC()}
@@ -138,28 +147,37 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 		handoff = timer.C
 	}
 	var handoffErr error
-	select {
-	case <-p.done:
-	case <-ctx.Done():
-	case <-hard:
-		result.TimedOut = true
-	case <-handoff:
+	for {
 		select {
 		case <-p.done:
-		default:
-			if ctx.Err() == nil && time.Now().Before(deadline) {
-				admit, cancel := context.WithDeadline(ctx, deadline)
-				var id string
-				id, handoffErr = promote(admit, p)
-				cancel()
-				if handoffErr == nil {
-					result.Duration = time.Since(p.StartedAt)
-					result.Stdout, result.Stderr = p.partialOut, p.partialErr
-					return result, id, nil
+		case <-ctx.Done():
+		case <-hard:
+			result.TimedOut = true
+		case <-handoff:
+			select {
+			case <-p.done:
+			default:
+				if ctx.Err() == nil && time.Now().Before(deadline) {
+					admit, cancel := context.WithDeadline(ctx, deadline)
+					var id string
+					id, handoffErr = promote(admit, p)
+					cancel()
+					if handoffErr == nil {
+						result.Duration = time.Since(p.StartedAt)
+						result.Stdout, result.Stderr = p.partialOut, p.partialErr
+						return result, id, nil
+					}
+					if errors.Is(handoffErr, ErrPromotionDeclined) {
+						// Nothing changed hands: keep waiting under the same context
+						// and deadline. The handoff timer has fired, so no retry.
+						handoff, handoffErr = nil, nil
+						continue
+					}
 				}
+				result.TimedOut = !time.Now().Before(deadline)
 			}
-			result.TimedOut = !time.Now().Before(deadline)
 		}
+		break
 	}
 	result.Cancelled = ctx.Err() != nil
 	result.TimedOut = result.TimedOut && !result.Cancelled
