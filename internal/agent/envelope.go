@@ -16,7 +16,6 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -382,43 +381,56 @@ func (l *Loop) admit(
 	sessionID string,
 	step int64,
 	attempt int,
-	opts Options,
-	modelRef config.ModelRef,
+	opts *Options,
+	m *Model,
 	effort session.RequestEffort,
-	sentLayers []SystemLayer,
-	mode ProjectionMode,
 	taskStateVersion int64,
 	renderedStateRefs []string,
-	built window.Result,
-	specs []protocol.ToolSpec,
-	receiptNotes bool,
-) (string, bool, *ExitCause) {
+	proj *candidateProjection,
+	disableCache bool,
+) (*PromptProjection, bool, *ExitCause) {
 	id, err := newRequestID()
 	if err != nil {
-		return "", false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
+		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 	}
-	if built.FirstSeq < 0 {
+	if proj.Window.FirstSeq < 0 {
 		// No transcript row reaches the model: there is no window to record, and a request that
 		// cannot be described is not sent.
-		return "", false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: errors.New("request has no transcript window")}
+		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: errors.New("request has no transcript window")}
 	}
-	modelRefs, err := EncodeEnvelopeModelRef(modelRef)
+	modelRefs, err := EncodeEnvelopeModelRef(m.Ref)
 	if err != nil || len(modelRefs) == 0 || len(modelRefs) > MaxModelRefChunks {
 		if err == nil {
-			err = fmt.Errorf("model ref %q produced %d chunks", modelRef, len(modelRefs))
+			err = fmt.Errorf("model ref %q produced %d chunks", m.Ref, len(modelRefs))
 		}
-		return "", false, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: err}
+		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: err}
 	}
-	first, last := built.FirstSeq, built.LastSeq
+	projection := proj.receipt(id)
+	if projection == nil {
+		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: errors.New("request has no projected prefix")}
+	}
+	first, last := proj.Window.FirstSeq, proj.Window.LastSeq
+	// Each system digest is fixed-width; joining in wire order preserves message boundaries.
+	system := projection.PrefixDigests[:len(proj.System)]
+	route := m.RouteDigest
+	if route == "" {
+		// Direct Loop clients have no catalog endpoint. Only attribute the logical route they expose.
+		identity, _ := json.Marshal([4]string{string(m.Ref), m.ProviderID, m.ModelID, m.ProviderPkg})
+		route = digestOf(identity)
+	}
+	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
+		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode), ReceiptNotes: proj.ReceiptNotes,
+		FirstSeq: first, Effort: string(effort.Effective), DisableCache: disableCache}
 	version := projectionVersion
-	if receiptNotes {
+	if proj.ReceiptNotes {
 		version = receiptProjectionVersion
 	}
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs:              requestRefs(modelRefs, opts, sentLayers, mode, taskStateVersion, renderedStateRefs),
-		ToolSpecsDigest:   toolSpecsDigest(specs),
+		Refs:              requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, renderedStateRefs),
+		ToolSpecsDigest:   projection.ToolsDigest,
+		Prefix:            &shape,
 		Effort:            &effort,
 		ProjectionVersion: version,
 		LineageComplete:   true,
@@ -426,11 +438,11 @@ func (l *Loop) admit(
 	env, err := l.Store.AdmitRequest(ctx, adm)
 	if err != nil {
 		if errors.Is(err, session.ErrFenced) {
-			return "", false, &ExitCause{Status: StatusFailed, Kind: KindFenced, Err: err}
+			return nil, false, &ExitCause{Status: StatusFailed, Kind: KindFenced, Err: err}
 		}
-		return "", false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
+		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 	}
-	return id, env.LineageComplete, nil
+	return projection, env.LineageComplete, nil
 }
 
 // settle ends an admitted envelope that did not end in an answer. It runs on a context that survives

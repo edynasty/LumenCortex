@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 25 records immutable inspection receipts without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 25 {
+	// Format 26 adds request prefix evidence without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 26 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

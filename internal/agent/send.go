@@ -37,6 +37,9 @@ type Model struct {
 	Price *config.Cost
 	// ProviderPkg is the normalized wire protocol ("openai-compatible" or "anthropic-messages").
 	ProviderPkg string
+	// RouteDigest binds the configured route without storing its address or credentials.
+	RouteDigest string
+	CacheTTL    string
 	// Presentation holds this candidate model's explicit ToolDescriptions and Feedback preferences.
 	Presentation PresentationOptions
 }
@@ -1076,10 +1079,11 @@ func (l *Loop) send(
 				receipt.Source = "candidate"
 			}
 		}
-		requestID, lineage, cause := l.admit(ctx, sessionID, step, attempts, opts, cand.Ref, receipt, proj.SentLayers, proj.Mode, taskStateVersion, canonical.StateRefs, built, proj.Tools, proj.ReceiptNotes)
+		projection, lineage, cause := l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, canonical.StateRefs, &proj, req.DisablePromptCache)
 		if cause != nil {
 			return attempt{}, cause
 		}
+		requestID := projection.RequestID
 		attempts++
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
@@ -1132,7 +1136,7 @@ func (l *Loop) send(
 					"outageMs": time.Since(down.start).Milliseconds(),
 				})
 			}
-			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: proj.receipt(requestID)}, nil
+			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection}, nil
 		}
 		// A request that failed after it was sent may still be billed: its input is estimated.
 		r.spend.record(m, protocol.Usage{}, built.Tokens, 0)

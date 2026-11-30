@@ -68,6 +68,7 @@ type RequestAdmission struct {
 	ToolSpecsDigest   string
 	ProjectionVersion int
 	Effort            *RequestEffort
+	Prefix            *PrefixShape // final projection of a main request, nil for an unmeasured request
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }
@@ -84,6 +85,7 @@ type RequestEnvelope struct {
 	ToolSpecsDigest                                               string
 	ProjectionVersion                                             int
 	Effort                                                        *RequestEffort
+	Prefix                                                        *PrefixEvidence
 	LineageComplete                                               bool
 	FenceEpoch                                                    int64
 	// Decision is the bounded host decision of a non-main answered request, e.g. {"level":"high"}.
@@ -162,6 +164,14 @@ func (a RequestAdmission) validate() error {
 	}
 	if a.Purpose == PurposeMain && a.FirstSeq == nil {
 		return invalid("a main request records its transcript window")
+	}
+	if p := a.Prefix; p != nil {
+		if a.Purpose != PurposeMain || p.FirstSeq != *a.FirstSeq || p.Tools != a.ToolSpecsDigest || a.Effort == nil || p.Effort != string(a.Effort.Effective) {
+			return invalid("prefix shape does not describe this main admission")
+		}
+		if err := validShape(*p); err != nil {
+			return err
+		}
 	}
 	if a.Purpose == PurposeAutoEffort && a.FirstSeq != nil {
 		// DATA §6 CR-AJ-1: a judge's input is either one stored row or a pending digest, never both.
@@ -244,19 +254,29 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			return err
 		}
 		env.FenceEpoch = epoch
-		var reason any
+		var reason, prefix any
 		if fenced {
 			env.State, env.Reason = RequestFailed, ReasonFenced
 			reason = ReasonFenced
+		} else if a.Prefix != nil {
+			env.Prefix, err = prefixForAdmission(ctx, conn, a.SessionID, *a.Prefix)
+			if err != nil {
+				return err
+			}
+			encoded, err := json.Marshal(env.Prefix)
+			if err != nil {
+				return err
+			}
+			prefix = string(encoded)
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO request_envelopes(
 			request_id, session_id, run_id, step, attempt, purpose, state, first_seq, last_seq, prev_user_seq, last_assistant_seq,
-			pending_input_digest, refs_json, tool_specs_digest, projection_version, lineage_complete, fence_epoch, effort_json, reason, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			pending_input_digest, refs_json, tool_specs_digest, projection_version, lineage_complete, fence_epoch, effort_json, prefix_evidence_json, reason, created_at, updated_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.RequestID, a.SessionID, nullString(a.RunID), a.Step, a.Attempt, a.Purpose, string(env.State),
 			nullInt(a.FirstSeq), nullInt(a.LastSeq), nullInt(a.PrevUserSeq), nullInt(a.LastAssistantSeq),
 			nullString(a.PendingInputDigest), string(raw), nullString(a.ToolSpecsDigest), a.ProjectionVersion, boolInt(complete), epoch,
-			effort, reason, at, at); err != nil {
+			effort, prefix, reason, at, at); err != nil {
 			return err
 		}
 		if fenced {
@@ -525,18 +545,19 @@ func checkDecision(d json.RawMessage) error {
 
 const requestColumns = `request_id, session_id, COALESCE(run_id,''), COALESCE(step,0), COALESCE(attempt,0), purpose, state,
 	first_seq, last_seq, prev_user_seq, last_assistant_seq, COALESCE(pending_input_digest,''), refs_json, COALESCE(tool_specs_digest,''),
-	projection_version, lineage_complete, fence_epoch, answered_seq, COALESCE(decision_json,''), COALESCE(reason,''), created_at, updated_at, COALESCE(effort_json,'')`
+	projection_version, lineage_complete, fence_epoch, answered_seq, COALESCE(decision_json,''), COALESCE(reason,''), created_at, updated_at, COALESCE(effort_json,''), prefix_evidence_json`
 
 // Request returns one envelope, or ErrRequestNotFound.
 func (s *Store) Request(ctx context.Context, requestID string) (RequestEnvelope, error) {
 	var e RequestEnvelope
 	var first, last, prev, lastAsst, answered sql.NullInt64
 	var refs, decision, created, updated, effort string
+	var prefix sql.NullString
 	var complete int
 	err := s.db.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM request_envelopes WHERE request_id = ?`, requestID).Scan(
 		&e.RequestID, &e.SessionID, &e.RunID, &e.Step, &e.Attempt, &e.Purpose, &e.State,
 		&first, &last, &prev, &lastAsst, &e.PendingInputDigest, &refs, &e.ToolSpecsDigest,
-		&e.ProjectionVersion, &complete, &e.FenceEpoch, &answered, &decision, &e.Reason, &created, &updated, &effort)
+		&e.ProjectionVersion, &complete, &e.FenceEpoch, &answered, &decision, &e.Reason, &created, &updated, &effort, &prefix)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RequestEnvelope{}, ErrRequestNotFound
 	}
@@ -556,6 +577,12 @@ func (s *Store) Request(ctx context.Context, requestID string) (RequestEnvelope,
 			return RequestEnvelope{}, invalid("invalid stored request effort")
 		}
 		e.Effort = &receipt
+	}
+	if prefix.Valid {
+		e.Prefix, err = decodePrefixEvidence(prefix.String)
+		if err != nil {
+			return RequestEnvelope{}, err
+		}
 	}
 	e.LineageComplete = complete == 1
 	e.CreatedAt, e.UpdatedAt = parseTime(created), parseTime(updated)

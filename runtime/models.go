@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -210,11 +211,17 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 				Feedback:         m.Profile.Feedback,
 			}
 		}
+		route, _ := json.Marshal([5]string{string(candidate), m.ModelID, m.Package, m.BaseURL, m.Endpoint})
+		cacheTTL := m.PromptCache
+		if cacheTTL == "off" {
+			cacheTTL = ""
+		}
 		built := agent.Model{
 			Ref: candidate, ProviderID: m.ProviderID, ModelID: m.ModelID,
 			Context: m.Context, DefaultContext: !m.ContextSet, Output: m.Output, OutputSet: m.OutputSet,
 			ToolCalling: m.ToolCalling, Efforts: m.Efforts, Price: m.Cost,
 			ProviderPkg: m.Package, Presentation: pres,
+			RouteDigest: config.Digest(route), CacheTTL: cacheTTL,
 		}
 		plan.candidates = append(plan.candidates, m)
 		plan.models[candidate] = built
