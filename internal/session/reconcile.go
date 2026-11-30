@@ -168,6 +168,33 @@ func reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (inserte
 	return inserted, nil
 }
 
+// ReconcileOnOpen settles an abandoned running session when an Engine opens. A native child with an unresolved job is
+// left untouched: a live owner may still hold it, and the explicit path reports it for repair instead.
+func (s *Store) ReconcileOnOpen(ctx context.Context, id string) error {
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		var status string
+		var native bool
+		err := conn.QueryRowContext(ctx, `SELECT status, contract_version <> 0 OR COALESCE(json_extract(metadata_json, '$.subagent.parentSessionId'), '') <> '' FROM sessions WHERE id = ?`, id).Scan(&status, &native)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if status != "running" {
+			return nil
+		}
+		if native {
+			blocked, err := hasUnsettledChildJobs(ctx, conn, id)
+			if err != nil || blocked {
+				return err
+			}
+		}
+		_, err = reconcileIn(ctx, conn, id)
+		return err
+	})
+}
+
 // RunningSessionIDs lists the sessions whose durable status is "running".
 func (s *Store) RunningSessionIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM sessions WHERE status = 'running' ORDER BY id`)

@@ -467,8 +467,9 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 		_ = engine.Close()
 		return nil, err
 	}
-	// The queue is recovered after the run reconciliation, so a session whose run died is settled
-	// before the jobs it left are, and before the Engine accepts a submission.
+	// The queue is recovered after the run reconciliation. A native child with an unresolved job is not settled here:
+	// its live owner may still hold the job, so the explicit path reports it for repair. The Engine accepts a submission
+	// only after this queue recovery.
 	manager, err := engine.openJobs()
 	if err != nil {
 		_ = engine.Close()
@@ -527,7 +528,7 @@ func (e *Engine) reconcileRunning(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_, err = e.store.Reconcile(ctx, id)
+		err = e.store.ReconcileOnOpen(ctx, id)
 		err = errors.Join(err, lock.Release())
 		if err != nil {
 			return fmt.Errorf("reconcile session %s: %w", id, err)

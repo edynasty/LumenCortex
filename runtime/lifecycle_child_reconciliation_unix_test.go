@@ -128,7 +128,18 @@ func TestExplicitNativeChildReconciliationDoesNotReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitJobState(t, peer, job.ID, "running", 10*time.Second)
-	held, err := peer.ReconcileNativeChild(ctx, hs.Parent, hs.Child)
+	fresh := openEngineAt(t, root)
+	opened, err := fresh.store.Get(ctx, hs.Child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened.Status != "running" || opened.CurrentRunID != runID || opened.RunEpoch != 1 {
+		t.Fatalf("opening a fresh Engine settled a native child with a live Job: status=%s epoch=%d sameRun=%t", opened.Status, opened.RunEpoch, opened.CurrentRunID == runID)
+	}
+	if got := envelopeRows(t, fresh, hs.Child); len(got) != 1 || got[0].ID != before[0].ID || got[0].State != "admitted" {
+		t.Fatal("opening a fresh Engine settled the unanswered request with a live Job")
+	}
+	held, err := fresh.ReconcileNativeChild(ctx, hs.Parent, hs.Child)
 	if err != nil || held.Decision != ChildNeedsRepair {
 		t.Fatalf("reconciling with a live job = %+v (%v), want needs_repair", held, err)
 	}

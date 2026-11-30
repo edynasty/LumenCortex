@@ -65,8 +65,8 @@ func (s *Store) ReconcileNativeChild(ctx context.Context, parentID, id string) (
 			out.Decision = ChildNotInterrupted
 			return nil
 		}
-		var unresolved bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE session_id = ? AND state IN ('queued','running','outcome_unknown'))`, id).Scan(&unresolved); err != nil {
+		unresolved, err := hasUnsettledChildJobs(ctx, conn, id)
+		if err != nil {
 			return err
 		}
 		if unresolved {
@@ -96,4 +96,11 @@ func (s *Store) ReconcileNativeChild(ctx context.Context, parentID, id string) (
 		return ChildReconciliation{}, err
 	}
 	return out, nil
+}
+
+// hasUnsettledChildJobs reports whether a child still owns a queued, running or unknown job.
+func hasUnsettledChildJobs(ctx context.Context, q rowQuerier, id string) (bool, error) {
+	var found bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE session_id = ? AND state IN ('queued','running','outcome_unknown'))`, id).Scan(&found)
+	return found, err
 }

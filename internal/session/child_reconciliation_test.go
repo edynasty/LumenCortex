@@ -164,6 +164,13 @@ func TestChildReconciliationBlocksUnsettledJobs(t *testing.T) {
 				t.Fatal(err)
 			}
 			base := transcriptRows(t, store, child)
+			if err := store.ReconcileOnOpen(ctx, child); err != nil {
+				t.Fatal(err)
+			}
+			row, err := store.Get(ctx, child)
+			if err != nil || row.Status != "running" || row.CurrentRunID != "run1" || row.RunEpoch != 1 {
+				t.Fatalf("open with %s job: status=%s run=%s epoch=%d err=%v", state, row.Status, row.CurrentRunID, row.RunEpoch, err)
+			}
 			report, err := store.ReconcileNativeChild(ctx, "p", child)
 			if err != nil || report.Decision != ChildNeedsRepair || report.AppendedToolRows != 0 {
 				t.Fatalf("reconciling with a %s job = %+v (%v), want needs_repair with nothing appended", state, report, err)
@@ -196,4 +203,19 @@ func TestChildReconciliationRefusesFencedAndCompletedChildren(t *testing.T) {
 	if !errors.Is(err, ErrFenced) || fenced != (ChildReconciliation{}) {
 		t.Fatalf("fenced child = %+v (%v), want ErrFenced and an empty report", fenced, err)
 	}
+}
+
+func TestOpenStillSettlesQuiescentNativeChild(t *testing.T) {
+	ctx := context.Background()
+	store, child := reconcileFixture(t)
+	x := settledFixture(t, store, child)
+	base := transcriptRows(t, store, child)
+	if err := store.ReconcileOnOpen(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	checkReconcileState(t, store, child, "interrupted", RequestUnknown, OutcomeUnknown, x.PreRef, base+1)
+	if err := store.ReconcileOnOpen(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	checkReconcileState(t, store, child, "interrupted", RequestUnknown, OutcomeUnknown, x.PreRef, base+1)
 }
