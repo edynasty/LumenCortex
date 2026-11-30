@@ -181,9 +181,14 @@ func saveChildLaunch(ctx context.Context, q querier, id string, r Relation) erro
 // ChildLaunch reads and verifies the launch contract of a child. A child without one returns nil: it has no recorded
 // basis and may not start a Run from one.
 func (s *Store) ChildLaunch(ctx context.Context, id string) (*ChildLaunchContract, error) {
+	return childLaunch(ctx, s.db, id)
+}
+
+// childLaunch reads a child's contract through q, so a caller can read it inside its own transaction.
+func childLaunch(ctx context.Context, q rowQuerier, id string) (*ChildLaunchContract, error) {
 	var version int
 	var digest, body, parent, kind, metadata sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT s.contract_version,s.contract_digest,s.contract_json,r.parent_session_id,r.kind,r.metadata_json
+	err := q.QueryRowContext(ctx, `SELECT s.contract_version,s.contract_digest,s.contract_json,r.parent_session_id,r.kind,r.metadata_json
 		FROM sessions s LEFT JOIN session_relations r ON r.child_session_id=s.id WHERE s.id=?`, id).Scan(&version, &digest, &body, &parent, &kind, &metadata)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

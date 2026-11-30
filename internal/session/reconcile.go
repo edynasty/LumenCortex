@@ -55,6 +55,19 @@ func (s *Store) Reconcile(ctx context.Context, sessionID string) (inserted int, 
 		}
 	}()
 
+	inserted, err = reconcileIn(ctx, conn, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return 0, err
+	}
+	committed = true
+	return inserted, nil
+}
+
+// reconcileIn is the body of Reconcile, run inside the caller's open write transaction.
+func reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (inserted int, err error) {
 	var status string
 	if err := conn.QueryRowContext(ctx, `SELECT status FROM sessions WHERE id = ?`, sessionID).Scan(&status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -152,10 +165,6 @@ func (s *Store) Reconcile(ctx context.Context, sessionID string) (inserted int, 
 			return 0, err
 		}
 	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return 0, err
-	}
-	committed = true
 	return inserted, nil
 }
 
