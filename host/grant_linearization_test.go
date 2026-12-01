@@ -93,9 +93,19 @@ func newLinearFixture(t *testing.T) *linearFixture {
 			t.Log("a stalled fixture is left open: closing it would block on the stall")
 			return
 		}
-		h.Close()
-		sup.Close()
-		engine.Close()
+		// Close drains admitted effects; a broken drain must fail the test, not hang the binary.
+		closed := make(chan struct{})
+		go func() {
+			h.Close()
+			sup.Close()
+			engine.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(linearBound):
+			t.Errorf("closing the fixture did not finish within %v: an admitted effect never left", linearBound)
+		}
 	})
 	return f
 }
