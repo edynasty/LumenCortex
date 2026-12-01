@@ -1,6 +1,6 @@
 # 04 — Target Cognitive Architecture (v0)
 
-- **Status:** HYPOTHESIS. The memory lane (§3.1) is PROTOTYPED and EXPERIMENTALLY_SUPPORTED offline ([05](05-memory-architecture.md), EXP-001); every other edge of the loop is PROPOSED with a named experiment. Date 2026-12-01, baseline Core `d0e631d`.
+- **Status:** HYPOTHESIS. The memory lane (§3.1) is PROTOTYPED and EXPERIMENTALLY_SUPPORTED offline ([05](05-memory-architecture.md), EXP-001). The repeated-failure notice (§4.2) is **REJECTED** offline (EXP-003: identical failing repeats are too rare to matter); its signature survives as an identity primitive. Every other edge of the loop is PROPOSED with a named experiment. Date 2026-12-01, baseline Core `d0e631d`.
 - **Inputs:** [01](01-theoretical-foundations.md), [02](02-current-architecture-audit.md), [03](03-reference-research.md), [05](05-memory-architecture.md).
 - **Constraint:** runs on the existing Engine, Agent Loop, Session Store and Harness. No second agent loop, permission system or memory database; no change to the Stable Host Contract v1 ([14](14-core-2.0-integration.md)).
 
@@ -16,7 +16,7 @@ The audit ([02](02-current-architecture-audit.md) §5) found a well-guarded evid
 
 What transfers from cognitive theory to a frozen-weight LLM agent, and how ([01](01-theoretical-foundations.md) §3–§5):
 
-- **Executive control as external monitoring** (Norman & Shallice's supervisory system, Miyake's shifting/updating/inhibition): the agent does not reliably notice its own perseveration; a deterministic monitor over observable actions can (H-EF-1).
+- **Executive control as external monitoring** (Norman & Shallice's supervisory system, Miyake's shifting/updating/inhibition): the agent may not notice its own perseveration, and a deterministic monitor over observable actions could. EXP-003 tested the narrowest form, re-running an identical failing call, and found it rare (H-EF-1 rejected): agents change the call after a failure. Perseveration at the level of a strategy is still untested.
 - **Metacognition grounded outside the model** (P1): verbalized confidence is miscalibrated; check outcomes and tool errors are the monitoring signal.
 - **Complementary stores** (CLS): verbatim episodes plus slowly derived, cited abstractions (P2).
 - **Justification-based belief maintenance** (JTMS/ATMS): a derived item is valid while its support set holds; LC already does this lazily for pinned sources.
@@ -53,7 +53,7 @@ flowchart LR
 | Working state | What the model holds now | Task State block, window | None; measure its marginal value (H-WM-1, EXP-007) | Implemented |
 | Derived knowledge | Cited statements: decisions, facts, hypotheses | Notes, resolution, maintainer candidates, claims | Support sets over locators; contradiction marking ([09](09-belief-revision.md), to be written) | PROPOSED |
 | Procedures | Reusable checked ways of doing recurring work | Experience pipeline | Abstracted procedures with framework-observed conditions ([08](08-learning-architecture.md), to be written) | RESEARCHING |
-| Monitor | Notice perseveration, stall, contradiction | — | Deterministic detectors over the episodic record (§4.2) | HYPOTHESIS |
+| Monitor | Notice perseveration, stall, contradiction | — | Identical-repeat notice: **REJECTED** (EXP-003). Failure signature: PROTOTYPED as an identity for counting, dedup and evidence locators (§4.2). Strategy-level persistence, stall: HYPOTHESIS, no detector | Mixed |
 | Attention controller | Bring the right record at the right time, within budget | `recall`, Start index row, `contextAttention` ladder | Event triggers, abstention, per-turn budget, cache-stable placement (§4.1) | HYPOTHESIS |
 | Belief state | Which statements hold, on what support | Applicability, `ClaimsConflict`, fences, freshness | Propagation of failed checks to dependent statements | PROPOSED |
 | Verification | External grounding | Required checks, claims, delivery | None | Implemented |
@@ -80,7 +80,7 @@ flowchart LR
 | Event $e$ | Query $q(e)$ | Rationale |
 |---|---|---|
 | Tool result classified as error | Normalized first error line + tool name + paths in the call | Cue compatibility: errors recur in their own words (EXP-001 ERR) |
-| Repeated failure signature (§4.2) | The signature | Perseveration is the costliest failure class (H-EF-1) |
+| Repeated failure signature (§4.2) | The signature | **Dropped as a trigger** (EXP-003: ≤ 0.08 firings per 100 calls). The signature is used instead to de-duplicate error-triggered pushes: the same $\sigma$ is not pushed twice inside $W$ |
 | Failed required check | Check ID + failing output line | External grounding |
 | User correction (user turn after an agent claim of completion) | User text | User corrections are the highest-trust feedback |
 | Run start in a workspace with prior threads | Goal | Today's Start index row covers part of this |
@@ -101,13 +101,13 @@ with $k$ small (P7; external evidence peaks at k = 1 for guidance), a per-turn b
 
 Cost bound: no model call in the trigger path; one retrieval per trigger (tb2-size workspace: ~1–3 ms mean; 400 MB history: ~50–260 ms mean, p95 up to ~0.8 s in the in-memory prototype, EXP-001 R4 §7.9), inside the hook's 5 s default deadline.
 
-### 4.2 Monitor: repeated failure (HYPOTHESIS, EXP-003)
+### 4.2 Monitor: repeated failure (REJECTED as a notice; signature PROTOTYPED, EXP-003)
 
 A failure signature is a deterministic function of observable fields:
 
 $$\sigma(a, r) = \big(\text{tool},\ \mathrm{norm}(\text{args}),\ \mathrm{class}(r)\big)$$
 
-where $\mathrm{norm}$ removes volatile parts (temporary paths, timestamps, PIDs, hex addresses) and $\mathrm{class}(r)$ is the normalized first error line of the result (empty if the result is not an error). Counting $n_\sigma$ within a run, the escalation ladder is:
+where $\mathrm{norm}$ removes volatile parts (temporary paths, timestamps, PIDs, generated ids) and $\mathrm{class}(r)$ is the normalized first error line of the result. The proposed escalation ladder was:
 
 | $n_\sigma$ | Action | Authority |
 |---|---|---|
@@ -115,7 +115,14 @@ where $\mathrm{norm}$ removes volatile parts (temporary paths, timestamps, PIDs,
 | 3 | Suggest a strategy change or re-verification of the assumption the action relies on | Notice only |
 | any | Stop, ask the user, or block the action | **Only** if a host or user-authorized policy says so (Hard Policy, §4.3) |
 
-Thresholds 2 and 3 are hypotheses, not choices. EXP-003 measures them offline before any model run: over TB2 and OMP transcripts, the base rate of identical failing actions, the fraction of second and third repeats that eventually succeeded unchanged (the monitor's false-alarm rate), and the turns and bytes spent in repeat loops. Falsifier: if identical repeats rarely occur, or usually succeed (flaky commands), the monitor is not worth its noise.
+**Result** ([EXP-003](experiments/EXP-003-repeated-failure-monitor.md) §7, offline, pre-registered, dev/test split, blinded model labeller):
+
+- **The premise fails.** No failed LC TB2 trial reaches $n_\sigma = 3$ (0/33 test, 0/57 dev); the notice would fire 0.08 times per 100 tool calls on tb2 and 0.02 on OMP. H-EF-1 rejected. Whether a notice helps when it fires is unknown (13 recurrences in all data, H-META-1 undecided), but at this rate it cannot be a material source of improvement.
+- **The signature is right.** Labelled precision 0.957 (22/23, test); the error class is needed (exit status alone 0.733); normalization adds little over exact arguments (16 of 18 events found without it). Its one false merge (T1) is masking a whole-value git SHA as a generated id; the next version masks hex only inside longer values.
+- **Widening does not help.** Same tool + same error class with any arguments fires 4 times per 100 tb2 calls, and the next same-tool call succeeds in 65–75% of cases with nothing mutating in between: agents already correct the call. A notice on "same error again" would mostly be wrong.
+- **A tool's own rejection can cure its precondition** (T3: OMP's edit rejection displays the lines it complained about). Any future monitor needs per-tool knowledge of self-curing failures.
+
+**Decision.** The ladder is not built. The signature stays as a primitive: (1) de-duplicating error-triggered pushes (§4.1), (2) counting and locating repeated failures as negative evidence for learning ([08](08-learning-architecture.md), EXP-004) and belief revision (EXP-005). Persisting with a failing *strategy* through varied calls is the open form of the question; it needs an observable definition (e.g. the same failing check or test across different actions) and its own labelled data before any detector is designed.
 
 ### 4.3 Executable memory: three authority tiers (PROPOSED)
 
@@ -148,7 +155,7 @@ Nothing is deleted on this branch; deletion of shared authoritative modules need
 |---|---|---|---|
 | H-EP-1, H-SEG-1, H-CUE-1 | Raw evidence lane (supported); exchange as ranking unit (rejected on real data, R4: index messages, display exchanges); cue classes | EXP-001 | Done, offline, revised R4 |
 | — | Storage, θ on dev split, intent supersession, large-history abstention | EXP-006 | Offline |
-| H-EF-1, H-META-1 | Repeated-failure monitor base rates and false-alarm rate | EXP-003 | Offline, then model-in-loop arm |
+| H-EF-1, H-META-1 | Repeated-failure monitor base rates and false-alarm rate | EXP-003 | **Done** offline: H-EF-1 rejected, H-META-1 undecided; signature supported (H-META-2, H-CLASS) |
 | H-GW-1 | Error-triggered push beats start-of-run push at equal budget; two-lane recall changes task outcomes | EXP-002 | Model-in-loop, **needs Owner approval and budget** |
 | H-BR-1 | Failed checks propagate to dependent items with precision and recall 1.0 | EXP-005 | Offline |
 | H-PROC-1, H-SOAR-1, H-CLS-1 | Abstracted procedures transfer; impasse-derived candidates validate more | EXP-004 | Offline archive mining, then model-in-loop |
@@ -162,23 +169,23 @@ The registry with protocols and order is [15](15-implementation-roadmap.md) §2.
 |---|---|---|
 | `internal/cogevo/sessionlog` | Units, code tokenizer, BM25 index, coverage, RRF, supersession reorder | PROTOTYPED |
 | `internal/cogevo/cmd/retrieval-exp` | EXP-001 harness, corpora, metrics, exploration simulator | PROTOTYPED |
-| `internal/cogevo/monitor` (planned) | Failure signatures and the escalation ladder, replayed over stored transcripts | EXP-003 |
+| `internal/cogevo/monitor` | Failure signatures, the escalation ladder and replay over stored transcripts; `cmd/monitor-exp` harness and pair scoring | PROTOTYPED (EXP-003) |
 | `internal/cogevo/attention` (planned) | Trigger rules, selection under budget, feedback rendering, replay simulator; later a `runtime.LifecycleHook` implementation for a research host only | EXP-002 offline part |
 
 ## 8. Results so far
 
-Only the memory lane has evidence (EXP-001, offline, mechanism level). Every other edge is a hypothesis.
+The memory lane has evidence (EXP-001, offline, mechanism level). The repeated-failure monitor was tested and its notice rejected (EXP-003, offline); its signature is supported as an identity. Every other edge is a hypothesis.
 
 ## 9. Current conclusions
 
-1. The target is one loop over the existing substrate whose missing parts are **triggers, an episodic evidence lane and a behaviour monitor**, not new memory types.
+1. The target is one loop over the existing substrate whose missing parts are **triggers and an episodic evidence lane**, not new memory types. A behaviour monitor for identical repeats is not one of them (EXP-003); behaviour monitoring at the strategy level remains open.
 2. Attention is deterministic selection under a budget, gated by abstention, placed so the prompt cache is unaffected; it never validates.
 3. Lessons change behaviour through three authority tiers, and only the host or user creates enforcement.
 
 ## 10. Open questions
 
 1. Does the model use pushed items, or learn to ignore them? (EXP-002 must log use: citation of the locator, change of next action.)
-2. Is the push rate on a real workspace low enough? (EXP-003 base rates bound it from above for the repeat trigger.)
-3. Which error classification is good enough for $\mathrm{class}(r)$ without a model call?
-4. How does the monitor treat subagents: per child run, or across a parent and its children?
+2. Is the push rate on a real workspace low enough? For the repeat trigger, yes and too low to matter (EXP-003). For the error trigger it is the failure rate: 14% of tb2 test calls and 3.5% of omp calls fail, so error pushes need abstention and signature de-duplication.
+3. Which error classification is good enough for $\mathrm{class}(r)$ without a model call? The normalized first error line separates failures well (precision 0.957 vs 0.733 for exit status, EXP-003); it is weak for Python (`Traceback` names no exception) and when a tool's rejection sentence has no error keyword (T3).
+4. How does the monitor treat subagents? A forked subagent repeats its parent's calls with the same ids, which must be dropped (EXP-003 R3); otherwise per child session.
 5. When a pushed item is later contradicted, should the runtime append a retraction notice?

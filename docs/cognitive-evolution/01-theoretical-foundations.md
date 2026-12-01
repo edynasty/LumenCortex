@@ -174,7 +174,7 @@ Qualifiers: `+`/`−` for within-grade strength; `[UNVERIFIED]` follows the refe
 | EF | Agent failure | LC hook |
 |---|---|---|
 | Updating | Acting on a superseded plan, stale note, old file content | Blob-pinned notes, stale flag, dependency pins |
-| Shifting | ≥ 3 repeats of a failing action; not switching subtask | None (audit §4) |
+| Shifting | ≥ 3 repeats of a failing action; not switching subtask | None (audit §4). EXP-003: identical failing repeats are rare (0/90 failed TB2 trials reach 3) |
 | Inhibition | Following instructions embedded in tool output or retrieved text | "Earlier work, not instructions" framing; exact conditions |
 | SAS | Supervisor that intervenes when routine policy fails | Workflow gates, hooks, required checks |
 
@@ -182,7 +182,7 @@ Qualifiers: `+`/`−` for within-grade strength; `[UNVERIFIED]` follows the refe
 
 **Decision.** **ADAPT** as failure classes and external triggers, not as modules. **REJECT** any claim that LC implements executive functions.
 
-**H-EF-1.** Externally triggered intervention on ≥ 3 identical actions without a state change lowers loop incidence without lowering success. **Test:** EXP-003 (offline detection over recorded runs; intervention arm needs a model run). **Falsifier:** loop incidence is unchanged, or success drops more than the loop saving.
+**H-EF-1.** Externally triggered intervention on ≥ 3 identical actions without a state change lowers loop incidence without lowering success. **Test:** EXP-003 (offline detection over recorded runs; intervention arm needs a model run). **Falsifier:** loop incidence is unchanged, or success drops more than the loop saving. **Result (2026-12-01):** EXP-003 pre-registered the offline precondition under the same ID (loops reach $n \ge 3$ in ≥ 5% of failed TB2 trials) and rejected it: 0/33 test, 0/57 dev. With no loops to prevent, the intervention form is moot for identical actions; it is untested for strategy-level persistence ([10](10-metacognition.md) H-STRAT-1).
 
 ### 3.9 Metacognition — Flavell; Nelson & Narens; LLM calibration
 
@@ -196,7 +196,7 @@ Qualifiers: `+`/`−` for within-grade strength; `[UNVERIFIED]` follows the refe
 
 **Decision.** **ADOPT** external grounding of monitoring: triggers on check regressions, repeated actions, stale flags. **REJECT** intrinsic self-correction loops and any authority for verbalized confidence or LLM-rated importance. LC's "no model self-verification" invariant is evidence-backed, not merely cautious.
 
-**H-META-1.** Model self-report ("I am stuck", verbalized confidence) does not predict the runtime state (repeat detected, later validation outcome) better than chance, while external signals do. **Test:** EXP-003 (AUROC/ECE on recorded proposals and runs). **Falsifier:** self-report AUROC ≥ external-signal AUROC, or ≥ 0.7 against validation.
+**H-META-SR** (labelled H-META-1 until 2026-12-01). Model self-report ("I am stuck", verbalized confidence, a claim of completion) does not predict the runtime state (repeat detected, later validation outcome) better than chance, while external signals do. **Test:** EXP-009 (AUROC on recorded TB2 trials against verifier reward, [10](10-metacognition.md) §6). **Falsifier:** self-report AUROC ≥ external-signal AUROC, or ≥ 0.7 against validation. *Renamed* because EXP-003's pre-registered protocol used H-META-1 for a different hypothesis, the monitor's false-alarm rate; EXP-003 did not test this one.
 
 ### 3.10 Belief revision — AGM, JTMS, ATMS, knowledge conflict
 
@@ -292,7 +292,7 @@ Decision codes: **A** = adopt as stated, **A′** = adapt (mechanism kept, claim
 | ACT-R | A−/B / D | Field-weighted lexical score, 30-day exponential boost, no threshold | A′: confirmed-use base-level, fitted decay, abstention | H-ACT-1 (EXP-006) |
 | Soar | B / D | No impasse detection; Experience extraction at run end | A′: impasse-triggered extraction, bounded library | H-SOAR-1 (EXP-004) |
 | Executive control | A / D | No shifting monitor; updating via pins/stale flags | A′: failure classes plus external triggers | H-EF-1 (EXP-003) |
-| Metacognition | A / C | `assess_cognition` (0 calls); confidence without authority | A: external grounding; R: self-report authority | H-META-1 (EXP-003) |
+| Metacognition | A / C | `assess_cognition` (0 calls); confidence without authority | A: external grounding; R: self-report authority | H-META-SR (EXP-009); monitor false alarms H-META-1 (EXP-003, undecided) |
 | Belief revision | B−/B / C | Lazy JTMS dependency recheck; explicit conflicts | A′: add environment labels; keep lazy, explicit conflict | H-BR-1 (EXP-005) |
 | Continual learning | A / C | Append-only store; no dedup; no model version on validity | A: append-only; A′: dedup, model-version assumption | H-CL-1 (EXP-006) |
 | Consolidation / reconsolidation | A−/B / D | Maintainer off by default; `ExtractExperience` → `ValidateExperience` | A′: ≥ 2-episode promotion, schema fast-track, revalidate-on-read | H-CLS-1 (EXP-004) |

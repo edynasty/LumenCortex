@@ -19,7 +19,7 @@ The research branch has not modified any existing file outside `docs/cognitive-e
 
 Consequences for this program:
 
-- Nothing proposed in [04](04-target-architecture.md) or [05](05-memory-architecture.md) requires a Host API change. The evidence lane is a model-facing tool change; the attention push and monitor run inside Core.
+- Nothing proposed in [04](04-target-architecture.md) or [05](05-memory-architecture.md) requires a Host API change. The evidence lane is a model-facing tool change; the attention push runs inside Core.
 - If Desktop later needs to show evidence hits or pushed items, that is an **additive** capability within major 1 (ADR-0026 §5), negotiated by handshake. It is not proposed now; the frozen v1 contract is not touched.
 - The optional `cognition.*` events remain as they are; no new event is proposed.
 
@@ -33,7 +33,7 @@ Ordered by when the roadmap ([15](15-implementation-roadmap.md)) would need them
 | **ID-02** Evidence index storage | Either (a) derived postings tables in `lumencortex.db` via a new migration, or (b) an in-process index built lazily per workspace (no migration) | (a) production Migration, Session Store, `PurgeStep` derived-table list; (b) Engine memory budget | EXP-006 footprint and cold-build time; decision D-02 | (a) Runtime owner is the single implementer of session migrations (Core 2.0 plan §5); serial integration; migration only after upgrade-check/backup gates (plan §7). (b) Must fit the HP-P3 Engine resource budget |
 | **ID-03** Per-unit time | Time per message for supersession and display | `session_messages` has no time column (`0001_v1.sql`) | EXP-006 intent rule shows recency is needed per unit, not per session | Prefer a join to existing `journal` / `agent_steps` times (no schema change); a column is a migration under ID-02 rules |
 | **ID-04** Privacy and fences for derived index | Purge deletes the index rows of purged sessions; fenced sessions are excluded | Privacy deletion contract, source fences | With ID-02(a) | Join the existing purge derived list; (b) needs only invalidation on purge |
-| **ID-05** Attention push and monitor | A trusted `runtime.LifecycleHook` on `AfterToolCall` returning bounded feedback | **No Agent Loop change** (existing hook seam, [04](04-target-architecture.md) §4.1); the Engine registers it | EXP-003 base rates; EXP-002 approved and positive | Registration point is host/Engine configuration. Must not be registered by default before D-04. Hook deadline 5 s, feedback ≤ 1,024 B are existing limits |
+| **ID-05** Attention push | A trusted `runtime.LifecycleHook` on `AfterToolCall` returning bounded feedback | **No Agent Loop change** (existing hook seam, [04](04-target-architecture.md) §4.1); the Engine registers it | EXP-008 offline rate and cost; EXP-002 approved and positive. The repeated-failure monitor that shared this seam was rejected (EXP-003, decisions LD-09) | Registration point is host/Engine configuration. Must not be registered by default before D-04. Hook deadline 5 s, feedback ≤ 1,024 B are existing limits |
 | **ID-06** Structured notice (only if needed) | A distinct row origin or a structured field for pushed items | Agent Loop, Recovery Contract (ADR-0025), window projection | Only if EXP-002 shows `[hook]` text feedback is not used or is confused with tool output | Highest-risk item; would need its own ADR. Not planned |
 | **ID-07** Abstracted procedures | Changes to Experience records / validation | Cognition tables (`0014`–`0017` migrations), ADR-0023 | EXP-004 | Migration rules as ID-02(a); ADR-0023 amendment |
 | **ID-08** Belief propagation | Failed check marks dependent notes / claims | Task State, claims, ADR-0023 | EXP-005 | Task State is in the Host contract's `TaskStateView`; marking must be additive and read-only through the host |
@@ -50,7 +50,7 @@ Ordered by when the roadmap ([15](15-implementation-roadmap.md)) would need them
 
 | Core 2.0 phase | What cognition can do in parallel | What must wait |
 |---|---|---|
-| HP-P1 (now) | All offline research; EXP-003/005/006 | Any change to `runtime/engine.go` (HP-P1 edits it) |
+| HP-P1 (now) | All offline research; EXP-003 (done), EXP-005/006/008/009 | Any change to `runtime/engine.go` (HP-P1 edits it) |
 | HP-P2 daemon | ID-01 (read path, tool schema) can land independently | ID-02(a) migration until the daemon's upgrade/backup gates exist |
 | HP-P3 resource budget | ID-02(b) sized against the Engine budget | — |
 | HP-P4/P5 | ID-05 hook registration through host configuration | — |

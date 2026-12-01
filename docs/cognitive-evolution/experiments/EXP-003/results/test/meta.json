@@ -1,0 +1,75 @@
+{
+  "args": [
+    "-dbs",
+    "/tmp/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/bench/evidence",
+    "-omp-root",
+    "~/.omp/agent/sessions",
+    "-split",
+    "test",
+    "-out",
+    "/tmp/exp003/test",
+    "-private",
+    "/tmp/exp003-private/test"
+  ],
+  "at": "2026-12-01T13:15:18Z",
+  "counts": {
+    "omp": {
+      "trialsRead": 97,
+      "trialsInSplit": 57,
+      "sessionsInSplit": 335,
+      "sessionsWithoutToolCalls": 6,
+      "inheritedCallsDropped": 0
+    },
+    "tb2": {
+      "trialsRead": 260,
+      "trialsInSplit": 67,
+      "duplicateDatabases": 9,
+      "sessionsInSplit": 70,
+      "sessionsWithoutToolCalls": 18,
+      "inheritedCallsDropped": 0
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "overlapRawArgs": {
+    "omp": [
+      18,
+      16
+    ],
+    "tb2": [
+      1,
+      1
+    ]
+  },
+  "seconds": 54.108301583,
+  "split": "test",
+  "strata": [
+    {
+      "stratum": "design",
+      "available": 23,
+      "drawn": 23
+    },
+    {
+      "stratum": "raw-args",
+      "available": 21,
+      "drawn": 21
+    },
+    {
+      "stratum": "exit-only",
+      "available": 48,
+      "drawn": 30
+    },
+    {
+      "stratum": "jaccard-0.8",
+      "available": 55,
+      "drawn": 30
+    },
+    {
+      "stratum": "near-miss",
+      "available": 252,
+      "drawn": 30
+    }
+  ]
+}

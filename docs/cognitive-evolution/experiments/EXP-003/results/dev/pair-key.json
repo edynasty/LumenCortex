@@ -1,0 +1,999 @@
+{
+  "dev-001": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": [
+      120,
+      127
+    ]
+  },
+  "dev-002": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/VerifierDeps",
+    "seq": [
+      182,
+      186
+    ]
+  },
+  "dev-003": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/VerifierDeps",
+    "seq": [
+      186,
+      192
+    ]
+  },
+  "dev-004": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": [
+      70,
+      78
+    ]
+  },
+  "dev-005": {
+    "strata": [
+      "design",
+      "raw-args"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      18508,
+      19420
+    ]
+  },
+  "dev-006": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e/CohortAssets",
+    "seq": [
+      39,
+      41
+    ]
+  },
+  "dev-007": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      22558,
+      22573
+    ]
+  },
+  "dev-008": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e/CohortAssets",
+    "seq": [
+      41,
+      43
+    ]
+  },
+  "dev-009": {
+    "strata": [
+      "design",
+      "raw-args"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": [
+      2029,
+      2341
+    ]
+  },
+  "dev-010": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": [
+      130,
+      136
+    ]
+  },
+  "dev-011": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85/LcBuild",
+    "seq": [
+      165,
+      167
+    ]
+  },
+  "dev-012": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": [
+      1032,
+      1037
+    ]
+  },
+  "dev-013": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "seq": [
+      987,
+      990
+    ]
+  },
+  "dev-014": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e/CohortAssets",
+    "seq": [
+      37,
+      39
+    ]
+  },
+  "dev-015": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85/DesktopPlugins",
+    "seq": [
+      475,
+      497
+    ]
+  },
+  "dev-016": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": [
+      3227,
+      3232
+    ]
+  },
+  "dev-017": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      13270,
+      13951
+    ]
+  },
+  "dev-018": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1b962-e269-75c8-9343-303078f1c853",
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": [
+      2847,
+      2849
+    ]
+  },
+  "dev-019": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      19420,
+      25909
+    ]
+  },
+  "dev-020": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a206cd-37af-772b-b4f4-a0399462c58e",
+    "session": "01a206cd-37af-772b-b4f4-a0399462c58e",
+    "seq": [
+      521,
+      527
+    ]
+  },
+  "dev-021": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "seq": [
+      3230,
+      3232
+    ]
+  },
+  "dev-022": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      18693,
+      18697
+    ]
+  },
+  "dev-023": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      47,
+      411
+    ]
+  },
+  "dev-024": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      2859,
+      2864
+    ]
+  },
+  "dev-025": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      24735,
+      24737
+    ]
+  },
+  "dev-026": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a14d74-583a-7000-bc10-b01fbd412ac3",
+    "session": "01a14d74-583a-7000-bc10-b01fbd412ac3",
+    "seq": [
+      175,
+      177
+    ]
+  },
+  "dev-027": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1b962-e269-75c8-9343-303078f1c853",
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": [
+      4681,
+      5798
+    ]
+  },
+  "dev-028": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      4277,
+      13900
+    ]
+  },
+  "dev-029": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      1276,
+      1282
+    ]
+  },
+  "dev-030": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "raman-fitting",
+    "session": "session_6fd772b73c3cc5e93cb54136",
+    "seq": [
+      41,
+      43
+    ]
+  },
+  "dev-031": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "configure-git-webserver",
+    "session": "session_9e45484cac6e64fb01a1f20b",
+    "seq": [
+      38,
+      40
+    ]
+  },
+  "dev-032": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      690,
+      7507
+    ]
+  },
+  "dev-033": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "vulnerable-secret",
+    "session": "session_f0e4e797cb3c1c264c7b322d",
+    "seq": [
+      18,
+      20
+    ]
+  },
+  "dev-034": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      43,
+      405
+    ]
+  },
+  "dev-035": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      1444,
+      1453
+    ]
+  },
+  "dev-036": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      20874,
+      20892
+    ]
+  },
+  "dev-037": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a16dca-502b-7000-a619-b851e664a485",
+    "session": "01a16dca-502b-7000-a619-b851e664a485",
+    "seq": [
+      153,
+      158
+    ]
+  },
+  "dev-038": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      23738,
+      23742
+    ]
+  },
+  "dev-039": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      802,
+      812
+    ]
+  },
+  "dev-040": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      1270,
+      1276
+    ]
+  },
+  "dev-041": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": [
+      3553,
+      3661
+    ]
+  },
+  "dev-042": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f/DesktopFullReview",
+    "seq": [
+      619,
+      627
+    ]
+  },
+  "dev-043": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1b8b7-a00a-7022-8f0d-710754d230cd",
+    "session": "01a1b8b7-a00a-7022-8f0d-710754d230cd",
+    "seq": [
+      21,
+      25
+    ]
+  },
+  "dev-044": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": [
+      5477,
+      5643
+    ]
+  },
+  "dev-045": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": [
+      113,
+      118
+    ]
+  },
+  "dev-046": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "cobol-modernization",
+    "session": "session_fd23f8c580f629f8132026f6",
+    "seq": [
+      60,
+      66
+    ]
+  },
+  "dev-047": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1b962-e269-75c8-9343-303078f1c853",
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": [
+      2208,
+      2218
+    ]
+  },
+  "dev-048": {
+    "strata": [
+      "jaccard-0.8",
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "seq": [
+      4035,
+      4037
+    ]
+  },
+  "dev-049": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": [
+      1768,
+      1769
+    ]
+  },
+  "dev-050": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      1152,
+      1192
+    ]
+  },
+  "dev-051": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "tb2",
+    "trial": "multi-source-data-merger",
+    "session": "session_27af7f1e6d95bee2b00d8c6e",
+    "seq": [
+      74,
+      77
+    ]
+  },
+  "dev-052": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a190e7-2b79-7220-a0e5-e4a03b55efc0",
+    "session": "01a190e7-2b79-7220-a0e5-e4a03b55efc0",
+    "seq": [
+      48,
+      57
+    ]
+  },
+  "dev-053": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/DSMLReplayReview",
+    "seq": [
+      14,
+      49
+    ]
+  },
+  "dev-054": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a206cd-37af-772b-b4f4-a0399462c58e",
+    "session": "01a206cd-37af-772b-b4f4-a0399462c58e",
+    "seq": [
+      203,
+      207
+    ]
+  },
+  "dev-055": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "sqlite-with-gcov",
+    "session": "session_aad5f662af532df6edb43785",
+    "seq": [
+      50,
+      52
+    ]
+  },
+  "dev-056": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      17144,
+      17146
+    ]
+  },
+  "dev-057": {
+    "strata": [
+      "design",
+      "raw-args",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": [
+      224,
+      260
+    ]
+  },
+  "dev-058": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "raman-fitting",
+    "session": "session_56d557c6dcb954f641053e18",
+    "seq": [
+      43,
+      45
+    ]
+  },
+  "dev-059": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/HfLifecycle",
+    "seq": [
+      15,
+      16
+    ]
+  },
+  "dev-060": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": [
+      5413,
+      5477
+    ]
+  },
+  "dev-061": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "multi-source-data-merger",
+    "session": "session_466ab3cb352dda4162531742",
+    "seq": [
+      20,
+      22
+    ]
+  },
+  "dev-062": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85/LcBuild",
+    "seq": [
+      59,
+      61
+    ]
+  },
+  "dev-063": {
+    "strata": [
+      "design",
+      "raw-args",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "seq": [
+      1075,
+      1194
+    ]
+  },
+  "dev-064": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256/M2A3IndependentReview",
+    "seq": [
+      300,
+      302
+    ]
+  },
+  "dev-065": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "tune-mjcf",
+    "session": "session_07b8ca32c521a38b8a7f0924",
+    "seq": [
+      45,
+      47
+    ]
+  },
+  "dev-066": {
+    "strata": [
+      "exit-only",
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a16dca-502b-7000-a619-b851e664a485",
+    "session": "01a16dca-502b-7000-a619-b851e664a485",
+    "seq": [
+      145,
+      153
+    ]
+  },
+  "dev-067": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "tb2",
+    "trial": "sqlite-with-gcov",
+    "session": "session_fa0db01c35f9c284f673f385",
+    "seq": [
+      62,
+      65
+    ]
+  },
+  "dev-068": {
+    "strata": [
+      "design",
+      "raw-args",
+      "exit-only",
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      1115,
+      1157
+    ]
+  },
+  "dev-069": {
+    "strata": [
+      "jaccard-0.8",
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a17c6b-1fbd-7000-bf82-72c875deac85",
+    "session": "01a17c6b-1fbd-7000-bf82-72c875deac85/SolRunnerRecheck5",
+    "seq": [
+      21,
+      23
+    ]
+  },
+  "dev-070": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": [
+      442,
+      448
+    ]
+  },
+  "dev-071": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      19563,
+      19565
+    ]
+  },
+  "dev-072": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1b962-e269-75c8-9343-303078f1c853",
+    "session": "01a1b962-e269-75c8-9343-303078f1c853/BindingArchitectureBoundary",
+    "seq": [
+      4,
+      5
+    ]
+  },
+  "dev-073": {
+    "strata": [
+      "jaccard-0.8",
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/R3EnvReview",
+    "seq": [
+      54,
+      56
+    ]
+  },
+  "dev-074": {
+    "strata": [
+      "exit-only"
+    ],
+    "corpus": "omp",
+    "trial": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "session": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f",
+    "seq": [
+      1040,
+      1048
+    ]
+  },
+  "dev-075": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256/D42bReview",
+    "seq": [
+      68,
+      72
+    ]
+  },
+  "dev-076": {
+    "strata": [
+      "jaccard-0.8"
+    ],
+    "corpus": "omp",
+    "trial": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": [
+      120,
+      130
+    ]
+  },
+  "dev-077": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "session": "01a20d2b-8c27-7464-bc67-79b15184f256",
+    "seq": [
+      19892,
+      19900
+    ]
+  },
+  "dev-078": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "omp",
+    "trial": "01a11fea-9c51-7000-8fa8-9877dbcd2bed",
+    "session": "01a11fea-9c51-7000-8fa8-9877dbcd2bed",
+    "seq": [
+      151,
+      155
+    ]
+  },
+  "dev-079": {
+    "strata": [
+      "near-miss"
+    ],
+    "corpus": "tb2",
+    "trial": "multi-source-data-merger",
+    "session": "session_27af7f1e6d95bee2b00d8c6e",
+    "seq": [
+      106,
+      108
+    ]
+  }
+}

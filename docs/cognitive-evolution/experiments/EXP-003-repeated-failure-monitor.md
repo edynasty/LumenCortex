@@ -1,6 +1,6 @@
 # EXP-003 — Repeated-failure monitor (offline)
 
-- **Status:** PROTOCOL, written and committed before the monitor was run on any real session. §1–6 are the pre-registration; results go to §7 and later revisions to §8, never into §1–6.
+- **Status:** run complete 2026-12-01. §1–6 are the pre-registration (committed in `3e8cdc7` before any real-data run) and are unchanged; results in §7, revisions in §8. **H-EF-1 REJECTED; H-META-2, H-NORM (weak), H-CLASS EXPERIMENTALLY_SUPPORTED; H-META-1 undecided** (too few recurrences).
 - **Code:** `internal/cogevo/monitor` (signature, ladder, replay; research code, not on any run path), `internal/cogevo/cmd/monitor-exp` (harness), `internal/cogevo/corpus` (loaders shared with EXP-001).
 - **Design under test:** [04](../04-target-architecture.md) §4.2. **Questions:** RQ5, RQ8 ([15](../15-implementation-roadmap.md) §1).
 - **Level:** L2 (mechanism over stored transcripts, [13](../13-experiment-methodology.md) §1). No model is called. Nothing here says whether a notice would change what a model does; that needs a model in the loop (EXP-002 arm).
@@ -77,11 +77,55 @@ For each arm, corpus and split:
 
 ## 7. Results
 
-Not run.
+- **Code:** `db3c23a` (frozen after R1–R3; dev run 4 and the single test run use this tree). `go vet` and `go test ./internal/cogevo/...` pass on it.
+- **Commands:** `go build -o /tmp/monitor-exp ./internal/cogevo/cmd/monitor-exp`, then `/tmp/monitor-exp -dbs /tmp/lc-dbs-real.txt -dbroot <workspace>/bench/evidence -omp-root ~/.omp/agent/sessions -split test -out /tmp/exp003/test -private /tmp/exp003-private/test` (54 s wall, 397 MB peak RSS on an M-series Mac); scoring `-score-key …/key.json -score-labels …/labels.json -out …`. Same for `dev`.
+- **Committed (counts, scores, labels, locators; no transcript text):** [`EXP-003/results/dev/`](EXP-003/results/dev/), [`EXP-003/results/test/`](EXP-003/results/test/) — `tables.md`, `meta.json`, `metrics.json`, `precision.json`, `pair-key.json` (strata and session/seq locators per pair id), `labels.json`, `audit-ids.json`.
+- **Labeller:** `local/combo/deepseek-v4.1-flash:medium` through an OMP `task` session, one fresh session per split, given only the pair file and §6's question. The test session's first turn ended without writing labels; it was asked to finish the same task in a second turn (no other input). Dev 27 Y / 52 N of 79 pairs; test 32 Y / 50 N of 82.
+- **Data:** test tb2 67 trials (33 failed), 70 sessions, 1,290 tool calls; test omp 57 trials, 335 sessions, 92,483 calls. Dev tb2 184 trials (57 failed), 3,224 calls; dev omp 40 trials, 54,539 calls (after R3).
+
+### 7.1 Decisions (test split)
+
+| ID | Test result | Dev (not deciding) | Decision |
+|---|---|---|---|
+| H-EF-1 | Failed tb2 trials with a design-arm $n_\sigma \ge 3$: **0/33**, 0.000 [0.000, 0.104] | 0/57 | **REJECTED** (point estimate < 5%). The test interval alone does not exclude up to ~10%; dev and test together are 0/90, Wilson upper bound 0.041 |
+| H-META-1 | Design level-2 events with a recurrence: tb2 0, omp **6** (FA 3/6, FA_any 4/6) | omp 7 (FA 0/7, FA_any 4/7) | **Undecided**: fewer than 20 recurrences. Of the 3 test `success-unchanged`, 1 is the SHA merge (T1) and 2 are OMP edit rejections that themselves display the anchored lines (T3) |
+| H-META-2 | Design-stratum precision **22/23 = 0.957** [0.790, 0.992] (omp 21/22, tb2 1/1) | 18/19 = 0.947 [0.754, 0.991] | **Supported** (not < 0.8). The lower bound is just below 0.8 |
+| H-NORM | omp: `raw-args` alerts on **16 of 18** design level-2 events = 0.889 [0.672, 0.969]; tb2 1 of 1 | omp 16 of 16; tb2 none | **Supported, weak**: below 95% on omp, but the gain is 2 events, and of normalization's 2 extra labelled merges on test one is Y (test-037) and one is N (test-004, T1). tb2 is uninformative |
+| H-CLASS | `exit-only` precision **22/30 = 0.733** [0.556, 0.858] vs design 0.957 | 19/30 = 0.633 vs 0.947 | **Supported**: the error line is needed (gap 0.22 > 0.05) |
+
+### 7.2 What the numbers say
+
+1. **Exact repeats of a failing action are rare.** A deployed design-arm monitor would emit 0.08 notices per 100 tool calls on tb2 test (1 event in 1,290 calls; none in 3,224 dev calls) and 0.02 on omp test (18 in 92,483). No tb2 session in either split reaches $n_\sigma = 3$. LC's TB2 agents practically never re-run an identical failing call.
+2. **After a failure, agents change the call.** `error-persists` (same tool and error class, any arguments) fires 4.03 times per 100 calls on tb2 test, and its repeat is followed by success in most cases: FA 0.750 tb2 / 0.649 omp, FA_any 0.781 / 0.866. Because this arm ignores arguments, its `success-unchanged` means a later call of the same tool succeeded **with different arguments** and nothing mutating in between, i.e. the agent corrected the call itself. A notice on "the same error again" would be wrong about three times in four.
+3. **Precision falls as the equivalence widens** (test, labelled): `raw-args` 21/21, design 22/23, `exit-only` 22/30, `jaccard-0.8` 15/30. Near-miss pairs the design does not merge: 2/30 Y, and both are pairs whose shown 300 bytes are identical while their error lines are identical too, so their arguments differ beyond the cut; 2/30 is an upper bound on what the design misses among near pairs.
+4. **Reward (tb2, correlation only).** Trials with an `error-persists` loop ($n \ge 3$): mean reward 0.273 (11) vs 0.444 (45) without on test, 0.583 (12) vs 0.548 (115) on dev. The sign is not stable across splits; nothing is concluded.
+5. **Same-batch repeats** (issued in one assistant message before the earlier result was seen): 1 of 21 omp design events on test, 0 on dev.
+
+### 7.3 Defects found on test (recorded, not applied)
+
+The code was frozen; these are not fixed in the numbers above and do not change any decision except where noted.
+
+| ID | Finding | Evidence | Bearing |
+|---|---|---|---|
+| T1 | `NormArgs` masks hex strings of ≥ 7 characters, so two **different git commit SHAs** become one argument; a chosen name is treated as a run-variant id | test-004 (labelled N): `get_commit` for two different SHAs merged; it is also one of the 3 FA events | The one design-stratum N; with it removed precision is 22/22 and omp FA 2/5. A next signature should mask a hex string only where a generated id is expected (inside a longer value), not when it is the whole value of an argument |
+| T2 | OMP's narration `i` survives when the model emitted the arguments object as **one string** (`arguments: {"i":…,"path":…}`); R2 strips `i` only from parsed objects | test-011 (near-miss; labelled N, the audit would say Y) | Two otherwise identical malformed calls stay apart; affects near-miss only |
+| T3 | OMP's `edit` rejection prints the file content at the anchors, which also **displays** them, so the identical retry succeeds with no call in between; and `Class` takes a quoted file line as the error line when the rejection sentence has no error keyword | 2 of the 3 test `success-unchanged` events | These are true false alarms for a notice: a tool whose failure changes the precondition. A monitor must know per tool whether a rejection is self-curing |
+| T4 | The two labeller sessions disagree on one pattern: the identical edit whose rejection names a different file's anchors | dev-018 Y, test-013 N (both near-miss) | Near-miss share only |
+
+**Designer audit of 20 random labels per split** (ids in `audit-ids.json`; labels not changed): dev 0 disagreements, 2 borderline (dev-013: same edit, rejection cites another line; dev-076: `Traceback` line names no exception, Y under the cut-text rule); test 1 disagreement (test-011, T2), 1 borderline (test-013, T4). None is in the design stratum.
+
+### 7.4 Conclusion
+
+- **The signature is a sound identity.** Normalized tool + arguments + error class merges the right calls 96% of the time, the error class is needed, and its one false merge is a specific, fixable masking rule (T1). It is kept as a PROTOTYPED primitive for counting and locating repeated failures (evidence for learning and belief revision), not as a trigger.
+- **The notice's premise does not hold.** The design (04 §4.2) assumed agents loop on an identical failing action. On LC TB2 that never reaches $n = 3$ (0/90 failed trials over both splits), and on OMP it is 0.02 notices per 100 calls. A notice on this signature would almost never fire, so it cannot be a material source of improvement whatever its effect per firing; that effect stays unknown (H-META-1 undecided, 13 recurrences over both splits and corpora).
+- **Widening the signature does not rescue it.** Every wider equivalence fires more often but at precision 0.50 (`jaccard-0.8`) or with FA 0.65–0.75 (`error-persists`): agents already change their call after a failure, and most of those changes succeed.
+- **What is not measured.** Persisting with a failing *strategy* through varied calls (different commands against the same failing test, different edits to the same hypothesis) is the plausible form of "repeating a failure". No arm here measures it with acceptable precision; it needs its own observable definition and labelled data, as a new hypothesis rather than a reading of this experiment.
 
 ## 8. Revisions
 
 All three were found on the **dev** split, fixed, and covered by a regression test before the test split was run. None changed a hypothesis, an arm, a measure or a threshold.
+
+No revision was made after the test run. The test-found defects are in §7.3.
 
 | Rev | Change | Found by | Effect |
 |---|---|---|---|

@@ -9,38 +9,35 @@
 |---|---|---|---|
 | RQ1 | Is raw visible history a better evidence base than curated summaries? | Decides what memory *is* in LC | EXP-001 (offline: yes for evidence queries, no for topic queries); EXP-002 (task level) |
 | RQ2 | Does a reachable memory change task outcomes, or only retrieval metrics? | Separates mechanism from benefit | EXP-002 |
-| RQ3 | Why does the agent not use the memory it has, and does event-triggered retrieval fix that without noise? | TB2 (single-thread): 6.7% `recall` use, 0 Experience calls; B3 needed a prompt change | EXP-002, EXP-003 |
+| RQ3 | Why does the agent not use the memory it has, and does event-triggered retrieval fix that without noise? | TB2 (single-thread): 6.7% `recall` use, 0 Experience calls; B3 needed a prompt change | EXP-002; EXP-003 measured the repeat trigger (too rare to matter) |
 | RQ4 | How should retrieval abstain on large histories? | Raw retrieval without θ is as noisy as today | EXP-006 |
-| RQ5 | How often does the agent repeat a failing action, and can a deterministic monitor detect it with a low false-alarm rate? | Perseveration is a costly failure class; nothing observes it today | EXP-003 |
+| RQ5 | How often does the agent repeat a failing action, and can a deterministic monitor detect it with a low false-alarm rate? | Perseveration is a costly failure class; nothing observes it today | **EXP-003: rarely.** No failed LC TB2 trial reaches three identical failures (0/90); the monitor is not built ([10](10-metacognition.md)) |
 | RQ6 | Can a failed check or contradicting result revise dependent notes and claims automatically and exactly? | Stale beliefs persist today | EXP-005 |
 | RQ7 | Is LC learning, or replaying verified macros? Can abstracted procedures transfer without over-generalizing? | Experience transfer is unmeasured | EXP-004 |
-| RQ8 | How do two problems that look different get recognized as the same? (failure signature vs error class vs task family) | Basis for transfer and for the monitor | EXP-003, EXP-004 |
+| RQ8 | How do two problems that look different get recognized as the same? (failure signature vs error class vs task family) | Basis for transfer and for the monitor | EXP-003 for one call: the normalized signature, precision 0.957; error class alone merges different actions. Across tasks: EXP-004 |
 | RQ9 | How much working state helps, and where should it sit in the prompt? | Task State cost is paid on every request | EXP-007 |
 | RQ10 | What is the cheapest storage for the evidence index that fits the Engine budget? | Production feasibility | EXP-006 |
 | RQ11 | Do validated lessons survive a model change? | Substrate drift (P10) | Later, needs approval |
 | RQ12 | Which time base (wall clock, task count, commits) predicts staleness? | Ranking decay and freshness | EXP-006 (offline), later model runs |
+| RQ13 | Does the agent's own completion claim predict success, compared with the run's external evidence? | False completion is observable end to end and may matter more than perseveration | EXP-009 |
 
 ## 2. Experiment registry
 
 | ID | Hypotheses | Level | Data | Model calls | Status | Order |
 |---|---|---|---|---|---|---|
 | EXP-001 | H-EP-1, H-SEG-1, H-CUE-1, H-SEM-1 | L2 | synth, tb2 (260 DBs), omp (285 sessions) | 0 | **Done**, revised R4 after challenge review ([report](experiments/EXP-001-session-log-retrieval.md)) | — |
-| EXP-003 | H-EF-1, H-META-1 | L2 | tb2, omp transcripts | 0 | Next | 1 |
-| EXP-006 | Storage, θ on a dev split, intent supersession, large-history abstention, command units, time base | L2 | tb2, omp, new synth seed | 0 | Next | 2 |
-| EXP-005 | H-BR-1 | L1/L2 | Task State + claims fixtures; tb2 notes that cite failed checks | 0 | Next | 3 |
-| EXP-002 | H-GW-1, RQ2, RQ3 | L3 | Purpose-built continuation tasks (§4), not TB2 | Yes | **Needs Owner approval** (decision D-05) | 4 |
-| EXP-004 | H-PROC-1, H-SOAR-1, H-CLS-1 | L2 then L3 | Archive mining of repeated task families; then model runs | Later | Planned | 5 |
-| EXP-007 | H-WM-1 | L3 | Same task set as EXP-002 | Yes | Planned, needs approval | 6 |
+| EXP-003 | H-EF-1, H-META-1, H-META-2, H-CLASS, H-NORM | L2 | tb2 (260 DBs), omp sessions | 0 in the replay; blinded labeller (DeepSeek Flash, 161 pairs) | **Done**: H-EF-1 rejected, signature supported ([report](experiments/EXP-003-repeated-failure-monitor.md)) | — |
+| EXP-006 | Storage, θ on a dev split, intent supersession, large-history abstention, command units, time base | L2 | tb2, omp, new synth seed | 0 | Next | 1 |
+| EXP-005 | H-BR-1 | L1/L2 | Task State + claims fixtures; tb2 notes that cite failed checks | 0 | Next | 2 |
+| EXP-008 | H-GW-1 offline precondition: rate, precision and token cost of an error-triggered push, de-duplicated by signature | L2 | tb2, omp replay (EXP-001 evidence lane + EXP-003 signature) | 0 | Planned | 3 |
+| EXP-009 | H-META-SR (RQ13) | L2 | tb2 trials with verifier reward | 0 in the run; labeller sample for the claim rule | To pre-register | 4 |
+| EXP-002 | H-GW-1, RQ2, RQ3 | L3 | Purpose-built continuation tasks (§4), not TB2 | Yes | **Needs Owner approval** (decision D-05) | 5 |
+| EXP-004 | H-PROC-1, H-SOAR-1, H-CLS-1 | L2 then L3 | Archive mining of repeated task families; then model runs | Later | Planned | 6 |
+| EXP-007 | H-WM-1 | L3 | Same task set as EXP-002 | Yes | Planned, needs approval | 7 |
 
-### 2.1 EXP-003 — Repeated-failure monitor, offline (next)
+### 2.1 EXP-003 — Repeated-failure monitor, offline (done)
 
-- **Question.** RQ5, RQ8.
-- **Design under test.** [04](04-target-architecture.md) §4.2: signature $\sigma = (\text{tool}, \mathrm{norm}(\text{args}), \mathrm{class}(r))$ and the 2/3 ladder.
-- **Data.** Every tb2 and omp session, replayed in order; subagents per child session.
-- **Measures.** Base rate of runs with $n_\sigma \ge 2$ and $\ge 3$; for each repeat, whether a later identical action succeeded (flaky — monitor false alarm) or the agent changed strategy (natural recovery) or the run ended failed (monitor opportunity); turns and bytes spent inside repeat loops; outcome of runs with and without loops (TB2 reward where available, as correlation only).
-- **Ablations.** $\mathrm{norm}$ off (exact args); $\mathrm{class}$ = tool exit status only; near-duplicate args by token Jaccard ≥ 0.8 instead of normalized equality.
-- **Falsifier.** If fewer than ~5% of failed runs contain a repeat loop, or more than half of second repeats succeed unchanged, the monitor does not earn a push and stays a metric.
-- **Code.** `internal/cogevo/monitor` + a replay command; unit tests for $\mathrm{norm}$ with counterexamples (temp paths, PIDs, timestamps).
+Result in [EXP-003](experiments/EXP-003-repeated-failure-monitor.md) §7 and [10](10-metacognition.md). The falsifier pre-registered here fired: fewer than 5% of failed runs contain a repeat loop (0%). The ladder is not built; the signature is kept for de-duplicating error pushes (EXP-008, attention), negative evidence in learning (EXP-004) and failure identity in belief revision (EXP-005).
 
 ### 2.2 EXP-006 — Retrieval follow-up, offline
 
@@ -54,17 +51,17 @@ Support sets as locator lists on notes and claims; a failed check or contradicti
 
 | Track | Document | Current status | Next step |
 |---|---|---|---|
-| Theory | [01](01-theoretical-foundations.md) | RESEARCHING (graded) | Revise grades after EXP-003/002 |
+| Theory | [01](01-theoretical-foundations.md) | RESEARCHING (graded) | H-EF-1 result recorded; H-META-SR moved to EXP-009; revise grades after EXP-002 |
 | Audit | [02](02-current-architecture-audit.md) | Snapshot of `d0e631d` | Re-audit only changed modules |
 | External | [03](03-reference-research.md) | Done for this round | Verify `[UNVERIFIED]` items when cited by a decision |
 | Architecture | [04](04-target-architecture.md) | HYPOTHESIS | Update after each experiment |
 | Memory | [05](05-memory-architecture.md) | Evidence lane PROTOTYPED / supported offline | EXP-006 |
-| Attention | 06 (to write) | Design in 04 §4.1 | Write after EXP-003 base rates; offline replay simulator |
+| Attention | 06 (to write) | Design in 04 §4.1 | Offline replay of error-triggered push with signature de-duplication (EXP-008) |
 | Reasoning | 07 (to write) | — | Fact / observation / hypothesis / decision taxonomy over existing claims |
 | Learning | 08 (to write) | Audit only | EXP-004 design; answer RQ7/RQ8 |
 | Belief revision | 09 (to write) | — | With EXP-005 |
-| Metacognition | 10 (to write) | Monitor in 04 §4.2 | With EXP-003 |
-| Executable memory | 11 (to write) | Tiers in 04 §4.3 | After EXP-003; Horon comparison in 03 §2 |
+| Metacognition | [10](10-metacognition.md) | Grounding kept; repeat notice REJECTED; signature PROTOTYPED | EXP-009 (false completion) |
+| Executable memory | 11 (to write) | Tiers in 04 §4.3 | Rewrite its trigger set without the repeat ladder; Horon comparison in 03 §2 |
 | Governance | 12 (to write) | Principles in 00 | Consolidate authority rules |
 | Method | [13](13-experiment-methodology.md) | PROPOSED | — |
 | Integration | [14](14-core-2.0-integration.md) | PROPOSED | Update when HP-P1 merges |
@@ -87,7 +84,7 @@ Documents 06–12 are written when their first experiment has a result, not befo
 | M | Content | Exit evidence | Gate |
 |---|---|---|---|
 | M1 (this delivery) | Theory and audit, reference research, target architecture v0, memory architecture v0, EXP-001 prototype and offline results, methodology, integration analysis | Documents + `internal/cogevo` tests green + EXP-001 reproducible | Owner review of the decision package |
-| M2 | EXP-003, EXP-006, EXP-005 offline; documents 06, 09, 10 | Reports with raw aggregates | None (offline) |
+| M2 | EXP-003 (done), EXP-006, EXP-005, EXP-008, EXP-009 offline; documents 06 and 09 (10 written) | Reports with raw aggregates | None (offline) |
 | M3 | EXP-002 pilot, then full | Approved protocol; usage ledger | **Owner approval and budget** |
 | M4 | Production proposals: ID-01, ID-02, ID-05 | FROZEN decisions; Core 2.0 coordination | Owner + Core 2.0 owner |
 | M5 | Learning track: EXP-004, documents 08, 11 | Transfer results | Approval for model runs |

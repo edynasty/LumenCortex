@@ -169,8 +169,8 @@ Notes keep their role as **key expansion and decision record**: LongMemEval's be
 
 ## 9. Relation to other modules
 
-- **Attention (06):** the evidence lane is the retrieval primitive that runtime triggers would call (error result, repeated failure, task start in a used workspace). A trigger may push only above θ and within a per-turn byte budget. EXP-002/EXP-003.
-- **Learning (08):** failing calls and their results, paired for display, are the input from which repeated-failure signatures and procedures are mined (EXP-003 uses the same pairing); a learned procedure cites the units it came from.
+- **Attention (06):** the evidence lane is the retrieval primitive that runtime triggers would call (error result, task start in a used workspace; the identical-repeat trigger was rejected by EXP-003). A trigger may push only above θ and within a per-turn byte budget. EXP-008 offline, EXP-002 with a model.
+- **Learning (08):** failing calls and their results, paired for display, are the input from which failure signatures ([10](10-metacognition.md) §5) and procedures are mined (EXP-003 uses the same pairing); a learned procedure cites the units it came from.
 - **Belief revision (09):** evidence items are observations with provenance; notes and claims are hypotheses that cite them.
 - **Executable memory (11):** a lesson can change behaviour only through Soft Guidance, a verified procedure, or a host-authorized policy; retrieval never escalates its own output.
 
