@@ -7,7 +7,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import type { SessionRuntime } from "../../types";
+import { sessionUI } from "../../lib/session-ui";
+import type { CheckoutSegmentProps } from "../../components/ide/CheckoutSegment";
+import type { Session, SessionRuntime } from "../../types";
 import { activeTab } from "../../workbench/store/reducer";
 import { workbench } from "../../workbench/store/store";
 import { PROJECT_CHECKOUT, type Checkout, type Tether, type WorkbenchState } from "../../workbench/store/types";
@@ -92,6 +94,30 @@ export function openSessions(state: WorkbenchState): string[] {
     ...state.ide.chat.sessions,
   ];
   return [...new Set(ids)].slice(0, CHOICES_MAX);
+}
+
+/**
+ * The IDE's checkout as the command center and the status bar show it, with the menu's choices: the
+ * open sessions, named by their titles (module-3-ide §4.7).
+ */
+export function checkoutSegmentProps(
+  workspace: string,
+  ide: { checkout: Checkout; tether: { error: string }; pin: (pinned: string | null) => void },
+  state: WorkbenchState,
+  sessions: readonly Session[],
+): CheckoutSegmentProps {
+  return {
+    workspace,
+    checkout: ide.checkout,
+    tether: state.ide.tether,
+    error: ide.tether.error,
+    sessionIds: openSessions(state),
+    sessionTitle: (sessionId) => {
+      const session = sessions.find((candidate) => candidate.id === sessionId);
+      return session ? sessionUI(session).title : sessionId.slice(0, 8);
+    },
+    onPin: ide.pin,
+  };
 }
 
 /** One worktree the menu offers: pinning `session` brings `checkout` to the front. */

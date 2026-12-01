@@ -8,6 +8,10 @@
  */
 import { useCallback, useRef, useState } from "react";
 import { languageFromPath } from "../../lib/code-language";
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import { checkoutName } from "../../components/ide/checkout-endpoint";
+import { selectionIn } from "../../components/ide/code/CodeView";
+import type { IdeState } from "../../workbench/store/types";
 
 export type EditorSelectionQuote = {
   /** Path, lines, revision and checkout: the same selection quoted twice is one quote. */
@@ -88,6 +92,17 @@ export function quoteSelection(selection: EditorSelection, checkoutLabel: string
     snippet: kept.join("\n"),
     truncated,
   };
+}
+
+/**
+ * The selection of the IDE editor group holding focus, else of the active group, as a quote; null when
+ * nothing is selected there.
+ */
+export function quoteFocusedEditor(ide: Pick<IdeState, "activeGroupId" | "checkout">, labels: AppCopy): EditorSelectionQuote | null {
+  const groupId = document.activeElement?.closest<HTMLElement>("[data-ide-group]")?.dataset.ideGroup ?? ide.activeGroupId;
+  const group = document.querySelector<HTMLElement>(`[data-ide-group="${groupId}"]`);
+  const selection = group ? selectionIn(group) : null;
+  return selection ? quoteSelection(selection, checkoutName(ide.checkout, labels)) : null;
 }
 
 /** "12" or "12-30". */

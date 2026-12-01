@@ -19,6 +19,7 @@ import { nowText, SignalChips, ThreadAttention, useJumpToAction, type SignalLabe
 import { useThreadSignals } from "./useThreadSignals";
 import { ThreadComposer } from "./ThreadComposer";
 import { WorkGroup } from "./WorkGroup";
+import { groupEntries } from "./thread-entries";
 
 type Props = {
   session: Session;
@@ -95,39 +96,6 @@ type Props = {
   onRetry: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
-
-type Entry = { kind: "message"; message: Message } | { kind: "work"; messages: Message[]; live: boolean };
-
-function messageOrigin(message: Message): string {
-  const value = message.json;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const origin = (value as Record<string, unknown>).origin;
-    if (typeof origin === "string") return origin;
-  }
-  return "";
-}
-
-// Consecutive tool calls without an origin fold into one work group. The group that ends the
-// transcript while the run is live stays open and carries the running indicator.
-function groupEntries(messages: Message[], running: boolean, overrides: Map<Message, ReactNode>): Entry[] {
-  const entries: Entry[] = [];
-  let work: Message[] = [];
-  const flush = (live: boolean) => {
-    if (work.length) entries.push({ kind: "work", messages: work, live });
-    work = [];
-  };
-  for (const message of messages) {
-    const isWork = message.role === "tool" && !messageOrigin(message) && !overrides.has(message);
-    if (isWork) {
-      work.push(message);
-      continue;
-    }
-    flush(false);
-    entries.push({ kind: "message", message });
-  }
-  flush(running);
-  return entries;
-}
 
 export function ThreadWorkspace({
   session,

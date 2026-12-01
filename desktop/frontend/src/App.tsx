@@ -6,7 +6,7 @@ import type { SettingsState } from "./app/useWorkspaceCommands";
 import { useAgentCatalog } from "./app/hooks/useAgentCatalog";
 import { useConversation } from "./app/hooks/useConversation";
 import { useLSPController } from "./app/hooks/useLSPController";
-import { useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
+import { eventsOf, useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useInspectorSubject } from "./app/hooks/useInspectorSubject";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
 import { useProjectSwitch } from "./app/hooks/useProjectSwitch";
@@ -25,18 +25,10 @@ import { useLayoutPreference } from "./lib/layout-preference";
 import type { RuntimeEvent } from "./types";
 import type { WorktreeCleanupTarget } from "./components/worktree/WorktreeCleanupDialog";
 import { workbench } from "./workbench/store/store";
-import type { IdeState } from "./workbench/store/types";
-import { QUOTE_MAX, quoteSelection } from "./app/hooks/useEditorSelectionQuotes";
-import { checkoutName } from "./components/ide/checkout-endpoint";
-import { selectionIn } from "./components/ide/code/CodeView";
+import { QUOTE_MAX, quoteFocusedEditor } from "./app/hooks/useEditorSelectionQuotes";
 
 // The Agent panel's new conversation keeps its own unsent text; the Agents one is under "".
 const PANEL_NEW_DRAFT = "panel:new";
-
-/** A conversation's events: its own and the window's, none of another thread's. */
-function eventsOf(events: RuntimeEvent[], sessionId: string) {
-  return events.filter((event) => !sessionId || !event.sessionId || event.sessionId === sessionId);
-}
 
 export default function App() {
   const [locale, setLocale] = useState<Locale>(initialLocale);
@@ -241,24 +233,12 @@ export default function App() {
     workbench.dispatch({ type: "chatOpen", sessionId: "" });
     focusPanelComposer();
   }
-  /**
-   * ⌘L with code selected in the IDE quotes it into the Agent panel's composer (DT-D12): the selection
-   * of the editor group holding focus, else of the active group. Without a selection ⌘L only focuses.
-   */
-  function quoteEditorSelection(ide: IdeState) {
-    const groupId = document.activeElement?.closest<HTMLElement>("[data-ide-group]")?.dataset.ideGroup ?? ide.activeGroupId;
-    const group = document.querySelector<HTMLElement>(`[data-ide-group="${groupId}"]`);
-    const selection = group ? selectionIn(group) : null;
-    const quote = selection ? quoteSelection(selection, checkoutName(ide.checkout, t)) : null;
-    if (!quote) return;
-    const added = panel.addQuote(quote);
-    if (added === "full") setNotice({ text: t.quoteLimit(QUOTE_MAX) });
-  }
-
   function askAgent(): boolean {
     const shell = workbench.getState();
     if (shell.mode === "ide") {
-      quoteEditorSelection(shell.ide);
+      // ⌘L with code selected quotes it into the Agent panel's composer (DT-D12); else it only focuses.
+      const quote = quoteFocusedEditor(shell.ide, t);
+      if (quote && panel.addQuote(quote) === "full") setNotice({ text: t.quoteLimit(QUOTE_MAX) });
       focusPanelComposer();
       return true;
     }

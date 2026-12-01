@@ -11,6 +11,11 @@ type Options = {
   handleSessionRuntimeEvent: (event: RuntimeEvent) => void;
 };
 
+/** A conversation's events: its own and the window's, none of another thread's. */
+export function eventsOf(events: RuntimeEvent[], sessionId: string) {
+  return events.filter((event) => !sessionId || !event.sessionId || event.sessionId === sessionId);
+}
+
 export function useRuntimeEvents({
   selectedSessionId,
   setWorkspaceState,

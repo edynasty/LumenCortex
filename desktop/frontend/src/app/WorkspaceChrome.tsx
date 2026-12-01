@@ -10,7 +10,6 @@
  */
 import { useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import { sessionRuntime } from "../lib/session-runtime";
-import { sessionUI } from "../lib/session-ui";
 import { checkoutName } from "../components/ide/checkout-endpoint";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { AppShell } from "../components/app-shell/AppShell";
@@ -32,7 +31,7 @@ import type { LayoutPreference } from "../lib/layout-preference";
 import { useInspectorSpecs } from "./inspector-specs";
 import type { PluginInfo, Session, SessionRuntime } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
-import { openSessions } from "./hooks/useTether";
+import { checkoutSegmentProps } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
 import type { PanelDock } from "./hooks/usePanelDock";
 import { WorkspacePanel } from "./WorkspacePanel";
@@ -131,21 +130,8 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const chat = workbenchState.ide.chat;
   // Each area fails alone (DT-01d): the IDE's Agent panel, its side bar, the panel, the Agents main area.
   const agentPanel = bounded(labels.agentPanel, [chat.active], labels, props.agentPanel);
-  // The IDE's checkout as the title row, the terminal and the checkout menu name it (module-3-ide §4.7).
-  const sessionTitle = (sessionId: string) => {
-    const session = props.sessions.find((candidate) => candidate.id === sessionId);
-    return session ? sessionUI(session).title : sessionId.slice(0, 8);
-  };
   // The checkout the IDE works on, as the command center and the status bar both show it.
-  const ideCheckout = {
-    workspace: props.workspace,
-    checkout: ide.checkout,
-    tether: workbenchState.ide.tether,
-    error: ide.tether.error,
-    sessionIds: openSessions(workbenchState),
-    sessionTitle,
-    onPin: ide.pin,
-  };
+  const ideCheckout = checkoutSegmentProps(props.workspace, ide, workbenchState, props.sessions);
   const terminalCheckout = useMemo(
     () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key || props.workspace }),
     [ide.checkout, labels, props.workspace],
