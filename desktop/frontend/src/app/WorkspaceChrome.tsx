@@ -243,15 +243,16 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       panelLabelledBy={agents ? `tab-${workbenchState.agents.activeTabId}` : undefined}
       overlayPage={agents && props.workspace !== "" && route.kind === "settings"}
       overlays={props.overlays}
-      statusBar={!agents && ideSeen ? bounded(labels.ideStatusBar, [props.workspace], labels, (
+      statusBar={ideSeen ? <div className="ide-status-slot" hidden={agents}>{bounded(labels.ideStatusBar, [props.workspace], labels, (
         <IdeStatusBar
+          shown={!agents}
           checkout={ideCheckout}
           activeGroupId={workbenchState.ide.activeGroupId}
           debugSession={props.ideDebug.program.selected}
           onShowDebug={() => ide.showView("debug")}
           labels={labels}
         />
-      )) : undefined}
+      ))}</div> : undefined}
       announcement={announcement}
       labels={labels}
       layout={agents ? props.layout : ide.layout}
