@@ -799,6 +799,27 @@ func (e *Engine) Session(ctx context.Context, id string) (*SessionHandle, Sessio
 	return &SessionHandle{engine: e, ID: id}, sessionInfo(v), nil
 }
 
+// RunIdentity is the durable identity of a session's current run (SR-01): the run id the newest Start
+// committed and the session epoch it advanced to, with the session's status and error read in the same
+// row, so the status belongs to that run. RunID and Epoch are zero before the first Start. Run ids are
+// unique, so RunID alone names one run; Epoch orders the runs of one session.
+type RunIdentity struct {
+	RunID  string          `json:"runId,omitempty"`
+	Epoch  int64           `json:"epoch,omitempty"`
+	Status string          `json:"status"`
+	Error  json.RawMessage `json:"error,omitempty"`
+}
+
+// RunIdentity reads the session's durable run identity from its row, not from any process's memory: it
+// names the newest run even when another Engine started it.
+func (e *Engine) RunIdentity(ctx context.Context, sessionID string) (RunIdentity, error) {
+	v, err := e.store.Get(ctx, sessionID)
+	if err != nil {
+		return RunIdentity{}, err
+	}
+	return RunIdentity{RunID: v.CurrentRunID, Epoch: v.RunEpoch, Status: v.Status, Error: v.Error}, nil
+}
+
 func (e *Engine) ListSessions(ctx context.Context, limit, offset int) ([]SessionInfo, error) {
 	items, err := e.store.List(ctx, limit, offset)
 	if err != nil {
