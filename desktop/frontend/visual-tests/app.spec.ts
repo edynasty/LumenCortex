@@ -10,6 +10,9 @@
  */
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import darkPlus from "@shikijs/themes/dark-plus";
+import lightPlus from "@shikijs/themes/light-plus";
+import { replacedColour } from "../src/lib/highlight-colours";
 
 const WIDTHS = [1568, 1440, 1180, 820, 560] as const;
 
@@ -106,7 +109,7 @@ test.describe("window shell", () => {
 
     await nav(page).getByRole("button", { name: /^Source Control/ }).click();
     await expect(nav(page).getByRole("button", { name: /^Source Control/ })).toHaveAttribute("aria-current", "page");
-    await nav(page).getByRole("button", { name: /^Threads/ }).click();
+    await nav(page).getByRole("button", { name: /^Threads(?! &)/ }).click();
     await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Provider settings refactor");
   });
 
@@ -471,7 +474,7 @@ test.describe("layout at real window widths", () => {
       await page.getByRole("radio", { name: "Changes" }).click();
     }],
     ["source control", (page) => goToPage(page, /^Source Control/)],
-    ["context", (page) => goToPage(page, /^Context/)],
+    ["context", (page) => goToPage(page, /^Threads & files/)],
   ];
 
   for (const width of WIDTHS) {
@@ -733,10 +736,17 @@ test.describe("accessibility", () => {
   // Text rule (docs/design-system.md, Contrast): --fg-3 is the lightest readable text and passes 4.5:1
   // on every surface text sits on; --fg-4 is non-text only and passes 3:1. Ratios are computed from
   // the live custom properties, composited over the window ground, so a reverted token fails here.
+  // Code is coloured by VS Code's Dark+ / Light+ (lib/highlight.ts): every foreground the theme can give a
+  // token is checked on the code block surface, the same way.
+  // Each is checked as drawn, after lib/highlight-colours.ts replaces the ones the stock theme gets wrong.
+  const syntaxColours = (theme: typeof darkPlus) => [...new Set(
+    (theme.tokenColors ?? []).map((rule) => rule.settings?.foreground).filter((colour): colour is string => Boolean(colour))
+      .map((colour) => replacedColour(theme === darkPlus ? "dark-plus" : "light-plus", colour)),
+  )];
   for (const theme of ["dark", "light"] as const) {
     test(`text and non-text contrast hold in the ${theme} theme`, async ({ page }) => {
       await open(page, `theme=${theme}`);
-      const rows = await page.evaluate(() => {
+      const rows = await page.evaluate((syntax) => {
         type Rgba = [number, number, number, number];
         const probe = document.createElement("span");
         // A global `transition: color` would make getComputedStyle return the previous colour.
@@ -788,7 +798,7 @@ test.describe("accessibility", () => {
         ] as const) {
           for (const token of ["--fg", "--fg-2", "--fg-3"]) text(`${token.slice(2)} on ${name}`, tok(token), surface);
         }
-        text("syntax comment on a code block", tok("--syntax-comment"), onContent("--surface-code"));
+        for (const colour of syntax) text(`code token ${colour} on a code block`, colour, onContent("--surface-code"));
         text("accent-fg on accent-soft", tok("--accent-fg"), onContent("--accent-soft"));
         // Nested fill: an accent badge on the selected row of a menu (selected tint under the badge tint).
         text("accent-fg on accent-soft over a selected row", tok("--accent-fg"), (g) => over(read(tok("--accent-soft")), over(read(tok("--state-selected")), content(g))));
@@ -800,7 +810,7 @@ test.describe("accessibility", () => {
         ] as const) nonText(`fg-4 on ${name}`, tok("--fg-4"), surface);
         probe.remove();
         return table;
-      });
+      }, syntaxColours(theme === "dark" ? darkPlus : lightPlus));
       const failing = rows.filter(([, got, min]) => got < min).map(([label, got, min]) => `${label}: ${got.toFixed(2)} < ${min}`);
       expect(failing).toEqual([]);
       expect(rows.length).toBeGreaterThan(20);
@@ -877,7 +887,7 @@ test.describe("Core-backed interactions", () => {
     await open(page);
     await openThread(page, "Provider settings refactor");
     await page.keyboard.press("ControlOrMeta+i");
-    await page.getByRole("radio", { name: "Checks", exact: true }).click();
+    await page.getByRole("radio", { name: "Evidence", exact: true }).click();
     const failing = page.locator(".check-card").filter({ hasText: "go-test" });
     await failing.getByRole("button", { name: "Diff" }).click();
     await expect(page.locator(".check-artifact pre")).toContainText("out.Headers = workspace.Headers");
@@ -1531,7 +1541,7 @@ test.describe("tabs", () => {
       await openTabThread(page, "Session tags migration");
       await openTabThread(page, "Migration notes");
       await openTabThread(page, "Improve review diff rendering");
-      for (const name of [/^Context/, /^Source Control/, /^Settings/]) {
+      for (const name of [/^Threads & files/, /^Source Control/, /^Settings/]) {
         await nav(page).getByRole("button", { name }).click();
       }
       await expect(page.getByRole("tab")).toHaveCount(8);
@@ -1688,7 +1698,7 @@ test.describe("keymap, rail and project switch", () => {
 
   test("a rail tooltip sits to the right of its button inside the window; rail buttons are 36 × 36", async ({ page }) => {
     await open(page);
-    const button = page.getByRole("button", { name: /^Threads/ });
+    const button = page.getByRole("button", { name: /^Threads(?! &)/ });
     const box = await button.boundingBox();
     expect(box && [box.width, box.height]).toEqual([36, 36]);
     await button.hover();
@@ -1705,7 +1715,7 @@ test.describe("keymap, rail and project switch", () => {
 
   test("clicking the current page's rail button collapses the sidebar, and clicking again restores it", async ({ page }) => {
     await open(page);
-    const threads = page.getByRole("button", { name: /^Threads/ });
+    const threads = page.getByRole("button", { name: /^Threads(?! &)/ });
     await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
     await threads.click();
     await expect(page.locator(".lc-window")).toHaveClass(/no-sidebar/);
@@ -1742,7 +1752,7 @@ test.describe("rail tooltip in the compact drawer, and ⌘W behind Settings", ()
       await page.getByRole("button", { name: /Toggle sidebar/ }).click();
       const drawer = page.locator(".drawer").first();
       await expect(drawer).toBeVisible();
-      const threads = drawer.getByRole("button", { name: /^Threads/ });
+      const threads = drawer.getByRole("button", { name: /^Threads(?! &)/ });
       if (mode === "hover") await threads.hover();
       else await threads.focus();
       await page.waitForTimeout(200);

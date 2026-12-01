@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { SyntaxLine } from "../code/SyntaxLine";
+import { HighlightedLine } from "../code/HighlightedLine";
+import { useHighlight } from "../code/useHighlight";
 import { Button } from "../primitives/Button";
 import { EmptyState } from "../primitives/EmptyState";
 import { LoadingState } from "../primitives/LoadingState";
@@ -20,6 +21,34 @@ type Props = {
   binaryLabel: string;
   loadMoreLabel: string;
 };
+
+/**
+ * The rendered lines highlighted as the two files they came from: the old side (context and deleted
+ * lines) and the new side (context and added lines), each one document, so a comment or string that
+ * spans lines keeps its colour. Hunks are joined without their gaps; a construct cut at a hunk edge may
+ * colour less, never wrongly by more than the grammar would.
+ */
+function useDiffHighlight(lines: DiffLine[], language: string) {
+  const sides = useMemo(() => {
+    const old: string[] = [];
+    const next: string[] = [];
+    const oldAt = new Map<DiffLine, number>();
+    const newAt = new Map<DiffLine, number>();
+    for (const line of lines) {
+      if (line.kind === "meta") continue;
+      if (line.kind !== "add") { oldAt.set(line, old.length); old.push(line.text); }
+      if (line.kind !== "delete") { newAt.set(line, next.length); next.push(line.text); }
+    }
+    return { old: old.join("\n"), next: next.join("\n"), oldAt, newAt };
+  }, [lines]);
+  const oldLines = useHighlight(sides.old, language);
+  const newLines = useHighlight(sides.next, language);
+  return (line: DiffLine | undefined) => {
+    if (!line || line.kind === "meta") return undefined;
+    if (line.kind === "delete") return oldLines?.[sides.oldAt.get(line)!];
+    return newLines?.[sides.newAt.get(line)!];
+  };
+}
 
 export function DiffCount({ added, removed }: { added: number; removed: number }) {
   return (
@@ -71,6 +100,14 @@ export function ReviewDiffViewer({
   const visibleLimit = renderWindow.key === renderKey ? renderWindow.limit : DIFF_RENDER_CHUNK;
   const visibleLines = useMemo(() => lines.slice(0, visibleLimit), [lines, visibleLimit]);
   const visibleRows = useMemo(() => rows.slice(0, visibleLimit), [rows, visibleLimit]);
+  // Only what is on screen is highlighted; "load more" widens it.
+  const highlightSource = useMemo(
+    () => mode === "unified"
+      ? visibleLines
+      : visibleRows.flatMap((row) => [row.left, row.right].filter((line, index, both): line is DiffLine => line !== undefined && (index === 0 || line !== both[0]))),
+    [mode, visibleLines, visibleRows],
+  );
+  const tokensOf = useDiffHighlight(highlightSource, language);
   const visibleItems = Math.min(visibleLimit, totalItems);
   const hasMore = !loading && !binary && visibleItems < totalItems;
 
@@ -90,7 +127,7 @@ export function ReviewDiffViewer({
                 <span className="diff-prefix">
                   {line.kind === "add" ? "+" : line.kind === "delete" ? "-" : line.kind === "context" ? " " : ""}
                 </span>
-                {line.kind === "meta" ? line.text : <SyntaxLine text={line.text} language={language} />}
+                {line.kind === "meta" ? line.text : <HighlightedLine text={line.text} tokens={tokensOf(line)} />}
               </code>
             </div>
           ))}
@@ -104,7 +141,7 @@ export function ReviewDiffViewer({
                 <code>
                   {row.left?.kind === "meta"
                     ? row.left?.text || ""
-                    : <SyntaxLine text={row.left?.text || ""} language={language} />}
+                    : <HighlightedLine text={row.left?.text || ""} tokens={tokensOf(row.left)} />}
                 </code>
               </div>
               <div className={`split-cell k-${row.right?.kind ?? "none"}`}>
@@ -112,7 +149,7 @@ export function ReviewDiffViewer({
                 <code>
                   {row.right?.kind === "meta"
                     ? row.right?.text || ""
-                    : <SyntaxLine text={row.right?.text || ""} language={language} />}
+                    : <HighlightedLine text={row.right?.text || ""} tokens={tokensOf(row.right)} />}
                 </code>
               </div>
             </div>

@@ -18,7 +18,7 @@ import { useWorkspaceFile, type FileState } from "./code/useWorkspaceFile";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { formatByteSize } from "../../lib/omp-import";
-import { languageFromPath } from "../../lib/syntax";
+import { languageFromPath } from "../../lib/code-language";
 import type { GitDiff } from "../../types";
 import type { Change } from "../../workbench/ide/git-status";
 import "../review/review.css";

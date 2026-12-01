@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { SessionRuntime } from "../../types";
 import { MessageSquareText, RotateCcw, Upload } from "lucide-react";
-import { languageFromPath } from "../../lib/syntax";
+import { languageFromPath } from "../../lib/code-language";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";

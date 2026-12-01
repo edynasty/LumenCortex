@@ -89,6 +89,19 @@
 
 **不达标时的停止与回退规则**：若任一项门禁未过（例如 WKWebView 正则引擎不兼容某语言语法或体积远超预算），立即停止全量替换并上报实测数据，由规划者决定裁剪语言集、回退降级方案或选定替代轻量高亮器，**绝不强行合入或退回 `monaco.editor.colorize`**。
 
+### 4.1 实测结果（2026-12-01，分支 `feat/desktop-2.0-dt-implementation`）
+
+实现：`@shikijs/core` + `@shikijs/engine-javascript/raw` + `@shikijs/langs-precompiled`（预编译语法，运行时不编译正则）+ `@shikijs/themes` 的 Light+/Dark+，均 4.6.0 精确版本；全部经动态 `import()`；超过 100 行的代码按 100 行切片并携带 `GrammarState`，切片之间让出主线程。
+
+| 门禁 | 结果 | 证据 |
+|---|---|---|
+| 1 零 Monaco / Worker / WASM | **通过（Chromium 开发服务器）**：打开含 tsx/css/go 三个代码块的会话，三块均着色；资源列表中 Monaco/codingame/worker/wasm 为 0，未构造任何 `Worker`。生产构建：Shiki 各 chunk 无任何 import 指向 Monaco chunk；与基线相比没有新增或删除 Monaco 相关产物 | 浏览器 `performance.getEntriesByType("resource")` + `Worker` 构造计数；`vite build` 产物对比（基线 = 本切片前 HEAD） |
+| 2 体积 | **通过**：入口 chunk 中无 Shiki 库代码（`ShikiError`/`EmulatedRegExp` 计数 0）；入口 +1.7 KB gzip 为 LC 自身的加载与视图代码。共享高亮 chunk 合计约 45.6 KB gzip（core 37.4、正则运行时 2.8、两主题 4.4、raw 引擎 1.0），每门语言独立 chunk（TS 17.1 KB gzip） | `vite build` + gzip 字节 |
+| 3 延迟 | **通过（Chromium）**：100 行首次（含加载 core 与 TS 语法）79 ms；预热后 100 行 9.4 ms；缓存 0.0 ms；1000 行总 179 ms、主线程最长阻塞 50 ms；20 门语言首次使用每门 2–46 ms、最长阻塞 45 ms。**裁剪**：C++（首次使用阻塞约 590 ms）与 Ruby（约 130 ms）超出预算，不加载语法，按纯文本显示 | 浏览器内 `performance.now()` + 1 ms 间隔计时器测最长阻塞。Vitest 只验证缓存与切片正确性，不做墙钟断言（并行运行下不确定） |
+| 4 WKWebView | **待验证**：预编译语法使用 RegExp `v` 标志（WebKit 17 / macOS 14 起支持）；不支持时该语言加载失败并降级为纯文本。需在打包应用中验证（DT-L4 步骤） | — |
+
+对比度：Light+/Dark+ 中 10 个颜色在代码块表面低于 4.5:1，经 Shiki `colorReplacements` 沿原色相调整明度（`lib/highlight-colours.ts`）；`visual-tests/app.spec.ts` 对两主题全部 token 颜色按替换后结果检验。
+
 ## 5. 测试验证与独立审核纪律（遵循 Desktop D-L0～D-L4）
 
 - **禁止微切片全量跑测**：`A-1`、`A-3`、`B-1` 仅跑 `D-L1`（`tsc --noEmit` + 定向 Vitest 红/绿用例）；`A-2` 改了 `menu.go` 仅补跑定向 `go test -run TestMenu .`，不跑无关 Go 包与全量 `TestHostBaseline*`。

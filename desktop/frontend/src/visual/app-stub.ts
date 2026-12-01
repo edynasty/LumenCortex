@@ -188,6 +188,29 @@ const transcripts: Record<string, Message[]> = {
   [recent.id]: [
     { sessionId: recent.id, seq: 0, role: "user", json: { content: "Improve review diff rendering." } },
     { sessionId: recent.id, seq: 1, role: "assistant", json: { content: recent.final } },
+    // FIXTURE DATA: an answer with code fences, so the visual harness shows highlighted code (DT-03b).
+    { sessionId: recent.id, seq: 2, role: "user", json: { content: "Show me the change." } },
+    { sessionId: recent.id, seq: 3, role: "assistant", json: { content: [
+      "The gutter is now sticky, and its width comes from the widest line number:",
+      "",
+      "```tsx",
+      "/* The gutter stays put while the code scrolls. */",
+      "export function DiffGutter({ line, width }: { line?: number; width: number }) {",
+      "  return <span className=\"diff-num\" style={{ minWidth: `${width}ch` }}>{line ?? \"\"}</span>;",
+      "}",
+      "```",
+      "",
+      "and the stylesheet keeps it on the left:",
+      "",
+      "```css",
+      ".diff-num { position: sticky; left: 0; color: var(--fg-3); } /* 1ch per digit */",
+      "```",
+      "",
+      "```go",
+      "// Width is the number of digits in the last line number.",
+      "func Width(lines int) int { return len(strconv.Itoa(lines)) }",
+      "```",
+    ].join("\n") } },
   ],
 };
 

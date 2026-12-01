@@ -198,11 +198,11 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
 .thread-code-block code { color: var(--fg-2); font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.65; }
 .thread-code-line { display: block; min-height: 1.65em; }
 
-.syntax-token.keyword { color: var(--syntax-keyword); }
-.syntax-token.string { color: var(--syntax-string); }
-.syntax-token.number { color: var(--syntax-number); }
-.syntax-token.comment { color: var(--syntax-comment); font-style: italic; }
-.syntax-token.type { color: var(--syntax-type); }
+/* Shiki tokens (lib/highlight.ts): VS Code's Dark+ by default, Light+ under the light theme. */
+.hl.has-color { color: var(--hl-dark, inherit); }
+:root[data-theme="light"] .hl.has-color { color: var(--hl-light, inherit); }
+.hl.is-italic { font-style: italic; }
+.hl.is-bold { font-weight: var(--weight-semibold); }
 
 /* —— Responsive —— */
 @media (max-width: 820px) {

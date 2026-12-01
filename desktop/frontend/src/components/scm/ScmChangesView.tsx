@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { languageFromPath } from "../../lib/syntax";
+import { languageFromPath } from "../../lib/code-language";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";

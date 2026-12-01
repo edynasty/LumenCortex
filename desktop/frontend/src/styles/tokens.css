@@ -184,11 +184,6 @@
   --c5: #5fd0e6;
   --c6: #ff8fb1;
 
-  --syntax-keyword: #b493ff;
-  --syntax-string: #e7b56a;
-  --syntax-number: #8cbcff;
-  --syntax-comment: var(--fg-3);
-  --syntax-type: #5fd0e6;
 
   /* Elevation: soft and low-contrast; no coloured glow. */
   --shadow-control: 0 0.5px 0 rgba(255, 255, 255, 0.05) inset, 0 1px 2px rgba(0, 0, 0, 0.24);
@@ -269,11 +264,6 @@
   --c5: #0f8fb0;
   --c6: #d1477a;
 
-  --syntax-keyword: #7c4fe0;
-  --syntax-string: #9a5d00;
-  --syntax-number: #1d66d8;
-  --syntax-comment: var(--fg-3);
-  --syntax-type: #0f7f9e;
 
   --shadow-control: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 1px 2px rgba(20, 40, 80, 0.06);
   --shadow-pane: 0 0 0 0.5px rgba(20, 40, 80, 0.08), 0 1px 2px rgba(20, 40, 80, 0.04), 0 8px 24px -14px rgba(20, 40, 80, 0.18);
