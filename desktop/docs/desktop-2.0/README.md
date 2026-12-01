@@ -10,11 +10,11 @@
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
 | 1 Application Shell | PASS（S0–S5、R1–R3、S2-R 已设计） | PASS（S0–S5、R1–R3、S2-R 已实现；已知未达标：IDE 终端打开时侧栏开合的帧预算，P3） | PASS（已实现部分） | PARTIAL（探针 `m1-s0` 26 / 26、`m1-s2` 8 / 8、`m1-s2r` 24 / 24、`m1-r3` 16 / 16、`m1-s3` 13 / 13、`m1-s4` 22 / 22（`M2-L12`：A2-1b 包上 5 次中 3 次失败，原因未定）、`m1-s5` 5 / 5；依赖 AppKit 的项为 OWNER_CHECK） | PASS（截至已实现部分） | PASS WITH FIXES（R3、M1S3、S2-R、S4、S5 审核的修复均由未参与修复的审核者 VERIFIED，2026-11-27 关闭，见[路线](IMPLEMENTATION_ROADMAP.md) §2.1） | [设计](module-1-shell/DESIGN.md) · [实现](module-1-shell/IMPLEMENTATION.md) · [验收](module-1-shell/ACCEPTANCE.md) |
-| 2 Agents Workspace | DONE（设计 §11 的切片 A2-1…A2-6、A2-1b） | DONE（同上，均经 Core v0.1.4 的真实能力） | PASS（Vitest 940、Playwright 全量） | PARTIAL（探针 `m2-a1` 13 / 13、`m2-a1b` 9 / 9、`m2-a2` 8 / 8、`m2-a3` 7 / 7、`m2-a4` 6 / 6、`m2-a5` 7 / 7、`m2-a6` 5 / 5；键盘、VoiceOver、触控板等为 OWNER_CHECK；`M2-L04`、`M2-L12` 开放） | PASS | A2-1…A2-5 PASS WITH FIXES；A2-6、A2-1b 进行中 | [设计](module-2-agents/DESIGN.md) · [实现](module-2-agents/IMPLEMENTATION.md) · [验收](module-2-agents/ACCEPTANCE.md) · [能力](module-2-agents/CAPABILITY_INVENTORY.md) |
-| 3 IDE Workspace | PARTIAL（Agent 面板 `LC-D12`、终端几何 `LC-D14` 已设计；VS Code 工作台 `LC-D13` 有条件准入，见 [DESIGN](module-3-ide/DESIGN.md) §2.4；只读文件编辑器 `LC-D16` 见 §2.5） | PARTIAL（Agent 面板、终端几何、工作树系留已实现；只读文件编辑器 I3-E1 在 `feat/desktop-2.0-ide-editor` 上经本地 Core 实现，**不可发布**，`LC-D15`） | PASS（已实现部分） | PARTIAL（探针 `m3-panel` 14 / 14、`m3-tether` 10 / 10、`m3-editor` 15 / 15、`m3-editor-memory` 5 / 5（C2 +417.1 MiB）；VS Code 探针 8 / 8；输入法与 VoiceOver 为 OWNER_CHECK） | PASS（截至已实现部分） | I3-T PASS WITH FIXES；I3-E1 PENDING | [设计](module-3-ide/DESIGN.md) · [实现](module-3-ide/IMPLEMENTATION.md) · [验收](module-3-ide/ACCEPTANCE.md) · [VS Code 探针](module-3-ide/VSCODE_PROBE.md)；`CORE-REQ-02`：Owner 选 A（2026-11-28），读取已在 Core 开发分支，写入与 Core 发版未做 |
-| 4 Debugger | PENDING | PENDING | — | — | — | — | 未开始。适配层与面板已存在于旧 Harness 分支：[审计](harness-integration/AUDIT.md) · [整合计划](harness-integration/PLAN.md)；发布 BLOCKED 于 Core 发版（`OD-01`） |
-| 5 Cognitive Workspace | PENDING | PENDING | — | — | — | — | 未开始；多数能力 BLOCKED 于 Core 发版（`OD-01`） |
-| 6 Visual Polish | PENDING | PENDING | — | — | — | — | 未开始（各模块内随做随对齐，最后统一收口） |
+| 2 Agents Workspace | DONE（设计 §11 切片 A2-1…A2-8、A2-1b） | DONE（A2-1…A2-6 经 Core v0.1.4；A2-7 时间线/Hub、A2-8 Notebook 经本地 Core `6180347`） | PASS（Vitest + Playwright） | PARTIAL（探针 `m2-a1`…`m2-a8` 已覆盖；9 项 OWNER_CHECK；`M2-L04`、`M2-L12` 开放） | PASS | A2-1…A2-8 均 PASSED WITH FIXES | [设计](module-2-agents/DESIGN.md) · [实现](module-2-agents/IMPLEMENTATION.md) · [验收](module-2-agents/ACCEPTANCE.md) · [能力](module-2-agents/CAPABILITY_INVENTORY.md) |
+| 3 IDE Workspace | PARTIAL（Agent 面板 `LC-D12`、终端几何 `LC-D14`、只读编辑器 `LC-D16` 及 DT-03 复用方案已定稿） | PARTIAL（Agent 面板、终端几何、工作树系留 I3-T、只读编辑器 I3-E1 均已合入统一基线 `feat/desktop-2.0-host-baseline` `5721539`，仍经本地 Core `6180347`，**不可发布**，`LC-D15`） | PASS（已实现部分） | PARTIAL（探针 `m3-panel` 14/14、`m3-tether` 10/10、`m3-editor` 15/15、`m3-editor-memory` 5/5；6 项 OWNER_CHECK 含 V4 中文输入法） | PASS（截至已实现部分） | I3-T、I3-E1 均 PASSED WITH FIXES | [设计](module-3-ide/DESIGN.md) · [实现](module-3-ide/IMPLEMENTATION.md) · [验收](module-3-ide/ACCEPTANCE.md) · [复用方案](IDE_COMPONENT_REUSE_PLAN.md)；`CORE-REQ-02` 写入已于 Q4 正式向 Core 立项 |
+| 4 Debugger | DONE（D4-1 Agent 执行调试、D4-2a–c 程序调试） | DONE（已在统一基线 `5721539` 实现，经本地 Core `6180347`；Host 迁移归 HP-P4） | PASS（含程序调试单测与 Playwright） | PARTIAL（已打包验证真实 `lldb-dap`；5 项 OWNER_CHECK；`M4-L17` 待独审） | PASS（截至已实现部分） | D4-1、D4-2a–c、D4-2 打包均 PASSED WITH FIXES | [设计](module-4-debug/DESIGN.md) · [实现](module-4-debug/IMPLEMENTATION.md) · [验收](module-4-debug/ACCEPTANCE.md) · [Host 迁移边界](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md) §4 规则 2a；发布待 Core 发版与 HP-P4 |
+| 5 Cognitive Workspace | **DESIGN_FINALIZED**（[COGNITIVE_WORKSPACE_DESIGN.md](COGNITIVE_WORKSPACE_DESIGN.md)，经 Neon 独审 `9a2ad98` 定稿） | PENDING（首批 Track B 零新增 Core 依赖可实施；`DT-02e` 等 `CORE-REQ-16a/b/c`） | — | — | PASS（设计已定稿） | 设计审核 PASS_WITH_REVISIONS → 16 项修订已收口 | [设计](COGNITIVE_WORKSPACE_DESIGN.md) · [首批双轨计划](DT_FIRST_IMPLEMENTATION_PLAN.md) |
+| 6 Visual Polish | PENDING（归入 DT-07） | PENDING | — | — | — | — | 随模块对齐，集中收口于 DT-07（见 [DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md)） |
 
 ### 0.1 模块 1 的切片
 
@@ -65,16 +65,18 @@
 | [verification/UI_PROBE.md](verification/UI_PROBE.md)、[verification/runs/](verification/runs/README.md) | 打包应用验收的方法、能证明什么、不能证明什么；保留在仓库里的运行报告 |
 | [harness-integration/](harness-integration/) | 旧 Harness 集成分支的独立审计与整合计划 |
 | [host-integration/](host-integration/BASELINE.md) | Stable Host Contract 迁移前的 Desktop 兼容基线、可执行行为 fixtures、Wails 绑定面基线与前端调用映射、Adapter 迁移清单（2026-12-01） |
-| [DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md) | DT-00–DT-08 总路线：基线、已完成能力、全部剩余事项、架构、切片、门禁、风险、Owner 最小决策 |
-| [WORKBENCH_EXTENSION_DESIGN.md](WORKBENCH_EXTENSION_DESIGN.md)、[COGNITIVE_WORKSPACE_DESIGN.md](COGNITIVE_WORKSPACE_DESIGN.md)、[IDE_COMPONENT_REUSE_PLAN.md](IDE_COMPONENT_REUSE_PLAN.md) | DT-01 / DT-02 / DT-03 的详细设计 |
-| [CORE_REQUIREMENTS_REGISTER.md](CORE_REQUIREMENTS_REGISTER.md)、[DESKTOP_DECISION_REGISTER.md](DESKTOP_DECISION_REGISTER.md)、[host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md) | Core 需求总表、决策索引与 Owner 最小决策、Host 迁移切片 |
+| [DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md) | DT-00–DT-08 定稿总路线：基线、已完成能力、全部剩余事项、架构、双轨顺序、D-L0～D-L4 治理、风险与 Q1–Q5 终局裁决 |
+| [WORKBENCH_EXTENSION_DESIGN.md](WORKBENCH_EXTENSION_DESIGN.md)、[COGNITIVE_WORKSPACE_DESIGN.md](COGNITIVE_WORKSPACE_DESIGN.md)、[IDE_COMPONENT_REUSE_PLAN.md](IDE_COMPONENT_REUSE_PLAN.md) | DT-01（精简版）/ DT-02（诚实认知工作台）/ DT-03（Shiki + 两层 Diff + `⌘L`）的定稿详细设计 |
+| [CORE_REQUIREMENTS_REGISTER.md](CORE_REQUIREMENTS_REGISTER.md)、[DESKTOP_DECISION_REGISTER.md](DESKTOP_DECISION_REGISTER.md)、[host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md) | Core 需求总表（含 `16a/b/c` 与 `18`）、决策索引 `DT-D01`–`D14` 与 Q1–Q5 裁决、Host 迁移切片与安全边界 |
+| [DT_DESIGN_REVISION_RECORD.md](DT_DESIGN_REVISION_RECORD.md)、[DT_FINDING_DISPOSITION.md](DT_FINDING_DISPOSITION.md)、[DT_FIRST_IMPLEMENTATION_PLAN.md](DT_FIRST_IMPLEMENTATION_PLAN.md) | 2026-12-01 审核后 16 项设计修订对照记录、16 项 Finding + `REC-01`–`07` 处置账本、Track A / Track B 首批双轨实施计划 |
+| [reviews/neon-dt-roadmap/README.md](reviews/neon-dt-roadmap/README.md) | Gemini Neon 独立设计审核报告包（`9a2ad98`，`PASS_WITH_REVISIONS`） |
 | 下文 §1–§8 及同目录的 13 份 `DEVIN_*` / `LC_DESKTOP_*` 文档 | 2026-11-24 的调研、审计与**基线规格**。模块设计以它为起点；二者不一致时，以模块的 `DESIGN.md`（更晚、且经过实现校验）为准，并在其中写明差异 |
 
 ### 0.4 提交与治理
 
-- 分支 `feat/desktop-2.0-workbench`（工作树 `../wt/desktop-2.0-workbench`），自 Desktop `main` @ `4a6c2f3` 分出。**不推送、不合入 `main`、不改动 Core、不发布**，直到 Owner 明确要求。
-- 每个切片独立提交；文档与它描述的代码在同一个或紧随其后的提交里。
-- 审核规则沿用工作区 `AGENTS.md`："谁发现谁修复"，实现者不能给自己独立 PASS。
+- **唯一生产开发基线**：`feat/desktop-2.0-host-baseline` @ `5721539c755472fe6af64b59bb743c345a40cc4e`（已推送 `origin`）；历史分支 `feat/desktop-2.0-workbench`、`-harness`、`-harness-views`、`-ide-editor` 全部冻结为基线祖先（`DT-D01`）。当前设计定稿分支：`review/desktop-2.0-dt-roadmap-neon`（仅含文档提交）。
+- **版本与发布守卫**：不合入 `main`、不改动 Core、不升 `go.mod`（维持 `v0.1.4`）、不建 Tag / Release，直到满足对应准入并获 Owner 明确授权；获准提交的分支按工作区规则及时推送对应远端分支。
+- **测试与审核治理**：采用 Desktop 专属 **D-L0～D-L4** 风险驱动测试矩阵（[DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md) §9），按工作包组织独立审核；审核遵循工作区 `AGENTS.md` 原则“谁发现谁修复”，设计定稿绝不等同于代码缺陷已关闭。
 
 ---
 

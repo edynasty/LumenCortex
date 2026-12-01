@@ -507,8 +507,35 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 
 ## DT 路线（2026-12-01）
 
-只读的路线设计调查中发现；本轮不改生产代码，修复随 DT-01b 进行，发现者负责。
+### 初稿调查登记
 
-| ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
+只读的路线设计调查中发现；本轮不改生产代码，设计已随 `DT-DR-04` 修订定稿，代码修复随 `DT-01b` 进行。
+
+| ID | 严重度 | 问题 | 负责人 | 设计修订 / 计划修复 | 当前状态 |
 |---|---|---|---|---|---|
-| DT01-F01 | P3 | `frontend/src/lib/native-menu.test.ts:10` 用手抄的 11 项菜单命令清单（不含 `reset-layout`）断言映射与"原生键位双向一致"；`menu.go` 与 `lib/native-menu.ts` 实际有 12 项。菜单新增或遗漏一项时该测试不会发现 | 设计负责人（发现者） | DT-01b：Go 与 TS 共读一份 `native-menu.json`，测试由该文件推导（[WORKBENCH_EXTENSION_DESIGN.md](WORKBENCH_EXTENSION_DESIGN.md) §7） | **DEFERRED**（本轮授权只限文档；不阻塞任何里程碑） |
+| `DT01-F01` | P3 | `frontend/src/lib/native-menu.test.ts:10` 用手抄的 11 项菜单命令清单（不含 `reset-layout`）断言映射与"原生键位双向一致"；`menu.go` 与 `lib/native-menu.ts` 实际有 12 项。菜单新增或遗漏一项时该测试不会发现 | 设计负责人 / Track A 实施者 | 经 `DT-DR-04` 修订：`DT-01b` 使用完整 `native-menu.json` schema，分开校验完整 12 项菜单集合与带快捷键 11 项子集（不给 `reset-layout` 强加快捷键），并保留独立行为测试（[WORKBENCH_EXTENSION_DESIGN.md](WORKBENCH_EXTENSION_DESIGN.md) §2、§7） | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`**（未修改生产代码，不计为已修复） |
+
+### DT Roadmap 独立设计审核（Gemini Neon，2026-12-01，`9a2ad98`）及集中定稿处置
+
+独立审核对象：`docs/desktop-2.0-dt-roadmap` @ `48a60a2`（tree `3345de40`）；审核者：Gemini Neon（未参与原方案撰写）；裁决：**`PASS_WITH_REVISIONS`**（0 P0 / 5 P1 / 8 P2 / 3 P3，共 16 项）；报告见 [reviews/neon-dt-roadmap/DT_ROADMAP_INDEPENDENT_REVIEW.md](reviews/neon-dt-roadmap/DT_ROADMAP_INDEPENDENT_REVIEW.md) 与 [DT_FINDING_DISPOSITION.md](DT_FINDING_DISPOSITION.md)。总体规划者接受全部 16 项 Finding 及 Q1–Q5 终局裁决，已在 `review/desktop-2.0-dt-roadmap-neon` 后继文档提交中完成全部设计修订。
+
+> **状态纪律**：本表严格区分 `DESIGN_RESOLVED`（设计修订完成）、`IMPLEMENTATION_PENDING`（生产代码尚未实施）、`BLOCKED_BY_CORE`（等待 Core 正式契约/验收）、`DEFERRED`（明确推迟或独立治理）。**严禁将设计修订宣称为生产代码缺陷已修复。**
+
+| ID | 严重度 | 问题摘要 | 归属 | 处置状态（2026-12-01 定稿） | 跟踪与闭环位置 |
+|---|---|---|---|---|---|
+| `DT-DR-01` | P1 | 误将 `Health.usedBytes/hardBytes`（工作区 Go 内存，零生产调用者）作 Session Token 上下文 % | Track B / Core HP-P3 | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING` + `BLOCKED_BY_CORE`**（真实窗口投影待 `CORE-REQ-16a`） | `COGNITIVE_WORKSPACE_DESIGN.md`、`CORE_REQUIREMENTS_REGISTER.md`、`DT-02a/b` |
+| `DT-DR-02` | P2 | `HubSpend` 无美元字段且 `costKnown` 恒 `false`，原案编造 `花费 ≈$0.14` | Track B | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`** | `COGNITIVE_WORKSPACE_DESIGN.md`、`DT-02a` |
+| `DT-DR-03` | P1 | `GitDiff` 仅截断补丁不可伪造双侧 Monaco Diff；`monaco.editor.colorize` 击穿 Agents C3 | Track A / Core HP-P3 | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING` + `BLOCKED_BY_CORE`**（全文件 Monaco Diff 待 `CORE-REQ-18`） | `IDE_COMPONENT_REUSE_PLAN.md`、`DT-03b(Shiki)` |
+| `DT-DR-04` | P2 | 原生菜单 12 项与带快捷键 11 项混淆；`native-menu.json` 缺字段且测试有自证循环 | Track A | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`** | `WORKBENCH_EXTENSION_DESIGN.md`、`DT-01b` |
+| `DT-DR-05` | P1 | Core 历史状态过时且 `DT-04` 联调错误绑定正式发版 | DT-00 / Core HP-P1C 独审 | **`DESIGN_RESOLVED` + `BLOCKED_BY_CORE`**（等 Core `a407069`/`dd0dbc8` 独立验收 PASS 精确 Commit） | `DESKTOP_EXECUTION_ROADMAP.md`、`HOST_MIGRATION_DEPENDENCY_MATRIX.md` |
+| `DT-DR-06` | P2 | 表 B 15/16 分支共 48 SHA 被本台账引用且 0/16 在 `origin`、4 脏工作树 | 独立治理任务（Q3） | **`DESIGN_RESOLVED` + `DEFERRED`**（独立治理，须过 4 步归档守卫与 Owner 批复，不阻塞产品开发） | `DESKTOP_DECISION_REGISTER.md` §4–§5 |
+| `DT-NEON-F01` | P1 | D4-1 `withRunDebug` 注入 `config.debug` 与 HP-P1C C2 排除 `Debug` 冲突 | Host 迁移（`DT-04c`）/ Core HP-P4 | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING` + `BLOCKED_BY_CORE`**（完全迁移待 HP-P4 `agent_debug`） | `HOST_MIGRATION_DEPENDENCY_MATRIX.md` §4 规则 2a |
+| `DT-NEON-F02` | P1 | 直接挂载 `EditingPanel` 带入无确认 `releaseWriteLease`、4096 框、已删 `.pd-*` 与丢事件缺陷 | Track B | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`**（已否决挂载，改为只读租约徽标） | `COGNITIVE_WORKSPACE_DESIGN.md`、`DT-02c` |
+| `DT-NEON-F03` | P2 | 40px 独立监控条重复 `ThreadIntro`/`ThreadProgress`/Focus Pulse、漏 IDE 窄面板、风险抢占 `StartHubEvents` | Track B | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`** | `COGNITIVE_WORKSPACE_DESIGN.md`、`DT-02a` |
+| `DT-NEON-F04` | P2 | `ResolveThread` 实属 HP-P3 而非 P1C；原 §3 四项分类不准确 | Host 迁移（`DT-04c`/`DT-05b`） | **`DESIGN_RESOLVED` + `BLOCKED_BY_CORE`**（随 HP-P1C / HP-P3 实施） | `HOST_MIGRATION_DEPENDENCY_MATRIX.md` §3、§5 |
+| `DT-NEON-F05` | P2 | 忽略 `GetContextGraph` 已有 `experience`/反例投影；`session-phase.ts` 将 `unknown` 误入 `completed`/`idle`/`reviewReady` | Track B | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`** | `COGNITIVE_WORKSPACE_DESIGN.md`、`HB-UNK-01`、`DT-02b` |
+| `DT-NEON-F06` | P2 | DT-01 过度抽象（强拆命令执行/面板/设置/时间线）、`ContributionBoundary` 缺 `resetKeys`/异步出口、IDE 状态栏错绑 LSP 与无光标源 | Track A | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING` + `DEFERRED`**（Panels/Settings/Timeline 表推迟至 DT-06） | `WORKBENCH_EXTENSION_DESIGN.md`、`DT-01a/d/e` |
+| `DT-NEON-F07` | P2 | 误引 Core 专属 `lc-testing`、全量测试与逐微切片独审成本过高 | Desktop 治理 | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`**（D-L0～D-L4 已定稿，随首批实施落地） | `DESKTOP_EXECUTION_ROADMAP.md` §9、`DT_FIRST_IMPLEMENTATION_PLAN.md` |
+| `DT-NEON-F08` | P3 | `ContextEvidencePanel` 刷新清屏、漏原始错误、无新鲜度、调试 CSS | Track B | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`** | `COGNITIVE_WORKSPACE_DESIGN.md`、`DT-02b` |
+| `DT-NEON-F09` | P3 | 插件平台缺过渡态、`instanceGeneration`、有界分页/取消与布局清理设计 | DT-06 / Core HP-P4 | **`DESIGN_RESOLVED` + `BLOCKED_BY_CORE` + `DEFERRED`**（等 HP-21 正式 schema） | `WORKBENCH_EXTENSION_DESIGN.md` §6 |
+| `DT-NEON-F10` | P3 | `CORE-REQ-16` 过粗、缺双侧 Diff 需求、遗漏 2 处前端隐性 Core 耦合 | Core 需求 / `DT-04` | **`DESIGN_RESOLVED` + `BLOCKED_BY_CORE` + `IMPLEMENTATION_PENDING`**（`16a/b/c` 与 `18` 已向 Core 提请；前端耦合随 `DT-04` 消除） | `CORE_REQUIREMENTS_REGISTER.md` §2–§3 |

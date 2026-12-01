@@ -1,56 +1,80 @@
 # Desktop → Core 需求登记（CORE-REQ）
 
-> 状态：DOCUMENTATION（2026-12-01，DT-00）。本文把原先分散在三处的 Core 需求合成一张表，并把每一项对到 Core 已冻结的 Host Contract 阶段。它**不定义**公共 DTO、方法名或字段：Core 是 Host Contract 的唯一权威（ADR-0026，HP-23）。本文只写 Desktop 需要哪种产品能力、为什么、在没有它时 Desktop 怎么做。
+> 状态：**DESIGN_FINALIZED / DOCUMENTATION**（2026-12-01，经 Gemini Neon 独立审核 `9a2ad98` 与总体规划者 Q1–Q5 裁决更新）。本文把 Desktop 全部 Core 需求汇总于一张权威台账，并映射到 Core 已冻结的 Host Contract 阶段。本文**不定义**公共 DTO、方法名或错误码：Core 是 Host Contract 的唯一权威（ADR-0026，HP-23）。**所有 Core 侧设计与实施授权均由 Core 聊天线负责，Desktop 不得修改 Core 仓库。**
 >
-> 原始出处保持不变、不删除：`CORE-REQ-01`–`11` 定义在 [LC_DESKTOP_FEATURE_GAP_MATRIX.md](LC_DESKTOP_FEATURE_GAP_MATRIX.md) §3；`CORE-REQ-12`–`15` 定义在工作区 `TODO.md`（不在 Git 里）；Host 迁移项 M-01–M-15 在 [host-integration/ADAPTER_MIGRATION.md](host-integration/ADAPTER_MIGRATION.md)。三处与本文冲突时，以原出处的事实为准，回头改本文。
+> 原始出处保持不变、不删除：`CORE-REQ-01`–`11` 定义在 [LC_DESKTOP_FEATURE_GAP_MATRIX.md](LC_DESKTOP_FEATURE_GAP_MATRIX.md) §3；`CORE-REQ-12`–`15` 定义在工作区 `TODO.md`（不在 Git 里）；Host 迁移项 M-01–M-15 在 [host-integration/ADAPTER_MIGRATION.md](host-integration/ADAPTER_MIGRATION.md)。三处历史记录与本文最新状态有差时，以核实过的最新正式仓库状态为准。
 
-## 1. Core 侧资料的状态（读本表前先看）
+## 1. Core 侧资料的精确状态（2026-12-01 19:39 +08:00 核实）
 
-| 资料 | 版本 | 状态 | Desktop 可以据此做什么 |
+严格区分“已冻结设计”“已批准范围”“已提交工程自验实现”“已独立验收实现”“已正式发布版本”，**绝不将未独立验收实现提前视为稳定生产契约**：
+
+| 资料 / 里程碑 | 精确版本与位置 | 当前状态 | Desktop 可以据此做什么 |
 |---|---|---|---|
-| Host Platform 设计包 `host-platform-20261201` | Core `404745b`（逐字导入） | Owner 已批准统一架构；24 项决策 HP-01–HP-24 | 作为方向与阶段归属 |
-| Host Contract v1（HP-P0 冻结 + HP-P1 Embedded 适配） | 生产候选 `6a826de1c11eda2f292ee59e2ae3a47f0b4358c5`，文档 `e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c`，分支 `feat/core-host-contract-v1` | ADR-0026 与 `DESIGN_DECISION_REGISTER.frozen.json`（24 项 FROZEN）。实现为 `HOST_CONTRACT_V1_READY_FOR_INDEPENDENT_REVIEW`：**实施者自验证，未独立审核**；25 个方法 | 读契约、设计适配切片；**不得**作为正式生产 API 接入，直到 P1 独立审核通过 |
-| Desktop 基线补充 `host-desktop-baseline-20261201` | 文档 worktree `wt/core-host-desktop-baseline-design`（以 `e1b169e` 为底），**未提交**；`SHA256SUMS` 18/18 校验通过（2026-12-01 核对） | `DESIGN_SUPPLEMENT_READY_FOR_REVIEW`：HB-S01–S08 推荐，HP-P1C 为**提议** | 作为待批准输入；不当作已批准范围 |
-| HP-P2–P5、Daemon | — | 未授权、未开始 | 不实施、不计为通过 |
+| **已正式发布版本** | Core tag `v0.1.4`（`42ee2342`） | **目前唯一已发布版本**；Desktop `go.mod` 当前钉住版本 | 正式依赖基线；`go.mod` 在 Core 发布新 SemVer Tag 前保持 `v0.1.4` |
+| **已冻结架构设计** | `host-platform-20261201`（Core `404745b`）；ADR-0026 + `DESIGN_DECISION_REGISTER.frozen.json` | **FROZEN**（HP-01–HP-24 全部选 A） | 长期架构与阶段归属边界 |
+| **已批准补齐范围** | `host-desktop-baseline-20261201`（`HB-S01`–`S08` 全选 A）+ `HP-P1C` C1–C5（`host-platform-p1c-owner-approval-2026-12-01.md`） | **OWNER_APPROVED**（2026-12-01） | 规划 `DT-04` 切片边界与语义预期 |
+| **HP-P1 历史候选（已退回修订）** | `feat/core-host-contract-v1` @ `6a826de` / `e1b169e`（25 方法） | 2026-12-01 独立审核判 **`REVISE_REQUIRED`**（0 P0 / 5 P1 / 6 P2，`HP1-F01`–`F11`） | 仅作历史追踪；由下方 HP-P1C 候选承接修复 |
+| **HP-P1C 最新提交实现** | `feat/core-host-contract-v1`（`wt/core-host-contract-v1`，**工作树已干净且已推 `origin`**）：生产提交 `a407069261f6ade820cdcf58fcdd3547ece8dad2`（tree `0e9399c7…`）、交接提交 `dd0dbc8bb358d57ad3c6dc50be9d46ebe826ae9d`（tree `34ed75af…`）；保留 v1.0 25 方法 + 新增 v1.1 18 方法（`hostapi/schema/host-api-v1.1.json`） | **工程自验候选（`NOT_INDEPENDENTLY_ACCEPTED`）**；证据见 `bench/evidence/host-contract-v1-p1c-20261201/`；Desktop Adapter 验证 `NOT_RUN` | 可读 schema 同步设计与切片；**不得提前接入 Desktop 生产代码**，须等 Core 独立验收 PASS 产出精确 Commit SHA 后开启 `DT-04.0` |
+| **HP-P2–P5 / Daemon** | — | **`HOLD` / 未授权** | **不得提前视为可用**，不实施、不计入通过 |
 
-## 2. 登记表
+## 2. 需求登记总表
 
-列说明：**Host 阶段**取自 Core 基线补充的覆盖矩阵（`DESKTOP_CONTRACT_COVERAGE_MATRIX.md` 的 group → phase）；"—"表示不在 Host Contract 的范围里，仍是 Core 的独立需求。**Desktop 现在的做法**是没有该能力时的现行行为，不随本文改变。
+列说明：**Host 阶段**对应 Core 覆盖矩阵（`DESKTOP_CONTRACT_COVERAGE_MATRIX.md` 的 group → phase）；"—"表示不在既有 Host Contract 分组内，属 Core 独立需求。**Desktop 当前做法**是该需求交付前的诚实现行行为。
 
-| ID | 能力（Desktop 要的结果） | 来源 / 触发 | 当前状态（2026-12-01 核实） | Host 阶段 / Core 对应 | Desktop 现在的做法 | 阻塞的 DT 工作 |
+| ID | 能力（Desktop 需要的产品结果） | 来源 / 触发 | 当前状态与裁决（2026-12-01 核实） | Host 阶段 / Core 对应 | Desktop 当前做法 | 阻塞的 DT 工作 |
 |---|---|---|---|---|---|---|
-| CORE-REQ-01 | 一个可钉住的已发布 Core 版本 | GAP 矩阵 23 行；Harness O-1；`OD-01` | 未发布。Desktop `go.mod` 仍是 `v0.1.4`；开发经 `scripts/with-local-core.sh` 对 `feat/core-req-02-host-file-read` `6180347`（`LC-D15`，不可发布） | 发布与钉住按 ADR-0026"Core 先发、Desktop 验证后再发" | 能力按真实可用显示；不可发布分支照常开发 | DT-08 |
-| CORE-REQ-02 | 宿主文件读写：读（已有）；写、CAS、WriteLease、新建 / 重命名 / 删除 | IDE 编辑与保存 | **读**：已进入 RC3（`96c03ad`；`runtime/workspace_file.go` 与 `6180347` 一致），Host v1 有 `files.read`。**写**：未授权 | 读：HP-P1（`file_read`，MAPPED_NEEDS_PARITY）。写：HP-P3 `editing` 组且需 Owner 另行授权 | 编辑器只读（I3-E1） | DT-03 的编辑与保存 |
-| CORE-REQ-03 | 外部文件变化通知 | G-62 | 未实现 | 未分配（建议并入 P3 `file_navigation`） | 用修订比对替代 | 无（可后置） |
-| CORE-REQ-04 | 搜索选项：正则、大小写、整词、Glob、上下文 | G-65 | 未实现（`rg --fixed-strings`） | HP-P3 `file_navigation` | 只有固定字符串搜索 | DT-03 搜索增强 |
-| CORE-REQ-05 | Git：分支、领先 / 落后、获取 / 拉取、切换、合并状态、按 Hunk 应用 | G-07/G-79/G-82 | 未实现 | HP-P3 `repository` | 现有 7 个 Git 操作 | DT-03 SCM 增强 |
-| CORE-REQ-06 | 面向编辑器的 LSP（未保存缓冲区、补全、签名、代码动作、格式化） | G-68/G-74；`RC-DEF-02` 拒绝推迟 | 未实现；`OD-06` 未决 | HP-P4 `lsp`（HP-17：先磁盘态；overlay 独立范围） | 磁盘态跳转、引用、诊断 | DT-03 LSP 编辑体验 |
-| CORE-REQ-07 | 交互式工具审批（Allow / Ask / Deny，持久待审） | G-49/G-99 | 未实现；需 Core ADR | — （HB-S04 只覆盖 workflow gate、check、task resolution 三类审批） | 只有 workflow gate 与检查接受 | 无（DT 不依赖） |
-| CORE-REQ-08 | 撤销 / 修改已排队的引导 | G-46 | 未实现 | — | 不做客户端排队（`RC-NEW-06` DEFER） | 引用总线的待发队列 |
-| CORE-REQ-09 | 会话分叉；用户发起的子会话 | G-19 | 未实现 | — （`task_control` 不包含分叉） | 不提供 | 无 |
-| CORE-REQ-10 | Desktop 退出后运行继续，可重新连接 | 原验收场景 20；`OD-04` | 架构已定：HP-02 A（已准入的 Daemon Run 不随 Desktop 退出停止）。未实现 | HP-P2（单工作区断连）/ HP-P3（多工作区） | Embedded：退出取消运行（`LIFE-01/02`，EMBEDDED_ONLY） | DT-05 |
-| CORE-REQ-11 | 图片输入 | G-44 | 未实现 | — | 不提供 | 无 |
-| CORE-REQ-12 | 持久运行事件带工具对象与失败原因 | `m2-a7`；TODO score 42 | 未实现 | HB-S02 / HP-10：事件按已承诺种类定义稳定最小 payload（P1C 定义，P3 完成） | 时间线写原始类型名 | DT-02 的时间线可读性 |
-| CORE-REQ-13 | 运行中的回复文字实时到达（`M2-L18`） | `m1-s4`/`m2-a7`；TODO score 51 | 未实现 | HB-STREAM-01：**可选**未来能力，Core 建议不列入本期必需 | 存储后重读 | 无（产品体验项） |
-| CORE-REQ-14 | 被调试程序的输出 | 模块 4；TODO score 47 | 未实现 | HP-P4 `dap` | 控制台写固定说明 | DT-03 调试 |
-| CORE-REQ-15 | 启动的调试会话离开 `configuring` | `m4-d2`；TODO score 46 | 未实现 | HP-P4 `dap` | 只为 Desktop 自己发起的调试绕过 | DT-03 调试 |
-| CORE-REQ-16 | **认知投影（本轮新增）**：上下文预算分段（实际 / 估算）、上下文来源、证据与验证、记忆引用、完成门禁、恢复通知的**用户可读、受权限约束的只读视图** | DT-02 设计（[COGNITIVE_WORKSPACE_DESIGN.md](COGNITIVE_WORKSPACE_DESIGN.md)）；`RC-NEW-03`/`RC-NEW-04` | Host v1 没有；Embedded 现有 Engine 读方法见 DT-02 §3 | HP-P3 `cognitive` 与 `check_evidence`（HP-18：Cognitive 权威在 Core；不传隐藏推理、provider echo、凭证、原始内部图） | 只用 Embedded 已有读方法，按能力显示，未知写未知 | DT-02 的 Host 迁移（不阻塞 DT-02 的 Embedded UI） |
-| CORE-REQ-17 | **声明式 UI 贡献（本轮新增）**：同一 plugin 身份下的 commands / views / settings / status / timeline 声明，由 Core 给出 desired / observed 状态与禁用原因 | DT-06；HP-21 | HP-21 已冻结方向，契约未定义 | HP-P4 `plugin_management` | 侧栏只显示 Core 已报告的插件入口（`lib/plugins.ts`） | DT-06 |
+| `CORE-REQ-01` | 可钉住的正式发布 Core SemVer 版本 | GAP 矩阵 23 行；Harness O-1；`OD-01`；Q2 | 未发布（仅 `v0.1.4`）。**Q2 裁决 `A_WITH_REVISION`**：隔离开发联调（`DT-04a`–`04c`）以独立验收 PASS 的精确 Core Commit SHA 为准入，无需等待正式发版；`go.mod` 与产品发布仍遵守统一版本规则 | 发布与钉住按 ADR-0026"Core 先发、Desktop 验证后再发" | `go.mod` 维持 `v0.1.4`；开发联调经 `scripts/with-local-core.sh` | **仅阻塞 `DT-08` 正式发版**（不再阻塞 `DT-04` 隔离联调） |
+| `CORE-REQ-02` | 宿主文件读写：读（已有）；**写、CAS、WriteLease、新建 / 重命名 / 删除** | IDE 编辑与保存；Q4 | **读**：已入 RC3（`96c03ad`）与 Host v1 `files.read`。<br>**写**：**Q4 已裁决选 A——正式向 Core 聊天线立项**（由 Core 负责后续设计与实施授权） | 读：HP-P1（`file_read`）。写：HP-P3 `editing` 组 | 编辑器只读（I3-E1）；Track A 先交付基于只读选区的诚实 `⌘L` 选区引用芯片 | `DT-03e`（编辑与保存） |
+| `CORE-REQ-03` | 外部文件变化通知 | G-62 | 未实现 | 未分配（建议并入 HP-P3 `file_navigation`） | 打开与操作时按 `Revision` 比对 | 无（可后置） |
+| `CORE-REQ-04` | 搜索选项：正则、大小写、整词、Glob、上下文 | G-65 | 未实现（当前 `rg --fixed-strings`） | HP-P3 `file_navigation` | 仅固定字符串搜索 | `DT-03` 搜索增强 |
+| `CORE-REQ-05` | Git：分支、领先 / 落后、获取 / 拉取、切换、合并状态、按 Hunk 应用 | G-07 / G-79 / G-82 | 未实现 | HP-P3 `repository` | 现有 7 个 Git 操作 | `DT-03` SCM 增强 |
+| `CORE-REQ-06` | 面向编辑器的 LSP（未保存缓冲区、补全、签名、代码动作、格式化） | G-68 / G-74；`RC-DEF-02` | 未实现；`HP-17` 已定由宿主管理 | HP-P4 `lsp`（先磁盘态；未保存 overlay 独立契约） | 磁盘态跳转、引用、诊断（对齐 Tether 工作树） | `DT-03f` LSP 编辑体验 |
+| `CORE-REQ-07` | 交互式工具审批（Allow / Ask / Deny，持久待审） | G-49 / G-99 | 未实现；需 Core ADR | —（HB-S04 只覆盖 workflow gate、check、task resolution） | 仅有 workflow gate 与检查接受 | 无（DT 首批不依赖） |
+| `CORE-REQ-08` | 撤销 / 修改已排队的引导 | G-46 | 未实现 | — | 不做客户端排队（`RC-NEW-06` DEFER） | 引用总线的待发队列 |
+| `CORE-REQ-09` | 会话分叉；用户发起的子会话 | G-19 | 未实现 | —（`task_control` 不含分叉） | 不提供 | 无 |
+| `CORE-REQ-10` | Desktop 退出后运行继续，可重新连接 | 原验收场景 20；`OD-04` | 架构已冻结：HP-02 A；实现处于 HP-P2 `HOLD` | HP-P2（单工作区断连）/ HP-P3（多工作区） | Embedded：退出取消运行（`LIFE-01/02`） | `DT-05a/b` |
+| `CORE-REQ-11` | 图片输入 | G-44 | 未实现 | — | 不提供 | 无 |
+| `CORE-REQ-12` | 持久运行事件带工具对象与失败原因 | `m2-a7`；TODO score 42 | 部分收口于 HP-P1C 事件最小 payload，完整覆盖至 HP-P3 | HB-S02 / HP-10（HP-P1C 最小集，HP-P3 补全） | 时间线按稳定分类/原始类型回退展示 | `DT-02` 时间线可读性增强 |
+| `CORE-REQ-13` | 运行中的回复文字实时到达（`M2-L18`） | `m1-s4` / `m2-a7`；TODO score 51 | 未实现 | HB-STREAM-01：**可选**未来能力 | 存储后重读 | 无（体验增强项） |
+| `CORE-REQ-14` | 被调试程序的输出 | 模块 4；TODO score 47 | 未实现 | HP-P4 `dap` | 控制台写诚实固定说明 | `DT-03` / 模块 4 调试 |
+| `CORE-REQ-15` | 启动的调试会话离开 `configuring` | `m4-d2`；TODO score 46 | 未实现 | HP-P4 `dap` | 仅限既有调试行为说明 | `DT-03` / 模块 4 调试 |
+| **`CORE-REQ-16a`** | **认知投影 — Session Context Window Token 遥测（由原 `CORE-REQ-16` 拆分）**：基于 Core `internal/window` 暴露只读单轮模型上下文窗口占用（模型上下文上限、可用上限、投影模式 `full/compact`、按段标定 `exact/estimated/unknown`、最近压缩/重置点），**与工作区 Go 运行内存（`Health`）严格分离** | `DT-DR-01`、`DT-NEON-F10`、Q5 `A_SPLIT`；[COGNITIVE_WORKSPACE_DESIGN.md](COGNITIVE_WORKSPACE_DESIGN.md) | **Q5 裁决 `A_SPLIT`：正式提请 Core 聊天线排入 HP-P3**；当前 Embedded 与 Host v1.1 均未暴露 | **HP-P3 `cognitive`**（HP-18） | 不展示伪造上下文百分比；`Health.usedBytes/hardBytes` 仅作“宿主运行内存”留在“运行”页；上下文页如实展示累计 Token/请求数与“此 Core 版本未提供窗口占用” | `DT-02e`（不阻塞 Track B 的 `DT-02a/b`） |
+| **`CORE-REQ-16b`** | **认知投影 — ContextGraph 与 Experience 稳定 Host DTO（由原 `CORE-REQ-16` 拆分）**：将上下文来源、关注度、`experience` 经验记忆引用与 `experience_counterexample` 反例告警、证据新鲜度收敛为受权限约束的只读 Host 契约（遵守 HP-18：不传隐藏推理、provider echo、凭证、原始内部图） | `DT-NEON-F05/F08/F10`、Q5 `A_SPLIT`；`RC-NEW-03` | **Q5 裁决 `A_SPLIT`：正式提请 Core 聊天线排入 HP-P3**；Embedded 侧已有 `GetContextGraph` | **HP-P3 `cognitive`**（HP-18） | Track B `DT-02b` 在 Embedded 下直接消费现有 `GetContextGraph` 呈现来源、`experience`、反例与新鲜度 | `DT-02e` / `DT-05b` Host 迁移（不阻塞 Track B） |
+| **`CORE-REQ-16c`** | **认知投影 — 验证结论与恢复判断投影（由原 `CORE-REQ-16` 拆分）**：提供完成门禁（`RC-NEW-04`）所需权威“已验证”状态、Claims 检查闭合状态与中断恢复建议的只读 Host 投影 | `DT-NEON-F10`、Q5 `A_SPLIT`；`RC-NEW-04`、HP-08 | **Q5 裁决 `A_SPLIT`：正式提请 Core 聊天线排入 HP-P3** | **HP-P3 `check_evidence` / `cognitive`**（HP-08 / HP-18） | 仅由 Core 已有检查结果推导展示，不自行判定“已验证” | `DT-02e` / `DT-05b` |
+| `CORE-REQ-17` | **声明式 UI 贡献**：同一 `pluginId` 下的 commands / views / settings / status / timeline 声明，由 Core 给出 desired / observed / `degraded` / `disabling` 状态、`instanceGeneration`、禁用原因，以及受权限约束的分页/取消数据动作契约 | DT-06；HP-21；`DT-NEON-F09` | HP-21 已冻结方向，协议未定义（Desktop 不提前定义竞争协议） | HP-P4 `plugin_management` | 侧栏仅显示 Core 已报告插件入口（`lib/plugins.ts`） | `DT-06` |
+| **`CORE-REQ-18`** | **原子双侧 Git Diff 内容对（本轮新增）**：按指定路径与模式（Staged `HEAD..Index` / Unstaged `Index..Worktree` / 会话工作树）原子返回受尺寸与权限约束的 `original` 与 `modified` 双侧内容对、文件状态（修改/新增/删除/未跟踪/重命名 `oldPath`）、二进制标记、尺寸截断标记（如 4 MiB 上限）与统一 `snapshotRevision` | `DT-DR-03`、`DT-NEON-F10`、Q5 `A_SPLIT`；[IDE_COMPONENT_REUSE_PLAN.md](IDE_COMPONENT_REUSE_PLAN.md) | **Q5 裁决 `A_SPLIT`：正式提请 Core 聊天线排入 HP-P3**；当前 `GitDiff` 仅返回截断的 unified=3 补丁文本 | **HP-P3 `repository`** | 保留轻量 Patch Review（`ReviewDiffViewer` + Shiki）；**严禁**从截断补丁伪造双侧完整文件给 Monaco Diff | `DT-03a` Phase 2（IDE 全文件交互式 Monaco Diff） |
 
-`CORE-REQ-16`、`17` 是 Desktop 对 Core 已有阶段条目的**产品需求说明**，不是另一套 API 提议；字段、方法与错误码由 Core 在对应阶段定义。
+`CORE-REQ-16a/b/c`、`17`、`18` 均为 Desktop 向 Core 提出的**产品需求说明**，不构成提前定义公共协议；具体方法名、DTO 结构与错误码全部归 Core 聊天线设计与定稿。
 
-## 3. Host 迁移项与 Core 契约的交接
+## 3. Host 迁移协同项与前端隐性 Core 耦合登记（`DT-NEON-F01` / `DT-NEON-F10`）
 
-M-01–M-15 的 Core 侧归属以 Core 补充 `CORE_2_0_INTEGRATION_PLAN_DELTA.md` 为准（未提交、待批准），逐项摘录与 Desktop 切片的对应见 [host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md)。
+除上表需求外，以下 3 项跨仓耦合点必须在 Host 迁移（`DT-04` / `DT-05`）期间与 Core 保持显式对齐：
 
-## 4. 维护规则
+| 项 | Desktop 位置与现状 | 风险 / 依赖 | 处置与归属 |
+|---|---|---|---|
+| **D4-1 Agent Debug 启动意图（`DT-NEON-F01`）** | `frontend/src/lib/agent-pause-points.ts:15-33, 185-216` 在每次 `StartAgent`/`ContinueAgent` 通过 `withRunDebug` 注入 `config.debug`；`internal/backend/runtime.go:81, 440-459` 映射为 `lcx.AgentDebugConfig` | Core HP-P1C `C2` 明确排除 `Debug`（归 HP-P4 `agent_debug`）并禁止静默剥离 | Desktop 绝不静默丢弃 `config.debug`；`DT-04c` 按 [HOST_MIGRATION_DEPENDENCY_MATRIX.md](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md) §4 规则 2a 保留受登记的 Embedded 过渡边界或整体延后 `start_run` 迁移，直至 Core HP-P4 `agent_debug`（或显式前置能力）交付 |
+| **Pause Points 硬编码内部事件/工具枚举（`DT-NEON-F10`）** | `frontend/src/lib/agent-pause-points.ts:59-72` 直接写死 Core 内部事件名与工具名字符串 | Core 内部事件或工具重命名将导致断点条件静默失效 | 随 HP-P1C/HP-P4 迁移核对稳定事件/暂停点枚举（长期应由 Core 能力或 schema 声明） |
+| **执行能力进程级永久缓存（`DT-NEON-F10`）** | `frontend/src/lib/execution-capability.ts:11-39` 首次探测后整个进程生命周期永不刷新 | 接入 Host 能力快照、切换工作区或 Daemon 权限变更后 UI 展示过期能力 | 在 `DT-04b` / `DT-04c` 替换为按 Host `Capability` 快照与工作区生命周期刷新，同步更新 `ADAPTER_MIGRATION.md` |
 
-- 新需求先在这里登记（ID、来源、触发、Desktop 现在的做法），再到工作区 `TODO.md` 写一行指向本文；不再新开第四处。
-- 状态只写核实过的事实：引用 Core 提交、报告或测试；"自验证""独立审核通过""已批准""已发布"四者分开写。
-- Core 交付后由 Desktop 验收 UI 行为（HP-22/HP-23：Core 证明契约，Desktop 证明产品行为）。
+## 4. 正式向 Core 聊天线交接的需求摘要
 
-## 5. 修订记录
+供 Core 聊天线统一排期、设计与授权（Desktop 不改 Core）：
+
+1. **HP-P1C 独立验收（阻塞 `DT-04.0`）**：对已提交的干净候选 `a407069` / `dd0dbc8` 完成独立审核并产出 PASS 精确 Commit SHA（无需等待正式发版即可解锁 Desktop 隔离联调）。
+2. **`CORE-REQ-02` 写入（Q4 选 A 正式立项）**：宿主文件写、CAS、WriteLease、新建/重命名/删除（HP-P3 `editing`）。
+3. **`CORE-REQ-16a / 16b / 16c`（Q5 `A_SPLIT` 提请纳入 HP-P3）**：Session Context Window Token 遥测（`internal/window`）、ContextGraph + Experience 稳定 Host DTO、验证结论与恢复判断投影。
+4. **`CORE-REQ-18`（Q5 `A_SPLIT` 新增提请纳入 HP-P3）**：原子、有界双侧 Git Diff 内容对（解锁 IDE 全文件 Monaco Diff）。
+5. **D4-1 `config.debug` 路径确认**：确认带调试启动意图归属 HP-P4 `agent_debug`（Desktop 在此之前按受登记过渡边界/延后迁移策略守护 D4-1，绝不静默剥离）。
+
+## 5. 维护规则
+
+- 新需求先在本表登记（ID、来源、触发、Desktop 当前做法），再到工作区 `TODO.md` 写一行指向本文；不再新开第四处。
+- 状态严格区分“已冻结设计”“已批准”“工程自验”“独立验收通过”“已发布”，必须附精确 Commit / 报告路径。
+- Core 交付契约并独立验收后，由 Desktop 在真实 Core 环境下验收产品 UI 行为（HP-22 / HP-23）。
+
+## 6. 修订记录
 
 | 日期 | 修订 |
 |---|---|
-| 2026-12-01 | 建立：合并 `CORE-REQ-01`–`15`，对到 Host 阶段；新增 `CORE-REQ-16`（认知投影）、`CORE-REQ-17`（声明式贡献） |
+| 2026-12-01（初稿 `48a60a2`） | 建立：合并 `CORE-REQ-01`–`15`，新增 `CORE-REQ-16`、`17` |
+| 2026-12-01（Neon 审核后定稿） | 同步 Core HP-P1C 最新提交 `a407069`/`dd0dbc8`（干净树、工程自验未独审、HP-P2 HOLD）；记录 Q2/Q4/Q5 裁决：`CORE-REQ-02` 写入正式向 Core 立项，`CORE-REQ-16` 拆为 `16a/16b/16c`，新增 `CORE-REQ-18`（原子双侧 Git Diff 内容对）；登记 D4-1 `config.debug` 与 2 处前端隐性 Core 耦合 |
