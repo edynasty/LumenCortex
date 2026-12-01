@@ -1,0 +1,20 @@
+{
+  "sessions": [
+    {
+      "sessionId": "string-3",
+      "status": "created",
+      "createdAt": "2026-12-01T00:00:00Z",
+      "updatedAt": "2026-12-01T00:00:00Z",
+      "goal": "string-3",
+      "modelRef": "string-3",
+      "agentId": "string-3",
+      "title": "string-3",
+      "pinned": true,
+      "archived": true,
+      "kind": "string-3",
+      "final": "string-4",
+      "errorKind": "string-3"
+    }
+  ],
+  "nextPageToken": "string-1"
+}

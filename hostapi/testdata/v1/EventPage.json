@@ -1,0 +1,26 @@
+{
+  "events": [
+    {
+      "cursor": "string-3",
+      "id": "string-3",
+      "type": "string-3",
+      "schemaVersion": 4,
+      "reliability": "string-3",
+      "sessionId": "string-3",
+      "runId": "string-3",
+      "workerId": "string-3",
+      "taskId": "string-3",
+      "phase": "string-3",
+      "at": "2026-12-01T00:00:00Z",
+      "data": {
+        "k": 1
+      },
+      "dataBytes": 4,
+      "dataOmitted": true
+    }
+  ],
+  "nextCursor": "string-1",
+  "prunedThrough": "string-1",
+  "highWatermark": "string-1",
+  "hasMore": true
+}

@@ -1,0 +1,9 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "after": "string-1",
+  "type": "string-1",
+  "limit": 2
+}

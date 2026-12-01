@@ -1,0 +1,19 @@
+{
+  "jobs": [
+    {
+      "jobId": "string-3",
+      "sessionId": "string-3",
+      "runId": "string-3",
+      "source": "string-3",
+      "state": "queued",
+      "command": "string-3",
+      "exitCode": 5,
+      "createdAt": "2026-12-01T00:00:00Z",
+      "startedAt": "2026-12-01T00:00:00Z",
+      "finishedAt": "2026-12-01T00:00:00Z",
+      "stdoutBytes": 4,
+      "stderrBytes": 4,
+      "outputTruncated": true
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "hostApi": "string-1",
+  "wireProtocol": "string-1",
+  "productVersion": "string-1",
+  "transport": "string-1",
+  "serverInstanceId": "string-1",
+  "commandNamespace": "string-1",
+  "workspace": {
+    "workspaceId": "string-2",
+    "path": "string-2",
+    "displayName": "string-2",
+    "trusted": true,
+    "stateMode": "string-2"
+  },
+  "capabilities": [
+    {
+      "name": "string-3",
+      "supported": true,
+      "available": true,
+      "permitted": true,
+      "reason": "string-3"
+    }
+  ]
+}

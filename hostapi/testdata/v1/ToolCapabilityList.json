@@ -1,0 +1,17 @@
+{
+  "tools": [
+    {
+      "toolId": "string-3",
+      "displayName": "string-3",
+      "source": "string-3",
+      "provider": "string-3",
+      "capability": "string-3",
+      "permission": "string-3",
+      "supported": true,
+      "available": true,
+      "permitted": true,
+      "availabilityState": "string-3",
+      "disabledReason": "string-3"
+    }
+  ]
+}

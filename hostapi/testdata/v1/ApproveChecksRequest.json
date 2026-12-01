@@ -1,0 +1,8 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "setDigest": "string-1",
+  "decisionRef": "string-1"
+}

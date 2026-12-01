@@ -1,0 +1,2015 @@
+{
+  "$defs": {
+    "ApprovalView": {
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "approvedBy": {
+          "type": "string"
+        },
+        "checkId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "decisionRef": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "setDigest": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "approvedBy",
+        "createdAt",
+        "epoch",
+        "kind",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ApproveChecksRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "decisionRef": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "setDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "setDigest"
+      ],
+      "type": "object"
+    },
+    "CancelExecutionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "preconditions": {
+          "$ref": "#/$defs/Preconditions"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "CancelExecutionResult": {
+      "properties": {
+        "requested": {
+          "type": "boolean"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requested"
+      ],
+      "type": "object"
+    },
+    "CapabilityStatus": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permitted": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "supported": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "available",
+        "name",
+        "permitted",
+        "supported"
+      ],
+      "type": "object"
+    },
+    "CheckApprovalRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "CheckApprovalView": {
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckItem"
+          },
+          "type": "array"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "previous": {
+          "$ref": "#/$defs/ApprovalView"
+        },
+        "removed": {
+          "items": {
+            "$ref": "#/$defs/ApprovalView"
+          },
+          "type": "array"
+        },
+        "setDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approved",
+        "checks",
+        "setDigest"
+      ],
+      "type": "object"
+    },
+    "CheckItem": {
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        },
+        "change": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "specDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approved",
+        "change",
+        "id",
+        "kind",
+        "required",
+        "source",
+        "specDigest"
+      ],
+      "type": "object"
+    },
+    "CommandReceipt": {
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "commandNamespace": {
+          "type": "string"
+        },
+        "dispositionRef": {
+          "type": "string"
+        },
+        "durability": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        },
+        "outcome": {
+          "type": "string",
+          "x-open-enum": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "outcome_unknown"
+          ]
+        },
+        "phase": {
+          "type": "string",
+          "x-open-enum": [
+            "rejected",
+            "admitted",
+            "settled"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "commandId",
+        "commandNamespace",
+        "durability",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "CreateSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "input": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "goal",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "CursorExpiredDetails": {
+      "properties": {
+        "prunedThrough": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prunedThrough"
+      ],
+      "type": "object"
+    },
+    "DeleteSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "$ref": "#/$defs/WorktreeDiscard"
+        },
+        "keepBranch": {
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "DeleteSessionResult": {
+      "properties": {
+        "branchDeleted": {
+          "type": "boolean"
+        },
+        "branchKept": {
+          "type": "boolean"
+        },
+        "deletedChildren": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "directoryRemoved": {
+          "type": "boolean"
+        },
+        "discarded": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "worktreeAction": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "worktreeAction"
+      ],
+      "type": "object"
+    },
+    "DescribeWorkspaceRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string",
+          "x-open-enum": [
+            "INVALID_ARGUMENT",
+            "PAYLOAD_TOO_LARGE",
+            "NOT_FOUND",
+            "NOT_AUTHENTICATED",
+            "PERMISSION_DENIED",
+            "WORKSPACE_UNTRUSTED",
+            "RUN_HELD",
+            "CAPACITY_EXCEEDED",
+            "LEASE_CONFLICT",
+            "PRECONDITION_FAILED",
+            "STALE_EPOCH",
+            "IDEMPOTENCY_CONFLICT",
+            "RECONCILIATION_REQUIRED",
+            "OUTCOME_UNKNOWN",
+            "CURSOR_EXPIRED",
+            "CURSOR_SCOPE_MISMATCH",
+            "SCHEMA_TOO_NEW",
+            "NOT_SUPPORTED",
+            "VERSION_INCOMPATIBLE",
+            "SERVER_DRAINING",
+            "UNAVAILABLE",
+            "DEADLINE_EXCEEDED",
+            "CANCELLED",
+            "INTERNAL"
+          ]
+        },
+        "details": {
+          "description": "any JSON value"
+        },
+        "diagnosticId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retry": {
+          "type": "string",
+          "x-open-enum": [
+            "never",
+            "same_command",
+            "after_refresh",
+            "after_reconcile"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retry"
+      ],
+      "type": "object"
+    },
+    "EventEnvelope": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "data": {
+          "description": "any JSON value"
+        },
+        "dataBytes": {
+          "type": "integer"
+        },
+        "dataOmitted": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "reliability": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "workerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "id",
+        "reliability",
+        "schemaVersion",
+        "type"
+      ],
+      "type": "object"
+    },
+    "EventPage": {
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/EventEnvelope"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "highWatermark": {
+          "type": "string"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "prunedThrough": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "events",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "FileView": {
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "bom": {
+          "type": "boolean"
+        },
+        "content": {
+          "type": "string"
+        },
+        "eol": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "binary",
+        "bom",
+        "content",
+        "eol",
+        "path",
+        "revision",
+        "size"
+      ],
+      "type": "object"
+    },
+    "GetExecutionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "GetSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "HandshakeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "clientName": {
+          "type": "string"
+        },
+        "clientVersion": {
+          "type": "string"
+        },
+        "hostApi": {
+          "type": "string"
+        },
+        "requiredCapabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "clientName",
+        "hostApi"
+      ],
+      "type": "object"
+    },
+    "HandshakeResponse": {
+      "properties": {
+        "capabilities": {
+          "items": {
+            "$ref": "#/$defs/CapabilityStatus"
+          },
+          "type": "array"
+        },
+        "commandNamespace": {
+          "type": "string"
+        },
+        "hostApi": {
+          "type": "string"
+        },
+        "productVersion": {
+          "type": "string"
+        },
+        "serverInstanceId": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "wireProtocol": {
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceView"
+        }
+      },
+      "required": [
+        "capabilities",
+        "commandNamespace",
+        "hostApi",
+        "productVersion",
+        "serverInstanceId",
+        "transport",
+        "wireProtocol",
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "JobOutputView": {
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "x-open-enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "outcome_unknown"
+          ]
+        },
+        "stderr": {
+          "$ref": "#/$defs/JobStream"
+        },
+        "stdout": {
+          "$ref": "#/$defs/JobStream"
+        }
+      },
+      "required": [
+        "jobId",
+        "state",
+        "stderr",
+        "stdout"
+      ],
+      "type": "object"
+    },
+    "JobPage": {
+      "properties": {
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/JobView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "JobRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "jobId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "JobStream": {
+      "properties": {
+        "head": {
+          "type": "string"
+        },
+        "omitted": {
+          "type": "integer"
+        },
+        "tail": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "head",
+        "omitted",
+        "tail",
+        "total",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "JobView": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "finishedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "x-open-enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "outcome_unknown"
+          ]
+        },
+        "stderrBytes": {
+          "type": "integer"
+        },
+        "stdoutBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command",
+        "createdAt",
+        "jobId",
+        "outputTruncated",
+        "source",
+        "state",
+        "stderrBytes",
+        "stdoutBytes"
+      ],
+      "type": "object"
+    },
+    "ListJobsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "states": {
+          "items": {
+            "type": "string",
+            "x-open-enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "timed_out",
+              "cancelled",
+              "outcome_unknown"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ListSessionsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer"
+        },
+        "pageToken": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "MessagePage": {
+      "properties": {
+        "hasMore": {
+          "type": "boolean"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/MessageView"
+          },
+          "type": "array"
+        },
+        "nextBefore": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hasMore",
+        "messages",
+        "nextBefore"
+      ],
+      "type": "object"
+    },
+    "MessageView": {
+      "properties": {
+        "content": {
+          "description": "any JSON value"
+        },
+        "contentBytes": {
+          "type": "integer"
+        },
+        "contentOmitted": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "withheld": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contentBytes",
+        "role",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "MessagesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "PluginCatalogView": {
+      "properties": {
+        "pluginApiVersion": {
+          "type": "integer"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/PluginView"
+          },
+          "type": "array"
+        },
+        "stateReadable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pluginApiVersion",
+        "plugins",
+        "stateReadable"
+      ],
+      "type": "object"
+    },
+    "PluginView": {
+      "properties": {
+        "apiVersion": {
+          "type": "integer"
+        },
+        "builtin": {
+          "type": "boolean"
+        },
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "failures": {
+          "type": "integer"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "builtin",
+        "capabilities",
+        "enabled",
+        "id",
+        "name",
+        "state",
+        "version"
+      ],
+      "type": "object"
+    },
+    "PluginsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "Preconditions": {
+      "additionalProperties": false,
+      "properties": {
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "QueryEventsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ReadFileRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ReceiptRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "commandNamespace": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "commandId",
+        "commandNamespace",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "RunView": {
+      "properties": {
+        "activeHere": {
+          "type": "boolean"
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionEpoch": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "x-open-enum": [
+            "created",
+            "running",
+            "waiting_gate",
+            "interrupted",
+            "failed",
+            "completed"
+          ]
+        }
+      },
+      "required": [
+        "activeHere",
+        "sessionId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    "SessionPage": {
+      "properties": {
+        "nextPageToken": {
+          "type": "string"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "SessionView": {
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "errorKind": {
+          "type": "string"
+        },
+        "final": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "modelRef": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "x-open-enum": [
+            "created",
+            "running",
+            "waiting_gate",
+            "interrupted",
+            "failed",
+            "completed"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "createdAt",
+        "goal",
+        "kind",
+        "sessionId",
+        "status",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "StartExecutionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "commandId": {
+          "type": "string"
+        },
+        "commandNamespace": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "input": {
+          "type": "string"
+        },
+        "interactive": {
+          "type": "boolean"
+        },
+        "modelRef": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string",
+          "x-open-enum": [
+            "read-only",
+            "workspace",
+            "full"
+          ]
+        },
+        "requiredCapabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "commandId",
+        "commandNamespace",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "StreamGapInfo": {
+      "properties": {
+        "fromCursor": {
+          "type": "string"
+        },
+        "lost": {
+          "type": "integer"
+        },
+        "toCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lost"
+      ],
+      "type": "object"
+    },
+    "StreamItem": {
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/EventEnvelope"
+        },
+        "gap": {
+          "$ref": "#/$defs/StreamGapInfo"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "SubagentNodeView": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "agentId": {
+          "type": "string"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/SubagentNodeView"
+          },
+          "type": "array"
+        },
+        "completion": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "final": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "modelRef": {
+          "type": "string"
+        },
+        "parentSessionId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "x-open-enum": [
+            "created",
+            "running",
+            "waiting_gate",
+            "interrupted",
+            "failed",
+            "completed"
+          ]
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "verification": {
+          "type": "string"
+        },
+        "withdrawn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active",
+        "createdAt",
+        "goal",
+        "kind",
+        "sessionId",
+        "status",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "SubagentTree": {
+      "properties": {
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/SubagentNodeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "SubagentTreeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SubscribeEventsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "buffer": {
+          "type": "integer"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "TaskStateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "TaskStateView": {
+      "properties": {
+        "evidenceError": {
+          "type": "boolean"
+        },
+        "notifications": {
+          "description": "any JSON value"
+        },
+        "obligations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pendingEdits": {
+          "type": "integer"
+        },
+        "readyForReview": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "description": "any JSON value"
+        }
+      },
+      "required": [
+        "obligations",
+        "pendingEdits",
+        "readyForReview",
+        "revision",
+        "sessionId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ToolCapabilitiesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ToolCapabilityList": {
+      "properties": {
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/ToolCapabilityView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tools"
+      ],
+      "type": "object"
+    },
+    "ToolCapabilityView": {
+      "properties": {
+        "availabilityState": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "disabledReason": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "permission": {
+          "type": "string"
+        },
+        "permitted": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "supported": {
+          "type": "boolean"
+        },
+        "toolId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "availabilityState",
+        "available",
+        "capability",
+        "displayName",
+        "permission",
+        "permitted",
+        "source",
+        "supported",
+        "toolId"
+      ],
+      "type": "object"
+    },
+    "UpdateSessionUIRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WorkspaceView": {
+      "properties": {
+        "displayName": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "stateMode": {
+          "type": "string"
+        },
+        "trusted": {
+          "type": "boolean"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "displayName",
+        "path",
+        "trusted",
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    "WorktreeDiscard": {
+      "additionalProperties": false,
+      "properties": {
+        "expectHead": {
+          "type": "string"
+        },
+        "expectStatusDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expectHead",
+        "expectStatusDigest"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "lc.hostapi.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "capabilities": {
+    "supported": [
+      "agents.subagents.read.v1",
+      "checks.approval.read.v1",
+      "checks.approval.write.v1",
+      "commands.receipts.process.v1",
+      "events.session.query.v1",
+      "events.session.subscribe.v1",
+      "execution.cancel.v1",
+      "execution.read.v1",
+      "execution.start.v1",
+      "files.read.v1",
+      "host.handshake.v1",
+      "jobs.cancel.v1",
+      "jobs.read.v1",
+      "plugins.catalog.v1",
+      "sessions.delete.v1",
+      "sessions.read.v1",
+      "sessions.write.v1",
+      "tasks.state.read.v1",
+      "tools.capabilities.v1",
+      "workspace.describe.v1"
+    ],
+    "unsupported": [
+      {
+        "name": "cognitive.v1",
+        "reason": "not in Host API v1"
+      },
+      {
+        "name": "commands.receipts.durable.v1",
+        "reason": "HP-P2: durable admission receipts"
+      },
+      {
+        "name": "configuration.v1",
+        "reason": "not in Host API v1"
+      },
+      {
+        "name": "daemon.detach.v1",
+        "reason": "HP-P2: local daemon host"
+      },
+      {
+        "name": "debug.dap.v1",
+        "reason": "HP-P4: DAP lifecycle"
+      },
+      {
+        "name": "files.write.cas.v1",
+        "reason": "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)"
+      },
+      {
+        "name": "lsp.v1",
+        "reason": "HP-P4: LSP lifecycle"
+      },
+      {
+        "name": "plugins.declarative.v1",
+        "reason": "HP-P4: declarative plugin contributions"
+      },
+      {
+        "name": "plugins.manage.v1",
+        "reason": "HP-P4: plugin lifecycle"
+      },
+      {
+        "name": "recovery.native-child.v1",
+        "reason": "HP-P3: recovery and reconciliation through the host"
+      },
+      {
+        "name": "tasks.state.edit.v1",
+        "reason": "not in Host API v1; planned with the Task domain extension"
+      },
+      {
+        "name": "terminal.attach.v1",
+        "reason": "HP-P4: PTY hosting"
+      }
+    ]
+  },
+  "errors": [
+    {
+      "code": "INVALID_ARGUMENT",
+      "message": "the request is not valid",
+      "retry": "never"
+    },
+    {
+      "code": "PAYLOAD_TOO_LARGE",
+      "message": "the request is larger than the server accepts",
+      "retry": "never"
+    },
+    {
+      "code": "NOT_FOUND",
+      "message": "the named object does not exist in this scope",
+      "retry": "never"
+    },
+    {
+      "code": "NOT_AUTHENTICATED",
+      "message": "the client is not authenticated",
+      "retry": "never"
+    },
+    {
+      "code": "PERMISSION_DENIED",
+      "message": "the operation is not permitted",
+      "retry": "never"
+    },
+    {
+      "code": "WORKSPACE_UNTRUSTED",
+      "message": "the workspace is not trusted for this operation",
+      "retry": "never"
+    },
+    {
+      "code": "RUN_HELD",
+      "message": "the session already has an active run",
+      "retry": "after_refresh"
+    },
+    {
+      "code": "CAPACITY_EXCEEDED",
+      "message": "a concurrency or queue limit is reached",
+      "retry": "after_refresh"
+    },
+    {
+      "code": "LEASE_CONFLICT",
+      "message": "another owner holds the resource",
+      "retry": "after_refresh"
+    },
+    {
+      "code": "PRECONDITION_FAILED",
+      "message": "the state changed since it was read",
+      "retry": "after_refresh"
+    },
+    {
+      "code": "STALE_EPOCH",
+      "message": "the request names a run that is no longer current",
+      "retry": "after_refresh"
+    },
+    {
+      "code": "IDEMPOTENCY_CONFLICT",
+      "message": "the command id was already used for a different request",
+      "retry": "never"
+    },
+    {
+      "code": "RECONCILIATION_REQUIRED",
+      "message": "the outcome of the command is not known to this server; reconcile from the session and run state",
+      "retry": "after_reconcile"
+    },
+    {
+      "code": "OUTCOME_UNKNOWN",
+      "message": "the effect may or may not have happened",
+      "retry": "after_reconcile"
+    },
+    {
+      "code": "CURSOR_EXPIRED",
+      "message": "the cursor is older than retained history; rebuild the view",
+      "retry": "after_refresh"
+    },
+    {
+      "code": "CURSOR_SCOPE_MISMATCH",
+      "message": "the cursor belongs to another scope",
+      "retry": "never"
+    },
+    {
+      "code": "SCHEMA_TOO_NEW",
+      "message": "the stored data was written by a newer Core",
+      "retry": "never"
+    },
+    {
+      "code": "NOT_SUPPORTED",
+      "message": "the operation or capability is not supported by this server",
+      "retry": "never"
+    },
+    {
+      "code": "VERSION_INCOMPATIBLE",
+      "message": "the client and server API versions are incompatible",
+      "retry": "never"
+    },
+    {
+      "code": "SERVER_DRAINING",
+      "message": "the server is shutting down",
+      "retry": "after_reconcile"
+    },
+    {
+      "code": "UNAVAILABLE",
+      "message": "the server could not be reached or a dependency is unavailable",
+      "retry": "after_reconcile"
+    },
+    {
+      "code": "DEADLINE_EXCEEDED",
+      "message": "the request deadline passed before an answer",
+      "retry": "after_reconcile"
+    },
+    {
+      "code": "CANCELLED",
+      "message": "the request was cancelled by the caller",
+      "retry": "after_reconcile"
+    },
+    {
+      "code": "INTERNAL",
+      "message": "an internal error occurred",
+      "retry": "after_reconcile"
+    }
+  ],
+  "events": {
+    "reliability": [
+      "durable",
+      "live"
+    ],
+    "streamItemKinds": [
+      "event",
+      "gap"
+    ],
+    "supportedSchema": 1
+  },
+  "hostApi": "1.0",
+  "limits": {
+    "maxEventDataBytes": 65536,
+    "maxMessageContentBytes": 1048576,
+    "maxPageBytes": 4194304,
+    "maxPageItems": 200,
+    "maxRequestBytes": 1048576
+  },
+  "methods": [
+    {
+      "name": "host.handshake",
+      "kind": "query",
+      "capability": "host.handshake.v1",
+      "request": "HandshakeRequest",
+      "response": "HandshakeResponse",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "workspace.describe",
+      "kind": "query",
+      "capability": "workspace.describe.v1",
+      "request": "DescribeWorkspaceRequest",
+      "response": "WorkspaceView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "session.create",
+      "kind": "command",
+      "capability": "sessions.write.v1",
+      "request": "CreateSessionRequest",
+      "response": "SessionView",
+      "idempotent": false,
+      "since": "1.0"
+    },
+    {
+      "name": "session.list",
+      "kind": "query",
+      "capability": "sessions.read.v1",
+      "request": "ListSessionsRequest",
+      "response": "SessionPage",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "session.get",
+      "kind": "query",
+      "capability": "sessions.read.v1",
+      "request": "GetSessionRequest",
+      "response": "SessionView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "session.messages",
+      "kind": "query",
+      "capability": "sessions.read.v1",
+      "request": "MessagesRequest",
+      "response": "MessagePage",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "session.updateUi",
+      "kind": "command",
+      "capability": "sessions.write.v1",
+      "request": "UpdateSessionUIRequest",
+      "response": "SessionView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "session.delete",
+      "kind": "command",
+      "capability": "sessions.delete.v1",
+      "request": "DeleteSessionRequest",
+      "response": "DeleteSessionResult",
+      "idempotent": false,
+      "since": "1.0"
+    },
+    {
+      "name": "execution.start",
+      "kind": "command",
+      "capability": "execution.start.v1",
+      "request": "StartExecutionRequest",
+      "response": "CommandReceipt",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "execution.cancel",
+      "kind": "command",
+      "capability": "execution.cancel.v1",
+      "request": "CancelExecutionRequest",
+      "response": "CancelExecutionResult",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "execution.get",
+      "kind": "query",
+      "capability": "execution.read.v1",
+      "request": "GetExecutionRequest",
+      "response": "RunView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "execution.receipt",
+      "kind": "query",
+      "capability": "execution.read.v1",
+      "request": "ReceiptRequest",
+      "response": "CommandReceipt",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "jobs.list",
+      "kind": "query",
+      "capability": "jobs.read.v1",
+      "request": "ListJobsRequest",
+      "response": "JobPage",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "jobs.get",
+      "kind": "query",
+      "capability": "jobs.read.v1",
+      "request": "JobRequest",
+      "response": "JobView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "jobs.output",
+      "kind": "query",
+      "capability": "jobs.read.v1",
+      "request": "JobRequest",
+      "response": "JobOutputView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "jobs.cancel",
+      "kind": "command",
+      "capability": "jobs.cancel.v1",
+      "request": "JobRequest",
+      "response": "JobView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "task.state.get",
+      "kind": "query",
+      "capability": "tasks.state.read.v1",
+      "request": "TaskStateRequest",
+      "response": "TaskStateView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "events.query",
+      "kind": "query",
+      "capability": "events.session.query.v1",
+      "request": "QueryEventsRequest",
+      "response": "EventPage",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "events.subscribe",
+      "kind": "stream",
+      "capability": "events.session.subscribe.v1",
+      "request": "SubscribeEventsRequest",
+      "response": "StreamItem",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "tools.capabilities",
+      "kind": "query",
+      "capability": "tools.capabilities.v1",
+      "request": "ToolCapabilitiesRequest",
+      "response": "ToolCapabilityList",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "files.read",
+      "kind": "query",
+      "capability": "files.read.v1",
+      "request": "ReadFileRequest",
+      "response": "FileView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "checks.get",
+      "kind": "query",
+      "capability": "checks.approval.read.v1",
+      "request": "CheckApprovalRequest",
+      "response": "CheckApprovalView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "checks.approve",
+      "kind": "command",
+      "capability": "checks.approval.write.v1",
+      "request": "ApproveChecksRequest",
+      "response": "CheckApprovalView",
+      "idempotent": false,
+      "since": "1.0"
+    },
+    {
+      "name": "plugins.list",
+      "kind": "query",
+      "capability": "plugins.catalog.v1",
+      "request": "PluginsRequest",
+      "response": "PluginCatalogView",
+      "idempotent": true,
+      "since": "1.0"
+    },
+    {
+      "name": "subagents.tree",
+      "kind": "query",
+      "capability": "agents.subagents.read.v1",
+      "request": "SubagentTreeRequest",
+      "response": "SubagentTree",
+      "idempotent": true,
+      "since": "1.0"
+    }
+  ],
+  "receiptDurability": [
+    "process"
+  ],
+  "transports": [
+    "embedded"
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "nodes": [
+    {
+      "sessionId": "string-3",
+      "parentSessionId": "string-3",
+      "kind": "string-3",
+      "agentId": "string-3",
+      "goal": "string-3",
+      "status": "created",
+      "final": "string-3",
+      "withdrawn": true,
+      "verification": "string-3",
+      "completion": "string-3",
+      "active": true,
+      "modelRef": "string-3",
+      "runId": "string-3",
+      "createdAt": "2026-12-01T00:00:00Z",
+      "updatedAt": "2026-12-01T00:00:00Z",
+      "children": [
+        {
+          "sessionId": "string-5",
+          "parentSessionId": "string-5",
+          "kind": "string-5",
+          "agentId": "string-5",
+          "goal": "string-5",
+          "status": "created",
+          "final": "string-5",
+          "withdrawn": true,
+          "verification": "string-5",
+          "completion": "string-5",
+          "active": true,
+          "modelRef": "string-5",
+          "runId": "string-5",
+          "createdAt": "2026-12-01T00:00:00Z",
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "children": [
+            {
+              "sessionId": "string-7",
+              "parentSessionId": "string-7",
+              "kind": "string-7",
+              "agentId": "string-7",
+              "goal": "string-7",
+              "status": "created",
+              "final": "string-7",
+              "withdrawn": true,
+              "verification": "string-7",
+              "completion": "string-7",
+              "active": true,
+              "modelRef": "string-7",
+              "runId": "string-7",
+              "createdAt": "2026-12-01T00:00:00Z",
+              "updatedAt": "2026-12-01T00:00:00Z",
+              "children": [
+                {
+                  "sessionId": "",
+                  "kind": "",
+                  "goal": "",
+                  "status": "",
+                  "active": false,
+                  "createdAt": "0001-01-01T00:00:00Z",
+                  "updatedAt": "0001-01-01T00:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

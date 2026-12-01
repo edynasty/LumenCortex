@@ -1,0 +1,8 @@
+{
+  "clientName": "string-1",
+  "clientVersion": "string-1",
+  "hostApi": "string-1",
+  "requiredCapabilities": [
+    "string-2"
+  ]
+}

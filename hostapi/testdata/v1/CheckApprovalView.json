@@ -1,0 +1,44 @@
+{
+  "setDigest": "string-1",
+  "approved": true,
+  "epoch": 2,
+  "checks": [
+    {
+      "id": "string-3",
+      "kind": "string-3",
+      "command": "string-3",
+      "required": true,
+      "source": "string-3",
+      "files": [
+        "string-4"
+      ],
+      "specDigest": "string-3",
+      "approved": true,
+      "change": "string-3"
+    }
+  ],
+  "removed": [
+    {
+      "kind": "string-3",
+      "checkId": "string-3",
+      "setDigest": "string-3",
+      "epoch": 4,
+      "approvedBy": "string-3",
+      "actor": "string-3",
+      "decisionRef": "string-3",
+      "state": "string-3",
+      "createdAt": "2026-12-01T00:00:00Z"
+    }
+  ],
+  "previous": {
+    "kind": "string-3",
+    "checkId": "string-3",
+    "setDigest": "string-3",
+    "epoch": 4,
+    "approvedBy": "string-3",
+    "actor": "string-3",
+    "decisionRef": "string-3",
+    "state": "string-3",
+    "createdAt": "2026-12-01T00:00:00Z"
+  }
+}

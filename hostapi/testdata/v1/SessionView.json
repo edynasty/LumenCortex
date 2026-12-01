@@ -1,0 +1,15 @@
+{
+  "sessionId": "string-1",
+  "status": "created",
+  "createdAt": "2026-12-01T00:00:00Z",
+  "updatedAt": "2026-12-01T00:00:00Z",
+  "goal": "string-1",
+  "modelRef": "string-1",
+  "agentId": "string-1",
+  "title": "string-1",
+  "pinned": true,
+  "archived": true,
+  "kind": "string-1",
+  "final": "string-2",
+  "errorKind": "string-1"
+}

@@ -1,0 +1,16 @@
+{
+  "sessionId": "string-1",
+  "revision": "string-1",
+  "pendingEdits": 2,
+  "state": {
+    "k": 1
+  },
+  "notifications": {
+    "k": 1
+  },
+  "obligations": [
+    "string-2"
+  ],
+  "readyForReview": true,
+  "evidenceError": true
+}

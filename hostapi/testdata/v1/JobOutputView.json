@@ -1,0 +1,18 @@
+{
+  "jobId": "string-1",
+  "state": "queued",
+  "stdout": {
+    "head": "string-2",
+    "tail": "string-2",
+    "total": 3,
+    "truncated": true,
+    "omitted": 3
+  },
+  "stderr": {
+    "head": "string-2",
+    "tail": "string-2",
+    "total": 3,
+    "truncated": true,
+    "omitted": 3
+  }
+}

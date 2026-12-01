@@ -1,0 +1,56 @@
+package hostapi
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
+const (
+	APIMajor = 1
+	APIMinor = 0
+)
+
+// APIVersion is "<major>.<minor>" of this package.
+var APIVersion = fmt.Sprintf("%d.%d", APIMajor, APIMinor)
+
+// SchemaID names the machine-readable schema generated from this package (schema/host-api-v1.json).
+const SchemaID = "lc.hostapi.v1"
+
+// Transport kinds a handshake reports. Only TransportEmbedded exists in v1.
+const (
+	TransportEmbedded = "embedded"
+	TransportDaemon   = "daemon"
+)
+
+// Limits every v1 server enforces and every v1 client may rely on. They bound one request, one
+// response and one stream item; larger content is paged or omitted with its size, never sent whole.
+const (
+	// MaxRequestBytes bounds one encoded request.
+	MaxRequestBytes = 1 << 20
+	// MaxMessageContentBytes bounds the content of one transcript message in a message page; a larger
+	// message is returned with ContentOmitted and its size.
+	MaxMessageContentBytes = 1 << 20
+	// MaxPageBytes bounds the encoded messages of one message page; the page ends early with HasMore.
+	MaxPageBytes = 4 << 20
+	// MaxPageItems bounds the items of any page.
+	MaxPageItems = 200
+	// MaxEventDataBytes bounds the data of one event envelope; larger data is omitted with its size.
+	MaxEventDataBytes = 64 << 10
+)
+
+// ParseVersion reads "<major>.<minor>".
+func ParseVersion(v string) (major, minor int, err error) {
+	a, b, ok := strings.Cut(strings.TrimSpace(v), ".")
+	if !ok {
+		return 0, 0, fmt.Errorf("version %q is not <major>.<minor>", v)
+	}
+	if major, err = strconv.Atoi(a); err != nil || major < 0 {
+		return 0, 0, fmt.Errorf("version %q has an invalid major", v)
+	}
+	if minor, err = strconv.Atoi(b); err != nil || minor < 0 {
+		return 0, 0, fmt.Errorf("version %q has an invalid minor", v)
+	}
+	return major, minor, nil
+}
