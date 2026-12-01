@@ -295,6 +295,28 @@ describe("the keymap's commands", () => {
     expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
   });
 
+  // Host baseline fixture TAB-01 (docs/desktop-2.0/host-integration/BASELINE.md): a tab is a view.
+  // Closing the tab of a running conversation, closing the others, and switching mode call nothing in
+  // Core - no Stop, no delete, no LSP/MCP/kernel/terminal teardown - so the run keeps going and the
+  // conversation reopens where it was. Stopping is the conversation's own Stop (CancelSubtree).
+  it("closing and switching tabs sends nothing to Core", () => {
+    workbench.load("commands-close-lifecycle");
+    openTabs("a", "b", "c");
+    const { result } = setup("", workbench.getState());
+    // Spied after mount: mounting sets the native menu's language (a Desktop call, not Core's).
+    const calls = Object.keys(bridge).map((name) => vi.spyOn(bridge, name as keyof typeof bridge));
+    try {
+      expect(result.current.run("workbench.tab.close")).toBe(true);
+      act(() => workbench.dispatch({ type: "closeOthers", tabId: tabIdOf("a") }));
+      act(() => workbench.dispatch({ type: "setMode", mode: "ide" }));
+      act(() => workbench.dispatch({ type: "setMode", mode: "agents" }));
+      expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
+      for (const call of calls) expect(call).not.toHaveBeenCalled();
+    } finally {
+      for (const call of calls) call.mockRestore();
+    }
+  });
+
   it("reopen restores the closed tab, and reports false when nothing comes back", () => {
     workbench.load("commands-reopen");
     openTabs("a");

@@ -64,6 +64,7 @@
 | [research/](research/DEVIN_AX_MEASUREMENTS.md) | Devin 本机的辅助功能读数（只读测量）与所用工具 |
 | [verification/UI_PROBE.md](verification/UI_PROBE.md)、[verification/runs/](verification/runs/README.md) | 打包应用验收的方法、能证明什么、不能证明什么；保留在仓库里的运行报告 |
 | [harness-integration/](harness-integration/) | 旧 Harness 集成分支的独立审计与整合计划 |
+| [host-integration/](host-integration/BASELINE.md) | Stable Host Contract 迁移前的 Desktop 兼容基线、可执行行为 fixtures、Wails 绑定面基线与前端调用映射、Adapter 迁移清单（2026-12-01） |
 | 下文 §1–§8 及同目录的 13 份 `DEVIN_*` / `LC_DESKTOP_*` 文档 | 2026-11-24 的调研、审计与**基线规格**。模块设计以它为起点；二者不一致时，以模块的 `DESIGN.md`（更晚、且经过实现校验）为准，并在其中写明差异 |
 
 ### 0.4 提交与治理
