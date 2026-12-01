@@ -315,7 +315,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     ResetEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
     InterruptEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
     CloseEvalKernel: async () => { throw new Error("Visual fixture has no eval runtime"); },
-    WriteLeases: async () => [],
+    // FIXTURE DATA in Core's shape (internal/editing.Lease): the running thread holds the internal/ directory.
+    WriteLeases: async () => [{ root: workspace, target: `${workspace}/internal`, holder: "session-running", prefix: true, acquiredAt: at(5), expires: new Date(Date.now() + 4 * 60_000).toISOString() }],
     AcquireWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
     ReleaseWriteLease: async () => { throw new Error("Visual fixture has no editing runtime"); },
     GetFileRevision: async () => "",

@@ -451,3 +451,21 @@ button.inspector-subject-title + .icon-btn { margin-left: auto; }
 .ctx-skeleton span:nth-child(2) { width: 80%; }
 .ctx-skeleton span:nth-child(3) { width: 60%; }
 .ctx-foot { font-size: var(--text-2xs); }
+
+/* —— Files: Core's write leases and refused writes, read-only (DT-02c) —— */
+.file-row-badges { flex: none; display: inline-flex; align-items: center; gap: 2px; padding-right: 4px; }
+.file-badge { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: var(--r-sm); }
+.file-badge.is-lease { color: var(--accent-fg); background: var(--surface-sunken); }
+.file-badge.is-lease.is-expired { color: var(--fg-4); }
+.file-badge.is-conflict { color: var(--warn); background: var(--warn-soft); }
+.files-leases { margin: 0 0 6px; padding: 6px 8px; border-radius: var(--r-sm); background: var(--surface-sunken); }
+.files-leases h5 { margin: 0 0 4px; font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--fg-2); }
+.files-leases ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.files-leases li { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; align-items: center; gap: 6px; font-size: var(--text-2xs); color: var(--fg-2); }
+.files-leases li > svg { color: var(--accent-fg); }
+.files-leases li.is-expired { color: var(--fg-4); }
+.files-leases li.is-expired > svg { color: var(--fg-4); }
+.files-lease-target, .files-lease-holder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-lease-holder { font-family: var(--font-mono); color: var(--fg-3); max-width: 120px; }
+.files-lease-ttl { font-variant-numeric: tabular-nums; }
+.files-leases .tp-pane-muted { margin: 4px 0 0; font-size: var(--text-2xs); }

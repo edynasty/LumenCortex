@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
@@ -8,9 +8,18 @@ import { FilesPanel } from "./FilesPanel";
 const mocks = vi.hoisted(() => ({
   listDir: vi.fn(),
   revealInFinder: vi.fn(),
+  writeLeases: vi.fn(),
+  releaseWriteLease: vi.fn(),
 }));
+const events = vi.hoisted(() => ({ listeners: new Set<(event: unknown) => void>() }));
 
-vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
+vi.mock("../../lib/bridge", () => ({
+  bridge: mocks,
+  onRuntimeEvent: (listener: (event: unknown) => void) => {
+    events.listeners.add(listener);
+    return () => events.listeners.delete(listener);
+  },
+}));
 
 const labels = copy.en;
 
@@ -58,6 +67,8 @@ describe("FilesPanel", () => {
       return root;
     });
     mocks.revealInFinder.mockResolvedValue(undefined);
+    mocks.writeLeases.mockResolvedValue([]);
+    events.listeners.clear();
   });
 
   it("shows Core's order, including dotfiles, and expands a directory one level at a time", async () => {
@@ -134,5 +145,35 @@ describe("FilesPanel", () => {
     render(<FilesPanel workspace="" workspaceOpen={false} labels={labels} />);
     expect(screen.getByText(labels.filesNoWorkspace)).toBeInTheDocument();
     expect(mocks.listDir).not.toHaveBeenCalled();
+  });
+
+  it("marks a file under a directory lease and a refused write, read-only", async () => {
+    const expires = new Date(Date.now() + 5 * 60_000).toISOString();
+    mocks.writeLeases.mockResolvedValue([
+      { root: "/Users/demo/project", target: "/Users/demo/project/src", holder: "s-42", prefix: true, acquiredAt: "", expires },
+      { root: "/elsewhere", target: "/elsewhere/x.go", holder: "s-7", prefix: false, acquiredAt: "", expires },
+    ]);
+    const user = userEvent.setup();
+    const { container } = render(panel());
+    const list = await screen.findByRole("region", { name: labels.filesLeasesTitle });
+    // Both leases are listed; the other workspace's keeps its absolute target.
+    expect(within(list).getByText("src/")).toBeInTheDocument();
+    expect(within(list).getByText("/elsewhere/x.go")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "src" }));
+    await screen.findByText("App.tsx");
+    const appRow = screen.getByText("App.tsx").closest(".file-row") as HTMLElement;
+    expect(within(appRow).getByRole("img", { name: /held by s-42 · 5m left/ })).toBeInTheDocument();
+    const readmeRow = screen.getByText("README.md").closest(".file-row") as HTMLElement;
+    expect(within(readmeRow).queryByRole("img")).toBeNull();
+
+    await act(async () => events.listeners.forEach((listener) => listener({ type: "edit.conflict", sessionId: "s-1", data: { path: "README.md", code: "lease_held", holder: "s-42" } })));
+    expect(within(readmeRow).getByRole("img", { name: /lease_held/ })).toBeInTheDocument();
+    expect(mocks.writeLeases).toHaveBeenCalledTimes(2);
+    await act(async () => events.listeners.forEach((listener) => listener({ type: "edit.committed", sessionId: "s-1", data: { path: "README.md", newRev: "r2" } })));
+    expect(within(readmeRow).queryByRole("img")).toBeNull();
+
+    // Nothing on the page writes a lease.
+    expect(container.querySelector("button[aria-label*='Release' i]")).toBeNull();
+    expect(mocks.releaseWriteLease).not.toHaveBeenCalled();
   });
 });
