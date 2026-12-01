@@ -11,8 +11,8 @@ import { pluginIcon, railPlugins } from "../../lib/plugins";
 import { useHiddenPluginIds } from "../../lib/rail-plugins";
 import type { PluginInfo } from "../../types";
 import { Icon } from "../primitives/Icon";
-import type { IconName } from "../primitives/icons";
 import { Tooltip } from "../primitives/Tooltip";
+import { AGENTS_PAGES } from "../../workbench/contributions/views";
 import { keysFor } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
 
@@ -33,12 +33,14 @@ type Props = {
 
 export function Rail({ page, settingsOpen, attention, worktrees, plugins, labels, onNavigate, onOpenSettings, onOpenImport }: Props) {
   const pinned = railPlugins(plugins, useHiddenPluginIds(), labels);
-  const items: { page: WorkspacePage; icon: IconName; label: string; count?: number; dot?: boolean }[] = [
-    { page: "threads", icon: "discussion", label: labels.threadsPage, count: attention },
-    { page: "sessions", icon: "sessions", label: labels.allSessions },
-    { page: "context", icon: "context", label: labels.contextPage },
-    { page: "scm", icon: "worktree", label: labels.sourceControl, dot: worktrees > 0 },
-  ];
+  // The pages are the workbench's view contributions; the badges are this rail's live state.
+  const items = AGENTS_PAGES.map((entry) => ({
+    page: entry.id,
+    icon: entry.icon,
+    label: entry.title(labels),
+    count: entry.id === "threads" ? attention : undefined,
+    dot: entry.id === "scm" && worktrees > 0,
+  }));
   const settingsChord = keysFor("app.settings")[0];
   return (
     <nav className="rail" data-region="rail" aria-label={labels.mainNav}>

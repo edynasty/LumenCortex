@@ -1,9 +1,11 @@
 import type { SettingsPane } from "../components/settings/SettingsSheet";
 import type { SessionsFolder, SessionsLayout } from "../components/sessions/sessions-model";
+import type { AgentsPage } from "../workbench/contributions/views";
 
 // Top-level pages of the global rail: work, not configuration (module-1-shell DESIGN §7.6). Settings is a
 // tab while a project is open (the sheet remains on the welcome screen); the route only names the pane.
-export type WorkspacePage = "threads" | "sessions" | "scm" | "context";
+// The pages themselves are the workbench's view contributions (workbench/contributions/views.ts).
+export type WorkspacePage = AgentsPage;
 
 /**
  * A session tab's views (module-2-agents DESIGN §14.1, §15, LC-D17): what was said, what changed, what

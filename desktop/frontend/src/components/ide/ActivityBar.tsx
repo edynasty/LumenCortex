@@ -5,10 +5,10 @@
  * view folds the side bar, as in VS Code.
  */
 import { Icon } from "../primitives/Icon";
-import type { IconName } from "../primitives/icons";
 import { Tooltip } from "../primitives/Tooltip";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { keysFor, type CommandId } from "../../workbench/commands/default-keybindings";
+import { keysFor } from "../../workbench/commands/default-keybindings";
+import { IDE_VIEWS } from "../../workbench/contributions/views";
 import { chordLabel } from "../../workbench/commands/keymap";
 import type { IdeView } from "../../workbench/store/types";
 
@@ -23,42 +23,27 @@ type Props = {
   onOpenSettings: () => void;
 };
 
-const VIEW_COMMAND: Record<IdeView, CommandId> = {
-  explorer: "ide.view.explorer",
-  search: "ide.view.search",
-  scm: "ide.view.scm",
-  debug: "ide.view.debug",
-};
-
-export function ideViewLabel(view: IdeView, labels: AppCopy): string {
-  return view === "explorer" ? labels.ideExplorer : view === "search" ? labels.ideSearch : view === "scm" ? labels.sourceControl : labels.ideDebug;
-}
-
 export function ActivityBar({ view, sideBarOpen, changes, labels, onSelect, onOpenSettings }: Props) {
-  const items: { view: IdeView; icon: IconName; count?: number }[] = [
-    { view: "explorer", icon: "explorer" },
-    { view: "search", icon: "search" },
-    { view: "scm", icon: "worktree", count: changes },
-    { view: "debug", icon: "debug" },
-  ];
+  // The views are the workbench's view contributions; the count is this bar's live state.
+  const items = IDE_VIEWS.map((entry) => ({ ...entry, count: entry.id === "scm" ? changes : undefined }));
   const settingsChord = keysFor("app.settings")[0];
   return (
     <nav className="rail" data-region="rail" aria-label={labels.ideViews}>
       <div className="rail-top">
         <div className="rail-items">
           {items.map((item) => {
-            const label = ideViewLabel(item.view, labels);
-            const chord = keysFor(VIEW_COMMAND[item.view])[0];
-            const current = view === item.view && sideBarOpen;
+            const label = item.title(labels);
+            const chord = keysFor(item.command)[0];
+            const current = view === item.id && sideBarOpen;
             return (
-              <Tooltip key={item.view} side="right" decorative label={chord ? `${label} ${chordLabel(chord)}` : label}>
+              <Tooltip key={item.id} side="right" decorative label={chord ? `${label} ${chordLabel(chord)}` : label}>
                 <button
                   type="button"
                   className={`rail-btn ${current ? "is-active" : ""}`}
                   aria-current={current ? "page" : undefined}
                   aria-label={item.count ? `${label} (${item.count})` : label}
-                  data-ide-view={item.view}
-                  onClick={() => onSelect(item.view)}
+                  data-ide-view={item.id}
+                  onClick={() => onSelect(item.id)}
                 >
                   <Icon name={item.icon} size={18} />
                   {item.count ? <span className="rail-badge is-count" aria-hidden>{item.count > 9 ? "9+" : item.count}</span> : null}

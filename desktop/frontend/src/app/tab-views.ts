@@ -1,13 +1,13 @@
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
-import type { IconName } from "../components/primitives/icons";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { sessionRuntime } from "../lib/session-runtime";
 import { sessionUI } from "../lib/session-ui";
 import type { Session } from "../types";
+import { agentsPageFor, type ViewLabels } from "../workbench/contributions/views";
 import type { TabView } from "../workbench/tabs/TabStrip";
 import type { ChatState, Tab } from "../workbench/store/types";
 
-export type TabViewLabels = Pick<AppCopy, "newTask" | "tabUnavailable" | "allSessions" | "sourceControl" | "contextPage" | "settings" | "draftUnsaved">;
+export type TabViewLabels = Pick<AppCopy, "newTask" | "tabUnavailable" | "settings" | "draftUnsaved"> & ViewLabels;
 
 type Input = {
   tabs: Tab[];
@@ -19,12 +19,6 @@ type Input = {
   /** Settings holds an unsaved edit for this project (module-1-shell DESIGN §7.5). */
   settingsUnsaved?: boolean;
   labels: TabViewLabels;
-};
-
-const PAGES: Record<string, { title: (labels: TabViewLabels) => string; icon: IconName }> = {
-  sessions: { title: (labels) => labels.allSessions, icon: "sessions" },
-  scm: { title: (labels) => labels.sourceControl, icon: "worktree" },
-  context: { title: (labels) => labels.contextPage, icon: "context" },
 };
 
 /** What each open tab shows in the strip: the thread's title and state, or the page's name. */
@@ -40,7 +34,8 @@ export function tabViews({ tabs, groups, sessions, selectedSessionId, running, w
       return { ...base, title: labels.settings, icon: "settings", closable: true, ...unsaved };
     }
     if (tab.ref.kind === "page") {
-      const page = PAGES[tab.ref.key];
+      // The threads page is the thread tabs themselves; no page tab shows it.
+      const page = tab.ref.key === "threads" ? undefined : agentsPageFor(tab.ref.key);
       return { ...base, title: page ? page.title(labels) : labels.tabUnavailable, icon: page?.icon ?? "discussion", closable: true };
     }
     const sessionId = tab.ref.key;

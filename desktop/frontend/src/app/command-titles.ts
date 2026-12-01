@@ -1,5 +1,6 @@
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { CommandId } from "../workbench/commands/default-keybindings";
+import { ideViewForCommand } from "../workbench/contributions/views";
 
 export type CommandCategory = "tabs" | "navigation" | "view" | "debug" | "app";
 
@@ -44,10 +45,11 @@ export function commandTitle(id: CommandId, labels: AppCopy): string {
     case "workbench.mode.agents": return labels.modeAgentsView;
     case "workbench.mode.ide": return labels.modeIdeView;
     case "ide.quickOpen": return labels.ideQuickOpen;
-    case "ide.view.explorer": return labels.ideExplorer;
-    case "ide.view.search": return labels.ideSearch;
-    case "ide.view.scm": return labels.sourceControl;
-    case "ide.view.debug": return labels.ideDebug;
+    case "ide.view.explorer":
+    case "ide.view.search":
+    case "ide.view.scm":
+    case "ide.view.debug":
+      return ideViewForCommand(id)!.title(labels);
     case "debug.start": return labels.cmdDebugStart;
     case "debug.stop": return labels.rdStop;
     case "debug.stepOver": return labels.rdStepOver;

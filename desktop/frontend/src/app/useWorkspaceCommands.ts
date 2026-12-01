@@ -29,6 +29,7 @@ import type { IdeController } from "./hooks/useIdeController";
 import type { PanelDock } from "./hooks/usePanelDock";
 import { keysFor, type CommandId } from "../workbench/commands/default-keybindings";
 import { chordLabel } from "../workbench/commands/keymap";
+import { agentsPage, IDE_VIEWS } from "../workbench/contributions/views";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
 import type { SessionsFolder } from "../components/sessions/sessions-model";
@@ -197,6 +198,10 @@ export function useWorkspaceCommands(input: Input) {
   const canReopenTab = inIde ? ideState.closed.length > 0 : input.workbenchState.agents.closed.length > 0;
   const ideEntry = (title: (labels: AppCopy) => string) => (each: AppCopy) => `${each.modeIde}: ${title(each)}`;
   const paneEntry = (pane: (labels: AppCopy) => string) => (each: AppCopy) => each.settingsPaneEntry.replace("{pane}", pane(each));
+  const pageAction = (page: WorkspacePage) => {
+    const entry = agentsPage(page);
+    return action(`page-${page}`, entry.icon, entry.title, () => navigate(page));
+  };
   const shell = input.shell.current;
   const paletteActions: PaletteAction[] = [
     ...(workspace ? [action("new", "newThread", (l) => l.newTask, () => execute("session.new"), hint("session.new"))] : []),
@@ -206,18 +211,15 @@ export function useWorkspaceCommands(input: Input) {
         ? action("mode-agents", "modeAgents", (l) => l.modeAgentsView, () => execute("workbench.mode.agents"), hint("workbench.mode.agents"))
         : action("mode-ide", "modeIde", (l) => l.modeIdeView, () => execute("workbench.mode.ide"), hint("workbench.mode.ide")),
       action("quick-open", "file", (l) => l.ideQuickOpen, () => execute("ide.quickOpen"), hint("ide.quickOpen")),
-      action("page-threads", "discussion", (l) => l.threadsPage, () => navigate("threads")),
-      action("page-sessions", "sessions", (l) => l.allSessions, () => navigate("sessions")),
-      action("page-sessions-attention", "inbox", (l) => `${l.allSessions}: ${l.attentionThreads}`, () => openSessionsFolder("attention")),
-      action("page-context", "context", (l) => l.contextPage, () => navigate("context")),
-      action("page-scm", "worktree", (l) => l.sourceControl, () => navigate("scm")),
+      pageAction("threads"),
+      pageAction("sessions"),
+      action("page-sessions-attention", "inbox", (l) => `${agentsPage("sessions").title(l)}: ${l.attentionThreads}`, () => openSessionsFolder("attention")),
+      pageAction("context"),
+      pageAction("scm"),
       // The agent catalog and the plugins are Settings panes (module-1-shell DESIGN §7.6).
       action("settings-agents", "agents", paneEntry((l) => l.settingsAgents), () => openSettings("agents")),
       action("settings-plugins", "plugin", paneEntry((l) => l.settingsPlugins), () => openSettings("plugins")),
-      action("ide-explorer", "explorer", ideEntry((l) => l.ideExplorer), () => execute("ide.view.explorer"), hint("ide.view.explorer")),
-      action("ide-search", "search", ideEntry((l) => l.ideSearch), () => execute("ide.view.search"), hint("ide.view.search")),
-      action("ide-scm", "worktree", ideEntry((l) => l.sourceControl), () => execute("ide.view.scm"), hint("ide.view.scm")),
-      action("ide-debug", "debug", ideEntry((l) => l.ideDebug), () => execute("ide.view.debug"), hint("ide.view.debug")),
+      ...IDE_VIEWS.map((view) => action(`ide-${view.id}`, view.icon, ideEntry(view.title), () => execute(view.command), hint(view.command))),
     ] : []),
     ...(workspace && canCloseTab
       ? [action("close-tab", "close", (l) => l.tabClose, () => execute("workbench.tab.close"), hint("workbench.tab.close"))]
