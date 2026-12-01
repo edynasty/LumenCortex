@@ -5,7 +5,7 @@
 
 ## 0. 进度
 
-状态位的含义见 §0.2。**任何一位不是 PASS 的模块都不算完成。** 阶段、下一步与 Owner 决定见 [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md)；逐条验收状态见 [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md)。
+状态位的含义见 §0.2。**任何一位不是 PASS 的模块都不算完成。** **当前总路线（2026-12-01 起）见 [DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md)（DT-00–DT-08）**；P1–P6 阶段记录见 [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md)；逐条验收状态见 [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md)。
 
 | 模块 | 设计 | 实现 | 自动化测试 | 打包应用验收 | 文档 | 独立审核 | 文档 |
 |---|---|---|---|---|---|---|---|
@@ -65,6 +65,9 @@
 | [verification/UI_PROBE.md](verification/UI_PROBE.md)、[verification/runs/](verification/runs/README.md) | 打包应用验收的方法、能证明什么、不能证明什么；保留在仓库里的运行报告 |
 | [harness-integration/](harness-integration/) | 旧 Harness 集成分支的独立审计与整合计划 |
 | [host-integration/](host-integration/BASELINE.md) | Stable Host Contract 迁移前的 Desktop 兼容基线、可执行行为 fixtures、Wails 绑定面基线与前端调用映射、Adapter 迁移清单（2026-12-01） |
+| [DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md) | DT-00–DT-08 总路线：基线、已完成能力、全部剩余事项、架构、切片、门禁、风险、Owner 最小决策 |
+| [WORKBENCH_EXTENSION_DESIGN.md](WORKBENCH_EXTENSION_DESIGN.md)、[COGNITIVE_WORKSPACE_DESIGN.md](COGNITIVE_WORKSPACE_DESIGN.md)、[IDE_COMPONENT_REUSE_PLAN.md](IDE_COMPONENT_REUSE_PLAN.md) | DT-01 / DT-02 / DT-03 的详细设计 |
+| [CORE_REQUIREMENTS_REGISTER.md](CORE_REQUIREMENTS_REGISTER.md)、[DESKTOP_DECISION_REGISTER.md](DESKTOP_DECISION_REGISTER.md)、[host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md) | Core 需求总表、决策索引与 Owner 最小决策、Host 迁移切片 |
 | 下文 §1–§8 及同目录的 13 份 `DEVIN_*` / `LC_DESKTOP_*` 文档 | 2026-11-24 的调研、审计与**基线规格**。模块设计以它为起点；二者不一致时，以模块的 `DESIGN.md`（更晚、且经过实现校验）为准，并在其中写明差异 |
 
 ### 0.4 提交与治理

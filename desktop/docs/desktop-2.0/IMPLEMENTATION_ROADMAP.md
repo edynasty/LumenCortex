@@ -1,6 +1,8 @@
 # Desktop 2.0 实施路线
 
-> 本文是**当前**路线：Owner 的六个阶段、每个阶段的范围与出口、现在的位置、下一步、阻塞与需要 Owner 决定的事。
+> **2026-12-01 起被 [DESKTOP_EXECUTION_ROADMAP.md](DESKTOP_EXECUTION_ROADMAP.md)（DT-00–DT-08）接替为当前路线；本文保留为 P1–P6 的阶段记录。**
+>
+> 本文原为当前路线：Owner 的六个阶段、每个阶段的范围与出口、现在的位置、下一步、阻塞与需要 Owner 决定的事。
 > 文件级的拆分与依赖仍以 2026-11-24 的基线计划 [LC_DESKTOP_IMPLEMENTATION_PLAN.md](LC_DESKTOP_IMPLEMENTATION_PLAN.md) 为参考；**注意两份文档的 P 编号不同**（对照见 §4）。[DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) 中的"阶段"一律指本文的编号。
 > 每个模块内部按"设计 → 原型 → 实现 → 验证 → 修订 → 文档 → 提交"闭环；阶段之间不等待全部设计完成。
 

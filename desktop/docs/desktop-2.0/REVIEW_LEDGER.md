@@ -504,3 +504,11 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 | HB-08 | P3 | HB-01 的回归测试在程序运行中分离，8 次失败 2 次；同时 `ProgramDebugControlWait` 按请求而不是按 Core 实际的清理方式报告停止原因，Core 杀掉适配器时仍报"已分离"。之后发现停在断点时分离也会失败：分离后的程序收到 SIGHUP 而结束。程序调试面板目前未挂载，界面没有用户可见影响 | 实现负责人（发现者） | `9438a02`：原因取自 Core 的清理方式（`stopReason`）。`8e90ada`：停在断点时分离，被调试程序忽略 SIGHUP（红 3 / 3、绿 10 / 10 与并行负载下 20 / 20）。SIGHUP 的来源未核实，记为 Core / 适配器依赖（工作区 `TODO.md` `DEBUG-DETACH-001`）。证据见 [harness-integration/INTEGRATION.md](harness-integration/INTEGRATION.md) §4"HB-08"、§5 | **VERIFIED**（2026-11-28，I3-E1 同一审核者）：两条停止路径都把调用方的选择原样传给 Core；`stopReason` 与 Core `debugger/control.go` 的清理值一致；绿 5 / 5（未跳过），把 `DebugDisconnect` 临时改为 `true` 后红 3 / 3。去掉 SIGHUP 忽略后 6 / 10 失败且都报 `detached`：只掩盖 Core / 适配器行为，不掩盖 Desktop 缺陷 |
 | HB08-IR-O01 | P2（Core 依赖） | 被调试程序不忽略 SIGHUP 时，报告"已分离"的停止之后程序常常随之结束；`bridge.ts` 注释"the program left running"说得过满 | 实现负责人 | 注释改为"Core 只请求适配器不结束程序，lldb-dap 下程序仍可能结束（DEBUG-DETACH-001）"；行为修复属 Core / 适配器 `DEBUG-DETACH-001` | 注释已改；行为 DEFERRED 至 Core |
 | HB08-IR-O02 | P3（Core 依赖） | 会话已关闭时按停止，Core 返回清理值 `kill`（`control.go` 232–236），界面会写"已杀死"，实际什么都没杀 | — | 需要 Core 给出区分的清理值；程序调试面板重新安置（模块 4）时，已关闭的会话不再提供停止按钮 | DEFERRED（Core）；面板侧随模块 4 处理 |
+
+## DT 路线（2026-12-01）
+
+只读的路线设计调查中发现；本轮不改生产代码，修复随 DT-01b 进行，发现者负责。
+
+| ID | 严重度 | 问题 | 负责人 | 修复 | 状态 |
+|---|---|---|---|---|---|
+| DT01-F01 | P3 | `frontend/src/lib/native-menu.test.ts:10` 用手抄的 11 项菜单命令清单（不含 `reset-layout`）断言映射与"原生键位双向一致"；`menu.go` 与 `lib/native-menu.ts` 实际有 12 项。菜单新增或遗漏一项时该测试不会发现 | 设计负责人（发现者） | DT-01b：Go 与 TS 共读一份 `native-menu.json`，测试由该文件推导（[WORKBENCH_EXTENSION_DESIGN.md](WORKBENCH_EXTENSION_DESIGN.md) §7） | **DEFERRED**（本轮授权只限文档；不阻塞任何里程碑） |
