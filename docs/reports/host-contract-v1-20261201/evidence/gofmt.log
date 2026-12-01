@@ -1,0 +1,2 @@
+$ bash -c files=$(gofmt -l host hostapi hostclient runtime/engine.go runtime/supervisor.go internal/toolset/path.go); echo "${files:-<none>}"; [[ -z "$files" ]]
+<none>

@@ -1,0 +1,62 @@
+{
+  "schema": "lc.host-platform.design-frontier.v1",
+  "status": "HP_P1_IMPLEMENTED_SELF_VERIFIED",
+  "date": "2026-12-01",
+  "baseline": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "candidate": {
+    "branch": "feat/core-host-contract-v1",
+    "code_commit": "6a826de1c11eda2f292ee59e2ae3a47f0b4358c5",
+    "note": "Gates in evidence/gates.json were run on code_commit; later commits on the branch change documentation and evidence only."
+  },
+  "state_definitions": {
+    "FROZEN": "Decided and approved; its phase is not yet reachable (an earlier phase is unfinished) or not authorized.",
+    "READY": "Decided, every dependency is frozen or implemented, and its phase is next; implementation needs the Owner's phase authorization.",
+    "IMPLEMENTED": "Code or governance in the candidate, self-verified by the implementer at code_commit. Not independent acceptance.",
+    "VERIFIED": "Independently reviewed and accepted. Only an independent reviewer moves an item here.",
+    "BLOCKED": "Cannot proceed: a dependency failed or an Owner decision is missing."
+  },
+  "authorization": "HP-P0 and HP-P1 only (Owner 2026-12-01). HP-P2..HP-P5 are not authorized.",
+  "phases": [
+    {"id": "HP-P0", "name": "Owner batch / contract freeze", "depends_on": [], "state": "IMPLEMENTED"},
+    {"id": "HP-P1", "name": "Facade / Embedded / fixtures", "depends_on": ["HP-P0"], "state": "IMPLEMENTED", "target": "HOST_CONTRACT_V1_READY_FOR_INDEPENDENT_REVIEW"},
+    {"id": "HP-P2", "name": "Daemon / local auth / durable admission", "depends_on": ["HP-P1"], "state": "READY", "note": "Needs HP-P1 independent review and Owner authorization."},
+    {"id": "HP-P3", "name": "Replay / reconciliation / multi-workspace", "depends_on": ["HP-P2"], "state": "FROZEN"},
+    {"id": "HP-P4", "name": "PTY / LSP / DAP / plugins", "depends_on": ["HP-P3"], "state": "FROZEN"},
+    {"id": "HP-P5", "name": "Desktop cutover / retire product embedded path", "depends_on": ["HP-P4"], "state": "FROZEN"}
+  ],
+  "nodes": [
+    {"id": "HP-01", "depends_on": [], "state": "IMPLEMENTED", "phase": "HP-P0"},
+    {"id": "HP-02", "depends_on": [], "state": "READY", "phase": "HP-P2"},
+    {"id": "HP-03", "depends_on": [], "state": "FROZEN", "phase": "HP-P4"},
+    {"id": "HP-04", "depends_on": [], "state": "IMPLEMENTED", "phase": "HP-P0"},
+    {"id": "HP-05", "depends_on": ["HP-01", "HP-04"], "state": "IMPLEMENTED", "phase": "HP-P1"},
+    {"id": "HP-06", "depends_on": ["HP-04"], "state": "IMPLEMENTED", "phase": "HP-P1"},
+    {"id": "HP-07", "depends_on": ["HP-02", "HP-05"], "state": "READY", "phase": "HP-P2"},
+    {"id": "HP-08", "depends_on": ["HP-04", "HP-05"], "state": "IMPLEMENTED", "phase": "HP-P1"},
+    {"id": "HP-09", "depends_on": ["HP-05", "HP-08"], "state": "IMPLEMENTED", "phase": "HP-P1"},
+    {"id": "HP-10", "depends_on": ["HP-05"], "state": "IMPLEMENTED", "phase": "HP-P1"},
+    {"id": "HP-11", "depends_on": ["HP-10"], "state": "IMPLEMENTED", "phase": "HP-P1", "remaining": "HP-P3: budgeted periodic re-verification of active subscriptions"},
+    {"id": "HP-12", "depends_on": ["HP-02", "HP-05"], "state": "IMPLEMENTED", "phase": "HP-P1", "remaining": "HP-P2: durable admission receipts"},
+    {"id": "HP-13", "depends_on": ["HP-02", "HP-03"], "state": "READY", "phase": "HP-P2"},
+    {"id": "HP-14", "depends_on": ["HP-02", "HP-13"], "state": "FROZEN", "phase": "HP-P3"},
+    {"id": "HP-15", "depends_on": ["HP-03", "HP-14"], "state": "FROZEN", "phase": "HP-P3"},
+    {"id": "HP-16", "depends_on": ["HP-02", "HP-07", "HP-13"], "state": "FROZEN", "phase": "HP-P4"},
+    {"id": "HP-17", "depends_on": ["HP-13", "HP-14"], "state": "FROZEN", "phase": "HP-P4"},
+    {"id": "HP-18", "depends_on": ["HP-02", "HP-12"], "state": "FROZEN", "phase": "HP-P3"},
+    {"id": "HP-19", "depends_on": ["HP-02", "HP-12", "HP-18"], "state": "READY", "phase": "HP-P2"},
+    {"id": "HP-20", "depends_on": ["HP-13"], "state": "READY", "phase": "HP-P2"},
+    {"id": "HP-21", "depends_on": ["HP-03", "HP-05", "HP-15"], "state": "FROZEN", "phase": "HP-P4"},
+    {"id": "HP-22", "depends_on": ["HP-04", "HP-05", "HP-07", "HP-11", "HP-12", "HP-13", "HP-18", "HP-19", "HP-21"], "state": "IMPLEMENTED", "phase": "HP-P1", "remaining": "P1 subset only (HP-G01..G07, HP-G22/G23 baseline); later gates per phase; one final full acceptance at HP-P5"},
+    {"id": "HP-23", "depends_on": ["HP-01"], "state": "IMPLEMENTED", "phase": "HP-P1"},
+    {"id": "HP-24", "depends_on": ["HP-05", "HP-07", "HP-22", "HP-23"], "state": "FROZEN", "phase": "HP-P5"}
+  ],
+  "verified": [],
+  "blocked": [],
+  "gates": {
+    "implemented_self_verified": ["HP-G01", "HP-G02", "HP-G03", "HP-G04", "HP-G05", "HP-G06", "HP-G07", "HP-G22 (message-page baseline)", "HP-G23 (process-scoped baseline)"],
+    "not_started": ["HP-G08..HP-G21", "HP-G24", "HP-G22 PTY offsets/controller generation", "HP-G23 durable receipts across crash"]
+  },
+  "independent_tracks": ["TB2 on accepted RC3 baseline", "Desktop UI development against the frozen hostapi schema and fixtures"],
+  "locked_inherited": ["ADR-0012", "ADR-0021", "ADR-0023", "ADR-0024", "ADR-0025", "Core/Desktop unified product version", "LC-D12", "LC-D13", "LC-D15", "LC-D16"],
+  "out_of_scope": ["remote", "mobile", "relay", "cross-device sync", "plugin marketplace", "Node business backend", "arbitrary process hot migration"]
+}

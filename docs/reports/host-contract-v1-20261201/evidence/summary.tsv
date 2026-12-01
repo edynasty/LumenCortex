@@ -1,0 +1,8 @@
+gofmt	0	0s
+build	0	3s
+vet	0	2s
+contract	0	1s
+embedded	0	5s
+race	0	11s
+lifecycle	0	93s
+toolset	0	45s
