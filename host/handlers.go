@@ -68,8 +68,8 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 // permitted per grant) followed by every defined but unimplemented one (unsupported, with its phase).
 func (h *Embedded) capabilities() []hostapi.CapabilityStatus {
 	engine, supervisor, jobs := h.supervisor.HostReady()
-	h.grantsMu.RLock()
-	defer h.grantsMu.RUnlock()
+	h.grantsMu.Lock()
+	defer h.grantsMu.Unlock()
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
 		available := engine

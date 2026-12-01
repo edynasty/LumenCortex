@@ -285,33 +285,37 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 			// Core ended the subscription: the session became unreadable (deleted, fenced) or Core closed.
 			return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
 		}
-		// The final delivery is checked against the grant generation captured at establishment, under
-		// the read lock: a revocation or replacement cannot interleave with the item being built.
+		// The final delivery is admitted against the grant generation captured at establishment: a
+		// revocation or replacement either refuses this item or waits for it to be built.
 		release, err := s.h.holdGrantGeneration(ctx, s.capability, s.generation)
 		if err != nil {
 			s.Close()
 			return nil, err
 		}
-		item := hostapi.ScopedStreamItem{Kind: hostapi.StreamEvent}
-		if e.Type == "hub.events.gap" {
-			item = hostapi.ScopedStreamItem{Kind: hostapi.StreamGap, Gap: s.gap(e.Data)}
-		} else {
-			v := s.h.envelope(e, s.binding)
-			item.Event = &v
-		}
-		var raw []byte
-		if s.scoped {
-			raw, err = json.Marshal(item)
-		} else {
-			legacy := hostapi.StreamItem{Kind: item.Kind, Event: item.Event, Gap: item.Gap}
-			raw, err = json.Marshal(legacy)
-		}
-		release()
+		raw, err := func() ([]byte, error) {
+			defer release()
+			return s.encode(e)
+		}()
 		if err != nil {
 			return nil, s.h.mapError(err)
 		}
 		return raw, nil
 	}
+}
+
+// encode builds one delivered item inside the stream's admitted step.
+func (s *eventStream) encode(e runtime.Event) ([]byte, error) {
+	item := hostapi.ScopedStreamItem{Kind: hostapi.StreamEvent}
+	if e.Type == "hub.events.gap" {
+		item = hostapi.ScopedStreamItem{Kind: hostapi.StreamGap, Gap: s.gap(e.Data)}
+	} else {
+		v := s.h.envelope(e, s.binding)
+		item.Event = &v
+	}
+	if s.scoped {
+		return json.Marshal(item)
+	}
+	return json.Marshal(hostapi.StreamItem{Kind: item.Kind, Event: item.Event, Gap: item.Gap})
 }
 
 func (s *eventStream) gap(data json.RawMessage) *hostapi.StreamGapInfo {
