@@ -216,3 +216,38 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
   .task-intro h1 { font-size: var(--text-lg); }
   .msg-assistant .msg-action { display: none; }
 }
+
+/* —— Status signals (ThreadSignals, DT-02a) ——
+   The thread view is a size container: narrower columns drop the usage chip, then the checks chip;
+   the status word and the attention line's button always stay. */
+.thread-view { container: thread / inline-size; }
+.signal-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  padding: 1px 7px; border: none; border-radius: var(--r-pill);
+  background: var(--surface-sunken); color: var(--fg-3); font: inherit; font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+button.signal-chip { cursor: pointer; }
+button.signal-chip:hover { background: var(--state-hover); color: var(--fg-2); }
+button.signal-chip:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.signal-chip.is-ok { color: var(--ok); }
+.thread-attention {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  padding: 6px 8px 6px 10px; border-radius: var(--r-sm);
+  background: var(--surface-sunken); color: var(--fg-2); font-size: var(--text-xs);
+}
+.thread-attention > svg { flex: none; }
+.thread-attention-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-attention.is-gate { background: var(--warn-soft); }
+.thread-attention.is-gate > svg { color: var(--warn); }
+.thread-attention.is-failed, .thread-attention.is-interrupted { background: var(--bad-soft); }
+.thread-attention.is-failed > svg, .thread-attention.is-interrupted > svg { color: var(--bad); }
+.thread-attention.is-unknown { color: var(--fg-3); }
+.thread-progress-now { color: var(--fg-2); font-family: var(--font-mono); }
+.thread-actions { display: contents; }
+@container thread (max-width: 679px) {
+  .signal-chip.is-usage { display: none; }
+}
+@container thread (max-width: 479px) {
+  .signal-chip.is-checks { display: none; }
+}

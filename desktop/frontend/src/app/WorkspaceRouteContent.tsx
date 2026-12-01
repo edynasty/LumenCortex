@@ -35,6 +35,11 @@ type Props = {
   onOpenSettings: (pane: SettingsPane) => void;
   onOpenSession: (sessionId: string) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
+  /**
+   * Opens the Inspector's checks page for the thread in front. Absent while the Inspector is pinned to
+   * another session, whose checks it would show; the chip is plain text then.
+   */
+  onOpenChecks?: () => void;
 };
 
 export function WorkspaceRouteContent({
@@ -55,6 +60,7 @@ export function WorkspaceRouteContent({
   onOpenSettings,
   onOpenSession,
   onDelegationChange,
+  onOpenChecks,
 }: Props) {
   const current = conversation.session;
   const view = shownThreadView(route, useExecutionEnabled());
@@ -107,6 +113,7 @@ export function WorkspaceRouteContent({
       onOpenSettings={onOpenSettings}
       onOpenSession={onOpenSession}
       onDelegationChange={onDelegationChange}
+      onOpenChecks={onOpenChecks}
       // The tab that shows the missing thread is the active one; closing it is a store action.
       onCloseUnavailable={() => workbench.dispatch({ type: "close", tabId: activeTab(workbench.getState().agents).id })}
     />

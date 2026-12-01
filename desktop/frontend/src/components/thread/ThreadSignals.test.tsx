@@ -1,0 +1,113 @@
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import type { RuntimeEvent, Session } from "../../types";
+import { SignalChips, ThreadAttention } from "./ThreadSignals";
+
+const bridge = vi.hoisted(() => ({
+  sessionChecks: vi.fn(),
+  hubView: vi.fn(),
+  startHubEvents: vi.fn(),
+}));
+vi.mock("../../lib/bridge", () => ({ bridge }));
+
+import { useThreadSignals } from "./useThreadSignals";
+
+const labels = copy.en;
+const session = (status: string, error?: unknown): Session => ({ id: "s1", status, goal: "g", createdAt: "", updatedAt: "", ...(error ? { error } : {}) }) as Session;
+
+describe("SignalChips", () => {
+  it("shows only what Core reported, never a money amount or a context percentage", () => {
+    const { container, rerender } = render(<SignalChips labels={labels} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<SignalChips labels={labels} checks={{ satisfied: 2, required: 3 }} usage={{ requests: 4, tokens: 18_200, estimatedTokens: 0 }} />);
+    expect(screen.getByText("Checks 2/3")).toBeInTheDocument();
+    expect(screen.getByText("4 requests · 18.2k tokens")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/[$%]/);
+  });
+
+  it("opens the checks page from the chip when the Inspector can show it", () => {
+    const open = vi.fn();
+    render(<SignalChips labels={labels} checks={{ satisfied: 3, required: 3 }} onOpenChecks={open} />);
+    fireEvent.click(screen.getByRole("button", { name: /3 of 3/ }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ThreadAttention", () => {
+  it("says nothing for a thread that does not need you", () => {
+    for (const status of ["completed", "created", "running"]) {
+      const { container, unmount } = render(<ThreadAttention session={session(status)} running={false} statusLabel="x" statusDetail="" labels={labels} approvalShown={false} />);
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+  });
+
+  it("gives a gate one button that only takes you to the approval", () => {
+    const jump = vi.fn();
+    render(<ThreadAttention session={session("waiting_gate")} running={false} statusLabel="Waiting" statusDetail="" labels={labels} approvalShown onJump={jump} />);
+    expect(screen.getByRole("status")).toHaveTextContent(labels.signalGate);
+    fireEvent.click(screen.getByRole("button", { name: labels.signalGateAction }));
+    expect(jump).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("offers no jump to an approval card Core gave no summary for", () => {
+    render(<ThreadAttention session={session("waiting_gate")} running={false} statusLabel="Waiting" statusDetail="" labels={labels} approvalShown={false} onJump={() => {}} />);
+    expect(screen.getByRole("status")).toHaveTextContent(labels.signalGate);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows Core's reason for a failure", () => {
+    render(<ThreadAttention session={session("failed", { kind: "provider", message: "upstream 502\nstack" })} running={false} statusLabel="Failed" statusDetail="Provider" labels={labels} approvalShown={false} onJump={() => {}} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Provider · upstream 502");
+    expect(screen.getByRole("status")).not.toHaveTextContent("stack");
+  });
+
+  it("marks an unknown status read-only and offers no action (HB-UNK-01)", () => {
+    render(<ThreadAttention session={session("paused_v2")} running={false} statusLabel="paused_v2" statusDetail="" labels={labels} approvalShown onJump={() => {}} />);
+    expect(screen.getByRole("status")).toHaveTextContent(labels.signalUnknown);
+    expect(screen.getByRole("status")).toHaveAttribute("title", expect.stringContaining("paused_v2"));
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("useThreadSignals", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(bridge)) fn.mockReset();
+    bridge.sessionChecks.mockResolvedValue({ sessionId: "s1", env: { head: "h", dirtyHash: "", worktreeId: "" }, checks: [{ spec: { id: "t", kind: "test", timeout: 0, required: true, source: "workspace" }, satisfied: true }] });
+    bridge.hubView.mockResolvedValue({ root: "s1", generatedAt: "", cursor: 0, tasks: [], agents: [{ sessionId: "s1", role: "root", state: "idle", live: false, boundary: { event: "" }, revision: 1, spend: { requests: 3, promptTokens: 1, completionTokens: 1, totalTokens: 1200, costKnown: false } }] });
+  });
+
+  it("reads checks and spend when the thread opens and when its run ends, and never starts a Hub stream", async () => {
+    const { result, rerender } = renderHook(({ running, events }: { running: boolean; events: RuntimeEvent[] }) => useThreadSignals("s1", running, events), { initialProps: { running: true, events: [] as RuntimeEvent[] } });
+    await waitFor(() => expect(result.current.checks).toEqual({ satisfied: 1, required: 1 }));
+    expect(result.current.usage).toEqual({ requests: 3, tokens: 1200, estimatedTokens: 0 });
+    expect(bridge.hubView).toHaveBeenCalledTimes(1);
+
+    // While running, the live events win over the Hub view read at open.
+    const live: RuntimeEvent[] = [
+      { seq: 1, at: "", type: "tool.start", sessionId: "s1", data: { toolCallId: "c", name: "shell", step: 2 } },
+      { seq: 2, at: "", type: "budget.spend", sessionId: "s1", data: { modelRequests: 4, knownTokens: 1500 } },
+    ];
+    rerender({ running: true, events: live });
+    expect(result.current.tool).toEqual({ name: "shell", step: 2 });
+    expect(result.current.usage?.requests).toBe(4);
+    expect(bridge.hubView).toHaveBeenCalledTimes(1);
+
+    await act(async () => rerender({ running: false, events: live }));
+    expect(result.current.tool).toBeUndefined();
+    await waitFor(() => expect(bridge.hubView).toHaveBeenCalledTimes(2));
+    expect(bridge.sessionChecks).toHaveBeenCalledTimes(2);
+    expect(bridge.startHubEvents).not.toHaveBeenCalled();
+  });
+
+  it("leaves a signal out when its read fails", async () => {
+    bridge.sessionChecks.mockRejectedValue(new Error("GetSessionChecks is not a function"));
+    bridge.hubView.mockRejectedValue(new Error("boom"));
+    const { result } = renderHook(() => useThreadSignals("s1", false, []));
+    await waitFor(() => expect(bridge.hubView).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(result.current).toEqual({ tool: undefined, checks: undefined, usage: undefined });
+  });
+});

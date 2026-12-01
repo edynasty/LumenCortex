@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { FormEvent, ReactNode, Ref } from "react";
-import type { AgentEffort, AgentPolicy, Message, Session, SessionRuntime, WorkflowSummary } from "../../types";
+import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntime, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
 import type { SettingsPane } from "../settings/SettingsView";
@@ -14,6 +14,8 @@ import type { RememberLabels, RememberNote } from "./RememberAction";
 import { ThreadIntro, type ThreadResolution } from "./ThreadIntro";
 import { ThreadOutcome } from "./ThreadOutcome";
 import { ThreadProgress } from "./ThreadProgress";
+import { nowText, SignalChips, ThreadAttention, useJumpToAction, type SignalLabels } from "./ThreadSignals";
+import { useThreadSignals } from "./useThreadSignals";
 import { ThreadComposer } from "./ThreadComposer";
 import { WorkGroup } from "./WorkGroup";
 
@@ -56,8 +58,10 @@ type Props = {
   busy: boolean;
   workflowSummary?: WorkflowSummary | null;
   activeSubagents: number;
+  events: RuntimeEvent[]; // the window's events for this thread: its run's live tool and usage
+  onOpenChecks?: () => void; // absent where no Inspector shows this thread's checks
   textareaRef: Ref<HTMLTextAreaElement>;
-  labels: {
+  labels: SignalLabels & {
     newTask: string; running: string;
     noMessages: string; finalAnswer: string;
     start: string;
@@ -159,6 +163,8 @@ export function ThreadWorkspace({
   busy,
   workflowSummary,
   activeSubagents,
+  events,
+  onOpenChecks,
   textareaRef,
   labels,
   composerLabels,
@@ -194,6 +200,8 @@ export function ThreadWorkspace({
   const entries = groupEntries(messages, running, overrides);
   // What this window already showed of the thread is history and stays still (drawn-messages.ts).
   const settledThrough = useSettledThrough(session.id, messages.at(-1)?.seq);
+  const signals = useThreadSignals(session.id, running, events);
+  const action = useJumpToAction(); // the attention line points at the approval card or failure block below
 
   return (
     <div className="thread-view">
@@ -213,9 +221,11 @@ export function ThreadWorkspace({
             statusLabel={statusLabel}
             statusDetail={statusDetail}
             resolution={resolution}
+            signals={<SignalChips checks={signals.checks} usage={signals.usage} labels={labels} onOpenChecks={onOpenChecks} />}
             labels={labels}
           />
 
+          <ThreadAttention session={session} running={running} statusLabel={statusLabel} statusDetail={statusDetail} labels={labels} approvalShown={Boolean(workflowSummary)} onJump={action.jump} />
           {notice}
 
           {runningElsewhere && <p className="notice-line tone-info" role="status"><Icon name="local" size={14} />{labels.runningElsewhereNotice}</p>}
@@ -225,6 +235,7 @@ export function ThreadWorkspace({
             status={session.status}
             workflow={workflowSummary}
             activeSubagents={activeSubagents}
+            now={signals.tool && nowText(signals.tool, labels)}
             labels={{
               plan: labels.plan,
               running: labels.planRunning,
@@ -279,6 +290,7 @@ export function ThreadWorkspace({
 
           {tasks}
 
+          <div ref={action.ref} className="thread-actions">
           {workflowSummary && session.status === "waiting_gate" && (
             <ApprovalCard
               summary={workflowSummary}
@@ -298,6 +310,7 @@ export function ThreadWorkspace({
             labels={labels}
             onRetry={onRetry}
           />
+          </div>
         </div>
       </div>
 

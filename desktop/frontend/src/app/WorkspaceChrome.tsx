@@ -13,9 +13,7 @@ import { sessionRuntime } from "../lib/session-runtime";
 import { sessionUI } from "../lib/session-ui";
 import { checkoutName } from "../components/ide/checkout-endpoint";
 import type { ShellActions } from "../components/app-shell/AppShell";
-import { AGENT_PANEL_DOCK_MIN, AppShell, INSPECTOR_DOCK_MIN } from "../components/app-shell/AppShell";
-import { IDE_MAIN_MIN } from "../components/app-shell/pane-widths";
-import type { InspectorSpec } from "../components/app-shell/inspector-column";
+import { AppShell } from "../components/app-shell/AppShell";
 import { Rail } from "../components/app-shell/Rail";
 import { TitleNav, WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
 import { PageBar } from "../components/app-shell/PageBar";
@@ -29,7 +27,8 @@ import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
 import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
-import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, type LayoutPreference } from "../lib/layout-preference";
+import type { LayoutPreference } from "../lib/layout-preference";
+import { useInspectorSpecs } from "./inspector-specs";
 import type { PluginInfo, Session, SessionRuntime } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
 import { openSessions } from "./hooks/useTether";
@@ -45,7 +44,7 @@ import { useModeFocus } from "../workbench/mode/useModeFocus";
 import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
-import { ContributionBoundary } from "../components/primitives/ContributionBoundary";
+import { bounded } from "../components/primitives/ContributionBoundary";
 
 export type WorkspaceChromeProps = {
   children: ReactNode;
@@ -129,12 +128,8 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const announcement = useRunAnnouncement(props.groups);
   useModeFocus(mode);
   const chat = workbenchState.ide.chat;
-  // The IDE's Agent panel fails alone: the editors beside it keep working (DT-01d).
-  const agentPanel = (
-    <ContributionBoundary region={labels.agentPanel} resetKeys={[chat.active]} labels={labels}>
-      {props.agentPanel}
-    </ContributionBoundary>
-  );
+  // Each area fails alone (DT-01d): the IDE's Agent panel, its side bar, the panel, the Agents main area.
+  const agentPanel = bounded(labels.agentPanel, [chat.active], labels, props.agentPanel);
   // The IDE's checkout as the title row, the terminal and the checkout menu name it (module-3-ide §4.7).
   const sessionTitle = (sessionId: string) => {
     const session = props.sessions.find((candidate) => candidate.id === sessionId);
@@ -144,16 +139,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
     () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key || props.workspace }),
     [ide.checkout, labels, props.workspace],
   );
-  // The panel's open state is remembered per project (`ide.chat.open`); in a window too narrow to dock
-  // it, it opens as a drawer only when asked for (InspectorSpec.remembered).
-  const agentPanelSpec = useMemo<InspectorSpec>(
-    () => ({ bounds: AGENT_PANEL_WIDTH, dockMin: AGENT_PANEL_DOCK_MIN, mainMin: IDE_MAIN_MIN, label: labels.agentPanel, resizeLabel: labels.resizeAgentPanel, remembered: true }),
-    [labels],
-  );
-  const agentsInspectorSpec = useMemo<InspectorSpec>(
-    () => ({ bounds: INSPECTOR_WIDTH, dockMin: INSPECTOR_DOCK_MIN, label: labels.inspector, resizeLabel: labels.resizeInspector }),
-    [labels],
-  );
+  const { agentPanel: agentPanelSpec, agentsInspector: agentsInspectorSpec } = useInspectorSpecs(labels);
   // Closing the docked panel while it holds the keyboard hands it to the editor, as VS Code does.
   const setAgentPanelOpen = (open: boolean) => {
     const inside = !open && document.activeElement?.closest(".agent-panel") != null;
@@ -271,11 +257,9 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <ModeStack
           mode={mode}
           agents={agentsSidebar}
-          ide={ideSeen ? (
-            <ContributionBoundary region={labels.sidebar} resetKeys={[props.workspace, workbenchState.ide.view]} labels={labels}>
-              <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} />
-            </ContributionBoundary>
-          ) : null}
+          ide={ideSeen ? bounded(labels.sidebar, [props.workspace, workbenchState.ide.view], labels, (
+            <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} />
+          )) : null}
         />
       )}
       inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : agentPanel}
@@ -287,8 +271,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       keptInspector={agents
         ? (ideSeen ? { mode: "ide", node: agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: agentPanelSpec } : undefined)
         : { mode: "agents", node: props.inspector, open: agentsInspectorPage && props.inspectorOpen, width: props.layout.inspectorWidth, spec: agentsInspectorSpec }}
-      bottom={props.panel.mounted ? (
-        <ContributionBoundary region={labels.panelViews} resetKeys={[props.workspace, mode]} labels={labels}>
+      bottom={props.panel.mounted ? bounded(labels.panelViews, [props.workspace, mode], labels, (
         <WorkspacePanel
           mode={mode}
           panel={props.panel}
@@ -298,8 +281,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           debug={props.ideDebug}
           labels={labels}
         />
-        </ContributionBoundary>
-      ) : null}
+      )) : null}
       bottomOpen={props.panel.open}
       onBottomOpenChange={props.panel.setOpen}
       bottomLabel={agents ? labels.terminal : labels.panelViews}
@@ -354,11 +336,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       <ModeStack
         mode={mode}
         focusable
-        agents={(
-          <ContributionBoundary region={labels.workspaceMain} resetKeys={[workbenchState.agents.activeTabId, props.selectedSessionId, route.kind]} labels={labels}>
-            {props.children}
-          </ContributionBoundary>
-        )}
+        agents={bounded(labels.workspaceMain, [workbenchState.agents.activeTabId, props.selectedSessionId, route.kind], labels, props.children)}
         ide={ideSeen ? <EditorArea key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} labels={labels} /> : null}
       />
     </AppShell>

@@ -1,4 +1,5 @@
 import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
+import type { ReactNode } from "react";
 import type { Session, SessionRuntime } from "../../types";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import { PhaseMark } from "../sessions/PhaseMark";
@@ -16,6 +17,8 @@ type Props = {
   statusLabel: string;
   statusDetail: string;
   resolution?: ThreadResolution;
+  /** Chips at the end of the meta line (ThreadSignals' SignalChips). */
+  signals?: ReactNode;
   labels: { localRuntime: string; worktreeRuntime: string };
 };
 
@@ -23,7 +26,7 @@ type Props = {
  * The thread's title and its one meta line: status, resolution, provider, model and where it runs
  * (module-2-agents DESIGN §6). The status is in the sidebar's words, glyph and tone (DESIGN §2).
  */
-export function ThreadIntro({ session, runtime, running, statusLabel, statusDetail, resolution, labels }: Props) {
+export function ThreadIntro({ session, runtime, running, statusLabel, statusDetail, resolution, signals, labels }: Props) {
   const phase = sessionPhase(session.status, running);
   return (
     <section className="task-intro">
@@ -41,6 +44,7 @@ export function ThreadIntro({ session, runtime, running, statusLabel, statusDeta
           {session.provider && <span>{session.provider}</span>}
           {session.model && <span>{session.model}</span>}
           <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} compact />
+          {signals}
         </div>
       </div>
     </section>

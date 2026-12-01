@@ -73,6 +73,11 @@ export class ContributionBoundary extends Component<Props, State> {
   }
 }
 
+/** `children` inside a ContributionBoundary: the short form for a slot's JSX prop. */
+export function bounded(region: string, resetKeys: readonly unknown[], labels: BoundaryLabels, children: ReactNode) {
+  return <ContributionBoundary region={region} resetKeys={resetKeys} labels={labels}>{children}</ContributionBoundary>;
+}
+
 function ContributionKey({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }

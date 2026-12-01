@@ -133,6 +133,7 @@ type Props = WorkspacePagesInput & {
 export function WorkspaceView(props: Props) {
   const { route, conversation: c, labels, workspace, groups, settings, error } = props;
   const current = c.session;
+  const openChecks = ["", current?.id].includes(props.workbenchState.agents.inspectorPin) ? () => { props.onInspectorTabChange("checks"); props.onInspectorOpenChange(true); } : undefined;
   // The Run pane is capped by the same agent the composer names (ADR-0009), so both agree.
   const selectedAgent = c.selectedAgent;
 
@@ -341,6 +342,7 @@ export function WorkspaceView(props: Props) {
         onOpenSettings={openSettings}
         onOpenSession={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
         onDelegationChange={props.onDelegationChange}
+        onOpenChecks={openChecks}
       />
     </WorkspaceChrome>
   );

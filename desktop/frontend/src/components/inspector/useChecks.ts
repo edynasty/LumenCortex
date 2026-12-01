@@ -6,7 +6,7 @@ export const checkResultsPage = 20;
 
 // Events after which Core's checks view may differ: the completion gate runs checks inside a run (its
 // verdicts move Task State), an acceptance, and worktree changes that move the fingerprint.
-function changesChecks(event: RuntimeEvent): boolean {
+export function changesChecks(event: RuntimeEvent): boolean {
   if (event.type.startsWith("task_state.")) return true;
   switch (event.type) {
     case "run.stopped":

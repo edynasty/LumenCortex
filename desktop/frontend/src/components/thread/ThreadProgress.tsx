@@ -7,6 +7,8 @@ type Props = {
   status: string;
   workflow?: WorkflowSummary | null;
   activeSubagents: number;
+  /** The tool the run is in now (ThreadSignals' nowText), when the window's events say. */
+  now?: string;
   labels: {
     plan: string;
     running: string;
@@ -15,7 +17,7 @@ type Props = {
   };
 };
 
-export function ThreadProgress({ running, status, workflow, activeSubagents, labels }: Props) {
+export function ThreadProgress({ running, status, workflow, activeSubagents, now, labels }: Props) {
   const waiting = status === "waiting_gate";
   const visible = running || waiting || Boolean(workflow && !workflow.terminal);
   if (!visible) return null;
@@ -37,9 +39,10 @@ export function ThreadProgress({ running, status, workflow, activeSubagents, lab
         </span>
       </div>
       <div className="thread-progress-action">{title}</div>
-      {activeSubagents > 0 && (
+      {(activeSubagents > 0 || (running && now)) && (
         <div className="thread-progress-meta">
-          <span><Bot size={10} strokeWidth={1.7} aria-hidden /> {activeSubagents} {labels.subagents}</span>
+          {running && now && <span className="thread-progress-now">{now}</span>}
+          {activeSubagents > 0 && <span><Bot size={10} strokeWidth={1.7} aria-hidden /> {activeSubagents} {labels.subagents}</span>}
         </div>
       )}
     </section>

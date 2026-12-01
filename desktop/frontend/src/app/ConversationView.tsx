@@ -47,6 +47,8 @@ type Props = {
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
   /** Closes what shows a thread that is gone (its tab). */
   onCloseUnavailable: () => void;
+  /** Opens the Inspector's checks page (the Agents page only). */
+  onOpenChecks?: () => void;
 };
 
 function basename(path: string) {
@@ -74,6 +76,7 @@ export function ConversationView({
   onOpenSession,
   onDelegationChange,
   onCloseUnavailable,
+  onOpenChecks,
 }: Props) {
   const composerModels = composerModelOptions(c.pickerModels, labels);
   const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
@@ -191,6 +194,8 @@ export function ConversationView({
           busy={c.busy}
           workflowSummary={c.workflowSummary}
           activeSubagents={c.subagents.filter((node) => node.active).length}
+          events={events}
+          onOpenChecks={onOpenChecks}
           textareaRef={textareaRef}
           labels={threadWorkspaceLabels(labels, modelPlaceholder)}
           composerLabels={composerCopy}
