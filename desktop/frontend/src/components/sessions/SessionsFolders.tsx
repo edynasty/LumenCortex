@@ -13,6 +13,7 @@ const FOLDER_ICON: Record<SessionsFolder, IconName> = {
   running: "subagent",
   created: "idle",
   completed: "done",
+  unknown: "unknown",
   archived: "archive",
 };
 
@@ -23,6 +24,7 @@ export function folderTitle(folder: SessionsFolder, labels: AppCopy): string {
     case "running": return labels.runningThreads;
     case "created": return labels.sessionsFolderCreated;
     case "completed": return labels.sessionsFolderCompleted;
+    case "unknown": return labels.sessionsFolderUnknown;
     case "archived": return labels.archivedThreads;
   }
 }
@@ -42,6 +44,8 @@ export function SessionsFolders({ folder, counts, labels, onSelect }: Props) {
       {SESSIONS_FOLDERS.map((item) => {
         const count = counts?.[item];
         const selected = item === folder;
+        // Unknown statuses are rare (a newer Core); the row shows only while it holds any, or is open.
+        if (item === "unknown" && !selected && !count) return null;
         return (
           <button
             key={item}

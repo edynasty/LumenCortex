@@ -7,8 +7,12 @@ import type { IconName } from "../components/primitives/icons";
  */
 export type SessionPhase = "running" | "elsewhere" | "gate" | "failed" | "interrupted" | "created" | "completed" | "unknown";
 
-/** Where a phase files a session: the All Sessions folders and board columns, and the sidebar's first groups. */
-export type PhaseFolder = "attention" | "running" | "created" | "completed";
+/**
+ * Where a phase files a session: the All Sessions folders and board columns, and the sidebar's first
+ * groups. A status this build does not know has a folder of its own (HB-UNK-01, Core HP-08): it is not
+ * said to be ended, running or waiting for you, because none of that is known.
+ */
+export type PhaseFolder = "attention" | "running" | "created" | "completed" | "unknown";
 
 /**
  * A session's phase from its durable status and whether this process runs it. A run in this process
@@ -34,7 +38,7 @@ export function sessionPhase(status: string | undefined, activeHere: boolean): S
  * has done nothing to review, so it is not said there. Core's value is shown as is otherwise.
  */
 export function reviewReady(readyForReview: boolean, status: string | undefined): boolean {
-  return readyForReview && status !== "created";
+  return readyForReview && status !== "created" && sessionPhase(status, false) !== "unknown";
 }
 
 /**
@@ -52,8 +56,10 @@ export function phaseFolder(phase: SessionPhase): PhaseFolder {
       return "running";
     case "created":
       return "created";
-    default:
+    case "completed":
       return "completed";
+    case "unknown":
+      return "unknown";
   }
 }
 
@@ -76,7 +82,7 @@ export const PHASE_GLYPH: Record<SessionPhase, { icon: IconName; tone: string }>
   interrupted: { icon: "interrupted", tone: "is-interrupted" },
   created: { icon: "idle", tone: "is-idle" },
   completed: { icon: "done", tone: "is-ended" },
-  unknown: { icon: "idle", tone: "is-idle" },
+  unknown: { icon: "unknown", tone: "is-unknown" },
 };
 
 /**

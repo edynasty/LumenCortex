@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attentionTone, phaseFolder, sessionPhase, type PhaseFolder, type SessionPhase } from "./session-phase";
+import { attentionTone, PHASE_GLYPH, phaseFolder, reviewReady, sessionPhase, type PhaseFolder, type SessionPhase } from "./session-phase";
 
 // module-2-agents DESIGN §2: every stored status, run here or not, and where it is filed.
 const TABLE: [status: string | undefined, activeHere: boolean, phase: SessionPhase, folder: PhaseFolder][] = [
@@ -10,8 +10,10 @@ const TABLE: [status: string | undefined, activeHere: boolean, phase: SessionPha
   ["interrupted", false, "interrupted", "attention"],
   ["created", false, "created", "created"],
   ["completed", false, "completed", "completed"],
-  ["something-new", false, "unknown", "completed"],
-  [undefined, false, "unknown", "completed"],
+  // HB-UNK-01: a status this build does not know is filed as unknown, never as ended.
+  ["something-new", false, "unknown", "unknown"],
+  [undefined, false, "unknown", "unknown"],
+  ["", false, "unknown", "unknown"],
   // A run in this process outranks whatever the store still says.
   ["created", true, "running", "running"],
   ["interrupted", true, "running", "running"],
@@ -29,5 +31,25 @@ describe("sessionPhase", () => {
     expect(attentionTone("failed")).toBe("danger");
     expect(attentionTone("interrupted")).toBe("danger");
     for (const phase of ["running", "elsewhere", "created", "completed", "unknown"] as const) expect(attentionTone(phase)).toBeUndefined();
+  });
+
+  it("draws an unknown status with its own glyph, not the idle or ended one", () => {
+    expect(PHASE_GLYPH.unknown.icon).toBe("unknown");
+    expect(PHASE_GLYPH.unknown.icon).not.toBe(PHASE_GLYPH.created.icon);
+    expect(PHASE_GLYPH.unknown.icon).not.toBe(PHASE_GLYPH.completed.icon);
+  });
+});
+
+describe("reviewReady", () => {
+  it("passes Core's value on for the known statuses that have run", () => {
+    expect(reviewReady(true, "completed")).toBe(true);
+    expect(reviewReady(true, "interrupted")).toBe(true);
+    expect(reviewReady(false, "completed")).toBe(false);
+  });
+
+  it("never says ready for a session not started or in a status this build does not know", () => {
+    expect(reviewReady(true, "created")).toBe(false);
+    expect(reviewReady(true, "paused_v2")).toBe(false);
+    expect(reviewReady(true, undefined)).toBe(false);
   });
 });

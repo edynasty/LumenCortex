@@ -74,7 +74,7 @@ describe("folders", () => {
   it("counts each folder; children only where they need you; archived only in the archive", () => {
     // All holds the five top-level unarchived sessions: the two children are under their parents, and the
     // one that needs you is in Needs you instead (DESIGN §2).
-    expect(folderCounts(entries)).toEqual({ all: 5, attention: 3, running: 1, created: 1, completed: 1, archived: 1 });
+    expect(folderCounts(entries)).toEqual({ all: 5, attention: 3, running: 1, created: 1, completed: 1, unknown: 0, archived: 1 });
   });
 
   it("counts a parent's children, listed or not", () => {
@@ -108,9 +108,20 @@ describe("folders", () => {
   });
 
   it("puts every column on the board for All and the archive, one for a phase folder", () => {
-    expect(boardColumns("all")).toEqual(["attention", "running", "created", "completed"]);
-    expect(boardColumns("archived")).toEqual(["attention", "running", "created", "completed"]);
+    expect(boardColumns("all")).toEqual(["attention", "running", "created", "completed", "unknown"]);
+    expect(boardColumns("archived")).toEqual(["attention", "running", "created", "completed", "unknown"]);
     expect(boardColumns("created")).toEqual(["created"]);
+  });
+
+  it("files a status this build does not know as unknown, not as ended (HB-UNK-01)", () => {
+    const mixed = sessionEntries([session("new", { status: "paused_v2", final: "half done" }), session("old", { status: "completed" })], new Set());
+    expect(folderCounts(mixed)).toMatchObject({ all: 2, completed: 1, unknown: 1 });
+    expect(visibleEntries(mixed, "completed", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["old"]);
+    expect(visibleEntries(mixed, "unknown", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["new"]);
+    // An ended session's line is its final answer; an unknown one is not said to have ended.
+    const unknown = mixed.find((entry) => entry.session.id === "new");
+    expect(unknown?.folder).toBe("unknown");
+    if (unknown) expect(situation(unknown, labels)).toBe("");
   });
 });
 

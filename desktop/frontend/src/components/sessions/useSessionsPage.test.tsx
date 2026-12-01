@@ -105,6 +105,26 @@ describe("All Sessions page", () => {
     expect(within(column(labels.sessionsFolderCompleted, 1)).getByRole("button", { name: /Goal done/ })).toBeInTheDocument();
   });
 
+  it("shows the unknown folder and column only while a session is in a status this build does not know (HB-UNK-01)", async () => {
+    const known = [session("done", 6)];
+    mocks.listSessions.mockResolvedValue(known);
+    const { unmount } = render(<Harness live={known} initial={{ kind: "sessions", folder: "all", layout: "board" }} />);
+    await waitFor(() => expect(screen.getByRole("region", { name: `${labels.sessionsFolderCompleted} (1)` })).toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: new RegExp(`^${labels.sessionsFolderUnknown}`) })).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: labels.sessionsFolders })).queryByRole("button", { name: new RegExp(`^${labels.sessionsFolderUnknown}`) })).toBeNull();
+    unmount();
+
+    const mixed = [session("next", 8, { status: "paused_v2" }), session("done", 6)];
+    mocks.listSessions.mockResolvedValue(mixed);
+    render(<Harness live={mixed} initial={{ kind: "sessions", folder: "all", layout: "board" }} />);
+    const unknown = await screen.findByRole("region", { name: `${labels.sessionsFolderUnknown} (1)` });
+    const card = within(unknown).getByRole("button", { name: /Goal next/ });
+    // Core's own word is shown, not "Ended".
+    expect(card).toHaveAccessibleName(expect.stringContaining("paused_v2"));
+    expect(within(screen.getByRole("region", { name: `${labels.sessionsFolderCompleted} (1)` })).queryByRole("button", { name: /Goal next/ })).toBeNull();
+    expect(folder(labels.sessionsFolderUnknown)).toHaveTextContent("1");
+  });
+
   it("opens the session menu from a right-click, ⇧F10 and the row's …; a running session cannot be archived or deleted", async () => {
     const live = [session("run", 9, { status: "running" }), session("done", 6, { metadata: { ui: { pinned: true } } })];
     mocks.listSessions.mockResolvedValue(live);

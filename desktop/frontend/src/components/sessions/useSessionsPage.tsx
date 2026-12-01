@@ -167,7 +167,8 @@ export function useSessionsPage(input: Input): SessionsPage {
       folder: column,
       title: folderTitle(column, labels),
       rows: rows.filter((row) => phaseFolder(row.phase) === column),
-    }));
+    // The unknown column shows only while it holds any (HB-UNK-01), unless it is the folder opened.
+    })).filter((column) => column.folder !== "unknown" || column.rows.length > 0 || folder === "unknown");
     body = <SessionsBoard columns={columns} labels={labels} menuId={menu.openId} onOpen={open} onMenu={openMenu} />;
   } else {
     body = <SessionsList rows={rows} sort={sort} labels={labels} menuId={menu.openId} batch={batch} onOpen={open} onMenu={openMenu} onSort={setSort} />;

@@ -9,14 +9,17 @@ import { kindLabel, sessionCause } from "../../lib/session-status";
 import { sessionUI } from "../../lib/session-ui";
 import type { Session } from "../../types";
 
-/** The four phase folders, everything not archived, and the archive. */
+/**
+ * The phase folders, everything not archived, and the archive. "unknown" holds sessions in a status
+ * this build does not know (HB-UNK-01); its row and board column show only while it holds any.
+ */
 export type SessionsFolder = "all" | PhaseFolder | "archived";
 export type SessionsLayout = "list" | "board";
 export type SessionsSort = "updated" | "created" | "title";
 
-export const SESSIONS_FOLDERS: readonly SessionsFolder[] = ["all", "attention", "running", "created", "completed", "archived"];
+export const SESSIONS_FOLDERS: readonly SessionsFolder[] = ["all", "attention", "running", "created", "completed", "unknown", "archived"];
 /** The board's columns, most urgent first. */
-export const PHASE_FOLDERS: readonly PhaseFolder[] = ["attention", "running", "created", "completed"];
+export const PHASE_FOLDERS: readonly PhaseFolder[] = ["attention", "running", "created", "completed", "unknown"];
 
 /** The live window: the most recent sessions the app's state holds (internal/backend/runtime.go State). */
 export const LIVE_WINDOW = 100;
@@ -112,7 +115,7 @@ export function inFolder(entry: SessionEntry, folder: SessionsFolder): boolean {
 }
 
 export function folderCounts(entries: readonly SessionEntry[]): Record<SessionsFolder, number> {
-  const counts: Record<SessionsFolder, number> = { all: 0, attention: 0, running: 0, created: 0, completed: 0, archived: 0 };
+  const counts: Record<SessionsFolder, number> = { all: 0, attention: 0, running: 0, created: 0, completed: 0, unknown: 0, archived: 0 };
   for (const entry of entries) {
     for (const folder of SESSIONS_FOLDERS) if (inFolder(entry, folder)) counts[folder] += 1;
   }
@@ -143,7 +146,7 @@ export function visibleEntries(entries: readonly SessionEntry[], folder: Session
   return sortEntries(entries.filter((entry) => inFolder(entry, folder) && matchesQuery(entry, query)), sort, locale);
 }
 
-/** A phase folder is one column; All and the archive are the four. */
+/** A phase folder is one column; All and the archive are every phase folder. */
 export function boardColumns(folder: SessionsFolder): PhaseFolder[] {
   return folder === "all" || folder === "archived" ? [...PHASE_FOLDERS] : [folder];
 }
