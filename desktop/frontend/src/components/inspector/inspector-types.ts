@@ -22,6 +22,9 @@ export type InspectorLabels = Omit<
   Pick<
     AppCopy,
   | "inspector"
+  | "regionFailedTitle"
+  | "regionFailedHint"
+  | "regionRetry"
   | "inspectorPin"
   | "inspectorPinHint"
   | "inspectorUnpinHint"

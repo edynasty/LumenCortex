@@ -7,6 +7,7 @@ import { SegmentedControl } from "../primitives/SegmentedControl";
 import type { SelectOption } from "../primitives/Select";
 import { RunSettingsPanel } from "./RunSettingsPanel";
 import type { InspectorLabels, InspectorPolicy, InspectorSubjectHead, InspectorTab, PolicyCeiling } from "./inspector-types";
+import { ContributionBoundary } from "../primitives/ContributionBoundary";
 
 type Props = {
   tab: InspectorTab;
@@ -155,6 +156,7 @@ export function Inspector({
         </div>
       )}
       <div className="inspector-body">
+        <ContributionBoundary region={labels.inspector} resetKeys={[tab, selectedSessionId]} labels={labels}>
         {tab === "task" && <div className="tp-pane">{taskPanel}</div>}
         {tab === "files" && filesPanel}
         {tab === "window" && windowPanel}
@@ -197,6 +199,7 @@ export function Inspector({
             composerSettings={!subject?.elsewhere}
           />
         )}
+        </ContributionBoundary>
       </div>
     </aside>
   );

@@ -322,3 +322,19 @@ textarea.input { height: auto; padding: 8px 11px; resize: vertical; line-height:
 .fatal { display: grid; gap: var(--sp-3); max-width: 560px; margin: 12vh auto 0; padding: var(--sp-5); color: var(--fg); }
 .fatal p { margin: 0; color: var(--fg-3); font-size: var(--text-sm); }
 .fatal pre { margin: 0; padding: var(--sp-3); overflow: auto; border-radius: var(--r-sm); background: var(--state-hover); color: var(--fg-2); font-size: var(--text-xs); white-space: pre-wrap; word-break: break-word; }
+
+/* One workbench area failed (ContributionBoundary): the rest of the window keeps working. */
+.region-error {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); flex: 1;
+  min-height: 0; padding: var(--sp-6) var(--sp-4); text-align: center; color: var(--fg);
+}
+.region-error strong { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.region-error p { max-width: 360px; margin: 0; color: var(--fg-3); font-size: var(--text-xs); line-height: 1.6; }
+.region-error-glyph { color: var(--fg-4); }
+/* A failed read of an area, in place above what the area last showed. */
+.region-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); background: var(--state-hover);
+  color: var(--fg-2); font-size: var(--text-xs);
+}
+.region-banner.is-error { background: var(--bad-soft); color: var(--bad); }

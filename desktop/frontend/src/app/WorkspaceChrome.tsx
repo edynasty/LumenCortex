@@ -45,6 +45,7 @@ import { useModeFocus } from "../workbench/mode/useModeFocus";
 import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
+import { ContributionBoundary } from "../components/primitives/ContributionBoundary";
 
 export type WorkspaceChromeProps = {
   children: ReactNode;
@@ -128,6 +129,12 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const announcement = useRunAnnouncement(props.groups);
   useModeFocus(mode);
   const chat = workbenchState.ide.chat;
+  // The IDE's Agent panel fails alone: the editors beside it keep working (DT-01d).
+  const agentPanel = (
+    <ContributionBoundary region={labels.agentPanel} resetKeys={[chat.active]} labels={labels}>
+      {props.agentPanel}
+    </ContributionBoundary>
+  );
   // The IDE's checkout as the title row, the terminal and the checkout menu name it (module-3-ide §4.7).
   const sessionTitle = (sessionId: string) => {
     const session = props.sessions.find((candidate) => candidate.id === sessionId);
@@ -264,19 +271,24 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <ModeStack
           mode={mode}
           agents={agentsSidebar}
-          ide={ideSeen ? <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} /> : null}
+          ide={ideSeen ? (
+            <ContributionBoundary region={labels.sidebar} resetKeys={[props.workspace, workbenchState.ide.view]} labels={labels}>
+              <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} />
+            </ContributionBoundary>
+          ) : null}
         />
       )}
-      inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : props.agentPanel}
+      inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : agentPanel}
       inspectorSpec={agents ? agentsInspectorSpec : agentPanelSpec}
       inspectorOpen={agents ? props.inspectorOpen : chat.open}
       onInspectorOpenChange={agents ? props.onInspectorOpenChange : setAgentPanelOpen}
       // The other workspace's column stays mounted behind (InspectorFrame): a switch back remounts and
       // re-reads nothing. The IDE's only once it has been in front.
       keptInspector={agents
-        ? (ideSeen ? { mode: "ide", node: props.agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: agentPanelSpec } : undefined)
+        ? (ideSeen ? { mode: "ide", node: agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: agentPanelSpec } : undefined)
         : { mode: "agents", node: props.inspector, open: agentsInspectorPage && props.inspectorOpen, width: props.layout.inspectorWidth, spec: agentsInspectorSpec }}
       bottom={props.panel.mounted ? (
+        <ContributionBoundary region={labels.panelViews} resetKeys={[props.workspace, mode]} labels={labels}>
         <WorkspacePanel
           mode={mode}
           panel={props.panel}
@@ -286,6 +298,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           debug={props.ideDebug}
           labels={labels}
         />
+        </ContributionBoundary>
       ) : null}
       bottomOpen={props.panel.open}
       onBottomOpenChange={props.panel.setOpen}
@@ -341,7 +354,11 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       <ModeStack
         mode={mode}
         focusable
-        agents={props.children}
+        agents={(
+          <ContributionBoundary region={labels.workspaceMain} resetKeys={[workbenchState.agents.activeTabId, props.selectedSessionId, route.kind]} labels={labels}>
+            {props.children}
+          </ContributionBoundary>
+        )}
         ide={ideSeen ? <EditorArea key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} labels={labels} /> : null}
       />
     </AppShell>

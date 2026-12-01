@@ -26,6 +26,7 @@ import type { IdeDebug } from "./debug/useIdeDebug";
 import { DiffEditor, FileEditor } from "./editors";
 import { EditorTabs } from "./EditorTabs";
 import "./ide.css";
+import { ContributionBoundary } from "../primitives/ContributionBoundary";
 
 type Props = {
   workspace: string;
@@ -125,7 +126,10 @@ function Group({ group, workspace, ide, debug, toolbar, labels, settingsUnsaved 
         tabIndex={-1}
       >
         {active ? (
-          <ActiveEditor key={active.ref.kind === "file" ? "file" : active.id} editor={active} workspace={workspace} ide={ide} debug={debug} labels={labels} />
+          // One editor failing leaves the group's tabs and the other groups working; switching tab retries.
+          <ContributionBoundary region={labels.ideEditorTabs} resetKeys={[active.id]} labels={labels}>
+            <ActiveEditor key={active.ref.kind === "file" ? "file" : active.id} editor={active} workspace={workspace} ide={ide} debug={debug} labels={labels} />
+          </ContributionBoundary>
         ) : (
           <Watermark labels={labels} />
         )}
