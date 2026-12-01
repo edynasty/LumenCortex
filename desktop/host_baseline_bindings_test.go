@@ -485,18 +485,21 @@ func baselineDiff(frozen, current bindingBaseline) []string {
 	return out
 }
 
-// emitSites are the event arguments of every EventsEmit and terminal emit call in the package's sources,
-// keyed by file. A new pushed event, or an existing one sent from a new place, must be added here and to
+// emitSites are, keyed by file and in source order, the event argument of every EventsEmit and terminal
+// emit call, and every use of the App's emit wrappers ("via <wrapper>"; emitTerminal takes any event
+// name). A new pushed event, or an existing one sent from a new place, must be added here and to
 // emittedEvents (and so to the baseline) on purpose.
 var emitSites = map[string][]string{
-	"app.go":           {"hubEventName", `"runtime:event"`},
-	"app_inspector.go": {"event"}, // emitTerminal: the terminal manager's sink, fed only by terminal.go
+	"app.go": {"via emitTerminal", "via emitHubEvent", "hubEventName", "via emitRuntimeEvent", `"runtime:event"`,
+		"via emitRuntimeEvent"},
+	"app_hub.go":       {"via emitHubEvent"},
+	"app_inspector.go": {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by terminal.go
 	"menu.go":          {"menuCommandEvent"},
 	"terminal.go":      {"terminalOutputEvent", "terminalExitEvent"},
 }
 
 func TestHostBaselineEmitSites(t *testing.T) {
-	sends := regexp.MustCompile(`(?:wailsruntime\.EventsEmit\(\s*[^,]+,|\bm\.emit\()\s*([^,)]+)`)
+	sends := regexp.MustCompile(`(?:wailsruntime\.EventsEmit\(\s*[^,]+,|\bm\.emit\()\s*([^,)]+)|\b(?:a|app)\.(emitTerminal|emitHubEvent|emitRuntimeEvent)\b`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -511,7 +514,11 @@ func TestHostBaselineEmitSites(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range sends.FindAllSubmatch(src, -1) {
-			got[file] = append(got[file], strings.TrimSpace(string(m[1])))
+			site := strings.TrimSpace(string(m[1]))
+			if len(m[2]) > 0 {
+				site = "via " + string(m[2])
+			}
+			got[file] = append(got[file], site)
 		}
 	}
 	if !reflect.DeepEqual(got, emitSites) {

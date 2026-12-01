@@ -53,7 +53,7 @@
 
 ### 3.1 绑定面基线（`host_baseline_bindings_test.go`）
 
-`TestHostBaselineWailsBindings` 用反射生成当前绑定面（方法、签名、人工审定的域 / 去向、每个方法 JSON 能到达的 Core 类型、每个命名类型的 JSON 字段与 `omitempty`、自定义序列化），与已审定的 `wails-binding-baseline.json` 比对。以下任一变化都会失败并逐项列出：新增 / 删除 / 改签名的绑定、未分类的新绑定、线类型字段变化、推送事件的载荷变化。反射看不到发送点，所以 `TestHostBaselineEmitSites` 读源码里的每个 `EventsEmit` / 终端 `emit` 调用并与已审定的列表比对：新增事件或从新位置发送都会失败；`internal/backend` 引用 Wails 也会失败。有意的变化用 `-update-host-baseline` 重新生成并在评审里看 diff。
+`TestHostBaselineWailsBindings` 用反射生成当前绑定面（方法、签名、人工审定的域 / 去向、每个方法 JSON 能到达的 Core 类型、每个命名类型的 JSON 字段与 `omitempty`、自定义序列化），与已审定的 `wails-binding-baseline.json` 比对。以下任一变化都会失败并逐项列出：新增 / 删除 / 改签名的绑定、未分类的新绑定、线类型字段变化、推送事件的载荷变化。反射看不到发送点，所以 `TestHostBaselineEmitSites` 读源码里的每个 `EventsEmit` / 终端 `emit` 调用以及 App 发送包装（`emitTerminal`、`emitHubEvent`、`emitRuntimeEvent`）的每处使用，并与已审定的列表比对：新增事件或从新位置发送都会失败；`internal/backend` 引用 Wails 也会失败。有意的变化用 `-update-host-baseline` 重新生成并在评审里看 diff。
 
 意义：迁移期间页面看到的方法与 JSON 形状不能悄悄改变；Adapter 替换 `backend.Runtime` 之后，同一测试证明页面面不变，或把变化逐项摆出来供评审。
 
@@ -76,7 +76,7 @@
 | PERM-02 | INVARIANT | 只读策略由 Core 执行：`write_file` 被拒、文件不出现；未知策略被拒 | `TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites` |
 | LIFE-01 | EMBEDDED_ONLY（HP-02） | 切换项目替换 Engine，旧项目的在途运行被取消；回到该项目，会话 `interrupted` / `cancelled`，无活动运行 | `TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun` |
 | LIFE-02 | EMBEDDED_ONLY（HP-02） | 退出 App（退出确认框已提示，`quit.go`）取消在途运行；下一个 App 读到 `interrupted` / `cancelled`；已关闭的窗口不再收到事件 | `TestHostBaseline_LIFE02_ShutdownStopsTheRun` |
-| TAB-01 | INVARIANT（前端） | Tab 是视图。Vitest：经 `useWorkspaceCommands` 的命令关闭运行中会话的 Tab、关闭其他、切到 IDE 再切回，不调用任何 bridge 方法。Playwright（整个外壳挂载、桥为替身、终端打开、运行中的会话在前台）：Agents / IDE 来回切换三次零 Core 调用；⌘W 关闭运行中会话的 Tab 不发出任何停止 / 删除 / 关闭 / 释放调用（可读取下一个 Tab 要显示的内容），终端仍在。停止只能是会话自己的 Stop | `useWorkspaceCommands.test.tsx` "closing and switching tabs sends nothing to Core"；`visual-tests/workspace-modes.spec.ts` "a switch asks nothing of Core…" |
+| TAB-01 | INVARIANT（前端） | Tab 是视图。Vitest：经 `useWorkspaceCommands` 的命令关闭运行中会话的 Tab、关闭其他、切到 IDE 再切回，不调用任何 bridge 方法。Playwright（整个外壳挂载、桥为替身、终端打开、运行中的会话在前台）：Agents / IDE 来回切换三次零 Core 调用；⌘W 关闭运行中会话的 Tab 之后只允许读取调用（`Get` / `List` / `Read` / `Recent` / `Query` / `Search` / `Inspect` / `Describe`，读下一个 Tab 要显示的内容），停止、删除、中断、重启、释放或写入都失败，终端仍在。停止只能是会话自己的 Stop | `useWorkspaceCommands.test.tsx` "closing and switching tabs sends nothing to Core"；`visual-tests/workspace-modes.spec.ts` "a switch asks nothing of Core…" |
 
 APR-01 与 PERM-01/02 做过红绿核对：把禁用列表换成 `shell`、把策略换成 `workspace` 后两个 PERM 测试失败（文件被写出），还原后通过。
 
@@ -137,5 +137,7 @@ node scripts/host-baseline/frontend-call-map.mjs   # 重新生成调用映射
 | HBR-06 | P3 | 未隔离 `XDG_STATE_HOME`，Core 的工作区数据库可能写到真实目录 | 基线与既有测试辅助函数（`isolateEnv`、`useConfigDir`、`isolatedApp`）都设到临时目录 |
 | HBR-07 | P3 | M-11 漏了 `ResolveThread` 的写死 actor | 补入 |
 | HBR-08 | P3 | 位置与计数含测试文件或遗漏文件 | 改为非测试代码的计数，补全 M-02 / M-03 文件 |
+| HBR-09 | P3 | （复核发现）经 `a.emitTerminal` 等包装新增的发送不被 `TestHostBaselineEmitSites` 发现 | 包装的每处使用也记入发送点；`startup` 里加 `a.emitTerminal("app:ready", nil)` 时失败 |
+| HBR-10 | P3 | （复核发现）Playwright TAB-01 的拒绝名单漏了 `Interrupt*` / `Restart*` | 改为只读允许名单；Tab 关闭时调用 `interruptExecutionNotebook` 时失败 |
 
-修复后的复核由另一位未参与修复的审核者进行；结果见提交说明与交付报告，未复核前状态为 `FIXED_PENDING_VERIFICATION`。
+HBR-01…08 的修复由未参与修复的 `HostBaselineFixVerify`（reviewer，同模型）复核：8 项全部 VERIFIED，每个加强的断言在审核所用的变异上失败，LIFE-02 在 `-count=10`、`-race -count=10`、`-cpu 1 -count=10` 下稳定，`go test ./...` 通过。复核另发现 HBR-09、HBR-10（P3），由实现者修复并做红绿核对，再交同一复核者确认。
