@@ -52,8 +52,11 @@ function readItems(menus: readonly RawMenu[]): NativeMenuItem[] {
   }));
 }
 
+// The JSON module is typed from the file itself; this assignment checks it has the declared shape.
+const MENUS: readonly RawMenu[] = spec.menus;
+
 /** Every custom item of the menu bar, in menu order. */
-export const NATIVE_MENU_ITEMS: readonly NativeMenuItem[] = readItems((spec as { menus: RawMenu[] }).menus);
+export const NATIVE_MENU_ITEMS: readonly NativeMenuItem[] = readItems(MENUS);
 
 const BY_ID = new Map(NATIVE_MENU_ITEMS.map((item) => [item.id, item.command]));
 
