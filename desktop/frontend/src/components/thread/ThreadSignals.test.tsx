@@ -102,6 +102,21 @@ describe("useThreadSignals", () => {
     expect(bridge.startHubEvents).not.toHaveBeenCalled();
   });
 
+  // DTI-R-05: a check change re-reads the same thread; its chips stay until the new answer arrives.
+  it("keeps the last signals while it re-reads the same thread, and drops them for another", async () => {
+    const { result, rerender } = renderHook(({ sessionId, events }: { sessionId: string; events: RuntimeEvent[] }) => useThreadSignals(sessionId, true, events), { initialProps: { sessionId: "s1", events: [] as RuntimeEvent[] } });
+    await waitFor(() => expect(result.current.checks).toEqual({ satisfied: 1, required: 1 }));
+    bridge.sessionChecks.mockReturnValue(new Promise(() => undefined));
+    bridge.hubView.mockReturnValue(new Promise(() => undefined));
+    await act(async () => rerender({ sessionId: "s1", events: [{ seq: 5, at: "", type: "task_state.updated", sessionId: "s1" }] }));
+    expect(bridge.sessionChecks).toHaveBeenCalledTimes(2);
+    expect(result.current.checks).toEqual({ satisfied: 1, required: 1 });
+    expect(result.current.usage?.requests).toBe(3);
+    await act(async () => rerender({ sessionId: "s2", events: [] }));
+    expect(result.current.checks).toBeUndefined();
+    expect(result.current.usage).toBeUndefined();
+  });
+
   it("leaves a signal out when its read fails", async () => {
     bridge.sessionChecks.mockRejectedValue(new Error("GetSessionChecks is not a function"));
     bridge.hubView.mockRejectedValue(new Error("boom"));

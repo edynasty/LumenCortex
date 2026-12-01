@@ -95,13 +95,10 @@ export function graphBehind(graph: ContextGraphView | undefined, events: readonl
   return false;
 }
 
-export type GraphReadError = "changed" | "unsupported" | "other";
-
-/** What a failed GetContextGraph read means for the page. */
-export function graphReadError(cause: unknown): GraphReadError {
-  const text = String(cause);
-  if (text.includes("context changed during projection")) return "changed";
-  // An older host has no GetContextGraph binding: the Wails call is not a function.
-  if (/GetContextGraph is not a function|is not a function|unknown method/i.test(text)) return "unsupported";
-  return "other";
+/**
+ * Core's projection raced a change to the session: a refresh shows it. Every other failed read goes to
+ * the area's error banner (RegionErrorBanner), which also tells a Core without the graph apart.
+ */
+export function graphRaced(cause: unknown): boolean {
+  return String(cause).includes("context changed during projection");
 }

@@ -50,7 +50,7 @@ const nested: DirListing = {
 };
 
 function panel() {
-  return <FilesPanel workspace="/Users/demo/project" workspaceOpen labels={labels} />;
+  return <FilesPanel workspace="/Users/demo/project" workspaceOpen editsHere={(sessionId) => sessionId !== "s-worktree"} labels={labels} />;
 }
 
 function rowNames(container: HTMLElement): string[] {
@@ -142,7 +142,7 @@ describe("FilesPanel", () => {
   });
 
   it("asks for a project when none is open", () => {
-    render(<FilesPanel workspace="" workspaceOpen={false} labels={labels} />);
+    render(<FilesPanel workspace="" workspaceOpen={false} editsHere={() => true} labels={labels} />);
     expect(screen.getByText(labels.filesNoWorkspace)).toBeInTheDocument();
     expect(mocks.listDir).not.toHaveBeenCalled();
   });
@@ -172,8 +172,21 @@ describe("FilesPanel", () => {
     await act(async () => events.listeners.forEach((listener) => listener({ type: "edit.committed", sessionId: "s-1", data: { path: "README.md", newRev: "r2" } })));
     expect(within(readmeRow).queryByRole("img")).toBeNull();
 
+    // DTI-R-02: a worktree session's refused write names a path in its worktree, not in this tree.
+    await act(async () => events.listeners.forEach((listener) => listener({ type: "edit.conflict", sessionId: "s-worktree", data: { path: "README.md", code: "stale_revision" } })));
+    expect(within(readmeRow).queryByRole("img")).toBeNull();
+
     // Nothing on the page writes a lease.
     expect(container.querySelector("button[aria-label*='Release' i]")).toBeNull();
     expect(mocks.releaseWriteLease).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed lease read as the area's banner, never Core's raw text, and retries", async () => {
+    mocks.writeLeases.mockRejectedValueOnce(new Error("open /Users/demo/.lumencortex/leases: permission denied"));
+    render(panel());
+    expect(await screen.findByRole("status")).toHaveTextContent(labels.regionDenied);
+    expect(screen.queryByText(/leases: permission/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: labels.regionRetry }));
+    await waitFor(() => expect(screen.queryByText(labels.regionDenied)).toBeNull());
   });
 });

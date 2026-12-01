@@ -41,6 +41,8 @@ type Props = {
   // The open workspace path: the Files tree and the terminal restart when it changes.
   workspace: string;
   workspaceOpen: boolean;
+  /** Whether a session works in the project checkout, whose tree the Files page shows (FilesPanel). */
+  editsHere: (sessionId: string) => boolean;
   selectedSessionId: string;
   /** The selected session's durable status (Core's), for what the task pane says about it. */
   sessionStatus?: string;
@@ -95,6 +97,7 @@ export function WorkspaceInspector({
   checkpoints,
   workspace,
   workspaceOpen,
+  editsHere,
   selectedSessionId,
   sessionStatus,
   subject,
@@ -155,7 +158,7 @@ export function WorkspaceInspector({
           sessionStatus={sessionStatus}
         />
       }
-      filesPanel={<FilesPanel workspace={workspace} workspaceOpen={workspaceOpen} labels={labels} />}
+      filesPanel={<FilesPanel workspace={workspace} workspaceOpen={workspaceOpen} editsHere={editsHere} labels={labels} />}
       windowPanel={
         <WindowPane
           sessionId={selectedSessionId}

@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react
 import { bridge, onRuntimeEvent } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { lspServerLive, noLSPStatus, type LSPWorkspaceStatus } from "../../lib/lsp-status";
+import { regionErrorKind } from "../../lib/region-error";
 import type { ProgramDebugSession } from "../../lib/program-debug-types";
 import { useEditorCursor } from "../../workbench/ide/editor-cursor-store";
 import { Icon } from "../primitives/Icon";
@@ -107,8 +108,10 @@ function LanguageServers({ session, shown, labels }: { session: string; shown: b
       const servers = await bridge.lspStatus(session);
       if (request === latest.current) setStatus({ servers, error: "" });
     } catch (err) {
-      // A failed read says so; it is not a checkout without servers.
-      if (request === latest.current) setStatus({ servers: [], error: String(err) });
+      // A failed read says so; it is not a checkout without servers. The raw text stays in the console.
+      if (request !== latest.current) return;
+      console.warn("GetLSPStatus failed", err);
+      setStatus({ servers: [], error: regionErrorKind(err) });
     }
   }, [session]);
 
@@ -135,7 +138,7 @@ function LanguageServers({ session, shown, labels }: { session: string; shown: b
   const live = status.servers.filter(lspServerLive);
   const text = status.error ? "LSP" : live.length ? live.map((server) => server.name || server.language).join(", ") : `LSP · ${labels.lspStopped}`;
   const lines = status.error
-    ? [labels.ideStatusLspError.replace("{error}", status.error)]
+    ? [status.error === "unsupported" ? labels.regionUnsupported : status.error === "denied" ? labels.regionDenied : labels.regionLoadFailed]
     : status.servers.map((server) => `${server.name || server.language} · ${labels.lspStateLabel(server.state)}${server.lastError ? ` · ${server.lastError}` : ""}`);
   return (
     <button

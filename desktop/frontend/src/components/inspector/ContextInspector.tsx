@@ -6,10 +6,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import { contextTone, contextWord, graphBehind, graphReadError, groupNodes, type ContextGroup, type GraphReadError } from "../../lib/context-inspector";
+import { contextTone, contextWord, graphBehind, graphRaced, groupNodes, type ContextGroup } from "../../lib/context-inspector";
 import type { ContextGraphView, ContextNode } from "../../lib/context-evidence-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { RuntimeEvent } from "../../types";
+import { RegionErrorBanner } from "../primitives/ContributionBoundary";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { InspectorSection } from "./Section";
@@ -65,7 +66,7 @@ function Group({ title, nodes, labels }: { title: string; nodes: ContextNode[]; 
 
 export function ContextInspector({ sessionId, events, labels }: { sessionId: string; events: RuntimeEvent[]; labels: AppCopy }) {
   const [graph, setGraph] = useState<ContextGraphView>();
-  const [error, setError] = useState<{ kind: GraphReadError; text: string }>();
+  const [error, setError] = useState<unknown>();
   const [loading, setLoading] = useState(true);
   const current = useRef(sessionId);
   current.current = sessionId;
@@ -74,23 +75,26 @@ export function ContextInspector({ sessionId, events, labels }: { sessionId: str
     setLoading(true);
     bridge.contextGraph(sessionId).then(
       (value) => { if (current.current === sessionId) { setGraph(value); setError(undefined); } },
-      (cause) => { if (current.current === sessionId) setError({ kind: graphReadError(cause), text: String(cause) }); },
+      (cause) => {
+        if (current.current !== sessionId) return;
+        console.warn("GetContextGraph failed", cause); // the page shows the class, never the raw text
+        setError(cause ?? "error");
+      },
     ).finally(() => { if (current.current === sessionId) setLoading(false); });
   }, [sessionId]);
 
-  // A different session starts empty; a refresh of the same one keeps its last snapshot.
+  // A different session starts empty; a refresh of the same one keeps its last snapshot. Without a
+  // session (a new task) there is no graph to read: Core refuses the read, and the page shows nothing.
   useEffect(() => {
     setGraph(undefined);
     setError(undefined);
-    load();
-  }, [load]);
+    if (sessionId) load();
+  }, [sessionId, load]);
 
   const behind = graphBehind(graph, events, sessionId);
   const refresh = <IconButton label={labels.runtimeRefresh} size="sm" icon={<Icon name="refresh" size={13} />} disabled={loading} onClick={load} />;
 
-  if (error?.kind === "unsupported") {
-    return <InspectorSection title={labels.ctxTitle}><p className="tp-pane-muted" role="status">{labels.ctxUnsupported}</p></InspectorSection>;
-  }
+  if (!sessionId) return null;
   const groups = graph ? groupNodes(graph.nodes) : undefined;
   const empty = groups && GROUPS.every(({ id }) => groups[id].length === 0) && graph?.attention.length === 0;
   return (
@@ -101,11 +105,9 @@ export function ContextInspector({ sessionId, events, labels }: { sessionId: str
         action={refresh}
       >
         <p className="tp-pane-muted">{labels.contextEvidenceHint}</p>
-        {error && (
-          <p className="tp-pane-error" role="alert">
-            {error.kind === "changed" ? labels.ctxChanged : labels.ctxFailed.replace("{error}", error.text)}
-          </p>
-        )}
+        {error !== undefined && (graphRaced(error)
+          ? <p className="tp-pane-error" role="alert">{labels.ctxChanged}</p>
+          : <RegionErrorBanner error={error} labels={labels} onRetry={load} />)}
         {behind && !loading && (
           <p className="ctx-behind" role="status">
             <Icon name="refresh" size={12} />

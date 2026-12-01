@@ -6,6 +6,7 @@
 import type { ComponentProps, FormEvent } from "react";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import { WorkspaceInspector } from "../components/inspector/WorkspaceInspector";
+import { sessionRuntime } from "../lib/session-runtime";
 import { sessionUI } from "../lib/session-ui";
 import type { RuntimeEvent, Session } from "../types";
 import { workbench } from "../workbench/store/store";
@@ -16,7 +17,7 @@ import type { WorkspaceRoute } from "./workspace-route";
 /** What follows the subject rather than the thread in front; the props below supply it. */
 type SubjectFields = "events" | "selectedSessionId" | "subject" | "subagents" | "checkpoints" | "running" | "onRunShell" | "onPinnedChange" | "onOpenSubject";
 
-type Props = Omit<ComponentProps<typeof WorkspaceInspector>, "tab" | "models" | "modelPlaceholder" | "workspaceOpen" | "onTabChange" | "onClose" | SubjectFields> & {
+type Props = Omit<ComponentProps<typeof WorkspaceInspector>, "tab" | "models" | "modelPlaceholder" | "workspaceOpen" | "editsHere" | "onTabChange" | "onClose" | SubjectFields> & {
   inspectorTab: InspectorTab;
   configuredModels: ConfiguredModelOption[];
   inspectorSubject: InspectorSubject;
@@ -65,6 +66,10 @@ export function AgentsInspector(props: Props) {
       subagents={subject.subagents}
       checkpoints={subject.checkpoints}
       workspace={props.workspace}
+      editsHere={(sessionId) => {
+        const session = props.sessions.find((candidate) => candidate.id === sessionId);
+        return session !== undefined && sessionRuntime(session, props.workspace).kind === "local";
+      }}
       workspaceOpen={Boolean(props.workspace)}
       selectedSessionId={subject.sessionId}
       sessionStatus={subjectSession?.status}

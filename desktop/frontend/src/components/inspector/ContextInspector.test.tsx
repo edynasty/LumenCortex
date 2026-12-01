@@ -28,7 +28,8 @@ const graph = (version: number, extra: Partial<ContextGraphView> = {}): ContextG
 });
 
 describe("ContextInspector", () => {
-  beforeEach(() => bridge.contextGraph.mockReset());
+  // A block body: a function returned from beforeEach would run as a teardown, calling the mock.
+  beforeEach(() => { bridge.contextGraph.mockReset(); });
 
   it("puts a counterexample first, in words, and shows a word it does not know as Core wrote it", async () => {
     bridge.contextGraph.mockResolvedValue(graph(1));
@@ -71,7 +72,29 @@ describe("ContextInspector", () => {
     unmount();
     bridge.contextGraph.mockRejectedValueOnce(new TypeError("api(...).GetContextGraph is not a function"));
     render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(labels.ctxUnsupported));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(labels.regionUnsupported));
+    expect(screen.queryByText(/is not a function/)).toBeNull();
+  });
+
+  // DTI-R-01: the new-task page has no session; Core refuses a graph read for "", so none is made.
+  it("reads nothing and shows nothing without a session", async () => {
+    bridge.contextGraph.mockImplementation(() => { throw new Error("no read without a session"); });
+    const { container } = render(<ContextInspector sessionId="" events={[]} labels={labels} />);
+    await act(async () => undefined);
+    expect(bridge.contextGraph).not.toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a failed read as the area's banner, never Core's raw text, and retries", async () => {
+    bridge.contextGraph.mockRejectedValueOnce(new Error("open /Users/demo/.lumencortex/db: disk I/O error"));
+    render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.regionLoadFailed);
+    expect(screen.queryByText(/disk I\/O/)).toBeNull();
+    bridge.contextGraph.mockResolvedValue(graph(1));
+    fireEvent.click(screen.getByRole("button", { name: labels.regionRetry }));
+    expect(await screen.findByText(/Version 1/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says the graph is bounded when Core pruned it", async () => {

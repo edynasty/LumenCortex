@@ -8,12 +8,18 @@ import { useDirTree } from "../../lib/useDirTree";
 import type { DirEntry } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
+import { RegionErrorBanner } from "../primitives/ContributionBoundary";
 import type { IconName } from "../primitives/icons";
 
 type Props = {
   // The open workspace; a change resets the tree to the new root.
   workspace: string;
   workspaceOpen: boolean;
+  /**
+   * Whether a session works in this checkout (the project's, not a worktree): Core reports an edit's
+   * path relative to the session's own checkout, so only those edits belong on this tree.
+   */
+  editsHere: (sessionId: string) => boolean;
   labels: AppCopy;
 };
 
@@ -39,9 +45,11 @@ export function fileGlyph(entry: DirEntry): IconName {
  * Core's editing state for the tree, read-only (DT-02c): the write leases Core holds (re-read with the
  * tree's refresh and after each edit event) and the latest conflict per path this window saw.
  */
-function useEditState(workspace: string, enabled: boolean) {
+function useEditState(workspace: string, enabled: boolean, editsHere: (sessionId: string) => boolean) {
   const [leases, setLeases] = useState<WriteLease[]>([]);
-  const [leaseError, setLeaseError] = useState("");
+  const [leaseError, setLeaseError] = useState<unknown>();
+  const here = useRef(editsHere);
+  here.current = editsHere;
   const [conflicts, setConflicts] = useState<ReadonlyMap<string, EditEvent>>(new Map());
   const [now, setNow] = useState(() => Date.now());
   const generation = useRef(0);
@@ -49,8 +57,12 @@ function useEditState(workspace: string, enabled: boolean) {
   const readLeases = useCallback(() => {
     const started = ++generation.current;
     bridge.writeLeases().then(
-      (value) => { if (started === generation.current) { setLeases(value); setLeaseError(""); setNow(Date.now()); } },
-      (cause) => { if (started === generation.current) setLeaseError(String(cause)); },
+      (value) => { if (started === generation.current) { setLeases(value); setLeaseError(undefined); setNow(Date.now()); } },
+      (cause) => {
+        if (started !== generation.current) return;
+        console.warn("WriteLeases failed", cause); // the banner shows the class, never the raw text
+        setLeaseError(cause ?? "error");
+      },
     );
   }, []);
 
@@ -65,7 +77,7 @@ function useEditState(workspace: string, enabled: boolean) {
     return onRuntimeEvent((event) => {
       const edit = editEventOf(event);
       if (!edit) return;
-      setConflicts((current) => noteEdit(current, edit));
+      if (here.current(edit.sessionId)) setConflicts((current) => noteEdit(current, edit));
       readLeases();
     });
   }, [enabled, readLeases]);
@@ -95,10 +107,10 @@ function leaseText(lease: WriteLease, now: number, labels: AppCopy): string {
 // FilesPanel is the inspector's file tree: one Core listing per expanded directory, loaded when
 // the directory is first opened, with a refresh that reloads the root and every open branch. Each row
 // carries Core's write lease and the latest refused write on it, read-only (DT-02c).
-export function FilesPanel({ workspace, workspaceOpen, labels }: Props) {
+export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Props) {
   const state = useDirTree(workspace, workspaceOpen);
   const { toggle } = state;
-  const edits = useEditState(workspace, workspaceOpen);
+  const edits = useEditState(workspace, workspaceOpen, editsHere);
   const [copied, setCopied] = useState("");
   const copiedTimer = useRef<number | undefined>(undefined);
 
@@ -225,7 +237,7 @@ export function FilesPanel({ workspace, workspaceOpen, labels }: Props) {
           onClick={() => { state.refresh(); edits.readLeases(); }}
         />
       </header>
-      {edits.leaseError && <p className="tp-pane-error">{labels.filesLeasesError.replace("{error}", edits.leaseError)}</p>}
+      {edits.leaseError !== undefined && <RegionErrorBanner error={edits.leaseError} labels={labels} onRetry={edits.readLeases} />}
       {edits.leases.length > 0 && (
         <section className="files-leases" aria-label={labels.filesLeasesTitle}>
           <h5>{labels.filesLeasesTitle} <span className="tp-pane-count">{edits.leases.length}</span></h5>

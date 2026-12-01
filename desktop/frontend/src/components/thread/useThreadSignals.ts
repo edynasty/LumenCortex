@@ -26,10 +26,14 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
   const [reads, setReads] = useState(0);
   const seen = useRef(-1);
 
+  // A different thread starts without signals; a re-read of the same one keeps the last ones on screen.
   useEffect(() => {
-    let current = true;
     setChecks(undefined);
     setHub(undefined);
+  }, [sessionId]);
+
+  useEffect(() => {
+    let current = true;
     bridge.sessionChecks(sessionId).then((info) => { if (current) setChecks(info); }, () => undefined);
     bridge.hubView(sessionId).then((view) => { if (current) setHub(view); }, () => undefined);
     return () => { current = false; };

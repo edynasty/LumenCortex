@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextTone, contextWord, graphBehind, graphReadError, groupNodes } from "./context-inspector";
+import { contextTone, contextWord, graphBehind, graphRaced, groupNodes } from "./context-inspector";
 import type { ContextGraphView, ContextNode } from "./context-evidence-types";
 import { copy } from "./i18n/app-copy";
 
@@ -46,10 +46,10 @@ describe("graphBehind", () => {
   });
 });
 
-describe("graphReadError", () => {
-  it("tells a projection race and a missing binding from other failures", () => {
-    expect(graphReadError(new Error("context changed during projection; refresh"))).toBe("changed");
-    expect(graphReadError(new TypeError("api(...).GetContextGraph is not a function"))).toBe("unsupported");
-    expect(graphReadError(new Error("permission denied"))).toBe("other");
+describe("graphRaced", () => {
+  it("tells a projection race from every other failure", () => {
+    expect(graphRaced(new Error("context changed during projection; refresh"))).toBe(true);
+    expect(graphRaced(new TypeError("api(...).GetContextGraph is not a function"))).toBe(false);
+    expect(graphRaced(new Error("permission denied"))).toBe(false);
   });
 });

@@ -184,6 +184,29 @@ describe("useAgentActions", () => {
     expect(spies.clearQuotes).toHaveBeenCalled();
   });
 
+  // DTI-R-03: the thread exists once created; a failed title write must not strand it or let a
+  // second send create another.
+  it("keeps and starts a new quoted thread when its title cannot be written", async () => {
+    const created = { ...baseSession, id: "session-new" };
+    mocks.createSessionWithRuntime.mockResolvedValue(created);
+    mocks.startAgent.mockResolvedValue(created);
+    mocks.updateSessionUI.mockRejectedValue(new Error("database is locked"));
+    const quote = {
+      id: "q", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
+    };
+    const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, goal: "explain", quotes: [quote] });
+
+    await act(async () => {
+      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+    });
+
+    expect(mocks.createSessionWithRuntime).toHaveBeenCalledTimes(1);
+    expect(spies.onCreated).toHaveBeenCalledWith("session-new");
+    expect(mocks.startAgent).toHaveBeenCalledTimes(1);
+    expect(spies.clearQuotes).toHaveBeenCalled();
+    expect(spies.setError).not.toHaveBeenCalledWith(expect.stringContaining("database is locked"));
+  });
+
   it("approves a gate and resumes only when no human gate remains", async () => {
     mocks.approveWorkflowGate.mockResolvedValue({
       pendingGates: [],

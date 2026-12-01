@@ -119,7 +119,13 @@ export function useAgentActions({
       const created = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
       // A new thread is named by its goal; quoted code would become its title, so it keeps what the
       // user typed as its title (the same UI title a rename sets).
-      const session = quotes.length ? await bridge.updateSessionUI(created.id, { title: typed }) : created;
+      // The thread exists once Core created it: a failed title write keeps it, under Core's title.
+      const session = quotes.length
+        ? await bridge.updateSessionUI(created.id, { title: typed }).catch((err: unknown) => {
+          console.warn("UpdateSessionUI failed for a new thread", err);
+          return created;
+        })
+        : created;
       // The session list commits before the conversation moves to it: a tab for a thread must never
       // render without it.
       flushSync(() => setWorkspaceState((current) => ({
