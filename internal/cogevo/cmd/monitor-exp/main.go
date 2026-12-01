@@ -322,18 +322,23 @@ func (st *state) nearMisses(c, key string, s *corpus.Session, calls []monitor.Ca
 
 // eventRow is one ladder event of one arm, for inspecting defects on dev (private).
 type eventRow struct {
-	Corpus   string   `json:"corpus"`
-	Trial    string   `json:"trial"`
-	Session  string   `json:"session"`
-	Seq      int64    `json:"seq"`
-	N        int      `json:"n"`
-	Next     string   `json:"next"`
-	Tool     string   `json:"tool"`
-	Args     string   `json:"args"`
-	Class    string   `json:"class"`
-	Between  []string `json:"between,omitempty"`
-	NextArgs string   `json:"nextArgs,omitempty"`
-	NextLine string   `json:"nextLine,omitempty"`
+	Arm      string `json:"arm"`
+	Corpus   string `json:"corpus"`
+	Trial    string `json:"trial"`
+	Session  string `json:"session"`
+	Seq      int64  `json:"seq"`
+	N        int    `json:"n"`
+	Next     string `json:"next"`
+	Tool     string `json:"tool"`
+	PrevArgs string `json:"prevArgs"`
+	Args     string `json:"args"`
+	Class    string `json:"class"`
+	// SameBatch: the failure was issued in the same assistant message as the previous one with this
+	// signature, before that one's result was seen.
+	SameBatch bool     `json:"sameBatch,omitempty"`
+	Between   []string `json:"between,omitempty"`
+	NextArgs  string   `json:"nextArgs,omitempty"`
+	NextLine  string   `json:"nextLine,omitempty"`
 }
 
 func newEventRow(arm, c, key string, s *corpus.Session, calls []monitor.Call, e monitor.Event) eventRow {
