@@ -159,3 +159,45 @@ test("a closed Agent panel drawer keeps the unsent draft for when ⌘L opens it 
   await page.keyboard.press("ControlOrMeta+l");
   await expect(newConversation(page)).toHaveValue("half a request for the agent");
 });
+
+test("⌘L in the editor quotes the selection into the panel's composer as an excerpt, and sends it as message text", async ({ page }) => {
+  await open(page);
+  await toIde(page);
+  await page.getByRole("tree", { name: "Explorer" }).getByRole("treeitem", { name: "README.md", exact: true }).click();
+  const code = page.locator(".code-view-host[data-ready]");
+  await expect(code.locator(".view-line", { hasText: "# LumenCortex Desktop" })).toBeVisible({ timeout: 20_000 });
+  // Nothing selected: ⌘L only moves the keyboard to the composer.
+  await code.locator(".view-line").first().click();
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(newConversation(page)).toBeFocused();
+  const quotes = panel(page).getByRole("list", { name: "Editor selection excerpts" });
+  await expect(quotes).toHaveCount(0);
+
+  // Lines 1-3 selected by keyboard; the selection ends at the start of line 4, which it does not take.
+  await code.locator(".view-line").first().click();
+  await page.keyboard.press("ControlOrMeta+ArrowUp");
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(newConversation(page)).toBeFocused();
+  const chip = quotes.getByRole("listitem");
+  await expect(chip).toHaveText("README.md:1-3");
+  await expect(chip).toHaveAttribute("title", /^Editor selection excerpt: README\.md, lines 1-3\nProject checkout · revision .+\nSent as message text, not a reference Core recorded$/);
+  // The same selection again is the same excerpt.
+  await code.locator(".view-line").first().click();
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(chip).toHaveCount(1);
+  // It is not a file attachment: the attach control counts none.
+  await expect(panel(page).getByRole("button", { name: "Context" }).locator(".count-badge")).toHaveCount(0);
+
+  await newConversation(page).fill("What does this say?");
+  await newConversation(page).press("Enter");
+  await expect(quotes).toHaveCount(0);
+  // The thread is titled by what was typed; the message carries the excerpt under its header.
+  await expect(panelTabs(page).filter({ hasText: "What does this say?" })).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page).getByRole("heading", { name: "What does this say?", exact: true })).toBeVisible();
+  const sent = panel(page).locator(".msg-user-bubble");
+  await expect(sent).toContainText("Excerpts I selected in my editor (client excerpts, not references Core recorded):");
+  await expect(sent).toContainText(/README\.md:1-3 \(Project checkout, revision \S+ when read\)/);
+  await expect(sent).toContainText("# LumenCortex Desktop");
+});

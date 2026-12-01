@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   createSessionWithRuntime: vi.fn(),
   cancelSubtree: vi.fn(),
   approveWorkflowGate: vi.fn(),
+  updateSessionUI: vi.fn(),
 }));
 
 vi.mock("../../lib/bridge", () => ({
@@ -29,6 +30,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
   const onReviewSent = vi.fn();
   const setGoal = vi.fn();
   const clearContextPaths = vi.fn();
+  const clearQuotes = vi.fn();
   const setRuntimeKind = vi.fn();
   const setBusy = vi.fn();
   const setError = vi.fn();
@@ -45,6 +47,9 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     goal: "continue task",
     contextPaths: ["src"],
     contextLabel: "Reference paths",
+    quotes: [],
+    quoteCopy: { header: "Quoted from my editor:", source: "{checkout} @ {revision}", truncated: "cut" },
+    clearQuotes,
     runtimeKind: "local",
     getAgentConfig: () => ({
       modelRef: "demo/model",
@@ -74,6 +79,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
       onReviewSent,
       setGoal,
       clearContextPaths,
+      clearQuotes,
       setRuntimeKind,
       setBusy,
       setError,
@@ -151,6 +157,31 @@ describe("useAgentActions", () => {
     expect(spies.clearContextPaths).toHaveBeenCalled();
     expect(spies.setRuntimeKind).toHaveBeenCalledWith("local");
     expect(mocks.startAgent).toHaveBeenCalledWith("session-new", expect.any(Object));
+  });
+
+  it("writes editor selection quotes into the message text, never into the context paths", async () => {
+    const created = { ...baseSession, id: "session-new" };
+    mocks.createSessionWithRuntime.mockResolvedValue(created);
+    mocks.startAgent.mockResolvedValue(created);
+    mocks.updateSessionUI.mockResolvedValue({ ...created, metadata: { ui: { title: "explain" } } });
+    const quote = {
+      id: "q", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
+    };
+    const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, goal: "explain", quotes: [quote] });
+
+    await act(async () => {
+      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+    });
+
+    expect(mocks.createSessionWithRuntime).toHaveBeenCalledWith(
+      "explain\n\nQuoted from my editor:\n\nsrc/a.ts:3-4 (Project checkout @ abc)\n```typescript\na\nb\n```",
+      ["src"],
+      "local",
+      "HEAD",
+    );
+    // Titled by what was typed, not by the quoted code its goal carries.
+    expect(mocks.updateSessionUI).toHaveBeenCalledWith("session-new", { title: "explain" });
+    expect(spies.clearQuotes).toHaveBeenCalled();
   });
 
   it("approves a gate and resumes only when no human gate remains", async () => {

@@ -25,6 +25,10 @@ import { useLayoutPreference } from "./lib/layout-preference";
 import type { RuntimeEvent } from "./types";
 import type { WorktreeCleanupTarget } from "./components/worktree/WorktreeCleanupDialog";
 import { workbench } from "./workbench/store/store";
+import type { IdeState } from "./workbench/store/types";
+import { QUOTE_MAX, quoteSelection } from "./app/hooks/useEditorSelectionQuotes";
+import { checkoutName } from "./components/ide/checkout-endpoint";
+import { selectionIn } from "./components/ide/code/CodeView";
 
 // The Agent panel's new conversation keeps its own unsent text; the Agents one is under "".
 const PANEL_NEW_DRAFT = "panel:new";
@@ -237,8 +241,24 @@ export default function App() {
     workbench.dispatch({ type: "chatOpen", sessionId: "" });
     focusPanelComposer();
   }
+  /**
+   * ⌘L with code selected in the IDE quotes it into the Agent panel's composer (DT-D12): the selection
+   * of the editor group holding focus, else of the active group. Without a selection ⌘L only focuses.
+   */
+  function quoteEditorSelection(ide: IdeState) {
+    const groupId = document.activeElement?.closest<HTMLElement>("[data-ide-group]")?.dataset.ideGroup ?? ide.activeGroupId;
+    const group = document.querySelector<HTMLElement>(`[data-ide-group="${groupId}"]`);
+    const selection = group ? selectionIn(group) : null;
+    const quote = selection ? quoteSelection(selection, checkoutName(ide.checkout, t)) : null;
+    if (!quote) return;
+    const added = panel.addQuote(quote);
+    if (added === "full") setNotice({ text: t.quoteLimit(QUOTE_MAX) });
+  }
+
   function askAgent(): boolean {
-    if (workbench.getState().mode === "ide") {
+    const shell = workbench.getState();
+    if (shell.mode === "ide") {
+      quoteEditorSelection(shell.ide);
       focusPanelComposer();
       return true;
     }

@@ -18,6 +18,7 @@ import { useComposerAgents } from "./useComposerAgents";
 import { useComposerDraft, type ComposerDrafts } from "./useComposerDraft";
 import { useComposerModelControls } from "./useComposerModelControls";
 import { useContextAttachments } from "./useContextAttachments";
+import { useEditorSelectionQuotes } from "./useEditorSelectionQuotes";
 import { useSessionRuntimeState } from "./useSessionRuntimeState";
 
 type Options = {
@@ -59,6 +60,7 @@ export function useConversation(options: Options) {
 
   const [goal, setGoal] = useComposerDraft(options.drafts, sessionId || options.newDraftKey);
   const attachments = useContextAttachments({ workspace, setError });
+  const quotes = useEditorSelectionQuotes();
   const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
   const data = useSessionRuntimeState({ selectedSessionId: sessionId, setWorkspaceState, setError });
   const { agent, modelRef, selectModel, resetModelChoice, agentModelRef } = useComposerAgents({
@@ -75,6 +77,9 @@ export function useConversation(options: Options) {
     goal,
     contextPaths: attachments.paths,
     contextLabel: labels.followUpContext,
+    quotes: quotes.quotes,
+    quoteCopy: { header: labels.quoteHeader, source: labels.quoteSource, truncated: labels.quoteTruncated },
+    clearQuotes: quotes.clear,
     runtimeKind,
     // The turn names the agent and carries the user's grant; a child keeps Core's pin, so none is sent.
     getAgentConfig: () => buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
@@ -95,12 +100,14 @@ export function useConversation(options: Options) {
   /** Back to a clean composer (a new task, another project); the drafts stay. */
   const resetData = data.reset;
   const clearAttachments = attachments.clear;
+  const clearQuotes = quotes.clear;
   const resetComposer = useCallback(() => {
     resetModelChoice();
     resetData();
     clearAttachments();
+    clearQuotes();
     setRuntimeKind("local");
-  }, [clearAttachments, resetData, resetModelChoice]);
+  }, [clearAttachments, clearQuotes, resetData, resetModelChoice]);
 
   return {
     sessionId,
@@ -114,6 +121,10 @@ export function useConversation(options: Options) {
     pickContextFiles: attachments.pickFiles,
     pickContextFolder: attachments.pickDirectory,
     removeContextPath: attachments.remove,
+    /** ⌘L's editor selection quotes (DT-D12): chips in the composer, text in the sent message. */
+    quotes: quotes.quotes,
+    addQuote: quotes.add,
+    removeQuote: quotes.remove,
     runtimeKind,
     setRuntimeKind,
     /** The composer's agent chip; `selectedAgent` caps the Run pane like it caps the turn (ADR-0009). */

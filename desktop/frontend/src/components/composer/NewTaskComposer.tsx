@@ -3,6 +3,7 @@ import { BrandMark } from "../brand/A1Mark";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { AgentEffort, AgentPolicy, RuntimeKind } from "../../types";
 import { Composer, type ComposerAgent, type ComposerCopy } from "./Composer";
+import type { QuoteChips } from "./SelectionQuotes";
 import { EnvironmentStrip } from "./EnvironmentStrip";
 import { type PickerOption } from "./ComposerPickers";
 import type { SettingsPane } from "../settings/SettingsView";
@@ -49,6 +50,8 @@ type Props = {
   onPickContextFiles: () => void;
   onPickContextFolder: () => void;
   onRemoveContextPath: (path: string) => void;
+  /** ⌘L's editor selection excerpts (DT-D12); only the IDE's Agent panel has any. */
+  quotes?: QuoteChips;
   onPickWorkspace: () => void;
   onOpenSettings: (pane: SettingsPane) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -88,6 +91,7 @@ export function NewTaskComposer({
   onPickContextFiles,
   onPickContextFolder,
   onRemoveContextPath,
+  quotes,
   onPickWorkspace,
   onOpenSettings,
   onSubmit,
@@ -119,6 +123,7 @@ export function NewTaskComposer({
           onPickContextFiles={onPickContextFiles}
           onPickContextFolder={onPickContextFolder}
           onRemoveContextPath={onRemoveContextPath}
+          quotes={quotes}
           agent={agent}
           policy={policy}
           onPolicyChange={onPolicyChange}

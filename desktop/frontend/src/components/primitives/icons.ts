@@ -113,6 +113,7 @@ import {
   SquareTerminal,
   StepForward,
   Sun,
+  TextQuote,
   Trash2,
   TriangleAlert,
   type LucideIcon,
@@ -204,6 +205,8 @@ export const Icons = {
   create: FilePlus2,
   remove: FileMinus2,
   file: FileCode2,
+  /** An editor selection excerpt in the composer (⌘L, DT-D12). */
+  quote: TextQuote,
   shell: SquareTerminal,
   subagent: Bot,
   /** The agent profile catalog: named presets of Ask/Agent behavior. */

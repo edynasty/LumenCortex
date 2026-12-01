@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode, Ref } from "react";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntime, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
+import type { QuoteChips } from "../composer/SelectionQuotes";
 import type { SettingsPane } from "../settings/SettingsView";
 import { EmptyState } from "../primitives/EmptyState";
 import { LoadingState } from "../primitives/LoadingState";
@@ -45,6 +46,8 @@ type Props = {
   onPickContextFiles: () => void;
   onPickContextFolder: () => void;
   onRemoveContextPath: (path: string) => void;
+  /** ⌘L's editor selection excerpts (DT-D12); only the IDE's Agent panel has any. */
+  quotes?: QuoteChips;
   contextPaths: string[];
   notice?: ReactNode;
   resolution?: ThreadResolution;
@@ -153,6 +156,7 @@ export function ThreadWorkspace({
   onPickContextFiles,
   onPickContextFolder,
   onRemoveContextPath,
+  quotes,
   contextPaths,
   notice,
   resolution,
@@ -341,6 +345,7 @@ export function ThreadWorkspace({
         onPickContextFiles={onPickContextFiles}
         onPickContextFolder={onPickContextFolder}
         onRemoveContextPath={onRemoveContextPath}
+        quotes={quotes}
         onCancel={onCancel}
         onSubmit={onSubmit}
       />

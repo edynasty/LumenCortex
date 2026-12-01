@@ -45,6 +45,8 @@ function rememberView(key: string, entry: { state?: ViewState; line?: number }) 
 }
 
 const editors = new WeakMap<HTMLElement, CodeEditor>();
+/** Per editor widget: the file and revision its model holds, for a quote of its selection. */
+const showing = new WeakMap<HTMLElement, { path: string; revision: string }>();
 
 /** The code editor under root, when it shows a file. */
 function codeIn(root: Element): CodeEditor | null {
@@ -64,6 +66,30 @@ export function focusCodeIn(root: Element): boolean {
 /** The cursor's 1-based line in the code editor under root (F9's line), or 0. */
 export function cursorLineIn(root: Element): number {
   return codeIn(root)?.getPosition()?.lineNumber ?? 0;
+}
+
+/**
+ * The selection in the code editor under root: its file, the revision the editor read, the 1-based
+ * lines and the text; null when nothing is selected. A selection that ends at the start of a line
+ * does not take that line, as in VS Code.
+ */
+export function selectionIn(root: Element): { path: string; revision: string; startLine: number; endLine: number; text: string } | null {
+  const host = root.querySelector<HTMLElement>(".code-view-host[data-ready]");
+  const editor = host ? editors.get(host) : undefined;
+  const model = editor?.getModel();
+  const file = host ? showing.get(host) : undefined;
+  const selection = editor?.getSelection();
+  if (!model || !file || !selection || selection.isEmpty()) return null;
+  const endLine = selection.endColumn === 1 && selection.endLineNumber > selection.startLineNumber
+    ? selection.endLineNumber - 1
+    : selection.endLineNumber;
+  const text = model.getValueInRange({
+    startLineNumber: selection.startLineNumber,
+    startColumn: selection.startColumn,
+    endLineNumber: endLine,
+    endColumn: endLine === selection.endLineNumber ? selection.endColumn : model.getLineMaxColumn(endLine),
+  });
+  return { path: file.path, revision: file.revision, startLine: selection.startLineNumber, endLine, text };
 }
 
 /** What the debugger shows in this file (module-4-debug DESIGN §3.9–§3.10) and the gutter's click. */
@@ -134,18 +160,23 @@ export function CodeView({ scope, file, line, viewKey, labels, debug }: Props) {
   }, [attempt]);
 
   // What the widget shows: another editor's file, a new revision, or nothing while a file is read.
+  const shownId = file ? `${scope}\n${file.path}\n${viewKey}` : "";
   useEffect(() => {
     const current = mounted.current;
     if (!ready || !current) return;
     const { engine, editor } = current;
-    const id = file ? `${scope}\n${file.path}\n${viewKey}` : "";
-    if (current.shown?.id !== id) {
+    const host = hostRef.current;
+    if (host) {
+      if (file) showing.set(host, { path: file.path, revision: file.revision });
+      else showing.delete(host);
+    }
+    if (current.shown?.id !== shownId) {
       leave(current);
       if (!file) {
         editor.setModel(null);
         return;
       }
-      current.shown = { id, scope, path: file.path, viewKey };
+      current.shown = { id: shownId, scope, path: file.path, viewKey };
       editor.setModel(engine.acquireModel(scope, file.path, file.revision, file.content));
       editor.updateOptions({ ariaLabel: copy.current.ariaLabel });
       const saved = views.get(viewKey)?.state;
@@ -158,7 +189,7 @@ export function CodeView({ scope, file, line, viewKey, labels, debug }: Props) {
       engine.revealLine(editor, line);
       rememberView(viewKey, { ...views.get(viewKey), line });
     }
-  }, [ready, scope, file, viewKey, line]);
+  }, [ready, scope, file, viewKey, line, shownId]);
 
   // The debugger's marks, after the model: setting one clears the editor's decorations.
   const marks = debug?.marks ?? NO_MARKS;

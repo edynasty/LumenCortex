@@ -91,6 +91,7 @@ export function ConversationView({
     { noModels: modelPlaceholder },
     variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
   );
+  const quotes = { items: c.quotes, onRemove: c.removeQuote };
   const configNotice = <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
 
   // A thread tab with no thread behind it is a state of its own, not the new-conversation composer.
@@ -126,6 +127,7 @@ export function ConversationView({
         onPickContextFiles={c.pickContextFiles}
         onPickContextFolder={c.pickContextFolder}
         onRemoveContextPath={c.removeContextPath}
+        quotes={quotes}
         onPolicyChange={onPolicyChange}
         onRuntimeChange={c.setRuntimeKind}
         onPickWorkspace={onPickWorkspace}
@@ -188,6 +190,7 @@ export function ConversationView({
           onPickContextFiles={c.pickContextFiles}
           onPickContextFolder={c.pickContextFolder}
           onRemoveContextPath={c.removeContextPath}
+          quotes={quotes}
           contextPaths={c.contextPaths}
           notice={<>{configNotice}<ModelFallbackNotice events={events} sessionId={current.id} labels={labels} /></>}
           goal={c.goal}

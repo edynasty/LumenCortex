@@ -1,4 +1,5 @@
 import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
+import { sessionUI } from "../../lib/session-ui";
 import type { ReactNode } from "react";
 import type { Session, SessionRuntime } from "../../types";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
@@ -31,7 +32,9 @@ export function ThreadIntro({ session, runtime, running, statusLabel, statusDeta
   return (
     <section className="task-intro">
       <div className="task-intro-copy">
-        <h1>{session.goal}</h1>
+        {/* The thread's name, as its tab and the sidebar show it: a rename, or a goal carrying quoted
+            code (⌘L), keeps the heading short; the goal itself is the first message below. */}
+        <h1>{sessionUI(session).title}</h1>
         <div className="task-meta">
           <span className="status-pill">
             <PhaseMark phase={phase} size={12} />

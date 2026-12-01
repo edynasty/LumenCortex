@@ -1,5 +1,6 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
+import { composeQuotedInput, type EditorSelectionQuote, type QuoteCopy } from "./useEditorSelectionQuotes";
 import { bridge } from "../../lib/bridge";
 import { continueAgentRun, startAgentRun } from "../../lib/agent-pause-points";
 import { approveGateAndContinue } from "../../lib/workflow-gate";
@@ -17,6 +18,10 @@ type Options = {
   contextPaths: string[];
   // i18n header for the context-path block appended to a follow-up turn.
   contextLabel: string;
+  /** Editor selection quotes: written into the message text, never into contextPaths (DT-D12). */
+  quotes: readonly EditorSelectionQuote[];
+  quoteCopy: QuoteCopy;
+  clearQuotes: () => void;
   runtimeKind: RuntimeKind;
   getAgentConfig: () => AgentConfig;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
@@ -46,6 +51,9 @@ export function useAgentActions({
   goal,
   contextPaths,
   contextLabel,
+  quotes,
+  quoteCopy,
+  clearQuotes,
   runtimeKind,
   getAgentConfig,
   setWorkspaceState,
@@ -80,8 +88,9 @@ export function useAgentActions({
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const task = goal.trim();
-    if (!task || !workspace || busy) return;
+    const typed = goal.trim();
+    if (!typed || !workspace || busy) return;
+    const task = composeQuotedInput(typed, quotes, quoteCopy);
 
     if (currentSession) {
       if (running) return;
@@ -93,6 +102,7 @@ export function useAgentActions({
         await continueAgentRun(currentSession.id, composeFollowUpInput(task, contextPaths, contextLabel), getAgentConfig());
         setGoal("");
         clearContextPaths();
+        clearQuotes();
         setWorkspaceState(await bridge.state());
         await refreshCurrent(currentSession.id);
       } catch (err) {
@@ -106,7 +116,10 @@ export function useAgentActions({
     setBusy(true);
     setError("");
     try {
-      const session = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
+      const created = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
+      // A new thread is named by its goal; quoted code would become its title, so it keeps what the
+      // user typed as its title (the same UI title a rename sets).
+      const session = quotes.length ? await bridge.updateSessionUI(created.id, { title: typed }) : created;
       // The session list commits before the conversation moves to it: a tab for a thread must never
       // render without it.
       flushSync(() => setWorkspaceState((current) => ({
@@ -117,6 +130,7 @@ export function useAgentActions({
       resetSessionRuntime();
       setGoal("");
       clearContextPaths();
+      clearQuotes();
       setRuntimeKind("local");
 
       try {

@@ -11,6 +11,7 @@ import type { AgentEffort, AgentPolicy } from "../../types";
 import { agentDescription, agentName, POLICY_ORDER, underCeiling, type ComposerAgent } from "../../app/agent-catalog";
 import { AUTO_EFFORT, EFFORT_LABEL_KEY } from "../../app/model-selection";
 import { ContextAttachments, ContextAttachTrigger } from "./ContextAttachments";
+import { SelectionQuotes, type QuoteChips } from "./SelectionQuotes";
 import { ModelPicker, type ModelPickerHandle, type PickerOption } from "./ComposerPickers";
 import { MenuPicker } from "./MenuPicker";
 import { Icon } from "../primitives/Icon";
@@ -44,6 +45,8 @@ type Props = {
   onPickContextFiles: () => void;
   onPickContextFolder: () => void;
   onRemoveContextPath: (path: string) => void;
+  /** ⌘L's editor selection excerpts (DT-D12); only the IDE's Agent panel has any. */
+  quotes?: QuoteChips;
   // The catalog agents the thread may run; the thread's pinned agent is the selection.
   agent: ComposerAgent;
   // The user's authorization policy and delegation grant; the agent's ceiling caps them in Core.
@@ -105,6 +108,7 @@ export function Composer({
   onPickContextFiles,
   onPickContextFolder,
   onRemoveContextPath,
+  quotes,
   agent,
   policy,
   onPolicyChange,
@@ -216,6 +220,7 @@ export function Composer({
         labels={{ context: copy.context, remove: copy.removeContext }}
         onRemove={onRemoveContextPath}
       />
+      {quotes ? <SelectionQuotes quotes={quotes} labels={copy} /> : null}
       <div className="composer-bar" onClick={(event) => event.stopPropagation()}>
         <ContextAttachTrigger
           disabled={contextDisabled || busy}
