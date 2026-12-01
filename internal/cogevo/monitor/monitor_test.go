@@ -147,3 +147,27 @@ func TestCallsPairsResultsWithOutcomes(t *testing.T) {
 		t.Fatalf("second call %+v", cs[1])
 	}
 }
+
+// OMP's narration argument is the model's sentence about the call, not the call: the same command
+// under a new sentence is the same action (EXP-003 R2).
+func TestCallsDropTheNarrationArgument(t *testing.T) {
+	s := &corpus.Session{
+		Msgs: []protocol.Message{
+			{Role: "assistant", ToolCalls: []protocol.ToolCall{
+				{ID: "a", Name: "bash", Arguments: []byte(`{"command":"go test ./x","cwd":"wt/a","i":"Reproducing the rejection","timeout":120}`)},
+				{ID: "b", Name: "bash", Arguments: []byte(`{"command":"go test ./x","cwd":"wt/a","i":"Reproducing the stop","timeout":120}`)},
+			}},
+			{Role: "tool", ToolCallID: "a", Content: "[error]\nx_test.go:9: want 1"},
+			{Role: "tool", ToolCallID: "b", Content: "[error]\nx_test.go:9: want 1"},
+		},
+		Seqs:  []int64{0, 1, 2},
+		Calls: map[string]corpus.CallOutcome{"a": {Known: true}, "b": {Known: true}},
+	}
+	cs := Calls(s)
+	if len(cs) != 2 || cs[0].Args != cs[1].Args || cs[0].Args != "command: go test ./x\ncwd: wt/a\ntimeout: 120" {
+		t.Fatalf("args %q", []string{cs[0].Args, cs[1].Args})
+	}
+	if n := len(Replay(cs, Mode{}).Events); n != 1 {
+		t.Fatalf("events = %d, want 1", n)
+	}
+}

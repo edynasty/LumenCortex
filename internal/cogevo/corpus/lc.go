@@ -125,7 +125,8 @@ func callOutcomes(db *sql.DB, sessionID string) (map[string]CallOutcome, error) 
 }
 
 // trialResult finds the TB2 trial result.json above a workspace database (the trial directory holds
-// agent/state/... and result.json), stopping at root.
+// agent/state/... and result.json), stopping at root. A result.json without a task name, such as the
+// agent's own agent/result.json, is passed over.
 func trialResult(dbPath, root string) (task string, reward *float64) {
 	root = filepath.Clean(root)
 	for dir := filepath.Dir(dbPath); strings.HasPrefix(dir, root) && dir != root; dir = filepath.Dir(dir) {
@@ -139,8 +140,8 @@ func trialResult(dbPath, root string) (task string, reward *float64) {
 				Rewards map[string]float64 `json:"rewards"`
 			} `json:"verifier_result"`
 		}
-		if json.Unmarshal(raw, &r) != nil {
-			return "", nil
+		if json.Unmarshal(raw, &r) != nil || r.TaskName == "" {
+			continue
 		}
 		if r.VerifierResult != nil {
 			if v, ok := r.VerifierResult.Rewards["reward"]; ok {

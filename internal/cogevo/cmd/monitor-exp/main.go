@@ -107,6 +107,9 @@ type corpusCount struct {
 	DuplicateDBs   int `json:"duplicateDatabases,omitempty"`
 	Sessions       int `json:"sessionsInSplit"`
 	SessionsNoCall int `json:"sessionsWithoutToolCalls"`
+	// InheritedCalls are calls of a forked subagent that repeat a call of an earlier session of the same
+	// trial (same tool call id); they are left out (EXP-003 R3).
+	InheritedCalls int `json:"inheritedCallsDropped"`
 	SkippedFiles   int `json:"skippedFiles,omitempty"`
 }
 
@@ -228,9 +231,20 @@ func (st *state) trial(c, key string, reward *float64, ss []*corpus.Session) {
 	for i := range trials {
 		trials[i].reward = reward
 	}
+	earlier := map[string]bool{}
 	for _, s := range ss {
 		cnt.Sessions++
-		calls := monitor.Calls(s)
+		var calls []monitor.Call
+		for _, call := range monitor.Calls(s) {
+			if call.ID != "" && earlier[call.ID] {
+				cnt.InheritedCalls++
+				continue
+			}
+			calls = append(calls, call)
+		}
+		for _, call := range calls {
+			earlier[call.ID] = true
+		}
 		if len(calls) == 0 {
 			cnt.SessionsNoCall++
 		}
@@ -276,7 +290,11 @@ func (st *state) trial(c, key string, reward *float64, ss []*corpus.Session) {
 					st.overlap[c][1]++
 				}
 			}
-			st.events.Encode(newEventRow(c, key, s, calls, e))
+		}
+		for ai, r := range runs {
+			for _, e := range r.Events {
+				st.events.Encode(newEventRow(arms[ai].name, c, key, s, calls, e))
+			}
 		}
 		st.nearMisses(c, key, s, calls)
 	}
@@ -302,7 +320,7 @@ func (st *state) nearMisses(c, key string, s *corpus.Session, calls []monitor.Ca
 	}
 }
 
-// eventRow is one design-arm ladder event, for inspecting defects on dev (private).
+// eventRow is one ladder event of one arm, for inspecting defects on dev (private).
 type eventRow struct {
 	Corpus   string   `json:"corpus"`
 	Trial    string   `json:"trial"`
@@ -318,9 +336,10 @@ type eventRow struct {
 	NextLine string   `json:"nextLine,omitempty"`
 }
 
-func newEventRow(c, key string, s *corpus.Session, calls []monitor.Call, e monitor.Event) eventRow {
+func newEventRow(arm, c, key string, s *corpus.Session, calls []monitor.Call, e monitor.Event) eventRow {
 	call := calls[e.Index]
-	row := eventRow{Corpus: c, Trial: key, Session: s.ID, Seq: call.Seq, N: e.N, Next: e.Next.String(), Tool: call.Tool, Args: cut(call.Args, 200), Class: e.Sig.Class}
+	row := eventRow{Arm: arm, Corpus: c, Trial: key, Session: s.ID, Seq: call.Seq, N: e.N, Next: e.Next.String(), Tool: call.Tool,
+		PrevArgs: cut(calls[e.Prev].Args, 200), Args: cut(call.Args, 200), Class: e.Sig.Class, SameBatch: calls[e.Prev].Batch == call.Batch}
 	if e.NextIndex >= 0 {
 		for _, b := range calls[e.Index+1 : e.NextIndex] {
 			if len(row.Between) == 20 {

@@ -81,4 +81,17 @@ Not run.
 
 ## 8. Revisions
 
-None.
+All three were found on the **dev** split, fixed, and covered by a regression test before the test split was run. None changed a hypothesis, an arm, a measure or a threshold.
+
+| Rev | Change | Found by | Effect |
+|---|---|---|---|
+| R1 | `corpus.trialResult` passes over a `result.json` without a task name. The agent writes its own `agent/result.json` between the workspace database and the trial's `result.json`, and the walk stopped there (`corpus/lc_test.go`) | Dev run 1: every TB2 reward missing, so every trial was keyed by its database hash instead of its task (§4) | TB2 rewards attached (failed trials measurable). The split key became the task as §4 specifies, so TB2 trials moved between splits after dev run 1; of run 1 only the aggregate tables had been looked at. EXP-001 does not read task or reward and is unaffected |
+| R2 | The OMP narration argument `i` (the model's one-line account of a call, added to every OMP tool call) is left out of the action identity (`monitor.actionArgs`, test `TestCallsDropTheNarrationArgument`) | Dev run 2: the same `go test` command with the same cwd and the same failure, under two different `i` sentences, was not merged | omp dev design level-2 events 2 → 17 |
+| R3 | A call whose tool-call id appeared in an earlier session of the same trial is left out. An OMP subagent forked with its parent's context repeats the parent's calls with their ids | Dev run 3: one event at the same seq in a parent and in its subagent; that child shares 365 of its 369 tool-call ids with the parent | omp dev: 5,651 inherited calls dropped, one duplicated event gone; tb2: 0 dropped (no id reuse across sessions) |
+
+Observations on dev that changed nothing:
+
+- **Same-batch duplicates.** A failure issued in the same assistant message as the previous failure of its signature was issued before that result was seen. No design-arm event on dev is one; 13 of 237 `error-persists` events are.
+- **Weak class for Python.** A Python failure's first error line is `Traceback (most recent call last):`, which names no exception. With identical arguments this rarely matters; it makes `error-persists` and `jaccard-0.8` merge unrelated Python failures. Stated as a limit, not fixed, because fixing it after seeing dev pairs would tune the class to the data.
+
+R3 also bears on EXP-001: its omp corpus included forked subagents, whose inherited transcript prefix duplicates the parent's text. Its effect on EXP-001's omp numbers is measured in [EXP-001](EXP-001-session-log-retrieval.md) §2.1 (C7).

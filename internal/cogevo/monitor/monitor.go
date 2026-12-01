@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -20,8 +21,13 @@ const (
 
 // Call is one tool call with its result, in session order.
 type Call struct {
+	// ID is the tool call id; a subagent forked with its parent's context repeats its parent's ids.
+	ID string
 	// Seq is the stored seq of the result row: the locator of the evidence.
-	Seq     int64
+	Seq int64
+	// Batch is the index of the assistant message that issued the call: calls of one batch were issued
+	// before any of their results was seen.
+	Batch   int
 	Tool    string
 	Args    string // the arguments as sessionlog.ArgsText renders them
 	Result  string // the result content as the model saw it
@@ -51,11 +57,31 @@ var readOnly = map[string]bool{
 	"openviking_search": true,
 }
 
+// narration is the argument the OMP harness adds to every call for the model's one-line account of it
+// ("i: Reading the config"). It describes the action and is not part of it: the same command re-run
+// under a new sentence is the same action (EXP-003 R2).
+const narration = "i"
+
+// actionArgs renders a call's arguments without the narration.
+func actionArgs(raw json.RawMessage) string {
+	var v map[string]any
+	if json.Unmarshal(raw, &v) == nil {
+		if _, ok := v[narration]; ok {
+			delete(v, narration)
+			if b, err := json.Marshal(v); err == nil {
+				return sessionlog.ArgsText(b)
+			}
+		}
+	}
+	return sessionlog.ArgsText(raw)
+}
+
 // Calls lists a session's tool calls in order, each with its result and observed outcome. A call
 // without a result row is left out (the run ended before it returned).
 func Calls(s *corpus.Session) []Call {
 	type open struct {
 		tool, args string
+		batch      int
 	}
 	pending := map[string]open{}
 	var out []Call
@@ -63,7 +89,7 @@ func Calls(s *corpus.Session) []Call {
 		switch m.Role {
 		case "assistant":
 			for _, c := range m.ToolCalls {
-				pending[c.ID] = open{c.Name, sessionlog.ArgsText(c.Arguments)}
+				pending[c.ID] = open{c.Name, actionArgs(c.Arguments), i}
 			}
 		case "tool":
 			o, ok := pending[m.ToolCallID]
@@ -71,7 +97,7 @@ func Calls(s *corpus.Session) []Call {
 				continue
 			}
 			delete(pending, m.ToolCallID)
-			c := Call{Seq: s.Seqs[i], Tool: o.tool, Args: o.args, Result: m.Content, Mutating: !readOnly[o.tool]}
+			c := Call{ID: m.ToolCallID, Seq: s.Seqs[i], Batch: o.batch, Tool: o.tool, Args: o.args, Result: m.Content, Mutating: !readOnly[o.tool]}
 			if oc, ok := s.Calls[m.ToolCallID]; ok && oc.Known {
 				c.At = oc.At
 				switch {
