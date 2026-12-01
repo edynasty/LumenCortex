@@ -27,12 +27,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
 )
 
-// scriptedProvider is an OpenAI-compatible endpoint: it answers each request with one text reply, or
-// holds every request until released or until the caller cancels it.
+// scriptedProvider is an OpenAI-compatible endpoint: it answers the n-th request with the n-th reply (the
+// last one repeats), or holds every request until released or until the caller cancels it.
 type scriptedProvider struct {
 	server    *httptest.Server
 	hold      atomic.Bool
@@ -42,12 +43,12 @@ type scriptedProvider struct {
 	once      sync.Once
 }
 
-func newScriptedProvider(t *testing.T, reply string) *scriptedProvider {
+func newScriptedProvider(t *testing.T, replies ...string) *scriptedProvider {
 	t.Helper()
 	p := &scriptedProvider{release: make(chan struct{})}
 	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.ReadAll(req.Body)
-		p.requests.Add(1)
+		n := int(p.requests.Add(1))
 		if p.hold.Load() {
 			select {
 			case <-p.release:
@@ -56,7 +57,7 @@ func newScriptedProvider(t *testing.T, reply string) *scriptedProvider {
 				return
 			}
 		}
-		replyStream(w, reply)
+		replyStream(w, replies[min(n, len(replies))-1])
 	}))
 	t.Cleanup(p.server.Close)
 	t.Cleanup(p.releaseAll)
@@ -79,6 +80,7 @@ func baselineHome(t *testing.T, catalog string) {
 	for key, value := range map[string]string{
 		"HOME": home, "USERPROFILE": home,
 		"XDG_CONFIG_HOME": filepath.Join(home, "xdg"), "XDG_CACHE_HOME": filepath.Join(home, "cache"),
+		"XDG_STATE_HOME": filepath.Join(home, "state"),
 	} {
 		t.Setenv(key, value)
 	}
@@ -197,6 +199,38 @@ func messageText(t *testing.T, app *App, sessionID string) string {
 	return all.String()
 }
 
+// settledCount is the page's event count once no event has arrived for 100ms (at most 2s).
+func settledCount(page *pageEvents) int {
+	count := page.count()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		next := page.count()
+		if next == count {
+			return count
+		}
+		count = next
+	}
+	return count
+}
+
+// assistantText is the text of the assistant rows of a session's history, so a reply is not found in
+// the user's own message.
+func assistantText(t *testing.T, app *App, sessionID string) string {
+	t.Helper()
+	messages, err := app.RecentMessages(sessionID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, message := range messages {
+		if message.Role == "assistant" {
+			all.Write(message.JSON)
+			all.WriteByte('\n')
+		}
+	}
+	return all.String()
+}
+
 // containsInOrder reports whether want appears in got as a subsequence.
 func containsInOrder(got, want []string) bool {
 	next := 0
@@ -305,7 +339,7 @@ func TestHostBaseline_SES02_RunEventsAndReply(t *testing.T) {
 	baselineHome(t, provider.catalog())
 	app, page := baselineApp(t, canonicalTempDir(t))
 
-	session, err := app.CreateSession("say the baseline reply")
+	session, err := app.CreateSession("answer the page")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,8 +359,8 @@ func TestHostBaseline_SES02_RunEventsAndReply(t *testing.T) {
 	if got := page.types(session.ID); !containsInOrder(got, []string{"run.started", "session.complete", "run.stopped"}) {
 		t.Fatalf("the page received %v, want run.started, session.complete, run.stopped in order", got)
 	}
-	if text := messageText(t, app, session.ID); !strings.Contains(text, "baseline reply") {
-		t.Fatalf("the reply is not in the history: %s", text)
+	if text := assistantText(t, app, session.ID); !strings.Contains(text, "baseline reply") {
+		t.Fatalf("the reply is not in the history: %s", messageText(t, app, session.ID))
 	}
 	if provider.requests.Load() == 0 {
 		t.Fatal("the run completed without a model request")
@@ -368,7 +402,7 @@ func TestHostBaseline_SES03_CancelInterrupts(t *testing.T) {
 // new App over the same project lists it with the same status and reply, and continues it with a second
 // turn whose reply joins the same history.
 func TestHostBaseline_SES04_ResumeInANewProcess(t *testing.T) {
-	provider := newScriptedProvider(t, "first reply")
+	provider := newScriptedProvider(t, "first reply", "second reply")
 	baselineHome(t, provider.catalog())
 	workspace := canonicalTempDir(t)
 	first, _ := baselineApp(t, workspace)
@@ -390,7 +424,7 @@ func TestHostBaseline_SES04_ResumeInANewProcess(t *testing.T) {
 	if !slices.ContainsFunc(listed, func(s backend.Session) bool { return s.ID == session.ID && s.Status == "completed" }) {
 		t.Fatalf("the reopened project does not list %s as completed: %+v", session.ID, listed)
 	}
-	if text := messageText(t, second, session.ID); !strings.Contains(text, "first reply") {
+	if text := assistantText(t, second, session.ID); !strings.Contains(text, "first reply") {
 		t.Fatalf("the history did not survive the app: %s", text)
 	}
 	if _, err := second.ContinueAgent(session.ID, "and once more", backend.AgentConfig{Policy: "workspace", MaxSteps: 4}); err != nil {
@@ -400,7 +434,9 @@ func TestHostBaseline_SES04_ResumeInANewProcess(t *testing.T) {
 		return slices.Contains(page.types(session.ID), "run.stopped") && !activeRun(t, second, session.ID)
 	})
 	text := messageText(t, second, session.ID)
-	if sessionStatus(t, second, session.ID) != "completed" || !strings.Contains(text, "and once more") || provider.requests.Load() < 2 {
+	replies := assistantText(t, second, session.ID)
+	if sessionStatus(t, second, session.ID) != "completed" || !strings.Contains(text, "and once more") ||
+		!strings.Contains(replies, "first reply") || !strings.Contains(replies, "second reply") {
 		t.Fatalf("the continued turn: status %q, requests %d, history %s", sessionStatus(t, second, session.ID), provider.requests.Load(), text)
 	}
 }
@@ -446,9 +482,11 @@ func TestHostBaseline_LIFE02_ShutdownStopsTheRun(t *testing.T) {
 		t.Fatalf("the quit prompt would count %d runs, want 1", got)
 	}
 
+	// Counted before the quit, once what the held run already sent has arrived: a closed window must not
+	// receive what the run emits while it is torn down.
+	delivered := settledCount(page)
 	app.shutdown(context.Background())
 	waitFor(t, "the model request to be cancelled", func() bool { return provider.cancelled.Load() > 0 })
-	delivered := page.count()
 
 	next, _ := baselineApp(t, workspace)
 	current, err := next.GetSession(session.ID)

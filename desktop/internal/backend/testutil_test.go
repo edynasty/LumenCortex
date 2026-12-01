@@ -31,6 +31,7 @@ func isolateEnv(home string) {
 	os.Setenv("USERPROFILE", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	os.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	os.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	for _, name := range []string{"LCX_MODEL", "LCX_ENDPOINT", "LCX_BASE_URL", "LCX_API_KEY", "LCX_REASONING_FORMAT"} {
 		os.Unsetenv(name)
 	}
@@ -48,6 +49,7 @@ func useConfigDir(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	return filepath.Join(home, "xdg", "lumencortex", "lumencortex.json")
 }
 

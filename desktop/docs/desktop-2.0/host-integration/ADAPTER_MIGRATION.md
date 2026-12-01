@@ -16,20 +16,20 @@
 | # | 依赖 | 位置 | 契约域 | 冻结后的动作 | 依赖的裁决 |
 |---|---|---|---|---|---|
 | M-01 | 打开并持有 Engine：`lcx.Open(Options{Workspace, ProviderFactory, Eval, Debug})`、切项目时关闭旧 Engine | `runtime.go:118-180`（`OpenWorkspace`、`Close`） | Workspace（open / release / close） | 换成 Host 的 open / attach；切项目变为释放视图而非关 Engine（取决于 HP-02） | HP-02、HP-14、HP-24 |
-| M-02 | 持有 `RunSupervisor`：`Start`、`CancelSubtree`、`Active`、`Runs`、`Command`、`View`、`SubagentTree`、`GetWorkerTree`、`StartProposedTask`、`Close` | `runtime.go`、`tasks.go`、`subagents.go`、`hub.go`、`runtime_uiprobe.go` | Execution、Agent、Task | 调契约的 start / cancel / read 与 Hub 命令；admission receipt 之后运行归宿主 | HP-02、HP-12 |
-| M-03 | 104 个 `Engine` 方法直调 | `files.go`、`worktree.go`、`lsp.go`、`mcp.go`、`checks.go`、`editing.go`、`eval*.go`、`execution_notebooks.go`、`dap_debugger.go`、`agent_debugger.go`、`hub*.go`、`taskstate.go`、`skills.go`、`prompt.go`、`context*.go`、`session_import.go`、`runtime_events.go` | 按 [wails-binding-baseline.json](wails-binding-baseline.json) 的 `domain` | 逐域换成契约方法；契约标 `NOT_SUPPORTED` 的能力保持禁用，不由 Desktop 旁路 | HP-05 |
+| M-02 | 持有 `RunSupervisor`（10 个方法）：`Start`、`CancelSubtree`、`Active`、`Runs`、`Command`、`View`、`SubagentTree`、`GetWorkerTree`、`StartProposedTask`、`Close` | `runtime.go`、`tasks.go`、`subagents.go`、`hub.go`、`runtime_events.go`、`runtime_uiprobe.go` | Execution、Agent、Task | 调契约的 start / cancel / read 与 Hub 命令；admission receipt 之后运行归宿主 | HP-02、HP-12 |
+| M-03 | 非测试代码直调 102 个 `Engine` 方法 | `runtime.go`（25 处：会话、消息、工作流、事件）、`execution_notebooks.go`、`worktree.go`、`mcp.go`、`taskstate.go`、`files.go`、`session_import.go`、`lsp.go`、`skills.go`、`runtime_events.go`、`checks.go`、`context.go`、`hub_events.go`、`prompt.go`、`subagents.go`；`editing.go`、`eval*.go`、`dap_debugger.go`、`agent_debugger.go`、`context_evidence.go` 经 `lcx` 类型与宿主选项依赖 Core | 按 [wails-binding-baseline.json](wails-binding-baseline.json) 的 `domain` | 逐域换成契约方法；契约标 `NOT_SUPPORTED` 的能力保持禁用，不由 Desktop 旁路 | HP-05 |
 | M-04 | 109 个 Core 类型别名；页面经绑定看到 179 个 Core 类型（89 个 `internal/*`） | `internal/backend/*.go`；`frontend/src/types.ts` 手写镜像 | 全部 | 别名换成契约 DTO；`types.ts` 同步改，`TestWireTypesMatchGoDTOs` 与绑定基线一起更新 | HP-05、HP-06 |
-| M-05 | 42 个 Core 哨兵错误（`errors.Is(err, lcx.Err…)`）；前端按错误文本标记判断（`lib/core-errors.json`、`error-presentation.ts`） | `internal/backend/*.go`、`frontend/src/lib/core-errors.*`、`error-presentation.ts` | 稳定错误语义 | 改按契约错误码与 retry 语义；不再匹配消息文本 | HP-09 |
+| M-05 | 非测试代码引用 22 个 `lcx.Err*` 与 4 个 `config.Err*` 哨兵错误（`errors.Is`）；前端按错误文本标记判断（`lib/core-errors.json`、`error-presentation.ts`） | `internal/backend/*.go`、`frontend/src/lib/core-errors.*`、`error-presentation.ts` | 稳定错误语义 | 改按契约错误码与 retry 语义；不再匹配消息文本 | HP-09 |
 | M-06 | 运行时事件：`SubscribeRuntimeEvents`、`ResumeRuntimeEvents`、Hub 事件流（游标、补洞） | `runtime_events.go`、`hub_events.go`、`app.go`（`runtime:event` 转发）、`app_hub.go` | Events | 换成契约订阅 / 续传 / resync；页面事件名可保持，`data` 形状跟随契约 | HP-08、HP-10、HP-11 |
 | M-07 | 凭证：`config.FileCredentialStore` + resolver 注入 `ProviderFactory` | `credentials.go`、`runtime.go` | Configuration（只写 / 删 / 状态，不读回） | 交给宿主；Desktop 只保留设置界面 | HP-20 |
 | M-08 | 直接读写配置文件与 Schema：`config` 包的目录、作用域、摘要冲突；`docs.ConfigSchema` | `config.go`、`agents.go`、`credentials.go` | Configuration | 改为有效配置投影 + 版本化 patch；`docs/lumencortex.schema.json` 的同步改由契约给出 | HP-05、HP-15 |
 | M-09 | Eval 宿主选项（`evalapi` / `evalruntime`，宿主显式 opt-in） | `eval.go`、`eval_kernels.go`、`context_evidence.go` | Execution capability | 改为能力发现；opt-in 归宿主配置 | HP-05 |
 | M-10 | DAP 宿主选项与发现、调试授权 | `dap_debugger.go`、`agent_debugger.go` | Debug | 换成契约的 grant / epoch；UI 断开不等于批准或继续 | HP-17 |
-| M-11 | 审批作者由 Desktop 写死：`ApproveWorkflowGate(..., "desktop-user")`、`AcceptCheck(..., "desktop-user")` | `app.go:320`、`app.go:365` | Permissions | 删除客户端传入的 actor，由宿主从可信 principal 派生（设计包 §4 不允许客户端伪造 `ApprovedBy`） | HP-13 |
+| M-11 | 决定者由 Desktop 写死：`ApproveWorkflowGate(..., "desktop-user")`、`ResolveThread(..., "desktop-user")`、`AcceptCheck(..., "desktop-user")` | `app.go:321`、`app.go:346`、`app.go:366` | Permissions | 删除客户端传入的 actor，由宿主从可信 principal 派生（设计包 §4 不允许客户端伪造 `ApprovedBy`） | HP-13 |
 | M-12 | 无类型出口：`GetWorkflowSummary`、`ApproveWorkflowGate` 返回 `any` | `app.go`、`runtime.go:478-496` | Task / Permissions | 换成契约的类型化结果；页面 `WorkflowSummary` 改为契约 DTO | HP-05 |
 | M-13 | 交互 PTY 由 Desktop 持有 | `terminal.go`、`app_inspector.go` | Execution（PTY） | HP-16 裁决前不动；若迁入宿主，`terminal:*` 事件改为契约流 | HP-16 |
 | M-14 | 插件启用与导入源：`SetPluginEnabled`、导入插件的 source | `runtime.go`、`session_import.go`；页面 `lib/plugins.ts`、`Rail.tsx` 的插件入口 | Plugins | 启用状态只在 Core；声明式贡献等 HP-21 的 schema | HP-15、HP-21 |
-| M-15 | 退出与资源回收：`App.shutdown` 依次停事件转发、Hub 流、关全部 PTY、`backend.Close()`（取消运行再关 Engine）；退出前按 `countActiveRuns` 询问 | `app.go:58-67`、`quit.go` | Workspace / Execution 生命周期 | Daemon 下关窗只释放 attachment；"退出会停止运行"的提示随 HP-02 改写 | HP-02、HP-19 |
+| M-15 | 退出与资源回收：`App.shutdown` 依次停事件转发、Hub 流、关全部 PTY、`backend.Close()`（取消运行再关 Engine）；退出前按 `countActiveRuns` 询问 | `app.go:60-67`、`quit.go` | Workspace / Execution 生命周期 | Daemon 下关窗只释放 attachment；"退出会停止运行"的提示随 HP-02 改写 | HP-02、HP-19 |
 
 留在 Desktop、不迁移：窗口、菜单、标题栏双击、原生文件框与 Finder（`target: desktop` / `desktop+host` 的原生部分）、构建信息、最近项目的路径存在性检查、页面的布局 / Tab / 模式 / 主题等展示偏好。
 
@@ -56,7 +56,7 @@
 1. 依冻结的方法目录与 Schema 实现 Embedded Adapter（M-01 至 M-12），让 [BASELINE.md](BASELINE.md) 的 INVARIANT fixtures 在 Adapter 上原样通过。
 2. 把 `types.ts` 与绑定 DTO 换成契约 DTO，重新生成并评审 `wails-binding-baseline.json`。
 3. 错误处理改按契约错误码（M-05），删除按消息文本的匹配。
-4. 审批 actor 改为宿主派生（M-11）。
+4. 审批 / 解决 / 接受的 actor 改为宿主派生（M-11，三处）。
 5. 事件订阅 / 续传 / resync 换成契约语义，核对 required 事件（M-06）。
 6. 按 HP-02 的裁决改写 LIFE-01 / LIFE-02（Daemon 下切项目与退出不停止运行）以及退出确认文案。
 7. HP-16（PTY）、HP-17（LSP / DAP）、HP-20（凭证）、HP-21（插件贡献）各自裁决后分别迁移 M-13、M-10、M-07、M-14。

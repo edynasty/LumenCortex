@@ -22,7 +22,7 @@
 | 绑定面 | `App` 绑定 **191** 个方法（默认构建；`Probe*` 只在 `uiprobe` 构建）；Go 向页面推 5 种事件：`runtime:event`、`hub:event`、`terminal:output`、`terminal:exit`、`menu:command` | [wails-binding-baseline.json](wails-binding-baseline.json) |
 | Core 类型泄漏 | 191 个方法中 **127** 个的 JSON 形状直接含 Core 定义的类型；页面经绑定看到 **179** 个 Core 命名类型，其中 **89** 个来自 Core 的 `internal/*` 包（`taskstate` 25、`repository` 9、`verify` 8、`debugger` 7、`mcp` 7、`session` 7、`workflow` 6……）；`internal/backend` 有 109 个指向 Core 的类型别名 | 同上，`coreTypes` 字段 |
 | 无类型出口 | `GetWorkflowSummary`、`ApproveWorkflowGate` 返回 `any`；12 个线类型带 `json.RawMessage` / `any` 字段（会话 `metadata` / `usage` / `error`、事件 `data` 等）——它们的形状变化基线看不见，靠行为 fixture 覆盖 | 同上 |
-| Go 适配层 | `internal/backend.Runtime` 持有 `*lcx.Engine` 与 `*lcx.RunSupervisor`（`lcx.Open` + `lcx.NewRunSupervisor`，`runtime.go:137-141`）；调用 104 个 Engine 方法、10 个 Supervisor 方法，引用 42 个 Core 哨兵错误 | `grep engine\.` / `supervisor\.` / `lcx\.Err` |
+| Go 适配层 | `internal/backend.Runtime` 持有 `*lcx.Engine` 与 `*lcx.RunSupervisor`（`lcx.Open` + `lcx.NewRunSupervisor`，`runtime.go:137-141`）；非测试代码调用 102 个 Engine 方法、10 个 Supervisor 方法，引用 22 个 `lcx.Err*` 与 4 个 `config.Err*` 哨兵错误 | `grep engine\.` / `supervisor\.` / `lcx\.Err` |
 | 凭证 | Desktop 用 Core 的 `config.FileCredentialStore` 并把 resolver 注入 `ProviderFactory`（`credentials.go`） | HP-20 待决 |
 | PTY | 交互终端由 Desktop 自己的 `terminalManager` 持有（最多 8 个，关窗或切项目全部关闭），不经 Core | `terminal.go`；HP-16 待决 |
 | 事件 | `OpenWorkspace` 后 `App` 订阅 Core 运行时事件并逐条 `EventsEmit("runtime:event")`；Hub 流一窗一条，切项目停止 | `app.go`、`app_hub.go`、`app_lifetime_test.go` |
@@ -53,7 +53,7 @@
 
 ### 3.1 绑定面基线（`host_baseline_bindings_test.go`）
 
-`TestHostBaselineWailsBindings` 用反射生成当前绑定面（方法、签名、人工审定的域 / 去向、每个方法 JSON 能到达的 Core 类型、每个命名类型的 JSON 字段与 `omitempty`、自定义序列化），与已审定的 `wails-binding-baseline.json` 比对。以下任一变化都会失败并逐项列出：新增 / 删除 / 改签名的绑定、未分类的新绑定、线类型字段变化、推送事件变化。有意的变化用 `-update-host-baseline` 重新生成并在评审里看 diff。
+`TestHostBaselineWailsBindings` 用反射生成当前绑定面（方法、签名、人工审定的域 / 去向、每个方法 JSON 能到达的 Core 类型、每个命名类型的 JSON 字段与 `omitempty`、自定义序列化），与已审定的 `wails-binding-baseline.json` 比对。以下任一变化都会失败并逐项列出：新增 / 删除 / 改签名的绑定、未分类的新绑定、线类型字段变化、推送事件的载荷变化。反射看不到发送点，所以 `TestHostBaselineEmitSites` 读源码里的每个 `EventsEmit` / 终端 `emit` 调用并与已审定的列表比对：新增事件或从新位置发送都会失败；`internal/backend` 引用 Wails 也会失败。有意的变化用 `-update-host-baseline` 重新生成并在评审里看 diff。
 
 意义：迁移期间页面看到的方法与 JSON 形状不能悄悄改变；Adapter 替换 `backend.Runtime` 之后，同一测试证明页面面不变，或把变化逐项摆出来供评审。
 
@@ -76,9 +76,11 @@
 | PERM-02 | INVARIANT | 只读策略由 Core 执行：`write_file` 被拒、文件不出现；未知策略被拒 | `TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites` |
 | LIFE-01 | EMBEDDED_ONLY（HP-02） | 切换项目替换 Engine，旧项目的在途运行被取消；回到该项目，会话 `interrupted` / `cancelled`，无活动运行 | `TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun` |
 | LIFE-02 | EMBEDDED_ONLY（HP-02） | 退出 App（退出确认框已提示，`quit.go`）取消在途运行；下一个 App 读到 `interrupted` / `cancelled`；已关闭的窗口不再收到事件 | `TestHostBaseline_LIFE02_ShutdownStopsTheRun` |
-| TAB-01 | INVARIANT（前端） | Tab 是视图：关闭运行中会话的 Tab、关闭其他、切换 Agents / IDE 不调用任何 bridge 方法（不停止、不删除、不关 LSP / MCP / 内核 / 终端）；停止只能是会话自己的 Stop | `useWorkspaceCommands.test.tsx` "closing and switching tabs sends nothing to Core" |
+| TAB-01 | INVARIANT（前端） | Tab 是视图。Vitest：经 `useWorkspaceCommands` 的命令关闭运行中会话的 Tab、关闭其他、切到 IDE 再切回，不调用任何 bridge 方法。Playwright（整个外壳挂载、桥为替身、终端打开、运行中的会话在前台）：Agents / IDE 来回切换三次零 Core 调用；⌘W 关闭运行中会话的 Tab 不发出任何停止 / 删除 / 关闭 / 释放调用（可读取下一个 Tab 要显示的内容），终端仍在。停止只能是会话自己的 Stop | `useWorkspaceCommands.test.tsx` "closing and switching tabs sends nothing to Core"；`visual-tests/workspace-modes.spec.ts` "a switch asks nothing of Core…" |
 
 APR-01 与 PERM-01/02 做过红绿核对：把禁用列表换成 `shell`、把策略换成 `workspace` 后两个 PERM 测试失败（文件被写出），还原后通过。
+
+独立审核（`HostBaselineReview`，见 §6）发现的弱断言修复后也做了红绿核对：模型端回复改成无关文本时 SES-02 失败（只看 assistant 行，用户目标不再含回复文本）；第二轮回复与第一轮相同时 SES-04 失败；去掉 `App.shutdown` 里的 `stopEventForwarder()` 时 LIFE-02 失败（事件计数在退出之前取）；`app.go` 多发一个事件时 `TestHostBaselineEmitSites` 失败；Tab 关闭时调用 `CancelSubtree` 时 Playwright 的 TAB-01 步骤失败。
 
 ### 3.3 已有、并入基线的回归（不重写）
 
@@ -120,3 +122,20 @@ node scripts/host-baseline/frontend-call-map.mjs   # 重新生成调用映射
 - **构建通过，新增行为 fixtures 全部通过**（WS / SES / APR / PERM / LIFE / TAB）。
 - **绑定面基线失败，且 Desktop 源码一行没改**：6 个 Core 类型新增进页面的 JSON、7 个改了形状（`taskstate.TaskBounds` / `TaskMark`、`workflow.Gate` 改为自定义序列化、`EffectivePromptResult`、`HubSpend`、`SessionRuntime`、`TaskStateInfo`），波及 15 个绑定（`GetTaskState`、`GetHubView`、`ControlHub`、`GetSessionRuntime`、`GetEffectivePrompt` 等）。`workflow.Gate` 的变化经 `GetWorkflowSummary` 的 `any` 出口，基线本身看不见。这正是 Stable Host Contract 要解决的问题：Core 内部类型的变化直接改变 UI 收到的 JSON。
 - **既有 4 个测试失败**（基线参照 Core 上全绿）：`TestSchemaIdentityWithCore`（Desktop 的 `docs/lumencortex.schema.json` 与 RC3 不同）、`TestContinueAgentAfterCancelledToolLeavesPairedTranscript`（取消后续聊的消息角色序列变化）、`TestDelegationGrantProposalStartAndDelivery`（任务结果为空）、`TestBorrowerAndDependentsThroughDesktop`（"child execution requires its original launch authority and limits"）。它们是 Desktop 迁到 RC3 / Host Contract 时的第一批具体工作，记入 [ADAPTER_MIGRATION.md](ADAPTER_MIGRATION.md) §4；本轮不改，因为 Core pin 的选择与 Embedded Adapter 都等契约冻结。
+
+## 6. 独立审核
+
+`HostBaselineReview`（reviewer，`local-anthropic/combo/claude-opus-5-5:high`，只读）审核 `1d0f995..0eb6eed`：视图贡献表重构 PASS（逐项比对顺序、图标、无障碍名、`data-ide-view`、Tab 标题、命令面板 id 与提示，无可见变化）；绑定基线确实在真实漂移时失败。发现 8 项，审核者只读、不能改文件，由实现者在同一分支修复：
+
+| ID | 级别 | 问题 | 处理 |
+|---|---|---|---|
+| HBR-01 | P2 | SES-02 的回复断言被用户目标文本满足 | 只看 assistant 行；目标改为不含回复文本 |
+| HBR-02 | P2 | LIFE-02 "关闭的窗口不再收到事件" 在退出之后才计数，不会失败 | 退出前（事件静止后）计数 |
+| HBR-03 | P2 | TAB-01 只走 reducer，未挂载会在卸载时回收资源的组件 | Vitest 改走 hook 的命令；整个外壳挂载的 Playwright 场景加入 ⌘W 关闭运行中会话的 Tab |
+| HBR-04 | P3 | SES-04 两轮回复相同，第二轮丢失也通过 | 两轮回复不同，逐一断言 |
+| HBR-05 | P3 | 推送事件是手写列表，新增发送点不会失败 | `TestHostBaselineEmitSites` 读源码比对 |
+| HBR-06 | P3 | 未隔离 `XDG_STATE_HOME`，Core 的工作区数据库可能写到真实目录 | 基线与既有测试辅助函数（`isolateEnv`、`useConfigDir`、`isolatedApp`）都设到临时目录 |
+| HBR-07 | P3 | M-11 漏了 `ResolveThread` 的写死 actor | 补入 |
+| HBR-08 | P3 | 位置与计数含测试文件或遗漏文件 | 改为非测试代码的计数，补全 M-02 / M-03 文件 |
+
+修复后的复核由另一位未参与修复的审核者进行；结果见提交说明与交付报告，未复核前状态为 `FIXED_PENDING_VERIFICATION`。

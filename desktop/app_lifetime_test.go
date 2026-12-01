@@ -35,6 +35,7 @@ func isolatedApp(t *testing.T, catalog string, env map[string]string) *App {
 	for key, value := range map[string]string{
 		"HOME": home, "USERPROFILE": home,
 		"XDG_CONFIG_HOME": filepath.Join(home, "xdg"), "XDG_CACHE_HOME": filepath.Join(home, "cache"),
+		"XDG_STATE_HOME": filepath.Join(home, "state"),
 	} {
 		t.Setenv(key, value)
 	}

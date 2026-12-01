@@ -114,6 +114,17 @@ test("a switch asks nothing of Core: a running thread, its runtime and the termi
   await page.getByRole("separator", { name: "Resize terminal" }).focus();
   await page.keyboard.press("Shift+ArrowUp");
   expect(await quiet(), "Core calls made by a taller terminal").toEqual(["TerminalResize"]);
+
+  // Host baseline TAB-01 (docs/desktop-2.0/host-integration/BASELINE.md), with the whole shell mounted:
+  // closing the running thread's tab is a view change. It may read what the next tab shows; it stops,
+  // deletes or tears down nothing (run, LSP, MCP, kernels, terminal, leases, Hub stream).
+  const runningTab = page.getByRole("tab", { name: /Provider settings refactor/ });
+  await expect(runningTab).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+w");
+  await expect(runningTab).toHaveCount(0);
+  const teardown = /^(Cancel|Stop|Delete|Remove|Close|Release|Terminal(Close|Kill)|StopHubEvents)/;
+  expect((await quiet()).filter((name) => teardown.test(name)), "Core teardown made by closing a running thread's tab").toEqual([]);
+  await expect(page.locator(".xterm-helper-textarea")).toHaveCount(1);
 });
 
 test("the caret the window opened with comes back: the composer's first-paint focus survives a round trip", async ({ page }) => {

@@ -307,9 +307,11 @@ describe("the keymap's commands", () => {
     const calls = Object.keys(bridge).map((name) => vi.spyOn(bridge, name as keyof typeof bridge));
     try {
       expect(result.current.run("workbench.tab.close")).toBe(true);
-      act(() => workbench.dispatch({ type: "closeOthers", tabId: tabIdOf("a") }));
-      act(() => workbench.dispatch({ type: "setMode", mode: "ide" }));
-      act(() => workbench.dispatch({ type: "setMode", mode: "agents" }));
+      act(() => workbench.dispatch({ type: "activate", tabId: tabIdOf("a") }));
+      expect(result.current.run("workbench.tab.closeOthers")).toBe(true);
+      expect(result.current.run("workbench.mode.ide")).toBe(true);
+      expect(workbench.getState().mode).toBe("ide");
+      expect(result.current.run("workbench.mode.agents")).toBe(true);
       expect(workbench.getState().agents.tabs.map((tab) => tab.ref.key)).toEqual(["", "a"]);
       for (const call of calls) expect(call).not.toHaveBeenCalled();
     } finally {

@@ -19,7 +19,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -165,6 +167,7 @@ type bindingBaseline struct {
 }
 
 // emittedEvents are the events App sends with EventsEmit (app.go, app_hub.go, terminal.go, menu.go).
+// Reflection cannot see a send, so TestHostBaselineEmitSites reads the sources for them.
 var emittedEvents = []struct {
 	event   string
 	payload reflect.Type
@@ -480,4 +483,51 @@ func baselineDiff(frozen, current bindingBaseline) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// emitSites are the event arguments of every EventsEmit and terminal emit call in the package's sources,
+// keyed by file. A new pushed event, or an existing one sent from a new place, must be added here and to
+// emittedEvents (and so to the baseline) on purpose.
+var emitSites = map[string][]string{
+	"app.go":           {"hubEventName", `"runtime:event"`},
+	"app_inspector.go": {"event"}, // emitTerminal: the terminal manager's sink, fed only by terminal.go
+	"menu.go":          {"menuCommandEvent"},
+	"terminal.go":      {"terminalOutputEvent", "terminalExitEvent"},
+}
+
+func TestHostBaselineEmitSites(t *testing.T) {
+	sends := regexp.MustCompile(`(?:wailsruntime\.EventsEmit\(\s*[^,]+,|\bm\.emit\()\s*([^,)]+)`)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range sends.FindAllSubmatch(src, -1) {
+			got[file] = append(got[file], strings.TrimSpace(string(m[1])))
+		}
+	}
+	if !reflect.DeepEqual(got, emitSites) {
+		t.Fatalf("the App's pushed events changed: sources send %v, baseline knows %v; update emitSites, emittedEvents and the baseline together", got, emitSites)
+	}
+	backendSrc, err := filepath.Glob(filepath.Join("internal", "backend", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range backendSrc {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(file, "_test.go") && bytes.Contains(src, []byte("wails/v2")) {
+			t.Fatalf("%s talks to Wails; only the App pushes events to the page", file)
+		}
+	}
 }
