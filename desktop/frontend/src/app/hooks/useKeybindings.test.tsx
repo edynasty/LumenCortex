@@ -66,6 +66,20 @@ describe("useKeybindings", () => {
     expect(run).toHaveBeenCalledWith("workbench.tab.close");
   });
 
+  // Every shortcut the menu bar owns stands down while the menu is installed, so a menu command never
+  // runs twice (once from AppKit, once from the webview). The keys are written out by hand.
+  it.each([
+    ["n", {}], ["t", {}], ["w", {}], ["t", { shiftKey: true }], [",", {}],
+    ["1", { ctrlKey: true }], ["2", { ctrlKey: true }],
+    ["k", {}], ["p", {}], ["b", {}], ["j", {}],
+  ] as const)("leaves ⌘%s %o to the installed menu bar", (key, extra) => {
+    const run = vi.fn(() => true);
+    setup(run);
+    native.installed = true;
+    expect(press({ key, metaKey: true, ...extra }).defaultPrevented).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("with focus inside xterm only inTerminal bindings run", () => {
     const run = vi.fn(() => true);
     setup(run);

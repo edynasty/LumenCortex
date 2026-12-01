@@ -545,15 +545,13 @@ export function setWindowBackground(r: number, g: number, b: number): void {
   window.runtime?.WindowSetBackgroundColour?.(r, g, b, 255);
 }
 
-/** Commands the native menu bar sends: see menu.go. */
-export type MenuCommand =
-  | "new-thread" | "new-tab" | "close-tab" | "reopen-tab" | "settings"
-  | "palette" | "toggle-sidebar" | "toggle-panel" | "mode-agents" | "mode-ide" | "quick-open" | "reset-layout";
+/** The item id the native menu bar sends (menu.go): an `id` of workbench/contributions/native-menu.json. */
+export type MenuCommand = string;
 
 export function onMenuCommand(callback: (command: MenuCommand) => void): () => void {
   const eventsOn = window.runtime?.EventsOn;
   if (!eventsOn) return () => undefined;
-  const cancel = eventsOn("menu:command", (...args: unknown[]) => callback(args[0] as MenuCommand));
+  const cancel = eventsOn("menu:command", (...args: unknown[]) => callback(String(args[0])));
   return typeof cancel === "function" ? (cancel as () => void) : () => undefined;
 }
 

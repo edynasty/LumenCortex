@@ -65,18 +65,18 @@ func TestMenuStructureAndCommands(t *testing.T) {
 		}
 	}
 	want := []entry{
-		{"New Thread", "Cmd+N", menuCommandNewThread},
-		{"New Tab", "Cmd+T", menuCommandNewTab},
-		{"Close Tab", "Cmd+W", menuCommandCloseTab},
-		{"Reopen Closed Tab", "Cmd+Shift+T", menuCommandReopenTab},
-		{"Settings…", "Cmd+,", menuCommandSettings},
-		{"Agents View", "Ctrl+Cmd+1", menuCommandModeAgents},
-		{"IDE View", "Ctrl+Cmd+2", menuCommandModeIDE},
-		{"Command Palette", "Cmd+K", menuCommandPalette},
-		{"Go to File…", "Cmd+P", menuCommandQuickOpen},
-		{"Toggle Sidebar", "Cmd+B", menuCommandToggleSidebar},
-		{"Toggle Panel", "Cmd+J", menuCommandTogglePanel},
-		{"Reset Layout", "", menuCommandResetLayout},
+		{"New Thread", "Cmd+N", "new-thread"},
+		{"New Tab", "Cmd+T", "new-tab"},
+		{"Close Tab", "Cmd+W", "close-tab"},
+		{"Reopen Closed Tab", "Cmd+Shift+T", "reopen-tab"},
+		{"Settings…", "Cmd+,", "settings"},
+		{"Agents View", "Ctrl+Cmd+1", "mode-agents"},
+		{"IDE View", "Ctrl+Cmd+2", "mode-ide"},
+		{"Command Palette", "Cmd+K", "palette"},
+		{"Go to File…", "Cmd+P", "quick-open"},
+		{"Toggle Sidebar", "Cmd+B", "toggle-sidebar"},
+		{"Toggle Panel", "Cmd+J", "toggle-panel"},
+		{"Reset Layout", "", "reset-layout"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("items = %+v\nwant   %+v", got, want)
@@ -91,12 +91,83 @@ func TestReopenTabAcceleratorString(t *testing.T) {
 }
 
 func TestMenuFollowsTheAppLanguage(t *testing.T) {
-	m := buildMenu("zh-CN", func(string) {})
-	subMenu(t, m, "文件")
-	subMenu(t, m, "视图")
+	zh := buildMenu("zh-CN", func(string) {})
+	if got := subMenu(t, zh, "文件").Items[0].Label; got != "新建对话" {
+		t.Fatalf("zh-CN first File item = %q", got)
+	}
+	if got := subMenu(t, zh, "视图").Items[len(subMenu(t, zh, "视图").Items)-1].Label; got != "重置布局" {
+		t.Fatalf("zh-CN last View item = %q", got)
+	}
 	// Anything that is not English is the default language.
-	if menuLabelsFor("") != menuLabelsFor("zh-CN") || menuLabelsFor("fr") != menuLabelsFor("zh-CN") {
-		t.Fatal("unknown locales must fall back to Chinese")
+	for _, locale := range []string{"", "fr"} {
+		m := buildMenu(locale, func(string) {})
+		subMenu(t, m, "文件")
+		subMenu(t, m, "视图")
+	}
+}
+
+// The separators sit where the menu bar has always drawn them: between the thread/tab, close/reopen
+// and settings groups of File, and between the mode, go-to, toggle and layout groups of View.
+func TestMenuSeparators(t *testing.T) {
+	m := buildMenu("en", func(string) {})
+	shape := func(name string) []string {
+		var out []string
+		for _, item := range subMenu(t, m, name).Items {
+			if item.IsSeparator() {
+				out = append(out, "-")
+			} else {
+				out = append(out, item.Label)
+			}
+		}
+		return out
+	}
+	if got, want := shape("File"), []string{"New Thread", "New Tab", "-", "Close Tab", "Reopen Closed Tab", "-", "Settings…"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("File = %v, want %v", got, want)
+	}
+	if got, want := shape("View"), []string{"Agents View", "IDE View", "-", "Command Palette", "Go to File…", "-", "Toggle Sidebar", "Toggle Panel", "-", "Reset Layout"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("View = %v, want %v", got, want)
+	}
+}
+
+func TestParseMenuAccelerator(t *testing.T) {
+	for chord, want := range map[string]string{
+		"mod+n":       "Cmd+N",
+		"shift+mod+t": "Cmd+Shift+T",
+		"ctrl+cmd+1":  "Ctrl+Cmd+1",
+		"mod+,":       "Cmd+,",
+	} {
+		accelerator, err := parseMenuAccelerator(chord)
+		if err != nil {
+			t.Fatalf("%q: %v", chord, err)
+		}
+		if got := keys.Stringify(accelerator, "darwin"); got != want {
+			t.Errorf("%q = %q, want %q", chord, got, want)
+		}
+	}
+	for _, bad := range []string{"", "mod+", "hyper+k"} {
+		if _, err := parseMenuAccelerator(bad); err == nil {
+			t.Errorf("%q parsed, want an error", bad)
+		}
+	}
+}
+
+// A malformed declaration stops the build's binary at startup instead of installing a partial menu.
+func TestMalformedNativeMenuIsRejected(t *testing.T) {
+	for name, raw := range map[string]string{
+		"not json":        `{`,
+		"no menus":        `{"menus":[]}`,
+		"missing label":   `{"menus":[{"id":"file","labels":{"zh-CN":"文件","en":"File"},"items":[{"id":"a","command":"x","labels":{"en":"A"}}]}]}`,
+		"duplicate id":    `{"menus":[{"id":"file","labels":{"zh-CN":"文件","en":"File"},"items":[{"id":"a","command":"x","labels":{"zh-CN":"甲","en":"A"}},{"id":"a","command":"y","labels":{"zh-CN":"乙","en":"B"}}]}]}`,
+		"bad accelerator": `{"menus":[{"id":"file","labels":{"zh-CN":"文件","en":"File"},"items":[{"id":"a","command":"x","accelerator":"hyper+k","labels":{"zh-CN":"甲","en":"A"}}]}]}`,
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: accepted", name)
+				}
+			}()
+			mustParseNativeMenu([]byte(raw))
+		}()
 	}
 }
 

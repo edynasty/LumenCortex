@@ -513,7 +513,10 @@ export function useWorkspaceCommands(input: Input) {
   // Where focus last was in each region, for F6 (focus-regions.ts).
   useEffect(() => trackRegionFocus(), []);
   // The native menu bar (macOS) sends the commands the keymap resolves to.
-  useEffect(() => onMenuCommand((command) => runRef.current(menuCommandId(command))), []);
+  useEffect(() => onMenuCommand((item) => {
+    const command = menuCommandId(item);
+    if (command) runRef.current(command);
+  }), []);
   useEffect(() => { void installNativeMenu(input.locale); }, [input.locale]);
 
   return { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery };
