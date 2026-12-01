@@ -1,0 +1,16 @@
+stateDiagram-v2
+  [*] --> Starting
+  Starting --> Ready: identity与端点就绪
+  Starting --> Failed: 锁或配置失败
+  Ready --> Degraded: workspace或服务局部失败
+  Degraded --> Ready: 明确恢复
+  Ready --> Quiescing: 等待式退出或升级
+  Degraded --> Quiescing: 等待式退出或升级
+  Quiescing --> Ready: 取消等待且未开始关闭
+  Quiescing --> Stopping: 已自然完成或明确终止确认
+  Stopping --> Stopped: 所有拥有资源确认关闭
+  Stopping --> Unconfirmed: 到期仍无法确认
+  Unconfirmed --> Stopped: 后续确认
+  Ready --> Crashed: 进程异常终止
+  Crashed --> Starting: 服务重启
+  Stopped --> [*]

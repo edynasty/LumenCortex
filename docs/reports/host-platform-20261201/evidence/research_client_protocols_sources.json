@@ -1,0 +1,430 @@
+{
+  "research_date": "2026-12-01",
+  "method": "pinned sparse git checkout and source inspection; no builds or execution",
+  "files": [
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/client/src/service-version.ts",
+      "present": true,
+      "sha256": "517b341ccd4460a1adf7122b26ff07d641150c4ed5ce8697cd65f8ae0bc045a5",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/client/src/service-version.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/client/src/shared-events.ts",
+      "present": true,
+      "sha256": "d44b3b6598d11b17c11f64c9eab2d52a928913fdea606f5489c6f44f248f401e",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/client/src/shared-events.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/core/src/plugin.ts",
+      "present": true,
+      "sha256": "4a4608df439bfd3fd1f548b283282e3fc2994ffe1c09c54aaadde61208cb0b08",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/core/src/plugin.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/core/src/plugin/host.ts",
+      "present": true,
+      "sha256": "7a6a11a258e4f2b5bb0ae68b13ceff998054b58a9d1b4fc8ce607b063fd919e8",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/core/src/plugin/host.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/core/src/plugin/module.ts",
+      "present": true,
+      "sha256": "b86b6f84b06ba89796618ee36db1bcb7364200107fa80e0f31296645804a1bb2",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/core/src/plugin/module.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/plugin/src/gui/plugin.ts",
+      "present": true,
+      "sha256": "3def90ee90af9fc867a386a44b1f508bed154b04ce2387d84ab7ecbcaca2b8e5",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/plugin/src/gui/plugin.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/plugin/src/host.ts",
+      "present": true,
+      "sha256": "bed6c9ef56f82870c58a1af37608da6c3a04f0103c8d04d1b90115b7a0e79953",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/plugin/src/host.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/process-daemon/src/daemon/unix.rs",
+      "present": true,
+      "sha256": "b2bb7957ae84ff8f3a7e2b16864bc5b5079a1aebe5f57528f0662da2b668ac8c",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/process-daemon/src/daemon/unix.rs"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/process-daemon/src/ownership.rs",
+      "present": true,
+      "sha256": "f112a4a56cfb81d2c1e9cb14943b267cea41502685948de3bcb0072178403c85",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/process-daemon/src/ownership.rs"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/process-daemon/src/protocol.rs",
+      "present": true,
+      "sha256": "19168b6cbf1ca81e0c52801b7814bb13129ab0b50a98822e9142f29f8b66aa85",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/process-daemon/src/protocol.rs"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/process-daemon/src/transport/windows/security.rs",
+      "present": true,
+      "sha256": "ba3210e7c37dc94af0ef9a5e33dd94b66d42660eb0b492a3d11e65da3493522a",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/process-daemon/src/transport/windows/security.rs"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/protocol/src/client.ts",
+      "present": true,
+      "sha256": "f624f682d9bfe513809319dbec56e78efda99e9db8b1035e686c27b03b2f9722",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/protocol/src/client.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/protocol/src/errors.ts",
+      "present": true,
+      "sha256": "99eb4a73c21fdefc6a37141f2083d7c327c341c922fd9c796d8bc9fa918e832b",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/protocol/src/errors.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/protocol/src/groups/event.ts",
+      "present": true,
+      "sha256": "2be20530f55bae0df51b9a1b89a30c86e96ddfff63d6ce6cbfcbdaa48840d286",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/protocol/src/groups/event.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/api.ts",
+      "present": true,
+      "sha256": "b1ae04bbfbc750aea032b31f8c92acc70505a8642ea9766e1fc971ef2a6b5aba",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/api.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/auth.ts",
+      "present": true,
+      "sha256": "d2184b996991631490d7e82c19a7bd3310576c16fa2da2678819cac0a50f55c2",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/auth.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/event-feed.ts",
+      "present": true,
+      "sha256": "df2f8d5f8f6bcd0e2983f9a91a2be921e07351fb61c80531e7efb2470ed4cf08",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/event-feed.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/handlers/event.ts",
+      "present": true,
+      "sha256": "f1128a92b46c01937035d90ad5e0b83ff950b2e0b2cf1bf3b3eb58184cec3d33",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/handlers/event.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/options.ts",
+      "present": true,
+      "sha256": "27db02ff074ef54759a8c551c393dc0843459d3c577a126beeee75b5df926615",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/options.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/process.ts",
+      "present": true,
+      "sha256": "237cdb75d56263a37220f7768df379fcda0a9207937ae62fc6d6d6e7f7240d4f",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/process.ts"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "revision": "484289a4e84d69af90658066b3b920017a752486",
+      "path": "packages/server/src/routes.ts",
+      "present": true,
+      "sha256": "171eb1e42cbce13881968ee5fede11b9d91c6d6e98e3c523375a9757648ac479",
+      "url": "https://github.com/anomalyco/opencode/blob/484289a4e84d69af90658066b3b920017a752486/packages/server/src/routes.ts"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server-daemon/src/launch.rs",
+      "present": true,
+      "sha256": "3a69d5eecc0335497ed4091e95a3148a4763e1942563474ed104de90d5440a9d",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server-daemon/src/launch.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server-protocol/src/export.rs",
+      "present": true,
+      "sha256": "604a6545078bd9090d5c0c4c03905a7f98aa06905eb889e49f9ba82b59bde4f0",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server-protocol/src/export.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server-protocol/src/protocol/common.rs",
+      "present": true,
+      "sha256": "0e30e991cb640a198c6df55d58b21bac3eb18b6ab18c096b6bda7f768bdb06c1",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server-protocol/src/protocol/common.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server-protocol/src/protocol/v1.rs",
+      "present": true,
+      "sha256": "6e767472256756ec8262097f32a2b88330a469de4a4879255835c9f99f178139",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server-protocol/src/protocol/v1.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server-transport/src/transport/mod.rs",
+      "present": true,
+      "sha256": "f19b093af0d7dbaa35823f165ca2b5a575f516b09d8d05f01d7b153fe6a230c9",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server-transport/src/transport/mod.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server-transport/src/transport/unix_socket.rs",
+      "present": true,
+      "sha256": "a2ff08a28cb52c8a11895bb4cff41401180fb0efd0491984b77af381e7efafe3",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server-transport/src/transport/unix_socket.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/command_exec.rs",
+      "present": true,
+      "sha256": "f186e8ca014710b8093b1a42a39a7b5ab5d876708d99e08bad75f1094418b18e",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/command_exec.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/daemon_thread_recovery.rs",
+      "present": true,
+      "sha256": "9e8a4f526f8d0a46b27947d3848dab466387011b8c18c4ea6e1c45d7e8704e8a",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/daemon_thread_recovery.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/error_code.rs",
+      "present": true,
+      "sha256": "16d659572072b361931f554d326e052df4ab6af7eb04eb07ff6ef33f93c3a30a",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/error_code.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/in_process.rs",
+      "present": true,
+      "sha256": "13a75b60bc81b9bba6580546e5c11072c22bd9a0a3a683f369e03f98980884ca",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/in_process.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/lib.rs",
+      "present": true,
+      "sha256": "f35ae0d0e700cf09ea419c559381e74c0bc91b454e12e3b156833d106a515b06",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/lib.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/message_processor.rs",
+      "present": true,
+      "sha256": "c6b62b990ab933df33ecbb1e2463cf06a0a105f8ee27d87b4b1d26fd8029ab6e",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/message_processor.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/outgoing_message.rs",
+      "present": true,
+      "sha256": "474a739a7a54df13089c6dc9659ecbc13306275c4b82b3375dc38670224dfa17",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/outgoing_message.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/request_processors/daemon_snapshot.rs",
+      "present": true,
+      "sha256": "a23e5cca1f19c0c8e84fb0d71a644558aa76a5778a07d09660e5c3cb4b2f358c",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/request_processors/daemon_snapshot.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/request_processors/thread_processor.rs",
+      "present": true,
+      "sha256": "c82784a9a183cd41c0d4c43af9a5397a04c3b335ba59f8803f5685c09059eb2c",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/request_processors/thread_processor.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/app-server/src/transport.rs",
+      "present": true,
+      "sha256": "6d256e79e55587b38f727d31de38f53056a138cf09d75492e8306fe1eb65be13",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/app-server/src/transport.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/features/src/lib.rs",
+      "present": true,
+      "sha256": "a362c963b2bfdb3a1b4c03e8a203abb18cbab11bd8a5a06b420e7d1e6e04274e",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/features/src/lib.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/plugin-host/src/process.rs",
+      "present": true,
+      "sha256": "7884379a61253aa1ebfe6eedf09de422195cae77c66a210631ddc7817321d436",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/plugin-host/src/process.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/plugin-host/src/protocol.rs",
+      "present": true,
+      "sha256": "a2d4cabfdf6498aa8acd1d67287ae25d161b5ee346ead66fcc658c49c6c71eae",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/plugin-host/src/protocol.rs"
+    },
+    {
+      "repository": "openai/codex",
+      "revision": "092fc09d9a5cfa67a512b4af673cc0ba7dc4402a",
+      "path": "codex-rs/plugin/src/manifest.rs",
+      "present": true,
+      "sha256": "c65095113414f8f2a261ebf57faada52c8cdfe24a07baa46877afc914a81873e",
+      "url": "https://github.com/openai/codex/blob/092fc09d9a5cfa67a512b4af673cc0ba7dc4402a/codex-rs/plugin/src/manifest.rs"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/desktop/src/backend/DesktopBackendManager.ts",
+      "present": true,
+      "sha256": "6c81987ba7a486085943f78d2ffe39226c11edc4d05ce78738d3557e6ad80e8d",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/desktop/src/backend/DesktopBackendManager.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/desktop/src/backend/DesktopBackendPool.ts",
+      "present": true,
+      "sha256": "caeff1ebec2d4bf530f7d63352f213bfedd7f25bb64fb044a19628549b85ba87",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/desktop/src/backend/DesktopBackendPool.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/desktop/src/backend/DesktopBackendRecovery.ts",
+      "present": true,
+      "sha256": "4b97dcb0707f3945446bc20aec870e76409004a87796405ae9a602dcce29f233",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/desktop/src/backend/DesktopBackendRecovery.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/auth/RpcAuthorization.ts",
+      "present": true,
+      "sha256": "9dd74d584cbe3878c4e41c2deb7bcea59ac15319fe066c555b5feef620936f88",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/auth/RpcAuthorization.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/eventStreamResponse.ts",
+      "present": true,
+      "sha256": "da764a5fd45f6246956dc06f8a37b4b337c333650193cc404bcce40ea5e5496f",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/eventStreamResponse.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/orchestration-v2/EventStore.ts",
+      "present": true,
+      "sha256": "906d0d513b54ff400682cd20890fb8c12182637470854ce8ce488945c0421ac0",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/orchestration-v2/EventStore.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/orchestration-v2/LiveStreamBudget.ts",
+      "present": true,
+      "sha256": "2198c767cad88019d425078d168f7e96d6ce5a553e4b3a522e13e8a45171d4f6",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/orchestration-v2/LiveStreamBudget.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts",
+      "present": true,
+      "sha256": "a5444fd86aeea2973876ebe964d362b8df1283a586e0a26e86cb4b08f6861428",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/persistence/OrchestrationCommandReceipts.ts",
+      "present": true,
+      "sha256": "83261764b37f392a1753511e358c970558e1a8339806ab08a7ef88dc34805bd4",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/persistence/OrchestrationCommandReceipts.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "apps/server/src/ws.ts",
+      "present": true,
+      "sha256": "f18c7c650bcd0b38f9b7ffcfa3ee182dea997efa2fe141d4a846dad40f159e3b",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/apps/server/src/ws.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "packages/contracts/src/environment.ts",
+      "present": true,
+      "sha256": "faa1e896ec410dabc8078d6ff7612050091d947b7801bc3a31c34c61c5508078",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/packages/contracts/src/environment.ts"
+    },
+    {
+      "repository": "pingdotgg/t3code",
+      "revision": "772e3d4d694ca689c8e7e4f089358177ad4ea167",
+      "path": "packages/contracts/src/rpc.ts",
+      "present": true,
+      "sha256": "70fdcbd083a7bcac83c28003636831aab3134f110f27d00ec5da34ea46d877c4",
+      "url": "https://github.com/pingdotgg/t3code/blob/772e3d4d694ca689c8e7e4f089358177ad4ea167/packages/contracts/src/rpc.ts"
+    }
+  ]
+}

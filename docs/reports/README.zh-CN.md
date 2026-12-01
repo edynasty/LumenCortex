@@ -4,6 +4,12 @@
 
 报告记录的是特定日期和提交的历史事实，不能代替当前组件文档，也不能直接证明当前 main 仍保持当时状态。
 
+## Host Platform 架构提案（2026-12-01）
+
+- [稳定宿主契约 / 本地 Daemon / 插件演进统一决策包](host-platform-20261201/README.md)。
+- [24 项设计决策与 4 项 Owner 批量裁决](host-platform-20261201/DESIGN_DECISION_REGISTER.md) · [重算 Frontier](host-platform-20261201/DESIGN_FRONTIER.json)。
+- 本项是中文原始设计提案，附固定 revision 的源码研究；状态为设计完成、待 Owner 裁决、未实施，不替代已接受 ADR，也不重新打开 RC3 验收。
+
 ## Harness、执行平台和调试
 
 - [Agent Debugger 详细设计](agent-debugger-design-2026-11-08.zh-CN.md) · [原文](agent-debugger-design-2026-11-08.md)

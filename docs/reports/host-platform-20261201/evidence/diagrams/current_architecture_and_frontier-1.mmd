@@ -1,0 +1,10 @@
+flowchart TD
+  W[Workspace Engine] --> S[Session 与不可变契约]
+  S --> R[Run ID 与 Session epoch]
+  S --> T[Task State 与通知]
+  S --> C[Child Session 关系]
+  R --> J[Job 与执行记录]
+  C --> CR[Child Run]
+  W --> WT[Worktree 与租约]
+  R -.持有.-> WT
+  J -.保护.-> WT

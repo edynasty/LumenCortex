@@ -1,0 +1,10 @@
+stateDiagram-v2
+  [*] --> Received
+  Received --> Rejected: 验证或准入前取消
+  Received --> Admitted: 原Core准入与receipt提交
+  Admitted --> SettledKnown: 原终态结果已知
+  Admitted --> SettledUnknown: 对账结算且原结果未知
+  SettledUnknown --> UnknownWithDisposition: 附加核验处置记录
+  Rejected --> [*]
+  SettledKnown --> [*]
+  UnknownWithDisposition --> [*]

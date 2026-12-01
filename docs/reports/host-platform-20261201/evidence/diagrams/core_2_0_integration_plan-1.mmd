@@ -1,0 +1,10 @@
+flowchart TD
+  B[已验收 RC3 底座] --> D[HP-P0 批量决策与契约冻结]
+  D --> F[HP-P1 Facade 与 Embedded Adapter]
+  F --> S[HP-P2 Daemon 准入与本地认证]
+  F --> UI[Desktop 依契约继续开发]
+  S --> R[HP-P3 重连与多 Workspace]
+  R --> I[HP-P4 资源与插件集成]
+  UI --> C[HP-P5 默认切换与旧路径退役]
+  I --> C
+  B --> T[TB2 独立基线准备]
