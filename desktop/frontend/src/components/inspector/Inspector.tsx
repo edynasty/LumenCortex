@@ -35,6 +35,8 @@ type Props = {
   filesPanel: ReactNode;
   windowPanel: ReactNode;
   checksPanel: ReactNode;
+  /** Below the run settings: the host's working memory (WindowPane's HostMemorySection). */
+  hostMemory?: ReactNode;
   /** The subject session; absent when the subject is the project (nothing to pin). */
   subject?: InspectorSubjectHead;
   labels: InspectorLabels;
@@ -85,6 +87,7 @@ export function Inspector({
   taskPanel,
   filesPanel,
   windowPanel,
+  hostMemory,
   checksPanel,
   subject,
   labels,
@@ -199,6 +202,7 @@ export function Inspector({
             composerSettings={!subject?.elsewhere}
           />
         )}
+        {tab === "run" && hostMemory && <div className="tp-pane">{hostMemory}</div>}
         </ContributionBoundary>
       </div>
     </aside>

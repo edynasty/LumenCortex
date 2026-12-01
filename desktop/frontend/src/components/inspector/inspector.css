@@ -425,3 +425,29 @@ button.inspector-subject-title + .icon-btn { margin-left: auto; }
   from { opacity: 0; transform: translateX(8px); }
   to { opacity: 1; transform: translateX(0); }
 }
+
+/* —— Context page (ContextInspector, DT-02b) —— */
+.ctx-attention, .ctx-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ctx-node, .ctx-attention-item {
+  display: grid; gap: 2px; min-width: 0; padding: 6px 8px; border-radius: var(--r-sm);
+  font-size: var(--text-xs); line-height: 1.45;
+}
+.ctx-node:hover { background: var(--state-hover); }
+.ctx-attention-item { background: var(--surface-sunken); }
+.ctx-attention-item.tone-bad { background: var(--bad-soft); }
+.ctx-attention-item.tone-warn, .ctx-node.tone-warn { box-shadow: inset 2px 0 0 var(--warn); }
+.ctx-attention-reason { display: inline-flex; align-items: center; gap: 5px; font-weight: var(--weight-semibold); color: var(--fg-2); }
+.ctx-attention-item.tone-bad .ctx-attention-reason { color: var(--bad); }
+.ctx-attention-item.tone-warn .ctx-attention-reason { color: var(--warn); }
+.ctx-node-summary { color: var(--fg); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.ctx-node-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+.ctx-word { padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-sunken); color: var(--fg-3); font-size: var(--text-2xs); }
+.ctx-word.is-raw { font-family: var(--font-mono); }
+.ctx-node-ref { color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx-behind { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--fg-2); font-size: var(--text-xs); }
+.ctx-behind > svg { flex: none; color: var(--accent-fg); }
+.ctx-skeleton { display: flex; flex-direction: column; gap: 6px; }
+.ctx-skeleton span { height: 10px; border-radius: var(--r-pill); background: var(--surface-sunken); }
+.ctx-skeleton span:nth-child(2) { width: 80%; }
+.ctx-skeleton span:nth-child(3) { width: 60%; }
+.ctx-foot { font-size: var(--text-2xs); }

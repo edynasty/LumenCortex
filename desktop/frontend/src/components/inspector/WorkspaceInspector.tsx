@@ -13,7 +13,7 @@ import { ChecksPanel } from "./ChecksPanel";
 import { FilesPanel } from "./FilesPanel";
 import { Inspector } from "./Inspector";
 import { TaskStatePanel } from "./TaskStatePanel";
-import { WindowPane } from "./WindowPane";
+import { HostMemorySection, WindowPane } from "./WindowPane";
 import type { InspectorLabels, InspectorPolicy, InspectorSubjectHead, InspectorTab, PolicyCeiling } from "./inspector-types";
 
 type Props = {
@@ -161,12 +161,11 @@ export function WorkspaceInspector({
           sessionId={selectedSessionId}
           running={running}
           events={events}
-          health={health}
-          pressure={pressure}
           checkpoints={checkpoints}
           labels={labels}
         />
       }
+      hostMemory={<HostMemorySection health={health} pressure={pressure} labels={labels} />}
       checksPanel={
         <ChecksPanel
           sessionId={selectedSessionId}

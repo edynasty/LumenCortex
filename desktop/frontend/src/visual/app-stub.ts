@@ -1,3 +1,4 @@
+import type { ContextGraphView } from "../lib/context-evidence-types";
 import type { AppAPI } from "../lib/bridge";
 import type { ExecutionNotebook, GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
@@ -325,7 +326,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetExecutionTimeline: queryEvents,
     GetRunSnapshot: async id => ({ session: find(id), active: find(id).status === "running", capturedAt: at(45), cursor: visualEvents.at(-1)?.seq ?? 0, events: { published: visualEvents.length, dropped: 0, persistenceFailures: 0 } }),
     GetWorkerTree: async id => ({ root: { sessionId: id, kind: "main", goal: find(id).goal, status: find(id).status, active: find(id).status === "running", createdAt: find(id).createdAt, updatedAt: find(id).updatedAt, runtime: runtimeOf(id), children: id === session.id ? subagents : [] }, capturedAt: at(45), maxDepth: 4, maxNodes: 100 }),
-    GetContextGraph: async () => { throw new Error("Visual fixture has no grounded execution evidence"); },
+    // FIXTURE DATA in Core's shape (runtime/context_graph.go): one of each group and an Experience with a counterexample.
+    GetContextGraph: async (id) => visualContextGraph(id),
     ExecutionResources: async () => { throw new Error("Visual fixture has no live kernel resource probe"); },
     GetRuntimeEventDetails: async (id, eventId) => {
       const event = visualEvents.find(item => item.sessionId === id && item.id === eventId);
@@ -553,4 +555,32 @@ function createSession(goal: string, kind: string): Session {
   sessions = [created, ...sessions];
   transcripts[id] = [{ sessionId: id, seq: 0, role: "user", json: { content: goal } }];
   return created;
+}
+
+function visualContextGraph(sessionId: string): ContextGraphView {
+  const node = (id: string, kind: string, summary: string, status: string, validation: string, freshness: string, sourceRef = id) => ({ id, kind, summary, sourceRef, status, validation, freshness });
+  return {
+    sessionId,
+    stateVersion: 7,
+    capturedAt: "2026-09-22T01:20:00Z",
+    nodes: [
+      node(sessionId, "session", "", "context", "record_checked", "current"),
+      node("experience:x-sqlite", "experience", "SQLite driver upgrades break migrations that rely on implicit rowid", "needs_revision", "contested", "requires_condition_check", "cognition:x-sqlite@3"),
+      node("experience:x-tests", "experience", "Run migration tests against a copy of the workspace database", "validated", "conditional", "requires_condition_check", "cognition:x-tests@1"),
+      node("verification", "verification", "Verification: failed", "failed", "record_checked", "stale", "task_state:7:verification"),
+      node("reference:r1", "reference", "path: internal/store/migrations", "included", "record_checked", "unknown", "internal/store/migrations"),
+      node("note:n1", "note", "Keep the old driver behind a build tag until the release", "context", "unverified", "requires_condition_check", "note:n1"),
+      node("event:e1", "tool", "shell: go test ./internal/store/...", "failed", "record_checked", "historical", "event:e1"),
+      node("workflow", "workflow", "Workflow action: apply; status: waiting_gate", "waiting_gate", "record_checked", "current", "task_state:7:workflow"),
+    ],
+    links: [],
+    attention: [
+      { nodeId: "experience:x-sqlite", reason: "experience_counterexample", summary: "SQLite driver upgrades break migrations that rely on implicit rowid", sourceRef: "cognition:x-sqlite@3", validation: "contested", freshness: "requires_condition_check" },
+      { nodeId: "verification", reason: "unresolved_verification", summary: "Verification: failed", sourceRef: "task_state:7:verification", validation: "record_checked", freshness: "stale" },
+      { nodeId: "reference:r1", reason: "selected_reference", summary: "path: internal/store/migrations", sourceRef: "internal/store/migrations", validation: "record_checked", freshness: "unknown" },
+    ],
+    truncated: false,
+    prunedThrough: 0,
+    rejectedCandidates: 1,
+  };
 }
