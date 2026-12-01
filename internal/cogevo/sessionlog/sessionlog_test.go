@@ -177,6 +177,29 @@ func TestArgsTextRendersValuesNotJSONEscapes(t *testing.T) {
 	}
 }
 
+// The runtime's per-call deadline report must not reach the index in either form, while tool output
+// that happens to use the same word stays (EXP-001 revision 1: the report's numbers fingerprinted every
+// error result).
+func TestResultTextDropsTheRuntimeDeadlineReport(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`{"error":"path escapes workspace /tmp/x.diff","deadline":{"remainingSec":867,"reserveSec":89,"usedSec":{"model":26,"tools":4,"wait":0}}}`,
+			"error: path escapes workspace /tmp/x.diff"},
+		{`{"exitCode":1,"stderr":"Traceback\nModuleNotFoundError: x","deadline":{"remainingSec":5}}`,
+			"exitCode: 1\nstderr: Traceback\nModuleNotFoundError: x"},
+		// A nested member named deadline is tool output, not the runtime report.
+		{`{"job":{"deadline":"2026-12-01"}}`, "deadline: 2026-12-01"},
+		{"plain output\n[runtime] deadline: {\"remainingSec\":12}", "plain output"},
+		// The marker inside the output, followed by more output, is not the trailing report.
+		{"a\n[runtime] deadline: x\nmore", "a\n[runtime] deadline: x\nmore"},
+		{"not json {", "not json {"},
+	}
+	for _, c := range cases {
+		if got := ResultText(c.in); got != c.want {
+			t.Errorf("ResultText(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 // A setting recorded in two sessions: the newer record must lead even when the older one scores
 // higher, and a session that matched different terms must not be pulled into the group.
 func TestSupersedePrefersNewerRecordOfTheSameTerms(t *testing.T) {

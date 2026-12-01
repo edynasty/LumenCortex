@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 	"github.com/edynasty/LumenCortex/internal/threadctx"
 )
@@ -53,7 +54,7 @@ type Method struct {
 var framingBytes = len(`{"context":` + `"` + threadctx.Framing + `","hits":[]}`)
 
 // lcRecall is the shipped baseline: threadctx.Recall over the fields runtime.rankThreads reads.
-func lcRecall(c *Corpus) Method {
+func lcRecall(c *corpus.Corpus) Method {
 	threads := c.Threads()
 	now := c.Now()
 	return Method{Name: "lc-recall", Run: func(q string) Result {
@@ -76,7 +77,7 @@ func lcRecall(c *Corpus) Method {
 }
 
 // rawLog is a sessionlog index searched at session level with supporting locators.
-func rawLog(name string, c *Corpus, g sessionlog.Granularity, t sessionlog.Tokenizer, p sessionlog.BM25, agg sessionlog.Aggregation) (Method, *sessionlog.Index) {
+func rawLog(name string, c *corpus.Corpus, g sessionlog.Granularity, t sessionlog.Tokenizer, p sessionlog.BM25, agg sessionlog.Aggregation) (Method, *sessionlog.Index) {
 	ix := sessionlog.Build(c.Units(g), t, p)
 	return Method{Name: name, Run: func(q string) Result {
 		return rawResult(c, ix, ix.Sessions(q, K, agg, 2))
@@ -96,7 +97,7 @@ type rawHit struct {
 	Units []locHit `json:"evidence"`
 }
 
-func rawResult(c *Corpus, ix *sessionlog.Index, hits []sessionlog.SessionHit) Result {
+func rawResult(c *corpus.Corpus, ix *sessionlog.Index, hits []sessionlog.SessionHit) Result {
 	r := newResult()
 	r.Overhead = framingBytes
 	for _, h := range hits {

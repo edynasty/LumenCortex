@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 )
 
 // PerQuery is one query's outcome for one method.
@@ -70,7 +72,7 @@ func containsAtom(r Result, q Query, texts func(Result, string) []string) bool {
 			continue
 		}
 		for _, t := range texts(r, id) {
-			if strings.Contains(norm(t), q.Atom) {
+			if strings.Contains(corpus.Norm(t), q.Atom) {
 				return true
 			}
 		}

@@ -1,0 +1,35 @@
+[
+  {
+    "type": "ERR",
+    "n": 40,
+    "found": 0.3,
+    "oracleCalls": 3.5833333333333335,
+    "oracleBytes": 86347.08333333333,
+    "exhaustiveCalls": 6.666666666666667,
+    "exhaustiveBytes": 163049.91666666666,
+    "directFound": 0.975,
+    "directBytes": 8016.075
+  },
+  {
+    "type": "CMD",
+    "n": 40,
+    "found": 0.5,
+    "oracleCalls": 2.9,
+    "oracleBytes": 65109.25,
+    "exhaustiveCalls": 11.8,
+    "exhaustiveBytes": 300506.2,
+    "directFound": 0.875,
+    "directBytes": 8335.75
+  },
+  {
+    "type": "NOTE",
+    "n": 40,
+    "found": 1,
+    "oracleCalls": 2.3,
+    "oracleBytes": 48270.575,
+    "exhaustiveCalls": 2.9,
+    "exhaustiveBytes": 63087.175,
+    "directFound": 1,
+    "directBytes": 8020.05
+  }
+]

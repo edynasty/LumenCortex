@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -80,7 +81,7 @@ type SynthConfig struct {
 }
 
 type synthSession struct {
-	s     *Session
+	s     *corpus.Session
 	execs [][]string // per exchange: result lines
 	asst  []string   // per exchange: assistant text
 	cmds  []string
@@ -88,14 +89,14 @@ type synthSession struct {
 }
 
 // Synthetic builds one world and its queries.
-func Synthetic(cfg SynthConfig) (*Corpus, []Query) {
+func Synthetic(cfg SynthConfig) (*corpus.Corpus, []Query) {
 	rng := rand.New(rand.NewPCG(cfg.Seed, cfg.Seed*0x9e3779b97f4a7c15+1))
 	base := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	order := rng.Perm(cfg.Sessions)
 	ss := make([]*synthSession, cfg.Sessions)
 	for i := range ss {
 		pkg := pick(rng, pkgs)
-		s := &Session{ID: fmt.Sprintf("syn-%03d", i), Source: "synthetic"}
+		s := &corpus.Session{ID: fmt.Sprintf("syn-%03d", i), Source: "synthetic"}
 		s.Thread.ID = s.ID
 		s.Thread.Goal = fmt.Sprintf(pick(rng, goals), pkg)
 		s.Thread.Status = "completed"
@@ -147,7 +148,7 @@ func Synthetic(cfg SynthConfig) (*Corpus, []Query) {
 		}
 		gold := []string{ss[en].s.ID}
 		if q := sampleWords(ev, 6, rng); q != "" {
-			add(TypeErr, q, gold, "", norm(ev))
+			add(TypeErr, q, gold, "", corpus.Norm(ev))
 		}
 		add(TypePara, f.Para, gold, "", "")
 		if (fi-cfg.HeldOut)%2 == 0 {
@@ -177,14 +178,14 @@ func Synthetic(cfg SynthConfig) (*Corpus, []Query) {
 		placeResult(si, line)
 		add(TypeCode, query, []string{ss[si].s.ID}, "", "")
 	}
-	var out []*Session
+	var out []*corpus.Session
 	for _, x := range ss {
 		x.s.Thread.Final = strings.Join(x.final, " ")
 		x.s.Msgs, x.s.Seqs = x.messages()
-		x.s.finish()
+		x.s.Finish()
 		out = append(out, x.s)
 	}
-	c, err := newCorpus(out)
+	c, err := corpus.New(out)
 	if err != nil {
 		panic(err)
 	}

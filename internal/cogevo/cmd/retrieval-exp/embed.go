@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 )
 
@@ -144,7 +145,7 @@ func readVectors(path string, dim int) ([][]float32, error) {
 
 // embedding ranks sessions by their best unit, a unit by its best chunk (cosine). ix must index the
 // exported units; it supplies locators and snippets.
-func embedding(name string, c *Corpus, ix *sessionlog.Index, e *Embeddings) Method {
+func embedding(name string, c *corpus.Corpus, ix *sessionlog.Index, e *Embeddings) Method {
 	units := ix.Units
 	return Method{Name: name, Run: func(q string) Result {
 		qv, ok := e.Queries[q]

@@ -8,8 +8,6 @@ package main
 
 import (
 	"bufio"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,10 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
-	"strings"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 )
 
@@ -65,7 +62,7 @@ func main() {
 }
 
 type world struct {
-	corpus   *Corpus
+	corpus   *corpus.Corpus
 	queries  []Query
 	coverage []AtomCoverage
 }
@@ -156,7 +153,7 @@ func loadWorlds(o options) ([]world, []string, error) {
 		}
 		return ws, []string{"synthetic"}, nil
 	case "tb2":
-		ss, sources, err := loadDBs(o.dbList, o.dbRoot)
+		ss, sources, err := corpus.LoadDBList(o.dbList, o.dbRoot)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -166,7 +163,7 @@ func loadWorlds(o options) ([]world, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		ss, err := LoadOMP(o.ompRoot, o.ompProject, o.ompLimit, before, o.ompChildren)
+		ss, err := corpus.LoadOMP(o.ompRoot, o.ompProject, o.ompLimit, before, o.ompChildren)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -175,8 +172,8 @@ func loadWorlds(o options) ([]world, []string, error) {
 	return nil, nil, fmt.Errorf("unknown corpus %q", o.corpus)
 }
 
-func realWorld(ss []*Session, sources []string, o options) ([]world, []string, error) {
-	all, err := newCorpus(ss)
+func realWorld(ss []*corpus.Session, sources []string, o options) ([]world, []string, error) {
+	all, err := corpus.New(ss)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -185,60 +182,6 @@ func realWorld(ss []*Session, sources []string, o options) ([]world, []string, e
 		return nil, nil, err
 	}
 	return []world{{corpus: eval, queries: qs, coverage: cov}}, sources, nil
-}
-
-// loadDBs reads every listed database once (identical files by content hash, repeated sessions by
-// id) and returns the sources as content hashes, never paths with user data.
-func loadDBs(list, root string) ([]*Session, []string, error) {
-	raw, err := os.ReadFile(list)
-	if err != nil {
-		return nil, nil, err
-	}
-	seenFile := map[string]bool{}
-	seenID := map[string]bool{}
-	var out []*Session
-	var sources []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		path := filepath.Join(root, line)
-		sum, err := fileSHA(path)
-		if err != nil {
-			return nil, nil, err
-		}
-		if seenFile[sum] {
-			continue
-		}
-		seenFile[sum] = true
-		ss, err := LoadDB(path)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, s := range ss {
-			if !seenID[s.ID] {
-				seenID[s.ID] = true
-				out = append(out, s)
-			}
-		}
-		sources = append(sources, sum)
-	}
-	sort.Strings(sources)
-	return out, sources, nil
-}
-
-func fileSHA(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 type corpusStats struct {
@@ -255,7 +198,7 @@ type corpusStats struct {
 	BuildMS      map[string]float64 `json:"buildMs"`
 }
 
-func buildMethods(c *Corpus, emb *Embeddings) ([]Method, corpusStats) {
+func buildMethods(c *corpus.Corpus, emb *Embeddings) ([]Method, corpusStats) {
 	st := corpusStats{Sessions: len(c.Sessions), Units: map[string]int{}, BuildMS: map[string]float64{}}
 	for _, s := range c.Sessions {
 		st.Messages += len(s.Msgs)

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 )
 
@@ -43,7 +44,7 @@ type page struct {
 	texts []string
 }
 
-func pages(s *Session) []page {
+func pages(s *corpus.Session) []page {
 	texts := make([]string, len(s.Msgs))
 	for i, m := range s.Msgs {
 		text := m.Content
@@ -76,7 +77,7 @@ func pages(s *Session) []page {
 
 // Explore runs the simulation for atom-bearing positive queries with recall as the locator and
 // direct as the one-call raw-log alternative.
-func Explore(c *Corpus, qs []Query, recall, direct Method) []Exploration {
+func Explore(c *corpus.Corpus, qs []Query, recall, direct Method) []Exploration {
 	cache := map[string][]page{}
 	pagesOf := func(id string) []page {
 		if p, ok := cache[id]; ok {
@@ -155,7 +156,7 @@ func Explore(c *Corpus, qs []Query, recall, direct Method) []Exploration {
 
 func pageHolds(p page, atom string) bool {
 	for _, t := range p.texts {
-		if strings.Contains(norm(t), atom) {
+		if strings.Contains(corpus.Norm(t), atom) {
 			return true
 		}
 	}

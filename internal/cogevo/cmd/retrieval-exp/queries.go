@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 )
 
@@ -78,8 +79,8 @@ type candidate struct {
 // RealQueries builds the real-data query set from corpus c (EXP-001 protocol §4). Held-out tasks
 // (a deterministic hash split) are removed from the returned evaluation corpus; their evidence
 // becomes abstention queries. perType bounds each type.
-func RealQueries(all *Corpus, seed uint64, perType int) (*Corpus, []Query, []AtomCoverage, error) {
-	var keep, held []*Session
+func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, []Query, []AtomCoverage, error) {
+	var keep, held []*corpus.Session
 	for _, s := range all.Sessions {
 		h := fnv.New32a()
 		h.Write([]byte(s.TaskKey))
@@ -89,7 +90,7 @@ func RealQueries(all *Corpus, seed uint64, perType int) (*Corpus, []Query, []Ato
 			keep = append(keep, s)
 		}
 	}
-	eval, err := newCorpus(keep)
+	eval, err := corpus.New(keep)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -98,8 +99,8 @@ func RealQueries(all *Corpus, seed uint64, perType int) (*Corpus, []Query, []Ato
 	sumNorm := map[string]string{}
 	sumToks := map[string]map[string]bool{}
 	for _, s := range eval.Sessions {
-		rawNorm[s.ID] = norm(s.Raw)
-		sumNorm[s.ID] = norm(s.Summary)
+		rawNorm[s.ID] = corpus.Norm(s.Raw)
+		sumNorm[s.ID] = corpus.Norm(s.Summary)
 		sumToks[s.ID] = map[string]bool{}
 		for _, t := range sessionlog.Distinct(s.Summary, sessionlog.TokensCode) {
 			sumToks[s.ID][t] = true
@@ -171,7 +172,7 @@ func RealQueries(all *Corpus, seed uint64, perType int) (*Corpus, []Query, []Ato
 		for _, n := range s.Thread.Notes {
 			line := firstLine(n.Text, 200)
 			if letters(line) >= 12 {
-				notes = append(notes, candidate{typ: TypeNote, line: line, atom: norm(line), session: s.ID})
+				notes = append(notes, candidate{typ: TypeNote, line: line, atom: corpus.Norm(line), session: s.ID})
 			}
 		}
 	}
@@ -202,7 +203,7 @@ func RealQueries(all *Corpus, seed uint64, perType int) (*Corpus, []Query, []Ato
 			break
 		}
 		goal := eval.ByID[byTask[key][0]].Thread.Goal
-		text := sampleWords(firstChars(goal, 400), 5, rng)
+		text := sampleWords(corpus.FirstChars(goal, 400), 5, rng)
 		if text == "" {
 			continue
 		}
@@ -230,7 +231,7 @@ func RealQueries(all *Corpus, seed uint64, perType int) (*Corpus, []Query, []Ato
 }
 
 // candidates are the error lines of tool results and the first lines of shell commands.
-func candidates(ss []*Session) []candidate {
+func candidates(ss []*corpus.Session) []candidate {
 	var out []candidate
 	for _, s := range ss {
 		for _, u := range sessionlog.Extract(s.ID, s.Msgs, s.Seqs, sessionlog.GranularityMessage) {
@@ -241,7 +242,7 @@ func candidates(ss []*Session) []candidate {
 					if len(line) < 24 || len(line) > 160 || letters(line) < 12 || !errLine.MatchString(line) {
 						continue
 					}
-					out = append(out, candidate{typ: TypeErr, line: line, atom: norm(line), session: s.ID})
+					out = append(out, candidate{typ: TypeErr, line: line, atom: corpus.Norm(line), session: s.ID})
 				}
 			case sessionlog.KindCall:
 				if u.Tool != "shell" && u.Tool != "bash" {
@@ -257,7 +258,7 @@ func candidates(ss []*Session) []candidate {
 					if len(cmd) < 16 || len(cmd) > 160 || letters(cmd) < 8 {
 						continue
 					}
-					out = append(out, candidate{typ: TypeCmd, line: cmd, atom: norm(cmd), session: s.ID})
+					out = append(out, candidate{typ: TypeCmd, line: cmd, atom: corpus.Norm(cmd), session: s.ID})
 				}
 			}
 		}
@@ -335,12 +336,5 @@ func firstLine(s string, max int) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	return firstChars(strings.TrimSpace(s), max)
-}
-
-func firstChars(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return strings.ToValidUTF8(s[:max], "")
+	return corpus.FirstChars(strings.TrimSpace(s), max)
 }

@@ -109,14 +109,15 @@ func Extract(sessionID string, msgs []protocol.Message, seqs []int64, g Granular
 				units = append(units, Unit{SessionID: sessionID, FirstSeq: seq, LastSeq: seq, Kind: kind, Tool: c.Name, Text: cut(text)})
 			}
 		case "tool":
+			text := ResultText(m.Content)
 			if j, ok := pending[m.ToolCallID]; ok {
 				u := &units[j]
-				u.Text = cut(u.Text + "\n" + m.Content)
+				u.Text = cut(u.Text + "\n" + text)
 				u.LastSeq = seq
 				delete(pending, m.ToolCallID)
 				continue
 			}
-			units = append(units, Unit{SessionID: sessionID, FirstSeq: seq, LastSeq: seq, Kind: KindResult, Tool: m.Name, Text: cut(m.Content)})
+			units = append(units, Unit{SessionID: sessionID, FirstSeq: seq, LastSeq: seq, Kind: KindResult, Tool: m.Name, Text: cut(text)})
 		}
 	}
 	if g != GranularitySession || len(units) == 0 {
@@ -149,22 +150,57 @@ func ArgsText(raw json.RawMessage) string {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return string(raw)
 	}
+	return valueText(v, "")
+}
+
+// runtimeDeadlineKey and runtimeDeadlineLine are the two forms of the time report the runtime appends
+// to every tool result of a run with a deadline (internal/agent/deadline.go annotate): a member of a
+// JSON object result, or a trailing line of any other result.
+const (
+	runtimeDeadlineKey  = "deadline"
+	runtimeDeadlineLine = "\n[runtime] deadline: "
+)
+
+// ResultText renders a tool result as plain text: a JSON object as ArgsText renders arguments, any
+// other content as it is. The runtime's deadline report is left out in both of its forms: it is run
+// bookkeeping, not tool output, and its numbers differ on every call, so indexing them makes a result
+// findable by a number nobody searches for (EXP-001 revision 1).
+func ResultText(content string) string {
+	trimmed := strings.TrimSpace(content)
+	if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' {
+		var v map[string]any
+		if json.Unmarshal([]byte(trimmed), &v) == nil {
+			return valueText(v, runtimeDeadlineKey)
+		}
+	}
+	if i := strings.LastIndex(content, runtimeDeadlineLine); i >= 0 && !strings.Contains(content[i+len(runtimeDeadlineLine):], "\n") {
+		return content[:i]
+	}
+	return content
+}
+
+// valueText renders every scalar of decoded JSON v after its key, one per line, with keys in order;
+// a top-level member named skip is left out.
+func valueText(v any, skip string) string {
 	var b strings.Builder
-	var walk func(key string, v any)
-	walk = func(key string, v any) {
+	var walk func(key string, v any, top bool)
+	walk = func(key string, v any, top bool) {
 		switch x := v.(type) {
 		case map[string]any:
 			keys := make([]string, 0, len(x))
 			for k := range x {
+				if top && skip != "" && k == skip {
+					continue
+				}
 				keys = append(keys, k)
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				walk(k, x[k])
+				walk(k, x[k], false)
 			}
 		case []any:
 			for _, e := range x {
-				walk(key, e)
+				walk(key, e, false)
 			}
 		case nil:
 		default:
@@ -178,6 +214,6 @@ func ArgsText(raw json.RawMessage) string {
 			fmt.Fprint(&b, x)
 		}
 	}
-	walk("", v)
+	walk("", v, true)
 	return b.String()
 }

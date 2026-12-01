@@ -1,0 +1,210 @@
+package corpus
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/threadctx"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+// LoadDB reads every non-maintenance session of one LumenCortex workspace database, read-only and
+// immutable so the evidence file is never written (no WAL, no journal).
+func LoadDB(path string) ([]*Session, error) {
+	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() + "?mode=ro&immutable=1"
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query(`
+SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.final, ''), 1, ?),
+       COALESCE(json_extract(t.json, '$.brief'), ''),
+       COALESCE(json_extract(t.json, '$.resolution.state'), ''),
+       COALESCE(json_extract(t.json, '$.notes'), ''),
+       CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END
+FROM sessions s
+LEFT JOIN task_states t ON t.session_id = s.id
+     AND t.version = (SELECT MAX(version) FROM task_states WHERE session_id = s.id)
+ORDER BY s.id`, threadctx.MaxFinalBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var out []*Session
+	for rows.Next() {
+		s := Session{Harness: HarnessLC}
+		var created, updated, notes, purpose string
+		if err := rows.Scan(&s.ID, &created, &updated, &s.Thread.Status, &s.Thread.Goal, &s.Thread.Final, &s.Thread.Brief, &s.Thread.Resolution, &notes, &purpose); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if purpose == "maintenance" {
+			continue
+		}
+		s.Thread.ID = s.ID
+		s.Created, _ = time.Parse(time.RFC3339Nano, created)
+		s.Thread.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+		if notes != "" {
+			var ns []taskstate.Note
+			if json.Unmarshal([]byte(notes), &ns) == nil {
+				s.Thread.Notes = ns
+			}
+		}
+		s.Source = path
+		out = append(out, &s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, s := range out {
+		mrows, err := db.Query(`SELECT seq, role, json FROM session_messages WHERE session_id = ? ORDER BY seq`, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		var rs []sessionlog.Row
+		for mrows.Next() {
+			var r sessionlog.Row
+			if err := mrows.Scan(&r.Seq, &r.Role, &r.JSON); err != nil {
+				mrows.Close()
+				return nil, err
+			}
+			rs = append(rs, r)
+		}
+		mrows.Close()
+		s.Msgs, s.Seqs, _ = sessionlog.DecodeRows(rs)
+		if s.Calls, err = callOutcomes(db, s.ID); err != nil {
+			return nil, err
+		}
+		s.Finish()
+	}
+	return out, nil
+}
+
+// callOutcomes reads the journal's tool.end events of one session: ok and denied as the runtime
+// recorded them, independent of the result text the model saw.
+func callOutcomes(db *sql.DB, sessionID string) (map[string]CallOutcome, error) {
+	rows, err := db.Query(`SELECT at, payload_json FROM journal WHERE event = 'tool.end' AND json_extract(payload_json, '$.sessionId') = ?`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]CallOutcome{}
+	for rows.Next() {
+		var at, payload string
+		if err := rows.Scan(&at, &payload); err != nil {
+			return nil, err
+		}
+		var p struct {
+			Data struct {
+				ToolCallID string `json:"toolCallId"`
+				OK         bool   `json:"ok"`
+				Denied     bool   `json:"denied"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(payload), &p) != nil || p.Data.ToolCallID == "" {
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339Nano, at)
+		out[p.Data.ToolCallID] = CallOutcome{Known: true, OK: p.Data.OK, Denied: p.Data.Denied, At: t}
+	}
+	return out, rows.Err()
+}
+
+// trialResult finds the TB2 trial result.json above a workspace database (the trial directory holds
+// agent/state/... and result.json), stopping at root.
+func trialResult(dbPath, root string) (task string, reward *float64) {
+	root = filepath.Clean(root)
+	for dir := filepath.Dir(dbPath); strings.HasPrefix(dir, root) && dir != root; dir = filepath.Dir(dir) {
+		raw, err := os.ReadFile(filepath.Join(dir, "result.json"))
+		if err != nil {
+			continue
+		}
+		var r struct {
+			TaskName       string `json:"task_name"`
+			VerifierResult *struct {
+				Rewards map[string]float64 `json:"rewards"`
+			} `json:"verifier_result"`
+		}
+		if json.Unmarshal(raw, &r) != nil {
+			return "", nil
+		}
+		if r.VerifierResult != nil {
+			if v, ok := r.VerifierResult.Rewards["reward"]; ok {
+				reward = &v
+			}
+		}
+		return r.TaskName, reward
+	}
+	return "", nil
+}
+
+// LoadDBList reads every database named in list (paths relative to root) once: identical files by
+// content hash, repeated sessions by id. It returns the sources as content hashes, never paths with
+// user data. A TB2 trial's task name and verifier reward are attached when its result.json exists.
+func LoadDBList(list, root string) ([]*Session, []string, error) {
+	raw, err := os.ReadFile(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	seenFile := map[string]bool{}
+	seenID := map[string]bool{}
+	var out []*Session
+	var sources []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		path := filepath.Join(root, line)
+		sum, err := fileSHA(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if seenFile[sum] {
+			continue
+		}
+		seenFile[sum] = true
+		ss, err := LoadDB(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		task, reward := trialResult(path, root)
+		for _, s := range ss {
+			if !seenID[s.ID] {
+				seenID[s.ID] = true
+				s.Task, s.Reward = task, reward
+				out = append(out, s)
+			}
+		}
+		sources = append(sources, sum)
+	}
+	sort.Strings(sources)
+	return out, sources, nil
+}
+
+func fileSHA(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

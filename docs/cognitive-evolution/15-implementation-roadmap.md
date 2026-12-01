@@ -24,7 +24,7 @@
 
 | ID | Hypotheses | Level | Data | Model calls | Status | Order |
 |---|---|---|---|---|---|---|
-| EXP-001 | H-EP-1, H-SEG-1, H-CUE-1, H-SEM-1 | L2 | synth, tb2 (260 DBs), omp (285 sessions) | 0 | **Done** ([report](experiments/EXP-001-session-log-retrieval.md)) | — |
+| EXP-001 | H-EP-1, H-SEG-1, H-CUE-1, H-SEM-1 | L2 | synth, tb2 (260 DBs), omp (285 sessions) | 0 | **Done**, revised R4 after challenge review ([report](experiments/EXP-001-session-log-retrieval.md)) | — |
 | EXP-003 | H-EF-1, H-META-1 | L2 | tb2, omp transcripts | 0 | Next | 1 |
 | EXP-006 | Storage, θ on a dev split, intent supersession, large-history abstention, command units, time base | L2 | tb2, omp, new synth seed | 0 | Next | 2 |
 | EXP-005 | H-BR-1 | L1/L2 | Task State + claims fixtures; tb2 notes that cite failed checks | 0 | Next | 3 |

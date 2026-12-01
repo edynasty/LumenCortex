@@ -1,4 +1,4 @@
-package main
+package corpus
 
 import (
 	"fmt"
@@ -10,9 +10,13 @@ import (
 	"github.com/edynasty/LumenCortex/internal/threadctx"
 )
 
+// ompErrorMarker is the line Core's OMP importer puts before an error tool result
+// (internal/ompsession/convert.go).
+const ompErrorMarker = "[error]\n"
+
 // LoadOMP reads the newest limit top-level OMP sessions of one project directory (and their subagent
 // transcripts when children is true) through Core's own importer, as LumenCortex would import them.
-// Sessions last written at or after before are left out, so the experiment never reads its own
+// Sessions last written at or after before are left out, so an experiment never reads its own
 // transcript. Imported sessions carry no Task State: recall sees their goal and final answer only,
 // the final answer being the last assistant text, as a run's final answer is.
 func LoadOMP(root, project string, limit int, before time.Time, children bool) ([]*Session, error) {
@@ -44,23 +48,26 @@ func LoadOMP(root, project string, limit int, before time.Time, children bool) (
 			if s.Key != "" {
 				id += "/" + s.Key
 			}
-			ss := &Session{ID: id, Source: sum.Path}
+			ss := &Session{ID: id, Source: sum.Path, Harness: HarnessOMP, Created: conv.CreatedAt, Calls: map[string]CallOutcome{}}
 			ss.Thread.ID, ss.Thread.ParentID = id, parent
 			ss.Thread.Goal = conv.Goal
 			ss.Thread.Status = "completed"
 			ss.Thread.UpdatedAt = conv.UpdatedAt
 			for i := len(conv.Messages) - 1; i >= 0; i-- {
 				if m := conv.Messages[i]; m.Role == "assistant" && strings.TrimSpace(m.Content) != "" {
-					ss.Thread.Final = firstChars(m.Content, threadctx.MaxFinalBytes)
+					ss.Thread.Final = FirstChars(m.Content, threadctx.MaxFinalBytes)
 					break
 				}
 			}
 			ss.Msgs = conv.Messages
 			ss.Seqs = make([]int64, len(conv.Messages))
-			for i := range ss.Seqs {
+			for i, m := range conv.Messages {
 				ss.Seqs[i] = int64(i)
+				if m.Role == "tool" && m.ToolCallID != "" {
+					ss.Calls[m.ToolCallID] = CallOutcome{Known: true, OK: !strings.HasPrefix(m.Content, ompErrorMarker)}
+				}
 			}
-			ss.finish()
+			ss.Finish()
 			out = append(out, ss)
 			for _, c := range s.Children {
 				walk(c, id)

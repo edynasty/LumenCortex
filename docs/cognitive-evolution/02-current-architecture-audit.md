@@ -122,7 +122,7 @@ Nothing should be deleted on this branch: these are shared authoritative modules
 
 | Missing | Why it matters | Evidence | Where designed |
 |---|---|---|---|
-| Raw episodic evidence retrieval (tool calls, results, messages) | Errors, commands and measured values never reach curated fields | EXP-001: 0 of 125 error lines and 0 of 1,767 commands appear verbatim in their session's summary fields | [05](05-memory-architecture.md) §5 |
+| Raw episodic evidence retrieval (tool calls, results, messages) | Errors, commands and measured values never reach curated fields | EXP-001 (R4): 6 of 2,698 error lines and 0 of 1,767 commands (tb2), 38 of 292,780 and 1 of 12,779 (omp) appear verbatim in their session's summary fields | [05](05-memory-architecture.md) §5 |
 | Abstention in recall | `recall` returns hits for any token overlap; no score threshold | EXP-001: `recall` returned hits for every no-answer query on tb2 and omp (FalseHit 1.000, N = 40 each); 0.183 on synth, whose held-out text shares few words with the corpus | [05](05-memory-architecture.md) §5.4 |
 | Runtime-triggered recall (error, repeat, start-in-used-workspace) | Memory not consulted when it matters | B3 needed a prompt change to make the model call recall; TB2 calls are untargeted | [04](04-target-architecture.md) §4, [15](15-implementation-roadmap.md) EXP-002 |
 | Repeated-failure detection | No metacognitive monitor of the agent's own actions | No code path | [04](04-target-architecture.md) §4.2, EXP-003 |

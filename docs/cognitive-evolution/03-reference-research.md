@@ -206,13 +206,14 @@ use** — atomic distilled rules win when the agent must apply a rule the query 
 Likely split `[INFERENCE]`: raw retrieval for "what happened / which number / which session"; distilled rules
 for "what should I always do".
 
-Our own measurement [EXP-001] (`[EXP-001]`, `experiments/EXP-001-session-log-retrieval.md`) settles part of the LC-side
-half offline. On TB2, raw-log BM25 (tool call + result as one unit, code-aware tokenizer) finds error-line
-evidence R@1 1.00 vs current `recall` 0.00 (N=40) and does not lose on agent-note queries
-(MRR +0.067 [+0.013, +0.125]). On the large OMP corpus it **loses** on topic (goal) queries (MRR 0.478 vs
-1.000), so raw retrieval complements curated fields and does not replace them. Stated threat: real-data
+Our own measurement [EXP-001] (`[EXP-001]`, `experiments/EXP-001-session-log-retrieval.md`, as revised in R4) settles part of the LC-side
+half offline. On TB2, raw-log BM25 (code-aware tokenizer) puts the right session first for 85–90% of
+error-line queries vs 13–28% for current `recall` (five draws of N = 40) and does not differ on agent-note
+queries (MRR +0.033 [−0.033, +0.106]). On the large OMP corpus it **loses** on topic (goal) queries (MRR 0.418
+vs 0.983), so raw retrieval complements curated fields and does not replace them. Stated threats: real-data
 queries are words sampled from the evidence line (known-item retrieval), so the lexical advantage is partly
-an artefact of construction.
+an artefact of construction; and the first TB2 run was inflated by runtime deadline numbers in every error
+query (EXP-001 §2.1 C1, superseded).
 
 ## 6. Benchmarks
 
@@ -248,20 +249,22 @@ an artefact of construction.
 | Stratum | Query construction | Label | Metric |
 |---|---|---|---|
 | Tool-result detail | words sampled from an error line / command / measured value | evidence line's `{thread, seq}` | R@1, R@5, MRR |
-| Agent-note query | words sampled from a note | note's `{thread, seq}` | MRR (EXP-001's +0.067 baseline) |
+| Agent-note query | words sampled from a note | note's `{thread, seq}` | MRR (EXP-001 R4: raw vs `recall` +0.033 [−0.033, +0.106], no difference) |
 | Aggregate / multi-thread | "what have we tried about X" | all supporting threads | recall-all@k, session-hit vs unit-hit separately |
 | Knowledge update | decision later reversed | both newest and superseded unit | update-pair coverage; newest-at-rank-1 |
 | Unanswerable | false premise, no matching row | none | **false-recall rate**, AUROC of top score |
 | Paraphrase / CJK→EN | rewording of a known evidence line | `{thread, seq}` | hit@8 (hybrid RRF: 0.333 vs 0.167 in EXP-001) |
 | Stale citation | cited file changed after the note | stale flag correctness | precision/recall of stale marking |
 
-Controls fixed by EXP-001 and to be kept: known-item construction must be declared as a threat; the
+Controls fixed by EXP-001 and to be kept: known-item construction must be declared as a threat; runtime
+bookkeeping (deadline reports) must be stripped before mining queries, or it fingerprints them (EXP-001 R4);
+one query draw is not enough to order methods (MRR moved by up to 0.18 between draws); the
 score-coverage threshold must be calibrated on a dev split, never on the test queries, and reported per
-corpus (raw FalseHit at τ = 0.8: synth 0.667 → 0.450, tb2 1.000 → 0.275, omp 1.000 → 0.650; positives
-answered 0.85–0.99); a global newest-first reorder fixes current-value questions (latest@1 0.44 → 1.00) and
-damages every other type (CODE MRR 0.874 → 0.817, tb2 CMD 0.778 → 0.647), so supersession needs query intent;
-the agent-driven ladder (recall → `read_thread` pages) must be an arm, since it found TB2 error evidence only
-0.20 of the time vs 1.00 for one raw-log call.
+corpus (raw FalseHit at τ = 0.8: synth 0.667 → 0.450, tb2 1.000 → 0.450, omp 1.000 → 0.775; positives
+answered 0.86–0.98); a global newest-first reorder fixes current-value questions (latest@1 0.44 → 1.00) and
+damages every other type (CODE MRR 0.874 → 0.817, tb2 NOTE 0.937 → 0.837, lower in 5 of 5 tb2 draws), so
+supersession needs query intent; the agent-driven ladder (recall → `read_thread` pages) must be an arm, since
+it found error evidence only 0.20 (tb2) and 0.15 (omp) of the time vs 0.95 and 0.70 for one raw-log call.
 
 ## 7. Cross-system synthesis
 
@@ -271,8 +274,8 @@ evidence insufficient, run offline first).
 
 | # | Problem | Best external evidence | LC decision | Where designed |
 |---|---|---|---|---|
-| 1 | Curated fields cannot reach tool-result evidence | [EXP-001] R@1 1.00 vs 0.00; LongMemEval K=V+fact; Zep single-session-assistant −9/−18% | **Adopt**: raw unit (tool call + result) as value, notes as key expansion | [05](05-memory-architecture.md) §5 |
-| 2 | False hits when nothing is relevant | [EXP-001] `recall` FalseHit 1.000 on tb2/omp, 0.183 on synth; raw without threshold 1.000/1.000/0.667; τ = 0.8 → 0.275/0.650/0.450; BEAM LIGHT abstention drop; LoCoMo adversarial 2.1 F1 | **Adopt** a calibrated score-coverage threshold; measure false-recall as a first-class metric | [05](05-memory-architecture.md) §5.4 |
+| 1 | Curated fields cannot reach tool-result evidence | [EXP-001] tb2 error queries R@1 0.85–0.90 vs 0.13–0.28 (five draws, R4); LongMemEval K=V+fact; Zep single-session-assistant −9/−18% | **Adopt**: raw message as indexed value, shown with its tool call and result; notes as key expansion | [05](05-memory-architecture.md) §5 |
+| 2 | False hits when nothing is relevant | [EXP-001] `recall` FalseHit 1.000 on tb2/omp, 0.183 on synth; raw without threshold 1.000/1.000/0.667; τ = 0.8 → 0.450/0.775/0.450; BEAM LIGHT abstention drop; LoCoMo adversarial 2.1 F1 | **Adopt** a calibrated threshold plus a second signal; measure false-recall as a first-class metric; lexical coverage never licenses a push | [05](05-memory-architecture.md) §5.4 |
 | 3 | Superseded facts and decisions | LongMemEval KU; MemoryAgentBench FC-MH ≤28%; BEAM contradiction ≈0; [EXP-001] newest-first latest@1 0.44→1.00 but MRR loss on every other type | **Adapt**: supersession only for current-value intent; otherwise show timestamps and keep superseded units visible and labelled | [05](05-memory-architecture.md) §6 |
 | 4 | Temporal queries | LongMemEval +6.8–11.3% only with a strong extractor; weak extractor prunes wrongly | **Test**: deterministic relative-date parser that may abstain; measure false-positive range rate | 05, roadmap |
 | 5 | Memory never consulted at the moment of need | audit: 0 runtime triggers, 17/254 untargeted recall calls; Horon P1; theahura negative report `[CLAIM]` | **Test**: event-triggered bounded Soft Guidance push, gated by repetition | [04](04-target-architecture.md) §4, EXP-002 |

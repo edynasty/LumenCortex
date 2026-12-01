@@ -91,13 +91,15 @@ $$S_t = \operatorname{top}_k\{\, c \in C_t : \mathrm{cov}(c) \ge \theta,\ c \not
 
 with $k$ small (P7; external evidence peaks at k = 1 for guidance), a per-turn byte budget $B$, and a de-duplication window $W$ so an item is not pushed again while it is still in the window. **No value of θ, k, B or W is fixed here**: θ comes from a dev split (EXP-006), k and B from EXP-002 arms, W defaults to "while the original push is still inside the window" because that is observable.
 
+**Coverage is necessary, not sufficient, for a push** (EXP-001 R4 §7.6): even with every query term in one unit, a quarter to a third of tb2 and half or more of omp no-answer queries still get a hit, because a large history contains most words of any short query. A pushed candidate must therefore also match the trigger's own identity, not just its words: the same normalized error class or failure signature (§4.2) as the event that fired. Candidates that pass only the coverage gate are left for a pulled `recall`, where the model asked and a low-coverage result can be shown as such.
+
 **Relevance vs importance vs credibility vs applicability** are kept separate rather than summed: relevance and coverage order and gate; credibility is the source class shown to the model (observation, agent note, verified procedure); applicability is the existing freshness/fence check, which removes or labels an item; importance is not estimated at all (no evidence that a write-time importance score predicts need; [05](05-memory-architecture.md) §8). Competition between items is resolved only by the budget and order, not by an arbitrary weighted sum (the Governor's unsupported weights, [02](02-current-architecture-audit.md) §2, are the counterexample).
 
 **Placement and prompt cache.** Core already has the seam. A trusted Go lifecycle hook registered with `Engine.RegisterLifecycleHook` receives every `AfterToolCall` event with the tool name, arguments and result (`runtime.LifecycleRequest`, no reasoning), and may return `Feedback`. The loop appends that feedback to the tool result as `"\n\n[hook] …"`, truncated to 1,024 bytes, **before** the result row is persisted (`internal/agent/loop.go:813-852`, `callback.go:487 appendHookFeedback`; a commit receipt is never displaced). Consequences: (1) the push is part of an immutable row, so every later request reproduces it byte-identically and the cached prefix is never invalidated; (2) the `[hook]` marker separates it from tool output; (3) 1,024 bytes is a hard ceiling on $B$ per trigger; (4) no Agent Loop, Session Store or migration change is needed. Rejected alternatives: an unpersisted per-request injection (changes the request at that position on the next step and breaks the cache from there on); a new `runtime_notice` row after the result (`protocol.OriginRuntimeNotice` exists, but appending it from a trigger is an Agent Loop and recovery change for no measured benefit). Open: hook feedback today carries no locator structure and is not distinguishable from other hooks' feedback in the stored row; EXP-002 must check whether the model treats it as evidence or noise.
 
 **Which memories are pushed, which must be pulled.** Pushed: evidence about the *current* error or repeated action, and a verified procedure whose conditions match observed facts. Pulled (model calls `recall`): everything topic-level, historical or exploratory. Rationale: push only where the trigger supplies a precise, compatible cue (EXP-001: lexical cue-compatible queries are where retrieval is reliable), and keep the push rate low enough that the model does not learn to ignore it (unmeasured; EXP-002 records the model's use of pushed items).
 
-Cost bound: no model call in the trigger path; one retrieval per trigger (tb2-size workspace: ~1–6 ms; 400 MB history: ~50–190 ms in the in-memory prototype), inside the hook's 5 s default deadline.
+Cost bound: no model call in the trigger path; one retrieval per trigger (tb2-size workspace: ~1–3 ms mean; 400 MB history: ~50–260 ms mean, p95 up to ~0.8 s in the in-memory prototype, EXP-001 R4 §7.9), inside the hook's 5 s default deadline.
 
 ### 4.2 Monitor: repeated failure (HYPOTHESIS, EXP-003)
 
@@ -144,7 +146,7 @@ Nothing is deleted on this branch; deletion of shared authoritative modules need
 
 | ID | Hypothesis | Experiment | Kind |
 |---|---|---|---|
-| H-EP-1, H-SEG-1, H-CUE-1 | Raw evidence lane; exchange units; cue classes | EXP-001 | Done, offline |
+| H-EP-1, H-SEG-1, H-CUE-1 | Raw evidence lane (supported); exchange as ranking unit (rejected on real data, R4: index messages, display exchanges); cue classes | EXP-001 | Done, offline, revised R4 |
 | — | Storage, θ on dev split, intent supersession, large-history abstention | EXP-006 | Offline |
 | H-EF-1, H-META-1 | Repeated-failure monitor base rates and false-alarm rate | EXP-003 | Offline, then model-in-loop arm |
 | H-GW-1 | Error-triggered push beats start-of-run push at equal budget; two-lane recall changes task outcomes | EXP-002 | Model-in-loop, **needs Owner approval and budget** |

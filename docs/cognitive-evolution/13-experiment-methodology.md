@@ -24,7 +24,9 @@ Every experiment file states, before the first run against its test data:
 5. metrics, the statistical procedure and the comparison that decides each hypothesis;
 6. the exact commands.
 
-Changes after seeing results are allowed only as labelled revisions (R1, R2, …) with trigger and effect; a revision that adds a method is exploratory, never confirmatory. Queries and gold labels are never changed after a run. Post-hoc analyses are labelled as such (EXP-001 §7.10).
+Changes after seeing results are allowed only as labelled revisions (R1, R2, …) with trigger and effect; a revision that adds a method is exploratory, never confirmatory. Queries and gold labels are never changed after a run except by a revision that fixes a defect in their construction; such a revision redraws them, keeps the superseded numbers on record, and re-states every conclusion they supported (EXP-001 R4). Post-hoc analyses are labelled as such (EXP-001 §7.10).
+
+**Challenge review before building on a result.** Before a design adopts an experiment's conclusion, read a sample of the actual queries and gold items, not only the aggregates, and look for ways the numbers could favour the hypothesis: text no real user would type (runtime bookkeeping, IDs), a query class that only one source can produce, a candidate pool narrowed by a formatting accident. EXP-001 R4 came from this check: every TB2 error query carried the runtime's per-call deadline numbers.
 
 ## 3. Data
 
@@ -32,12 +34,15 @@ Changes after seeing results are allowed only as labelled revisions (R1, R2, …
 - **Real corpora** are opened read-only (`mode=ro&immutable=1` for SQLite). Their query texts and per-query rows may contain user or project content: they go to a `-private` directory outside the repository; only aggregates are committed. Raw transcripts are never copied into the repository.
 - **Held-out tasks** provide abstention queries; a held-out task's sessions are removed from the evaluation corpus.
 - **Known-item threat.** Queries sampled from the evidence text favour lexical methods. Report it with every result and pair it with a non-known-item class (synthetic paraphrase now; a model-written or user-logged query set later).
+- **Strip runtime bookkeeping before mining queries.** Text the runtime adds to every tool result (deadline reports, receipts, framing) is never a query source; whether the index keeps it is a design choice to state (EXP-001 R4 drops the deadline report from both).
+- **One random stream per query type**, derived from (seed, type), so that changing one type's candidate pool does not redraw the others.
 - **Self-reference.** A corpus of this project's own agent sessions contains the sessions that design the experiment; exclude sessions written after a cut-off time and state the overlap.
 
 ## 4. Statistics and reporting
 
 - Paired comparisons against the baseline on the same queries; 95% intervals by paired bootstrap over queries (2,000 resamples, resampling seeded per query type so adding a method does not move other methods' intervals).
 - Report per corpus and per query class; never pool classes whose construction differs.
+- **Several query draws.** With about 40 queries per class, a second draw moved MRR by up to 0.18 in EXP-001. Order two methods only on ≥ 3 independent draws (different seeds) and report the range and how many draws agree; a single draw is reported as such and differences below ~0.1 are not read from it.
 - Report false positives as a first-class metric (no-answer queries), with a threshold **sweep** labelled descriptive unless the threshold was fixed on a dev split.
 - Report cost with every quality number: bytes returned to the model, latency (mean and p95, machine and load stated), build time, memory.
 - Report every arm, including the ones that lose, and keep failed hypotheses in the document with status REJECTED.

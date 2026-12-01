@@ -44,7 +44,7 @@ The ten cross-cutting principles are derived in [01](01-theoretical-foundations.
 | P3 | Retrieve at the moment of need, driven by runtime signals | HYPOTHESIS (EXP-002, EXP-003) |
 | P4 | Bound the working state; price every injected byte | HYPOTHESIS |
 | P5 | Need is not truth: a score may order, cap or abstain, never validate | PROPOSED invariant (ADR-0023) |
-| P6 | Abstain instead of returning weak matches | EXPERIMENTALLY_SUPPORTED (EXP-001, directional) |
+| P6 | Abstain instead of returning weak matches | EXPERIMENTALLY_SUPPORTED as a requirement (EXP-001, directional); the lexical signal is weak (R4) and never licenses a push alone |
 | P7 | Small k for guidance, larger k for evidence | EXPERIMENTALLY_SUPPORTED (external, C) |
 | P8 | No brain simulation for its own sake: a theory enters only with a mechanism, a metric and a falsifier | FROZEN for this program |
 | P9 | Learning is check-gated, append-only and audited | PROPOSED |
