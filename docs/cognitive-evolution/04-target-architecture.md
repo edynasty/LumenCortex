@@ -1,0 +1,182 @@
+# 04 — Target Cognitive Architecture (v0)
+
+- **Status:** HYPOTHESIS. The memory lane (§3.1) is PROTOTYPED and EXPERIMENTALLY_SUPPORTED offline ([05](05-memory-architecture.md), EXP-001); every other edge of the loop is PROPOSED with a named experiment. Date 2026-12-01, baseline Core `d0e631d`.
+- **Inputs:** [01](01-theoretical-foundations.md), [02](02-current-architecture-audit.md), [03](03-reference-research.md), [05](05-memory-architecture.md).
+- **Constraint:** runs on the existing Engine, Agent Loop, Session Store and Harness. No second agent loop, permission system or memory database; no change to the Stable Host Contract v1 ([14](14-core-2.0-integration.md)).
+
+## 1. Problem
+
+The audit ([02](02-current-architecture-audit.md) §5) found a well-guarded evidence substrate, a working-memory block and four tool-gated feature groups — not a loop. Three structural gaps:
+
+1. **The loop closes only through the model's initiative.** Every path from stored experience back to a decision, except the Task State block, is a tool the model must decide to call. TB2 (fresh single-thread workspaces): `recall` in 6.7% of sessions, all returning nothing; Experience tools and `assess_cognition` 0%. ADR-0010 B3, the one multi-thread run, needed a tool-description change before the model called `recall`.
+2. **The episodic base is unreachable.** Tool calls and results never enter retrieval ([05](05-memory-architecture.md) §1).
+3. **Nothing observes the agent's own behaviour.** No repeated-failure or stall detection; failed checks do not revise stored notes or candidates; attention is computed only inside `read_thread` and never shapes a request.
+
+## 2. Theoretical basis
+
+What transfers from cognitive theory to a frozen-weight LLM agent, and how ([01](01-theoretical-foundations.md) §3–§5):
+
+- **Executive control as external monitoring** (Norman & Shallice's supervisory system, Miyake's shifting/updating/inhibition): the agent does not reliably notice its own perseveration; a deterministic monitor over observable actions can (H-EF-1).
+- **Metacognition grounded outside the model** (P1): verbalized confidence is miscalibrated; check outcomes and tool errors are the monitoring signal.
+- **Complementary stores** (CLS): verbatim episodes plus slowly derived, cited abstractions (P2).
+- **Justification-based belief maintenance** (JTMS/ATMS): a derived item is valid while its support set holds; LC already does this lazily for pinned sources.
+- **Global Workspace is rejected as a control architecture** (01 §3.5): the prompt is the only broadcast medium, and competition among "specialists" changes nothing measurable. What survives is narrow: *recruitment on error or novelty* (H-GW-1), i.e. event-triggered retrieval.
+- **ACT-R's lesson is rational analysis, not its equations**: rank by estimated need, and abstain below a threshold (P5, P6).
+
+## 3. The loop
+
+```mermaid
+flowchart LR
+  ACT[Action: model tool call] --> EP[Episodic record\nsession_messages + evidence index]
+  EP --> MON[Monitor\nrepeated failure, stall, contradiction]
+  EP --> ATT[Attention controller\ntriggers, abstention, budget]
+  MON --> ATT
+  KN[Derived knowledge\nnotes, claims, candidates] --> ATT
+  PR[Procedures\nverified, abstracted] --> ATT
+  ATT -->|bounded feedback on the triggering tool result| WM[Working state\nTask State + window]
+  WM --> DEC[Decision: model]
+  DEC --> ACT
+  VER[Verification\nchecks, receipts] --> BEL[Belief state\nsupport sets, applicability]
+  EP --> BEL
+  BEL --> KN
+  BEL --> PR
+  EP -->|repeated episodes + checked outcomes| PR
+  GOV[Authority tiers\nsoft / verified / host policy] -.governs.-> ATT
+  GOV -.governs.-> PR
+```
+
+### 3.1 Responsibilities
+
+| Component | Cognitive responsibility | Built on (existing code) | New work | Status |
+|---|---|---|---|---|
+| Episodic record | Keep what happened, addressable by locator | `session_messages`, `read_thread` | Evidence lane in `recall` ([05](05-memory-architecture.md) §5) | PROTOTYPED |
+| Working state | What the model holds now | Task State block, window | None; measure its marginal value (H-WM-1, EXP-007) | Implemented |
+| Derived knowledge | Cited statements: decisions, facts, hypotheses | Notes, resolution, maintainer candidates, claims | Support sets over locators; contradiction marking ([09](09-belief-revision.md), to be written) | PROPOSED |
+| Procedures | Reusable checked ways of doing recurring work | Experience pipeline | Abstracted procedures with framework-observed conditions ([08](08-learning-architecture.md), to be written) | RESEARCHING |
+| Monitor | Notice perseveration, stall, contradiction | — | Deterministic detectors over the episodic record (§4.2) | HYPOTHESIS |
+| Attention controller | Bring the right record at the right time, within budget | `recall`, Start index row, `contextAttention` ladder | Event triggers, abstention, per-turn budget, cache-stable placement (§4.1) | HYPOTHESIS |
+| Belief state | Which statements hold, on what support | Applicability, `ClaimsConflict`, fences, freshness | Propagation of failed checks to dependent statements | PROPOSED |
+| Verification | External grounding | Required checks, claims, delivery | None | Implemented |
+| Authority tiers | What a lesson may change | Workflow, approvals, sandbox, tool policy | Three-tier mapping (§4.3) | PROPOSED |
+
+### 3.2 The edges, one by one
+
+| Edge | Mechanism | Today | Target | Evidence / experiment |
+|---|---|---|---|---|
+| Memory → attention | Retrieval results become candidates for the prompt | Only on the model's `recall` call | Triggered retrieval on runtime events, abstaining below θ | EXP-001 (retrieval), EXP-002 (task effect) |
+| Attention → decision | Selected items enter the request | Task State only | Bounded `[hook]` feedback appended to the triggering tool result through the existing `AfterToolCall` lifecycle hook (§4.1) | EXP-002 |
+| Execution → experience | Every action and result is recorded | Yes (`session_messages`) | Plus an evidence index (derived, rebuildable) | EXP-001, EXP-006 |
+| Experience → knowledge | Notes and candidates cite episodes | Notes by the agent; candidates off | Derived items cite locators; support sets | EXP-005 |
+| Evidence → verified knowledge | Checks settle claims | Claims, required checks | Unchanged; model text never settles anything | ADR-0023 |
+| Counterexample → revision | New evidence withdraws or conflicts derived items | Source changes, Experience feedback | Failed check / contradicting result marks dependent notes and claims | EXP-005 |
+| Learning → future behaviour | Procedures and lessons are offered or enforced | Experience tools, never called | Triggered offer (k = 1) of a verified procedure; host-authorized policy only by host | EXP-003, EXP-004 |
+
+## 4. Core mechanisms
+
+### 4.1 Attention controller (HYPOTHESIS)
+
+**Formal model.** A run is a sequence of steps; after each tool result the runtime observes an event set $E_t$. A trigger is a deterministic rule $\tau: e \mapsto q$ that turns an event into a retrieval query:
+
+| Event $e$ | Query $q(e)$ | Rationale |
+|---|---|---|
+| Tool result classified as error | Normalized first error line + tool name + paths in the call | Cue compatibility: errors recur in their own words (EXP-001 ERR) |
+| Repeated failure signature (§4.2) | The signature | Perseveration is the costliest failure class (H-EF-1) |
+| Failed required check | Check ID + failing output line | External grounding |
+| User correction (user turn after an agent claim of completion) | User text | User corrections are the highest-trust feedback |
+| Run start in a workspace with prior threads | Goal | Today's Start index row covers part of this |
+
+Each query goes through the two-lane retrieval with abstention ([05](05-memory-architecture.md) §5.3–5.4). Candidates $c$ carry relevance (BM25), coverage, source class and age; **they are ordered, never validated** (P5). Selection:
+
+$$S_t = \operatorname{top}_k\{\, c \in C_t : \mathrm{cov}(c) \ge \theta,\ c \notin \mathrm{Shown}_{t-W..t},\ c \text{ not fenced or withdrawn} \,\}, \qquad \sum_{c \in S_t} \mathrm{bytes}(c) \le B$$
+
+with $k$ small (P7; external evidence peaks at k = 1 for guidance), a per-turn byte budget $B$, and a de-duplication window $W$ so an item is not pushed again while it is still in the window. **No value of θ, k, B or W is fixed here**: θ comes from a dev split (EXP-006), k and B from EXP-002 arms, W defaults to "while the original push is still inside the window" because that is observable.
+
+**Relevance vs importance vs credibility vs applicability** are kept separate rather than summed: relevance and coverage order and gate; credibility is the source class shown to the model (observation, agent note, verified procedure); applicability is the existing freshness/fence check, which removes or labels an item; importance is not estimated at all (no evidence that a write-time importance score predicts need; [05](05-memory-architecture.md) §8). Competition between items is resolved only by the budget and order, not by an arbitrary weighted sum (the Governor's unsupported weights, [02](02-current-architecture-audit.md) §2, are the counterexample).
+
+**Placement and prompt cache.** Core already has the seam. A trusted Go lifecycle hook registered with `Engine.RegisterLifecycleHook` receives every `AfterToolCall` event with the tool name, arguments and result (`runtime.LifecycleRequest`, no reasoning), and may return `Feedback`. The loop appends that feedback to the tool result as `"\n\n[hook] …"`, truncated to 1,024 bytes, **before** the result row is persisted (`internal/agent/loop.go:813-852`, `callback.go:487 appendHookFeedback`; a commit receipt is never displaced). Consequences: (1) the push is part of an immutable row, so every later request reproduces it byte-identically and the cached prefix is never invalidated; (2) the `[hook]` marker separates it from tool output; (3) 1,024 bytes is a hard ceiling on $B$ per trigger; (4) no Agent Loop, Session Store or migration change is needed. Rejected alternatives: an unpersisted per-request injection (changes the request at that position on the next step and breaks the cache from there on); a new `runtime_notice` row after the result (`protocol.OriginRuntimeNotice` exists, but appending it from a trigger is an Agent Loop and recovery change for no measured benefit). Open: hook feedback today carries no locator structure and is not distinguishable from other hooks' feedback in the stored row; EXP-002 must check whether the model treats it as evidence or noise.
+
+**Which memories are pushed, which must be pulled.** Pushed: evidence about the *current* error or repeated action, and a verified procedure whose conditions match observed facts. Pulled (model calls `recall`): everything topic-level, historical or exploratory. Rationale: push only where the trigger supplies a precise, compatible cue (EXP-001: lexical cue-compatible queries are where retrieval is reliable), and keep the push rate low enough that the model does not learn to ignore it (unmeasured; EXP-002 records the model's use of pushed items).
+
+Cost bound: no model call in the trigger path; one retrieval per trigger (tb2-size workspace: ~1–6 ms; 400 MB history: ~50–190 ms in the in-memory prototype), inside the hook's 5 s default deadline.
+
+### 4.2 Monitor: repeated failure (HYPOTHESIS, EXP-003)
+
+A failure signature is a deterministic function of observable fields:
+
+$$\sigma(a, r) = \big(\text{tool},\ \mathrm{norm}(\text{args}),\ \mathrm{class}(r)\big)$$
+
+where $\mathrm{norm}$ removes volatile parts (temporary paths, timestamps, PIDs, hex addresses) and $\mathrm{class}(r)$ is the normalized first error line of the result (empty if the result is not an error). Counting $n_\sigma$ within a run, the escalation ladder is:
+
+| $n_\sigma$ | Action | Authority |
+|---|---|---|
+| 2 | Soft guidance: "this exact action failed the same way N times" + retrieved evidence of earlier resolutions of $\mathrm{class}(r)$ | Notice only |
+| 3 | Suggest a strategy change or re-verification of the assumption the action relies on | Notice only |
+| any | Stop, ask the user, or block the action | **Only** if a host or user-authorized policy says so (Hard Policy, §4.3) |
+
+Thresholds 2 and 3 are hypotheses, not choices. EXP-003 measures them offline before any model run: over TB2 and OMP transcripts, the base rate of identical failing actions, the fraction of second and third repeats that eventually succeeded unchanged (the monitor's false-alarm rate), and the turns and bytes spent in repeat loops. Falsifier: if identical repeats rarely occur, or usually succeed (flaky commands), the monitor is not worth its noise.
+
+### 4.3 Executable memory: three authority tiers (PROPOSED)
+
+| Tier | What it can do | Who can create it | How it is retired |
+|---|---|---|---|
+| Soft Guidance | Appear as hook feedback on a tool result (attention push) or in recall results | Runtime from records; agent via notes | Withdrawn when its support set empties; never enforces |
+| Verified Procedure | Be offered (k = 1) when its framework-observed conditions hold; can be adopted and applied through the existing Experience path | Experience pipeline after checked validation | Counterexample or failed application revises or retires it (existing feedback) |
+| Hard Policy | Require re-verification, ask, or block | **Host or user only**, through existing Workflow / Approval / Sandbox / Tool Policy | By its author |
+
+The agent can propose a policy as text; it cannot create, upgrade or enforce one. A memory never bypasses an existing approval, sandbox or tool-policy decision. Details in [11](11-executable-memory.md) (to be written) and the Horon comparison in [03](03-reference-research.md) §2.
+
+## 5. What changes in existing modules
+
+| Module | Decision | Reason |
+|---|---|---|
+| Provenance, fences, applicability, settled-outcome rules | **Keep, extend to the evidence index** | They are the valuable part (02 §5) |
+| `recall` | **Extend** with the evidence lane; threads lane unchanged | EXP-001 |
+| `contextAttention` ladder in `read_thread` | **Keep until replaced**; do not extend | Never reaches a request; its job moves to the attention controller |
+| Governor value function and LLM curator | **Freeze** (no further investment) | Unsupported weights, host-only, unused (02 §6) |
+| Native graph node kinds created only by host | **Freeze** | No run writer, no consumer |
+| Maintainer pass | **Keep off by default** | Write-time distillation loses facts; no validation-rate evidence |
+| Experience (exact macro) | **Keep as the safe floor**; abstraction is a learning-track experiment | 0 calls; transfer unmeasured |
+| `assess_cognition` | **Keep, do not extend** until the monitor shows which assessments matter | 0 calls |
+
+Nothing is deleted on this branch; deletion of shared authoritative modules needs Core 2.0 coordination ([14](14-core-2.0-integration.md)).
+
+## 6. Hypotheses and experiments
+
+| ID | Hypothesis | Experiment | Kind |
+|---|---|---|---|
+| H-EP-1, H-SEG-1, H-CUE-1 | Raw evidence lane; exchange units; cue classes | EXP-001 | Done, offline |
+| — | Storage, θ on dev split, intent supersession, large-history abstention | EXP-006 | Offline |
+| H-EF-1, H-META-1 | Repeated-failure monitor base rates and false-alarm rate | EXP-003 | Offline, then model-in-loop arm |
+| H-GW-1 | Error-triggered push beats start-of-run push at equal budget; two-lane recall changes task outcomes | EXP-002 | Model-in-loop, **needs Owner approval and budget** |
+| H-BR-1 | Failed checks propagate to dependent items with precision and recall 1.0 | EXP-005 | Offline |
+| H-PROC-1, H-SOAR-1, H-CLS-1 | Abstracted procedures transfer; impasse-derived candidates validate more | EXP-004 | Offline archive mining, then model-in-loop |
+| H-WM-1 | Placement and size of the working state | EXP-007 | Model-in-loop, needs approval |
+
+The registry with protocols and order is [15](15-implementation-roadmap.md) §2.
+
+## 7. Code paths
+
+| Path | Content | Status |
+|---|---|---|
+| `internal/cogevo/sessionlog` | Units, code tokenizer, BM25 index, coverage, RRF, supersession reorder | PROTOTYPED |
+| `internal/cogevo/cmd/retrieval-exp` | EXP-001 harness, corpora, metrics, exploration simulator | PROTOTYPED |
+| `internal/cogevo/monitor` (planned) | Failure signatures and the escalation ladder, replayed over stored transcripts | EXP-003 |
+| `internal/cogevo/attention` (planned) | Trigger rules, selection under budget, feedback rendering, replay simulator; later a `runtime.LifecycleHook` implementation for a research host only | EXP-002 offline part |
+
+## 8. Results so far
+
+Only the memory lane has evidence (EXP-001, offline, mechanism level). Every other edge is a hypothesis.
+
+## 9. Current conclusions
+
+1. The target is one loop over the existing substrate whose missing parts are **triggers, an episodic evidence lane and a behaviour monitor**, not new memory types.
+2. Attention is deterministic selection under a budget, gated by abstention, placed so the prompt cache is unaffected; it never validates.
+3. Lessons change behaviour through three authority tiers, and only the host or user creates enforcement.
+
+## 10. Open questions
+
+1. Does the model use pushed items, or learn to ignore them? (EXP-002 must log use: citation of the locator, change of next action.)
+2. Is the push rate on a real workspace low enough? (EXP-003 base rates bound it from above for the repeat trigger.)
+3. Which error classification is good enough for $\mathrm{class}(r)$ without a model call?
+4. How does the monitor treat subagents: per child run, or across a parent and its children?
+5. When a pushed item is later contradicted, should the runtime append a retraction notice?

@@ -1,0 +1,13 @@
+[
+  {
+    "type": "ERR",
+    "n": 60,
+    "found": 0,
+    "oracleCalls": 0,
+    "oracleBytes": 0,
+    "exhaustiveCalls": 0,
+    "exhaustiveBytes": 0,
+    "directFound": 1,
+    "directBytes": 2992.8166666666666
+  }
+]

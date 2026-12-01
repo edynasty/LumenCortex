@@ -1,0 +1,24 @@
+[
+  {
+    "type": "ERR",
+    "n": 40,
+    "found": 0.025,
+    "oracleCalls": 5,
+    "oracleBytes": 129684,
+    "exhaustiveCalls": 64,
+    "exhaustiveBytes": 1890546,
+    "directFound": 0.7,
+    "directBytes": 8222.75
+  },
+  {
+    "type": "CMD",
+    "n": 40,
+    "found": 0.075,
+    "oracleCalls": 41,
+    "oracleBytes": 1253927.6666666667,
+    "exhaustiveCalls": 199.66666666666666,
+    "exhaustiveBytes": 6134043.666666667,
+    "directFound": 0.775,
+    "directBytes": 8167.3
+  }
+]
