@@ -56,7 +56,24 @@ type Session struct {
 	Raw string
 	// TaskKey groups sessions of the same task (the goal text).
 	TaskKey string
+	// Beliefs is set for LumenCortex sessions only.
+	Beliefs BeliefInputs
+	// DBRows is shared by the sessions of one LumenCortex database: its belief and check table sizes.
+	DBRows map[string]int
 }
+
+// BeliefInputs counts what a session's latest Task State holds besides notes, for EXP-005 measure 0:
+// the inputs belief revision could work on.
+type BeliefInputs struct {
+	Claims       int `json:"claims"`
+	Verification int `json:"verification"`
+	WorkUnits    int `json:"workUnits"`
+}
+
+// BeliefTables are the tables EXP-005 measure 0 counts once per database; a table an older database
+// lacks counts as empty.
+var BeliefTables = []string{"eval_results", "check_approvals", "source_fences", "cognition_nodes", "cognition_edges",
+	"cognition_candidates", "cognition_applications", "cognition_observations", "cognition_decisions", "cognition_proposals"}
 
 // Finish derives Summary, Raw and TaskKey once Thread and Msgs are set.
 func (s *Session) Finish() {

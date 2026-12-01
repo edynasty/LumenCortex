@@ -35,7 +35,10 @@ SELECT s.id, s.created_at, s.updated_at, s.status, s.goal, substr(COALESCE(s.fin
        COALESCE(json_extract(t.json, '$.brief'), ''),
        COALESCE(json_extract(t.json, '$.resolution.state'), ''),
        COALESCE(json_extract(t.json, '$.notes'), ''),
-       CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END
+       CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END,
+       COALESCE(json_array_length(t.json, '$.claims'), 0),
+       CASE WHEN json_extract(t.json, '$.verification') IS NULL THEN 0 ELSE 1 END,
+       COALESCE(json_array_length(t.json, '$.workUnits.order'), 0)
 FROM sessions s
 LEFT JOIN task_states t ON t.session_id = s.id
      AND t.version = (SELECT MAX(version) FROM task_states WHERE session_id = s.id)
@@ -47,7 +50,8 @@ ORDER BY s.id`, threadctx.MaxFinalBytes)
 	for rows.Next() {
 		s := Session{Harness: HarnessLC}
 		var created, updated, notes, purpose string
-		if err := rows.Scan(&s.ID, &created, &updated, &s.Thread.Status, &s.Thread.Goal, &s.Thread.Final, &s.Thread.Brief, &s.Thread.Resolution, &notes, &purpose); err != nil {
+		if err := rows.Scan(&s.ID, &created, &updated, &s.Thread.Status, &s.Thread.Goal, &s.Thread.Final, &s.Thread.Brief, &s.Thread.Resolution, &notes, &purpose,
+			&s.Beliefs.Claims, &s.Beliefs.Verification, &s.Beliefs.WorkUnits); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -70,7 +74,12 @@ ORDER BY s.id`, threadctx.MaxFinalBytes)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	tables, err := tableRows(db)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	for _, s := range out {
+		s.DBRows = tables
 		mrows, err := db.Query(`SELECT seq, role, json FROM session_messages WHERE session_id = ? ORDER BY seq`, s.ID)
 		if err != nil {
 			return nil, err
@@ -90,6 +99,27 @@ ORDER BY s.id`, threadctx.MaxFinalBytes)
 			return nil, err
 		}
 		s.Finish()
+	}
+	return out, nil
+}
+
+// tableRows counts the rows of each of BeliefTables the database has.
+func tableRows(db *sql.DB) (map[string]int, error) {
+	out := make(map[string]int, len(BeliefTables))
+	for _, t := range BeliefTables {
+		var exists int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, t).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if exists == 0 {
+			out[t] = 0
+			continue
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + t).Scan(&n); err != nil { // t is from the fixed list above
+			return nil, err
+		}
+		out[t] = n
 	}
 	return out, nil
 }
