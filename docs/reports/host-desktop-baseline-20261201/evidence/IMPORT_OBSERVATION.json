@@ -1,0 +1,17 @@
+{
+  "status": "RECOVERED_EXACT_ORIGINAL_LOG_COPY",
+  "classification": "DOCUMENTARY_PACKAGING_OMISSION",
+  "p1_candidate": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+  "original_manifest_local_checks": "37/37",
+  "p1_local_design_manifest_checks": "37/37",
+  "clean_candidate_checkout_design_manifest_checks": "36/37",
+  "missing_git_path": "docs/reports/host-platform-20261201/evidence/ipc-feasibility/macos-stdout.log",
+  "cause": "untracked original log excluded by .gitignore:5:*.log",
+  "original_source": "wt/core-host-platform-design/docs/reports/host-platform-20261201/evidence/ipc-feasibility/macos-stdout.log",
+  "recovery_copy": "evidence/original-ipc-feasibility-macos-stdout.txt",
+  "sha256": "5fdb770b4de05016d421439061955e591ac50be8bbe286e39fc876295a924be7",
+  "production_change": false,
+  "candidate_modified": false,
+  "rerun": false,
+  "followup": "In the next authorized documentation commit restore the exact original bytes at the original path and explicitly stage that path; do not modify the old manifest or manufacture a new experimental result. Explicitly stage this supplement's diagnostic log if ignored."
+}

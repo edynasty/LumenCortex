@@ -27,7 +27,7 @@ func TestDurableHistoryAppliesOnceAndMatchesCore(t *testing.T) {
 	h.settle(must[hostapi.CommandReceipt](t)(h.start(s.SessionID, "cmd-e")))
 
 	// The stream delivered at least one item, and every durable one is a catch-up signal, not state.
-	tracker := hostclient.NewTracker(func(typ string) bool { return strings.HasPrefix(typ, "session.") })
+	tracker := hostclient.NewTracker(func(string) bool { return true })
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	item, err := sub.Next(rctx)
 	cancel()
@@ -146,10 +146,19 @@ func TestTrackerDegradesSafelyOnUnknowns(t *testing.T) {
 	if tr.After() != "" {
 		t.Fatal("a read-only tracker advanced its cursor")
 	}
-	if !tr.HandleQueryError(hostapi.NewError(hostapi.CodeCursorExpired, "")) || tr.ReadOnly() || tr.After() != "" {
-		t.Fatal("CURSOR_EXPIRED did not reset the tracker")
+	// Retention expiry forgets the cursors and asks for a rebuild, but it is not an unlock: the
+	// required-unknown block stays until an explicit Reset after an authoritative rebuild (HP1-F08).
+	if !tr.HandleQueryError(hostapi.NewError(hostapi.CodeCursorExpired, "")) || tr.After() != "" {
+		t.Fatal("CURSOR_EXPIRED must forget the cursors and ask for a rebuild")
+	}
+	if !tr.ReadOnly() || !tr.Expired() {
+		t.Fatal("retention expiry must preserve the required-unknown block")
 	}
 	if tr.HandleQueryError(hostapi.NewError(hostapi.CodeUnavailable, "")) {
 		t.Fatal("UNAVAILABLE asked for a rebuild")
+	}
+	tr.Reset()
+	if tr.ReadOnly() || tr.Expired() || tr.After() != "" {
+		t.Fatal("an explicit Reset after an authoritative rebuild did not unlock the tracker")
 	}
 }

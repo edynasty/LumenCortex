@@ -91,13 +91,16 @@ type ApprovalView struct {
 }
 
 // CheckApprovalView is the check set a user approves. SetDigest is what an approval names.
+// ApprovalRevision is the epoch of the newest check set approval, active or revoked (0 when the project
+// never approved one): it is the generation checks.approveCurrent names, and Previous is that record.
 type CheckApprovalView struct {
-	SetDigest string         `json:"setDigest"`
-	Approved  bool           `json:"approved"`
-	Epoch     int64          `json:"epoch,omitempty"`
-	Checks    []CheckItem    `json:"checks"`
-	Removed   []ApprovalView `json:"removed,omitempty"`
-	Previous  *ApprovalView  `json:"previous,omitempty"`
+	SetDigest        string         `json:"setDigest"`
+	Approved         bool           `json:"approved"`
+	Epoch            int64          `json:"epoch,omitempty"`
+	ApprovalRevision int64          `json:"approvalRevision,omitempty"`
+	Checks           []CheckItem    `json:"checks"`
+	Removed          []ApprovalView `json:"removed,omitempty"`
+	Previous         *ApprovalView  `json:"previous,omitempty"`
 }
 
 // ApproveChecksRequest approves the set the user was shown. The approver and actor are the server's
@@ -185,12 +188,13 @@ type TaskStateRequest struct {
 // knows and keeps the rest. Revision is an opaque equality token of the stored version; it is never
 // compared by size.
 type TaskStateView struct {
-	SessionID      string          `json:"sessionId"`
-	Revision       string          `json:"revision"`
-	PendingEdits   int             `json:"pendingEdits"`
-	State          json.RawMessage `json:"state"`
-	Notifications  json.RawMessage `json:"notifications,omitempty"`
-	Obligations    []string        `json:"obligations"`
-	ReadyForReview bool            `json:"readyForReview"`
-	EvidenceError  bool            `json:"evidenceError,omitempty"`
+	SessionID              string          `json:"sessionId"`
+	Revision               string          `json:"revision"`
+	PendingEdits           int             `json:"pendingEdits"`
+	State                  json.RawMessage `json:"state"`
+	Notifications          json.RawMessage `json:"notifications,omitempty"`
+	Obligations            []string        `json:"obligations"`
+	ReadyForReview         bool            `json:"readyForReview"`
+	EvidenceError          bool            `json:"evidenceError,omitempty"`
+	NotificationsTruncated bool            `json:"notificationsTruncated,omitempty"`
 }

@@ -9,12 +9,13 @@ import (
 	"sync"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/runtime"
 )
 
 // receiptTable is the process-scoped admission record of execution.start (HP-12, HP-G23 at HP-P1).
 //
-// It is not a second lifecycle ledger: it holds only the mapping commandId -> run id that the Start
-// transaction committed. Whether a run ran, and how it ended, is always read from the session row.
+// It holds the original command's committed identity and the outcome observed while that Run
+// still owns its session, never a view of the session's latest Run.
 //
 // At-most-once per command: a command id is reserved before Start is called and stays reserved for the
 // life of its namespace, so a duplicate (concurrent or later) never starts a second run. The table is
@@ -29,11 +30,13 @@ type receiptTable struct {
 }
 
 type receiptEntry struct {
-	intent string
-	done   chan struct{} // closed when the Start returned
-	runID  string
-	sessID string
-	err    *hostapi.Error // the rejection, when the Start refused
+	intent    string
+	done      chan struct{} // closed when the Start returned
+	admitted  runtime.HostRunAdmission
+	settledMu sync.Mutex
+	settled   *runtime.HostRunSettlement
+	sessID    string
+	err       *hostapi.Error // the rejection, when the Start refused
 }
 
 func (t *receiptTable) init(instanceID string) {
@@ -56,9 +59,30 @@ func (t *receiptTable) current() string {
 // intentOf is the digest of a start request's intent: the request without its command identity.
 func intentOf(req hostapi.StartExecutionRequest) string {
 	req.CommandNamespace, req.CommandID = "", ""
+	return digestIntent(hostapi.MethodStartExecution, req)
+}
+
+func digestIntent(method string, req any) string {
 	raw, _ := json.Marshal(req)
-	sum := sha256.Sum256(raw)
+	sum := sha256.Sum256(append(append([]byte(method), '\n'), raw...))
 	return hex.EncodeToString(sum[:])
+}
+
+func (e *receiptEntry) settle(s runtime.HostRunSettlement) {
+	e.settledMu.Lock()
+	defer e.settledMu.Unlock()
+	if e.settled == nil {
+		e.settled = &s
+	}
+}
+
+func (e *receiptEntry) terminal() (runtime.HostRunSettlement, bool) {
+	e.settledMu.Lock()
+	defer e.settledMu.Unlock()
+	if e.settled == nil {
+		return runtime.HostRunSettlement{}, false
+	}
+	return *e.settled, true
 }
 
 func reconcile(namespace string) *hostapi.Error {

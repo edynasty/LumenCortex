@@ -169,6 +169,10 @@ func (b *eventBus) publish(eventType, sessionID string, payload any) Event {
 	_ = json.Unmarshal(e.Data, &fields)
 	if fields.RunID != "" {
 		e.RunID = fields.RunID
+	} else if eventType == "run.stopped" {
+		// A stop without its own captured identity is never attributed to the session's current run:
+		// the binding may already name a successor, whose identity this event is not (HP1-F11).
+		e.RunID = ""
 	}
 	e.ParentRunID, e.WorkerID, e.TaskID, e.Phase = fields.ParentRunID, fields.WorkerID, fields.TaskID, fields.Phase
 	e.CorrelationID, e.CausationID = fields.ToolCallID, fields.RequestID
@@ -221,7 +225,12 @@ func (b *eventBus) publish(eventType, sessionID string, payload any) Event {
 		}
 	}
 	if eventType == "run.stopped" {
-		delete(b.runs, sessionID)
+		// Clear the session's run binding only when it still names the run this stop belongs to. A
+		// successor that already recorded itself must keep its identity: a prior run's stop is an
+		// invalidation for its own generation, not the successor's (HP1-F11).
+		if e.RunID != "" && b.runs[sessionID] == e.RunID {
+			delete(b.runs, sessionID)
+		}
 	}
 	return e
 }

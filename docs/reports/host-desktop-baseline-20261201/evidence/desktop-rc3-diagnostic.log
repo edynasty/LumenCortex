@@ -1,0 +1,27 @@
+=== RUN   TestSchemaIdentityWithCore
+    config_test.go:74: docs/lumencortex.schema.json differs from Core's canonical schema (docs.ConfigSchema); copy Core's bytes
+--- FAIL: TestSchemaIdentityWithCore (0.00s)
+=== RUN   TestContinueAgentAfterCancelledToolLeavesPairedTranscript
+    lifecycle_test.go:119: HB03 row=0 role=user origin= tool_call_id= content=run a slow command
+    lifecycle_test.go:119: HB03 row=1 role=assistant origin= tool_call_id= content=
+    lifecycle_test.go:119: HB03 row=2 role=tool origin=tool_interrupted tool_call_id=sleep-1 content={"cancelled":true,"command":"echo ready \u0026\u0026 exec sleep 5","durationNanos":12587625,"error":"the run was cancelled while the command was running; its process group was terminated (SIGTERM, then SIGKILL). The output is partial.","exitCode":-1,"stderr":{"head":"","tail":"","total":0,"truncated":false},"stdout":{"head":"ready\n","tail":"ready\n","total":6,"truncated":false}}
+    lifecycle_test.go:119: HB03 row=3 role=user origin= tool_call_id= content=now check the result
+    lifecycle_test.go:119: HB03 row=4 role=user origin=runtime_notice tool_call_id= content=[runtime] Recovery evidence: these execution outcomes remain unknown. Inspection is not authorization to replay.
+        {"unknownEffects":[{"executionId":"ex-44a8bd5d5a3681a44c0c029ba2203878","tool":"bash"}],"more":false}
+    lifecycle_test.go:119: HB03 row=5 role=assistant origin= tool_call_id= content=resumed
+    lifecycle_test.go:122: roles = [user assistant tool user user assistant], want user,assistant,tool,user,assistant
+--- FAIL: TestContinueAgentAfterCancelledToolLeavesPairedTranscript (0.38s)
+=== RUN   TestDelegationGrantProposalStartAndDelivery
+    tasks_test.go:208: HB04 origin=runtime_notice content=[runtime] Task State update for run epoch 2. This replaces earlier updates in this run. In the original Task State block, after line 5 replace 0 lines with:
+        Execution tasks: 1.
+        - t1 (proposed, waiting for the user to start it): Write ok.txt in the task worktree
+    tasks_test.go:208: HB04 origin=runtime_notice content=[runtime] An execution task of this thread reached a terminal state. This reports its recorded state; it is not a user message.
+        {"taskId":"t1","sessionId":"session_211f9ac32be02c8be0de3e24","agent":"worker","objective":"Write ok.txt in the task worktree","status":"completed","final":"ok.txt written","checks":[{"id":"status","required":true,"satisfied":false,"status":"passed","provenance":"runtime"}],"handoff":{"branch":"lumencortex/211f9ac32be02c8b","path":"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestDelegationGrantProposalStartAndDelivery3047565805/.001.lumencortex-worktrees/session_211f9ac32be02c8be0de3e24","base":"35052eeac01b86d0b96c963cbdc5e20efbcbe619","head":"35052eeac01b86d0b96c963cbdc5e20efbcbe619","exists":true,"dirtyFiles":["ok.txt"],"dirtyCount":1,"unappliedCommits":0},"notificationId":"500db3e82a4394cdd050a2c5bbba12e5","pull":"task_inspect"}
+    tasks_test.go:221: task results = []
+--- FAIL: TestDelegationGrantProposalStartAndDelivery (2.18s)
+=== RUN   TestBorrowerAndDependentsThroughDesktop
+    worktree_cleanup_test.go:330: child execution requires its original launch authority and limits
+--- FAIL: TestBorrowerAndDependentsThroughDesktop (0.64s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex-Desktop/internal/backend	3.989s
+FAIL

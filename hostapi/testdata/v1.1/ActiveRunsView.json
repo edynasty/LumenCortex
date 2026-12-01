@@ -1,0 +1,11 @@
+{
+  "runs": [
+    {
+      "sessionId": "string-3",
+      "runId": "string-3",
+      "sessionEpoch": "string-3",
+      "cancelRequested": true
+    }
+  ],
+  "truncated": true
+}

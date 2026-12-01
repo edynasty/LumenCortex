@@ -2,7 +2,9 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -13,38 +15,90 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
-// Event cursors are opaque to clients: "c1." + base64url(workspaceID "|" sessionID "|" cursor). The
-// binding is checked on every use, so a cursor of another workspace or session is refused instead of
-// silently reading a different history (HP-G07).
-func (h *Embedded) encodeCursor(sessionID string, cursor uint64) string {
+// Event cursors are opaque to clients: "c1." + base64url(workspace "|" session "|" instance "|"
+// filter "|" cursor schema "|" position). A cursor is bound to the workspace, session, filter, event
+// schema and store instance it was issued by (HP1-F07): replaying a filtered pointer as an unfiltered
+// one, or one of another server instance, is a reset the client rebuilds from, never a silent resume
+// into a different history. The binding is checked on every use.
+type eventCursor struct {
+	instance string
+	// filter is the filter identity of the query or subscription; "" is the unfiltered surface.
+	filter string
+	schema int
+}
+
+// filterID is the short, stable identity of a filter: "" for the unfiltered surface.
+func filterID(filter string) string {
+	if filter == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(filter))
+	return "f" + hex.EncodeToString(sum[:8])
+}
+
+func (h *Embedded) cursorBinding(filter string, schema int) eventCursor {
+	return eventCursor{instance: h.instanceID, filter: filterID(filter), schema: schema}
+}
+
+func (h *Embedded) encodeCursor(b eventCursor, sessionID string, cursor uint64) string {
 	if cursor == 0 {
 		return ""
 	}
-	return "c1." + base64.RawURLEncoding.EncodeToString([]byte(h.workspaceID+"|"+sessionID+"|"+strconv.FormatUint(cursor, 10)))
+	body := strings.Join([]string{h.workspaceID, sessionID, b.instance, b.filter, strconv.Itoa(b.schema), strconv.FormatUint(cursor, 10)}, "|")
+	return "c1." + base64.RawURLEncoding.EncodeToString([]byte(body))
 }
 
-func (h *Embedded) decodeCursor(sessionID, tok string) (uint64, error) {
+// decodeCursor reads a cursor issued for the same workspace, session, filter, schema and instance.
+// A cursor of another scope is CURSOR_SCOPE_MISMATCH; a cursor of another filter, schema or instance
+// is CURSOR_EXPIRED with the reset reason, so the client rebuilds instead of reading a different
+// history. A malformed token is INVALID_ARGUMENT.
+func (h *Embedded) decodeCursor(sessionID string, b eventCursor, tok string) (uint64, error) {
 	if tok == "" {
 		return 0, nil
 	}
-	body, ok := strings.CutPrefix(tok, "c1.")
-	raw, err := base64.RawURLEncoding.DecodeString(body)
-	parts := strings.Split(string(raw), "|")
-	if !ok || err != nil || len(parts) != 3 {
-		return 0, hostapi.NewError(hostapi.CodeInvalidArgument, "after is not a cursor of this server")
+	invalid := func() error {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "after is not a cursor of this server")
 	}
-	n, err := strconv.ParseUint(parts[2], 10, 64)
+	body, ok := strings.CutPrefix(tok, "c1.")
+	if !ok {
+		return 0, invalid()
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil {
+		return 0, invalid()
+	}
+	parts := strings.Split(string(raw), "|")
+	if len(parts) != 6 {
+		return 0, invalid()
+	}
+	n, err := strconv.ParseUint(parts[5], 10, 64)
 	if err != nil || n == 0 {
-		return 0, hostapi.NewError(hostapi.CodeInvalidArgument, "after is not a cursor of this server")
+		return 0, invalid()
 	}
 	if parts[0] != h.workspaceID || parts[1] != sessionID {
 		return 0, hostapi.NewError(hostapi.CodeCursorScopeMismatch, "")
 	}
+	if parts[2] != b.instance {
+		return 0, cursorReset(hostapi.CursorResetInstanceChanged, b)
+	}
+	if parts[4] != strconv.Itoa(b.schema) {
+		return 0, cursorReset(hostapi.CursorResetSchemaChanged, b)
+	}
+	if parts[3] != b.filter {
+		return 0, cursorReset(hostapi.CursorResetFilterChanged, b)
+	}
 	return n, nil
 }
 
-// envelope converts a Core event, bounding its data. Live events never carry a cursor.
-func (h *Embedded) envelope(e runtime.Event) hostapi.EventEnvelope {
+// cursorReset is CURSOR_EXPIRED for a cursor that cannot be resumed in this binding.
+func cursorReset(reason string, b eventCursor) *hostapi.Error {
+	return hostapi.NewError(hostapi.CodeCursorExpired, "").
+		WithDetails(hostapi.CursorResetDetails{Reason: reason, Filter: b.filter, Instance: b.instance})
+}
+
+// envelope converts a Core event, bounding its data. Live events never carry a cursor; a durable one
+// carries the cursor of the query or subscription that delivered it.
+func (h *Embedded) envelope(e runtime.Event, b eventCursor) hostapi.EventEnvelope {
 	v := hostapi.EventEnvelope{
 		ID: e.ID, Type: e.Type, SchemaVersion: e.SchemaVersion, Reliability: e.Reliability, SessionID: e.SessionID,
 		RunID: e.RunID, WorkerID: e.WorkerID, TaskID: e.TaskID, Phase: e.Phase, At: e.At,
@@ -53,7 +107,7 @@ func (h *Embedded) envelope(e runtime.Event) hostapi.EventEnvelope {
 		v.Reliability = hostapi.ReliabilityLive
 	}
 	if e.Cursor > 0 && v.Reliability == hostapi.ReliabilityDurable {
-		v.Cursor = h.encodeCursor(e.SessionID, e.Cursor)
+		v.Cursor = h.encodeCursor(b, e.SessionID, e.Cursor)
 	}
 	if len(e.Data) > hostapi.MaxEventDataBytes {
 		v.DataBytes, v.DataOmitted = len(e.Data), true
@@ -72,7 +126,8 @@ func handleQueryEvents(ctx context.Context, h *Embedded, raw json.RawMessage) (a
 		return nil, err
 	}
 	sessionID := req.Scope.SessionID
-	after, err := h.decodeCursor(sessionID, req.After)
+	b := h.cursorBinding(req.Type, hostapi.SupportedEventSchema)
+	after, err := h.decodeCursor(sessionID, b, req.After)
 	if err != nil {
 		return nil, err
 	}
@@ -84,19 +139,27 @@ func handleQueryEvents(ctx context.Context, h *Embedded, raw json.RawMessage) (a
 	})
 	if errors.Is(err, runtime.ErrEventCursorExpired) {
 		return nil, hostapi.NewError(hostapi.CodeCursorExpired, "").
-			WithDetails(hostapi.CursorExpiredDetails{PrunedThrough: h.encodeCursor(sessionID, page.PrunedThrough)})
+			WithDetails(hostapi.CursorExpiredDetails{PrunedThrough: h.encodeCursor(b, sessionID, page.PrunedThrough)})
 	}
 	if err != nil {
 		return nil, err
 	}
+	if after > page.HighWatermark {
+		// No committed history of this session ever reached this position: the cursor is not a resume
+		// point of this store, whatever its syntax says.
+		return nil, hostapi.NewError(hostapi.CodeCursorExpired, "").WithDetails(hostapi.CursorResetDetails{
+			Reason: hostapi.CursorResetAhead, Filter: b.filter, Instance: b.instance,
+			PrunedThrough: h.encodeCursor(b, sessionID, page.PrunedThrough),
+		})
+	}
 	out := hostapi.EventPage{
 		Events: make([]hostapi.EventEnvelope, 0, len(page.Events)), HasMore: page.HasMore,
-		NextCursor: h.encodeCursor(sessionID, page.Cursor), PrunedThrough: h.encodeCursor(sessionID, page.PrunedThrough),
-		HighWatermark: h.encodeCursor(sessionID, page.HighWatermark),
+		NextCursor: h.encodeCursor(b, sessionID, page.Cursor), PrunedThrough: h.encodeCursor(b, sessionID, page.PrunedThrough),
+		HighWatermark: h.encodeCursor(b, sessionID, page.HighWatermark),
 	}
 	total := 0
 	for _, e := range page.Events {
-		v := h.envelope(e)
+		v := h.envelope(e, b)
 		size := len(v.Data) + 256
 		if total+size > hostapi.MaxPageBytes && len(out.Events) > 0 {
 			// Resume at the last kept event: the dropped ones are read by the next query.
@@ -110,20 +173,51 @@ func handleQueryEvents(ctx context.Context, h *Embedded, raw json.RawMessage) (a
 	return out, nil
 }
 
-// Stream implements hostapi.Transport. The only v1 stream is events.subscribe.
+// Stream implements hostapi.Transport: events.subscribe (1.0) and events.subscribeScoped (1.1).
 func (h *Embedded) Stream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
+	switch method {
+	case hostapi.MethodSubscribeEvents:
+		return h.openEventStream(ctx, method, request, false)
+	case hostapi.MethodSubscribeEventsScoped:
+		return h.openEventStream(ctx, method, request, true)
+	default:
+		_, err := h.admit(ctx, method, hostapi.KindStream)
+		return nil, err
+	}
+}
+
+// openEventStream opens one event subscription. The grant generation is captured here, at
+// establishment: a stream whose capability was revoked or replaced never delivers a further item, so a
+// revocation cannot be outrun by a reader that already holds the channel.
+func (h *Embedded) openEventStream(ctx context.Context, method string, request json.RawMessage, scoped bool) (hostapi.Stream, error) {
 	m, err := h.admit(ctx, method, hostapi.KindStream)
 	if err != nil {
 		return nil, err
 	}
-	var req hostapi.SubscribeEventsRequest
-	if err := decode(request, &req); err != nil {
+	generation, err := h.captureGrant(m.Capability)
+	if err != nil {
 		return nil, err
 	}
-	if err := h.scope(req.Scope, true); err != nil {
+	scope, filter, buffer := hostapi.Scope{}, "", 0
+	if scoped {
+		var req hostapi.SubscribeEventsScopedRequest
+		if err := decode(request, &req); err != nil {
+			return nil, err
+		}
+		scope, filter, buffer = req.Scope, req.Type, req.Buffer
+		if len(filter) > 128 {
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "type is longer than 128 bytes")
+		}
+	} else {
+		var req hostapi.SubscribeEventsRequest
+		if err := decode(request, &req); err != nil {
+			return nil, err
+		}
+		scope, buffer = req.Scope, req.Buffer
+	}
+	if err := h.scope(scope, true); err != nil {
 		return nil, err
 	}
-	buffer := req.Buffer
 	if buffer <= 0 {
 		buffer = 256
 	}
@@ -131,14 +225,24 @@ func (h *Embedded) Stream(ctx context.Context, method string, request json.RawMe
 	// The subscription lives until the client closes it, its context ends or the server closes.
 	subCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(h.ctx, cancel)
-	events, unsubscribe, err := h.engine.SubscribeRuntimeEvents(subCtx, req.Scope.SessionID, buffer)
+	events, unsubscribe, err := h.engine.SubscribeRuntimeEvents(subCtx, scope.SessionID, buffer)
 	if err != nil {
 		stop()
 		cancel()
 		return nil, h.mapError(err)
 	}
-	return &eventStream{h: h, capability: m.Capability, sessionID: req.Scope.SessionID, ctx: subCtx, events: events,
-		release: func() { stop(); cancel(); unsubscribe() }}, nil
+	b := h.cursorBinding(filter, hostapi.SupportedEventSchema)
+	stream := &eventStream{
+		h: h, capability: m.Capability, sessionID: scope.SessionID, ctx: subCtx, events: events,
+		binding: b, generation: generation, scoped: scoped,
+		release: func() { stop(); cancel(); unsubscribe() },
+	}
+	if scoped {
+		stream.pending = []hostapi.ScopedStreamItem{{Kind: hostapi.StreamOpen, Open: &hostapi.ScopedStreamOpen{
+			SessionID: scope.SessionID, Instance: h.instanceID, CursorSchema: hostapi.CursorSchemaV11, Filter: filterID(filter),
+		}}}
+	}
+	return stream, nil
 }
 
 type eventStream struct {
@@ -147,11 +251,25 @@ type eventStream struct {
 	sessionID  string
 	ctx        context.Context
 	events     <-chan runtime.Event
-	once       sync.Once
-	release    func()
+	binding    eventCursor
+	generation uint64
+	scoped     bool
+	// pending holds items produced before any event: the scoped stream's opening binding.
+	pending []hostapi.ScopedStreamItem
+	once    sync.Once
+	release func()
 }
 
 func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
+	if len(s.pending) > 0 {
+		item := s.pending[0]
+		s.pending = s.pending[1:]
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return nil, s.h.mapError(err)
+		}
+		return raw, nil
+	}
 	select {
 	case <-ctx.Done():
 		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
@@ -167,18 +285,28 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 			// Core ended the subscription: the session became unreadable (deleted, fenced) or Core closed.
 			return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
 		}
-		if !s.h.permitted(s.capability) {
+		// The final delivery is checked against the grant generation captured at establishment, under
+		// the read lock: a revocation or replacement cannot interleave with the item being built.
+		release, err := s.h.holdGrantGeneration(ctx, s.capability, s.generation)
+		if err != nil {
 			s.Close()
-			return nil, hostapi.NewError(hostapi.CodePermissionDenied, "capability "+s.capability+" was revoked")
+			return nil, err
 		}
-		item := hostapi.StreamItem{Kind: hostapi.StreamEvent}
+		item := hostapi.ScopedStreamItem{Kind: hostapi.StreamEvent}
 		if e.Type == "hub.events.gap" {
-			item = hostapi.StreamItem{Kind: hostapi.StreamGap, Gap: s.gap(e.Data)}
+			item = hostapi.ScopedStreamItem{Kind: hostapi.StreamGap, Gap: s.gap(e.Data)}
 		} else {
-			v := s.h.envelope(e)
+			v := s.h.envelope(e, s.binding)
 			item.Event = &v
 		}
-		raw, err := json.Marshal(item)
+		var raw []byte
+		if s.scoped {
+			raw, err = json.Marshal(item)
+		} else {
+			legacy := hostapi.StreamItem{Kind: item.Kind, Event: item.Event, Gap: item.Gap}
+			raw, err = json.Marshal(legacy)
+		}
+		release()
 		if err != nil {
 			return nil, s.h.mapError(err)
 		}
@@ -193,7 +321,7 @@ func (s *eventStream) gap(data json.RawMessage) *hostapi.StreamGapInfo {
 		Lost int    `json:"lost"`
 	}
 	_ = json.Unmarshal(data, &g)
-	return &hostapi.StreamGapInfo{FromCursor: s.h.encodeCursor(s.sessionID, g.From), ToCursor: s.h.encodeCursor(s.sessionID, g.To), Lost: g.Lost}
+	return &hostapi.StreamGapInfo{FromCursor: s.h.encodeCursor(s.binding, s.sessionID, g.From), ToCursor: s.h.encodeCursor(s.binding, s.sessionID, g.To), Lost: g.Lost}
 }
 
 func (s *eventStream) Close() error {

@@ -1,0 +1,52 @@
+{
+  "schema": "lc.host.desktop.rc3.diagnostic.v1",
+  "status": "EXPECTED_COMPATIBILITY_FAILURES_REPRODUCED",
+  "desktop_commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+  "core_commit": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "execution": "git archive exports; module replace in temporary Desktop only; two diagnostic log additions; original assertions unchanged; temporary directory removed on exit",
+  "platform": "darwin/arm64",
+  "go": "go1.26.5",
+  "env": {
+    "GOPROXY": "off",
+    "GOSUMDB": "off",
+    "GOTOOLCHAIN": "local",
+    "CGO_ENABLED": "1",
+    "isolated_home_xdg": true,
+    "LCX_REAL_MODEL": "unset"
+  },
+  "command": "go test -p 2 -count=1 -timeout=25s -v ./internal/backend -run exact four historical tests",
+  "exit": 1,
+  "results": [
+    {
+      "id": "HB-RC3-02",
+      "test": "TestSchemaIdentityWithCore",
+      "terminal": "FAIL",
+      "diagnosis": "canonical schema bytes differ"
+    },
+    {
+      "id": "HB-RC3-03",
+      "test": "TestContinueAgentAfterCancelledToolLeavesPairedTranscript",
+      "terminal": "FAIL",
+      "diagnosis": "six rows; extra user-role runtime_notice with unknownEffects for bash, correct paired tool and follow-up/reply"
+    },
+    {
+      "id": "HB-RC3-04",
+      "test": "TestDelegationGrantProposalStartAndDelivery",
+      "terminal": "FAIL",
+      "diagnosis": "one terminal TaskResultHeader runtime_notice with t1 completed, dirtyCount=1, notificationId and task_inspect; old filter excludes it"
+    },
+    {
+      "id": "HB-RC3-05",
+      "test": "TestBorrowerAndDependentsThroughDesktop",
+      "terminal": "FAIL",
+      "diagnosis": "uncontracted direct native child Start correctly refused"
+    }
+  ],
+  "not_run": [
+    "HB-RC3-01 binding reflection rerun",
+    "full Desktop suite",
+    "new adapter or daemon parity",
+    "real provider"
+  ],
+  "production_changes": false
+}

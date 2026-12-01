@@ -59,6 +59,11 @@ var errorCodes = []struct {
 
 	{runtime.ErrEventCursorExpired, hostapi.CodeCursorExpired},
 	{runtime.ErrSchemaTooNew, hostapi.CodeSchemaTooNew},
+	{runtime.ErrHostIntentUnsupported, hostapi.CodeNotSupported},
+	{runtime.ErrToolPolicyConflict, hostapi.CodePreconditionFailed},
+	{runtime.ErrToolPolicySourceChanged, hostapi.CodePreconditionFailed},
+	{runtime.ErrToolPolicyUnavailable, hostapi.CodeUnavailable},
+	{runtime.ErrToolPolicyInvalid, hostapi.CodeInvalidArgument},
 
 	{runtime.ErrRunSupervisorClosed, hostapi.CodeServerDraining},
 	{jobs.ErrClosed, hostapi.CodeServerDraining},

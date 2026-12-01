@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -68,10 +67,24 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 // capabilities is the handshake's capability list: every implemented capability (supported, available,
 // permitted per grant) followed by every defined but unimplemented one (unsupported, with its phase).
 func (h *Embedded) capabilities() []hostapi.CapabilityStatus {
+	engine, supervisor, jobs := h.supervisor.HostReady()
+	h.grantsMu.RLock()
+	defer h.grantsMu.RUnlock()
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
-		c := hostapi.CapabilityStatus{Name: name, Supported: true, Available: true, Permitted: h.permitted(name)}
-		if !c.Permitted {
+		available := engine
+		switch name {
+		case hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapReceiptsProcess:
+			available = true
+		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns:
+			available = supervisor
+		case hostapi.CapJobsRead, hostapi.CapJobsCancel:
+			available = jobs
+		}
+		c := hostapi.CapabilityStatus{Name: name, Supported: true, Available: available, Permitted: h.grantedLocked(name)}
+		if !c.Available {
+			c.Reason = "the Core service is unavailable"
+		} else if !c.Permitted {
 			c.Reason = "not granted to this client"
 		}
 		out = append(out, c)
@@ -151,14 +164,19 @@ func handleCreateSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	if err := h.scope(req.Scope, false); err != nil {
+	guard, err := h.mutationGuard(ctx, hostapi.CapSessionsWrite, req.Scope, false)
+	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(req.Goal) == "" {
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "goal is required")
 	}
-	handle, err := h.engine.NewSession(ctx, runtime.SessionOptions{Goal: req.Goal, Input: req.Input})
-	if err != nil {
+	var handle *runtime.SessionHandle
+	if err := guard(ctx, func() error {
+		var err error
+		handle, err = h.engine.NewSession(ctx, runtime.SessionOptions{Goal: req.Goal, Input: req.Input})
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	_, info, err := h.engine.Session(ctx, handle.ID)
@@ -247,43 +265,7 @@ func handleMessages(ctx context.Context, h *Embedded, raw json.RawMessage) (any,
 	if before == 0 {
 		before = -1
 	}
-	page, err := h.engine.MessagePage(ctx, req.Scope.SessionID, before, hostapi.ClampLimit(req.Limit, 50))
-	if err != nil {
-		return nil, err
-	}
-	return boundMessages(page), nil
-}
-
-// boundMessages converts a Core page (oldest first) and bounds it: a message over
-// MaxMessageContentBytes keeps only its size, and the page keeps its newest messages within
-// MaxPageBytes, moving NextBefore to the oldest kept one so paging never skips a row.
-func boundMessages(page runtime.MessagePage) hostapi.MessagePage {
-	out := hostapi.MessagePage{HasMore: page.HasMore, NextBefore: max(page.NextBefore, 0), Messages: make([]hostapi.MessageView, len(page.Messages))}
-	if !out.HasMore {
-		out.NextBefore = 0
-	}
-	total := 0
-	first := len(page.Messages)
-	for i := len(page.Messages) - 1; i >= 0; i-- {
-		m := page.Messages[i]
-		v := hostapi.MessageView{Seq: m.Seq, Role: m.Role, ContentBytes: len(m.JSON), Withheld: m.Withheld}
-		if len(m.JSON) > hostapi.MaxMessageContentBytes {
-			v.ContentOmitted = true
-		} else {
-			v.Content = m.JSON
-		}
-		size := len(v.Content) + 128
-		if total+size > hostapi.MaxPageBytes && first < len(page.Messages) {
-			out.HasMore = true
-			out.NextBefore = page.Messages[first].Seq
-			break
-		}
-		total += size
-		out.Messages[i] = v
-		first = i
-	}
-	out.Messages = out.Messages[first:]
-	return out
+	return h.boundedLegacyMessages(ctx, req.Scope.SessionID, before, hostapi.ClampLimit(req.Limit, 50))
 }
 
 func handleUpdateSessionUI(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
@@ -291,11 +273,16 @@ func handleUpdateSessionUI(ctx context.Context, h *Embedded, raw json.RawMessage
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	if err := h.scope(req.Scope, true); err != nil {
+	guard, err := h.mutationGuard(ctx, hostapi.CapSessionsWrite, req.Scope, true)
+	if err != nil {
 		return nil, err
 	}
-	info, err := h.engine.UpdateSessionUI(ctx, req.Scope.SessionID, runtime.SessionUIPatch{Title: req.Title, Pinned: req.Pinned, Archived: req.Archived})
-	if err != nil {
+	var info runtime.SessionInfo
+	if err := guard(ctx, func() error {
+		var err error
+		info, err = h.engine.UpdateSessionUI(ctx, req.Scope.SessionID, runtime.SessionUIPatch{Title: req.Title, Pinned: req.Pinned, Archived: req.Archived})
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return sessionView(info), nil
@@ -306,7 +293,8 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	if err := h.scope(req.Scope, true); err != nil {
+	guard, err := h.mutationGuard(ctx, hostapi.CapSessionsDelete, req.Scope, true)
+	if err != nil {
 		return nil, err
 	}
 	opts := runtime.WorktreeCleanup{KeepBranch: req.KeepBranch}
@@ -316,7 +304,7 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 		}
 		opts.Discard = &runtime.WorktreeDiscard{ExpectHead: req.Discard.ExpectHead, ExpectStatusDigest: req.Discard.ExpectStatusDigest}
 	}
-	res, err := h.engine.DeleteSession(ctx, req.Scope.SessionID, opts)
+	res, err := h.engine.DeleteHostSession(ctx, req.Scope.SessionID, opts, guard)
 	if err != nil {
 		return nil, err
 	}
@@ -336,54 +324,49 @@ func handleStartExecution(ctx context.Context, h *Embedded, raw json.RawMessage)
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	if err := h.scope(req.Scope, true); err != nil {
-		return nil, err
-	}
-	if req.CommandID == "" || len(req.CommandID) > maxCommandID {
-		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("commandId must be 1-%d bytes", maxCommandID))
-	}
 	switch req.Policy {
 	case "", hostapi.PolicyReadOnly, hostapi.PolicyWorkspace, hostapi.PolicyFull:
 	default:
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "policy is not a v1 policy")
 	}
-	for _, name := range req.RequiredCapabilities {
-		if !h.usable(name) {
-			return nil, hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable").
-				WithDetails(map[string][]string{"capabilities": {name}})
-		}
-	}
-	entry, owner, err := h.receipts.reserve(req.CommandNamespace, req.CommandID, intentOf(req))
-	if err != nil {
-		return nil, err
-	}
-	if owner {
-		h.admitStart(ctx, entry, req)
-	} else if err := entry.wait(ctx); err != nil {
-		return nil, err
-	}
-	if entry.err != nil {
-		return nil, entry.err
-	}
-	return h.receipt(ctx, req.CommandNamespace, req.CommandID, entry)
-}
-
-// admitStart runs the Start that entry reserves. The run gets a lifetime of its own, like a direct
-// host's Start: the request's cancellation is honoured before admission (Call checked it), and an
-// admitted run is not cancelled because the request ends. Admission itself is bounded by Core.
-func (h *Embedded) admitStart(ctx context.Context, entry *receiptEntry, req hostapi.StartExecutionRequest) {
-	defer close(entry.done)
 	opts := runtime.AgentOptions{
 		Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort),
 		Policy: string(req.Policy), Interactive: req.Interactive,
 	}
-	entry.sessID = req.Scope.SessionID
-	_, runID, err := h.supervisor.StartRun(context.WithoutCancel(ctx), req.Scope.SessionID, opts)
-	if err != nil {
-		entry.err = h.mapError(err)
-		return
+	return h.startHost(ctx, req.Scope, req.CommandNamespace, req.CommandID, intentOf(req), hostapi.CapExecutionStart, req.RequiredCapabilities, opts, nil)
+}
+
+func (h *Embedded) startHost(ctx context.Context, scope hostapi.Scope, namespace, commandID, digest, capability string, required []string, opts runtime.AgentOptions, limits *runtime.HostIntentLimits) (hostapi.CommandReceipt, error) {
+	if commandID == "" || len(commandID) > maxCommandID {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid command identifier")
 	}
-	entry.runID = runID
+	guard, err := h.mutationGuard(ctx, capability, scope, true, required...)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	for _, name := range required {
+		if !h.usable(name) {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable")
+		}
+	}
+	entry, owner, err := h.receipts.reserve(namespace, commandID, digest)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	if owner {
+		entry.sessID = scope.SessionID
+		entry.admitted, err = h.supervisor.StartHostRun(ctx, scope.SessionID, opts, limits, guard, entry.settle)
+		if err != nil {
+			entry.err = h.mapError(err)
+		}
+		close(entry.done)
+	} else if err := entry.wait(ctx); err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	if entry.err != nil {
+		return hostapi.CommandReceipt{}, entry.err
+	}
+	return h.receipt(namespace, commandID, entry)
 }
 
 func (h *Embedded) usable(name string) bool {
@@ -395,46 +378,37 @@ func (h *Embedded) usable(name string) bool {
 	return false
 }
 
-// receipt builds a command's receipt. Settlement is read from the session row in one read: a run
-// that is the session's current run and has ended is settled with its outcome; a run that is still
-// executing, or that a newer run has superseded, stays admitted with no outcome (the row holds only the
-// newest run's result, and the receipt never guesses an older one).
-func (h *Embedded) receipt(ctx context.Context, namespace, commandID string, e *receiptEntry) (hostapi.CommandReceipt, error) {
+func (h *Embedded) receipt(namespace, commandID string, e *receiptEntry) (hostapi.CommandReceipt, error) {
 	r := hostapi.CommandReceipt{
-		CommandNamespace: namespace, CommandID: commandID, SessionID: e.sessID, RunID: e.runID,
+		CommandNamespace: namespace, CommandID: commandID, SessionID: e.sessID, RunID: e.admitted.RunID,
 		Durability: hostapi.ReceiptDurabilityProcess,
 	}
 	if e.err != nil {
 		r.Phase, r.Error = hostapi.PhaseRejected, e.err
 		return r, nil
 	}
-	r.Phase = hostapi.PhaseAdmitted
-	if active, ok := h.supervisor.ActiveRun(e.sessID); ok && active.RunID == e.runID {
+	r.SessionEpoch = strconv.FormatInt(e.admitted.Epoch, 10)
+	r.EffectiveIntent = publicIntent(e.admitted.Effective)
+	terminal, done := e.terminal()
+	if !done {
+		r.Phase = hostapi.PhaseAdmitted
 		return r, nil
 	}
-	id, err := h.engine.RunIdentity(ctx, e.sessID)
-	if errors.Is(err, session.ErrNotFound) {
-		return r, nil // deleted since: the admission stands, its outcome is no longer readable here
-	}
-	if err != nil {
-		return hostapi.CommandReceipt{}, err
-	}
-	if id.RunID != e.runID {
-		return r, nil
-	}
-	switch id.Status {
-	case string(hostapi.SessionCompleted):
-		r.Phase, r.Outcome = hostapi.PhaseSettled, hostapi.OutcomeSucceeded
-	case string(hostapi.SessionFailed):
-		r.Phase, r.Outcome = hostapi.PhaseSettled, hostapi.OutcomeFailed
-	case string(hostapi.SessionInterrupted):
-		r.Phase = hostapi.PhaseSettled
-		if errorKind(id.Error) == "cancelled" {
+	r.Phase = hostapi.PhaseSettled
+	switch hostapi.SessionStatus(terminal.Status) {
+	case hostapi.SessionCompleted:
+		r.Outcome = hostapi.OutcomeSucceeded
+	case hostapi.SessionFailed:
+		r.Outcome = hostapi.OutcomeFailed
+	case hostapi.SessionWaitingGate:
+		r.SettlementKind = hostapi.SettlementWaitingForApproval
+	case hostapi.SessionInterrupted:
+		r.Outcome = hostapi.OutcomeUnknown
+		if terminal.Kind == "cancelled" {
 			r.Outcome = hostapi.OutcomeCancelled
-		} else {
-			// Interrupted by anything else (a crash, a lost owner): the run's effects are not known.
-			r.Outcome = hostapi.OutcomeUnknown
 		}
+	default:
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeReconciliationRequired, "the original Run did not leave a provable settlement")
 	}
 	return r, nil
 }
@@ -457,7 +431,7 @@ func handleCommandReceipt(ctx context.Context, h *Embedded, raw json.RawMessage)
 	if req.Scope.SessionID != "" && req.Scope.SessionID != e.sessID {
 		return nil, hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received for this session")
 	}
-	return h.receipt(ctx, req.CommandNamespace, req.CommandID, e)
+	return h.receipt(req.CommandNamespace, req.CommandID, e)
 }
 
 func handleCancelExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
@@ -465,33 +439,7 @@ func handleCancelExecution(ctx context.Context, h *Embedded, raw json.RawMessage
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	if err := h.scope(req.Scope, true); err != nil {
-		return nil, err
-	}
-	sessionID := req.Scope.SessionID
-	if _, _, err := h.engine.Session(ctx, sessionID); err != nil {
-		return nil, err
-	}
-	want := req.Preconditions.RunID
-	if want == "" {
-		return hostapi.CancelExecutionResult{Requested: h.supervisor.Cancel(sessionID)}, nil
-	}
-	active, cancelled := h.supervisor.CancelRun(sessionID, want)
-	if cancelled {
-		return hostapi.CancelExecutionResult{Requested: true, RunID: want}, nil
-	}
-	if active != "" && active != want {
-		return nil, hostapi.NewError(hostapi.CodeStaleEpoch, "")
-	}
-	// Not active here: a newer durable run makes the request stale; otherwise there is nothing to stop.
-	id, err := h.engine.RunIdentity(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if id.RunID != want {
-		return nil, hostapi.NewError(hostapi.CodeStaleEpoch, "")
-	}
-	return hostapi.CancelExecutionResult{Requested: false, RunID: want}, nil
+	return h.stopExact(ctx, hostapi.CapExecutionCancel, req.Scope, req.Preconditions.RunID, "")
 }
 
 func handleGetExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
@@ -502,6 +450,9 @@ func handleGetExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (
 	if err := h.scope(req.Scope, true); err != nil {
 		return nil, err
 	}
+	if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+		return nil, err
+	}
 	id, err := h.engine.RunIdentity(ctx, req.Scope.SessionID)
 	if err != nil {
 		return nil, err
@@ -510,7 +461,7 @@ func handleGetExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (
 	if id.Epoch > 0 {
 		v.SessionEpoch = strconv.FormatInt(id.Epoch, 10)
 	}
-	if active, ok := h.supervisor.ActiveRun(req.Scope.SessionID); ok && active.RunID != "" && active.RunID == id.RunID {
+	if active, ok := h.supervisor.ActiveRun(req.Scope.SessionID); id.Status == "running" && ok && active.RunID != "" && active.RunID == id.RunID {
 		started := active.StartedAt
 		v.ActiveHere, v.CancelRequested, v.StartedAt = true, active.CancelRequested, &started
 	}
@@ -603,7 +554,11 @@ func handleCancelJob(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	j, err := h.engine.CancelJob(ctx, req.JobID)
+	guard, err := h.mutationGuard(ctx, hostapi.CapJobsCancel, req.Scope, false)
+	if err != nil {
+		return nil, err
+	}
+	j, err := h.engine.CancelHostJob(ctx, req.JobID, guard)
 	if err != nil {
 		return nil, err
 	}
@@ -620,9 +575,12 @@ func handleTaskState(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	if err := h.scope(req.Scope, true); err != nil {
 		return nil, err
 	}
-	ts, err := h.engine.TaskState(ctx, req.Scope.SessionID)
+	ts, err := h.engine.HostLegacyTaskState(ctx, req.Scope.SessionID)
 	if err != nil {
 		return nil, err
+	}
+	if ts.Unavailable {
+		return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "raw task state exceeds the Host API read bound; use task.view")
 	}
 	state, err := json.Marshal(ts.State)
 	if err != nil {
@@ -630,7 +588,7 @@ func handleTaskState(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	}
 	v := hostapi.TaskStateView{
 		SessionID: ts.SessionID, Revision: "tv" + strconv.FormatInt(ts.Version, 10), PendingEdits: ts.PendingEdits,
-		State: state, Obligations: ts.Obligations, ReadyForReview: ts.ReadyForReview, EvidenceError: ts.EvidenceError != "",
+		State: state, Obligations: ts.Obligations, ReadyForReview: ts.ReadyForReview, EvidenceError: ts.EvidenceError != "", NotificationsTruncated: ts.NotificationsTruncated,
 	}
 	if v.Obligations == nil {
 		v.Obligations = []string{}
@@ -703,7 +661,8 @@ func approvalView(r *runtime.ApprovalRecord) *hostapi.ApprovalView {
 }
 
 func checkApprovalView(s runtime.CheckApprovalState) hostapi.CheckApprovalView {
-	v := hostapi.CheckApprovalView{SetDigest: s.SetDigest, Approved: s.Approved, Epoch: s.Epoch, Checks: make([]hostapi.CheckItem, 0, len(s.Checks)), Previous: approvalView(s.Previous)}
+	v := hostapi.CheckApprovalView{SetDigest: s.SetDigest, Approved: s.Approved, Epoch: s.Epoch, ApprovalRevision: s.ApprovalRevision,
+		Checks: make([]hostapi.CheckItem, 0, len(s.Checks)), Previous: approvalView(s.Previous)}
 	for _, c := range s.Checks {
 		v.Checks = append(v.Checks, hostapi.CheckItem{
 			ID: c.Spec.ID, Kind: c.Spec.Kind, Command: c.Spec.Command, Required: c.Spec.Required, Source: c.Spec.Source,
@@ -745,9 +704,23 @@ func handleApproveChecks(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	if strings.TrimSpace(req.SetDigest) == "" {
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "setDigest is required")
 	}
-	s, err := h.engine.ApproveChecks(ctx, runtime.ApproveChecksRequest{
+	prepared, err := h.engine.PrepareLegacyCheckSetApproval(ctx, runtime.ApproveChecksRequest{
 		SetDigest: req.SetDigest, ApprovedBy: session.ApprovedByUser, Actor: h.principal.Name, DecisionRef: req.DecisionRef,
 	})
+	if err != nil {
+		return nil, approvalFailure(err)
+	}
+	guard, err := h.mutationGuard(ctx, hostapi.CapChecksApprove, req.Scope, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := guard(ctx, func() error {
+		_, commitErr := prepared.Commit(ctx)
+		return commitErr
+	}); err != nil {
+		return nil, approvalFailure(err)
+	}
+	s, err := h.engine.CheckApprovalState(ctx)
 	if err != nil {
 		return nil, err
 	}

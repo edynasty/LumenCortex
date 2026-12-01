@@ -6,7 +6,6 @@ import (
 	"flag"
 	"go/build"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -16,11 +15,11 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// updateSchema regenerates schema/host-api-v1.json. A regenerated schema is a contract change: its diff
-// is reviewed like code, and a removal or narrowing of v1 needs a new major.
-var updateSchema = flag.Bool("update-schema", false, "regenerate schema/host-api-v1.json")
+// updateSchema regenerates only the additive schema; 1.0 is a frozen contract.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.1 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
+const schemaV11Path = "schema/host-api-v1.1.json"
 
 // dtos are the named types of the contract, by the names the catalog uses. Every type the catalog
 // names must be here, and every type reachable from them must belong to this package or be one of the
@@ -31,6 +30,15 @@ func register(vs ...any) {
 	for _, v := range vs {
 		t := reflect.TypeOf(v)
 		dtos[t.Name()] = t
+	}
+}
+
+var v11DTOs = map[string]bool{}
+
+func registerV11(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v11DTOs[reflect.TypeOf(v).Name()] = true
 	}
 }
 
@@ -49,6 +57,16 @@ func init() {
 		hostapi.SubagentTreeRequest{}, hostapi.SubagentTree{},
 		// Shapes that are not a method's top-level type.
 		hostapi.Error{}, hostapi.CursorExpiredDetails{}, hostapi.EventEnvelope{},
+	)
+	registerV11(
+		hostapi.StopRunRequest{}, hostapi.PreviewStopSubtreeRequest{}, hostapi.StopSubtreeRequest{}, hostapi.StopSubtreeResult{},
+		hostapi.StartIntentRequest{}, hostapi.ActiveRunsRequest{}, hostapi.ActiveRunsView{},
+		hostapi.EventsHistoryRequest{}, hostapi.EventsHistoryPage{}, hostapi.SubscribeEventsScopedRequest{}, hostapi.ScopedStreamItem{},
+		hostapi.ScopedStreamOpen{}, hostapi.EventDetailRequest{}, hostapi.EventDetailView{}, hostapi.CursorResetDetails{},
+		hostapi.ApproveCurrentChecksRequest{}, hostapi.SessionChecksRequest{}, hostapi.SessionChecksView{},
+		hostapi.AcceptCheckResultRequest{}, hostapi.CheckAcceptanceView{}, hostapi.WorkflowSummaryRequest{}, hostapi.WorkflowView{}, hostapi.ApproveWorkflowGateRequest{},
+		hostapi.MessageViewsRequest{}, hostapi.MessageViewsPage{}, hostapi.TaskViewRequest{}, hostapi.TaskView{}, hostapi.TaskResultRequest{}, hostapi.TaskResultView{},
+		hostapi.ToolPolicyRequest{}, hostapi.ToolPolicyView{}, hostapi.UpdateToolPolicyRequest{},
 	)
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
@@ -172,7 +190,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || m.Since != "1.0" {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -219,34 +237,53 @@ func TestUnknownEnumValuesAreConservative(t *testing.T) {
 // file. A change to any DTO, enum, code, method or limit fails here until the schema is regenerated
 // with -update-schema and the diff reviewed.
 func TestSchemaMatchesTheDTOs(t *testing.T) {
-	got, err := json.MarshalIndent(generateSchema(), "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got = append(got, '\n')
-	if *updateSchema {
-		if err := os.MkdirAll(filepath.Dir(schemaPath), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(schemaPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(schemaPath)
-	if err != nil {
-		t.Fatalf("%v (run go test ./hostapi -run TestSchemaMatchesTheDTOs -update-schema and review the diff)", err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("%s is out of date with the DTOs: regenerate with -update-schema and review the diff", schemaPath)
+	for _, spec := range []struct {
+		path   string
+		legacy bool
+	}{{schemaPath, true}, {schemaV11Path, false}} {
+		t.Run(spec.path, func(t *testing.T) {
+			got, err := json.MarshalIndent(generateSchema(spec.legacy), "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, '\n')
+			if *updateSchema && !spec.legacy {
+				if err := os.WriteFile(spec.path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(spec.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s is out of date with the DTOs", spec.path)
+			}
+		})
 	}
 }
 
-func generateSchema() map[string]any {
-	requests := map[string]bool{}
+func generateSchema(legacy bool) map[string]any {
+	requests := map[string]bool{"Scope": true, "Preconditions": true, "WorktreeDiscard": true}
+	methods := make([]hostapi.Method, 0)
+	supported := map[string]bool{hostapi.CapReceiptsProcess: true}
 	for _, m := range hostapi.Catalog() {
+		if legacy && m.Since != "1.0" {
+			continue
+		}
+		methods = append(methods, m)
 		requests[m.Request] = true
+		supported[m.Capability] = true
 	}
+	if !legacy {
+		requests["ExecutionLimits"], requests["StopTarget"] = true, true
+	}
+	supportedNames := make([]string, 0, len(supported))
+	for s := range supported {
+		supportedNames = append(supportedNames, s)
+	}
+	sort.Strings(supportedNames)
 	codes := hostapi.Codes()
 	codeSpecs := make([]map[string]string, 0, len(codes))
 	for _, c := range codes {
@@ -288,14 +325,30 @@ func generateSchema() map[string]any {
 				for i := 0; i < typ.NumField(); i++ {
 					f := typ.Field(i)
 					jname, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+					if legacy && isV11Field(name, jname) {
+						continue
+					}
 					props[jname] = define(f.Type)
+					if !legacy && name == "ExecutionLimits" {
+						maximum := int64(hostapi.MaxIntentCount)
+						if jname == "tokenBudget" {
+							maximum = hostapi.MaxIntentTokenBudget
+						}
+						if jname == "costLimit" {
+							maximum = hostapi.MaxIntentCostMicrosUSD
+						}
+						props[jname] = map[string]any{"type": "integer", "minimum": 1, "maximum": maximum}
+					}
+					if !legacy && name == "StartIntentRequest" && jname == "mode" {
+						props[jname] = map[string]any{"type": "string", "enum": []string{hostapi.ModeInteractive, hostapi.ModeNonInteractive}}
+					}
 					if !strings.Contains(opts, "omitempty") {
 						required = append(required, jname)
 					}
 				}
 				sort.Strings(required)
 				d := map[string]any{"type": "object", "properties": props, "required": required}
-				if requests[name] || name == "Scope" || name == "Preconditions" || name == "WorktreeDiscard" {
+				if requests[name] {
 					// Requests are decoded strictly: an unknown field is INVALID_ARGUMENT.
 					d["additionalProperties"] = false
 				}
@@ -307,6 +360,9 @@ func generateSchema() map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
+		if legacy && v11DTOs[name] {
+			continue
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -323,20 +379,36 @@ func generateSchema() map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
+	id, version := hostapi.SchemaV11ID, hostapi.APIVersion
+	if legacy {
+		id, version = hostapi.SchemaID, "1.0"
+	}
 	return map[string]any{
 		"$schema":    "https://json-schema.org/draft/2020-12/schema",
-		"$id":        hostapi.SchemaID,
-		"hostApi":    hostapi.APIVersion,
-		"methods":    hostapi.Catalog(),
+		"$id":        id,
+		"hostApi":    version,
+		"methods":    methods,
 		"errors":     codeSpecs,
 		"limits":     map[string]int{"maxRequestBytes": hostapi.MaxRequestBytes, "maxMessageContentBytes": hostapi.MaxMessageContentBytes, "maxPageBytes": hostapi.MaxPageBytes, "maxPageItems": hostapi.MaxPageItems, "maxEventDataBytes": hostapi.MaxEventDataBytes},
 		"events":     map[string]any{"supportedSchema": hostapi.SupportedEventSchema, "reliability": []string{hostapi.ReliabilityDurable, hostapi.ReliabilityLive}, "streamItemKinds": []string{hostapi.StreamEvent, hostapi.StreamGap}},
 		"transports": []string{hostapi.TransportEmbedded},
 		"capabilities": map[string]any{
-			"supported":   hostapi.SupportedCapabilities(),
+			"supported":   supportedNames,
 			"unsupported": unsupportedList,
 		},
 		"receiptDurability": []string{hostapi.ReceiptDurabilityProcess},
 		"$defs":             defs,
 	}
+}
+
+func isV11Field(dto, name string) bool {
+	switch dto {
+	case "CommandReceipt":
+		return name == "sessionEpoch" || name == "settlementKind" || name == "effectiveIntent"
+	case "CheckApprovalView":
+		return name == "approvalRevision"
+	case "TaskStateView":
+		return name == "notificationsTruncated"
+	}
+	return false
 }

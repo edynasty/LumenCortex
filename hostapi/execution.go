@@ -47,7 +47,13 @@ type CommandReceipt struct {
 	Durability       string       `json:"durability"`
 	// Error is the refusal of a rejected command, as the original call returned it.
 	Error *Error `json:"error,omitempty"`
+	// v1.1 optional extensions preserve the original receipt shape for old consumers.
+	SessionEpoch    string           `json:"sessionEpoch,omitempty"`
+	SettlementKind  string           `json:"settlementKind,omitempty"`
+	EffectiveIntent *EffectiveIntent `json:"effectiveIntent,omitempty"`
 }
+
+const SettlementWaitingForApproval = "waiting_for_approval"
 
 // ---- execution ----
 
@@ -84,9 +90,8 @@ type ReceiptRequest struct {
 	CommandID        string `json:"commandId"`
 }
 
-// CancelExecutionRequest stops the session's active run in this server and its active descendants.
-// Preconditions.RunID binds the cancel to the run the client saw: a different current run is
-// STALE_EPOCH and keeps running.
+// CancelExecutionRequest stops exactly the named Run and the synchronous runs it owns.
+// Preconditions.RunID is required; a different current run is STALE_EPOCH and keeps running.
 type CancelExecutionRequest struct {
 	Scope         Scope         `json:"scope"`
 	Preconditions Preconditions `json:"preconditions,omitempty"`

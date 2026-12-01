@@ -1,0 +1,5905 @@
+{
+  "schema": "lc.host.desktop.coverage.proposal.v1",
+  "state": "PROPOSED_DESIGN_ONLY",
+  "desktop_commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+  "host_candidate": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+  "desktop_reference_core": "618034763c447570b7d0cf207fa6fd5b04406a8c",
+  "rc3": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+  "summary": {
+    "bindings": 191,
+    "production_used": 177,
+    "unused": 14,
+    "events": 5,
+    "status_counts": {
+      "DESKTOP_ONLY": 7,
+      "MAPPED_NEEDS_PARITY": 8,
+      "PARTIAL": 14,
+      "GAP": 157,
+      "RESOURCE_MIGRATION": 5
+    },
+    "phase_counts": {
+      "DESKTOP": 7,
+      "HP-P1": 8,
+      "HP-P1C": 20,
+      "HP-P3": 65,
+      "HP-P2": 25,
+      "HP-P4": 66
+    },
+    "production_used_phase_counts": {
+      "DESKTOP": 7,
+      "HP-P1": 8,
+      "HP-P1C": 16,
+      "HP-P3": 61,
+      "HP-P2": 22,
+      "HP-P4": 63
+    },
+    "target_counts": {
+      "desktop": 7,
+      "host": 172,
+      "desktop+host": 7,
+      "desktop-resource": 5
+    },
+    "existing_host_methods": 25,
+    "exposed_bindings": 127,
+    "distinct_core_types": 179,
+    "internal_core_types": 89
+  },
+  "actual_host_method_catalog": [
+    "checks.approve",
+    "checks.get",
+    "events.query",
+    "events.subscribe",
+    "execution.cancel",
+    "execution.get",
+    "execution.receipt",
+    "execution.start",
+    "files.read",
+    "host.handshake",
+    "jobs.cancel",
+    "jobs.get",
+    "jobs.list",
+    "jobs.output",
+    "plugins.list",
+    "session.create",
+    "session.delete",
+    "session.get",
+    "session.list",
+    "session.messages",
+    "session.updateUi",
+    "subagents.tree",
+    "task.state.get",
+    "tools.capabilities",
+    "workspace.describe"
+  ],
+  "groups": {
+    "native_ui": {
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "usecase": "native window/menu/picker and UI state",
+      "gates": [
+        "HP-G19",
+        "HP-G20"
+      ],
+      "requirements": "No host method. Do not move OS UI to daemon."
+    },
+    "session_basic": {
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "usecase": "create/read/list/patch session",
+      "gates": [
+        "HP-G01",
+        "HP-G02",
+        "HP-G05",
+        "HP-G20"
+      ],
+      "requirements": "Preserve list [] vs null, goal/title and stable projections. Create needs durable mutation reconciliation at P2."
+    },
+    "session_delete": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "delete session with inspected worktree decision",
+      "gates": [
+        "HP-G03",
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Preserve typed refusal/dependent and cleanup disposition; never turn refusal into success. Durable receipt/reconciliation before IPC."
+    },
+    "workspace_view": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "attach/read workspace view and active inventory",
+      "gates": [
+        "HP-G09",
+        "HP-G12",
+        "HP-G15",
+        "HP-G20"
+      ],
+      "requirements": "WS-01 single workspace composition first; explicit attachment, active-run inventory and multi-workspace switching in P3, no atomic full snapshot."
+    },
+    "workspace_native_selection": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "native chooser/reveal plus scoped host path selection/validation",
+      "gates": [
+        "HP-G14",
+        "HP-G15",
+        "HP-G20"
+      ],
+      "requirements": "Native UI stays Desktop; host canonicalizes workspace/session path; selection is not write authority."
+    },
+    "session_creation_context": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "session creation with scoped attachments/runtime checkout intent",
+      "gates": [
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Do not copy internal metadata; typed attachment/worktree intent, trusted host derives execution authority."
+    },
+    "message_history": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "stable transcript projection and pagination",
+      "gates": [
+        "HP-G02",
+        "HP-G05",
+        "HP-G20",
+        "HP-G22"
+      ],
+      "requirements": "Pin nested content/origin/tool pairing; HB-RC3-03 and 04; no raw Core JSON as UI contract; oversized row visible and not skipped."
+    },
+    "start_run": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "start or continue conversation with user-selected constraints",
+      "gates": [
+        "HP-G03",
+        "HP-G04",
+        "HP-G09",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Explicit budget/steps/tool limits/denylist/delegation and interactive intent; debug via negotiated capability P4; no dropping a safety constraint."
+    },
+    "stop_run": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "run-bound stop vs explicit session-subtree stop",
+      "gates": [
+        "HP-G10",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Existing UI stop reaches descendants even with idle parent; do not fall back to unbound cancel for stale epoch; later P3 bind subtree to current authorized inventory."
+    },
+    "workflow_approval": {
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "usecase": "typed workflow summary and human-gate decision",
+      "gates": [
+        "HP-G03",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "APR-01; explicit gate identity/version and trusted actor. checks.approve is a different operation."
+    },
+    "check_result": {
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "usecase": "session check summary and result acceptance",
+      "gates": [
+        "HP-G03",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Distinct from project check-set approval; keep result/epoch/evidence binding."
+    },
+    "check_evidence": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "bounded session verification evidence",
+      "gates": [
+        "HP-G14",
+        "HP-G20",
+        "HP-G21",
+        "HP-G22"
+      ],
+      "requirements": "Read scoped artifacts; no path or raw sensitive data escape."
+    },
+    "tool_policy": {
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "usecase": "effective denied-tool policy and validated update",
+      "gates": [
+        "HP-G14",
+        "HP-G20",
+        "HP-G24"
+      ],
+      "requirements": "PERM-01/02; existing Desktop tool-permissions.json policy must move to one host-owned authority, merge with per-run narrowing; fail closed on invalid policy."
+    },
+    "workspace_trust": {
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "usecase": "trusted user decision with current config digest",
+      "gates": [
+        "HP-G12",
+        "HP-G14",
+        "HP-G15",
+        "HP-G24"
+      ],
+      "requirements": "Host owns config writer; explicit local user confirmation; stale digest fails; selection not implicit trust."
+    },
+    "task_view": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "typed task-state and notification read projection",
+      "gates": [
+        "HP-G02",
+        "HP-G05",
+        "HP-G06",
+        "HP-G07",
+        "HP-G20",
+        "HP-G21"
+      ],
+      "requirements": "Map nested Task State/TaskMark to stable DTO; preserve pending edits, result/ACK/disposition distinction, opaque revisions."
+    },
+    "task_edit": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "typed user task-state edits and resolution",
+      "gates": [
+        "HP-G10",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Reuse original task inbox/version/authority; ResolveThread actor server-derived; no client lifecycle ledger."
+    },
+    "task_control": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "delegation/proposal, worker messages and Hub control/read projection",
+      "gates": [
+        "HP-G10",
+        "HP-G11",
+        "HP-G12",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Original launch contract, command receipts, budgets, result pull and disposition; idle-parent Stop and no replay; HB-RC3-04/05."
+    },
+    "subagent_tree": {
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "usecase": "child tree projection",
+      "gates": [
+        "HP-G05",
+        "HP-G14",
+        "HP-G20",
+        "HP-G21"
+      ],
+      "requirements": "Scope, withdrawn content, run generation and explicit recovery unavailable until P3."
+    },
+    "child_model": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "contract-aware model migration or explicit successor",
+      "gates": [
+        "HP-G11",
+        "HP-G14",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "No model switch on same immutable launch contract unless existing authorized semantics allow; explicit successor when required."
+    },
+    "session_events": {
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "usecase": "session event replay and stable timeline/evidence projections",
+      "gates": [
+        "HP-G02",
+        "HP-G05",
+        "HP-G06",
+        "HP-G07",
+        "HP-G08",
+        "HP-G20",
+        "HP-G22"
+      ],
+      "requirements": "Do not expose internal event data wholesale. Apply cursor only after authoritative update. P3 adds multi-scope live recovery and budgeted re-verification."
+    },
+    "hub_events": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "Hub scoped subscription/reattach",
+      "gates": [
+        "HP-G06",
+        "HP-G07",
+        "HP-G08",
+        "HP-G12",
+        "HP-G16",
+        "HP-G20"
+      ],
+      "requirements": "Stop subscription not Hub/runtime; one logical view with bounded replay/resync."
+    },
+    "file_read": {
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "usecase": "guarded checkout-relative read",
+      "gates": [
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G22"
+      ],
+      "requirements": "CORE-REQ-02 read implementation integrated into RC3. Keep read-only, revision and symlink/state denial."
+    },
+    "file_navigation": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "scoped file inventory/search/revision",
+      "gates": [
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G22"
+      ],
+      "requirements": "Reuse Core filesystem guards, cap search results, return metadata-only revision without whole-file fetch where needed."
+    },
+    "repository": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "scoped repository read/mutation",
+      "gates": [
+        "HP-G12",
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Respect session checkout, inspect head/status and lease for mutation; preserve unknown effects of external push; no retry blindly."
+    },
+    "worktree": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "worktree identity, ownership, inspection and controlled handoff",
+      "gates": [
+        "HP-G11",
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Reuse Core owner/borrower/fence/cleanup and digest confirmation. HB-RC3-05 never bypass launch contract."
+    },
+    "editing": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "lease and edit evidence projection",
+      "gates": [
+        "HP-G12",
+        "HP-G14",
+        "HP-G15",
+        "HP-G16",
+        "HP-G20"
+      ],
+      "requirements": "Existing lease APIs are not permission to implement file save. CORE-REQ-02 write remains separate Owner authorization; no new write path."
+    },
+    "cognitive": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "stable read projections and explicit context reset intent",
+      "gates": [
+        "HP-G14",
+        "HP-G20",
+        "HP-G21"
+      ],
+      "requirements": "Cognitive and recovery remain Core-owned. No hidden reasoning/provider echo/secret or raw internal graph exposure; reset preserves approved semantics."
+    },
+    "agents_config": {
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "usecase": "agent catalog and versioned configuration intent",
+      "gates": [
+        "HP-G03",
+        "HP-G14",
+        "HP-G20",
+        "HP-G24"
+      ],
+      "requirements": "Single writer, host validation; no raw internal profile override."
+    },
+    "configuration": {
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "usecase": "redacted config projection and digest-checked scope update",
+      "gates": [
+        "HP-G03",
+        "HP-G12",
+        "HP-G14",
+        "HP-G20",
+        "HP-G24"
+      ],
+      "requirements": "Canonical schema negotiation, generation/conflict, one writer. Eval/DAP availability and opt-in not implied by configuration."
+    },
+    "credentials": {
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "usecase": "provider credential status/write/remove and explicit probe",
+      "gates": [
+        "HP-G03",
+        "HP-G14",
+        "HP-G20",
+        "HP-G21",
+        "HP-G24"
+      ],
+      "requirements": "HP-20; reuse host resolver/store, no secret readback, no echo/log/persistence in receipts or WebView state. Probe explicit and separately consented if billable."
+    },
+    "tools_skills": {
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "usecase": "scoped skill content/catalog and enablement mutation",
+      "gates": [
+        "HP-G14",
+        "HP-G15",
+        "HP-G20",
+        "HP-G24"
+      ],
+      "requirements": "Use existing skill authority, no new runtime plugin system; bounded content and config revision."
+    },
+    "mcp_runtime": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "MCP catalog/lifecycle through registry",
+      "gates": [
+        "HP-G13",
+        "HP-G14",
+        "HP-G16",
+        "HP-G20",
+        "HP-G24"
+      ],
+      "requirements": "Trust, capabilities, deadlines, desired/observed configuration; use existing registry."
+    },
+    "plugin_catalog": {
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "usecase": "plugin catalog/read state",
+      "gates": [
+        "HP-G04",
+        "HP-G13",
+        "HP-G20"
+      ],
+      "requirements": "Separate supported/available/permitted; same plugin identity and API version."
+    },
+    "plugin_management": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "plugin lifecycle and session-import capability",
+      "gates": [
+        "HP-G13",
+        "HP-G14",
+        "HP-G16",
+        "HP-G20",
+        "HP-G24"
+      ],
+      "requirements": "One registry, one desired-state writer, disable stops/drains correctly; declarative UI contributions per HP-21."
+    },
+    "resources": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "public resource inventory",
+      "gates": [
+        "HP-G12",
+        "HP-G16",
+        "HP-G20",
+        "HP-G22"
+      ],
+      "requirements": "P2 drain needs internal inventory earlier; P4 expose bounded stable user view."
+    },
+    "shell": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "explicit scoped shell execution",
+      "gates": [
+        "HP-G14",
+        "HP-G16",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Reuse Core shell/jobs policy; identity, deadlines and cancellation; no direct client process control."
+    },
+    "pty": {
+      "delivery_phase": "HP-P4",
+      "status": "RESOURCE_MIGRATION",
+      "usecase": "PTY open/attach/controller/input/resize/explicit terminate",
+      "gates": [
+        "HP-G09",
+        "HP-G12",
+        "HP-G14",
+        "HP-G16",
+        "HP-G18",
+        "HP-G20",
+        "HP-G22"
+      ],
+      "requirements": "HP-16; keep current 8-PTY limit as baseline to ratify; output sequence/gap, control lease and generation; no input replay; Desktop view detaches."
+    },
+    "notebooks": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "notebook document/operation/run state",
+      "gates": [
+        "HP-G12",
+        "HP-G14",
+        "HP-G16",
+        "HP-G20",
+        "HP-G23"
+      ],
+      "requirements": "Reuse notebook and eval APIs; native import/export picker stays UI; scoped content and mutation receipts; no implicit kernel shutdown on tab close."
+    },
+    "kernels_artifacts": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "kernel lifecycle and bounded artifacts",
+      "gates": [
+        "HP-G09",
+        "HP-G12",
+        "HP-G14",
+        "HP-G16",
+        "HP-G20",
+        "HP-G21",
+        "HP-G22",
+        "HP-G23"
+      ],
+      "requirements": "Existing kernel grants/resource ownership; interruption and restart distinct; no unrestricted artifact path or replay."
+    },
+    "lsp": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "LSP attach/diagnostic/query and explicit service lifecycle",
+      "gates": [
+        "HP-G09",
+        "HP-G12",
+        "HP-G14",
+        "HP-G15",
+        "HP-G16",
+        "HP-G20"
+      ],
+      "requirements": "HP-17; disk-state first; view close not StopAll; CORE-REQ-06 overlays separate scope."
+    },
+    "agent_debug": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "agent debug pause/inspection/authorized control",
+      "gates": [
+        "HP-G12",
+        "HP-G14",
+        "HP-G16",
+        "HP-G20",
+        "HP-G21"
+      ],
+      "requirements": "Preserve scoped grant, epoch and control authority; disconnect never auto-approves."
+    },
+    "dap": {
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "usecase": "DAP target/session/inspection and controller actions",
+      "gates": [
+        "HP-G09",
+        "HP-G12",
+        "HP-G14",
+        "HP-G15",
+        "HP-G16",
+        "HP-G18",
+        "HP-G20",
+        "HP-G22",
+        "HP-G23"
+      ],
+      "requirements": "HP-17; explicit grant/controller lease/run epoch/stop generation; stale variables/frame refs rejected; evaluate effects classified; no silent resume on disconnect."
+    }
+  },
+  "bindings": [
+    {
+      "binding": "AcceptCheck",
+      "domain": "permissions",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/evaluator.Result",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/evaluator.Result"
+      ],
+      "production_callers": [
+        "components/inspector/useChecks.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "check_result",
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "AcquireWriteLease",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/runtime.WriteLeaseRequest"
+        ],
+        "results": [
+          "core/internal/editing.Lease",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/editing.Lease",
+        "core/runtime.WriteLeaseRequest"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "editing",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "AddExecutionCell",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "core/internal/ipynb.Cell",
+          "int",
+          "int64"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Cell",
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ApplySessionWorktree",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.WorktreeApplyResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult",
+        "core/runtime.SessionRuntime",
+        "core/runtime.WorktreeApplyResult",
+        "core/runtime.WorktreeHandoffPlan"
+      ],
+      "production_callers": [
+        "components/review/useWorktreeHandoff.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "worktree",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ApproveWorkflowGate",
+      "domain": "permissions",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "any",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "lib/workflow-gate.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workflow_approval",
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "AttachProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control"
+        ],
+        "results": [
+          "core/internal/debugger.Snapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control",
+        "core/internal/debugger.Snapshot"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "CancelSubtree",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useAgentActions.ts",
+        "app/hooks/useThreadTasks.ts",
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "stop_run",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "execution.cancel"
+      ]
+    },
+    {
+      "binding": "CloseEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "CloseExecutionKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ConfigureHub",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "[]core/runtime.HubTaskSpec"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.HubTaskSpec"
+      ],
+      "production_callers": [
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ContinueAgent",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "desktop/backend.AgentConfig"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/agent.DebugBreakpoint",
+        "core/internal/agent.DebugOptions",
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "lib/agent-pause-points.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "start_run",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "execution.start",
+        "execution.get",
+        "execution.receipt"
+      ]
+    },
+    {
+      "binding": "ControlAgentDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/runtime.AgentDebugCommand"
+        ],
+        "results": [
+          "core/internal/agent.DebugSnapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/agent.DebugBoundary",
+        "core/internal/agent.DebugBreakpoint",
+        "core/internal/agent.DebugSnapshot",
+        "core/runtime.AgentDebugCommand"
+      ],
+      "production_callers": [
+        "components/timeline/AgentDebug.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agent_debug",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ControlAndWaitProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "float64",
+          "bool",
+          "bool"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugStop",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control",
+        "core/internal/debugger.ExceptionInfo",
+        "core/internal/debugger.FrameSummary",
+        "core/internal/debugger.Snapshot",
+        "core/internal/debugger.StopInfo"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ControlHub",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/runtime.HubCommand"
+        ],
+        "results": [
+          "desktop/backend.HubCommandOutcome",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/agent.DebugBoundary",
+        "core/internal/debugger.Snapshot",
+        "core/internal/session.RunPause",
+        "core/internal/session.TaskLease",
+        "core/runtime.ExecutionKernel",
+        "core/runtime.HubAgent",
+        "core/runtime.HubCommand",
+        "core/runtime.HubSpend",
+        "core/runtime.HubTool",
+        "core/runtime.JobInfo"
+      ],
+      "production_callers": [
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ControlProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control"
+        ],
+        "results": [
+          "core/internal/debugger.Snapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control",
+        "core/internal/debugger.Snapshot"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "CreateEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.EvalKernel",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.Budget",
+        "core/evalapi.Capability",
+        "core/evalapi.EnforcementView"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "CreateExecutionNotebook",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "CreateSession",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "app/hooks/debug-conversation.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_basic",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "session.create",
+        "session.get",
+        "session.list",
+        "session.updateUi"
+      ]
+    },
+    {
+      "binding": "CreateSessionWithContext",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "[]string"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "session_creation_context",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "CreateSessionWithRuntime",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "[]string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "app/hooks/useAgentActions.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_creation_context",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DeleteAgent",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.AgentCatalog",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useAgentCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agents_config",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DeleteExecutionCell",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "int64"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DeleteExecutionNotebook",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DeleteMCPConfig",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DeleteMCPConfigScope",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DeleteSession",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/runtime.WorktreeCleanup"
+        ],
+        "results": [
+          "desktop/backend.DeleteSessionOutcome",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.DeleteSessionResult",
+        "core/runtime.SessionDependent",
+        "core/runtime.WorktreeCleanup",
+        "core/runtime.WorktreeCleanupResult",
+        "core/runtime.WorktreeDiscard",
+        "core/runtime.WorktreeInspection"
+      ],
+      "production_callers": [
+        "components/worktree/WorktreeCleanupDialog.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_delete",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "session.delete"
+      ]
+    },
+    {
+      "binding": "DeleteSkill",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useSkillsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tools_skills",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DiscoverProviderModels",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]desktop/backend.DiscoveredModel",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/useProviderRuntimeActions.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "credentials",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "DismissAgentImport",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.AgentCatalog",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useAgentCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agents_config",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "EditTaskNote",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "desktop/backend.TaskNoteEdit"
+        ],
+        "results": [
+          "core/runtime.TaskStateInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.Cite",
+        "core/internal/taskstate.ConstraintDecision",
+        "core/internal/taskstate.ConstraintDeviationAcceptance",
+        "core/internal/taskstate.ConstraintUse",
+        "core/internal/taskstate.DeliveryContract",
+        "core/internal/taskstate.DeliveryFile",
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/taskstate.EvidenceRef",
+        "core/internal/taskstate.Note",
+        "core/internal/taskstate.Progress",
+        "core/internal/taskstate.Reference",
+        "core/internal/taskstate.Resolution",
+        "core/internal/taskstate.ReviewRecord",
+        "core/internal/taskstate.State",
+        "core/internal/taskstate.Task",
+        "core/internal/taskstate.TaskBounds",
+        "core/internal/taskstate.TaskMark",
+        "core/internal/taskstate.UnitCheck",
+        "core/internal/taskstate.VerificationRecord",
+        "core/internal/taskstate.WorkUnit",
+        "core/internal/taskstate.WorkUnitState",
+        "core/internal/taskstate.WorkUnitStatus",
+        "core/internal/verify.Attempt",
+        "core/internal/verify.Claim",
+        "core/internal/verify.ClaimEvent",
+        "core/internal/verify.ClaimKind",
+        "core/internal/verify.ClaimSource",
+        "core/internal/verify.ClaimStatus",
+        "core/internal/verify.ReviewFinding",
+        "core/internal/verify.Status",
+        "core/internal/workflow.Action",
+        "core/internal/workflow.Definition",
+        "core/internal/workflow.Gate",
+        "core/internal/workflow.Outcome",
+        "core/internal/workflow.Route",
+        "core/internal/workflow.Snapshot",
+        "core/runtime.TaskStateInfo"
+      ],
+      "production_callers": [
+        "app/ThreadTasksLayer.tsx",
+        "components/context/useContextPage.tsx",
+        "components/inspector/useTaskState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_edit",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "EditTaskReference",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "desktop/backend.TaskReferenceEdit"
+        ],
+        "results": [
+          "core/runtime.TaskStateInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.Cite",
+        "core/internal/taskstate.ConstraintDecision",
+        "core/internal/taskstate.ConstraintDeviationAcceptance",
+        "core/internal/taskstate.ConstraintUse",
+        "core/internal/taskstate.DeliveryContract",
+        "core/internal/taskstate.DeliveryFile",
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/taskstate.EvidenceRef",
+        "core/internal/taskstate.Note",
+        "core/internal/taskstate.Progress",
+        "core/internal/taskstate.Reference",
+        "core/internal/taskstate.Resolution",
+        "core/internal/taskstate.ReviewRecord",
+        "core/internal/taskstate.State",
+        "core/internal/taskstate.Task",
+        "core/internal/taskstate.TaskBounds",
+        "core/internal/taskstate.TaskMark",
+        "core/internal/taskstate.UnitCheck",
+        "core/internal/taskstate.VerificationRecord",
+        "core/internal/taskstate.WorkUnit",
+        "core/internal/taskstate.WorkUnitState",
+        "core/internal/taskstate.WorkUnitStatus",
+        "core/internal/verify.Attempt",
+        "core/internal/verify.Claim",
+        "core/internal/verify.ClaimEvent",
+        "core/internal/verify.ClaimKind",
+        "core/internal/verify.ClaimSource",
+        "core/internal/verify.ClaimStatus",
+        "core/internal/verify.ReviewFinding",
+        "core/internal/verify.Status",
+        "core/internal/workflow.Action",
+        "core/internal/workflow.Definition",
+        "core/internal/workflow.Gate",
+        "core/internal/workflow.Outcome",
+        "core/internal/workflow.Route",
+        "core/internal/workflow.Snapshot",
+        "core/runtime.TaskStateInfo"
+      ],
+      "production_callers": [
+        "components/inspector/useTaskState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_edit",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "EvalKernels",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]desktop/backend.EvalKernel",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.Budget",
+        "core/evalapi.Capability",
+        "core/evalapi.EnforcementView"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "EvaluateProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "int",
+          "string",
+          "bool"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugEvaluation",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control"
+      ],
+      "production_callers": [
+        "components/ide/debug/useDebugConsole.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecuteEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "[]core/evalapi.Input"
+        ],
+        "results": [
+          "desktop/backend.EvalKernelResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.Artifact",
+        "core/evalapi.Display",
+        "core/evalapi.Input",
+        "core/evalapi.Usage"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionArtifact",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ExecutionArtifact",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/InspectorArtifact.tsx",
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionKernels",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/runtime.ExecutionKernel",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ExecutionKernel"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionNotebook",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionNotebookRuns",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/runtime.ExecutionNotebookRun",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ExecutionNotebookRun"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionNotebooks",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/runtime.ExecutionNotebookInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ExecutionNotebookInfo"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionResources",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]desktop/backend.ExecutionResource",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.Health",
+        "core/evalapi.Limits",
+        "core/evalapi.Usage",
+        "core/runtime.ExecutionKernel"
+      ],
+      "production_callers": [
+        "components/inspector/ResourceInspector.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "resources",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExecutionRuntimes",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]core/runtime.ExecutionRuntime",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ExecutionRuntime"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "resources",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ExportExecutionNotebook",
+      "domain": "execution",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "FindFiles",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "int"
+        ],
+        "results": [
+          "core/internal/repository.FileResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.FileResult"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetAgentDebugSnapshot",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/agent.DebugSnapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/agent.DebugBoundary",
+        "core/internal/agent.DebugBreakpoint",
+        "core/internal/agent.DebugSnapshot"
+      ],
+      "production_callers": [
+        "components/timeline/AgentDebug.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agent_debug",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetAgentPresets",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]desktop/backend.AgentEntry",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useAgentCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agents_config",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetAgents",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.AgentCatalog",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useAgentCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agents_config",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetBuildInfo",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/main.buildInfo"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "lib/build-info.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetCheckArtifact",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.CheckArtifact",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/useChecks.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "check_evidence",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetCheckResults",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "int64",
+          "int"
+        ],
+        "results": [
+          "[]core/internal/evaluator.Result",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/evaluator.Result"
+      ],
+      "production_callers": [
+        "components/inspector/useChecks.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "check_evidence",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetConfigState",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.ConfigState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/config.Concurrency",
+        "core/config.Effort",
+        "core/config.ModelInfo",
+        "core/config.ModelRef",
+        "core/config.Warning"
+      ],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetContextGraph",
+      "domain": "cognitive",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.ContextGraphView",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.AttentionItem",
+        "core/runtime.ContextGraphView",
+        "core/runtime.ContextLink",
+        "core/runtime.ContextNode"
+      ],
+      "production_callers": [
+        "components/inspector/ContextEvidencePanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "cognitive",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetEditDiff",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/EditingPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "editing",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetEditSnapshot",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.EditSnapshot",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "editing",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetEffectivePrompt",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "desktop/backend.EffectivePromptRequest"
+        ],
+        "results": [
+          "core/runtime.EffectivePromptResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.EffectivePromptResult",
+        "core/runtime.PromptLayer",
+        "core/runtime.PromptTool"
+      ],
+      "production_callers": [
+        "components/agents/EffectivePromptPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "cognitive",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetEvalConfig",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.EvalConfig"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts",
+        "lib/execution-capability.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetExecutionTimeline",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/session.RuntimeEventQuery"
+        ],
+        "results": [
+          "core/internal/session.RuntimeEventPage",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/session.RuntimeEventPage",
+        "core/internal/session.RuntimeEventQuery",
+        "core/pluginapi.Event"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "session_events",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "events.query",
+        "events.subscribe",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "GetFileRevision",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/EditingPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetHubView",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.HubView",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/agent.DebugBoundary",
+        "core/internal/debugger.Snapshot",
+        "core/internal/session.RunPause",
+        "core/internal/session.TaskLease",
+        "core/runtime.ExecutionKernel",
+        "core/runtime.HubAgent",
+        "core/runtime.HubSpend",
+        "core/runtime.HubTask",
+        "core/runtime.HubTool",
+        "core/runtime.HubView",
+        "core/runtime.JobInfo"
+      ],
+      "production_callers": [
+        "components/ide/debug/usePausedAgents.ts",
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetLSPDiagnostics",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "[]core/internal/lsp.Diagnostic",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/lsp.Diagnostic",
+        "core/internal/lsp.Position",
+        "core/internal/lsp.Range"
+      ],
+      "production_callers": [
+        "app/hooks/useLSPController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "lsp",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetLSPStatus",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]desktop/backend.LSPServerStatus",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useLSPController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "lsp",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetMCPConfigs",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]core/internal/mcp.Config",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.Config",
+        "core/internal/mcp.ProtocolMode",
+        "core/internal/mcp.SessionBinding",
+        "core/internal/mcp.ToolConfig",
+        "core/internal/mcp.Transport"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetMCPConfigsScope",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/internal/mcp.Config",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.Config",
+        "core/internal/mcp.ProtocolMode",
+        "core/internal/mcp.SessionBinding",
+        "core/internal/mcp.ToolConfig",
+        "core/internal/mcp.Transport"
+      ],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetMCPStatuses",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/internal/mcp.Status",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.ProtocolMode",
+        "core/internal/mcp.Status",
+        "core/internal/mcp.Transport"
+      ],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "mcp_runtime",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "GetMCPTools",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/internal/mcp.AgentTool",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.AgentTool"
+      ],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "mcp_runtime",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "GetProgramDebugHost",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.ProgramDebugHost"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/ide/debug/useIdeDebug.ts",
+        "components/settings/DebugPane.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetProgramDebugState",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Snapshot",
+        "core/runtime.DebugGrant"
+      ],
+      "production_callers": [
+        "components/ide/debug/useDebugConsole.ts",
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetProviderCatalogScope",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ProviderCatalogDocument",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/useProviderSettingsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetProviderCredentialStatus",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.CredentialStatus",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/ProviderCredentialSection.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "credentials",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetReasoningEfforts",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ReasoningEffortChoices",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/useProviderSettingsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetReasoningFormats",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/useProviderSettingsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetRunSnapshot",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.RunSnapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.EventStats",
+        "core/runtime.RunSnapshot",
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "session_events",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "events.query",
+        "events.subscribe",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "GetRuntimeEventDetails",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.RuntimeEventDetails",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/pluginapi.Event",
+        "core/runtime.RuntimeEventDetails"
+      ],
+      "production_callers": [
+        "components/timeline/EventDetail.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_events",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "events.query",
+        "events.subscribe",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "GetSession",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "app/hooks/useSessionRuntimeState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_basic",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "session.create",
+        "session.get",
+        "session.list",
+        "session.updateUi"
+      ]
+    },
+    {
+      "binding": "GetSessionCheckpoints",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "int"
+        ],
+        "results": [
+          "[]core/internal/session.Checkpoint",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/session.Checkpoint"
+      ],
+      "production_callers": [
+        "app/hooks/useInspectorSubject.ts",
+        "app/hooks/useSessionRuntimeState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "cognitive",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetSessionChecks",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.ChecksInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/config.Warning",
+        "core/internal/evaluator.Env",
+        "core/internal/evaluator.Input",
+        "core/internal/evaluator.Result",
+        "core/internal/evaluator.Spec",
+        "core/runtime.CheckInfo",
+        "core/runtime.ChecksInfo"
+      ],
+      "production_callers": [
+        "components/inspector/useChecks.ts",
+        "components/review/useDeliveryReads.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "check_result",
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetSessionRuntime",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.SessionRuntime",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionRuntime"
+      ],
+      "production_callers": [
+        "app/hooks/useTether.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "worktree",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetSkillContent",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useSkillsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tools_skills",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetSkills",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/internal/skills.Skill",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/skills.Skill"
+      ],
+      "production_callers": [
+        "components/extensions/useSkillsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tools_skills",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetState",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.WorkspaceState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ActiveRun",
+        "core/runtime.Budget",
+        "core/runtime.Health",
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "App.tsx",
+        "app/hooks/useAgentActions.ts",
+        "app/hooks/useRuntimeEvents.ts",
+        "app/hooks/useSessionMaintenanceActions.ts",
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_view",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "workspace.describe",
+        "host.handshake",
+        "session.list",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "GetSubagentTree",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/runtime.SubagentNode",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/verify.ReviewFinding",
+        "core/runtime.ReviewView",
+        "core/runtime.SessionRuntime",
+        "core/runtime.SubagentNode"
+      ],
+      "production_callers": [
+        "app/hooks/useInspectorSubject.ts",
+        "app/hooks/useSessionRuntimeState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "subagent_tree",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "subagents.tree"
+      ]
+    },
+    {
+      "binding": "GetTaskState",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.TaskStateInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.Cite",
+        "core/internal/taskstate.ConstraintDecision",
+        "core/internal/taskstate.ConstraintDeviationAcceptance",
+        "core/internal/taskstate.ConstraintUse",
+        "core/internal/taskstate.DeliveryContract",
+        "core/internal/taskstate.DeliveryFile",
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/taskstate.EvidenceRef",
+        "core/internal/taskstate.Note",
+        "core/internal/taskstate.Progress",
+        "core/internal/taskstate.Reference",
+        "core/internal/taskstate.Resolution",
+        "core/internal/taskstate.ReviewRecord",
+        "core/internal/taskstate.State",
+        "core/internal/taskstate.Task",
+        "core/internal/taskstate.TaskBounds",
+        "core/internal/taskstate.TaskMark",
+        "core/internal/taskstate.UnitCheck",
+        "core/internal/taskstate.VerificationRecord",
+        "core/internal/taskstate.WorkUnit",
+        "core/internal/taskstate.WorkUnitState",
+        "core/internal/taskstate.WorkUnitStatus",
+        "core/internal/verify.Attempt",
+        "core/internal/verify.Claim",
+        "core/internal/verify.ClaimEvent",
+        "core/internal/verify.ClaimKind",
+        "core/internal/verify.ClaimSource",
+        "core/internal/verify.ClaimStatus",
+        "core/internal/verify.ReviewFinding",
+        "core/internal/verify.Status",
+        "core/internal/workflow.Action",
+        "core/internal/workflow.Definition",
+        "core/internal/workflow.Gate",
+        "core/internal/workflow.Outcome",
+        "core/internal/workflow.Route",
+        "core/internal/workflow.Snapshot",
+        "core/runtime.TaskStateInfo"
+      ],
+      "production_callers": [
+        "components/context/useContextPage.tsx",
+        "components/inspector/useTaskState.ts",
+        "components/review/useDeliveryReads.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_view",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "task.state.get"
+      ]
+    },
+    {
+      "binding": "GetToolPermissions",
+      "domain": "permissions",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.ToolPermissions",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/ToolPermissionsPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tool_policy",
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "GetWorkerMessages",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "int64"
+        ],
+        "results": [
+          "core/internal/session.WorkerMessagePage",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/session.WorkerMessage",
+        "core/internal/session.WorkerMessagePage"
+      ],
+      "production_callers": [
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetWorkerTree",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.WorkerTree",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/verify.ReviewFinding",
+        "core/runtime.ReviewView",
+        "core/runtime.SessionRuntime",
+        "core/runtime.SubagentNode",
+        "core/runtime.WorkerTree"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GetWorkflowSummary",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "any",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useSessionRuntimeState.ts",
+        "components/sessions/useGateApprovals.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workflow_approval",
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitCommit",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitDiff",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "bool"
+        ],
+        "results": [
+          "core/internal/repository.GitDiff",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitDiff"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitPush",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitRevert",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitStage",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitStatus",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "core/internal/repository.GitStatus",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitFileStatus",
+        "core/internal/repository.GitStatus"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts",
+        "components/scm/useSourceControlPage.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "GitUnstage",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "HideWindow",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [],
+        "results": []
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/useWorkspaceCommands.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ImportExecutionNotebook",
+      "domain": "execution",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ImportSession",
+      "domain": "plugins",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ImportResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/pluginapi.ImportStats",
+        "core/pluginapi.ImportWarning",
+        "core/runtime.ImportChildPreview",
+        "core/runtime.ImportPreview",
+        "core/runtime.ImportRef",
+        "core/runtime.ImportResult",
+        "core/runtime.ImportSessionSummary"
+      ],
+      "production_callers": [
+        "app/hooks/useOmpImport.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "plugin_management",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ImportSources",
+      "domain": "plugins",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]core/pluginapi.ImportSourceInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/pluginapi.ImportSourceInfo"
+      ],
+      "production_callers": [
+        "app/hooks/useOmpImport.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "plugin_management",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "InspectEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "[]string",
+          "int"
+        ],
+        "results": [
+          "desktop/backend.EvalKernelInspection",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.EnforcementView",
+        "core/evalapi.InspectEntry"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "InspectProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "string",
+          "int",
+          "int",
+          "int"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugInspection",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control",
+        "core/runtime.DebugFrame",
+        "core/runtime.DebugInspection",
+        "core/runtime.DebugScope",
+        "core/runtime.DebugThread",
+        "core/runtime.DebugVariable"
+      ],
+      "production_callers": [
+        "components/ide/debug/useDebugInspection.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "InspectSessionWorktree",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.WorktreeInspection",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.WorktreeInspection"
+      ],
+      "production_callers": [
+        "components/review/useDeliveryReads.ts",
+        "components/scm/useSourceControlPage.tsx",
+        "components/worktree/WorktreeCleanupDialog.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "worktree",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "InterruptEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "float64"
+        ],
+        "results": [
+          "core/evalapi.InterruptOutcome",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.InterruptOutcome"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "InterruptExecutionNotebook",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ListDir",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.DirListing",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.DirEntry",
+        "core/internal/repository.DirListing"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts",
+        "lib/useDirTree.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ListImportSessions",
+      "domain": "plugins",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/runtime.ImportListOptions"
+        ],
+        "results": [
+          "[]core/runtime.ImportSessionSummary",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ImportListOptions",
+        "core/runtime.ImportRef",
+        "core/runtime.ImportSessionSummary"
+      ],
+      "production_callers": [
+        "app/hooks/useOmpImport.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "plugin_management",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ListSessions",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "int",
+          "int"
+        ],
+        "results": [
+          "[]core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "components/sessions/useAllSessions.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_basic",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "session.create",
+        "session.get",
+        "session.list",
+        "session.updateUi"
+      ]
+    },
+    {
+      "binding": "MessagePage",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "int64",
+          "int"
+        ],
+        "results": [
+          "core/runtime.MessagePage",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.Message",
+        "core/runtime.MessagePage"
+      ],
+      "production_callers": [
+        "app/hooks/useSessionRuntimeState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "message_history",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "session.messages"
+      ]
+    },
+    {
+      "binding": "MigrateSubagentModel",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.SubagentModelMigration",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "child_model",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "MissingDirectories",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [
+          "[]string"
+        ],
+        "results": [
+          "[]string"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "MoveExecutionCell",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "int",
+          "int64"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "OpenWorkspace",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.WorkspaceState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ActiveRun",
+        "core/runtime.Budget",
+        "core/runtime.Health",
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_view",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "workspace.describe",
+        "host.handshake",
+        "session.list",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "PickContextDirectory",
+      "domain": "workspace",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useContextAttachments.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_native_selection",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "PickContextFiles",
+      "domain": "workspace",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useContextAttachments.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_native_selection",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "PickNotebookExportPath",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "PickNotebookFile",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "PickWorkspace",
+      "domain": "workspace",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [],
+        "results": [
+          "desktop/backend.WorkspaceState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ActiveRun",
+        "core/runtime.Budget",
+        "core/runtime.Health",
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_native_selection",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "Plugins",
+      "domain": "plugins",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "core/runtime.PluginCatalog",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/pluginapi.ImportSourceInfo",
+        "core/pluginapi.Manifest",
+        "core/runtime.PluginCatalog",
+        "core/runtime.PluginInfo",
+        "core/runtime.PluginState"
+      ],
+      "production_callers": [
+        "components/plugins/usePluginCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "plugin_catalog",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "plugins.list"
+      ]
+    },
+    {
+      "binding": "PreviewImport",
+      "domain": "plugins",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ImportPreview",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/pluginapi.ImportStats",
+        "core/pluginapi.ImportWarning",
+        "core/runtime.ImportChildPreview",
+        "core/runtime.ImportPreview",
+        "core/runtime.ImportRef",
+        "core/runtime.ImportSessionSummary"
+      ],
+      "production_callers": [
+        "app/hooks/useOmpImport.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "plugin_management",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ProcessCensus",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/runtime.ProcessInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/procrt.Owner",
+        "core/runtime.ProcessInfo"
+      ],
+      "production_callers": [
+        "components/inspector/ResourceInspector.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "resources",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "QueryRuntimeEvents",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/session.RuntimeEventQuery"
+        ],
+        "results": [
+          "core/internal/session.RuntimeEventPage",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/session.RuntimeEventPage",
+        "core/internal/session.RuntimeEventQuery",
+        "core/pluginapi.Event"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "session_events",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "events.query",
+        "events.subscribe",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "ReadWorkspaceFile",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.FileRead",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.WorkspaceFile"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_read",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "files.read"
+      ]
+    },
+    {
+      "binding": "RecentMessages",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "int"
+        ],
+        "results": [
+          "[]core/runtime.Message",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.Message"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "message_history",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "session.messages"
+      ]
+    },
+    {
+      "binding": "RefreshMCPTools",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "mcp_runtime",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "ReleaseWriteLease",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/runtime.WriteLeaseRequest"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.WriteLeaseRequest"
+      ],
+      "production_callers": [
+        "components/inspector/EditingPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "editing",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "RemoveProviderCredential",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.CredentialStatus",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/ProviderCredentialSection.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "credentials",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "RemoveSessionWorktree",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/runtime.WorktreeCleanup"
+        ],
+        "results": [
+          "desktop/backend.WorktreeCleanupOutcome",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionDependent",
+        "core/runtime.WorktreeCleanup",
+        "core/runtime.WorktreeCleanupResult",
+        "core/runtime.WorktreeDiscard",
+        "core/runtime.WorktreeInspection"
+      ],
+      "production_callers": [
+        "components/worktree/WorktreeCleanupDialog.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "worktree",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ResetContext",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.TaskStateInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.Cite",
+        "core/internal/taskstate.ConstraintDecision",
+        "core/internal/taskstate.ConstraintDeviationAcceptance",
+        "core/internal/taskstate.ConstraintUse",
+        "core/internal/taskstate.DeliveryContract",
+        "core/internal/taskstate.DeliveryFile",
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/taskstate.EvidenceRef",
+        "core/internal/taskstate.Note",
+        "core/internal/taskstate.Progress",
+        "core/internal/taskstate.Reference",
+        "core/internal/taskstate.Resolution",
+        "core/internal/taskstate.ReviewRecord",
+        "core/internal/taskstate.State",
+        "core/internal/taskstate.Task",
+        "core/internal/taskstate.TaskBounds",
+        "core/internal/taskstate.TaskMark",
+        "core/internal/taskstate.UnitCheck",
+        "core/internal/taskstate.VerificationRecord",
+        "core/internal/taskstate.WorkUnit",
+        "core/internal/taskstate.WorkUnitState",
+        "core/internal/taskstate.WorkUnitStatus",
+        "core/internal/verify.Attempt",
+        "core/internal/verify.Claim",
+        "core/internal/verify.ClaimEvent",
+        "core/internal/verify.ClaimKind",
+        "core/internal/verify.ClaimSource",
+        "core/internal/verify.ClaimStatus",
+        "core/internal/verify.ReviewFinding",
+        "core/internal/verify.Status",
+        "core/internal/workflow.Action",
+        "core/internal/workflow.Definition",
+        "core/internal/workflow.Gate",
+        "core/internal/workflow.Outcome",
+        "core/internal/workflow.Route",
+        "core/internal/workflow.Snapshot",
+        "core/runtime.TaskStateInfo"
+      ],
+      "production_callers": [
+        "components/inspector/useTaskState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "cognitive",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ResetEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.EvalKernel",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.Budget",
+        "core/evalapi.Capability",
+        "core/evalapi.EnforcementView"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ResetExecutionKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ResolveThread",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.TaskStateInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.Cite",
+        "core/internal/taskstate.ConstraintDecision",
+        "core/internal/taskstate.ConstraintDeviationAcceptance",
+        "core/internal/taskstate.ConstraintUse",
+        "core/internal/taskstate.DeliveryContract",
+        "core/internal/taskstate.DeliveryFile",
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/taskstate.EvidenceRef",
+        "core/internal/taskstate.Note",
+        "core/internal/taskstate.Progress",
+        "core/internal/taskstate.Reference",
+        "core/internal/taskstate.Resolution",
+        "core/internal/taskstate.ReviewRecord",
+        "core/internal/taskstate.State",
+        "core/internal/taskstate.Task",
+        "core/internal/taskstate.TaskBounds",
+        "core/internal/taskstate.TaskMark",
+        "core/internal/taskstate.UnitCheck",
+        "core/internal/taskstate.VerificationRecord",
+        "core/internal/taskstate.WorkUnit",
+        "core/internal/taskstate.WorkUnitState",
+        "core/internal/taskstate.WorkUnitStatus",
+        "core/internal/verify.Attempt",
+        "core/internal/verify.Claim",
+        "core/internal/verify.ClaimEvent",
+        "core/internal/verify.ClaimKind",
+        "core/internal/verify.ClaimSource",
+        "core/internal/verify.ClaimStatus",
+        "core/internal/verify.ReviewFinding",
+        "core/internal/verify.Status",
+        "core/internal/workflow.Action",
+        "core/internal/workflow.Definition",
+        "core/internal/workflow.Gate",
+        "core/internal/workflow.Outcome",
+        "core/internal/workflow.Route",
+        "core/internal/workflow.Snapshot",
+        "core/runtime.TaskStateInfo"
+      ],
+      "production_callers": [
+        "components/inspector/useTaskState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_edit",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "RestartEvalKernel",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.EvalKernel",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/evalapi.Budget",
+        "core/evalapi.Capability",
+        "core/evalapi.EnforcementView"
+      ],
+      "production_callers": [
+        "components/inspector/KernelPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ResumeRuntimeEvents",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/session.RuntimeEventQuery"
+        ],
+        "results": [
+          "core/internal/session.RuntimeEventPage",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/session.RuntimeEventPage",
+        "core/internal/session.RuntimeEventQuery",
+        "core/pluginapi.Event"
+      ],
+      "production_callers": [
+        "components/timeline/useTimelineEvents.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_events",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "events.query",
+        "events.subscribe",
+        "execution.get"
+      ]
+    },
+    {
+      "binding": "RevealInFinder",
+      "domain": "workspace",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts",
+        "components/inspector/FilesPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_native_selection",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "RunExecutionCell",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "RunExecutionNotebook",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "bool"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "RunShell",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ShellResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ShellResult",
+        "core/runtime.StreamSnapshot"
+      ],
+      "production_callers": [
+        "app/hooks/useSessionMaintenanceActions.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "shell",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveAgent",
+      "domain": "agent",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "desktop/backend.AgentEntry"
+        ],
+        "results": [
+          "desktop/backend.AgentCatalog",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useAgentCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "agents_config",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveConcurrency",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/config.Concurrency"
+        ],
+        "results": [
+          "desktop/backend.ConfigState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/config.Concurrency",
+        "core/config.Effort",
+        "core/config.ModelInfo",
+        "core/config.ModelRef",
+        "core/config.Warning"
+      ],
+      "production_callers": [
+        "components/settings/SettingsPanes.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveExecutionNotebook",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "core/internal/ipynb.Document",
+          "int64"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveMCPConfig",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/mcp.Config"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.Config",
+        "core/internal/mcp.ProtocolMode",
+        "core/internal/mcp.SessionBinding",
+        "core/internal/mcp.ToolConfig",
+        "core/internal/mcp.Transport"
+      ],
+      "production_callers": [],
+      "unused_in_pinned_frontend": true,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveMCPConfigScope",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/internal/mcp.Config"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.Config",
+        "core/internal/mcp.ProtocolMode",
+        "core/internal/mcp.SessionBinding",
+        "core/internal/mcp.ToolConfig",
+        "core/internal/mcp.Transport"
+      ],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveProviderCatalogScope",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "desktop/backend.ProviderCatalogDocument"
+        ],
+        "results": [
+          "desktop/backend.ProviderCatalogDocument",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/useProviderSettingsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveProviderCredential",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.CredentialStatus",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/ProviderCredentialSection.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "credentials",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveSkill",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useSkillsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tools_skills",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SaveToolPermissions",
+      "domain": "permissions",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "desktop/backend.ToolPermissions"
+        ],
+        "results": [
+          "desktop/backend.ToolPermissions",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/ToolPermissionsPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tool_policy",
+      "delivery_phase": "HP-P1C",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "SearchText",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "int"
+        ],
+        "results": [
+          "core/internal/repository.SearchResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.SearchMatch",
+        "core/internal/repository.SearchResult"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SendWorkerMessage",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/session.WorkerMessage",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/session.WorkerMessage"
+      ],
+      "production_callers": [
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionFindFiles",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "int"
+        ],
+        "results": [
+          "core/internal/repository.FileResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.FileResult"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitCommit",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitDiff",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "bool"
+        ],
+        "results": [
+          "core/internal/repository.GitDiff",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitDiff"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitPush",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitRevert",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitStage",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitStatus",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitStatus",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitFileStatus",
+        "core/internal/repository.GitStatus"
+      ],
+      "production_callers": [
+        "components/review/useDeliveryReads.ts",
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionGitUnstage",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.GitActionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.GitActionResult"
+      ],
+      "production_callers": [
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "repository",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionListDir",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/repository.DirListing",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.DirEntry",
+        "core/internal/repository.DirListing"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionReadWorkspaceFile",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.FileRead",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.WorkspaceFile"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_read",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "files.read"
+      ]
+    },
+    {
+      "binding": "SessionRevealInFinder",
+      "domain": "workspace",
+      "current_target": "desktop+host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_native_selection",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionSearchText",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "string",
+          "int"
+        ],
+        "results": [
+          "core/internal/repository.SearchResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/repository.SearchMatch",
+        "core/internal/repository.SearchResult"
+      ],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "file_navigation",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SessionTerminalStart",
+      "domain": "execution",
+      "current_target": "desktop-resource",
+      "signature": {
+        "params": [
+          "string",
+          "int",
+          "int"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "pty",
+      "delivery_phase": "HP-P4",
+      "status": "RESOURCE_MIGRATION",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetMenuLocale",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "bool"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "lib/native-menu.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetPluginEnabled",
+      "domain": "plugins",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "bool"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/plugins/usePluginCatalog.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "plugin_management",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetProgramBreakpoints",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "string",
+          "[]core/internal/debugger.Breakpoint"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugBreakpointResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Breakpoint",
+        "core/internal/debugger.Control"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetProgramDebugDiscovery",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "bool"
+        ],
+        "results": []
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts",
+        "components/settings/DebugPane.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "configuration",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetProgramDebugGrant",
+      "domain": "permissions",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/runtime.DebugGrant"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.DebugGrant"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetProgramExceptionBreakpoints",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "[]string"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugExceptionResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetSkillEnabled",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "bool"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useSkillsController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "tools_skills",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "SetTaskBrief",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.TaskStateInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/taskstate.Cite",
+        "core/internal/taskstate.ConstraintDecision",
+        "core/internal/taskstate.ConstraintDeviationAcceptance",
+        "core/internal/taskstate.ConstraintUse",
+        "core/internal/taskstate.DeliveryContract",
+        "core/internal/taskstate.DeliveryFile",
+        "core/internal/taskstate.DeliveryFileEvidence",
+        "core/internal/taskstate.DeliveryIssue",
+        "core/internal/taskstate.DeliveryResult",
+        "core/internal/taskstate.DeliverySnapshot",
+        "core/internal/taskstate.EvidenceRef",
+        "core/internal/taskstate.Note",
+        "core/internal/taskstate.Progress",
+        "core/internal/taskstate.Reference",
+        "core/internal/taskstate.Resolution",
+        "core/internal/taskstate.ReviewRecord",
+        "core/internal/taskstate.State",
+        "core/internal/taskstate.Task",
+        "core/internal/taskstate.TaskBounds",
+        "core/internal/taskstate.TaskMark",
+        "core/internal/taskstate.UnitCheck",
+        "core/internal/taskstate.VerificationRecord",
+        "core/internal/taskstate.WorkUnit",
+        "core/internal/taskstate.WorkUnitState",
+        "core/internal/taskstate.WorkUnitStatus",
+        "core/internal/verify.Attempt",
+        "core/internal/verify.Claim",
+        "core/internal/verify.ClaimEvent",
+        "core/internal/verify.ClaimKind",
+        "core/internal/verify.ClaimSource",
+        "core/internal/verify.ClaimStatus",
+        "core/internal/verify.ReviewFinding",
+        "core/internal/verify.Status",
+        "core/internal/workflow.Action",
+        "core/internal/workflow.Definition",
+        "core/internal/workflow.Gate",
+        "core/internal/workflow.Outcome",
+        "core/internal/workflow.Route",
+        "core/internal/workflow.Snapshot",
+        "core/runtime.TaskStateInfo"
+      ],
+      "production_callers": [
+        "components/inspector/useTaskState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_edit",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StartAgent",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "desktop/backend.AgentConfig"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/agent.DebugBreakpoint",
+        "core/internal/agent.DebugOptions",
+        "core/runtime.SessionInfo"
+      ],
+      "production_callers": [
+        "lib/agent-pause-points.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "start_run",
+      "delivery_phase": "HP-P1C",
+      "status": "PARTIAL",
+      "existing_host_methods": [
+        "execution.start",
+        "execution.get",
+        "execution.receipt"
+      ]
+    },
+    {
+      "binding": "StartHubEvents",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "float64"
+        ],
+        "results": [
+          "bool",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/timeline/useHubStream.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "hub_events",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StartLSP",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/internal/lsp.Config"
+        ],
+        "results": [
+          "core/internal/lsp.Status",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/lsp.Config",
+        "core/internal/lsp.Status"
+      ],
+      "production_callers": [
+        "app/hooks/useLSPController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "lsp",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StartMCP",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/internal/mcp.Status",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/mcp.ProtocolMode",
+        "core/internal/mcp.Status",
+        "core/internal/mcp.Transport"
+      ],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "mcp_runtime",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "StartProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.StartOptions"
+        ],
+        "results": [
+          "core/internal/debugger.Snapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Snapshot",
+        "core/internal/debugger.StartOptions"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StartProposedTask",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "core/runtime.ExecutionTask",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.ExecutionTask",
+        "core/runtime.SessionRuntime"
+      ],
+      "production_callers": [
+        "app/hooks/useThreadTasks.ts",
+        "components/timeline/useAgentHub.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "task_control",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StopHubEvents",
+      "domain": "events",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": []
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/timeline/useHubStream.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "hub_events",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StopLSP",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "app/hooks/useLSPController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "lsp",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StopMCP",
+      "domain": "tools",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/extensions/useMCPWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "mcp_runtime",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": [
+        "tools.capabilities"
+      ]
+    },
+    {
+      "binding": "StopProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "bool"
+        ],
+        "results": [
+          "desktop/backend.ProgramDebugStopResult",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control",
+        "core/internal/debugger.Snapshot"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "StoredExecutionArtifact",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ExecutionArtifact",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/InspectorArtifact.tsx",
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "kernels_artifacts",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TakeoverProgramDebug",
+      "domain": "debug",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "core/internal/debugger.Control",
+          "string"
+        ],
+        "results": [
+          "core/internal/debugger.Snapshot",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/debugger.Control",
+        "core/internal/debugger.Snapshot"
+      ],
+      "production_callers": [
+        "components/ide/debug/useProgramDebug.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "dap",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TerminalClose",
+      "domain": "execution",
+      "current_target": "desktop-resource",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/TerminalPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "pty",
+      "delivery_phase": "HP-P4",
+      "status": "RESOURCE_MIGRATION",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TerminalResize",
+      "domain": "execution",
+      "current_target": "desktop-resource",
+      "signature": {
+        "params": [
+          "string",
+          "int",
+          "int"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/TerminalPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "pty",
+      "delivery_phase": "HP-P4",
+      "status": "RESOURCE_MIGRATION",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TerminalStart",
+      "domain": "execution",
+      "current_target": "desktop-resource",
+      "signature": {
+        "params": [
+          "string",
+          "int",
+          "int"
+        ],
+        "results": [
+          "string",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/ide/checkout-endpoint.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "pty",
+      "delivery_phase": "HP-P4",
+      "status": "RESOURCE_MIGRATION",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TerminalWrite",
+      "domain": "execution",
+      "current_target": "desktop-resource",
+      "signature": {
+        "params": [
+          "string",
+          "string"
+        ],
+        "results": [
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/inspector/TerminalPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "pty",
+      "delivery_phase": "HP-P4",
+      "status": "RESOURCE_MIGRATION",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TestProviderConnection",
+      "domain": "configuration",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ProviderConnectionResult",
+          "error"
+        ]
+      },
+      "core_types": [],
+      "production_callers": [
+        "components/provider/useProviderRuntimeActions.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "credentials",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "ThreadNotes",
+      "domain": "task",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "[]core/internal/threadctx.NoteHit",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/threadctx.CiteView",
+        "core/internal/threadctx.NoteHit"
+      ],
+      "production_callers": [
+        "components/context/useContextNotes.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "cognitive",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TitleBarDoubleClick",
+      "domain": "desktop",
+      "current_target": "desktop",
+      "signature": {
+        "params": [],
+        "results": []
+      },
+      "core_types": [],
+      "production_callers": [
+        "lib/titlebar.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "native_ui",
+      "delivery_phase": "DESKTOP",
+      "status": "DESKTOP_ONLY",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "TrustWorkspace",
+      "domain": "permissions",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "desktop/backend.ConfigState",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/config.Concurrency",
+        "core/config.Effort",
+        "core/config.ModelInfo",
+        "core/config.ModelRef",
+        "core/config.Warning"
+      ],
+      "production_callers": [
+        "app/hooks/useWorkspaceController.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "workspace_trust",
+      "delivery_phase": "HP-P2",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "UpdateExecutionCell",
+      "domain": "execution",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "string",
+          "core/internal/ipynb.Cell",
+          "int64"
+        ],
+        "results": [
+          "core/runtime.ExecutionNotebook",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/ipynb.Cell",
+        "core/internal/ipynb.Document",
+        "core/runtime.ExecutionNotebook"
+      ],
+      "production_callers": [
+        "components/notebook/useExecutionNotebook.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "notebooks",
+      "delivery_phase": "HP-P4",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "UpdateSessionUI",
+      "domain": "session",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string",
+          "core/runtime.SessionUIPatch"
+        ],
+        "results": [
+          "core/runtime.SessionInfo",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionInfo",
+        "core/runtime.SessionUIPatch"
+      ],
+      "production_callers": [
+        "app/hooks/useSessionMaintenanceActions.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "session_basic",
+      "delivery_phase": "HP-P1",
+      "status": "MAPPED_NEEDS_PARITY",
+      "existing_host_methods": [
+        "session.create",
+        "session.get",
+        "session.list",
+        "session.updateUi"
+      ]
+    },
+    {
+      "binding": "WorktreeConflicts",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]core/runtime.WorktreeConflict",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.RuntimeOwner",
+        "core/runtime.WorktreeConflict"
+      ],
+      "production_callers": [
+        "components/review/useDeliveryReads.ts",
+        "components/review/useReviewState.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "worktree",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "WorktreeHandoffPlan",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [
+          "string"
+        ],
+        "results": [
+          "core/runtime.WorktreeHandoffPlan",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/runtime.SessionRuntime",
+        "core/runtime.WorktreeHandoffPlan"
+      ],
+      "production_callers": [
+        "components/review/useWorktreeHandoff.ts"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "worktree",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    },
+    {
+      "binding": "WriteLeases",
+      "domain": "workspace",
+      "current_target": "host",
+      "signature": {
+        "params": [],
+        "results": [
+          "[]core/internal/editing.Lease",
+          "error"
+        ]
+      },
+      "core_types": [
+        "core/internal/editing.Lease"
+      ],
+      "production_callers": [
+        "components/inspector/EditingPanel.tsx"
+      ],
+      "unused_in_pinned_frontend": false,
+      "group": "editing",
+      "delivery_phase": "HP-P3",
+      "status": "GAP",
+      "existing_host_methods": []
+    }
+  ],
+  "events": [
+    {
+      "event": "runtime:event",
+      "domain": "events",
+      "target": "host",
+      "callers": [
+        "app/hooks/useRuntimeEvents.ts",
+        "components/ide/code/useWorkspaceFile.ts",
+        "components/ide/debug/useDebugConsole.ts",
+        "components/ide/debug/usePausedAgents.ts",
+        "components/ide/debug/useProgramDebug.ts",
+        "components/inspector/EditingPanel.tsx",
+        "components/timeline/useTimelineEvents.ts"
+      ],
+      "phase": "HP-P1C",
+      "group": "session_events",
+      "requirements": "stable host event projection; live/durable distinction; P3 reconnect"
+    },
+    {
+      "event": "hub:event",
+      "domain": "events",
+      "target": "host",
+      "callers": [
+        "components/timeline/useHubStream.ts"
+      ],
+      "phase": "HP-P3",
+      "group": "hub_events",
+      "requirements": "scoped Hub subscription and read reconciliation"
+    },
+    {
+      "event": "terminal:output",
+      "domain": "execution",
+      "target": "desktop-resource",
+      "callers": [
+        "components/inspector/TerminalPanel.tsx"
+      ],
+      "phase": "HP-P4",
+      "group": "pty",
+      "requirements": "generation + monotonic byte offset; explicit gaps"
+    },
+    {
+      "event": "terminal:exit",
+      "domain": "execution",
+      "target": "desktop-resource",
+      "callers": [
+        "components/inspector/TerminalPanel.tsx"
+      ],
+      "phase": "HP-P4",
+      "group": "pty",
+      "requirements": "host-confirmed terminal outcome, not view exit"
+    },
+    {
+      "event": "menu:command",
+      "domain": "desktop",
+      "target": "desktop",
+      "callers": [
+        "app/useWorkspaceCommands.ts"
+      ],
+      "phase": "DESKTOP",
+      "group": "native_ui",
+      "requirements": "native UI command; no host event"
+    }
+  ],
+  "rules": [
+    "MAPPED_NEEDS_PARITY is a mapping candidate, not verification.",
+    "HP-P1C is a proposed pre-daemon compatibility completion package, not approved production scope.",
+    "Unused bindings do not authorize deletion; preserve or explicitly deprecate, and do not create unused RPCs.",
+    "Final daemon profile cannot use direct runtime/DB bypasses. Existing read-only editor stays read-only pending CORE-REQ-02 write authorization."
+  ]
+}

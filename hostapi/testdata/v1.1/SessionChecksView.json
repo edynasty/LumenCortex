@@ -1,0 +1,62 @@
+{
+  "sessionId": "string-1",
+  "setDigest": "string-1",
+  "approved": true,
+  "epoch": 2,
+  "approvalRevision": 2,
+  "env": {
+    "head": "string-2",
+    "dirtyHash": "string-2",
+    "ignoredHash": "string-2",
+    "worktreeId": "string-2",
+    "truncated": true
+  },
+  "checks": [
+    {
+      "id": "string-3",
+      "kind": "string-3",
+      "required": true,
+      "source": "string-3",
+      "files": [
+        "string-4"
+      ],
+      "specDigest": "string-3",
+      "approved": true,
+      "satisfied": true,
+      "deciding": {
+        "seq": 6,
+        "checkId": "string-5",
+        "kind": "string-5",
+        "status": "string-5",
+        "provenance": "string-5",
+        "fingerprint": "string-5",
+        "specDigest": "string-5",
+        "approvalEpoch": 6,
+        "episodeId": "string-5",
+        "episodeStatus": "string-5",
+        "at": "2026-12-01T00:00:00Z",
+        "workUnitId": "string-5"
+      },
+      "newest": {
+        "seq": 6,
+        "checkId": "string-5",
+        "kind": "string-5",
+        "status": "string-5",
+        "provenance": "string-5",
+        "fingerprint": "string-5",
+        "specDigest": "string-5",
+        "approvalEpoch": 6,
+        "episodeId": "string-5",
+        "episodeStatus": "string-5",
+        "at": "2026-12-01T00:00:00Z",
+        "workUnitId": "string-5"
+      },
+      "acceptance": {
+        "specDigest": "string-5",
+        "approvalEpoch": 6,
+        "fingerprint": "string-5"
+      },
+      "refused": "string-3"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 0
+	APIMinor = 1
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -17,6 +17,9 @@ var APIVersion = fmt.Sprintf("%d.%d", APIMajor, APIMinor)
 
 // SchemaID names the machine-readable schema generated from this package (schema/host-api-v1.json).
 const SchemaID = "lc.hostapi.v1"
+
+// SchemaV11ID names the additive v1.1 schema. SchemaID remains the v1.0 artifact ID.
+const SchemaV11ID = "lc.hostapi.v1.1"
 
 // Transport kinds a handshake reports. Only TransportEmbedded exists in v1.
 const (

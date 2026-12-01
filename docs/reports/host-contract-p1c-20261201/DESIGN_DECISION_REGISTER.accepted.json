@@ -1,0 +1,227 @@
+{
+  "schema": "lc.host.desktop.design-delta.v1",
+  "status": "ACCEPTED",
+  "inherited_register": "../host-contract-v1-20261201/DESIGN_DECISION_REGISTER.frozen.json",
+  "owner_batch": [
+    "HB-S01",
+    "HB-S05"
+  ],
+  "decisions": [
+    {
+      "id": "HB-S01",
+      "topic": "Scope completion and phased use-case coverage",
+      "inherited_decisions": [
+        "HP-05",
+        "HP-22",
+        "HP-23",
+        "HP-24"
+      ],
+      "depends_on": [
+        "HP-05",
+        "HP-22",
+        "HP-23",
+        "HP-24"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P1C; full P5 coverage",
+      "authority": "OWNER_SCOPE",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S01",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S02",
+      "topic": "Nested public wire projections",
+      "inherited_decisions": [
+        "HP-04",
+        "HP-05",
+        "HP-06",
+        "HP-08",
+        "HP-10",
+        "HP-11"
+      ],
+      "depends_on": [
+        "HP-04",
+        "HP-05",
+        "HP-06",
+        "HP-08",
+        "HP-10",
+        "HP-11",
+        "HB-S01"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P1C and phased projection",
+      "authority": "DERIVED_CONTRACT",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S02",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S03",
+      "topic": "Run intent, cancel scope, durable command identity",
+      "inherited_decisions": [
+        "HP-02",
+        "HP-12",
+        "HP-13",
+        "HP-18"
+      ],
+      "depends_on": [
+        "HP-02",
+        "HP-12",
+        "HP-13",
+        "HP-18",
+        "HB-S01"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P1C/P2/P3",
+      "authority": "DERIVED_SAFETY",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S03",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S04",
+      "topic": "Approval, policy, configuration and credentials",
+      "inherited_decisions": [
+        "HP-09",
+        "HP-13",
+        "HP-15",
+        "HP-20"
+      ],
+      "depends_on": [
+        "HP-09",
+        "HP-13",
+        "HP-15",
+        "HP-20",
+        "HB-S01",
+        "HB-S03"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P1C/P2/P3",
+      "authority": "DERIVED_SAFETY",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S04",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S05",
+      "topic": "Unknown state/event conservatism and optional text stream",
+      "inherited_decisions": [
+        "HP-08",
+        "HP-10",
+        "HP-11",
+        "HP-22"
+      ],
+      "depends_on": [
+        "HP-08",
+        "HP-10",
+        "HP-11",
+        "HP-22",
+        "HB-S02"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P1C/P3/P5",
+      "authority": "OWNER_PRODUCT_CLASSIFICATION",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S05",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S06",
+      "topic": "Lifecycle and PTY/LSP/DAP resources",
+      "inherited_decisions": [
+        "HP-02",
+        "HP-14",
+        "HP-16",
+        "HP-17",
+        "HP-19"
+      ],
+      "depends_on": [
+        "HP-02",
+        "HP-14",
+        "HP-16",
+        "HP-17",
+        "HP-19",
+        "HB-S03",
+        "HB-S04"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P2/P3/P4/P5",
+      "authority": "DERIVED_LIFECYCLE",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S06",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S07",
+      "topic": "Plugin and contribution registry",
+      "inherited_decisions": [
+        "HP-03",
+        "HP-15",
+        "HP-21",
+        "HP-24"
+      ],
+      "depends_on": [
+        "HP-03",
+        "HP-15",
+        "HP-21",
+        "HP-24",
+        "HB-S01",
+        "HB-S04"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "P4",
+      "authority": "DERIVED_PLUGIN",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S07",
+      "selected_option": "A"
+    },
+    {
+      "id": "HB-S08",
+      "topic": "Real Desktop compatibility and final cutover",
+      "inherited_decisions": [
+        "HP-22",
+        "HP-23",
+        "HP-24"
+      ],
+      "depends_on": [
+        "HP-22",
+        "HP-23",
+        "HP-24",
+        "HB-S01",
+        "HB-S02",
+        "HB-S03",
+        "HB-S04",
+        "HB-S05",
+        "HB-S06",
+        "HB-S07"
+      ],
+      "recommended": "A",
+      "status": "ACCEPTED",
+      "delivery": "all stages/P5",
+      "authority": "DERIVED_ACCEPTANCE",
+      "implementation_authorized": true,
+      "detail": "HOST_CONTRACT_DESIGN_SUPPLEMENT.md",
+      "section_id": "HB-S08",
+      "selected_option": "A"
+    }
+  ],
+  "note": "All eight recommendations A. Existing HP decisions stay frozen. No production authorization follows from this file.",
+  "implementation_authorized": [
+    "HP-P1C"
+  ]
+}

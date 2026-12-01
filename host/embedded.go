@@ -22,8 +22,11 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/runtime"
@@ -36,6 +39,13 @@ type Principal struct {
 	Name string
 }
 
+// IntentAuthority is the maximum authority this principal may request with startIntent.
+// Nil configuration means read-only and no delegation for the additive surface.
+type IntentAuthority struct {
+	Policy     hostapi.Policy
+	Delegation string
+}
+
 // Config configures an Embedded server.
 type Config struct {
 	Engine     *runtime.Engine
@@ -45,7 +55,8 @@ type Config struct {
 	// trusted in-process host); an empty, non-nil slice grants none but the handshake.
 	Grants []string
 	// ProductVersion is reported by the handshake; empty reports the Engine's version.
-	ProductVersion string
+	ProductVersion  string
+	IntentAuthority *IntentAuthority
 }
 
 // maxReceipts bounds the receipt table of one command namespace; reaching it rotates the namespace.
@@ -53,17 +64,19 @@ const maxReceipts = 4096
 
 // Embedded serves Host API v1 in process. It implements hostapi.Transport.
 type Embedded struct {
-	engine     *runtime.Engine
-	supervisor *runtime.RunSupervisor
-	principal  Principal
-	product    string
+	engine          *runtime.Engine
+	supervisor      *runtime.RunSupervisor
+	principal       Principal
+	product         string
+	intentAuthority IntentAuthority
 
 	instanceID    string
 	workspaceID   string
 	workspacePath string
 
-	grantsMu sync.RWMutex
-	grants   map[string]bool // nil: all supported
+	grantsMu        sync.RWMutex
+	grants          map[string]bool // nil: all supported
+	grantGeneration uint64
 
 	receipts receiptTable
 	diag     diagRing
@@ -78,11 +91,31 @@ var _ hostapi.Transport = (*Embedded)(nil)
 // NewEmbedded builds an Embedded server over an open Engine and its supervisor. Closing the server does
 // not close either: their owner does.
 func NewEmbedded(cfg Config) (*Embedded, error) {
-	if cfg.Engine == nil || cfg.Supervisor == nil {
-		return nil, errors.New("host: Engine and Supervisor are required")
+	if cfg.Engine == nil || !cfg.Supervisor.OwnsEngine(cfg.Engine) {
+		return nil, errors.New("host: supervisor must belong to the supplied Engine")
 	}
 	if n := len(cfg.Principal.Name); n == 0 || n > 40 {
 		return nil, errors.New("host: Principal.Name must be 1-40 bytes")
+	}
+	authority := IntentAuthority{Policy: hostapi.PolicyReadOnly, Delegation: "none"}
+	if cfg.IntentAuthority != nil {
+		authority = *cfg.IntentAuthority
+		if authority.Policy == "" {
+			authority.Policy = hostapi.PolicyReadOnly
+		}
+		if authority.Delegation == "" {
+			authority.Delegation = "none"
+		}
+	}
+	switch authority.Policy {
+	case hostapi.PolicyReadOnly, hostapi.PolicyWorkspace, hostapi.PolicyFull:
+	default:
+		return nil, errors.New("host: invalid intent policy ceiling")
+	}
+	switch authority.Delegation {
+	case "none", "propose", "isolated":
+	default:
+		return nil, errors.New("host: invalid intent delegation ceiling")
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -101,8 +134,9 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Embedded{
 		engine: cfg.Engine, supervisor: cfg.Supervisor, principal: cfg.Principal, product: product,
-		instanceID:  hex.EncodeToString(id[:]),
-		workspaceID: "ws_" + hex.EncodeToString(sum[:16]), workspacePath: info.Workspace,
+		intentAuthority: authority,
+		instanceID:      hex.EncodeToString(id[:]),
+		workspaceID:     "ws_" + hex.EncodeToString(sum[:16]), workspacePath: info.Workspace,
 		ctx: ctx, cancel: cancel,
 	}
 	h.receipts.init(h.instanceID)
@@ -122,6 +156,7 @@ func (h *Embedded) SetGrants(grants []string) {
 	}
 	h.grantsMu.Lock()
 	h.grants = m
+	h.grantGeneration++
 	h.grantsMu.Unlock()
 }
 
@@ -137,7 +172,10 @@ func (h *Embedded) permitted(capability string) bool {
 // Close ends the server's streams and refuses further calls with SERVER_DRAINING. Runs it started keep
 // running under their supervisor.
 func (h *Embedded) Close() error {
+	h.grantsMu.Lock()
+	defer h.grantsMu.Unlock()
 	if h.closed.CompareAndSwap(false, true) {
+		h.grantGeneration++
 		h.cancel()
 	}
 	return nil
@@ -153,30 +191,47 @@ func (h *Embedded) Diagnostic(id string) (string, bool) { return h.diag.get(id) 
 type handler func(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error)
 
 var handlers = map[string]handler{
-	hostapi.MethodHandshake:         handleHandshake,
-	hostapi.MethodDescribeWorkspace: handleDescribeWorkspace,
-	hostapi.MethodCreateSession:     handleCreateSession,
-	hostapi.MethodListSessions:      handleListSessions,
-	hostapi.MethodGetSession:        handleGetSession,
-	hostapi.MethodSessionMessages:   handleMessages,
-	hostapi.MethodUpdateSessionUI:   handleUpdateSessionUI,
-	hostapi.MethodDeleteSession:     handleDeleteSession,
-	hostapi.MethodStartExecution:    handleStartExecution,
-	hostapi.MethodCancelExecution:   handleCancelExecution,
-	hostapi.MethodGetExecution:      handleGetExecution,
-	hostapi.MethodCommandReceipt:    handleCommandReceipt,
-	hostapi.MethodListJobs:          handleListJobs,
-	hostapi.MethodGetJob:            handleGetJob,
-	hostapi.MethodJobOutput:         handleJobOutput,
-	hostapi.MethodCancelJob:         handleCancelJob,
-	hostapi.MethodTaskState:         handleTaskState,
-	hostapi.MethodQueryEvents:       handleQueryEvents,
-	hostapi.MethodToolCapabilities:  handleToolCapabilities,
-	hostapi.MethodReadFile:          handleReadFile,
-	hostapi.MethodCheckApproval:     handleCheckApproval,
-	hostapi.MethodApproveChecks:     handleApproveChecks,
-	hostapi.MethodPlugins:           handlePlugins,
-	hostapi.MethodSubagentTree:      handleSubagentTree,
+	hostapi.MethodHandshake:            handleHandshake,
+	hostapi.MethodDescribeWorkspace:    handleDescribeWorkspace,
+	hostapi.MethodCreateSession:        handleCreateSession,
+	hostapi.MethodListSessions:         handleListSessions,
+	hostapi.MethodGetSession:           handleGetSession,
+	hostapi.MethodSessionMessages:      handleMessages,
+	hostapi.MethodUpdateSessionUI:      handleUpdateSessionUI,
+	hostapi.MethodDeleteSession:        handleDeleteSession,
+	hostapi.MethodStartExecution:       handleStartExecution,
+	hostapi.MethodCancelExecution:      handleCancelExecution,
+	hostapi.MethodGetExecution:         handleGetExecution,
+	hostapi.MethodCommandReceipt:       handleCommandReceipt,
+	hostapi.MethodStopRun:              handleStopRun,
+	hostapi.MethodPreviewStopSubtree:   handlePreviewStopSubtree,
+	hostapi.MethodStopSubtree:          handleStopSubtree,
+	hostapi.MethodStartIntent:          handleStartIntent,
+	hostapi.MethodActiveRuns:           handleActiveRuns,
+	hostapi.MethodEventsHistory:        handleEventsHistory,
+	hostapi.MethodEventsDetail:         handleEventsDetail,
+	hostapi.MethodMessageViews:         handleMessageViews,
+	hostapi.MethodTaskView:             handleTaskView,
+	hostapi.MethodTaskResult:           handleTaskResult,
+	hostapi.MethodToolPolicyGet:        handleToolPolicyGet,
+	hostapi.MethodToolPolicyUpdate:     handleToolPolicyUpdate,
+	hostapi.MethodApproveCurrentChecks: handleApproveCurrentChecks,
+	hostapi.MethodSessionChecks:        handleChecksSessionView,
+	hostapi.MethodAcceptCheckResult:    handleAcceptCheckResult,
+	hostapi.MethodWorkflowSummary:      handleWorkflowSummary,
+	hostapi.MethodApproveWorkflowGate:  handleApproveWorkflowGate,
+	hostapi.MethodListJobs:             handleListJobs,
+	hostapi.MethodGetJob:               handleGetJob,
+	hostapi.MethodJobOutput:            handleJobOutput,
+	hostapi.MethodCancelJob:            handleCancelJob,
+	hostapi.MethodTaskState:            handleTaskState,
+	hostapi.MethodQueryEvents:          handleQueryEvents,
+	hostapi.MethodToolCapabilities:     handleToolCapabilities,
+	hostapi.MethodReadFile:             handleReadFile,
+	hostapi.MethodCheckApproval:        handleCheckApproval,
+	hostapi.MethodApproveChecks:        handleApproveChecks,
+	hostapi.MethodPlugins:              handlePlugins,
+	hostapi.MethodSubagentTree:         handleSubagentTree,
 }
 
 // Call implements hostapi.Transport.
@@ -185,13 +240,34 @@ func (h *Embedded) Call(ctx context.Context, method string, request json.RawMess
 	if err != nil {
 		return nil, err
 	}
+	grant, err := h.captureGrant(m.Capability)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, callGrantKey{}, grant)
 	resp, err := handlers[m.Name](ctx, h, request)
 	if err != nil {
 		return nil, h.mapError(err)
 	}
+	out, err := h.encodeResponse(resp)
+	if err != nil || m.Kind == hostapi.KindCommand {
+		return out, err
+	}
+	unlock, err := h.holdGrantGeneration(ctx, m.Capability, grant)
+	if err != nil {
+		return nil, h.mapError(err)
+	}
+	defer unlock()
+	return out, nil
+}
+
+func (h *Embedded) encodeResponse(resp any) (json.RawMessage, error) {
 	out, err := json.Marshal(resp)
 	if err != nil {
 		return nil, h.mapError(err)
+	}
+	if len(out) > hostapi.MaxPageBytes {
+		return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "the encoded response exceeds the Host API limit")
 	}
 	return out, nil
 }
@@ -229,40 +305,172 @@ func decode(raw json.RawMessage, v any) error {
 	if len(raw) > hostapi.MaxRequestBytes {
 		return hostapi.NewError(hostapi.CodePayloadTooLarge, fmt.Sprintf("the request is %d bytes; the limit is %d", len(raw), hostapi.MaxRequestBytes))
 	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		raw = json.RawMessage(`{}`)
+	bad := func() error {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "the request does not match its JSON schema")
+	}
+	if !utf8.Valid(raw) {
+		return bad()
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return hostapi.NewError(hostapi.CodeInvalidArgument, "the request is not a valid "+requestName(v)+": "+decodeProblem(err))
+	dec.UseNumber()
+	if !checkJSON(dec, reflect.TypeOf(v).Elem()) {
+		return bad()
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return hostapi.NewError(hostapi.CodeInvalidArgument, "the request has data after its JSON object")
+		return bad()
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return bad()
 	}
 	return nil
 }
 
-func requestName(v any) string {
-	return fmt.Sprintf("%T", v)[len("*hostapi."):]
+// checkJSON checks names as decoded Unicode strings, not Go's case-folded struct aliases.
+// Recursion follows the bounded DTO shape, not arbitrary nesting supplied by the body.
+func checkJSON(d *json.Decoder, typ reflect.Type) bool {
+	token, err := d.Token()
+	return err == nil && checkJSONValue(d, token, typ)
 }
 
-// decodeProblem describes a decoding failure without echoing request content.
-func decodeProblem(err error) string {
-	var syntax *json.SyntaxError
-	var typeErr *json.UnmarshalTypeError
-	switch {
-	case errors.As(err, &syntax):
-		return fmt.Sprintf("malformed JSON at offset %d", syntax.Offset)
-	case errors.As(err, &typeErr):
-		return fmt.Sprintf("field %q has the wrong type", typeErr.Field)
-	default:
-		msg := err.Error()
-		if len(msg) > 120 {
-			msg = msg[:120]
-		}
-		return msg
+func checkJSONValue(d *json.Decoder, token json.Token, typ reflect.Type) bool {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
 	}
+	switch typ.Kind() {
+	case reflect.Struct:
+		if token != json.Delim('{') {
+			return false
+		}
+		fields, required := requestFields(typ)
+		seen := make(map[string]struct{}, len(fields))
+		for d.More() {
+			key, err := d.Token()
+			name, ok := key.(string)
+			field, exists := fields[name]
+			if err != nil || !ok || !exists {
+				return false
+			}
+			if _, duplicate := seen[name]; duplicate || !checkJSON(d, field.typ) {
+				return false
+			}
+			seen[name] = struct{}{}
+			if field.required {
+				required--
+			}
+		}
+		end, err := d.Token()
+		return err == nil && end == json.Delim('}') && required == 0
+	case reflect.Slice:
+		if token != json.Delim('[') {
+			return false
+		}
+		for d.More() {
+			if !checkJSON(d, typ.Elem()) {
+				return false
+			}
+		}
+		end, err := d.Token()
+		return err == nil && end == json.Delim(']')
+	case reflect.String:
+		_, ok := token.(string)
+		return ok
+	case reflect.Bool:
+		_, ok := token.(bool)
+		return ok
+	case reflect.Int, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+		_, ok := token.(json.Number)
+		return ok // json.Unmarshal applies the concrete integer/float range and form.
+	default:
+		return false
+	}
+}
+
+type requestField struct {
+	typ      reflect.Type
+	required bool
+}
+
+func requestFields(typ reflect.Type) (map[string]requestField, int) {
+	fields := make(map[string]requestField, typ.NumField())
+	var required int
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" || name == "" {
+			continue
+		}
+		need := !strings.Contains(opts, "omitempty")
+		if need {
+			required++
+		}
+		fields[name] = requestField{typ: f.Type, required: need}
+	}
+	return fields, required
+}
+
+// captureGrant and holdGrantGeneration bracket preparation and delivery without holding
+// an authorization lock while reading from the store or waiting for the next stream item.
+func (h *Embedded) captureGrant(capability string) (uint64, error) {
+	h.grantsMu.RLock()
+	defer h.grantsMu.RUnlock()
+	if h.closed.Load() {
+		return 0, hostapi.NewError(hostapi.CodeServerDraining, "")
+	}
+	if !h.grantedLocked(capability) {
+		return 0, hostapi.NewError(hostapi.CodePermissionDenied, "")
+	}
+	return h.grantGeneration, nil
+}
+
+func (h *Embedded) grantedLocked(capability string) bool {
+	return capability == hostapi.CapHandshake || h.grants == nil || h.grants[capability]
+}
+
+func (h *Embedded) holdGrantGeneration(ctx context.Context, capability string, generation uint64) (func(), error) {
+	h.grantsMu.RLock()
+	unlock := h.grantsMu.RUnlock
+	if h.closed.Load() {
+		unlock()
+		return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
+	}
+	if !h.grantedLocked(capability) || (generation != 0 && generation != h.grantGeneration) {
+		unlock()
+		return nil, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
+	}
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+type callGrantKey struct{}
+
+// A mutation guard captures the authorization observed before preparation. Its bounded callback
+// is the side-effect or commit, not provider construction, command execution, or SQL preparation.
+func (h *Embedded) mutationGuard(ctx context.Context, capability string, scope hostapi.Scope, session bool, required ...string) (func(context.Context, func() error) error, error) {
+	if err := h.scope(scope, session); err != nil {
+		return nil, err
+	}
+	generation, _ := ctx.Value(callGrantKey{}).(uint64)
+	unlock, err := h.holdGrantGeneration(ctx, capability, generation)
+	if err != nil {
+		return nil, err
+	}
+	unlock()
+	return func(ctx context.Context, effect func() error) error {
+		unlock, err := h.holdGrantGeneration(ctx, capability, generation)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		for _, name := range required {
+			if !h.grantedLocked(name) {
+				return hostapi.NewError(hostapi.CodePermissionDenied, "a required capability was revoked")
+			}
+		}
+		return effect()
+	}, ctx.Err()
 }
 
 // scope checks that s names this server's workspace and, when session is true, a session. Another

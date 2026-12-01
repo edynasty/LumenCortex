@@ -33,6 +33,11 @@ func Dial(ctx context.Context, t hostapi.Transport, clientName, clientVersion st
 	if err != nil || major != hostapi.APIMajor {
 		return nil, hostapi.NewError(hostapi.CodeVersionIncompatible, fmt.Sprintf("server speaks Host API %q, client %s", c.handshake.HostAPI, hostapi.APIVersion))
 	}
+	for _, capability := range required {
+		if err := c.require(capability); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
@@ -58,6 +63,24 @@ func (c *Client) Capability(name string) hostapi.CapabilityStatus {
 		}
 	}
 	return hostapi.CapabilityStatus{Name: name, Reason: "not reported by the server"}
+}
+
+func (c *Client) require(name string) error {
+	status := c.Capability(name)
+	if !status.Supported || !status.Available {
+		return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not available")
+	}
+	if !status.Permitted {
+		return hostapi.NewError(hostapi.CodePermissionDenied, "a required capability is not granted")
+	}
+	return nil
+}
+
+func (c *Client) requireCapability(name string) error {
+	if _, minor, err := hostapi.ParseVersion(c.handshake.HostAPI); err != nil || minor < 1 {
+		return hostapi.NewError(hostapi.CodeNotSupported, "this method requires Host API 1.1")
+	}
+	return c.require(name)
 }
 
 // call encodes req, sends it and decodes the response. Responses decode leniently: a newer server may
@@ -134,6 +157,11 @@ func (c *Client) DeleteSession(ctx context.Context, req hostapi.DeleteSessionReq
 func (c *Client) StartExecution(ctx context.Context, req hostapi.StartExecutionRequest) (hostapi.CommandReceipt, error) {
 	if req.CommandNamespace == "" {
 		req.CommandNamespace = c.handshake.CommandNamespace
+	}
+	for _, capability := range req.RequiredCapabilities {
+		if err := c.require(capability); err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
 	}
 	return callAs[hostapi.CommandReceipt](ctx, c, hostapi.MethodStartExecution, req)
 }

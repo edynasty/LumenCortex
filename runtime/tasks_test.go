@@ -418,6 +418,31 @@ func TestProposedTaskRunsConfinedAndDeliversItsResultOnce(t *testing.T) {
 		got.Handoff.Branch != started.Runtime.Branch || got.Handoff.Base != head || got.Handoff.DirtyCount != 1 {
 		t.Fatalf("task_result = %+v", got)
 	}
+	projection, err := engine.HostMessagePage(ctx, parent, HostMessageQuery{Before: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker *HostTaskResultMarker
+	for _, m := range projection.Messages {
+		if m.Kind != HostMessageTaskResult {
+			continue
+		}
+		if marker != nil || m.Origin != protocol.OriginRuntimeNotice || m.Text != "" || m.TaskResult == nil {
+			t.Fatalf("unexpected public result row: %+v", m)
+		}
+		marker = m.TaskResult
+	}
+	if marker == nil || marker.NotificationID == "" || marker.SessionID != child || marker.TaskID != tasks[0].ID {
+		t.Fatalf("public result identity = %+v", marker)
+	}
+	result, err := engine.HostTaskResultProjection(ctx, parent, marker.NotificationID)
+	if err != nil || result.Final != got.Final || !result.Acknowledged || result.Disposition != "" {
+		t.Fatalf("public result = %+v, %v", result, err)
+	}
+	view, err := engine.HostTaskView(ctx, parent, HostTaskViewQuery{NotificationLimit: 1})
+	if err != nil || len(view.Notifications) != 1 || view.Notifications[0].NotificationID != marker.NotificationID || !view.Notifications[0].Acknowledged || view.Notifications[0].Disposition != "" {
+		t.Fatalf("public result read changed notification state: %+v, %v", view.Notifications, err)
+	}
 	if len(fake.seenTaskResult) == 0 {
 		t.Fatal("the parent model never read the task_result row")
 	}

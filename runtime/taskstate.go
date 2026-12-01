@@ -452,5 +452,5 @@ func agentTaskStateChange(change *agent.TaskStateChange) (*session.TaskStateWrit
 	return &session.TaskStateWrite{Base: change.Next.Version, Reason: change.Reason, JSON: raw, InboxThrough: change.InboxThrough, Edges: change.Edges}, nil
 }
 
-// errNoWorkflow: the session has no workflow to approve a gate of.
-var errNoWorkflow = errors.New("session has no active workflow")
+// ErrNoWorkflow: the session has no workflow to approve a gate of, or read a summary of.
+var ErrNoWorkflow = errors.New("session has no active workflow")

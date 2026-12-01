@@ -1,0 +1,30 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "commandNamespace": "string-1",
+  "commandId": "string-1",
+  "input": "string-1",
+  "agentId": "string-1",
+  "modelRef": "string-1",
+  "effort": "string-1",
+  "mode": "string-1",
+  "policy": "read-only",
+  "delegation": "string-1",
+  "limits": {
+    "maxSteps": 5,
+    "maxTokens": 5,
+    "maxToolCallsPerStep": 5,
+    "maxToolCalls": 5,
+    "maxModelRequests": 5,
+    "tokenBudget": 5,
+    "costLimit": 5
+  },
+  "deniedToolIds": [
+    "string-2"
+  ],
+  "requiredCapabilities": [
+    "string-2"
+  ]
+}

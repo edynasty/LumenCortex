@@ -70,12 +70,47 @@ type CheckApprovalState struct {
 	SetDigest   string              `json:"setDigest"`
 	Approved    bool                `json:"approved"`
 	Epoch       int64               `json:"epoch,omitempty"`
-	Checks      []CheckApprovalItem `json:"checks"`
-	Removed     []ApprovalRecord    `json:"removed,omitempty"`
-	Previous    *ApprovalRecord     `json:"previous,omitempty"`
-	LastWrite   *DefinitionWrite    `json:"lastWrite,omitempty"`
-	Bindings    []ApprovalRecord    `json:"bindings"`
-	Warnings    []config.Warning    `json:"warnings,omitempty"`
+	// ApprovalRevision is the epoch of the newest check set approval, active or revoked (0: none). It
+	// is the generation a host names in ApproveChecksCurrent; Previous is that record.
+	ApprovalRevision int64               `json:"approvalRevision,omitempty"`
+	Checks           []CheckApprovalItem `json:"checks"`
+	Removed          []ApprovalRecord    `json:"removed,omitempty"`
+	Previous         *ApprovalRecord     `json:"previous,omitempty"`
+	LastWrite        *DefinitionWrite    `json:"lastWrite,omitempty"`
+	Bindings         []ApprovalRecord    `json:"bindings"`
+	Warnings         []config.Warning    `json:"warnings,omitempty"`
+}
+
+// ErrApprovalConflict reports an approval whose observed approval generation changed before it
+// committed: another approval or revocation won the same precondition and nothing was written.
+var ErrApprovalConflict = session.ErrApprovalConflict
+
+// ErrAcceptanceStale reports a session acceptance prepared for a check that, or a workspace state that,
+// is no longer the one the host showed the person.
+var ErrAcceptanceStale = evaluator.ErrFingerprintChanged
+
+// CheckSetGeneration is the approval generation of a project: the newest check set approval row, active
+// or revoked. Epoch 0 with an empty State means the project never approved a set. A host names it in
+// ApproveChecksCurrent so two approvals of one generation have exactly one winner.
+type CheckSetGeneration struct {
+	Epoch int64  `json:"epoch"`
+	State string `json:"state"`
+}
+
+func generationOf(set *session.ApprovalRecord) CheckSetGeneration {
+	if set == nil {
+		return CheckSetGeneration{}
+	}
+	return CheckSetGeneration{Epoch: set.Epoch, State: set.State}
+}
+
+// validState reports a generation state a host may name: none, active or revoked.
+func (g CheckSetGeneration) valid() bool {
+	switch g.State {
+	case "", session.ApprovalActive, session.ApprovalRevoked:
+		return true
+	}
+	return false
 }
 
 // ApproveChecksRequest approves the current check set. SetDigest is the digest the user was shown
@@ -86,6 +121,100 @@ type ApproveChecksRequest struct {
 	ApprovedBy  string `json:"approvedBy"`
 	Actor       string `json:"actor"`
 	DecisionRef string `json:"decisionRef,omitempty"`
+}
+
+// ApproveChecksCurrentRequest is a host's approval of the current effective check set, bound to the
+// approval generation it was shown: the set digest, the newest check set approval epoch and its state.
+// A generation that changed since the host read it is refused before anything is written, and only one
+// of two approvals naming the same generation commits.
+type ApproveChecksCurrentRequest struct {
+	SetDigest     string
+	ExpectedEpoch int64
+	ExpectedState string
+	ApprovedBy    string
+	Actor         string
+	DecisionRef   string
+}
+
+// CheckSetApproval is a prepared approval of the current check set: the definitions, digest and
+// generation were read and verified. Commit is the bounded write: one store transaction that compares
+// the generation and writes the new epoch, so it is the only part a host must hold its grant lock
+// across.
+type CheckSetApproval struct {
+	engine     *Engine
+	approval   session.CheckSetApproval
+	expected   CheckSetGeneration
+	setDigest  string
+	actor      string
+	approvedBy string
+}
+
+// checkSetApproval builds the approval of the effective set as one transaction will store it.
+func checkSetApproval(projectID string, specs []evaluator.Spec, setDigest, approvedBy, actor, decisionRef string) session.CheckSetApproval {
+	approval := session.CheckSetApproval{ProjectID: projectID, SetDigest: setDigest, ApprovedBy: approvedBy,
+		Actor: strings.TrimSpace(actor), DecisionRef: strings.TrimSpace(decisionRef)}
+	for _, s := range specs {
+		approval.Specs = append(approval.Specs, session.ApprovedSpec{CheckID: s.ID, SpecDigest: evaluator.SpecDigest(s)})
+	}
+	return approval
+}
+
+// PrepareCheckSetApproval reads the current effective check set and the project's approval generation,
+// refuses a request that does not name either, and returns the prepared approval. It writes nothing:
+// Commit is the commit.
+func (e *Engine) PrepareCheckSetApproval(ctx context.Context, req ApproveChecksCurrentRequest) (*CheckSetApproval, error) {
+	specs, a, _, err := e.approvedChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.SetDigest) != a.setDigest {
+		return nil, fmt.Errorf("%w: the check set is %s now, not %s", ErrApprovalStale, a.setDigest, strings.TrimSpace(req.SetDigest))
+	}
+	if strings.TrimSpace(req.Actor) == "" {
+		return nil, fmt.Errorf("%w: an approval needs an actor", ErrApprovalInvalid)
+	}
+	expected := CheckSetGeneration{Epoch: req.ExpectedEpoch, State: req.ExpectedState}
+	if !expected.valid() {
+		return nil, fmt.Errorf("%w: approval state %q (want \"\", %s or %s)", ErrApprovalInvalid, expected.State, session.ApprovalActive, session.ApprovalRevoked)
+	}
+	if current := generationOf(a.set); current != expected {
+		return nil, fmt.Errorf("%w: the check set approval is epoch %d/%s now, not %d/%s",
+			ErrApprovalStale, current.Epoch, current.State, expected.Epoch, expected.State)
+	}
+	return &CheckSetApproval{engine: e, approval: checkSetApproval(e.projectID(), specs, a.setDigest, req.ApprovedBy, req.Actor, req.DecisionRef),
+		expected: expected, setDigest: a.setDigest, actor: strings.TrimSpace(req.Actor), approvedBy: req.ApprovedBy}, nil
+}
+
+// PrepareLegacyCheckSetApproval is the v1.0 approval's prepare: the request names no generation, so this
+// names the one it reads. A revocation or another approval that lands before Commit refuses there
+// instead of being silently replaced.
+func (e *Engine) PrepareLegacyCheckSetApproval(ctx context.Context, req ApproveChecksRequest) (*CheckSetApproval, error) {
+	specs, a, _, err := e.approvedChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.SetDigest) != a.setDigest {
+		return nil, fmt.Errorf("%w: the check set is %s now, not %s", ErrApprovalStale, a.setDigest, strings.TrimSpace(req.SetDigest))
+	}
+	if strings.TrimSpace(req.Actor) == "" {
+		return nil, fmt.Errorf("%w: an approval needs an actor", ErrApprovalInvalid)
+	}
+	return &CheckSetApproval{engine: e, approval: checkSetApproval(e.projectID(), specs, a.setDigest, req.ApprovedBy, req.Actor, req.DecisionRef),
+		expected: generationOf(a.set), setDigest: a.setDigest, actor: strings.TrimSpace(req.Actor), approvedBy: req.ApprovedBy}, nil
+}
+
+// Commit writes the approval under a new epoch, but only while the project's newest check set approval
+// is still the generation this approval was prepared against. It returns the new epoch.
+func (c *CheckSetApproval) Commit(ctx context.Context) (int64, error) {
+	epoch, err := c.engine.store.ApproveCheckSetCAS(ctx, c.approval, c.expected.Epoch, c.expected.State)
+	if errors.Is(err, session.ErrApprovalConflict) {
+		return 0, fmt.Errorf("%w: %w", ErrApprovalStale, err)
+	}
+	if err != nil {
+		return 0, err
+	}
+	c.engine.events.publish("checks.approved", "", map[string]any{"epoch": epoch, "setDigest": c.setDigest, "approvedBy": c.approvedBy, "actor": c.actor})
+	return epoch, nil
 }
 
 // ApproveBindingRequest approves a ConstraintBinding: the constraint (ref and digest) the configured
@@ -178,7 +307,8 @@ func (e *Engine) CheckApprovalState(ctx context.Context) (CheckApprovalState, er
 		return CheckApprovalState{}, err
 	}
 	st := CheckApprovalState{ProjectID: e.projectID(), ConfigScope: e.workspace, SetDigest: a.setDigest,
-		Approved: a.epoch > 0, Epoch: a.epoch, Checks: make([]CheckApprovalItem, 0, len(specs)), Previous: a.set, Warnings: warnings}
+		Approved: a.epoch > 0, Epoch: a.epoch, ApprovalRevision: generationOf(a.set).Epoch,
+		Checks: make([]CheckApprovalItem, 0, len(specs)), Previous: a.set, Warnings: warnings}
 	approved := make(map[string]session.ApprovalRecord, len(a.specs))
 	for _, r := range a.specs {
 		approved[r.CheckID] = r
@@ -216,23 +346,13 @@ func (e *Engine) CheckApprovalState(ctx context.Context) (CheckApprovalState, er
 // the set, every definition in it, and nothing else. A previous approval is revoked by it. Results
 // decided under an older epoch satisfy nothing afterwards; the checks run again.
 func (e *Engine) ApproveChecks(ctx context.Context, req ApproveChecksRequest) (CheckApprovalState, error) {
-	specs, a, _, err := e.approvedChecks(ctx)
+	prepared, err := e.PrepareLegacyCheckSetApproval(ctx, req)
 	if err != nil {
 		return CheckApprovalState{}, err
 	}
-	if strings.TrimSpace(req.SetDigest) != a.setDigest {
-		return CheckApprovalState{}, fmt.Errorf("%w: the check set is %s now, not %s", ErrApprovalStale, a.setDigest, strings.TrimSpace(req.SetDigest))
-	}
-	approval := session.CheckSetApproval{ProjectID: e.projectID(), SetDigest: a.setDigest, ApprovedBy: req.ApprovedBy,
-		Actor: strings.TrimSpace(req.Actor), DecisionRef: strings.TrimSpace(req.DecisionRef)}
-	for _, s := range specs {
-		approval.Specs = append(approval.Specs, session.ApprovedSpec{CheckID: s.ID, SpecDigest: evaluator.SpecDigest(s)})
-	}
-	epoch, err := e.store.ApproveCheckSet(ctx, approval)
-	if err != nil {
+	if _, err := prepared.Commit(ctx); err != nil {
 		return CheckApprovalState{}, err
 	}
-	e.events.publish("checks.approved", "", map[string]any{"epoch": epoch, "setDigest": a.setDigest, "approvedBy": req.ApprovedBy, "actor": approval.Actor})
 	return e.CheckApprovalState(ctx)
 }
 
@@ -287,6 +407,23 @@ func (e *Engine) ApproveConstraintBinding(ctx context.Context, req ApproveBindin
 		}
 	}
 	return ApprovalRecord{}, fmt.Errorf("binding %s was not stored", b.BindingDigest)
+}
+
+// RevokeChecksGeneration revokes the project's active check set approval only while its newest check
+// set approval is still the generation the host read: epoch and state. A revocation that lost the
+// generation writes nothing and returns ErrApprovalStale.
+func (e *Engine) RevokeChecksGeneration(ctx context.Context, expected CheckSetGeneration) (int64, error) {
+	n, err := e.store.RevokeCheckApprovalsCAS(ctx, e.projectID(), expected.Epoch, expected.State)
+	if errors.Is(err, session.ErrApprovalConflict) {
+		return 0, fmt.Errorf("%w: %w", ErrApprovalStale, err)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		e.events.publish("checks.revoked", "", map[string]any{"kind": RevokeChecks, "rows": n})
+	}
+	return n, nil
 }
 
 // RevokeApproval revokes the check set approval or one binding and returns the rows revoked. Nothing

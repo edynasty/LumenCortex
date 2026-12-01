@@ -1,0 +1,30 @@
+{
+  "event": {
+    "cursor": "string-2",
+    "id": "string-2",
+    "type": "string-2",
+    "schemaVersion": 3,
+    "reliability": "string-2",
+    "sessionId": "string-2",
+    "runId": "string-2",
+    "workerId": "string-2",
+    "taskId": "string-2",
+    "phase": "string-2",
+    "at": "2026-12-01T00:00:00Z",
+    "data": {
+      "k": 1
+    },
+    "dataBytes": 3,
+    "dataOmitted": true
+  },
+  "contentStatus": "string-1",
+  "arguments": {
+    "k": 1
+  },
+  "result": {
+    "k": 1
+  },
+  "argumentsBytes": 2,
+  "resultBytes": 2,
+  "contentOmitted": true
+}

@@ -1,0 +1,17 @@
+{
+  "notificationId": "string-1",
+  "source": "string-1",
+  "sourceId": "string-1",
+  "taskId": "string-1",
+  "sessionId": "string-1",
+  "status": "string-1",
+  "terminalClass": "string-1",
+  "generation": 2,
+  "seq": 2,
+  "final": "string-1",
+  "finalBytes": 2,
+  "finalOmitted": true,
+  "withdrawn": true,
+  "acknowledged": true,
+  "disposition": "string-1"
+}

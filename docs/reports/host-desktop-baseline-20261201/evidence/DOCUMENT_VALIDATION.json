@@ -1,0 +1,59 @@
+{
+  "status": "PASS_DOCUMENT_CONSISTENCY",
+  "scope": "documentation and expected compatibility failure diagnostics, not product or implementation acceptance",
+  "binding_rows": 191,
+  "production_used": 177,
+  "events": 5,
+  "mapped_candidate_rows": 8,
+  "decision_nodes": 32,
+  "inherited_decisions": 24,
+  "supplemental_recommendations": 8,
+  "acyclic": true,
+  "phase_nodes": 7,
+  "source_hashes_verified": 67,
+  "local_links_verified": 20,
+  "migration_ids": 15,
+  "compatibility_gates": 24,
+  "invariant_fixtures": 9,
+  "embedded_only_fixtures": 2,
+  "historical_failures_reproduced": 4,
+  "original_assertions_changed": false,
+  "observed_repositories": {
+    "host_candidate": {
+      "head": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+      "status": ""
+    },
+    "desktop_baseline": {
+      "head": "5721539c755472fe6af64b59bb743c345a40cc4e",
+      "status": ""
+    },
+    "core_main": {
+      "head": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+      "status": "M AGENTS.md"
+    }
+  },
+  "tracked_changes": [
+    "docs/reports/README.md",
+    "docs/reports/README.zh-CN.md"
+  ],
+  "new_production_changes": false,
+  "commit_push_release": false,
+  "inherited_p1_evidence_manifest": "PASS_76_OF_76",
+  "inherited_design_evidence_import": {
+    "status": "RECOVERED_EXACT_ORIGINAL_LOG_COPY",
+    "classification": "DOCUMENTARY_PACKAGING_OMISSION",
+    "p1_candidate": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "original_manifest_local_checks": "37/37",
+    "p1_local_design_manifest_checks": "37/37",
+    "clean_candidate_checkout_design_manifest_checks": "36/37",
+    "missing_git_path": "docs/reports/host-platform-20261201/evidence/ipc-feasibility/macos-stdout.log",
+    "cause": "untracked original log excluded by .gitignore:5:*.log",
+    "original_source": "wt/core-host-platform-design/docs/reports/host-platform-20261201/evidence/ipc-feasibility/macos-stdout.log",
+    "recovery_copy": "evidence/original-ipc-feasibility-macos-stdout.txt",
+    "sha256": "5fdb770b4de05016d421439061955e591ac50be8bbe286e39fc876295a924be7",
+    "production_change": false,
+    "candidate_modified": false,
+    "rerun": false,
+    "followup": "In the next authorized documentation commit restore the exact original bytes at the original path and explicitly stage that path; do not modify the old manifest or manufacture a new experimental result. Explicitly stage this supplement's diagnostic log if ignored."
+  }
+}

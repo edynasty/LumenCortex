@@ -92,32 +92,45 @@ type Method struct {
 	Since      string     `json:"since"`
 }
 
-var catalog = []Method{
-	{MethodHandshake, KindQuery, CapHandshake, "HandshakeRequest", "HandshakeResponse", true, "1.0"},
-	{MethodDescribeWorkspace, KindQuery, CapWorkspace, "DescribeWorkspaceRequest", "WorkspaceView", true, "1.0"},
-	{MethodCreateSession, KindCommand, CapSessionsWrite, "CreateSessionRequest", "SessionView", false, "1.0"},
-	{MethodListSessions, KindQuery, CapSessionsRead, "ListSessionsRequest", "SessionPage", true, "1.0"},
-	{MethodGetSession, KindQuery, CapSessionsRead, "GetSessionRequest", "SessionView", true, "1.0"},
-	{MethodSessionMessages, KindQuery, CapSessionsRead, "MessagesRequest", "MessagePage", true, "1.0"},
-	{MethodUpdateSessionUI, KindCommand, CapSessionsWrite, "UpdateSessionUIRequest", "SessionView", true, "1.0"},
-	{MethodDeleteSession, KindCommand, CapSessionsDelete, "DeleteSessionRequest", "DeleteSessionResult", false, "1.0"},
-	{MethodStartExecution, KindCommand, CapExecutionStart, "StartExecutionRequest", "CommandReceipt", true, "1.0"},
-	{MethodCancelExecution, KindCommand, CapExecutionCancel, "CancelExecutionRequest", "CancelExecutionResult", true, "1.0"},
-	{MethodGetExecution, KindQuery, CapExecutionRead, "GetExecutionRequest", "RunView", true, "1.0"},
-	{MethodCommandReceipt, KindQuery, CapExecutionRead, "ReceiptRequest", "CommandReceipt", true, "1.0"},
-	{MethodListJobs, KindQuery, CapJobsRead, "ListJobsRequest", "JobPage", true, "1.0"},
-	{MethodGetJob, KindQuery, CapJobsRead, "JobRequest", "JobView", true, "1.0"},
-	{MethodJobOutput, KindQuery, CapJobsRead, "JobRequest", "JobOutputView", true, "1.0"},
-	{MethodCancelJob, KindCommand, CapJobsCancel, "JobRequest", "JobView", true, "1.0"},
-	{MethodTaskState, KindQuery, CapTaskStateRead, "TaskStateRequest", "TaskStateView", true, "1.0"},
-	{MethodQueryEvents, KindQuery, CapEventsQuery, "QueryEventsRequest", "EventPage", true, "1.0"},
-	{MethodSubscribeEvents, KindStream, CapEventsSubscribe, "SubscribeEventsRequest", "StreamItem", true, "1.0"},
-	{MethodToolCapabilities, KindQuery, CapToolCapabilities, "ToolCapabilitiesRequest", "ToolCapabilityList", true, "1.0"},
-	{MethodReadFile, KindQuery, CapFilesRead, "ReadFileRequest", "FileView", true, "1.0"},
-	{MethodCheckApproval, KindQuery, CapChecksRead, "CheckApprovalRequest", "CheckApprovalView", true, "1.0"},
-	{MethodApproveChecks, KindCommand, CapChecksApprove, "ApproveChecksRequest", "CheckApprovalView", false, "1.0"},
-	{MethodPlugins, KindQuery, CapPluginsCatalog, "PluginsRequest", "PluginCatalogView", true, "1.0"},
-	{MethodSubagentTree, KindQuery, CapSubagentsRead, "SubagentTreeRequest", "SubagentTree", true, "1.0"},
+var catalog = buildCatalog()
+
+func buildCatalog() []Method {
+	methods := []Method{
+		{MethodHandshake, KindQuery, CapHandshake, "HandshakeRequest", "HandshakeResponse", true, "1.0"},
+		{MethodDescribeWorkspace, KindQuery, CapWorkspace, "DescribeWorkspaceRequest", "WorkspaceView", true, "1.0"},
+		{MethodCreateSession, KindCommand, CapSessionsWrite, "CreateSessionRequest", "SessionView", false, "1.0"},
+		{MethodListSessions, KindQuery, CapSessionsRead, "ListSessionsRequest", "SessionPage", true, "1.0"},
+		{MethodGetSession, KindQuery, CapSessionsRead, "GetSessionRequest", "SessionView", true, "1.0"},
+		{MethodSessionMessages, KindQuery, CapSessionsRead, "MessagesRequest", "MessagePage", true, "1.0"},
+		{MethodUpdateSessionUI, KindCommand, CapSessionsWrite, "UpdateSessionUIRequest", "SessionView", true, "1.0"},
+		{MethodDeleteSession, KindCommand, CapSessionsDelete, "DeleteSessionRequest", "DeleteSessionResult", false, "1.0"},
+		{MethodStartExecution, KindCommand, CapExecutionStart, "StartExecutionRequest", "CommandReceipt", true, "1.0"},
+		{MethodCancelExecution, KindCommand, CapExecutionCancel, "CancelExecutionRequest", "CancelExecutionResult", true, "1.0"},
+		{MethodGetExecution, KindQuery, CapExecutionRead, "GetExecutionRequest", "RunView", true, "1.0"},
+		{MethodCommandReceipt, KindQuery, CapExecutionRead, "ReceiptRequest", "CommandReceipt", true, "1.0"},
+		{MethodListJobs, KindQuery, CapJobsRead, "ListJobsRequest", "JobPage", true, "1.0"},
+		{MethodGetJob, KindQuery, CapJobsRead, "JobRequest", "JobView", true, "1.0"},
+		{MethodJobOutput, KindQuery, CapJobsRead, "JobRequest", "JobOutputView", true, "1.0"},
+		{MethodCancelJob, KindCommand, CapJobsCancel, "JobRequest", "JobView", true, "1.0"},
+		{MethodTaskState, KindQuery, CapTaskStateRead, "TaskStateRequest", "TaskStateView", true, "1.0"},
+		{MethodQueryEvents, KindQuery, CapEventsQuery, "QueryEventsRequest", "EventPage", true, "1.0"},
+		{MethodSubscribeEvents, KindStream, CapEventsSubscribe, "SubscribeEventsRequest", "StreamItem", true, "1.0"},
+		{MethodToolCapabilities, KindQuery, CapToolCapabilities, "ToolCapabilitiesRequest", "ToolCapabilityList", true, "1.0"},
+		{MethodReadFile, KindQuery, CapFilesRead, "ReadFileRequest", "FileView", true, "1.0"},
+		{MethodCheckApproval, KindQuery, CapChecksRead, "CheckApprovalRequest", "CheckApprovalView", true, "1.0"},
+		{MethodApproveChecks, KindCommand, CapChecksApprove, "ApproveChecksRequest", "CheckApprovalView", false, "1.0"},
+		{MethodPlugins, KindQuery, CapPluginsCatalog, "PluginsRequest", "PluginCatalogView", true, "1.0"},
+		{MethodSubagentTree, KindQuery, CapSubagentsRead, "SubagentTreeRequest", "SubagentTree", true, "1.0"},
+		{MethodStopRun, KindCommand, CapStopRun, "StopRunRequest", "CancelExecutionResult", false, "1.1"},
+		{MethodPreviewStopSubtree, KindQuery, CapStopSubtree, "PreviewStopSubtreeRequest", "StopSubtreeResult", true, "1.1"},
+		{MethodStopSubtree, KindCommand, CapStopSubtree, "StopSubtreeRequest", "StopSubtreeResult", false, "1.1"},
+		{MethodStartIntent, KindCommand, CapExecutionIntent, "StartIntentRequest", "CommandReceipt", true, "1.1"},
+		{MethodActiveRuns, KindQuery, CapActiveRuns, "ActiveRunsRequest", "ActiveRunsView", true, "1.1"},
+	}
+	methods = append(methods, v11EventCatalog...)
+	methods = append(methods, V11ApprovalCatalog()...)
+	methods = append(methods, V11ProjectionCatalog()...)
+	return append(methods, V11ToolPolicyCatalog()...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.

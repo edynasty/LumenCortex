@@ -367,29 +367,102 @@ func (e *Evaluator) Environment(ctx context.Context) (Env, error) {
 	return snap.env, err
 }
 
+// ErrFingerprintChanged reports an acceptance prepared for a workspace state that is no longer the
+// current one: the person confirmed content that has since changed.
+var ErrFingerprintChanged = errors.New("the workspace fingerprint changed since the acceptance was prepared")
+
 // Accept records a person's acceptance of spec at the current fingerprint under its approval: a passed
 // result with provenance human:<actor>, an episode of its own closed at the fingerprint the person saw.
 // It is a row, not a flag, and holds until the fingerprint or the approval changes. Outside git it
 // fails with ErrNoFingerprint; an unapproved spec, or one whose input differs in this workspace, fails
 // with ErrSpecUnapproved (ADR-0017: accepting a result is not approving the definition that produced it).
 func (e *Evaluator) Accept(ctx context.Context, spec Spec, actor string) (Result, error) {
+	return e.acceptAt(ctx, spec, actor, "")
+}
+
+// AcceptAt is Accept bound to the fingerprint a person was shown (the acceptance target a session view
+// reported). The result is written only while the workspace's fingerprint for spec is still that one,
+// and the row carries it; a different fingerprint is ErrFingerprintChanged and nothing is written, so an
+// acceptance never covers content the person did not see.
+func (e *Evaluator) AcceptAt(ctx context.Context, spec Spec, actor, expectedFingerprint string) (Result, error) {
+	if expectedFingerprint == "" {
+		return Result{}, ErrNoFingerprint
+	}
+	return e.acceptAt(ctx, spec, actor, expectedFingerprint)
+}
+
+// Refusal codes of AcceptanceTarget, stable in the host contract.
+const (
+	AcceptanceRefusedUnapproved   = "spec_unapproved"
+	AcceptanceRefusedInputChanged = "input_changed"
+	AcceptanceRefusedNoFingerprint = "no_fingerprint"
+)
+
+// AcceptanceTarget reports what an acceptance of spec would be recorded at right now: the fingerprint,
+// and a stable refusal code when it cannot be accepted ("" when it can). It reads only; it runs nothing
+// and writes nothing.
+func (e *Evaluator) AcceptanceTarget(ctx context.Context, spec Spec) (fingerprint, refused string, err error) {
+	env, err := e.Environment(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	fingerprint, refused = e.AcceptanceTargetAt(spec, env)
+	return fingerprint, refused, nil
+}
+
+// AcceptanceTargetAt is AcceptanceTarget against an environment the caller already read, so a host view
+// over many checks takes one workspace snapshot rather than one per check.
+func (e *Evaluator) AcceptanceTargetAt(spec Spec, env Env) (fingerprint, refused string) {
+	if !Approved(spec) {
+		return "", AcceptanceRefusedUnapproved
+	}
+	if e.changedInput(spec) != "" {
+		return "", AcceptanceRefusedInputChanged
+	}
+	if current := Fingerprint(env, spec); current != "" {
+		return current, ""
+	}
+	return "", AcceptanceRefusedNoFingerprint
+}
+
+// acceptance reads the three facts an acceptance is decided by, in one workspace snapshot: the
+// fingerprint it would be recorded at ("" outside git or in a workspace too large to hash), the input
+// whose content is not the approved one ("" when they all match), and whether the definition runs under
+// a host approval.
+func (e *Evaluator) acceptance(ctx context.Context, spec Spec) (fingerprint, changedInput string, approved bool, err error) {
+	if !Approved(spec) {
+		return "", "", false, nil
+	}
+	if changedInput = e.changedInput(spec); changedInput != "" {
+		return "", changedInput, true, nil
+	}
+	env, err := e.Environment(ctx)
+	if err != nil {
+		return "", "", false, err
+	}
+	return Fingerprint(env, spec), "", true, nil
+}
+
+func (e *Evaluator) acceptAt(ctx context.Context, spec Spec, actor, expectedFingerprint string) (Result, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" || len(actor) > 128 || strings.ContainsAny(actor, " \t\r\n") {
 		return Result{}, errors.New("actor must be 1-128 bytes without whitespace")
 	}
-	if !Approved(spec) {
-		return Result{}, ErrSpecUnapproved
-	}
-	if changed := e.changedInput(spec); changed != "" {
-		return Result{}, fmt.Errorf("%w: %s, which the check runs, is not the approved content", ErrSpecUnapproved, changed)
-	}
-	env, err := e.Environment(ctx)
+	current, changed, approved, err := e.acceptance(ctx, spec)
 	if err != nil {
 		return Result{}, err
 	}
-	current := Fingerprint(env, spec)
+	if !approved {
+		return Result{}, ErrSpecUnapproved
+	}
+	if changed != "" {
+		return Result{}, fmt.Errorf("%w: %s, which the check runs, is not the approved content", ErrSpecUnapproved, changed)
+	}
 	if current == "" {
 		return Result{}, ErrNoFingerprint
+	}
+	if expectedFingerprint != "" && current != expectedFingerprint {
+		return Result{}, ErrFingerprintChanged
 	}
 	episode, err := newEpisodeID()
 	if err != nil {

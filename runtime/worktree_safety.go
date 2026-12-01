@@ -625,7 +625,19 @@ func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts Workt
 	return e.deleteSession(ctx, sessionID, opts, false, nil)
 }
 
-func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt) (DeleteSessionResult, error) {
+// DeleteHostSession authorizes once immediately before Core starts irreversible cleanup.
+// The admitted cleanup then runs without holding the Host's grant lock across Git or job waits.
+func (e *Engine) DeleteHostSession(ctx context.Context, sessionID string, opts WorktreeCleanup, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
+	return e.deleteSession(ctx, sessionID, opts, false, nil, guard)
+}
+
+func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guards ...func(context.Context, func() error) error) (DeleteSessionResult, error) {
+	authorize := func() error {
+		if len(guards) != 0 {
+			return guards[0](ctx, func() error { return nil })
+		}
+		return ctx.Err()
+	}
 	if receipt != nil && !unstartedOnly {
 		return DeleteSessionResult{}, ErrWorktreeOwnership
 	}
@@ -636,6 +648,9 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 		return DeleteSessionResult{}, err
 	}
 	if pending != nil {
+		if err := authorize(); err != nil {
+			return DeleteSessionResult{}, err
+		}
 		// The fences are committed and the worktree was settled before them: finish the cleanup.
 		if err := e.resumeDeletion(ctx, *pending); err != nil {
 			return DeleteSessionResult{}, err
@@ -673,6 +688,9 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	// The session's background jobs end before its worktree or content goes: a queued job never starts, a running
 	// one has its process group killed (ADR-0019 §3). They are cancelled before any disk change.
 	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, func() error {
+		if err := authorize(); err != nil {
+			return err
+		}
 		var stopErr error
 		if e.jobs != nil {
 			for _, id := range ids {

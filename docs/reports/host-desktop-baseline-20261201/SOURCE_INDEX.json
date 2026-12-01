@@ -1,0 +1,404 @@
+[
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "docs/desktop-2.0/host-integration/BASELINE.md",
+    "sha256": "ae7a6fff46f95a872f50e821d08fdafacf0768a273ae04155e02eb507a821c70"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "docs/desktop-2.0/host-integration/ADAPTER_MIGRATION.md",
+    "sha256": "82a40e8458ae7d68045e3040142ca7be94a0bbb1868de8b8412376b452f41007"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "docs/desktop-2.0/host-integration/wails-binding-baseline.json",
+    "sha256": "e1bef1136a036d7bea29fd686f9ccf7df0173f1b2b31e36cf9502162aea4f2c5"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "docs/desktop-2.0/host-integration/frontend-call-map.json",
+    "sha256": "ed396ef66f3798533e68e41519ae9e9b0b45ef2b15cc917f0b025cd49abc39d9"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "host_baseline_behavior_test.go",
+    "sha256": "6514d57c5d0cf246345a8744283ce9d6972539835f91b3ad5dc62470ba4c8cea"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "host_baseline_bindings_test.go",
+    "sha256": "334403c55c7847d478648f83de9226808f091c8e1d841a8577393ebe5bbe07c2"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/host_baseline_test.go",
+    "sha256": "d9257f564de91e975050b265843a96341512eefab660e5de594ea10e1c148aa9"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/lifecycle_test.go",
+    "sha256": "47255e4c91c0d07c98b8e745d5ea367845937774fbb81324560e7e3023b2ec09"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/config_test.go",
+    "sha256": "92efcbf549bfd362f25cb8ec7eaa37cd3eaa78324ec9628835f958c2eeadaaad"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/tasks_test.go",
+    "sha256": "a7b2e5dd069a112653fd6bd6ac83333701327bd2333262f420f89213185a9caf"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/worktree_cleanup_test.go",
+    "sha256": "9ce4bc1b820edf38c0d3d992d0aa75bee6cd9eb0a13056fb815d70fbca8377a6"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/runtime.go",
+    "sha256": "1f0814157d3feb23f7ab39a98f69ba07a6a0092858ad5bd752991c639c744f64"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/tool_permissions.go",
+    "sha256": "11f077ddcf3708434b7d713d98c6aedda64a1f53fa766422e01a6497ff3dec81"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/checks.go",
+    "sha256": "0d152f0ddffe0d0c498e88dcde6b3c96b818b81e2f614e5abaa8e43ff1d8e5d2"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "internal/backend/config.go",
+    "sha256": "8b3db0515386c2fd3b27a095f1d3ad30d81ebbb41bc911f6967649e804ca5905"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "app.go",
+    "sha256": "4d6efb2b39fa72ce2a9bb6b6ccd29fed40974659c4e9c7fbe941829f7095a300"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "app_hub.go",
+    "sha256": "120177f220d3ff8bd71eb54d94b441fe560bdfad94a838dd091614b29a407dfd"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "terminal.go",
+    "sha256": "89418552621554dc27445a3ca73b6eb98775baf3b69bdaacf39a9b162dd5e54e"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "quit.go",
+    "sha256": "be0e1fae70f1a145830a157895b8f9bfd33c5c4dfbba74128925d9abcce7f19a"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "frontend/src/app/useWorkspaceCommands.test.tsx",
+    "sha256": "7c28db3bb53179a6b3b675691df5ec081031c653ea56a53c9947254d2382e9a9"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "frontend/visual-tests/workspace-modes.spec.ts",
+    "sha256": "ee354c45cd98b00ed184ea55a386232f87ee86b5c281413e3ff82c670e501c5f"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "frontend/src/lib/session-phase.ts",
+    "sha256": "e2cd6a0c0b6a12ec82d9bdb348f0428f3c0993443c0b39837e302307f6d55847"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "docs/desktop-2.0/README.md",
+    "sha256": "201698f8b1acaab25262d3036e852c2c80e588cf74881471ace53717568820b9"
+  },
+  {
+    "repo": "Desktop",
+    "commit": "5721539c755472fe6af64b59bb743c345a40cc4e",
+    "file": "docs/desktop-2.0/IMPLEMENTATION_ROADMAP.md",
+    "sha256": "5905bd37a2af90f18c3fa6585a5219658a160b40fec5639607f407c8d25923a9"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostapi/methods.go",
+    "sha256": "e704f2c014031b809d34ed02cc0b3f4cdf1d42ccaa0389df36500f435c1fce2e"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostapi/types.go",
+    "sha256": "acf8dcd1136c3600fe21cc652bf65647af15e2b896e67209f867c3f66f433130"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostapi/execution.go",
+    "sha256": "9bca90a768c28e6a464e6f24b7677720a5497dde21edd1ef54638b66a9218408"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostapi/workspace.go",
+    "sha256": "4d507002f049fdef0eb06adad1a748aa2c6e959b402975a42ee1f205bf45f790"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostapi/events.go",
+    "sha256": "74095e86e8fc9013c276a1df078b95fd01a3d4193778fa07da7ed418985420fc"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostapi/schema/host-api-v1.json",
+    "sha256": "c9bacccc56aef194f22aaeda2197820c1b5f7a082376186c252f9b922a33e909"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "host/handlers.go",
+    "sha256": "cb31a4c8779c3ebf0c77dc6d598dd1fe290aae958c17092bfb21efd97383ad45"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "host/events.go",
+    "sha256": "9ec45fd8a3f67dc013ebe248d63e42c68f69e2603abca02e7a27748b345cd080"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "host/receipts.go",
+    "sha256": "d0c9dd606251b91c720d1370ec1467308282c44ec5b869e7fa608f7221912fff"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "hostclient/tracker.go",
+    "sha256": "81e74dd2059e36c52d7c243d2ee6eaabab43b15fbdcbe1cbfafaef337f71abb5"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/supervisor.go",
+    "sha256": "cbc6ab58d4c6d8241d4094306118903e0429ca220d7eb027bf83d0f9132c2d83"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/engine.go",
+    "sha256": "890b801646e49aa1ca629c69a7c6be30fad4c5e4cdd7da6a627ed47cc3e7106a"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/tasks.go",
+    "sha256": "2905c4ecf2bc0cf6c4d92daf96c1e7d57264e84e84c6bd2dfb2df682be486f3e"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/tasks_test.go",
+    "sha256": "a670fe718393a509a168916658dd09e5c8c2b8319e81b3b041f0861098f2595e"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/runlock_test.go",
+    "sha256": "fc26f5e2973c990938ed866ba319116ffd3112c8496b5b72554436aee1deff45"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/delegation_agents_test.go",
+    "sha256": "b21c2cceb0495cad207f5524d0f9b2f3e1137ff59791b8bc99a1e5b7047b7246"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/approvals.go",
+    "sha256": "e482d5cc42926d0348cec2ce5c4858156c76c2653e30788dde0b313ad903200d"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/checks.go",
+    "sha256": "4456844962ead520184b42df51bc25fef2f5c1d3c2adb1f5a6f121ce85062d5c"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/workspace_file.go",
+    "sha256": "50b48b030554f0cf80279a58f47547e5d546f65dd3af8f7713a195cf46e0c6af"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "runtime/editing.go",
+    "sha256": "3257871d65e16b7f156ca0a8a7c5a8f59bd5e22f1dbd44a79cbaa752212df867"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "internal/session/start.go",
+    "sha256": "adf61ba638e818a3672f443eda9d669b2aa475313e32057dfa5af0338ba15990"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "internal/session/context_epoch.go",
+    "sha256": "2eb19b7ab8ffb3fc00498b32e06d6d04ce132ee59e03dafcda6f12745629c22d"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "internal/session/run_posture.go",
+    "sha256": "9532d90b8b12b05e82cc451d1b1945ee5e9ac7a3e514306f2fcff3991160ccd7"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "internal/session/task_notices.go",
+    "sha256": "4d546bf1a473b950012764e0e4f802ef4aee81582d3dd602cd647a728c68d82c"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "protocol/agent.go",
+    "sha256": "63bf1eab6da42fd0672917b60204853880e03e05b87030cfefeb321157524e16"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "internal/taskstate/tasks.go",
+    "sha256": "92faea0ab9203165853415a3cc14d25226b4a52a416564266510d27c37e038ed"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "internal/workflow/types.go",
+    "sha256": "89e64f0adc7b3a8792bf6c0bfa8cd8247e332128913a773d78c3d5aa8e910809"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/lumencortex.schema.json",
+    "sha256": "a096695401fd1a3449f3f6b84dcffae13c39506f26d3e3d34596949c13e6497f"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/adr/0025-subagent-recovery-contract.md",
+    "sha256": "3ec8896a343d5f1aa06a3084263c0a879010370c0db590fddced32634729a2d1"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/adr/0026-host-platform-and-stable-host-contract.md",
+    "sha256": "c0933bba1019e4d9ec260226e97ed2c08ae0daaa2e8ec341a90fc28b80854fca"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/reports/host-contract-v1-20261201/HOST_CONTRACT_V1_FREEZE.md",
+    "sha256": "9d645a44db61ebc07496f276df61153659e860b211495c9e37ba9c70a6904d05"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/reports/host-contract-v1-20261201/DESIGN_FRONTIER.json",
+    "sha256": "5a4d08f34442161ee50d6656e869b845675599895aa25b7f7b2c31a6fe9d07db"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/reports/host-platform-20261201/CORE_DESKTOP_COMPATIBILITY.md",
+    "sha256": "f9319d8570f6c238df32417b2931051b8580dda1b0300a4cdfc45c725283ab3e"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/reports/host-platform-20261201/CORE_2_0_INTEGRATION_PLAN.md",
+    "sha256": "5994dddcda92a62e58f08f846ec43f903c3f1a16f2055f3476a5ffa02da167f3"
+  },
+  {
+    "repo": "Core",
+    "commit": "e1b169e7ae6d69a9bf35dd12bd0d85ff516b581c",
+    "file": "docs/reports/host-platform-20261201/DESIGN_DECISION_REGISTER.md",
+    "sha256": "7fde74c94a2f3e0c189717c89b11905f0e114d4947a13e041c6121781a15d015"
+  },
+  {
+    "repo": "Core",
+    "commit": "618034763c447570b7d0cf207fa6fd5b04406a8c",
+    "file": "docs/lumencortex.schema.json",
+    "sha256": "289856b69557229318803c3198b023f777e94e52e2cde7be0fecf84c1b654744"
+  },
+  {
+    "repo": "Core",
+    "commit": "618034763c447570b7d0cf207fa6fd5b04406a8c",
+    "file": "runtime/workspace_file.go",
+    "sha256": "50b48b030554f0cf80279a58f47547e5d546f65dd3af8f7713a195cf46e0c6af"
+  },
+  {
+    "repo": "Core",
+    "commit": "618034763c447570b7d0cf207fa6fd5b04406a8c",
+    "file": "internal/taskstate/tasks.go",
+    "sha256": "cf26907aaec714de05d6b3c9274ed52be027d3b5bde07bdf72671f5835e57744"
+  },
+  {
+    "repo": "Core",
+    "commit": "618034763c447570b7d0cf207fa6fd5b04406a8c",
+    "file": "internal/workflow/types.go",
+    "sha256": "eb18dee6839a9d7989e4ffefd264d7dea2713e437a43bc0f79ae2b6904745797"
+  },
+  {
+    "repo": "Core",
+    "commit": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+    "file": "docs/lumencortex.schema.json",
+    "sha256": "a096695401fd1a3449f3f6b84dcffae13c39506f26d3e3d34596949c13e6497f"
+  },
+  {
+    "repo": "Core",
+    "commit": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+    "file": "runtime/workspace_file.go",
+    "sha256": "50b48b030554f0cf80279a58f47547e5d546f65dd3af8f7713a195cf46e0c6af"
+  },
+  {
+    "repo": "Core",
+    "commit": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+    "file": "internal/taskstate/tasks.go",
+    "sha256": "92faea0ab9203165853415a3cc14d25226b4a52a416564266510d27c37e038ed"
+  },
+  {
+    "repo": "Core",
+    "commit": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
+    "file": "internal/workflow/types.go",
+    "sha256": "89e64f0adc7b3a8792bf6c0bfa8cd8247e332128913a773d78c3d5aa8e910809"
+  }
+]

@@ -227,27 +227,57 @@ func (e *Engine) runEvidence(sessionID string, checks runChecks) func(context.Co
 
 var _ agent.Checks = runChecks{}
 
+// AcceptanceTarget is the exact session check and workspace state a person's acceptance would be
+// recorded against: the definition digest the person saw, the approval epoch it runs under, and the
+// workspace fingerprint. checks.acceptResult names all three; any of them changing refuses the
+// acceptance before it writes anything.
+type AcceptanceTarget struct {
+	SpecDigest    string `json:"specDigest"`
+	ApprovalEpoch int64  `json:"approvalEpoch"`
+	Fingerprint   string `json:"fingerprint"`
+}
+
+// Acceptance refusal reasons of a session check view, stable in the contract. A check with no target
+// cannot be accepted now; the reason says why, and it is not permission.
+const (
+	AcceptanceRefusedSpecUnapproved = evaluator.AcceptanceRefusedUnapproved
+	AcceptanceRefusedInputChanged   = evaluator.AcceptanceRefusedInputChanged
+	AcceptanceRefusedNoFingerprint  = evaluator.AcceptanceRefusedNoFingerprint
+	// AcceptanceRefusedFenced: the session is fenced, so its check writes are revoked.
+	AcceptanceRefusedFenced = "session_fenced"
+)
+
 // CheckInfo is one configured check as a host shows it: its spec (with the approval epoch it runs
-// under, absent when unapproved), whether a stored result satisfies it at the current fingerprint under
-// that approval (and that result), and the newest result at any fingerprint.
+// under, absent when unapproved), the definition digest, whether a stored result satisfies it at the
+// current fingerprint under that approval (and that result), the newest result at any fingerprint, and
+// the acceptance target a person's acceptance must name (nil with Refused set when it cannot be
+// accepted now).
 type CheckInfo struct {
-	Spec      CheckSpec    `json:"spec"`
-	Satisfied bool         `json:"satisfied"`
-	Deciding  *CheckResult `json:"deciding,omitempty"`
-	Newest    *CheckResult `json:"newest,omitempty"`
+	Spec       CheckSpec    `json:"spec"`
+	SpecDigest string       `json:"specDigest"`
+	Approved   bool         `json:"approved"`
+	Satisfied  bool         `json:"satisfied"`
+	Deciding   *CheckResult `json:"deciding,omitempty"`
+	Newest     *CheckResult `json:"newest,omitempty"`
+	Acceptance *AcceptanceTarget `json:"acceptance,omitempty"`
+	Refused    string            `json:"refused,omitempty"`
 }
 
 // ChecksInfo is a session's checks against its workspace's current state. Env.Head is "" outside git:
 // no result is ever reused there, and nothing can be accepted. SetDigest and Approved are the current
-// check set and whether the host approved it as it is (ADR-0017; CheckApprovalState has the detail).
-// Warnings name checks the configuration dropped, such as an untrusted workspace's.
+// check set and whether the host approved it as it is (ADR-0017; CheckApprovalState has the detail);
+// Epoch and ApprovalRevision are the approval epoch it runs under and the newest approval epoch, the
+// generation checks.approveCurrent names. Warnings name checks the configuration dropped, such as an
+// untrusted workspace's.
 type ChecksInfo struct {
-	SessionID string           `json:"sessionId"`
-	Env       CheckEnv         `json:"env"`
-	SetDigest string           `json:"setDigest"`
-	Approved  bool             `json:"approved"`
-	Checks    []CheckInfo      `json:"checks"`
-	Warnings  []config.Warning `json:"warnings,omitempty"`
+	SessionID        string           `json:"sessionId"`
+	Env              CheckEnv         `json:"env"`
+	SetDigest        string           `json:"setDigest"`
+	Approved         bool             `json:"approved"`
+	Epoch            int64            `json:"epoch,omitempty"`
+	ApprovalRevision int64            `json:"approvalRevision,omitempty"`
+	Checks           []CheckInfo      `json:"checks"`
+	Warnings         []config.Warning `json:"warnings,omitempty"`
 }
 
 // SessionChecks reports the configured checks for the session's workspace. It reads only; it runs no
@@ -261,14 +291,32 @@ func (e *Engine) SessionChecks(ctx context.Context, sessionID string) (ChecksInf
 	if err != nil {
 		return ChecksInfo{}, err
 	}
+	fenced, err := e.store.SessionFenced(ctx, sessionID)
+	if err != nil {
+		return ChecksInfo{}, err
+	}
 	ok, deciding, env, err := ev.SatisfiedAll(ctx, specs)
 	if err != nil {
 		return ChecksInfo{}, err
 	}
 	info := ChecksInfo{SessionID: sessionID, Env: env, SetDigest: approval.setDigest, Approved: approval.epoch > 0,
+		Epoch: approval.epoch, ApprovalRevision: generationOf(approval.set).Epoch,
 		Checks: make([]CheckInfo, 0, len(specs)), Warnings: warnings}
 	for i, s := range specs {
-		c := CheckInfo{Spec: s, Satisfied: ok[i], Deciding: deciding[i]}
+		c := CheckInfo{Spec: s, SpecDigest: evaluator.SpecDigest(s), Approved: evaluator.Approved(s),
+			Satisfied: ok[i], Deciding: deciding[i]}
+		if c.Approved {
+			if fingerprint, refused := ev.AcceptanceTargetAt(s, env); refused == "" {
+				c.Acceptance = &AcceptanceTarget{SpecDigest: c.SpecDigest, ApprovalEpoch: s.ApprovalEpoch, Fingerprint: fingerprint}
+			} else {
+				c.Refused = refused
+			}
+		} else {
+			c.Refused = AcceptanceRefusedSpecUnapproved
+		}
+		if fenced && c.Refused == "" {
+			c.Acceptance, c.Refused = nil, AcceptanceRefusedFenced
+		}
 		row, err := e.store.NewestEvalResult(ctx, sessionID, s.ID)
 		if err != nil {
 			return ChecksInfo{}, err
@@ -308,6 +356,113 @@ func (e *Engine) CheckArtifact(ctx context.Context, sessionID, hash string) (Che
 	return e.store.Artifact(ctx, sessionID, strings.TrimSpace(hash))
 }
 
+// AcceptCheckRequest is a host's acceptance of one session check, bound to what it showed the person:
+// the definition digest, the approval epoch and the workspace fingerprint (every field of the check's
+// AcceptanceTarget). An empty expectation is the legacy call's "accept the current state".
+type AcceptCheckRequest struct {
+	SessionID             string
+	CheckID               string
+	ExpectedSpecDigest    string
+	ExpectedApprovalEpoch int64
+	ExpectedFingerprint   string
+	Actor                 string
+	DecisionRef           string
+}
+
+// CheckAcceptance is a prepared acceptance: the session, definition, approval epoch and workspace
+// fingerprint were verified against the host's expectation. Commit is the bounded write a host guards:
+// it re-reads the workspace and appends the human result row only while the fingerprint it verified is
+// still the current one.
+type CheckAcceptance struct {
+	engine      *Engine
+	ev          *evaluator.Evaluator
+	sessionID   string
+	spec        CheckSpec
+	fingerprint string
+	actor       string
+	decisionRef string
+}
+
+// PrepareCheckAcceptance reads the check set, the session's workspace and its fence state, refuses a
+// request that does not name the state the host showed, and returns the prepared acceptance. It writes
+// nothing: Commit is the commit.
+func (e *Engine) PrepareCheckAcceptance(ctx context.Context, req AcceptCheckRequest) (*CheckAcceptance, error) {
+	sessionID := strings.TrimSpace(req.SessionID)
+	if sessionID == "" {
+		return nil, fmt.Errorf("%w: an acceptance needs a session", ErrApprovalInvalid)
+	}
+	if _, err := e.store.Get(ctx, sessionID); err != nil {
+		return nil, err
+	}
+	fenced, err := e.store.SessionFenced(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if fenced {
+		return nil, session.ErrFenced
+	}
+	specs, _, _, err := e.approvedChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	spec, ok := findSpec(specs, strings.TrimSpace(req.CheckID))
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownCheck, req.CheckID)
+	}
+	if expected := strings.TrimSpace(req.ExpectedSpecDigest); expected != "" && expected != evaluator.SpecDigest(spec) {
+		return nil, fmt.Errorf("%w: check %s is %s now, not %s", ErrApprovalStale, spec.ID, evaluator.SpecDigest(spec), expected)
+	}
+	if req.ExpectedApprovalEpoch > 0 && spec.ApprovalEpoch != req.ExpectedApprovalEpoch {
+		return nil, fmt.Errorf("%w: check %s runs under approval epoch %d now, not %d", ErrApprovalStale, spec.ID, spec.ApprovalEpoch, req.ExpectedApprovalEpoch)
+	}
+	if !evaluator.Approved(spec) {
+		return nil, fmt.Errorf("%w: %q is not approved", ErrSpecUnapproved, spec.ID)
+	}
+	ev, err := e.sessionEvaluator(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	fingerprint, refused, err := ev.AcceptanceTarget(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	switch refused {
+	case "":
+	case evaluator.AcceptanceRefusedNoFingerprint:
+		return nil, ErrNoFingerprint
+	default:
+		return nil, fmt.Errorf("%w: %q cannot be accepted (%s)", ErrSpecUnapproved, spec.ID, refused)
+	}
+	if expected := strings.TrimSpace(req.ExpectedFingerprint); expected != "" && expected != fingerprint {
+		return nil, fmt.Errorf("%w: the workspace is not at the fingerprint the acceptance was prepared for", ErrAcceptanceStale)
+	}
+	if strings.TrimSpace(req.Actor) == "" {
+		return nil, fmt.Errorf("%w: an acceptance needs an actor", ErrApprovalInvalid)
+	}
+	return &CheckAcceptance{engine: e, ev: ev, sessionID: sessionID, spec: spec, fingerprint: fingerprint,
+		actor: strings.TrimSpace(req.Actor), decisionRef: strings.TrimSpace(req.DecisionRef)}, nil
+}
+
+// Commit appends the human result row, but only while the workspace's fingerprint for the check is
+// still the one the acceptance was prepared at. It publishes and journals the acceptance.
+func (c *CheckAcceptance) Commit(ctx context.Context) (CheckResult, error) {
+	r, err := c.ev.AcceptAt(ctx, c.spec, c.actor, c.fingerprint)
+	if err != nil {
+		return evaluator.Result{}, err
+	}
+	c.engine.events.publish("check.accepted", c.sessionID, map[string]any{"check": r.Check, "seq": r.Seq, "provenance": r.Provenance})
+	payload := map[string]any{
+		"sessionId": c.sessionID, "check": r.Check, "seq": r.Seq, "provenance": r.Provenance,
+		"fingerprint": r.Fingerprint, "specDigest": r.SpecDigest, "approvalEpoch": r.ApprovalEpoch,
+		"at": r.At.Format(time.RFC3339Nano),
+	}
+	if c.decisionRef != "" {
+		payload["decisionRef"] = c.decisionRef
+	}
+	_ = c.engine.store.Journal(context.Background(), "check.accepted", payload)
+	return r, nil
+}
+
 // AcceptCheck records a person's acceptance of a configured check at the workspace's current
 // fingerprint, as a human:<actor> result (design §4.7). It holds until the fingerprint or the check's
 // approval changes. Outside git it fails with ErrNoFingerprint; an unknown or untrusted check fails
@@ -317,25 +472,9 @@ func (e *Engine) CheckArtifact(ctx context.Context, sessionID, hash string) (Che
 // Acceptance is evidence, not a resolution: the thread is latched done at the next run end or Apply
 // that finds no obligation left (ADR-0006 D2).
 func (e *Engine) AcceptCheck(ctx context.Context, sessionID, checkID, actor string) (CheckResult, error) {
-	specs, _, _, err := e.approvedChecks(ctx)
+	prepared, err := e.PrepareCheckAcceptance(ctx, AcceptCheckRequest{SessionID: sessionID, CheckID: checkID, Actor: actor})
 	if err != nil {
 		return evaluator.Result{}, err
 	}
-	spec, ok := findSpec(specs, strings.TrimSpace(checkID))
-	if !ok {
-		return evaluator.Result{}, fmt.Errorf("%w: %q", ErrUnknownCheck, checkID)
-	}
-	ev, err := e.sessionEvaluator(ctx, sessionID)
-	if err != nil {
-		return evaluator.Result{}, err
-	}
-	r, err := ev.Accept(ctx, spec, actor)
-	if err != nil {
-		return evaluator.Result{}, err
-	}
-	e.events.publish("check.accepted", sessionID, map[string]any{"check": r.Check, "seq": r.Seq, "provenance": r.Provenance})
-	_ = e.store.Journal(context.Background(), "check.accepted", map[string]any{
-		"sessionId": sessionID, "check": r.Check, "seq": r.Seq, "provenance": r.Provenance, "at": r.At.Format(time.RFC3339Nano),
-	})
-	return r, nil
+	return prepared.Commit(ctx)
 }

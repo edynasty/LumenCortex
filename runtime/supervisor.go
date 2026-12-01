@@ -29,8 +29,10 @@ type ActiveRun struct {
 type managedRun struct {
 	stop            context.CancelCauseFunc
 	done            chan struct{}
+	epoch           int64 // set with runID at handoff, under mu
 	startedAt       time.Time
 	cancelRequested bool
+	terminal        bool // execution has returned; cleanup may still hold the run lock
 	parentID        string
 	ownerRun        *managedRun
 	capacity        runCapacity
@@ -98,6 +100,9 @@ func NewRunSupervisor(engine *Engine) (*RunSupervisor, error) {
 	return sup, nil
 }
 
+// OwnsEngine requires instance identity; matching workspace paths are not authority.
+func (s *RunSupervisor) OwnsEngine(e *Engine) bool { return s != nil && e != nil && s.engine == e }
+
 // Start begins an agent run and returns once its goroutine has started.
 //
 //	take run lock → reserve capacity → admit posture → Reconcile → validate → execution Start → loop
@@ -141,6 +146,11 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		}
 		ctx = context.WithoutCancel(ctx)
 	}
+	if opts.hostStart != nil {
+		// The owner holds the execution deadline, independent of the transport.
+		// Only a separate preparation context is linked to request cancellation.
+		ctx = context.WithoutCancel(ctx)
+	}
 	base, cancelBase := executionContext(ctx, opts)
 	ctx, stop := context.WithCancelCause(base)
 	cancel := func() {
@@ -168,7 +178,11 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	}
 	s.mu.Unlock()
 
-	lock, err := s.engine.acquireRun(ctx, sessionID)
+	lockCtx := ctx
+	if opts.hostStart != nil {
+		lockCtx = callerCtx
+	}
+	lock, err := s.engine.acquireRun(lockCtx, sessionID)
 	if err != nil {
 		return SessionInfo{}, "", err
 	}
@@ -179,6 +193,16 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			done()
 		}
 	}()
+	ownerCtx := ctx
+	if opts.hostStart != nil {
+		prep, stopPrep := context.WithCancelCause(ctx)
+		stopLink := context.AfterFunc(callerCtx, func() { stopPrep(context.Cause(callerCtx)) })
+		defer stopPrep(context.Canceled)
+		defer stopLink()
+		ctx = prep
+		opts.hostStart.owner = ownerCtx
+		opts.hostStart.request = callerCtx
+	}
 	if err := ctx.Err(); err != nil {
 		return SessionInfo{}, "", err
 	}
@@ -212,7 +236,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		}
 	}()
 
-	runCtx := ctx
+	runCtx := ownerCtx
 	run := &managedRun{
 		stop:      stop,
 		done:      make(chan struct{}),
@@ -270,13 +294,14 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	if opts.Delegation == DelegationIsolated && opts.parentSessionID == "" && opts.tasks == nil {
 		opts.tasks = &taskStarter{supervisor: s, parentID: sessionID, parentOpts: opts}
 	}
-	prepared, err := s.engine.prepareRun(runCtx, sessionID, opts)
+	prepared, err := s.engine.prepareRun(ctx, sessionID, opts)
 	if err != nil {
 		return SessionInfo{}, "", err
 	}
 	prepared.finishOwned = func() { s.stopChildren(run) }
 	s.mu.Lock()
 	run.runID = prepared.runID
+	run.epoch = prepared.loopOpts.RecoveryOwner.Epoch
 	s.mu.Unlock()
 	// The Start transaction has committed: the session is durably running. Nothing
 	// fallible may sit between here and the goroutine that owns the run, so the
@@ -291,24 +316,31 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 
 	// The Hub's retry verb reuses the options of a session's most recent run; the record is bounded and
 	// process-local (a restart reconciles the session, and a retry after it needs explicit options).
+	if opts.hostStart != nil {
+		opts.hostStart.admission.RunID = prepared.runID
+		opts.hostStart.admission.Epoch = run.epoch
+	}
 	if tracked := s.engine.trackedRun(sessionID); tracked != nil && tracked.debug != nil {
-		opts.recovery = nil // A process-local Hub retry never inherits a Host recovery command.
+		opts.recovery = nil  // A process-local Hub retry never inherits a Host recovery command.
+		opts.hostStart = nil // the retry is a direct Core operation, not the original Host command
 		s.rememberRun(sessionID, tracked.debug.Snapshot().RunID, opts)
 	}
 
 	s.engine.events.publish("run.started", sessionID, map[string]any{
 		"startedAt": run.startedAt,
+		"runId":     prepared.runID,
 	})
 
 	go func() {
+		receipt := prepared.hostStart
 		var runErr error
+		var settled HostRunSettlement
 		// Cleanup order: the loop has already persisted the terminal status and
 		// published its terminal event; the lock is released before the run leaves
 		// the supervisor, so a host that sees the run stopped can Start again.
 		defer func() {
 			_ = lease.Release()
 			run.capacity.release()
-			_ = lock.Release()
 			// A finished or cancelled worker leaves no Task Lease behind: its units are ready for the next
 			// worker without waiting for the expiry. A run stopped for handoff keeps them only after cleanup
 			// records that decision under the supervisor lock.
@@ -333,6 +365,10 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 				delete(s.runs, sessionID)
 			}
 			s.mu.Unlock()
+			_ = lock.Release()
+			if receipt != nil && receipt.settled != nil {
+				receipt.settled(settled)
+			}
 			if testHookAfterRunLeaves != nil {
 				testHookAfterRunLeaves()
 			}
@@ -341,7 +377,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 				testHookBeforeRunStopped()
 			}
 
-			data := map[string]any{}
+			data := map[string]any{"runId": prepared.runID}
 			if runErr != nil {
 				data["error"] = runErr.Error()
 			}
@@ -363,6 +399,12 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			}
 		}()
 		_, runErr = prepared.execute(runCtx)
+		s.mu.Lock()
+		run.terminal = true
+		s.mu.Unlock()
+		if receipt != nil && receipt.settled != nil {
+			settled = receipt.captureSettlement(s.engine, sessionID, prepared.runID, run.epoch)
+		}
 	}()
 
 	return info, prepared.runID, nil

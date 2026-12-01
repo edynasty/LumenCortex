@@ -163,6 +163,39 @@ func nextApprovalEpoch(ctx context.Context, q querier, projectID string) (int64,
 	return epoch, err
 }
 
+// ErrApprovalConflict reports an approval whose expected generation is no longer the project's: another
+// approval committed first, or a revocation changed the state the caller read.
+var ErrApprovalConflict = errors.New("check approval generation changed")
+
+// approveCheckSetTx writes one whole-set approval under a new epoch in the caller's transaction: the
+// project's active set and spec approvals are revoked, and the set row and one row per definition are
+// written active. The caller validated a and compared the digest with the configuration it read; this
+// function reads no file.
+func approveCheckSetTx(ctx context.Context, conn *sql.Conn, a CheckSetApproval) (int64, error) {
+	epoch, err := nextApprovalEpoch(ctx, conn, a.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	at := now()
+	if _, err := revokeChecks(ctx, conn, a.ProjectID, at); err != nil {
+		return 0, err
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO check_approvals(project_id, kind, check_set_digest, approval_epoch,
+		approved_by, actor, decision_ref, state, created_at, updated_at) VALUES(?, 'check_set', ?, ?, ?, ?, ?, 'active', ?, ?)`,
+		a.ProjectID, a.SetDigest, epoch, a.ApprovedBy, a.Actor, nullString(a.DecisionRef), at, at); err != nil {
+		return 0, err
+	}
+	for _, spec := range a.Specs {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO check_approvals(project_id, kind, check_id, spec_digest, check_set_digest,
+			approval_epoch, approved_by, actor, decision_ref, state, created_at, updated_at)
+			VALUES(?, 'check_spec', ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+			a.ProjectID, spec.CheckID, spec.SpecDigest, a.SetDigest, epoch, a.ApprovedBy, a.Actor, nullString(a.DecisionRef), at, at); err != nil {
+			return 0, err
+		}
+	}
+	return epoch, nil
+}
+
 // ApproveCheckSet records the approval of a whole check set under a new epoch, in one transaction: the
 // project's active set and spec approvals are revoked, and the set row and one row per definition are
 // written active. It returns the epoch. The caller compares the digest with the current configuration
@@ -174,32 +207,72 @@ func (s *Store) ApproveCheckSet(ctx context.Context, a CheckSetApproval) (int64,
 	var epoch int64
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		var err error
-		if epoch, err = nextApprovalEpoch(ctx, conn, a.ProjectID); err != nil {
-			return err
-		}
-		at := now()
-		if _, err := revokeChecks(ctx, conn, a.ProjectID, at); err != nil {
-			return err
-		}
-		if _, err := conn.ExecContext(ctx, `INSERT INTO check_approvals(project_id, kind, check_set_digest, approval_epoch,
-			approved_by, actor, decision_ref, state, created_at, updated_at) VALUES(?, 'check_set', ?, ?, ?, ?, ?, 'active', ?, ?)`,
-			a.ProjectID, a.SetDigest, epoch, a.ApprovedBy, a.Actor, nullString(a.DecisionRef), at, at); err != nil {
-			return err
-		}
-		for _, spec := range a.Specs {
-			if _, err := conn.ExecContext(ctx, `INSERT INTO check_approvals(project_id, kind, check_id, spec_digest, check_set_digest,
-				approval_epoch, approved_by, actor, decision_ref, state, created_at, updated_at)
-				VALUES(?, 'check_spec', ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-				a.ProjectID, spec.CheckID, spec.SpecDigest, a.SetDigest, epoch, a.ApprovedBy, a.Actor, nullString(a.DecisionRef), at, at); err != nil {
-				return err
-			}
-		}
-		return nil
+		epoch, err = approveCheckSetTx(ctx, conn, a)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return epoch, nil
+}
+
+// ApproveCheckSetCAS records the approval of a whole check set only while the project's newest check set
+// approval is still the generation the caller read: expectedEpoch and expectedState are that row's
+// approval epoch and state (0 and "" when the project never approved a set). The comparison and the
+// write are one transaction, so of two approvals for one generation exactly one commits; the other
+// returns ErrApprovalConflict and writes nothing.
+func (s *Store) ApproveCheckSetCAS(ctx context.Context, a CheckSetApproval, expectedEpoch int64, expectedState string) (int64, error) {
+	if err := a.validate(); err != nil {
+		return 0, err
+	}
+	var epoch int64
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := checkSetGeneration(ctx, conn, a.ProjectID, expectedEpoch, expectedState); err != nil {
+			return err
+		}
+		var err error
+		epoch, err = approveCheckSetTx(ctx, conn, a)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return epoch, nil
+}
+
+// checkSetGeneration refuses a write whose expected check set approval generation is no longer the
+// project's: another approval committed first, or a revocation changed the state the caller read.
+func checkSetGeneration(ctx context.Context, q querier, projectID string, expectedEpoch int64, expectedState string) error {
+	var epoch int64
+	var state string
+	err := q.QueryRowContext(ctx, `SELECT approval_epoch, state FROM check_approvals
+		WHERE project_id = ? AND kind = 'check_set' ORDER BY approval_epoch DESC, id DESC LIMIT 1`, projectID).Scan(&epoch, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		epoch, state = 0, ""
+	} else if err != nil {
+		return err
+	}
+	if epoch != expectedEpoch || state != expectedState {
+		return fmt.Errorf("%w: the newest check set approval is epoch %d/%s, not %d/%s",
+			ErrApprovalConflict, epoch, state, expectedEpoch, expectedState)
+	}
+	return nil
+}
+
+// RevokeCheckApprovalsCAS revokes the project's active check set and its definitions only while its
+// newest check set approval is still the generation the caller read. It returns the number of rows
+// revoked; nothing active is not an error.
+func (s *Store) RevokeCheckApprovalsCAS(ctx context.Context, projectID string, expectedEpoch int64, expectedState string) (int64, error) {
+	var n int64
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := checkSetGeneration(ctx, conn, projectID, expectedEpoch, expectedState); err != nil {
+			return err
+		}
+		var err error
+		n, err = revokeChecks(ctx, conn, projectID, now())
+		return err
+	})
+	return n, err
 }
 
 func revokeChecks(ctx context.Context, q querier, projectID, at string) (int64, error) {

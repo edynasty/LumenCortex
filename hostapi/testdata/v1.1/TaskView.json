@@ -1,0 +1,68 @@
+{
+  "sessionId": "string-1",
+  "revision": "string-1",
+  "revisionBasis": "string-1",
+  "storedVersion": 2,
+  "pendingEdits": 2,
+  "pendingEditState": "string-1",
+  "resolution": "string-1",
+  "resolutionBy": "string-1",
+  "brief": "string-1",
+  "briefBytes": 2,
+  "briefOmitted": true,
+  "tasks": [
+    {
+      "taskId": "string-3",
+      "state": "string-3",
+      "sessionId": "string-3",
+      "agentId": "string-3",
+      "workUnitId": "string-3",
+      "objective": "string-3",
+      "objectiveBytes": 4,
+      "objectiveOmitted": true,
+      "proposedAt": "2026-12-01T00:00:00Z",
+      "startedAt": "2026-12-01T00:00:00Z"
+    }
+  ],
+  "tasksTruncated": true,
+  "notes": [
+    {
+      "id": "string-3",
+      "text": "string-3",
+      "by": "string-3",
+      "at": "2026-12-01T00:00:00Z",
+      "cites": [
+        "string-4"
+      ],
+      "needsReview": true
+    }
+  ],
+  "notesTruncated": true,
+  "obligations": [
+    "string-2"
+  ],
+  "readyForReview": true,
+  "evidenceUnavailable": true,
+  "withdrawn": true,
+  "stateUnavailable": true,
+  "notifications": [
+    {
+      "seq": 4,
+      "notificationId": "string-3",
+      "source": "string-3",
+      "sourceId": "string-3",
+      "status": "string-3",
+      "terminalClass": "string-3",
+      "generation": 4,
+      "sourceRunId": "string-3",
+      "noticeSeq": 4,
+      "delivered": true,
+      "acknowledged": true,
+      "disposition": "string-3",
+      "withdrawn": true
+    }
+  ],
+  "notificationsHasMore": true,
+  "notificationsNextSeq": 2,
+  "notificationsOmitted": 2
+}

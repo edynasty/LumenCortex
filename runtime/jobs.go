@@ -239,6 +239,15 @@ func (e *Engine) CancelJob(ctx context.Context, id string) (JobInfo, error) {
 	return jobInfo(job), nil
 }
 
+// CancelHostJob checks Host authorization at the stop request, not during process shutdown waits.
+func (e *Engine) CancelHostJob(ctx context.Context, id string, guard func(context.Context, func() error) error) (JobInfo, error) {
+	if e.jobs == nil {
+		return JobInfo{}, ErrJobsUnavailable
+	}
+	job, err := e.jobs.CancelGuarded(ctx, id, guard)
+	return jobInfo(job), err
+}
+
 // ActiveJobsForRun reports a run's queued and running jobs. The run's completion gate uses it to refuse
 // a final answer while a job is unobserved; the run's end cancels them through endRunJobs unless the run keeps
 // its session's jobs (ADR-0019 §3).
