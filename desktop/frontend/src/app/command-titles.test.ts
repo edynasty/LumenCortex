@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { copy } from "../lib/i18n/app-copy";
 import { DEFAULT_KEYBINDINGS, type CommandId } from "../workbench/commands/default-keybindings";
+import { COMMAND_META, isCommandId } from "../workbench/contributions/commands";
 import { commandCategory, commandTitle } from "./command-titles";
 
 const ALL_COMMANDS: CommandId[] = [
@@ -21,6 +22,23 @@ const ALL_COMMANDS: CommandId[] = [
 describe("command titles and categories", () => {
   it.each(["en", "zh-CN"] as const)("gives every command a non-empty %s title", (locale) => {
     for (const id of ALL_COMMANDS) expect(commandTitle(id, copy[locale]).length, id).toBeGreaterThan(0);
+  });
+
+  it("declares every command exactly once in COMMAND_META", () => {
+    expect(Object.keys(COMMAND_META).sort()).toEqual([...ALL_COMMANDS].sort());
+    expect(isCommandId("session.new")).toBe(true);
+    expect(isCommandId("toString")).toBe(false);
+    expect(isCommandId("plugin:session.new")).toBe(false);
+  });
+
+  it("keeps each command in the group the shortcuts pane has always shown it under", () => {
+    expect(commandCategory("agent.ask")).toBe("app");
+    expect(commandCategory("workbench.tab.pin")).toBe("tabs");
+    expect(commandCategory("ide.quickOpen")).toBe("navigation");
+    expect(commandCategory("ide.view.scm")).toBe("view");
+    expect(commandCategory("workbench.view.resetLayout")).toBe("view");
+    expect(commandCategory("debug.toggleBreakpoint")).toBe("debug");
+    expect(commandTitle("ide.view.explorer", copy.en).length).toBeGreaterThan(0);
   });
 
   it("gives every command a category", () => {
