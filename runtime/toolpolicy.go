@@ -139,7 +139,7 @@ func (e *Engine) ToolPolicy(ctx context.Context) (ToolPolicy, error) {
 		// table here would silently re-enable every tool the user disabled.
 		return ToolPolicy{}, fmt.Errorf("%w: the imported policy is missing", ErrToolPolicyUnavailable)
 	}
-	ids, digest, exists, err := readLegacyToolPermissions(e.workspace)
+	ids, digest, exists, err := readLegacyToolPermissions(e.projectID())
 	if err != nil {
 		return ToolPolicy{}, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
 	}
@@ -309,7 +309,7 @@ func (e *Engine) writeToolPolicyMarker(m *toolPolicyMarker) error {
 // legacyPolicyChanged reports whether the desktop file still matches what Core recorded. An absent
 // file after an import is treated as a change: the evidence Core migrates from is gone.
 func (e *Engine) legacyPolicyChanged(recorded string) (bool, error) {
-	_, digest, exists, err := readLegacyToolPermissions(e.workspace)
+	_, digest, exists, err := readLegacyToolPermissions(e.projectID())
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
 	}
@@ -324,6 +324,9 @@ func (e *Engine) legacyPolicyChanged(recorded string) (bool, error) {
 
 // readLegacyToolPermissions validates the Desktop file without writing anything: the workspace's
 // canonical layout, a regular non-symlinked file, a bounded size, and the documented deny-only shape.
+// workspace must be the canonical workspace the Engine's state is bound to (Engine.projectID), never
+// the path the Engine was opened through: an alias would fail the resolved-path check below, and an
+// alias retargeted after Open would name another workspace's file (HP1C-ACC-F01).
 func readLegacyToolPermissions(workspace string) (ids []string, digest string, exists bool, err error) {
 	if workspace == "" {
 		return nil, "", false, errors.New("the workspace is unknown")
