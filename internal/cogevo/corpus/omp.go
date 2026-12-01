@@ -20,24 +20,37 @@ const ompErrorMarker = "[error]\n"
 // transcript. Imported sessions carry no Task State: recall sees their goal and final answer only,
 // the final answer being the last assistant text, as a run's final answer is.
 func LoadOMP(root, project string, limit int, before time.Time, children bool) ([]*Session, error) {
+	var out []*Session
+	_, err := EachOMP(root, project, limit, before, children, func(tree []*Session) error {
+		out = append(out, tree...)
+		return nil
+	})
+	return out, err
+}
+
+// EachOMP is LoadOMP one top-level session at a time: fn receives the session followed by its subagent
+// sessions, so a caller that does not keep them holds one transcript tree in memory. limit ≤ 0 reads
+// every session. It returns how many session files could not be read and were left out.
+func EachOMP(root, project string, limit int, before time.Time, children bool, fn func([]*Session) error) (skipped int, err error) {
 	sums, err := ompsession.List(root)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	var out []*Session
 	taken := 0
 	for _, sum := range sums {
 		if filepath.Base(filepath.Dir(sum.Path)) != project || !sum.ModTime.Before(before) {
 			continue
 		}
-		if taken == limit {
+		if limit > 0 && taken == limit {
 			break
 		}
 		s, _, err := ompsession.Read(sum.Path, children)
 		if err != nil {
+			skipped++
 			continue
 		}
 		taken++
+		var tree []*Session
 		var walk func(s *ompsession.Session, parent string)
 		walk = func(s *ompsession.Session, parent string) {
 			conv, err := ompsession.Convert(s)
@@ -68,15 +81,20 @@ func LoadOMP(root, project string, limit int, before time.Time, children bool) (
 				}
 			}
 			ss.Finish()
-			out = append(out, ss)
+			tree = append(tree, ss)
 			for _, c := range s.Children {
 				walk(c, id)
 			}
 		}
 		walk(s, "")
+		if len(tree) > 0 {
+			if err := fn(tree); err != nil {
+				return skipped, err
+			}
+		}
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no OMP sessions of %s under %s before %s", project, root, before.Format(time.DateOnly))
+	if taken == 0 {
+		return skipped, fmt.Errorf("no OMP sessions of %s under %s before %s", project, root, before.Format(time.DateOnly))
 	}
-	return out, nil
+	return skipped, nil
 }

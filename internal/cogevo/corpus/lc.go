@@ -156,14 +156,26 @@ func trialResult(dbPath, root string) (task string, reward *float64) {
 // content hash, repeated sessions by id. It returns the sources as content hashes, never paths with
 // user data. A TB2 trial's task name and verifier reward are attached when its result.json exists.
 func LoadDBList(list, root string) ([]*Session, []string, error) {
+	var out []*Session
+	var sources []string
+	err := EachDB(list, root, func(sum string, ss []*Session) error {
+		out = append(out, ss...)
+		sources = append(sources, sum)
+		return nil
+	})
+	sort.Strings(sources)
+	return out, sources, err
+}
+
+// EachDB is LoadDBList one database at a time, in list order: fn receives the database's content hash
+// and its sessions not already seen in an earlier database.
+func EachDB(list, root string, fn func(sum string, ss []*Session) error) error {
 	raw, err := os.ReadFile(list)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	seenFile := map[string]bool{}
 	seenID := map[string]bool{}
-	var out []*Session
-	var sources []string
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -172,7 +184,7 @@ func LoadDBList(list, root string) ([]*Session, []string, error) {
 		path := filepath.Join(root, line)
 		sum, err := fileSHA(path)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		if seenFile[sum] {
 			continue
@@ -180,20 +192,22 @@ func LoadDBList(list, root string) ([]*Session, []string, error) {
 		seenFile[sum] = true
 		ss, err := LoadDB(path)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		task, reward := trialResult(path, root)
+		var fresh []*Session
 		for _, s := range ss {
 			if !seenID[s.ID] {
 				seenID[s.ID] = true
 				s.Task, s.Reward = task, reward
-				out = append(out, s)
+				fresh = append(fresh, s)
 			}
 		}
-		sources = append(sources, sum)
+		if err := fn(sum, fresh); err != nil {
+			return err
+		}
 	}
-	sort.Strings(sources)
-	return out, sources, nil
+	return nil
 }
 
 func fileSHA(path string) (string, error) {
