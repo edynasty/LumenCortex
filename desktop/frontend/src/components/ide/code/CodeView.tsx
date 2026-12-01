@@ -12,6 +12,7 @@ import { Icon } from "../../primitives/Icon";
 // Type-only: erased at build time, so the engine stays out of the first-screen bundle (C3).
 import type * as EngineModule from "./engine";
 import type { CodeEditor, DebugGutter, DebugMarks, ViewState } from "./engine";
+import { setEditorCursor } from "../../../workbench/ide/editor-cursor-store";
 import "./code.css";
 
 type Engine = typeof EngineModule;
@@ -190,6 +191,30 @@ export function CodeView({ scope, file, line, viewKey, labels, debug }: Props) {
       rememberView(viewKey, { ...views.get(viewKey), line });
     }
   }, [ready, scope, file, viewKey, line, shownId]);
+
+  // The cursor, for the IDE status bar (DT-01e): written per group while this widget shows a file, at
+  // most once a frame, and taken back when it shows none. After the model, so the restored position is
+  // the first one written.
+  useEffect(() => {
+    const current = mounted.current;
+    const groupId = hostRef.current?.closest<HTMLElement>("[data-ide-group]")?.dataset.ideGroup;
+    if (!ready || !current || !shownId || !groupId) return;
+    const { editor } = current;
+    const write = () => {
+      const position = editor.getPosition();
+      setEditorCursor(groupId, position ? { line: position.lineNumber, column: position.column } : null);
+    };
+    let frame = 0;
+    const moved = editor.onDidChangeCursorPosition(() => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; write(); });
+    });
+    write();
+    return () => {
+      moved.dispose();
+      cancelAnimationFrame(frame);
+      setEditorCursor(groupId, null);
+    };
+  }, [ready, shownId]);
 
   // The debugger's marks, after the model: setting one clears the editor's decorations.
   const marks = debug?.marks ?? NO_MARKS;

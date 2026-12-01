@@ -464,7 +464,13 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     RunShell: async (_id, command) => ({ command, exitCode: 0, duration: 1.2e9, stdout: { total: 0, truncated: false }, stderr: { total: 0, truncated: false }, cancelled: false }),
     StartLSP: async () => lspStatus,
     StopLSP: async () => undefined,
-    GetLSPStatus: async () => lspServers,
+    // Core resolves the root from the session: a worktree has its own servers, none started there yet.
+    GetLSPStatus: async (sessionId) => {
+      const own = sessionId ? runtimeOf(sessionId) : localRuntime;
+      return own.kind === "worktree"
+        ? lspServers.map(({ pid: _pid, startedAt: _started, lastUsedAt: _used, ...server }) => ({ ...server, root: own.path, state: server.state === "unavailable" ? "unavailable" : "stopped" }))
+        : lspServers;
+    },
     GetLSPDiagnostics: async () => [],
     GetMCPConfigs: async () => visualAppStub().GetMCPConfigsScope("effective"),
     SaveMCPConfig: async () => undefined,

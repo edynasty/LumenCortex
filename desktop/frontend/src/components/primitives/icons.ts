@@ -18,6 +18,7 @@ import {
   BookOpen,
   Bot,
   BotMessageSquare,
+  Braces,
   Brain,
   Bug,
   BugPlay,
@@ -212,6 +213,8 @@ export const Icons = {
   /** The agent profile catalog: named presets of Ask/Agent behavior. */
   agents: Users,
   mcp: Plug,
+  /** A language server (LSP): the IDE status bar's item (DT-01e). */
+  lsp: Braces,
   /** An in-process plugin (ADR-0012): its catalog and enablement. */
   plugin: Puzzle,
   /** A plugin's import entry (manifest icon name "import"). */

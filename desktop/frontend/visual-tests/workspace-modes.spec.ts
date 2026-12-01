@@ -391,6 +391,60 @@ test("the IDE follows a worktree session, can be pinned to the project checkout,
   await expect(where.getByRole("button", { name: /lumencortex\/demo\. Following/ })).toBeVisible();
 });
 
+// DT-01e (WORKBENCH_EXTENSION_DESIGN.md §4.4): the IDE's status bar. Every item has a source and is
+// absent without one; the language servers are the IDE checkout's, not the Agents thread's.
+test("the IDE status bar names the checkout, follows the cursor, and reads the language servers of the IDE's checkout", async ({ page }) => {
+  await open(page);
+  const bar = page.getByRole("contentinfo", { name: "IDE status bar" });
+  await expect(bar).toHaveCount(0);
+  await page.getByRole("button", { name: /^Provider settings refactor · Active/ }).first().click();
+  await toIde(page);
+  await expect(bar).toBeVisible();
+  expect((await bar.boundingBox())!.height).toBe(24);
+
+  // Following the worktree session: its checkout, and its worktree's servers, none started there.
+  const where = bar.getByRole("button", { name: /^The checkout the IDE works on: lumencortex\/demo\. Following/ });
+  await expect(where).toBeVisible();
+  const servers = bar.getByRole("button", { name: /^Language servers: / });
+  await expect(servers).toHaveAccessibleName("Language servers: LSP · Stopped. Click to read again");
+  // Nothing open: no cursor, no read-only.
+  await expect(bar.getByText(/^Ln \d+, Col \d+$/)).toHaveCount(0);
+  await expect(bar.getByText("Read-only", { exact: true })).toHaveCount(0);
+
+  // The bar opens the command center's menu, upwards from the bottom of the window.
+  await where.click();
+  const menu = page.getByRole("menu", { name: "IDE checkout" });
+  await expect(menu).toBeVisible();
+  expect((await menu.boundingBox())!.y + (await menu.boundingBox())!.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+  await menu.getByRole("menuitemradio", { name: /^Project checkout/ }).click();
+  await expect(bar.getByRole("button", { name: /^The checkout the IDE works on: Project checkout\. Pinned$/ })).toBeVisible();
+  // Pinned to the project while the Agents thread is still the worktree's: the project's servers.
+  await expect(servers).toHaveAccessibleName("Language servers: typescript-language-server. Click to read again");
+
+  await explorer(page).getByRole("treeitem", { name: "README.md", exact: true }).click();
+  const code = page.locator(".code-view-host[data-ready]");
+  await expect(code.locator(".view-line", { hasText: "# LumenCortex Desktop" })).toBeVisible({ timeout: 20_000 });
+  await expect(bar.getByText("Ln 1, Col 1", { exact: true })).toBeVisible();
+  await expect(bar.getByText("Read-only", { exact: true })).toBeVisible();
+  // Read-only is said once: in the bar, not again in the editor's head.
+  await expect(page.locator(".ide-editor-head").getByText("Read-only", { exact: true })).toHaveCount(0);
+  await code.locator(".view-line").first().click();
+  await page.keyboard.press("ControlOrMeta+ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await expect(bar.getByText(/^Ln 3, Col \d{2,}$/)).toBeVisible();
+
+  // No file editor in front: the cursor items go.
+  await page.keyboard.press("ControlOrMeta+w");
+  await expect(editorTabs(page).getByRole("tab")).toHaveCount(0);
+  await expect(bar.getByText(/^Ln \d+, Col \d+$/)).toHaveCount(0);
+  await expect(bar.getByText("Read-only", { exact: true })).toHaveCount(0);
+
+  await page.keyboard.press("Control+Meta+1");
+  await expect(bar).toHaveCount(0);
+});
+
 // M1S3-IR-O5: below the dock width the side bar is a drawer that keeps its contents once shown, so
 // the IDE's views keep their state across closing and reopening it; the side bar is never mounted
 // twice (docked and in a drawer) at once.

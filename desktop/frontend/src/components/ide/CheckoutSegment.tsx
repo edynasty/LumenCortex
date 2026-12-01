@@ -30,8 +30,13 @@ export type CheckoutSegmentProps = {
 
 type Props = CheckoutSegmentProps & { labels: AppCopy };
 
-export function CheckoutSegment({ workspace, checkout, tether, error, sessionIds, sessionTitle, onPin, labels }: Props) {
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+/**
+ * The checkout menu and what the checkout is called, for the command center's segment and the IDE
+ * status bar (DT-01e): one menu, opened from either. `open` places it at a point; `endY` lets it flip
+ * up from a control at the bottom of the window.
+ */
+export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds, sessionTitle, onPin, labels }: Props) {
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; endY?: number } | null>(null);
   const [choices, setChoices] = useState<CheckoutChoice[] | null>(null);
   const opened = useRef(0);
   const following = tether.pinned === null;
@@ -51,7 +56,8 @@ export function CheckoutSegment({ workspace, checkout, tether, error, sessionIds
   const mode = following
     ? labels.ideTetherFollowing.replace("{session}", tether.followed ? sessionTitle(tether.followed) : labels.scmCheckout)
     : labels.ideTetherPinned;
-  const hint = [error ? labels.ideTetherError.replace("{error}", error) : "", `${mode} · ${path}`].filter(Boolean).join("\n");
+  const errorText = error ? labels.ideTetherError.replace("{error}", error) : "";
+  const hint = [errorText, `${mode} · ${path}`].filter(Boolean).join("\n");
 
   const listed = choices ?? [];
   // The checkout in front is always offered, even when its session is no longer open.
@@ -88,9 +94,25 @@ export function CheckoutSegment({ workspace, checkout, tether, error, sessionIds
     ...(choices === null ? [{ id: "reading", label: labels.ideTetherReading, disabled: true, run: () => undefined }] : []),
   ];
 
+  return {
+    name,
+    mode,
+    hint,
+    following,
+    /** The accessible name of a control that opens the menu. */
+    ariaLabel: `${labels.ideCheckoutTarget}: ${name}. ${mode}${errorText ? `. ${errorText}` : ""}`,
+    expanded: menuAt !== null,
+    open: setMenuAt,
+    menu: <ContextMenu open={menuAt !== null} at={menuAt ?? { x: 0, y: 0 }} label={labels.ideTetherMenu} items={items} onClose={() => setMenuAt(null)} />,
+  };
+}
+
+export function CheckoutSegment(props: Props) {
+  const { checkout, error } = props;
+  const menu = useCheckoutMenu(props);
   const open = (event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    setMenuAt({ x: rect.left, y: rect.bottom + 4 });
+    menu.open({ x: rect.left, y: rect.bottom + 4 });
   };
 
   return (
@@ -98,17 +120,17 @@ export function CheckoutSegment({ workspace, checkout, tether, error, sessionIds
       <button
         type="button"
         className={`command-center-checkout ${error ? "is-error" : ""}`}
-        aria-label={`${labels.ideCheckoutTarget}: ${name}. ${mode}${error ? `. ${labels.ideTetherError.replace("{error}", error)}` : ""}`}
+        aria-label={menu.ariaLabel}
         aria-haspopup="menu"
-        aria-expanded={menuAt !== null}
-        title={hint}
+        aria-expanded={menu.expanded}
+        title={menu.hint}
         onClick={open}
       >
         {error ? <Icon name="stale" size={13} className="command-center-warn" /> : <Icon name={checkout.key === "" ? "local" : "worktree"} size={13} />}
-        <span className="command-center-branch">{name}</span>
-        <Icon name={following ? "link" : "pin"} size={11} className="command-center-mode" />
+        <span className="command-center-branch">{menu.name}</span>
+        <Icon name={menu.following ? "link" : "pin"} size={11} className="command-center-mode" />
       </button>
-      <ContextMenu open={menuAt !== null} at={menuAt ?? { x: 0, y: 0 }} label={labels.ideTetherMenu} items={items} onClose={() => setMenuAt(null)} />
+      {menu.menu}
     </>
   );
 }

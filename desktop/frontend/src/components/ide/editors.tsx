@@ -68,7 +68,6 @@ export function FileEditor({ workspace, endpoint, path, editorId, line, revision
     <div className="ide-editor">
       <div className="ide-editor-head">
         <Breadcrumbs path={path} />
-        {text ? <span className="ide-editor-scope" title={labels.ideFileReadOnlyMessage}>{labels.ideFileReadOnly}</span> : null}
         <span className="ide-editor-actions">
           {change ? (
             <IconButton size="sm" label={labels.ideOpenChanges} icon={<Icon name="diff" size={13} />} onClick={() => onOpenChange(change)} />

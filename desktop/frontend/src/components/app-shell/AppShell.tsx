@@ -98,6 +98,8 @@ type Props = {
   /** The window's own row; `inspectorShowing` is whether the right-hand column is on screen (docked or a drawer). */
   toolbar: (size: ShellSize, tabs: ReactNode | undefined, inspectorShowing: boolean) => ReactNode;
   children: ReactNode;
+  /** A status bar under the window body, full width (the IDE's, DT-01e); nothing in Agents. */
+  statusBar?: ReactNode;
   /** Settings sheet, palette and dialogs: inside the window so the window container sizes them. */
   overlays?: ReactNode;
   /** Run started, waiting at a gate, or ended: spoken through the one polite live region. */
@@ -137,6 +139,7 @@ export function AppShell({
   modeSwitch,
   toolbar,
   children,
+  statusBar,
   overlays,
   announcement,
   tabs,
@@ -338,6 +341,7 @@ export function AppShell({
           <InspectorViewBox mode={layoutScope}>{inspector}</InspectorViewBox>
         </Drawer>
       </div>
+      {statusBar}
       {overlays}
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
     </div>

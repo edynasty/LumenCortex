@@ -23,6 +23,7 @@ import { IdeSideBar } from "../components/ide/IdeSideBar";
 import type { DebugAgentRuns } from "../components/ide/debug/DebugAgents";
 import type { DebugLinks } from "../components/ide/debug/DebugView";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
+import { IdeStatusBar } from "../components/ide/IdeStatusBar";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
 import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
@@ -135,6 +136,16 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
     const session = props.sessions.find((candidate) => candidate.id === sessionId);
     return session ? sessionUI(session).title : sessionId.slice(0, 8);
   };
+  // The checkout the IDE works on, as the command center and the status bar both show it.
+  const ideCheckout = {
+    workspace: props.workspace,
+    checkout: ide.checkout,
+    tether: workbenchState.ide.tether,
+    error: ide.tether.error,
+    sessionIds: openSessions(workbenchState),
+    sessionTitle,
+    onPin: ide.pin,
+  };
   const terminalCheckout = useMemo(
     () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key || props.workspace }),
     [ide.checkout, labels, props.workspace],
@@ -246,6 +257,15 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       panelLabelledBy={agents ? `tab-${workbenchState.agents.activeTabId}` : undefined}
       overlayPage={agents && props.workspace !== "" && route.kind === "settings"}
       overlays={props.overlays}
+      statusBar={!agents && ideSeen ? bounded(labels.ideStatusBar, [props.workspace], labels, (
+        <IdeStatusBar
+          checkout={ideCheckout}
+          activeGroupId={workbenchState.ide.activeGroupId}
+          debugSession={props.ideDebug.program.selected}
+          onShowDebug={() => ide.showView("debug")}
+          labels={labels}
+        />
+      )) : undefined}
       announcement={announcement}
       labels={labels}
       layout={agents ? props.layout : ide.layout}
@@ -315,14 +335,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       ) : (
         <IdeTopbar
           workspace={props.workspace}
-          checkout={{
-            checkout: ide.checkout,
-            tether: workbenchState.ide.tether,
-            error: ide.tether.error,
-            sessionIds: openSessions(workbenchState),
-            sessionTitle,
-            onPin: ide.pin,
-          }}
+          checkout={ideCheckout}
           terminalOpen={props.panel.open && props.panel.shown === "terminal"}
           agentPanelOpen={inspectorShowing}
           labels={labels}
