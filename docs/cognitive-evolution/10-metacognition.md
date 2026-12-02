@@ -51,7 +51,7 @@ The grounding half of metacognition exists and is sound; the monitoring half tha
 | ID | Design | Status | Evidence |
 |---|---|---|---|
 | D1 | Identical-repeat ladder: notice at $n_\sigma = 2$, strategy suggestion at 3 (04 §4.2) | **REJECTED** | EXP-003: never reaches 3 in a failed LC TB2 trial; ≤ 0.08 firings per 100 calls |
-| D2 | Wider repeat equivalence: Jaccard ≥ 0.8 arguments, or same tool + same error class | **REJECTED** as a trigger | EXP-003: precision 0.50 (Jaccard); FA 0.65–0.75 (error class) |
+| D2 | Wider repeat equivalence: Jaccard ≥ 0.8 arguments, or same tool + same error class | **REJECTED** as a trigger | EXP-003: precision 0.50 (Jaccard); FA about 0.65 (error class; tb2 0.647 after MON-F1, EXP-003 T5) |
 | D3 | Completion-claim check: compare the final claim with the run's own external evidence (last check results, delivery status) | HYPOTHESIS | EXP-009 (§6) |
 | D4 | Strategy-persistence detector: the same failing check or test target across varied actions | RESEARCHING | No definition with measurable precision yet |
 | D5 | Model self-assessment (`assess_cognition`) | Kept, not extended | 0 calls; self-report has no authority |

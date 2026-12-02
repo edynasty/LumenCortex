@@ -60,16 +60,30 @@ const maxClassBytes = 200
 // resultText returns the parts of a tool result that can hold an error, in the order an error is
 // looked for, and the exit code when the result reports one. A JSON object result (LumenCortex tools)
 // contributes its error, stderr and stdout members; the echoed command and the runtime's deadline
-// report are not tool output. Any other result is used as it is, without the OMP importer's error
-// marker.
+// report are not tool output. A member may be a string or, for LumenCortex's shell tool, a stream
+// snapshot {head, tail, total, truncated} (streambuf.Snapshot): its head, then its tail when that
+// differs (a short stream's tail repeats its head). Any other result is used as it is, without the OMP
+// importer's error marker.
 func resultText(content string) (parts []string, exit string) {
 	trimmed := strings.TrimSpace(content)
 	if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' {
 		var obj map[string]any
 		if json.Unmarshal([]byte(trimmed), &obj) == nil {
 			for _, k := range []string{"error", "stderr", "stdout"} {
-				if v, ok := obj[k].(string); ok && v != "" {
-					parts = append(parts, v)
+				switch v := obj[k].(type) {
+				case string:
+					if v != "" {
+						parts = append(parts, v)
+					}
+				case map[string]any:
+					head, _ := v["head"].(string)
+					tail, _ := v["tail"].(string)
+					if head != "" {
+						parts = append(parts, head)
+					}
+					if tail != "" && tail != head {
+						parts = append(parts, tail)
+					}
 				}
 			}
 			if v, ok := obj["exitCode"].(float64); ok {
@@ -80,6 +94,16 @@ func resultText(content string) (parts []string, exit string) {
 	}
 	return []string{strings.TrimPrefix(content, "[error]\n")}, ""
 }
+
+// Output is the tool output of a result as resultText finds it: the parts an error is looked for in,
+// in that order, without the echoed command, the deadline report or the OMP error marker.
+func Output(content string) []string {
+	parts, _ := resultText(content)
+	return parts
+}
+
+// LineClass is the class of an error line: NormClass, bounded as Class bounds it.
+func LineClass(line string) string { return classOf(line) }
 
 // Class is class(r) of the design: the normalized first error line of a failed call's result. A failed
 // result without a line matching the error pattern is classed by its first non-empty line (the outcome

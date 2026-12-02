@@ -1,0 +1,1044 @@
+[
+  {
+    "corpus": "tb2",
+    "arm": "design",
+    "trials": 67,
+    "trialsN2": {
+      "num": 1,
+      "den": 67,
+      "value": 0.014925373134328358,
+      "ci95": [
+        0.002639571704898931,
+        0.07981862401187925
+      ]
+    },
+    "trialsN3": {
+      "num": 0,
+      "den": 67,
+      "value": 0,
+      "ci95": [
+        0,
+        0.054226140200371364
+      ]
+    },
+    "failedTrials": 33,
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 33,
+      "value": 0,
+      "ci95": [
+        0,
+        0.10426999901587139
+      ]
+    },
+    "sessions": 70,
+    "sessionsN2": 1,
+    "sessionsN3": 0,
+    "level2": {
+      "events": 1,
+      "next": {
+        "none": 1,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "level3": {
+      "events": 0,
+      "next": {
+        "none": 0,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "calls": 1290,
+    "failed": 180,
+    "repeats": 1,
+    "repeatShareOfCalls": 0.0007751937984496124,
+    "repeatShareOfFailed": 0.005555555555555556,
+    "repeatShareOfBytes": 0.0005243102940617611,
+    "loopTimeShare": 0,
+    "noticesPer100Calls": 0.07751937984496124,
+    "meanRewardWithoutLoop": 0.4107142857142857,
+    "trialsWithoutLoopWithReward": 56
+  },
+  {
+    "corpus": "tb2",
+    "arm": "raw-args",
+    "trials": 67,
+    "trialsN2": {
+      "num": 1,
+      "den": 67,
+      "value": 0.014925373134328358,
+      "ci95": [
+        0.002639571704898931,
+        0.07981862401187925
+      ]
+    },
+    "trialsN3": {
+      "num": 0,
+      "den": 67,
+      "value": 0,
+      "ci95": [
+        0,
+        0.054226140200371364
+      ]
+    },
+    "failedTrials": 33,
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 33,
+      "value": 0,
+      "ci95": [
+        0,
+        0.10426999901587139
+      ]
+    },
+    "sessions": 70,
+    "sessionsN2": 1,
+    "sessionsN3": 0,
+    "level2": {
+      "events": 1,
+      "next": {
+        "none": 1,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "level3": {
+      "events": 0,
+      "next": {
+        "none": 0,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "calls": 1290,
+    "failed": 180,
+    "repeats": 1,
+    "repeatShareOfCalls": 0.0007751937984496124,
+    "repeatShareOfFailed": 0.005555555555555556,
+    "repeatShareOfBytes": 0.0005243102940617611,
+    "loopTimeShare": 0,
+    "noticesPer100Calls": 0.07751937984496124,
+    "meanRewardWithoutLoop": 0.4107142857142857,
+    "trialsWithoutLoopWithReward": 56
+  },
+  {
+    "corpus": "tb2",
+    "arm": "exit-only",
+    "trials": 67,
+    "trialsN2": {
+      "num": 1,
+      "den": 67,
+      "value": 0.014925373134328358,
+      "ci95": [
+        0.002639571704898931,
+        0.07981862401187925
+      ]
+    },
+    "trialsN3": {
+      "num": 0,
+      "den": 67,
+      "value": 0,
+      "ci95": [
+        0,
+        0.054226140200371364
+      ]
+    },
+    "failedTrials": 33,
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 33,
+      "value": 0,
+      "ci95": [
+        0,
+        0.10426999901587139
+      ]
+    },
+    "sessions": 70,
+    "sessionsN2": 1,
+    "sessionsN3": 0,
+    "level2": {
+      "events": 1,
+      "next": {
+        "none": 1,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "level3": {
+      "events": 0,
+      "next": {
+        "none": 0,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "calls": 1290,
+    "failed": 180,
+    "repeats": 1,
+    "repeatShareOfCalls": 0.0007751937984496124,
+    "repeatShareOfFailed": 0.005555555555555556,
+    "repeatShareOfBytes": 0.0005243102940617611,
+    "loopTimeShare": 0,
+    "noticesPer100Calls": 0.07751937984496124,
+    "meanRewardWithoutLoop": 0.4107142857142857,
+    "trialsWithoutLoopWithReward": 56
+  },
+  {
+    "corpus": "tb2",
+    "arm": "jaccard-0.8",
+    "trials": 67,
+    "trialsN2": {
+      "num": 2,
+      "den": 67,
+      "value": 0.029850746268656716,
+      "ci95": [
+        0.00822469476485354,
+        0.10246555646833147
+      ]
+    },
+    "trialsN3": {
+      "num": 0,
+      "den": 67,
+      "value": 0,
+      "ci95": [
+        0,
+        0.054226140200371364
+      ]
+    },
+    "failedTrials": 33,
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 33,
+      "value": 0,
+      "ci95": [
+        0,
+        0.10426999901587139
+      ]
+    },
+    "sessions": 70,
+    "sessionsN2": 2,
+    "sessionsN3": 0,
+    "level2": {
+      "events": 2,
+      "next": {
+        "none": 2,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "level3": {
+      "events": 0,
+      "next": {
+        "none": 0,
+        "other-failure": 0,
+        "same-failure": 0,
+        "success-after-change": 0,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 0,
+      "fa": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 0,
+        "den": 0,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "calls": 1290,
+    "failed": 180,
+    "repeats": 2,
+    "repeatShareOfCalls": 0.0015503875968992248,
+    "repeatShareOfFailed": 0.011111111111111112,
+    "repeatShareOfBytes": 0.0007510891719882978,
+    "loopTimeShare": 0,
+    "noticesPer100Calls": 0.15503875968992248,
+    "meanRewardWithoutLoop": 0.4107142857142857,
+    "trialsWithoutLoopWithReward": 56
+  },
+  {
+    "corpus": "tb2",
+    "arm": "error-persists",
+    "trials": 67,
+    "trialsN2": {
+      "num": 16,
+      "den": 67,
+      "value": 0.23880597014925373,
+      "ci95": [
+        0.1526813899331671,
+        0.3532576385297134
+      ]
+    },
+    "trialsN3": {
+      "num": 3,
+      "den": 67,
+      "value": 0.04477611940298507,
+      "ci95": [
+        0.01534397500262448,
+        0.12357833174696735
+      ]
+    },
+    "failedTrials": 33,
+    "failedTrialsN3": {
+      "num": 3,
+      "den": 33,
+      "value": 0.09090909090909091,
+      "ci95": [
+        0.03140394127969748,
+        0.23572605791510637
+      ]
+    },
+    "sessions": 70,
+    "sessionsN2": 16,
+    "sessionsN3": 3,
+    "level2": {
+      "events": 18,
+      "next": {
+        "none": 1,
+        "other-failure": 2,
+        "same-failure": 1,
+        "success-after-change": 3,
+        "success-unchanged": 11,
+        "unknown": 0
+      },
+      "recur": 17,
+      "fa": {
+        "num": 11,
+        "den": 17,
+        "value": 0.6470588235294118,
+        "ci95": [
+          0.4375,
+          0.8571428571428571
+        ]
+      },
+      "faAny": {
+        "num": 14,
+        "den": 17,
+        "value": 0.8235294117647058,
+        "ci95": [
+          0.6363636363636364,
+          1
+        ]
+      }
+    },
+    "level3": {
+      "events": 3,
+      "next": {
+        "none": 0,
+        "other-failure": 0,
+        "same-failure": 1,
+        "success-after-change": 0,
+        "success-unchanged": 2,
+        "unknown": 0
+      },
+      "recur": 3,
+      "fa": {
+        "num": 2,
+        "den": 3,
+        "value": 0.6666666666666666,
+        "ci95": [
+          0,
+          1
+        ]
+      },
+      "faAny": {
+        "num": 2,
+        "den": 3,
+        "value": 0.6666666666666666,
+        "ci95": [
+          0,
+          1
+        ]
+      }
+    },
+    "calls": 1290,
+    "failed": 180,
+    "repeats": 25,
+    "repeatShareOfCalls": 0.01937984496124031,
+    "repeatShareOfFailed": 0.1388888888888889,
+    "repeatShareOfBytes": 0.022778609746610133,
+    "loopTimeShare": 0.07222413004379226,
+    "noticesPer100Calls": 1.937984496124031,
+    "meanRewardWithLoop": 0,
+    "meanRewardWithoutLoop": 0.4339622641509434,
+    "trialsWithLoopAndReward": 3,
+    "trialsWithoutLoopWithReward": 53
+  },
+  {
+    "corpus": "omp",
+    "arm": "design",
+    "trials": 57,
+    "trialsN2": {
+      "num": 13,
+      "den": 57,
+      "value": 0.22807017543859648,
+      "ci95": [
+        0.13841890443359872,
+        0.3520601115202729
+      ]
+    },
+    "trialsN3": {
+      "num": 2,
+      "den": 57,
+      "value": 0.03508771929824561,
+      "ci95": [
+        0.009675664257795792,
+        0.11920781463108138
+      ]
+    },
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 0,
+      "value": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "sessions": 335,
+    "sessionsN2": 16,
+    "sessionsN3": 2,
+    "level2": {
+      "events": 18,
+      "next": {
+        "none": 12,
+        "other-failure": 0,
+        "same-failure": 2,
+        "success-after-change": 1,
+        "success-unchanged": 3,
+        "unknown": 0
+      },
+      "recur": 6,
+      "fa": {
+        "num": 3,
+        "den": 6,
+        "value": 0.5,
+        "ci95": [
+          0,
+          1
+        ]
+      },
+      "faAny": {
+        "num": 4,
+        "den": 6,
+        "value": 0.6666666666666666,
+        "ci95": [
+          0.2,
+          1
+        ]
+      }
+    },
+    "level3": {
+      "events": 3,
+      "next": {
+        "none": 1,
+        "other-failure": 0,
+        "same-failure": 1,
+        "success-after-change": 1,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 2,
+      "fa": {
+        "num": 0,
+        "den": 2,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 1,
+        "den": 2,
+        "value": 0.5,
+        "ci95": [
+          0,
+          1
+        ]
+      }
+    },
+    "calls": 92483,
+    "failed": 3269,
+    "repeats": 22,
+    "repeatShareOfCalls": 0.00023788155661040407,
+    "repeatShareOfFailed": 0.00672988681553992,
+    "repeatShareOfBytes": 0.00008657544447761323,
+    "noticesPer100Calls": 0.023788155661040408
+  },
+  {
+    "corpus": "omp",
+    "arm": "raw-args",
+    "trials": 57,
+    "trialsN2": {
+      "num": 11,
+      "den": 57,
+      "value": 0.19298245614035087,
+      "ci95": [
+        0.11132746931285514,
+        0.31340690353829015
+      ]
+    },
+    "trialsN3": {
+      "num": 2,
+      "den": 57,
+      "value": 0.03508771929824561,
+      "ci95": [
+        0.009675664257795792,
+        0.11920781463108138
+      ]
+    },
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 0,
+      "value": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "sessions": 335,
+    "sessionsN2": 14,
+    "sessionsN3": 2,
+    "level2": {
+      "events": 16,
+      "next": {
+        "none": 11,
+        "other-failure": 0,
+        "same-failure": 2,
+        "success-after-change": 1,
+        "success-unchanged": 2,
+        "unknown": 0
+      },
+      "recur": 5,
+      "fa": {
+        "num": 2,
+        "den": 5,
+        "value": 0.4,
+        "ci95": [
+          0,
+          1
+        ]
+      },
+      "faAny": {
+        "num": 3,
+        "den": 5,
+        "value": 0.6,
+        "ci95": [
+          0,
+          1
+        ]
+      }
+    },
+    "level3": {
+      "events": 3,
+      "next": {
+        "none": 1,
+        "other-failure": 0,
+        "same-failure": 1,
+        "success-after-change": 1,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 2,
+      "fa": {
+        "num": 0,
+        "den": 2,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 1,
+        "den": 2,
+        "value": 0.5,
+        "ci95": [
+          0,
+          1
+        ]
+      }
+    },
+    "calls": 92483,
+    "failed": 3269,
+    "repeats": 20,
+    "repeatShareOfCalls": 0.00021625596055491279,
+    "repeatShareOfFailed": 0.0061180789232181095,
+    "repeatShareOfBytes": 0.000082784212630202,
+    "noticesPer100Calls": 0.02162559605549128
+  },
+  {
+    "corpus": "omp",
+    "arm": "exit-only",
+    "trials": 57,
+    "trialsN2": {
+      "num": 16,
+      "den": 57,
+      "value": 0.2807017543859649,
+      "ci95": [
+        0.18079399278979977,
+        0.40830198781816107
+      ]
+    },
+    "trialsN3": {
+      "num": 4,
+      "den": 57,
+      "value": 0.07017543859649122,
+      "ci95": [
+        0.02762642003708493,
+        0.16700170195451847
+      ]
+    },
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 0,
+      "value": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "sessions": 335,
+    "sessionsN2": 22,
+    "sessionsN3": 4,
+    "level2": {
+      "events": 40,
+      "next": {
+        "none": 29,
+        "other-failure": 0,
+        "same-failure": 4,
+        "success-after-change": 1,
+        "success-unchanged": 6,
+        "unknown": 0
+      },
+      "recur": 11,
+      "fa": {
+        "num": 6,
+        "den": 11,
+        "value": 0.5454545454545454,
+        "ci95": [
+          0.18181818181818182,
+          0.9
+        ]
+      },
+      "faAny": {
+        "num": 7,
+        "den": 11,
+        "value": 0.6363636363636364,
+        "ci95": [
+          0.25,
+          1
+        ]
+      }
+    },
+    "level3": {
+      "events": 5,
+      "next": {
+        "none": 2,
+        "other-failure": 0,
+        "same-failure": 2,
+        "success-after-change": 1,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 3,
+      "fa": {
+        "num": 0,
+        "den": 3,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 1,
+        "den": 3,
+        "value": 0.3333333333333333,
+        "ci95": [
+          0,
+          1
+        ]
+      }
+    },
+    "calls": 92483,
+    "failed": 3269,
+    "repeats": 47,
+    "repeatShareOfCalls": 0.000508201507304045,
+    "repeatShareOfFailed": 0.014377485469562558,
+    "repeatShareOfBytes": 0.0002109254533495749,
+    "noticesPer100Calls": 0.0508201507304045
+  },
+  {
+    "corpus": "omp",
+    "arm": "jaccard-0.8",
+    "trials": 57,
+    "trialsN2": {
+      "num": 16,
+      "den": 57,
+      "value": 0.2807017543859649,
+      "ci95": [
+        0.18079399278979977,
+        0.40830198781816107
+      ]
+    },
+    "trialsN3": {
+      "num": 2,
+      "den": 57,
+      "value": 0.03508771929824561,
+      "ci95": [
+        0.009675664257795792,
+        0.11920781463108138
+      ]
+    },
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 0,
+      "value": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "sessions": 335,
+    "sessionsN2": 24,
+    "sessionsN3": 2,
+    "level2": {
+      "events": 49,
+      "next": {
+        "none": 29,
+        "other-failure": 0,
+        "same-failure": 2,
+        "success-after-change": 8,
+        "success-unchanged": 10,
+        "unknown": 0
+      },
+      "recur": 20,
+      "fa": {
+        "num": 10,
+        "den": 20,
+        "value": 0.5,
+        "ci95": [
+          0.21428571428571427,
+          0.7142857142857143
+        ]
+      },
+      "faAny": {
+        "num": 18,
+        "den": 20,
+        "value": 0.9,
+        "ci95": [
+          0.6666666666666666,
+          1
+        ]
+      }
+    },
+    "level3": {
+      "events": 3,
+      "next": {
+        "none": 1,
+        "other-failure": 0,
+        "same-failure": 1,
+        "success-after-change": 1,
+        "success-unchanged": 0,
+        "unknown": 0
+      },
+      "recur": 2,
+      "fa": {
+        "num": 0,
+        "den": 2,
+        "value": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "faAny": {
+        "num": 1,
+        "den": 2,
+        "value": 0.5,
+        "ci95": [
+          0,
+          1
+        ]
+      }
+    },
+    "calls": 92483,
+    "failed": 3269,
+    "repeats": 53,
+    "repeatShareOfCalls": 0.0005730782954705189,
+    "repeatShareOfFailed": 0.01621290914652799,
+    "repeatShareOfBytes": 0.0001570276723150511,
+    "noticesPer100Calls": 0.05730782954705189
+  },
+  {
+    "corpus": "omp",
+    "arm": "error-persists",
+    "trials": 57,
+    "trialsN2": {
+      "num": 32,
+      "den": 57,
+      "value": 0.5614035087719298,
+      "ci95": [
+        0.432780093562268,
+        0.6822730318675029
+      ]
+    },
+    "trialsN3": {
+      "num": 20,
+      "den": 57,
+      "value": 0.3508771929824561,
+      "ci95": [
+        0.24000421933639965,
+        0.48058104747701375
+      ]
+    },
+    "failedTrialsN3": {
+      "num": 0,
+      "den": 0,
+      "value": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "sessions": 335,
+    "sessionsN2": 75,
+    "sessionsN3": 30,
+    "level2": {
+      "events": 208,
+      "next": {
+        "none": 6,
+        "other-failure": 22,
+        "same-failure": 5,
+        "success-after-change": 44,
+        "success-unchanged": 131,
+        "unknown": 0
+      },
+      "recur": 202,
+      "fa": {
+        "num": 131,
+        "den": 202,
+        "value": 0.6485148514851485,
+        "ci95": [
+          0.5864661654135338,
+          0.7443609022556391
+        ]
+      },
+      "faAny": {
+        "num": 175,
+        "den": 202,
+        "value": 0.8663366336633663,
+        "ci95": [
+          0.8170731707317073,
+          0.9411764705882353
+        ]
+      }
+    },
+    "level3": {
+      "events": 67,
+      "next": {
+        "none": 0,
+        "other-failure": 5,
+        "same-failure": 3,
+        "success-after-change": 11,
+        "success-unchanged": 48,
+        "unknown": 0
+      },
+      "recur": 67,
+      "fa": {
+        "num": 48,
+        "den": 67,
+        "value": 0.7164179104477612,
+        "ci95": [
+          0.5806451612903226,
+          0.8275862068965517
+        ]
+      },
+      "faAny": {
+        "num": 59,
+        "den": 67,
+        "value": 0.8805970149253731,
+        "ci95": [
+          0.7954545454545454,
+          0.9534883720930233
+        ]
+      }
+    },
+    "calls": 92483,
+    "failed": 3269,
+    "repeats": 584,
+    "repeatShareOfCalls": 0.0063146740482034535,
+    "repeatShareOfFailed": 0.1786479045579688,
+    "repeatShareOfBytes": 0.0021404348699848846,
+    "noticesPer100Calls": 0.6314674048203454
+  }
+]

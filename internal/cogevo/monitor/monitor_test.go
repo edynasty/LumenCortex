@@ -70,6 +70,32 @@ func TestClassFindsTheFirstErrorLineAndMasksNumbers(t *testing.T) {
 	}
 }
 
+// LumenCortex's shell tool stores each stream as a head/tail snapshot object (streambuf.Snapshot), not
+// as a string; the row below is the stored shape of a TB2 trial's failed coqc call. Reading only
+// string members classed 243 of 258 failed TB2 bash calls by their exit code (MON-F1).
+func TestClassReadsShellStreamSnapshots(t *testing.T) {
+	stored := `{"cancelled":false,"command":"coqc plus_comm.v","durationNanos":686434792,"exitCode":1,` +
+		`"stderr":{"head":"File \"./plus_comm.v\", line 11, characters 10-18:\nError: In environment\nm : nat\n","tail":"File \"./plus_comm.v\", line 11, characters 10-18:\nError: In environment\nm : nat\n","total":71,"truncated":false},` +
+		`"stdout":{"head":"","tail":"","total":0,"truncated":false}}`
+	c := Call{Outcome: Failed, Result: stored}
+	if got := Class(c); got != "error: in environment" {
+		t.Fatalf("class %q", got)
+	}
+	if got := FailureLine(c); got != "Error: In environment" {
+		t.Fatalf("failure line %q", got)
+	}
+	// A long stream keeps its head and its tail; the error can be in the tail only.
+	long := `{"exitCode":1,"stdout":{"head":"step 1 ok\nstep 2 ok\n","tail":"step 999 ok\nModuleNotFoundError: No module named 'numpy'\n","total":90000,"truncated":true}}`
+	if got := FailureLine(Call{Outcome: Failed, Result: long}); got != "ModuleNotFoundError: No module named 'numpy'" {
+		t.Fatalf("tail error line %q", got)
+	}
+	// Empty snapshots still leave the exit code.
+	empty := `{"exitCode":2,"stderr":{"head":"","tail":"","total":0,"truncated":false},"stdout":{"head":"","tail":"","total":0,"truncated":false}}`
+	if got := Class(Call{Outcome: Failed, Result: empty}); got != "exit=2" {
+		t.Fatalf("empty snapshot class %q", got)
+	}
+}
+
 func TestMonitorLadderCountsSignaturesNotCalls(t *testing.T) {
 	fail := func(args, line string) Call {
 		return Call{Tool: "bash", Args: "command: " + args, Outcome: Failed, Result: `{"exitCode":1,"stderr":"` + line + `"}`}
