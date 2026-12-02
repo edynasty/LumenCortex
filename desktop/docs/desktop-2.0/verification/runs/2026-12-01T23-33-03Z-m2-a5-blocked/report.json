@@ -1,0 +1,183 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/scripts/ui-probe/scenarios/m2-a5",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z",
+  "startedAt": "2026-12-01T23:33:03.177Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 510,
+      "value": {
+        "w": "session_6fe6835c6227e628527c5673",
+        "l": "session_fda4c9d17d148c175112017c",
+        "commitExit": 0,
+        "worktree": {
+          "exists": true,
+          "role": "owner",
+          "dirty": [
+            "src/app.ts"
+          ],
+          "unapplied": [
+            "43e280ad12ece78a93a47d538c80d2c28277118a"
+          ]
+        },
+        "reloading": true,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-blocked",
+      "ok": true,
+      "durationMs": 1834,
+      "value": {
+        "ids": {
+          "w": "session_6fe6835c6227e628527c5673",
+          "l": "session_fda4c9d17d148c175112017c"
+        },
+        "counts": "未满足 3 · 不适用 2",
+        "items": [
+          {
+            "label": "修改都已提交",
+            "conclusion": "is-unmet",
+            "text": "1 个文件未提交",
+            "source": "Core 工作树检查",
+            "details": []
+          },
+          {
+            "label": "没有冲突",
+            "conclusion": "is-unmet",
+            "text": "1 个文件在别的检出里也有未提交修改",
+            "source": "Core 冲突检测",
+            "details": [
+              "src/app.ts本地"
+            ]
+          },
+          {
+            "label": "可以应用到主工作区",
+            "conclusion": "is-unmet",
+            "text": "Worktree 还有未提交更改，请先提交或还原。",
+            "source": "Core 交接计划",
+            "details": [
+              "43e280a"
+            ]
+          },
+          {
+            "label": "必需的检查都满足",
+            "conclusion": "is-na",
+            "text": "没有必需的检查",
+            "source": "Core 检查结果 · HEAD 43e280a",
+            "details": []
+          },
+          {
+            "label": "没有剩余义务",
+            "conclusion": "is-na",
+            "text": "还没有运行",
+            "source": "Core 任务状态",
+            "details": []
+          }
+        ],
+        "files": [
+          "Msrc/app.ts"
+        ],
+        "applyDisabled": true,
+        "verifiedWord": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l21972 /tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z/artifacts/03-delivery-blocked.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z/artifacts/03-delivery-blocked.web.png",
+        "bytes": 1985478
+      }
+    },
+    {
+      "id": "04-clean-checkout",
+      "ok": false,
+      "durationMs": 1128,
+      "value": {
+        "worktreeExit": 0,
+        "checkoutExit": 0,
+        "refreshLabel": "刷新交付清单",
+        "stillBlocked": true,
+        "topAtRefresh": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          {
+            "action": "click",
+            "x": 1405,
+            "y": 97
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "error": "native click failed: no permission to post events (System Settings > Privacy & Security > Accessibility)",
+      "failureScreenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l21972 /tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z/artifacts/04-clean-checkout-failure.png"
+      },
+      "failureSnapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z/artifacts/04-clean-checkout-failure.web.png",
+        "bytes": 1985478
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-12-01T23:33:10.040Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-12-01T23-33-03-173Z/project2",
+  "fakeModelPort": 49578,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "063c44543d57621840501f157bc584268980796e-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-12-01T23:28:45Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 80555,
+  "restarts": [],
+  "error": "native click failed: no permission to post events (System Settings > Privacy & Security > Accessibility)",
+  "finishedAt": "2026-12-01T23:33:14.207Z"
+}

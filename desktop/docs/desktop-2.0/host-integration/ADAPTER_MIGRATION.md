@@ -1,5 +1,7 @@
 # Host Contract 接入映射与 Adapter 迁移清单
 
+> **后续状态（2026-12-02）**：本文是 2026-12-01 的快照。其后 Core HP-P0 已冻结（`HOST_CONTRACT_V1_FREEZE.md`，`hostapi` @ `6a826de`，Schema `hostapi/schema/host-api-v1.json`；v1.1 见 `host-api-v1.1.json`）；HP-P1C 独立验收为 `REVISE_REQUIRED`，整改 `36ed3da` 待复核。当前准入状态以 [HOST_MIGRATION_DEPENDENCY_MATRIX.md](HOST_MIGRATION_DEPENDENCY_MATRIX.md) §1 为准；在 HP-P1C 复核 PASS 前不按契约改绑定。
+
 日期：2026-12-01。前提与基线见 [BASELINE.md](BASELINE.md)。Core 侧权威：Core 仓库 `docs/core-host-platform-20261201` 分支的 `docs/reports/host-platform-20261201/`（下称"设计包"；`HOST_CONTRACT_DESIGN.md`、`CORE_2_0_INTEGRATION_PLAN.md`、`DESIGN_DECISION_REGISTER.md`）。
 
 ## 1. 约束（本轮与之后）

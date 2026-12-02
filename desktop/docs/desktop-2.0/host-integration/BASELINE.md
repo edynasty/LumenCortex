@@ -1,5 +1,7 @@
 # Desktop Host 集成基线（Stable Host Contract 迁移前）
 
+> **后续状态（2026-12-02）**：本文是 2026-12-01 的快照。其后 Core HP-P0 已冻结（`HOST_CONTRACT_V1_FREEZE.md`，`hostapi` @ `6a826de`，Schema `hostapi/schema/host-api-v1.json`；v1.1 见 `host-api-v1.1.json`）；HP-P1C 独立验收为 `REVISE_REQUIRED`，整改 `36ed3da` 待复核。当前准入状态以 [HOST_MIGRATION_DEPENDENCY_MATRIX.md](HOST_MIGRATION_DEPENDENCY_MATRIX.md) §1 为准；在 HP-P1C 复核 PASS 前不按契约改绑定。
+
 日期：2026-12-01。状态：`DESKTOP_HOST_INTEGRATION_BASELINE_READY`。分支 `feat/desktop-2.0-host-baseline`（工作树 `wt/desktop-2.0-host-baseline`），自 `feat/desktop-2.0-harness-views` @ `1d0f995` 分出。
 
 本文是 Owner 批准的 Core Host Platform 方案（Core `docs/core-host-platform-20261201`，`docs/reports/host-platform-20261201/`）在 Desktop 侧的**行为基线**：现在 Desktop 怎样调用 Core、页面看到什么、哪些行为是 Embedded Adapter（HP-P1）与 Daemon Client（HP-P2 起）都必须保持的。它不是新的架构研究；架构判断以 Core 设计包为准（`HP-23`：Core 是契约 owner，Desktop 是 UI 行为验收 owner）。迁移清单与等待契约冻结的事项见 [ADAPTER_MIGRATION.md](ADAPTER_MIGRATION.md)。

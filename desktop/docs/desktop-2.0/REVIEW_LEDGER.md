@@ -539,3 +539,34 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 | `DT-NEON-F08` | P3 | `ContextEvidencePanel` 刷新清屏、漏原始错误、无新鲜度、调试 CSS | Track B | **`DESIGN_RESOLVED` + `IMPLEMENTATION_PENDING`** | `COGNITIVE_WORKSPACE_DESIGN.md`、`DT-02b` |
 | `DT-NEON-F09` | P3 | 插件平台缺过渡态、`instanceGeneration`、有界分页/取消与布局清理设计 | DT-06 / Core HP-P4 | **`DESIGN_RESOLVED` + `BLOCKED_BY_CORE` + `DEFERRED`**（等 HP-21 正式 schema） | `WORKBENCH_EXTENSION_DESIGN.md` §6 |
 | `DT-NEON-F10` | P3 | `CORE-REQ-16` 过粗、缺双侧 Diff 需求、遗漏 2 处前端隐性 Core 耦合 | Core 需求 / `DT-04` | **`DESIGN_RESOLVED` + `BLOCKED_BY_CORE` + `IMPLEMENTATION_PENDING`**（`16a/b/c` 与 `18` 已向 Core 提请；前端耦合随 `DT-04` 消除） | `CORE_REQUIREMENTS_REGISTER.md` §2–§3 |
+
+### DT 首批实施工作包独立审核（2026-12-02，`a3c5fc0..66283d4`）
+
+审核者：`DtImplReview`（OMP `reviewer`，实际模型 `local-anthropic/combo/claude-opus-5-5:high`，未参与实现）；只读；裁决 **`PASS_WITH_FINDINGS`**（0 P0 / 0 P1 / 3 P2 / 3 P3）。审核者自跑 `tsc --noEmit` 与 16 个定向 Vitest 文件 150/150；未跑 Playwright 与 Go。本轮审核为只读，按本分支先例由实现者修复，修复须由未参与修复的另一方复核后才能记为 VERIFIED。
+
+| ID | 严重度 | 问题 | 修复 | 红 / 绿证据 | 状态 |
+|---|---|---|---|---|---|
+| `DTI-R-01` | P2 | 新任务页没有会话，Inspector 上下文页仍以 `""` 调 `GetContextGraph`，显示 Core 的 "runtime events require a session" 红色错误 | `ContextInspector` 无会话时不读取、不渲染 | 新用例"reads nothing and shows nothing without a session"：在 `a35e011` 上红，`063c445` 上绿 | FIXED（`063c445`） |
+| `DTI-R-02` | P2 | 工作树会话的 `edit.conflict` 路径相对于其工作树，却被标到项目检出的同名文件上 | `FilesPanel` 只记录工作于项目检出（`sessionRuntime(...).kind === "local"`）的会话的被拒写入 | "marks a file under a directory lease…" 增加工作树会话断言：红 → 绿 | FIXED（`063c445`） |
+| `DTI-R-03` | P3 | 带引用的新线程在 `UpdateSessionUI` 失败时已在 Core 创建却不加入、不启动，再次发送会建第二个 | 标题写入失败时沿用 Core 的标题继续加入并启动 | 新用例"keeps and starts a new quoted thread when its title cannot be written"：红 → 绿 | FIXED（`063c445`） |
+| `DTI-R-04` | P2 | Shiki 门禁 4（WKWebView，`v` 标志）记为"待验证"，却已删除 `syntax.ts` | 打包应用探针 `m3-shiki`：正则特性全部可用，10 个代码块深浅两主题全部着色、对比度 ≥ 4.5:1 | [runs/2026-12-01T23-32-11Z-m3-shiki](verification/runs/2026-12-01T23-32-11Z-m3-shiki/report.md)；`DT_FIRST_IMPLEMENTATION_PLAN.md` §4.1 | VERIFIED（附 `DTI-R-V2` 范围说明） |
+| `DTI-R-05` | P3 | 同一线程的每次重读先清空检查与用量芯片，造成闪烁与换行 | 只在切换线程时清空 | 新用例"keeps the last signals while it re-reads the same thread…"：红 → 绿 | FIXED（`063c445`） |
+| `DTI-R-06` | P3 | `RegionErrorBanner` 无人使用；Context、写入租约与 LSP 状态项直接显示 Core 原始错误文本（可能含路径） | 三处改用 `RegionErrorBanner` / 错误类别；原始文本只进 console；删除不再使用的原文文案 | ContextInspector、FilesPanel、新 `IdeStatusBar.test.tsx` 用例：红 → 绿 | FIXED（`063c445`） |
+
+另：实现者在合并前的集成回归中发现并修复 `DT-L1`（P2）：`f1ba70e` 的 IDE 状态栏在每次切回 IDE 时重新挂载并读取 `GetLSPStatus`，违反"切换工作区不向 Core 读取"（`ide-agent-panel` / `workspace-modes` Playwright 失败）。`a35e011` 改为首次进入 IDE 后常驻、在 Agents 中隐藏，隐藏期间不读取、错过 `lsp.*` 事件时再显示才读取；两份 spec 转绿，`IdeStatusBar.test.tsx` 覆盖读取规则。非独立审核发现。
+
+**修复复核**（2026-12-02，`DtImplReview` 复核 `66283d4..063c445`，未参与修复）：`DT-L1`、`DTI-R-01`–`06` 全部 VERIFIED；复核者自跑 `tsc --noEmit` 与 54 个定向 Vitest 文件 375/375，并在 `a35e011` 导出副本上叠加新测试独立复现 8 例红。新发现均为文档准确性问题（只读复核，由实现者修文档）：
+
+| ID | 严重度 | 问题 | 修复 | 状态 |
+|---|---|---|---|---|
+| `DTI-R-V1` | P2 | 计划头部称"受影响场景"已在打包应用中验证，实际 `m3-tether`/`m3-panel`/`m3-editor`/`m2-a5` 因无辅助功能权限在第一个真实输入处中止 | 头部与 §7 改为只认 Shiki 门禁 4 与冒烟；四个运行以 `-blocked` 存入 `verification/runs/` 并登记 | VERIFIED（`DtDocVerify`） |
+| `DTI-R-V2` | P3 | §4.1 门禁 4 删去了"`v` 标志需 macOS 14+、否则纯文本"的说明；证据只覆盖 macOS 27.0.1、5/25 门语法 | 补回范围与降级说明 | VERIFIED（`DtDocVerify`） |
+| `DTI-R-V3` | P3 | 证据说明漏写本地 Core 构建（`go.mod` 临时改写）；`verification/runs/README.md` 未登记本分支的运行 | 补写构建来源；README 登记全部运行（含阻断） | VERIFIED（`DtDocVerify`） |
+
+**文档修复复核**（2026-12-02，`DtDocVerify`，OMP `reviewer`，实际模型 `local-anthropic/combo/claude-opus-5-5:high`，未参与修复）：`DTI-R-V1`–`V3` VERIFIED（逐项对照 `verification/runs/` 报告、`build/darwin/Info.plist` 与 `highlight.ts`）。新发现 3 项 P3 措辞问题，由实现者修文档：
+
+| ID | 严重度 | 问题 | 修复 | 状态 |
+|---|---|---|---|---|
+| `DTI-R-V2a` | P3 | 内置语法写成 26 门，`highlight.ts` `GRAMMARS` 实为 25 门（C++、Ruby 已排除） | 改为 25、5/25 | FIXED（待复核） |
+| `DTI-R-V2b` | P3 | "macOS 13 及更早全部纯文本"过度：Safari 17（WebKit 17）也提供给 macOS 12–13 | 改为"WebKit 低于 17 时（10.13–11 全部；12–13 未装 Safari 17+ 时）"；`highlight.ts` 注释同改 | FIXED（待复核） |
+| `DTI-R-V2c` | P3 | 计划头部标 `AUTOMATED_TESTS_PASS` / `PACKAGED_APP_VERIFIED`，与 README §0.2 定义冲突（Playwright 9 例既有失败、4 个打包场景阻断） | 头部改为 `PARTIAL` 并写明覆盖部分 | FIXED（待复核） |

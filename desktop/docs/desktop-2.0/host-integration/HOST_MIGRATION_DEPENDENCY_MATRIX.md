@@ -10,6 +10,7 @@
 | Core 基线补充 `HB-S01`–`S08` & `HP-P1C` C1–C5 | `host-platform-p1c-owner-approval-2026-12-01.md` | **`OWNER_APPROVED`**（2026-12-01） | 明确 P1C 覆盖范围、HB-UNK-01 与错误语义方向 |
 | Core HP-P1 历史候选 | `feat/core-host-contract-v1` @ `6a826de` / `e1b169e`（25 方法） | 独立审核 **`REVISE_REQUIRED`**（`HP1-F01`–`F11`） | 历史参照，不作为接入基线 |
 | **Core HP-P1C 最新提交实现** | `feat/core-host-contract-v1`（`wt/core-host-contract-v1`，**工作树已干净且已推 `origin`**）：生产提交 **`a407069261f6ade820cdcf58fcdd3547ece8dad2`**（tree `0e9399c7…`）、工程交接提交 **`dd0dbc8bb358d57ad3c6dc50be9d46ebe826ae9d`**（tree `34ed75af…`）；保留 v1.0 25 方法 + 新增 v1.1 18 方法（`hostapi/schema/host-api-v1.1.json`，合计 43 方法） | **工程自验候选（`NOT_INDEPENDENTLY_ACCEPTED`）**；证据 `bench/evidence/host-contract-v1-p1c-20261201/`；Desktop Adapter 验证 `NOT_RUN` | 用于核对切片边界；**未独立验收前严禁启动 `DT-04a` 代码实施** |
+| **Core HP-P1C 独立验收与整改（2026-12-02 核实）** | 独立验收 `bench/evidence/host-contract-p1c-independent-acceptance-20261201/` 对 `dd0dbc8`：**`REVISE_REQUIRED`**（新 P1/P2 各 1，`HP1-F05` 重开），HP-P2 维持 `HOLD`；整改 `dd0dbc8..36ed3da`（tree `add6e1ef…`，已推 `origin`），交接 `bench/evidence/host-contract-p1c-final-remediation-20261201/` | **整改待复核（`NOT_INDEPENDENTLY_ACCEPTED`）** | `DT-04.0` ① 仍未满足；以复核 PASS 后的精确 SHA 为准 |
 | **Core HP-P2–P5 / Daemon** | — | **`HOLD` / 未授权** | **不得提前视为可用**；不实施、不宣称通过 |
 | Core 正式发布 Tag | `v0.1.4`（`42ee2342`） | **唯一已发布版本** | Desktop `go.mod` 当前钉住版本 |
 | Desktop 生产基线 `5721539` & fixtures | `feat/desktop-2.0-host-baseline` | 独立复核 **`VERIFIED`**（`HBR-01`–`10`） | 每个迁移切片的真实 Core 回归基准 |

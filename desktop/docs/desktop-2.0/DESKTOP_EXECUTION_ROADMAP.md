@@ -2,6 +2,8 @@
 
 > 状态：**DESIGN_FINALIZED / READY_FOR_IMPLEMENTATION_AUTHORIZATION**（2026-12-01，经 Gemini Neon 独立设计审核 `9a2ad98` 与总体规划者裁决集中定稿）。本轮只做设计修订、Finding 处置与实施准备；未改生产代码、未改 Core、未删分支、未合入 `main`、未建 Tag 或 Release。
 >
+> **2026-12-02 进展**：首批实施（`DT-01a/b/d/e`、`HB-UNK-01`、`DT-02a–d`、`DT-03b`、`DT-D12`）已在 `feat/desktop-2.0-dt-implementation` 完成并经工作包独立审核（`PASS_WITH_FINDINGS`，发现项已修复待复核），记录见 [DT_FIRST_IMPLEMENTATION_PLAN.md](DT_FIRST_IMPLEMENTATION_PLAN.md) §7。未合入 `main`、未改 Core、未发布。
+>
 > 本文是 Desktop 2.0 的**总路线**，接替 [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md)（P1–P6，2026-11-28 快照，保留为历史；P 编号与 DT 编号的对照见 §7）。各工作包详细设计、本轮修订记录、Finding 处置与首批双轨实施计划见下表。
 
 | 专项文档 | 内容 |

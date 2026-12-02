@@ -1,6 +1,6 @@
 # Desktop DT Roadmap — 首批双轨实施计划（Track A + Track B）
 
-> 状态：**READY_FOR_IMPLEMENTATION_AUTHORIZATION**（2026-12-01；尚未修改任何生产代码，待 Owner / 总体规划者授权实施后按本计划启动）。  
+> 状态：**IMPLEMENTATION_COMPLETE；AUTOMATED_TESTS: PARTIAL**（Playwright 9 例 `run-debug.spec.ts` 版面截图在分支起点即失败，见 §7）**；PACKAGED_APP_VERIFIED: PARTIAL**（仅 Shiki 门禁 4 与冒烟；其余受影响场景因本环境无辅助功能权限而 BLOCKED，见 §7）**；INDEPENDENT_REVIEW_PASSED**（`DTI-R-01`–`06` 已修复并经复核 VERIFIED；文档发现见 [REVIEW_LEDGER.md](REVIEW_LEDGER.md)）（2026-12-02）。按 Owner 单轨决定，Track A 与 Track B 在同一分支 `feat/desktop-2.0-dt-implementation` 依次实施；实施记录见 §7。原状态（2026-12-01）：READY_FOR_IMPLEMENTATION_AUTHORIZATION。  
 > 开发基线：`feat/desktop-2.0-host-baseline` @ `5721539c755472fe6af64b59bb743c345a40cc4e`（经 `scripts/with-local-core.sh` 对既有开发 Core 参照 `6180347`；`go.mod` 维持 `v0.1.4`）。  
 > **核心特征**：首批 Track A 与 Track B 的全部切片均为 **零新增 Core 依赖**，可与 Core HP-P1C 独立验收完全并行推进；Core HP-P1C 一旦独立验收 PASS 产出干净精确 Commit SHA，`DT-04.0` 即刻在独立工作树启动。
 
@@ -98,7 +98,7 @@
 | 1 零 Monaco / Worker / WASM | **通过（Chromium 开发服务器）**：打开含 tsx/css/go 三个代码块的会话，三块均着色；资源列表中 Monaco/codingame/worker/wasm 为 0，未构造任何 `Worker`。生产构建：Shiki 各 chunk 无任何 import 指向 Monaco chunk；与基线相比没有新增或删除 Monaco 相关产物 | 浏览器 `performance.getEntriesByType("resource")` + `Worker` 构造计数；`vite build` 产物对比（基线 = 本切片前 HEAD） |
 | 2 体积 | **通过**：入口 chunk 中无 Shiki 库代码（`ShikiError`/`EmulatedRegExp` 计数 0）；入口 +1.7 KB gzip 为 LC 自身的加载与视图代码。共享高亮 chunk 合计约 45.6 KB gzip（core 37.4、正则运行时 2.8、两主题 4.4、raw 引擎 1.0），每门语言独立 chunk（TS 17.1 KB gzip） | `vite build` + gzip 字节 |
 | 3 延迟 | **通过（Chromium）**：100 行首次（含加载 core 与 TS 语法）79 ms；预热后 100 行 9.4 ms；缓存 0.0 ms；1000 行总 179 ms、主线程最长阻塞 50 ms；20 门语言首次使用每门 2–46 ms、最长阻塞 45 ms。**裁剪**：C++（首次使用阻塞约 590 ms）与 Ruby（约 130 ms）超出预算，不加载语法，按纯文本显示 | 浏览器内 `performance.now()` + 1 ms 间隔计时器测最长阻塞。Vitest 只验证缓存与切片正确性，不做墙钟断言（并行运行下不确定） |
-| 4 WKWebView | **待验证**：预编译语法使用 RegExp `v` 标志（WebKit 17 / macOS 14 起支持）；不支持时该语言加载失败并降级为纯文本。需在打包应用中验证（DT-L4 步骤） | — |
+| 4 WKWebView | **通过（打包应用，WKWebView，macOS 27.0.1）**：探针场景 `m3-shiki` 经真实 Core 与本地假模型跑出含 tsx / go / css / python / bash 代码块的回复；`v` 标志、Unicode 属性、lookbehind（含否定）、命名组、`d` 标志均可用；回复与交付卡片中的 10 个代码块在深、浅两主题下全部着色，代码表面上每个 token 颜色对比度最低 4.67:1（浅）/ 4.99:1（深），均 ≥ 4.5:1。**范围**：只在 macOS 27.0.1 上验证，25 门内置语法中实际跑了 5 门；`v` 标志要求 WebKit 17（Safari 17 随 macOS 14 发布，也提供给 macOS 12–13），而应用声明的最低系统为 10.13：WebKit 低于 17 时（macOS 10.13–11 全部；macOS 12–13 未装 Safari 17+ 时）全部语法加载失败，代码按设计以纯文本显示 | [verification/runs/2026-12-01T23-32-11Z-m3-shiki](verification/runs/2026-12-01T23-32-11Z-m3-shiki/report.md)（应用代码 `063c445`；探针包用本地 Core `6180347` 构建，脏标记含探针脚本、`frontend/dist/.keep` 与构建期间临时改写的 `go.mod`/`go.sum`） |
 
 对比度：Light+/Dark+ 中 10 个颜色在代码块表面低于 4.5:1，经 Shiki `colorReplacements` 沿原色相调整明度（`lib/highlight-colours.ts`）；`visual-tests/app.spec.ts` 对两主题全部 token 颜色按替换后结果检验。
 
@@ -116,3 +116,26 @@
 2. **已立项（Q4 选 A）**：`CORE-REQ-02` 宿主文件写入（CAS + WriteLease，HP-P3 `editing`）。
 3. **已拆分提请（Q5 `A_SPLIT`）**：`CORE-REQ-16a`（Session Token 窗口遥测）、`CORE-REQ-16b`（ContextGraph + Experience 稳定 DTO）、`CORE-REQ-16c`（验证与恢复投影）及 **`CORE-REQ-18`**（原子双侧 Git Diff 内容对），提请纳入 HP-P3。
 4. **阶段边界确认**：`ResolveThread` 归 HP-P3 `task_edit`；D4-1 `config.debug` 归 HP-P4 `agent_debug`（之前由 Desktop 按规则 2a 保护）。
+
+## 7. 实施记录（2026-12-02）
+
+分支 `feat/desktop-2.0-dt-implementation`（工作树 `wt/desktop-2.0-dt-implementation`），自 `a3c5fc0` 分出；Core 参照经 `scripts/with-local-core.sh` 使用 `wt/core-req-02-host-file-read`（`6180347`），`go.mod` 仍为 `v0.1.4`。零新增 Core 依赖、零新 Host DTO、未改 Core。
+
+| 切片 | 提交 | 内容 |
+|---|---|---|
+| `DT-01a` | `aa32b2a`、`7e2fe79` | 命令标题与类别收为一张 `COMMAND_META`；手写命令清单测试钉住 |
+| `DT-01b` / `DT01-F01` / `DT-DR-04` | `ecca9eb`、`8a58e50` | 原生菜单只在 `native-menu.json` 声明，Go（`//go:embed`）与 TS 共用；12 项菜单与 11 个快捷键分开校验 |
+| `DT-01d` | `8fe98e3` | `ContributionBoundary`：`resetKeys`、重试、隔离单个区域 |
+| `HB-UNK-01` | `1ec6ca3` | 本构建不认识的状态归入独立的"未知"，不再算作已结束 |
+| `DT-02a` | `897d8c0` | 线程状态信号只取 Core 报告的值（无上下文 %、无美元） |
+| `DT-02b` | `3e96404` | 上下文页 `ContextInspector`：刷新保留快照、过期提示、反例优先 |
+| `DT-02c` / `DT-02d` | `2727fdd`、`918cf81` | Files 只读显示写入租约与被拒写入；删除 `EditingPanel`；页名"线程与文件"、"证据" |
+| `DT-03b` | `4d39980` | Shiki 高亮替代 `lib/syntax.ts`；门禁见 §4.1 |
+| `DT-D12` | `d4639f0` | IDE `⌘L` 把编辑器选区作为客户端摘录引用进 Agent 输入框（写入消息正文，不进 contextPaths） |
+| `DT-01e` | `f1ba70e`、`a35e011` | IDE 状态栏：检出、调试、只读、光标、语言服务器（按 IDE 检出的会话读取）；切换工作区不向 Core 读取 |
+| 整理 | `66283d4` | 三个组件回到 350 行限制内，不改行为 |
+| 审核修复 | `063c445` | `DTI-R-01/02/03/05/06`，见 [REVIEW_LEDGER.md](REVIEW_LEDGER.md) "DT 首批实施" |
+
+验证（应用代码 `063c445`；之后只改了 `highlight.ts` 一处注释，`tsc --noEmit` 复跑通过）：`tsc --noEmit` 通过；Vitest 167 文件 1276 例通过；`vite build` 通过；Go `go test ./...`（根包含 `TestHostBaseline*` 与菜单测试、`internal/backend`）通过；Playwright 259 例中 249 通过、10 失败：9 例为 `run-debug.spec.ts` 的版面截图（`plate: …`），在分支起点 `a3c5fc0` 上同样失败，属既有问题，本分支未修；1 例 `shell-s4 › Reset Layout` 为不稳定用例（`getByRole("textbox").first()` 偶尔先命中侧栏筛选框），单独重跑 3/3、整份 spec 11/11 通过，上一轮全量运行也通过。打包应用（探针包，应用代码 `063c445`）：`m3-shiki` 5/5、`smoke` 5/5；`m3-tether`、`m3-panel`、`m3-editor`、`m2-a5` 在第一个真实输入处因本次执行进程没有辅助功能权限（"no permission to post events"）而中止，**未验证**，需在有该权限的会话中重跑。运行记录见 [verification/runs/](verification/runs/README.md)。
+
+未完成 / 待定：上述四个受环境阻断的打包场景重跑（需辅助功能权限，Owner 手动或另一会话）；`DT-01d` 的 Panels / Settings / Timeline 表按设计推迟；全文件 Monaco Diff 等 `CORE-REQ-18`；上下文 % 等 `CORE-REQ-16a`；`DT-04` 绑定迁移等 Core HP-P0/P1 契约冻结。

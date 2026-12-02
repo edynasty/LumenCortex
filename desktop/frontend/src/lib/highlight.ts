@@ -7,8 +7,8 @@
  * big block never holds the main thread for long. Until the grammar is ready, or when the code is too
  * large or the language unknown, the caller shows the code plain.
  *
- * The grammars use the RegExp `v` flag (Safari 17 / macOS 14 WebKit); where it is missing a grammar fails
- * to load and its code stays plain.
+ * The grammars use the RegExp `v` flag (WebKit 17: Safari 17, shipped with macOS 14 and offered to 12-13);
+ * where it is missing a grammar fails to load and its code stays plain.
  */
 import type { GrammarState, HighlighterCore, LanguageRegistration, ThemedTokenWithVariants } from "@shikijs/core";
 import { CONTRAST_REPLACEMENTS } from "./highlight-colours";

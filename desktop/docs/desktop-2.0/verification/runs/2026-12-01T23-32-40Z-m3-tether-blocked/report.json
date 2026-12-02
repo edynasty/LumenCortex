@@ -1,0 +1,106 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/scripts/ui-probe/scenarios/m3-tether",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-12-01T23-32-40-921Z",
+  "startedAt": "2026-12-01T23:32:40.925Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "a": "session_e0540781e2e1771618f200ad",
+        "b": "session_c0dd642507621ba4a59c1ac8",
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-open-a",
+      "ok": false,
+      "durationMs": 714,
+      "value": {
+        "runtime": {
+          "kind": "worktree",
+          "path": "/private/tmp/lcx-ui-probe/2026-12-01T23-32-40-921Z/.project.lumencortex-worktrees/session_e0540781e2e1771618f200ad",
+          "branch": "lumencortex/e0540781e2e17716",
+          "base": "HEAD",
+          "head": "e11f94fc1171faeff06a4c8e67f7e9a4f5b2beb5",
+          "owner": "session_e0540781e2e1771618f200ad"
+        },
+        "mode": "agents",
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "error": "native key failed: no permission to post events (System Settings > Privacy & Security > Accessibility)",
+      "failureScreenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l21954 /tmp/lcx-ui-probe/2026-12-01T23-32-40-921Z/artifacts/03-open-a-failure.png"
+      },
+      "failureSnapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-01T23-32-40-921Z/artifacts/03-open-a-failure.web.png",
+        "bytes": 1797697
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-12-01T23:32:47.488Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-12-01T23-32-40-921Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-12-01T23-32-40-921Z/project2",
+  "fakeModelPort": 49370,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "063c44543d57621840501f157bc584268980796e-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-12-01T23:28:45Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 78533,
+  "restarts": [],
+  "error": "native key failed: no permission to post events (System Settings > Privacy & Security > Accessibility)",
+  "finishedAt": "2026-12-01T23:32:48.883Z"
+}
