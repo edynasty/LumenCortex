@@ -18,7 +18,7 @@ import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeClean
 import { presentError } from "../lib/error-presentation";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { ThemePreference } from "../lib/theme";
-import type { ConfigState, FileResult, Health, SessionRuntime } from "../types";
+import type { ConfigState, FileResult, Health, SessionRuntimeView } from "../types";
 import { SETTINGS_REF } from "../workbench/ide/resources";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
@@ -66,7 +66,7 @@ type Props = {
   /** Core's agent catalog, shared with every composer's agent choice: Settings → Agents edits it. */
   agents: AgentCatalogController;
   sessionId: string;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   ompImport: OmpImportSheet;
   worktreeCleanupTarget: WorktreeCleanupTarget | null;
   onSettingsChange: (settings: SettingsState) => void;

@@ -22,10 +22,10 @@ describe("session status detail", () => {
     expect(kindLabel(copy.en, "constructor")).toBe("constructor");
   });
 
-  it("reads the stored cause only when it is an object with detail", () => {
-    expect(sessionCause({ error: { kind: "cancelled", message: "m", at: "t" } })).toEqual({ kind: "cancelled", message: "m", at: "t" });
-    expect(sessionCause({ error: "boom" })).toBeNull();
-    expect(sessionCause({ error: {} })).toBeNull();
+  it("reads the row's cause by its kind; the row carries no error text", () => {
+    expect(sessionCause({ cause: { kind: "cancelled", at: "t" } })).toEqual({ kind: "cancelled", at: "t" });
+    expect(sessionCause({ cause: { kind: "cancelled" } })).toEqual({ kind: "cancelled" });
+    expect(sessionCause({ cause: { kind: "" } })).toBeNull();
     expect(sessionCause({})).toBeNull();
   });
 

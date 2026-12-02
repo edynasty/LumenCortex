@@ -24,7 +24,6 @@ function session(id: string, overrides: Partial<Session> = {}): Session {
     updatedAt: at(10),
     status: "created",
     goal: `goal of ${id}`,
-    metadata: {},
     ...overrides,
   };
 }
@@ -44,7 +43,7 @@ function ref(id: string, kind: "path" | "thread", target: string, state: "includ
   return { id, kind, target, state, by: "user", at: at(5) };
 }
 
-const archived = session("archived", { metadata: { ui: { archived: true } }, goal: "archived thread" });
+const archived = session("archived", { archived: true, goal: "archived thread" });
 
 describe("boundThreads", () => {
   it("omits archived threads and keeps the N most recent, newest first", () => {
@@ -69,7 +68,7 @@ describe("contextGraph", () => {
   it("draws only grounded edges whose endpoints exist", () => {
     const threads = [
       session("t1"),
-      session("t2", { metadata: { subagent: { parentSessionId: "t1" } } }),
+      session("t2", { parentSessionId: "t1" }),
     ];
     const states = new Map([
       ["t1", state("t1", [ref("r1", "path", "src/main.go")])],
@@ -124,7 +123,7 @@ describe("contextGraph", () => {
   });
 
   it("draws thread→thread links for thread references and parent/child relations", () => {
-    const child = session("child", { metadata: { subagent: { parentSessionId: "parent" } } });
+    const child = session("child", { parentSessionId: "parent" });
     const threads = [session("parent"), child, session("peer")];
     const states = new Map([
       ["parent", state("parent", [ref("r1", "thread", "peer")])],

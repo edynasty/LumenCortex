@@ -166,15 +166,14 @@
         "desktop/backend.AgentConfig"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.StartOutcome",
         "error"
       ],
       "domain": "execution",
       "target": "host",
       "coreTypes": [
         "core/internal/agent.DebugBreakpoint",
-        "core/internal/agent.DebugOptions",
-        "core/runtime.SessionInfo"
+        "core/internal/agent.DebugOptions"
       ]
     },
     {
@@ -301,14 +300,12 @@
         "string"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.Session",
         "error"
       ],
       "domain": "session",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "CreateSessionWithContext",
@@ -317,14 +314,12 @@
         "[]string"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.Session",
         "error"
       ],
       "domain": "session",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "CreateSessionWithRuntime",
@@ -335,14 +330,12 @@
         "string"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.Session",
         "error"
       ],
       "domain": "session",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "DeleteAgent",
@@ -1001,6 +994,20 @@
       "coreTypes": []
     },
     {
+      "method": "GetHealth",
+      "params": [],
+      "results": [
+        "*core/runtime.Health",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/runtime.Budget",
+        "core/runtime.Health"
+      ]
+    },
+    {
       "method": "GetHubView",
       "params": [
         "string"
@@ -1242,14 +1249,12 @@
         "string"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.Session",
         "error"
       ],
       "domain": "session",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "GetSessionCheckpoints",
@@ -1342,12 +1347,7 @@
       ],
       "domain": "workspace",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.ActiveRun",
-        "core/runtime.Budget",
-        "core/runtime.Health",
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "GetSubagentTree",
@@ -1783,17 +1783,15 @@
       "method": "ListSessions",
       "params": [
         "int",
-        "int"
+        "string"
       ],
       "results": [
-        "[]core/runtime.SessionInfo",
+        "desktop/backend.SessionPage",
         "error"
       ],
       "domain": "session",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "MessagePage",
@@ -1864,12 +1862,7 @@
       ],
       "domain": "workspace",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.ActiveRun",
-        "core/runtime.Budget",
-        "core/runtime.Health",
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "PickContextDirectory",
@@ -1926,12 +1919,7 @@
       ],
       "domain": "workspace",
       "target": "desktop+host",
-      "coreTypes": [
-        "core/runtime.ActiveRun",
-        "core/runtime.Budget",
-        "core/runtime.Health",
-        "core/runtime.SessionInfo"
-      ]
+      "coreTypes": []
     },
     {
       "method": "Plugins",
@@ -2897,15 +2885,14 @@
         "desktop/backend.AgentConfig"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.StartOutcome",
         "error"
       ],
       "domain": "execution",
       "target": "host",
       "coreTypes": [
         "core/internal/agent.DebugBreakpoint",
-        "core/internal/agent.DebugOptions",
-        "core/runtime.SessionInfo"
+        "core/internal/agent.DebugOptions"
       ]
     },
     {
@@ -3208,13 +3195,12 @@
         "core/runtime.SessionUIPatch"
       ],
       "results": [
-        "core/runtime.SessionInfo",
+        "desktop/backend.SessionPresentationResult",
         "error"
       ],
       "domain": "session",
       "target": "host",
       "coreTypes": [
-        "core/runtime.SessionInfo",
         "core/runtime.SessionUIPatch"
       ]
     },
@@ -4545,15 +4531,6 @@
         "fingerprint string"
       ]
     },
-    "core/runtime.ActiveRun": {
-      "kind": "struct",
-      "fields": [
-        "sessionId string",
-        "runId string ,omitempty",
-        "startedAt time.Time",
-        "cancelRequested bool ,omitempty"
-      ]
-    },
     "core/runtime.AgentDebugCommand": {
       "kind": "struct",
       "fields": [
@@ -5313,6 +5290,15 @@
         "ttlSeconds int ,omitempty"
       ]
     },
+    "desktop/backend.ActiveRun": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "runId string",
+        "sessionEpoch string",
+        "cancelRequested bool ,omitempty"
+      ]
+    },
     "desktop/backend.AgentCatalog": {
       "kind": "struct",
       "fields": [
@@ -5835,6 +5821,85 @@
         "contentOmitted bool ,omitempty"
       ]
     },
+    "desktop/backend.Session": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "createdAt time.Time",
+        "updatedAt time.Time",
+        "status string",
+        "kind string",
+        "goal string",
+        "final *string ,omitempty",
+        "provider string ,omitempty",
+        "model string ,omitempty",
+        "modelRef string ,omitempty",
+        "agent string ,omitempty",
+        "title string ,omitempty",
+        "pinned bool ,omitempty",
+        "archived bool ,omitempty",
+        "delegation string ,omitempty",
+        "parentSessionId string ,omitempty",
+        "childMode string ,omitempty",
+        "cause *desktop/backend.SessionCause ,omitempty",
+        "runtime *desktop/backend.SessionRuntimeRecord ,omitempty",
+        "usage *desktop/backend.SessionUsage ,omitempty"
+      ]
+    },
+    "desktop/backend.SessionCause": {
+      "kind": "struct",
+      "fields": [
+        "kind string",
+        "at *time.Time ,omitempty"
+      ]
+    },
+    "desktop/backend.SessionPage": {
+      "kind": "struct",
+      "fields": [
+        "sessions []desktop/backend.Session",
+        "nextPageToken string ,omitempty"
+      ]
+    },
+    "desktop/backend.SessionPresentationResult": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "written bool",
+        "session *desktop/backend.Session ,omitempty",
+        "readError string ,omitempty"
+      ]
+    },
+    "desktop/backend.SessionRuntimeRecord": {
+      "kind": "struct",
+      "fields": [
+        "kind string",
+        "branch string ,omitempty"
+      ]
+    },
+    "desktop/backend.SessionUsage": {
+      "kind": "struct",
+      "fields": [
+        "requests *int64 ,omitempty",
+        "promptTokens *int64 ,omitempty",
+        "completionTokens *int64 ,omitempty",
+        "totalTokens *int64 ,omitempty",
+        "completeInputs *int64 ,omitempty",
+        "completeOutputs *int64 ,omitempty",
+        "reportedTotals *int64 ,omitempty"
+      ]
+    },
+    "desktop/backend.StartOutcome": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "runId string ,omitempty",
+        "phase string",
+        "outcome string ,omitempty",
+        "settlement string ,omitempty",
+        "session *desktop/backend.Session ,omitempty",
+        "readError string ,omitempty"
+      ]
+    },
     "desktop/backend.StopOutcome": {
       "kind": "struct",
       "fields": [
@@ -5907,9 +5972,10 @@
       "kind": "struct",
       "fields": [
         "workspace string",
-        "health *core/runtime.Health ,omitempty",
-        "sessions []core/runtime.SessionInfo",
-        "activeRuns []core/runtime.ActiveRun"
+        "sessions []desktop/backend.Session",
+        "sessionsMore bool ,omitempty",
+        "activeRuns []desktop/backend.ActiveRun",
+        "activeRunsTruncated bool ,omitempty"
       ]
     },
     "desktop/backend.WorktreeCleanupOutcome": {

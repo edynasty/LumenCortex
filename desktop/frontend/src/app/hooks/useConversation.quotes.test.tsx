@@ -2,8 +2,9 @@
  * CP-F03: ⌘L quotes belong to one composer target (a thread, or a new conversation's draft) in one
  * project, never to whichever conversation the composer happens to show next.
  */
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bridge } from "../../lib/bridge";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Session } from "../../types";
 import { useComposerDrafts } from "./useComposerDraft";
@@ -35,9 +36,10 @@ const labels = copy.en;
 const PROJECT = "/work/demo";
 const WORKTREE = "/work/demo/.lcx/worktrees/feat-x";
 
+// The Host row names a worktree by branch only; its checkout path is Core's GetSessionRuntime answer.
 function session(id: string, worktree?: string): Session {
-  const runtime = worktree ? { kind: "worktree", path: worktree, branch: "feat/x" } : { kind: "local" };
-  return { id, createdAt: "", updatedAt: "", status: "completed", goal: id, metadata: { runtime } } as Session;
+  const runtime = worktree ? { kind: "worktree", branch: "feat/x" } : { kind: "local" };
+  return { id, createdAt: "", updatedAt: "", status: "completed", goal: id, runtime };
 }
 const sessions = [session("a"), session("b"), session("w", WORKTREE)];
 
@@ -75,7 +77,12 @@ function render(initial: { sessionId: string; workspace?: string; sessionList?: 
   }, { initialProps: initial });
 }
 
-beforeEach(() => { sent.options = []; });
+beforeEach(() => {
+  sent.options = [];
+  vi.spyOn(bridge, "sessionRuntime").mockImplementation(async (id) => (
+    id === "w" ? { kind: "worktree", path: WORKTREE, branch: "feat/x" } : Promise.reject(new Error(`no checkout for ${id}`))
+  ));
+});
 
 describe("useConversation quotes (CP-F03)", () => {
   it("keeps a thread's quotes with that thread: A -> B shows none, back to A shows them again", () => {
@@ -111,10 +118,10 @@ describe("useConversation quotes (CP-F03)", () => {
     expect(last.quoteTarget).toMatchObject({ workspace: PROJECT, checkoutKey: "" });
   });
 
-  it("asks for a confirmation before a quote from another checkout goes to a worktree thread, per target", () => {
+  it("asks for a confirmation before a quote from another checkout goes to a worktree thread, per target", async () => {
     const { result, rerender } = render({ sessionId: "w" });
+    await waitFor(() => expect(result.current.quoteTarget).toMatchObject({ checkoutKey: WORKTREE, label: "feat/x" }));
     act(() => { result.current.addQuote(quote(5)); });
-    expect(result.current.quoteTarget).toMatchObject({ checkoutKey: WORKTREE, label: "feat/x" });
     expect(result.current.quoteStatus(result.current.quotes[0])).toBe("mismatch");
     act(() => result.current.confirmQuote(result.current.quotes[0].id));
     expect(result.current.quoteStatus(result.current.quotes[0])).toBe("confirmed");
@@ -139,8 +146,9 @@ describe("useConversation quotes (CP-F03)", () => {
     expect(result.current.quoteStatus(result.current.quotes[0])).toBe("confirmed");
   });
 
-  it("refuses a quote read in another project, and one whose checkout only shares the display name", () => {
+  it("refuses a quote read in another project, and one whose checkout only shares the display name", async () => {
     const { result } = render({ sessionId: "w" });
+    await waitFor(() => expect(result.current.quoteTarget.checkoutKey).toBe(WORKTREE));
     act(() => { result.current.addQuote(quote(1, { workspace: "/work/other" })); });
     act(() => { result.current.addQuote(quote(2, { checkoutKey: "/elsewhere/feat-x", checkoutLabel: "feat/x" })); });
     expect(result.current.quoteStatus(result.current.quotes[0])).toBe("foreign");
@@ -149,9 +157,10 @@ describe("useConversation quotes (CP-F03)", () => {
     expect(result.current.quoteStatus(result.current.quotes[0])).toBe("foreign");
   });
 
-  it("treats a thread that says worktree without a path as an unknown checkout", () => {
-    const odd = { ...session("odd"), metadata: { runtime: { kind: "worktree" } } } as Session;
+  it("treats a worktree thread whose checkout Core did not name as an unknown checkout", async () => {
+    const odd: Session = { ...session("odd"), runtime: { kind: "worktree" } };
     const { result } = render({ sessionId: "odd", sessionList: [...sessions, odd] });
+    await waitFor(() => expect(bridge.sessionRuntime).toHaveBeenCalledWith("odd"));
     act(() => { result.current.addQuote(quote(1)); });
     expect(result.current.quoteTarget.checkoutKey).toBeNull();
     expect(result.current.quoteStatus(result.current.quotes[0])).toBe("mismatch");

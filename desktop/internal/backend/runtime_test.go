@@ -21,7 +21,7 @@ func TestWorkspaceUsesEmbeddedLumenCortexRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Health == nil || state.Workspace == "" {
+	if health, err := r.Health(); err != nil || health == nil || state.Workspace == "" || state.Sessions == nil || state.ActiveRuns == nil {
 		t.Fatalf("unexpected state: %#v", state)
 	}
 	session, err := r.CreateSession(ctx, "desktop smoke")
@@ -75,8 +75,8 @@ func TestStartAgentRunsLatestEmbeddedHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.Status != "running" {
-		t.Fatalf("started status=%s", started.Status)
+	if started.Phase != "admitted" && started.Phase != "settled" || started.RunID == "" || started.SessionID != session.ID {
+		t.Fatalf("started=%+v", started)
 	}
 
 	deadline := time.After(5 * time.Second)

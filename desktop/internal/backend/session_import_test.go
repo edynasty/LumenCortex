@@ -225,8 +225,8 @@ func TestPreviewImportWritesNothing(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("preview changed the source file")
 	}
-	if sessions, err := r.ListSessions(ctx, 100, 0); err != nil || len(sessions) != 0 {
-		t.Fatalf("preview wrote sessions: %d, %v", len(sessions), err)
+	if page, err := r.ListSessions(ctx, 100, ""); err != nil || len(page.Sessions) != 0 {
+		t.Fatalf("preview wrote sessions: %d, %v", len(page.Sessions), err)
 	}
 }
 
@@ -268,8 +268,8 @@ func TestImportSessionIsIdempotent(t *testing.T) {
 	if !second.AlreadyImported || second.SourceChanged || second.Sessions != 0 || second.SessionID != first.SessionID {
 		t.Fatalf("second import %+v", second)
 	}
-	if sessions, err := r.ListSessions(ctx, 100, 0); err != nil || len(sessions) != 4 {
-		t.Fatalf("sessions after two imports: %d, %v", len(sessions), err)
+	if page, err := r.ListSessions(ctx, 100, ""); err != nil || len(page.Sessions) != 4 {
+		t.Fatalf("sessions after two imports: %d, %v", len(page.Sessions), err)
 	}
 }
 
@@ -367,8 +367,8 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	if _, err := r.ListImportSessions(ctx, ompSourceID, ImportListOptions{}); !errors.Is(err, lcx.ErrImportSourceNotFound) {
 		t.Fatalf("disabled source still lists: %v", err)
 	}
-	if sessions, err := r.ListSessions(ctx, 100, 0); err != nil || len(sessions) != 0 {
-		t.Fatalf("a refused import wrote %d sessions (%v)", len(sessions), err)
+	if page, err := r.ListSessions(ctx, 100, ""); err != nil || len(page.Sessions) != 0 {
+		t.Fatalf("a refused import wrote %d sessions (%v)", len(page.Sessions), err)
 	}
 	if catalog, err := r.Plugins(ctx); err != nil {
 		t.Fatal(err)

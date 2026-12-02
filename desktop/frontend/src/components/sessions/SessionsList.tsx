@@ -110,7 +110,7 @@ export function SessionsList({ rows, sort, labels, menuId, batch, onOpen, onMenu
               <span className="sessions-cell-agent">{row.agent}</span>
               <span className="sessions-cell-model mono">{row.model}</span>
               <span className="sessions-cell-runtime">
-                <Icon name={row.runtime.kind === "worktree" ? "worktree" : "local"} size={11} />
+                <Icon name={row.runtime.kind === "unknown" ? "unknown" : row.runtime.kind} size={11} />
                 <span>{row.runtime.label}</span>
               </span>
               <span className="sessions-cell-time">{row.time}</span>

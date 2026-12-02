@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { RuntimeKind, SessionRuntime } from "../../types";
+import type { RuntimeKind, SessionRuntimeView } from "../../types";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Icon } from "../primitives/Icon";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
@@ -25,7 +25,7 @@ type Props = Common &
     | {
         variant: "thread";
         /** The session's fixed runtime: chosen at creation, never switched mid-session. */
-        runtime: SessionRuntime;
+        runtime: SessionRuntimeView;
       }
   );
 
@@ -72,6 +72,7 @@ export function EnvironmentStrip(props: Props) {
               runtime={props.runtime}
               localLabel={copy.localRuntime}
               worktreeLabel={copy.worktreeRuntime}
+              unknownLabel={copy.runtimeUnknown}
               compact
             />
           </span>

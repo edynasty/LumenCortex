@@ -68,8 +68,13 @@ func TestCreateSessionWithContextPersistsRelativeHints(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// contextPaths is Core metadata the Host row does not project; it is read from the Engine here.
+	_, info, err := r.engine.Session(context.Background(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var metadata map[string]any
-	if err := json.Unmarshal(session.Metadata, &metadata); err != nil {
+	if err := json.Unmarshal(info.Metadata, &metadata); err != nil {
 		t.Fatal(err)
 	}
 	rawPaths, ok := metadata["contextPaths"].([]any)

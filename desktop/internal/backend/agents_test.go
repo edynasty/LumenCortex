@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
-	lcx "github.com/edynasty/LumenCortex/runtime"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // useCatalogDir gives the test its own global configuration directory holding a two-model catalog,
@@ -798,8 +798,8 @@ func TestAgentOptionsForNamesTheAgentAndKeepsTheGrant(t *testing.T) {
 	}
 }
 
-// Core refuses an unknown agent and a delegation-only agent before anything is written; the UI
-// maps both sentinels and asks the user to pick another agent.
+// Core refuses an unknown agent and a delegation-only agent before anything is written, with the typed
+// reasons the page maps to "pick another agent".
 func TestStartAgentRefusesUnknownAndDelegationOnlyAgents(t *testing.T) {
 	configPath := useCatalogDir(t)
 	r := openRuntime(t, canonicalDir(t))
@@ -807,11 +807,12 @@ func TestStartAgentRefusesUnknownAndDelegationOnlyAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: "missing"}); !errors.Is(err, lcx.ErrUnknownAgent) {
-		t.Fatalf("unknown agent err = %v, want ErrUnknownAgent", err)
+	var refusal *StartRefusal
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: "missing"}); !errors.As(err, &refusal) || refusal.Reason != hostapi.StartUnknownAgent {
+		t.Fatalf("unknown agent err = %v, want the unknown_agent refusal", err)
 	}
-	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: "explore"}); !errors.Is(err, lcx.ErrAgentNotForConversation) {
-		t.Fatalf("delegation-only err = %v, want ErrAgentNotForConversation", err)
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: "explore"}); !errors.As(err, &refusal) || refusal.Reason != hostapi.StartAgentIneligible {
+		t.Fatalf("delegation-only err = %v, want the agent_ineligible refusal", err)
 	}
 	current, err := r.GetSession(context.Background(), session.ID)
 	if err != nil {

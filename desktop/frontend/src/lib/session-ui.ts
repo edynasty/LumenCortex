@@ -12,33 +12,17 @@ export type SessionUI = {
   childMode?: string;
 };
 
-function object(value: unknown): Record<string, unknown> | null {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      return object(parsed);
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
+/** The presentation of a session as its Host row records it (title, pin, archive, delegation, parent). */
 export function sessionUI(session: Session): SessionUI {
-  const metadata = object(session.metadata);
-  const ui = object(metadata?.ui);
-  const subagent = object(metadata?.subagent);
-  const parentSessionId = typeof subagent?.parentSessionId === "string" ? subagent.parentSessionId : undefined;
+  const parentSessionId = session.parentSessionId || undefined;
+  const title = session.title?.trim();
   return {
-    title: typeof ui?.title === "string" && ui.title.trim() ? ui.title.trim() : session.goal,
-    pinned: ui?.pinned === true,
-    archived: ui?.archived === true,
+    title: title || session.goal,
+    pinned: session.pinned === true,
+    archived: session.archived === true,
     // A child never holds a grant: Core strips it at every Start of a child.
-    delegation: parentSessionId ? "none" : delegationOf(ui?.delegation),
+    delegation: parentSessionId ? "none" : delegationOf(session.delegation),
     parentSessionId,
-    childMode: parentSessionId ? (typeof subagent?.mode === "string" ? subagent.mode : "subagent") : undefined,
+    childMode: parentSessionId ? session.childMode || "subagent" : undefined,
   };
 }

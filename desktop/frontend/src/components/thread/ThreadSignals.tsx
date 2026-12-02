@@ -10,7 +10,6 @@
  */
 import { useCallback, useRef } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { sessionCause } from "../../lib/session-status";
 import { sessionPhase } from "../../lib/session-phase";
 import { focusContextNode, useContextGraph, useRefreshContextOnRunEnd } from "../../lib/context-graph-store";
 import { contextWhisper, type ContextWhisper } from "../../lib/context-inspector";
@@ -142,10 +141,10 @@ export function ThreadAttention({ session, running, statusLabel, statusDetail, l
     );
   }
   if (phase !== "gate" && phase !== "failed" && phase !== "interrupted") return null;
-  const cause = sessionCause(session)?.message?.split("\n")[0] ?? "";
   const headline = phase === "gate" ? labels.signalGate : phase === "interrupted" ? labels.signalInterrupted : statusDetail || statusLabel;
   const action = phase === "gate" ? labels.signalGateAction : phase === "failed" ? labels.signalFailedAction : labels.signalInterruptedAction;
-  const text = [headline, cause].filter(Boolean).join(" · ");
+  // The headline names the cause's kind (statusDetail); Core's row carries no error text to add to it.
+  const text = headline;
   return (
     <div className={`thread-attention is-${phase}`} role="status">
       <Icon name={phase === "gate" ? "gate" : phase === "failed" ? "failed" : "interrupted"} size={14} />

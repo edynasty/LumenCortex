@@ -184,7 +184,7 @@ describe("a holding seen from the sub-agent's own run and from its parent's tree
   // A child session carries its spawn goal as its title; the catalog agent names who it is.
   const withChild = [...sessions, {
     id: "sub-1", goal: "Review the provider tests for scope precedence",
-    metadata: { subagent: { parentSessionId: "root-a", mode: "read-only" } },
+    kind: "child", parentSessionId: "root-a", childMode: "read-only", runtime: { kind: "local" },
   }] as unknown as Session[];
 
   const answers = async (root: string) => (root === "root-a" ? view("root-a", [held]) : view(root, [own]));

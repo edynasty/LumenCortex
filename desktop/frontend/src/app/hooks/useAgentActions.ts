@@ -2,7 +2,8 @@ import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
 import { composeQuotedInput, quotesSendable, type EditorSelectionQuote, type QuoteCopy, type QuoteTarget } from "./useEditorSelectionQuotes";
 import { bridge } from "../../lib/bridge";
-import { continueAgentRun, startAgentRun } from "../../lib/agent-pause-points";
+import { continueAgentRun, startAgentRun, withStartedRow } from "../../lib/agent-pause-points";
+import { isStartOutcomeUnknown } from "../../lib/start-refusal";
 import { approveGateAndContinue } from "../../lib/workflow-gate";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
@@ -74,19 +75,28 @@ export function useAgentActions({
   workflowSummary,
   replaceWorkflowSummary,
 }: Options) {
+  // A failed Start is reported. When its effect is unknown (the answer and the receipt were both lost),
+  // the run may have started: Core's state is read again rather than the Start sent again.
+  async function startFailed(sessionId: string, err: unknown) {
+    setError(String(err));
+    if (!isStartOutcomeUnknown(String(err))) return;
+    try {
+      setWorkspaceState(await bridge.state());
+      await refreshCurrent(sessionId);
+    } catch {
+      // The message already says the state is uncertain; a failed re-read leaves the last one shown.
+    }
+  }
+
   async function startAgent(sessionId = selectedSessionId) {
     if (!sessionId || busy) return;
     setBusy(true);
     setError("");
     try {
-      const session = await startAgentRun(sessionId, getAgentConfig());
-      const nextState = await bridge.state();
-      setWorkspaceState({
-        ...nextState,
-        sessions: nextState.sessions.map((item) => item.id === session.id ? session : item),
-      });
+      const outcome = await startAgentRun(sessionId, getAgentConfig());
+      setWorkspaceState(withStartedRow(await bridge.state(), outcome));
     } catch (err) {
-      setError(String(err));
+      await startFailed(sessionId, err);
     } finally {
       setBusy(false);
     }
@@ -118,7 +128,7 @@ export function useAgentActions({
         setWorkspaceState(await bridge.state());
         await refreshCurrent(currentSession.id);
       } catch (err) {
-        setError(String(err));
+        await startFailed(currentSession.id, err);
       } finally {
         setBusy(false);
       }
@@ -133,10 +143,13 @@ export function useAgentActions({
       // user typed as its title (the same UI title a rename sets).
       // The thread exists once Core created it: a failed title write keeps it, under Core's title.
       const session = quotes.length
-        ? await bridge.updateSessionUI(created.id, { title: typed }).catch((err: unknown) => {
-          console.warn("UpdateSessionUI failed for a new thread", err);
-          return created;
-        })
+        ? await bridge.updateSessionUI(created.id, { title: typed }).then(
+          (result) => result.session ?? created,
+          (err: unknown) => {
+            console.warn("UpdateSessionUI failed for a new thread", err);
+            return created;
+          },
+        )
         : created;
       // The session list commits before the conversation moves to it: a tab for a thread must never
       // render without it.
@@ -152,14 +165,10 @@ export function useAgentActions({
       setRuntimeKind("local");
 
       try {
-        const started = await startAgentRun(session.id, getAgentConfig());
-        const nextState = await bridge.state();
-        setWorkspaceState({
-          ...nextState,
-          sessions: nextState.sessions.map((item) => item.id === started.id ? started : item),
-        });
+        const outcome = await startAgentRun(session.id, getAgentConfig());
+        setWorkspaceState(withStartedRow(await bridge.state(), outcome));
       } catch (err) {
-        setError(String(err));
+        await startFailed(session.id, err);
       }
     } catch (err) {
       setError(String(err));
@@ -218,7 +227,7 @@ export function useAgentActions({
       setWorkspaceState(await bridge.state());
       await refreshCurrent(currentSession.id);
     } catch (err) {
-      setError(String(err));
+      await startFailed(currentSession.id, err);
     } finally {
       setBusy(false);
     }
@@ -240,7 +249,7 @@ export function useAgentActions({
       onReviewSent(currentSession.id);
       await refreshCurrent(currentSession.id);
     } catch (err) {
-      setError(String(err));
+      await startFailed(currentSession.id, err);
     } finally {
       setBusy(false);
     }

@@ -14,7 +14,7 @@ vi.mock("../../lib/bridge", () => ({ bridge }));
 import { useThreadSignals } from "./useThreadSignals";
 
 const labels = copy.en;
-const session = (status: string, error?: unknown): Session => ({ id: "s1", status, goal: "g", createdAt: "", updatedAt: "", ...(error ? { error } : {}) }) as Session;
+const session = (status: string, cause?: Session["cause"]): Session => ({ id: "s1", status, goal: "g", createdAt: "", updatedAt: "", runtime: { kind: "local" }, ...(cause ? { cause } : {}) });
 
 describe("SignalChips", () => {
   it("shows only what Core reported, never a money amount or a context percentage", () => {
@@ -76,10 +76,12 @@ describe("ThreadAttention", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows Core's reason for a failure", () => {
-    render(<ThreadAttention session={session("failed", { kind: "provider", message: "upstream 502\nstack" })} running={false} statusLabel="Failed" statusDetail="Provider" labels={labels} approvalShown={false} onJump={() => {}} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Provider · upstream 502");
-    expect(screen.getByRole("status")).not.toHaveTextContent("stack");
+  // The Host row names the cause by its kind only and carries no error text (DT04-CR-01): the line says
+  // the kind, as the caller labels it, and nothing that would have to be invented.
+  it("shows Core's reason for a failure by its kind", () => {
+    render(<ThreadAttention session={session("failed", { kind: "provider" })} running={false} statusLabel="Failed" statusDetail="Provider" labels={labels} approvalShown={false} onJump={() => {}} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Provider");
+    expect(screen.getByRole("status")).not.toHaveTextContent("·");
   });
 
   it("marks an unknown status read-only and offers no action (HB-UNK-01)", () => {

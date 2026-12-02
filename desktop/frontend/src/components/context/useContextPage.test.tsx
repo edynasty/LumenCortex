@@ -21,7 +21,7 @@ const alpha: Session = {
   updatedAt: "2026-10-20T10:00:00.000Z",
   status: "completed",
   goal: "Alpha thread",
-  metadata: { ui: { title: "Alpha thread" } },
+  title: "Alpha thread",
 };
 const beta: Session = {
   id: "s-beta",
@@ -29,7 +29,7 @@ const beta: Session = {
   updatedAt: "2026-10-20T12:00:00.000Z",
   status: "completed",
   goal: "Beta thread",
-  metadata: { ui: { title: "Beta thread" } },
+  title: "Beta thread",
 };
 const sessions = [alpha, beta];
 

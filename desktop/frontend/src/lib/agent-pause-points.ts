@@ -9,7 +9,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { bridge } from "./bridge";
-import type { AgentConfig, AgentDebugBreakpoint, Session } from "../types";
+import type { AgentConfig, AgentDebugBreakpoint, StartOutcome, WorkspaceState } from "../types";
 
 /** Core's boundary events (internal/agent/debug_control.go ValidDebugEvent), in the order a run meets them. */
 export const AGENT_DEBUG_EVENTS = [
@@ -200,17 +200,27 @@ function started(sessionId: string, config: AgentConfig) {
 }
 
 /** Starts a run of the session with its pause plan. Every Desktop start goes through here. */
-export async function startAgentRun(sessionId: string, config: AgentConfig): Promise<Session> {
+export async function startAgentRun(sessionId: string, config: AgentConfig): Promise<StartOutcome> {
   const sent = withRunDebug(sessionId, config);
-  const session = await bridge.startAgent(sessionId, sent);
+  const outcome = await bridge.startAgent(sessionId, sent);
   started(sessionId, sent);
-  return session;
+  return outcome;
 }
 
 /** Continues the session with a new turn, with its pause plan. Every Desktop continue goes through here. */
-export async function continueAgentRun(sessionId: string, content: string, config: AgentConfig): Promise<Session> {
+export async function continueAgentRun(sessionId: string, content: string, config: AgentConfig): Promise<StartOutcome> {
   const sent = withRunDebug(sessionId, config);
-  const session = await bridge.continueAgent(sessionId, content, sent);
+  const outcome = await bridge.continueAgent(sessionId, content, sent);
   started(sessionId, sent);
-  return session;
+  return outcome;
+}
+
+/**
+ * The workspace state after a Start: the started session's row is the one read after the Start when Core
+ * answered it; otherwise the state's own row stands (the Start is never sent again to obtain one).
+ */
+export function withStartedRow(state: WorkspaceState, outcome: StartOutcome): WorkspaceState {
+  const row = outcome.session;
+  if (!row) return state;
+  return { ...state, sessions: state.sessions.map((item) => item.id === row.id ? row : item) };
 }

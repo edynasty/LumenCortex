@@ -3,8 +3,8 @@ import { bridge } from "../../lib/bridge";
 import type { Session } from "../../types";
 import { mergeSessions } from "./sessions-model";
 
-/** Core caps one page at 500 (internal/session Store.List). */
-export const SESSIONS_PAGE = 500;
+/** The Host caps one page of session rows at 200 (hostapi.MaxPageItems). */
+export const SESSIONS_PAGE = 200;
 /** The most All Sessions reads; the page says so when a project has more. */
 export const SESSIONS_MAX = 5000;
 
@@ -54,13 +54,17 @@ export function useAllSessions({ enabled, workspace, live }: Input): AllSessions
     void (async () => {
       const sessions: Session[] = [];
       try {
-        while (sessions.length < SESSIONS_MAX) {
-          const page = await bridge.listSessions(SESSIONS_PAGE, sessions.length);
+        // Core's page token continues the listing; its absence, not a short page, is the end.
+        let token = "";
+        let more = true;
+        while (more && sessions.length < SESSIONS_MAX) {
+          const page = await bridge.listSessions(SESSIONS_PAGE, token);
           if (cancelled) return;
-          sessions.push(...page);
-          if (page.length < SESSIONS_PAGE) break;
+          sessions.push(...page.sessions);
+          token = page.nextPageToken ?? "";
+          more = token !== "";
         }
-        setFetched({ workspace, sessions, capped: sessions.length >= SESSIONS_MAX });
+        setFetched({ workspace, sessions: sessions.slice(0, SESSIONS_MAX), capped: more });
       } catch {
         if (!cancelled) setFailed(workspace);
       }

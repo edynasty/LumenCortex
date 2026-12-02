@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -48,14 +47,16 @@ type Runtime struct {
 	// agentsMu serializes read-modify-write of the Core agent catalog in the global file, and the
 	// one-time import of the retired agents.json.
 	agentsMu sync.Mutex
+	// presentationMu serializes this process's session presentation writes (UpdateSessionUI, V12-01).
+	presentationMu sync.Mutex
+	// presentationWriteHook, when set by a test, runs inside presentationMu before the write.
+	presentationWriteHook func(SessionUIPatch)
 }
 
 type Health = lcx.Health
-type Session = lcx.SessionInfo
 type Message = lcx.Message
 type ShellResult = lcx.ShellResult
 type Event = lcx.Event
-type ActiveRun = lcx.ActiveRun
 type SearchResult = lcx.SearchResult
 type FileResult = lcx.FileResult
 type GitStatus = lcx.GitStatus
@@ -87,12 +88,30 @@ type AgentConfig struct {
 	Debug *lcx.AgentDebugOptions `json:"debug,omitempty"`
 }
 
+// WorkspaceState is the open project as the page first shows it, read through the Host (DT-04 GetState,
+// MIGRATED_HOST): Workspace is Core's canonical workspace path (workspace.describe), Sessions the first
+// page of session rows (SessionsMore when Core has more), ActiveRuns the runs this server observes
+// (ActiveRunsTruncated when Core bounded the list). Both lists are [] when empty, never null. Core's
+// storage health is not part of it: GetHealth reads it separately (the registered Embedded read, CR-14).
 type WorkspaceState struct {
-	Workspace  string      `json:"workspace"`
-	Health     *Health     `json:"health,omitempty"`
-	Sessions   []Session   `json:"sessions"`
-	ActiveRuns []ActiveRun `json:"activeRuns"`
+	Workspace           string      `json:"workspace"`
+	Sessions            []Session   `json:"sessions"`
+	SessionsMore        bool        `json:"sessionsMore,omitempty"`
+	ActiveRuns          []ActiveRun `json:"activeRuns"`
+	ActiveRunsTruncated bool        `json:"activeRunsTruncated,omitempty"`
 }
+
+// ActiveRun is a run the Host observes: its session, run id and session epoch, and whether a stop was
+// requested. The run's end is reported by Core's session status and events, not by this entry.
+type ActiveRun struct {
+	SessionID       string `json:"sessionId"`
+	RunID           string `json:"runId"`
+	SessionEpoch    string `json:"sessionEpoch"`
+	CancelRequested bool   `json:"cancelRequested,omitempty"`
+}
+
+// stateSessionPage is how many session rows the workspace state carries: the page's live window.
+const stateSessionPage = 100
 
 func New() *Runtime {
 	r := &Runtime{}
@@ -202,62 +221,58 @@ func (r *Runtime) Close() error {
 
 func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 	r.mu.RLock()
-	engine := r.engine
-	supervisor := r.supervisor
-	workspace := r.workspace
-	r.mu.RUnlock()
-
-	if engine == nil {
+	defer r.mu.RUnlock()
+	if r.host == nil {
 		return WorkspaceState{Sessions: []Session{}, ActiveRuns: []ActiveRun{}}, nil
 	}
-	health := engine.Health()
-	sessions, err := engine.ListSessions(ctx, 100, 0)
+	return r.host.state(ctx)
+}
+
+// state reads the workspace view, the first page of session rows and the active runs, each through its
+// own Host method and capability. Any refusal fails the whole state: nothing is filled in from the Engine.
+func (h *hostAdapter) state(ctx context.Context) (WorkspaceState, error) {
+	if err := h.supported(hostapi.CapWorkspace); err != nil {
+		return WorkspaceState{}, err
+	}
+	view, err := h.client.DescribeWorkspace(ctx)
 	if err != nil {
 		return WorkspaceState{}, err
 	}
-	activeRuns := []ActiveRun{}
-	if supervisor != nil {
-		activeRuns = supervisor.Runs()
+	page, err := h.sessionPage(ctx, stateSessionPage, "")
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	if err := h.supported(hostapi.CapActiveRuns); err != nil {
+		return WorkspaceState{}, err
+	}
+	observed, err := h.client.ActiveRuns(ctx)
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	runs := make([]ActiveRun, 0, len(observed.Runs))
+	for _, run := range observed.Runs {
+		runs = append(runs, ActiveRun{SessionID: run.SessionID, RunID: run.RunID, SessionEpoch: run.SessionEpoch, CancelRequested: run.CancelRequested})
 	}
 	return WorkspaceState{
-		Workspace:  workspace,
-		Health:     &health,
-		Sessions:   sessions,
-		ActiveRuns: activeRuns,
+		Workspace:           view.Path,
+		Sessions:            page.Sessions,
+		SessionsMore:        page.NextPageToken != "",
+		ActiveRuns:          runs,
+		ActiveRunsTruncated: observed.Truncated,
 	}, nil
 }
 
-func (r *Runtime) ListSessions(ctx context.Context, limit, offset int) ([]Session, error) {
+// Health reads Core's storage health of the open workspace. It is the registered Embedded read of the
+// GetHealth binding (CR-14: a minimal daemon health is HP-P2, the storage projection HP-P3); nothing
+// else is read through it.
+func (r *Runtime) Health() (*Health, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
-		return nil, ErrNoWorkspace
+		return nil, nil
 	}
-	return r.engine.ListSessions(ctx, limit, offset)
-}
-
-func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch SessionUIPatch) (Session, error) {
-	r.mu.RLock()
-	engine := r.engine
-	supervisor := r.supervisor
-	r.mu.RUnlock()
-	if engine == nil {
-		return Session{}, ErrNoWorkspace
-	}
-	if patch.Archived != nil && *patch.Archived && supervisor != nil && supervisor.Active(sessionID) {
-		return Session{}, ErrArchiveActive
-	}
-	return engine.UpdateSessionUI(ctx, sessionID, patch)
-}
-
-func (r *Runtime) GetSession(ctx context.Context, sessionID string) (Session, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return Session{}, ErrNoWorkspace
-	}
-	_, info, err := r.engine.Session(ctx, sessionID)
-	return info, err
+	health := r.engine.Health()
+	return &health, nil
 }
 
 // CreateSession creates a session through the Host (DT-04b, MIGRATED_HOST). A Host refusal is the
@@ -275,6 +290,11 @@ func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, erro
 	view, err := h.client.CreateSession(ctx, hostapi.CreateSessionRequest{Scope: h.client.Workspace(), Goal: goal})
 	if err != nil {
 		return Session{}, err
+	}
+	// The created row is read back through the same Host; a failed read keeps the session Core created,
+	// with what the create answer holds and everything else unknown.
+	if row, err := h.sessionRow(ctx, view.SessionID); err == nil {
+		return row, nil
 	}
 	return sessionFromHost(view), nil
 }
@@ -417,33 +437,6 @@ func (r *Runtime) RunShell(ctx context.Context, sessionID, command string) (Shel
 	return handle.RunShell(ctx, command)
 }
 
-func (r *Runtime) StartAgent(ctx context.Context, sessionID string, cfg AgentConfig) (Session, error) {
-	return r.startAgent(ctx, sessionID, "", cfg)
-}
-
-// startAgent starts a run; input, when set, is appended by Core as the next user
-// message under the run lock, after Core has reconciled the transcript.
-func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg AgentConfig) (Session, error) {
-	r.mu.RLock()
-	supervisor := r.supervisor
-	r.mu.RUnlock()
-	if supervisor == nil {
-		return Session{}, ErrNoWorkspace
-	}
-
-	if !validPolicy(cfg.Policy) {
-		return Session{}, ErrInvalidPolicy
-	}
-	if !validEffort(cfg.Effort) {
-		return Session{}, fmt.Errorf("%w: %q", lcx.ErrInvalidEffort, strings.TrimSpace(cfg.Effort))
-	}
-	// Core applies the workspace tool policy at Start (and refuses while the retired Desktop file has
-	// changed since Core imported it), so only the run's own denylist is sent.
-	toolDenylist := mergeToolDenylists(cfg.ToolDenylist)
-
-	return supervisor.Start(ctx, sessionID, agentOptionsFor(cfg, toolDenylist, input))
-}
-
 // agentOptionsFor maps the bridge's AgentConfig onto Core's AgentOptions. The agent is named, never
 // described: Core applies its instructions and caps Policy and Delegation by its ceilings
 // (ADR-0009), which is why a read-only agent such as Ask needs no Desktop-side guard. What is sent
@@ -476,14 +469,6 @@ func agentOptionsFor(cfg AgentConfig, toolDenylist []string, input string) lcx.A
 func validEffort(effort string) bool {
 	e := config.Effort(strings.TrimSpace(effort))
 	return e == "" || e == config.EffortAuto || e.IsLevel()
-}
-
-func (r *Runtime) ContinueAgent(ctx context.Context, sessionID, content string, cfg AgentConfig) (Session, error) {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return Session{}, errors.New("follow-up content is required")
-	}
-	return r.startAgent(ctx, sessionID, content, cfg)
 }
 
 func (r *Runtime) Events(buffer int) (<-chan Event, func(), bool) {

@@ -63,6 +63,7 @@ const labels = {
   noAutoStart: "Saved only",
   currentRuntime: "Current runtime",
   localRuntime: "Local",
+  runtimeUnknown: "Unknown",
   worktreeRuntime: "Worktree",
   lastError: "Last error",
   selectServer: "Select server",

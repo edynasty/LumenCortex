@@ -9,7 +9,7 @@ import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import type { ThemePreference } from "../../lib/theme";
-import type { ConfigState, Health, SessionRuntime } from "../../types";
+import type { ConfigState, Health, SessionRuntimeView } from "../../types";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -39,7 +39,7 @@ export type SettingsViewProps = {
   /** Core's agent catalog, shared with every composer's agent choice. */
   agents: AgentCatalogController;
   sessionId: string;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   onPaneChange: (pane: SettingsPane) => void;
   /** Closes the sheet. Not used by the tab host, which closes with its tab. */
   onClose?: () => void;

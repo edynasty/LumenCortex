@@ -76,6 +76,11 @@ export type TaskStateLabels = NotesLabels & Pick<
   | "errAgentLimit"
   | "errTooManyNotes"
   | "errUntrustedWorkspace"
+  | "errStartIntentUnsupported"
+  | "errStartPolicyChanged"
+  | "errStartInvalidConfig"
+  | "errStartCredentialMissing"
+  | "errStartOutcomeUnknown"
 >;
 
 type Props = {

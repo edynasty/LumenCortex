@@ -67,15 +67,25 @@ func (r *Runtime) NormalizeContextPaths(paths []string) ([]string, error) {
 	return normalizeContextPaths(workspace, paths)
 }
 
+// CreateSessionWithContext creates a session with context attachments through the Engine (the
+// session's contextPaths metadata has no Host write) and answers with its Host row.
 func (r *Runtime) CreateSessionWithContext(ctx context.Context, goal string, paths []string) (Session, error) {
+	id, err := r.createSessionWithContext(ctx, goal, paths)
+	if err != nil {
+		return Session{}, err
+	}
+	return r.GetSession(ctx, id)
+}
+
+func (r *Runtime) createSessionWithContext(ctx context.Context, goal string, paths []string) (string, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
-		return Session{}, ErrNoWorkspace
+		return "", ErrNoWorkspace
 	}
 	normalized, err := normalizeContextPaths(r.workspace, paths)
 	if err != nil {
-		return Session{}, err
+		return "", err
 	}
 
 	metadata := map[string]any{}
@@ -98,9 +108,7 @@ func (r *Runtime) CreateSessionWithContext(ctx context.Context, goal string, pat
 	}
 	handle, err := r.engine.NewSession(ctx, lcx.SessionOptions{Goal: goal, Input: input, Metadata: metadata})
 	if err != nil {
-		return Session{}, err
+		return "", err
 	}
-	_, info, err := r.engine.Session(ctx, handle.ID)
-	return info, err
+	return handle.ID, nil
 }
-

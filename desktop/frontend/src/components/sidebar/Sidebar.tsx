@@ -7,11 +7,11 @@ import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactN
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
 import { basename, ProjectMenu } from "./ProjectMenu";
-import type { Session, SessionRuntime } from "../../types";
+import type { Session, SessionRuntimeView } from "../../types";
 
 export type SidebarThread = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   title: string;
   active: boolean;
   pinned: boolean;

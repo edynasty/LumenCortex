@@ -19,14 +19,15 @@ const labels = {
   sessionsInParent: (title: string) => `In ${title}`,
 };
 
-function session(id: string, status: string, metadata?: Record<string, unknown>): Session {
+function session(id: string, status: string, row?: Partial<Session>): Session {
   return {
     id,
     createdAt: "2026-09-22T03:00:00Z",
     updatedAt: "2026-09-22T03:00:00Z",
     status,
     goal: id,
-    metadata,
+    runtime: { kind: "local" },
+    ...row,
   };
 }
 
@@ -37,12 +38,12 @@ describe("presentation model", () => {
       session("orphan-running", "running"),
       session("waiting", "waiting_gate"),
       session("failed", "failed"),
-      { ...session("stale-error", "completed"), error: { kind: "storage", message: "left over" } },
+      { ...session("stale-error", "completed"), cause: { kind: "storage" } },
       session("interrupted", "interrupted"),
-      session("pinned", "completed", { ui: { pinned: true, title: "Pinned title" } }),
+      session("pinned", "completed", { pinned: true, title: "Pinned title" }),
       session("recent", "completed"),
-      session("archived", "completed", { ui: { archived: true } }),
-      session("child", "running", { subagent: { parentSessionId: "active" } }),
+      session("archived", "completed", { archived: true }),
+      session("child", "running", { parentSessionId: "active" }),
     ];
 
     const groups = buildSidebarGroups({
@@ -76,13 +77,13 @@ describe("presentation model", () => {
 
   it("lists a child session at the top only while it needs you, with its parent's name", () => {
     const sessions = [
-      session("parent", "running", { ui: { title: "Parent task" } }),
-      session("gated-child", "waiting_gate", { subagent: { parentSessionId: "parent" } }),
-      session("failed-child", "failed", { subagent: { parentSessionId: "parent" } }),
-      session("running-child", "running", { subagent: { parentSessionId: "parent" } }),
-      session("done-child", "completed", { subagent: { parentSessionId: "parent" } }),
-      session("orphan-child", "interrupted", { subagent: { parentSessionId: "gone" } }),
-      session("archived-child", "failed", { subagent: { parentSessionId: "parent" }, ui: { archived: true } }),
+      session("parent", "running", { title: "Parent task" }),
+      session("gated-child", "waiting_gate", { parentSessionId: "parent" }),
+      session("failed-child", "failed", { parentSessionId: "parent" }),
+      session("running-child", "running", { parentSessionId: "parent" }),
+      session("done-child", "completed", { parentSessionId: "parent" }),
+      session("orphan-child", "interrupted", { parentSessionId: "gone" }),
+      session("archived-child", "failed", { parentSessionId: "parent", archived: true }),
     ];
 
     const groups = buildSidebarGroups({ sessions, activeRunIds: new Set(["parent", "running-child"]), workspace: "/repo", labels });
@@ -103,7 +104,7 @@ describe("presentation model", () => {
     const groups = buildSidebarGroups({
       sessions: [
         session("active", "running"),
-        session("child", "completed", { subagent: { parentSessionId: "active" }, ui: { archived: true } }),
+        session("child", "completed", { parentSessionId: "active", archived: true }),
       ],
       activeRunIds: new Set(["active"]),
       workspace: "/repo",

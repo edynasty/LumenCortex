@@ -39,6 +39,7 @@ export function extensionsLabels(labels: AppCopy): ExtensionsLabels {
     noAutoStart: labels.mcpNoAutoStart,
     currentRuntime: labels.currentRuntime,
     localRuntime: labels.localRuntime,
+    runtimeUnknown: labels.runtimeUnknown,
     worktreeRuntime: labels.worktreeRuntime,
     lastError: labels.lspLastError,
     selectServer: labels.mcpSelectServer,

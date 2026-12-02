@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { SessionRuntime } from "../../types";
+import type { SessionRuntimeView } from "../../types";
 import { MessageSquareText, RotateCcw, Upload } from "lucide-react";
 import { languageFromPath } from "../../lib/code-language";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
@@ -21,7 +21,7 @@ type Props = {
   sessionId: string;
   /** Core's durable session status: the checklist says "not run yet" for a session still created. */
   sessionStatus?: string;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   agentBusy: boolean;
   agentRunning: boolean;
   onSendInstruction: (path: string, instruction: string) => Promise<void> | void;
@@ -69,9 +69,11 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
     });
   };
 
+  // Only a recorded worktree offers worktree delivery; an unrecorded runtime keeps the non-worktree path it had.
+  const deliveryKind = runtime.kind === "worktree" ? "worktree" : "local";
   const handoff = useWorktreeHandoff({
     sessionId,
-    runtimeKind: runtime.kind,
+    runtimeKind: deliveryKind,
     revision: review.revision,
     agentRunning,
     appliedLabel: labels.handoffApplied,
@@ -82,7 +84,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
     <section className="changes-view">
       <DeliveryChecklist
         sessionId={sessionId}
-        runtimeKind={runtime.kind}
+        runtimeKind={deliveryKind}
         sessionStatus={sessionStatus}
         revision={review.revision}
         running={agentRunning}
@@ -110,6 +112,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               runtime={runtime}
               localLabel={labels.localRuntime}
               worktreeLabel={labels.worktreeRuntime}
+              unknownLabel={labels.runtimeUnknown}
             />
             <span className="toolbar-spacer" />
             <div className="review-toolbar-actions">

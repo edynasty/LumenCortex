@@ -1,7 +1,7 @@
 import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
 import { sessionUI } from "../../lib/session-ui";
 import type { ReactNode } from "react";
-import type { Session, SessionRuntime } from "../../types";
+import type { Session, SessionRuntimeView } from "../../types";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import { PhaseMark } from "../sessions/PhaseMark";
 
@@ -11,7 +11,7 @@ export type ThreadResolution = { label: string; tone: "open" | "review" | "done"
 
 type Props = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   /** This process runs the session. */
   running: boolean;
   /** The phase's word, computed by the caller from the same status and run (sessionStatusLabel). */
@@ -20,7 +20,7 @@ type Props = {
   resolution?: ThreadResolution;
   /** Chips at the end of the meta line (ThreadSignals' SignalChips). */
   signals?: ReactNode;
-  labels: { localRuntime: string; worktreeRuntime: string };
+  labels: { localRuntime: string; worktreeRuntime: string; runtimeUnknown: string };
 };
 
 /**
@@ -46,7 +46,7 @@ export function ThreadIntro({ session, runtime, running, statusLabel, statusDeta
           {statusDetail && <span>{statusDetail}</span>}
           {session.provider && <span>{session.provider}</span>}
           {session.model && <span>{session.model}</span>}
-          <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} compact />
+          <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} unknownLabel={labels.runtimeUnknown} compact />
           {signals}
         </div>
       </div>

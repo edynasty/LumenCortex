@@ -14,13 +14,13 @@ function session(id: string, minute: number, overrides: Partial<Session> = {}): 
 }
 
 const sessions = [
-  session("parent", 9, { status: "running", metadata: { ui: { title: "Parent task" } } }),
+  session("parent", 9, { status: "running", title: "Parent task" }),
   session("gate", 2, { status: "waiting_gate" }),
-  session("fail", 5, { status: "failed", error: { kind: "provider", message: "Provider authentication failed" } }),
+  session("fail", 5, { status: "failed", cause: { kind: "provider:auth" } }),
   session("done", 8, { final: "## Added the migration notes" }),
-  session("stuck-child", 6, { status: "waiting_gate", metadata: { subagent: { parentSessionId: "parent" } } }),
-  session("running-child", 7, { status: "running", metadata: { subagent: { parentSessionId: "parent" } } }),
-  session("old", 10, { status: "failed", metadata: { ui: { archived: true } } }),
+  session("stuck-child", 6, { status: "waiting_gate", parentSessionId: "parent" }),
+  session("running-child", 7, { status: "running", parentSessionId: "parent" }),
+  session("old", 10, { status: "failed", archived: true }),
 ];
 const activeRunIds = new Set(["parent", "running-child"]);
 
@@ -45,7 +45,8 @@ describe("Home sections", () => {
     expect(needsYou).toEqual(["Goal stuck-child", "Goal gate", "Goal fail"]);
     expect(needsYou).toEqual(sidebar?.sessions.map((thread) => thread.title));
     expect(rowsIn(labels.attentionThreads)[0].getAttribute("aria-label")).toContain(labels.sessionsInParent("Parent task"));
-    expect(rowsIn(labels.attentionThreads)[2].getAttribute("aria-label")).toContain("Provider authentication failed");
+    // The row names the cause by its kind; the Host row carries no error text (DT04-CR-01).
+    expect(rowsIn(labels.attentionThreads)[2].getAttribute("aria-label")).toContain(labels.kindProviderAuth);
     // Top-level only, the running parent included; the archive and running children stay out.
     expect(rowsIn(labels.homeContinue).map((row) => row.getAttribute("title"))).toEqual(["Parent task", "Goal done"]);
     expect(rowsIn(labels.homeContinue)[1].getAttribute("aria-label")).toContain("Added the migration notes");

@@ -41,8 +41,8 @@ const configured: ProgramDebugHost = { environment: false, discover: true, sourc
 const closedGrant = { enabled: false, allowAttach: false, allowEvaluate: false };
 const openGrant = { enabled: true, allowAttach: false, allowEvaluate: false };
 
-function conversation(id: string, metadata?: unknown): Session {
-  return { id, createdAt: "", updatedAt: "", status: "idle", goal: id, metadata };
+function conversation(id: string, runtime: Session["runtime"] = { kind: "local" }): Session {
+  return { id, createdAt: "", updatedAt: "", status: "idle", goal: id, runtime };
 }
 
 /** A debug session of conversation s1, paused at a breakpoint and controlled by you. */
@@ -97,7 +97,7 @@ describe("Run and Debug", () => {
   });
 
   it("does not host debugging in a conversation that runs in another worktree", async () => {
-    view({ sessions: [conversation("s1", { runtime: { kind: "worktree", path: "/wt/s1" } })] });
+    view({ sessions: [conversation("s1", { kind: "worktree", branch: "lumencortex/s1" })] });
     expect(await screen.findByText(labels.rdNoHostOther)).toBeInTheDocument();
     expect(mocks.state).not.toHaveBeenCalled();
   });

@@ -83,6 +83,7 @@ export type ExtensionsLabels = {
   noAutoStart: string;
   currentRuntime: string;
   localRuntime: string;
+  runtimeUnknown: string;
   worktreeRuntime: string;
   lastError: string;
   selectServer: string;

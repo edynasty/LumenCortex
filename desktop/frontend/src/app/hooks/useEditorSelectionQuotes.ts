@@ -21,8 +21,8 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import { checkoutName } from "../../components/ide/checkout-endpoint";
 import { selectionIn } from "../../components/ide/code/CodeView";
 import { diffSelectionIn } from "../../components/review/diff-selection";
-import { declaresWorktreeWithoutPath, sessionRuntime } from "../../lib/session-runtime";
-import type { RuntimeKind, Session } from "../../types";
+import { sessionRuntime } from "../../lib/session-runtime";
+import type { RuntimeKind, Session, SessionRuntimeView } from "../../types";
 import { baseName } from "../../workbench/ide/resources";
 import type { IdeState } from "../../workbench/store/types";
 
@@ -140,23 +140,25 @@ export function quoteFocusedEditor(ide: Pick<IdeState, "activeGroupId" | "checko
 export type QuoteTarget = { workspace: string; checkoutKey: string | null; label: string; id: string };
 
 export function quoteTargetOf(
-  input: { workspace: string; session?: Session; runtimeKind: RuntimeKind; draftKey: string },
+  input: { workspace: string; session?: Session; runtime?: SessionRuntimeView; runtimeKind: RuntimeKind; draftKey: string },
   labels: { scmCheckout: string; quoteTargetNewWorktree: string; quoteTargetUnknown: string },
 ): QuoteTarget {
   const { workspace, session, runtimeKind, draftKey } = input;
   let checkoutKey: string | null;
   let label: string;
   if (session) {
-    const runtime = sessionRuntime(session, workspace);
-    if (runtime.kind === "worktree") {
+    // The session's runtime with its checkout once Core named it (useResolvedRuntime); without one a
+    // worktree or unrecorded runtime is an unknown checkout, never the project's (CP-F03).
+    const runtime = input.runtime ?? sessionRuntime(session, workspace);
+    if (runtime.kind === "worktree" && runtime.path) {
       checkoutKey = runtime.path;
       label = runtime.branch || baseName(runtime.path) || runtime.path;
-    } else if (declaresWorktreeWithoutPath(session)) {
-      checkoutKey = null;
-      label = labels.quoteTargetUnknown;
-    } else {
+    } else if (runtime.kind === "local") {
       checkoutKey = "";
       label = labels.scmCheckout;
+    } else {
+      checkoutKey = null;
+      label = runtime.branch || labels.quoteTargetUnknown;
     }
   } else if (runtimeKind === "worktree") {
     checkoutKey = null;

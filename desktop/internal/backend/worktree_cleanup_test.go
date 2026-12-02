@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -221,9 +221,11 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 		if err != nil || in.Exists || !in.BranchExists {
 			t.Fatalf("inspection=%+v err=%v", in, err)
 		}
+		// The Host does not classify a missing worktree (DT04-CR-05 / DT04-CR-16): the Start is refused
+		// as INTERNAL and the page's diagnosis comes from InspectSessionWorktree above.
 		_, err = r.StartAgent(ctx, session.ID, AgentConfig{Policy: "read-only", MaxSteps: 1})
-		if !errors.Is(err, lcx.ErrWorktreeMissing) {
-			t.Fatalf("Start on a missing worktree: err=%v, want ErrWorktreeMissing", err)
+		if hostCode(err) != hostapi.CodeInternal {
+			t.Fatalf("Start on a missing worktree: err=%v, want INTERNAL", err)
 		}
 		outcome, err := r.RemoveSessionWorktree(ctx, session.ID, WorktreeCleanup{})
 		if err != nil || outcome.Result == nil || outcome.Result.Action != "removed" {
@@ -337,8 +339,8 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.StartAgent(ctx, child, AgentConfig{MaxSteps: 4}); !errors.Is(err, lcx.ErrChildLaunchContract) {
-		t.Fatalf("direct start of an owned child: err=%v, want ErrChildLaunchContract", err)
+	if _, err := r.StartAgent(ctx, child, AgentConfig{MaxSteps: 4}); hostCode(err) != hostapi.CodePermissionDenied {
+		t.Fatalf("direct start of an owned child: err=%v, want PERMISSION_DENIED", err)
 	}
 	if r.isActive(t, child) {
 		t.Fatal("a refused child start left a run")

@@ -3,17 +3,13 @@ import type { Session } from "../types";
 // ErrRunHeld text from core's runtime package; Wails delivers Go errors as strings.
 const runHeldMessage = "run is active in another process or engine";
 
-export type SessionCause = { kind?: string; message?: string; at?: string };
+export type SessionCause = { kind: string; at?: string };
 
-// Core stores the cause in sessions.error_json as {"kind","message","at"}.
-// It is detail only: the label of a session comes from its durable status.
-export function sessionCause(session: Pick<Session, "error">): SessionCause | null {
-  const value = session.error;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
-  const text = (key: string) => (typeof raw[key] === "string" && raw[key] ? (raw[key] as string) : undefined);
-  const cause = { kind: text("kind"), message: text("message"), at: text("at") };
-  return cause.kind || cause.message ? cause : null;
+// The category Core recorded for how the session's last run ended (Host row `cause`); Core never sends the
+// error text. It is detail only: the label of a session comes from its durable status.
+export function sessionCause(session: Pick<Session, "cause">): SessionCause | null {
+  const cause = session.cause;
+  return cause?.kind ? { kind: cause.kind, ...(cause.at ? { at: cause.at } : {}) } : null;
 }
 
 export function isRunHeldError(error: string): boolean {

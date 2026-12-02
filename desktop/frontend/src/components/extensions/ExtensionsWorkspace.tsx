@@ -1,4 +1,4 @@
-import type { SessionRuntime } from "../../types";
+import type { SessionRuntimeView } from "../../types";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import { skillLabels } from "../settings/extensions-labels";
 import type { ExtensionsLabels } from "./extensions-types";
@@ -15,7 +15,7 @@ type Props = {
   tab: ExtensionsTab;
   workspace: string;
   sessionId: string;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   /** The open workspace's trust, from the app's one trust source (ConfigState.trusted). */
   trusted: boolean;
   trusting: boolean;
@@ -41,7 +41,7 @@ export function ExtensionsWorkspace({
     <section className="pane">
       <p className="extensions-runtime">
         <span>{labels.currentRuntime}</span>
-        <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} />
+        <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} unknownLabel={labels.runtimeUnknown} />
       </p>
 
       {tab === "mcp" ? (

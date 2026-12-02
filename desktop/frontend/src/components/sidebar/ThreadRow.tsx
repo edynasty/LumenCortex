@@ -1,5 +1,5 @@
 /* Thread row: title + time on line one, durable status + where it runs on line two. */
-import type { Session, SessionRuntime } from "../../types";
+import type { Session, SessionRuntimeView } from "../../types";
 import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
 import { Icon } from "../primitives/Icon";
 import { PhaseMark } from "../sessions/PhaseMark";
@@ -7,7 +7,7 @@ import { menuBelow, menuTriggers } from "../sessions/useSessionMenu";
 
 type Props = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   title: string;
   active: boolean;
   selected: boolean;
@@ -61,7 +61,7 @@ export function ThreadRow({
           <span className={`thread-row-status ${PHASE_HINT[phase]}`}>{statusLabel}</span>
           {parent && <span className="thread-row-parent">{parent}</span>}
           {runtime.kind === "worktree" && (
-            <span className="thread-row-runtime"><Icon name="worktree" size={11} /><span>{runtime.branch || runtime.path}</span></span>
+            <span className="thread-row-runtime"><Icon name="worktree" size={11} /><span>{runtime.branch ?? ""}</span></span>
           )}
         </span>
       </button>

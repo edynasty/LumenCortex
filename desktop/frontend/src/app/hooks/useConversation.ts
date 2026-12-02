@@ -9,8 +9,9 @@
 import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { sessionRuntime } from "../../lib/session-runtime";
+import { useResolvedRuntime } from "./useResolvedRuntime";
 import { sessionUI } from "../../lib/session-ui";
-import type { AgentPolicy, ConfigState, RuntimeKind, Session, SessionRuntime, WorkspaceState } from "../../types";
+import type { AgentPolicy, ConfigState, RuntimeKind, Session, SessionRuntimeView, WorkspaceState } from "../../types";
 import { buildAgentConfig } from "../agent-config";
 import type { AgentCatalogController } from "./useAgentCatalog";
 import { useAgentActions } from "./useAgentActions";
@@ -55,9 +56,10 @@ export function useConversation(options: Options) {
   const { sessionId, workspace, sessions, config, catalog, labels, busy, setBusy, setWorkspaceState, setError } = options;
   const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
   const running = sessionId ? options.activeRunIds.has(sessionId) : false;
-  const runtime = useMemo<SessionRuntime>(
-    () => (session ? sessionRuntime(session, workspace) : { kind: "local", path: workspace }),
-    [session, workspace],
+  const resolvedRuntime = useResolvedRuntime(session);
+  const runtime = useMemo<SessionRuntimeView>(
+    () => (session ? sessionRuntime(session, workspace, resolvedRuntime) : { kind: "local", path: workspace }),
+    [session, workspace, resolvedRuntime],
   );
 
   const draftKey = sessionId || options.newDraftKey;
@@ -67,8 +69,8 @@ export function useConversation(options: Options) {
   const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
   // Where this composer's quotes would go; re-read at send time by the actions (CP-F03).
   const quoteTarget = useMemo(
-    () => quoteTargetOf({ workspace, session, runtimeKind, draftKey }, labels),
-    [workspace, session, runtimeKind, draftKey, labels],
+    () => quoteTargetOf({ workspace, session, runtime: session ? runtime : undefined, runtimeKind, draftKey }, labels),
+    [workspace, session, runtime, runtimeKind, draftKey, labels],
   );
   const data = useSessionRuntimeState({ selectedSessionId: sessionId, setWorkspaceState, setError });
   const { agent, modelRef, selectModel, resetModelChoice, agentModelRef } = useComposerAgents({

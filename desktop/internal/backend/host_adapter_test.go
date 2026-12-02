@@ -56,13 +56,14 @@ func TestHostCreateSessionIsTheEnginesSession(t *testing.T) {
 		created.ModelRef != stored.ModelRef || created.Agent != stored.Agent || created.Final != nil {
 		t.Fatalf("created=%+v stored=%+v", created, stored)
 	}
-	// Core stores a new session's metadata as an empty object; the Host view omits it and the bridge
-	// sends none, which every page reads as "no metadata" (session-ui.ts, session-runtime.ts).
-	if (len(stored.Metadata) != 0 && string(stored.Metadata) != "{}") || created.Metadata != nil || len(stored.Usage) != 0 || len(stored.Error) != 0 || stored.Provider != "" || stored.Model != "" {
-		t.Fatalf("a new session holds data the Host view does not carry: %+v", stored)
+	// The created row is read back through session.rows.get: a new thread records the local runtime,
+	// no delegation, no cause and no usage (not a zero usage).
+	if created.Kind != "thread" || created.Runtime == nil || created.Runtime.Kind != RuntimeLocal || created.Delegation != "none" ||
+		created.Cause != nil || created.Usage != nil || created.Provider != "" || created.Model != "" {
+		t.Fatalf("a new session row: %+v", created)
 	}
-	list, err := r.ListSessions(ctx, 10, 0)
-	if err != nil || len(list) != 1 || list[0].ID != created.ID {
+	list, err := r.ListSessions(ctx, 10, "")
+	if err != nil || len(list.Sessions) != 1 || list.Sessions[0].ID != created.ID || list.NextPageToken != "" {
 		t.Fatalf("list=%+v err=%v", list, err)
 	}
 	if _, err := r.CreateSession(ctx, "  "); hostCode(err) != hostapi.CodeInvalidArgument {

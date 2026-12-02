@@ -134,15 +134,20 @@ func (a *App) GetState() (backend.WorkspaceState, error) {
 	return a.backend.State(context.Background())
 }
 
-func (a *App) ListSessions(limit, offset int) ([]backend.Session, error) {
-	return a.backend.ListSessions(context.Background(), limit, offset)
+func (a *App) ListSessions(limit int, pageToken string) (backend.SessionPage, error) {
+	return a.backend.ListSessions(context.Background(), limit, pageToken)
+}
+
+// GetHealth reads Core's storage health of the open workspace (the registered Embedded read, CR-14).
+func (a *App) GetHealth() (*backend.Health, error) {
+	return a.backend.Health()
 }
 
 func (a *App) GetSession(sessionID string) (backend.Session, error) {
 	return a.backend.GetSession(context.Background(), sessionID)
 }
 
-func (a *App) UpdateSessionUI(sessionID string, patch backend.SessionUIPatch) (backend.Session, error) {
+func (a *App) UpdateSessionUI(sessionID string, patch backend.SessionUIPatch) (backend.SessionPresentationResult, error) {
 	return a.backend.UpdateSessionUI(context.Background(), sessionID, patch)
 }
 
@@ -298,11 +303,11 @@ func (a *App) RemoveProviderCredential(scope, providerID string) (backend.Creden
 	return a.backend.RemoveProviderCredential(scope, providerID)
 }
 
-func (a *App) StartAgent(sessionID string, config backend.AgentConfig) (backend.Session, error) {
+func (a *App) StartAgent(sessionID string, config backend.AgentConfig) (backend.StartOutcome, error) {
 	return a.backend.StartAgent(context.Background(), sessionID, config)
 }
 
-func (a *App) ContinueAgent(sessionID, content string, config backend.AgentConfig) (backend.Session, error) {
+func (a *App) ContinueAgent(sessionID, content string, config backend.AgentConfig) (backend.StartOutcome, error) {
 	return a.backend.ContinueAgent(context.Background(), sessionID, content, config)
 }
 

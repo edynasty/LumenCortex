@@ -3,14 +3,14 @@
  * or borrows. Each row says where it forks from and what is pending there, so the list alone
  * answers "what still needs to reach main?". Counts come from Core's per-worktree inspection.
  */
-import type { Session, SessionRuntime } from "../../types";
+import type { Session, SessionRuntimeView } from "../../types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
 import { statusGlyph } from "../../lib/session-phase";
 
 export type ScmWorktreeRow = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   title: string;
 };
 
@@ -61,10 +61,10 @@ export function ScmSidebar({ workspace, checkout, worktrees, counts, mainCount, 
             className={`scm-row ${active ? "is-selected" : ""}`}
             aria-current={active ? "page" : undefined}
             onClick={() => onSelectCheckout(worktree.session.id)}
-            title={`${worktree.runtime.branch || worktree.runtime.path}\n${worktree.title}`}
+            title={`${worktree.runtime.branch || worktree.runtime.path || labels.worktreeRuntime}\n${worktree.title}`}
           >
             <span className="scm-row-icon"><Icon name="worktree" size={15} /></span>
-            <span className="scm-row-branch mono">{worktree.runtime.branch || worktree.runtime.path}</span>
+            <span className="scm-row-branch mono">{worktree.runtime.branch || worktree.runtime.path || labels.worktreeRuntime}</span>
             {pending && (pending.ahead > 0 || pending.dirty > 0
               ? (
                 <span className="scm-row-counts">

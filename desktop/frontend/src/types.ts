@@ -156,6 +156,13 @@ export type Usage = {
   requests?: number;
 };
 
+/** Core's stored usage tally of a session (Host session row). A missing field is not observed; a 0 is a recorded 0. */
+export type SessionUsage = Usage & {
+  completeInputs?: number;
+  completeOutputs?: number;
+  reportedTotals?: number;
+};
+
 // BuildInfo is what GetBuildInfo reports: the versions compiled into this binary (version.go).
 // The app version is the Desktop release (wails.json), not Core's runtime version.
 export type BuildInfo = {
@@ -186,6 +193,19 @@ export type Health = {
 
 export type RuntimeKind = "local" | "worktree";
 
+/**
+ * A session's runtime as the page shows it. `kind` "unknown" is a row that records no binding: it is not
+ * local. A worktree's `path` (and base/head) is present only once Core's GetSessionRuntime answered.
+ */
+export type SessionRuntimeView = {
+  kind: RuntimeKind | "unknown";
+  path?: string;
+  branch?: string;
+  base?: string;
+  head?: string;
+};
+
+/** Core's GetSessionRuntime answer: the checkout a session runs in. */
 export type SessionRuntime = {
   kind: RuntimeKind;
   path: string;
@@ -413,27 +433,72 @@ export type TaskHandoff = {
   unappliedCommits: number;
 };
 
+/**
+ * A session as Core's Host session row describes it (session.rows.list / session.rows.get, Host API 1.2).
+ * It carries no raw metadata, error text or usage blob: `cause` is a known category, `runtime` the recorded
+ * binding without a checkout path (read through GetSessionRuntime), and a missing field is unknown.
+ */
 export type Session = {
   id: string;
   createdAt: string;
   updatedAt: string;
   status: string;
+  /** "thread" for a top-level session, "child" for a subagent or execution child. */
+  kind?: string;
   provider?: string;
   model?: string;
   modelRef?: string;
   // The catalog agent the session is pinned to (ADR-0009), empty before its first Start.
   agent?: string;
   goal: string;
-  metadata?: unknown;
   final?: string;
-  usage?: Usage;
-  error?: { message?: string } | unknown;
+  title?: string;
+  pinned?: boolean;
+  archived?: boolean;
+  /** The thread's stored start_task preference, not a grant; a child's is "none". */
+  delegation?: string;
+  parentSessionId?: string;
+  childMode?: string;
+  cause?: { kind: string; at?: string };
+  runtime?: { kind: string; branch?: string };
+  usage?: SessionUsage;
 };
 
+/** One page of session rows, newest first; `nextPageToken` continues it, absent at the end. */
+export type SessionPage = {
+  sessions: Session[];
+  nextPageToken?: string;
+};
+
+/** A run the Host observes. Its end is reported by the session's status and events, not by this entry. */
 export type ActiveRun = {
   sessionId: string;
-  startedAt: string;
+  runId: string;
+  sessionEpoch: string;
   cancelRequested?: boolean;
+};
+
+/**
+ * A Start the Host admitted (`phase` "admitted" or "settled"), or the Debug pre-dispatch ("embedded").
+ * `session` is the row read after it; when that read failed it is absent and `readError` says why. The run
+ * was started either way.
+ */
+export type StartOutcome = {
+  sessionId: string;
+  runId?: string;
+  phase: string;
+  outcome?: string;
+  settlement?: string;
+  session?: Session;
+  readError?: string;
+};
+
+/** A presentation write Core accepted; `session` is the row read after it, absent when that read failed. */
+export type SessionPresentationResult = {
+  sessionId: string;
+  written: boolean;
+  session?: Session;
+  readError?: string;
 };
 
 export type WorkflowGateSummary = {
@@ -462,11 +527,16 @@ export type WorkflowSummary = {
   runEpoch?: string;
 };
 
+/**
+ * The open project read through the Host: Core's canonical path, the first page of session rows
+ * (`sessionsMore` when Core has more) and the observed runs. Storage health is read separately (GetHealth).
+ */
 export type WorkspaceState = {
   workspace: string;
-  health?: Health;
   sessions: Session[];
+  sessionsMore?: boolean;
   activeRuns: ActiveRun[];
+  activeRunsTruncated?: boolean;
 };
 
 export type RuntimeEvent = {

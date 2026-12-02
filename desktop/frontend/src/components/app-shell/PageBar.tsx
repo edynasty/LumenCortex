@@ -4,7 +4,7 @@ import { shownThreadView, type ThreadView, type WorkspaceRoute } from "../../app
 import { useExecutionEnabled } from "../../lib/execution-capability";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { sessionUI } from "../../lib/session-ui";
-import type { Session, SessionRuntime } from "../../types";
+import type { Session, SessionRuntimeView } from "../../types";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
@@ -16,7 +16,7 @@ type Props = {
   size: ShellSize;
   current: Session;
   parent?: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   running: boolean;
   busy: boolean;
   labels: AppCopy;
@@ -27,7 +27,7 @@ type Props = {
 };
 
 function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: {
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   running: boolean;
   busy: boolean;
   labels: AppCopy;
@@ -35,6 +35,14 @@ function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: 
   onCleanup: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  if (runtime.kind === "unknown") {
+    return (
+      <span className="wt-pill is-static">
+        <Icon name="unknown" size={13} />
+        <span className="wt-branch">{labels.runtimeUnknown}</span>
+      </span>
+    );
+  }
   if (runtime.kind !== "worktree") {
     return (
       <span className="wt-pill is-static" title={runtime.path}>
@@ -54,7 +62,7 @@ function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: 
           <Icon name="worktree" size={16} />
           <div>
             <strong>{runtime.branch || labels.worktreeRuntime}</strong>
-            <span>{runtime.base ? `${labels.worktreeBase} ${runtime.base} · ` : ""}{runtime.path}</span>
+            <span>{runtime.base ? `${labels.worktreeBase} ${runtime.base}${runtime.path ? " · " : ""}` : ""}{runtime.path ?? ""}</span>
           </div>
         </div>
         <p className="wt-pop-note">{labels.worktreeRuntimeDescription}</p>

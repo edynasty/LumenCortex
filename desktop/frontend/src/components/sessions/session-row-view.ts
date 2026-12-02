@@ -21,7 +21,7 @@ export type SessionRowView = {
   children: string;
   agent: string;
   model: string;
-  runtime: { kind: "local" | "worktree"; label: string };
+  runtime: { kind: "local" | "worktree" | "unknown"; label: string };
   time: string;
 };
 
@@ -52,8 +52,10 @@ export function sessionRowView(entry: SessionEntry, context: Context): SessionRo
     agent: context.agentLabel(session.agent),
     model: session.model ?? "",
     runtime: runtime.kind === "worktree"
-      ? { kind: "worktree", label: runtime.branch || runtime.path.split("/").filter(Boolean).pop() || runtime.path }
-      : { kind: "local", label: labels.localRuntime },
+      ? { kind: "worktree", label: runtime.branch || labels.worktreeRuntime }
+      : runtime.kind === "local"
+        ? { kind: "local", label: labels.localRuntime }
+        : { kind: "unknown", label: labels.runtimeUnknown },
     time: formatRelative(session.updatedAt, context.now, context.locale),
   };
 }

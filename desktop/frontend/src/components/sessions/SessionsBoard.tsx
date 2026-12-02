@@ -76,7 +76,7 @@ function Card({ row, labels, menuId, onOpen, onMenu }: CardProps & { row: Sessio
         <span className="sessions-card-meta">
           {[row.agent, row.model].filter(Boolean).map((text) => <span key={text}>{text}</span>)}
           <span className="sessions-card-runtime">
-            <Icon name={row.runtime.kind === "worktree" ? "worktree" : "local"} size={11} />
+            <Icon name={row.runtime.kind === "unknown" ? "unknown" : row.runtime.kind} size={11} />
             <span>{row.runtime.label}</span>
           </span>
           {row.children && <span className="sessions-children"><Icon name="subagent" size={11} />{row.children}</span>}

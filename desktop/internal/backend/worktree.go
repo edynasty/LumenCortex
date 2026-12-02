@@ -35,12 +35,12 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 		return Session{}, errors.New("invalid session runtime")
 	}
 
-	created, err := r.CreateSessionWithContext(ctx, goal, paths)
+	created, err := r.createSessionWithContext(ctx, goal, paths)
 	if err != nil {
 		return Session{}, err
 	}
 	if runtimeKind == RuntimeLocal {
-		return created, nil
+		return r.GetSession(ctx, created)
 	}
 
 	r.mu.RLock()
@@ -49,10 +49,10 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	if engine == nil {
 		return Session{}, ErrNoWorkspace
 	}
-	if _, err := engine.AttachWorktree(ctx, created.ID, base); err != nil {
+	if _, err := engine.AttachWorktree(ctx, created, base); err != nil {
 		return Session{}, err
 	}
-	return r.GetSession(ctx, created.ID)
+	return r.GetSession(ctx, created)
 }
 
 func (r *Runtime) SessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
@@ -300,7 +300,6 @@ func (r *Runtime) SessionGitPush(ctx context.Context, sessionID string) (GitActi
 	return engine.SessionGitPush(ctx, sessionID)
 }
 
-
 func (r *Runtime) WorktreeConflicts(ctx context.Context) ([]WorktreeConflict, error) {
 	r.mu.RLock()
 	engine := r.engine
@@ -310,7 +309,6 @@ func (r *Runtime) WorktreeConflicts(ctx context.Context) ([]WorktreeConflict, er
 	}
 	return engine.WorktreeConflicts(ctx)
 }
-
 
 func (r *Runtime) WorktreeHandoffPlan(ctx context.Context, sessionID string) (WorktreeHandoffPlan, error) {
 	r.mu.RLock()

@@ -73,7 +73,9 @@ export function useSessionMaintenanceActions({
     setError("");
     try {
       const updated = await bridge.updateSessionUI(sessionId, patch);
-      setWorkspaceState((current) => withUpdatedSession(current, updated));
+      // The write stands; without the row read after it the state is read again instead of guessing the row.
+      if (updated.session) setWorkspaceState((current) => withUpdatedSession(current, updated.session!));
+      else setWorkspaceState(await bridge.state());
       if (patch.archived === true) {
         closeSessionTabs([sessionId], "archived");
         if (selectedSessionId === sessionId) resetSessionRuntime();
@@ -92,13 +94,16 @@ export function useSessionMaintenanceActions({
     const project = openWorkspace.current;
     const done: string[] = [];
     const failed: { id: string; error: string }[] = [];
+    let unread = false;
     for (const sessionId of sessionIds) {
       try {
         const updated = await bridge.updateSessionUI(sessionId, patch);
         done.push(sessionId);
+        const row = updated.session;
+        if (!row) unread = true;
         // The state decides, not the render: another project opened while this ran (useWorkspaceController
         // replaces the state wholesale), and its sessions are not the open project's to list.
-        setWorkspaceState((current) => current.workspace === project ? withUpdatedSession(current, updated) : current);
+        else setWorkspaceState((current) => current.workspace === project ? withUpdatedSession(current, row) : current);
       } catch (err) {
         failed.push({ id: sessionId, error: errorText(err) });
       }
@@ -106,6 +111,13 @@ export function useSessionMaintenanceActions({
     }
     // The tabs are the workbench's, per project: after a switch these ids are not on screen anyway.
     if (openWorkspace.current !== project) return { done, failed };
+    // A write whose row could not be read back: the state is read once instead of guessing that row.
+    if (unread) {
+      await bridge.state().then(
+        (next) => setWorkspaceState((current) => current.workspace === project ? next : current),
+        (err: unknown) => setError(errorText(err)),
+      );
+    }
     if (patch.archived === true && done.length > 0) {
       closeSessionTabs(done, "archived");
       if (done.includes(selectedSessionId)) resetSessionRuntime();

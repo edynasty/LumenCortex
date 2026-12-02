@@ -145,6 +145,7 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     backToLatest: labels.backToLatest,
     historyWindow: labels.historyWindow,
     localRuntime: labels.localRuntime,
+    runtimeUnknown: labels.runtimeUnknown,
     worktreeRuntime: labels.worktreeRuntime,
     plan: labels.plan,
     planRunning: labels.planRunning,

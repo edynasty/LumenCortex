@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	lcx "github.com/edynasty/LumenCortex/runtime"
-
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
@@ -105,8 +103,10 @@ func TestToolPermissionsImportTheRetiredDesktopFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Policy: "read-only", MaxSteps: 1}); !errors.Is(err, lcx.ErrToolPolicySourceChanged) {
-		t.Fatalf("Start over an edited retired file: err=%v", err)
+	var refusal *StartRefusal
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Policy: "read-only", MaxSteps: 1}); !errors.As(err, &refusal) ||
+		refusal.Reason != hostapi.StartPolicyChanged || refusal.Code != hostapi.CodePreconditionFailed {
+		t.Fatalf("Start over an edited retired file: err=%v, want the tool_policy_source_changed refusal", err)
 	}
 }
 

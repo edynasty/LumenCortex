@@ -6,6 +6,7 @@ import type { SettingsState } from "./app/useWorkspaceCommands";
 import { useAgentCatalog } from "./app/hooks/useAgentCatalog";
 import { useConversation } from "./app/hooks/useConversation";
 import { useLSPController } from "./app/hooks/useLSPController";
+import { useStorageHealth } from "./app/hooks/useStorageHealth";
 import { eventsOf, useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useInspectorSubject } from "./app/hooks/useInspectorSubject";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
@@ -192,7 +193,7 @@ export default function App() {
     const parentId = current ? sessionUI(current).parentSessionId : undefined;
     return parentId ? state.sessions.find((session) => session.id === parentId) : undefined;
   }, [current, state.sessions]);
-  const health = state.health;
+  const health = useStorageHealth(state);
   const pressure = health && health.budget.softBytes > 0 ? Math.min(100, (health.usedBytes / health.budget.softBytes) * 100) : 0;
   const selectedEvents = useMemo(() => eventsOf(events, selected), [events, selected]);
   const panelEvents = useMemo(() => eventsOf(events, chat.active), [events, chat.active]);

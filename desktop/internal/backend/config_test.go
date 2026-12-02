@@ -21,6 +21,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	coredocs "github.com/edynasty/LumenCortex/docs"
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -58,8 +59,8 @@ func waitStatus(t *testing.T, r *Runtime, sessionID, want string) Session {
 	}
 	current, _ := r.GetSession(context.Background(), sessionID)
 	detail := ""
-	if len(current.Error) > 0 {
-		detail = fmt.Sprintf(" error=%s", strings.TrimSpace(string(current.Error)))
+	if current.Cause != nil {
+		detail = fmt.Sprintf(" cause=%s", current.Cause.Kind)
 	}
 	t.Fatalf("session %s status=%q%s, want %q", sessionID, current.Status, detail, want)
 	return Session{}
@@ -618,12 +619,13 @@ func TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider(t *testin
 		t.Fatalf("dropped=%v", dropped)
 	}
 
+	var refusal *StartRefusal
 	session, err := r.CreateSession(context.Background(), "untrusted provider")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{ModelRef: "ws/m", MaxSteps: 2}); !errors.Is(err, lcx.ErrUnknownModel) {
-		t.Fatalf("Start of an untrusted workspace model: %v, want ErrUnknownModel", err)
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{ModelRef: "ws/m", MaxSteps: 2}); !errors.As(err, &refusal) || refusal.Reason != hostapi.StartUnknownModel {
+		t.Fatalf("Start of an untrusted workspace model: %v, want the unknown_model refusal", err)
 	}
 	if wsRequests.Load() != 0 {
 		t.Fatal("an untrusted workspace provider received a request")

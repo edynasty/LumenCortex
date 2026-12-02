@@ -133,17 +133,28 @@
     },
     {
       "binding": "ContinueAgent",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.RunSupervisor).Start",
         "(config.Effort).IsLevel"
       ],
-      "reason": "DT04-CR-09: Host start refusals collapse to INVALID_ARGUMENT/INTERNAL with fixed text (the page's provider recovery and localized start errors key on Core's sentinels), and the receipt carries no session row while SessionView is lossy (DT04-CR-01); AgentConfig.temperature has no intent field. Stays direct, unchanged; Debug!=nil stays direct after migration as P4_DEFERRED_DEBUG_START (DT-D17)",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "after DT04-CR-09 and DT04-CR-01"
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StartIntent"
+      ],
+      "transitionCalls": {
+        "(*runtime.RunSupervisor).Start": "P4_DEFERRED_DEBUG_START: Debug intent pre-dispatch only (DT-D17), decided before any Host call; retired with HP-P4 agent_debug",
+        "(config.Effort).IsLevel": "the Debug pre-dispatch's effort check (Core's own check, same as before), Debug path only"
+      },
+      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent is dispatched before any Host call to the Embedded supervisor (P4_DEFERRED_DEBUG_START, DT-D17)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
     },
     {
       "binding": "ControlAgentDebug",
@@ -228,6 +239,7 @@
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).CreateSession",
+        "(*hostclient.Client).GetSessionRow",
         "(*hostclient.Client).Workspace"
       ],
       "reason": "sessions.create through hostclient over host.Embedded; a Host refusal is returned unchanged",
@@ -240,8 +252,11 @@
       "classification": "UNUSED",
       "domain": "session",
       "coreCalls": [
-        "(*runtime.Engine).NewSession",
-        "(*runtime.Engine).Session"
+        "(*runtime.Engine).NewSession"
+      ],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow"
       ],
       "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
       "embeddedOnly": true,
@@ -254,8 +269,11 @@
       "domain": "session",
       "coreCalls": [
         "(*runtime.Engine).AttachWorktree",
-        "(*runtime.Engine).NewSession",
-        "(*runtime.Engine).Session"
+        "(*runtime.Engine).NewSession"
+      ],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow"
       ],
       "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
       "embeddedOnly": true,
@@ -756,6 +774,19 @@
       "retireSlice": "HP-P3 consumer slice"
     },
     {
+      "binding": "GetHealth",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).Health"
+      ],
+      "reason": "DT04-CR-14: storage health (database state, usedBytes, soft/hard budget, maxAgents) has no Host projection; split out of GetState so the state itself is a Host read. A failed health read does not fail the workspace state",
+      "precondition": "trusted in-process Embedded only; read-only",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2 (minimal daemon health) / HP-P3 (storage projection)",
+      "retireSlice": "after DT04-CR-14"
+    },
+    {
       "binding": "GetHubView",
       "classification": "DEFERRED_P3",
       "domain": "task",
@@ -948,16 +979,17 @@
     },
     {
       "binding": "GetSession",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).Session"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow"
       ],
-      "reason": "same projection gap as ListSessions (DT04-CR-01)",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (projection parity)",
-      "retireSlice": "DT-04b after the Core requirement"
+      "reason": "session.rows.get through hostclient (DT04-CR-01, Host API 1.2 sessions.read.v1)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-01 (done)"
     },
     {
       "binding": "GetSessionCheckpoints",
@@ -1022,18 +1054,20 @@
     },
     {
       "binding": "GetState",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).Health",
-        "(*runtime.Engine).ListSessions",
-        "(*runtime.RunSupervisor).Runs"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "sessions need the session list projection (DT04-CR-01); storage health (database, usedBytes, budget soft/hard bytes and maxAgents) has no Host projection (DT04-CR-14). Active runs alone are covered (sessions.activeRuns: sessionId)",
-      "precondition": "Embedded direct call kept unchanged until both projections exist; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (DT04-CR-01) + DT04-CR-14",
-      "retireSlice": "DT-04c after the Core requirements"
+      "reason": "workspace.describe + session.rows.list (first page) + workspace.activeRuns through hostclient; any refusal fails the whole state, nothing is filled in from the Engine. Storage health moved to GetHealth (DT04-CR-14)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-01 (done)"
     },
     {
       "binding": "GetSubagentTree",
@@ -1331,16 +1365,18 @@
     },
     {
       "binding": "ListSessions",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).ListSessions"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
       ],
-      "reason": "SessionView lacks provider, model, metadata (worktree identity, ui.delegation, subagent parent/mode), usage and error message/time that the session list, board, thread header and runtime badge read (DT04-CR-01)",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (projection parity)",
-      "retireSlice": "DT-04b after the Core requirement"
+      "reason": "session.rows.list through hostclient (DT04-CR-01, Host API 1.2 sessions.read.v1): opaque page token, a refused page is an error, never a shorter list",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-01 (done)"
     },
     {
       "binding": "MessagePage",
@@ -1400,15 +1436,17 @@
         "(*host.Embedded).Close",
         "(*runtime.Engine).Close",
         "(*runtime.Engine).Events",
-        "(*runtime.Engine).Health",
-        "(*runtime.Engine).ListSessions",
         "(*runtime.RunSupervisor).Close",
-        "(*runtime.RunSupervisor).Runs",
         "host.NewEmbedded",
         "runtime.NewRunSupervisor",
         "runtime.Open"
       ],
       "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace",
         "hostclient.Dial"
       ],
       "reason": "lifecycle owner: opens the one Engine and RunSupervisor and the host.Embedded over them; not a business call",
@@ -1421,10 +1459,13 @@
       "binding": "PickContextDirectory",
       "classification": "DEFERRED_P3",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).Health",
-        "(*runtime.Engine).ListSessions",
-        "(*runtime.RunSupervisor).Runs"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
       ],
       "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
       "embeddedOnly": true,
@@ -1435,10 +1476,13 @@
       "binding": "PickContextFiles",
       "classification": "DEFERRED_P3",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).Health",
-        "(*runtime.Engine).ListSessions",
-        "(*runtime.RunSupervisor).Runs"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
       ],
       "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
       "embeddedOnly": true,
@@ -1473,15 +1517,17 @@
         "(*host.Embedded).Close",
         "(*runtime.Engine).Close",
         "(*runtime.Engine).Events",
-        "(*runtime.Engine).Health",
-        "(*runtime.Engine).ListSessions",
         "(*runtime.RunSupervisor).Close",
-        "(*runtime.RunSupervisor).Runs",
         "host.NewEmbedded",
         "runtime.NewRunSupervisor",
         "runtime.Open"
       ],
       "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace",
         "hostclient.Dial"
       ],
       "reason": "lifecycle owner: opens the one Engine and RunSupervisor and the host.Embedded over them; not a business call",
@@ -2163,17 +2209,28 @@
     },
     {
       "binding": "StartAgent",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.RunSupervisor).Start",
         "(config.Effort).IsLevel"
       ],
-      "reason": "DT04-CR-09: Host start refusals collapse to INVALID_ARGUMENT/INTERNAL with fixed text (the page's provider recovery and localized start errors key on Core's sentinels), and the receipt carries no session row while SessionView is lossy (DT04-CR-01); AgentConfig.temperature has no intent field. Stays direct, unchanged; Debug!=nil stays direct after migration as P4_DEFERRED_DEBUG_START (DT-D17)",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "after DT04-CR-09 and DT04-CR-01"
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StartIntent"
+      ],
+      "transitionCalls": {
+        "(*runtime.RunSupervisor).Start": "P4_DEFERRED_DEBUG_START: Debug intent pre-dispatch only (DT-D17), decided before any Host call; retired with HP-P4 agent_debug",
+        "(config.Effort).IsLevel": "the Debug pre-dispatch's effort check (Core's own check, same as before), Debug path only"
+      },
+      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent is dispatched before any Host call to the Embedded supervisor (P4_DEFERRED_DEBUG_START, DT-D17)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
     },
     {
       "binding": "StartHubEvents",
@@ -2428,17 +2485,26 @@
     },
     {
       "binding": "UpdateSessionUI",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
       "coreCalls": [
         "(*runtime.Engine).UpdateSessionUI",
         "(*runtime.RunSupervisor).Active"
       ],
-      "reason": "UpdateSessionUIRequest has no delegation and its SessionView answer would replace the row without metadata/usage/error (DT04-CR-02)",
-      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (projection parity)",
-      "retireSlice": "DT-04b after the Core requirement"
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).PatchPresentation",
+        "(*hostclient.Client).Session"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).UpdateSessionUI": "delegation-carrying patch only, pre-dispatched before any Host call (Host has no delegation write; Core V12-01 P2)",
+        "(*runtime.RunSupervisor).Active": "the delegation pre-dispatch keeps the archive-while-active refusal it had"
+      },
+      "reason": "session.presentation.patch through hostclient for title/pin/archive (DT04-CR-02): omitted fields unchanged, a refusal is the answer; the row after the write is read through session.rows.get. A patch carrying a delegation is dispatched whole before any Host call to the Engine (no Host delegation write yet), serialized with presentation writes by presentationMu",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-02 (done); delegation write with Core V12-01"
     },
     {
       "binding": "WorktreeConflicts",

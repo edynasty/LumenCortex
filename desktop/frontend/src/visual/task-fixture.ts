@@ -16,7 +16,7 @@ export const taskSession: Session = {
   model: "gpt-5.6",
   goal: "Refactor provider settings and add tests without changing public behavior",
   final: "I proposed one task for the provider migration and started three isolated tasks. Review their results before applying anything.",
-  metadata: { ui: { delegation: "propose" } },
+  delegation: "propose",
 };
 
 function node(id: string, goal: string, status: string, active: boolean): SubagentNode {

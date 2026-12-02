@@ -33,7 +33,7 @@ const frames = [
 ];
 
 function view() {
-  return render(<DebugHarness workspace={ROOT} sessions={[{ id: "s1", createdAt: "", updatedAt: "", status: "idle", goal: "s1" }]} />);
+  return render(<DebugHarness workspace={ROOT} sessions={[{ id: "s1", createdAt: "", updatedAt: "", status: "idle", goal: "s1", runtime: { kind: "local" } }]} />);
 }
 
 function stop(kind: string, reference: number, start = 0): ProgramDebugView {

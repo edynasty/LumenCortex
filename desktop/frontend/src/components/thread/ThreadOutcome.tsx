@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { copyText } from "../../lib/clipboard";
-import { sessionCause } from "../../lib/session-status";
 import type { CheckTally } from "../../lib/thread-signals";
 import type { Message, Session } from "../../types";
 import { Button } from "../primitives/Button";
@@ -51,7 +50,6 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   onOpenInIde?: () => void;
 }) {
   const [finalCopied, setFinalCopied] = useState(false);
-  const cause = sessionCause(session);
   const failed = !running && session.status === "failed";
   const interrupted = !running && session.status === "interrupted";
   const outcome = threadOutcome(session, messages, running, historical);
@@ -99,7 +97,6 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
             <span className="block-kicker">{labels.failureTitle}</span>
             <h3>{failureHeadline}</h3>
           </header>
-          {cause?.message && <pre className="block-code">{cause.message}</pre>}
           <footer className="block-actions">
             <Button variant="primary" icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
               {labels.retry}

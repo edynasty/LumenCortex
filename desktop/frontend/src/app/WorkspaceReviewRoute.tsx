@@ -1,10 +1,10 @@
 import { ReviewWorkspace } from "../components/review/ReviewWorkspace";
 import type { AppCopy } from "../lib/i18n/app-copy";
-import type { Session, SessionRuntime } from "../types";
+import type { Session, SessionRuntimeView } from "../types";
 
 type Props = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   busy: boolean;
   running: boolean;
   labels: AppCopy;

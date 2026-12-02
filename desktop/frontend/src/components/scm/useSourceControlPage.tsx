@@ -17,7 +17,7 @@ import { ScmCheckoutView } from "./ScmCheckoutView";
 import { ScmWorktreeView } from "./ScmWorktreeView";
 import type { ScmGraphWorktree } from "./ScmBranchGraph";
 import type { WorktreeCleanupTarget } from "../worktree/WorktreeCleanupDialog";
-import type { WorktreeInspection } from "../../types";
+import type { SessionRuntime, WorktreeInspection } from "../../types";
 import "./scm.css";
 
 /** Worktree sessions shown; the session list itself is already bounded by the workspace. */
@@ -38,26 +38,29 @@ export function useSourceControlPage(input: {
 
   const [mainCount, setMainCount] = useState<number | null | undefined>(undefined);
   const [inspections, setInspections] = useState<Record<string, WorktreeInspection>>({});
+  // Each worktree's checkout as Core names it (GetSessionRuntime): the path and base its row does not carry.
+  const [resolved, setResolved] = useState<Record<string, SessionRuntime>>({});
   const [revision, setRevision] = useState(0);
   const [readError, setReadError] = useState<"worktree" | "checkout" | "">("");
 
-  const worktrees = useMemo<ScmWorktreeRow[]>(
+  const worktreeSessions = useMemo(
     () => sessions
       .filter((session) => sessionRuntime(session, workspace).kind === "worktree")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, WORKTREE_BOUND)
-      .map((session) => {
-        const runtime = sessionRuntime(session, workspace);
-        return runtime.kind === "worktree"
-          ? { session, runtime, title: sessionUI(session).title }
-          : null;
-      })
-      .filter((row): row is ScmWorktreeRow => row !== null),
+      .slice(0, WORKTREE_BOUND),
     [sessions, workspace],
+  );
+  const worktrees = useMemo<ScmWorktreeRow[]>(
+    () => worktreeSessions.map((session) => ({
+      session,
+      runtime: sessionRuntime(session, workspace, resolved[session.id]),
+      title: sessionUI(session).title,
+    })),
+    [worktreeSessions, workspace, resolved],
   );
 
   // The worktree ids on screen; changes when a session moves in or out of a worktree.
-  const worktreeRevision = useMemo(() => worktrees.map((row) => row.session.id).join("|"), [worktrees]);
+  const worktreeRevision = useMemo(() => worktreeSessions.map((session) => session.id).join("|"), [worktreeSessions]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -68,10 +71,10 @@ export function useSourceControlPage(input: {
         const [status, rows] = await Promise.all([
           bridge.gitStatus(),
           Promise.all(
-            worktrees.map((row) =>
-              bridge.inspectSessionWorktree(row.session.id).then(
-                (inspection): [string, WorktreeInspection] | null => [row.session.id, inspection],
-                (): [string, WorktreeInspection] | null => null,
+            worktreeSessions.map((session) =>
+              Promise.all([bridge.inspectSessionWorktree(session.id), bridge.sessionRuntime(session.id)]).then(
+                ([inspection, runtime]): [string, WorktreeInspection, SessionRuntime] | null => [session.id, inspection, runtime],
+                (): [string, WorktreeInspection, SessionRuntime] | null => null,
               ),
             ),
           ),
@@ -79,18 +82,23 @@ export function useSourceControlPage(input: {
         if (cancelled) return;
         setMainCount(status.files.length);
         const next: Record<string, WorktreeInspection> = {};
+        const nextRuntimes: Record<string, SessionRuntime> = {};
         let failed = false;
         rows.forEach((row) => {
-          if (row) next[row[0]] = row[1];
-          else failed = true;
+          if (row) {
+            next[row[0]] = row[1];
+            nextRuntimes[row[0]] = row[2];
+          } else failed = true;
         });
-        setInspections((current) => {
-          const merged = { ...current, ...next };
+        const drop = <T,>(current: Record<string, T>, added: Record<string, T>) => {
+          const merged = { ...current, ...added };
           rows.forEach((row, index) => {
-            if (!row) delete merged[worktrees[index].session.id];
+            if (!row) delete merged[worktreeSessions[index].id];
           });
           return merged;
-        });
+        };
+        setInspections((current) => drop(current, next));
+        setResolved((current) => drop(current, nextRuntimes));
         if (failed) setReadError("worktree");
       } catch {
         if (cancelled) return;
@@ -125,7 +133,7 @@ export function useSourceControlPage(input: {
       const inspection = inspections[row.session.id];
       return {
         sessionId: row.session.id,
-        branch: row.runtime.branch || row.runtime.path,
+        branch: row.runtime.branch || row.runtime.path || "",
         dirty: inspection?.dirtyFiles?.length ?? 0,
         commits: inspection?.unappliedCommits ?? [],
       };

@@ -56,6 +56,9 @@ import type {
   RuntimeEventDetails,
   AgentDebugSnapshot, AgentDebugCommand,
   Session,
+  SessionPage,
+  SessionPresentationResult,
+  StartOutcome,
   Skill,
   SkillScope,
   SessionRuntime,
@@ -80,6 +83,7 @@ import type {
   NotebookCell,
   NotebookDocument,
   WorkspaceState,
+  Health,
   WorkflowSummary,
   WorktreeApplyResult,
   WorktreeCleanup,
@@ -142,9 +146,10 @@ export type AppAPI = {
   OpenWorkspace(path: string): Promise<WorkspaceState>;
   MissingDirectories(paths: string[]): Promise<string[]>;
   GetState(): Promise<WorkspaceState>;
-  ListSessions(limit: number, offset: number): Promise<Session[]>;
+  GetHealth(): Promise<Health | null>;
+  ListSessions(limit: number, pageToken: string): Promise<SessionPage>;
   GetSession(sessionId: string): Promise<Session>;
-  UpdateSessionUI(sessionId: string, patch: SessionUIPatch): Promise<Session>;
+  UpdateSessionUI(sessionId: string, patch: SessionUIPatch): Promise<SessionPresentationResult>;
   CreateSession(goal: string): Promise<Session>;
   CreateSessionWithContext(goal: string, paths: string[]): Promise<Session>;
   CreateSessionWithRuntime(goal: string, paths: string[], runtimeKind: string, base: string): Promise<Session>;
@@ -172,8 +177,8 @@ export type AppAPI = {
   SaveProviderCredential(scope: ProviderCatalogScope, providerID: string, apiKey: string): Promise<CredentialStatus>;
   RemoveProviderCredential(scope: ProviderCatalogScope, providerID: string): Promise<CredentialStatus>;
   SaveProviderCatalogScope(scope: ProviderCatalogScope, doc: ProviderCatalogDocument): Promise<ProviderCatalogDocument>;
-  StartAgent(sessionId: string, config: AgentConfig): Promise<Session>;
-  ContinueAgent(sessionId: string, content: string, config: AgentConfig): Promise<Session>;
+  StartAgent(sessionId: string, config: AgentConfig): Promise<StartOutcome>;
+  ContinueAgent(sessionId: string, content: string, config: AgentConfig): Promise<StartOutcome>;
   StartProposedTask(parentSessionId: string, taskId: string): Promise<ExecutionTask>;
   CancelSubtree(sessionId: string): Promise<StopOutcome>;
   GetWorkflowSummary(sessionId: string): Promise<WorkflowSummary | null>;
@@ -352,6 +357,7 @@ export const bridge = {
   programDebugInspect: (control: ProgramDebugControl, kind: string, reference: number, start = 0, count = 20) => api().InspectProgramDebug(control, kind, reference, start, count),
   programDebugEvaluate: (control: ProgramDebugControl, frame: number, expression: string, sideEffects: boolean) => api().EvaluateProgramDebug(control, frame, expression, sideEffects),
   state: () => api().GetState(),
+  health: () => api().GetHealth(),
   // Core builds a project's debugger when the project opens: Go hears the app's discovery setting
   // first, and the open is counted for the views that show what it was built with (module-4-debug
   // DESIGN §3.1).
@@ -369,7 +375,7 @@ export const bridge = {
   },
   /** The recent-project paths that are no longer a directory on this Mac. */
   missingDirectories: (paths: string[]) => api().MissingDirectories(paths),
-  listSessions: (limit = 100, offset = 0) => api().ListSessions(limit, offset),
+  listSessions: (limit = 100, pageToken = "") => api().ListSessions(limit, pageToken),
   getSession: (sessionId: string) => api().GetSession(sessionId),
   updateSessionUI: (sessionId: string, patch: SessionUIPatch) => api().UpdateSessionUI(sessionId, patch),
   createSession: (goal: string) => api().CreateSession(goal),

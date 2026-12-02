@@ -56,7 +56,7 @@ const openGrant = { enabled: true, allowAttach: false, allowEvaluate: false };
 const closedGrant = { enabled: false, allowAttach: false, allowEvaluate: false };
 
 function conversation(id: string): Session {
-  return { id, createdAt: "", updatedAt: "", status: "idle", goal: id };
+  return { id, createdAt: "", updatedAt: "", status: "idle", goal: id, runtime: { kind: "local" } };
 }
 
 function debugSession(id: string, sessionId: string, state: string): ProgramDebugSession {

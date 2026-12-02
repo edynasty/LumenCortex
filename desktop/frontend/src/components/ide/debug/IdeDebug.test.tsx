@@ -38,7 +38,7 @@ const configured: ProgramDebugHost = {
   adapters: [{ id: "lldb", language: "c", available: true, version: "lldb-dap 19" }],
 };
 const openGrant = { enabled: true, allowAttach: false, allowEvaluate: false };
-const conversations: Session[] = [{ id: "s1", createdAt: "", updatedAt: "", status: "idle", goal: "s1" }];
+const conversations: Session[] = [{ id: "s1", createdAt: "", updatedAt: "", status: "idle", goal: "s1", runtime: { kind: "local" } }];
 
 function debugSession(id: string, state: string, startedAt = "2026-11-28T05:20:00Z"): ProgramDebugSession {
   return {

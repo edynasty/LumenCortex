@@ -209,9 +209,8 @@ export function situation(entry: SessionEntry, labels: AppCopy): string {
   if (entry.folder === "attention") {
     const cause = sessionCause(session);
     if (!cause) return "";
-    const kind = cause.kind ? kindLabel(labels, cause.kind) : "";
-    const message = firstLine(cause.message);
-    return [kind, message].filter(Boolean).join(" · ");
+    // Core's row records the cause's kind, not its text.
+    return kindLabel(labels, cause.kind);
   }
   if (phase === "completed") return firstLine(session.final);
   if (phase === "created") {

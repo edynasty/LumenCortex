@@ -174,15 +174,10 @@ func sessionStatus(t *testing.T, app *App, sessionID string) string {
 
 func errorKind(t *testing.T, session backend.Session) string {
 	t.Helper()
-	var cause struct {
-		Kind string `json:"kind"`
+	if session.Cause == nil {
+		return ""
 	}
-	if len(session.Error) > 0 {
-		if err := json.Unmarshal(session.Error, &cause); err != nil {
-			t.Fatalf("session error %s: %v", session.Error, err)
-		}
-	}
-	return cause.Kind
+	return session.Cause.Kind
 }
 
 func messageText(t *testing.T, app *App, sessionID string) string {
@@ -308,11 +303,11 @@ func TestHostBaseline_SES01_SessionCreateListReadPatch(t *testing.T) {
 	if session.ID == "" || session.Status != "created" || session.Goal != "a baseline session" {
 		t.Fatalf("created session %+v", session)
 	}
-	listed, err := app.ListSessions(50, 0)
+	page, err := app.ListSessions(50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(listed, func(s backend.Session) bool { return s.ID == session.ID }) {
+	if !slices.ContainsFunc(page.Sessions, func(s backend.Session) bool { return s.ID == session.ID }) {
 		t.Fatalf("ListSessions does not list %s", session.ID)
 	}
 	title := "renamed by the page"
@@ -324,8 +319,8 @@ func TestHostBaseline_SES01_SessionCreateListReadPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(reread.Metadata) != string(patched.Metadata) || !strings.Contains(string(reread.Metadata), title) {
-		t.Fatalf("the UI patch did not persist: patched %s, reread %s", patched.Metadata, reread.Metadata)
+	if !patched.Written || patched.Session == nil || patched.Session.Title != title || reread.Title != title {
+		t.Fatalf("the UI patch did not persist: patched %+v, reread %+v", patched, reread)
 	}
 }
 
@@ -347,8 +342,8 @@ func TestHostBaseline_SES02_RunEventsAndReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.ID != session.ID {
-		t.Fatalf("StartAgent answered session %q", started.ID)
+	if started.SessionID != session.ID || started.RunID == "" {
+		t.Fatalf("StartAgent answered %+v", started)
 	}
 	waitFor(t, "the run to complete", func() bool {
 		return !activeRun(t, app, session.ID) && sessionStatus(t, app, session.ID) == "completed"
@@ -390,7 +385,7 @@ func TestHostBaseline_SES03_CancelInterrupts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if current.Status != "interrupted" || errorKind(t, current) != "cancelled" {
-		t.Fatalf("a stopped run left status %q, cause %s; want interrupted / cancelled", current.Status, current.Error)
+		t.Fatalf("a stopped run left status %q, cause %+v; want interrupted / cancelled", current.Status, current.Cause)
 	}
 	waitFor(t, "run.stopped to reach the page", func() bool { return slices.Contains(page.types(session.ID), "run.stopped") })
 	if got := page.types(session.ID); !containsInOrder(got, []string{"run.started", "session.interrupted", "run.stopped"}) {
@@ -413,14 +408,17 @@ func TestHostBaseline_SES04_ResumeInANewProcess(t *testing.T) {
 	if _, err := first.StartAgent(session.ID, backend.AgentConfig{Policy: "workspace", MaxSteps: 4}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the first turn to complete", func() bool { return sessionStatus(t, first, session.ID) == "completed" && !activeRun(t, first, session.ID) })
+	waitFor(t, "the first turn to complete", func() bool {
+		return sessionStatus(t, first, session.ID) == "completed" && !activeRun(t, first, session.ID)
+	})
 	first.shutdown(context.Background())
 
 	second, page := baselineApp(t, workspace)
-	listed, err := second.ListSessions(50, 0)
+	listedPage, err := second.ListSessions(50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	listed := listedPage.Sessions
 	if !slices.ContainsFunc(listed, func(s backend.Session) bool { return s.ID == session.ID && s.Status == "completed" }) {
 		t.Fatalf("the reopened project does not list %s as completed: %+v", session.ID, listed)
 	}
@@ -464,8 +462,8 @@ func TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if activeRun(t, app, session.ID) || current.Status != "interrupted" || errorKind(t, current) != "cancelled" {
-		t.Fatalf("after a project switch the run's session is %q, cause %s (active=%v); the Embedded host interrupts it as cancelled",
-			current.Status, current.Error, activeRun(t, app, session.ID))
+		t.Fatalf("after a project switch the run's session is %q, cause %+v (active=%v); the Embedded host interrupts it as cancelled",
+			current.Status, current.Cause, activeRun(t, app, session.ID))
 	}
 }
 
@@ -494,8 +492,8 @@ func TestHostBaseline_LIFE02_ShutdownStopsTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if activeRun(t, next, session.ID) || current.Status != "interrupted" || errorKind(t, current) != "cancelled" {
-		t.Fatalf("after a quit the run's session is %q, cause %s (active=%v); the Embedded host interrupts it as cancelled",
-			current.Status, current.Error, activeRun(t, next, session.ID))
+		t.Fatalf("after a quit the run's session is %q, cause %+v (active=%v); the Embedded host interrupts it as cancelled",
+			current.Status, current.Cause, activeRun(t, next, session.ID))
 	}
 	if page.count() != delivered {
 		t.Fatal("the closed window's page received events after shutdown")

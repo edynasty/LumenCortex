@@ -29,7 +29,7 @@ import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
 import { useInspectorSpecs } from "./inspector-specs";
-import type { PluginInfo, Session, SessionRuntime } from "../types";
+import type { PluginInfo, Session, SessionRuntimeView } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
 import { checkoutSegmentProps } from "./hooks/useTether";
 import { useRunAnnouncement } from "./hooks/useRunAnnouncement";
@@ -55,7 +55,7 @@ export type WorkspaceChromeProps = {
   route: WorkspaceRoute;
   current?: Session;
   parent?: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   locale: Locale;
   labels: AppCopy;
   workspace: string;

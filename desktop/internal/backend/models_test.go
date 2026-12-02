@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -139,10 +141,11 @@ func TestSessionModelPinningAcrossConfigurationChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, r, ctx)
-	listed, err := r.ListSessions(ctx, 10, 0)
+	page, err := r.ListSessions(ctx, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	listed := page.Sessions
 	if seen.last() != "upstream-a" || len(listed) != 1 || listed[0].ModelRef != "test/a" {
 		t.Fatalf("request=%q listed=%#v", seen.last(), listed)
 	}
@@ -165,18 +168,22 @@ func TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Start goes through execution.startIntent: a refusal is Core's typed reason (execution.intent.refusal.v1),
+	// a desktop-side check is refused before any call, and a Core error the Host does not classify is a
+	// bare INTERNAL with no reason (an unset key variable: DT04-CR-16). No Core text reaches the page.
 	cases := []struct {
-		name string
-		cfg  AgentConfig
-		is   error
-		text string
+		name   string
+		cfg    AgentConfig
+		is     error
+		reason hostapi.StartRefusalReason
+		code   hostapi.Code
 	}{
-		{"unknown model", AgentConfig{ModelRef: "test/zzz"}, lcx.ErrUnknownModel, ""},
-		{"malformed model", AgentConfig{ModelRef: "nonsense"}, lcx.ErrUnknownModel, ""},
-		{"no tool calling", AgentConfig{ModelRef: "test/notools"}, lcx.ErrModelWithoutToolCalling, ""},
-		{"invalid effort", AgentConfig{Effort: "turbo"}, lcx.ErrInvalidEffort, ""},
-		{"missing key variable", AgentConfig{ModelRef: "nokey/m"}, nil, "LCX_REJECT_UNSET"},
-		{"invalid policy", AgentConfig{Policy: "root"}, ErrInvalidPolicy, ""},
+		{"unknown model", AgentConfig{ModelRef: "test/zzz"}, nil, hostapi.StartUnknownModel, ""},
+		{"malformed model", AgentConfig{ModelRef: "nonsense"}, nil, hostapi.StartUnknownModel, ""},
+		{"no tool calling", AgentConfig{ModelRef: "test/notools"}, nil, hostapi.StartModelWithoutTools, ""},
+		{"invalid effort", AgentConfig{Effort: "turbo"}, nil, hostapi.StartInvalidEffort, ""},
+		{"missing key variable", AgentConfig{ModelRef: "nokey/m"}, nil, "", hostapi.CodeInternal},
+		{"invalid policy", AgentConfig{Policy: "root"}, ErrInvalidPolicy, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,8 +194,15 @@ func TestRejectedStartsReportCoreSentinelsAndLeaveTheSessionUnpinned(t *testing.
 			if tc.is != nil && !errors.Is(err, tc.is) {
 				t.Fatalf("err=%v, want %v", err, tc.is)
 			}
-			if tc.text != "" && !strings.Contains(err.Error(), tc.text) {
-				t.Fatalf("err=%v, want text %q", err, tc.text)
+			var refusal *StartRefusal
+			if got := errors.As(err, &refusal); got != (tc.reason != "") || (got && refusal.Reason != tc.reason) {
+				t.Fatalf("err=%v, want refusal reason %q", err, tc.reason)
+			}
+			if tc.code != "" && hostCode(err) != tc.code {
+				t.Fatalf("err=%v, want code %s", err, tc.code)
+			}
+			if strings.Contains(err.Error(), "LCX_REJECT_UNSET") || strings.Contains(err.Error(), "zzz") {
+				t.Fatalf("Core's error text reached the page: %v", err)
 			}
 			current, err := r.GetSession(ctx, session.ID)
 			if err != nil {
@@ -241,8 +255,9 @@ func TestStartWithoutConfiguredModelIsUnknownModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.StartAgent(ctx, session.ID, AgentConfig{}); !errors.Is(err, lcx.ErrUnknownModel) {
-		t.Fatalf("err=%v, want ErrUnknownModel", err)
+	var refusal *StartRefusal
+	if _, err := r.StartAgent(ctx, session.ID, AgentConfig{}); !errors.As(err, &refusal) || refusal.Reason != hostapi.StartUnknownModel {
+		t.Fatalf("err=%v, want the unknown_model refusal", err)
 	}
 }
 
@@ -299,5 +314,32 @@ func TestFrontendCoreLimitsMatchCore(t *testing.T) {
 	want := map[string]int{"noteBytes": lcx.MaxThreadNoteBytes, "notes": lcx.MaxThreadNotes}
 	if !reflect.DeepEqual(limits, want) {
 		t.Fatalf("frontend/src/lib/core-limits.json is out of date\nwant %v\n got %v", want, limits)
+	}
+}
+
+// The page maps a refused Start by its typed reason and re-reads Core's state after an unknown outcome.
+// frontend/src/lib/start-refusals.json holds the texts it matches; this test keeps them equal to the
+// bridge's and the reason list equal to the reasons the bridge passes through.
+func TestFrontendStartRefusalsMatchTheBridge(t *testing.T) {
+	var contract struct {
+		Prefix         string   `json:"prefix"`
+		OutcomeUnknown string   `json:"outcomeUnknown"`
+		Reasons        []string `json:"reasons"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, "../../frontend/src/lib/start-refusals.json")), &contract); err != nil {
+		t.Fatal(err)
+	}
+	if contract.Prefix != StartRefusedPrefix || contract.OutcomeUnknown != StartOutcomeUnknownText {
+		t.Fatalf("start-refusals.json texts = %q %q, want %q %q", contract.Prefix, contract.OutcomeUnknown, StartRefusedPrefix, StartOutcomeUnknownText)
+	}
+	want := make([]string, 0, len(knownStartRefusals))
+	for reason := range knownStartRefusals {
+		want = append(want, string(reason))
+	}
+	sort.Strings(want)
+	got := append([]string(nil), contract.Reasons...)
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("start-refusals.json reasons = %v, want %v", got, want)
 	}
 }

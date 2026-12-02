@@ -65,9 +65,9 @@ describe("folders", () => {
     session("fail", { status: "failed" }),
     session("new", { status: "created" }),
     session("done", { status: "completed" }),
-    session("old", { status: "completed", metadata: { ui: { archived: true } } }),
-    session("child", { status: "completed", metadata: { subagent: { parentSessionId: "run", mode: "subagent" } } }),
-    session("stuck-child", { status: "waiting_gate", metadata: { subagent: { parentSessionId: "done", mode: "execution" } } }),
+    session("old", { status: "completed", archived: true }),
+    session("child", { status: "completed", parentSessionId: "run", childMode: "subagent" }),
+    session("stuck-child", { status: "waiting_gate", parentSessionId: "done", childMode: "execution" }),
   ];
   const entries = sessionEntries(sessions, new Set(["run"]));
 
@@ -85,7 +85,7 @@ describe("folders", () => {
   });
 
   it("filters by title or goal, ignoring case", () => {
-    const titled = sessionEntries([session("a", { goal: "Fix the Parser" }), session("b", { goal: "x", metadata: { ui: { title: "Parser docs" } } }), session("c")], new Set());
+    const titled = sessionEntries([session("a", { goal: "Fix the Parser" }), session("b", { goal: "x", title: "Parser docs" }), session("c")], new Set());
     expect(visibleEntries(titled, "all", "PARSER", "title", "en").map((entry) => entry.session.id)).toEqual(["a", "b"]);
     expect(visibleEntries(titled, "all", "  ", "title", "en")).toHaveLength(3);
   });
@@ -95,14 +95,14 @@ describe("folders", () => {
     // the archive. The child rule must not overrule that, or the child is in no folder at all.
     const archivedChild = sessionEntries([
       session("parent", { status: "running" }),
-      session("child", { metadata: { subagent: { parentSessionId: "parent", mode: "subagent" }, ui: { archived: true } } }),
+      session("child", { parentSessionId: "parent", childMode: "subagent", archived: true }),
     ], new Set(["parent"]));
     expect(visibleEntries(archivedChild, "archived", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["child"]);
     expect(folderCounts(archivedChild).archived).toBe(1);
   });
 
   it("keeps a child that needs you in Needs you and out of All", () => {
-    const stuck = sessionEntries([session("parent", { status: "running" }), session("child", { status: "waiting_gate", metadata: { subagent: { parentSessionId: "parent" } } })], new Set(["parent"]));
+    const stuck = sessionEntries([session("parent", { status: "running" }), session("child", { status: "waiting_gate", parentSessionId: "parent" })], new Set(["parent"]));
     expect(visibleEntries(stuck, "attention", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["child"]);
     expect(visibleEntries(stuck, "all", "", "updated", "en").map((entry) => entry.session.id)).toEqual(["parent"]);
   });
@@ -135,9 +135,9 @@ describe("homeSections", () => {
       session("fail", { status: "failed", updatedAt: at(5) }),
       session("new", { status: "created", updatedAt: at(7) }),
       session("done", { status: "completed", updatedAt: at(8) }),
-      session("old", { status: "failed", updatedAt: at(10), metadata: { ui: { archived: true } } }),
-      session("child", { status: "running", updatedAt: at(11), metadata: { subagent: { parentSessionId: "run" } } }),
-      session("stuck-child", { status: "waiting_gate", updatedAt: at(6), metadata: { subagent: { parentSessionId: "done" } } }),
+      session("old", { status: "failed", updatedAt: at(10), archived: true }),
+      session("child", { status: "running", updatedAt: at(11), parentSessionId: "run" }),
+      session("stuck-child", { status: "waiting_gate", updatedAt: at(6), parentSessionId: "done" }),
     ], new Set(["run", "child"]));
     const home = homeSections(entries);
     // The "Needs you" folder's rows in the inbox's order (CP-F12): waiting for approval before failed,
@@ -163,7 +163,7 @@ describe("homeSections", () => {
 
   it("is empty for a project with no sessions, or only archived ones", () => {
     expect(homeSections([])).toEqual({ needsYou: [], needsYouCount: 0, resume: [] });
-    const archived = sessionEntries([session("a", { metadata: { ui: { archived: true } } })], new Set());
+    const archived = sessionEntries([session("a", { archived: true })], new Set());
     expect(homeSections(archived)).toEqual({ needsYou: [], needsYouCount: 0, resume: [] });
   });
 });
@@ -189,11 +189,10 @@ describe("sortEntries", () => {
 describe("situation", () => {
   const one = (overrides: Partial<Session>, active = false) => situation(sessionEntries([session("s", overrides)], new Set(active ? ["s"] : []))[0], labels);
 
-  it("says why a session stopped: the kind, then the first line of the message", () => {
-    expect(one({ status: "failed", error: { kind: "provider:capacity", message: "\n429 Too Many Requests\nretry later" } }))
-      .toBe(`${labels.kindProviderCapacity} · 429 Too Many Requests`);
+  it("says why a session stopped by the kind the Host row carries (no error text, DT04-CR-01)", () => {
+    expect(one({ status: "failed", cause: { kind: "provider:capacity" } })).toBe(labels.kindProviderCapacity);
     // A kind this build does not know is shown as stored.
-    expect(one({ status: "interrupted", error: { kind: "brand_new" } })).toBe("brand_new");
+    expect(one({ status: "interrupted", cause: { kind: "brand_new" } })).toBe("brand_new");
   });
 
   it("starts a finished session's final answer, without Markdown", () => {
@@ -203,7 +202,7 @@ describe("situation", () => {
 
   it("gives a session not started its goal, unless the goal is the title", () => {
     expect(one({ status: "created", goal: "Write docs" })).toBe("");
-    expect(one({ status: "created", goal: "Write docs\nfor the API", metadata: { ui: { title: "Docs" } } })).toBe("Write docs");
+    expect(one({ status: "created", goal: "Write docs\nfor the API", title: "Docs" })).toBe("Write docs");
   });
 
   it("adds nothing to a running session", () => {

@@ -1,0 +1,16 @@
+{
+  "prefix": "start refused: ",
+  "outcomeUnknown": "start outcome unknown: the run may have started; Core's state is read again",
+  "reasons": [
+    "unknown_model",
+    "model_without_tool_calling",
+    "unknown_agent",
+    "agent_ineligible",
+    "invalid_effort",
+    "intent_constraint_unsupported",
+    "tool_policy_source_changed",
+    "invalid_configuration",
+    "credential_missing",
+    "retired_configuration"
+  ]
+}

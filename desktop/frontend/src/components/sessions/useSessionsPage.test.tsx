@@ -18,8 +18,13 @@ vi.mock("../../lib/bridge", () => ({ bridge: { listSessions: mocks.listSessions 
 const labels = copy.en;
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
 
+/** One Core page holding every row: no page token, so the listing ends here. */
+function onePage(sessions: Session[]) {
+  return { sessions };
+}
+
 function session(id: string, minute: number, overrides: Partial<Session> = {}): Session {
-  return { id, createdAt: at(minute), updatedAt: at(minute), status: "completed", goal: `Goal ${id}`, ...overrides };
+  return { id, createdAt: at(minute), updatedAt: at(minute), status: "completed", goal: `Goal ${id}`, runtime: { kind: "local" }, ...overrides };
 }
 
 const agents = [{ id: "agent", name: "Agent", builtin: true } as AgentEntry];
@@ -65,10 +70,15 @@ describe("All Sessions page", () => {
   // 5 s default under the full parallel run (M2-L13). The budgets are explicit rather than shrinking what is proved.
   it("reads Core's pages to the end and lists sessions older than the live window", async () => {
     const older = Array.from({ length: SESSIONS_PAGE + 2 }, (_, index) => session(`old${index}`, -1000 - index));
-    mocks.listSessions.mockImplementation(async (limit: number, offset: number) => older.slice(offset, offset + limit));
+    // Core's page token is opaque; the next page follows it, and the last page carries none.
+    mocks.listSessions.mockImplementation(async (limit: number, token: string) => {
+      const offset = token ? Number(token.replace("after-", "")) : 0;
+      const end = offset + limit;
+      return { sessions: older.slice(offset, end), nextPageToken: end < older.length ? `after-${end}` : undefined };
+    });
     render(<Harness live={[session("live", 10)]} />);
     await waitFor(() => expect(screen.getByText(labels.sessionsCount(SESSIONS_PAGE + 3))).toBeInTheDocument(), { timeout: 10_000 });
-    expect(mocks.listSessions.mock.calls).toEqual([[SESSIONS_PAGE, 0], [SESSIONS_PAGE, SESSIONS_PAGE]]);
+    expect(mocks.listSessions.mock.calls).toEqual([[SESSIONS_PAGE, ""], [SESSIONS_PAGE, `after-${SESSIONS_PAGE}`]]);
     expect(titles()[0]).toBe("Goal live");
   }, 20_000);
 
@@ -79,7 +89,7 @@ describe("All Sessions page", () => {
       session("new", 7, { status: "created" }),
       session("done", 6),
     ];
-    mocks.listSessions.mockResolvedValue(live);
+    mocks.listSessions.mockResolvedValue(onePage(live));
     const onOpenThread = vi.fn();
     const user = userEvent.setup();
     render(<Harness live={live} activeRunIds={new Set(["run"])} onOpenThread={onOpenThread} />);
@@ -96,7 +106,7 @@ describe("All Sessions page", () => {
 
   it("shows the board's four columns, a card per session in its phase's column", async () => {
     const live = [session("gate", 8, { status: "failed" }), session("done", 6)];
-    mocks.listSessions.mockResolvedValue(live);
+    mocks.listSessions.mockResolvedValue(onePage(live));
     render(<Harness live={live} initial={{ kind: "sessions", folder: "all", layout: "board" }} />);
     await waitFor(() => expect(screen.getByRole("region", { name: `${labels.attentionThreads} (1)` })).toBeInTheDocument());
     const column = (name: string, count: number) => screen.getByRole("region", { name: `${name} (${count})` });
@@ -107,7 +117,7 @@ describe("All Sessions page", () => {
 
   it("shows the unknown folder and column only while a session is in a status this build does not know (HB-UNK-01)", async () => {
     const known = [session("done", 6)];
-    mocks.listSessions.mockResolvedValue(known);
+    mocks.listSessions.mockResolvedValue(onePage(known));
     const { unmount } = render(<Harness live={known} initial={{ kind: "sessions", folder: "all", layout: "board" }} />);
     await waitFor(() => expect(screen.getByRole("region", { name: `${labels.sessionsFolderCompleted} (1)` })).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: new RegExp(`^${labels.sessionsFolderUnknown}`) })).toBeNull();
@@ -115,7 +125,7 @@ describe("All Sessions page", () => {
     unmount();
 
     const mixed = [session("next", 8, { status: "paused_v2" }), session("done", 6)];
-    mocks.listSessions.mockResolvedValue(mixed);
+    mocks.listSessions.mockResolvedValue(onePage(mixed));
     render(<Harness live={mixed} initial={{ kind: "sessions", folder: "all", layout: "board" }} />);
     const unknown = await screen.findByRole("region", { name: `${labels.sessionsFolderUnknown} (1)` });
     const card = within(unknown).getByRole("button", { name: /Goal next/ });
@@ -126,8 +136,8 @@ describe("All Sessions page", () => {
   });
 
   it("opens the session menu from a right-click, ⇧F10 and the row's …; a running session cannot be archived or deleted", async () => {
-    const live = [session("run", 9, { status: "running" }), session("done", 6, { metadata: { ui: { pinned: true } } })];
-    mocks.listSessions.mockResolvedValue(live);
+    const live = [session("run", 9, { status: "running" }), session("done", 6, { pinned: true })];
+    mocks.listSessions.mockResolvedValue(onePage(live));
     const actions = { onRename: vi.fn(), onPin: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn() };
     const user = userEvent.setup();
     render(<Harness live={live} activeRunIds={new Set(["run"])} actions={actions} />);
@@ -166,7 +176,7 @@ describe("All Sessions page", () => {
 
   it("sorts by a column whose name is clicked", async () => {
     const live = [session("b", 3, { goal: "beta" }), session("a", 2, { goal: "Alpha" }), session("c", 1, { goal: "gamma" })];
-    mocks.listSessions.mockResolvedValue(live);
+    mocks.listSessions.mockResolvedValue(onePage(live));
     const user = userEvent.setup();
     render(<Harness live={live} />);
     await waitFor(() => expect(titles()).toEqual(["beta", "Alpha", "gamma"]));
@@ -180,7 +190,7 @@ describe("All Sessions page", () => {
   });
 
   it("drops a deleted session older than the live window without another read", async () => {
-    mocks.listSessions.mockResolvedValue([session("old", 1)]);
+    mocks.listSessions.mockResolvedValue(onePage([session("old", 1)]));
     const user = userEvent.setup();
     render(<Harness live={[session("live", 5)]} />);
     await waitFor(() => expect(titles()).toEqual(["Goal live", "Goal old"]));
@@ -191,7 +201,7 @@ describe("All Sessions page", () => {
 
   it("filters as you type, not while an input method composes, and keeps the text over a page visit", async () => {
     const live = [session("a", 3, { goal: "Fix parser" }), session("b", 2, { goal: "Write docs" })];
-    mocks.listSessions.mockResolvedValue(live);
+    mocks.listSessions.mockResolvedValue(onePage(live));
     const user = userEvent.setup();
     render(<Harness live={live} />);
     await waitFor(() => expect(titles()).toHaveLength(2));
@@ -225,7 +235,7 @@ describe("All Sessions page", () => {
 
   it("walks rows with the arrow keys and focuses the search for ⌘F", async () => {
     const live = [session("a", 3), session("b", 2), session("c", 1)];
-    mocks.listSessions.mockResolvedValue(live);
+    mocks.listSessions.mockResolvedValue(onePage(live));
     const user = userEvent.setup();
     render(<Harness live={live} />);
     await waitFor(() => expect(titles()).toHaveLength(3));
@@ -245,7 +255,7 @@ describe("All Sessions page", () => {
 
   it("drops a session the live window deleted without another read", async () => {
     const live = [session("a", 3), session("b", 2)];
-    mocks.listSessions.mockResolvedValue(live);
+    mocks.listSessions.mockResolvedValue(onePage(live));
     const { rerender } = render(<Harness live={live} />);
     await waitFor(() => expect(titles()).toHaveLength(2));
     rerender(<Harness live={[live[1]]} />);
@@ -254,7 +264,7 @@ describe("All Sessions page", () => {
   });
 
   it("on a failed read, says so, keeps the live sessions and retries", async () => {
-    mocks.listSessions.mockRejectedValueOnce(new Error("db locked")).mockResolvedValue([session("old", 1)]);
+    mocks.listSessions.mockRejectedValueOnce(new Error("db locked")).mockResolvedValue(onePage([session("old", 1)]));
     const user = userEvent.setup();
     render(<Harness live={[session("live", 5)]} />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(labels.sessionsLoadError));
@@ -267,7 +277,7 @@ describe("All Sessions page", () => {
 
   it("on a failed re-read, says the rows are the last read's rather than only the recent sessions", async () => {
     // REVIEW_LEDGER M2A1-IR-O05: the earlier complete read is kept, so "recent sessions only" was untrue.
-    mocks.listSessions.mockResolvedValueOnce([session("old", 1)]).mockRejectedValueOnce(new Error("db locked"));
+    mocks.listSessions.mockResolvedValueOnce(onePage([session("old", 1)])).mockRejectedValueOnce(new Error("db locked"));
     const user = userEvent.setup();
     render(<Harness live={[session("live", 5)]} />);
     await waitFor(() => expect(titles()).toEqual(["Goal live", "Goal old"]));
@@ -291,7 +301,7 @@ describe("All Sessions page", () => {
   });
 
   it("offers a new session in a project with none", async () => {
-    mocks.listSessions.mockResolvedValue([]);
+    mocks.listSessions.mockResolvedValue(onePage([]));
     const onNewTask = vi.fn();
     const user = userEvent.setup();
     render(<Harness live={[]} onNewTask={onNewTask} />);
@@ -330,7 +340,7 @@ function BatchHarness({ initial, activeRunIds = new Set(), calls, refuse = {} }:
       else {
         done.push(id);
         setLive((current) => current.map((item) => item.id === id
-          ? { ...item, metadata: { ui: { ...(item.metadata as { ui?: object } | undefined)?.ui, ...patch } } }
+          ? { ...item, ...patch }
           : item));
       }
       onProgress?.(done.length + failed.length);
@@ -368,7 +378,7 @@ describe("All Sessions multi-select", () => {
     const initial = [
       session("a", 5), session("run", 4, { status: "running" }), session("b", 3), session("c", 2), session("d", 1),
     ];
-    mocks.listSessions.mockResolvedValue(initial);
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const calls: Update[] = [];
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} activeRunIds={new Set(["run"])} calls={calls} />);
@@ -398,7 +408,7 @@ describe("All Sessions multi-select", () => {
     // DESIGN §3.8 clears the selection after Archive "these rows have left this folder"; a batch Core
     // changed nothing in (the one row runs in this process, so it is skipped) leaves the row where it is.
     const initial = [session("run", 2, { status: "running" }), session("a", 1)];
-    mocks.listSessions.mockResolvedValue(initial);
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const calls: Update[] = [];
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} activeRunIds={new Set(["run"])} calls={calls} />);
@@ -417,7 +427,7 @@ describe("All Sessions multi-select", () => {
 
   it("names what Core refused, with its reason", async () => {
     const initial = [session("a", 2), session("b", 1)];
-    mocks.listSessions.mockResolvedValue(initial);
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const calls: Update[] = [];
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} calls={calls} refuse={{ b: "session is running in another process" }} />);
@@ -433,7 +443,7 @@ describe("All Sessions multi-select", () => {
 
   it("⇧-click adds a range, ⌘-click flips a row without opening it, ⇧↓ extends from the focused row", async () => {
     const initial = ["a", "b", "c", "d", "e"].map((id, index) => session(id, 10 - index));
-    mocks.listSessions.mockResolvedValue(initial);
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} calls={[]} />);
     await waitFor(() => expect(titles()).toHaveLength(5));
@@ -459,8 +469,8 @@ describe("All Sessions multi-select", () => {
   });
 
   it("Pin keeps the selection and turns into Unpin; Esc clears it and the focus stays in the list", async () => {
-    const initial = [session("a", 2), session("b", 1, { metadata: { ui: { pinned: true } } })];
-    mocks.listSessions.mockResolvedValue(initial);
+    const initial = [session("a", 2), session("b", 1, { pinned: true })];
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const calls: Update[] = [];
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} calls={calls} />);
@@ -483,7 +493,7 @@ describe("All Sessions multi-select", () => {
 
   it("a new folder starts with nothing selected; ⌘A in the search field is the field's", async () => {
     const initial = [session("a", 2), session("b", 1, { status: "failed" })];
-    mocks.listSessions.mockResolvedValue(initial);
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} calls={[]} />);
     await waitFor(() => expect(titles()).toHaveLength(2));
@@ -503,7 +513,7 @@ describe("All Sessions multi-select", () => {
     // otherwise the nearest focusable ancestor, or the body. The list and the bar are that ancestor
     // (DESIGN §3.8; packaged probe m2-a1b); jsdom's click focuses the control, so the test places the focus.
     const initial = [session("a", 3), session("b", 2), session("c", 1)];
-    mocks.listSessions.mockResolvedValue(initial);
+    mocks.listSessions.mockResolvedValue(onePage(initial));
     const user = userEvent.setup();
     render(<BatchHarness initial={initial} calls={[]} />);
     await waitFor(() => expect(titles()).toHaveLength(3));

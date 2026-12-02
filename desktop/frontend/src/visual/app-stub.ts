@@ -1,6 +1,6 @@
 import type { ContextGraphView } from "../lib/context-evidence-types";
 import type { AppAPI } from "../lib/bridge";
-import type { ExecutionNotebook, GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
+import type { ExecutionNotebook, GitStatus, Message, RuntimeEventQuery, Session, SessionRuntime, StartOutcome, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
   health,
@@ -54,8 +54,8 @@ const failed: Session = {
   status: "failed",
   modelRef: "deepseek/deepseek-chat",
   goal: "Upgrade the SQLite driver and rerun the migration tests",
-  error: { message: "provider deepseek: 429 Too Many Requests (rate limit reached for deepseek-chat)" },
-  metadata: { ui: { title: "Upgrade SQLite driver" } },
+  cause: { kind: "provider:capacity" },
+  title: "Upgrade SQLite driver",
 };
 
 const gate: Session = {
@@ -65,7 +65,7 @@ const gate: Session = {
   status: "waiting_gate",
   modelRef: "openai/gpt-5.6",
   goal: "Add a schema migration for session tags",
-  metadata: { ui: { title: "Session tags migration" } },
+  title: "Session tags migration",
 };
 
 const recent: Session = {
@@ -76,10 +76,10 @@ const recent: Session = {
   modelRef: "openai/gpt-5.6",
   goal: "Improve review diff rendering",
   final: "Diff rows now keep their gutter width while scrolling horizontally.",
-  metadata: { ui: { title: "Improve review diff rendering", pinned: true } },
+  title: "Improve review diff rendering", pinned: true,
 };
 
-const tasks: Session = { ...taskSession, metadata: { ui: { delegation: "propose", title: "Provider settings in tasks" } } };
+const tasks: Session = { ...taskSession, delegation: "propose", title: "Provider settings in tasks" };
 
 // A thread imported from OMP before (ADR-0011): its transcript ends with the notice rows the
 // import writes, so the harness shows what an imported history looks like in the native view.
@@ -89,7 +89,7 @@ const importedOMP: Session = {
   updatedAt: at(45),
   status: "completed",
   goal: "Migration notes",
-  metadata: { ui: { title: "Migration notes" }, import: { source: "omp", sessionId: "01a2b3c4-0000-7000-8000-000000000003" } },
+  title: "Migration notes",
 };
 
 let sessions: Session[] = [session, tasks, gate, failed, recent, importedOMP];
@@ -244,8 +244,12 @@ function setStaged(path: string, staged: boolean) {
   });
 }
 
+/** Checkouts of worktree threads made in this harness, as GetSessionRuntime reports them. */
+const createdRuntimes: Record<string, SessionRuntime> = {};
+
 function runtimeOf(sessionId: string): SessionRuntime {
   if (sessionId === session.id) return runtime;
+  if (createdRuntimes[sessionId]) return createdRuntimes[sessionId];
   const child = visualTaskTree().find((node) => node.sessionId === sessionId);
   return child?.runtime ?? localRuntime;
 }
@@ -270,14 +274,19 @@ function handoff(sessionId: string): WorktreeHandoffPlan {
 
 function state(open: boolean): WorkspaceState {
   if (!open) return { workspace: "", sessions: [], activeRuns: [] };
-  const activeRuns = sessions.some((item) => item.id === session.id) ? [{ sessionId: session.id, startedAt: at(2) }] : [];
-  return { workspace, health, sessions, activeRuns };
+  const activeRuns = sessions.some((item) => item.id === session.id) ? [{ sessionId: session.id, runId: "run-demo", sessionEpoch: "1" }] : [];
+  return { workspace, sessions, activeRuns };
 }
 
 function find(sessionId: string): Session {
   const found = sessions.find((item) => item.id === sessionId);
   if (!found) throw "session not found";
   return found;
+}
+
+/** A Start the Host admitted and settled, with the row read after it. */
+function started(row: Session): StartOutcome {
+  return { sessionId: row.id, runId: `run-${row.id}`, phase: "admitted", session: row };
 }
 
 function replace(next: Session): Session {
@@ -387,13 +396,14 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       return state(open);
     },
     GetState: async () => state(open),
-    ListSessions: async (limit, offset) => sessions.slice(offset, offset + limit),
-    GetSession: async (id) => find(id),
-    UpdateSessionUI: async (id, patch) => {
-      const current = find(id);
-      const ui = { ...((current.metadata as { ui?: object } | undefined)?.ui ?? {}), ...patch };
-      return replace({ ...current, metadata: { ...(current.metadata as object), ui } });
+    GetHealth: async () => health,
+    ListSessions: async (limit, pageToken) => {
+      const offset = Number(pageToken || 0);
+      const page = sessions.slice(offset, offset + limit);
+      return { sessions: page, nextPageToken: offset + limit < sessions.length ? String(offset + limit) : undefined };
     },
+    GetSession: async (id) => find(id),
+    UpdateSessionUI: async (id, patch) => ({ sessionId: id, written: true, session: replace({ ...find(id), ...patch }) }),
     CreateSession: async (goal) => createSession(goal, "local"),
     CreateSessionWithContext: async (goal) => createSession(goal, "local"),
     CreateSessionWithRuntime: async (goal, _paths, kind) => createSession(goal, kind),
@@ -430,11 +440,11 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     RecentMessages: async (id, limit) => (transcripts[id] ?? []).slice(-limit),
     TrustWorkspace: async () => visualAppStub().GetConfigState(),
     SaveConcurrency: async (_digest, limits) => visualSaveConcurrency(limits),
-    StartAgent: async (id, cfg) => replace(pinModel({ ...find(id) }, cfg, "running")),
+    StartAgent: async (id, cfg) => started(replace(pinModel({ ...find(id) }, cfg, "running"))),
     ContinueAgent: async (id, content, cfg) => {
       const rows = transcripts[id] ?? [];
       transcripts[id] = [...rows, { sessionId: id, seq: (rows.at(-1)?.seq ?? -1) + 1, role: "user", json: { content } }];
-      return replace(pinModel({ ...find(id) }, cfg, "running"));
+      return started(replace(pinModel({ ...find(id) }, cfg, "running")));
     },
     GetWorkflowSummary: async (id) => (id === gate.id ? gateSummary : null),
     ApproveWorkflowGate: async () => ({ ...gateSummary, status: "running", pendingGates: [] }),
@@ -520,7 +530,7 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
         updatedAt: now,
         status: "completed",
         goal: preview.goal,
-        metadata: { ui: { title: preview.goal }, import: { source, sessionId: found.id } },
+        title: preview.goal,
       };
       sessions = [imported, ...sessions];
       transcripts[preview.sessionId] = [
@@ -591,10 +601,11 @@ function createSession(goal: string, kind: string): Session {
     status: "created",
     modelRef: "openai/gpt-5.6",
     goal,
-    metadata: kind === "worktree"
-      ? { runtime: { kind: "worktree", path: `/Users/demo/Projects/.lumencortex-worktrees/${id}`, branch: `lumencortex/${id}`, base: "main", head: "0f6c33a" } }
-      : {},
+    runtime: kind === "worktree" ? { kind: "worktree", branch: `lumencortex/${id}` } : { kind: "local" },
   };
+  if (kind === "worktree") {
+    createdRuntimes[id] = { kind: "worktree", path: `/Users/demo/Projects/.lumencortex-worktrees/${id}`, branch: `lumencortex/${id}`, base: "main", head: "0f6c33a" };
+  }
   sessions = [created, ...sessions];
   transcripts[id] = [{ sessionId: id, seq: 0, role: "user", json: { content: goal } }];
   return created;

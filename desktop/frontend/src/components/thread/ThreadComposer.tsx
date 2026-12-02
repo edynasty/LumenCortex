@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode, Ref } from "react";
-import type { AgentEffort, AgentPolicy, SessionRuntime } from "../../types";
+import type { AgentEffort, AgentPolicy, SessionRuntimeView } from "../../types";
 import type { PickerOption } from "../composer/ComposerPickers";
 import { Composer, type ComposerAgent, type ComposerCopy } from "../composer/Composer";
 import type { QuoteChips } from "../composer/SelectionQuotes";
@@ -7,7 +7,7 @@ import { EnvironmentStrip } from "../composer/EnvironmentStrip";
 import type { SettingsPane } from "../settings/SettingsView";
 
 type Props = {
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   copy: ComposerCopy;
   /** The open project, shown as a read-only label in the environment strip. */
   projectName: string;

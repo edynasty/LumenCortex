@@ -1,4 +1,15 @@
 import { coreErrorKey } from "../lib/core-errors";
+import { startRefusalReason } from "../lib/start-refusal";
+
+// The recovery a Start refusal offers, by Core's typed reason. A reason without one offers none.
+const startRecovery: Record<string, ErrorRecoveryKind> = {
+  unknown_model: "provider",
+  model_without_tool_calling: "provider",
+  invalid_configuration: "provider",
+  credential_missing: "provider",
+  retired_configuration: "migrate",
+  tool_policy_source_changed: "permissions",
+};
 
 export type ErrorRecoveryKind = "provider" | "permissions" | "workspace" | "migrate";
 
@@ -37,6 +48,8 @@ const workspacePatterns = [
 export function errorRecoveryKind(error: string): ErrorRecoveryKind | null {
   const value = error.trim().toLowerCase();
   if (!value) return null;
+  const reason = startRefusalReason(error);
+  if (reason) return startRecovery[reason] ?? null;
   const core = coreErrorKey(error);
   // Opening again retries the migration once the other process released the database.
   if (core === "databaseInUse") return "workspace";

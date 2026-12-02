@@ -8,8 +8,8 @@ import { tabViews } from "./tab-views";
 
 const labels = copy.en;
 
-function session(id: string, goal = `goal ${id}`, metadata?: Record<string, unknown>): Session {
-  return { id, createdAt: "2026-09-22T03:00:00Z", updatedAt: "2026-09-22T03:00:00Z", status: "completed", goal, metadata } as Session;
+function session(id: string, goal = `goal ${id}`, row?: Partial<Session>): Session {
+  return { id, createdAt: "2026-09-22T03:00:00Z", updatedAt: "2026-09-22T03:00:00Z", status: "completed", goal, runtime: { kind: "local" }, ...row };
 }
 
 function tab(id: string, kind: string, key: string, pinned = false): Tab {
@@ -52,7 +52,7 @@ describe("tabViews", () => {
   });
 
   it("falls back to the session list for a subagent thread, running only when it is the selected one", () => {
-    const child = session("c1", "child goal", { ui: { title: "Child run" } });
+    const child = session("c1", "child goal", { title: "Child run" });
     const views = tabViews({
       tabs: [tab("t2", "session", "c1"), tab("t3", "session", "c1x")],
       groups: [],

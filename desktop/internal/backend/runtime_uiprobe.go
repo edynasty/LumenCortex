@@ -17,5 +17,8 @@ func (r *Runtime) ProbeStartWithWorkflow(ctx context.Context, sessionID string, 
 	}
 	opts := agentOptionsFor(AgentConfig{MaxSteps: 4}, nil, "")
 	opts.Workflow = workflow
-	return supervisor.Start(ctx, sessionID, opts)
+	if _, err := supervisor.Start(ctx, sessionID, opts); err != nil {
+		return Session{}, err
+	}
+	return r.GetSession(ctx, sessionID)
 }

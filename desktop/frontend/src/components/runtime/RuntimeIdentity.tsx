@@ -1,14 +1,16 @@
-import { GitBranch, HardDrive } from "lucide-react";
-import type { SessionRuntime } from "../../types";
+import { CircleHelp, GitBranch, HardDrive } from "lucide-react";
+import type { SessionRuntimeView } from "../../types";
 
 type Props = {
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   localLabel: string;
   worktreeLabel: string;
+  /** A runtime Core's row does not record (a worktree without a checkout, or a malformed record): not local. */
+  unknownLabel: string;
   compact?: boolean;
 };
 
-export function RuntimeIdentity({ runtime, localLabel, worktreeLabel, compact = false }: Props) {
+export function RuntimeIdentity({ runtime, localLabel, worktreeLabel, unknownLabel, compact = false }: Props) {
   if (runtime.kind === "worktree") {
     return (
       <span className={`runtime-identity worktree ${compact ? "compact" : ""}`} title={runtime.path}>
@@ -17,6 +19,14 @@ export function RuntimeIdentity({ runtime, localLabel, worktreeLabel, compact = 
         {runtime.branch && <code>{runtime.branch}</code>}
         {!compact && runtime.base && <small>base {runtime.base}</small>}
         {!compact && runtime.path && <small className="runtime-path">{runtime.path}</small>}
+      </span>
+    );
+  }
+  if (runtime.kind === "unknown") {
+    return (
+      <span className={`runtime-identity unknown ${compact ? "compact" : ""}`}>
+        <CircleHelp size={compact ? 11 : 12} strokeWidth={1.7} aria-hidden />
+        <span>{unknownLabel}</span>
       </span>
     );
   }

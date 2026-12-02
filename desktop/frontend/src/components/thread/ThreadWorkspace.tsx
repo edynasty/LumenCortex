@@ -1,7 +1,7 @@
 import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
 import { useEffect, useRef } from "react";
 import type { FormEvent, ReactNode, Ref } from "react";
-import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntime, SubagentNode, WorkflowSummary } from "../../types";
+import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntimeView, SubagentNode, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
 import type { QuoteChips } from "../composer/SelectionQuotes";
@@ -24,7 +24,7 @@ import { groupEntries } from "./thread-entries";
 
 type Props = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   messages: Message[];
   hasOlderMessages: boolean;
   historicalMessages: boolean;
@@ -84,7 +84,7 @@ type Props = {
     roleTool: string; roleSystem: string;
     approvalTitle: string; gateApprove: string; gateApproveContinue: string;
     loadEarlier: string; backToLatest: string; historyWindow: string;
-    localRuntime: string; worktreeRuntime: string;
+    localRuntime: string; worktreeRuntime: string; runtimeUnknown: string;
     plan: string;
     planRunning: string; planWaiting: string; planSubagents: string; planSubagentsOpen: string; planSubagentUnnamed: string;
     copy: string; copied: string;

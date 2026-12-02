@@ -130,6 +130,34 @@ describe("useAgentActions", () => {
     expect(spies.setBusy).toHaveBeenLastCalledWith(false);
   });
 
+  it("after a Start whose effect is unknown reads Core's state again and never sends the Start again", async () => {
+    mocks.continueAgent.mockRejectedValue(new Error("start outcome unknown: the run may have started; Core's state is read again"));
+    const { result, spies } = renderActions();
+
+    await act(async () => {
+      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+    });
+
+    expect(mocks.continueAgent).toHaveBeenCalledTimes(1);
+    expect(spies.setError).toHaveBeenLastCalledWith(expect.stringContaining("start outcome unknown"));
+    expect(mocks.state).toHaveBeenCalledTimes(1);
+    expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
+  });
+
+  it("after a refused Start reports Core's reason and reads nothing again", async () => {
+    mocks.continueAgent.mockRejectedValue(new Error("start refused: unknown_model"));
+    const { result, spies } = renderActions();
+
+    await act(async () => {
+      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+    });
+
+    expect(mocks.continueAgent).toHaveBeenCalledTimes(1);
+    expect(spies.setError).toHaveBeenLastCalledWith("Error: start refused: unknown_model");
+    expect(mocks.state).not.toHaveBeenCalled();
+    expect(spies.refreshCurrent).not.toHaveBeenCalled();
+  });
+
   it("creates a new runtime session, resets composer state, then starts the agent", async () => {
     const created = { ...baseSession, id: "session-new", goal: "new task" };
     const started = { ...created, status: "running" };
@@ -171,7 +199,7 @@ describe("useAgentActions", () => {
     const created = { ...baseSession, id: "session-new" };
     mocks.createSessionWithRuntime.mockResolvedValue(created);
     mocks.startAgent.mockResolvedValue(created);
-    mocks.updateSessionUI.mockResolvedValue({ ...created, metadata: { ui: { title: "explain" } } });
+    mocks.updateSessionUI.mockResolvedValue({ sessionId: created.id, written: true, session: { ...created, title: "explain" } });
     const quote = {
       id: "q", workspace: "/repo", checkoutKey: "", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
     };

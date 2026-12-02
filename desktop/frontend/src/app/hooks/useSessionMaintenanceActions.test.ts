@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import type { Session } from "../../types";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pausePlan, setPauseNext, setPausePoints } from "../../lib/agent-pause-points";
@@ -14,12 +15,18 @@ vi.mock("../../lib/bridge", () => ({
   bridge: mocks,
 }));
 
-const session = {
+/** Core accepted the presentation write and the row read after it is `row`. */
+function accepted(row: Session) {
+  return { sessionId: row.id, written: true, session: row };
+}
+
+const session: Session = {
   id: "session-1",
   createdAt: "2026-09-22T03:00:00Z",
   updatedAt: "2026-09-22T03:00:00Z",
   status: "completed",
   goal: "task",
+  runtime: { kind: "local" },
 };
 
 function setup(overrides: Partial<Parameters<typeof useSessionMaintenanceActions>[0]> = {}) {
@@ -144,7 +151,7 @@ describe("useSessionMaintenanceActions", () => {
   });
 
   it("archives the selected thread and resets thread runtime state", async () => {
-    mocks.updateSessionUI.mockResolvedValue({ ...session, archived: true });
+    mocks.updateSessionUI.mockResolvedValue(accepted({ ...session, archived: true }));
     const { result, spies } = setup();
 
     await act(async () => {
@@ -156,7 +163,7 @@ describe("useSessionMaintenanceActions", () => {
   });
 
   it("closes the tab of an archived thread that is not selected, without resetting the runtime", async () => {
-    mocks.updateSessionUI.mockResolvedValue({ ...session, id: "session-2", archived: true });
+    mocks.updateSessionUI.mockResolvedValue(accepted({ ...session, id: "session-2", archived: true }));
     const { result, spies } = setup();
 
     await act(async () => {
@@ -172,7 +179,7 @@ describe("useSessionMaintenanceActions", () => {
     // the project left behind. Its Core answers belong there too: the app's state now holds the new
     // project, and a session of the old one written into it would be listed and acted on as that one's.
     const { result, spies } = setup();
-    mocks.updateSessionUI.mockImplementation(async (id: string) => ({ ...session, id, archived: true }));
+    mocks.updateSessionUI.mockImplementation(async (id: string) => accepted({ ...session, id, archived: true }));
     const written = () => {
       const update = spies.setWorkspaceState.mock.calls.at(-1)![0] as (state: { workspace: string; sessions: unknown[] }) => unknown;
       return update({ workspace: "/elsewhere", sessions: [] });
@@ -199,14 +206,14 @@ describe("useSessionMaintenanceActions", () => {
     };
 
     const older = { ...session, id: "session-9", updatedAt: "2026-09-22T04:00:00Z" };
-    mocks.updateSessionUI.mockResolvedValue(older);
+    mocks.updateSessionUI.mockResolvedValue(accepted(older));
     await act(async () => {
       await result.current.updateSessionUI("session-9", { pinned: true });
     });
     expect(apply()).toEqual([older, session]);
 
     const renamed = { ...session, updatedAt: "2026-09-22T05:00:00Z" };
-    mocks.updateSessionUI.mockResolvedValue(renamed);
+    mocks.updateSessionUI.mockResolvedValue(accepted(renamed));
     await act(async () => {
       await result.current.updateSessionUI("session-1", { title: "renamed" });
     });

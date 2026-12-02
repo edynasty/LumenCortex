@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { presentError } from "./error-presentation";
+import { presentError, startRefusalLabelKey } from "./error-presentation";
 import { copy } from "./i18n/app-copy";
 import { errorRecoveryKind } from "../app/error-recovery";
+import refusals from "./start-refusals.json";
 
 const cases: Array<[string, string, keyof typeof copy.en]> = [
   ["Error: database is open in another process; close it to change the schema: /repo/.lumencortex", "databaseInUse", "errDatabaseInUse"],
@@ -27,6 +28,29 @@ describe("Core error presentation", () => {
     for (const [raw, , key] of cases) {
       expect(presentError(copy[locale], raw), raw).toBe(copy[locale][key]);
     }
+  });
+
+  it.each(["zh-CN", "en"] as const)("explains every Start refusal reason Core types in %s", (locale) => {
+    const labels = copy[locale];
+    expect(Object.keys(startRefusalLabelKey).sort()).toEqual([...refusals.reasons].sort());
+    for (const reason of refusals.reasons) {
+      const text = presentError(labels, `Error: start refused: ${reason}`);
+      expect(text, reason).toBe(labels[startRefusalLabelKey[reason]]);
+      expect(text, reason).toBeTruthy();
+    }
+    expect(presentError(labels, `Error: ${refusals.outcomeUnknown}`)).toBe(labels.errStartOutcomeUnknown);
+  });
+
+  it("keeps the text of a Start refusal reason this build does not know", () => {
+    expect(presentError(copy.en, "Error: start refused: quota_exhausted")).toBe("Error: start refused: quota_exhausted");
+    expect(errorRecoveryKind("Error: start refused: quota_exhausted")).toBeNull();
+  });
+
+  it("offers the recovery of a Start refusal by its reason, not by words in it", () => {
+    expect(errorRecoveryKind("Error: start refused: credential_missing")).toBe("provider");
+    expect(errorRecoveryKind("Error: start refused: retired_configuration")).toBe("migrate");
+    expect(errorRecoveryKind("Error: start refused: tool_policy_source_changed")).toBe("permissions");
+    expect(errorRecoveryKind("Error: start refused: unknown_agent")).toBeNull();
   });
 
   it("keeps Core's detail for an invalid configuration, because it names the entry to fix", () => {

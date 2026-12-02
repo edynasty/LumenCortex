@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   gitStatus: vi.fn(),
   gitDiff: vi.fn(),
   inspectSessionWorktree: vi.fn(),
+  sessionRuntime: vi.fn(),
   sessionGitStatus: vi.fn(),
   sessionGitDiff: vi.fn(),
   worktreeConflicts: vi.fn(),
@@ -26,10 +27,11 @@ const worktreeSession: Session = {
   updatedAt: "2026-09-22T01:20:00.000Z",
   status: "completed",
   goal: "Provider settings refactor",
-  metadata: {
-    runtime: { kind: "worktree", path: "/demo/.lumencortex-worktrees/s-wt", branch: "lumencortex/s-wt", base: "main", head: "98ab42f" },
-  },
+  runtime: { kind: "worktree", branch: "lumencortex/s-wt" },
 };
+
+/** Core's GetSessionRuntime answer for s-wt: the checkout path and base its row does not carry. */
+const worktreeRuntime = { kind: "worktree" as const, path: "/demo/.lumencortex-worktrees/s-wt", branch: "lumencortex/s-wt", base: "main", head: "98ab42f" };
 
 const localSession: Session = {
   id: "s-local",
@@ -37,7 +39,6 @@ const localSession: Session = {
   updatedAt: "2026-09-22T01:40:00.000Z",
   status: "completed",
   goal: "Local chat",
-  metadata: {},
 };
 
 const sessions = [worktreeSession, localSession];
@@ -82,6 +83,7 @@ beforeEach(() => {
   mocks.gitStatus.mockResolvedValue({ files: mainFiles });
   mocks.gitDiff.mockResolvedValue({ path: "docs/architecture.md", content: "@@ -1 +1 @@\n-old\n+new", bytes: 30, truncated: false, staged: false });
   mocks.inspectSessionWorktree.mockResolvedValue(inspection);
+  mocks.sessionRuntime.mockResolvedValue(worktreeRuntime);
   mocks.sessionGitStatus.mockResolvedValue({ files: mainFiles });
   mocks.sessionGitDiff.mockResolvedValue({ path: "docs/architecture.md", content: "@@ -1 +1 @@\n-old\n+new", bytes: 30, truncated: false, staged: false });
   mocks.worktreeConflicts.mockResolvedValue([]);

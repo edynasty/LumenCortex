@@ -20,7 +20,7 @@ function row(id: string, phase: SessionPhase = "completed", ui: { pinned?: boole
     updatedAt: "2026-11-01T00:00:00Z",
     status: phase === "running" ? "running" : "completed",
     goal: `goal ${id}`,
-    metadata: { ui },
+    ...ui,
   };
   return {
     id, session, title: id, phase, status: "", hint: "", situation: "", parent: "", children: "", agent: "", model: "",

@@ -37,6 +37,16 @@ var hostIntentAuthority = host.IntentAuthority{Policy: hostapi.PolicyFull, Deleg
 type hostAdapter struct {
 	embedded *host.Embedded
 	client   *hostclient.Client
+	// startIntentHook, when set by a test, replaces the execution.startIntent call (to lose an answer).
+	startIntentHook func(context.Context, hostapi.StartIntentRequest) (hostapi.CommandReceipt, error)
+}
+
+// startIntent sends execution.startIntent once.
+func (h *hostAdapter) startIntent(ctx context.Context, req hostapi.StartIntentRequest) (hostapi.CommandReceipt, error) {
+	if h.startIntentHook != nil {
+		return h.startIntentHook(ctx, req)
+	}
+	return h.client.StartIntent(ctx, req)
 }
 
 // openHostAdapter serves the Host API over engine and supervisor in process. Grants are nil: Desktop
@@ -86,20 +96,13 @@ func (r *Runtime) hostLocked() (*hostAdapter, error) {
 	return r.host, nil
 }
 
-// sessionFromHost maps the Host's view of a session the Host just created onto the bridge's Session.
-// A created session has no metadata, usage or error yet, so the view carries everything it holds;
-// sessions read later still come from the Engine until the Host projects them fully (BLOCKED in the
-// allowlist).
+// sessionFromHost maps a session view (the create answer) onto the page's row when the row itself
+// could not be read: what the view holds is kept, and the runtime, usage and cause stay unknown.
 func sessionFromHost(v hostapi.SessionView) Session {
 	return Session{
-		ID:        v.SessionID,
-		CreatedAt: v.CreatedAt,
-		UpdatedAt: v.UpdatedAt,
-		Status:    string(v.Status),
-		ModelRef:  v.ModelRef,
-		Agent:     v.AgentID,
-		Goal:      v.Goal,
-		Final:     v.Final,
+		ID: v.SessionID, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Status: string(v.Status), Kind: v.Kind,
+		ModelRef: v.ModelRef, Agent: v.AgentID, Goal: v.Goal, Final: v.Final,
+		Title: v.Title, Pinned: v.Pinned, Archived: v.Archived,
 	}
 }
 

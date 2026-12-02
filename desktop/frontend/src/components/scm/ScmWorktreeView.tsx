@@ -5,7 +5,7 @@
  * worktrees are read-only. The handoff strip keeps the review's confirmation semantics.
  */
 import { useMemo, useState } from "react";
-import type { Session, SessionRuntime, WorktreeInspection } from "../../types";
+import type { Session, SessionRuntimeView, WorktreeInspection } from "../../types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { presentError } from "../../lib/error-presentation";
 import { sessionUI } from "../../lib/session-ui";
@@ -24,7 +24,7 @@ import "./scm.css";
 
 type Props = {
   session: Session;
-  runtime: SessionRuntime;
+  runtime: SessionRuntimeView;
   inspection: WorktreeInspection | null;
   labels: AppCopy;
   onOpenThread: (sessionId: string) => void;
@@ -89,7 +89,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
       <header className="scm-head is-bar">
         <span className="scm-head-icon"><Icon name="worktree" size={18} /></span>
         <div className="scm-head-text">
-          <h2 className="mono" title={runtime.branch}>{runtime.branch || runtime.path}</h2>
+          <h2 className="mono" title={runtime.branch}>{runtime.branch || runtime.path || labels.worktreeRuntime}</h2>
           <span className="scm-head-sub">
             <Icon name={glyph.icon} size={11} className={`status-glyph ${glyph.tone}`} />
             <span className="scm-head-thread">{title}</span>
@@ -130,7 +130,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
       <dl className="scm-facts is-inline">
         <div><dt>{labels.scmBase}</dt><dd className="mono">{runtime.base || labels.scmHead}</dd></div>
         <div><dt>{labels.scmOwner}</dt><dd>{role ? labels[roleLabel[role]] as string : ""}</dd></div>
-        <div className="is-wide"><dt>{labels.scmPath}</dt><dd className="mono" title={runtime.path}>{runtime.path}</dd></div>
+        <div className="is-wide"><dt>{labels.scmPath}</dt><dd className="mono" title={runtime.path}>{runtime.path ?? labels.runtimeUnknown}</dd></div>
       </dl>
 
       {running && <p className="scm-note"><Icon name="idle" size={14} />{labels.scmRunningNote}</p>}
@@ -166,7 +166,7 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
       <div className="scm-tabs">
         <SegmentedControl<"changes" | "commits">
           size="sm"
-          ariaLabel={runtime.branch || runtime.path}
+          ariaLabel={runtime.branch || runtime.path || labels.worktreeRuntime}
           value={tab}
           onChange={setTab}
           options={[

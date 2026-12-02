@@ -64,7 +64,7 @@ func bindingClassification() map[string]bindingClass {
 	all := map[string]bindingClass{}
 	for _, group := range []map[string]bindingClass{
 		classes("workspace", targetHost,
-			"OpenWorkspace", "GetState", "ListDir", "SessionListDir", "ReadWorkspaceFile", "SessionReadWorkspaceFile",
+			"OpenWorkspace", "GetState", "GetHealth", "ListDir", "SessionListDir", "ReadWorkspaceFile", "SessionReadWorkspaceFile",
 			"SearchText", "FindFiles", "SessionSearchText", "SessionFindFiles",
 			"GitStatus", "SessionGitStatus", "GitDiff", "SessionGitDiff", "GitStage", "SessionGitStage",
 			"GitUnstage", "SessionGitUnstage", "GitRevert", "SessionGitRevert", "GitCommit", "SessionGitCommit",

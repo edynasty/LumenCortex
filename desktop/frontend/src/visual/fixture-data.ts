@@ -240,7 +240,8 @@ export const session: Session = {
   model: "gpt-5.6",
   goal: "Refactor provider settings and add tests without changing public behavior",
   modelRef: "openai/gpt-5.6",
-  metadata: { runtime, ui: { title: "Provider settings refactor" } },
+  runtime: { kind: "worktree", branch: runtime.branch },
+  title: "Provider settings refactor",
 };
 
 export const messages: Message[] = [
