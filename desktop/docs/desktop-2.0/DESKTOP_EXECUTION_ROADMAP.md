@@ -74,11 +74,12 @@
 
 ### 3.3 未关闭的 Finding（来自 `REVIEW_LEDGER.md` 与 `DT_FINDING_DISPOSITION.md`）
 
-- **DT 审核设计 Finding（16 项，`DT-DR-01`–`06` + `DT-NEON-F01`–`10`）**：本轮全部完成设计修订（状态为 `DESIGN_RESOLVED` + 对应 `IMPLEMENTATION_PENDING` / `BLOCKED_BY_CORE` / `DEFERRED`，**均未宣称代码已修复**），详见 [DT_FINDING_DISPOSITION.md](DT_FINDING_DISPOSITION.md)。
+- **DT 审核设计 Finding（16 项，`DT-DR-01`–`06` + `DT-NEON-F01`–`10`）**：2026-12-01 完成设计修订；首批实施（`aa32b2a`–`063c445`）后，10 项含 `IMPLEMENTED`、其中 9 项经工作包级独立审核（`DtImplReview`），2026-12-02 已按提交与审核记录在 [DT_FINDING_DISPOSITION.md](DT_FINDING_DISPOSITION.md) 改正；`DT-NEON-F01`、`F10` 仍 `IMPLEMENTATION_PENDING`（随 `DT-04`）。
+- **Carbon 产品 Finding（DT-07 Batch 1）**：`CP-F01`–`F04`、`F06`、`F07`、`F10`、`F11` 已实施并经实现者自验，待独立审核；`CP-F05` 为 `BLOCKED_BY_CORE`（`CORE-REQ-19`）。见 [DT07_BATCH1_IMPLEMENTATION_RECORD.md](DT07_BATCH1_IMPLEMENTATION_RECORD.md)。
 - **历史 OPEN**：`M2-L04`、`M2-L12`（`m1-s4` 打包探针间歇失败，疑似输入法浮窗）→ DT-07 按 3 次上限复现定性；`M2-L18`（Core）；`M2-L19`（验收矩阵计数未更新）→ DT-07 文档项；`M4-L17` 待独立审核 → DT-07 首批。
 - **历史 DEFERRED（P3）**：`S2R-IR-O01`、`S4-IR-O02`（Owner）、`S5-IR-O09`、`M2A1-IR-O04/O08`、`M2A3-IR-O02/O04`、`M2A4-IR-O01/O03/O04`、`M2A5-IR-O03/O04`、`M2A6-IR-O04/O07`、`R3-IR-O2–O9`。
 - **历史 Core 依赖**：`M2A5-IR-O02`、`HB08-IR-O01/O02`、`HB-02`、`HB-04`。
-- **DT01-F01（P3）**：已随 `DT-DR-04` 完成设计修订（`DESIGN_RESOLVED / IMPLEMENTATION_PENDING`），随 `DT-01b` 实施并红绿关闭。
+- **DT01-F01（P3）**：已随 `DT-01b`（`ecca9eb`）实施，工作包级独立审核覆盖。
 
 ### 3.4 验收缺口与当前阻塞
 
@@ -143,7 +144,7 @@ Core Host Contract（Core 权威：DTO、错误码、能力、事件、权限）
 | DT-04 | Host Embedded 迁移（`04.0` → `04a` → `04b` → `04c`） | P1（解阻后最高优） | **Core HP-P1C 独立验收 PASS 当日启动** | 新增 |
 | DT-05 | Daemon Client（`05a` → `05b` 含 `ResolveThread` → `05c` 含资源与 D4-1 debug） | P2 | Core HP-P2/P3/P4 各自独立验收并获授权后 | 新增 |
 | DT-06 | Desktop 插件平台 | P3 | HP-21 schema 与 HP-P4 后 | 新增 |
-| DT-07 | 产品精修、残账清理与集中验收（含 MANUAL_UAT 清单） | P2 | 小文档项随时；全局精修放 DT-01–03 后 | P6 |
+| DT-07 | 产品精修、残账清理与集中验收（含 MANUAL_UAT 清单） | P2 | **Batch 1 已实施（2026-12-02，`e489578`–`a357cd6`，待独立审核）**；Batch 2（`CP-F08`/`F09`/`F12`、`INN-01`–`05`）可与 `DT-04` 并行 | P6 |
 | DT-08 | 生产切换与正式发版 | P1（终点） | Core 正式发布 + Owner 授权 | P3 / P5 发布部分 |
 
 ## 8. 首批双轨实施顺序（摘要；完整计划见 [DT_FIRST_IMPLEMENTATION_PLAN.md](DT_FIRST_IMPLEMENTATION_PLAN.md)）

@@ -43,8 +43,9 @@
 | **`CORE-REQ-16c`** | **认知投影 — 验证结论与恢复判断投影（由原 `CORE-REQ-16` 拆分）**：提供完成门禁（`RC-NEW-04`）所需权威“已验证”状态、Claims 检查闭合状态与中断恢复建议的只读 Host 投影 | `DT-NEON-F10`、Q5 `A_SPLIT`；`RC-NEW-04`、HP-08 | **Q5 裁决 `A_SPLIT`：正式提请 Core 聊天线排入 HP-P3** | **HP-P3 `check_evidence` / `cognitive`**（HP-08 / HP-18） | 仅由 Core 已有检查结果推导展示，不自行判定“已验证” | `DT-02e` / `DT-05b` |
 | `CORE-REQ-17` | **声明式 UI 贡献**：同一 `pluginId` 下的 commands / views / settings / status / timeline 声明，由 Core 给出 desired / observed / `degraded` / `disabling` 状态、`instanceGeneration`、禁用原因，以及受权限约束的分页/取消数据动作契约 | DT-06；HP-21；`DT-NEON-F09` | HP-21 已冻结方向，协议未定义（Desktop 不提前定义竞争协议） | HP-P4 `plugin_management` | 侧栏仅显示 Core 已报告插件入口（`lib/plugins.ts`） | `DT-06` |
 | **`CORE-REQ-18`** | **原子双侧 Git Diff 内容对（本轮新增）**：按指定路径与模式（Staged `HEAD..Index` / Unstaged `Index..Worktree` / 会话工作树）原子返回受尺寸与权限约束的 `original` 与 `modified` 双侧内容对、文件状态（修改/新增/删除/未跟踪/重命名 `oldPath`）、二进制标记、尺寸截断标记（如 4 MiB 上限）与统一 `snapshotRevision` | `DT-DR-03`、`DT-NEON-F10`、Q5 `A_SPLIT`；[IDE_COMPONENT_REUSE_PLAN.md](IDE_COMPONENT_REUSE_PLAN.md) | **Q5 裁决 `A_SPLIT`：正式提请 Core 聊天线排入 HP-P3**；当前 `GitDiff` 仅返回截断的 unified=3 补丁文本 | **HP-P3 `repository`** | 保留轻量 Patch Review（`ReviewDiffViewer` + Shiki）；**严禁**从截断补丁伪造双侧完整文件给 Monaco Diff | `DT-03a` Phase 2（IDE 全文件交互式 Monaco Diff） |
+| **`CORE-REQ-19`** | **IDE 编辑器的磁盘态 LSP 诊断（DT-07 新增）**：宿主可"只附着"地读取一个文件的诊断——服务器未运行时不启动它、返回明确的"未运行"，而不是在宿主调用时启动语言服务器；结果带被诊断内容的 revision 或版本，并区分"已发布、无问题"与"截止时尚未发布" | `CP-F05`；[DT07_BATCH1_IMPLEMENTATION_RECORD.md](DT07_BATCH1_IMPLEMENTATION_RECORD.md) §3 | 未实现。Core `6180347`：`Engine.LSPDiagnostics` 走 `Manager.host()`（`byHost`），会按需启动语言服务器，不受工作区信任约束（run 在未信任工作区才是 `attachOnly`，ADR-0013）；`Client.Diagnostics` 等推送最多 350ms，超时返回 `[]`，结果无 revision | HP-P4 `lsp`（与 `CORE-REQ-06` 同组；本项只是磁盘态读取，不含未保存 overlay） | IDE 编辑器无诊断标记；Agents Inspector 手动 LSP 表单与 IDE 状态栏 LSP 状态保持原样 | `CP-F05`、`INN-03` |
 
-`CORE-REQ-16a/b/c`、`17`、`18` 均为 Desktop 向 Core 提出的**产品需求说明**，不构成提前定义公共协议；具体方法名、DTO 结构与错误码全部归 Core 聊天线设计与定稿。
+`CORE-REQ-16a/b/c`、`17`、`18`、`19` 均为 Desktop 向 Core 提出的**产品需求说明**，不构成提前定义公共协议；具体方法名、DTO 结构与错误码全部归 Core 聊天线设计与定稿。
 
 ## 3. Host 迁移协同项与前端隐性 Core 耦合登记（`DT-NEON-F01` / `DT-NEON-F10`）
 
@@ -78,3 +79,4 @@
 |---|---|
 | 2026-12-01（初稿 `48a60a2`） | 建立：合并 `CORE-REQ-01`–`15`，新增 `CORE-REQ-16`、`17` |
 | 2026-12-01（Neon 审核后定稿） | 同步 Core HP-P1C 最新提交 `a407069`/`dd0dbc8`（干净树、工程自验未独审、HP-P2 HOLD）；记录 Q2/Q4/Q5 裁决：`CORE-REQ-02` 写入正式向 Core 立项，`CORE-REQ-16` 拆为 `16a/16b/16c`，新增 `CORE-REQ-18`（原子双侧 Git Diff 内容对）；登记 D4-1 `config.debug` 与 2 处前端隐性 Core 耦合 |
+| 2026-12-02（DT-07 Batch 1） | 新增 `CORE-REQ-19`（`CP-F05` 准入核实结论 BLOCKED_BY_CORE）；记录 HP-P1C 验收修复候选 `36ed3da` 已推 `origin`，但未在 Core 仓库找到正式独立 PASS 记录，`DT-04.0` 仍未启动 |

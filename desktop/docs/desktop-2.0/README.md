@@ -70,6 +70,7 @@
 | [CORE_REQUIREMENTS_REGISTER.md](CORE_REQUIREMENTS_REGISTER.md)、[DESKTOP_DECISION_REGISTER.md](DESKTOP_DECISION_REGISTER.md)、[host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md](host-integration/HOST_MIGRATION_DEPENDENCY_MATRIX.md) | Core 需求总表（含 `16a/b/c` 与 `18`）、决策索引 `DT-D01`–`D14` 与 Q1–Q5 裁决、Host 迁移切片与安全边界 |
 | [DT_DESIGN_REVISION_RECORD.md](DT_DESIGN_REVISION_RECORD.md)、[DT_FINDING_DISPOSITION.md](DT_FINDING_DISPOSITION.md)、[DT_FIRST_IMPLEMENTATION_PLAN.md](DT_FIRST_IMPLEMENTATION_PLAN.md) | 2026-12-01 审核后 16 项设计修订对照记录、16 项 Finding + `REC-01`–`07` 处置账本、Track A / Track B 首批双轨实施计划 |
 | [reviews/neon-dt-roadmap/README.md](reviews/neon-dt-roadmap/README.md) | Gemini Neon 独立设计审核报告包（`9a2ad98`，`PASS_WITH_REVISIONS`） |
+| [DT07_BATCH1_IMPLEMENTATION_RECORD.md](DT07_BATCH1_IMPLEMENTATION_RECORD.md)、[reviews/carbon-product/README.md](reviews/carbon-product/README.md) | DT-07 Batch 1 产品精修实施记录（`CP-F01`–`F04`、`F06`、`F07`、`F10`、`F11`；`CP-F05` 准入结论 BLOCKED_BY_CORE）与其来源 Carbon 产品体验审核 |
 | 下文 §1–§8 及同目录的 13 份 `DEVIN_*` / `LC_DESKTOP_*` 文档 | 2026-11-24 的调研、审计与**基线规格**。模块设计以它为起点；二者不一致时，以模块的 `DESIGN.md`（更晚、且经过实现校验）为准，并在其中写明差异 |
 
 ### 0.4 提交与治理

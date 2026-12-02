@@ -572,3 +572,20 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 | `DTI-R-V2c` | P3 | 计划头部标 `AUTOMATED_TESTS_PASS` / `PACKAGED_APP_VERIFIED`，与 README §0.2 定义冲突（Playwright 9 例既有失败、4 个打包场景阻断） | 头部改为 `PARTIAL` 并写明覆盖部分 | VERIFIED（`DtDocVerify`，`d35b588`） |
 
 复核时补证：Vitest 在 `d35b588` 上重跑 167 文件 1276 例全部通过（相对 `063c445` 只改了一处注释）。至此 DT 首批实施工作包的审核发现全部 VERIFIED。
+
+### DT-07 Batch 1 产品精修（2026-12-02，`2606d56..a357cd6`）
+
+发现者：Carbon Max 产品体验审核（只读，`2606d56`，[reviews/carbon-product/PRODUCT_FINDINGS.md](reviews/carbon-product/PRODUCT_FINDINGS.md)）。实现者：Opus 单会话。只读审核者的 Finding 由实现者修复，关闭须由未参与修复的第三方复核；**以下全部为实现者自验，尚无独立复核**。证据：[DT07_BATCH1_IMPLEMENTATION_RECORD.md](DT07_BATCH1_IMPLEMENTATION_RECORD.md)。
+
+| ID | 严重度 | 问题 | 修复 | 红 / 绿（父提交 → 本提交，叠加该提交的测试文件） | 状态 |
+|---|---|---|---|---|---|
+| `CP-F03` | P1 | `⌘L` 摘录未按会话隔离；工作树匹配依赖显示名 | `e489578` | 17 失败 / 28 → 28 / 28 | FIXED（待独立复核） |
+| `CP-F01` + `INN-06` | P1 | 回复与"最终结果"整段重复；多轮回放旧 `session.final` | `63072c2` | 测试文件在父提交无法加载（模块级红）→ 7 / 7 | FIXED（待独立复核；需行为对照） |
+| `CP-F02` | P1 | 手写 Markdown 压扁表格、有序列表、长围栏 | `6f1a601` | 6 失败 / 18 → 18 / 18 | FIXED（待独立复核） |
+| `CP-F06` / `CP-F07` | P2 | 双 `Composer` 的 `window` 快捷键冲突；跟进框占位误导 | `0f6588c` | 8 失败 / 75 → 75 / 75 | FIXED（待独立复核） |
+| `CP-F04` | P1 | 交付清单挤占 Diff；"还原"实红 | `806b3f1` | 1 失败 / 17 → 17 / 17；Playwright 1440×900 Diff 286 → 577px | FIXED（待独立复核） |
+| `CP-F11` | P2 | 代码块无行号 / 折叠 / 本地化复制；13px 正文；窄窗隐藏复制 | `faa8a6e` | 2 失败 / 3 → 3 / 3 | FIXED（待独立复核） |
+| `CP-F10` | P2 | 10 例 Playwright 选择器假红 | `a357cd6` | 全量 Playwright 249 / 259 → 260 / 260 | FIXED（待独立复核） |
+| `CP-F05` | P1 | IDE 编辑器无磁盘态 LSP 诊断 | 未改代码 | 准入核实：宿主诊断读取会启动语言服务器、结果无 revision（记录 §3） | **BLOCKED_BY_CORE**（`CORE-REQ-19`） |
+
+集成回归（`a357cd6`，实现者）：`tsc --noEmit` 通过；Vitest 172 文件 / 1312 例通过；`vite build` 通过；Playwright 全量 260 / 260；Go `vet`/`build`/`test`（本地 Core `6180347`）通过；打包探针 `smoke` 5/5、`m3-shiki` 5/5、新 `dt07-thread` 2/2。需要辅助功能权限的四个场景仍为 MANUAL_UAT_REQUIRED（本轮未重试）。
