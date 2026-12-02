@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { contextTone, contextWord, graphBehind, graphRaced, groupNodes } from "./context-inspector";
+import { contextTone, contextWhisper, contextWord, graphBehind, graphRaced, groupNodes, sourceKind } from "./context-inspector";
+import type { AttentionItem } from "./context-evidence-types";
 import type { ContextGraphView, ContextNode } from "./context-evidence-types";
 import { copy } from "./i18n/app-copy";
 
@@ -51,5 +52,55 @@ describe("graphRaced", () => {
     expect(graphRaced(new Error("context changed during projection; refresh"))).toBe(true);
     expect(graphRaced(new TypeError("api(...).GetContextGraph is not a function"))).toBe(false);
     expect(graphRaced(new Error("permission denied"))).toBe(false);
+  });
+});
+
+const attention = (nodeId: string, reason: string, freshness = "current"): AttentionItem => ({ nodeId, reason, summary: nodeId, sourceRef: nodeId, validation: "record_checked", freshness });
+const withAttention = (items: AttentionItem[]): ContextGraphView => ({ sessionId: "s1", stateVersion: 1, capturedAt: "", nodes: [], links: [], attention: items, truncated: false, prunedThrough: 0, rejectedCandidates: 0 });
+
+describe("contextWhisper", () => {
+  it("whispers a counterexample before stale evidence before a condition check, counting its own kind", () => {
+    const whisper = contextWhisper(withAttention([
+      attention("experience:a", "experience_condition_check", "requires_condition_check"),
+      attention("verification", "unresolved_verification", "stale"),
+      attention("experience:b", "experience_counterexample", "requires_condition_check"),
+      attention("experience:c", "experience_counterexample", "requires_condition_check"),
+    ]));
+    expect(whisper).toEqual({ kind: "counterexample", count: 2, nodeId: "experience:b", total: 4 });
+    expect(contextWhisper(withAttention([attention("verification", "unresolved_verification", "stale")]))?.kind).toBe("stale");
+    expect(contextWhisper(withAttention([attention("experience:a", "experience_condition_check", "requires_condition_check")]))?.kind).toBe("condition");
+  });
+
+  it("stays quiet for attention that has its own surface, and without a snapshot", () => {
+    expect(contextWhisper(withAttention([
+      attention("reference:r", "selected_reference"),
+      attention("tool:x", "recent_tool_failure", "historical"),
+      attention("verification", "unresolved_verification", "current"),
+      attention("worker:w", "worker_result"),
+    ]))).toBeUndefined();
+    expect(contextWhisper(undefined)).toBeUndefined();
+  });
+});
+
+describe("sourceKind", () => {
+  const ref = (kind: string, sourceRef: string, summary?: string) => sourceKind({ kind, sourceRef, summary });
+  it("treats only a path reference inside the checkout as a file", () => {
+    expect(ref("reference", "src/a.go", "path: src/a.go")).toBe("file");
+    expect(ref("reference", "../a.go", "path: ../a.go")).toBe("unknown");
+    expect(ref("reference", "/etc/passwd", "path: /etc/passwd")).toBe("unknown");
+    expect(ref("reference", "C:/x", "path: C:/x")).toBe("unknown");
+    expect(ref("reference", "src/a.go", "thread: src/a.go")).toBe("session");
+    // A summary Core did not write as "path: <ref>" proves nothing.
+    expect(ref("reference", "src/a.go", "src/a.go")).toBe("unknown");
+  });
+
+  it("names records, memory and sessions by Core's ref forms and leaves anything else unknown", () => {
+    expect(ref("verification", "task_state:3:verification")).toBe("record");
+    expect(ref("tool", "event:e1")).toBe("record");
+    expect(ref("tool", "message:s1:4")).toBe("record");
+    expect(ref("note", "note:n1")).toBe("record");
+    expect(ref("experience", "cognition:x@2")).toBe("memory");
+    expect(ref("worker", "session:w1")).toBe("session");
+    expect(ref("tool", "src/a.go")).toBe("unknown");
   });
 });

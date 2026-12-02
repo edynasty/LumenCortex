@@ -20,6 +20,7 @@ import { languageFromPath } from "../../lib/code-language";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { checkoutName } from "../../components/ide/checkout-endpoint";
 import { selectionIn } from "../../components/ide/code/CodeView";
+import { diffSelectionIn } from "../../components/review/diff-selection";
 import { declaresWorktreeWithoutPath, sessionRuntime } from "../../lib/session-runtime";
 import type { RuntimeKind, Session } from "../../types";
 import { baseName } from "../../workbench/ide/resources";
@@ -124,7 +125,8 @@ export function quoteSelection(selection: EditorSelection, source: QuoteSource):
 export function quoteFocusedEditor(ide: Pick<IdeState, "activeGroupId" | "checkout">, workspace: string, labels: AppCopy): EditorSelectionQuote | null {
   const groupId = document.activeElement?.closest<HTMLElement>("[data-ide-group]")?.dataset.ideGroup ?? ide.activeGroupId;
   const group = document.querySelector<HTMLElement>(`[data-ide-group="${groupId}"]`);
-  const selection = group ? selectionIn(group) : null;
+  // A code editor's selection, else a diff editor's new-side lines (CP-F09).
+  const selection = group ? selectionIn(group) ?? diffSelectionIn(group) : null;
   if (!selection) return null;
   return quoteSelection(selection, { workspace, checkoutKey: ide.checkout.key, checkoutLabel: checkoutName(ide.checkout, labels) });
 }
@@ -210,6 +212,8 @@ export type QuoteCopy = {
   header: string;
   /** "{checkout}", "{revision}": where the text was read. */
   source: string;
+  /** "{checkout}": a quote taken from a worktree diff, which records no file revision. */
+  sourceDiff: string;
   /** Said of a quote cut at the bounds. */
   truncated: string;
   /** Said of a quote the user confirmed from another checkout than the conversation's. */
@@ -221,7 +225,9 @@ export function composeQuotedInput(task: string, quotes: readonly EditorSelectio
   if (!quotes.length) return task;
   const blocks = quotes.map((quote) => {
     const fence = fenceFor(quote.snippet);
-    const source = copy.source.replace("{checkout}", quote.checkoutLabel).replace("{revision}", shortRevision(quote.revision));
+    const source = quote.revision
+      ? copy.source.replace("{checkout}", quote.checkoutLabel).replace("{revision}", shortRevision(quote.revision))
+      : copy.sourceDiff.replace("{checkout}", quote.checkoutLabel);
     const notes = [source];
     if (target && copy.otherCheckout && quoteStatus(quote, target) === "confirmed") notes.push(copy.otherCheckout);
     if (quote.truncated) notes.push(copy.truncated);

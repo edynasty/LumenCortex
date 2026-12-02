@@ -61,7 +61,9 @@
 .ide-tree-note.is-error { color: var(--bad); }
 
 /* —— Search —— */
-.ide-search-field { margin: 0 2px 6px; }
+/* The app's search field (base.css) at the side bar's width; the clear button hugs its right edge. */
+.ide-search-field { flex: none; margin: 0 2px 6px; padding-right: 3px; }
+.ide-search-clear { flex: none; }
 .ide-search-scope {
   display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 2px 6px; padding: 0 2px 0 8px;
   border-radius: var(--r-sm); background: var(--accent-soft); color: var(--fg-2); font-size: var(--text-xs);
@@ -92,6 +94,9 @@
   display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px 0 8px;
   font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--fg-3); letter-spacing: 0.04em; text-transform: uppercase;
 }
+/* The head's Stage All / Unstage All sits at its right end, quiet until the section is pointed at. */
+.ide-scm-all { margin-left: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.ide-scm-section-head:hover .ide-scm-all, .ide-scm-section:focus-within .ide-scm-all { opacity: 1; }
 .ide-scm-row { display: flex; align-items: center; gap: 2px; height: 26px; padding-right: 4px; border-radius: var(--r-sm); }
 .ide-scm-row:hover { background: var(--state-hover); }
 .ide-scm-row.is-active { background: var(--state-selected); }

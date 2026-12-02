@@ -443,7 +443,16 @@ button.inspector-subject-title + .icon-btn { margin-left: auto; }
 .ctx-node-meta { display: flex; flex-wrap: wrap; gap: 4px; }
 .ctx-word { padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-sunken); color: var(--fg-3); font-size: var(--text-2xs); }
 .ctx-word.is-raw { font-family: var(--font-mono); }
-.ctx-node-ref { color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx-source { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ctx-source-kind { flex: none; color: var(--fg-3); font-size: var(--text-2xs); }
+.ctx-source-kind.is-file { color: var(--accent-fg); }
+.ctx-source-kind.is-unknown { color: var(--fg-4); }
+.ctx-node-ref { min-width: 0; color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx-source-open { flex: none; margin-left: auto; font-size: var(--text-2xs); }
+.ctx-about { display: inline-grid; place-items: center; color: var(--fg-4); cursor: help; }
+.ctx-attention-item { transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ctx-attention-item.is-flash { box-shadow: inset 0 0 0 1px var(--accent-fg); }
+@media (prefers-reduced-motion: reduce) { .ctx-attention-item { transition: none; } }
 .ctx-behind { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--fg-2); font-size: var(--text-xs); }
 .ctx-behind > svg { flex: none; color: var(--accent-fg); }
 .ctx-skeleton { display: flex; flex-direction: column; gap: 6px; }

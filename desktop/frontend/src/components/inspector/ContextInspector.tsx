@@ -3,11 +3,15 @@
  * the session (GetContextGraph), read-only. Attention first, a counterexample or a stale check on top,
  * then the nodes in groups. A refresh keeps the last snapshot on screen; the page says when the run has
  * moved past it, when Core's projection raced a change, and when this Core has no context graph at all.
+ *
+ * The snapshot is the one the thread's whisper reads (lib/context-graph-store.ts, CP-F08): opening the
+ * page reads it again once, a whisper's click brings its item into view, and a source that is a file of
+ * the session's checkout can be opened in the IDE; every other source is shown as what it is.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { bridge } from "../../lib/bridge";
-import { contextTone, contextWord, graphBehind, graphRaced, groupNodes, type ContextGroup } from "../../lib/context-inspector";
-import type { ContextGraphView, ContextNode } from "../../lib/context-evidence-types";
+import { useEffect, useRef, useState } from "react";
+import { clearContextFocus, useContextFocus, useContextGraph } from "../../lib/context-graph-store";
+import { contextTone, contextWord, graphBehind, graphRaced, groupNodes, sourceKind, sourceWord, type ContextGroup } from "../../lib/context-inspector";
+import type { ContextNode } from "../../lib/context-evidence-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { RuntimeEvent } from "../../types";
 import { RegionErrorBanner } from "../primitives/ContributionBoundary";
@@ -30,22 +34,36 @@ function Word({ value, labels }: { value: string; labels: AppCopy }) {
   return known ? <span className="ctx-word">{known}</span> : <code className="ctx-word is-raw">{value}</code>;
 }
 
-function NodeRow({ node, labels }: { node: ContextNode; labels: AppCopy }) {
+/** Where a node's source is: what kind it is, its ref, and for a checkout file the way to open it. */
+function SourceLine({ node, labels, onOpenSource }: { node: Pick<ContextNode, "kind" | "summary" | "sourceRef">; labels: AppCopy; onOpenSource?: (path: string) => void }) {
+  const kind = sourceKind(node);
+  return (
+    <span className="ctx-source">
+      <span className={`ctx-source-kind is-${kind}`}>{sourceWord(kind, labels)}</span>
+      <code className="ctx-node-ref" title={node.sourceRef}>{node.sourceRef}</code>
+      {kind === "file" && onOpenSource && (
+        <button type="button" className="link-btn ctx-source-open" onClick={() => onOpenSource(node.sourceRef)}>{labels.ctxOpenSource}</button>
+      )}
+    </span>
+  );
+}
+
+function NodeRow({ node, labels, onOpenSource }: { node: ContextNode; labels: AppCopy; onOpenSource?: (path: string) => void }) {
   const tone = contextTone("", node.freshness);
   return (
-    <li className={`ctx-node tone-${tone}`}>
+    <li className={`ctx-node tone-${tone}`} data-node-id={node.id}>
       <span className="ctx-node-summary" title={node.summary || node.id}>{node.summary || node.id}</span>
       <span className="ctx-node-meta">
         {node.status && <code className="ctx-word is-raw">{node.status}</code>}
         <Word value={node.validation} labels={labels} />
         <Word value={node.freshness} labels={labels} />
       </span>
-      <code className="ctx-node-ref" title={node.sourceRef}>{node.sourceRef}</code>
+      <SourceLine node={node} labels={labels} onOpenSource={onOpenSource} />
     </li>
   );
 }
 
-function Group({ title, nodes, labels }: { title: string; nodes: ContextNode[]; labels: AppCopy }) {
+function Group({ title, nodes, labels, onOpenSource }: { title: string; nodes: ContextNode[]; labels: AppCopy; onOpenSource?: (path: string) => void }) {
   const [all, setAll] = useState(false);
   if (nodes.length === 0) return null;
   const shown = all ? nodes : nodes.slice(0, GROUP_SHOWN);
@@ -59,40 +77,47 @@ function Group({ title, nodes, labels }: { title: string; nodes: ContextNode[]; 
         </button>
       )}
     >
-      <ol className="ctx-nodes">{shown.map((node) => <NodeRow key={node.id} node={node} labels={labels} />)}</ol>
+      <ol className="ctx-nodes">{shown.map((node) => <NodeRow key={node.id} node={node} labels={labels} onOpenSource={onOpenSource} />)}</ol>
     </InspectorSection>
   );
 }
 
-export function ContextInspector({ sessionId, events, labels }: { sessionId: string; events: RuntimeEvent[]; labels: AppCopy }) {
-  const [graph, setGraph] = useState<ContextGraphView>();
-  const [error, setError] = useState<unknown>();
-  const [loading, setLoading] = useState(true);
-  const current = useRef(sessionId);
-  current.current = sessionId;
+export function ContextInspector({ sessionId, events, labels, onOpenSource }: {
+  sessionId: string;
+  events: RuntimeEvent[];
+  labels: AppCopy;
+  /** Opens a checkout file of this session in the IDE (useIdeNavigate); absent where nothing can. */
+  onOpenSource?: (path: string) => void;
+}) {
+  const { graph, error, loading, load } = useContextGraph(sessionId, false);
+  const focus = useContextFocus();
+  const attentionRef = useRef<HTMLOListElement | null>(null);
+  const [flash, setFlash] = useState("");
 
-  const load = useCallback(() => {
-    setLoading(true);
-    bridge.contextGraph(sessionId).then(
-      (value) => { if (current.current === sessionId) { setGraph(value); setError(undefined); } },
-      (cause) => {
-        if (current.current !== sessionId) return;
-        console.warn("GetContextGraph failed", cause); // the page shows the class, never the raw text
-        setError(cause ?? "error");
-      },
-    ).finally(() => { if (current.current === sessionId) setLoading(false); });
-  }, [sessionId]);
-
-  // A different session starts empty; a refresh of the same one keeps its last snapshot. Without a
-  // session (a new task) there is no graph to read: Core refuses the read, and the page shows nothing.
+  // Opening the page, or another session on it, reads Core's graph again; the shared snapshot stays on
+  // screen meanwhile. Without a session (a new task) there is no graph: Core refuses the read for "".
   useEffect(() => {
-    setGraph(undefined);
-    setError(undefined);
-    if (sessionId) load();
+    if (sessionId) void load();
   }, [sessionId, load]);
 
+  // A whisper's click: its item comes into view and is marked for a moment. The focus is used once, so
+  // coming back to the page later does not mark it again.
+  useEffect(() => {
+    if (!focus || focus.sessionId !== sessionId || !graph) return;
+    clearContextFocus(focus.nonce);
+    const item = [...(attentionRef.current?.querySelectorAll<HTMLElement>("[data-node-id]") ?? [])].find((element) => element.dataset.nodeId === focus.nodeId);
+    if (!item) return;
+    item.scrollIntoView?.({ block: "nearest" });
+    setFlash(focus.nodeId);
+  }, [focus, sessionId, graph]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(""), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+
   const behind = graphBehind(graph, events, sessionId);
-  const refresh = <IconButton label={labels.runtimeRefresh} size="sm" icon={<Icon name="refresh" size={13} />} disabled={loading} onClick={load} />;
+  const refresh = <IconButton label={labels.runtimeRefresh} size="sm" icon={<Icon name="refresh" size={13} />} disabled={loading} onClick={() => void load()} />;
 
   if (!sessionId) return null;
   const groups = graph ? groupNodes(graph.nodes) : undefined;
@@ -101,18 +126,24 @@ export function ContextInspector({ sessionId, events, labels }: { sessionId: str
     <>
       <InspectorSection
         title={labels.ctxTitle}
-        badge={loading && graph ? <span className="tp-pane-count" role="status">{labels.ctxRefreshing}</span> : undefined}
+        badge={(
+          <>
+            <span className="ctx-about" role="img" aria-label={`${labels.ctxAbout}: ${labels.contextEvidenceHint}`} title={labels.contextEvidenceHint}>
+              <Icon name="about" size={12} />
+            </span>
+            {loading && graph && <span className="tp-pane-count" role="status">{labels.ctxRefreshing}</span>}
+          </>
+        )}
         action={refresh}
       >
-        <p className="tp-pane-muted">{labels.contextEvidenceHint}</p>
         {error !== undefined && (graphRaced(error)
           ? <p className="tp-pane-error" role="alert">{labels.ctxChanged}</p>
-          : <RegionErrorBanner error={error} labels={labels} onRetry={load} />)}
+          : <RegionErrorBanner error={error} labels={labels} onRetry={() => void load()} />)}
         {behind && !loading && (
           <p className="ctx-behind" role="status">
             <Icon name="refresh" size={12} />
             <span>{labels.ctxBehind}</span>
-            <button type="button" className="link-btn" onClick={load}>{labels.runtimeRefresh}</button>
+            <button type="button" className="link-btn" onClick={() => void load()}>{labels.runtimeRefresh}</button>
           </p>
         )}
         {!graph && loading && <div className="ctx-skeleton" aria-busy="true"><span /><span /><span /></div>}
@@ -121,23 +152,30 @@ export function ContextInspector({ sessionId, events, labels }: { sessionId: str
 
       {graph && graph.attention.length > 0 && (
         <InspectorSection title={labels.contextAttention} badge={<span className="tp-pane-count">{graph.attention.length}</span>}>
-          <ol className="ctx-attention">
-            {graph.attention.map((item) => (
-              <li key={item.nodeId} className={`ctx-attention-item tone-${contextTone(item.reason, item.freshness)}`}>
-                <span className="ctx-attention-reason"><Word value={item.reason} labels={labels} /></span>
-                <span className="ctx-node-summary" title={item.summary}>{item.summary || item.nodeId}</span>
-                <span className="ctx-node-meta">
-                  <Word value={item.validation} labels={labels} />
-                  <Word value={item.freshness} labels={labels} />
-                </span>
-                <code className="ctx-node-ref" title={item.sourceRef}>{item.sourceRef}</code>
-              </li>
-            ))}
+          <ol className="ctx-attention" ref={attentionRef}>
+            {graph.attention.map((item) => {
+              const node = graph.nodes.find((candidate) => candidate.id === item.nodeId);
+              return (
+                <li
+                  key={item.nodeId}
+                  data-node-id={item.nodeId}
+                  className={`ctx-attention-item tone-${contextTone(item.reason, item.freshness)}${flash === item.nodeId ? " is-flash" : ""}`}
+                >
+                  <span className="ctx-attention-reason"><Word value={item.reason} labels={labels} /></span>
+                  <span className="ctx-node-summary" title={item.summary}>{item.summary || item.nodeId}</span>
+                  <span className="ctx-node-meta">
+                    <Word value={item.validation} labels={labels} />
+                    <Word value={item.freshness} labels={labels} />
+                  </span>
+                  <SourceLine node={{ kind: node?.kind ?? "", summary: node?.summary, sourceRef: item.sourceRef }} labels={labels} onOpenSource={onOpenSource} />
+                </li>
+              );
+            })}
           </ol>
         </InspectorSection>
       )}
 
-      {groups && GROUPS.map(({ id, title }) => <Group key={id} title={String(labels[title])} nodes={groups[id]} labels={labels} />)}
+      {groups && GROUPS.map(({ id, title }) => <Group key={id} title={String(labels[title])} nodes={groups[id]} labels={labels} onOpenSource={onOpenSource} />)}
 
       {graph && (
         <p className="tp-pane-muted ctx-foot">

@@ -1,7 +1,7 @@
 import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
 import { useEffect, useRef } from "react";
 import type { FormEvent, ReactNode, Ref } from "react";
-import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntime, WorkflowSummary } from "../../types";
+import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntime, SubagentNode, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
 import type { QuoteChips } from "../composer/SelectionQuotes";
@@ -16,7 +16,7 @@ import type { RememberLabels, RememberNote } from "./RememberAction";
 import { ThreadIntro, type ThreadResolution } from "./ThreadIntro";
 import { ThreadOutcome } from "./ThreadOutcome";
 import { ThreadProgress } from "./ThreadProgress";
-import { nowText, SignalChips, ThreadAttention, useJumpToAction, type SignalLabels } from "./ThreadSignals";
+import { nowText, SignalChips, ThreadAttention, useContextWhisper, useJumpToAction, type SignalLabels } from "./ThreadSignals";
 import { useThreadSignals } from "./useThreadSignals";
 import { ThreadComposer } from "./ThreadComposer";
 import { WorkGroup } from "./WorkGroup";
@@ -62,9 +62,13 @@ type Props = {
   goal: string;
   busy: boolean;
   workflowSummary?: WorkflowSummary | null;
-  activeSubagents: number;
-  events: RuntimeEvent[]; // the window's events for this thread: its run's live tool and usage
+  /** The thread's active subagents, for the progress card's quick jump (INN-05). */
+  subagents: readonly SubagentNode[];
+  onOpenSubagent?: (sessionId: string) => void;
   onOpenChecks?: () => void; // absent where no Inspector shows this thread's checks
+  /** The Inspector's Context page on one attention item (CP-F08); absent where no Inspector shows this thread. */
+  onOpenContext?: () => void;
+  events: RuntimeEvent[]; // the window's events for this thread: its run's live tool and usage
   /** The thread's Changes view and the IDE on its checkout, from the delivery tail (INN-06). */
   onOpenChanges?: () => void;
   onOpenInIde?: () => void;
@@ -82,7 +86,7 @@ type Props = {
     loadEarlier: string; backToLatest: string; historyWindow: string;
     localRuntime: string; worktreeRuntime: string;
     plan: string;
-    planRunning: string; planWaiting: string; planSubagents: string;
+    planRunning: string; planWaiting: string; planSubagents: string; planSubagentsOpen: string; planSubagentUnnamed: string;
     copy: string; copied: string;
     retry: string; failureTitle: string;
     workTitle: string; workCalls: string;
@@ -141,9 +145,11 @@ export function ThreadWorkspace({
   goal,
   busy,
   workflowSummary,
-  activeSubagents,
+  subagents,
+  onOpenSubagent,
   events,
   onOpenChecks,
+  onOpenContext,
   onOpenChanges,
   onOpenInIde,
   textareaRef,
@@ -182,6 +188,7 @@ export function ThreadWorkspace({
   // What this window already showed of the thread is history and stays still (drawn-messages.ts).
   const settledThrough = useSettledThrough(session.id, messages.at(-1)?.seq);
   const signals = useThreadSignals(session.id, running, events);
+  const { whisper, openContext } = useContextWhisper(session.id, running, onOpenContext);
   const action = useJumpToAction(); // the attention line points at the approval card or failure block below
 
   return (
@@ -203,7 +210,7 @@ export function ThreadWorkspace({
             statusLabel={statusLabel}
             statusDetail={statusDetail}
             resolution={resolution}
-            signals={<SignalChips checks={signals.checks} usage={signals.usage} labels={labels} onOpenChecks={onOpenChecks} />}
+            signals={<SignalChips checks={signals.checks} usage={signals.usage} whisper={whisper} labels={labels} onOpenChecks={onOpenChecks} onOpenContext={openContext} />}
             labels={labels}
           />
 
@@ -216,13 +223,16 @@ export function ThreadWorkspace({
             running={running}
             status={session.status}
             workflow={workflowSummary}
-            activeSubagents={activeSubagents}
+            subagents={subagents}
+            onOpenSubagent={onOpenSubagent}
             now={signals.tool && nowText(signals.tool, labels)}
             labels={{
               plan: labels.plan,
               running: labels.planRunning,
               waiting: labels.planWaiting,
               subagents: labels.planSubagents,
+              subagentsOpen: labels.planSubagentsOpen,
+              subagentUnnamed: labels.planSubagentUnnamed,
             }}
           />
 
@@ -286,6 +296,7 @@ export function ThreadWorkspace({
           <ThreadOutcome
             session={session}
             messages={messages}
+            historical={historicalMessages}
             running={running}
             busy={busy}
             settled={resolution?.tone === "done"}

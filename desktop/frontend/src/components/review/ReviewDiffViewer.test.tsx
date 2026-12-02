@@ -92,4 +92,21 @@ describe("ReviewDiffViewer", () => {
     expect(screen.getByText(codeLine("line-300"))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more diff" })).not.toBeInTheDocument();
   });
+
+  it("marks the changed word of a single-line edit across the line's tokens", () => {
+    const edit = parseUnifiedDiff("@@ -1,1 +1,1 @@\n-const limit = 300;\n+const limit = 1500;");
+    const { container } = renderViewer({ lines: edit, rows: splitDiffRows(edit) });
+    expect([...container.querySelectorAll("mark.diff-word")].map((mark) => mark.textContent)).toEqual(["300", "1500"]);
+    expect(container.querySelector(".k-add code")?.textContent).toBe("+const limit = 1500;");
+  });
+
+  // INN-04: a line number starts a review note; a context line's old number is not a second target.
+  it("offers a review note from the line number that names each line", async () => {
+    const patch = parseUnifiedDiff("@@ -4,2 +4,2 @@\n same\n-old\n+new");
+    const noted: string[] = [];
+    renderViewer({ lines: patch, rows: splitDiffRows(patch), lineReview: { label: (line) => `Comment on line ${line}`, onLine: (line) => noted.push(`${line.kind}:${line.text}`) } });
+    expect(screen.getAllByRole("button", { name: /Comment on line/ }).map((button) => button.textContent)).toEqual(["4", "5", "5"]);
+    await userEvent.click(screen.getAllByRole("button", { name: "Comment on line 5" })[0]);
+    expect(noted).toEqual(["delete:old"]);
+  });
 });

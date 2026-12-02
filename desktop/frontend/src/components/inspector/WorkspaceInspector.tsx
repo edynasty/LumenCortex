@@ -73,6 +73,10 @@ type Props = {
   onTrustWorkspace: () => void;
   onPinnedChange: (pinned: boolean) => void;
   onOpenSubject: () => void;
+  /** Opens a file of a session's checkout in the IDE (the Context page's sources, CP-F08). */
+  onOpenSource?: (sessionId: string, path: string) => void;
+  /** Opens a file of the project checkout in the IDE (the Files page, CP-F09). */
+  onOpenFile?: (path: string) => void;
 };
 
 export function WorkspaceInspector({
@@ -125,6 +129,8 @@ export function WorkspaceInspector({
   onTrustWorkspace,
   onPinnedChange,
   onOpenSubject,
+  onOpenSource,
+  onOpenFile,
 }: Props) {
   return (
     <Inspector
@@ -158,7 +164,7 @@ export function WorkspaceInspector({
           sessionStatus={sessionStatus}
         />
       }
-      filesPanel={<FilesPanel workspace={workspace} workspaceOpen={workspaceOpen} editsHere={editsHere} labels={labels} />}
+      filesPanel={<FilesPanel workspace={workspace} workspaceOpen={workspaceOpen} editsHere={editsHere} labels={labels} onOpenFile={onOpenFile} />}
       windowPanel={
         <WindowPane
           sessionId={selectedSessionId}
@@ -166,6 +172,7 @@ export function WorkspaceInspector({
           events={events}
           checkpoints={checkpoints}
           labels={labels}
+          onOpenSource={onOpenSource && selectedSessionId ? (path) => onOpenSource(selectedSessionId, path) : undefined}
         />
       }
       hostMemory={<HostMemorySection health={health} pressure={pressure} labels={labels} />}

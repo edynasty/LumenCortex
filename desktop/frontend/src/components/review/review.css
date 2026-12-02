@@ -157,6 +157,17 @@
 .split-cell.k-delete .diff-num { background: var(--diff-del-mark); color: var(--fg-3); }
 .split-cell.k-meta { background: var(--accent-soft); color: var(--accent-fg); font-size: var(--text-2xs); }
 
+/* A changed word inside a single-line edit (wordChanges): the side's mark colour, no layout shift. */
+.diff-word { padding: 0; border-radius: 2px; color: inherit; }
+.k-add .diff-word { background: var(--diff-add-mark); }
+.k-delete .diff-word { background: var(--diff-del-mark); }
+/* A line number that starts a review note (INN-04): the number itself, a ring on hover and focus. */
+.diff-num-btn {
+  display: inline; padding: 0; border: none; border-radius: var(--r-xs); background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.diff-num-btn:hover { color: var(--accent-fg); text-decoration: underline; }
+.diff-num-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .diff-prefix { display: inline-block; width: 10px; color: var(--fg-3); user-select: none; }
 
 .review-diff-more {

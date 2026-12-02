@@ -164,26 +164,31 @@ export type HomeEntries = {
 };
 
 /**
- * The home page's two sections (DESIGN §4): what needs you (the "Needs you" folder) and what to pick
- * up again (the rest of "All"), most recently active first.
+ * The home page's two sections (DESIGN §4): what needs you, in the inbox's order (needsYouEntries), so
+ * home, the Focus Pulse and its inbox never disagree on what comes first (CP-F12); and what to pick up
+ * again (the rest of "All"), most recently active first.
  */
 export function homeSections(entries: readonly SessionEntry[]): HomeEntries {
   const recent = sortEntries(entries, "updated", "");
-  const needsYou = recent.filter((entry) => inFolder(entry, "attention"));
+  const needsYou = needsYouEntries(entries);
   const resume = recent.filter((entry) => inFolder(entry, "all") && entry.folder !== "attention");
   return { needsYou: needsYou.slice(0, HOME_NEEDS_YOU_ROWS), needsYouCount: needsYou.length, resume: resume.slice(0, HOME_CONTINUE_ROWS) };
 }
 
 const NEEDS_YOU_ORDER: readonly SessionPhase[] = ["gate", "failed", "interrupted"];
 
+/** Where a phase that needs you comes in every "Needs you" list: waiting for approval, failed, interrupted. */
+export function needsYouRank(phase: SessionPhase): number {
+  return NEEDS_YOU_ORDER.indexOf(phase);
+}
+
 /**
  * Everything that needs you, in the Focus Pulse's order (DESIGN §5): waiting for approval, failed,
  * interrupted; within one, the most recently active first. The inbox lists these in full.
  */
 export function needsYouEntries(entries: readonly SessionEntry[]): SessionEntry[] {
-  const rank = (entry: SessionEntry) => NEEDS_YOU_ORDER.indexOf(entry.phase);
   return sortEntries(entries.filter((entry) => inFolder(entry, "attention")), "updated", "")
-    .sort((a, b) => rank(a) - rank(b));
+    .sort((a, b) => needsYouRank(a.phase) - needsYouRank(b.phase));
 }
 
 const MARKUP = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/;

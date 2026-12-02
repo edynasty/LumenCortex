@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { SessionRuntime } from "../../types";
 import { MessageSquareText, RotateCcw, Upload } from "lucide-react";
@@ -10,7 +10,8 @@ import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { PathLabel } from "../primitives/PathLabel";
 import { diffStats, parseUnifiedDiff, splitDiffRows } from "./diff";
-import { ReviewDiffViewer, DiffCount, useSplitDiffAvailable } from "./ReviewDiffViewer";
+import { ReviewDiffViewer, DiffCount, reviewLineNumber, useSplitDiffAvailable } from "./ReviewDiffViewer";
+import type { DiffLine } from "./diff";
 import { statusLabel, useReviewState, type DiffScope } from "./useReviewState";
 import { DeliveryChecklist } from "./DeliveryChecklist";
 import { useWorktreeHandoff } from "./useWorktreeHandoff";
@@ -25,15 +26,18 @@ type Props = {
   agentRunning: boolean;
   onSendInstruction: (path: string, instruction: string) => Promise<void> | void;
   labels: AppCopy;
+  /** Opens the selected file in the IDE, in this session's checkout (CP-F09); absent where nothing can. */
+  onOpenInIde?: (path: string) => void;
 };
 
-export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, agentRunning, onSendInstruction, labels }: Props) {
+export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, agentRunning, onSendInstruction, labels, onOpenInIde }: Props) {
   const review = useReviewState(sessionId);
   const [mode, setMode] = useState<"unified" | "split">("unified");
   const splitDiffAvailable = useSplitDiffAvailable();
   const [revertOpen, setRevertOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
   const [instruction, setInstruction] = useState("");
+  const instructionBox = useRef<HTMLTextAreaElement>(null);
   const lines = useMemo(() => parseUnifiedDiff(review.diff.content), [review.diff.content]);
   const rows = useMemo(() => splitDiffRows(lines), [lines]);
   const stats = useMemo(() => diffStats(lines), [lines]);
@@ -46,6 +50,24 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
   const canStage = Boolean(review.selectedFile && (review.selectedFile.worktree !== " " || review.selectedFile.index === "?"));
   const canUnstage = Boolean(review.selectedFile && review.selectedFile.index !== " " && review.selectedFile.index !== "?");
   const selectedStatus = review.selectedFile ? statusLabel(review.selectedFile.index, review.selectedFile.worktree) : "";
+
+  // INN-04: a line number starts a note on that line in the instruction, which still goes to the agent
+  // only when the user sends it. The line is named as the diff shows it (a removed one as removed).
+  const canInstruct = !agentBusy && !agentRunning && Boolean(review.selectedPath);
+  const noteLine = (line: DiffLine) => {
+    const number = reviewLineNumber(line);
+    if (number === undefined) return;
+    const head = line.kind === "delete" ? labels.reviewLineRemoved(number) : labels.reviewLineAt(number);
+    const code = line.text.trim();
+    const quoted = code ? ` \`${code.length > 60 ? `${code.slice(0, 59)}…` : code}\`` : "";
+    setInstruction((current) => `${current}${current && !current.endsWith("\n") ? "\n" : ""}${head}${quoted}: `);
+    requestAnimationFrame(() => {
+      const box = instructionBox.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  };
 
   const handoff = useWorktreeHandoff({
     sessionId,
@@ -94,7 +116,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               <SegmentedControl<DiffScope>
                 size="sm"
                 value={review.scope}
-                ariaLabel="Diff scope"
+                ariaLabel={labels.reviewDiffScope}
                 options={[
                   { value: "worktree", label: labels.worktree },
                   { value: "staged", label: labels.staged },
@@ -105,7 +127,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
                 <SegmentedControl
                   size="sm"
                   value={mode}
-                  ariaLabel="Diff layout"
+                  ariaLabel={labels.reviewDiffLayout}
                   options={[
                     { value: "unified", label: labels.unified },
                     { value: "split", label: labels.split },
@@ -148,6 +170,12 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
                 <span className={`file-status st-${selectedStatus}`}>{selectedStatus}</span>
                 <PathLabel path={review.selectedPath} />
                 <DiffCount added={stats.additions} removed={stats.deletions} />
+                {/* A deleted file has nothing on disk to open. */}
+                {onOpenInIde && review.selectedPath && selectedStatus !== "D" && (
+                  <Button size="sm" variant="ghost" className="diff-file-open" icon={<Icon name="open" size={12} />} onClick={() => onOpenInIde(review.selectedPath)}>
+                    {labels.reviewOpenInIde}
+                  </Button>
+                )}
               </header>
               <ReviewDiffViewer
                 loading={review.loading}
@@ -161,6 +189,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
                 loadingLabel={labels.loading}
                 binaryLabel={labels.binaryDiff}
                 loadMoreLabel={labels.loadMoreDiff}
+                lineReview={canInstruct ? { label: labels.reviewLineNote, onLine: noteLine } : undefined}
               />
             </div>
           </div>
@@ -171,6 +200,8 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               <span>{labels.reviewInstruction}</span>
             </div>
             <textarea
+              ref={instructionBox}
+              aria-label={labels.reviewInstruction}
               rows={instruction ? 3 : 1}
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}

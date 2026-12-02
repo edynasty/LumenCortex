@@ -3,7 +3,8 @@
  * ripgrep, fixed strings, bounded by Core), as you type and on Enter. Results group by file in Core's
  * order; a match previews the file at its line, a double-click keeps it. A file's own search (Search in
  * This File) shows as a scope chip that can be cleared. Another checkout searches again for what is
- * typed.
+ * typed. An emptied field (typed away or its clear button) drops the results with it; Escape is left to
+ * the side bar's drawer, which closes and keeps what was typed.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "../primitives/Icon";
@@ -137,6 +138,16 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
 
   const groups = useMemo(() => groupMatches(result?.value.matches ?? []), [result]);
 
+  const change = (text: string) => {
+    setQuery(text);
+    // Nothing left to look for: the results of an earlier query and any answer on its way go too.
+    if (!text.trim()) run("", scope);
+  };
+  const clear = () => {
+    change("");
+    input.current?.focus();
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -151,7 +162,7 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
           <IconButton size="sm" label={labels.filesRefresh} icon={<Icon name="refresh" size={14} />} disabled={!query.trim()} onClick={() => run(query, scope)} />
         </span>
       </header>
-      <div className="ide-search-field">
+      <div className="search-field ide-search-field">
         <Icon name="search" size={14} />
         <input
           ref={input}
@@ -160,9 +171,10 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
           aria-label={labels.ideSearchPlaceholder}
           aria-describedby="ide-search-hint"
           spellCheck={false}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => change(event.target.value)}
           onKeyDown={onKeyDown}
         />
+        {query ? <IconButton size="sm" className="ide-search-clear" label={labels.ideSearchClear} icon={<Icon name="close" size={12} />} onClick={clear} /> : null}
       </div>
       {scope ? (
         <div className="ide-search-scope">

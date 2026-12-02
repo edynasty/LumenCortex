@@ -47,4 +47,49 @@ describe("SearchView scope", () => {
     await act(async () => resolve(answer("a.ts", "b.ts")));
     expect(screen.queryByTitle("b.ts")).toBeNull();
   });
+
+});
+
+describe("SearchView clearing (CP-F09)", () => {
+  beforeEach(() => mocks.searchText.mockReset());
+
+  it("drops the results when the field is emptied, by typing or the clear button, and leaves Escape alone", async () => {
+    mocks.searchText.mockResolvedValue(answer("a.ts"));
+    render(view(""));
+    const box = screen.getByRole("textbox", { name: labels.ideSearchPlaceholder });
+    const search = async () => {
+      fireEvent.change(box, { target: { value: "xy" } });
+      await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(screen.getByTitle("a.ts")).toBeInTheDocument();
+    };
+
+    await search();
+    fireEvent.change(box, { target: { value: "" } });
+    expect(screen.queryByTitle("a.ts")).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.ideSearchClear })).toBeNull();
+
+    await search();
+    fireEvent.click(screen.getByRole("button", { name: labels.ideSearchClear }));
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    expect(screen.queryByTitle("a.ts")).toBeNull();
+
+    // Escape belongs to the side bar's drawer (it closes and keeps the search, workspace-modes.spec.ts).
+    await search();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(box).toHaveValue("xy");
+    expect(screen.getByTitle("a.ts")).toBeInTheDocument();
+  });
+
+  it("drops an answer still on its way when the field is emptied", async () => {
+    let resolve: (value: SearchResult) => void = () => {};
+    mocks.searchText.mockReturnValue(new Promise((done) => { resolve = done; }));
+    render(view(""));
+    const box = screen.getByRole("textbox", { name: labels.ideSearchPlaceholder });
+    fireEvent.change(box, { target: { value: "xy" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.change(box, { target: { value: "" } });
+    await act(async () => resolve(answer("a.ts")));
+    expect(screen.queryByTitle("a.ts")).toBeNull();
+  });
 });

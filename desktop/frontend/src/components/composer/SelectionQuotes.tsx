@@ -17,11 +17,13 @@ export type QuoteChips = {
   onRemove: (id: string) => void;
   /** Confirms a quote from another checkout for `target`, and only for it. */
   onConfirm: (id: string) => void;
+  /** Shows the quoted lines in the IDE, in the checkout they were read in (CP-F09); absent where nothing can. */
+  onJump?: (quote: EditorSelectionQuote) => void;
 };
 
 type Labels = Pick<AppCopy,
   | "quotes" | "quoteRemove" | "quoteChipTitle" | "quotePreview" | "quoteSourceLine" | "quoteTruncatedNote"
-  | "quoteMismatch" | "quoteMismatchHint" | "quoteForeign" | "quoteConfirm" | "quoteConfirmed" | "quotePending">;
+  | "quoteMismatch" | "quoteMismatchHint" | "quoteForeign" | "quoteConfirm" | "quoteConfirmed" | "quotePending" | "quoteJump">;
 
 /**
  * ⌘L's editor selection excerpts as chips above the composer input (DT-D12). They look apart from file
@@ -107,6 +109,8 @@ function QuotePreview({ id, quote, quotes, labels, onClose }: {
       <pre className="quote-preview-code" tabIndex={0}><code>{quote.snippet}</code></pre>
       {quote.truncated ? <p className="quote-preview-hint">{labels.quoteTruncatedNote}</p> : null}
       <footer>
+        {/* Another project's checkout is not this window's to open (CP-F03). */}
+        {quotes.onJump && status !== "foreign" ? <button type="button" onClick={() => quotes.onJump?.(quote)}>{labels.quoteJump}</button> : null}
         <button type="button" onClick={() => { quotes.onRemove(quote.id); onClose(); }}>{labels.quoteRemove}</button>
       </footer>
     </section>

@@ -49,7 +49,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     contextLabel: "Reference paths",
     quotes: [],
     quoteTarget: { workspace: "/repo", checkoutKey: "", label: "Project checkout", id: "/repo\n" },
-    quoteCopy: { header: "Quoted from my editor:", source: "{checkout} @ {revision}", truncated: "cut", otherCheckout: "other checkout, confirmed", blocked: "confirm or remove" },
+    quoteCopy: { header: "Quoted from my editor:", source: "{checkout} @ {revision}", sourceDiff: "{checkout} diff", truncated: "cut", otherCheckout: "other checkout, confirmed", blocked: "confirm or remove" },
     clearQuotes,
     runtimeKind: "local",
     getAgentConfig: () => ({

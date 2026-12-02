@@ -4,7 +4,7 @@
  * in the Agent panel ("panel", docs/desktop-2.0/module-3-ide/DESIGN.md §3.3), set for a side column.
  * Both are the same components over the same Core session.
  */
-import type { ReactNode, Ref } from "react";
+import { useMemo, type ReactNode, type Ref } from "react";
 import { NewTaskComposer } from "../components/composer/NewTaskComposer";
 import type { ComposerCopy } from "../components/composer/Composer";
 import { ConfigWarnings } from "../components/config/ConfigWarnings";
@@ -16,6 +16,7 @@ import { isRunningElsewhere, kindLabel, sessionCause } from "../lib/session-stat
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../types";
 import { agentName } from "./agent-catalog";
 import type { Conversation } from "./hooks/useConversation";
+import type { EditorSelectionQuote } from "./hooks/useEditorSelectionQuotes";
 import { composerModelOptions, pickerPlaceholder } from "./model-selection";
 import { sessionStatusLabel, threadWorkspaceLabels } from "./presentation-model";
 import { ThreadTasksLayer } from "./ThreadTasksLayer";
@@ -49,6 +50,10 @@ type Props = {
   onCloseUnavailable: () => void;
   /** Opens the Inspector's checks page (the Agents page only). */
   onOpenChecks?: () => void;
+  /** Shows a quote's lines in the IDE, in the checkout it was read in (CP-F09). */
+  onJumpToQuote?: (quote: EditorSelectionQuote) => void;
+  /** Opens the Inspector's Context page (the Agents page only), for the context whisper. */
+  onOpenContext?: () => void;
   /** A thread's Changes view, and the IDE on its checkout (the Agents page only): the delivery tail's actions. */
   onOpenChanges?: (sessionId: string) => void;
   onOpenInIde?: (sessionId: string) => void;
@@ -80,10 +85,13 @@ export function ConversationView({
   onDelegationChange,
   onCloseUnavailable,
   onOpenChecks,
+  onOpenContext,
   onOpenChanges,
   onOpenInIde,
+  onJumpToQuote,
 }: Props) {
   const composerModels = composerModelOptions(c.pickerModels, labels);
+  const activeSubagents = useMemo(() => c.subagents.filter((node) => node.active), [c.subagents]);
   const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
   const current = c.session;
   // A chosen model the session is not pinned to yet is sent on the next turn; mark it pending.
@@ -96,7 +104,7 @@ export function ConversationView({
     { noModels: modelPlaceholder },
     variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
   );
-  const quotes = { items: c.quotes, target: c.quoteTarget, status: c.quoteStatus, onRemove: c.removeQuote, onConfirm: c.confirmQuote };
+  const quotes = { items: c.quotes, target: c.quoteTarget, status: c.quoteStatus, onRemove: c.removeQuote, onConfirm: c.confirmQuote, onJump: onJumpToQuote };
   const configNotice = <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
 
   // A thread tab with no thread behind it is a state of its own, not the new-conversation composer.
@@ -201,9 +209,11 @@ export function ConversationView({
           goal={c.goal}
           busy={c.busy}
           workflowSummary={c.workflowSummary}
-          activeSubagents={c.subagents.filter((node) => node.active).length}
+          subagents={activeSubagents}
+          onOpenSubagent={onOpenSession}
           events={events}
           onOpenChecks={onOpenChecks}
+          onOpenContext={onOpenContext}
           onOpenChanges={onOpenChanges ? () => onOpenChanges(current.id) : undefined}
           onOpenInIde={onOpenInIde ? () => onOpenInIde(current.id) : undefined}
           textareaRef={textareaRef}

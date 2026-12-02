@@ -88,7 +88,7 @@ export function useConversation(options: Options) {
     quotes: quotes.quotes,
     quoteTarget,
     quoteCopy: {
-      header: labels.quoteHeader, source: labels.quoteSource, truncated: labels.quoteTruncated,
+      header: labels.quoteHeader, source: labels.quoteSource, sourceDiff: labels.quoteSourceDiff, truncated: labels.quoteTruncated,
       otherCheckout: labels.quoteOtherCheckout, blocked: labels.quoteBlocked,
     },
     clearQuotes: quotes.clear,

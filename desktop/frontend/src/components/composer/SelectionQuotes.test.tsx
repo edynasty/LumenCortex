@@ -15,10 +15,10 @@ function quote(overrides: Partial<EditorSelectionQuote> = {}): EditorSelectionQu
   };
 }
 
-function renderChips(items: EditorSelectionQuote[]) {
+function renderChips(items: EditorSelectionQuote[], onJump?: (quote: EditorSelectionQuote) => void) {
   const onConfirm = vi.fn();
   const onRemove = vi.fn();
-  render(<SelectionQuotes labels={labels} quotes={{ items, target, status: (item) => quoteStatus(item, target), onConfirm, onRemove }} />);
+  render(<SelectionQuotes labels={labels} quotes={{ items, target, status: (item) => quoteStatus(item, target), onConfirm, onRemove, onJump }} />);
   return { onConfirm, onRemove };
 }
 
@@ -50,5 +50,18 @@ describe("SelectionQuotes (CP-F03)", () => {
     expect(screen.queryByRole("status")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Preview excerpt src/a.go:3-4" }));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // CP-F09: the preview leads back to the quoted lines; another project's checkout is not this window's.
+  it("goes to the quoted source from the preview, except for another project's quote", async () => {
+    const user = userEvent.setup();
+    const onJump = vi.fn();
+    const own = quote({ checkoutKey: "/repo/.wt/x", checkoutLabel: "feat/x" });
+    renderChips([own, quote({ id: "f", workspace: "/other", path: "b.go" })], onJump);
+    await user.click(screen.getByRole("button", { name: "Preview excerpt src/a.go:3-4" }));
+    await user.click(screen.getByRole("button", { name: labels.quoteJump }));
+    expect(onJump).toHaveBeenCalledWith(own);
+    await user.click(screen.getByRole("button", { name: "Preview excerpt b.go:3-4" }));
+    expect(screen.queryByRole("button", { name: labels.quoteJump })).toBeNull();
   });
 });

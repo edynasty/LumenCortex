@@ -8,7 +8,8 @@ import { useDirTree } from "../../lib/useDirTree";
 import type { DirEntry } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
-import { RegionErrorBanner } from "../primitives/ContributionBoundary";
+import { RegionErrorBanner, regionErrorText } from "../primitives/ContributionBoundary";
+import { regionErrorKind } from "../../lib/region-error";
 import type { IconName } from "../primitives/icons";
 
 type Props = {
@@ -21,6 +22,8 @@ type Props = {
    */
   editsHere: (sessionId: string) => boolean;
   labels: AppCopy;
+  /** Opens a file of the project checkout in the IDE (CP-F09); absent where nothing can. */
+  onOpenFile?: (path: string) => void;
 };
 
 const IMAGE_EXTENSIONS: Record<string, true> = { png: true, jpg: true, jpeg: true, gif: true, svg: true, webp: true, ico: true, bmp: true, tif: true, tiff: true, avif: true };
@@ -107,7 +110,7 @@ function leaseText(lease: WriteLease, now: number, labels: AppCopy): string {
 // FilesPanel is the inspector's file tree: one Core listing per expanded directory, loaded when
 // the directory is first opened, with a refresh that reloads the root and every open branch. Each row
 // carries Core's write lease and the latest refused write on it, read-only (DT-02c).
-export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Props) {
+export function FilesPanel({ workspace, workspaceOpen, editsHere, labels, onOpenFile }: Props) {
   const state = useDirTree(workspace, workspaceOpen);
   const { toggle } = state;
   const edits = useEditState(workspace, workspaceOpen, editsHere);
@@ -126,6 +129,11 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Prop
     copiedTimer.current = window.setTimeout(() => setCopied(""), 1500);
   };
 
+  // Read through a ref so a new callback does not rebuild every row.
+  const openFile = useRef(onOpenFile);
+  openFile.current = onOpenFile;
+  const canOpen = Boolean(onOpenFile);
+
   const reveal = (path: string) => {
     void bridge.revealInFinder(path).catch(() => undefined);
   };
@@ -137,7 +145,7 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Prop
         const error = state.errors[path];
         return error && depth > 0 ? [
           <p key={`error-${path}`} className="tp-pane-error file-row-error" style={{ paddingLeft: 20 + depth * 12 }}>
-            {`${labels.filesError}: ${error}`}
+            {`${labels.filesError}: ${regionErrorText(regionErrorKind(error), labels)}`}
           </p>,
         ] : [];
       }
@@ -166,6 +174,14 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Prop
             )}
             {badges(entry.path)}
             <span className="file-row-actions">
+              {canOpen && entry.kind === "file" && (
+                <IconButton
+                  size="sm"
+                  label={labels.filesOpenInIde}
+                  icon={<Icon name="open" size={12} />}
+                  onClick={() => openFile.current?.(entry.path)}
+                />
+              )}
               <IconButton
                 size="sm"
                 label={copied === entry.path ? labels.filesCopied : labels.filesCopyPath}
@@ -215,7 +231,7 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Prop
       );
     };
     return render("", 0);
-  }, [state.listings, state.errors, state.expanded, copied, labels, edits.placed, edits.conflicts, edits.now]);
+  }, [state.listings, state.errors, state.expanded, copied, labels, edits.placed, edits.conflicts, edits.now, canOpen]);
 
   if (!workspaceOpen) {
     return <p className="tp-pane-muted files-note">{labels.filesNoWorkspace}</p>;
@@ -259,7 +275,8 @@ export function FilesPanel({ workspace, workspaceOpen, editsHere, labels }: Prop
           <p className="tp-pane-muted">{labels.filesLeasesHint}</p>
         </section>
       )}
-      {rootError ? <p className="tp-pane-error">{`${labels.filesError}: ${rootError}`}</p> : null}
+      {/* A failed root read is the area's banner, as a failed lease read is (CP-F12); Core's text stays out. */}
+      {rootError ? <RegionErrorBanner error={rootError} labels={labels} onRetry={state.refresh} /> : null}
       {rootLoading && !root ? <p className="tp-pane-muted files-note">{labels.filesLoading}</p> : null}
       {root && root.entries.length === 0 ? <p className="tp-pane-muted files-note">{labels.filesEmpty}</p> : null}
       <div className="files-tree" role="tree" aria-label={labels.files}>

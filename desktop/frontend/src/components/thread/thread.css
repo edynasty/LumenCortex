@@ -159,6 +159,13 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
 .thread-progress-state { color: var(--accent-fg); font-size: var(--text-2xs); }
 .thread-progress.waiting .thread-progress-state { color: var(--warn); }
 .thread-progress-action { overflow: hidden; color: var(--fg-2); font-size: var(--text-sm); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.thread-progress-agents {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; margin: 0 -4px;
+  border: none; border-radius: var(--r-sm); background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.thread-progress-agents:hover, .thread-progress-agents[aria-expanded="true"] { background: var(--state-hover); color: var(--fg-2); }
+.thread-progress-agents:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.thread-agents-menu { width: 280px; max-height: 320px; overflow: auto; }
 .thread-progress-meta { display: flex; flex-wrap: wrap; gap: 7px; color: var(--fg-3); font-size: var(--text-2xs); }
 
 /* —— History paging —— */
@@ -275,8 +282,8 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
 }
 
 /* —— Status signals (ThreadSignals, DT-02a) ——
-   The thread view is a size container: narrower columns drop the usage chip, then the checks chip;
-   the status word and the attention line's button always stay. */
+   The thread view is a size container: narrower columns drop the usage chip and a quiet context
+   whisper, then the checks chip; a warning whisper, the status word and the attention line's button stay. */
 .thread-view { container: thread / inline-size; }
 .signal-chip {
   display: inline-flex; flex: none; align-items: center; gap: 4px;
@@ -288,6 +295,7 @@ button.signal-chip { cursor: pointer; }
 button.signal-chip:hover { background: var(--state-hover); color: var(--fg-2); }
 button.signal-chip:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .signal-chip.is-ok { color: var(--ok); }
+.signal-chip.is-context.is-warn { color: var(--warn); }
 .thread-attention {
   display: flex; align-items: center; gap: 8px; margin: 0;
   padding: 6px 8px 6px 10px; border-radius: var(--r-sm);
@@ -303,7 +311,7 @@ button.signal-chip:focus-visible { outline: 2px solid var(--accent-line); outlin
 .thread-progress-now { color: var(--fg-2); font-family: var(--font-mono); }
 .thread-actions { display: contents; }
 @container thread (max-width: 679px) {
-  .signal-chip.is-usage { display: none; }
+  .signal-chip.is-usage, .signal-chip.is-context.is-quiet { display: none; }
 }
 @container thread (max-width: 479px) {
   .signal-chip.is-checks { display: none; }

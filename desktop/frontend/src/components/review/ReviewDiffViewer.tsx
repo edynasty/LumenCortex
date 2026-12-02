@@ -4,7 +4,7 @@ import { useHighlight } from "../code/useHighlight";
 import { Button } from "../primitives/Button";
 import { EmptyState } from "../primitives/EmptyState";
 import { LoadingState } from "../primitives/LoadingState";
-import type { DiffLine, SplitRow } from "./diff";
+import { wordChanges, type DiffLine, type SplitRow } from "./diff";
 
 const DIFF_RENDER_CHUNK = 240;
 
@@ -20,7 +20,33 @@ type Props = {
   loadingLabel: string;
   binaryLabel: string;
   loadMoreLabel: string;
+  /**
+   * The file whose new side ⌘L may quote (diffSelectionIn): only a diff whose new side is the file on
+   * disk (the worktree scope) sets it.
+   */
+  quotePath?: string;
+  /**
+   * A line number becomes a button that starts a review note on that line (INN-04): the new side's
+   * number for a kept or added line, the old side's for a removed one.
+   */
+  lineReview?: { label: (line: number) => string; onLine: (line: DiffLine) => void };
 };
+
+/** The number a review note names a line by, or undefined for a meta line. */
+export function reviewLineNumber(line: DiffLine): number | undefined {
+  if (line.kind === "meta") return undefined;
+  return line.kind === "delete" ? line.oldLine : line.newLine;
+}
+
+function LineNumber({ value, side, line, review }: { value: number | undefined | ""; side: "old" | "new"; line?: DiffLine; review?: Props["lineReview"] }) {
+  const target = line && review && typeof value === "number" && line.kind !== "meta" && (line.kind === "delete") === (side === "old");
+  if (!target) return <span className="diff-num">{value ?? ""}</span>;
+  return (
+    <span className="diff-num">
+      <button type="button" className="diff-num-btn" aria-label={review.label(value)} title={review.label(value)} onClick={() => review.onLine(line)}>{value}</button>
+    </span>
+  );
+}
 
 /**
  * The rendered lines highlighted as the two files they came from: the old side (context and deleted
@@ -93,6 +119,8 @@ export function ReviewDiffViewer({
   loadingLabel,
   binaryLabel,
   loadMoreLabel,
+  quotePath,
+  lineReview,
 }: Props) {
   const totalItems = mode === "unified" ? lines.length : rows.length;
   const renderKey = `${contentKey}:${mode}:${totalItems}`;
@@ -108,11 +136,12 @@ export function ReviewDiffViewer({
     [mode, visibleLines, visibleRows],
   );
   const tokensOf = useDiffHighlight(highlightSource, language);
+  const words = useMemo(() => wordChanges(lines), [lines]);
   const visibleItems = Math.min(visibleLimit, totalItems);
   const hasMore = !loading && !binary && visibleItems < totalItems;
 
   return (
-    <div className="review-diff">
+    <div className="review-diff" data-diff-quote={quotePath || undefined}>
       {loading ? (
         <LoadingState label={loadingLabel} />
       ) : binary ? (
@@ -120,14 +149,14 @@ export function ReviewDiffViewer({
       ) : mode === "unified" ? (
         <div className="diff-scroll review-unified">
           {visibleLines.map((line, index) => (
-            <div className={`diff-line k-${line.kind}`} key={index}>
-              <span className="diff-num">{line.kind !== "add" ? line.oldLine ?? "" : ""}</span>
-              <span className="diff-num">{line.kind !== "delete" ? line.newLine ?? "" : ""}</span>
+            <div className={`diff-line k-${line.kind}`} key={index} data-new-line={line.kind === "add" || line.kind === "context" ? line.newLine : undefined}>
+              <LineNumber value={line.kind !== "add" ? line.oldLine ?? "" : ""} side="old" line={line} review={lineReview} />
+              <LineNumber value={line.kind !== "delete" ? line.newLine ?? "" : ""} side="new" line={line} review={lineReview} />
               <code>
                 <span className="diff-prefix">
                   {line.kind === "add" ? "+" : line.kind === "delete" ? "-" : line.kind === "context" ? " " : ""}
                 </span>
-                {line.kind === "meta" ? line.text : <HighlightedLine text={line.text} tokens={tokensOf(line)} />}
+                {line.kind === "meta" ? line.text : <HighlightedLine text={line.text} tokens={tokensOf(line)} mark={words.get(line)} />}
               </code>
             </div>
           ))}
@@ -137,19 +166,19 @@ export function ReviewDiffViewer({
           {visibleRows.map((row, index) => (
             <div className="split-row" key={index}>
               <div className={`split-cell k-${row.left?.kind ?? "none"}`}>
-                <span className="diff-num">{row.left?.oldLine ?? ""}</span>
+                <LineNumber value={row.left?.oldLine ?? ""} side="old" line={row.left} review={lineReview} />
                 <code>
                   {row.left?.kind === "meta"
                     ? row.left?.text || ""
-                    : <HighlightedLine text={row.left?.text || ""} tokens={tokensOf(row.left)} />}
+                    : <HighlightedLine text={row.left?.text || ""} tokens={tokensOf(row.left)} mark={row.left && words.get(row.left)} />}
                 </code>
               </div>
-              <div className={`split-cell k-${row.right?.kind ?? "none"}`}>
-                <span className="diff-num">{row.right?.newLine ?? ""}</span>
+              <div className={`split-cell k-${row.right?.kind ?? "none"}`} data-new-line={row.right?.kind === "add" || row.right?.kind === "context" ? row.right.newLine : undefined}>
+                <LineNumber value={row.right?.newLine ?? ""} side="new" line={row.right} review={lineReview} />
                 <code>
                   {row.right?.kind === "meta"
                     ? row.right?.text || ""
-                    : <HighlightedLine text={row.right?.text || ""} tokens={tokensOf(row.right)} />}
+                    : <HighlightedLine text={row.right?.text || ""} tokens={tokensOf(row.right)} mark={row.right && words.get(row.right)} />}
                 </code>
               </div>
             </div>

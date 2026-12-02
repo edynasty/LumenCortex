@@ -19,20 +19,22 @@ type Props = {
   events: RuntimeEvent[];
   checkpoints: SessionCheckpoint[];
   labels: AppCopy;
+  /** Opens a checkout file of the session in the IDE (a context source, CP-F08 §6.4). */
+  onOpenSource?: (path: string) => void;
 };
 
 // The Context pane (page id "window"): what the thread keeps in view. The message window and its reset
 // (Task State), Core's context graph (ContextInspector), and the session's recent checkpoints. Core does
 // not report how the model's token window is used yet (CORE-REQ-16a), so no usage bar is drawn; the host's
 // working memory is not the context window and lives on the Run page (HostMemorySection).
-export function WindowPane({ sessionId, running, events, checkpoints, labels }: Props) {
+export function WindowPane({ sessionId, running, events, checkpoints, labels, onOpenSource }: Props) {
   const recent = checkpoints.slice(-CHECKPOINTS_SHOWN).reverse();
   return (
     <div className="tp-pane">
       <TaskStatePanel pane="window" sessionId={sessionId} running={running} events={events} labels={labels} />
       <p className="tp-pane-muted">{labels.ctxTokenWindowUnsupported}</p>
 
-      <ContextInspector sessionId={sessionId} events={events} labels={labels} />
+      <ContextInspector sessionId={sessionId} events={events} labels={labels} onOpenSource={onOpenSource} />
 
       <InspectorSection
         title={labels.inspectorCheckpoints}

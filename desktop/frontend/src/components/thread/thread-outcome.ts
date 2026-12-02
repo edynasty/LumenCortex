@@ -1,14 +1,20 @@
 /*
- * What the foot of a transcript says about the run's final answer (CP-F01, INN-06). Core writes
- * `session.final` only when a run completes, from the run's last reply; a later run that fails, is
- * cancelled or is still going leaves the earlier text in place. So the transcript itself decides:
+ * What the foot of a transcript says about the run's final answer (CP-F01, INN-06).
  *
- * - none:  no final answer, a run in progress, or a run that did not complete (its final answer is
- *          an earlier run's, and the failure block or Retry says how this one ended);
- * - tail:  the final answer is a reply already on screen; it is not printed again, a one-line
- *          delivery tail carries the actions instead;
- * - block: the final answer is not among the replies on screen (a summary of its own, or a reply
- *          outside the loaded window), so it is shown once.
+ * Core's contract (Core 6180347, internal/agent/loop.go `finish`, internal/session/start.go): every
+ * Start or Continue clears `final` and sets the session running; a run that completes writes `final`
+ * from the content of its closing assistant message, which it appended before finishing and after
+ * which nothing is appended. Messages carry no run id, so the run is identified by position: with
+ * the latest window loaded, the completed run's closing reply is the transcript's last message.
+ *
+ * - none:  no final answer; a run in progress or one that did not complete (a `final` seen then is
+ *          stale state, not this run's); or a window of older history, where the latest run is not
+ *          on screen and an answer printed under old messages would read as theirs;
+ * - tail:  the transcript's last message is an assistant reply with exactly the final text: it is
+ *          the answer, already on screen; a one-line delivery tail carries the actions instead;
+ * - block: anything else (the closing reply not loaded yet, or a final text that differs from it),
+ *          so the answer is shown once. An equal text earlier in the transcript is another run's
+ *          reply and never stands in for this run's.
  */
 import type { Message, Session } from "../../types";
 import { messagePayload } from "./thread-entries";
@@ -24,17 +30,20 @@ function normal(text: string): string {
 }
 
 /** The text of an assistant reply; tool-call turns without text say nothing. */
-function replyText(message: Message): string {
-  if (message.role !== "assistant") return "";
+function replyText(message: Message | undefined): string {
+  if (!message || message.role !== "assistant") return "";
   const content = messagePayload(message.json).content;
   return typeof content === "string" ? normal(content) : "";
 }
 
-export function threadOutcome(session: Pick<Session, "status" | "final">, messages: readonly Message[], running: boolean): ThreadOutcomeView {
+export function threadOutcome(
+  session: Pick<Session, "status" | "final">,
+  messages: readonly Message[],
+  running: boolean,
+  historical = false,
+): ThreadOutcomeView {
   const final = normal(session.final ?? "");
-  if (!final || running || session.status !== "completed") return { kind: "none" };
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (replyText(messages[index]) === final) return { kind: "tail", copy: session.final ?? "" };
-  }
+  if (!final || running || session.status !== "completed" || historical) return { kind: "none" };
+  if (replyText(messages.at(-1)) === final) return { kind: "tail", copy: session.final ?? "" };
   return { kind: "block", text: session.final ?? "" };
 }

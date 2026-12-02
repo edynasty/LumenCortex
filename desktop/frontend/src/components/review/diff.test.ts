@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffStats, parseUnifiedDiff, splitDiffRows } from "./diff";
+import { diffStats, parseUnifiedDiff, splitDiffRows, wordChanges } from "./diff";
 
 describe("review diff parser", () => {
   const patch = [
@@ -41,5 +41,28 @@ describe("review diff parser", () => {
       ["delete", "-- old comment"],
       ["add", "++ new comment"],
     ]);
+  });
+});
+
+describe("wordChanges (INN-04)", () => {
+  const spans = (patch: string) => {
+    const lines = parseUnifiedDiff(patch);
+    return lines.filter((line) => line.kind !== "meta").map((line) => {
+      const span = wordChanges(lines).get(line);
+      return span ? line.text.slice(span[0], span[1]) : null;
+    });
+  };
+
+  it("marks the whole changed words of a single-line edit on both sides", () => {
+    expect(spans("@@ -1 +1 @@\n-const timeout = 300;\n+const timeout = 1500;")).toEqual(["300", "1500"]);
+    expect(spans("@@ -1 +1 @@\n-if (userName) {\n+if (userId) {")).toEqual(["userName", "userId"]);
+    // A pure insertion marks only what was added.
+    expect(spans("@@ -1 +1 @@\n-call(a)\n+call(a, b)")).toEqual(["", ", b"]);
+  });
+
+  it("marks nothing in a run of several changed lines, a rewrite, or an emptied line", () => {
+    expect(spans("@@ -1,2 +1,2 @@\n-a = 1\n-b = 2\n+a = 3\n+b = 4")).toEqual([null, null, null, null]);
+    expect(spans("@@ -1 +1 @@\n-return compute(left)\n+throw new Error(\"x\")")).toEqual([null, null]);
+    expect(spans("@@ -1 +1 @@\n-x\n+")).toEqual([null, null]);
   });
 });

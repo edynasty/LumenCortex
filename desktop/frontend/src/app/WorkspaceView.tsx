@@ -2,6 +2,9 @@ import { useRef } from "react";
 import type { CommandId } from "../workbench/commands/default-keybindings";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
 import { useIdeController } from "./hooks/useIdeController";
+import { useIdeNavigate } from "./hooks/useIdeNavigate";
+import { IdeSwitchDialog } from "./IdeSwitchDialog";
+import type { EditorSelectionQuote } from "./hooks/useEditorSelectionQuotes";
 import { useWorkspaceDebug } from "./hooks/useWorkspaceDebug";
 import { usePanelDock } from "./hooks/usePanelDock";
 import { agentName } from "./agent-catalog";
@@ -23,25 +26,25 @@ import type { WorkspaceViewProps as Props } from "./workspace-view-props";
 export function WorkspaceView(props: Props) {
   const { route, conversation: c, labels, workspace, groups, settings, error } = props;
   const current = c.session;
-  const openChecks = ["", current?.id].includes(props.workbenchState.agents.inspectorPin) ? () => { props.onInspectorTabChange("checks"); props.onInspectorOpenChange(true); } : undefined;
+  const inspectorShowsCurrent = ["", current?.id].includes(props.workbenchState.agents.inspectorPin);
+  const openChecks = inspectorShowsCurrent ? () => { props.onInspectorTabChange("checks"); props.onInspectorOpenChange(true); } : undefined;
+  // The context whisper's click: the Context page (tab "window"), where its item is brought into view.
+  const openContext = inspectorShowsCurrent ? () => { props.onInspectorTabChange("window"); props.onInspectorOpenChange(true); } : undefined;
   // The Run pane is capped by the same agent the composer names (ADR-0009), so both agree.
   const selectedAgent = c.selectedAgent;
 
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
-  // The delivery tail's "Review in IDE": the IDE on the thread's checkout. While the IDE follows the
-  // thread in front it already is; a pin elsewhere moves to this thread, since the user asked for it.
-  const openThreadInIde = (sessionId: string) => {
-    const { pinned } = workbench.getState().ide.tether;
-    if (pinned !== null && pinned !== sessionId) workbench.dispatch({ type: "ideTether", pinned: sessionId });
-    workbench.dispatch({ type: "setMode", mode: "ide" });
-  };
   const runCommand = useRef<(command: CommandId) => boolean>(() => false);
   const ide = useIdeController({
     workspace, workbenchState: props.workbenchState, onError: props.onError,
     // The editor head's Ask Agent is the ⌘L command, which also shows the Agent panel first.
     onAskAgent: () => runCommand.current("agent.ask"),
   });
+  // Agents -> IDE (CP-F09): the delivery tail's Review in IDE, quote chips and context sources.
+  const ideNav = useIdeNavigate({ workspace, checkout: ide.checkout, tetherError: ide.tether.error, labels, onError: props.onError, onNotice: props.onNotice });
+  const jumpToQuote = (quote: EditorSelectionQuote) =>
+    void ideNav.navigate({ checkoutKey: quote.checkoutKey, path: quote.path, line: quote.startLine, revision: quote.revision });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
   const { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
@@ -153,6 +156,8 @@ export function WorkspaceView(props: Props) {
           onModelChange={c.selectModel}
           agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
           configKey={props.config.globalDigest}
+          onOpenSource={(sessionId, path) => void ideNav.navigate({ session: sessionId, path })}
+          onOpenFile={(path) => void ideNav.navigate({ checkoutKey: "", path })}
           onOpenProviders={openProviders}
         />
       )}
@@ -179,6 +184,7 @@ export function WorkspaceView(props: Props) {
           onNew={props.onNewPanelConversation}
           onClosePanel={() => shell.current?.hideInspector()}
           onOpenInAgents={(sessionId) => inAgents(() => props.onSetRoute({ kind: "thread", sessionId }))}
+          onJumpToQuote={jumpToQuote}
         />
       )}
       settingsOpen={props.workspace ? route.kind === "settings" : settings.open}
@@ -246,9 +252,13 @@ export function WorkspaceView(props: Props) {
         onOpenSession={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
         onDelegationChange={props.onDelegationChange}
         onOpenChecks={openChecks}
+        onOpenContext={openContext}
         onOpenChanges={(sessionId) => props.onSetRoute({ kind: "thread", sessionId, view: "changes" })}
-        onOpenInIde={openThreadInIde}
+        onOpenInIde={(sessionId) => void ideNav.navigate({ session: sessionId })}
+        onOpenFileInIde={(sessionId, path) => void ideNav.navigate({ session: sessionId, path })}
+        onJumpToQuote={jumpToQuote}
       />
+      <IdeSwitchDialog ask={ideNav.ask} labels={labels} onCancel={ideNav.cancelAsk} />
     </WorkspaceChrome>
   );
 }

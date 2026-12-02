@@ -9,6 +9,7 @@ type Props = {
   running: boolean;
   labels: AppCopy;
   onSendInstruction: (path: string, instruction: string) => Promise<void>;
+  onOpenInIde?: (path: string) => void;
 };
 
 export function WorkspaceReviewRoute({
@@ -18,6 +19,7 @@ export function WorkspaceReviewRoute({
   running,
   labels,
   onSendInstruction,
+  onOpenInIde,
 }: Props) {
   return (
     <ReviewWorkspace
@@ -27,6 +29,7 @@ export function WorkspaceReviewRoute({
       agentBusy={busy}
       agentRunning={running}
       onSendInstruction={onSendInstruction}
+      onOpenInIde={onOpenInIde}
       labels={labels}
     />
   );

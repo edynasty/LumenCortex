@@ -98,6 +98,8 @@ export function AgentsInspector(props: Props) {
       onRunShell={(event) => props.onRunShell(event, subject.sessionId)}
       onPinnedChange={(pinned) => workbench.dispatch({ type: "inspectorPin", sessionId: pinned ? subject.sessionId : "" })}
       onOpenSubject={() => props.onSetRoute({ kind: "thread", sessionId: subject.sessionId })}
+      onOpenSource={props.onOpenSource}
+      onOpenFile={props.onOpenFile}
     />
   );
 }

@@ -31,10 +31,12 @@ function fill(template: string, values: Record<string, number>): string {
  * when that answer is a reply already on screen, the answer itself only when it is not
  * (thread-outcome.ts). Settled once the Task State resolution is done.
  */
-export function ThreadOutcome({ session, messages, running, busy, settled, failureHeadline, checks, labels, onRetry, onOpenChecks, onOpenChanges, onOpenInIde }: {
+export function ThreadOutcome({ session, messages, historical = false, running, busy, settled, failureHeadline, checks, labels, onRetry, onOpenChecks, onOpenChanges, onOpenInIde }: {
   session: Session;
   /** The transcript on screen, to tell whether the final answer is already in it. */
   messages: readonly Message[];
+  /** The window shows older history, not the latest run (thread-outcome.ts). */
+  historical?: boolean;
   running: boolean;
   busy: boolean;
   settled: boolean;
@@ -52,7 +54,7 @@ export function ThreadOutcome({ session, messages, running, busy, settled, failu
   const cause = sessionCause(session);
   const failed = !running && session.status === "failed";
   const interrupted = !running && session.status === "interrupted";
-  const outcome = threadOutcome(session, messages, running);
+  const outcome = threadOutcome(session, messages, running, historical);
 
   const copyFinal = async (text: string) => {
     if (await copyText(text)) {

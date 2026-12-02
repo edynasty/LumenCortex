@@ -1,5 +1,5 @@
 import type { SidebarGroup } from "../components/sidebar/Sidebar";
-import { listedAtTop } from "../components/sessions/sessions-model";
+import { listedAtTop, needsYouRank } from "../components/sessions/sessions-model";
 import { sessionRuntime } from "../lib/session-runtime";
 import { attentionTone as phaseTone, phaseFolder, sessionPhase, type SessionPhase } from "../lib/session-phase";
 import { sessionUI } from "../lib/session-ui";
@@ -55,6 +55,10 @@ export function sessionStatusLabel(labels: SessionStatusLabels, status?: string,
   return phaseLabel(labels, sessionPhase(status, isRunning), status);
 }
 
+const updated = (session: Session) => Date.parse(session.updatedAt) || 0;
+const byNeedsYou = (a: { rank: number; session: Session }, b: { rank: number; session: Session }) =>
+  a.rank - b.rank || updated(b.session) - updated(a.session);
+
 export function buildSidebarGroups({
   sessions,
   activeRunIds,
@@ -62,7 +66,7 @@ export function buildSidebarGroups({
   labels,
 }: SidebarGroupsInput): SidebarGroup[] {
   const runningThreads: SidebarGroup["sessions"] = [];
-  const attentionThreads: SidebarGroup["sessions"] = [];
+  const attentionThreads: (SidebarGroup["sessions"][number] & { rank: number })[] = [];
   const pinnedThreads: SidebarGroup["sessions"] = [];
   const recentThreads: SidebarGroup["sessions"] = [];
   const archivedThreads: SidebarGroup["sessions"] = [];
@@ -95,7 +99,7 @@ export function buildSidebarGroups({
     } else if (folder === "running") {
       runningThreads.push(thread);
     } else if (folder === "attention") {
-      attentionThreads.push(thread);
+      attentionThreads.push({ ...thread, rank: needsYouRank(phase) });
     } else if (ui.pinned) {
       pinnedThreads.push(thread);
     } else {
@@ -104,7 +108,9 @@ export function buildSidebarGroups({
   }
 
   return [
-    { key: "attention", label: labels.attentionThreads, sessions: attentionThreads },
+    // The inbox's order (needsYouEntries, CP-F12): waiting for approval, failed, interrupted; within one,
+    // the most recently active first.
+    { key: "attention", label: labels.attentionThreads, sessions: attentionThreads.sort(byNeedsYou).map(({ rank: _rank, ...thread }) => thread) },
     { key: "running", label: labels.runningThreads, sessions: runningThreads },
     { key: "pinned", label: labels.pinnedThreads, sessions: pinnedThreads },
     { key: "recent", label: labels.recentThreads, sessions: recentThreads },
@@ -144,6 +150,8 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     planRunning: labels.planRunning,
     planWaiting: labels.planWaiting,
     planSubagents: labels.planSubagents,
+    planSubagentsOpen: labels.planSubagentsOpen,
+    planSubagentUnnamed: labels.planSubagentUnnamed,
     copy: labels.copy,
     copied: labels.copied,
     remember: labels.remember,
@@ -183,5 +191,9 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     signalInterruptedAction: labels.signalInterruptedAction,
     signalUnknown: labels.signalUnknown,
     signalUnknownHint: labels.signalUnknownHint,
+    ctxExperienceCounterexample: labels.ctxExperienceCounterexample,
+    ctxStaleEvidence: labels.ctxStaleEvidence,
+    ctxExperienceConditionCheck: labels.ctxExperienceConditionCheck,
+    ctxWhisperHint: labels.ctxWhisperHint,
   };
 }

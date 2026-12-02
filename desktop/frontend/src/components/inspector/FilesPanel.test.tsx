@@ -116,6 +116,18 @@ describe("FilesPanel", () => {
     expect(mocks.revealInFinder).toHaveBeenCalledWith("README.md");
   });
 
+  // CP-F09: a file of the project checkout opens in the IDE; a directory has nothing to open.
+  it("opens a file in the IDE from its row, and offers nothing on a directory", async () => {
+    const onOpenFile = vi.fn();
+    render(<FilesPanel workspace="/Users/demo/project" workspaceOpen editsHere={() => true} labels={labels} onOpenFile={onOpenFile} />);
+    await screen.findByText("README.md");
+    const row = screen.getByText("README.md").closest(".file-row") as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: labels.filesOpenInIde }));
+    expect(onOpenFile).toHaveBeenCalledWith("README.md");
+    const dir = screen.getByText("src").closest(".file-row") as HTMLElement;
+    expect(within(dir).queryByRole("button", { name: labels.filesOpenInIde })).toBeNull();
+  });
+
   it("says when Core truncated the listing", async () => {
     mocks.listDir.mockResolvedValue({ ...root, truncated: true });
     render(panel());
@@ -135,10 +147,25 @@ describe("FilesPanel", () => {
     expect(mocks.listDir).toHaveBeenCalledWith("src");
   });
 
-  it("shows a failed directory instead of an empty one", async () => {
-    mocks.listDir.mockRejectedValue(new Error("permission denied"));
+  it("shows a failed root read as the area's banner, never Core's raw text, and retries", async () => {
+    mocks.listDir.mockRejectedValueOnce(new Error("open /Users/demo/repo: permission denied"));
     render(panel());
-    expect(await screen.findByText(`${labels.filesError}: permission denied`)).toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent(labels.regionDenied);
+    expect(screen.queryByText(/demo\/repo/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: labels.regionRetry }));
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+    expect(screen.queryByText(labels.regionDenied)).toBeNull();
+  });
+
+  it("marks a failed subdirectory in place by its kind", async () => {
+    render(panel());
+    mocks.listDir.mockImplementation(async (path: string) => {
+      if (path === "src") throw new Error("read /Users/demo/repo/src: input/output error");
+      return root;
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /src/ }));
+    expect(await screen.findByText(`${labels.filesError}: ${labels.regionLoadFailed}`)).toBeInTheDocument();
+    expect(screen.queryByText(/input\/output/)).toBeNull();
   });
 
   it("asks for a project when none is open", () => {

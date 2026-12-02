@@ -258,6 +258,8 @@ export function DiffEditor({ workspace, endpoint, path, scope, revision, change,
           <Icon name={untracked ? "create" : "checkmark"} size={20} className="ide-blocked-glyph" />
           <h3>{untracked ? labels.ideDiffUntracked : labels.ideDiffEmpty}</h3>
           {untracked ? <p>{labels.ideDiffUntrackedBody}</p> : null}
+          {/* Nothing to compare yet: the file itself is the next step. */}
+          {untracked ? <Button variant="primary" size="sm" icon={<Icon name="file" size={13} />} onClick={() => onOpenFile(path)}>{labels.ideOpenFile}</Button> : null}
         </div>
       ) : (
         <>
@@ -274,6 +276,7 @@ export function DiffEditor({ workspace, endpoint, path, scope, revision, change,
             loadingLabel={labels.loading}
             binaryLabel={labels.binaryDiff}
             loadMoreLabel={labels.loadMoreDiff}
+            quotePath={scope === "staged" ? undefined : path}
           />
         </>
       )}

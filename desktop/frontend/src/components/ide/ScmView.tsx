@@ -1,7 +1,7 @@
 /*
  * The IDE's Source Control: the changes of the checkout the IDE works on (module-3-ide/DESIGN.md §4)
  * as VS Code lists them (Staged Changes, Changes), a commit box, and per-file Stage / Unstage / Revert
- * / Open File. Every action is Core's, through that checkout's GitEndpoint (the same calls as the
+ * / Open File, and Stage All / Unstage All on a section's head. Every action is Core's, through that checkout's GitEndpoint (the same calls as the
  * Source Control page), and is followed by a fresh status; nothing is optimistic. A row opens that
  * change's diff editor.
  */
@@ -65,11 +65,23 @@ export function ScmView({ checkout, git, labels, focusRequest, activeChange, onO
     }
   };
 
-  const section = (title: string, changes: Change[]) => (
+  // A section's bulk action is the listed paths, one Core call each, stopping at the first refusal: it
+  // never reaches a file the list did not show (a path Core sees as "." would). A conflict is left to its
+  // own row, where staging it is a deliberate "resolved".
+  const bulk = (changes: Change[], run: (path: string) => Promise<unknown>) => {
+    const paths = changes.filter((change) => change.tone !== "conflict").map((change) => change.path);
+    if (paths.length === 0) return undefined;
+    return () => void act(async () => { for (const path of paths) await run(path); });
+  };
+
+  const section = (title: string, changes: Change[], all?: { label: string; icon: "plus" | "minus"; run?: () => void }) => (
     <div className="ide-scm-section" role="group" aria-label={`${title} (${changes.length})`}>
       <div className="ide-scm-section-head">
         <span>{title}</span>
         <span className="ide-count">{changes.length}</span>
+        {all?.run ? (
+          <IconButton size="sm" className="ide-scm-all" label={all.label} icon={<Icon name={all.icon} size={13} />} disabled={busy} onClick={all.run} />
+        ) : null}
       </div>
       {changes.map((change) => {
         const dir = change.path.slice(0, Math.max(0, change.path.lastIndexOf("/")));
@@ -151,8 +163,8 @@ export function ScmView({ checkout, git, labels, focusRequest, activeChange, onO
           ) : null}
           {!checkout.status && checkout.loading ? <p className="ide-view-note">{labels.filesLoading}</p> : null}
           <div className="ide-scm-list" aria-busy={busy || checkout.loading}>
-            {staged.length > 0 ? section(labels.ideScmStaged, staged) : null}
-            {unstaged.length > 0 ? section(labels.ideScmChanges, unstaged) : null}
+            {staged.length > 0 ? section(labels.ideScmStaged, staged, { label: labels.ideScmUnstageAll, icon: "minus", run: bulk(staged, git.unstage) }) : null}
+            {unstaged.length > 0 ? section(labels.ideScmChanges, unstaged, { label: labels.ideScmStageAll, icon: "plus", run: bulk(unstaged, git.stage) }) : null}
           </div>
         </>
       )}

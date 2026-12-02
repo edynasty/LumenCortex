@@ -18,6 +18,7 @@ import { chordLabel } from "../workbench/commands/keymap";
 import { workbench } from "../workbench/store/store";
 import type { ChatState } from "../workbench/store/types";
 import { ConversationView } from "./ConversationView";
+import type { EditorSelectionQuote } from "./hooks/useEditorSelectionQuotes";
 import type { Conversation } from "./hooks/useConversation";
 import { chatSessionId, chatTabId, chatTabViews } from "./tab-views";
 
@@ -51,6 +52,8 @@ type Props = {
   onClosePanel: () => void;
   /** Shows a conversation as a tab of the Agents workspace and brings Agents forward. */
   onOpenInAgents: (sessionId: string) => void;
+  /** Shows a quote's lines in the IDE editor (CP-F09). */
+  onJumpToQuote?: (quote: EditorSelectionQuote) => void;
 };
 
 const open = (sessionId: string) => workbench.dispatch({ type: "chatOpen", sessionId });
@@ -158,6 +161,7 @@ export function AgentPanel(props: Props) {
           onOpenSettings={props.onOpenSettings}
           onOpenSession={open}
           onDelegationChange={props.onDelegationChange}
+          onJumpToQuote={props.onJumpToQuote}
           onCloseUnavailable={() => workbench.dispatch({ type: "chatClose", sessionId: conversation.sessionId })}
         />
       </div>

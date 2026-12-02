@@ -17,7 +17,7 @@ import {
 const selection = (text: string, startLine = 10): EditorSelection => ({
   path: "src/a.go", revision: "0123456789abcdef", startLine, endLine: startLine + text.split("\n").length - 1, text,
 });
-const copy = { header: "H", source: "{checkout} @ {revision}", truncated: "cut" };
+const copy = { header: "H", source: "{checkout} @ {revision}", sourceDiff: "{checkout} diff", truncated: "cut" };
 const at = (checkoutLabel: string, checkoutKey = ""): QuoteSource => ({ workspace: "/repo", checkoutKey, checkoutLabel });
 
 describe("quoteSelection", () => {

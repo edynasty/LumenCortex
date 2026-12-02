@@ -34,6 +34,24 @@ describe("SignalChips", () => {
   });
 });
 
+describe("context whisper (CP-F08)", () => {
+  it("names the most pressing kind with its count and opens that item on the Context page", () => {
+    const open = vi.fn();
+    render(<SignalChips labels={labels} whisper={{ kind: "counterexample", count: 2, nodeId: "experience:b", total: 3 }} onOpenContext={open} />);
+    const chip = screen.getByRole("button", { name: new RegExp(labels.ctxExperienceCounterexample) });
+    expect(chip).toHaveTextContent(`${labels.ctxExperienceCounterexample} · 2`);
+    expect(chip).toHaveClass("is-warn");
+    fireEvent.click(chip);
+    expect(open).toHaveBeenCalledWith("experience:b");
+  });
+
+  it("is quiet text, not a control, for a condition check where no Inspector shows the thread", () => {
+    render(<SignalChips labels={labels} whisper={{ kind: "condition", count: 1, nodeId: "experience:a", total: 1 }} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText(labels.ctxExperienceConditionCheck).closest(".signal-chip")).toHaveClass("is-quiet");
+  });
+});
+
 describe("ThreadAttention", () => {
   it("says nothing for a thread that does not need you", () => {
     for (const status of ["completed", "created", "running"]) {

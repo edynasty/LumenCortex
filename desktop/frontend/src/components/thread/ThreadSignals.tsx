@@ -12,6 +12,8 @@ import { useCallback, useRef } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { sessionCause } from "../../lib/session-status";
 import { sessionPhase } from "../../lib/session-phase";
+import { focusContextNode, useContextGraph, useRefreshContextOnRunEnd } from "../../lib/context-graph-store";
+import { contextWhisper, type ContextWhisper } from "../../lib/context-inspector";
 import { shortCount, type CheckTally, type CurrentTool, type RunUsage } from "../../lib/thread-signals";
 import type { Session } from "../../types";
 import { Button } from "../primitives/Button";
@@ -22,18 +24,25 @@ export type SignalLabels = Pick<
   | "signalChecks" | "signalChecksHint" | "signalUsage" | "signalUsageHint" | "signalUsageEstimated"
   | "signalNow" | "signalStep" | "signalGate" | "signalGateAction" | "signalFailedAction"
   | "signalInterrupted" | "signalInterruptedAction" | "signalUnknown" | "signalUnknownHint"
+  | "ctxExperienceCounterexample" | "ctxStaleEvidence" | "ctxExperienceConditionCheck" | "ctxWhisperHint"
 >;
 
 function fill(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
 }
 
-/** The chips at the end of the thread's meta line; each only when Core reported it. */
-export function SignalChips({ checks, usage, labels, onOpenChecks }: {
+/**
+ * The chips at the end of the thread's meta line; each only when Core reported it. The context whisper
+ * (CP-F08, INN-01) is one of them: Core's attention list names an experience counterexample, stale
+ * evidence or an experience to check; it opens the Inspector's Context page on that item.
+ */
+export function SignalChips({ checks, usage, whisper, labels, onOpenChecks, onOpenContext }: {
   checks?: CheckTally;
   usage?: RunUsage;
+  whisper?: ContextWhisper;
   labels: SignalLabels;
   onOpenChecks?: () => void;
+  onOpenContext?: (nodeId: string) => void;
 }) {
   const checksText = checks && fill(labels.signalChecks, { ...checks });
   const checksHint = checks && fill(labels.signalChecksHint, { ...checks });
@@ -44,6 +53,7 @@ export function SignalChips({ checks, usage, labels, onOpenChecks }: {
   ].filter(Boolean).join("\n");
   return (
     <>
+      {whisper && <WhisperChip whisper={whisper} labels={labels} onOpen={onOpenContext} />}
       {checks && (onOpenChecks ? (
         <button type="button" className={`signal-chip is-checks ${tone}`} title={checksHint} aria-label={checksHint} onClick={onOpenChecks}>
           <Icon name="checkRun" size={12} />{checksText}
@@ -61,10 +71,36 @@ export function SignalChips({ checks, usage, labels, onOpenChecks }: {
   );
 }
 
+function WhisperChip({ whisper, labels, onOpen }: { whisper: ContextWhisper; labels: SignalLabels; onOpen?: (nodeId: string) => void }) {
+  const word = whisper.kind === "counterexample" ? labels.ctxExperienceCounterexample : whisper.kind === "stale" ? labels.ctxStaleEvidence : labels.ctxExperienceConditionCheck;
+  const text = whisper.count > 1 ? `${word} · ${whisper.count}` : word;
+  const hint = fill(labels.ctxWhisperHint, { count: whisper.total });
+  const tone = whisper.kind === "condition" ? "is-quiet" : "is-warn";
+  const icon = whisper.kind === "stale" ? "stale" : "context";
+  return onOpen ? (
+    <button type="button" className={`signal-chip is-context ${tone}`} title={hint} aria-label={`${text}. ${hint}`} onClick={() => onOpen(whisper.nodeId)}>
+      <Icon name={icon} size={12} />{text}
+    </button>
+  ) : (
+    <span className={`signal-chip is-context ${tone}`} title={hint}><Icon name={icon} size={12} />{text}</span>
+  );
+}
+
 /** The tool the run is in, for the progress card: "Now: edit_file · step 4". */
 export function nowText(tool: CurrentTool, labels: SignalLabels): string {
   const now = fill(labels.signalNow, { tool: tool.name });
   return tool.step === undefined ? now : `${now} · ${fill(labels.signalStep, { step: tool.step })}`;
+}
+
+/**
+ * The thread's context whisper (CP-F08) from the Inspector's snapshot: one read per thread, again when a
+ * run ends. `openContext` focuses one attention item and opens the Context page; absent without one.
+ */
+export function useContextWhisper(sessionId: string, running: boolean, onOpenContext?: () => void) {
+  const context = useContextGraph(sessionId);
+  useRefreshContextOnRunEnd(sessionId, running);
+  const openContext = onOpenContext && ((nodeId: string) => { focusContextNode(sessionId, nodeId); onOpenContext(); });
+  return { whisper: contextWhisper(context.graph), openContext };
 }
 
 /**

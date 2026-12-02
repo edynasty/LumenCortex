@@ -40,10 +40,12 @@ describe("Home sections", () => {
     const needsYou = rowsIn(labels.attentionThreads).map((row) => row.getAttribute("title"));
     expect(new Set(needsYou)).toEqual(new Set(sidebar?.sessions.map((thread) => thread.title)));
     expect(within(section(labels.attentionThreads)).getByRole("heading").textContent).toBe(`${labels.attentionThreads}3`);
-    // Newest first; the child names its parent; the failure says why.
-    expect(needsYou).toEqual(["Goal stuck-child", "Goal fail", "Goal gate"]);
+    // The inbox's order (waiting for approval before failed, newest first within one), as the sidebar
+    // lists them (CP-F12); the child names its parent; the failure says why.
+    expect(needsYou).toEqual(["Goal stuck-child", "Goal gate", "Goal fail"]);
+    expect(needsYou).toEqual(sidebar?.sessions.map((thread) => thread.title));
     expect(rowsIn(labels.attentionThreads)[0].getAttribute("aria-label")).toContain(labels.sessionsInParent("Parent task"));
-    expect(rowsIn(labels.attentionThreads)[1].getAttribute("aria-label")).toContain("Provider authentication failed");
+    expect(rowsIn(labels.attentionThreads)[2].getAttribute("aria-label")).toContain("Provider authentication failed");
     // Top-level only, the running parent included; the archive and running children stay out.
     expect(rowsIn(labels.homeContinue).map((row) => row.getAttribute("title"))).toEqual(["Parent task", "Goal done"]);
     expect(rowsIn(labels.homeContinue)[1].getAttribute("aria-label")).toContain("Added the migration notes");
@@ -52,7 +54,7 @@ describe("Home sections", () => {
   it("opens a session from its whole row and a folder from each section's All", async () => {
     const user = userEvent.setup();
     const { onOpen, onShowFolder } = renderHome();
-    await user.click(rowsIn(labels.attentionThreads)[2]);
+    await user.click(rowsIn(labels.attentionThreads)[1]);
     expect(onOpen).toHaveBeenLastCalledWith("gate");
     await user.click(within(section(labels.attentionThreads)).getByRole("button", { name: labels.homeSeeAllIn(labels.attentionThreads) }));
     expect(onShowFolder).toHaveBeenLastCalledWith("attention");

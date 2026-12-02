@@ -11,6 +11,7 @@ import { shownThreadView, type WorkspaceRoute } from "./workspace-route";
 import { TimelineView } from "../components/timeline/TimelineView";
 import { ExecutionNotebookWorkspace } from "../components/notebook/ExecutionNotebookWorkspace";
 import { useExecutionEnabled } from "../lib/execution-capability";
+import type { EditorSelectionQuote } from "./hooks/useEditorSelectionQuotes";
 
 type Props = {
   route: WorkspaceRoute;
@@ -40,6 +41,10 @@ type Props = {
    * another session, whose checks it would show; the chip is plain text then.
    */
   onOpenChecks?: () => void;
+  onOpenContext?: () => void;
+  onJumpToQuote?: (quote: EditorSelectionQuote) => void;
+  /** Opens a file of the session's checkout in the IDE (the Changes view, CP-F09). */
+  onOpenFileInIde?: (sessionId: string, path: string) => void;
   onOpenChanges?: (sessionId: string) => void;
   onOpenInIde?: (sessionId: string) => void;
 };
@@ -63,6 +68,9 @@ export function WorkspaceRouteContent({
   onOpenSession,
   onDelegationChange,
   onOpenChecks,
+  onOpenContext,
+  onJumpToQuote,
+  onOpenFileInIde,
   onOpenChanges,
   onOpenInIde,
 }: Props) {
@@ -93,6 +101,7 @@ export function WorkspaceRouteContent({
         running={conversation.running}
         labels={labels}
         onSendInstruction={conversation.sendReviewInstruction}
+        onOpenInIde={onOpenFileInIde ? (path) => onOpenFileInIde(current.id, path) : undefined}
       />
     );
   }
@@ -118,6 +127,8 @@ export function WorkspaceRouteContent({
       onOpenSession={onOpenSession}
       onDelegationChange={onDelegationChange}
       onOpenChecks={onOpenChecks}
+      onOpenContext={onOpenContext}
+      onJumpToQuote={onJumpToQuote}
       onOpenChanges={onOpenChanges}
       onOpenInIde={onOpenInIde}
       // The tab that shows the missing thread is the active one; closing it is a store action.

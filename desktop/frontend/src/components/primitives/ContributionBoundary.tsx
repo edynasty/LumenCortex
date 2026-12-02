@@ -84,13 +84,18 @@ function ContributionKey({ children }: { children: ReactNode }) {
 
 type BannerLabels = Pick<AppCopy, "regionUnsupported" | "regionDenied" | "regionLoadFailed" | "regionRetry">;
 
+/** What the area says for a failed read of its kind; never the raw error text (lib/region-error.ts). */
+export function regionErrorText(kind: RegionErrorKind, labels: Omit<BannerLabels, "regionRetry">): string {
+  return kind === "unsupported" ? labels.regionUnsupported : kind === "denied" ? labels.regionDenied : labels.regionLoadFailed;
+}
+
 /**
  * An asynchronous read of the area failed. Shown in place, above whatever the area last showed;
  * `unsupported` offers no retry (the build lacks the capability).
  */
 export function RegionErrorBanner({ error, labels, onRetry }: { error: unknown; labels: BannerLabels; onRetry?: () => void }) {
   const kind: RegionErrorKind = regionErrorKind(error);
-  const text = kind === "unsupported" ? labels.regionUnsupported : kind === "denied" ? labels.regionDenied : labels.regionLoadFailed;
+  const text = regionErrorText(kind, labels);
   return (
     <div className={`region-banner is-${kind}`} role={kind === "error" ? "alert" : "status"}>
       <span>{text}</span>

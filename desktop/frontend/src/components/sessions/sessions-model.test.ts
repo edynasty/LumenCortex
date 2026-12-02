@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Session } from "../../types";
 import {
-  boardColumns, firstLine, folderCounts, homeSections, HOME_NEEDS_YOU_ROWS, LIVE_WINDOW, mergeSessions,
+  boardColumns, firstLine, folderCounts, homeSections, HOME_NEEDS_YOU_ROWS, LIVE_WINDOW, mergeSessions, needsYouEntries,
   sessionEntries, situation, sortEntries, visibleEntries,
 } from "./sessions-model";
 
@@ -128,7 +128,7 @@ describe("folders", () => {
 describe("homeSections", () => {
   const entryIds = (entries: readonly { session: Session }[]) => entries.map((entry) => entry.session.id);
 
-  it("splits what needs you from what to continue, newest first, top-level only, nothing archived", () => {
+  it("splits what needs you from what to continue, top-level only, nothing archived", () => {
     const entries = sessionEntries([
       session("run", { status: "running", updatedAt: at(9) }),
       session("gate", { status: "waiting_gate", updatedAt: at(2) }),
@@ -140,9 +140,11 @@ describe("homeSections", () => {
       session("stuck-child", { status: "waiting_gate", updatedAt: at(6), metadata: { subagent: { parentSessionId: "done" } } }),
     ], new Set(["run", "child"]));
     const home = homeSections(entries);
-    // The same rows, in the same order, as the "Needs you" folder sorted by last activity.
-    expect(entryIds(home.needsYou)).toEqual(["stuck-child", "fail", "gate"]);
-    expect(entryIds(home.needsYou)).toEqual(entryIds(visibleEntries(entries, "attention", "", "updated", "en")));
+    // The "Needs you" folder's rows in the inbox's order (CP-F12): waiting for approval before failed,
+    // newest first within one, so home and the Focus Pulse's inbox put the same session first.
+    expect(entryIds(home.needsYou)).toEqual(["stuck-child", "gate", "fail"]);
+    expect(entryIds(home.needsYou)).toEqual(entryIds(needsYouEntries(entries)));
+    expect(new Set(entryIds(home.needsYou))).toEqual(new Set(entryIds(visibleEntries(entries, "attention", "", "updated", "en"))));
     expect(home.needsYouCount).toBe(3);
     expect(entryIds(home.resume)).toEqual(["run", "done", "new"]);
   });

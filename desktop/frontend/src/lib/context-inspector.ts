@@ -5,7 +5,7 @@
  * Core did not report, and a word this build does not know is shown as Core wrote it.
  */
 import type { AppCopy } from "./i18n/app-copy";
-import type { ContextGraphView, ContextNode } from "./context-evidence-types";
+import type { AttentionItem, ContextGraphView, ContextNode } from "./context-evidence-types";
 import type { RuntimeEvent } from "../types";
 
 export type ContextGroup = "experience" | "sources" | "execution" | "other";
@@ -101,4 +101,73 @@ export function graphBehind(graph: ContextGraphView | undefined, events: readonl
  */
 export function graphRaced(cause: unknown): boolean {
   return String(cause).includes("context changed during projection");
+}
+
+/** What a whisper on the thread says (CP-F08, INN-01): the most pressing kind first, with how many. */
+export type ContextWhisperKind = "counterexample" | "stale" | "condition";
+export type ContextWhisper = { kind: ContextWhisperKind; count: number; nodeId: string; total: number };
+
+function whisperKind(item: AttentionItem): ContextWhisperKind | undefined {
+  if (item.reason === "experience_counterexample") return "counterexample";
+  if (item.freshness === "stale") return "stale";
+  if (item.reason === "experience_condition_check") return "condition";
+  return undefined;
+}
+
+const WHISPER_ORDER: readonly ContextWhisperKind[] = ["counterexample", "stale", "condition"];
+
+/**
+ * The one whisper the thread shows for Core's attention list, or none. Only an experience
+ * counterexample, stale evidence or an experience that needs its conditions checked whisper; every
+ * other attention item (selected references, worker results, open checks) has its own surface.
+ */
+export function contextWhisper(graph: ContextGraphView | undefined): ContextWhisper | undefined {
+  if (!graph) return undefined;
+  const found = new Map<ContextWhisperKind, AttentionItem[]>();
+  for (const item of graph.attention) {
+    const kind = whisperKind(item);
+    if (kind) found.set(kind, [...(found.get(kind) ?? []), item]);
+  }
+  const total = [...found.values()].reduce((sum, items) => sum + items.length, 0);
+  for (const kind of WHISPER_ORDER) {
+    const items = found.get(kind);
+    if (items?.length) return { kind, count: items.length, nodeId: items[0].nodeId, total };
+  }
+  return undefined;
+}
+
+/**
+ * What a node's sourceRef names (CP-F08 §6.4), from the node's kind and Core's ref forms
+ * (runtime/context_graph.go). Only a path reference the user or agent attached is a file, and only when
+ * it stays inside the checkout (relative, no `..`); anything else is never treated as a path.
+ */
+export type SourceKind = "file" | "record" | "memory" | "session" | "unknown";
+
+export function sourceKind(node: Pick<ContextNode, "kind" | "summary" | "sourceRef">): SourceKind {
+  const ref = node.sourceRef;
+  if (node.kind === "reference") {
+    if (node.summary === `path: ${ref}` && insideCheckout(ref)) return "file";
+    if (node.summary === `thread: ${ref}`) return "session";
+    return "unknown";
+  }
+  if (ref.startsWith("cognition:")) return "memory";
+  if (ref.startsWith("session:")) return "session";
+  if (ref.startsWith("task_state:") || ref.startsWith("event:") || ref.startsWith("message:") || ref.startsWith("note:")) return "record";
+  return "unknown";
+}
+
+function insideCheckout(path: string): boolean {
+  return path !== "" && !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !path.split("/").includes("..");
+}
+
+const SOURCE_WORDS: Record<SourceKind, CopyKey> = {
+  file: "ctxSourceFile",
+  record: "ctxSourceRecord",
+  memory: "ctxSourceMemory",
+  session: "ctxSourceSession",
+  unknown: "ctxSourceUnknown",
+};
+
+export function sourceWord(kind: SourceKind, labels: AppCopy): string {
+  return String(labels[SOURCE_WORDS[kind]]);
 }
