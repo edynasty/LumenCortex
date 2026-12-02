@@ -105,7 +105,13 @@ describe("useSessionMaintenanceActions", () => {
       await result.current.completeWorktreeCleanup(["parent-1", "session-1"]);
     });
 
-    expect(spies.setWorktreeCleanupTarget).toHaveBeenCalledWith(null);
+    expect(spies.setWorktreeCleanupTarget).toHaveBeenCalledTimes(1);
+    const updater = spies.setWorktreeCleanupTarget.mock.calls[0][0] as (current: { mode: "delete" | "remove"; sessionId: string } | null) => unknown;
+    expect(updater({ mode: "delete", sessionId: "parent-1" })).toBeNull();
+    expect(updater({ mode: "delete", sessionId: "session-1" })).toBeNull();
+    // SR-04: a newer dialog opened for an unrelated session must NOT be clobbered.
+    const otherTarget = { mode: "delete" as const, sessionId: "session-other" };
+    expect(updater(otherTarget)).toBe(otherTarget);
     expect(spies.closeSessionTabs).toHaveBeenCalledWith(["parent-1", "session-1"], "deleted");
     expect(spies.resetSessionRuntime).toHaveBeenCalled();
     expect(spies.setWorkspaceState).toHaveBeenCalledWith(expect.objectContaining({ workspace: "/repo" }));
