@@ -1,6 +1,10 @@
 # EXP-002: Memory in the loop on continuation tasks (model in the loop, paid)
 
-- **Status:** PROPOSED. Date 2026-12-02. **Needs Owner approval of this protocol and its budget before any paid request** (Owner brief §12). Offline preparation (§9 steps 1–4) costs nothing and may proceed. After approval, §1–8 do not change; results go in §11 and revisions in §12.
+> [!CAUTION]
+> **Phase 4 状态更新（2026-12-02）：`NOT_READY`（已由 [`EXP-002-R`](EXP-002-R-cognitive-control-and-learning.md) 取代）**
+> 经 Astra 独立审查（`CE-12/14`：`EXP-002_READINESS.md`）与 Phase 4 双审查综合裁定（决策 `D-05`），本原始协议草案**保持 `NOT_READY` 且不得直接启动任何付费运行**。原因包括：缺少本地硬请求上限闸门回环自测、未纳入 `error_pull_prompt` / `repeat_fail_push` / `nevi_proxy_gate` 完整六臂对照、未覆盖类型化无缓存尾槽通道（`08`）与 L4 跨会话学习验证（`07`）。下方完整保留 Opus 原始协议文本作为历史对照记录；后续离线预检与审批请以 [`EXP-002-R-cognitive-control-and-learning.md`](EXP-002-R-cognitive-control-and-learning.md) 为唯一权威。
+
+- **Status:** `NOT_READY` (Superseded by `EXP-002-R`; originally PROPOSED 2026-12-02). **Needs Owner approval of this protocol and its budget before any paid request** (Owner brief §12). Offline preparation (§9 steps 1–4) costs nothing and may proceed. After approval, §1–8 do not change; results go in §11 and revisions in §12.
 - **Design under test:** the raw evidence lane in `recall` ([05](../05-memory-architecture.md) §5, Integration Dependency ID-01) and the error-triggered precedent push ([06](../06-attention-architecture.md) §5, ID-05).
 - **Level:** L3, a real model in the real Agent Loop on purpose-built tasks ([13](../13-experiment-methodology.md) §1). Offline work so far (EXP-001, EXP-006, EXP-008) showed the mechanisms find the right record and are cheap. It did not show that a model uses them or that outcomes change. This experiment measures that.
 - **Not TB2.** No TB2 task, data, runner, cohort, job ID or evidence directory is used or written ([14](../14-core-2.0-integration.md) §6 item 3).

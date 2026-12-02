@@ -68,3 +68,19 @@ Changes after seeing results are allowed only as labelled revisions (R1, R2, …
 - Do not quote an offline result as a task result.
 - Do not quote one corpus's number as if it held for another (EXP-001 false-hit rates differ by corpus).
 - An experiment can reject the design that motivated it; the design document is revised, not the experiment.
+
+---
+
+## 8. Phase 4 双审查强制方法学防线（响应 Astra `CE-01/02/04/05/06/08/10/14/16/18`）
+
+经 Astra 独立审查与 Carbon 复核，以下九条硬规则自 Phase 4 起强制适用于全部认知演化离线与在线实验：
+
+1. **历史已变异数据库诚实标注为 `UNVERIFIABLE`（`CE-01`）**：2026-12-02 事件中被 `sqlite3` 非只读打开触发 WAL checkpoint 重写的 7 份基准证据 DB，其事发前原始字节不可再独立复核；所有报告、清单与交接文档必须如实保留 `UNVERIFIABLE` 标签，**严禁伪造事后校验和、严禁改动或回写任何历史 TB2 产物或 Raw Reward**。今后访问任何 SQLite 证据库前一律强制 `mode=ro&immutable=1` 或只读 APFS 冻结克隆。
+2. **血缘连通分量级切分与有序冻结清单（`CE-02`）**：在划分 dev/test 之前，必须按 `corpus.Lineage` 的**连通分量（整个派生树）**而非单会话做分组切分，杜绝跨 split 血缘泄漏；冻结清单除 SHA-256 外必须记录有序文件列表与原始 `mtime`。
+3. **严格区分回顾性诊断（Retrospective Diagnostic）与前瞻性验证（Prospective Confirmation）（`CE-02` / `CE-18`）**：任何在已被先前实验（`EXP-001/003/005/006/008`）分析或调参过的 `CORPUS-F1` 语料上重新运行的指标（如 `EXP-010` Part 1/3），**只能标注为 `RETROSPECTIVE_DIAGNOSTIC`**；绝不可在观测 `test` 分割后调参并宣称独立验证通过！真正的前瞻性确认必须等待新语料或 `EXP-002-R` 独立运行。
+4. **独立按类型 RNG 流（`CE-05`）**：多类型抽样测试器（如 `cmd/retrieval-exp`）严禁共用单个全局 `rand.Rand`；每种查询类型必须派生自确定性 `typeRNG(seed, tag)`，确保增删一种查询类型不扰动其他类型的抽样分布（已在 Commit `4feaf017` 修复）。
+5. **跨会话模糊血缘默认闭环失败（Fail-Closed）（`CE-06`）**：当两个独立会话碰巧复用同一工具调用 ID 与等价内容导致归属存在歧义时，生产或高严谨对比模式须调用 `corpus.NewStrictLineage` / `Ambiguous(session, id)` 拒绝跨血缘引用，不得乐观猜测归属。
+6. **无损 JSON 与严格批次/结果归因（`CE-08` / `CE-15`）**：解析日志中的大整数（如 64 位 ID / 雪花编号）强制使用 `json.Decoder.UseNumber()`；判定“先例解决”时必须要求成功调用处于严格后继批次（`Batch > failBatch`）且中间变更调用自身 `Outcome == OK`。
+7. **合成基准边界声明（`CE-10` / §6）**：合成实验（如 `EXP-010` Part 2 的 800 个图用例、Part 5 的 20 场景与辛普森悖论仿真）**只证明算法不变量、契约一致性与数学反例成立**，严禁将其 100% 准确率作为真实生产有效性的证据。
+8. **统计推断必须匹配聚类结构（`CE-04`）**：若多次观测共享少量底层先例（如 `EXP-008` TB2 40 条标注推送仅源自 12 个先例），Wilson 独立二项置信区间会低估真实方差；后续标注抽样与汇报须同时报告独立先例数、任务级/先例级聚类 bootstrap 区间与标注者一致性。
+9. **硬请求上限与外部计费护栏先于在线运行（`CE-12` / `CE-14`）**：在线模型实验（`EXP-002-R`）启动前，必须在本地代理侧完成“达到请求上限即返回硬阻断（如第 721 次请求强制拒绝）且**绝不改动现有共享 Sub2API Key 的任何配额或属性**”的本地回环集成测试；在此之前协议一律保持 **`NOT_READY`**。

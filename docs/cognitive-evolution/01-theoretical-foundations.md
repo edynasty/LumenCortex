@@ -334,3 +334,25 @@ Each principle is the minimum common conclusion of the sections that imply it. S
 6. **Substrate drift.** H-CL-2 requires replaying validated items under two models; budget approval pending. Until measured, model-version assumptions are a precaution, not a finding.
 7. **Semanticization without an episode battery.** Can a candidate written in one episode ever become semantic memory, or must every semantic item be re-derived across ≥ 2 episodes (this doc §3.12)? The promotion policy is untested either way.
 8. **Do any of these constructs predict coding-task success at all?** No source here evaluates long-term memory for coding agents on workspace-changing tasks (`references/memory-systems.md` §6 item 10; `references/benchmarks-and-papers.md` §6). Every mapping is therefore conditional on LC's own experiments, starting with EXP-001's offline results.
+
+---
+
+## 7. Phase 4 ECA 规范理论增补与严格证据分级（响应 Astra `CE-18` 与 Carbon 独立理论审查）
+
+在保留 §§1–6 经典认知心理学审计结论的基础上，Phase 4 引入 **Epistemic Control Architecture (ECA)** 规范性计算理论层，并强制按照 Astra `CE-18` 要求将每一项理论组件明确标注为四级之一：**`ANALOGY`（启发性类比）**、**`HYPOTHESIS`（待检验假说）**、**`OFFLINE_PROTOTYPED`（离线算法/语料原型验证，非在线因果）**、**`UNPROVEN`（在线模型任务因果未证明）**。任何理论不得因作者提出或合成数据 100% 准确而被默认为生产有效。
+
+| 理论 / 算法组件 | 核心学术来源 | 在冻结权重 LLM Agent 中的计算对应 | 不可转移边界 | Phase 4 严格分级 | 证伪 / 验证通道 |
+|---|---|---|---|---|---|
+| **三级认识论证据导航（L1）** | Episodic vs. Semantic Memory (Tulving) + Information Foraging (Pirolli & Card) | 诊断线索 → 线程概览 → 居中 4 KiB 精确原始证据（`NavIndex` + `ProjectBoundedRead`） | 不可替代跨概念主题检索；不可绕过 `Session Store` 权威与隐私围栏 | **`OFFLINE_PROTOTYPED`**（L1/L2）；任务效用 **`UNPROVEN`** | `EXP-001/006/010` Part 1；`EXP-002-R` |
+| **有界 DNF 理由维护 + 正交隐私格（L2）** | JTMS (Doyle 1979) + Kernel Contraction (Hansson 1994) + LC ADR-0018/0023 | 必要前提（合取）× 独立充分理由（析取，硬界 $8\times 6$）+ **独立严格合取隐私传播**（`EvalBoundedDNFWithPrivacy`） | 合成 100% 准确仅证算法正确性；其他独立证据有效**绝不豁免**被撤回源的隐私传播义务 | **`OFFLINE_PROTOTYPED`**（L1 算法正确性）；生产笔记采纳 **`UNPROVEN`** | `EXP-005/010` Part 2；`ID-08` |
+| **净认知信息价值（L3 NEVI）** | Value of Information (Howard 1966) + Rational Metareasoning (Russell & Wefald 1991) | 衡量干预相对于保持静默的净决策收益；三分病因抑制自诊断工具契约与只读探针推送 | 离线重放不可识别反事实效应 $\Delta U_{\text{causal}}$；离线代理公式 `ProxyCalibrated=false`，绝不伪装已校准效用 | 规范框架：**`HYPOTHESIS`**；病因门控：**`OFFLINE_PROTOTYPED`**（回顾）；反事实效用：**`UNPROVEN`** | `EXP-008/010` Part 3；**`EXP-002-R` M1** |
+| **四轴软完成接地（L3）** | Nelson & Narens (1990) 外部接地监控 + LLM 自我纠正局限实证（L5–L8） | 严格区分 Runtime 状态 / 模型声明 / 验证状态 / 真实结果；默认仅软提示（`BlocksCompletion=false`）；绝不把正常迭代修改当无效循环 | `reECAVerify` 静态正则无法覆盖全部自定义验证脚本（导致 `unresolved_domain_failure` 50% 误触）；默认仅高特异性 `trailing_domain_failure` 可作候选 | **`OFFLINE_PROTOTYPED`**（回顾诊断）；在线收益 **`UNPROVEN`** | `EXP-010` Part 3；`EXP-009`；`EXP-002-R` M1 |
+| **类型化无缓存尾部提示通道（§8）** | 数据/建议分离 + 前缀 KV-Cache LCP 经济学 | `CognitiveHintEnvelope`（`OriginCognitiveHint`）隔离 `ToolResult.Content`/`ReceiptNotes`，强制 `ID-10` 边记录，置于最后缓存断点后 | 必须在真实上游网关验证 64-token 块对齐下的 `cached_tokens` 命中率与模型尾槽注意力采纳；不支持尾槽时降级为不可变侧栏消息 | 不变量与仿真：**`OFFLINE_PROTOTYPED`**；真实网关与模型采纳：**`UNPROVEN`** | `EXP-010` Part 4；`EXP-002-R` M1 |
+| **诊断-修复模式与干预式 Beta-UCB（L4）** | Explanation-Based Generalization (Mitchell 1986) + Structure-Mapping (Gentner 1983) + Pearl 混淆分析 | 对比片段 → 参数化修复 + 强制只读消歧探针 + `AvoidWhen` 反例窄化 + 零第二存储 `ExperienceProposal` 映射 + 干预后验分离 | 观察胜率受任务难度辛普森悖论混淆；合成 20 场景 100% 迁移仅为契约与反例证明，禁止自动删旧或自动执行高危动作 | 契约与反例：**`OFFLINE_PROTOTYPED`**；真实模型跨会话迁移：**`UNPROVEN`** | `EXP-010` Part 5；**`EXP-002-R` M2** |
+| **人脑全局工作空间 / 预测编码精细机制** | Baars / Dehaene / Friston | 仅保留“错误时按需招募 + 意外观测更新信念”的工程直觉 | 冻结权重 LLM 无持续竞争神经模块、无自由能梯度回传，拒绝伪生物机制堆砌（P8） | **`ANALOGY`**（仅限启发，不作为实现依据） | 不建独立实验 |
+
+### 7.1 修订原则补充（P11–P13）
+
+- **P11 — 隐私传播严格高于逻辑冗余（`PROPOSED` 硬不变量）**：在 L2 与 L4 中，多源逻辑支持（OR）永远只能缓解逻辑陈旧性，绝不可削弱或绕过任一被撤回/删除源会话的隐私合取传播（AND）。
+- **P12 — 字节节省不等于前缀缓存成本节省（`OFFLINE_PROTOTYPED` 经济学公理）**：任何会修改已缓存对话前缀中段的“瞬态删除”机制在 10:1 缓存折扣下都可能适得其反；瞬态视图必须严格位于最后缓存断点之后。
+- **P13 — 观察胜率不等于因果收益（`OFFLINE_PROTOTYPED` 统计公理）**：历史日志中策略暴露与任务难度天然混淆；在未经随机或准实验干预测量前，仅允许记录观察计数与 `Beta-UCB` 不确定性，禁止据此宣称因果提升或自动删除知识。

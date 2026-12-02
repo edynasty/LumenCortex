@@ -1,198 +1,157 @@
-# 04 — Target Cognitive Architecture (v0)
+# 04 — ECA 统一目标认知架构（Epistemic Control Architecture）
 
-- **Status:** HYPOTHESIS. The memory lane (§3.1) is PROTOTYPED and EXPERIMENTALLY_SUPPORTED offline ([05](05-memory-architecture.md), EXP-001). The repeated-failure notice (§4.2) is **REJECTED** offline (EXP-003: identical failing repeats are too rare to matter); its signature survives as an identity primitive. The error-triggered push (§4.1) is PROTOTYPED. Its offline precondition was decided in EXP-008 on the frozen corpus F1: it is cheap, and its precision is at the bar on omp (weak) and labeller-dependent on tb2. It goes to EXP-002. Belief state (§3.1): read-time recheck is EXPERIMENTALLY_SUPPORTED as an algorithm (EXP-005 Part A); inferring support lexically and the `touch` revision trigger are **REJECTED** (EXP-005 test). Every other edge of the loop is PROPOSED with a named experiment. Date 2026-12-01, revised 2026-12-02; baseline Core `d0e631d`.
-- **Inputs:** [01](01-theoretical-foundations.md), [02](02-current-architecture-audit.md), [03](03-reference-research.md), [05](05-memory-architecture.md).
-- **Constraint:** runs on the existing Engine, Agent Loop, Session Store and Harness. No second agent loop, permission system or memory database; no change to the Stable Host Contract v1 ([14](14-core-2.0-integration.md)).
+- **状态**：`PROPOSED_PHASE4_CANDIDATE`（Phase 4 整合版本，修订自 `ae33f58`，供 Opus 5.5 xhigh 与 Astra 6.1 独立审核）
+- **继承基线**：Core `main@d0e631d`、Opus 研究基线 `ae33f58`、Astra 独立审查（18 Findings）、Carbon 理论审查（`863df4fa`）
+- **核心原则**：**不另建平行 Cognitive Framework**；所有能力映射到既有 `runtime` / `internal/session` / `internal/knowledge` / `internal/verify` 底座，先在 `internal/cogevo/eca/` 研究工作区验证，生产接线全部走显式 Integration Dependency（`14-core-2.0-integration.md`）。
 
-## 1. Problem
+---
 
-The audit ([02](02-current-architecture-audit.md) §5) found a well-guarded evidence substrate, a working-memory block and four tool-gated feature groups — not a loop. Three structural gaps:
+## 1. 理论基础（Theoretical Foundation）
 
-1. **The loop closes only through the model's initiative.** Every path from stored experience back to a decision, except the Task State block, is a tool the model must decide to call. TB2 (fresh single-thread workspaces): `recall` in 6.7% of sessions, all returning nothing; Experience tools and `assess_cognition` 0%. ADR-0010 B3, the one multi-thread run, needed a tool-description change before the model called `recall`.
-2. **The episodic base is unreachable.** Tool calls and results never enter retrieval ([05](05-memory-architecture.md) §1).
-3. **Nothing observes the agent's own behaviour.** No repeated-failure or stall detection; failed checks do not revise stored notes or candidates; attention is computed only inside `read_thread` and never shapes a request.
+ECA 将 LumenCortex 认知架构从两种极端中解放出来：（1）LC `d0e631d` 的**认识论控制倒置**（把后台记忆维护暴露为 6 个需模型自调的死锁工具）；（2）Opus `ae33f58` 的**检索中心还原论**（把认知简化为原始日志 BM25 + 首次报错文本拼接）。
 
-## 2. Theoretical basis
+ECA 建立在四项规范性计算理论（Normative Computational Theories）与 Core 既有安全契约的汇合点上（完整分级裁决见 `01-theoretical-foundations.md`）：
+1. **信息价值与有限理性元推理（Howard 1966; Simon 1955; Russell & Wefald 1991; Horvitz 1999）**：认知干预消耗前缀缓存、Token 预算与模型注意力，仅当净边际决策效用大于保持静默时才应介入；
+2. **预测加工与主动推理（Rao & Ballard 1999; Friston 2010; Zacks 2007）**：以可观察预测误差（报错、验证失败、状态漂移）界定学习与监控边界，明确区分降熵的**认识论探针（Epistemic Probe）**与改变外部状态的**务实修改（Pragmatic Mutation）**；
+3. **有根析取理由维护与基底收缩（Doyle 1979 JTMS; Hansson 1994）**：以读取时有界 DNF 重验统一单源前提合取与多源独立印证，并与 `ADR-0018/0023` 合取隐私围栏严格解耦；
+4. **解释基泛化、结构映射与反事实因果选择（Mitchell et al. 1986; Gentner 1983; Pearl 2009; Lattimore & Szepesvári 2020）**：从“僵局 $\to$ 探针 $\to$ 修复 $\to$ 验证通过”对比窗口提取参数化诊断策略，并区分观测胜率与干预因果收益。
 
-What transfers from cognitive theory to a frozen-weight LLM agent, and how ([01](01-theoretical-foundations.md) §3–§5):
+---
 
-- **Executive control as external monitoring** (Norman & Shallice's supervisory system, Miyake's shifting/updating/inhibition): the agent may not notice its own perseveration, and a deterministic monitor over observable actions could. EXP-003 tested the narrowest form, re-running an identical failing call, and found it rare (H-EF-1 rejected): agents change the call after a failure. Perseveration at the level of a strategy is still untested.
-- **Metacognition grounded outside the model** (P1): verbalized confidence is miscalibrated; check outcomes and tool errors are the monitoring signal.
-- **Complementary stores** (CLS): verbatim episodes plus slowly derived, cited abstractions (P2).
-- **Justification-based belief maintenance** (JTMS/ATMS): a derived item is valid while its support set holds; LC already does this lazily for pinned sources.
-- **Global Workspace is rejected as a control architecture** (01 §3.5): the prompt is the only broadcast medium, and competition among "specialists" changes nothing measurable. What survives is narrow: *recruitment on error or novelty* (H-GW-1), i.e. event-triggered retrieval.
-- **ACT-R's lesson is rational analysis, not its equations**: rank by estimated need, and abstain below a threshold (P5, P6).
+## 2. 真实问题（Real Problem）
 
-## 3. The loop
+综合双审查复核与 `EXP-010` 实测，LC 当前面临四类具体的、可测量的工程与认知缺口：
+1. **L1 定位与可见性断裂（`CE-03`）**：检索在 64 KiB 单元全文上匹配成功，但真实 `read_thread` 截断为 4 KiB 头部视图，实测 TB2 长工具输出尾段关键线索保留率为 **`0/403 (0.0%)`**；并行多调用共用 `session#seq` 定位符产生碰撞；
+2. **L2 逻辑支撑与隐私传播失配（`CE-09` + Phase 4 §6）**：扁平合取 `belief.Recheck` 在多源规则局部文件漂移时假失效 **`100%`**、且把空支撑/孤儿观察误判为 `Applicable`；而未拆分隐私格的纯 DNF 又会违反 `ADR-0018/0023` 隐私撤销传播义务；
+3. **L3 无信息价值推送与静默虚假完成（`EXP-008` / `CE-11` / `C-EXP-2`）**：无病因门控推送在 TB2 上将 `115/155 (74.2%)`（全集）/`53/62 (85.5%)`（test）推送打在自诊断契约报错上（`note_write` 228/400 失败），拼进 `ToolResult.Content` 既击穿 `ReceiptNotes` KV-Cache 又触发 `ID-10`（P0 隐私阻塞）；同时 `35/93 (37.6%)` 的 TB2 失败会话属于未解领域错误下正常退出的静默虚假完成；
+4. **L4 过程宏死锁与不可迁移（§9–§10）**：LC `Experience` 提取上限 16 步而应用上限 8 步（9–16 步数学死锁）、要求盲猜 SHA-256 参数摘要（路径微变迁移率 **`0.0%`**）、且任一探索报错即拒验正向经验。
+
+---
+
+## 3. 形式化定义（Formal Definition）
+
+### 3.1 四层一闭环认知模型与九阶段状态转移
 
 ```mermaid
 flowchart LR
-  ACT[Action: model tool call] --> EP[Episodic record\nsession_messages + evidence index]
-  EP --> MON[Monitor\nrepeated failure, stall, contradiction]
-  EP --> ATT[Attention controller\ntriggers, abstention, budget]
-  MON --> ATT
-  KN[Derived knowledge\nnotes, claims, candidates] --> ATT
-  PR[Procedures\nverified, abstracted] --> ATT
-  ATT -->|bounded feedback on the triggering tool result| WM[Working state\nTask State + window]
-  WM --> DEC[Decision: model]
-  DEC --> ACT
-  VER[Verification\nchecks, receipts] --> BEL[Belief state\nsupport sets, applicability]
-  EP --> BEL
-  BEL --> KN
-  BEL --> PR
-  EP -->|repeated episodes + checked outcomes| PR
-  GOV[Authority tiers\nsoft / verified / host policy] -.governs.-> ATT
-  GOV -.governs.-> PR
+    OBS["1. Observation\n(ToolResult + Exit + Checks)"] --> EV["2. Evidence (L1)\n(Immutable Store + 3-Tier Nav)"]
+    EV --> ES["3. Epistemic State (L2)\n(Task State + Bounded RecheckDNF\n+ Conjunctive Privacy Gate)"]
+    ES --> ATT["4. Attention (L3)\n(Etiology + NEVI Proxy\n+ Typed Uncached-Tail Hint)"]
+    ATT --> DEC["5. Decision (LLM)\n(Open-Ended Reasoning\n& Semantic Judgment)"]
+    DEC --> ACT["6. Action\n(Read-Only Probe | Mutation | Finish)"]
+    ACT --> VER["7. Verification\n(Approved Closed Episodes\n+ Soft Completion Grounding)"]
+    VER --> LRN["8. Learning (L4)\n(Contrastive Window ->\nDiagnostic-Repair Schema)"]
+    LRN --> REV["9. Revision (L2+L4)\n(Counterexample AvoidWhen\n+ Interventional Posterior)"]
+    REV --> ES
+    VER --> OBS
 ```
 
-### 3.1 Responsibilities
+运行步 $t$ 的 ECA 认知状态定义为五元组：
+$$\Sigma_t = \langle W_t,\; \mathcal{I}_t^{(e)},\; \mathcal{G}_t,\; \mathcal{M}_t,\; \mathcal{D}_t \rangle$$
+- $W_t$：权威工作记忆 `Task State`（$\le 10\text{KiB}$，纯 Go Git-Blob 兼容文件指纹 + `session#seq` 观测锚点）；
+- $\mathcal{I}_t^{(e)}$：L1 不可变代际内存导航索引（绑定当前 `FenceEpoch` $e$ 与 Engine 内存硬上限，Session Store 保持唯一历史与读授权权威）；
+- $\mathcal{G}_t = (V, \mathcal{J}, \mathcal{P})$：L2 有界 DNF 信念图（含逻辑支撑集 $\mathcal{J}$ 与正交合取隐私血缘 $\mathcal{P}$）；
+- $\mathcal{M}_t$：L3 可观察元认知轨迹态（错误病因、持久度计数、验证状态与四维完成接地评估，零隐藏 CoT 依赖）；
+- $\mathcal{D}_t$：L4 复用 `knowledge.Experience` 存储契约的 `DiagnosticRepairSchema` 集合与分账后验（严格分离观测计数与干预计数）。
 
-| Component | Cognitive responsibility | Built on (existing code) | New work | Status |
-|---|---|---|---|---|
-| Episodic record | Keep what happened, addressable by locator | `session_messages`, `read_thread` | Evidence lane in `recall` ([05](05-memory-architecture.md) §5) | PROTOTYPED |
-| Working state | What the model holds now | Task State block, window | None; measure its marginal value (H-WM-1, EXP-007) | Implemented |
-| Derived knowledge | Cited statements: decisions, facts, hypotheses | Notes, resolution, maintainer candidates, claims | Support recorded by the writer (cites, observation locators), not inferred ([09](09-belief-revision.md) §8); contradiction marking RESEARCHING | PROPOSED |
-| Procedures | Reusable checked ways of doing recurring work | Experience pipeline | Abstracted procedures with framework-observed conditions (08, to be written) | RESEARCHING |
-| Monitor | Notice perseveration, stall, contradiction | — | Identical-repeat notice: **REJECTED** (EXP-003). Failure signature: PROTOTYPED as an identity for counting and evidence locators (§4.2); pushes are de-duplicated by class, not signature ([06](06-attention-architecture.md) §5.4). Strategy-level persistence, stall: HYPOTHESIS, no detector | Mixed |
-| Attention controller | Bring the right record at the right time, within budget | `recall`, Start index row, `contextAttention` ladder | Event triggers, abstention, per-turn budget, cache-stable placement (§4.1) | Error trigger PROTOTYPED (EXP-008: cost holds, precision weak/labeller-dependent); other triggers HYPOTHESIS |
-| Belief state | Which statements hold, on what support | Applicability, `ClaimsConflict`, fences, freshness | One read-time recheck semantics over recorded support (changed → `stale`, unverifiable → `unknown`, stale dominates); no event-driven marking, no inferred support, no `touch` trigger ([09](09-belief-revision.md)) | Algorithm EXPERIMENTALLY_SUPPORTED; inputs PROPOSED |
-| Verification | External grounding | Required checks, claims, delivery | None | Implemented |
-| Authority tiers | What a lesson may change | Workflow, approvals, sandbox, tool policy | Three-tier mapping (§4.3) | PROPOSED |
+### 3.2 Framework 与 LLM 的严格认知分工边界
 
-### 3.2 The edges, one by one
+> **防越界硬原则（§4）**：Framework 绝不试图用规则系统替代 LLM 的通用开放推理与语义判断。
 
-| Edge | Mechanism | Today | Target | Evidence / experiment |
-|---|---|---|---|---|
-| Memory → attention | Retrieval results become candidates for the prompt | Only on the model's `recall` call | Triggered retrieval on runtime events, abstaining below θ | EXP-001 (retrieval), EXP-002 (task effect) |
-| Attention → decision | Selected items enter the request | Task State only | Bounded `[hook]` feedback appended to the triggering tool result through the existing `AfterToolCall` lifecycle hook (§4.1) | EXP-002 |
-| Execution → experience | Every action and result is recorded | Yes (`session_messages`) | Plus an evidence index (derived, rebuildable) | EXP-001, EXP-006 |
-| Experience → knowledge | Notes and candidates cite episodes | Notes by the agent; candidates off; 17 of 55 test note versions carry an accepted cite, most refusals from missing `git` | The writer records support: Git-free content-hash cites and observation locators (`session#seq`); a lexical binder may *suggest* candidates (H-BIND-S) but creates no support | EXP-005 (inference rejected); H-BIND-S needs a model run |
-| Evidence → verified knowledge | Checks settle claims | Claims, required checks | Unchanged; model text never settles anything | ADR-0023 |
-| Counterexample → revision | New evidence withdraws or conflicts derived items | Source changes, Experience feedback | Read-time recheck of recorded support marks dependent notes and claims `stale` or `unknown`; no revision trigger on later calls | EXP-005 (recheck exact; `touch` 1/60) |
-| Learning → future behaviour | Procedures and lessons are offered or enforced | Experience tools, never called | Triggered offer (k = 1) of a verified procedure; host-authorized policy only by host | EXP-003, EXP-004 |
-
-## 4. Core mechanisms
-
-### 4.1 Attention controller (error trigger PROTOTYPED, EXP-008; other triggers HYPOTHESIS)
-
-**Formal model.** A run is a sequence of steps; after each tool result the runtime observes an event set $E_t$. A trigger is a deterministic rule $\tau: e \mapsto q$ that turns an event into a retrieval query:
-
-| Event $e$ | Query $q(e)$ | Rationale |
+| 认知职责维度 | **Framework（确定性算法独占）** | **LLM（开放语义推理独占）** |
 |---|---|---|
-| Tool result classified as error | Normalized first error line + tool name + paths in the call | Cue compatibility: errors recur in their own words (EXP-001 ERR) |
-| Repeated failure signature (§4.2) | The signature | **Dropped as a trigger** (EXP-003: ≤ 0.08 firings per 100 calls). The signature was to de-duplicate error-triggered pushes; withdrawn after EXP-008 dev run 1: agents retry with new arguments, so $\sigma$ rarely repeats, and pushes are de-duplicated by class ([06](06-attention-architecture.md) §5.4 gate 3) |
-| Failed required check | Check ID + failing output line | External grounding |
-| User correction (user turn after an agent claim of completion) | User text | User corrections are the highest-trust feedback |
-| Run start in a workspace with prior threads | Goal | Today's Start index row covers part of this |
+| **事实与溯源** | 不可变日志、请求信封、`ExactLocator`、来源围栏、隐私擦除 | 理解业务需求与长上下文语义 |
+| **信念核验** | 按需 `RecheckDNF`、文件字节哈希、闭环检查指纹、对称冲突标注 | 提出新假设、解释矛盾背后的设计原因 |
+| **注意力与提示** | 病因分类、预算封顶、类型化通道与来源边登记、缓存边界保护 | 判断收到的只读提示是否适用、决定是否调用 `read_thread` 深挖 |
+| **执行与学习** | 强制工具权限/审批/沙箱、从对比窗口抽取结构模板、不可变记录反例 | 设计最小复现探针、实例化参数化修复、综合权衡重构方案 |
 
-Each query goes through the two-lane retrieval with abstention ([05](05-memory-architecture.md) §5.3–5.4). Candidates $c$ carry relevance (BM25), coverage, source class and age; **they are ordered, never validated** (P5). Selection:
+---
 
-$$S_t = \operatorname{top}_k\{\, c \in C_t : \mathrm{cov}(c) \ge \theta,\ c \notin \mathrm{Shown}_{t-W..t},\ c \text{ not fenced or withdrawn} \,\}, \qquad \sum_{c \in S_t} \mathrm{bytes}(c) \le B$$
+## 4. 核心算法与四层职责（Core Algorithms & Four Layers）
 
-with $k$ small (P7; external evidence peaks at k = 1 for guidance), a per-turn byte budget $B$, and a de-duplication window $W$ so an item is not pushed again while it is still in the window. **No value of θ, k, B or W is fixed here**: θ comes from a dev split (EXP-006), k and B from EXP-002 arms, W defaults to "while the original push is still inside the window" because that is observable.
-
-**Coverage is necessary, not sufficient, for a push** (EXP-001 R4 §7.6, EXP-006 §7.3): even with every query term the history holds in one unit, a quarter to a third of tb2 and half or more of omp no-answer queries still get a hit, and the rule chosen on a dev split left 0.193 (tb2) and 0.306 (omp) false hits on held-out queries, mostly queries made of words that are common in the workspace. A pushed candidate must therefore also match the trigger's own identity, not just its words: the same normalized error class or failure signature (§4.2) as the event that fired. Candidates that pass only the coverage gate are left for a pulled `recall`, where the model asked and a low-coverage result can be shown as such.
-
-**What EXP-008 measured for the error trigger** (offline, test split of the frozen corpus F1; [06](06-attention-architecture.md) §8). The identity and resolution gates are what make a push relevant. Without them, the first-ranked unit for the failure line is judged useful for at most 4 of 40 pushes. With them, the push costs 0.9% (tb2) and 0.02% (omp) of tool-result bytes, and 0.55 (omp) and 0.93 or 0.48 (tb2, two labellers) of the pushes are judged useful. On tb2 the labellers split over a precedent from another task. About half of the pushes land on failures the agent fixed by itself within three calls (0.55 tb2, 0.43 omp), so even a fully relevant push could change at most the other half. Whether it changes anything is EXP-002's H-E2-3. One precedent can be pushed across many sessions (EXP-008 D7). Rate limits across sessions are not part of the design yet.
-
-**Relevance vs importance vs credibility vs applicability** are kept separate rather than summed: relevance and coverage order and gate; credibility is the source class shown to the model (observation, agent note, verified procedure); applicability is the existing freshness/fence check, which removes or labels an item; importance is not estimated at all (no evidence that a write-time importance score predicts need; [05](05-memory-architecture.md) §8). Competition between items is resolved only by the budget and order, not by an arbitrary weighted sum (the Governor's unsupported weights, [02](02-current-architecture-audit.md) §2, are the counterexample).
-
-**Placement and prompt cache.** Core already has the seam. A trusted Go lifecycle hook registered with `Engine.RegisterLifecycleHook` receives every `AfterToolCall` event with the tool name, arguments and result (`runtime.LifecycleRequest`, no reasoning), and may return `Feedback`. The loop appends that feedback to the tool result as `"\n\n[hook] …"`, truncated to 1,024 bytes, **before** the result row is persisted (`internal/agent/loop.go:813-852`, `callback.go:487 appendHookFeedback`; a commit receipt is never displaced). Consequences: (1) the push is part of an immutable row, so every later request reproduces it byte-identically and the cached prefix is never invalidated; (2) the `[hook]` marker separates it from tool output; (3) 1,024 bytes is a hard ceiling on $B$ per trigger; (4) no Agent Loop, Session Store or migration change is needed. Rejected alternatives: an unpersisted per-request injection (changes the request at that position on the next step and breaks the cache from there on); a new `runtime_notice` row after the result (`protocol.OriginRuntimeNotice` exists, but appending it from a trigger is an Agent Loop and recovery change for no measured benefit). Open: hook feedback today carries no locator structure and is not distinguishable from other hooks' feedback in the stored row; EXP-002 must check whether the model treats it as evidence or noise.
-
-**Which memories are pushed, which must be pulled.** Pushed: evidence about the *current* error or repeated action, and a verified procedure whose conditions match observed facts. Pulled (model calls `recall`): everything topic-level, historical or exploratory. Rationale: push only where the trigger supplies a precise, compatible cue (EXP-001: lexical cue-compatible queries are where retrieval is reliable), and keep the push rate low enough that the model does not learn to ignore it (unmeasured; EXP-002 records the model's use of pushed items).
-
-Cost bound: no model call in the trigger path; one retrieval per trigger (tb2-size workspace: ~1–3 ms mean; 400 MB history: ~50–260 ms mean, p95 up to ~0.8 s in the in-memory prototype, EXP-001 R4 §7.9), inside the hook's 5 s default deadline. The full error trigger, with retrieval, gates and resolution scan, measured p95 8.7 ms on tb2 and 133 ms on omp (max 705 ms over a 320k-unit history; EXP-008).
-
-### 4.2 Monitor: repeated failure (REJECTED as a notice; signature PROTOTYPED, EXP-003)
-
-A failure signature is a deterministic function of observable fields:
-
-$$\sigma(a, r) = \big(\text{tool},\ \mathrm{norm}(\text{args}),\ \mathrm{class}(r)\big)$$
-
-where $\mathrm{norm}$ removes volatile parts (temporary paths, timestamps, PIDs, generated ids) and $\mathrm{class}(r)$ is the normalized first error line of the result. The proposed escalation ladder was:
-
-| $n_\sigma$ | Action | Authority |
-|---|---|---|
-| 2 | Soft guidance: "this exact action failed the same way N times" + retrieved evidence of earlier resolutions of $\mathrm{class}(r)$ | Notice only |
-| 3 | Suggest a strategy change or re-verification of the assumption the action relies on | Notice only |
-| any | Stop, ask the user, or block the action | **Only** if a host or user-authorized policy says so (Hard Policy, §4.3) |
-
-**Result** ([EXP-003](experiments/EXP-003-repeated-failure-monitor.md) §7, offline, pre-registered, dev/test split, blinded model labeller):
-
-- **The premise fails.** No failed LC TB2 trial reaches $n_\sigma = 3$ (0/33 test, 0/57 dev); the notice would fire 0.08 times per 100 tool calls on tb2 and 0.02 on OMP. H-EF-1 rejected. Whether a notice helps when it fires is unknown (13 recurrences in all data, H-META-1 undecided), but at this rate it cannot be a material source of improvement.
-- **The signature is right.** Labelled precision 0.957 (22/23, test); the error class is needed (exit status alone 0.733); normalization adds little over exact arguments (16 of 18 events found without it). Its one false merge (T1) is masking a whole-value git SHA as a generated id; the next version masks hex only inside longer values. Leaving out copied calls corpus-wide (EXP-003 T6) changes no decision: on non-copied pairs, precision is 18/19 and exit status alone 15/22, and exact arguments find 12 of 14 events.
-- **Widening does not help.** Same tool + same error class with any arguments fires 2 times per 100 tb2 calls, and the next same-tool call succeeds in about 65% of cases with nothing mutating in between (tb2 0.647, omp 0.649; tb2 corrected for MON-F1, EXP-003 T5): agents already correct the call. A notice on "same error again" would mostly be wrong.
-- **A tool's own rejection can cure its precondition** (T3: OMP's edit rejection displays the lines it complained about). Any future monitor needs per-tool knowledge of self-curing failures.
-
-**Decision.** The ladder is not built. The signature stays as a primitive for counting and locating repeated failures as negative evidence for learning (08, EXP-004) and belief revision (EXP-005). Persisting with a failing *strategy* through varied calls is the open form of the question; it needs an observable definition (e.g. the same failing check or test across different actions) and its own labelled data before any detector is designed.
-
-### 4.3 Executable memory: three authority tiers (PROPOSED)
-
-| Tier | What it can do | Who can create it | How it is retired |
+| ECA 层级 | 核心职责与详细设计文档 | 核心原型实现 | 核心算法 |
 |---|---|---|---|
-| Soft Guidance | Appear as hook feedback on a tool result (attention push) or in recall results | Runtime from records; agent via notes | Withdrawn when its support set empties; never enforces |
-| Verified Procedure | Be offered (k = 1) when its framework-observed conditions hold; can be adopted and applied through the existing Experience path | Experience pipeline after checked validation | Counterexample or failed application revises or retires it (existing feedback) |
-| Hard Policy | Require re-verification, ask, or block | **Host or user only**, through existing Workflow / Approval / Sandbox / Tool Policy | By its author |
+| **L1 Episodic Evidence** | 不可变历史权威 + 三级认知导航（诊断线索→线程概览→居中窗口原文） + 原子代际切换（[05-memory-architecture.md](05-memory-architecture.md)） | `internal/cogevo/eca/l1_navigator.go` | `Navigate`（`Query→Locate→Authorize→Read→Interpret→Verify`）、`ProjectBoundedRead`（居中 4 KiB 窗）、`ExcessInfo`、`GitBlobSHA1` |
+| **L2 Epistemic State** | 有界 DNF 多源支撑重验 + 严格合取隐私围栏 + 存在性检验 + 对称冲突检测（[09-belief-revision.md](09-belief-revision.md)） | `internal/cogevo/eca/l2_epistemic.go` | `EvalBoundedDNFWithPrivacy`（4-Pass 有根不动点 + 隐私合取传播） |
+| **L3 Metacognitive Control** | 病因过滤 + 6 臂统一对照框架 + NEVI 代理门控 + 四维软完成接地（[06-attention-architecture.md](06-attention-architecture.md)、[10-metacognition.md](10-metacognition.md)） | `internal/cogevo/eca/l3_metacog.go` | `ClassifyEtiology`、`L3SessionTracker.Decide`、`AssessCompletionGrounding` |
+| **Typed Hint Channel** | 隔离于 `ToolResult.Content` 的非缓存尾部类型化认知提示通道，闭合 `ID-10` 与 `ReceiptNotes`（[08-typed-cognitive-hint-channel.md](08-typed-cognitive-hint-channel.md)） | `internal/cogevo/eca/hint_channel.go` | `BuildTypedHintEnvelope`、`AuditChannelInvariants`、`SimulateChannelEconomics` |
+| **L4 Adaptive Learning** | `Episode→Hypothesis→Probe→Repair→Verification→Feedback→Revision` 闭环，复用 `Experience` 契约（[07-learning-architecture.md](07-learning-architecture.md)） | `internal/cogevo/eca/l4_learning.go` | `ExtractContrastiveEpisode`、`SynthesizeSchema`、`ToExperienceProposal`、`ApplyInterventionalFeedback`、`Beta-UCB` |
 
-The agent can propose a policy as text; it cannot create, upgrade or enforce one. A memory never bypasses an existing approval, sandbox or tool-policy decision. Details in 11 (to be written) and the Horon comparison in [03](03-reference-research.md) §2.
+---
 
-## 5. What changes in existing modules
+## 5. 现有 Cognitive 七领域与 ECA 四层的精确能力映射及模块处置（§13.6 & §13.7）
 
-| Module | Decision | Reason |
-|---|---|---|
-| Provenance, fences, applicability, settled-outcome rules | **Keep, extend to the evidence index** | They are the valuable part (02 §5) |
-| `recall` | **Extend** with the evidence lane; threads lane unchanged | EXP-001 |
-| `contextAttention` ladder in `read_thread` | **Keep until replaced**; do not extend | Never reaches a request; its job moves to the attention controller |
-| Governor value function and LLM curator | **Freeze** (no further investment) | Unsupported weights, host-only, unused (02 §6) |
-| Native graph node kinds created only by host | **Freeze** | No run writer, no consumer |
-| Maintainer pass | **Keep off by default** | Write-time distillation loses facts; no validation-rate evidence |
-| Experience (exact macro) | **Keep as the safe floor**; abstraction is a learning-track experiment | 0 calls; transfer unmeasured |
-| `assess_cognition` | **Keep, do not extend** until the monitor shows which assessments matter | 0 calls |
+### 5.1 七领域 ↔ ECA 映射表
 
-Nothing is deleted on this branch; deletion of shared authoritative modules needs Core 2.0 coordination ([14](14-core-2.0-integration.md)).
-
-## 6. Hypotheses and experiments
-
-| ID | Hypothesis | Experiment | Kind |
+| 原 LC 7-Domain / 现有子系统 | 对应 ECA 层 | 处置结论 | 精确工程依据与迁移边界 |
 |---|---|---|---|
-| H-EP-1, H-SEG-1, H-CUE-1 | Raw evidence lane (supported); exchange as ranking unit (rejected on real data, R4: index messages, display exchanges); cue classes | EXP-001 | Done, offline, revised R4 |
-| — | Storage, θ on dev split, intent supersession, large-history abstention | EXP-006 | Offline |
-| H-EF-1, H-META-1 | Repeated-failure monitor base rates and false-alarm rate | EXP-003 | **Done** offline: H-EF-1 rejected, H-META-1 undecided; signature supported (H-META-2, H-CLASS) |
-| H-ATT-1, H-ATT-2 | The error-triggered push is cheap (≤ 2% of tool-result bytes) and precise (≥ 0.5 judged useful) | EXP-008 | **Done** offline on F1: H-ATT-1 holds on both corpora; H-ATT-2 holds on omp (weak), labeller-dependent on tb2; push arms go to EXP-002 |
-| H-GW-1 | Error-triggered push beats start-of-run push at equal budget; two-lane recall changes task outcomes | EXP-002 | Model-in-loop, **needs Owner approval and budget** |
-| H-BR-1a; H-BIND-1/2; H-BR-3 | Recheck matches the oracle; lexical binding supplies support; a touch of a note's basis signals revision | EXP-005 | **Done** offline: H-BR-1a not falsified; H-BIND-1, H-BIND-2 (not robustly) and H-BR-3 falsified |
-| H-BR-1b, H-BIND-S | A stale mark changes downstream action; agents record support when citing is cheap | — | Model-in-loop, not designed |
-| H-PROC-1, H-SOAR-1, H-CLS-1 | Abstracted procedures transfer; impasse-derived candidates validate more | EXP-004 | Offline archive mining, then model-in-loop |
-| H-WM-1 | Placement and size of the working state | EXP-007 | Model-in-loop, needs approval |
+| **Working Memory (`internal/taskstate`, `ContextEpoch`, `ReceiptNotes`)** | **L2** | **保留并增强（KEEP + IMPROVE）** | 10 KiB 有界块与 `ContextEpoch` 极扎实；通过 `ID-08` 补纯 Go `GitBlobSHA1` 与 `session#seq` 引用、扩容笔记上限，并通过类型化提示通道消除对 `ReceiptNotes` 的 JSON 破坏。 |
+| **Episodic Recall (`internal/threadctx`, `runtime/threads.go`, `transcript.go`)** | **L1** | **保留并扩展为三级导航（EXTEND）** | 保留现有线程概览作为 Tier 2；新增有界内存原文证据索引（Tier 3，居中 4 KiB 读页）与诊断线索头（Tier 1）；不废除 Session Store 唯一权威。 |
+| **Semantic Candidates (`cognition_candidates`, `MaintainCognition`, `read_knowledge`)** | **L2** | **简化收口（SIMPLIFY）** | 与原生图双脑分裂，统一接入 `RecheckDNF` 读取重验契约；取消无验证自由文本晋升。 |
+| **Native Graph & Assessment (`cognition_nodes`, `assess_cognition`)** | **L2** | **暂停加码、按 `D-06` 保留不删（DEFER）** | CLI/普通运行无写入源且恒返 0 条；保留底层表结构不破兼容，暂停投入，待 L2 `RecheckDNF` 经 `EXP-002-R` 验证后统一演进。 |
+| **Procedural Experience (`internal/knowledge/experience.go`, `runtime/experience*.go`)** | **L4** | **复用存储与断言契约、替换执行语义（REPLACE SEMANTICS / REUSE STORE）** | 保留 `knowledge.ExperienceProposal`、`Assertion`、`Origin`、`Uses` 安全边界，废除 9–16 步死锁的 SHA-256 精确回调重放，以 `Diagnostic-Repair Schema` 适配写入（`ToExperienceProposal()`）。 |
+| **Attention (`contextAttention`, `LocatorCatalog`, Opus `T1`)** | **L3 + Hint Channel** | **替换（REPLACE）** | `LocatorCatalog` 从未接线，Opus `T1` 缺病因门控且违背 `ID-10`；统一由 L3 6 臂控制器 + 非缓存尾部类型化通道承接。 |
+| **Governance (`GovernorAnalyzer`, `LLMGovernorCurator`, `GovernorApply`)** | **L4 / Core Policy** | **按 `D-06` 暂停废弃评分公式，权限保留给 Core（DEFER / KEEP POLICY）** | 停止维护 0.19 恒零权重与自拒 `Epoch` 计划；硬安全边界（`D-07`）永久归宿主 `Workflow / Approval / Sandbox / ADR-0017/0018` 独占。 |
 
-The registry with protocols and order is [15](15-implementation-roadmap.md) §2.
+---
 
-## 7. Code paths
+## 6. 状态与数据结构（State & Data Structures）
 
-| Path | Content | Status |
-|---|---|---|
-| `internal/cogevo/sessionlog` | Units, code tokenizer, BM25 index, coverage, RRF, supersession reorder | PROTOTYPED |
-| `internal/cogevo/cmd/retrieval-exp` | EXP-001 harness, corpora, metrics, exploration simulator | PROTOTYPED |
-| `internal/cogevo/monitor` | Failure signatures, the escalation ladder and replay over stored transcripts; `cmd/monitor-exp` harness and pair scoring | PROTOTYPED (EXP-003) |
-| `internal/cogevo/belief`, `cmd/belief-exp` | Support sets, read-time recheck (Tarjan), event marker, Warshall oracle, note binder, triggers; EXP-005 harness | PROTOTYPED (EXP-005) |
-| `internal/cogevo/attention`, `cmd/attention-exp` | Cue, class, query, gates, resolution scan, rendering, chronological replay; EXP-008 harness. No `runtime.LifecycleHook` implementation yet (EXP-002 step 1) | PROTOTYPED (EXP-008) |
-| `internal/cogevo/corpus` `Lineage`, `cmd/lineage-exp` | Corpus-wide attribution of copied tool calls (resumed and forked sessions); lineage census | PROTOTYPED (EXP-008 T1/T3, EXP-003 T6) |
+完整 Go 结构体定义见 `internal/cogevo/eca/{l1_navigator,l2_epistemic,l3_metacog,hint_channel,l4_learning}.go`：
+- L1：`NavIndex`（`atomic.Pointer[indexGeneration]`）、`NavConfig`、`LocatedEvidence`、`DiagnosticCueEntry`；
+- L2：`EpistemicGraph`、`EpistemicItem`、`EpistemicVerdict{Logical, Privacy, Usable}`；
+- L3：`L3SessionTracker`、`ControlArm`（6 臂枚举）、`InterventionDecision`、`CompletionGroundingAssessment`；
+- Channel：`CognitiveHintEnvelope{HintID, Origin, Kind, TargetCallID, SourceSessionIDs, FenceEpoch, LineageComplete, Body, TTLSteps}`；
+- L4：`DiagnosticRepairSchema`、`StructuralSignature`、`DisambiguatingProbe`、`ParameterizedRepair`、`VerificationObligation`、`CounterexampleRecord`、`BanditPosterior`。
 
-## 8. Results so far
+---
 
-The memory lane has evidence (EXP-001, offline, mechanism level). The repeated-failure monitor was tested and its notice rejected (EXP-003, offline); its signature is supported as an identity. Belief revision (EXP-005, offline): the recheck algorithm is exact, but the recorded runs give it little to check, and support cannot be inferred from transcripts with the required precision. The error-triggered push (EXP-008, offline) is cheap. Its precision is at the bar on omp and depends on the labeller on tb2, and that depends on its gates, not on retrieval. Every other edge is a hypothesis.
+## 7. 安全不变量（Safety Invariants）
 
-## 9. Current conclusions
+1. **INV-1（权威非升级，对齐 `D-07`）**：任何 ECA 层数据结构（提示、先例、诊断模式、后验分数）永远无法创建、放宽或覆盖 `Hard Policy`（工具白名单、审批上限、沙箱、Workflow 状态、受批检查）。
+2. **INV-2（Session Store 唯一原始权威）**：所有衍生内存索引与诊断线索都是可丢弃重建的从属视图；展示前必须经实时授权与围栏核查。
+3. **INV-3（逻辑支持与隐私传播严格正交，§6）**：`RecheckDNF` 的析取仅用于逻辑新鲜度；隐私撤销/删除（`source_fences` / `PurgeSession`）严格执行**合取传播**，任一贡献源受围栏即全量拦截。
+4. **INV-4（`ID-10` 来源边完备与原始载荷零污染，§8）**：认知提示严禁修改 `ToolResult.Content`；跨会话提示必须携带完整 `SourceSessionIDs` 并标记 `OriginCognitiveHint`，禁止被回灌索引为原始事实。
+5. **INV-5（软干预默认与无自动高风险执行/删除，§7 & §9）**：L3 完成接地默认仅发软提示（`BlocksCompletion=false`）；L4 低效用模式仅标 `SchemaLowUtilityAdvisory` 不自动删除，高风险修复强制 `RequiresHostGate=true`。
 
-1. The target is one loop over the existing substrate whose missing parts are **triggers and an episodic evidence lane**, not new memory types. A behaviour monitor for identical repeats is not one of them (EXP-003); behaviour monitoring at the strategy level remains open.
-2. Attention is deterministic selection under a budget, gated by abstention, placed so the prompt cache is unaffected; it never validates.
-3. Lessons change behaviour through three authority tiers, and only the host or user creates enforcement.
-4. Belief state is a read-time check of support **the writer recorded**; the framework does not guess what a statement rests on, and it does not watch later calls for revision signals (EXP-005). Its bottleneck is the input: cheap, Git-free citing.
+---
 
-## 10. Open questions
+## 8. 计算成本（Computational Cost）
 
-1. Does the model use pushed items, or learn to ignore them? (EXP-002 must log use: citation of the locator, change of next action.)
-2. Is the push rate on a real workspace low enough? For the repeat trigger, yes and too low to matter (EXP-003). For the error trigger, the push rate follows the failure rate. 13% of tb2 test calls and 3.4% of omp test calls fail (F1), so error pushes need gating (identity, resolution) and class de-duplication ([06](06-attention-architecture.md) §5.4). EXP-008 test: tb2 `design` pushes after 26% of failed calls (3.3 per 100 calls), omp after 4.5% (0.15 per 100 calls). Per session the rate is bounded by class de-duplication; across sessions it is not (D7).
-3. Which error classification is good enough for $\mathrm{class}(r)$ without a model call? The normalized first error line separates failures well (precision 0.957 vs 0.733 for exit status, EXP-003); it is weak for Python (`Traceback` names no exception) and when a tool's rejection sentence has no error keyword (T3).
-4. How does the monitor treat subagents and resumed sessions? A forked subagent, and a session resumed into a new file, repeat their source's calls with the same ids. These copies must be left out corpus-wide, not only within one trial (EXP-003 R3, T6; EXP-008 T1, T3), and a precedent must never come from the trigger's own lineage. Otherwise counting is per session.
-5. When a pushed item is later contradicted, should the runtime append a retraction notice?
+- **L1 内存与检索**：有界于 `NavConfig.MaxMemoryBytes`（默认 128 MiB），超限优雅降级；单次 `Navigate` 为毫秒级，原子指针读零锁竞争；
+- **L2 重验**：有界 DNF（`MaxClauses=8, MaxClauseWidth=6`）使最坏单节点子句数常数封顶，千节点重验约亚毫秒级（`~0.26 ms`）；
+- **L3 与提示通道**：单步观测 $O(1)$；`ChannelUncachedTailTypedHint` 在 40 轮 / 200 轮轨迹上保持 **`0` 次 KV-Cache 前缀失效**，单会话 3 次提示净增量成本仅 **`+$0.000144`**（相比 `ChannelLegacyHookAppend` 在 200 轮上的 `+$0.5631` 节省 **3,900×**）。
+
+---
+
+## 9. 可证伪假设（Falsifiable Hypotheses）
+
+1. **H-ECA-L1**：居中 4 KiB 投影在真实长输出上使定位命中后的实际可读保留率显著高于头部 4 KiB 截断（离线 `EXP-010` Part 1 验证）。
+2. **H-ECA-L2**：`EvalBoundedDNFWithPrivacy` 在全部 8 类逻辑与隐私反例场景下严格击败扁平合取、无隐私 DNF 与简单计数器（离线 `EXP-010` Part 2 验证；**仅证算法正确性，不证生产效益**）。
+3. **H-ECA-CH**：非缓存尾部类型化通道同时满足 6 项 §8 安全不变量且在真实前缀缓存计费模型下严格便宜于中段 TTL 删除与旧 hook 拼接（离线 `EXP-010` Part 4 验证）。
+4. **H-ECA-ONLINE（核心终极证伪门）**：在 `EXP-002-R` 模型在环对照中，ECA 机制必须在单会话（M1）或跨会话（M2）真实任务上显著优于零推送强基线（含 `error_pull_prompt`），且在无先例干扰池与过时先例池上无显著负迁移；否则未达标层级必须降级或裁剪。
+
+---
+
+## 10. 实验结果（Experimental Results）
+
+详见 [EXP-010-eca-l1-l4-offline-validation.md](experiments/EXP-010-eca-l1-l4-offline-validation.md) 与 [exp010-results.json](experiments/EXP-010/results/exp010-results.json)：
+- **L1**：真实 TB2 403 条长单元尾段保留率由 `0.0%` 升至 **`89.8%`**；100 条合成长输出由 `0.0%` 升至 **`100.0%`**；
+- **L2**：4 算法 800 次反例消融中，唯 `eca_bounded_dnf_with_privacy` 达成 8/8 维度 `1.000`；
+- **L3**：全集 TB2 `first_fail_push` 155 次推送中 115 次落在契约报错，`repeat_fail_push`（15 次）与 `nevi_proxy_gate`（32 次）契约误推 `0` 且因果纯度 `100%`；成功/失败会话中段编辑循环均值分别为 `6.25` / `6.15`；完成接地硬阻断 `0`；
+- **Hint Channel**：`uncached_tail_typed_hint` 6/6 不变量全绿、`0` 缓存失效、`+$0.000144` 增量成本；
+- **L4**：路径迁移率 `100%`（旧宏 `0%`）、症状别名探针安全弃权 `100%`、`ExperienceProposal` 契约兼容率 `100%`、辛普森悖论 5/5 种子证实干预 `Beta-UCB` 击败观测胜率。
+
+---
+
+## 11. 已知限制与尚未解决的问题（Known Limitations & Open Problems）
+
+### 已知限制
+1. **反事实行为效用仍为 `UNPROVEN`**：本阶段全部实验为离线与受控合成验证，尚未经过 DeepSeek V4.1 Flash 1017 真实模型在环测试（`EXP-002` / `EXP-002-R` 严格保持 `NOT_READY` 等待授权）；
+2. **非缓存尾部槽位依赖上游 Provider 前缀缓存断点行为**：不同模型供应商（DeepSeek / Anthropic / OpenAI）的隐式/显式缓存匹配粒度存在差异，需在真实运行中按 `cached_input_tokens` 实测校验；
+3. **跨语言/同义改写检索盲区仍在**：在未引入稠密向量（`LD-03` 延续）前，完全无词法交集的自然语言改写仍依赖 Tier 1 诊断线索头覆盖，未覆盖领域召回可能掉点。
+
+### 尚未解决的问题
+1. **O-1（多探针组合开销）**：当同一症状匹配多条竞争 `DiagnosticRepairSchema` 分支时，如何以最少只读探针步数完成信息增益最大化的二分判别？
+2. **O-2（生产级 `ID-10` 与 Compaction 交互）**：当会话发生上下文压缩（`RepairContext` / `ResetContext`）时，如何既保留 `OriginCognitiveHint` 触发的 `derived_edges` 以便未来 `Revoke` 生效，又避免已折叠提示重复注入？
+3. **O-3（跨工作区诊断模式脱敏边界）**：除 `SafeExperienceText` 规则过滤外，跨仓库共享脱敏模式是否需要显式人工确认门？

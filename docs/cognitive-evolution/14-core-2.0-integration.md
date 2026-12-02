@@ -65,3 +65,21 @@ Ordered by when the roadmap ([15](15-implementation-roadmap.md)) would need them
 2. **Tool prefix and caching.** Any tool-description change resets prompt caches once; batch ID-01 with other tool changes of the same release.
 3. **TB2 comparability.** A Core SHA with ID-01 or ID-05 is a different harness. Benchmark cohorts bind to their SHA; cognitive changes must not land in the middle of a frozen cohort's candidate.
 4. **Hook feedback contention.** Other hooks may also return `AfterToolCall` feedback; the 1,024-byte truncation applies to the joined feedback. ID-05 must measure its share.
+
+---
+
+## 7. Phase 4 ECA 集成依赖增补（ID-11..ID-14）与零冲突边界核验
+
+Phase 4 全部新增代码与文档均严格限制在 `internal/cogevo/` 与 `docs/cognitive-evolution/` 内：
+- **对共享生产模块修改数（相对 `ae33f58`）**：**`0` 个文件**（`git diff --stat ae33f58..HEAD -- ':!internal/cogevo' ':!docs/cognitive-evolution'` 为空）；
+- **Core 2.0 最新主线无冲突验证（2026-12-02）**：在 `wt/cognitive-eca` 对最新 `feat/core-host-contract-v1`（`9ccc20075de0f07d472e2d250348a4cb66df616c`）执行 `git merge-tree --write-tree feat/core-host-contract-v1 HEAD`，结果**零冲突**（合成树 `f5e3edfa306d9197dc454c37c9de6bea46cfb1b2`）；
+- **绝对不触碰边界**：零 Stable Host Contract v1 修改、零数据库迁移/Session Store schema 修改、零 Recovery Contract (ADR-0025) 修改、零权限/审批/Sandbox 模型修改、零生产路径接入。
+
+若未来经过 `EXP-002-R` 在线因果验证及 Owner 明确批准后进入 Core 2.0 生产整合，新增以下四项协调依赖（与原有 `ID-01..ID-10` 保持兼容编号）：
+
+| ID | 拟议生产变更（当前未实施） | 触及的共享权威模块 | 准入前提（必须先满足） | 与 Core 2.0 的协调要点 |
+|---|---|---|---|---|
+| **ID-11** `ReceiptNotes` 防护与原始工具行只读性 | 禁止任何认知 Hook 修改 `ToolResult.Content`；保持 `internal/agent/receipt_notes.go` 严格 JSON 解码不受污染，同时修正 `note_write` 拒绝路径不会意外触发前缀缓存雪崩 | `internal/agent/loop.go`, `internal/agent/receipt_notes.go` | `EXP-010` Part 4 已离线证明 `legacy_hook_append` 破坏 `ReceiptNotes`（200 轮成本 +3,911×）；随 `ID-12` 落地前，继续禁止内容推送进入生产 | 与 `ID-09` 互补：`ID-09` 修复 Workflow 观察点，`ID-11/12` 从根源消除工具行文本拼接污染 |
+| **ID-12** 类型化无缓存尾部认知提示通道 | 引入 `OriginCognitiveHint` 投影通道（优先无缓存动态尾部槽，不支持尾槽的 Provider 自动降级为不可变独立 `OriginCognitiveHint` 侧栏消息），原生绑定 `ID-10` 原子 `derived_edges` 写入，并在 L1 检索与上下文压缩器中跳过该 `Origin` | `internal/agent/loop.go`, `internal/agent/provenance.go`, 请求窗口投影层（复用现有 `session_messages.origin` 列，**无需数据库迁移**） | 决策 `D-09` 获批 + `EXP-002-R` M1 证明推送臂显著优于 `error_pull_prompt` + 实测网关 `cached_tokens` 零前缀击穿 | 取代旧的 `ID-06` 模糊构想；严格兼容 ADR-0025 Recovery（按 `EmittedAtStep + TTLSteps` 确定性重建尾槽），不改 Host API v1 |
+| **ID-13** 读时有界 `RecheckDNF` 与正交隐私格求值 | 在读时依赖检查与记忆展示路径引入 `EvalBoundedDNFWithPrivacy`（$m\le 8, |C_k|\le 6$ + `ObsExists` 存在性校验 + 独立合取 `PrivacyWithheld` 传播）与 `ID-08(a)` 纯 Go Git Blob 哈希 | `internal/repository/blobs.go`, `internal/knowledge/`, 读时依赖求值路径（**无需迁移或写路径变更**） | 决策 `D-08` 获批 + `ID-08` 实施触发条件满足（`EXP-002-R` 验证带引注笔记确实改善任务表现） | 严格遵循 `G9`（隐私传播高于逻辑冗余）；读时计算，零持久化写入开销 |
+| **ID-14** `DiagnosticRepairSchema` 投影复用 `Experience` | 在现有 `knowledge.ExperienceProposal` 与 `Assertion` 管线上支持对比片段提炼、只读消歧探针编排及反例 `AvoidWhen` 修订（**不建第二张学习表**） | `runtime/experience_execution.go`, `internal/knowledge/experience.go`（放宽探索含失败对比片段的只读提炼路径；保留高危操作 `RequiresHostGate`） | 决策 `D-10` 获批 + **`EXP-002-R` M2 跨会话在线实验**证明 Schema 迁移带来正向净收益且反例不退化 | 100% 复用现有 Experience 存储与 `SafeExperienceText` 校验（`EXP-010` Part 5 契约兼容率 100%）；高危动作仍完全交由 Host Approval / Workflow 裁决 |

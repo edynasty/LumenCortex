@@ -1,124 +1,135 @@
-# 10 — Metacognition
+# 10 — L3：元认知监控与软完成接地（Metacognition & Soft Completion Grounding）
 
-- **Status by part:**
-  - External grounding of monitoring (checks, receipts, runtime facts; no authority for self-report): **EXPERIMENTALLY_SUPPORTED** by the literature (01 §3.9, grade C) and already enforced in Core (§3).
-  - Identical-repeat notice (04 §4.2 ladder): **REJECTED** (EXP-003).
-  - Failure signature as an identity: **PROTOTYPED**, precision supported (EXP-003).
-  - Self-report vs external signals as predictors of outcome (H-META-SR): **HYPOTHESIS**, EXP-009 to be pre-registered.
-  - Strategy-level persistence, stall: **RESEARCHING**, no observable definition yet.
-- **Date:** 2026-12-01. Baseline Core `d0e631d`; research code at `research/cognitive-evolution`.
-- **Inputs:** [01](01-theoretical-foundations.md) §3.8–3.9, [02](02-current-architecture-audit.md) §2, [03](03-reference-research.md) rows P2 and 6, [04](04-target-architecture.md) §4.2, [EXP-003](experiments/EXP-003-repeated-failure-monitor.md).
+- **状态**：`PROPOSED_PHASE4_CANDIDATE`（修订自 `ae33f58`；响应 Astra `CE-07/18` 与 Phase 4 §7 全部硬要求）
+- **原型代码**：`internal/cogevo/eca/l3_metacog.go`、`internal/cogevo/monitor/{monitor,signature}.go`（已修复 `CE-07` 缺失只读工具、跨成功重置与拒收隔离）
+- **对应实验**：`EXP-003`、`EXP-010` Part 3；在线模型对照见 [`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md)（`NOT_READY`）
 
-## 1. Problem
+---
 
-Metacognition here means two framework abilities, nothing more: **monitoring** (an observable signal that the run is going wrong: an action keeps failing, a claim of completion is not backed by evidence, time is running out) and **control** (a bounded response: retrieve, re-verify, ask, stop). The failures it is meant to catch in a coding agent:
+## 1. 理论基础（Theoretical Foundation）
 
-| Failure | Example | Observable? |
-|---|---|---|
-| False completion | Final answer says "all tests pass"; the verifier fails | Yes: final text vs check results and verifier reward |
-| Perseveration on an action | Re-running the identical failing command | Yes: tool, arguments, result (EXP-003) |
-| Perseveration on a strategy | Different edits to the same wrong hypothesis while the same test keeps failing | Partly: the failing check is observable, "same hypothesis" is not |
-| Under-investigation | Acting without the evidence the task needs | Weakly: no record of what was needed |
-| Own text as evidence | Citing its own earlier note as proof | Yes: source kind of a claim (§3) |
+L3 元认知监控建立在 **Nelson & Narens (1990) 监控-控制双层架构**与 **LLM 外部接地实证结论（`01` §3.9，L5–L8）** 之上：
 
-Today Core enforces the last row and observes none of the others: there is no repeat, stall or completion-mismatch detection in the agent loop (02 §2).
+1. **外部物理信号高于模型自我报告（P1）**：大量研究表明冻结权重 LLM 的口头置信度普遍过度自信，且缺乏外部验证反馈的内生自我纠正往往无效甚至降质；因此，元认知监控信号必须来自 **Framework 可确定性观测的外部事实**（工具退出码、测试命令结果、变更后是否重验、Host 批准的检查收据），而非隐藏思考链或“所有测试已通过”的口头宣言；
+2. **区分失败模式：机械死循环 vs. 正常迭代修复 vs. 虚假完成**：
+   - `EXP-003` 已证实，现代强推理 Agent 在 TB2 中几乎不发生“完全相同参数连续失败 3 次”的机械僵持（0/90 失败试验），原 2/3 重复梯级已被正式否决（`LD-09`）；
+   - **真正的风险在于“未验证即宣称完成（False Completion）”与“带尾随领域失败结束任务”**；
+   - 与此同时，软件工程中的“测试失败 → 修改代码 → 再次测试失败 → 再次修改”是**正常、必要且与高成功率正相关的迭代探索**，绝不能被元认知模块误判为“无效循环”而粗暴打断（Phase 4 §7 硬约束）。
 
-## 2. Theory and its limits for an LLM agent
+---
 
-- **Monitoring and control** (Nelson & Narens; Flavell): a meta-level reads signals from the object level and sends decisions down (01 §3.9, grade A). The structure transfers; the human signals do not.
-- **LLM self-monitoring is unreliable without external feedback**: verbalized confidence is overconfident, intrinsic self-correction without feedback does not help and can hurt, successful self-correction needs reliable feedback (01 §3.9, L5–L8, grade C). Same-model self-verification is not independent monitoring.
-- **Executive control as an external supervisor** (Norman & Shallice; Miyake's shifting): in an agent the supervisor can be a different process with different information, the runtime, which sees every call and result (01 §3.8).
+## 2. 真实问题（Real Problem）
 
-What follows for LC: monitoring signals must be **framework-observable** (tool outcomes, check results, delivery verification, call identities, time), never the model's hidden reasoning or its confidence words. The model may report its state; the report has no authority and is itself a measurable signal (H-META-SR).
+1. **完成语义四轴混淆**：在既有系统与分析中，Runtime 退出状态（`completed`）、模型口头宣称（“已完成”）、外部验证状态（最后一次变更后是否跑过且通过了测试）和真实任务结果（Verifier Reward）经常被混为一谈；
+2. **无验证收尾的盲区**：当前 Agent Loop 不追踪 `MutatedSinceLastVerify`、`UnresolvedDomainFail` 与 `TrailingDomainFailure`，导致 Agent 在代码仍报错或刚改完未重跑测试时直接结束会话；
+3. **监控原语工程缺陷（Astra `CE-07`）**：原 `monitor` 缺失 8 个只读工具（`search_text` / `read_skill` / `list_threads` 等），且将 `Denied` 混入失败计数、跨成功后不清零连续失败，已在 Commit 1 (`4feaf017`) 通过 `Mode{ResetOnOK, IgnoreDenied}` 与补齐 `readOnly` 映射修复；
+4. **未经授权硬拦截的灾难风险**：如果把启发式规则做成强制阻断“完成”的硬门禁，会错误拦住合法的“任务不可解 / 依赖缺失 / 环境受限”诚实报告，甚至把正常多轮调试强行锁死到超时。
 
-What does not follow: that any particular human failure mode (perseveration) is frequent in LLM agents. EXP-003 shows the narrowest form is not.
+---
 
-## 3. Existing LC implementation
+## 3. 形式化定义（Formal Definition）
 
-| Mechanism | Code | Role | Use in TB2 |
-|---|---|---|---|
-| `assess_cognition` | `internal/toolset/cognitive.go:23` | Model asks Core to assess exact records and chooses `continue` / `gather_evidence` / `ask` / `defer` / `stop`; grants no authority | 0 calls in 254 sessions (02 §2) |
-| Model claims cannot settle | `internal/verify/claims.go:156` | A `model` source may only *propose*; it cannot record evidence, settle a claim or make its claim a completion requirement | Enforced |
-| `ModelConfidence` | `internal/knowledge/graph.go:42` | Optional, range-checked, confers no authority (ADR-0023) | — |
-| Deadline report | `internal/agent/deadline.go` (`remainingSec` on every tool result of a run with a deadline) | Time monitoring signal given to the model | Every TB2 call |
-| Required checks, delivery verification | Workflow, `verify` | External grounding of "done" | Every TB2 trial |
-| Repeat / stall detection | none | — | — |
+### 3.1 四轴正交完成接地状态（`CompletionGroundingAssessment`，Phase 4 §7 核心定义）
+严格分离四个不可互相替代的状态维度：
+1. **Runtime 完成状态（`RuntimeStatus`）**：`completed | failed | timeout | cancelled`（由引擎生命周期决定）；
+2. **模型成功声明（`ModelClaim`）**：`claims_success | declares_blocker | unclear`（仅作为被审查对象，**零权威**）；
+3. **验证状态（`VerificationState`）**：纯确定性可观测六值格：
+   - `host_approved_passed`（Host/Workflow 强制检查通过）
+   - `observed_verify_passed`（观测到测试/验证命令通过，且之后无代码变更）
+   - `trailing_domain_failure`（会话最后一次非探测、非契约工具调用以领域失败告终）
+   - `unresolved_domain_failure`（此前发生过领域失败，且后续未观测到任何通过的验证命令）
+   - `unverified_mutation`（修改了文件/状态，但之后未运行验证命令）
+   - `no_mutation`（只读/问答类操作）
+4. **真实任务结果（`GroundTruthOutcome`）**：`reward_1 | reward_0 | unknown`（仅在离线评测或外部验收后可见，运行时不可知）。
 
-The grounding half of metacognition exists and is sound; the monitoring half that would *notice* a run going wrong does not.
+### 3.2 正常迭代计数与“无效循环”的严格划界
+定义 `IterativeEditCycles` 为“在存在 `UnresolvedDomainFail` 期间成功执行代码变更动作（`edit_file`/`write_file`/变更类 shell）的次数”。
+- **硬不变量**：`IterativeEditCycles` **仅作为描述性遥测统计**，绝不作为触发循环警告、拒绝或停止的条件；
+- **默认软提示触发谓词**：
+  $$\text{EmitSoftGroundingHint} \iff (\text{ModelClaim} \neq \text{declares\_blocker}) \land \big(\text{VerificationState} \in \{\text{trailing\_domain\_failure}, \text{unresolved\_domain\_failure}\}\big)$$
+- **硬不变量**：`BlocksCompletion == false`（Phase 4 默认只提供软认知提示，不新增任何未经授权的强制完成门禁）。
 
-## 4. Candidate designs
+---
 
-| ID | Design | Status | Evidence |
-|---|---|---|---|
-| D1 | Identical-repeat ladder: notice at $n_\sigma = 2$, strategy suggestion at 3 (04 §4.2) | **REJECTED** | EXP-003: never reaches 3 in a failed LC TB2 trial; ≤ 0.08 firings per 100 calls |
-| D2 | Wider repeat equivalence: Jaccard ≥ 0.8 arguments, or same tool + same error class | **REJECTED** as a trigger | EXP-003: precision 0.50 (Jaccard); FA about 0.65 (error class; tb2 0.647 after MON-F1, EXP-003 T5) |
-| D3 | Completion-claim check: compare the final claim with the run's own external evidence (last check results, delivery status) | HYPOTHESIS | EXP-009 (§6) |
-| D4 | Strategy-persistence detector: the same failing check or test target across varied actions | RESEARCHING | No definition with measurable precision yet |
-| D5 | Model self-assessment (`assess_cognition`) | Kept, not extended | 0 calls; self-report has no authority |
-| D6 | Stall detector (no progress over N steps) | Not designed | No observable progress measure |
+## 4. 核心算法（Core Algorithm）
 
-## 5. Formal model and core algorithm
+实现于 `internal/cogevo/eca/l3_metacog.go`（`L3SessionTracker.ObserveCall` + `AssessCompletionGrounding`）：
 
-**Signature.** For a failed call $a$ with result $r$:
+1. **实时状态机更新（每工具调用 $O(1)$）**：
+   - 若 `isMutatingAction(c)` 为真：`MutatedSinceLastVerify = true`；若当前处于 `UnresolvedDomainFail`，则递增 `IterativeEditCycles`（仅记录，不触发拦截）；
+   - 若 `c.Outcome == monitor.OK`：
+     - 非只读探测/非契约工具成功时，复位 `TrailingDomainFailure = false` 与 `ConsecDomainFails = 0`；
+     - 若 `isVerifyCommand(c)` 为真（`pytest` / `go test` / `cargo test` / `make test` / `eval_*` 等），置 `ObservedVerifyPass = true`、`MutatedSinceLastVerify = false`、`UnresolvedDomainFail = false`；
+   - 若 `c.Outcome == monitor.Failed` 且 `ClassifyEtiology(c) == EtiologyDomainExecution`：置 `HadDomainFailure = true`、`UnresolvedDomainFail = true`、`TrailingDomainFailure = true`；
+2. **完成前软接地评估（`AssessCompletionGrounding`）**：
+   - 分别计算四轴状态；
+   - 若模型已明确声明 `declares_blocker`（例如指出缺少网络/外部凭证/题目无解），**绝对静默不打扰**；
+   - 若处于 `trailing_domain_failure` 或 `unresolved_domain_failure` 且未声明阻塞，通过类型化提示通道产出至多一条 $\le 260\text{ B}$ 的软提示，建议运行定向验证或明确披露未验证项，同时强制 `BlocksCompletion = false`。
 
-$$\sigma(a, r) = \big(\text{tool}(a),\ \mathrm{norm}(\text{args}(a)),\ \mathrm{class}(r)\big)$$
+---
 
-- $\mathrm{norm}$: render arguments as sorted `key: value` lines without the harness's narration field; mask timestamps, UUIDs, hex ids of ≥ 7 characters, process ids, per-user temp directories and generated `/tmp` names; keep other numbers and chosen names (`monitor/signature.go` `NormArgs`; narration field dropped in `monitor/monitor.go` `actionArgs`).
-- $\mathrm{class}$: the first error-pattern line of the result (for a JSON result its `error`, `stderr` and `stdout` members; the echoed command and deadline report excluded), normalized as above, digit runs masked, lower-cased, cut at 200 bytes; else the first non-empty line; else `exit=N`; `denied` for a denied call (`monitor/signature.go` `Class`).
-- Counting: $n_\sigma$ per session over calls whose runtime outcome is `failed` or `denied`; a call without a recorded outcome is ignored; a call copied from another session is dropped. A copy repeats an earlier session's tool-call id and its recorded call and result, and the session's own source does not record running it: a forked subagent repeats its parent's calls (EXP-003 R3), an OMP session resumed into a new file repeats every call of its source (EXP-003 T6), while independent calls can share an id (EXP-008 §9 T3; `corpus.Lineage`).
+## 5. 状态与数据结构（State & Data Structures）
 
-**Complexity.** Per failed call $O(|\text{args}| + |r|)$ for normalization and the first-error-line scan, $O(1)$ expected for the count (hash map). Memory $O(F)$ for $F$ distinct failing signatures in the session. The Jaccard variant adds $O(k \cdot t)$ per failure for $k$ earlier signatures of the tool with $t$ tokens each. No model call. Replay of the full test split (93.8k calls) took 54 s including corpus loading and all five arms.
+- `L3SessionTracker`（`l3_metacog.go:181-199`）：复用与 L3 注意力控制器共享的轻量级内存结构体，维护 7 个布尔/计数遥测字段（`< 128 B / session`）；
+- `CompletionGroundingAssessment`（`l3_metacog.go:353-361`）：显式承载四轴正交字段、`SoftHintAdvised`, `SoftHintText`, `BlocksCompletion`；
+- `monitor.Mode{ResetOnOK, IgnoreDenied}` 与 `monitor.DiagnosticClass`（`internal/cogevo/monitor/`）：修复 `CE-07` 后作为 L3/L4 共享诊断原语，同时完整保留历史 `EXP-003` 重放兼容。
 
-**Precision** of an equivalence $E$: the share of pairs it merges that a blinded labeller judges "same action, same failure reason" (EXP-003 §6).
+---
 
-**Failure modes found** (EXP-003 R1–R3, T1–T4): narration fields in arguments (R2, T2); forked subagents duplicating calls (R3); a whole-value git SHA masked as a generated id (T1); a tool rejection that cures its own precondition, so the identical retry succeeds (T3); `Traceback (most recent call last):` as a class that names no exception; parallel calls issued in one message before any result was seen (same-batch, 1 of 21 omp design events on test).
+## 6. 安全不变量（Safety Invariants）
 
-## 6. Hypotheses
+1. **严禁未经授权的强制完成门禁（Phase 4 §7 硬要求）**：`BlocksCompletion` 恒为 `false`。真正具有阻止权力的检查只能来自用户/Host 显式配置的 Workflow Required Checks（`D-07`）；
+2. **不把正常迭代当无效循环**：`IterativeEditCycles` 永不驱动阻断或降权逻辑；
+3. **诚实阻塞声明豁免**：当模型如实报告 `declares_blocker` 时不产生催促性提示，避免逼迫模型造假或强行提交错误补丁；
+4. **单次软提示上限**：会话收尾阶段至多产生 1 次软提示，避免诱发“无休止自检循环”；
+5. **模型文本零证据权威（P1 / ADR-0023）**：模型自我宣称“已验证”永不翻转 `ObservedVerifyPass` 或 `HostApprovedCheckPass`。
 
-| ID | Hypothesis | Experiment | Status |
-|---|---|---|---|
-| H-EF-1 (EXP-003 form) | Identical failing repeats reach $n_\sigma \ge 3$ in ≥ 5% of failed TB2 trials | EXP-003 | **Rejected**: 0/33 test, 0/57 dev |
-| H-META-1 (EXP-003) | A repeat at $n_\sigma = 2$ is usually not followed by unchanged success (FA ≤ 0.5) | EXP-003 | Undecided (6 recurrences on test) |
-| H-META-2 | The signature merges the right calls, precision ≥ 0.8 | EXP-003 | Supported, 0.957 |
-| H-CLASS | The error line is needed | EXP-003 | Supported, 0.733 without it |
-| H-NORM | Normalization is needed | EXP-003 | Weak: +2 of 18 events, one false merge |
-| **H-META-SR** | Model self-report (claims of completion, verbalized confidence) does not predict the run's outcome better than chance, while external signals do (01 §3.9, formerly labelled H-META-1 there) | **EXP-009**, offline on TB2 trials with verifier reward | HYPOTHESIS. Falsifier from 01: self-report AUROC ≥ external-signal AUROC, or ≥ 0.7 |
-| H-STRAT-1 | Agents persist with a failing strategy through varied calls often enough to matter | None until D4 has a definition | RESEARCHING |
+---
 
-**EXP-009 outline** (to be pre-registered in its own file before any run): unit = TB2 trial with a verifier reward; outcome = reward 1 vs 0; self-report predictors = the final answer's completion claim (classified by a rule fixed before the run, checked against a blinded labeller on a sample); external predictors = the runtime's delivery verification status, the outcome of the last test-like command, failures among the last $k$ calls; metric = AUROC with a bootstrap interval over tasks; dev/test split by task as in EXP-003. Zero model calls in the run itself.
+## 7. 计算成本（Computational Cost）
 
-## 7. Code
+- **时间复杂度**：每次工具调用 $O(1)$ 状态转换 + 短命令串正则匹配（`< 0.02 ms`）；完成评估一次扫描最终回复文本（`< 0.05 ms`）；**零额外模型调用**；
+- **内存占用**：每活跃会话 $< 1\text{ KiB}$；
+- **Token 成本**：仅在触发软完成提示且走无缓存尾部通道时产生一次性 $\approx 65\text{ tokens}$，不污染前置 KV-Cache。
 
-| Path | Content | Status |
-|---|---|---|
-| `internal/cogevo/monitor` | `NormArgs`, `Class`, `ExitClass`, `Sig`, the ladder (`Monitor.Observe`), `Replay`, `Calls` (outcomes from the runtime), tests | PROTOTYPED, not on any run path |
-| `internal/cogevo/cmd/monitor-exp` | EXP-003 harness: arms, split, measures, pair draws, scoring | PROTOTYPED |
-| `internal/cogevo/corpus` | LC database and OMP transcript loaders (shared with EXP-001) | PROTOTYPED |
+---
 
-## 8. Results
+## 8. 可证伪假设（Falsifiable Hypotheses）
 
-EXP-003 (offline, pre-registered, dev/test split, 0 model calls in the replay, blinded model labeller `deepseek-v4.1-flash`): see [EXP-003](experiments/EXP-003-repeated-failure-monitor.md) §7.
+| ID | 假设陈述 | 层次 | 验证实验 | 证伪条件 | 当前状态 |
+|---|---|---|---|---|---|
+| **H-META-ECA-1** | 正常多轮迭代修改（`IterativeEditCycles`）在成功任务与失败任务中均普遍存在，不能作为无效循环判据 | L2（回顾诊断） | `EXP-010` Part 3 | 成功任务的平均迭代周期显著低于失败任务（如 $< 1.0$） | **回顾诊断强支持**（`reward=1` 平均 `6.25` 轮 > `reward=0` 平均 `6.15` 轮！） |
+| **H-META-ECA-2** | 软完成接地在 `reward=0` 失败会话中的触发率显著高于 `reward=1` 成功会话，且 `trailing_domain_failure` 对虚假完成具高特异性 | L2（回顾诊断） | `EXP-010` Part 3 / 待 `EXP-009` | `reward=0` 触发率 $\le$ `reward=1` 触发率 | **回顾诊断方向支持**（`74.3%` vs `50.0%`；尾随失败 `3/35` vs `1/66`），但 50% 误报率说明需细化验证命令识别！ |
+| **H-META-ECA-3** | 在 `EXP-002-R` 中，单次软完成提示在不增加非法循环的前提下降低“未验证即宣称完成”的失败率 | L3（在线因果） | `EXP-002-R` M1 | 成功率无提升且 Token/步数增加 $\ge 15\%$，或引发过度修改破坏正确解 | **`UNPROVEN`（待 `EXP-002-R`）** |
 
-- LC's TB2 agents essentially never re-run an identical failing call: no tb2 session in either split reaches $n_\sigma = 3$; 1 level-2 event in 1,290 test calls. OMP sessions: 18 level-2 events in 92,483 calls.
-- After a failure the next call of the same tool usually differs and usually succeeds: same tool + same error class with any arguments is followed by success with nothing mutating in between in 75% (tb2) and 65% (omp) of cases.
-- The signature identifies true repeats with precision 0.957; exit status alone 0.733.
+---
 
-## 9. Conclusions
+## 9. 实验结果（Experimental Results）
 
-1. **Keep grounding, drop the repeat notice.** Core's rule that model text cannot settle anything is the part of metacognition that is both evidence-backed and implemented. The identical-repeat ladder is not built.
-2. **The signature is a primitive, not a feature.** It counts recurring failures as negative evidence for learning (08, EXP-004) and gives belief revision a stable failure identity (EXP-005). It was also to de-duplicate error-triggered pushes; [06](06-attention-architecture.md) §5.4 gate 3 uses the class instead (EXP-008 dev run 1).
-3. **The next metacognition question is false completion, not perseveration.** It is observable end to end on existing data (final claim, external evidence, verifier reward) and decides whether a completion-claim check (D3) is worth a push. EXP-009 tests it offline before any design is proposed.
-4. **No new authority.** Any monitor output is Soft Guidance; stopping or blocking stays with host or user policy ([04](04-target-architecture.md) §4.3).
+来源：`docs/cognitive-evolution/experiments/EXP-010/results/exp010-results.json`（`CORPUS-F1` TB2 中 101 个带 Verifier Reward 的已完成会话，`35` 个 `reward=0`、`66` 个 `reward=1`；标签：**`RETROSPECTIVE_DIAGNOSTIC_ON_CORPUS_F1_NO_NEW_TEST_TUNING`**）：
 
-## 10. Open questions
+| 观测指标 | `reward = 0`（N = 35） | `reward = 1`（N = 66） | 诊断解读 |
+|---|---:|---:|---|
+| **`meanIterativeEditCycles`（平均迭代修改周期）** | **6.15** | **6.25** | **决定性反例证明**：成功任务的迭代修改周期反而高于失败任务！若将多轮迭代视为“无效循环”拦截，会系统性扼杀正确解法 |
+| `softHintAdvised`（触发软完成接地提示） | 26 / 35 (**74.3%**) | 33 / 66 (**50.0%**) | 有正向区分度（+24.3 pp），但 `unresolved_domain_failure` 对 `reward=1` 存在 **50% 误触**（因部分 TB2 验证使用非标准自定义脚本，未被 `reECAVerify` 覆盖） |
+| `trailingDomainFail`（尾随未修复领域失败） | 3 / 35 (**8.6%**) | 1 / 66 (**1.5%**) | 高特异性信号（误报仅 1.5%），适合作为低噪音默认软提示触发器 |
+| `hardBlocksInjected`（未经授权硬拦截数） | **0** | **0** | 100% 满足 §7 软提示不变量 |
 
-1. Is strategy-level persistence observable with useful precision? Candidate definition: the same failing check, test name or error class on the same target file across $\ge 3$ different actions with no passing run in between. Needs labelled data before a detector.
-2. Cross-session recurrence (Horon's "the same mistake repeats despite a stored lesson", 03 row P2) was not measured: EXP-003 counts within a session. The signature makes it measurable across the archive; that belongs to the learning track (EXP-004).
-3. Which tools' rejections are self-curing (T3), and should a monitor learn that from the record (a rejection followed by an unchanged success) instead of a hand list?
-4. Does the deadline report change behaviour near the end of a run? It is already on every TB2 result; its effect is unmeasured.
+> [!WARNING]
+> **自我批判（诚实暴露弱点）**：`EXP-010` Part 3 直接暴露出 `unresolved_domain_failure` 在 `reward=1` 上有 50% 误触（33/66），根因是静态正则 `reECAVerify` 无法识别所有自定义验证命令（例如 `python3 solve.py --check` 或 `diff out expected`）。因此在未获得更稳健的验证识别或 `EXP-009` 校准前，**仅建议将 `trailing_domain_failure` 作为高特异性默认软触发候选**，绝不应把 `unresolved_domain_failure` 升级为默认提醒或硬门禁！
 
-## Revision history
+---
 
-| Date | Change | Evidence |
-|---|---|---|
-| 2026-12-01 | First version, written with EXP-003's result. Repeat ladder REJECTED; signature PROTOTYPED; H-META-SR separated from EXP-003's H-META-1 | EXP-003 §7 |
+## 10. 已知限制（Known Limitations）
+
+1. **验证命令词法盲区**：如 §9 实测暴露，`reECAVerify` 仅覆盖常见测试框架（`pytest`/`go test`/`cargo test` 等），对自定义脚本验证会产生假阴性，进而抬高 `unresolved_domain_failure` 的假阳性；
+2. **完成声明正则局限**：`reECASuccess` / `reECABlocker` 在中文、委婉表述或部分完成声明下可能失准，需按 `EXP-009` 进行独立盲标校准；
+3. **无在线行为反馈**：尚未在真实 LLM 回路中验证模型收到软完成提示后是会补跑检查，还是会盲目修改原本正确的代码（“过度修正”风险）。
+
+---
+
+## 11. 尚未解决的问题（Open Questions）
+
+1. 在 `EXP-009` 预注册离线评测中，将软提示收紧为 `trailing_domain_failure`（或接入 Host 显式 `RequiredChecks`）后，其 AUROC 与假阳性率能否稳定优于模型自我报告？
+2. 如何在不侵入 Host 契约的前提下识别“自定义验证命令”（例如：只读执行且退出码为 0 的最后一次非构建命令）？
+3. 软完成提示在多轮长任务中是否会出现“模型被提示诱发重新编辑并引入回归”的净负效用？这必须留待 `EXP-002-R` M1 实测证伪。

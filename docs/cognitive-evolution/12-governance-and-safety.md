@@ -87,3 +87,18 @@ See HOOK-PROBE §3–5. Summary: G1 violated on `main` and fixed on the research
 | Date | Change | Evidence |
 |---|---|---|
 | 2026-12-02 | First version: rules G1–G8, push designs under G3/G5, H-GOV-1/2 | HOOK-PROBE H-HOOK-1..4, ID-09 review, EXP-008 dev `nolog` |
+| 2026-12-02 | Phase 4 ECA Governance Addendum: rules G9–G13 (Privacy-vs-Logic supremacy, typed channel & `ReceiptNotes` isolation, `ID-10` hard production block, L4 no-auto-prune / no-auto-high-risk, soft-only completion grounding) | [`11-dual-review-response-ledger.md`](11-dual-review-response-ledger.md), [`08-typed-cognitive-hint-channel.md`](08-typed-cognitive-hint-channel.md), [`09-belief-revision.md`](09-belief-revision.md), [`07-learning-architecture.md`](07-learning-architecture.md), `EXP-010` |
+
+---
+
+## 11. Phase 4 ECA 安全与治理硬不变量增补（Rules G9–G13）
+
+在完全继承 G1–G8 与 `D-07`（“一个循环、一套权威；软建议绝不升级为硬策略”）的前提下，Phase 4 补充五条由双审查与 `EXP-010` 确立的硬治理规则：
+
+| ID | 规则 | 保护对象 | 证据与代码锚点 | 状态 |
+|---|---|---|---|---|
+| **G9** | **隐私撤销严格正交并高于多源逻辑支持**：任何派生结论或学习模式只要其 `ProvenanceSessions` 含任一被围栏/撤回/物理删除的源会话，必须立即置为 `PrivacyWithheld`；即使另有未围栏源会话在逻辑 DNF 中仍能支持同一结论，也绝不可放行旧派生项 | ADR-0018 源围栏、T3-S4 隐私物理删除 | `EXP-010` Part 2 证明无隐私分离纯 DNF 在隐私覆盖率上为 `0.00`；`eca.EvalBoundedDNFWithPrivacy` 达 `1.00`（[`09`](09-belief-revision.md) §3.2） | `PROTOTYPED`（Phase 4 强制公理） |
+| **G10** | **禁止向 `ToolResult.Content` 拼接认知文本；跨会话提示必须走类型化通道并受 `ID-10` 阻断门控**：所有认知建议须使用 `OriginCognitiveHint` 信封（[`08`](08-typed-cognitive-hint-channel.md)），保障原始工具 JSON、`ReceiptNotes` 严格解码器、Workflow、无字面 ID 删除及 L1 非重索引 6 项不变量；在 `ID-10`（Loop 自动持久化 `derived_edges`）落地前，任何复制源文本的跨会话推送均**禁止进入生产路径** | `ReceiptNotes`、工具 JSON 契约、隐私删除、L1 证据纯净性 | `EXP-010` Part 4 审计：`legacy_hook_append` 仅过 `1/6` 不变量且破坏 `ReceiptNotes` 导致 200 轮成本飙升 3,911×；类型化通道 `6/6` 全过（`eca.AuditChannelInvariants`） | `PROTOTYPED`；生产启用受 `ID-10/11/12` 硬阻断 |
+| **G11** | **完成接地默认仅提供软认知提示，绝不新增未经授权的强制完成门禁**：`CompletionGroundingAssessment.BlocksCompletion` 恒为 `false`；正常多轮编辑迭代（`IterativeEditCycles`）绝不被当作无效循环拦截；模型如实报告 `declares_blocker` 时保持静默 | Agent 自主探索、诚实阻塞披露、Workflow 单一阻断权威 | `EXP-010` Part 3：`reward=1` 平均迭代周期 `6.25` > `reward=0` `6.15`；`hardBlocksInjected = 0`（[`10`](10-metacognition.md) §9） | `PROTOTYPED`（Phase 4 §7 硬约束） |
+| **G12** | **L4 学习零自动淘汰、零自动高危执行、零第二套学习库**：高危修复强制要求 `RequiresHostGate = true` 并走既有 Host 审批；低效用仅标记 `SchemaLowUtilityAdvisory` 且永久保留反例记录；全部模式直接投影复用 `knowledge.ExperienceProposal` | 审批/沙箱边界、知识可审计性、存储单一权威 | `eca.DiagnosticRepairSchema.Validate()`、`ToExperienceProposal()`、`ApplyInterventionalFeedback()`（[`07`](07-learning-architecture.md) §6） | `PROTOTYPED`（Phase 4 §9 硬约束） |
+| **G13** | **不可变原始历史不阻断合法隐私撤回与物理删除**：L1 `Session Store` 仅在正常读写中保持只追加原始权威；一旦触发 `Revoke` 或 `PurgeSession`，L1 按需内存索引必须通过原子代际切换（`FenceEpoch` + `atomic.Pointer`）立刻过滤/重建，绝不提供绕过删除的持久化副本 | 合法隐私删除权与内存视图一致性 | `eca.NavIndex.AdvanceFence` + `TestL1ConcurrentFenceSwapRaceClean`（`-race` 零竞态通过，[`05`](05-memory-architecture.md)） | `PROTOTYPED`（Phase 4 §5 硬约束） |

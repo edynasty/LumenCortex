@@ -85,3 +85,35 @@ The protocol for Owner approval is [EXP-002](experiments/EXP-002-memory-in-the-l
 | M3 | EXP-002 pilot, then full | Approved protocol; usage ledger | **Owner approval and budget** |
 | M4 | Production proposals: ID-01, ID-02, ID-05 | FROZEN decisions; Core 2.0 coordination | Owner + Core 2.0 owner |
 | M5 | Learning track: EXP-004, documents 08, 11 | Transfer results | Approval for model runs |
+
+---
+
+## 6. Phase 4 ECA 整合修订、模块处置清单与 Phase 5 路线图（2026-12-02）
+
+### 6.1 Phase 4 新增实验与文档映射
+
+| 编号 / 文档 | 类型 | 内容摘要 | 当前状态 |
+|---|---|---|---|
+| **`EXP-010`** | 离线算法 / 消融 / 反例套件（L1 + 回顾 L2） | 覆盖 L1 居中 4 KiB 截断修复、L2 四算法含隐私正交对比、L3 六臂与四轴软完成接地、§8 四通道不变量与 KV-Cache 成本悖论、L4 迁移/探针/契约与辛普森悖论混淆（零付费调用，耗时 `6.72 s`） | **已完成**（[`EXP-010`](experiments/EXP-010-eca-l1-l4-offline-validation.md)，[`exp010-results.json`](experiments/EXP-010/results/exp010-results.json)） |
+| **`EXP-002-R`** | 在线模型因果验证协议（L3：M1 单会话控制 + M2 跨会话学习） | 取代旧 `EXP-002` 试点计划；纳入全部 6 个 §7 控制臂、类型化尾槽通道真实缓存核验、L4 跨会话 Schema 迁移/反例对照与本地硬请求闸门（`721st blocked`） | **`NOT_READY`（待 Owner 审批 + 离线预检与硬闸门自测）**（[`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md)） |
+| **`07` / `08` / `11`** | Phase 4 核心设计文档 | [`07-learning-architecture.md`](07-learning-architecture.md)（L4 Diagnostic-Repair Schema）、[`08-typed-cognitive-hint-channel.md`](08-typed-cognitive-hint-channel.md)（类型化认知提示通道）、[`11-dual-review-response-ledger.md`](11-dual-review-response-ledger.md)（双审查统一响应台账） | **`PROPOSED_PHASE4_CANDIDATE`** |
+
+### 6.2 现有七领域模块处置矩阵（保留 / 简化 / 替换 / 暂缓）
+
+> 详细能力映射见 [`04-target-architecture.md`](04-target-architecture.md) §4。本表汇总对既有 Cognitive Core 生产代码与研究原型的处置建议（Phase 4 尚未实施任何生产删除或重构）：
+
+| 处置类别 | 具体模块 / 能力 | 理由与触发边界 |
+|---|---|---|
+| **保留（Keep）** | `Session Store`（唯一原始权威）、ADR-0018/0023 隐私围栏与物理删除、外部验证检查与 `verify/claims` 模型零结算权威、`knowledge.Experience` 与 `Assertion` 存储契约、`ID-09` Workflow 观察点修复、L1 `threadctx.Recall` 策划通道 | 已经过实证与源码审计验证的核心底座，符合“一个循环、一套权威” |
+| **简化（Simplify）** | `contextAttention` 静态梯度、`assess_cognition` 主动工具、L3 触发规则（以三分病因 + 预算硬界替代无校准权重和）、L1 按需内存索引（不引入持久化倒排表迁移） | 避免无实证收益的工程复杂度与写路径开销（`D-02`, `D-06`） |
+| **替换（Replace — 需 `EXP-002-R` + Owner 批准后落地）** | `legacy_hook_append` 文本拼接 → **`uncached_tail_typed_hint`（备选 `immutable_typed_side_notice`）**（`ID-11/12`）；扁平合取 `belief.Recheck` → **`EvalBoundedDNFWithPrivacy`**（`ID-13`）；精确参数哈希回放宏 → **参数化 `DiagnosticRepairSchema`（复用 `ExperienceProposal`）**（`ID-14`）；4 KiB 头部盲截断 → **居中窗口读取** | 旧机制已在 `EXP-010` 复现明确结构缺陷（`ReceiptNotes` 破坏、`0%` 隐私/多源/路径迁移率、`0%` 尾部针保留率） |
+| **暂缓（Defer）** | ADR-0023 持久化 postings 表（`D-03`）、Governor 价值函数与 LLM Curator 删除（`D-06` 仅停止投入暂不删）、全局跨语种 Embedding 主检索器（`LD-03`）、任何未经授权的强制完成硬门禁、旧 `EXP-002` 直接开跑（维持 **`NOT_READY`**） | 缺乏任务级正向收益证据或需等待 Core 2.0 后续阶段协调 |
+
+### 6.3 Phase 4 → Phase 5 阶段演进门禁
+
+| 阶段 | 目标 | 准出证据 | 硬门禁 |
+|---|---|---|---|
+| **M4-Freeze（本次交付）** | 冻结 `research/cognitive-eca` 候选分支与完整离线证据包，提交 **Opus 5.5 xhigh** 与 **Astra 6.1** 独立双审 | 全部设计文档 11 要素齐全、`go test -race ./internal/cogevo/...` 全绿、`EXP-010` 可复现、`merge-tree` 零冲突、零付费调用 | 不合并、不推送、不启用生产 |
+| **M5-PreFlight（双审通过后，离线）** | 按双审意见修订；实现 `EXP-002-R` 离线任务种子、脚本化 Dry-Run 与本地代理硬请求上限自测（证明第 721 次请求被拒且零 Key 修改）；预注册并运行 `EXP-009`（零付费完成接地校准） | 离线 V1–V3 全过、本地代理硬闸门回环测试通过、`EXP-009` 报告归档 | 零付费调用；`EXP-002-R` 仍处于 `NOT_READY` 直到预检全绿 |
+| **M5-Online（Owner 明确审批后）** | 依次执行 `EXP-002-R` M1（单会话六臂控制与缓存实测）→ 试点报告 → Owner 放行 M2（跨会话 L4 学习与反例对照） | 真实请求级计量账本、Sub2API 实际计费对账、因果任务胜率与缓存命中率报告 | **必须 Owner 逐阶段明确授权**；严禁触碰正式 TB2 |
+| **M6-Core2.0（仅对实证获胜机制）** | 仅将 `EXP-002-R` 证明正净收益的最小能力经 `ID-01/02/08/09/10/11/12/13/14` 分步合入 Core 2.0 | FROZEN 决策包 + Core 2.0 负责人联合评审 | 零 Host Contract v1 破坏、零未经批准的 Schema 迁移 |

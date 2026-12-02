@@ -1,184 +1,148 @@
-# 06 — Attention architecture
+# 06 — L3：注意力控制与净认知信息价值（Attention Architecture & NEVI）
 
-- **Status by part:**
-  - Push on the existing lifecycle-hook seam: seam **PROTOTYPED and probed** ([HOOK-PROBE](experiments/HOOK-PROBE.md)): prompt-cache stability supported; two Workflow side effects found and fixed on this branch (ID-09); pushed text is indexed as tool output unless excluded (§5.6).
-  - Error-triggered precedent push (§5): **PROTOTYPED**. The offline precondition was decided in [EXP-008](experiments/EXP-008-error-triggered-push.md) §8.2 on the frozen corpus F1. Cost (H-ATT-1) holds on both corpora. Precision (H-ATT-2) holds on omp, weakly, and is labeller-dependent on tb2 (§8). It goes forward as the push arms of EXP-002; its task benefit is untested (model in the loop, needs approval).
-  - Repeated-failure notice: **REJECTED** (EXP-003: no failed TB2 trial reaches three identical failures; 0.08 firings per 100 calls). Its signature is kept for counting and locating failures; pushes are de-duplicated by class (§5.4 gate 3).
-  - Start-of-run push, failed-check trigger, user-correction trigger: **HYPOTHESIS**, not tested offline (§4).
-  - Write-time importance score and weighted sums of signals: **REJECTED** (no evidence that either predicts need; P5).
-- **Date:** 2026-12-02. Baseline Core `d0e631d`; research code at `research/cognitive-evolution`.
-- **Inputs:** [01](01-theoretical-foundations.md) §3.5, §3.7, P4–P7; [02](02-current-architecture-audit.md) §3; [04](04-target-architecture.md) §4.1; [05](05-memory-architecture.md) §5.4; [10](10-metacognition.md); [EXP-001](experiments/EXP-001-session-log-retrieval.md), [EXP-003](experiments/EXP-003-repeated-failure-monitor.md), [EXP-006](experiments/EXP-006-evidence-index-storage-and-abstention.md), [HOOK-PROBE](experiments/HOOK-PROBE.md).
+- **状态**：`PROPOSED_PHASE4_CANDIDATE`（修订自 `ae33f58`；响应 Astra `CE-04/08/11/17/18` 与 Phase 4 §7 全部硬要求；所有因果任务效用声明严格保持 **`UNPROVEN_OFFLINE_REQUIRES_EXP002R`**）
+- **原型代码**：`internal/cogevo/eca/l3_metacog.go`、`internal/cogevo/attention/attention.go`（已修复 `CE-08` 同批次伪成功与 `change.Outcome == OK` 约束）
+- **对应实验**：`EXP-008`、`EXP-010` Part 3；在线模型对照协议见 [`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md)（`NOT_READY`）
 
-## 1. Problem
+---
 
-Attention, for an LLM agent, is the decision of **what enters the context, when, and at what cost**. Everything the model attends to has to be in the request; nothing outside it is attended at all.
+## 1. 理论基础（Theoretical Foundation）
 
-Whether LC's agents fail to use memory they have is **less established than it looks**. In the recorded TB2 runs `recall` was called in 17 of 254 sessions (6.7%), and all 17 calls returned nothing, because each trial runs in a fresh workspace (02 §4): there was nothing to find, so the low rate says nothing about neglect. The one run with real history, ADR-0010 B3, found the model called `recall` in 12/12 history runs and ranked the relevant thread first in 11/12 — after the tool description gained one sentence telling it when to call — and in the `cache` task the retrieved fact was not applied (2 of 3 failed; 02 §4). So with a good description the model *does* ask at the start of a task. What no LC data shows is whether it asks **mid-run, at the moment its own attempt fails**, when its plan dominates — the prospective-memory situation (§2) — and whether a retrieved precedent is then applied. Meanwhile the attention ladder (`runtime/context_graph.go` `contextAttention`, ≤ 8 items, ≤ 4 KiB) is computed only inside `read_thread` and `GetContextGraph`: **it never reaches a request** (02 §3). The question is therefore narrow: does anything the runtime knows deserve to reach the model *without being asked*, at an error, beyond what a well-described pull already gives — and at what cost in tokens and distraction.
+L3 注意力架构建立在**信息价值理论（Howard 1966 VoI）**、**理性元推理（Russell & Wefald 1991）**与 **Norman & Shallice 监督注意系统**之上，并显式遵循 LumenCortex `01` §3.1/§3.5/§3.7 的转移边界：
 
-The failure modes an attention mechanism can cause or must avoid:
+1. **信息相关性 $\neq$ 干预净价值（NEVI 核心公理）**：对冻结权重 LLM Agent 而言，推送历史先例的决策准则不是“候选是否语义相关”，而是**主动干预相对于保持静默的净决策价值（Net Epistemic Value of Intervention, NEVI）**。若 Agent 仅靠工具自诊断错误消息就能在 1–3 步内自行修复（如 `note_write` 长度超限），推送的边际信息增益接近零，但仍支付注意力干扰、前缀复利字节与误导迁移风险；
+2. **前瞻性记忆的双通路对照（McDaniel & Einstein 2000）**：战略监控（显式拉取 `recall`）与焦点线索触发（错误时被动推送）并非二选一，必须以“不干预 / 主动拉取 / 错误时提示拉取”为基线，验证“首次失败推送 / 重复失败推送 / NEVI 代理门控”是否真正产生正增量；
+3. **不采用无依据的加权和**：拒绝沿用旧 Governor 价值函数（无校准权重累加相关性、新近度、重要性）；采用**确定性病因分层 + 因果前置门控 + 预算硬上限**；
+4. **严格区分“理论公式”与“已校准估计”（Phase 4 §7 & 自省纠偏 `S-4`）**：NEVI 是规范性决策框架；离线重放无法观测模型在有/无推送下的真实反事实轨迹，因此**任何离线公式都是未校准启发式代理（`ProxyCalibrated = false`）**，不得伪装为可靠反事实效用估计。
 
-| Failure | Mechanism | Evidence |
-|---|---|---|
-| Missed precedent | The answer is in history and the model does not ask at the moment it matters | Not measured mid-run. Start-of-task pull works when described (B3: 12/12 calls); TB2's 6.7% is uninformative (empty workspaces); EXP-001: raw history ranks the right session first for 85–90% of error-line queries when asked |
-| Retrieved, not applied | The precedent is in context and the model does not act on it | B3 `cache` task (2 of 3 runs); a push does not solve this and may not help it |
-| Distraction | An irrelevant item in context lowers accuracy | L1–L4 (01 §3.1), grade C |
-| Alarm fatigue | Frequent low-value notices teach the reader to ignore them | Human monitoring: desensitization tracks a high false-alarm rate and poor positive predictive value (S41); unmeasured for LLMs |
-| Cost | Every pushed byte is paid on every later request of the run | Structural |
-| Cache invalidation | A per-request injection changes the prefix | Structural; avoided by the seam (HOOK-PROBE H-HOOK-2) |
-| Self-reinforcement | A pushed memory becomes "evidence" for later retrieval | Structural; HOOK-PROBE H-HOOK-1 shows the push is stored inside the tool row |
-| Side effects | The push changes what other runtime components observe | HOOK-PROBE HOOK-WF-1/2 (fixed on this branch, ID-09) |
+---
 
-## 2. Theory and its limits for an LLM agent
+## 2. 真实问题（Real Problem）
 
-- **Global workspace** (S24–S26, grade A− for the human theory, D as an LLM mechanism; 01 §3.5): specialized processes compete for a limited-capacity workspace whose content is broadcast; in the neuronal model the workspace is mobilized in effortful tasks and after errors. *Transfers:* capacity is limited (here by tokens and distraction, not slots) and recruitment after errors. *Does not:* the context window already reaches every layer, so "broadcast" adds nothing; LC has no competing specialists and building bidding machinery has no evidence of benefit (01 §3.5, P8).
-- **Supervisory attention** (S30): routine action runs by contention scheduling; a supervisory system intervenes under novelty, planning, **error correction**, danger and strong habits. *Transfers:* the trigger set — errors are the observable moments where routine is failing.
-- **Prospective memory, multiprocess view** (S40, META): an intention is retrieved either by strategic monitoring (costly, continuous) or spontaneously when a cue is met. *Mapping:* pull (`recall`) is strategic monitoring by the model: B3 shows it happens at task start when the description asks for it, and nothing shows whether it happens mid-run; a runtime trigger on a focal cue (the error text) is the spontaneous route. *Does not transfer:* human spontaneous retrieval rests on associative encoding; here the cue match is a deterministic lexical rule, and its precision is a measured property, not a given. Horon's `sensor` hooks are the same idea (regex on events, optional model yes/no filter; `references/horon.md` §2.3). *Consequence for the experiment:* the control for a push is not "no memory" but **pull with an error-time description** ("after a failure you cannot explain, call recall with the error line"), which costs nothing when unused; EXP-002 must include that arm.
-- **Alarm fatigue** (S41): false alarms desensitize. *Transfers as a hypothesis:* a push that is usually useless may teach the model, in context, to skip `[hook]` text. Hence a precision bar on pushes (H-ATT-2) before any model run, and k = 1.
-- **Distraction in LLM context** (L1–L4): irrelevant context hurts, and position matters. *Transfers:* abstain rather than fill (P6); place pushed text next to the event it concerns, at the newest tool row, not in the stable prefix.
-- **Cue compatibility** (01 §3.13, `[UNVERIFIED]` as theory, C as a proxy): lexical retrieval is reliable when the cue is the evidence's own words. An error line is such a cue; a task goal is not (EXP-001: GOAL queries are where raw retrieval is weakest).
+1. **盲目首次失败推送被工具契约错误主导（`EXP-008` & `EXP-010` Part 3）**：在冻结语料 `CORPUS-F1` TB2 全量（258 会话）中，原 `first_fail_push`（复现 Opus T1 逻辑）触发 **155 次**推送，其中 **115 次（74.2%）** 属于 `contract_self_diagnosing`（主要为 LC 自身 `note_write` 拒收，其中 104 次超 512B、100 次无 Git/不可哈希、22 次非法路径，`CE-17`），6 次属于只读探索探针 `env_discovery_probe`，仅 **34 次（21.9%）** 属于真正的领域执行障碍 `domain_execution`；
+2. **高自愈率带来静默优势**：`EXP-008` 实测 43–55% 的推送落在 Agent 3 步内自愈的错误上；
+3. **无因果实体关联的伪解决（`CE-08`）**：原 `attention.Resolve` 允许同一决策批次并行调用（`Batch` 相同）或失败的变更调用被当作“解决步骤”，已在 Commit 1 (`4feaf017`) 修复为强制要求严格后继批次（`c.Batch > calls[p].Batch`）且变更调用必须 `Outcome == OK`；
+4. **旧通道污染原始工具结果与 `ReceiptNotes`（`CE-11`）**：原 `AfterToolCall` 文本拼接把 `[hook]` 文本写入 `ToolResult.Content`，破坏严格 JSON、触发 `ReceiptNotes` 静默失效并绕过 `ID-10` 隐私传播（详见证据与修复见 [`08-typed-cognitive-hint-channel.md`](08-typed-cognitive-hint-channel.md)）。
 
-What none of these supplies: weights for combining relevance, recency, importance and credibility. LC's Governor value function is the counterexample (02 §2: weights with no source). This design uses gates and orderings, not a weighted sum.
+---
 
-## 3. Existing LC implementation and the seam
+## 3. 形式化定义（Formal Definition）
 
-| Mechanism | Code | Reaches the model? |
-|---|---|---|
-| `contextAttention` ladder (failure > verification > reference, priority 1–5) | `runtime/context_graph.go:358-410` | No: only inside `read_thread` / `GetContextGraph` |
-| `recall` (pull) | `internal/toolset/threads.go`, `runtime/threads.go` | Only when the model calls it (6.7% of TB2 runs) |
-| Thread notes in Task State | `internal/taskstate` | Yes, always (bounded block) |
-| Lifecycle hooks with feedback | `runtime/verification.go` `LifecycleHook`; `internal/agent/loop.go` `appendHookFeedback` | Yes, appended to the tool result |
+### 3.1 决策理论目标（规范定义，非离线可测常量）
+在会话状态 $s_t$ 发生工具失败 $c_t$ 时，令 $a_{\text{silent}}$ 为保持静默，$a_{\text{hint}}(h)$ 为通过类型化提示通道注入提示 $h$：
+$$\mathrm{NEVI}(h \mid s_t, c_t) = \underbrace{\mathbb{E}\big[U(\tau \mid \text{do}(a_{\text{hint}}(h)), s_t) - U(\tau \mid \text{do}(a_{\text{silent}}), s_t)\big]}_{\Delta U_{\text{causal}} \text{（仅可由 } \text{EXP-002-R} \text{ 随机对照测量）}} - C_{\text{token}}(h, s_t) - C_{\text{distract}}(h, s_t) - C_{\text{wrong\_transfer}}(h, s_t)$$
 
-**The seam, as measured** ([HOOK-PROBE](experiments/HOOK-PROBE.md), real Engine, scripted provider):
+> [!IMPORTANT]
+> 上式中的 $\Delta U_{\text{causal}}$ 与 $C_{\text{distract}}$ 在任何离线静态语料上均**不可识别（non-identifiable）**。离线阶段仅能构建确定性结构代理以筛选进入 `EXP-002-R` 的候选臂。
 
-1. A trusted `AfterToolCall` hook's feedback is appended to the tool result as `\n\n[hook] …` (≤ 1,024 bytes after joining all hooks' feedback) **before** the row is persisted. The row is immutable, and every later request carries it byte-identically: the cached prefix is never invalidated (H-HOOK-2).
-2. The pushed text is part of the stored tool row (H-HOOK-1). An index over stored messages indexes it as if the tool had printed it.
-3. Until the fix on this branch, the Workflow runtime observed the result *with* the feedback: appending text broke JSON result conditions (HOOK-WF-1, a workflow never completed) and let feedback words satisfy content conditions (HOOK-WF-2, a workflow completed for a failing command). Fixed by observing the result as the tool returned it; raised as ID-09.
-4. Other existing interactions: a feedback on a `note_write` result disables the receipt-notes saving of the Task State block (`receipt_notes_fable_guard_test.go`, safe direction); lineage extraction already reads the original result (`loop.go:623`).
+### 3.2 三分病因函数（`ClassifyEtiology`）
+确定性映射 $\mathcal{E}(c_t) \in \{\text{contract\_self\_diagnosing},\; \text{env\_discovery\_probe},\; \text{domain\_execution}\}$：
+- `contract_self_diagnosing`：权限拒绝、`NotStarted`、契约类工具（`note_write` / `claim_write` / `work_unit_*` 等）或编辑匹配失败（`old_string not found` / `exceeds 512 bytes` 等自诊断参数错误）；
+- `env_discovery_probe`：只读探测工具（`read_file` / `search_text` / `list_dir` 等）或只读 shell 探针（`ls`/`stat`/`which`/`test -f` 等）的 `not found`；
+- `domain_execution`：编译、测试、依赖导入、运行期异常等真正的领域执行失败。
 
-## 4. Candidate designs
+### 3.3 Phase 4 §7 强制保留的 6 个对照控制臂（`AllControlArms`）
 
-| ID | Design | Status | Reason |
+| 臂 ID | 机制定义 | 通道形式 | 推送触发条件 |
 |---|---|---|---|
-| T0 | Pull only (today) | Baseline | 6.7% use |
-| T1 | **Error trigger, precedent push**: on a failed call, retrieve an earlier failure of the same class and push it with what resolved it (§5) | PROTOTYPED. EXP-008: cost holds; precision weak (omp) and labeller-dependent (tb2). EXP-002 online | Errors are the cue-compatible, supervisory moments |
-| T2 | Repeated-failure notice | **REJECTED** | EXP-003: too rare to matter |
-| T3 | Start-of-run push by goal | HYPOTHESIS | GOAL cues are lexically weak (EXP-001); the comparison arm of H-GW-1 in EXP-002 |
-| T4 | Failed-check trigger (check id + failing line) | HYPOTHESIS | External grounding; failed checks are rare in recorded runs (claims and verification records are never filled, 09 §1), so there is no offline population |
-| T5 | User-correction trigger (user turn after an agent claim of completion) | HYPOTHESIS | TB2 has no user turns; omp has them, but "correction" needs a labelled definition first |
-| T6 | Model filter per event (Horon's Jev question) | Not adopted | A model call in the trigger path; Horon fails open to "fire" when the call fails; adopt only if T1's deterministic gates cannot reach the precision bar |
-| T7 | Importance score at write time | **REJECTED** | No evidence it predicts need (05 §8) |
+| `no_intervention` | 无跨会话记忆/无干预基线 | `none` | 永不推送 |
+| `active_pull` | 仅提供按需 L1/L2 `recall` + `read_thread`（含明确工具描述） | `none` | 永不主动推送 |
+| `error_pull_prompt` | 静态一句提示“遇陌生持久错误时调用 `recall`”（零动态注入） | `static_prompt_only` | 永不主动推送 |
+| `first_fail_push` | 首次失败即推送（Opus T1 基线，经 `CE-08` 因果/批次修复） | `typed_locator_hint` | 任意带错误线索的首次失败 + 身份/解决/去重门 |
+| `repeat_fail_push` | 重复失败推送（`Etiology == domain_execution` 且 $k_{\text{impasse}} \ge 2$ 且因果实体关联） | `typed_locator_hint` | 同类/同实体/连续领域失败 $\ge 2$ + 因果关联 |
+| `nevi_proxy_gate` | NEVI 离线启发式代理门控（`ProxyCalibrated = false`） | `typed_locator_hint` | 领域执行失败 + 因果关联 + 代理得分 $(1 - \hat{p}_{\text{self}}) \cdot \hat{q}_{\text{idf}} - 0.36 > 0$ |
 
-## 5. Formal model and core algorithm (T1)
+---
 
-### 5.1 Events and the trigger
+## 4. 核心算法（Core Algorithm）
 
-A session is a sequence of calls $c_1, \dots, c_n$ (EXP-003 `monitor.Calls`: tool, rendered arguments, result, outcome). The trigger fires on $c_i$ when its outcome is **failed** (not denied: a denial is a policy decision, and a memory must not argue with it; not unknown). Its class $\kappa_i = \mathrm{class}(c_i)$ is the EXP-003 normalized first error line, whose labelled precision as an identity is 0.957.
+`L3SessionTracker.ObserveCall` 与 `L3SessionTracker.Decide`（`internal/cogevo/eca/l3_metacog.go`）：
 
-### 5.2 Query
+1. **状态更新（`ObserveCall`）**：
+   - 若调用成功且为非探测/非契约领域工具，清零 `ConsecDomainFails` 与 `TrailingDomainFailure`；
+   - 若调用失败，计算 $\mathcal{E}(c_t)$ 与诊断错误类 $\kappa_t = \text{monitor.DiagnosticClass}(c_t)$（修正 Python Traceback 合并与 Go `--- FAIL:` 提取）；
+   - 仅对 `domain_execution` 累加 `ClassFails[κ]`、`EntityFails[e]`（从参数中抽取文件 basename 与标识符）与 `ConsecDomainFails`，判定 `isRepeat = (ClassFails[κ] >= 2 || max(EntityFails) >= 2 || ConsecDomainFails >= 2)`；
+2. **候选因果关联核验（`CausalPrecedentLinked`）**：
+   - 先验调用与解决调用必须分属严格后继批次（`prec[res.Success].Batch > prec[failIdx].Batch`）；
+   - 若存在中间变更调用 `res.Change`，强制要求 `prec[res.Change].Outcome == monitor.OK`，且变更调用与失败/成功调用存在目标实体交集，或为紧邻（$\le 4$ 步）源码编辑；
+3. **六臂分派与去重预算（`Decide`）**：
+   - 强制硬预算：`MaxPushes = 3 / session`，每错误类 $\kappa$ 与每源血缘根 `LineageRoot` 至多推送一次；
+   - 通过 `BuildTypedHintEnvelope` 封装为类型化、携带完整 `SourceSessionIDs` 与 `FenceEpoch` 的 `CognitiveHintEnvelope`（$\le 320\text{ B}$），显式标明 `ProxyCalibrated: false`。
 
-$$q_i = \text{cue}(c_i)$$
+---
 
-The cue is the raw failure line (`attention.Cue`): `monitor.FailureLine` (the first line matching the error pattern, else the first non-empty line of the tool output), except that a Python traceback header is replaced by its exception line (the first non-indented error line after the frames). It is the raw line, not the normalized class: normalization replaces volatile parts with placeholders that would match nothing. A failure without a line (only an exit code, or a traceback whose exception was cut away) has no cue and is not a trigger. Adding the base names of the paths in the call's arguments is an ablation in EXP-008: paths are task-specific and pull the ranking toward the same task, away from transfer.
+## 5. 状态与数据结构（State & Data Structures）
 
-*Revised 2026-12-02, before EXP-008 ran (two defects found by unit tests and a count over tb2, no push computed):* (1) **MON-F1** — `monitor` read a JSON result's `stdout`/`stderr` only when they were strings, but LumenCortex's shell tool stores each stream as a `{head, tail, total, truncated}` snapshot, so 243 of 258 failed tb2 `bash` calls had no line and were classed by exit code alone (fixed in `monitor.resultText`; bearing on EXP-003 and EXP-005 recorded there). (2) The traceback header is the same line for every uncaught Python exception, so as a query it retrieves any Python failure and as a class it merges all of them (EXP-003 §8 had stated this as a limit of its class). `monitor.Class` is unchanged; the attention class $\kappa_i$ is the normalized cue.
+核心类型定义于 `internal/cogevo/eca/l3_metacog.go`：
+- `L3SessionTracker`：维护 `SessionID`, `LineageRoot`, `PushesUsed`, `MaxPushes (3)`, `ClassFails`, `EntityFails`, `ConsecDomainFails`, `PushedClasses`, `PushedLineages` 及软完成接地状态字段；纯进程内会话级状态，零持久化迁移；
+- `PrecedentCandidate`：携带 `SourceSessionID`, `LineageRoot`, `Seq`, `CausalLinked`, `MatchedIDFNats`, `CompactText`；
+- `InterventionDecision`：返回 `Arm`, `Triggered`, `ChannelKind`, `NEVIProxyScore`, **`ProxyCalibrated`（离线恒为 `false`）** 与 `*CognitiveHintEnvelope`。
 
-### 5.3 History and retrieval
+---
 
-$H_t$ is the evidence index ([05](05-memory-architecture.md) §5, message units, code tokenizer, BM25) over every session that ended before the current session started, minus fenced or purged sessions and minus pushed text (§5.6). Retrieve the top $K = 8$ units. The current session is never in $H_t$: repetition inside a session is the monitor's question, and its notice was rejected (EXP-003).
+## 6. 安全不变量（Safety Invariants）
 
-### 5.4 Gates, in order (no weights)
+1. **零权限升级（`D-07` / `G2`）**：L3 仅产出软认知提示，绝不修改工具参数、不拒绝工具调用、不创建或提升任何 Hard Policy；
+2. **禁止污染原始工具结果（§8）**：候选生产通道迁移至类型化提示通道（`OriginCognitiveHint`），彻底隔离 `ToolResult.Content`、Workflow 与 `ReceiptNotes`；
+3. **隐私血缘完整性（`ID-10`）**：每次跨会话提示必须携带 `SourceSessionIDs` 与 `FenceEpoch`；若未实现 `ID-10` 边记录，内容推送路径严格保持生产阻断状态；
+4. **严禁自我强化回环（`G4`）**：`OriginCognitiveHint` 消息在 L1 索引提取时强制跳过，永远不会成为后续会话的“失败先例证据”；
+5. **非因果诚实标注（§7）**：所有离线代理分数在 API 结构与报告中显式标记 `ProxyCalibrated = false` 与 `UNPROVEN_OFFLINE_REQUIRES_EXP002R`。
 
-1. **Identity**: a candidate unit is admissible only if it is the stored result of a failed call whose class equals $\kappa_i$. A large history contains most words of any short query (EXP-001 §7.6), so word overlap alone does not identify the situation. EXP-003 measured the class only inside one session and together with equal arguments (precision 0.957); across sessions and without arguments its precision is unmeasured, and EXP-008's labelled sample is its first test.
-2. **Resolution**: the candidate's source session must show the problem resolved. Scan the calls after the precedent $p$ for **similar** calls (same tool, code-token Jaccard of normalized arguments ≥ 0.5, the EXP-003 near-miss threshold; equal arguments have Jaccard 1). The first similar call that succeeds resolves it; a similar call that fails with the same class continues the scan; one that fails with another class, is denied or has no outcome ends it unresolved, as does the end of the session. The resolution is that successful call and, if mutating calls lie between, the last of them (the likely change). A precedent without a resolution tells the agent only that the error happened before; it is left to `recall`.
-3. **De-duplication**: within one session, a class $\kappa$ is pushed at most once, and a precedent unit at most once.
+---
 
-The first admissible candidate in rank order is pushed ($k = 1$). Ranking is BM25 order; nothing is re-weighted.
+## 7. 计算成本（Computational Cost）
 
-*Revised 2026-12-02, before EXP-008 ran:* the first draft put a coverage gate (the EXP-006 abstention rule) before identity. For a query that *is* the failure line, a unit of the same class contains that line up to masked digits and ids, so its coverage should be high whenever identity passes; and the EXP-006 rule is not yet chosen. EXP-008 reports the coverage of every pushed unit to check this reasoning instead of making it a gate.
+- **病因分类与实体抽取**：单次失败调用 $O(|\text{args}| + |\text{errLine}|)$ 正则扫描，实测 $< 0.05\text{ ms}$，零模型调用；
+- **L1 检索 + 因果验证**：沿用 `EXP-008` 实测规模（TB2 约 $4\text{--}9\text{ ms}$，OMP 32 万单元 p95 $133\text{ ms}$）；
+- **全量 258 TB2 会话 6 臂矩阵重放**（含 L1/L2/L4 全部 `EXP-010` 套件）：端到端 wall time **`6.72 s`**；
+- **Token 预算对比**：在 `EXP-010` TB2 258 会话上，单次推送均约 70–75 B（定位符优先）；复利携带字节从 `first_fail_push` 的 `111,748 B` 降至 `nevi_proxy_gate` 的 `37,639 B`（-66.3%）和 `repeat_fail_push` 的 `14,073 B`（-87.4%）；结合无缓存尾部通道（见 [`08`](08-typed-cognitive-hint-channel.md)），单次 40 轮会话边际输入美元成本低至 **`+$0.000144`**。
 
-*Revised 2026-12-02, after EXP-008 dev run 1 (gate 3):* the draft de-duplicated on the failure signature $\sigma$ (tool, normalized arguments, `monitor.Class`). An agent retries with new arguments (EXP-003), so $\sigma$ almost never repeats; the same $\kappa$ queries the same history, and with the used unit excluded the next unit of that class carried the same lesson again (on tb2 dev, up to four pushes of `note text must be 1-512 bytes` in one session). And two different Python exceptions of one command share $\sigma$ (the traceback header is their `monitor.Class`), so $\sigma$ suppressed a push for a new failure. Effect on tb2 dev: `design` 110 → 90 pushes. Test `TestDeduplicationByClassAndPrecedent`, red under $\sigma$.
+---
 
-### 5.5 Rendering (≤ 1,024 bytes, deterministic)
+## 8. 可证伪假设（Falsifiable Hypotheses）
 
-```
-[memory] The same error occurred in an earlier session (<id>, <date>, seq <p>): <its first error line, ≤ 200 B>
-Next there: <tool> <changing call, ≤ 300 B> → ok            (only if a mutating call preceded the success)
-Then: <tool> <successful call, ≤ 250 B> → ok: <first result line, ≤ 120 B>
-Open it with read_thread("<id>", before=<seq>) if needed.
-```
+| ID | 假设陈述 | 层次 | 验证实验 | 证伪条件 | 当前状态 |
+|---|---|---|---|---|---|
+| **H-ATT-ECA-1** | 病因分层可消除 $\ge 90\%$ 源于自诊断工具契约与只读探测的无价值推送，同时保留领域执行障碍 | L2（回顾诊断） | `EXP-010` Part 3 | 契约/探测类占比未被消除或领域执行推送全部消失 | **回顾诊断成立**（115/115 契约 + 6/6 探测消除，保留 32/34 领域推送）；**非新数据独立确认** |
+| **H-ATT-ECA-2** | `error_pull_prompt`（零推送静态提示）在错误恢复任务上的任务成功率与步数与被动推送臂持平或更优 | L3（在线因果） | `EXP-002-R` M1 | `repeat_fail_push` 或 `nevi_proxy_gate` 显著优于 `error_pull_prompt` 且未升高过拟合/干扰失败 | **`UNPROVEN`（待 `EXP-002-R`）** |
+| **H-ATT-ECA-3** | 在真实跨任务错误恢复中，`repeat_fail_push` / `nevi_proxy_gate` 的净任务收益（成功率、恢复步数、实际 USD）优于 `first_fail_push` 与 `no_intervention` | L3（在线因果） | `EXP-002-R` M1 | 任务成功率下降 $\ge 2$ 题，或总成本增加而恢复步数无下降 | **`UNPROVEN`（待 `EXP-002-R`）** |
 
-Every line is copied from stored rows; no model writes it. It names its locator so the model can verify it (P5: a push orders attention, it does not assert truth).
+---
 
-### 5.6 Push log and self-reinforcement
+## 9. 实验结果（Experimental Results）
 
-The push component records each push: session, tool call id, the exact feedback string and its precedent locators. The evidence index drops exactly that suffix from that row when it indexes the session. Without this, a pushed precedent becomes a new "failure of the same class" in a later session and the next push can cite the push (09 §1, own text as evidence). This needs no Core change; a structured feedback field (ID-06) would make it unnecessary.
+来源：`docs/cognitive-evolution/experiments/EXP-010/results/exp010-results.json`（`CORPUS-F1` TB2 全量 258 会话，标签：**`RETROSPECTIVE_DIAGNOSTIC_ON_CORPUS_F1_NO_NEW_TEST_TUNING`**）：
 
-### 5.7 Complexity and cost
+### 9.1 `note_write` 拒收分层（回应 Astra `CE-17`）
+258 个 TB2 会话中共观测到 `400` 次 `note_write` 调用，其中 **`228` 次（57.0%）** 失败：
+- `text_exceeds_512_bytes`：`104`（45.6%）
+- `cite_missing_git_or_unhashable`：`100`（43.9%）
+- `cite_invalid_or_out_of_workspace_path`：`22`（9.6%）
+- `other`：`2`（0.9%）
 
-Per failed call: one retrieval ($O(\sum_{t \in q} df(t))$ postings; measured in EXP-006: tb2 table p50 4 ms, in-memory 2 ms), $K$ class lookups and one forward scan of the precedent session for its resolution ($O(\text{calls})$). No model call. Memory: the index of 05 §7. Token cost: at most 1,024 bytes per push, on every later request of the run (the row is in the prefix).
+### 9.2 六臂控制矩阵（TB2 258 会话回顾诊断）
 
-### 5.8 Known failure modes before results
+| 控制臂 | 总推送数 | 契约自诊断推送 | 环境探测推送 | 领域执行推送 | 因果关联占比 | 单次总字节 | 复利携带字节 | 反事实任务效用状态 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `no_intervention` | 0 | 0 | 0 | 0 | — | 0 B | 0 B | `UNPROVEN_OFFLINE_REQUIRES_EXP002R` |
+| `active_pull` | 0 | 0 | 0 | 0 | — | 0 B | 0 B | `UNPROVEN_OFFLINE_REQUIRES_EXP002R` |
+| `error_pull_prompt` | 0 | 0 | 0 | 0 | — | 0 B | 0 B | `UNPROVEN_OFFLINE_REQUIRES_EXP002R` |
+| `first_fail_push` | 155 | 115 | 6 | 34 | 90.3% | 11,727 B | 111,748 B | `UNPROVEN_OFFLINE_REQUIRES_EXP002R` |
+| `repeat_fail_push` | 15 | 0 | 0 | 15 | 100.0% | 1,105 B | 14,073 B | `UNPROVEN_OFFLINE_REQUIRES_EXP002R` |
+| `nevi_proxy_gate` | 32 | 0 | 0 | 32 | 100.0% | 2,299 B | 37,639 B | `UNPROVEN_OFFLINE_REQUIRES_EXP002R` |
 
-- **Self-recovery.** In EXP-003, after the same tool failed twice with the same error class, its next call succeeded with changed arguments and nothing mutating in between in about 65% of cases (`error-persists` FA: tb2 0.647 after MON-F1, 0.750 before; omp 0.649): the agent usually corrects its own call at once. A push there costs tokens and changes nothing. EXP-008 measures how many pushes land on failures the agent resolved within three calls.
-- **Environment-specific errors.** A precedent from another task with the same class (`ModuleNotFoundError: No module named 'numpy'`) may carry the wrong fix (a different package manager or path).
-- **Shared-history assumption.** TB2 trials run in separate containers; treating their archive as one workspace history (as EXP-001 did) is an assumption about future use, not how TB2 runs.
+---
 
-### 5.9 Relation to other modules
+## 10. 已知限制（Known Limitations）
 
-- **Memory** ([05](05-memory-architecture.md)): the push is a read of the evidence lane with a stricter gate; the abstention rule is the same object.
-- **Metacognition** ([10](10-metacognition.md)): the failure class and signature are the monitor's primitives; the notice ladder itself was rejected.
-- **Belief revision** ([09](09-belief-revision.md)): a push is a statement derived from earlier observations; its support set is the precedent's locators. A purged or fenced source removes the push from future runs; a pushed item is never a source.
-- **Learning** (08, EXP-004): (failure class, resolution) pairs across sessions are the raw material for abstracted procedures; a class with many consistent resolutions is a candidate, one with conflicting resolutions is a counterexample.
-- **Executable memory** (04 §4.3): a push is Soft Guidance. It never blocks, never asks, never changes a tool decision.
+1. **回顾性语料局限（`CE-02`）**：`EXP-010` Part 3 运行于此前已分析过的 `CORPUS-F1` TB2 全量，因此仅可作为**机制与结构诊断证据**，绝不构成独立新样本的统计确认；
+2. **未校准的代理系数**：`nevi_proxy_gate` 中的 `pSelfProxy (0.55 / 0.22)`、`MatchedIDFNats/18.0` 与偏移量 `0.36` 仅为首轮启发式构造；其真实阈值只能通过 `EXP-002-R` 试点阶段学习与锁定；
+3. **无模型采纳测量**：静态重放无法判断模型是否真正阅读类型化提示、是否跟随定位符调用 `read_thread`，还是忽略它或被其误导。
 
-## 6. Hypotheses
+---
 
-| ID | Hypothesis | Experiment | Status |
-|---|---|---|---|
-| H-HOOK-1/2/3 | Hook feedback is stored with the row; later requests carry it byte-identically; the Workflow observes the tool's result | HOOK-PROBE | 1, 2 supported; 3 false before the fix (HOOK-WF-1/2), true after |
-| H-ATT-1 | The T1 push costs ≤ 2% of the tool-result bytes of the sessions it runs in | EXP-008 test, per corpus | **Holds** on both: tb2 0.009 [0.007, 0.012], omp 0.0002 [0.0001, 0.0003] |
-| H-ATT-2 | ≥ 0.5 of T1 pushes are judged useful for the error they follow | EXP-008 test, two blinded labellers (EXP-008 §9 T2) | **omp: holds, weak**, 0.550 [0.398, 0.693] (second labeller 0.725). **tb2: undecided (labeller-dependent)**, 0.925 against 0.475 |
-| H-GW-1 | At equal token budget, error-triggered pushes yield higher repair success than a start-of-run push | EXP-002 | Needs approval and budget |
+## 11. 尚未解决的问题（Open Questions）
 
-The 2% bar is a design budget, not an empirical constant: it keeps pushes small next to what the run already reads. The 0.5 bar is the point below which most pushes are noise (S41's positive-predictive-value argument), chosen before any push was labelled.
-
-## 7. Code paths
-
-| Path | Content | Status |
-|---|---|---|
-| `runtime/hook_feedback_probe_test.go` | HOOK-PROBE and the HOOK-WF-1/2 regressions | Test |
-| `internal/agent/loop.go`, `callback.go` | HOOK-WF fix (`observed` result) | Research branch only, ID-09 |
-| `internal/cogevo/attention` | Cue, class, query, gates (`History.Choose`), resolution scan (`Resolve`), rendering (`Render`), chronological replay (`Replay`). The push log is modelled as the replay leaving the design arm's pushed text out of the history (`History.Add`); there is no push-log component and no `runtime.LifecycleHook` implementation yet | PROTOTYPED (EXP-008) |
-| `internal/cogevo/sessionlog` `Index.Add` | Append-only index growth for chronological replay | PROTOTYPED (EXP-008) |
-| `internal/cogevo/corpus` `Lineage`, `Refs` | A call belongs to the earliest session that ran it; copies (a resumed or forked session repeating its source's id **and** content, not run by the session itself) are left out corpus-wide, and a trigger never takes a precedent from its own lineage | PROTOTYPED (EXP-008 T1, T3) |
-| `internal/cogevo/cmd/attention-exp`, `cmd/lineage-exp` | EXP-008 harness, label draw and scoring, labeller agreement; corpus lineage census | Research harness |
-
-## 8. Results
-
-HOOK-PROBE (§3). **EXP-008** (§8.2 of the report; test split of the frozen corpus F1, code `1ebae25`):
-
-| | tb2 | omp |
-|---|---|---|
-| `design` pushes per 100 calls; per 100 failed calls | 3.33; 26.3 | 0.15; 4.5 |
-| Byte share of tool results (H-ATT-1, bar 0.02) | 0.009 | 0.0002 |
-| Judged useful, labeller 1 / labeller 2 (H-ATT-2, bar 0.5) | 0.925 / 0.475 | 0.550 / 0.725 |
-| `top1` (first BM25 unit for the failure line, no gates) judged useful | 4 and 3 of 40 | 1 and 3 of 40 |
-| Pushes on failures the agent resolved by itself within 3 calls | 0.548 | 0.429 |
-| Trigger latency p95 (in-memory prototype) | 8.7 ms | 133 ms |
-
-What they show: (1) the gates (§5.4), not the retrieval, make a push relevant. (2) On tb2, 53 of the 62 pushes follow LumenCortex's own `note_write` errors, and the 40 labelled pushes rest on 12 precedents. The labellers disagree on one of them, `note text must be 1-512 bytes` followed by another task's shorter note: 15 items in the sample, 28 of the 62 pushes. (3) The useful omp pushes show the correct form of a call the agent got wrong, such as a query parameter, an argument name or a container name.
-
-## 9. Current conclusions
-
-1. The hook seam is the right place for a push only together with ID-09; with it, the push is cache-stable and side-effect free for the Workflow.
-2. A push must not be indexed as evidence; the push log is the minimum mechanism.
-3. A push is cheap (H-ATT-1). Its precision is at the bar on omp, and on tb2 it depends on whether a precedent from another task counts as useful (EXP-008). Whether any push changes what the model does is open until EXP-002.
-4. **The gates carry the design.** Without identity and resolution gates, the best-ranked unit for the failure line is useful for at most 1 push in 10. With them, the share is 0.48–0.93. A start-of-run push by goal (§4 T3) has no identity gate, so this predicts it will do worse at equal budget. That is H-GW-1's prediction, which EXP-002 tests; it is not a result yet.
-5. **Not gated yet: repetition across sessions.** One precedent can be pushed in many sessions (EXP-008 D7), and nothing learns that a pushed resolution was not followed. EXP-002 counts whether pushed resolutions are followed. A rule that stops pushing such a precedent is a hypothesis for after it.
-
-## 10. Open questions
-
-1. Does the model read `[hook]` text as evidence, as noise, or as an instruction? Only EXP-002 can tell.
-2. Self-recovery: 43–55% of the test pushes land on failures the agent resolved within three calls (EXP-008). Waiting for the second failure of the same class would remove some of them. It was not decided on dev data, and deciding it on the test labels would tune the gate to the deciding sample. It needs new data: EXP-002's logs, or a later corpus.
-3. User corrections and failed checks need labelled definitions and populations before they can be triggers.
-4. How should a push be retracted if its precedent is later fenced or found wrong? Rows are immutable; a later notice is an Agent Loop change (ID-06).
+1. 在 `EXP-002-R` M1 中，`error_pull_prompt`（零动态推送、零架构入侵）是否已能获取 80% 以上的潜在收益，从而无需任何运行时主动推送？
+2. 当模型遇到跨项目的同名错误（如 `ModuleNotFoundError` 指向不同包管理器）时，携带读-only 探针的 L4 Schema 提示与纯定位符提示谁的负迁移率更低？
+3. 在线场景中应如何跨会话抑制“多次推送却从未被采纳或多次导致验证失败”的高频先例（`EXP-008 D7`）？
