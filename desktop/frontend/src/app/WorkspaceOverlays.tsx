@@ -6,6 +6,7 @@ import { WorktreeCleanupDialog, type WorktreeCleanupTarget } from "../components
 import { NoticeToast, type AppNotice } from "./NoticeToast";
 
 type Props = {
+  workspace?: string;
   worktreeCleanupTarget: WorktreeCleanupTarget | null;
   error: string;
   notice: AppNotice | null;
@@ -19,6 +20,7 @@ type Props = {
 };
 
 export function WorkspaceOverlays({
+  workspace,
   worktreeCleanupTarget,
   error,
   notice,
@@ -38,6 +40,7 @@ export function WorkspaceOverlays({
   return (
     <>
       <WorktreeCleanupDialog
+        workspace={workspace}
         target={worktreeCleanupTarget}
         labels={labels}
         onClose={onWorktreeCleanupClose}

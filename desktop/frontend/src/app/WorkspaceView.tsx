@@ -218,8 +218,8 @@ export function WorkspaceView(props: Props) {
       onRenameSession={props.onRenameSession}
       onPinSession={props.onPinSession}
       onArchiveSession={props.onArchiveSession}
-      onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId })}
-      onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id })}
+      onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace })}
+      onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id, workspace })}
       onCancelAgent={() => void c.cancel()}
       onStartAgent={() => void c.start()}
     >

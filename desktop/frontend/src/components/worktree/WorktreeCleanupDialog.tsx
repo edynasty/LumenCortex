@@ -9,9 +9,11 @@ import { Icon } from "../primitives/Icon";
 import { Dialog } from "../primitives/Dialog";
 import "./worktree-cleanup.css";
 
-export type WorktreeCleanupTarget = { mode: WorktreeCleanupMode; sessionId: string };
+export type WorktreeCleanupTarget = { mode: WorktreeCleanupMode; sessionId: string; workspace?: string };
 
 type Props = {
+  /** Canonical open workspace path; isolates dialog state and post-close completion per workspace (SR-04). */
+  workspace?: string;
   target: WorktreeCleanupTarget | null;
   labels: AppCopy;
   onClose: () => void;
@@ -48,32 +50,49 @@ const dependentReason: Record<SessionDependent["reason"], keyof AppCopy> = {
 // offer only what it allows (ADR-0005). Core decides again under its exclusive lease:
 // a refusal replaces the shown state with Core's fresh inspection, so the user always
 // chooses against what is actually on disk.
-export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: Props) {
+export function WorktreeCleanupDialog({ workspace = "", target, labels, onClose, onCompleted }: Props) {
   const [inspection, setInspection] = useState<WorktreeInspection | null>(null);
   const [refusal, setRefusal] = useState<WorktreeRefusal | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const sessionId = target?.sessionId;
-  // The dialog instance an answer belongs to (HB-D04): every inspection, refusal and outcome is applied
-  // only while the dialog still shows the session it was asked for. Another session, or closing the
-  // dialog, starts a new instance, so a late answer for A can never fill B's inspection or choices.
+  const targetMode = target?.mode;
+  const effectiveWorkspace = target?.workspace ?? workspace;
+  // The dialog operation identity an answer belongs to (HB-D04, SR-04): workspace + sessionId + mode +
+  // instance generation + inspect request sequence. Switching mode on the same session, switching session,
+  // switching workspace, or closing the dialog starts a new identity so stale UI answers never bleed.
   const instance = useRef(0);
+  const inspectSeq = useRef(0);
+  const inFlightRun = useRef<number | null>(null);
+  const activeWorkspaceRef = useRef(workspace);
+  activeWorkspaceRef.current = workspace;
+  const onCompletedRef = useRef(onCompleted);
+  onCompletedRef.current = onCompleted;
 
   useEffect(() => {
     const mine = ++instance.current;
+    const reqId = ++inspectSeq.current;
+    inFlightRun.current = null;
     setInspection(null);
     setRefusal(null);
     setError("");
     setBusy(false);
-    if (!sessionId) return;
+    if (!sessionId || !targetMode) return;
     bridge.inspectSessionWorktree(sessionId).then(
-      (value) => instance.current === mine && setInspection(value),
-      (err) => instance.current === mine && setError(String(err)),
+      (value) => {
+        if (instance.current !== mine || inspectSeq.current !== reqId) return;
+        if (value.sessionId && value.sessionId !== sessionId) return;
+        setInspection(value);
+      },
+      (err) => {
+        if (instance.current !== mine || inspectSeq.current !== reqId) return;
+        setError(String(err));
+      },
     );
     return () => {
       if (instance.current === mine) instance.current += 1;
     };
-  }, [sessionId]);
+  }, [effectiveWorkspace, sessionId, targetMode]);
 
   // Dialog re-runs its focus trap when onOpenChange changes identity, and parents pass
   // a fresh onClose on every render; route through a ref so focus stays put.
@@ -89,30 +108,49 @@ export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: 
   async function run(choice: WorktreeCleanupChoice) {
     if (!target) return;
     const mine = instance.current;
+    if (inFlightRun.current === mine) return;
+    inFlightRun.current = mine;
     const current = () => instance.current === mine;
+    const targetSessionId = target.sessionId;
+    const opMode = target.mode;
+    const targetWorkspace = target.workspace ?? activeWorkspaceRef.current;
     setBusy(true);
     setError("");
     setRefusal(null);
     try {
-      if (target.mode === "delete") {
-        const outcome = await bridge.deleteSession(target.sessionId, choice.cleanup);
-        if (!current()) return;
-        if (outcome.refusal) return refused(outcome.refusal, mine);
-        onCompleted([target.sessionId, ...(outcome.result?.deletedChildren ?? [])]);
+      if (opMode === "delete") {
+        const outcome = await bridge.deleteSession(targetSessionId, choice.cleanup);
+        if (outcome.refusal) {
+          if (current()) refused(outcome.refusal, mine, targetSessionId);
+          return;
+        }
+        // SR-04: deletion committed on Core. Close the dialog only if still showing this operation, and
+        // ALWAYS notify the parent owner for the same workspace even if the dialog already closed.
+        const deletedIds = [targetSessionId, ...(outcome.result?.deletedChildren ?? [])];
+        if (current()) closeRef.current();
+        if (!targetWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === targetWorkspace) {
+          onCompletedRef.current(deletedIds);
+        }
       } else {
-        const outcome = await bridge.removeSessionWorktree(target.sessionId, choice.cleanup);
-        if (!current()) return;
-        if (outcome.refusal) return refused(outcome.refusal, mine);
-        onCompleted([]);
+        const outcome = await bridge.removeSessionWorktree(targetSessionId, choice.cleanup);
+        if (outcome.refusal) {
+          if (current()) refused(outcome.refusal, mine, targetSessionId);
+          return;
+        }
+        if (current()) closeRef.current();
+        if (!targetWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === targetWorkspace) {
+          onCompletedRef.current([]);
+        }
       }
     } catch (err) {
       if (current()) setError(String(err));
     } finally {
+      if (inFlightRun.current === mine) inFlightRun.current = null;
       if (current()) setBusy(false);
     }
   }
 
-  function refused(value: WorktreeRefusal, mine: number) {
+  function refused(value: WorktreeRefusal, mine: number, expectedSessionId: string) {
     setRefusal(value);
     if (value.inspection) {
       setInspection(value.inspection);
@@ -120,12 +158,18 @@ export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: 
     }
     // A refusal without Core's inspection (the Host's generic refusal of a deletion): read it again,
     // so the choices offered are still those of what is on disk now, for this dialog instance only.
-    if (!target) return;
-    const sessionId = target.sessionId;
+    const reqId = ++inspectSeq.current;
     setInspection(null);
-    bridge.inspectSessionWorktree(sessionId).then(
-      (value) => instance.current === mine && setInspection(value),
-      (err) => instance.current === mine && setError(String(err)),
+    bridge.inspectSessionWorktree(expectedSessionId).then(
+      (next) => {
+        if (instance.current !== mine || inspectSeq.current !== reqId) return;
+        if (next.sessionId && next.sessionId !== expectedSessionId) return;
+        setInspection(next);
+      },
+      (err) => {
+        if (instance.current !== mine || inspectSeq.current !== reqId) return;
+        setError(String(err));
+      },
     );
   }
 

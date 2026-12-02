@@ -83,7 +83,7 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     onArchive: input.onArchiveSession,
     onUpdateSessions: input.onUpdateSessions,
     onNotice: input.onNotice,
-    onDelete: (sessionId) => input.onWorktreeCleanupTargetChange({ mode: "delete", sessionId }),
+    onDelete: (sessionId) => input.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace }),
   });
 
   const sourceControl = useSourceControlPage({
@@ -99,7 +99,7 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
       input.onSetRoute({ kind: "scm", checkout });
     },
     onOpenThread: openThread,
-    onCleanupWorktree: input.onWorktreeCleanupTargetChange,
+    onCleanupWorktree: (target) => input.onWorktreeCleanupTargetChange({ ...target, workspace: target.workspace ?? workspace }),
   });
 
   const onSessionsDeleted = allSessions.forget;

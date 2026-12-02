@@ -54,18 +54,25 @@ export function useSessionMaintenanceActions({
   }
 
   // Core removed the worktree or deleted the session (and its finished subagents).
-  // The session list and every runtime binding are reloaded from Core.
+  // The session list and every runtime binding are reloaded from Core, scoped to the workspace where
+  // the operation committed so a post-close completion cannot clobber a newer dialog or another project (SR-04).
   async function completeWorktreeCleanup(deletedSessionIds: string[]) {
-    setWorktreeCleanupTarget(null);
+    const project = openWorkspace.current;
+    setWorktreeCleanupTarget((current) =>
+      current && deletedSessionIds.includes(current.sessionId) ? null : current,
+    );
     closeSessionTabs(deletedSessionIds, "deleted");
     forgetPausePlans(deletedSessionIds);
     if (deletedSessionIds.includes(selectedSessionId)) {
       resetSessionRuntime();
     }
     try {
-      setWorkspaceState(await bridge.state());
+      const next = await bridge.state();
+      if (openWorkspace.current === project) {
+        setWorkspaceState(next);
+      }
     } catch (err) {
-      setError(String(err));
+      if (openWorkspace.current === project) setError(String(err));
     }
   }
 
