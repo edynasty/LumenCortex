@@ -64,10 +64,14 @@ type Props = {
   activeSubagents: number;
   events: RuntimeEvent[]; // the window's events for this thread: its run's live tool and usage
   onOpenChecks?: () => void; // absent where no Inspector shows this thread's checks
+  /** The thread's Changes view and the IDE on its checkout, from the delivery tail (INN-06). */
+  onOpenChanges?: () => void;
+  onOpenInIde?: () => void;
   textareaRef: Ref<HTMLTextAreaElement>;
   labels: SignalLabels & {
     newTask: string; running: string;
     noMessages: string; finalAnswer: string;
+    outcomeDone: string; outcomeChecks: string; outcomeCopyFinal: string; outcomeOpenChanges: string; outcomeOpenInIde: string;
     start: string;
     roleUser: string; roleAssistant: string;
     roleTool: string; roleSystem: string;
@@ -137,6 +141,8 @@ export function ThreadWorkspace({
   activeSubagents,
   events,
   onOpenChecks,
+  onOpenChanges,
+  onOpenInIde,
   textareaRef,
   labels,
   composerLabels,
@@ -275,12 +281,17 @@ export function ThreadWorkspace({
 
           <ThreadOutcome
             session={session}
+            messages={messages}
             running={running}
             busy={busy}
             settled={resolution?.tone === "done"}
             failureHeadline={statusDetail || statusLabel}
+            checks={signals.checks}
             labels={labels}
             onRetry={onRetry}
+            onOpenChecks={onOpenChecks}
+            onOpenChanges={onOpenChanges}
+            onOpenInIde={onOpenInIde}
           />
           </div>
         </div>

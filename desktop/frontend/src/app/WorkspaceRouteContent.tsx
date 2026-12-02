@@ -40,6 +40,8 @@ type Props = {
    * another session, whose checks it would show; the chip is plain text then.
    */
   onOpenChecks?: () => void;
+  onOpenChanges?: (sessionId: string) => void;
+  onOpenInIde?: (sessionId: string) => void;
 };
 
 export function WorkspaceRouteContent({
@@ -61,6 +63,8 @@ export function WorkspaceRouteContent({
   onOpenSession,
   onDelegationChange,
   onOpenChecks,
+  onOpenChanges,
+  onOpenInIde,
 }: Props) {
   const current = conversation.session;
   const view = shownThreadView(route, useExecutionEnabled());
@@ -114,6 +118,8 @@ export function WorkspaceRouteContent({
       onOpenSession={onOpenSession}
       onDelegationChange={onDelegationChange}
       onOpenChecks={onOpenChecks}
+      onOpenChanges={onOpenChanges}
+      onOpenInIde={onOpenInIde}
       // The tab that shows the missing thread is the active one; closing it is a store action.
       onCloseUnavailable={() => workbench.dispatch({ type: "close", tabId: activeTab(workbench.getState().agents).id })}
     />

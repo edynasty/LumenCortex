@@ -49,6 +49,9 @@ type Props = {
   onCloseUnavailable: () => void;
   /** Opens the Inspector's checks page (the Agents page only). */
   onOpenChecks?: () => void;
+  /** A thread's Changes view, and the IDE on its checkout (the Agents page only): the delivery tail's actions. */
+  onOpenChanges?: (sessionId: string) => void;
+  onOpenInIde?: (sessionId: string) => void;
 };
 
 function basename(path: string) {
@@ -77,6 +80,8 @@ export function ConversationView({
   onDelegationChange,
   onCloseUnavailable,
   onOpenChecks,
+  onOpenChanges,
+  onOpenInIde,
 }: Props) {
   const composerModels = composerModelOptions(c.pickerModels, labels);
   const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
@@ -199,6 +204,8 @@ export function ConversationView({
           activeSubagents={c.subagents.filter((node) => node.active).length}
           events={events}
           onOpenChecks={onOpenChecks}
+          onOpenChanges={onOpenChanges ? () => onOpenChanges(current.id) : undefined}
+          onOpenInIde={onOpenInIde ? () => onOpenInIde(current.id) : undefined}
           textareaRef={textareaRef}
           labels={threadWorkspaceLabels(labels, modelPlaceholder)}
           composerLabels={composerCopy}

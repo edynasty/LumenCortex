@@ -5,6 +5,20 @@
 import type { ReactNode } from "react";
 import type { Message } from "../../types";
 
+/** A message's JSON as an object: a JSON string is parsed, plain text becomes its content. */
+export function messagePayload(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      return { content: value };
+    }
+  }
+  return {};
+}
+
 export type Entry = { kind: "message"; message: Message } | { kind: "work"; messages: Message[]; live: boolean };
 
 function messageOrigin(message: Message): string {

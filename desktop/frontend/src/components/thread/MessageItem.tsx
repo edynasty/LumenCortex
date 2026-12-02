@@ -4,6 +4,7 @@ import { runtimeNotice, type RuntimeNoticeCopy } from "../../lib/runtime-notice"
 import type { Message } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { Markdown } from "./Markdown";
+import { messagePayload } from "./thread-entries";
 import { WorkGroup } from "./WorkGroup";
 import { RememberButton, RememberEditor, type RememberLabels, type RememberNote } from "./RememberAction";
 
@@ -35,19 +36,6 @@ type Props = {
   settled?: boolean;
 };
 
-function normalizePayload(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
-    } catch {
-      return { content: value };
-    }
-  }
-  return {};
-}
-
 function CopyAction({ text, labels }: { text: string; labels: Pick<Labels, "copy" | "copied"> }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -72,7 +60,7 @@ export function MessageItem({ message, labels, onRemember, settled = false }: Pr
   const arrival = settled ? " is-settled" : "";
   const [noting, setNoting] = useState(false);
   const [saved, setSaved] = useState(false);
-  const payload = normalizePayload(message.json);
+  const payload = messagePayload(message.json);
   const content = typeof payload.content === "string" ? payload.content : JSON.stringify(payload, null, 2);
   const origin = typeof payload.origin === "string" ? payload.origin : "";
   const canRemember = Boolean(onRemember && content.trim());

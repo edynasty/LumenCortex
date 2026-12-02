@@ -139,6 +139,13 @@ export function WorkspaceView(props: Props) {
 
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
+  // The delivery tail's "Review in IDE": the IDE on the thread's checkout. While the IDE follows the
+  // thread in front it already is; a pin elsewhere moves to this thread, since the user asked for it.
+  const openThreadInIde = (sessionId: string) => {
+    const { pinned } = workbench.getState().ide.tether;
+    if (pinned !== null && pinned !== sessionId) workbench.dispatch({ type: "ideTether", pinned: sessionId });
+    workbench.dispatch({ type: "setMode", mode: "ide" });
+  };
   const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError, onAskAgent: props.onAskAgent });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
@@ -343,6 +350,8 @@ export function WorkspaceView(props: Props) {
         onOpenSession={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
         onDelegationChange={props.onDelegationChange}
         onOpenChecks={openChecks}
+        onOpenChanges={(sessionId) => props.onSetRoute({ kind: "thread", sessionId, view: "changes" })}
+        onOpenInIde={openThreadInIde}
       />
     </WorkspaceChrome>
   );

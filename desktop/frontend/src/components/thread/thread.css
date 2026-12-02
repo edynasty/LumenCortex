@@ -166,6 +166,19 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
 }
 .thread-inline-action:hover { background: var(--state-hover); color: var(--fg); }
 
+/* The delivery tail (CP-F01, INN-06): one line under a final reply already on screen, never a second copy. */
+.delivery-tail {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-height: 32px; padding: 2px 4px 2px 8px;
+  border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-3); font-size: var(--text-2xs);
+}
+.delivery-tail.is-inline { padding: 0; box-shadow: none; min-height: 0; }
+.delivery-tail-state { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; color: var(--fg-2); font-weight: var(--weight-medium, 500); }
+.delivery-tail-state > svg { color: var(--fg-3); }
+.delivery-tail.is-settled .delivery-tail-state > svg { color: var(--ok); }
+.outcome-checks { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; }
+.outcome-checks.is-ok > svg { color: var(--ok); }
+.outcome-checks.is-open > svg { color: var(--warn); }
+
 /* —— Markdown —— */
 .thread-markdown { color: var(--fg-2); font-size: var(--text-sm); line-height: var(--leading-read); overflow-wrap: anywhere; }
 .thread-markdown > :first-child { margin-top: 0; }
