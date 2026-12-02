@@ -457,7 +457,9 @@ func TestPersistedWorktreeSpellingThroughAnAliasStaysUsable(t *testing.T) {
 	if err := reopened.store.InsertJob(ctx, job, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reopened.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeBusy) {
+	if _, err := reopened.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{
+		ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest,
+	}}); !errors.Is(err, ErrWorktreeBusy) {
 		t.Fatalf("worktree with a job under a different spelling: %v", err)
 	}
 	if _, err := reopened.CancelJob(ctx, job.ID); err != nil {
