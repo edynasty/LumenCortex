@@ -2,10 +2,12 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -74,8 +76,34 @@ func (r *Runtime) CreateSessionWithContext(ctx context.Context, goal string, pat
 	if err != nil {
 		return Session{}, err
 	}
-	return r.GetSession(ctx, id)
+	return r.createdRow(ctx, id, goal), nil
 }
+
+// createdRow is the Host row of a session this call created. The session exists once Core wrote it: a
+// failed read of its row keeps the session's identity and the goal it was created with, everything else
+// unknown, rather than report a failure the page would answer by creating it again (HB-D11).
+func (r *Runtime) createdRow(ctx context.Context, id, goal string) Session {
+	if row, err := r.GetSession(ctx, id); err == nil {
+		return row
+	}
+	return Session{ID: id, Kind: "thread", Goal: goal}
+}
+
+// composerFits refuses, before anything is written, a goal and first message Core could not carry
+// through the Host (HB-D11): a create whose encoded text exceeds the Host's request bound would leave a
+// session whose row no page can hold. createEnvelopeBytes leaves room for the request's other fields.
+func composerFits(goal, input string) error {
+	encoded, err := json.Marshal([2]string{goal, input})
+	if err != nil {
+		return err
+	}
+	if len(encoded)+createEnvelopeBytes > hostapi.MaxRequestBytes {
+		return ErrGoalTooLarge
+	}
+	return nil
+}
+
+const createEnvelopeBytes = 64 << 10
 
 func (r *Runtime) createSessionWithContext(ctx context.Context, goal string, paths []string) (string, error) {
 	r.mu.RLock()
@@ -105,6 +133,9 @@ func (r *Runtime) createSessionWithContext(ctx context.Context, goal string, pat
 			prompt.WriteByte('\n')
 		}
 		input = strings.TrimSpace(prompt.String())
+	}
+	if err := composerFits(goal, input); err != nil {
+		return "", err
 	}
 	handle, err := r.engine.NewSession(ctx, lcx.SessionOptions{Goal: goal, Input: input, Metadata: metadata})
 	if err != nil {

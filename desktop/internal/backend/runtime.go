@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +22,9 @@ var (
 	ErrRunHeld       = lcx.ErrRunHeld
 	ErrInvalidPolicy = errors.New("invalid agent policy")
 	ErrArchiveActive = errors.New("cannot archive an active agent run")
+	// ErrGoalTooLarge refuses, before anything is written, a new thread whose text Core could not carry
+	// through the Host (HB-D11). Nothing was created.
+	ErrGoalTooLarge = errors.New("the message is larger than Core accepts")
 	// ErrUntrustedWorkspace is Core's refusal to use a project input (an MCP server, project skills,
 	// project instructions) of a workspace the user has not trusted (ADR-0013). Nothing was started
 	// and nothing was written; the UI offers to trust the workspace instead of showing the raw error.
@@ -31,7 +35,17 @@ type Runtime struct {
 	mu         sync.RWMutex
 	engine     *lcx.Engine
 	supervisor *lcx.RunSupervisor
-	workspace  string
+	// workspace is the open project's canonical path as Core describes it (workspace.describe), never the
+	// spelling it was opened by: every Desktop-side path (configuration, trust, context, Finder, checkout
+	// root, terminals) stays on the project that was opened even when that spelling was an alias that later
+	// points elsewhere (HB-D12, HBS08-NEON-F02).
+	workspace string
+	// lifecycle serializes OpenWorkspace and Close, so two opens cannot both decide they replace the
+	// same project. It is never held by a run or a Host call.
+	lifecycle sync.Mutex
+	// generation counts the engines this Runtime installed; an open that kept the running project does
+	// not change it (Generation).
+	generation uint64
 	// host serves the Stable Host Contract over engine and supervisor (DT-04b); it is opened and
 	// closed with them and never owns a runtime of its own.
 	host *hostAdapter
@@ -42,7 +56,9 @@ type Runtime struct {
 	// project's debugger was configured from (module-4-debug DESIGN §3.1).
 	debugDiscover bool
 	debugSource   string
-	// credentials is Core's file-backed secret store behind {secret:NAME} provider references.
+	// credentials is Core's file-backed secret store behind {secret:NAME} provider references. It is set
+	// once, before the Runtime opens a workspace (New, or a test), and never changed: the provider factory
+	// reads it without r.mu (HB-D09).
 	credentials credentialStore
 	// agentsMu serializes read-modify-write of the Core agent catalog in the global file, and the
 	// one-time import of the retired agents.json.
@@ -51,6 +67,9 @@ type Runtime struct {
 	presentationMu sync.Mutex
 	// presentationWriteHook, when set by a test, runs inside presentationMu before the write.
 	presentationWriteHook func(SessionUIPatch)
+	// providerHook, when set by a test, runs as Core asks the provider factory for a run's client: inside
+	// the Start's Host call, before the credential resolver is built (HB-D09).
+	providerHook func()
 }
 
 type Health = lcx.Health
@@ -127,6 +146,9 @@ func New() *Runtime {
 // It is what runtime.Options.ProviderFactory exists for; Core's default factory would stay
 // environment-only.
 func (r *Runtime) providerFactory(m config.ResolvedModel) (protocol.Provider, error) {
+	if r.providerHook != nil {
+		r.providerHook()
+	}
 	return provider.FromModel(m, provider.Options{Credentials: r.credentialResolver()})
 }
 
@@ -134,12 +156,50 @@ func (r *Runtime) providerFactory(m config.ResolvedModel) (protocol.Provider, er
 // availability, connection tests and model discovery all read {secret:NAME} references through
 // it; {env:NAME} references never consult it. A Runtime whose default store path could not be
 // resolved has none: every secret reference reports unset, and saving one fails.
+//
+// It takes no lock (HB-D09). Core builds a run's provider inside execution.startIntent, and the Start
+// holds r.mu's read lock for the Host call; a second read lock taken here would deadlock against a
+// workspace switch or shutdown that queued for the write lock between the two (Go's RWMutex lets no new
+// reader in while a writer waits). credentials never changes once the Runtime is in use.
 func (r *Runtime) credentialResolver() credentialResolver {
-	r.mu.RLock()
-	store := r.credentials
-	r.mu.RUnlock()
-	return credentialResolver{store: store}
+	return credentialResolver{store: r.credentials}
 }
+
+// Generation counts the workspace engines this Runtime installed. An OpenWorkspace that kept the open
+// project (the same directory under any spelling) leaves it unchanged, so the app keeps that project's
+// event forwarder, Hub stream and terminals; a change means the engine was replaced.
+func (r *Runtime) Generation() uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.generation
+}
+
+// sameDirectory reports whether a and b name one directory: os.SameFile after following symlinks, so an
+// alias, a case variant or another Unicode spelling of the open project matches it, and an alias that now
+// points elsewhere does not.
+func sameDirectory(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ai, err := os.Stat(a)
+	if err != nil || !ai.IsDir() {
+		return false
+	}
+	bi, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
+}
+
+// OpenWorkspace opens the project at path and answers with its state.
+//
+// The same project, under any spelling, is not reopened (WS-01, HB-D01): its Engine, supervisor, Host,
+// runs and streams are kept and its state is read again. Another project is opened as a candidate first,
+// and its state is read through the candidate's Host before anything is switched (HB-D10): when the open
+// or that read fails only the candidate is released, and the project that was open stays open with its
+// runs. Only then does the switch commit and close the previous project's Host, supervisor and Engine,
+// which stops that project's runs (LIFE-01, Embedded).
 func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceState, error) {
 	if path == "" {
 		return WorkspaceState{}, errors.New("workspace path is required")
@@ -148,9 +208,15 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if err != nil {
 		return WorkspaceState{}, err
 	}
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
 	r.mu.RLock()
+	current, open := r.workspace, r.host != nil
 	discover := r.debugDiscover
 	r.mu.RUnlock()
+	if open && sameDirectory(abs, current) {
+		return r.State(ctx)
+	}
 	debug, debugSource, err := hostDebugOptions(discover)
 	if err != nil {
 		return WorkspaceState{}, err
@@ -168,10 +234,19 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 		_ = next.Close()
 		return WorkspaceState{}, err
 	}
-	nextHost, err := openHostAdapter(ctx, next, nextSupervisor)
-	if err != nil {
+	release := func(h *hostAdapter) {
+		h.close()
 		nextSupervisor.Close()
 		_ = next.Close()
+	}
+	nextHost, err := openHostAdapter(ctx, next, nextSupervisor)
+	if err != nil {
+		release(nil)
+		return WorkspaceState{}, err
+	}
+	state, err := nextHost.state(ctx)
+	if err != nil {
+		release(nextHost)
 		return WorkspaceState{}, err
 	}
 
@@ -182,8 +257,9 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	r.engine = next
 	r.supervisor = nextSupervisor
 	r.host = nextHost
-	r.workspace = abs
+	r.workspace = state.Workspace
 	r.debugSource = debugSource
+	r.generation++
 	r.mu.Unlock()
 
 	// The Host stops admitting first, so no Host call reaches a supervisor or Engine being closed.
@@ -194,10 +270,12 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if previous != nil {
 		_ = previous.Close()
 	}
-	return r.State(ctx)
+	return state, nil
 }
 
 func (r *Runtime) Close() error {
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
 	r.mu.Lock()
 	engine := r.engine
 	supervisor := r.supervisor
@@ -285,6 +363,9 @@ func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, erro
 		return Session{}, err
 	}
 	if err := h.supported(hostapi.CapSessionsWrite); err != nil {
+		return Session{}, err
+	}
+	if err := composerFits(goal, ""); err != nil {
 		return Session{}, err
 	}
 	view, err := h.client.CreateSession(ctx, hostapi.CreateSessionRequest{Scope: h.client.Workspace(), Goal: goal})

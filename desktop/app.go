@@ -115,16 +115,23 @@ func (a *App) PickWorkspace() (backend.WorkspaceState, error) {
 
 func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 	previous := a.backend.WorkspacePath()
+	generation := a.backend.Generation()
 	state, err := a.backend.OpenWorkspace(context.Background(), path)
 	if err != nil {
+		// Nothing was switched (HB-D10): the open project, its streams and its terminals stay as they were.
 		return backend.WorkspaceState{}, err
+	}
+	// The open project again, under any spelling (WS-01, HB-D01): Core kept its engine, so its runs, the
+	// event forwarder, the Hub stream and the terminals all stay.
+	if a.backend.Generation() == generation {
+		return state, nil
 	}
 	// The Hub stream was subscribed on the engine this open replaced, so it is stopped here instead of
 	// being left to end whenever that engine's channel closes (HB-06): until it ended, the panel took
 	// deliveries from a workspace that was no longer open and could not tell why they stopped.
 	a.stopHubStream()
 	// A shell started in the old project must not outlive the switch: its cwd no longer belongs
-	// to the workspace the inspector shows.
+	// to the workspace the inspector shows. Both paths are Core's canonical ones.
 	if state.Workspace != previous && a.terminals != nil {
 		a.terminals.CloseAll()
 	}

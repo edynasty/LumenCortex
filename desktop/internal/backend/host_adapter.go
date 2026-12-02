@@ -39,6 +39,8 @@ type hostAdapter struct {
 	client   *hostclient.Client
 	// startIntentHook, when set by a test, replaces the execution.startIntent call (to lose an answer).
 	startIntentHook func(context.Context, hostapi.StartIntentRequest) (hostapi.CommandReceipt, error)
+	// rowReadHook, when set by a test, fails a session row read before it is sent (a read after a write).
+	rowReadHook func(sessionID string) error
 }
 
 // startIntent sends execution.startIntent once.

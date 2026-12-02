@@ -188,7 +188,11 @@
       "coreCalls": [
         "(*runtime.RunSupervisor).Command"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope. A retry first reads the session row through the Host (session.rows.get) to refuse a top-level retry Core would run without its Host Start limits (HB-D14)",
       "embeddedOnly": true,
       "targetPhase": "HP-P3",
       "retireSlice": "HP-P3 consumer slice"

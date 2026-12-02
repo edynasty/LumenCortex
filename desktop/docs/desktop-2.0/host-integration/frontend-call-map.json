@@ -95,7 +95,7 @@
       "method": "ContinueAgent",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 3,
+      "coreTypes": 2,
       "callers": [
         "lib/agent-pause-points.ts"
       ]
@@ -156,7 +156,7 @@
       "method": "CreateSession",
       "domain": "session",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 0,
       "callers": [
         "app/hooks/debug-conversation.ts"
       ]
@@ -165,14 +165,14 @@
       "method": "CreateSessionWithContext",
       "domain": "session",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 0,
       "callers": []
     },
     {
       "method": "CreateSessionWithRuntime",
       "domain": "session",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 0,
       "callers": [
         "app/hooks/useAgentActions.ts"
       ]
@@ -514,6 +514,15 @@
       "callers": []
     },
     {
+      "method": "GetHealth",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": [
+        "app/hooks/useStorageHealth.ts"
+      ]
+    },
+    {
       "method": "GetHubView",
       "domain": "task",
       "target": "host",
@@ -653,7 +662,7 @@
       "method": "GetSession",
       "domain": "session",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 0,
       "callers": [
         "app/hooks/useSessionRuntimeState.ts"
       ]
@@ -686,7 +695,9 @@
       "coreTypes": 1,
       "callers": [
         "app/hooks/useIdeNavigate.ts",
-        "app/hooks/useTether.ts"
+        "app/hooks/useResolvedRuntime.ts",
+        "app/hooks/useTether.ts",
+        "components/scm/useSourceControlPage.tsx"
       ]
     },
     {
@@ -711,7 +722,7 @@
       "method": "GetState",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 4,
+      "coreTypes": 0,
       "callers": [
         "App.tsx",
         "app/hooks/useAgentActions.ts",
@@ -946,7 +957,7 @@
       "method": "ListSessions",
       "domain": "session",
       "target": "host",
-      "coreTypes": 1,
+      "coreTypes": 0,
       "callers": [
         "components/sessions/useAllSessions.ts"
       ]
@@ -991,7 +1002,7 @@
       "method": "OpenWorkspace",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 4,
+      "coreTypes": 0,
       "callers": [
         "app/hooks/useWorkspaceController.ts"
       ]
@@ -1036,7 +1047,7 @@
       "method": "PickWorkspace",
       "domain": "workspace",
       "target": "desktop+host",
-      "coreTypes": 4,
+      "coreTypes": 0,
       "callers": [
         "app/hooks/useWorkspaceController.ts"
       ]
@@ -1506,7 +1517,7 @@
       "method": "StartAgent",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 3,
+      "coreTypes": 2,
       "callers": [
         "lib/agent-pause-points.ts"
       ]
@@ -1697,7 +1708,7 @@
       "method": "UpdateSessionUI",
       "domain": "session",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 1,
       "callers": [
         "app/hooks/useAgentActions.ts",
         "app/hooks/useSessionMaintenanceActions.ts"

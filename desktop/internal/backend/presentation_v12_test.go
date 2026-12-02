@@ -252,8 +252,12 @@ func TestV12ArchiveOfARunningSessionWritesNothing(t *testing.T) {
 
 	title, archived, delegation := "renamed while running", true, "propose"
 	_, err = r.UpdateSessionUI(ctx, session.ID, SessionUIPatch{Title: &title, Archived: &archived})
-	if hostCode(err) != hostapi.CodeRunHeld {
-		t.Fatalf("archive of a running session: %v, want RUN_HELD", err)
+	if hostCode(err) != hostapi.CodeRunHeld || !errors.Is(err, ErrArchiveActive) {
+		t.Fatalf("archive of a running session: %v, want RUN_HELD as ErrArchiveActive (the page's archive refusal)", err)
+	}
+	pinned := true
+	if _, err := r.UpdateSessionUI(ctx, session.ID, SessionUIPatch{Pinned: &pinned}); hostCode(err) == hostapi.CodeRunHeld && !errors.Is(err, ErrRunHeld) {
+		t.Fatalf("a refused non-archive patch: %v, want RUN_HELD as ErrRunHeld", err)
 	}
 	_, err = r.UpdateSessionUI(ctx, session.ID, SessionUIPatch{Archived: &archived, Delegation: &delegation})
 	if !errors.Is(err, ErrArchiveActive) {

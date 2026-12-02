@@ -311,9 +311,21 @@ func TestFrontendCoreLimitsMatchCore(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, "../../frontend/src/lib/core-limits.json")), &limits); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"noteBytes": lcx.MaxThreadNoteBytes, "notes": lcx.MaxThreadNotes}
+	want := map[string]int{"noteBytes": lcx.MaxThreadNoteBytes, "notes": lcx.MaxThreadNotes, "maxRequestBytes": hostapi.MaxRequestBytes}
 	if !reflect.DeepEqual(limits, want) {
 		t.Fatalf("frontend/src/lib/core-limits.json is out of date\nwant %v\n got %v", want, limits)
+	}
+}
+
+// The Desktop bridge's own refusals the page words (desktop-errors.json): the texts are its sentinels'.
+func TestFrontendDesktopErrorMarkersMatchTheBridge(t *testing.T) {
+	var markers map[string]string
+	if err := json.Unmarshal([]byte(readFile(t, "../../frontend/src/lib/desktop-errors.json")), &markers); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"archiveActive": ErrArchiveActive.Error(), "goalTooLarge": ErrGoalTooLarge.Error()}
+	if !reflect.DeepEqual(markers, want) {
+		t.Fatalf("frontend/src/lib/desktop-errors.json is out of date\nwant %v\n got %v", want, markers)
 	}
 }
 

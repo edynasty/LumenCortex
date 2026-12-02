@@ -215,17 +215,34 @@ func TestHubControlPlaneDrivesARealRun(t *testing.T) {
 		t.Fatalf("a cancelled run is still live: %+v", stopped)
 	}
 
-	// Retry starts a new run from the last safe state and names the run it continues.
+	// HB-D14: the Hub's retry of a top-level session is refused before Core is asked. Its run was started
+	// through the Host Start with limits (MaxSteps 4) that Core's Hub retry would not carry; the thread's
+	// Retry starts it again through the Host Start. Nothing is started or journalled.
+	before, err := r.GetSession(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	retried, err := r.ControlHub(ctx, HubCommand{
 		SessionID: session.ID, CommandID: "retry-1", Verb: lcx.HubVerbRetry,
 	})
-	if err != nil || retried.Status != lcx.HubAccepted {
-		t.Fatalf("retry %+v %v", retried, err)
+	if err != nil || retried.Status != lcx.HubRejected || retried.Code != HubOutcomeRetryInThread {
+		t.Fatalf("retry of a top-level session %+v %v, want a %s refusal", retried, err, HubOutcomeRetryInThread)
 	}
-	waitIdle(t, r, ctx)
+	if r.isActive(t, session.ID) {
+		t.Fatal("a refused retry started a run")
+	}
 	afterRetry := awaitHubAgent(t, r, session.ID, "")
-	if afterRetry.RetryOf == "" {
-		t.Fatalf("the retried run does not name its predecessor: %+v", afterRetry)
+	after, err := r.GetSession(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRetry.RetryOf != "" || after.Status != before.Status || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("a refused retry changed the session: %+v -> %+v (%+v)", before, after, afterRetry)
+	}
+	// The same command id sent again is refused the same way: no journal record makes it a duplicate.
+	again, err := r.ControlHub(ctx, HubCommand{SessionID: session.ID, CommandID: "retry-1", Verb: lcx.HubVerbRetry})
+	if err != nil || again.Code != HubOutcomeRetryInThread {
+		t.Fatalf("second retry %+v %v", again, err)
 	}
 }
 
@@ -258,8 +275,8 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A paused run that is cancelled leaves the options Retry starts the next run with; it never reached
-	// the provider.
+	// A paused run that is cancelled; it never reached the provider. The next run is started by the Hub's
+	// start verb with explicit limits (a top-level session's retry is refused, HB-D14).
 	if _, err := r.StartAgent(ctx, session.ID, AgentConfig{
 		Policy: "workspace", MaxSteps: 4, Debug: &lcx.AgentDebugOptions{PauseOnStart: true},
 	}); err != nil {
@@ -277,10 +294,13 @@ func TestHubRunStartedByACommandOutlivesTheCall(t *testing.T) {
 	retry := func(commandID string) {
 		t.Helper()
 		callCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		outcome, err := r.ControlHub(callCtx, HubCommand{SessionID: session.ID, CommandID: commandID, Verb: lcx.HubVerbRetry})
+		outcome, err := r.ControlHub(callCtx, HubCommand{
+			SessionID: session.ID, CommandID: commandID, Verb: lcx.HubVerbStart,
+			Args: hubArgs(t, HubArgs{Input: "continue", Policy: "workspace", MaxSteps: 4}),
+		})
 		cancel()
 		if err != nil || outcome.Status != lcx.HubAccepted {
-			t.Fatalf("retry %+v %v", outcome, err)
+			t.Fatalf("start %+v %v", outcome, err)
 		}
 	}
 	retry("lifetime-retry-1")

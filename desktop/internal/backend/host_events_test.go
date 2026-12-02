@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -450,4 +451,17 @@ func seqsContiguous(ns []HubEventNotice) bool {
 		}
 	}
 	return true
+}
+
+// HBS08-NEON-F06: a history page holding an event of a newer envelope schema is refused whole; Core 1.2
+// only emits schema 1, so the page is built here.
+func TestHostEventsHistoryRefusesANewerEventSchema(t *testing.T) {
+	ok := []hostapi.EventEnvelope{{ID: "e1", SchemaVersion: 1}, {ID: "e2", SchemaVersion: hostapi.SupportedEventSchema}}
+	if err := knownEventSchemas(ok); err != nil {
+		t.Fatalf("a page of known schemas refused: %v", err)
+	}
+	newer := append(ok, hostapi.EventEnvelope{ID: "e3", SchemaVersion: hostapi.SupportedEventSchema + 1})
+	if err := knownEventSchemas(newer); !errors.Is(err, ErrEventSchemaUnsupported) || !strings.Contains(err.Error(), "e3") {
+		t.Fatalf("a page with a newer schema: %v, want ErrEventSchemaUnsupported naming e3", err)
+	}
 }

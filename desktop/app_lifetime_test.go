@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -84,9 +85,11 @@ func appActive(t *testing.T, app *App) bool {
 	return len(state.ActiveRuns) > 0
 }
 
-// TestControlHubRetryRunOutlivesTheCall drives the Hub panel's Retry: App.ControlHub returns, and the run
-// it started still reaches the provider and completes.
-func TestControlHubRetryRunOutlivesTheCall(t *testing.T) {
+// TestControlHubStartedRunOutlivesTheCall (formerly TestControlHubRetryRunOutlivesTheCall, DFR-01) drives
+// a run-starting Hub verb through the binding: App.ControlHub returns, and the run it started still
+// reaches the provider and completes. Since HB-D14 a top-level session's Hub retry is refused, so the
+// run is started by the start verb with explicit limits.
+func TestControlHubStartedRunOutlivesTheCall(t *testing.T) {
 	var requests, cancelled atomic.Int32
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -135,9 +138,13 @@ func TestControlHubRetryRunOutlivesTheCall(t *testing.T) {
 	}
 	waitFor(t, "the cancelled run to stop", func() bool { return !appActive(t, app) })
 
-	outcome, err := app.ControlHub(backend.HubCommand{SessionID: session.ID, CommandID: "app-retry", Verb: lcx.HubVerbRetry})
+	// The Hub's start verb with explicit limits: a top-level session's Hub retry is refused (HB-D14).
+	outcome, err := app.ControlHub(backend.HubCommand{
+		SessionID: session.ID, CommandID: "app-start", Verb: lcx.HubVerbStart,
+		Args: json.RawMessage(`{"input":"continue","policy":"workspace","maxSteps":4}`),
+	})
 	if err != nil || outcome.Status != lcx.HubAccepted {
-		t.Fatalf("retry %+v %v", outcome, err)
+		t.Fatalf("start %+v %v", outcome, err)
 	}
 	waitFor(t, "the retried run to reach the provider or stop", func() bool {
 		return requests.Load() > 0 || !appActive(t, app)
@@ -260,7 +267,8 @@ func TestProjectSwitchStopsTheHubStream(t *testing.T) {
 	if hubStreamRunning(app) {
 		t.Fatal("the previous project's Hub stream outlived the switch")
 	}
-	// The same project reopened replaces the engine as well: the stream must not survive that either.
+	// The same project reopened keeps its engine (WS-01, HB-D01), so its stream is not stopped: it is
+	// still subscribed on the engine that is open.
 	moved, err := app.CreateSession("a Hub stream in the new project")
 	if err != nil {
 		t.Fatal(err)
@@ -271,8 +279,8 @@ func TestProjectSwitchStopsTheHubStream(t *testing.T) {
 	if _, err := app.OpenWorkspace(app.backend.WorkspacePath()); err != nil {
 		t.Fatal(err)
 	}
-	if hubStreamRunning(app) {
-		t.Fatal("a stream subscribed on the replaced engine survived a reopen")
+	if !hubStreamRunning(app) {
+		t.Fatal("reopening the open project stopped its Hub stream")
 	}
 }
 

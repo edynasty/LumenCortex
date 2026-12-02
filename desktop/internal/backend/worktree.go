@@ -40,7 +40,7 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 		return Session{}, err
 	}
 	if runtimeKind == RuntimeLocal {
-		return r.GetSession(ctx, created)
+		return r.createdRow(ctx, created, goal), nil
 	}
 
 	r.mu.RLock()
@@ -52,7 +52,7 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	if _, err := engine.AttachWorktree(ctx, created, base); err != nil {
 		return Session{}, err
 	}
-	return r.GetSession(ctx, created)
+	return r.createdRow(ctx, created, goal), nil
 }
 
 func (r *Runtime) SessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {

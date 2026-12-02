@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -84,7 +85,24 @@ func (r *Runtime) EventsHistory(ctx context.Context, sessionID, after string, li
 	if err != nil {
 		return HostEventsPage{}, err
 	}
+	if err := knownEventSchemas(page.Events); err != nil {
+		return HostEventsPage{}, err
+	}
 	return HostEventsPage{Events: hostEvents(page.Events), NextCursor: page.NextCursor, PrunedThrough: page.PrunedThrough, HasMore: page.HasMore}, nil
+}
+
+// ErrEventSchemaUnsupported refuses a history page holding an event whose envelope schema is newer than
+// this Desktop reads (HBS08-NEON-F06). Such an event is a required unknown (hostapi.SupportedEventSchema):
+// applying the page without it would show an incomplete history as complete, so none of it is applied.
+var ErrEventSchemaUnsupported = errors.New("event schema newer than this Desktop supports")
+
+func knownEventSchemas(events []hostapi.EventEnvelope) error {
+	for _, e := range events {
+		if e.SchemaVersion > hostapi.SupportedEventSchema {
+			return fmt.Errorf("%w: event %s has schema %d, this Desktop reads up to %d", ErrEventSchemaUnsupported, e.ID, e.SchemaVersion, hostapi.SupportedEventSchema)
+		}
+	}
+	return nil
 }
 
 // cursorReset reads a CURSOR_EXPIRED refusal. A refusal without a readable reason is still a reset.

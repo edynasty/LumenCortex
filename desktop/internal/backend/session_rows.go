@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -145,6 +146,11 @@ func (h *hostAdapter) sessionRow(ctx context.Context, sessionID string) (Session
 	if err := h.supported(hostapi.CapSessionsRead); err != nil {
 		return Session{}, err
 	}
+	if h.rowReadHook != nil {
+		if err := h.rowReadHook(sessionID); err != nil {
+			return Session{}, err
+		}
+	}
 	row, err := h.client.GetSessionRow(ctx, sessionID)
 	if err != nil {
 		return Session{}, err
@@ -199,6 +205,14 @@ func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch S
 		if _, err := h.client.PatchPresentation(ctx, hostapi.UpdateSessionUIRequest{
 			Scope: h.client.Session(sessionID), Title: patch.Title, Pinned: patch.Pinned, Archived: patch.Archived,
 		}); err != nil {
+			// A run holds the session: archiving it is the refusal the page already words (the Embedded
+			// path's ErrArchiveActive), any other patch the run-held one (HBS08-NEON-F05). Nothing was written.
+			if isHostCode(err, hostapi.CodeRunHeld) {
+				if patch.Archived != nil && *patch.Archived {
+					return SessionPresentationResult{}, fmt.Errorf("%w (%w)", ErrArchiveActive, err)
+				}
+				return SessionPresentationResult{}, fmt.Errorf("%w (%w)", ErrRunHeld, err)
+			}
 			return SessionPresentationResult{}, err
 		}
 	}

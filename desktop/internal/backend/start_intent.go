@@ -161,6 +161,13 @@ func newCommandID() string {
 
 // start sends the intent once. A lost or unknown answer is reconciled from the receipt of the same
 // namespace and command id; the intent is never sent again under any id.
+//
+// The receipt decides whether the Start was admitted. A Host that refused with typed details
+// (execution.intent.refusal.v1) but whose error asks to reconcile first (an INTERNAL credential,
+// configuration or retired-configuration refusal) answers the receipt with the same rejection without
+// its details (HBS08-NEON-F01). When the receipt confirms the rejection and its error is the one the
+// Start answered (same code, retry and message), the Start's details are that rejection's details and
+// are kept. An admitted, settled or unreadable receipt is never replaced by the Start's error.
 func (h *hostAdapter) start(ctx context.Context, req hostapi.StartIntentRequest) (StartOutcome, error) {
 	if err := h.supported(hostapi.CapExecutionIntent); err != nil {
 		return StartOutcome{}, err
@@ -171,11 +178,12 @@ func (h *hostAdapter) start(ctx context.Context, req hostapi.StartIntentRequest)
 	sessionID := req.Scope.SessionID
 	req.Scope = h.client.Session(sessionID)
 	req.CommandNamespace = h.client.Handshake().CommandNamespace
-	receipt, err := h.startIntent(ctx, req)
-	if err != nil {
-		if !needsReconcile(err) {
-			return StartOutcome{}, startError(err)
+	receipt, startErr := h.startIntent(ctx, req)
+	if startErr != nil {
+		if !needsReconcile(startErr) {
+			return StartOutcome{}, startError(startErr)
 		}
+		var err error
 		receipt, err = h.client.CommandReceipt(ctx, hostapi.ReceiptRequest{
 			Scope: req.Scope, CommandNamespace: req.CommandNamespace, CommandID: req.CommandID,
 		})
@@ -187,7 +195,7 @@ func (h *hostAdapter) start(ctx context.Context, req hostapi.StartIntentRequest)
 		if receipt.Error == nil {
 			return StartOutcome{}, &StartOutcomeUnknown{Cause: errors.New("a rejected receipt carries no error")}
 		}
-		return StartOutcome{}, startError(receipt.Error)
+		return StartOutcome{}, startError(rejection(receipt.Error, startErr))
 	}
 	if receipt.Phase != hostapi.PhaseAdmitted && receipt.Phase != hostapi.PhaseSettled {
 		return StartOutcome{}, &StartOutcomeUnknown{Cause: fmt.Errorf("receipt phase %q", receipt.Phase)}
@@ -203,6 +211,19 @@ func (h *hostAdapter) start(ctx context.Context, req hostapi.StartIntentRequest)
 	}
 	out.Session = &row
 	return out, nil
+}
+
+// rejection is the error of a rejected receipt, with the details the Start's own answer carried when
+// that answer is the same rejection (code, retry and message equal) and the receipt's error has none.
+func rejection(receipt *hostapi.Error, answered error) *hostapi.Error {
+	if len(receipt.Details) > 0 || answered == nil {
+		return receipt
+	}
+	original, ok := hostapi.AsError(answered)
+	if !ok || len(original.Details) == 0 || original.Code != receipt.Code || original.Retry != receipt.Retry || original.Message != receipt.Message {
+		return receipt
+	}
+	return original
 }
 
 // needsReconcile reports an answer that does not say whether the Start was admitted: a Host error whose
