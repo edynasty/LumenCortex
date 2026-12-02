@@ -7,6 +7,7 @@
  * run of the same view is the packaged-app probe m2-a8.
  */
 import { expect, test, type Page } from "@playwright/test";
+import { platePath } from "./plates";
 
 const THREAD = "Provider settings refactor";
 const PLATES = "../docs/desktop-2.0/module-2-agents/screenshots";
@@ -130,7 +131,7 @@ for (const theme of ["light", "dark"] as const) {
     await openThread(page, { execution: true, theme });
     await openNotebook(page);
     await page.mouse.move(0, 0);
-    await page.screenshot({ path: `${PLATES}/notebook-view-1440-${theme}.png` });
+    await page.screenshot({ path: platePath(`${PLATES}/notebook-view-1440-${theme}.png`) });
   });
 }
 
@@ -144,5 +145,5 @@ test("plate: the Notebook view at 560 (dark)", async ({ page }) => {
   await expect(views(page).getByRole("radio", { name: "Notebook" })).toHaveText("");
   await expect.poll(() => notebook(page).evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   await page.mouse.move(0, 0);
-  await page.screenshot({ path: `${PLATES}/notebook-view-560-dark.png` });
+  await page.screenshot({ path: platePath(`${PLATES}/notebook-view-560-dark.png`) });
 });

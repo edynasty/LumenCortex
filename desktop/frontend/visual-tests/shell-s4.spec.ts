@@ -229,13 +229,15 @@ test.describe("Reset Layout (DESIGN §8.4)", () => {
     await page.keyboard.press("ControlOrMeta+j");
     const panel = page.locator(".bottom-dock");
     await expect(panel).toBeVisible();
-    await page.getByRole("textbox").first().fill("draft kept across the reset");
+    // The conversation's composer, not the first text field on the page (the sidebar filter) (CP-F10).
+    const composer = page.locator(".composer textarea").first();
+    await composer.fill("draft kept across the reset");
 
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type("reset layout");
     await page.keyboard.press("Enter");
     await expect.poll(sidebarWidth).toBe(264);
     await expect(panel).toBeVisible();
-    await expect(page.getByRole("textbox").first()).toHaveValue("draft kept across the reset");
+    await expect(composer).toHaveValue("draft kept across the reset");
   });
 });

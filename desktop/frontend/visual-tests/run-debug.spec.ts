@@ -5,6 +5,7 @@
  * breakpoint (FIXTURE DATA: layout only, launching and stepping still fail there).
  */
 import { expect, test, type Page } from "@playwright/test";
+import { platePath } from "./plates";
 
 async function open(page: Page, query = "", width = 1440) {
   await page.setViewportSize({ width, height: 900 });
@@ -90,7 +91,7 @@ for (const theme of ["light", "dark"] as const) {
     // The stop opened its file (D4-2b): the plate waits for the paused line, not the editor's loading state.
     await expect(page.locator(".ide-editor-area .code-view-host .lc-frame-line.is-top")).toHaveCount(1);
     await settled(page);
-    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2a-paused-1024-${theme}.png` });
+    await page.screenshot({ path: platePath(`../docs/desktop-2.0/module-4-debug/screenshots/d4-2a-paused-1024-${theme}.png`) });
   });
 }
 
@@ -107,7 +108,9 @@ const breakpoints = (page: Page) => view(page).locator(".rd-section").filter({ h
  * plate waits until two reads of that canvas 400 ms apart agree (at most 5 s).
  */
 async function settled(page: Page) {
-  await expect(code(page).locator(".view-line span span:not(.mtk1)").first()).toBeVisible();
+  // A token span with a colour class other than the default one: an empty line's bare <span></span> is
+  // not a token, and has no box to be visible (CP-F10).
+  await expect(code(page).locator('.view-line span span[class*="mtk"]:not(.mtk1)').first()).toBeVisible();
   await page.mouse.move(0, 0);
   await expect
     .poll(() => code(page).locator(".scrollbar").evaluateAll((bars) => Math.max(0, ...bars.map((bar) => Number(getComputedStyle(bar).opacity)))))
@@ -223,7 +226,7 @@ for (const theme of ["light", "dark"] as const) {
     await clickGutter(page, 38);
     await expect(breakpoints(page).locator(".rd-bp")).toHaveCount(1);
     await settled(page);
-    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2b-paused-editor-1440-${theme}.png` });
+    await page.screenshot({ path: platePath(`../docs/desktop-2.0/module-4-debug/screenshots/d4-2b-paused-editor-1440-${theme}.png`) });
   });
 }
 
@@ -300,7 +303,7 @@ for (const [width, theme] of [[1440, "light"], [1440, "dark"], [560, "dark"]] as
     const overflow = await panel(page).locator(".dc-pane").evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     await settled(page);
-    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-console-${width}-${theme}.png` });
+    await page.screenshot({ path: platePath(`../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-console-${width}-${theme}.png`) });
   });
 }
 
@@ -333,7 +336,7 @@ for (const theme of ["light", "dark"] as const) {
     for (const name of [/^Variables/, /^Call Stack/]) await view(page).getByRole("button", { name }).click();
     await expect(view(page).getByRole("button", { name: /^reviewer/ })).toBeVisible();
     await settled(page);
-    await page.screenshot({ path: `../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-agents-1440-${theme}.png` });
+    await page.screenshot({ path: platePath(`../docs/desktop-2.0/module-4-debug/screenshots/d4-2c-agents-1440-${theme}.png`) });
   });
 }
 
