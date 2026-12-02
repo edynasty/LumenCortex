@@ -1,114 +1,78 @@
-# 05 — L1：原始经历与三级认知导航架构（Episodic Evidence & Three-Tier Navigation）
+# 05 — L1：原始经历与双路按需证据导航架构（Episodic Evidence & Two-Lane On-Demand Navigation）
 
-- **状态**：`PROPOSED_PHASE4_CANDIDATE`（修订自 `ae33f58`，完整吸收 Astra `CE-03/04/13/15/16` 与 Carbon 审查意见）
-- **原型代码**：`internal/cogevo/eca/l1_navigator.go`、`internal/cogevo/sessionlog/{unit,index,tokens}.go`
-- **对应实验**：`EXP-001`、`EXP-006`、`EXP-010` Part 1
-
----
-
-## 1. 理论基础（Theoretical Foundation）
-
-L1 基于三项核心原则：
-1. **编码特异性原理（Tulving & Thomson 1973）**：原始会话中工具调用、报错栈与代码标识符保留了最高保真的检索线索，有损摘要会不可逆丢失错误细节与命令参数；
-2. **证据唯一权威（`ADR-0018 / 0023`）**：`Session Store`（`session_messages`、`journal`、`source_fences`）是唯一的原始历史权威，一切检索索引皆为可丢弃重建的派生视图，**不可变历史语义绝不得阻碍合法隐私删除（`PurgeSession`）或来源撤销（`Revoke`）**；
-3. **端到端可读性原则（吸收 Astra `CE-03`）**：检索排序找到单元（`Located`）不等于模型在有界视图中真正读到证据（`Shown`），检索层必须对 `Query → Locate → Authorize → Read → Interpret → Verify` 全链路负责。
+- **状态**：`PHASE5_CONVERGED_CANDIDATE`（`DF-1` 实施范围；架构原则 #1/#6/#7 已由 Owner 冻结，具体参数与索引形态不提前冻结；待 Opus 5.5 xhigh + Astra 6.1 独立复验）
+- **原型代码**：[`internal/cogevo/eca/l1_navigator.go`](../../internal/cogevo/eca/l1_navigator.go)、[`internal/cogevo/sessionlog/tokens.go`](../../internal/cogevo/sessionlog/tokens.go)、[`internal/cogevo/sessionlog/unit.go`](../../internal/cogevo/sessionlog/unit.go)
+- **对应实验**：`EXP-001`、`EXP-006`、`EXP-010`（Phase 4 冻结快照）、[`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) Part 1（Phase 5 收敛验证，[`exp011-results.json`](experiments/EXP-011/results/exp011-results.json)）
 
 ---
 
-## 2. 真实问题（Real Problem）
+## 1. 理论基础与 Owner 冻结原则
 
-1. **命中 ≠ 可见（`CE-03`）**：`sessionlog.Extract` 索引上限为 `64 KiB`，而生产 `runtime/transcript.go` 对单条消息投影截断为 **`4 KiB`**。我们在 `EXP-010` Part 1 对 `CORPUS-F1` TB2 的 403 条超过 4 KiB 的真实长工具输出实测表明，落在 4.6 KiB 之后的错误/标识符在传统头部 4 KiB 投影下的可见率为 **`0.0% (0/403)`**！
-2. **并行调用定位冲突（`CE-03`）**：同一 assistant 消息发出多个并行工具调用时，旧 `Unit.Locator()` 均返回 `session#seq`；乱序返回时 `GranularitySession` 的 `LastSeq` 截断。
-3. **大整数精度塌缩（`CE-15`）**：旧 `ArgsText/ResultText` 用 `float64` 解析 JSON，把 `9007199254740992` 与 `9007199254740993` 折叠成同一词项。
-4. **扁平双路与永不融合的过度推论（`CE-16`）**：旧评估 `either@1` 拥有双首位机会而 `fused@1` 仅一次；且纯双路缺乏面向症状的轻索引头（Tier 1）。
-5. **并发安全与存储过早冻结风险（`CE-13` / `D-02`）**：`evindex` 无密钥 `FNV-1a-64` 存在字典探测风险且写放大超标；而内存索引需防 fence 变更并发脏读及无界内存增长。
+1. **编码特异性原理（Tulving & Thomson 1973）**：原始工具调用参数、错误堆栈与标识符保留了最高保真的检索线索；有损摘要不可逆丢失诊断上下文。
+2. **Session Store 唯一原始历史权威（Owner 冻结原则 #6；`ADR-0018/0023`）**：`session_messages`、`journal`、`source_fences` 是唯一权威；L1 内存索引仅为可随时丢弃重建的派生视图，**不可变历史语义绝不阻碍 `PurgeSession` 与来源撤销**。
+3. **七阶段端到端可读性原则（Owner §7 & Astra `CE-03`）**：检索命中（`Located`）不等于模型在 4 KiB 有界视窗内真正读到关键信息（`Shown`），也不等于模型正确解读或完成验证；L1 必须逐阶段度量 `Query → Retrieve → Rank → Authorize → Read → Interpret → Verify`，严禁将单一步骤的局部保留率包装为端到端检索成功率。
 
 ---
 
-## 3. 形式化定义（Formal Definition）
+## 2. 真实问题（Phase 4 双审暴露的核心缺陷与 Phase 5 修订）
 
-### 3.1 三级认知导航层次（Three-Tier Cognitive Navigation）
-给定查询 $q$ 与实时授权谓词 $\mathcal{A}_e: \text{SessionID} \to \{\top, \bot\}$（绑定当前围栏代际 $e$）：
-1. **Tier 1 — 诊断线索头（Diagnostic Cues）**：轻量症状键控索引（`DiagnosticCueEntry{SchemaID, SymptomKey, WhenToRead, ProbeHint, SourceSessionIDs}`），用于高频已知故障的症状→探针快速跳转；
-2. **Tier 2 — 线程概览（Thread Overview）**：复用 `threadctx.Recall` over `Goal / Brief / Notes / Final`，服务主题查询与跨会话宏观意图定位；
-3. **Tier 3 — 精确原始证据（Exact Raw Evidence）**：代码分词消息级倒排索引，输出精确身份定位符 $\ell = \text{session}\#\text{first}-\text{last}@\text{ord}[\text{callID}]$，经实时授权后通过**居中 4 KiB 视窗**读取片段。
-
-### 3.2 六步端到端管道契约
-$$\text{Query}(q) \xrightarrow{\text{Locate}} \{\ell_i\} \xrightarrow{\text{Authorize}(\mathcal{A}_e)} \{\ell_i^{\text{auth}}\} \xrightarrow{\text{Read}(B=4096)} \{\text{View}_i\} \xrightarrow{\text{Interpret}} \langle \text{Shown}, \text{Trunc}, \text{Omitted}, \text{Unmatched} \rangle \xrightarrow{\text{Verify}} \mathbb{I}[\text{gold} \in \text{View}_i]$$
-
-### 3.3 弃权/成本信号定义（吸收 `CE-04` 与 Carbon `S-5` 纠偏）
-- 定义超额自信息得分 $S_{\text{info}}(q, u) = I_{\text{ex}}(q \cap u) \cdot \sqrt{I_{\text{ex}}(q \cap u) / (I_{\text{ex}}(q) + \varepsilon)}$，其中 $I_{\text{ex}}(t) = \max(0, \mathrm{idf}(t) - \lambda_{\rho_{\text{ceil}}})$；
-- **严格边界声明**：无论 `cov-all` 还是 `ExcessInfoScore`，均**仅作为流量/展示成本门控与辅助诊断信号**，主动拉取结果应附带 `UnmatchedQueryTerms` 交由 LLM 语义判断，绝不宣称为“零幻觉可靠性保证”。
-
----
-
-## 4. 核心算法（Core Algorithms）
-
-1. **无损定位与编码（Commit 1 已修复）**：`decodeJSONLossless`（`json.Decoder.UseNumber()`）修复 `CE-15`；`Unit.ExactLocator()` 与 `maxSeq` 修复 `CE-03`；
-2. **居中匹配视窗投影 `ProjectBoundedRead`（`l1_navigator.go:228-262`）**：当原始单元超过 `PageReadLimitBytes`（4 KiB）时，定位最长特异匹配词在原文中的字节偏移 `pos`，将 4 KiB 视窗起点置于 $\max(0, \text{pos} - B/3)$（并对齐 UTF-8 字符边界），同时返回 `Truncated`、`OmittedBytes` 与 `CenteredAroundAt`；
-3. **不可变代际内存索引 `NavIndex`（`l1_navigator.go:63-163`）**：以 `atomic.Pointer[indexGeneration]` 发布完整构建后的不可变代际；每当 `PurgeSession` 或 `source_fences` 发生变更，递增 `FenceEpoch` 并原子替换或清空代际指针；若预估内存超过 `MaxMemoryBytes`，自动进入 `Degraded=true`（仅保留 Tier 1/2，显式宣告原文索引关闭，不崩溃、不越界）；
-4. **纯 Go Git-Blob 兼容指纹 `GitBlobSHA1`（`l1_navigator.go:25-33`）**：纯内存计算 `sha1("blob " + len + "\0" + data)`，与 `git hash-object` 逐字节一致，为 `ID-08` 解除对外部 `git` 进程的硬依赖提供原型支撑。
+1. **长工具输出命中 ≠ 可见 & Phase 4 `362/403` 根因澄清（`CE-03`、`OPUS-ECA-33`、Astra `P4-01/02`）**：
+   - 在 `CORPUS-F1` TB2 全量 **`11,376`** 个单元中，`>4 KiB` 共 `659` 个，`>5 KiB` 共 `521` 个，其中尾段存在头部未出现特征词的预选单元共 **`403`** 个（`287 result / 96 call / 20 assistant`）。
+   - Phase 4 曾报告 `362/403 (89.8%)` 并将其误归因为“跨 >4 KiB 多片段分散”。Phase 5 吸收 Opus `OPUS-ECA-33`（`StreamSpans`）并在 `EXP-011` 中实测证实：这 `41` 个缺失项**100% 是 `TokensCode` 生成的 `#h:` 虚拟十六进制别名**（`362` 字面词 + `41` `#h:` 虚拟词 = `403`）！改用 `StreamSpans` 做词法锚点定位后，字面词保留率 `362/362 (100%)`，`#h:` 别名解析保留率 `41/41 (100%)`，全量预选集保留率 `403/403 (100%)`；同时新增多片段投影应对真正相距 `>4 KiB` 的多词锚点。
+2. **整消息 BM25 长度惩罚淹没长日志（`OPUS-ECA-20` / `DF-1`）**：超过 4 KiB 的长构建/测试日志即使命中全部查询词，整单元 BM25 也会将其排在短噪声单元之后。Phase 5 在 `NavIndex` 引入统一词表/IDF 空间的重叠段落索引 `buildPassageIndex`（`2048 B` 窗、`1024 B` 步长），与单元分数取最大归并，`EXP-011` 50 例 40 KiB 长日志对抗 10 个短干扰项取得 **`50/50 (100%)`** Top-1。
+3. **工具调用↔结果成对返回与长命令参数头保留（`OPUS-ECA-23/34/39/40`）**：
+   - `pairExchanges` 对同一 `(session, callID)` 并发重复打开 fail-closed（`OPUS-ECA-34`）；
+   - `callHeadText` 吸收 Opus 嵌套标量展平与路径/环境优先策略（`OPUS-ECA-39`），并针对 Owner §5 指出的 `OPUS-ECA-40` 取舍，在长命令前优先保留短执行上下文键（`timeout_sec` / `timeout` / `timeout_ms` / `mode` / `cwd` / `workdir`，$\le 64\text{ B}$）。在 `CORPUS-F1` TB2 全量 `1,416` 个 `>512 B` 的真实调用中，含 `timeout_sec`/`mode`/`cwd` 的 `76` 条里 **`70/76 (92.1%)`** 完整保留在 512 B 伙伴头内（剩余 6 条位于超长内联脚本体内部而非顶层参数）。
+4. **代际单调性与权威实时读取（Astra `P4-03`）**：
+   - `Rebuild` 采用原子 CAS 强制 `epoch > current.epoch`，并发延迟的旧代际重建绝不回滚新围栏；
+   - `Navigate` 在交付阶段通过 `readAuthoritativeText` 实时读取底层权威会话/Store 文本（若被修订或删除立即生效），而非回显索引构建时的陈旧副本。
+5. **字节计数、UTF-8 与 `decodeJSONLossless` 严密性（Astra `P4-02/15`）**：
+   - `ProjectBoundedRead` 使用 `cutUTF8Head` / `cutUTF8Span` 保证输出恒为合法 UTF-8，且 `OmittedBytes == len(full) - len(shown)` 逐字节精确；
+   - `decodeJSONLossless` 校验尾随 token 必须为 `errors.Is(err, io.EOF)`，拒绝尾随垃圾字段。
+6. **两路并行取代无生产者的 Tier 1 线索（`DF-1` / `OPUS-ECA-02`）**：原 Tier 1 `DiagnosticCueEntry` 在运行时无生产者，且多路预算互相挤压；`DF-1` 将其默认关闭（`EnableDeprecatedTier1Cues: false`），收敛为 **Threads（概览） + Raw（精确原文 + 成对伙伴头）** 两路并行导航，并将总返回字节（主片段 + 伙伴头）严格约束在 `PageReadLimitBytes (4096 B)` 内。
 
 ---
 
-## 5. 状态与数据结构（State & Data Structures）
+## 3. 形式化定义与核心算法
 
-- `NavIndex{cfg NavConfig, gen atomic.Pointer[indexGeneration]}`
-- `indexGeneration{epoch uint64, degraded bool, estimatedBytes int64, rawIndex *sessionlog.Index, threads []threadctx.Thread, cues []DiagnosticCueEntry, fenced map[string]bool}`
-- `LocatedEvidence{Tier, SessionID, ExactLocator, SeqRange, Score, ExcessInfoNats, CovAll, MatchedTerms, Authorized, FullTextBytes, ShownText, Truncated, OmittedBytes, CenteredAroundAt}`
+### 3.1 两路并行导航（`DF-1`）
+给定查询 $q$、围栏代际 $e$ 与实时授权谓词 $\mathcal{A}_e: \text{SessionID} \to \{\top,\bot\}$：
+1. **Lane A — Thread Overview (`Threads`)**：复用 `threadctx.Recall` 检索 `Goal / Brief / Notes / Final`，服务主题与跨会话宏观意图定位；
+2. **Lane B — Exact Raw Evidence (`Raw`)**：在统一 IDF 空间内联合检索原始消息单元索引与 `2048 B / 1024 B` 重叠段落索引，按父单元去重取最高分，经 `g.fenced` 与 $\mathcal{A}_e$ 双重授权后，调用 `readAuthoritativeText` 读取最新原文，并在 `4096 B` 总预算内执行：
+   - **伙伴头预留**（若存在无歧义 `call ↔ result` 伙伴，优先保留 `<= 512 B` 伙伴摘要）；
+   - **稀有词优先多片段居中投影**（`rarestFirst` + `StreamSpans` + 最多 3 段分离锚点，总字节严格 $\le$ 剩余预算且 UTF-8 合法）。
 
----
-
-## 6. 安全不变量（Safety Invariants）
-
-1. **实时授权不可旁路**：索引命中仅是候选定位；`Navigate` 在读取任何文本前必调 `liveAuthorized(sessionID)`，拒绝任何新围栏或跨工作区会话；
-2. **隐私删除优先于不可变历史**：`PurgeSession` 发生时立即重建/丢弃内存代际，且不写入生产持久化倒排表（暂不引入持久化索引，规避 `evindex` 无密钥 FNV64 与 SQLite freelist 残留风险）；
-3. **无并发数据竞争**：通过不可变快照 + `atomic.Pointer` 保障高并发读与后台重建/吊销完全 `go test -race` 零竞态；
-4. **明确不提前冻结存储方案（§5）**：当前优先研究按需内存索引，但保留外部 keyed-HMAC 可丢弃缓存文件作为超大工作区（>50K 单元）的未来备选方案，不在此阶段签死长期存储迁移。
+### 3.2 `GitBlobSHA1` 范围边界（`URC-21`）
+`GitBlobSHA1` 计算纯 Go 原始 Git 对象哈希 `sha1("blob " + len + "\0" + data)`，与 `git hash-object --no-filters` 逐字节一致。**明确声明**：它不支持 `.gitattributes` clean/EOL 过滤器，也不支持 SHA-256 Git 仓库，仅用于无 Git 容器的离线研究回退，不宣称等价替代生产 `internal/repository.FileBlobs`。
 
 ---
 
-## 7. 计算成本（Computational Cost）
+## 4. 安全不变量与计算成本
 
-- **内存占用**：实测估算约 $4 \times \text{TextBytes} + 128\text{B}/\text{unit}$（TB2 规模 $\approx 27\text{MB}$），受 `MaxMemoryBytes` 硬上限保护（默认 128 MiB）；
-- **查询复杂度**：精确表述为 $O(P + M \log M)$（`sessionlog.Index.Search` 当前全量排序匹配单元，吸收 `CE-13` 纠偏，不再误宣称 $O(P + M \log k)$；后续若接入生产可替换为 Top-$k$ 最小堆）；
-- **读取带宽**：单条原始证据严格有界于 `PageReadLimitBytes = 4096 B`。
-
----
-
-## 8. 可证伪假设（Falsifiable Hypotheses）
-
-- **H-L1-1（居中视窗可读性）**：在超过 4 KiB 的真实与合成长工具输出上，居中 4 KiB 视窗使匹配目标可见率较头部 4 KiB 截断提升 $\ge 70$ 个百分点。
-- **H-L1-2（原子代际无竞态无泄漏）**：并发读与 fence epoch 切换压测下，`go test -race` 零竞态且 epoch 切换后被围栏会话泄漏率为 `0`。
-- **H-L1-3（等字节端到端模型效用，待 `EXP-002-R`）**：在总返回字节严格相等条件下，三级导航在真实任务上优于单路摘要 `recall`；若仅在 `oracle@2` 占优而模型无法利用，则简化层级。
+- **安全不变量**：(1) 实时授权不可旁路；(2) CAS 严格单调代际（绝不因旧重建回滚围栏）；(3) 权威实时读取（源文本被修改/删除后不返回旧快照）；(4) `OriginCognitiveHint` 由 `sessionlog.Extract` 原生跳过（绝不再索引认知提示）；(5) 内存受 `MaxMemoryBytes (128 MiB)` 保护，超限时优雅降级关闭原文路并保留线程路；(6) 不提前冻结持久化索引方案。
+- **计算成本**：检索排序复杂度 $O(P + M \log M)$（`NavIndex` 段落索引约使单元数增 $\approx 1.3\times$，TB2 全量索引构建与 362 次端到端查询总耗时 $< 5\text{ s}$）；单条交付严格 $\le 4096\text{ B}$。
 
 ---
 
-## 9. 实验结果（Experimental Results — `EXP-010` Part 1）
+## 5. `EXP-011` Part 1 实证结果与诚实边界
 
-完整数据见 [exp010-results.json](experiments/EXP-010/results/exp010-results.json)：
+完整数据见 [`exp011-results.json`](experiments/EXP-011/results/exp011-results.json)（SHA-256: `20ba8ea238d0500833ce0107197d30611eab440a989b230afb712c3d7fbdc48e`）：
 
-| 测试集 | 样本数 | 理想 64 KiB 定位率（`EvLocated`） | 传统头部 4 KiB 可见率（`read_thread` 现状） | **ECA 居中 4 KiB 可见率** |
-|---|---:|---:|---:|---:|
-| 真实 `CORPUS-F1` TB2 长输出（$>5\text{KiB}$，尾段特征词） | 403 单元 | 100.0%（前提） | **0.0% (0/403)** | **89.8% (362/403)** |
-| 新建合成长输出（32 KiB，针落 5–27 KiB） | 100 会话 | 100.0% (100/100) | **0.0% (0/100)** | **100.0% (100/100)** |
-
-- **预算降级测试**：`MaxMemoryBytes=512` 时 `Degraded=true`、原文通道安全关闭、线程概览通道仍正常返回（`PASS`）；
-- **并发竞态测试**：`TestL1ConcurrentFenceSwapRaceClean` 在 `go test -race` 下零竞态且切换后 0 泄漏（`PASS`）；
-- **纯 Go Blob 校验**：`GitBlobSHA1("hello\n") == ce013625030ba8dba906f756967f9e9ca394464a`（`PASS`）。
-
----
-
-## 10. 已知限制（Known Limitations）
-
-1. 在 403 条真实 TB2 长输出中仍有 `10.2% (41/403)` 未被单锚点居中窗口捕获——当查询包含分散在相距 $>4\text{KiB}$ 的两个独立片段中的证据时，单一连续 4 KiB 窗无法同时包含两者；
-2. 词法检索对零词汇交集的纯意译查询仍无能为力（`CE-04` / `TestLexicalRephrase`）；
-3. 大工作区（如 400 MB OMP 规模，内存估算 ~507 MB）在 128 MiB 预算下会触发降级关闭，需结合滑窗最近会话策略或未来 keyed-HMAC 磁盘索引解决。
+| 审计维度 | 实测结果 | 说明与诚实边界 |
+|---|---:|---|
+| `CORPUS-F1` TB2 全量单元 / `>4KiB` / `>5KiB` / 预选尾词单元 | `11,376` / `659` / `521` / **`403`** | 预选分布：`287 result / 96 call / 20 assistant`（与 Astra `P4-01` 完全对齐） |
+| 预选 403 拆分：字面词 vs `#h:` 虚拟十六进制别名 | `362` 字面 + **`41` `#h:`** | 彻底解释 Phase 4 `362/403` 缺口 |
+| 局部视窗保留率（Head 4KiB vs Centered 4KiB） | `0.0%` vs **`100.0% (403/403)`** | 含 `362/362` 字面词 + `41/41` `StreamSpans` `#h:` 解析；**仅衡量 Read 阶段** |
+| 七阶段端到端（362 字面尾词单 token 查全库 Top-8） | **`158/362` (43.6%) Top-8；`158/158` (100%) 授权/可见/定位精确** | 单 token 高频出现于多会话时 Top-8 会命中其它匹配会话；真实多词查询留待 `EXP-002-R` |
+| 难负例拒检（`CE-04`） | 零交集 `0/5` 命中；部分交集 `CovAll>=0.80` `0/5` 命中 | 词法 BM25 对部分交集仍返回低覆盖候选，须附 `MatchedTerms/CovAll` 交模型判断 |
+| `OPUS-ECA-20` 40 KiB 长日志 vs 10 短干扰项 Top-1 | **`50/50 (100%)`** | 段落级 BM25 彻底消除整文档长度淹没 |
+| `OPUS-ECA-39/40` 真实长调用（`>512B` 且含 `timeout_sec`/`mode`/`cwd`）保留 | **`70/76 (92.1%)`**，UTF-8 `100%` | 其余 6 条位于长脚本体内部非顶层参数 |
+| 字节精确会计 / CAS 单调与权威读 / `GitBlobSHA1` | **`PASS / PASS / PASS`** | `go test -race` 零竞态 |
 
 ---
 
-## 11. 尚未解决的问题（Open Problems）
+## 6. 已知限制与尚未解决的问题
 
-1. **多片段分页（Multi-Span Excerpting）**：当一个长工具输出中多个匹配词相距 $>4\text{KiB}$ 时，是否应在 4 KiB 预算内拼装 2×2 KiB 双锚点视窗并标注中间省略行号？
-2. **混合索引冷启动延迟**：在工作区首次打开且含数千会话时，如何与 Core 2.0 `Supervisor` 生命周期协同实现可取消的增量流式后台构建？
-3. **融合与分路的等预算模型对照**：按 Astra `CE-16` 要求，在 `EXP-002-R` 中须在严格等总可见字节下比较分路呈现 vs 轻量重排融合。
+1. 词法检索无法处理零词汇交集的纯意译查询（`CE-04`）；
+2. 单 token 常见词在多会话语料中存在 Top-8 拥挤（`158/362`），实际效用取决于模型构造的复合诊断查询（待 `EXP-002-R` 验证）；
+3. 超大工作区（如 400 MB OMP 规模）在 128 MiB 预算下仍会降级关闭原文索引，未来若需磁盘索引须采用带密钥 HMAC 的可丢弃缓存，现阶段不提前冻结存储方案。

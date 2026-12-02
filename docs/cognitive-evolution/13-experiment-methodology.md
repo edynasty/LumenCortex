@@ -83,4 +83,21 @@ Changes after seeing results are allowed only as labelled revisions (R1, R2, …
 6. **无损 JSON 与严格批次/结果归因（`CE-08` / `CE-15`）**：解析日志中的大整数（如 64 位 ID / 雪花编号）强制使用 `json.Decoder.UseNumber()`；判定“先例解决”时必须要求成功调用处于严格后继批次（`Batch > failBatch`）且中间变更调用自身 `Outcome == OK`。
 7. **合成基准边界声明（`CE-10` / §6）**：合成实验（如 `EXP-010` Part 2 的 800 个图用例、Part 5 的 20 场景与辛普森悖论仿真）**只证明算法不变量、契约一致性与数学反例成立**，严禁将其 100% 准确率作为真实生产有效性的证据。
 8. **统计推断必须匹配聚类结构（`CE-04`）**：若多次观测共享少量底层先例（如 `EXP-008` TB2 40 条标注推送仅源自 12 个先例），Wilson 独立二项置信区间会低估真实方差；后续标注抽样与汇报须同时报告独立先例数、任务级/先例级聚类 bootstrap 区间与标注者一致性。
-9. **硬请求上限与外部计费护栏先于在线运行（`CE-12` / `CE-14`）**：在线模型实验（`EXP-002-R`）启动前，必须在本地代理侧完成“达到请求上限即返回硬阻断（如第 721 次请求强制拒绝）且**绝不改动现有共享 Sub2API Key 的任何配额或属性**”的本地回环集成测试；在此之前协议一律保持 **`NOT_READY`**。
+9. **硬请求上限与外部计费护栏先于在线运行（`CE-12` / `CE-14`）**：在线模型实验（`EXP-002-R`）启动前，必须在本地代理侧完成“达到请求上限即返回硬阻断（含重启后持久化拦截）且**绝不改动现有共享 Sub2API Key 的任何配额或属性**”的本地回环集成测试；在此之前协议一律保持 **`NOT_READY`**。
+
+---
+
+## 9. Phase 5 科学有效性防线增补（响应 Owner §§7–12、Opus 与 Astra Phase 4 双审）
+
+1. **历史实验快照永不回写（`EXP-010` vs `EXP-011`）**：Phase 4 冻结工件 [`EXP-010/results/exp010-results.json`](experiments/EXP-010/results/exp010-results.json) 原样保留不动；Phase 5 全部修正与重测写入全新独立编号 [`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) 与 `EXP-011/results/exp011-results.json`，并在新报告中显式列出对 `EXP-010` 的勘误对照表。
+2. **禁止隐蔽预选与分母混用（Owner §§7–8 / Astra `P4-01/07`）**：
+   - L1 检索必须报告完整母体统计（`11,376 → 659 → 521 → 403`）、字面词 vs `#h:` 虚拟别名拆分（`362 vs 41`）以及七阶段端到端分阶段计数，不得把单一 Read 阶段保留率写成端到端检索成功率；
+   - L3 完成接地必须同步报告全部四个正交群体（`all_rewarded`、`completed_status`、`model_claims_success`、`host_verified`）并附**任务级聚类 Bootstrap 95% 置信区间**，严禁把不同分母拼入同一张表格。
+3. **等条件与总成本并列汇报（Owner §9 / `OPUS-ECA-11` / Astra `P4-09`）**：通道经济学必须同时报告**等条件无扰动**与**含旧通道 `ReceiptNotes` 扰动**两组结果，并同时呈现**总输入 USD 及相对基线倍数**、**边际 ΔUSD** 与**全段失配数 `AllSegmentMismatches`**，严禁脱离总成本单独放大边际倍数。
+4. **九阶段学习归因不可跳级（Owner §10 / `OPUS-ECA-22`）**：必须区分片段闭合、假设结构化、参数槽替换、检索匹配、只读探针消歧、模型采纳、真实任务迁移、验证反馈、信念修订九个阶段；合成参数化与探针消歧通过绝不等于真实任务迁移。
+5. **配对分叉（Paired-Fork）统计功效口径统一（`DF-8` / `OPUS-ECA-19/32` / `P4-14`）**：
+   - 在线因果评估采用同任务状态快照出发的**配对三分支分叉（`inject_hint` / `silent_control` / `placebo_hint`）**，消除任务异质性方差；
+   - 符号检验功效表必须采用精确**双侧 $\alpha=0.05$**（修正 Opus 报告文字写双侧、脚本算单侧的隐蔽不一致）；
+   - 预算配置强制由单一权威 `BudgetConfig.Validate()` 校验精确乘积 `MaxRequests == ForkCount * BranchesPerFork * MaxStepsPerBranch`（消除 `720 vs 1080` 冲突）。
+6. **独立验证与自验严格区分（Owner §4）**：Carbon 本轮实现的全部修复与自测仅可标注为 **`CANDIDATE_FIXED_PENDING_INDEPENDENT_REVERIFICATION`**，在 Opus 5.5 xhigh 与 Astra 6.1 独立复验前严禁标记为独立关闭。
+

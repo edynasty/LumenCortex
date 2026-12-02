@@ -355,4 +355,18 @@ Each principle is the minimum common conclusion of the sections that imply it. S
 
 - **P11 — 隐私传播严格高于逻辑冗余（`PROPOSED` 硬不变量）**：在 L2 与 L4 中，多源逻辑支持（OR）永远只能缓解逻辑陈旧性，绝不可削弱或绕过任一被撤回/删除源会话的隐私合取传播（AND）。
 - **P12 — 字节节省不等于前缀缓存成本节省（`OFFLINE_PROTOTYPED` 经济学公理）**：任何会修改已缓存对话前缀中段的“瞬态删除”机制在 10:1 缓存折扣下都可能适得其反；瞬态视图必须严格位于最后缓存断点之后。
-- **P13 — 观察胜率不等于因果收益（`OFFLINE_PROTOTYPED` 统计公理）**：历史日志中策略暴露与任务难度天然混淆；在未经随机或准实验干预测量前，仅允许记录观察计数与 `Beta-UCB` 不确定性，禁止据此宣称因果提升或自动删除知识。
+- **P13 — 观察胜率不等于因果收益（`OFFLINE_PROTOTYPED` 统计公理）**：历史日志中策略暴露与任务难度天然混淆；在未经随机或准实验干预测量前，仅允许记录观察计数与不确定性，禁止据此宣称因果提升或自动删除知识。
+
+---
+
+## 8. Phase 5 理论收敛与双审纠偏增补（2026-12-02）
+
+经 **Opus 5.5 xhigh** 与 **Astra 6.1** 独立双审及 Owner 裁决，Phase 5 正式确认 ECA 的 **10 项冻结架构原则**（见 [`04-target-architecture.md`](04-target-architecture.md)），并对 Phase 4 §7 中的四项理论映射作出显式降级或形式化加固：
+
+1. **L2 冲突语义正式收敛至 Well-Founded Alternating Fixed Point（`DF-2`；Van Gelder 1993 / Gelfond-Lifschitz 1988 / Dung 1995）**：
+   - 将多键依赖冲突严格形式化为单调-反单调算子 $\Psi(S)$ 的交替不动点，并由独立暴力 $2^{|K_0|}$ 稳定冲突模型 Oracle（`S == Psi(S)`）在 `4,096` 个穷举图 + `10,000` 个稠密随机图 + 命名反例 **Graph 33** 上验证 **0 处不安全误放行**（详见 [`09-belief-revision.md`](09-belief-revision.md)）；
+   - 确立 **P0 快照一致性模型**：所有 L2 逻辑与隐私求值必须绑定单一不可变 `EvidenceSnapshot` + `SnapshotRevision` 及暴露前 `ValidateExposure` 复检，拒绝无版本接口撕裂读（Astra `P4-06`）。
+2. **NEVI 严格限于规范估计量，离线启发式诚实更名为 `specificity_threshold_gate`（`DF-4` / `OPUS-ECA-09`）**：离线两档 IDF 阈值不具备反事实因果校准（`ProxyCalibrated = false`）；`ErrorEtiology` 降级为描述与分层变量，不再做硬抑制门（`OPUS-ECA-24`）。
+3. **默认认知提示通道收敛为追加式 `immutable_typed_side_notice`（`DF-6` / `OPUS-ECA-11/16` / `P4-09`）**：修正 P12 的工程结论——在等条件（280 B，无旧 `ReceiptNotes` 扰动）下，追加式类型化侧栏消息与尾槽 TTL 在 200 轮总输入成本差不到 `0.16%`，但前者完全满足 Compaction/Recovery 审计可追溯性且无上游 Provider 断点假设；`uncached_tail_typed_hint` 降级为非默认实验对照臂。
+4. **L4 `Beta-UCB` 显式保持 `NOT_FROZEN`（`DF-7` / `OPUS-ECA-17/18/36` / `P4-13`）**：修正均匀混合真实因果提升为 `+0.15` 并引入 `Null` 臂与 anytime 探索界 $\sqrt{2\ln t}$，同时在 [`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) Part 5 实证其三大失效模式（固定 $z$ 饥饿锁死 `2/50`、非平稳漂移滞后 `43%`、选择性采纳混淆伪造 `+0.4525` 提升），明确其不作为生产自动选择器。
+

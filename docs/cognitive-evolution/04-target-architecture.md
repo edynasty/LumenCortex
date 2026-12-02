@@ -1,8 +1,23 @@
 # 04 — ECA 统一目标认知架构（Epistemic Control Architecture）
 
-- **状态**：`PROPOSED_PHASE4_CANDIDATE`（Phase 4 整合版本，修订自 `ae33f58`，供 Opus 5.5 xhigh 与 Astra 6.1 独立审核）
-- **继承基线**：Core `main@d0e631d`、Opus 研究基线 `ae33f58`、Astra 独立审查（18 Findings）、Carbon 理论审查（`863df4fa`）
-- **核心原则**：**不另建平行 Cognitive Framework**；所有能力映射到既有 `runtime` / `internal/session` / `internal/knowledge` / `internal/verify` 底座，先在 `internal/cogevo/eca/` 研究工作区验证，生产接线全部走显式 Integration Dependency（`14-core-2.0-integration.md`）。
+- **状态**：`PROPOSED_PHASE5_CONVERGENCE`（Phase 5 设计收敛版，遵循 Owner 10 项架构冻结原则与 `DF-1..DF-8` 边界；交由 Opus 5.5 xhigh 与 Astra 6.1 并行独立复验）
+- **继承基线**：Core `main@d0e631d`、Opus 原研究 `ae33f58`、Phase 4 冻结快照 `76845f9f`、Opus 40 项审核（`24f0c4af`）与 Astra 15 项新增审计
+- **Owner 裁决冻结边界（Phase 5 §3）**：
+  - **已冻结架构原则（10 项）**：(1) L1 Episodic Evidence；(2) L2 Epistemic State；(3) L3 Metacognitive Control；(4) L4 Adaptive Learning；(5) Framework 与 LLM 职责分工；(6) Session Store 唯一原始历史权威；(7) 逻辑支持与隐私撤销严格隔离；(8) 认知提示与原始执行证据严格隔离；(9) 认知记忆不能自行升级为强制权限；(10) 新认知干预默认属于软辅助。
+  - **明确不冻结（持续研究与待复验项）**：L2 具体冲突算法参数（待独立 Oracle 与双审通过）、L3 注意力门控与收益估计器（`DF-4`）、L4 学习模板/选择算法（`DF-7`）、`EXP-002-R` 在线准入（保持 **`NOT_READY`**）及任何生产集成（保持 **`BLOCKED`**）。
+- **核心原则**：**不另建平行 Cognitive Framework**；所有能力映射到既有 `runtime` / `internal/session` / `internal/knowledge` / `internal/taskstate` / `internal/verify` 底座，先在 `internal/cogevo/eca/` 研究工作区验证，生产接线全部走显式 Integration Dependency（`14-core-2.0-integration.md`）。
+
+---
+
+## 0. Phase 5 最小四边认知闭环收敛（DF-3，回应 `OPUS-ECA-27`）
+
+Phase 4 冻结快照被 Opus `OPUS-ECA-27` 准确指出“四层在原型中尚无直接数据连线”。Phase 5 遵循 **DF-3** 与收敛原则，**仅接通以下四条最小可观测数据边**（实现于 `internal/cogevo/eca/loop_min.go`），其余非必要耦合一律不建：
+1. **边 1（L1 → L3）**：L3 的先例候选直接由 L1 `NavIndex.Navigate` 产出的授权 `LocatedEvidence`（带伙伴调用头）提供，不再由测试 harness 另起炉灶拼接；
+2. **边 2（L3 → DF-6 通道）**：L3 决策结果经 DF-6 默认**只追加类型化认知提示消息（`OriginCognitiveHint`）**封装，携带完整 `SourceSessionIDs`、`FenceEpoch`、`EmittedAtStep` 与唯一 `HintID`；
+3. **边 3（执行流 → L4 情节闭合）**：L4 对比情节统一由 `attention.Resolve` 严格后继批次三元组（`失败 → 成功变更 → 同工具成功验证`）闭合，彻底摒弃宽松的“最后变更 + 任意验证”规则（`OPUS-ECA-14`）；
+4. **边 4（L4 → L1/L2 回流）**：情节闭合后输出供模型审阅的结构化先例记录（兼容既有 Notes / `ExperienceProposal` 存储），并将运行期验证反例显式回写为 L2 极性相反、带观测定位符的条目，使后续 L1 检索与 L2 读时重验自然形成最小闭环。
+
+> **诚实声明**：上述 4 条边在离线回放中构成可验证的最小数据闭环，但**绝不宣称已证明在线模型任务收益**；在线因果效用必须等待经 Owner 批准的配对分叉 `EXP-002-R`（`DF-8`）测量。
 
 ---
 

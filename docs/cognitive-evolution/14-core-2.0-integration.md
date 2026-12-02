@@ -83,3 +83,22 @@ Phase 4 全部新增代码与文档均严格限制在 `internal/cogevo/` 与 `do
 | **ID-12** 类型化无缓存尾部认知提示通道 | 引入 `OriginCognitiveHint` 投影通道（优先无缓存动态尾部槽，不支持尾槽的 Provider 自动降级为不可变独立 `OriginCognitiveHint` 侧栏消息），原生绑定 `ID-10` 原子 `derived_edges` 写入，并在 L1 检索与上下文压缩器中跳过该 `Origin` | `internal/agent/loop.go`, `internal/agent/provenance.go`, 请求窗口投影层（复用现有 `session_messages.origin` 列，**无需数据库迁移**） | 决策 `D-09` 获批 + `EXP-002-R` M1 证明推送臂显著优于 `error_pull_prompt` + 实测网关 `cached_tokens` 零前缀击穿 | 取代旧的 `ID-06` 模糊构想；严格兼容 ADR-0025 Recovery（按 `EmittedAtStep + TTLSteps` 确定性重建尾槽），不改 Host API v1 |
 | **ID-13** 读时有界 `RecheckDNF` 与正交隐私格求值 | 在读时依赖检查与记忆展示路径引入 `EvalBoundedDNFWithPrivacy`（$m\le 8, |C_k|\le 6$ + `ObsExists` 存在性校验 + 独立合取 `PrivacyWithheld` 传播）与 `ID-08(a)` 纯 Go Git Blob 哈希 | `internal/repository/blobs.go`, `internal/knowledge/`, 读时依赖求值路径（**无需迁移或写路径变更**） | 决策 `D-08` 获批 + `ID-08` 实施触发条件满足（`EXP-002-R` 验证带引注笔记确实改善任务表现） | 严格遵循 `G9`（隐私传播高于逻辑冗余）；读时计算，零持久化写入开销 |
 | **ID-14** `DiagnosticRepairSchema` 投影复用 `Experience` | 在现有 `knowledge.ExperienceProposal` 与 `Assertion` 管线上支持对比片段提炼、只读消歧探针编排及反例 `AvoidWhen` 修订（**不建第二张学习表**） | `runtime/experience_execution.go`, `internal/knowledge/experience.go`（放宽探索含失败对比片段的只读提炼路径；保留高危操作 `RequiresHostGate`） | 决策 `D-10` 获批 + **`EXP-002-R` M2 跨会话在线实验**证明 Schema 迁移带来正向净收益且反例不退化 | 100% 复用现有 Experience 存储与 `SafeExperienceText` 校验（`EXP-010` Part 5 契约兼容率 100%）；高危动作仍完全交由 Host Approval / Workflow 裁决 |
+
+---
+
+## 8. Phase 5 收敛更新：`DF-1..DF-8` 集成边界、`ID-10` 生产阻断记录与 Core 缺陷独立移交（2026-12-02）
+
+- **生产集成总状态**：**`BLOCKED`（零共享生产文件修改，严禁在双独立复验与 Owner 批准前合入生产）**。
+- **范围纯洁性**：相对 `ae33f58`，Phase 5 全量改动严格限定于 `internal/cogevo/` 与 `docs/cognitive-evolution/`（`git diff --stat ae33f58..HEAD -- ':!internal/cogevo' ':!docs/cognitive-evolution'` 为空）。
+- **Core 2.0 无冲突复核（2026-12-02）**：在最新 `feat/core-host-contract-v1`（`9ccc20075de0f07d472e2d250348a4cb66df616c`）与 Commit D (`3310121d`) 上执行 `git merge-tree --write-tree feat/core-host-contract-v1 HEAD`，零冲突（树 `bf3b53a288ba482147cdd4f65040f124811f3bd8`；冻结前 Commit F 将再复核最终树哈希）。
+
+### 8.1 Phase 5 对 `ID-10`..`ID-14` 的精确修订
+
+| 编号 | Phase 5 收敛状态 | 核心边界变更 |
+|---|---|---|
+| **`ID-10`（`PRODUCTION_BLOCKER_OPEN`）** | **显式保持阻断（Astra `CE-11`）** | 生产 Engine 最小暴露边界已收敛为四步（[`08-typed-cognitive-hint-channel.md`](08-typed-cognitive-hint-channel.md) §4）：在 `protocol.Message.Origin` 登记 `OriginCognitiveHint`、独立追加消息（不改 `ToolResult.Content`）、在 `internal/agent/provenance.go` 同事务写 `derived_origins` 并校验 `FenceEpoch`、投影层对已围栏源替换为 `WithdrawnHintPlaceholder`。原型 `EngineID10Wired` 恒为 `false`。 |
+| **`ID-12`（修订为 `DF-6` 追加式默认）** | `CANDIDATE`（生产阻断） | 默认方案由 `uncached_tail_typed_hint` 切换为 **`immutable_typed_side_notice`**（0 缓存失效、全程 Compaction/Recovery 可审计、零 Provider 尾槽断点假设）；尾槽 TTL 降级为实验对照臂。 |
+| **`ID-13`（升级为 P0 MVCC 快照 + `DF-2` Well-Founded LFP）** | `CANDIDATE`（生产阻断） | 生产接入强制经 `SnapshotWorld.AcquireSnapshot`（SQLite WAL 只读事务读取 `source_fences` 与 `derived_origins`）+ 暴露前 `ValidateExposure` 复检，禁止裸 `EpistemicWorld` 直连生产；`GitBlobSHA1` 明确限定为 `--no-filters` SHA-1 离线回退，不替代 `internal/repository.FileBlobs`（`URC-21`）。 |
+| **`ID-15`（新增，对应 `DF-5`）** | `CANDIDATE`（生产阻断） | 软完成接地直接消费 Core 既有 `internal/taskstate.State.ClaimCoverage(currentFingerprint)` 与 `VerificationRecord`（`AssessCompletionGroundingFromCore`，`BlocksCompletion=false`），绝不在 Core 中引入第二套正则完成状态机。 |
+| **Core 既有缺陷独立移交（`COG-EXPERIENCE-STEP-DEADLOCK`）** | **已独立归档，不在本分支修改生产代码** | `MaxExperienceSteps=16` 与 `apply_experience <= 8` 及 `matchExperienceActions` 精确 `ArgsDigest` 冲突的完整生产调用链、修复选项 A1/A2 与红绿测试规范见 [`19-core-defect-cog-experience-step-deadlock.md`](19-core-defect-cog-experience-step-deadlock.md)。 |
+
