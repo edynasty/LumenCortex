@@ -249,7 +249,7 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 			if err != nil {
 				return err
 			}
-			if launchBinding(parent) != stored {
+			if !launchBindingMatches(launchBinding(parent), stored) {
 				return ErrChildLaunchContract
 			}
 			if parent.Kind == RuntimeWorktree {

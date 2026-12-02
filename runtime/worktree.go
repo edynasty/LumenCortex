@@ -194,10 +194,8 @@ func (e *Engine) agentWorkspace(ctx context.Context, sessionID string) (string, 
 	if identity.Kind == RuntimeLocal {
 		return e.workspace, nil
 	}
-	if err := e.validateManagedWorktreePath(identity.Path); err != nil {
-		return "", err
-	}
-	info, err := os.Stat(identity.Path)
+	path := e.worktreeResourcePath(identity.Path)
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		missing := &WorktreeMissingError{SessionID: sessionID, Path: identity.Path, Branch: identity.Branch}
 		if identity.Branch != "" {
@@ -212,25 +210,40 @@ func (e *Engine) agentWorkspace(ctx context.Context, sessionID string) (string, 
 	if !info.IsDir() {
 		return "", errors.New("session worktree is not a directory")
 	}
-	return identity.Path, nil
+	return path, nil
 }
 
+// validateManagedWorktreePath allows historical spellings through aliases of the managed
+// parent only. A checkout itself cannot alias another directory. Missing checkouts are
+// still valid bindings for provisioning, inspection and prune.
 func (e *Engine) validateManagedWorktreePath(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return errors.New("worktree path is required")
 	}
-	root, err := filepath.Abs(e.worktreeRoot)
-	if err != nil {
-		return err
-	}
+	root := e.worktreeRoot
 	candidate, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(root, candidate)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if candidate == root || !sameDirectory(filepath.Dir(candidate), root) {
 		return errors.New("worktree path is outside the managed worktree root")
 	}
+	for _, dir := range [...]string{root, e.worktreeResourcePath(candidate)} {
+		info, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return err
+		case !info.IsDir():
+			return fmt.Errorf("managed worktree path is not a directory: %s", dir)
+		}
+	}
 	return nil
+}
+
+// worktreeResourcePath is the I/O spelling for a validated binding. Persisted metadata
+// and its launch contract retain their original spelling.
+func (e *Engine) worktreeResourcePath(path string) string {
+	return filepath.Join(e.worktreeRoot, filepath.Base(path))
 }

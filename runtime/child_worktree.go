@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"os"
 
 	"github.com/edynasty/LumenCortex/internal/session"
 )
@@ -21,15 +20,7 @@ var ErrWorktreeUnverifiable = session.ErrWorktreeUnverifiable
 func (e *Engine) childWorktreeDigest(ctx context.Context, c *session.ChildLaunchContract) (string, error) {
 	bounded, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
-	// The configured managed root and its direct child are directories, not
-	// aliases to another checkout. Do not resolve an exchanged root and then
-	// offer a token for files outside the original worktree.
-	for _, path := range [...]string{e.worktreeRoot, c.Workspace.Path} {
-		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() {
-			return "", ErrInspectionBinding
-		}
-	}
+	// inspectionService checks the persisted binding, direct checkout, owner and Git registration.
 	svc, err := e.inspectionService(bounded, c.ChildID, c)
 	if err != nil {
 		return "", err

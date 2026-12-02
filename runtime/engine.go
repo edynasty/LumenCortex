@@ -272,7 +272,10 @@ func Open(opts Options) (*Engine, error) {
 
 // OpenContext opens the workspace engine. Core decides where its state lives (ADR-0016): the
 // external state of the workspace, the legacy <workspace>/.lumencortex database opened in place
-// when that is all there is, or Options.RepoDir. The state is bound to the canonical workspace path;
+// when that is all there is, or Options.RepoDir. The state is bound to the canonical workspace path,
+// and every resource of the Engine (the state, configuration, file guard, shell, editing engine,
+// MCP and skill roots, Git worktree root and default checkout) is rooted at that same canonical
+// path: an alias retargeted after Open cannot move them to another directory.
 // ErrStateBindingMismatch refuses a database bound to another workspace and
 // ErrRepositoryCarriedState one that Git tracks, in both cases without opening a new empty state.
 // Every Engine holds <state>/db.lock shared from Open to Close, and an older schema is migrated
@@ -285,6 +288,9 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	// One canonical authority root: locateState resolves the opened spelling to the canonical
+	// workspace the state is bound to, and every resource below is rooted there, so an alias
+	// retargeted after Open cannot move its reads, configuration or worktrees.
 	repoDir := loc.Path
 	worktreeRoot := filepath.Join(filepath.Dir(workspace), "."+filepath.Base(workspace)+".lumencortex-worktrees")
 	if loc.Mode == StateExternal {

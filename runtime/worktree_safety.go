@@ -177,7 +177,7 @@ type DeleteSessionResult struct {
 // worktree core creates is <worktreeRoot>/<owner id>.
 func (e *Engine) worktreeRole(ctx context.Context, sessionID string, identity SessionRuntime) (role, owner, reason string, err error) {
 	dir := filepath.Base(identity.Path)
-	if filepath.Clean(filepath.Dir(identity.Path)) != filepath.Clean(e.worktreeRoot) {
+	if !sameDirectory(filepath.Dir(identity.Path), e.worktreeRoot) {
 		return WorktreeUncertain, "", "worktree is not directly under the managed root", nil
 	}
 	if identity.Provisioning {
@@ -194,7 +194,7 @@ func (e *Engine) worktreeRole(ctx context.Context, sessionID string, identity Se
 			if err != nil {
 				return "", "", "", err
 			}
-			if other.Kind != RuntimeWorktree || filepath.Clean(other.Path) != filepath.Clean(identity.Path) {
+			if other.Kind != RuntimeWorktree || !sameDirectory(other.Path, identity.Path) {
 				return WorktreeUncertain, "", "the directory's session is not bound to it", nil
 			}
 		}
@@ -237,7 +237,8 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 		return out, nil // a borrower never touches the disk
 	}
 
-	info, statErr := os.Stat(identity.Path)
+	path := e.worktreeResourcePath(identity.Path)
+	info, statErr := os.Stat(path)
 	switch {
 	case statErr == nil && info.IsDir():
 		out.Exists = true
@@ -252,7 +253,7 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 	}
 	var registered *repository.GitWorktree
 	for i := range worktrees {
-		if samePath(worktrees[i].Path, identity.Path) {
+		if sameDirectory(worktrees[i].Path, path) {
 			registered = &worktrees[i]
 			break
 		}
@@ -277,7 +278,7 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 		}
 		out.Registered = true
 		out.Head = registered.Head
-		worktreeRepo, err := repository.New(identity.Path)
+		worktreeRepo, err := repository.New(path)
 		if err != nil {
 			return out, err
 		}
@@ -312,16 +313,6 @@ func describeBranch(w repository.GitWorktree) string {
 		return "detached HEAD"
 	}
 	return w.Branch
-}
-
-func samePath(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if a == b {
-		return true
-	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && ra == rb
 }
 
 // cleanupPlan is the disk work a cleanup will do; it is decided before anything is
@@ -401,10 +392,16 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 	if !plan.touchesDisk() {
 		return nil
 	}
-	path := plan.result.Path
-	e.stopLSPWorkspace(path)
+	if err := e.validateManagedWorktreePath(plan.result.Path); err != nil {
+		return err
+	}
+	path := e.worktreeResourcePath(plan.result.Path)
+	e.stopLSPWorkspace(ctx, path)
 	if e.mcpRegistry != nil {
-		e.mcpRegistry.StopWorkspace(path)
+		e.mcpRegistry.StopWorkspace(ctx, path)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if plan.remove {
 		if err := e.repo.GitRemoveWorktree(ctx, path, plan.force); err != nil {
@@ -472,7 +469,7 @@ func (e *Engine) leaseWorkspaceMode(ctx context.Context, sessionID string, exclu
 		return "", nil, err
 	}
 	workspace, err := e.agentWorkspace(ctx, sessionID)
-	if err == nil && filepath.Clean(workspace) != filepath.Clean(identity.Path) {
+	if err == nil && !sameDirectory(workspace, identity.Path) {
 		err = fmt.Errorf("%w: the binding changed while the lease was taken", ErrWorktreeBusy)
 	}
 	if err != nil {
@@ -571,7 +568,10 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 
 // checkWorkspaceJobs refuses a worktree that a queued or running job uses: its files are in use by a process.
 func (e *Engine) checkWorkspaceJobs(ctx context.Context, path string) error {
-	busy, err := e.store.WorkspaceHasActiveJob(ctx, path)
+	name := filepath.Base(path)
+	busy, err := e.store.WorkspaceHasActiveJob(ctx, func(workspace string) bool {
+		return filepath.Base(workspace) == name && sameDirectory(filepath.Dir(workspace), e.worktreeRoot)
+	})
 	if err != nil {
 		return err
 	}

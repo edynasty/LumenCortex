@@ -525,18 +525,27 @@ func stopJobsIn(ctx context.Context, conn *sql.Conn, epoch int64) ([]string, err
 	return running, nil
 }
 
-// WorkspaceHasActiveJob reports whether a queued or running job uses workspace: a live process may be writing it.
-func (s *Store) WorkspaceHasActiveJob(ctx context.Context, workspace string) (bool, error) {
-	var id, state string
-	err := s.db.QueryRowContext(ctx, `SELECT job_id,state FROM jobs WHERE workspace = ? AND (state IN ('queued','running') OR `+invalidJobStateSQL+`) LIMIT 1`, workspace).Scan(&id, &state)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+// WorkspaceHasActiveJob looks for jobs that can still use a checkout. The caller compares
+// workspace identities because older rows can spell one directory through different aliases.
+func (s *Store) WorkspaceHasActiveJob(ctx context.Context, matches func(string) bool) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT workspace,job_id,state FROM jobs WHERE state IN ('queued','running') OR `+invalidJobStateSQL)
 	if err != nil {
 		return false, err
 	}
-	if state != JobQueued && state != JobRunning {
-		return false, invalidJobState{id}
+	defer rows.Close()
+	var active bool
+	for rows.Next() {
+		var workspace, id, state string
+		if err := rows.Scan(&workspace, &id, &state); err != nil {
+			return false, err
+		}
+		if !matches(workspace) {
+			continue
+		}
+		if state != JobQueued && state != JobRunning {
+			return false, invalidJobState{id}
+		}
+		active = true
 	}
-	return true, nil
+	return active, rows.Err()
 }

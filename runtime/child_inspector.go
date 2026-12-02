@@ -98,7 +98,7 @@ func (e *Engine) inspectionService(ctx context.Context, childID string, launch *
 	b := launch.Workspace
 	switch b.Kind {
 	case RuntimeLocal:
-		if filepath.Clean(b.Path) != filepath.Clean(e.workspace) || recorded.Kind != RuntimeLocal {
+		if recorded.Kind != RuntimeLocal || !sameDirectory(b.Path, e.workspace) {
 			return nil, ErrInspectionBinding
 		}
 		return e.repo.WithInspectionStateDir(e.repoDir), nil
@@ -115,9 +115,10 @@ func (e *Engine) inspectionService(ctx context.Context, childID string, launch *
 		if err != nil {
 			return nil, ErrInspectionBinding
 		}
+		path := e.worktreeResourcePath(b.Path)
 		registered := false
 		for _, w := range worktrees {
-			if samePath(w.Path, b.Path) && !w.Detached && !w.Prunable && w.Branch == b.Branch {
+			if sameDirectory(w.Path, path) && !w.Detached && !w.Prunable && w.Branch == b.Branch {
 				registered = true
 				break
 			}
@@ -125,7 +126,7 @@ func (e *Engine) inspectionService(ctx context.Context, childID string, launch *
 		if !registered {
 			return nil, ErrInspectionBinding
 		}
-		svc, err := repository.New(b.Path)
+		svc, err := repository.New(path)
 		if err != nil {
 			return nil, ErrInspectionBinding
 		}

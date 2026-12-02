@@ -80,10 +80,10 @@ func (e *Engine) WriteLeases(ctx context.Context) ([]WriteLease, error) {
 // resolveLease turns a request into the canonical target the engine checks commits against.
 //
 // A path is inside the workspace when it is lexically under Root, or when its canonical form is under
-// Root's canonical form. The second case is the Target a listed lease carries: for a workspace opened
-// through a symlink, Root keeps the workspace as it was spelled while Target names the real path, and
-// a host renews or releases a lease by passing that Target back. A path outside the workspace's real
-// directory is still refused, and the returned Root keeps its spelling.
+// Root's canonical form. The second case is the Target a listed lease carries: Root defaults to the
+// Engine's canonical workspace and Target names the real path, and a host renews or releases a lease
+// by passing that Target back. A path outside the workspace's real directory is still refused; a
+// Root the caller spelled is echoed back so a host can keep the identity it sent.
 func (e *Engine) resolveLease(req WriteLeaseRequest) (root, target string, prefix bool, err error) {
 	if strings.TrimSpace(req.Path) == "" {
 		return "", "", false, errors.New("a write lease needs a path")

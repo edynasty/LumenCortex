@@ -17,6 +17,9 @@ func TestGoCLIWorktreeCommandsExposeSessionIsolation(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	root := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	initCLIGitRepo(t, root)
 
 	engine, err := lcx.Open(lcx.Options{Workspace: root})
@@ -148,7 +151,6 @@ func initCLIGitRepo(t *testing.T, root string) {
 	run("add", "README.md")
 	run("commit", "-m", "initial")
 }
-
 
 func TestParseAgentCommandArgsWorktreeFlagsAndEnv(t *testing.T) {
 	t.Run("default local session", func(t *testing.T) {

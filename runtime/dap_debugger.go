@@ -127,7 +127,7 @@ func (e *Engine) startProgramDebug(ctx, owner context.Context, opts DebugStartOp
 	if err != nil {
 		return DebugSnapshot{}, err
 	}
-	identity, err := e.SessionRuntime(ctx, opts.SessionID)
+	workspace, err := e.agentWorkspace(ctx, opts.SessionID)
 	if err != nil {
 		return DebugSnapshot{}, err
 	}
@@ -138,7 +138,7 @@ func (e *Engine) startProgramDebug(ctx, owner context.Context, opts DebugStartOp
 	if pre.Denied() {
 		return DebugSnapshot{}, errors.New("debug start denied: " + pre.FeedbackText())
 	}
-	opts.Workspace = identity.Path
+	opts.Workspace = workspace
 	opts.Actor = actor
 	// Serialize grant revocation with admission. Revocation cannot miss a start
 	// between its grant update and owned-process cleanup.

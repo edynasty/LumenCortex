@@ -477,7 +477,7 @@ func (r *Registry) Stop(id, workspace string) error {
 	return srv.stop()
 }
 
-func (r *Registry) StopWorkspace(workspace string) {
+func (r *Registry) StopWorkspace(ctx context.Context, workspace string) {
 	workspace, err := r.runtimeWorkspace(workspace)
 	if err != nil {
 		return
@@ -492,9 +492,15 @@ func (r *Registry) StopWorkspace(workspace string) {
 		}
 	}
 	r.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, srv := range servers {
-		_ = srv.stop()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = srv.detach().closeContext(ctx)
+		}()
 	}
+	wg.Wait()
 }
 
 // Statuses lists the servers of the workspace that are running. It starts nothing; States is the full

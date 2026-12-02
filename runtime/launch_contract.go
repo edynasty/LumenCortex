@@ -24,6 +24,15 @@ func launchBinding(r SessionRuntime) session.LaunchBinding {
 	return session.LaunchBinding{Kind: kind, Path: filepath.Clean(r.Path), Branch: r.Branch, Base: r.Base, Owner: r.Owner}
 }
 
+// A pre-canonical Engine could reserve a local launch through an alias. Keep the
+// persisted contract and accept that spelling only while it names the same workspace.
+func launchBindingMatches(current, reserved session.LaunchBinding) bool {
+	if current.Kind == RuntimeLocal && reserved.Kind == RuntimeLocal && sameDirectory(current.Path, reserved.Path) {
+		current.Path = reserved.Path
+	}
+	return current == reserved
+}
+
 // snapshotChildLaunch records the immutable basis of a native child's first Run from the configuration and the binding in
 // force now. It starts nothing and reads no provider credentials.
 func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, agentID string, opts AgentOptions, binding SessionRuntime) (*session.ChildLaunchContract, error) {
@@ -255,7 +264,7 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 	if err != nil {
 		return err
 	}
-	if launchBinding(identity) != c.Workspace {
+	if !launchBindingMatches(launchBinding(identity), c.Workspace) {
 		return refuse("the workspace binding changed since reservation")
 	}
 	if c.Kind == RelationExecution {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -471,6 +472,7 @@ func runBounded(ctx context.Context, dir string, maxBytes int, name string, args
 // runBoundedEnv is runBounded with extra environment entries appended to the process environment.
 func runBoundedEnv(ctx context.Context, dir string, maxBytes int, env []string, name string, args ...string) ([]byte, bool, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = dir
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
@@ -484,6 +486,10 @@ func runBoundedEnv(ctx context.Context, dir string, maxBytes int, env []string, 
 	if err := cmd.Start(); err != nil {
 		return nil, false, err
 	}
+	// A cancelled command can leave a child holding stdout. Unblock our read before
+	// Wait instead of relying on EOF from that child.
+	stop := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stop()
 	data, readErr := io.ReadAll(io.LimitReader(stdout, int64(maxBytes)+1))
 	truncated := len(data) > maxBytes
 	if truncated {
@@ -491,14 +497,14 @@ func runBoundedEnv(ctx context.Context, dir string, maxBytes int, env []string, 
 		_ = cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
-	if readErr != nil {
-		return nil, truncated, readErr
+	if ctx.Err() != nil {
+		return nil, truncated, ctx.Err()
 	}
 	if truncated {
 		waitErr = nil
 	}
-	if ctx.Err() != nil {
-		return nil, truncated, ctx.Err()
+	if readErr != nil {
+		return nil, truncated, readErr
 	}
 	if waitErr != nil {
 		message := strings.TrimSpace(stderr.buf.String())

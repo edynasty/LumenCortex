@@ -56,7 +56,10 @@ func TestInvalidJobStateIsConfinedToItsOwner(t *testing.T) {
 		}
 		checkReconcileState(t, s, child, "running", RequestAdmitted, OutcomeAdmitted, x.PreRef, before)
 	})
-	t.Run("workspace", func(t *testing.T) { _, err := s.WorkspaceHasActiveJob(ctx, j.Workspace); check(t, err) })
+	t.Run("workspace", func(t *testing.T) {
+		_, err := s.WorkspaceHasActiveJob(ctx, func(workspace string) bool { return workspace == j.Workspace })
+		check(t, err)
+	})
 	t.Run("other_run", func(t *testing.T) {
 		rows, err := s.ActiveJobsForRun(ctx, "other_run")
 		if err != nil || len(rows) != 0 {

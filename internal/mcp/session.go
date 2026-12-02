@@ -528,11 +528,27 @@ func (s *server) takeLocked() release {
 // close asks the server to close the sessions it opened, then closes the client. Every path that stops
 // a client goes through it, so no server-side session outlives the client that opened it.
 func (r release) close() error {
+	return r.closeContext(context.Background())
+}
+
+func (r release) closeContext(ctx context.Context) error {
 	if r.client == nil {
 		return nil
 	}
-	if err := closeBoundSessions(r.client, r.cfg, r.bound); err != nil {
+	stdio, isStdio := r.client.(*Client)
+	if isStdio && ctx.Done() != nil {
+		// Close the retired client's pipe at the deadline to unblock any stop-tool write.
+		stop := context.AfterFunc(ctx, func() {
+			_ = stdio.stdin.Close()
+			stdio.cancel()
+		})
+		defer stop()
+	}
+	if err := closeBoundSessions(ctx, r.client, r.cfg, r.bound); err != nil {
 		r.server.setLastError(err.Error())
+	}
+	if isStdio {
+		return stdio.close(ctx)
 	}
 	return r.client.Close()
 }
@@ -576,7 +592,7 @@ const maxBoundSessions = 16
 // tool is called only when the server's include list exposes it: the runtime calls no tool a run could
 // not. A host write cannot configure a stop tool outside the list and such an entry cannot start, so
 // this is a backstop; when it skips the stop, the returned error says which sessions were left open.
-func closeBoundSessions(client session, cfg Config, ids []string) error {
+func closeBoundSessions(ctx context.Context, client session, cfg Config, ids []string) error {
 	binding := cfg.Session
 	if binding == nil || binding.StopTool == "" || len(ids) == 0 {
 		return nil
@@ -585,8 +601,11 @@ func closeBoundSessions(client session, cfg Config, ids []string) error {
 		return fmt.Errorf("mcp server %q: session.stopTool %q is not in the include list; %d bound session(s) were left open", cfg.ID, binding.StopTool, len(ids))
 	}
 	for _, id := range ids {
-		ctx, cancel := context.WithTimeout(context.Background(), closeSessionTimeout)
-		_, _ = client.CallTool(ctx, binding.StopTool, map[string]any{binding.StopArgument: id})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		stopCtx, cancel := context.WithTimeout(ctx, closeSessionTimeout)
+		_, _ = client.CallTool(stopCtx, binding.StopTool, map[string]any{binding.StopArgument: id})
 		cancel()
 	}
 	return nil

@@ -409,15 +409,26 @@ func (c *Client) Diagnostics(ctx context.Context, path string) ([]Diagnostic, er
 func (c *Client) Done() <-chan struct{} { return c.done }
 
 func (c *Client) Close() error {
+	return c.close(context.Background())
+}
+
+func (c *Client) close(ctx context.Context) error {
 	var closeErr error
 	c.closeOnce.Do(func() {
 		if !c.closed.Load() {
 			c.closing.Store(true)
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			grace, cancel := context.WithTimeout(ctx, time.Second)
+			// Shutdown and exit write to stdin. Close the pipe at the deadline to
+			// unblock any write if the server stopped reading.
+			stop := context.AfterFunc(grace, func() {
+				_ = c.stdin.Close()
+				c.cancel()
+			})
 			var ignored json.RawMessage
-			_ = c.request(ctx, "shutdown", nil, &ignored, true)
-			cancel()
+			_ = c.request(grace, "shutdown", nil, &ignored, true)
 			_ = c.notify("exit", nil, true)
+			stop()
+			cancel()
 			c.closed.Store(true)
 		}
 		_ = c.stdin.Close()

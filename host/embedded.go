@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -129,11 +128,7 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 		return nil, fmt.Errorf("host: instance id: %w", err)
 	}
 	info := cfg.Engine.StateInfo()
-	path := info.Workspace
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	sum := sha256.Sum256([]byte(path))
+	sum := sha256.Sum256([]byte(info.Workspace))
 	product := cfg.ProductVersion
 	if product == "" {
 		product = cfg.Engine.Health().Version
