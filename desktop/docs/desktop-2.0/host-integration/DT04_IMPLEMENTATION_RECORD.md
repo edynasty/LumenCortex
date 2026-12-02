@@ -230,7 +230,7 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 |---|---|---|
 | `ListSessions` / `GetSession` / `GetState`（会话列表） | MIGRATED_HOST（`DT04-CR-01` 关闭） | `session.rows.list/get`（`sessions.read.v1`）；`Session` 是 `hostapi.SessionRow` 的 Wails 形状；Core 未给出的 runtime / usage 保持未知，不由 Desktop 补造；分页带令牌，失败页是错误 |
 | `UpdateSessionUI` | MIGRATED_HOST（`DT04-CR-02` 部分） | 标题 / 置顶 / 归档走 `session.presentation.patch`，写后经授权行读取，不重发。**带 `delegation` 的补丁**仍为登记的 Embedded 预派发（Host 无委托写入，Core V12-01 P2），在任何 Host 调用前决定，保留"运行中不可归档"拒绝 |
-| `StartAgent` / `ContinueAgent` | MIGRATED_HOST（`DT04-CR-09` 关闭） | `execution.startIntent` + `CapStartRefusals`。每个用户意图一个命令 id，只发送一次；答复丢失或 `after_reconcile` 时按同 namespace / id 读回执，读不到为 `StartOutcomeUnknown`（页面重读状态，不说已启动，不重发）。拒绝原因经 `start-refusals.json` 映射为本地化文案（Go 测试保持两边一致）。`temperature` 由 Core 拒绝，不静默丢弃。**Debug 意图**仍为启动前 Embedded 预派发（`P4_DEFERRED_DEBUG_START`，`DT-NEON-F01`），Host 路径失败不回落 |
+| `StartAgent` / `ContinueAgent` | MIGRATED_HOST（`DT04-CR-09` 关闭） | `execution.startIntent` + `CapStartRefusals`。每个用户意图一个命令 id，只发送一次；答复丢失或 `after_reconcile` 时按同 namespace / id 读回执，读不到为 `StartOutcomeUnknown`（页面重读状态，不说已启动，不重发）。拒绝原因经 `start-refusals.json` 映射为本地化文案（Go 测试保持两边一致）。`temperature` 没有对应的 intent 字段：Desktop 在构造 Host 请求之前就以 `ErrStartOptionUnsupported: temperature` 拒绝（`start_intent.go`），不静默丢弃，也不会到达 Core（HBS08-NEON-F05 更正此前"由 Core 拒绝"的说法）。**Debug 意图**仍为启动前 Embedded 预派发（`P4_DEFERRED_DEBUG_START`，`DT-NEON-F01`），Host 路径失败不回落 |
 | `GetHealth` | EMBEDDED_TRANSITION（`DT04-CR-14`） | 从 `GetState` 拆出的存储健康只读；`GetState` 其余部分已迁移 |
 
 V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatchesNeverLandInsideADelegationWrite`（真实 Core：委托清除与标题 / 置顶 / 归档交错；下一次 Start 的 `start_task` 提供）与 `TestV12ArchiveOfARunningSessionWritesNothing`（`RUN_HELD` 归档不写入）。去掉 `presentationMu` 后红（`logs/11-v12-red-without-presentationMu.log`），恢复后 `-race` 绿（`logs/10-v12-consumer-race-green.log`）。
@@ -280,6 +280,34 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 - 打包探针 `m2-a1/11-archived`、`m2-a1b/04-pinned`、`07-archived`、`08-undone` 按旧 `ListSessions(500, 0)` 数组与 `metadata.ui` 读 Core 状态；改为 `ListSessions(500, "").sessions` 与行上的 `archived` / `pinned`。重跑：`m2-a1` 13 / 13（`logs/30-probe-m2-a1.log`）；`m2-a1b` 首跑在步骤 08 因 macOS 通知中心横幅遮住点击目标中止（环境，见 `probe/m2-a1b-run1-notification-covered`，此前 04、07 已通过），重跑 9 / 9（`logs/30-probe-m2-a1b-rerun.log`）。
 
 未对全量 Playwright 再跑一遍：改动只在该 spec 与探针脚本。§4.15 的回执对账测试在该候选之后提交，单独 `-race` 通过。
+
+### 4.20 HB-S08 独立审核的统一修复（候选 `255cba5` 之后）
+
+两份独立审核：Sol（`bench/evidence/desktop-hb-s08-independent-review-20261202/HB_S08_FINDINGS.md`，`HB-D01`–`HB-D15`）与 Neon（`bench/evidence/desktop-hb-s08-neon-independent-review-20261202/FINDINGS.md`，`HBS08-NEON-F01`–`F06`）。按"谁发现谁修复"的规则，这些 Finding 的修复本应由发现者完成；本轮按 Owner 指令由 Desktop 实现者统一修复，**全部为实现者自验，独立 PASS 仍需另一位未参与修复的审核者**。每项修复都有 red/green：在未修复源码（`git show HEAD:<file>` 覆盖）上新回归失败，修复后通过。
+
+| Finding | 修复 | 回归（red → green） |
+|---|---|---|
+| HB-D01、NEON-F02（WS-01） | 经别名或规范路径重新打开已打开的项目是幂等的：不替换 Engine、Supervisor，不停 run、Hub 流与终端，只重读状态 | `TestHBS08R_WS01_ReopenKeepsTheRunStreamAndTerminal`；`TestHBS08R_SwitchToAnotherProjectStillStopsTheRun`（LIFE-01 不变） |
+| HB-D10 | 打开失败（状态读不出）不切换：原项目、其 run 与订阅保留；前端 `useProjectSwitch` / `useWorkspaceController` 在失败时不清选中、不改路由 | `TestHBS08R_FailedOpenKeepsTheOpenProject`；`useProjectSwitch.test.ts`、`useWorkspaceController.test.ts` |
+| HB-D12、NEON-F02 | Desktop 侧路径（工具策略、上下文附件、worktree 检查）一律用打开时的规范目录，别名改指向后不漂移 | `TestHBS08R_AliasRetargetKeepsDesktopPathsOnTheOpenProject` |
+| HB-D09 | Start 的 Host 调用内 Core 构造 provider：`credentialResolver` 不再二次取 `r.mu` 读锁，排队的写者不会与之死锁 | `TestHBS08R_StartProviderFactoryDoesNotDeadlockAQueuedWriter`（未修复时超时） |
+| NEON-F01 | 经回执对账的三类 INTERNAL 拒绝保留类型化原因（`start-refusals.json` / `desktop-errors.json` 本地化），不降为通用错误 | `TestHBS08R_ReconciledStartRefusalsKeepTheirTypedReason`；`error-presentation.test.ts` |
+| HB-D11 | 组合框新建会话：Core 不能承载的输入（超长目标等）在写之前拒绝；已写入但行读失败时仍以其 id 与目标回答，不谎称失败 | `TestHBS08R_ComposerCreateRefusesWhatCoreCannotCarry`、`TestHBS08R_CreatedSessionKeepsItsIdentityWhenTheRowReadFails` |
+| HB-D02 | Hub 流的应用游标：流内出现空洞（缺号、应用失败、持有溢出）时以已应用游标重放历史（有界：每 60 s 至多 3 次），不再由视图读取把游标推过只在流里出现的事件 | `useHubStream.test.ts`（12 例）、`useAgentHub.recovery.test.ts`"replays the lost applied steer…" |
+| HB-D03 | **部分修复，余项交 Core（`DT04-CR-16`）**。本轮在 Core `9ccc2007` 上用审核者探针复现：持久的 `agent.steer.applied` 被 Core 的 journal 白名单去掉 `commandId`，只剩 `steerSeq` / `requestSeq`，命令结果也不返回 `steerSeq`，Desktop 无契约字段可关联。Desktop 侧：收到不可关联的 applied 时，把该会话"已排队"的行改为"状态未知"（不按顺序或时间猜测哪条被应用）；流重置后同样标为未知并说明事件可能丢失 | `useAgentHub.recovery.test.ts`"marks the session's queued steer unknown on an applied steer Core does not identify"（载荷取自审核日志）、"marks a queued steer unknown…"；审核探针 `TestIndependent_HostSteerAppliedKeepsCommandIdentity` 仍失败（Core 缺口，预期） |
+| HB-D04 | 删除 / 清理对话框：上一个会话迟到的检查结果不再填入另一会话的对话框 | `WorktreeCleanupDialog.test.tsx`"never lets a late inspection of the previous session…" |
+| HB-D05 | 工具策略草稿绑定其编辑时的策略 revision 与基线；保存发送草稿自己的 revision；读到更新的策略时只把本人的改动重放到 Core 当前策略上（`rebasePermissions`），不撤销他处的限制；策略读到之前不允许编辑 / 保存 | `ToolPermissionsPanel.test.tsx` 4 例（返回面板重放、拒绝后重放、读前不保存、重放规则） |
+| HB-D06、NEON-F03 | Timeline 任务的 Stop 显示 Core 的 `StopOutcome`（其他进程、已变化、未知、截断、无运行），未知 / 截断为 alert；操作错误显示在 Stop 按钮旁 | `useAgentHub.recovery.test.ts`"shows a worker Stop's outcome"（5 种）、`TaskDetail.test.tsx` |
+| HB-D07 | 审批已成立而 Start 结果未知（`start outcome unknown`）：收件箱行与对话都说明"运行可能已开始"，重读状态，不重发审批或 Start | `PulseInbox.test.tsx`、`useAgentActions.test.ts` 各 1 例 |
+| HB-D08 | 子会话（`parentSessionId` 或行 `kind: child`）不再提供页面栏 Start / Resume 与结果区 Retry（Core 对其直接 Start fail-closed，HB-RC3-05）；改为说明须从父会话的任务重新开始。顶层会话不变 | `PageBar.test.tsx`、`ThreadOutcome.test.tsx` |
+| HB-D13 | All Sessions 合并：Core 报告 live 窗口还有更多（`sessionsMore`）时，即使窗口短于 100 行也视为不完整，窗口之外的旧会话不当作已删除 | `sessions-model.test.ts`"in a short window Core says is incomplete…" |
+| HB-D14 | Hub 的 retry 不携带 Host Start 的步数 / 单步工具上限：Desktop 后端在询问 Core 之前拒绝顶层会话的 Hub retry（`retry_in_thread`，无 run、无 journal、无会话变化）；Timeline 对顶层 Agent 提供"在对话中重试"（经 Host Start，带上限），子 Agent 保持 Hub retry。DFR-01 生命周期测试改用带显式上限的 Hub `start`（`TestControlHubRetryRunOutlivesTheCall` 更名为 `TestControlHubStartedRunOutlivesTheCall`）。忠实保留上限的 retry 需 Core 在 retry 记录中保存 Host 意图上限，交规划者裁决 | `TestHubControlPlaneDrivesARealRun`（refusal 段）、`AgentDetail.test.tsx` |
+| HB-D15 | All Sessions 截断：读到的行数超过 5,000（最后一页跨界且无下一页）也报告 `capped` | `useAllSessions.test.ts`（恰好 5,000 / 跨界 / 有下一页三种边界） |
+| NEON-F05 | `frontend-call-map.json` 重新生成（补 `GetHealth`，193 项）并加一致性测试；本记录 §4.15 `temperature` 归因更正；归档运行中会话的 `RUN_HELD` 映射为 `ErrArchiveActive`（其他补丁为 `ErrRunHeld`），命中本地化文案 | `TestHostBaselineManifestsListTheSameBindings`（未重新生成时 192 vs 193）；`TestV12ArchiveOfARunningSessionWritesNothing` |
+| NEON-F06 | ①`host_allowlist_test.go` 写明 AST 遍历的盲区与现存的每个间接接缝；②`EventsHistory` 对 `SchemaVersion > hostapi.SupportedEventSchema` 的页整体拒绝（`ErrEventSchemaUnsupported`）；③Hub 视图与 worker 消息轮询失败后退避重读（3 s 起翻倍，30 s 封顶），不再永久停止；④`execution-capability.ts` 的进程级缓存保持 HP-P4 迁移时移除（未改） | ②`TestHostEventsHistoryRefusesANewerEventSchema`（Core 1.2 只发 schema 1，页在测试中构造）；③`useAgentHub.recovery.test.ts`"keeps polling the view after a failed read…" |
+| NEON-F04 | 证据闭环：统一回归在干净候选上采集（每个日志带 commit、`git status --short` 与 `dirty` 标记），TAB-01 以真实 Core 打包探针 `m1-s0/15-running-close-reopen` 补测 | 见 §4.21 |
+
+不在本轮：HB-D03 的精确关联（`DT04-CR-16`，需 Core 合同）；HB-D14 的忠实 retry（需 Core 合同）；`execution-capability.ts` 缓存（HP-P4）。
 
 ### 4.8 尚未完成
 
