@@ -331,8 +331,8 @@ var executionContextArgs = map[string]bool{
 }
 
 const (
-	shortArgBytes        = PartnerReadBytes / 4 // 128 B
-	shortExecContextCap  = 64                   // max bytes for a single execution-context line
+	shortArgBytes       = PartnerReadBytes / 4 // 128 B
+	shortExecContextCap = 64                   // max bytes for a single execution-context line
 )
 
 func addCallHeads(heads map[int32]string, base int, units []sessionlog.Unit, msgs []protocol.Message) {

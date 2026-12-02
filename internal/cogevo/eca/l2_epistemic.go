@@ -111,9 +111,9 @@ type EvidenceSnapshot struct {
 }
 
 // SnapshotWorld is the authoritative production-aligned L2 evaluation interface (Owner §6 / P4-06):
-//   1. AcquireSnapshot captures all needed keys under one consistent Store/workspace revision.
-//   2. ValidateExposure re-verifies at the exposure/commit boundary that FenceEpoch and relevant
-//      source states did not advance before any Usable verdict is exposed to the model or persisted.
+//  1. AcquireSnapshot captures all needed keys under one consistent Store/workspace revision.
+//  2. ValidateExposure re-verifies at the exposure/commit boundary that FenceEpoch and relevant
+//     source states did not advance before any Usable verdict is exposed to the model or persisted.
 type SnapshotWorld interface {
 	AcquireSnapshot(ctx context.Context, keys SnapshotKeys) (*EvidenceSnapshot, error)
 	ValidateExposure(ctx context.Context, rev SnapshotRevision, effectiveSources []string) error
@@ -518,15 +518,15 @@ func evalSnapshotLocator(snap *EvidenceSnapshot, g *EpistemicGraph, l belief.Loc
 }
 
 // evalSnapshotCore runs:
-//   1. Linear reverse-edge worklist compilation over bounded clauses (first MaxDNFClauses of width
-//      <= MaxDNFClauseWidth per item; monotonic for oversized items per DF-2 / OPUS-ECA-19/25).
-//   2. DF-2 Knaster-Tarski unique least-fixed-point conflict resolution on (C_t, R_t):
-//      - Strictly monotone, strictly order-independent, terminates in <= |K0|+1 rounds,
-//      - O((K+1)*(n+L)) worst case, Round-1 linear O(n+L) on OPUS-ECA-38 redundant chains,
-//      - Proven sound w.r.t. the All-Order Reference Oracle C (0 false-Applicable verdicts).
-//   3. Pass 2 reverse-edge Stale vs Unknown classification (never marks truncated items Stale).
-//   4. Orthogonal strict conjunctive privacy closure across ProvenanceSessions, ALL clauses' Obs
-//      locator sessions (OPUS-ECA-05), session-level derived edges (DF-2), and transitive Item refs.
+//  1. Linear reverse-edge worklist compilation over bounded clauses (first MaxDNFClauses of width
+//     <= MaxDNFClauseWidth per item; monotonic for oversized items per DF-2 / OPUS-ECA-19/25).
+//  2. DF-2 Knaster-Tarski unique least-fixed-point conflict resolution on (C_t, R_t):
+//     - Strictly monotone, strictly order-independent, terminates in <= |K0|+1 rounds,
+//     - O((K+1)*(n+L)) worst case, Round-1 linear O(n+L) on OPUS-ECA-38 redundant chains,
+//     - Proven sound w.r.t. Exact Stable Conflict Model Oracle (S == Psi(S), Van Gelder 1993).
+//  3. Pass 2 reverse-edge Stale vs Unknown classification (never marks truncated items Stale).
+//  4. Orthogonal strict conjunctive privacy closure across ProvenanceSessions, ALL clauses' Obs
+//     locator sessions (OPUS-ECA-05), session-level derived edges (DF-2), and transitive Item refs.
 func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerified bool) (out map[string]EpistemicVerdict, evals int) {
 	n := len(g.order)
 	out = make(map[string]EpistemicVerdict, n)
@@ -545,10 +545,10 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 	truncated := make([]bool, n)
 	hasAnyJust := make([]bool, n)
 	var allClauses []compiledClause
-	itemClauses := make([][]int, n)     // item idx -> kept clause indices
-	revItemClauses := make([][]int, n)  // dep item idx -> kept clause indices depending on it
-	allItemRefs := make([][]int, n)     // item idx -> ALL referenced item indices across ALL clauses (for privacy)
-	revPrivacyRefs := make([][]int, n)  // dep item idx -> dependent item indices (for privacy propagation)
+	itemClauses := make([][]int, n)    // item idx -> kept clause indices
+	revItemClauses := make([][]int, n) // dep item idx -> kept clause indices depending on it
+	allItemRefs := make([][]int, n)    // item idx -> ALL referenced item indices across ALL clauses (for privacy)
+	revPrivacyRefs := make([][]int, n) // dep item idx -> dependent item indices (for privacy propagation)
 
 	for i, id := range g.order {
 		it := g.items[id]
