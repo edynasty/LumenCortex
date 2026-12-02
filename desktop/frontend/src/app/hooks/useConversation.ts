@@ -18,7 +18,7 @@ import { useComposerAgents } from "./useComposerAgents";
 import { useComposerDraft, type ComposerDrafts } from "./useComposerDraft";
 import { useComposerModelControls } from "./useComposerModelControls";
 import { useContextAttachments } from "./useContextAttachments";
-import { useEditorSelectionQuotes } from "./useEditorSelectionQuotes";
+import { quoteStatus, quoteTargetOf, useEditorSelectionQuotes, type ComposerQuotes, type EditorSelectionQuote } from "./useEditorSelectionQuotes";
 import { useSessionRuntimeState } from "./useSessionRuntimeState";
 
 type Options = {
@@ -32,6 +32,8 @@ type Options = {
   config: ConfigState;
   catalog: AgentCatalogController;
   drafts: ComposerDrafts;
+  /** The window's ⌘L quotes, kept per target under the same key as the draft (CP-F03). */
+  quoteStore: ComposerQuotes;
   /** The window's permission and remembered model (useComposerPreferences). */
   policy: AgentPolicy;
   preferredModel?: string;
@@ -58,10 +60,16 @@ export function useConversation(options: Options) {
     [session, workspace],
   );
 
-  const [goal, setGoal] = useComposerDraft(options.drafts, sessionId || options.newDraftKey);
+  const draftKey = sessionId || options.newDraftKey;
+  const [goal, setGoal] = useComposerDraft(options.drafts, draftKey);
   const attachments = useContextAttachments({ workspace, setError });
-  const quotes = useEditorSelectionQuotes();
+  const quotes = useEditorSelectionQuotes(options.quoteStore, draftKey);
   const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
+  // Where this composer's quotes would go; re-read at send time by the actions (CP-F03).
+  const quoteTarget = useMemo(
+    () => quoteTargetOf({ workspace, session, runtimeKind, draftKey }, labels),
+    [workspace, session, runtimeKind, draftKey, labels],
+  );
   const data = useSessionRuntimeState({ selectedSessionId: sessionId, setWorkspaceState, setError });
   const { agent, modelRef, selectModel, resetModelChoice, agentModelRef } = useComposerAgents({
     catalog, config, session, sessionId, preferred: options.preferredModel,
@@ -78,7 +86,11 @@ export function useConversation(options: Options) {
     contextPaths: attachments.paths,
     contextLabel: labels.followUpContext,
     quotes: quotes.quotes,
-    quoteCopy: { header: labels.quoteHeader, source: labels.quoteSource, truncated: labels.quoteTruncated },
+    quoteTarget,
+    quoteCopy: {
+      header: labels.quoteHeader, source: labels.quoteSource, truncated: labels.quoteTruncated,
+      otherCheckout: labels.quoteOtherCheckout, blocked: labels.quoteBlocked,
+    },
     clearQuotes: quotes.clear,
     runtimeKind,
     // The turn names the agent and carries the user's grant; a child keeps Core's pin, so none is sent.
@@ -97,17 +109,18 @@ export function useConversation(options: Options) {
     replaceWorkflowSummary: data.replaceWorkflowSummary,
   });
 
-  /** Back to a clean composer (a new task, another project); the drafts stay. */
+  /**
+   * Back to a clean composer (a new task, another project); the drafts stay, and so do the quotes: they
+   * belong to their target like its draft, and leave with their project or thread (CP-F03).
+   */
   const resetData = data.reset;
   const clearAttachments = attachments.clear;
-  const clearQuotes = quotes.clear;
   const resetComposer = useCallback(() => {
     resetModelChoice();
     resetData();
     clearAttachments();
-    clearQuotes();
     setRuntimeKind("local");
-  }, [clearAttachments, clearQuotes, resetData, resetModelChoice]);
+  }, [clearAttachments, resetData, resetModelChoice]);
 
   return {
     sessionId,
@@ -125,6 +138,11 @@ export function useConversation(options: Options) {
     quotes: quotes.quotes,
     addQuote: quotes.add,
     removeQuote: quotes.remove,
+    /** Where the quotes would go, and each quote's standing against it. */
+    quoteTarget,
+    quoteStatus: (quote: EditorSelectionQuote) => quoteStatus(quote, quoteTarget),
+    /** The user confirms a quote from another checkout for the target shown now, and only that one. */
+    confirmQuote: (id: string) => quotes.confirm(id, quoteTarget.id),
     runtimeKind,
     setRuntimeKind,
     /** The composer's agent chip; `selectedAgent` caps the Run pane like it caps the turn (ADR-0009). */

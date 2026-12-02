@@ -1,6 +1,6 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
-import { composeQuotedInput, type EditorSelectionQuote, type QuoteCopy } from "./useEditorSelectionQuotes";
+import { composeQuotedInput, quotesSendable, type EditorSelectionQuote, type QuoteCopy, type QuoteTarget } from "./useEditorSelectionQuotes";
 import { bridge } from "../../lib/bridge";
 import { continueAgentRun, startAgentRun } from "../../lib/agent-pause-points";
 import { approveGateAndContinue } from "../../lib/workflow-gate";
@@ -20,7 +20,9 @@ type Options = {
   contextLabel: string;
   /** Editor selection quotes: written into the message text, never into contextPaths (DT-D12). */
   quotes: readonly EditorSelectionQuote[];
-  quoteCopy: QuoteCopy;
+  /** Where the quotes go; a quote not confirmed for it, or from another project, stops the send. */
+  quoteTarget: QuoteTarget;
+  quoteCopy: QuoteCopy & { blocked: string };
   clearQuotes: () => void;
   runtimeKind: RuntimeKind;
   getAgentConfig: () => AgentConfig;
@@ -52,6 +54,7 @@ export function useAgentActions({
   contextPaths,
   contextLabel,
   quotes,
+  quoteTarget,
   quoteCopy,
   clearQuotes,
   runtimeKind,
@@ -90,7 +93,13 @@ export function useAgentActions({
     event.preventDefault();
     const typed = goal.trim();
     if (!typed || !workspace || busy) return;
-    const task = composeQuotedInput(typed, quotes, quoteCopy);
+    // Checked again at send against the target this render shows: a quote never rides to a thread,
+    // checkout or project it was not confirmed for, however the state moved in between (CP-F03).
+    if (quoteTarget.workspace !== workspace || !quotesSendable(quotes, quoteTarget)) {
+      setError(quoteCopy.blocked);
+      return;
+    }
+    const task = composeQuotedInput(typed, quotes, quoteCopy, quoteTarget);
 
     if (currentSession) {
       if (running) return;

@@ -91,7 +91,7 @@ export function ConversationView({
     { noModels: modelPlaceholder },
     variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
   );
-  const quotes = { items: c.quotes, onRemove: c.removeQuote };
+  const quotes = { items: c.quotes, target: c.quoteTarget, status: c.quoteStatus, onRemove: c.removeQuote, onConfirm: c.confirmQuote };
   const configNotice = <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
 
   // A thread tab with no thread behind it is a state of its own, not the new-conversation composer.

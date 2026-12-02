@@ -25,7 +25,7 @@ import { useLayoutPreference } from "./lib/layout-preference";
 import type { RuntimeEvent } from "./types";
 import type { WorktreeCleanupTarget } from "./components/worktree/WorktreeCleanupDialog";
 import { workbench } from "./workbench/store/store";
-import { QUOTE_MAX, quoteFocusedEditor } from "./app/hooks/useEditorSelectionQuotes";
+import { pruneComposerQuotes, QUOTE_MAX, quoteFocusedEditor, useComposerQuotes } from "./app/hooks/useEditorSelectionQuotes";
 
 // The Agent panel's new conversation keeps its own unsent text; the Agents one is under "".
 const PANEL_NEW_DRAFT = "panel:new";
@@ -89,6 +89,14 @@ export default function App() {
   // (docs/desktop-2.0/module-3-ide/DESIGN.md §3.4). Each conversation keeps its own agent, model and
   // attachments, so each composer sends what it shows.
   const drafts = useComposerDrafts();
+  const quoteStore = useComposerQuotes();
+  // Quotes live as long as their project and thread (CP-F03): another project's leave when the window
+  // opens a different one, a deleted or archived thread's leave with it.
+  const pruneQuotes = quoteStore.update;
+  useEffect(() => {
+    const live = new Set(state.sessions.map((session) => session.id));
+    pruneQuotes((map) => pruneComposerQuotes(map, state.workspace, (key) => key === "" || key === PANEL_NEW_DRAFT || live.has(key)));
+  }, [pruneQuotes, state.workspace, state.sessions]);
   const catalog = useAgentCatalog({ workspace: state.workspace });
   const { policy, setPolicy, rememberModel, usableModel } = useComposerPreferences(config.models);
   const activeRunIds = useMemo(() => new Set(state.activeRuns.map((run) => run.sessionId)), [state.activeRuns]);
@@ -99,6 +107,7 @@ export default function App() {
     config,
     catalog,
     drafts,
+    quoteStore,
     policy,
     preferredModel: usableModel,
     rememberModel,
@@ -237,7 +246,7 @@ export default function App() {
     const shell = workbench.getState();
     if (shell.mode === "ide") {
       // ⌘L with code selected quotes it into the Agent panel's composer (DT-D12); else it only focuses.
-      const quote = quoteFocusedEditor(shell.ide, t);
+      const quote = quoteFocusedEditor(shell.ide, state.workspace, t);
       if (quote && panel.addQuote(quote) === "full") setNotice({ text: t.quoteLimit(QUOTE_MAX) });
       focusPanelComposer();
       return true;

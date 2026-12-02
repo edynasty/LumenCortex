@@ -48,7 +48,8 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     contextPaths: ["src"],
     contextLabel: "Reference paths",
     quotes: [],
-    quoteCopy: { header: "Quoted from my editor:", source: "{checkout} @ {revision}", truncated: "cut" },
+    quoteTarget: { workspace: "/repo", checkoutKey: "", label: "Project checkout", id: "/repo\n" },
+    quoteCopy: { header: "Quoted from my editor:", source: "{checkout} @ {revision}", truncated: "cut", otherCheckout: "other checkout, confirmed", blocked: "confirm or remove" },
     clearQuotes,
     runtimeKind: "local",
     getAgentConfig: () => ({
@@ -165,7 +166,7 @@ describe("useAgentActions", () => {
     mocks.startAgent.mockResolvedValue(created);
     mocks.updateSessionUI.mockResolvedValue({ ...created, metadata: { ui: { title: "explain" } } });
     const quote = {
-      id: "q", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
+      id: "q", workspace: "/repo", checkoutKey: "", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
     };
     const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, goal: "explain", quotes: [quote] });
 
@@ -192,7 +193,7 @@ describe("useAgentActions", () => {
     mocks.startAgent.mockResolvedValue(created);
     mocks.updateSessionUI.mockRejectedValue(new Error("database is locked"));
     const quote = {
-      id: "q", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
+      id: "q", workspace: "/repo", checkoutKey: "", path: "src/a.ts", startLine: 3, endLine: 4, revision: "abc", checkoutLabel: "Project checkout", snippet: "a\nb", truncated: false,
     };
     const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, goal: "explain", quotes: [quote] });
 
@@ -205,6 +206,43 @@ describe("useAgentActions", () => {
     expect(mocks.startAgent).toHaveBeenCalledTimes(1);
     expect(spies.clearQuotes).toHaveBeenCalled();
     expect(spies.setError).not.toHaveBeenCalledWith(expect.stringContaining("database is locked"));
+  });
+
+  // CP-F03: the send itself re-checks every quote against the target it goes to.
+  it("sends nothing while a quote from another checkout waits for its confirmation, or comes from another project", async () => {
+    const base = {
+      id: "q", workspace: "/repo", checkoutKey: "", path: "src/a.ts", startLine: 3, endLine: 3, revision: "abc", checkoutLabel: "Project checkout", snippet: "a", truncated: false,
+    };
+    const worktree = { workspace: "/repo", checkoutKey: "/repo/.wt/x", label: "feat/x", id: "/repo\n/repo/.wt/x" };
+    for (const [quote, quoteTarget] of [
+      [base, worktree],
+      [{ ...base, confirmedFor: "/repo\n/repo/.wt/other" }, worktree],
+      [{ ...base, workspace: "/other" }, { workspace: "/repo", checkoutKey: "", label: "Project checkout", id: "/repo\n" }],
+    ] as const) {
+      mocks.continueAgent.mockReset();
+      const { result, spies } = renderActions({ goal: "explain", quotes: [quote], quoteTarget });
+      await act(async () => {
+        await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      });
+      expect(mocks.continueAgent).not.toHaveBeenCalled();
+      expect(mocks.startAgent).not.toHaveBeenCalled();
+      expect(spies.setError).toHaveBeenCalledWith("confirm or remove");
+      expect(spies.clearQuotes).not.toHaveBeenCalled();
+    }
+  });
+
+  it("sends a quote confirmed for this target, saying it came from another checkout", async () => {
+    mocks.continueAgent.mockResolvedValue(baseSession);
+    const worktree = { workspace: "/repo", checkoutKey: "/repo/.wt/x", label: "feat/x", id: "/repo\n/repo/.wt/x" };
+    const quote = {
+      id: "q", workspace: "/repo", checkoutKey: "", path: "src/a.ts", startLine: 3, endLine: 3, revision: "abc", checkoutLabel: "Project checkout", snippet: "a", truncated: false, confirmedFor: worktree.id,
+    };
+    const { result, spies } = renderActions({ goal: "explain", quotes: [quote], quoteTarget: worktree });
+    await act(async () => {
+      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+    });
+    expect(mocks.continueAgent.mock.calls[0][1]).toContain("src/a.ts:3 (Project checkout @ abc; other checkout, confirmed)");
+    expect(spies.clearQuotes).toHaveBeenCalled();
   });
 
   it("approves a gate and resumes only when no human gate remains", async () => {

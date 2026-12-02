@@ -174,8 +174,16 @@ function ActiveEditor({ editor, workspace, ide, debug, labels }: { editor: Edito
       onSearchIn={ide.searchIn}
       onReveal={endpoint.reveal}
       debug={codeDebug(debug, ref.key)}
+      onAskAgent={ide.askAgent ? () => { ide.askAgent?.(); } : undefined}
+      askAgentChord={askChord()}
     />
   );
+}
+
+/** ⌘L's chord as the keymap shows it, for the file editor head's Ask Agent button. */
+function askChord(): string | undefined {
+  const chord = keysFor("agent.ask")[0];
+  return chord ? chordLabel(chord) : undefined;
 }
 
 // The empty editor's keys, as in VS Code and Devin; Ask Agent first, it is what the IDE adds.

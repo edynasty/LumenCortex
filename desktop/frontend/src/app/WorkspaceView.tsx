@@ -139,7 +139,7 @@ export function WorkspaceView(props: Props) {
 
   // The window shell's actions, set while AppShell is mounted; the keymap and the rail drive the shell through it.
   const shell = useRef<ShellActions | null>(null);
-  const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError });
+  const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError, onAskAgent: props.onAskAgent });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
   const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });

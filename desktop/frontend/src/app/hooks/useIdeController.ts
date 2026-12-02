@@ -38,9 +38,15 @@ export function recentFiles(ide: IdeState): string[] {
   return [...seen];
 }
 
-type Input = { workspace: string; workbenchState: WorkbenchState; onError: (message: string) => void };
+type Input = {
+  workspace: string;
+  workbenchState: WorkbenchState;
+  onError: (message: string) => void;
+  /** ⌘L: quotes the editor selection into the Agent panel (the editor head's Ask Agent button runs it too). */
+  onAskAgent?: () => boolean;
+};
 
-export function useIdeController({ workspace, workbenchState, onError }: Input) {
+export function useIdeController({ workspace, workbenchState, onError, onAskAgent }: Input) {
   const ide = workbenchState.ide;
   const inFront = workbenchState.mode === "ide";
   const [layout, setLayout] = useLayoutPreference("ide");
@@ -123,6 +129,7 @@ export function useIdeController({ workspace, workbenchState, onError }: Input) 
     openChange,
     searchIn,
     toggleStage,
+    askAgent: onAskAgent,
     /** Go to File opens over either workspace; picking a file brings the IDE forward. */
     openQuickOpen: () => setQuickOpen(true),
     quickOpen: {

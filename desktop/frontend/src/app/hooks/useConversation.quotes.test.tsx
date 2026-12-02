@@ -1,0 +1,159 @@
+/*
+ * CP-F03: ⌘L quotes belong to one composer target (a thread, or a new conversation's draft) in one
+ * project, never to whichever conversation the composer happens to show next.
+ */
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
+import type { Session } from "../../types";
+import { useComposerDrafts } from "./useComposerDraft";
+import { useConversation } from "./useConversation";
+import { useComposerQuotes, type EditorSelectionQuote } from "./useEditorSelectionQuotes";
+
+const sent = vi.hoisted(() => ({ options: [] as Array<Record<string, unknown>> }));
+
+vi.mock("./useAgentActions", () => ({
+  useAgentActions: (options: Record<string, unknown>) => {
+    sent.options.push(options);
+    return { submitTask: vi.fn(), startAgent: vi.fn(), cancelAgent: vi.fn(), approveGate: vi.fn(), retryCurrent: vi.fn(), sendReviewInstruction: vi.fn() };
+  },
+}));
+vi.mock("./useSessionRuntimeState", () => ({
+  useSessionRuntimeState: () => ({ reset: vi.fn(), refreshCurrent: vi.fn(), replaceWorkflowSummary: vi.fn(), messages: [], checkpoints: [], subagents: [] }),
+}));
+vi.mock("./useComposerAgents", () => ({
+  useComposerAgents: () => ({ agent: { composerAgent: { locked: false } }, modelRef: "", selectModel: vi.fn(), resetModelChoice: vi.fn(), agentModelRef: () => "" }),
+}));
+vi.mock("./useComposerModelControls", () => ({
+  useComposerModelControls: () => ({ effectiveEffort: undefined }),
+}));
+vi.mock("./useContextAttachments", () => ({
+  useContextAttachments: () => ({ paths: [], clear: vi.fn() }),
+}));
+
+const labels = copy.en;
+const PROJECT = "/work/demo";
+const WORKTREE = "/work/demo/.lcx/worktrees/feat-x";
+
+function session(id: string, worktree?: string): Session {
+  const runtime = worktree ? { kind: "worktree", path: worktree, branch: "feat/x" } : { kind: "local" };
+  return { id, createdAt: "", updatedAt: "", status: "completed", goal: id, metadata: { runtime } } as Session;
+}
+const sessions = [session("a"), session("b"), session("w", WORKTREE)];
+
+function quote(line: number, overrides: Partial<EditorSelectionQuote> = {}): EditorSelectionQuote {
+  const base = { workspace: PROJECT, checkoutKey: "", checkoutLabel: "Project checkout", path: "src/a.go", revision: "r1", startLine: line, endLine: line, snippet: `line ${line}`, truncated: false };
+  const merged = { ...base, ...overrides };
+  return { ...merged, id: [merged.workspace, merged.checkoutKey, merged.path, merged.revision, line, line].join("\n") };
+}
+
+function render(initial: { sessionId: string; workspace?: string; sessionList?: Session[] }) {
+  return renderHook((props: { sessionId: string; workspace?: string; sessionList?: Session[] }) => {
+    const drafts = useComposerDrafts();
+    const quotes = useComposerQuotes();
+    return useConversation({
+      sessionId: props.sessionId,
+      newDraftKey: "panel:new",
+      workspace: props.workspace ?? PROJECT,
+      sessions: props.sessionList ?? sessions,
+      activeRunIds: new Set(),
+      config: { models: [] } as never,
+      catalog: {} as never,
+      drafts,
+      quoteStore: quotes,
+      policy: "workspace" as never,
+      rememberModel: vi.fn(),
+      maxSteps: 24,
+      labels,
+      busy: false,
+      setBusy: vi.fn(),
+      setWorkspaceState: vi.fn(),
+      setError: vi.fn(),
+      onCreated: vi.fn(),
+      onReviewSent: vi.fn(),
+    } as Parameters<typeof useConversation>[0]);
+  }, { initialProps: initial });
+}
+
+beforeEach(() => { sent.options = []; });
+
+describe("useConversation quotes (CP-F03)", () => {
+  it("keeps a thread's quotes with that thread: A -> B shows none, back to A shows them again", () => {
+    const { result, rerender } = render({ sessionId: "a" });
+    act(() => { result.current.addQuote(quote(3)); });
+    expect(result.current.quotes.map((item) => item.startLine)).toEqual([3]);
+
+    rerender({ sessionId: "b" });
+    expect(result.current.quotes).toEqual([]);
+    act(() => { result.current.addQuote(quote(9)); });
+
+    rerender({ sessionId: "a" });
+    expect(result.current.quotes.map((item) => item.startLine)).toEqual([3]);
+    rerender({ sessionId: "b" });
+    expect(result.current.quotes.map((item) => item.startLine)).toEqual([9]);
+  });
+
+  it("keeps a new conversation's quotes apart from an existing thread's", () => {
+    const { result, rerender } = render({ sessionId: "" });
+    act(() => { result.current.addQuote(quote(1)); });
+    rerender({ sessionId: "a" });
+    expect(result.current.quotes).toEqual([]);
+    rerender({ sessionId: "" });
+    expect(result.current.quotes.map((item) => item.startLine)).toEqual([1]);
+  });
+
+  it("hands the actions only the shown target's quotes, with that target", () => {
+    const { result, rerender } = render({ sessionId: "a" });
+    act(() => { result.current.addQuote(quote(3)); });
+    rerender({ sessionId: "b" });
+    const last = sent.options[sent.options.length - 1];
+    expect(last.quotes).toEqual([]);
+    expect(last.quoteTarget).toMatchObject({ workspace: PROJECT, checkoutKey: "" });
+  });
+
+  it("asks for a confirmation before a quote from another checkout goes to a worktree thread, per target", () => {
+    const { result, rerender } = render({ sessionId: "w" });
+    act(() => { result.current.addQuote(quote(5)); });
+    expect(result.current.quoteTarget).toMatchObject({ checkoutKey: WORKTREE, label: "feat/x" });
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("mismatch");
+    act(() => result.current.confirmQuote(result.current.quotes[0].id));
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("confirmed");
+    // The same quote from the worktree itself needs nothing.
+    act(() => { result.current.addQuote(quote(6, { checkoutKey: WORKTREE, checkoutLabel: "feat/x" })); });
+    expect(result.current.quoteStatus(result.current.quotes[1])).toBe("match");
+    rerender({ sessionId: "a" });
+    expect(result.current.quotes).toEqual([]);
+  });
+
+  it("drops a new conversation's confirmation when its environment changes", () => {
+    const { result } = render({ sessionId: "" });
+    act(() => { result.current.addQuote(quote(5)); });
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("match");
+    act(() => result.current.setRuntimeKind("worktree"));
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("mismatch");
+    act(() => result.current.confirmQuote(result.current.quotes[0].id));
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("confirmed");
+    act(() => result.current.setRuntimeKind("local"));
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("match");
+    act(() => result.current.setRuntimeKind("worktree"));
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("confirmed");
+  });
+
+  it("refuses a quote read in another project, and one whose checkout only shares the display name", () => {
+    const { result } = render({ sessionId: "w" });
+    act(() => { result.current.addQuote(quote(1, { workspace: "/work/other" })); });
+    act(() => { result.current.addQuote(quote(2, { checkoutKey: "/elsewhere/feat-x", checkoutLabel: "feat/x" })); });
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("foreign");
+    expect(result.current.quoteStatus(result.current.quotes[1])).toBe("mismatch");
+    act(() => result.current.confirmQuote(result.current.quotes[0].id));
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("foreign");
+  });
+
+  it("treats a thread that says worktree without a path as an unknown checkout", () => {
+    const odd = { ...session("odd"), metadata: { runtime: { kind: "worktree" } } } as Session;
+    const { result } = render({ sessionId: "odd", sessionList: [...sessions, odd] });
+    act(() => { result.current.addQuote(quote(1)); });
+    expect(result.current.quoteTarget.checkoutKey).toBeNull();
+    expect(result.current.quoteStatus(result.current.quotes[0])).toBe("mismatch");
+  });
+});

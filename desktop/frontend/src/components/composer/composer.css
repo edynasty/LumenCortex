@@ -34,6 +34,37 @@
 .context-chip button { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border: none; border-radius: var(--r-xs); background: transparent; color: var(--fg-3); }
 .context-chip button:hover { background: var(--state-hover); color: var(--fg); }
 
+/* ⌘L excerpts (DT-D12, CP-F03): a chip opens its read-only preview; another checkout's waits for a confirmation. */
+.composer-quote-area { display: flex; flex-direction: column; min-width: 0; }
+.context-chip.is-quote { padding-left: 2px; background: var(--surface-card); box-shadow: inset 0 0 0 1px var(--line); }
+.context-chip.is-quote .quote-chip-open {
+  display: inline-flex; align-items: center; gap: 5px; width: auto; min-width: 0; max-width: 260px; padding: 0 4px; color: inherit; font: inherit;
+}
+.context-chip.is-quote .quote-chip-open > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.context-chip.is-quote .quote-chip-open[aria-expanded="true"] { background: var(--state-selected); color: var(--fg); }
+.context-chip.is-mismatch, .context-chip.is-foreign { box-shadow: inset 0 0 0 1px var(--warn); color: var(--fg); }
+.context-chip.is-mismatch > button > svg, .context-chip.is-foreign > button > svg { color: var(--warn); }
+.composer-quote-pending { margin: 4px 12px 0; color: var(--fg-3); font-size: var(--text-2xs); }
+.composer-quote-preview {
+  display: flex; flex-direction: column; gap: 6px; margin: 6px 12px 0; padding: 8px 10px; border-radius: var(--r-sm);
+  background: var(--surface-sunken); font-size: var(--text-2xs); color: var(--fg-2);
+}
+.composer-quote-preview header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.quote-preview-path { color: var(--fg); font-family: var(--font-mono); }
+.quote-preview-source { color: var(--fg-3); }
+.quote-preview-warning { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: var(--r-xs); background: var(--warn-soft); color: var(--fg); }
+.quote-preview-warning p { margin: 0; }
+.quote-preview-hint { margin: 0; color: var(--fg-3); }
+.quote-preview-code {
+  max-height: 180px; margin: 0; padding: 6px 8px; overflow: auto; border-radius: var(--r-xs);
+  background: var(--surface-code); color: var(--fg); font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1.5; white-space: pre;
+}
+.composer-quote-preview footer { display: flex; justify-content: flex-end; }
+.composer-quote-preview button, .quote-preview-confirm {
+  align-self: flex-start; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--surface-control); color: var(--fg); font-size: var(--text-2xs);
+}
+.composer-quote-preview button:hover { background: var(--state-hover); }
+
 .composer textarea {
   display: block; width: 100%; min-height: 46px; max-height: 220px; padding: 12px 16px 4px; border: none; resize: none;
   background: transparent; color: var(--fg); font-size: var(--text-md); line-height: 1.5; overflow-y: auto;

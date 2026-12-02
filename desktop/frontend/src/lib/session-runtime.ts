@@ -32,3 +32,13 @@ export function sessionRuntime(session: Session, workspace: string): SessionRunt
     path: workspace,
   };
 }
+
+/**
+ * A thread whose metadata says it runs in a worktree but names no path: sessionRuntime reads it as local,
+ * yet nothing proves it runs in the project checkout. Callers that decide by checkout identity (CP-F03)
+ * treat it as unknown.
+ */
+export function declaresWorktreeWithoutPath(session: Session): boolean {
+  const runtime = object(object(session.metadata)?.runtime);
+  return runtime?.kind === "worktree" && typeof runtime.path !== "string";
+}

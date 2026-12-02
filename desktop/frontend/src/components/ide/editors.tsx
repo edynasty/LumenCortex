@@ -58,9 +58,13 @@ type FileProps = {
   onReveal: (path: string) => Promise<void>;
   /** Breakpoints and the paused line in this file, and the gutter's click (module-4-debug DESIGN §3.9). */
   debug?: CodeDebug;
+  /** ⌘L from the head: quotes the selection into the Agent panel, or only focuses it without one. */
+  onAskAgent?: () => void;
+  /** The chord ⌘L is bound to, for the button's label. */
+  askAgentChord?: string;
 };
 
-export function FileEditor({ workspace, endpoint, path, editorId, line, revision, change, labels, onOpenChange, onSearchIn, onReveal, debug }: FileProps) {
+export function FileEditor({ workspace, endpoint, path, editorId, line, revision, change, labels, onOpenChange, onSearchIn, onReveal, debug, onAskAgent, askAgentChord }: FileProps) {
   const { state, reload } = useWorkspaceFile({ workspace, endpoint, path, revision });
   const text = state.status === "ready" && !state.file.binary ? state.file : null;
   const note = fileNote(state, labels);
@@ -69,6 +73,21 @@ export function FileEditor({ workspace, endpoint, path, editorId, line, revision
       <div className="ide-editor-head">
         <Breadcrumbs path={path} />
         <span className="ide-editor-actions">
+          {onAskAgent && text ? (
+            <button
+              type="button"
+              className="ide-ask-agent"
+              title={labels.askAgentQuote}
+              aria-label={askAgentChord ? `${labels.askAgentQuote} (${askAgentChord})` : labels.askAgentQuote}
+              // The selection lives in the editor; keep its focus so the quote reads the focused group.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onAskAgent}
+            >
+              <Icon name="quote" size={13} />
+              <span>{labels.askAgent}</span>
+              {askAgentChord ? <kbd className="kbd">{askAgentChord}</kbd> : null}
+            </button>
+          ) : null}
           {change ? (
             <IconButton size="sm" label={labels.ideOpenChanges} icon={<Icon name="diff" size={13} />} onClick={() => onOpenChange(change)} />
           ) : null}
