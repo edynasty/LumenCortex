@@ -29,7 +29,7 @@
 | EXP-003 | H-EF-1, H-META-1, H-META-2, H-CLASS, H-NORM | L2 | tb2 (260 DBs), omp sessions | 0 in the replay; blinded labeller (DeepSeek Flash, 161 pairs) | **Done**: H-EF-1 rejected, signature supported ([report](experiments/EXP-003-repeated-failure-monitor.md)) | — |
 | EXP-006 | Storage, θ on a dev split, intent supersession, large-history abstention, command units, time base | L2 | tb2, omp, new synth seed | 0 | Next | 1 |
 | EXP-005 | H-BR-1 | L1/L2 | Task State + claims fixtures; tb2 notes that cite failed checks | 0 | Next | 2 |
-| EXP-008 | H-GW-1 offline precondition: rate, precision and token cost of an error-triggered push, de-duplicated by signature | L2 | tb2, omp replay (EXP-001 evidence lane + EXP-003 signature) | 0 | Planned | 3 |
+| EXP-008 | H-GW-1 offline precondition: rate, precision and token cost of an error-triggered push, de-duplicated by class | L2 | tb2, omp replay (EXP-001 evidence lane + EXP-003 signature) | 0 | Planned | 3 |
 | EXP-009 | H-META-SR (RQ13) | L2 | tb2 trials with verifier reward | 0 in the run; labeller sample for the claim rule | To pre-register | 4 |
 | EXP-002 | H-GW-1, RQ2, RQ3 | L3 | Purpose-built continuation tasks (§4), not TB2 | Yes | **Needs Owner approval** (decision D-05) | 5 |
 | EXP-004 | H-PROC-1, H-SOAR-1, H-CLS-1 | L2 then L3 | Archive mining of repeated task families; then model runs | Later | Planned | 6 |
@@ -56,7 +56,7 @@ Support sets as locator lists on notes and claims; a failed check or contradicti
 | External | [03](03-reference-research.md) | Done for this round | Verify `[UNVERIFIED]` items when cited by a decision |
 | Architecture | [04](04-target-architecture.md) | HYPOTHESIS | Update after each experiment |
 | Memory | [05](05-memory-architecture.md) | Evidence lane PROTOTYPED / supported offline | EXP-006 |
-| Attention | 06 (to write) | Design in 04 §4.1 | Offline replay of error-triggered push with signature de-duplication (EXP-008) |
+| Attention | 06 (to write) | Design in 04 §4.1 | Offline replay of error-triggered push with class de-duplication (EXP-008) |
 | Reasoning | 07 (to write) | — | Fact / observation / hypothesis / decision taxonomy over existing claims |
 | Learning | 08 (to write) | Audit only | EXP-004 design; answer RQ7/RQ8 |
 | Belief revision | 09 (to write) | — | With EXP-005 |

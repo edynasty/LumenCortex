@@ -57,15 +57,8 @@ type q6 struct {
 	Seed  uint64 `json:"seed"`
 }
 
-// splitOf puts a task in dev or test (§4): FNV-1a of "exp006:" + task key, even -> dev.
-func splitOf(task string) string {
-	h := fnv.New32a()
-	h.Write([]byte("exp006:" + task))
-	if h.Sum32()%2 == 0 {
-		return "dev"
-	}
-	return "test"
-}
+// splitOf puts a task in dev or test (§4, as revised in §8): corpus.Split with salt "exp006:".
+func splitOf(task string) string { return corpus.Split("exp006:", task) }
 
 func parseSeeds(s string) ([]uint64, error) {
 	var out []uint64

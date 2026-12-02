@@ -1,0 +1,78 @@
+[
+  {
+    "world": "omp",
+    "sessions": 285,
+    "messages": 179105,
+    "units": 218238,
+    "rawBytes": 400441128,
+    "unitTextBytes": 400223175,
+    "tokenOccurrences": 69385628,
+    "distinctTokens": 934456,
+    "distinctHashes": 934456,
+    "heapUnitsBytes": 90390840,
+    "heapIndexBytes": 417341072,
+    "memBuildMs": 30305.342,
+    "perMessageSec": {
+      "n": 282,
+      "p50": 11.207075555555557,
+      "p95": 127.8664649122807,
+      "max": 865.473038095238
+    },
+    "full": true,
+    "bulkUnits": 215314,
+    "bulkMs": 52237.088,
+    "purgeIndexMs": 13797.158,
+    "bytesBulk": 674111488,
+    "bytesWithIndex": 1201455104,
+    "bytesFinal": 1219493888,
+    "bytesPerUnitTextByte": 3.0470346650965427,
+    "incrementalMs": {
+      "n": 2000,
+      "p50": 4.594,
+      "p95": 62.671,
+      "max": 255.135
+    },
+    "incrementalUnits": 2924,
+    "parityQueries": 2250,
+    "parityDiffer": 0,
+    "maxRelScoreDiff": 0,
+    "tableWarmMs": {
+      "n": 2250,
+      "p50": 166.048,
+      "p95": 813.764,
+      "max": 1432.021
+    },
+    "memWarmMs": {
+      "n": 2250,
+      "p50": 52.195,
+      "p95": 220.502,
+      "max": 524.739
+    },
+    "tableFirstAfterOpenMs": {
+      "n": 20,
+      "p50": 215.892,
+      "p95": 774.339,
+      "max": 887.933
+    },
+    "purgedSessions": 20,
+    "purgedUnits": 23110,
+    "purgeMs": {
+      "n": 20,
+      "p50": 598.163,
+      "p95": 5359.202,
+      "max": 18152.282
+    },
+    "residueUnits": 0,
+    "residuePostings": 0,
+    "rebuildMs": 45072.378,
+    "digestEqual": true,
+    "privacySampled": 2000,
+    "privacyExcluded": 4,
+    "privacyFound": 0,
+    "privacyFiles": [
+      "ev.db",
+      "ev.db-shm",
+      "ev.db-wal"
+    ]
+  }
+]

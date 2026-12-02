@@ -106,7 +106,7 @@ EXP-003 (offline, pre-registered, dev/test split, 0 model calls in the replay, b
 ## 9. Conclusions
 
 1. **Keep grounding, drop the repeat notice.** Core's rule that model text cannot settle anything is the part of metacognition that is both evidence-backed and implemented. The identical-repeat ladder is not built.
-2. **The signature is a primitive, not a feature.** It de-duplicates error-triggered pushes ([06](06-attention-architecture.md), to be written), counts recurring failures as negative evidence for learning ([08](08-learning-architecture.md), EXP-004) and gives belief revision a stable failure identity (EXP-005).
+2. **The signature is a primitive, not a feature.** It counts recurring failures as negative evidence for learning ([08](08-learning-architecture.md), EXP-004) and gives belief revision a stable failure identity (EXP-005). It was also to de-duplicate error-triggered pushes; [06](06-attention-architecture.md) §5.4 gate 3 uses the class instead (EXP-008 dev run 1).
 3. **The next metacognition question is false completion, not perseveration.** It is observable end to end on existing data (final claim, external evidence, verifier reward) and decides whether a completion-claim check (D3) is worth a push. EXP-009 tests it offline before any design is proposed.
 4. **No new authority.** Any monitor output is Soft Guidance; stopping or blocking stays with host or user policy ([04](04-target-architecture.md) §4.3).
 

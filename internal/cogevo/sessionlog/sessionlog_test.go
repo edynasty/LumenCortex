@@ -139,6 +139,51 @@ func TestSearchRanksTheRareEvidenceFirstAndIsDeterministic(t *testing.T) {
 	}
 }
 
+// A history grown by Add must rank exactly as one Build over the same units (EXP-008 §3), and Add
+// must not write into the slice Build was given.
+func TestAddRanksAsOneBuild(t *testing.T) {
+	units := []Unit{
+		{SessionID: "a", FirstSeq: 0, LastSeq: 0, Text: "build passes, all tests ok"},
+		{SessionID: "a", FirstSeq: 1, LastSeq: 1, Text: "pip install failed: No matching distribution found for mujoco==9.9"},
+		{SessionID: "b", FirstSeq: 0, LastSeq: 0, Text: "pip install numpy ok"},
+		{SessionID: "c", FirstSeq: 0, LastSeq: 0, Text: "ModuleNotFoundError: No module named 'numpy'"},
+		{SessionID: "c", FirstSeq: 1, LastSeq: 1, Text: "pip install numpy; python -c 'import numpy' ok"},
+		{SessionID: "d", FirstSeq: 0, LastSeq: 0, Text: "连接被拒绝 connection refused on port 18080"},
+	}
+	whole := Build(slices.Clone(units), TokensCode, DefaultBM25)
+	// The caller's slice has spare capacity holding other data; Add must not overwrite it.
+	spare := make([]Unit, len(units)+4)
+	copy(spare, units[:2])
+	for i := 2; i < len(spare); i++ {
+		spare[i] = Unit{SessionID: "z", Text: "sentinel"}
+	}
+	grown := Build(spare[:2], TokensCode, DefaultBM25)
+	grown.Add(nil)
+	grown.Add(units[2:4])
+	grown.Add(units[4:])
+	for i := 2; i < len(spare); i++ {
+		if spare[i].Text != "sentinel" {
+			t.Fatalf("Add wrote into the caller's backing array at %d: %+v", i, spare[i])
+		}
+	}
+	if whole.Tokens != grown.Tokens || len(whole.Units) != len(grown.Units) {
+		t.Fatalf("sizes: whole %d tokens %d units, grown %d tokens %d units", whole.Tokens, len(whole.Units), grown.Tokens, len(grown.Units))
+	}
+	for _, q := range []string{"numpy", "no module named numpy", "pip install failed mujoco", "connection refused 18080", "连接", "absent"} {
+		if a, b := whole.Search(q, 0), grown.Search(q, 0); !reflect.DeepEqual(a, b) {
+			t.Errorf("%q: Build %+v, Add %+v", q, a, b)
+		}
+	}
+	empty := Build(nil, TokensCode, DefaultBM25)
+	if hits := empty.Search("numpy", 0); hits != nil {
+		t.Fatalf("empty index hits %+v", hits)
+	}
+	empty.Add(units)
+	if a, b := whole.Search("numpy", 0), empty.Search("numpy", 0); !reflect.DeepEqual(a, b) {
+		t.Errorf("Add to an empty index: %+v vs %+v", b, a)
+	}
+}
+
 func TestRRFFusesRanks(t *testing.T) {
 	got := RRF(RRFK, []string{"a", "b", "c"}, []string{"c", "a"})
 	ids := make([]string, len(got))

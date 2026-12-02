@@ -13,6 +13,8 @@
 
 Outside `internal/cogevo/` and `docs/cognitive-evolution/`, this branch changes only the ID-09 fix (`internal/agent/loop.go`, `internal/agent/callback.go`) and adds its regression test (`runtime/hook_feedback_probe_test.go`). Everything else rebases on any Core 2.0 commit without conflict; ID-09 is not merged from here (§3).
 
+**Merge check (2026-12-02).** `git merge-tree --write-tree feat/core-host-contract-v1 d07e6c9` (HP-P1C `36ed3da` with this branch through the ID-09 commit): no conflict, tree `64713a9`. On that tree: `go build ./...`, `go vet ./internal/agent ./runtime`, `go test ./internal/agent` and `go test -run TestHookFeedback ./runtime` pass. A trial merge only; nothing was merged or pushed.
+
 ## 2. What the Stable Host Contract v1 says about cognition
 
 `hostapi/methods.go` lists `cognitive.v1` as **unsupported ("not in Host API v1")**; `hostapi/events_v11.go` classifies `cognition.finalized`, `cognition.maintained` and `cognition.inheritance.failed` as optional events. ADR-0026 states that it does not change ADR-0023 or the Cognitive Core goals, and that unimplemented capabilities are reported, not faked.

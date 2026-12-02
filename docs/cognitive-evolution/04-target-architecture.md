@@ -53,7 +53,7 @@ flowchart LR
 | Working state | What the model holds now | Task State block, window | None; measure its marginal value (H-WM-1, EXP-007) | Implemented |
 | Derived knowledge | Cited statements: decisions, facts, hypotheses | Notes, resolution, maintainer candidates, claims | Support sets over locators; contradiction marking ([09](09-belief-revision.md), to be written) | PROPOSED |
 | Procedures | Reusable checked ways of doing recurring work | Experience pipeline | Abstracted procedures with framework-observed conditions ([08](08-learning-architecture.md), to be written) | RESEARCHING |
-| Monitor | Notice perseveration, stall, contradiction | — | Identical-repeat notice: **REJECTED** (EXP-003). Failure signature: PROTOTYPED as an identity for counting, dedup and evidence locators (§4.2). Strategy-level persistence, stall: HYPOTHESIS, no detector | Mixed |
+| Monitor | Notice perseveration, stall, contradiction | — | Identical-repeat notice: **REJECTED** (EXP-003). Failure signature: PROTOTYPED as an identity for counting and evidence locators (§4.2); pushes are de-duplicated by class, not signature ([06](06-attention-architecture.md) §5.4). Strategy-level persistence, stall: HYPOTHESIS, no detector | Mixed |
 | Attention controller | Bring the right record at the right time, within budget | `recall`, Start index row, `contextAttention` ladder | Event triggers, abstention, per-turn budget, cache-stable placement (§4.1) | HYPOTHESIS |
 | Belief state | Which statements hold, on what support | Applicability, `ClaimsConflict`, fences, freshness | Propagation of failed checks to dependent statements | PROPOSED |
 | Verification | External grounding | Required checks, claims, delivery | None | Implemented |
@@ -80,7 +80,7 @@ flowchart LR
 | Event $e$ | Query $q(e)$ | Rationale |
 |---|---|---|
 | Tool result classified as error | Normalized first error line + tool name + paths in the call | Cue compatibility: errors recur in their own words (EXP-001 ERR) |
-| Repeated failure signature (§4.2) | The signature | **Dropped as a trigger** (EXP-003: ≤ 0.08 firings per 100 calls). The signature is used instead to de-duplicate error-triggered pushes: the same $\sigma$ is not pushed twice inside $W$ |
+| Repeated failure signature (§4.2) | The signature | **Dropped as a trigger** (EXP-003: ≤ 0.08 firings per 100 calls). The signature was to de-duplicate error-triggered pushes; withdrawn after EXP-008 dev run 1: agents retry with new arguments, so $\sigma$ rarely repeats, and pushes are de-duplicated by class ([06](06-attention-architecture.md) §5.4 gate 3) |
 | Failed required check | Check ID + failing output line | External grounding |
 | User correction (user turn after an agent claim of completion) | User text | User corrections are the highest-trust feedback |
 | Run start in a workspace with prior threads | Goal | Today's Start index row covers part of this |
@@ -122,7 +122,7 @@ where $\mathrm{norm}$ removes volatile parts (temporary paths, timestamps, PIDs,
 - **Widening does not help.** Same tool + same error class with any arguments fires 2 times per 100 tb2 calls, and the next same-tool call succeeds in about 65% of cases with nothing mutating in between (tb2 0.647, omp 0.649; tb2 corrected for MON-F1, EXP-003 T5): agents already correct the call. A notice on "same error again" would mostly be wrong.
 - **A tool's own rejection can cure its precondition** (T3: OMP's edit rejection displays the lines it complained about). Any future monitor needs per-tool knowledge of self-curing failures.
 
-**Decision.** The ladder is not built. The signature stays as a primitive: (1) de-duplicating error-triggered pushes (§4.1), (2) counting and locating repeated failures as negative evidence for learning ([08](08-learning-architecture.md), EXP-004) and belief revision (EXP-005). Persisting with a failing *strategy* through varied calls is the open form of the question; it needs an observable definition (e.g. the same failing check or test across different actions) and its own labelled data before any detector is designed.
+**Decision.** The ladder is not built. The signature stays as a primitive for counting and locating repeated failures as negative evidence for learning ([08](08-learning-architecture.md), EXP-004) and belief revision (EXP-005). Persisting with a failing *strategy* through varied calls is the open form of the question; it needs an observable definition (e.g. the same failing check or test across different actions) and its own labelled data before any detector is designed.
 
 ### 4.3 Executable memory: three authority tiers (PROPOSED)
 
@@ -185,7 +185,7 @@ The memory lane has evidence (EXP-001, offline, mechanism level). The repeated-f
 ## 10. Open questions
 
 1. Does the model use pushed items, or learn to ignore them? (EXP-002 must log use: citation of the locator, change of next action.)
-2. Is the push rate on a real workspace low enough? For the repeat trigger, yes and too low to matter (EXP-003). For the error trigger it is the failure rate: 14% of tb2 test calls and 3.5% of omp calls fail, so error pushes need abstention and signature de-duplication.
+2. Is the push rate on a real workspace low enough? For the repeat trigger, yes and too low to matter (EXP-003). For the error trigger it is the failure rate: 14% of tb2 test calls and 3.5% of omp calls fail, so error pushes need gating (identity, resolution) and class de-duplication ([06](06-attention-architecture.md) §5.4); EXP-008 dev: tb2 `design` pushes after 32% of failed calls, 3.4 per 100 calls.
 3. Which error classification is good enough for $\mathrm{class}(r)$ without a model call? The normalized first error line separates failures well (precision 0.957 vs 0.733 for exit status, EXP-003); it is weak for Python (`Traceback` names no exception) and when a tool's rejection sentence has no error keyword (T3).
 4. How does the monitor treat subagents? A forked subagent repeats its parent's calls with the same ids, which must be dropped (EXP-003 R3); otherwise per child session.
 5. When a pushed item is later contradicted, should the runtime append a retraction notice?

@@ -59,6 +59,8 @@ Verification levels: **PDF** = full text downloaded and the cited passages read;
 | S37 | McCloskey, M., & Cohen, N. J. (1989). Catastrophic interference in connectionist networks: The sequential learning problem. *Psychology of Learning and Motivation*, 24, 109–165. | 10.1016/S0079-7421(08)60536-8 | publisher copyright | META |
 | S38 | Kirkpatrick, J., Pascanu, R., Rabinowitz, N., Veness, J., Desjardins, G., Rusu, A. A., … Hadsell, R. (2017). Overcoming catastrophic forgetting in neural networks. *PNAS*, 114(13), 3521–3526. | 10.1073/pnas.1611835114 | open (PMC5380101) | ABS (PubMed 28292907) |
 | S39 | Sumers, T. R., Yao, S., Narasimhan, K., & Griffiths, T. L. (2024). Cognitive Architectures for Language Agents. *Transactions on Machine Learning Research* (02/2024). arXiv:2309.02427v3. | arXiv:2309.02427 | CC BY 4.0 | PDF (§4 read) |
+| S40 | McDaniel, M. A., & Einstein, G. O. (2000). Strategic and automatic processes in prospective memory retrieval: a multiprocess framework. *Applied Cognitive Psychology*, 14(7), S127–S144. | 10.1002/acp.775 | publisher copyright | META (added 2026-12-02 by the main agent for 06; Wiley and APA PsycNet records; content per the title and standard secondary knowledge: retrieval of an intention is either strategic monitoring or spontaneous cue-driven retrieval) |
+| S41 | Cvach, M. (2012). Monitor alarm fatigue: an integrative review. *Biomedical Instrumentation & Technology*, 46(4), 268–277. | 10.2345/0899-8205-46.4.268 | free access | ABS (PubMed 22839984; added 2026-12-02 for 06: alarm desensitization is related to a high false-alarm rate and poor positive predictive value) |
 
 ### 1.2 LLM evidence sources
 

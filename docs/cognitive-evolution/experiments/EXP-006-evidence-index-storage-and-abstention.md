@@ -92,4 +92,6 @@ Not run.
 
 ## 8. Revisions
 
-None.
+| ID | When | Change | Why | Effect |
+|---|---|---|---|---|
+| R1 | Before any Part R run (2026-12-02) | The query split is the low bit of SHA-256(`"exp006:"` + task key) (`corpus.Split`), not of FNV-1a. **§4's split rule is superseded** | Found in EXP-008 (§9 P5): FNV-1a's low bit is the parity of the input's odd bytes, so a salt only flips assignments. `'6'` is even like `'8'`, so `exp006:` gave EXP-003's split with dev and test swapped, the same split EXP-008 had. Regression `corpus.TestSplitSaltsAreIndependentAndBalanced` | No Part R output existed. Two Part S runs (tb2, 2026-12-01 23:33Z, committed in `9fe84bc`; omp, 2026-12-02 00:53Z) used the old split to draw their parity queries; storage, incremental write, purge and privacy do not depend on the split. Their outputs are kept as [`storage-tb2-r0/`](EXP-006/results/storage-tb2-r0/) and [`storage-omp-r0/`](EXP-006/results/storage-omp-r0/); Part S is re-run with this split and those runs are the result |

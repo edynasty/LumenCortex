@@ -22,7 +22,7 @@ type posting struct {
 	tf   int32
 }
 
-// Index is an in-memory inverted index over units. It is immutable after Build.
+// Index is an in-memory inverted index over units. Units are only ever appended (Build, Add).
 type Index struct {
 	Units     []Unit
 	tokenizer Tokenizer
@@ -34,29 +34,42 @@ type Index struct {
 	Tokens int64
 }
 
-// Build indexes units with tokenizer t.
+// Build indexes units with tokenizer t. The index keeps units without copying; a later Add copies
+// them once rather than writing into the caller's backing array.
 func Build(units []Unit, t Tokenizer, p BM25) *Index {
-	ix := &Index{Units: units, tokenizer: t, params: p, postings: map[string][]posting{}, lens: make([]int32, len(units))}
+	ix := &Index{Units: units[:len(units):len(units)], tokenizer: t, params: p, postings: map[string][]posting{}, lens: make([]int32, 0, len(units))}
+	ix.index(0)
+	return ix
+}
+
+// Add appends units (EXP-008: a history that grows as sessions end). Postings, lengths and totals end
+// up as one Build over all the units in the same order would leave them, and idf and the average
+// length are read at query time, so rankings after Add equal those of that Build.
+func (ix *Index) Add(units []Unit) {
+	from := len(ix.Units)
+	ix.Units = append(ix.Units, units...)
+	ix.index(from)
+}
+
+// index adds the postings and lengths of Units[from:].
+func (ix *Index) index(from int) {
 	tf := map[string]int32{}
-	var total int64
-	for i, u := range units {
+	for i := from; i < len(ix.Units); i++ {
 		clear(tf)
 		n := int32(0)
-		Stream(u.Text, t, func(tok string) {
+		Stream(ix.Units[i].Text, ix.tokenizer, func(tok string) {
 			tf[tok]++
 			n++
 		})
-		ix.lens[i] = n
-		total += int64(n)
+		ix.lens = append(ix.lens, n)
+		ix.Tokens += int64(n)
 		for tok, c := range tf {
 			ix.postings[tok] = append(ix.postings[tok], posting{unit: int32(i), tf: c})
 		}
 	}
-	ix.Tokens = total
-	if len(units) > 0 {
-		ix.avgLen = float64(total) / float64(len(units))
+	if len(ix.Units) > 0 {
+		ix.avgLen = float64(ix.Tokens) / float64(len(ix.Units))
 	}
-	return ix
 }
 
 // idf is the non-negative BM25 idf used by Lucene: ln(1 + (N - df + 0.5) / (df + 0.5)).
