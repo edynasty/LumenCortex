@@ -7,10 +7,22 @@
 // way to have the Agent use a tool, e.g. debug_start), then the usual reply. "[hold]" before a call
 // keeps that answer back until `release()` (the runner's `release` host action; at most 120 s; `close()`
 // drops it unanswered), so the run stays alive between two calls. "$debug_id" and "$epoch" in a call's arguments are the `id` and
-// `epoch` of the newest tool result that has them. Anything else streams three chunks at once.
+// `epoch` of the newest tool result that has them. "[code]" streams a reply with fenced code blocks in
+// several languages (the packaged-app check of the Shiki highlighter, DT-03b gate 4). Anything else
+// streams three chunks at once.
 // Requests are logged, never their content.
 import http from "node:http";
 import { appendFileSync } from "node:fs";
+
+// Grammars whose compiled patterns use lookbehind, Unicode properties and the RegExp `v` flag.
+const CODE_REPLY = [
+  "Here is the change:\n\n",
+  "```tsx\nimport { useState } from \"react\";\n\nexport function Counter({ label }: { label: string }) {\n  const [count, setCount] = useState(0);\n  return <button onClick={() => setCount((n) => n + 1)}>{`${label}: ${count}`}</button>;\n}\n```\n\n",
+  "```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n\tnames := []string{\"ä\", \"日本\"}\n\tfor i, n := range names {\n\t\tfmt.Printf(\"%d %s\\n\", i, n)\n\t}\n}\n```\n\n",
+  "```css\n.card:has(> img) { color: color-mix(in oklch, var(--fg) 80%, transparent); }\n```\n\n",
+  "```python\nfrom dataclasses import dataclass\n\n@dataclass\nclass Point:\n    x: float = 0.0\n\n    def norm(self) -> float:\n        return abs(self.x)  # Ünïcode comment\n```\n\n",
+  "```bash\nset -euo pipefail\nfor f in \"$@\"; do echo \"${f%.go}\"; done\n```\n",
+];
 
 export function startFakeModel({ logFile }) {
   // Releases not yet taken by a held answer, and the held answers waiting for one. A held answer ends
@@ -74,7 +86,10 @@ export function startFakeModel({ logFile }) {
     const calls = [...text.matchAll(/(\[hold\]\s*)?\[call ([a-z_]+) (\{.*?\})\]/gs)];
     const named = calls[results.length] ?? null;
     const slow = text.includes("[slow]") && messages.at(-1)?.role !== "tool";
-    const pieces = slow ? Array.from({ length: 40 }, (_, i) => `part ${i} `) : toolTurn || named ? [] : ["probe ", "reply ", "done."];
+    const pieces = slow ? Array.from({ length: 40 }, (_, i) => `part ${i} `)
+      : toolTurn || named ? []
+      : text.includes("[code]") ? CODE_REPLY
+      : ["probe ", "reply ", "done."];
     if (named?.[1]) {
       // SSE comments keep the client's idle timer from ending the attempt; its whole-request cap
       // (timeoutSeconds, 30 s in the probe config) still applies, so a probe releases well before.
