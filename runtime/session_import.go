@@ -187,9 +187,9 @@ func (e *Engine) ListImportSessions(ctx context.Context, source string, opts Imp
 		return nil, err
 	}
 	var found []pluginapi.ImportSourceSession
-	if err := e.plugins.call(src.pluginID, func() error {
+	if err := e.plugins.callBounded(ctx, src.pluginID, "list_sessions", func(callCtx context.Context) error {
 		var err error
-		found, err = src.source.ListSessions(ctx, pluginapi.ImportListRequest{Root: opts.Root})
+		found, err = src.source.ListSessions(callCtx, pluginapi.ImportListRequest{Root: opts.Root})
 		return err
 	}); err != nil {
 		return nil, err
@@ -283,9 +283,9 @@ func (e *Engine) planImport(ctx context.Context, source, root, path string) (imp
 		return importPlan{}, err
 	}
 	var bundle *pluginapi.ImportBundle
-	if err := e.plugins.call(src.pluginID, func() error {
+	if err := e.plugins.callBounded(ctx, src.pluginID, "load_session", func(callCtx context.Context) error {
 		var err error
-		bundle, err = src.source.LoadSession(ctx, pluginapi.ImportLoadRequest{Root: root, Path: path})
+		bundle, err = src.source.LoadSession(callCtx, pluginapi.ImportLoadRequest{Root: root, Path: path})
 		return err
 	}); err != nil {
 		return importPlan{}, err

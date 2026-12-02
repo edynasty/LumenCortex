@@ -788,6 +788,16 @@ func (m *Manager) Control(ctx context.Context, c Control) (Snapshot, error) {
 	if _, err = m.request(ctx, s, command, args); err != nil {
 		return Snapshot{}, err
 	}
+	// CORE-REQ-15: Per DAP spec, adapters may omit a "continued" event after configurationDone.
+	// Advance configuring -> running once configurationDone succeeds without overwriting a newer
+	// stopped/terminated state if an event already arrived.
+	if command == "configurationDone" {
+		m.mu.Lock()
+		if s.snapshot.State == "configuring" {
+			s.snapshot.State = "running"
+		}
+		m.mu.Unlock()
+	}
 	return m.Snapshot(c.SessionID, c.DebugID)
 }
 func (m *Manager) Transfer(ctx context.Context, c Control, owner string) (Snapshot, error) {

@@ -53,6 +53,10 @@ const PluginStateFileName = "plugins.json"
 // maxPluginStateBytes bounds the plugin state file.
 const maxPluginStateBytes = 64 << 10
 
+// defaultPluginLifecycleTimeout bounds every plugin Start, Stop, ListSessions, and LoadSession call
+// so a hung plugin cannot wedge Engine.Open, Engine.Close, or session import (PLUGIN-003).
+const defaultPluginLifecycleTimeout = 10 * time.Second
+
 var (
 	pluginIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 	pluginIconPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -116,15 +120,58 @@ type pluginEntry struct {
 
 // PluginRegistry owns deterministic registration and lifecycle of in-process extensions.
 type PluginRegistry struct {
-	mu          sync.RWMutex
-	lifecycleMu sync.Mutex
-	plugins     map[string]*pluginEntry
-	started     bool
-	statePath   string
-	disabled    map[string]bool
-	stateErr    error
-	events      *eventBus
-	hooks       *hookDispatcher
+	mu               sync.RWMutex
+	lifecycleMu      sync.Mutex
+	lifecycleTimeout time.Duration
+	plugins          map[string]*pluginEntry
+	started          bool
+	statePath        string
+	disabled         map[string]bool
+	stateErr         error
+	events           *eventBus
+	hooks            *hookDispatcher
+}
+
+func (r *PluginRegistry) callTimeout() time.Duration {
+	r.mu.RLock()
+	d := r.lifecycleTimeout
+	r.mu.RUnlock()
+	if d <= 0 {
+		return defaultPluginLifecycleTimeout
+	}
+	return d
+}
+
+// runBounded executes one plugin lifecycle/import call under a bounded context deadline. If the
+// plugin blocks past the deadline (even ignoring ctx.Done), runBounded returns a timeout error
+// immediately so Engine.Open/Close/Reconcile and sibling plugins are never wedged (PLUGIN-003).
+func (r *PluginRegistry) runBounded(ctx context.Context, op string, fn func(context.Context) error) (err error, panicked bool, timedOut bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, r.callTimeout())
+	defer cancel()
+
+	type callResult struct {
+		err      error
+		panicked bool
+	}
+	done := make(chan callResult, 1)
+	go func() {
+		var p bool
+		cerr := recoverCallReport(func() error { return fn(callCtx) }, &p)
+		done <- callResult{err: cerr, panicked: p}
+	}()
+
+	select {
+	case res := <-done:
+		return res.err, res.panicked, false
+	case <-callCtx.Done():
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%s timed out after %s: %w", op, r.callTimeout(), context.DeadlineExceeded), false, true
+		}
+		return fmt.Errorf("%s cancelled: %w", op, callCtx.Err()), false, false
+	}
 }
 
 func newPluginRegistry(events *eventBus, hooks *hookDispatcher, statePath string) *PluginRegistry {
@@ -262,7 +309,9 @@ func (r *PluginRegistry) start(ctx context.Context, id string) error {
 		capabilities[capability] = true
 	}
 	host := &pluginHost{pluginID: id, capabilities: capabilities, events: r.events, hooks: r.hooks}
-	if err := recoverCall(func() error { return entry.plugin.Start(ctx, host) }); err != nil {
+	if err, _, _ := r.runBounded(ctx, "start", func(callCtx context.Context) error {
+		return entry.plugin.Start(callCtx, host)
+	}); err != nil {
 		host.close()
 		r.hooks.removePlugin(id)
 		r.fail(id, fmt.Errorf("start: %w", err))
@@ -287,7 +336,9 @@ func (r *PluginRegistry) stop(ctx context.Context, id string, next PluginState) 
 		host.close()
 	}
 	r.hooks.removePlugin(id)
-	if err := recoverCall(func() error { return entry.plugin.Stop(ctx) }); err != nil {
+	if err, _, _ := r.runBounded(ctx, "stop", func(callCtx context.Context) error {
+		return entry.plugin.Stop(callCtx)
+	}); err != nil {
 		r.fail(id, fmt.Errorf("stop: %w", err))
 		return fmt.Errorf("stop plugin %s: %w", id, err)
 	}
@@ -514,6 +565,16 @@ func (r *PluginRegistry) call(pluginID string, fn func() error) error {
 	var panicked bool
 	err := recoverCallReport(fn, &panicked)
 	if panicked {
+		r.fail(pluginID, err)
+	}
+	return err
+}
+
+// callBounded runs one context-bound plugin call (such as ListSessions/LoadSession) under the
+// registry's per-call timeout, marking the plugin failed on panic or deadline timeout (PLUGIN-003).
+func (r *PluginRegistry) callBounded(ctx context.Context, pluginID, op string, fn func(context.Context) error) error {
+	err, panicked, timedOut := r.runBounded(ctx, op, fn)
+	if panicked || timedOut {
 		r.fail(pluginID, err)
 	}
 	return err

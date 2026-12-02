@@ -626,3 +626,25 @@ func waitState(t *testing.T, m *Manager, c Control, want string) {
 	}
 	t.Fatalf("session never reached %q", want)
 }
+
+// CORE-REQ-15: After configurationDone succeeds, a DAP session must transition from "configuring"
+// to "running" even before/without an explicit "continued" event from the adapter.
+func TestConfigurationDoneTransitionsConfiguringToRunningWithoutContinuedEvent(t *testing.T) {
+	m, snap, _, _ := fakeFixture(t, dapfake.Config{StopDelayMS: 500})
+	if snap.State != "configuring" {
+		t.Fatalf("initial state = %q, want configuring", snap.State)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := control(snap)
+	c.Action = "configure"
+	after, err := m.Control(ctx, c)
+	if err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	if after.State != "running" {
+		t.Fatalf("state immediately after configurationDone = %q, want running", after.State)
+	}
+	// When the delayed stop arrives, normal stopped transition still proceeds cleanly.
+	waitState(t, m, c, "stopped")
+}

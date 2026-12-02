@@ -250,6 +250,14 @@ func TestBorrowerCannotRemoveTheOwnersWorktree(t *testing.T) {
 	if _, err := engine.ApplySessionWorktree(context.Background(), child); !errors.Is(err, ErrWorktreeBorrowed) {
 		t.Fatalf("borrower apply: err=%v, want ErrWorktreeBorrowed", err)
 	}
+	// CORE-HANDOFF-001: WorktreeHandoffPlan must agree with ApplySessionWorktree for borrowed worktrees.
+	borrowPlan, err := engine.WorktreeHandoffPlan(context.Background(), child)
+	if err != nil {
+		t.Fatalf("borrower handoff plan: %v", err)
+	}
+	if borrowPlan.CanApply || !strings.Contains(borrowPlan.BlockedReason, ErrWorktreeBorrowed.Error()) {
+		t.Fatalf("borrower handoff plan = %+v, want CanApply=false with borrowed reason", borrowPlan)
+	}
 	result, err := engine.RemoveSessionWorktree(context.Background(), child, WorktreeCleanup{})
 	if err != nil || result.Action != "unbound" || result.DirectoryRemoved || result.BranchDeleted {
 		t.Fatalf("borrower remove: result=%+v err=%v", result, err)

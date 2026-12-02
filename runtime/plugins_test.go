@@ -380,3 +380,119 @@ func (f *fakeSource) LoadSession(context.Context, pluginapi.ImportLoadRequest) (
 	}
 	return f.bundle, nil
 }
+
+// hungPlugin blocks inside Start, Stop, or ListSessions ignoring ctx.Done() until release closes.
+type hungPlugin struct {
+	id           string
+	sourceID     string
+	hangStart    bool
+	hangStop     bool
+	hangList     bool
+	release      chan struct{}
+	startedCount int
+}
+
+func (h *hungPlugin) Manifest() pluginapi.Manifest {
+	caps := []string{}
+	if h.sourceID != "" {
+		caps = append(caps, pluginapi.CapabilitySessionImport)
+	}
+	return probeManifest(h.id, caps...)
+}
+func (h *hungPlugin) Start(context.Context, pluginapi.Host) error {
+	if h.hangStart {
+		<-h.release
+	}
+	h.startedCount++
+	return nil
+}
+func (h *hungPlugin) Stop(context.Context) error {
+	if h.hangStop {
+		<-h.release
+	}
+	return nil
+}
+func (h *hungPlugin) ImportSource() pluginapi.ImportSourceInfo {
+	return pluginapi.ImportSourceInfo{ID: h.sourceID, Name: h.sourceID, Converter: 1}
+}
+func (h *hungPlugin) ListSessions(context.Context, pluginapi.ImportListRequest) ([]pluginapi.ImportSourceSession, error) {
+	if h.hangList {
+		<-h.release
+	}
+	return nil, nil
+}
+func (h *hungPlugin) LoadSession(context.Context, pluginapi.ImportLoadRequest) (*pluginapi.ImportBundle, error) {
+	return nil, nil
+}
+
+// PLUGIN-003: hung Start, Stop, or ListSessions calls must hit bounded per-call deadlines, mark
+// the offending plugin failed, and never wedge sibling plugins or Engine shutdown.
+func TestPluginLifecycleTimeoutIsolatesHungPlugin(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+
+	hungStart := &hungPlugin{id: "a-hung-start", hangStart: true, release: release}
+	hungStop := &hungPlugin{id: "b-hung-stop", hangStop: true, release: release}
+	hungImport := &hungPlugin{id: "c-hung-import", sourceID: "hung-src", hangList: true, release: release}
+	healthy := &hungPlugin{id: "d-healthy", release: release}
+
+	bus := newEventBus()
+	reg := newPluginRegistry(bus, newHookDispatcher(bus), "")
+	reg.lifecycleTimeout = 40 * time.Millisecond
+	for _, p := range []pluginapi.Plugin{hungStart, hungStop, hungImport, healthy} {
+		if err := reg.Register(p, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := context.Background()
+	started := time.Now()
+	reg.StartAll(ctx)
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("StartAll wedged on hung plugin for %s", elapsed)
+	}
+
+	cat := reg.Catalog()
+	states := map[string]PluginState{}
+	for _, info := range cat.Plugins {
+		states[info.Manifest.ID] = info.State
+	}
+	if states["a-hung-start"] != PluginFailed {
+		t.Fatalf("a-hung-start state = %q, want failed", states["a-hung-start"])
+	}
+	if states["d-healthy"] != PluginRunning || healthy.startedCount != 1 {
+		t.Fatalf("d-healthy blocked by hung sibling: state=%q count=%d", states["d-healthy"], healthy.startedCount)
+	}
+
+	// Hung import call must time out and mark the import plugin failed without wedging caller.
+	impErr := reg.callBounded(ctx, "c-hung-import", "list_sessions", func(callCtx context.Context) error {
+		_, err := hungImport.ListSessions(callCtx, pluginapi.ImportListRequest{})
+		return err
+	})
+	if !errors.Is(impErr, context.DeadlineExceeded) {
+		t.Fatalf("hung ListSessions error = %v, want DeadlineExceeded", impErr)
+	}
+	for _, info := range reg.Catalog().Plugins {
+		if info.Manifest.ID == "c-hung-import" && info.State != PluginFailed {
+			t.Fatalf("c-hung-import state after timeout = %q, want failed", info.State)
+		}
+	}
+
+	// StopAll must also bound hung Stop and return promptly with error while stopping healthy sibling.
+	stopStart := time.Now()
+	stopErr := reg.StopAll(ctx)
+	if elapsed := time.Since(stopStart); elapsed > 2*time.Second {
+		t.Fatalf("StopAll wedged on hung Stop for %s", elapsed)
+	}
+	if !errors.Is(stopErr, context.DeadlineExceeded) {
+		t.Fatalf("StopAll with hung Stop: got %v, want DeadlineExceeded", stopErr)
+	}
+	for _, info := range reg.Catalog().Plugins {
+		if info.Manifest.ID == "b-hung-stop" && info.State != PluginFailed {
+			t.Fatalf("b-hung-stop state after Stop timeout = %q, want failed", info.State)
+		}
+		if info.Manifest.ID == "d-healthy" && info.State != PluginStopped {
+			t.Fatalf("d-healthy state after StopAll = %q, want stopped", info.State)
+		}
+	}
+}

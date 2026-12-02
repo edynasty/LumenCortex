@@ -487,6 +487,7 @@ func TestEffectivePromptChildAuthority(t *testing.T) {
 	if report.Policy != "workspace" || report.Delegation != "" || report.Agent != "worker" {
 		t.Fatalf("child grant=%s/%q agent=%s", report.Policy, report.Delegation, report.Agent)
 	}
+	var hasRecall, hasReadThread bool
 	for _, tool := range report.Tools {
 		if tool.Name == "bash" && tool.Included {
 			t.Fatalf("a child report offers shell: %+v", tool)
@@ -494,6 +495,15 @@ func TestEffectivePromptChildAuthority(t *testing.T) {
 		if tool.Name == "start_task" && tool.Included {
 			t.Fatalf("a child report offers start_task: %+v", tool)
 		}
+		if tool.Name == "recall" && tool.Included {
+			hasRecall = true
+		}
+		if tool.Name == "read_thread" && tool.Included {
+			hasReadThread = true
+		}
+	}
+	if !hasRecall || !hasReadThread {
+		t.Fatalf("PROMPT-001: child EffectivePrompt must include scoped thread readers matching Engine.Start (recall=%v read_thread=%v): %+v", hasRecall, hasReadThread, report.Tools)
 	}
 }
 
