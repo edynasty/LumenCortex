@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -62,17 +63,43 @@ type FileRead struct {
 	Size int64 `json:"size,omitempty"`
 }
 
-// ReadWorkspaceFile reads one file of the project checkout. Core keeps the read inside the checkout
-// and away from LumenCortex's state; the adapter only classifies the answer.
+// ReadWorkspaceFile reads one file of the project checkout through the Host (DT-04b, MIGRATED_HOST).
+// Core keeps the read inside the checkout and away from LumenCortex's state; the adapter only
+// classifies the Host's stable code. A refusal the Host gives for the call itself (a withheld grant,
+// a draining server) stays an error: the page must not read it as a property of the file.
 func (r *Runtime) ReadWorkspaceFile(ctx context.Context, path string) (FileRead, error) {
 	r.mu.RLock()
+	h, err := r.hostLocked()
 	engine := r.engine
 	r.mu.RUnlock()
-	if engine == nil {
-		return FileRead{}, ErrNoWorkspace
+	if err != nil {
+		return FileRead{}, err
 	}
-	file, err := engine.ReadWorkspaceFile(ctx, path)
-	return fileRead(path, file, err, func(dir string) (DirListing, error) { return engine.ListDir(ctx, dir) })
+	if err := h.supported(hostapi.CapFilesRead); err != nil {
+		return FileRead{}, err
+	}
+	view, err := h.client.ReadFile(ctx, hostapi.ReadFileRequest{Scope: h.client.Workspace(), Path: path})
+	if err == nil {
+		return FileRead{File: &WorkspaceFile{Path: view.Path, Revision: view.Revision, Size: view.Size, Binary: view.Binary, Content: view.Content, BOM: view.BOM, EOL: view.EOL}}, nil
+	}
+	switch hostapi.CodeOf(err) {
+	case hostapi.CodeNotFound:
+		return FileRead{Problem: FileNotFound}, nil
+	case hostapi.CodeInvalidArgument:
+		// The request always names a path, so Core's only invalid argument here is a target that is
+		// not a regular file (a directory, a device).
+		return FileRead{Problem: FileNotRegular}, nil
+	case hostapi.CodePayloadTooLarge:
+		// The Host does not say the size; the listing of the same checkout does. This listing is a
+		// registered Embedded transition read (direct-allowlist.json, "ReadWorkspaceFile/tooLargeSize")
+		// that runs only after the Host has answered: it never stands in for the read.
+		return FileRead{Problem: FileTooLarge, Size: listedSize(path, func(dir string) (DirListing, error) { return engine.ListDir(ctx, dir) })}, nil
+	case hostapi.CodePermissionDenied:
+		if h.permittedNow(ctx, hostapi.CapFilesRead) {
+			return FileRead{Problem: FileProtected}, nil
+		}
+	}
+	return FileRead{}, err
 }
 
 // SessionReadWorkspaceFile reads one file of the session's checkout: the workspace for a local

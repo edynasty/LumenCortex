@@ -38,6 +38,7 @@ type App struct {
 }
 
 func NewApp() *App {
+	backend.HostClientVersion = appVersion
 	app := &App{backend: backend.New()}
 	app.terminals = newTerminalManager(app.emitTerminal)
 	app.activeRuns = app.countActiveRuns

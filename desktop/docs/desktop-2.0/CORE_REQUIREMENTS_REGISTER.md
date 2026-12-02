@@ -57,6 +57,20 @@
 | **Pause Points 硬编码内部事件/工具枚举（`DT-NEON-F10`）** | `frontend/src/lib/agent-pause-points.ts:59-72` 直接写死 Core 内部事件名与工具名字符串 | Core 内部事件或工具重命名将导致断点条件静默失效 | 随 HP-P1C/HP-P4 迁移核对稳定事件/暂停点枚举（长期应由 Core 能力或 schema 声明） |
 | **执行能力进程级永久缓存（`DT-NEON-F10`）** | `frontend/src/lib/execution-capability.ts:11-39` 首次探测后整个进程生命周期永不刷新 | 接入 Host 能力快照、切换工作区或 Daemon 权限变更后 UI 展示过期能力 | 在 `DT-04b` / `DT-04c` 替换为按 Host `Capability` 快照与工作区生命周期刷新，同步更新 `ADAPTER_MIGRATION.md` |
 
+### 3.1 DT-04b 消费者实测的 Host 投影缺口（`DT04-CR-01`-`07`，2026-12-02，Core `1ef291d`）
+
+按真实消费字段逐一比对 HP-P1C DTO 与页面读取后，下列缺口使对应绑定不能无损迁移。Desktop **保留现有 Embedded 直连、不部分迁移、不在 Desktop 侧补造字段**，状态在 `host-integration/direct-allowlist.json` 记为 `BLOCKED`（`07` 为已登记的过渡调用）。这些是 Core 契约修订请求，不是 HP-P1C 回归。
+
+| ID | 绑定 | 缺口（Core `1ef291d`） | 页面实际读取 | 请求 |
+|---|---|---|---|---|
+| `DT04-CR-01` | `ListSessions`、`GetSession` | `hostapi.SessionView` 无 `provider`、`model`、`metadata`、`usage`、错误消息与时间（只有 `errorKind`） | 会话列表 / 看板的模型列、线程头、运行时徽标（`session-runtime.ts` 读 worktree 路径 / 分支 / base / head）、委托（`session-ui.ts` 读 `ui.delegation`、`subagent.parentSessionId/mode`）、`sessionCause`（错误消息与时间）、用量 | 在 `SessionView` 投影这些公开字段（或独立的 typed runtime / usage / cause 视图），不暴露原始 metadata |
+| `DT04-CR-02` | `UpdateSessionUI` | `UpdateSessionUIRequest` 无 `delegation`；响应是缺字段的 `SessionView` | 委托开关；返回值替换列表行 | 增加 `delegation`（沿 Core 现有 grant 规则），响应满足 `CR-01` |
+| `DT04-CR-03` | `GetSubagentTree` | `SubagentNodeView` 无 `mode`、`runtime`、`delivery`、`review`、`usage` | 子代理树、任务层（`node.runtime`、`node.mode`） | 投影这些字段 |
+| `DT04-CR-04` | `Plugins` | `PluginView` 无 `importSource`、`error`、`lastFailureAt`；`PluginCatalogView` 无 `statePath`、`stateError` | 会话导入入口（`plugins.ts` 读 `importSource.id`）、插件设置页的错误与状态路径 | 投影这些字段 |
+| `DT04-CR-05` | `SessionReadWorkspaceFile` | `runtime.ErrWorktreeMissing` 未进入 `host/errors.go` 映射，落为 `INTERNAL` | 编辑器"工作树已删除"状态 | 映射为稳定码（例如 `PRECONDITION_FAILED` 带可区分 details） |
+| `DT04-CR-06` | `ReadWorkspaceFile`（已迁移） | `toolset.ErrProtectedPath` 与 `ErrPathEscape` 同为 `PERMISSION_DENIED`，且与"未授权能力"同码 | 编辑器以一句话说明两类；未授权由 Desktop 以新鲜握手区分 | 可选：details 区分 grant 拒绝 / 受保护 / 越界 |
+| `DT04-CR-07` | `ReadWorkspaceFile`（已迁移） | `PAYLOAD_TOO_LARGE` 不带文件大小，v1.1 无目录列举方法 | "文件过大（N MB）" | 在 details 带 `size`；之前 Desktop 在 Host 答复后以登记的 `Engine.ListDir` 读取大小 |
+
 ## 4. 正式向 Core 聊天线交接的需求摘要
 
 供 Core 聊天线统一排期、设计与授权（Desktop 不改 Core）：

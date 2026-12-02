@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider"
 	lcx "github.com/edynasty/LumenCortex/runtime"
@@ -32,6 +33,9 @@ type Runtime struct {
 	engine     *lcx.Engine
 	supervisor *lcx.RunSupervisor
 	workspace  string
+	// host serves the Stable Host Contract over engine and supervisor (DT-04b); it is opened and
+	// closed with them and never owns a runtime of its own.
+	host *hostAdapter
 	// debugDiscover is the app's "find this Mac's debuggers" setting; debugSource is what the open
 	// project's debugger was configured from (module-4-debug DESIGN §3.1).
 	debugDiscover bool
@@ -143,16 +147,26 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 		_ = next.Close()
 		return WorkspaceState{}, err
 	}
+	nextHost, err := openHostAdapter(ctx, next, nextSupervisor)
+	if err != nil {
+		nextSupervisor.Close()
+		_ = next.Close()
+		return WorkspaceState{}, err
+	}
 
 	r.mu.Lock()
 	previous := r.engine
 	previousSupervisor := r.supervisor
+	previousHost := r.host
 	r.engine = next
 	r.supervisor = nextSupervisor
+	r.host = nextHost
 	r.workspace = abs
 	r.debugSource = debugSource
 	r.mu.Unlock()
 
+	// The Host stops admitting first, so no Host call reaches a supervisor or Engine being closed.
+	previousHost.close()
 	if previousSupervisor != nil {
 		previousSupervisor.Close()
 	}
@@ -166,12 +180,15 @@ func (r *Runtime) Close() error {
 	r.mu.Lock()
 	engine := r.engine
 	supervisor := r.supervisor
+	closingHost := r.host
 	r.engine = nil
 	r.supervisor = nil
+	r.host = nil
 	r.workspace = ""
 	r.debugSource = ""
 	r.mu.Unlock()
 
+	closingHost.close()
 	if supervisor != nil {
 		supervisor.Close()
 	}
@@ -241,18 +258,23 @@ func (r *Runtime) GetSession(ctx context.Context, sessionID string) (Session, er
 	return info, err
 }
 
+// CreateSession creates a session through the Host (DT-04b, MIGRATED_HOST). A Host refusal is the
+// answer: nothing falls back to the Engine.
 func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.engine == nil {
-		return Session{}, ErrNoWorkspace
-	}
-	handle, err := r.engine.NewSession(ctx, lcx.SessionOptions{Goal: goal})
+	h, err := r.hostLocked()
 	if err != nil {
 		return Session{}, err
 	}
-	_, info, err := r.engine.Session(ctx, handle.ID)
-	return info, err
+	if err := h.supported(hostapi.CapSessionsWrite); err != nil {
+		return Session{}, err
+	}
+	view, err := h.client.CreateSession(ctx, hostapi.CreateSessionRequest{Scope: h.client.Workspace(), Goal: goal})
+	if err != nil {
+		return Session{}, err
+	}
+	return sessionFromHost(view), nil
 }
 
 func (r *Runtime) MessagePage(ctx context.Context, sessionID string, beforeSeq int64, limit int) (MessagePage, error) {

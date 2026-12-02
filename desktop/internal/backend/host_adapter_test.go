@@ -1,0 +1,176 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// DT-04b: the migrated bindings reach Core through the Host adapter, which serves the Runtime's own
+// Engine and RunSupervisor. These tests drive the real backend.Runtime (the object every Wails
+// binding delegates to) over a real Engine, SQLite store and workspace.
+
+func openHostRuntime(t *testing.T) (*Runtime, string) {
+	t.Helper()
+	root := t.TempDir()
+	r := New()
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := r.OpenWorkspace(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	return r, root
+}
+
+func hostCode(err error) hostapi.Code {
+	var e *hostapi.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+// One owner: a session the Host created is the Engine's own row, read back unchanged by the
+// not yet migrated direct read, and the Host's view carries every field a new session has.
+func TestHostCreateSessionIsTheEnginesSession(t *testing.T) {
+	r, _ := openHostRuntime(t)
+	ctx := context.Background()
+	created, err := r.CreateSession(ctx, "write the release notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stored, err := r.engine.Session(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("the Host's session is not in the Runtime's Engine: %v", err)
+	}
+	if created.ID != stored.ID || created.Goal != stored.Goal || created.Status != stored.Status ||
+		!created.CreatedAt.Equal(stored.CreatedAt) || !created.UpdatedAt.Equal(stored.UpdatedAt) ||
+		created.ModelRef != stored.ModelRef || created.Agent != stored.Agent || created.Final != nil {
+		t.Fatalf("created=%+v stored=%+v", created, stored)
+	}
+	// Core stores a new session's metadata as an empty object; the Host view omits it and the bridge
+	// sends none, which every page reads as "no metadata" (session-ui.ts, session-runtime.ts).
+	if (len(stored.Metadata) != 0 && string(stored.Metadata) != "{}") || created.Metadata != nil || len(stored.Usage) != 0 || len(stored.Error) != 0 || stored.Provider != "" || stored.Model != "" {
+		t.Fatalf("a new session holds data the Host view does not carry: %+v", stored)
+	}
+	list, err := r.ListSessions(ctx, 10, 0)
+	if err != nil || len(list) != 1 || list[0].ID != created.ID {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	if _, err := r.CreateSession(ctx, "  "); hostCode(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("an empty goal: err=%v, want INVALID_ARGUMENT", err)
+	}
+}
+
+// Zero fallback: with the grants withdrawn the Host refuses, the binding returns that refusal, and
+// nothing reaches the Engine by another path. Restoring the grants restores the binding.
+func TestHostRevokedGrantRefusesWithoutFallback(t *testing.T) {
+	r, root := openHostRuntime(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.host.embedded.SetGrants([]string{})
+
+	if _, err := r.CreateSession(ctx, "must not exist"); hostCode(err) != hostapi.CodePermissionDenied {
+		t.Fatalf("create with no grant: err=%v, want PERMISSION_DENIED", err)
+	}
+	if list, err := r.engine.ListSessions(ctx, 10, 0); err != nil || len(list) != 0 {
+		t.Fatalf("a refused create wrote a session: %+v err=%v", list, err)
+	}
+	read, err := r.ReadWorkspaceFile(ctx, "a.txt")
+	if hostCode(err) != hostapi.CodePermissionDenied || read.File != nil || read.Problem != "" {
+		t.Fatalf("read with no grant: %+v err=%v; a withheld grant is an error, not a property of the file", read, err)
+	}
+
+	r.host.embedded.SetGrants(nil)
+	if read, err := r.ReadWorkspaceFile(ctx, "a.txt"); err != nil || read.File == nil || read.File.Content != "a\n" {
+		t.Fatalf("read after the grants return: %+v err=%v", read, err)
+	}
+	if _, err := r.CreateSession(ctx, "now allowed"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A capability the embedded server does not implement is refused before any call.
+func TestHostUnsupportedCapabilityIsRefused(t *testing.T) {
+	r, _ := openHostRuntime(t)
+	if err := r.host.supported(hostapi.CapDaemonDetach); hostCode(err) != hostapi.CodeNotSupported {
+		t.Fatalf("daemon detach: err=%v, want NOT_SUPPORTED", err)
+	}
+	if err := r.host.supported(hostapi.CapFilesRead); err != nil {
+		t.Fatalf("files.read: %v", err)
+	}
+}
+
+// The adapter lives and dies with the workspace's Engine: switching projects closes the old Host
+// before its supervisor and Engine, and closing the Runtime leaves no Host behind.
+func TestHostAdapterFollowsTheWorkspace(t *testing.T) {
+	r, _ := openHostRuntime(t)
+	ctx := context.Background()
+	old := r.host
+	oldWorkspace := old.client.Workspace()
+	if _, err := r.OpenWorkspace(ctx, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if r.host == old || r.host.client.Workspace() == oldWorkspace {
+		t.Fatal("a new project must get its own Host over its own Engine")
+	}
+	if _, err := old.client.CreateSession(ctx, hostapi.CreateSessionRequest{Scope: oldWorkspace, Goal: "late"}); hostCode(err) != hostapi.CodeServerDraining {
+		t.Fatalf("the previous project's Host still admits: err=%v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r.host != nil {
+		t.Fatal("Close left a Host")
+	}
+	if _, err := r.CreateSession(ctx, "after close"); err != ErrNoWorkspace {
+		t.Fatalf("err=%v, want ErrNoWorkspace", err)
+	}
+}
+
+// The file binding keeps Core's revision token and confinement through the Host: equal bytes read
+// as the same revision, changed bytes as another, and a symlink is followed only inside the checkout.
+func TestHostReadFileRevisionAndSymlinks(t *testing.T) {
+	r, root := openHostRuntime(t)
+	ctx := context.Background()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	for path, data := range map[string]string{filepath.Join(root, "a.txt"): "one\n", outside: "secret\n"} {
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := r.ReadWorkspaceFile(ctx, "a.txt")
+	if err != nil || first.File == nil {
+		t.Fatalf("%+v err=%v", first, err)
+	}
+	again, _ := r.ReadWorkspaceFile(ctx, "a.txt")
+	if again.File == nil || again.File.Revision != first.File.Revision {
+		t.Fatalf("equal bytes must keep the revision: %+v vs %+v", again.File, first.File)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, _ := r.ReadWorkspaceFile(ctx, "a.txt")
+	if changed.File == nil || changed.File.Revision == first.File.Revision || changed.File.Content != "two\n" {
+		t.Fatalf("changed bytes must change the revision: %+v", changed.File)
+	}
+
+	if err := os.Symlink("a.txt", filepath.Join(root, "inside-link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "outside-link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if inside, err := r.ReadWorkspaceFile(ctx, "inside-link.txt"); err != nil || inside.File == nil || inside.File.Content != "two\n" {
+		t.Fatalf("a link inside the checkout: %+v err=%v", inside, err)
+	}
+	escaped, err := r.ReadWorkspaceFile(ctx, "outside-link.txt")
+	if err != nil || escaped.File != nil || escaped.Problem != FileProtected {
+		t.Fatalf("a link out of the checkout: %+v err=%v, want problem %q and no content", escaped, err, FileProtected)
+	}
+}

@@ -61,9 +61,10 @@ func TestReadWorkspaceFileReturnsTheFileOrCoresReason(t *testing.T) {
 	if read, _ := r.ReadWorkspaceFile(ctx, "big.txt"); read.Size != 4<<20+1 {
 		t.Errorf("too large: size %d, want %d", read.Size, 4<<20+1)
 	}
-	// Leaving the checkout is not one of the reasons the editor explains: it is an error.
-	if read, err := r.ReadWorkspaceFile(ctx, "../outside.txt"); err == nil {
-		t.Fatalf("a path out of the checkout must be an error, got %+v", read)
+	// Leaving the checkout is refused by Core like a protected path: the Host answers both with
+	// PERMISSION_DENIED and does not say which (DT-04b), so the page explains both with one sentence.
+	if read, err := r.ReadWorkspaceFile(ctx, "../outside.txt"); err != nil || read.Problem != FileProtected {
+		t.Fatalf("a path out of the checkout: %+v err=%v, want problem %q", read, err, FileProtected)
 	}
 }
 

@@ -1,0 +1,2437 @@
+{
+  "schema": 1,
+  "note": "DT-04 §16 Embedded transition register. coreCalls/hostCalls are computed from the source by host_allowlist_test.go (Core 1ef291d via scripts/with-local-core.sh); classification and reasons are reviewed. A daemon profile must close every entry whose coreCalls is non-empty; none exists in this build.",
+  "entries": [
+    {
+      "binding": "AcceptCheck",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "permissions",
+      "coreCalls": [
+        "(*runtime.Engine).AcceptCheck"
+      ],
+      "reason": "covered by HP-P1C checks.acceptResult; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "AcquireWriteLease",
+      "classification": "UNUSED",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).AcquireWriteLease"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "AddExecutionCell",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).AddExecutionCell"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ApplySessionWorktree",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).ApplySessionWorktree"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ApproveWorkflowGate",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "permissions",
+      "coreCalls": [
+        "(*runtime.Engine).ApproveWorkflowGate"
+      ],
+      "reason": "covered by HP-P1C workflow.approveGate; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "AttachProgramDebug",
+      "classification": "UNUSED",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugAttach"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "CancelSubtree",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).CancelSubtree"
+      ],
+      "reason": "covered by HP-P1C execution.previewStopSubtree/stopSubtree; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "CloseEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalClose"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "CloseExecutionKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).CloseExecutionKernel"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ConfigureHub",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).ConfigureHub"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ContinueAgent",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).Start",
+        "(config.Effort).IsLevel"
+      ],
+      "reason": "covered by HP-P1C execution.startIntent; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor; after DT-04c a Debug==nil start goes to execution.startIntent and a Debug!=nil start stays direct as P4_DEFERRED_DEBUG_START (DT-D17)",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "ControlAgentDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).ControlAgentDebug"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ControlAndWaitProgramDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugControlAndWait",
+        "(*runtime.Engine).DebugDisconnect"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ControlHub",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).Command"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ControlProgramDebug",
+      "classification": "UNUSED",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugCommand"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "CreateEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).CreateEvalSession",
+        "(*runtime.Engine).EvalRuntimes",
+        "(evalapi.Session).Alive"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "CreateExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).CreateExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "CreateSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CreateSession",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "sessions.create through hostclient over host.Embedded; a Host refusal is returned unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1 (v1.0)",
+      "retireSlice": "DT-04b (done)"
+    },
+    {
+      "binding": "CreateSessionWithContext",
+      "classification": "UNUSED",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).NewSession",
+        "(*runtime.Engine).Session"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "CreateSessionWithRuntime",
+      "classification": "DEFERRED_P3",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).AttachWorktree",
+        "(*runtime.Engine).NewSession",
+        "(*runtime.Engine).Session"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "DeleteAgent",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(config.AgentInfo).ForConversation",
+        "(config.Effective).Agent",
+        "config.GlobalDir",
+        "config.IsBuiltinAgent",
+        "config.Load",
+        "config.Save"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "DeleteExecutionCell",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).DeleteExecutionCell"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "DeleteExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).DeleteExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "DeleteMCPConfig",
+      "classification": "UNUSED",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*runtime.Engine).MCPDeleteConfigScope"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "DeleteMCPConfigScope",
+      "classification": "DEFERRED_P4",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*runtime.Engine).MCPDeleteConfigScope"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "DeleteSession",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).DeleteSession"
+      ],
+      "reason": "covered by HP-P1C session.delete (v1.1 typed refusal, cleanup); migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "DeleteSkill",
+      "classification": "DEFERRED_P2",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).DeleteSkill"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "DiscoverProviderModels",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*config.Config).Provider",
+        "(config.ResolvedProvider).ResolveAPIKey",
+        "config.Load"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "DismissAgentImport",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(config.AgentInfo).ForConversation",
+        "config.GlobalDir",
+        "config.Load"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "EditTaskNote",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).EditTaskState"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "EditTaskReference",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).EditTaskState"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "EvalKernels",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalRuntimes",
+        "(*runtime.Engine).EvalSessions",
+        "(evalapi.Session).Alive"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "EvaluateProgramDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugEvaluate"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecuteEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExecuteEval"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionArtifact",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExecutionArtifact"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionKernels",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExecutionKernels"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionNotebookRuns",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExecutionNotebookRuns"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionNotebooks",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExecutionNotebooks"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionResources",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalHealth",
+        "(*runtime.Engine).EvalResults",
+        "(*runtime.Engine).EvalRuntimes",
+        "(*runtime.Engine).EvalSessions",
+        "(*runtime.Engine).ExecutionKernels"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExecutionRuntimes",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalRuntimes"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ExportExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ExportExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "FindFiles",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).FindFiles"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetAgentDebugSnapshot",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).AgentDebugSnapshot"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetAgentPresets",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [
+        "(*config.Config).Effective",
+        "config.Load",
+        "config.OMPConfigPath",
+        "config.ResolveAgentPresets"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetAgents",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [
+        "(*config.Config).Catalog",
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(config.AgentInfo).ForConversation",
+        "(config.Effort).IsLevel",
+        "config.GlobalDir",
+        "config.IsBuiltinAgent",
+        "config.Load",
+        "config.Save"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetBuildInfo",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "GetCheckArtifact",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).CheckArtifact"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetCheckResults",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).CheckResults"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetConfigState",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*config.Concurrency).Limits",
+        "(*config.Config).Catalog",
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(*config.Config).Resolve",
+        "(config.ResolvedModel).APIKeySet",
+        "config.Load"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetContextGraph",
+      "classification": "DEFERRED_P3",
+      "domain": "cognitive",
+      "coreCalls": [
+        "(*runtime.Engine).GetContextGraph"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetEditDiff",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).EditDiff"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetEditSnapshot",
+      "classification": "UNUSED",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).WriteLeases"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "GetEffectivePrompt",
+      "classification": "DEFERRED_P3",
+      "domain": "agent",
+      "coreCalls": [
+        "(*runtime.Engine).EffectivePrompt"
+      ],
+      "reason": "cognitive/prompt projection (CORE-REQ-16): HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetEvalConfig",
+      "classification": "DEFERRED_P4",
+      "domain": "configuration",
+      "coreCalls": [],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetExecutionTimeline",
+      "classification": "UNUSED",
+      "domain": "events",
+      "coreCalls": [
+        "(*runtime.Engine).GetExecutionTimeline"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "GetFileRevision",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).FileRevision"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetHubView",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).View"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetLSPDiagnostics",
+      "classification": "DEFERRED_P4",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).LSPDiagnostics"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetLSPStatus",
+      "classification": "DEFERRED_P4",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).LSPStatus"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetMCPConfigs",
+      "classification": "UNUSED",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*runtime.Engine).MCPConfigs"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "GetMCPConfigsScope",
+      "classification": "DEFERRED_P4",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*runtime.Engine).MCPConfigsScope"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetMCPStatuses",
+      "classification": "DEFERRED_P4",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).MCPStatuses"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetMCPTools",
+      "classification": "DEFERRED_P4",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).MCPTools"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetProgramDebugHost",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugAdapters"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetProgramDebugState",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugAdapters",
+        "(*runtime.Engine).DebugGrant",
+        "(*runtime.Engine).DebugSessions"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "GetProviderCatalogScope",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.GlobalDir",
+        "config.ReadDocument"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetProviderCredentialStatus",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.ReadDocument",
+        "config.SecretName"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetReasoningEfforts",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.EffortLevels",
+        "config.ReasoningEfforts",
+        "config.ReasoningFormats"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetReasoningFormats",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.ReasoningFormats"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetRunSnapshot",
+      "classification": "UNUSED",
+      "domain": "events",
+      "coreCalls": [
+        "(*runtime.Engine).GetRunSnapshot"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "GetRuntimeEventDetails",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "events",
+      "coreCalls": [
+        "(*runtime.Engine).GetRuntimeEventDetails"
+      ],
+      "reason": "covered by HP-P1C events.detail; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "GetSession",
+      "classification": "BLOCKED",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).Session"
+      ],
+      "reason": "same projection gap as ListSessions (DT04-CR-01)",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C amendment (projection parity)",
+      "retireSlice": "DT-04b after the Core requirement"
+    },
+    {
+      "binding": "GetSessionCheckpoints",
+      "classification": "DEFERRED_P3",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).SessionCheckpoints"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetSessionChecks",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).SessionChecks"
+      ],
+      "reason": "covered by HP-P1C checks.sessionView; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "GetSessionRuntime",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionRuntime"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetSkillContent",
+      "classification": "DEFERRED_P2",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).SkillContent"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetSkills",
+      "classification": "DEFERRED_P2",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).Skills"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "GetState",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).Health",
+        "(*runtime.Engine).ListSessions",
+        "(*runtime.RunSupervisor).Runs"
+      ],
+      "reason": "covered by HP-P1C workspace.describe/activeRuns; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "GetSubagentTree",
+      "classification": "BLOCKED",
+      "domain": "agent",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).SubagentTree"
+      ],
+      "reason": "SubagentNodeView lacks mode, runtime, delivery, review and usage the subagent tree and task layer read (DT04-CR-03)",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C amendment (projection parity)",
+      "retireSlice": "DT-04b after the Core requirement"
+    },
+    {
+      "binding": "GetTaskState",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).TaskState"
+      ],
+      "reason": "covered by HP-P1C task.view / task.result.get; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "GetToolPermissions",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "permissions",
+      "coreCalls": [],
+      "reason": "covered by HP-P1C tools.policy.get; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "GetWorkerMessages",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).WorkerMessages"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GetWorkerTree",
+      "classification": "UNUSED",
+      "domain": "agent",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).GetWorkerTree"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "GetWorkflowSummary",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).WorkflowSummary"
+      ],
+      "reason": "covered by HP-P1C workflow.summary; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "GitCommit",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitCommit"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GitDiff",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitDiff"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GitPush",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitPush"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GitRevert",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitRevert"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GitStage",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitStage"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GitStatus",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitStatus"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "GitUnstage",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).GitUnstage"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "HideWindow",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "ImportExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ImportExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ImportSession",
+      "classification": "DEFERRED_P4",
+      "domain": "plugins",
+      "coreCalls": [
+        "(*runtime.Engine).ImportSession"
+      ],
+      "reason": "plugin lifecycle and import (HP-21, CORE-REQ-17): HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ImportSources",
+      "classification": "DEFERRED_P4",
+      "domain": "plugins",
+      "coreCalls": [
+        "(*runtime.Engine).ImportSources"
+      ],
+      "reason": "plugin lifecycle and import (HP-21, CORE-REQ-17): HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "InspectEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalInspect"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "InspectProgramDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugView"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "InspectSessionWorktree",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).InspectSessionWorktree"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "InterruptEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalInterrupt"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "InterruptExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).InterruptExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ListDir",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).ListDir"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ListImportSessions",
+      "classification": "DEFERRED_P4",
+      "domain": "plugins",
+      "coreCalls": [
+        "(*runtime.Engine).ListImportSessions"
+      ],
+      "reason": "plugin lifecycle and import (HP-21, CORE-REQ-17): HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ListSessions",
+      "classification": "BLOCKED",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).ListSessions"
+      ],
+      "reason": "SessionView lacks provider, model, metadata (worktree identity, ui.delegation, subagent parent/mode), usage and error message/time that the session list, board, thread header and runtime badge read (DT04-CR-01)",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C amendment (projection parity)",
+      "retireSlice": "DT-04b after the Core requirement"
+    },
+    {
+      "binding": "MessagePage",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).MessagePage"
+      ],
+      "reason": "covered by HP-P1C session.messageViews; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "MigrateSubagentModel",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [
+        "config.GlobalDir",
+        "config.MigrateSubagentModel"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "MissingDirectories",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "MoveExecutionCell",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).MoveExecutionCell"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "OpenWorkspace",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*host.Embedded).Close",
+        "(*runtime.Engine).Close",
+        "(*runtime.Engine).Events",
+        "(*runtime.Engine).Health",
+        "(*runtime.Engine).ListSessions",
+        "(*runtime.RunSupervisor).Close",
+        "(*runtime.RunSupervisor).Runs",
+        "host.NewEmbedded",
+        "runtime.NewRunSupervisor",
+        "runtime.Open"
+      ],
+      "hostCalls": [
+        "hostclient.Dial"
+      ],
+      "reason": "lifecycle owner: opens the one Engine and RunSupervisor and the host.Embedded over them; not a business call",
+      "precondition": "Embedded profile only; a daemon profile must not open an Engine",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2 (daemon client)",
+      "retireSlice": "HP-P2 daemon client"
+    },
+    {
+      "binding": "PickContextDirectory",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).Health",
+        "(*runtime.Engine).ListSessions",
+        "(*runtime.RunSupervisor).Runs"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "PickContextFiles",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).Health",
+        "(*runtime.Engine).ListSessions",
+        "(*runtime.RunSupervisor).Runs"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "PickNotebookExportPath",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "PickNotebookFile",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "PickWorkspace",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*host.Embedded).Close",
+        "(*runtime.Engine).Close",
+        "(*runtime.Engine).Events",
+        "(*runtime.Engine).Health",
+        "(*runtime.Engine).ListSessions",
+        "(*runtime.RunSupervisor).Close",
+        "(*runtime.RunSupervisor).Runs",
+        "host.NewEmbedded",
+        "runtime.NewRunSupervisor",
+        "runtime.Open"
+      ],
+      "hostCalls": [
+        "hostclient.Dial"
+      ],
+      "reason": "lifecycle owner: opens the one Engine and RunSupervisor and the host.Embedded over them; not a business call",
+      "precondition": "Embedded profile only; a daemon profile must not open an Engine",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2 (daemon client)",
+      "retireSlice": "HP-P2 daemon client"
+    },
+    {
+      "binding": "Plugins",
+      "classification": "BLOCKED",
+      "domain": "plugins",
+      "coreCalls": [
+        "(*runtime.Engine).Plugins"
+      ],
+      "reason": "PluginView lacks importSource (the session-import entry), error, lastFailureAt, statePath and stateError (DT04-CR-04)",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C amendment (projection parity)",
+      "retireSlice": "DT-04b after the Core requirement"
+    },
+    {
+      "binding": "PreviewImport",
+      "classification": "DEFERRED_P4",
+      "domain": "plugins",
+      "coreCalls": [
+        "(*runtime.Engine).PreviewImport"
+      ],
+      "reason": "plugin lifecycle and import (HP-21, CORE-REQ-17): HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ProcessCensus",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).Processes"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "QueryRuntimeEvents",
+      "classification": "UNUSED",
+      "domain": "events",
+      "coreCalls": [
+        "(*runtime.Engine).QueryRuntimeEvents"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "ReadWorkspaceFile",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).ListDir"
+      ],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ReadFile",
+        "(*hostclient.Client).Workspace",
+        "hostclient.Dial"
+      ],
+      "transitionCalls": {
+        "(*runtime.Engine).ListDir": "size of a too-large file: PAYLOAD_TOO_LARGE carries no size and v1.1 has no listing method; read only after the Host answered, never instead of it (DT04-CR-07)"
+      },
+      "reason": "files.read through hostclient over host.Embedded; stable codes classify the editor's reasons",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1 (v1.0)",
+      "retireSlice": "DT-04b (done)"
+    },
+    {
+      "binding": "RecentMessages",
+      "classification": "UNUSED",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).Session",
+        "(*runtime.SessionHandle).RecentMessages"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "RefreshMCPTools",
+      "classification": "DEFERRED_P4",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).MCPRefreshTools"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ReleaseWriteLease",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).ReleaseWriteLease"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "RemoveProviderCredential",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.ReadDocument",
+        "config.Save",
+        "config.SecretName"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "RemoveSessionWorktree",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).RemoveSessionWorktree"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ResetContext",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).ResetContext"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "ResetEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalClose",
+        "(*runtime.Engine).EvalReset",
+        "(*runtime.Engine).EvalRestart",
+        "(*runtime.Engine).EvalRuntimes",
+        "(*runtime.Engine).EvalSessions",
+        "(evalapi.Session).Alive"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ResetExecutionKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).ResetExecutionKernel"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ResolveThread",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).ResolveThread"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "RestartEvalKernel",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).EvalClose",
+        "(*runtime.Engine).EvalReset",
+        "(*runtime.Engine).EvalRestart",
+        "(*runtime.Engine).EvalRuntimes",
+        "(*runtime.Engine).EvalSessions",
+        "(evalapi.Session).Alive"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "ResumeRuntimeEvents",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "events",
+      "coreCalls": [
+        "(*runtime.Engine).ResumeRuntimeEvents"
+      ],
+      "reason": "covered by HP-P1C events.history + events.subscribeScoped; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "RevealInFinder",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).ListDir"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "RunExecutionCell",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).RunExecutionCell"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "RunExecutionNotebook",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).RunExecutionNotebook"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "RunShell",
+      "classification": "DEFERRED_P3",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).Session",
+        "(*runtime.SessionHandle).RunShell"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SaveAgent",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(config.AgentInfo).ForConversation",
+        "(config.Effective).Agent",
+        "(config.Effort).IsLevel",
+        "(config.ModelRef).Split",
+        "config.GlobalDir",
+        "config.IsBuiltinAgent",
+        "config.Load",
+        "config.Save"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "SaveConcurrency",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*config.Concurrency).Limits",
+        "(*config.Config).Catalog",
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(*config.Config).Resolve",
+        "(config.ResolvedModel).APIKeySet",
+        "config.Load",
+        "config.Save"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "SaveExecutionNotebook",
+      "classification": "UNUSED",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).SaveExecutionNotebook"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "SaveMCPConfig",
+      "classification": "UNUSED",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*runtime.Engine).MCPUpsertConfigScope"
+      ],
+      "reason": "bound and in bridge.ts but no product caller (frontend-call-map.json); ui-probe scripts may still call it",
+      "embeddedOnly": true,
+      "targetPhase": "none",
+      "retireSlice": "retire with its feature or migrate with its domain"
+    },
+    {
+      "binding": "SaveMCPConfigScope",
+      "classification": "DEFERRED_P4",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*runtime.Engine).MCPUpsertConfigScope"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SaveProviderCatalogScope",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.GlobalDir",
+        "config.NormalizePackage",
+        "config.ReadDocument",
+        "config.Save",
+        "config.ValidateProviderReasoning"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "SaveProviderCredential",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.ReadDocument",
+        "config.Save",
+        "config.SecretName"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "SaveSkill",
+      "classification": "DEFERRED_P2",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).SaveSkill"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "SaveToolPermissions",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "permissions",
+      "coreCalls": [],
+      "reason": "covered by HP-P1C tools.policy.update; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "SearchText",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SearchText"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SendWorkerMessage",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).SendWorkerMessage"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionFindFiles",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionFindFiles"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitCommit",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitCommit"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitDiff",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitDiff"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitPush",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitPush"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitRevert",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitRevert"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitStage",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitStage"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitStatus",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitStatus"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionGitUnstage",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionGitUnstage"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionListDir",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionListDir"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionReadWorkspaceFile",
+      "classification": "BLOCKED",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionListDir",
+        "(*runtime.Engine).SessionReadWorkspaceFile"
+      ],
+      "reason": "runtime.ErrWorktreeMissing maps to INTERNAL, so the editor's removed-worktree state would be lost (DT04-CR-05)",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C amendment (projection parity)",
+      "retireSlice": "DT-04b after the Core requirement"
+    },
+    {
+      "binding": "SessionRevealInFinder",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionListDir",
+        "(*runtime.Engine).SessionRuntime"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionSearchText",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).SessionSearchText"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "SessionTerminalStart",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).SessionRuntime"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SetMenuLocale",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "SetPluginEnabled",
+      "classification": "DEFERRED_P4",
+      "domain": "plugins",
+      "coreCalls": [
+        "(*runtime.Engine).SetPluginEnabled"
+      ],
+      "reason": "plugin lifecycle and import (HP-21, CORE-REQ-17): HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SetProgramBreakpoints",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugSetBreakpoints"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SetProgramDebugDiscovery",
+      "classification": "DEFERRED_P4",
+      "domain": "configuration",
+      "coreCalls": [],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SetProgramDebugGrant",
+      "classification": "DEFERRED_P4",
+      "domain": "permissions",
+      "coreCalls": [
+        "(*runtime.Engine).SetDebugGrant"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SetProgramExceptionBreakpoints",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugSetExceptionBreakpoints"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "SetSkillEnabled",
+      "classification": "DEFERRED_P2",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).SetSkillEnabled"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "SetTaskBrief",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).EditTaskState"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "StartAgent",
+      "classification": "EMBEDDED_TRANSITION",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).Start",
+        "(config.Effort).IsLevel"
+      ],
+      "reason": "covered by HP-P1C execution.startIntent; migration is the DT-04c slice",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor; after DT-04c a Debug==nil start goes to execution.startIntent and a Debug!=nil start stays direct as P4_DEFERRED_DEBUG_START (DT-D17)",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c"
+    },
+    {
+      "binding": "StartHubEvents",
+      "classification": "DEFERRED_P3",
+      "domain": "events",
+      "coreCalls": [
+        "(*runtime.Engine).ResumeRuntimeEvents",
+        "(*runtime.Engine).SubscribeRuntimeEvents"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "StartLSP",
+      "classification": "DEFERRED_P4",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).LSPStart"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "StartMCP",
+      "classification": "DEFERRED_P4",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).MCPStart"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "StartProgramDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugStart"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "StartProposedTask",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.RunSupervisor).StartProposedTask"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "StopHubEvents",
+      "classification": "DEFERRED_P3",
+      "domain": "events",
+      "coreCalls": [],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "StopLSP",
+      "classification": "DEFERRED_P4",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).LSPStop"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "StopMCP",
+      "classification": "DEFERRED_P4",
+      "domain": "tools",
+      "coreCalls": [
+        "(*runtime.Engine).MCPStop"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "StopProgramDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugDisconnect"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "StoredExecutionArtifact",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).StoredExecutionArtifact"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "TakeoverProgramDebug",
+      "classification": "DEFERRED_P4",
+      "domain": "debug",
+      "coreCalls": [
+        "(*runtime.Engine).DebugTakeover"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "TerminalClose",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "TerminalResize",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "TerminalStart",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "TerminalWrite",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "TestProviderConnection",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [
+        "(*config.Config).Provider",
+        "(config.ResolvedProvider).ResolveAPIKey",
+        "config.Load"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "ThreadNotes",
+      "classification": "DEFERRED_P3",
+      "domain": "task",
+      "coreCalls": [
+        "(*runtime.Engine).ReadThread"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "TitleBarDoubleClick",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "TrustWorkspace",
+      "classification": "DEFERRED_P2",
+      "domain": "permissions",
+      "coreCalls": [
+        "(*config.Concurrency).Limits",
+        "(*config.Config).Catalog",
+        "(*config.Config).Effective",
+        "(*config.Config).Global",
+        "(*config.Config).Resolve",
+        "(config.ResolvedModel).APIKeySet",
+        "config.Load",
+        "config.Save"
+      ],
+      "reason": "configuration, credentials, catalog or trust writes: single-writer configuration and credentials owner are HP-P2",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P2",
+      "retireSlice": "HP-P2 consumer slice"
+    },
+    {
+      "binding": "UpdateExecutionCell",
+      "classification": "DEFERRED_P4",
+      "domain": "execution",
+      "coreCalls": [
+        "(*runtime.Engine).UpdateExecutionCell"
+      ],
+      "reason": "debug, DAP, PTY, notebook/eval, MCP or LSP: HP-P4 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P4",
+      "retireSlice": "HP-P4 consumer slice"
+    },
+    {
+      "binding": "UpdateSessionUI",
+      "classification": "BLOCKED",
+      "domain": "session",
+      "coreCalls": [
+        "(*runtime.Engine).UpdateSessionUI",
+        "(*runtime.RunSupervisor).Active"
+      ],
+      "reason": "UpdateSessionUIRequest has no delegation and its SessionView answer would replace the row without metadata/usage/error (DT04-CR-02)",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C amendment (projection parity)",
+      "retireSlice": "DT-04b after the Core requirement"
+    },
+    {
+      "binding": "WorktreeConflicts",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).WorktreeConflicts"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "WorktreeHandoffPlan",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).WorktreeHandoffPlan"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    },
+    {
+      "binding": "WriteLeases",
+      "classification": "DEFERRED_P3",
+      "domain": "workspace",
+      "coreCalls": [
+        "(*runtime.Engine).WriteLeases"
+      ],
+      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P3",
+      "retireSlice": "HP-P3 consumer slice"
+    }
+  ]
+}
