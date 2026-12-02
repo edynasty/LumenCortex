@@ -81,6 +81,26 @@ func (ix *Index) QueryTerms(query string) []string {
 	return Distinct(query, ix.tokenizer)
 }
 
+// TermIDF returns the distinct query terms with their document frequency and BM25 idf. A term the
+// index does not hold has df 0 and the largest idf the index can give (EXP-006 `cov-all`).
+func (ix *Index) TermIDF(query string) (terms []string, df []int, idf []float64) {
+	terms = ix.QueryTerms(query)
+	df = make([]int, len(terms))
+	idf = make([]float64, len(terms))
+	for i, t := range terms {
+		df[i] = len(ix.postings[t])
+		idf[i] = ix.idf(df[i])
+	}
+	return terms, df, idf
+}
+
+// EachTerm calls f for every indexed term with its document frequency, in no fixed order.
+func (ix *Index) EachTerm(f func(term string, df int)) {
+	for t, ps := range ix.postings {
+		f(t, len(ps))
+	}
+}
+
 // Search ranks units by BM25 against query and returns the best k (all positive scores when k <= 0).
 // Ties break by unit order, so results are deterministic.
 func (ix *Index) Search(query string, k int) []UnitHit {

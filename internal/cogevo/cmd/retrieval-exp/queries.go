@@ -76,12 +76,10 @@ type candidate struct {
 	typ, line, atom, session string
 }
 
-// RealQueries builds the real-data query set from corpus c (EXP-001 protocol §4). Held-out tasks
-// (a deterministic hash split) are removed from the returned evaluation corpus; their evidence
-// becomes abstention queries. perType bounds each type.
-func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, []Query, []AtomCoverage, error) {
-	var keep, held []*corpus.Session
-	for _, s := range all.Sessions {
+// heldOut splits sessions by task: a deterministic hash puts one task in seven into held (EXP-001
+// protocol §4); held tasks are no-answer sources and are never indexed.
+func heldOut(ss []*corpus.Session) (keep, held []*corpus.Session) {
+	for _, s := range ss {
 		h := fnv.New32a()
 		h.Write([]byte(s.TaskKey))
 		if h.Sum32()%7 == 0 {
@@ -90,6 +88,14 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 			keep = append(keep, s)
 		}
 	}
+	return keep, held
+}
+
+// RealQueries builds the real-data query set from corpus c (EXP-001 protocol §4). Held-out tasks
+// (a deterministic hash split) are removed from the returned evaluation corpus; their evidence
+// becomes abstention queries. perType bounds each type.
+func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, []Query, []AtomCoverage, error) {
+	keep, held := heldOut(all.Sessions)
 	eval, err := corpus.New(keep)
 	if err != nil {
 		return nil, nil, nil, err

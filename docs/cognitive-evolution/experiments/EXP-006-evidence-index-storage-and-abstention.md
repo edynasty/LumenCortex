@@ -1,0 +1,95 @@
+# EXP-006 — Evidence index: storage, privacy and abstention (offline)
+
+- **Status:** pre-registered 2026-12-02. §0 records what was seen before this protocol; §1–6 are the protocol and stay unchanged after the first run; results go in §7 and revisions in §8.
+- **Code:** `internal/cogevo/evindex` (hashed postings table over SQLite: build, incremental write, purge, BM25 search; research code, not on any run path), `internal/cogevo/sessionlog` (the EXP-001 in-memory index; `TermIDF` and `EachTerm` added, ranking unchanged), `internal/cogevo/cmd/retrieval-exp` with `-exp006 storage | abstain` (harness, `exp006.go`; it shares EXP-001's corpus loaders and query construction).
+- **Design under test:** [05](../05-memory-architecture.md) §5.4 (abstention) and §7 (storage, privacy, lifecycle). **Questions:** RQ4 and RQ10 ([15](../15-implementation-roadmap.md) §1).
+- **Level:** Part S is L1 (an implementation against a reference implementation, plus resource measurements on this machine); Part R is L2 (mechanism over stored transcripts, [13](../13-experiment-methodology.md) §1). No model is called; there is no labeller: gold is defined by exact containment as in EXP-001.
+
+## 0. What was seen before this protocol
+
+- EXP-001 (R4) swept the abstention threshold τ over its **test** queries: FalseHit at τ = 1.0 was 0.325 (tb2) and 0.600 (omp) with 96% and 80% of positives answered (EXP-001 §7.6). Those queries are not reused here.
+- Reading `sessionlog/index.go` `Search` while writing this protocol: the coverage score sums the idf of matched terms over the idf of the query terms **the index holds**; a query term that occurs nowhere (df = 0) is left out of both. So EXP-001's "τ = 1.0 requires every query term in one unit" is true only of the terms the corpus contains. How many EXP-001 no-answer queries held an unseen term was not counted. This is the reason a coverage over all query terms is an arm below; the EXP-001 text is corrected when this experiment reports (§8).
+- EXP-001 measured the in-memory prototype with every retriever's index resident at once (8.2 GB on omp); one index was not measured. No hashed postings table existed before this protocol.
+- Core's SQLite settings (`internal/migrate/migrate.go` `dsn`, `openDB`): one connection, `synchronous=NORMAL`, WAL after migration, `busy_timeout`. The table arm uses the same.
+
+## 1. Questions
+
+- **S (storage).** Can the evidence index live as derived tables in the workspace database, holding hashed terms and no text, with BM25 rankings identical to the in-memory prototype, a per-message write cost small next to the agent's own pace, a footprint that is known, and purge and rebuild that leave nothing behind?
+- **R (abstention).** Which abstention rule, chosen on a dev split, keeps false hits low on held-out no-answer queries while answering most known-item queries, on a 10 MB and a 400 MB history? What does that rule cost on approximate queries?
+
+## 2. Hypotheses and falsifiers
+
+| ID | Hypothesis | Measured by | Falsified if |
+|---|---|---|---|
+| H-ST-1 | The table arm returns the same top-8 units in the same order as the in-memory index for every query, scores equal within 1e-9 relative | Part S, every Part R query of both splits and both corpora, and synth | Any difference not explained by a recorded hash collision |
+| H-ST-2 | The table arm's write of one message (units, postings, document frequencies, in one transaction) costs at p95 ≤ 1% of the median time per message of a TB2 session | Part S, incremental writes on tb2 and omp-sized tables | p95 above the bar on either corpus |
+| H-ST-3 | The table holds no token text; purging a session leaves no unit or posting of it, and a rebuild without the session equals the purged table | Part S | Any sampled token found in the database file; any residue; any difference |
+| H-ABS-1 | The abstention rule chosen on dev keeps FalseHit ≤ 0.10 while ≥ 0.80 of known-item positives are answered with a gold session in the top 8 | Part R, test split, decided per corpus (tb2, omp) | Either bound missed on that corpus |
+
+Exploratory, no falsifier: resident heap of one in-memory index; table size per raw byte; cold and warm query latency; bulk build time; the share of no-answer queries with an unseen term; the chosen rule's answered share on perturbed positives (§3.2); the current-value intent rule (§3.3); common-error queries (§3.4).
+
+**Bars.** H-ST-1 is exact by construction of the scoring formula; the only admitted source of difference is a 64-bit hash collision, and the harness counts collisions directly (distinct tokens vs distinct hashes). H-ST-2: an index write that costs at most 1% of the time a TB2 run spends per committed message cannot change the run's pace noticeably; the time per message is measured in measure 0, not assumed. H-ABS-1: 0.10 false hits for a **pulled** `recall` result (the model asked) and 0.80 answered positives; EXP-001's best tb2 point was 0.325 / 0.963, so the bar asks for a threefold reduction of false hits at a small loss of answers. A push is not licensed by this experiment whatever the result ([05](../05-memory-architecture.md) §5.4).
+
+## 3. Mechanisms and arms
+
+### 3.1 Part S — storage
+
+Both arms index the same units: EXP-001's message units (`sessionlog.Extract`, `GranularityMessage`) with the code tokenizer (`sessionlog.TokensCode`), BM25 k1 = 1.2, b = 0.75, Lucene idf.
+
+| Arm | What it is |
+|---|---|
+| `mem` | `sessionlog.Build` over all units: postings map in process memory, rebuilt on each start (lazy per workspace) |
+| `table` | Tables in a scratch SQLite file: `ev_units(unit INTEGER PRIMARY KEY, session TEXT, seq INTEGER, kind INTEGER, len INTEGER)`, `ev_postings(term INTEGER, unit INTEGER, tf INTEGER, PRIMARY KEY(term, unit)) WITHOUT ROWID`, `ev_df(term INTEGER PRIMARY KEY, df INTEGER) WITHOUT ROWID`, `ev_stats(n, total)`. `term` is the 64-bit FNV-1a hash of the token as a signed integer. Query: hash the query tokens, read their postings and df, score in Go with the same formula. No token text, no snippet text: a hit is a locator (session, seq) and the display text is re-read from `session_messages` |
+
+Operations of `table`: **build** (all units in one transaction), **write** (one message's units in one transaction, as the runtime would at commit: insert units, insert postings, upsert df, update stats), **purge** (delete one session's units and postings and decrement df, one transaction), **search**.
+
+### 3.2 Part R — abstention
+
+Ranking: `mem` (equal to `table` by H-ST-1), sessions by their best unit, at most 2 units per session, K = 8 (EXP-001's `raw-msg-code`). For the top unit and a query with distinct terms $Q$, $Q_+ = \{q \in Q : df(q) > 0\}$, $M$ the terms the top unit holds:
+
+| Signal | Definition |
+|---|---|
+| `cov-known` | $\sum_{q \in M} idf(q) / \sum_{q \in Q_+} idf(q)$ (EXP-001) |
+| `cov-all` | $\sum_{q \in M} idf(q) / \sum_{q \in Q} idf(q)$ with $idf(q)$ for $df = 0$ from the same formula ($\ln(1 + (N + 0.5)/0.5)$, the largest value) |
+| `rare+cov` | `cov-all` ≥ θ **and** the top unit holds the query term of largest idf |
+
+A rule is a signal and a threshold θ ∈ {0, 0.1, …, 1.0}; a query is answered if its top unit passes the rule. **Choice on dev:** among the 33 rules, the one with the most positives answered with a gold session in the top 8 among rules with FalseHit ≤ 0.10, per corpus; ties → the earlier signal in the table, then the lower θ. If no rule reaches 0.10, the rule with the lowest FalseHit among those answering ≥ 0.5 of positives is chosen and recorded as such. The chosen rule is the only one evaluated on test.
+
+**Perturbed positives (robustness, exploratory).** Each positive query with ≥ 3 terms gets one copy in which one term, chosen by the query seed, is replaced by a token that occurs nowhere in the corpus (drawn from the held-out tasks' vocabulary). This approximates a query whose author remembers one word wrongly; known-item queries never contain an unseen term, which flatters `cov-all` and `rare+cov`. Reported: answered share of perturbed positives under the chosen rule, gold in top 8.
+
+**Positives (clarified 2026-12-02, before the first run).** The known-item positives of H-ABS-1 and of the rule choice are the queries whose gold is the 1–5 sessions that hold one atom: ERR, CMD and NOTE (omp has no notes, so ERR and CMD there). GOAL queries (gold = every session of a task, often more than 5) and ERR-COMMON are reported by type and do not enter the choice or H-ABS-1.
+
+### 3.3 Current-value intent (exploratory)
+
+[05](../05-memory-architecture.md) §6 rule: if the query contains a cue (`current`, `now`, `latest`, `currently`, `现在`, `当前`, `最新`, as whole tokens), sessions whose top units matched exactly the same query terms are reordered newest first; otherwise the ranking is unchanged. Measured: synth UPDATE Latest@1 with and without the rule (synth UPDATE queries start with "current"), the share of real queries of every other type that carry a cue (false triggers), and their MRR with and without the rule.
+
+### 3.4 Common errors (exploratory)
+
+EXP-001 dropped error queries with more than 5 gold sessions (C6), the errors an attention trigger meets most. Here ERR queries with 6–50 gold sessions are drawn as a separate type `ERR-COMMON`; reported: gold@1, precision in the top 8 (share of returned sessions that are gold), and FalseHit is not applicable.
+
+## 4. Data and split
+
+- **tb2:** the 260 LC trial databases of EXP-001 (`/tmp/lc-dbs-real.txt` under `bench/evidence`, read-only), deduplicated; tasks hashed 1-in-7 into a held-out set as in EXP-001 (no-answer sources). **omp:** the EXP-001 omp corpus definition (newest 40 top-level OMP sessions of this project before 2026-12-01 plus subagent transcripts, Core's importer). **synth:** `retrieval-exp` generator, seed 3 (new; seeds 1 and 2 were used by EXP-001).
+- **Query split:** a query is dev or test by FNV-1a of `"exp006:" + task key` of its source session (even → dev, odd → test), so dev and test queries come from disjoint tasks; no-answer queries by the same rule over the held-out tasks. The index always holds the whole evaluation corpus.
+- **Draws:** fresh seeds 61–65 (tb2) and 61–63 (omp), up to 60 queries per type and split per draw (ERR, CMD, NOTE for tb2; ERR, CMD, GOAL for omp; ERR-COMMON; ABSTAIN), EXP-001's construction otherwise (`queries.go`). Rule choice uses all dev draws pooled; H-ABS-1 uses all test draws pooled, with a bootstrap over tasks for the intervals.
+- **Use of the splits:** defects and the rule choice on dev; then code frozen and committed; test run once.
+
+## 5. Measures
+
+0. **Inputs.** Corpus sizes (sessions, messages, units, raw text bytes, distinct tokens, distinct hashes); per TB2 session the time per committed message, $(\text{updated\_at} - \text{created\_at}) / \text{messages}$, and its median over sessions (the H-ST-2 bar); per split and type the query counts; the share of no-answer queries with at least one unseen term.
+1. **Part S.** `mem`: Go heap in use after a forced GC, before and after building one index (`runtime.ReadMemStats`), build time. `table`: database file size after build and checkpoint, bytes per raw text byte, bulk build time; incremental write: the last 2,000 messages of the corpus (session order, then seq) are held out of the bulk build and written one per transaction, p50/p95/max per message; purge: 20 sessions drawn by seed, time and residue counts; rebuild without them vs the purged table (row-by-row equality of all four tables, unit ids remapped by (session, seq, kind)); query latency p50/p95 cold (first query after open) and warm; parity: per query, top-8 equality and max relative score difference. Privacy: 2,000 distinct tokens of ≥ 6 bytes drawn by seed from the corpus, searched as bytes in the database file and its WAL.
+2. **Part R.** Per corpus, split and rule: FalseHit on no-answer queries, answered share and answered-with-gold@8 share on positives, 95% Wilson intervals; the dev choice; the test values of the chosen rule; perturbed positives; §3.3 and §3.4 measures.
+
+All timings are on this machine (Apple silicon, local SSD), single process, no other harness job running; they are exploratory outside H-ST-2.
+
+## 6. Privacy of outputs
+
+Query texts, atoms and per-query rows of real corpora stay in a private directory outside the repository (`/tmp/exp006-private`); the scratch databases are written there too and deleted after the run. Committed output holds counts, rates, timings, hashes of source files and parameters only.
+
+## 7. Results
+
+Not run.
+
+## 8. Revisions
+
+None.

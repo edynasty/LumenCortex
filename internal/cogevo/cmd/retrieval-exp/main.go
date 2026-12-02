@@ -1,5 +1,6 @@
 // Command retrieval-exp runs EXP-001, the offline comparison of thread recall and raw session-log
-// retrieval (docs/cognitive-evolution/experiments/EXP-001-session-log-retrieval.md).
+// retrieval (docs/cognitive-evolution/experiments/EXP-001-session-log-retrieval.md), and, with
+// -exp006, EXP-006, the evidence index's storage and abstention experiment (EXP-006-*.md).
 //
 // It reads corpora read-only, makes no network or model calls (the embedding baseline is computed
 // beforehand by embed.py with a local model), and writes aggregate results to -out. Real-data query
@@ -32,6 +33,7 @@ type options struct {
 	seed                                  uint64
 	perType                               int
 	out, private, exportEmbed, embed      string
+	exp006, seeds, split, rule, scratch   string
 }
 
 func main() {
@@ -55,8 +57,17 @@ func main() {
 	flag.StringVar(&o.private, "private", "", "directory for real-data query texts (outside the repository)")
 	flag.StringVar(&o.exportEmbed, "export-embed", "", "write units and queries for embed.py to this directory and exit")
 	flag.StringVar(&o.embed, "embed", "", "read embed.py output from this directory and add the embedding methods")
+	flag.StringVar(&o.exp006, "exp006", "", "run EXP-006 instead of EXP-001: storage | abstain")
+	flag.StringVar(&o.seeds, "seeds", "", "EXP-006: comma-separated query draw seeds")
+	flag.StringVar(&o.split, "split", "", "EXP-006 abstain: dev | test")
+	flag.StringVar(&o.rule, "rule", "", "EXP-006 abstain -split test: the choice.json the dev run wrote")
+	flag.StringVar(&o.scratch, "scratch", "", "EXP-006 storage: directory for the scratch index databases (deleted after the run)")
 	flag.Parse()
-	if err := run(o); err != nil {
+	runner := run
+	if o.exp006 != "" {
+		runner = runExp006
+	}
+	if err := runner(o); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -152,12 +163,21 @@ func loadWorlds(o options) ([]world, []string, error) {
 			ws = append(ws, world{corpus: c, queries: qs})
 		}
 		return ws, []string{"synthetic"}, nil
-	case "tb2":
-		ss, sources, err := corpus.LoadDBList(o.dbList, o.dbRoot)
+	case "tb2", "omp":
+		ss, sources, err := loadReal(o)
 		if err != nil {
 			return nil, nil, err
 		}
 		return realWorld(ss, sources, o)
+	}
+	return nil, nil, fmt.Errorf("unknown corpus %q", o.corpus)
+}
+
+// loadReal reads the sessions of a real corpus and names its sources.
+func loadReal(o options) ([]*corpus.Session, []string, error) {
+	switch o.corpus {
+	case "tb2":
+		return corpus.LoadDBList(o.dbList, o.dbRoot)
 	case "omp":
 		before, err := time.Parse(time.DateOnly, o.ompBefore)
 		if err != nil {
@@ -167,9 +187,9 @@ func loadWorlds(o options) ([]world, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return realWorld(ss, []string{fmt.Sprintf("omp:%s newest %d before %s children=%v", o.ompProject, o.ompLimit, o.ompBefore, o.ompChildren)}, o)
+		return ss, []string{fmt.Sprintf("omp:%s newest %d before %s children=%v", o.ompProject, o.ompLimit, o.ompBefore, o.ompChildren)}, nil
 	}
-	return nil, nil, fmt.Errorf("unknown corpus %q", o.corpus)
+	return nil, nil, fmt.Errorf("not a real corpus: %q", o.corpus)
 }
 
 func realWorld(ss []*corpus.Session, sources []string, o options) ([]world, []string, error) {
