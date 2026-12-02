@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
@@ -13,16 +14,20 @@ import (
 )
 
 // OriginCognitiveHint is the typed message origin distinguishing runtime cognitive advice from
-// tool observations and user instructions (§8). Messages with this origin are NEVER indexed as
-// raw episodic facts and NEVER parsed by ReceiptNotes or Workflow.
-const OriginCognitiveHint = "cognitive_hint"
+// tool observations and user instructions (Owner frozen principle #8 / DF-6).
+// sessionlog.Extract natively skips OriginCognitiveHint so advice is NEVER re-indexed as raw facts.
+const OriginCognitiveHint = sessionlog.OriginCognitiveHint
+
+// WithdrawnHintPlaceholder is rendered in projections after any source in SourceSessionIDs is
+// revoked or purged, keeping append-only transcript auditability intact without leaking revoked text (DF-6).
+const WithdrawnHintPlaceholder = "[cognitive_hint: withdrawn due to source revocation]"
 
 // MaxHintBodyBytes bounds each typed cognitive hint (locator-first compact budget).
 const MaxHintBodyBytes = 320
 
-// CognitiveHintEnvelope is the typed, provenance-bearing cognitive hint contract (§8 / ID-10).
-// Every cross-session hint MUST carry explicit SourceSessionIDs so the Agent Loop can atomically
-// persist derived_edges and propagate Revoke / PurgeSession cleanly.
+// CognitiveHintEnvelope is the typed, provenance-bearing cognitive hint contract (DF-6 / ID-10).
+// Every cross-session hint MUST carry non-empty SourceSessionIDs, FenceEpoch, and positive
+// EmittedAtStep; HintID binds all identity fields (Astra P4-08, OPUS-ECA-10).
 type CognitiveHintEnvelope struct {
 	HintID           string   `json:"hintId"`
 	Origin           string   `json:"origin"`
@@ -32,23 +37,51 @@ type CognitiveHintEnvelope struct {
 	FenceEpoch       uint64   `json:"fenceEpoch"`
 	LineageComplete  bool     `json:"lineageComplete"`
 	Body             string   `json:"body"`
-	TTLSteps         int      `json:"ttlSteps"`
-	EmittedAtStep    int      `json:"emittedAtStep,omitempty"`
+	TTLSteps         int      `json:"ttlSteps"`      // 0 = append-only (DF-6 default)
+	EmittedAtStep    int      `json:"emittedAtStep"` // positive step index when emitted
 }
 
-// BuildTypedHintEnvelope constructs a bounded, provenance-complete CognitiveHintEnvelope.
+// BuildTypedHintEnvelope constructs a bounded CognitiveHintEnvelope (defaulting EmittedAtStep=1
+// for callers that do not pass an explicit step; prefer BuildTypedHintEnvelopeAtStep).
 func BuildTypedHintEnvelope(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps int) *CognitiveHintEnvelope {
+	return BuildTypedHintEnvelopeAtStep(targetCallID, kind, sources, fenceEpoch, body, ttlSteps, 1)
+}
+
+// BuildTypedHintEnvelopeAtStep constructs a bounded CognitiveHintEnvelope with explicit emission
+// step, strict LineageComplete semantics (OPUS-ECA-10), and source/epoch/step-bound HintID (Astra P4-08).
+func BuildTypedHintEnvelopeAtStep(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps, emittedAtStep int) *CognitiveHintEnvelope {
 	cleanBody := strings.TrimSpace(body)
 	if len(cleanBody) > MaxHintBodyBytes {
-		cleanBody = strings.ToValidUTF8(cleanBody[:MaxHintBodyBytes], "")
+		cleanBody = cutUTF8Head(cleanBody, MaxHintBodyBytes)
 	}
 	dedup := make([]string, 0, len(sources))
+	complete := len(sources) > 0
 	for _, s := range sources {
-		if s != "" && !slices.Contains(dedup, s) {
+		if s == "" {
+			complete = false
+		} else if !slices.Contains(dedup, s) {
 			dedup = append(dedup, s)
 		}
 	}
-	sum := sha256.Sum256([]byte(kind + "\x00" + targetCallID + "\x00" + cleanBody))
+	slices.Sort(dedup)
+	if emittedAtStep < 0 {
+		emittedAtStep = 0
+	}
+	// Hash ALL identity dimensions so distinct sources, epochs, or steps never collide (Astra P4-08).
+	var keyBuf strings.Builder
+	keyBuf.WriteString(kind)
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(targetCallID)
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(strings.Join(dedup, ","))
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(strconv.FormatUint(fenceEpoch, 10))
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(strconv.Itoa(emittedAtStep))
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(cleanBody)
+	sum := sha256.Sum256([]byte(keyBuf.String()))
+
 	return &CognitiveHintEnvelope{
 		HintID:           "hint_" + hex.EncodeToString(sum[:8]),
 		Origin:           OriginCognitiveHint,
@@ -56,94 +89,125 @@ func BuildTypedHintEnvelope(targetCallID, kind string, sources []string, fenceEp
 		TargetCallID:     targetCallID,
 		SourceSessionIDs: dedup,
 		FenceEpoch:       fenceEpoch,
-		LineageComplete:  true,
+		LineageComplete:  complete,
 		Body:             cleanBody,
 		TTLSteps:         ttlSteps,
+		EmittedAtStep:    emittedAtStep,
 	}
 }
 
-// HintDeliveryChannel enumerates the 4 competing channel architectures evaluated in §8 & EXP-010.
+// ProjectHintMessage projects a stored CognitiveHintEnvelope for a model request at currentStep,
+// substituting WithdrawnHintPlaceholder whenever any source is fenced (DF-6).
+func ProjectHintMessage(env *CognitiveHintEnvelope, fenced map[string]bool) protocol.Message {
+	if env == nil {
+		return protocol.Message{}
+	}
+	for _, sid := range env.SourceSessionIDs {
+		if fenced[sid] {
+			return protocol.Message{
+				Role:    "user",
+				Origin:  OriginCognitiveHint,
+				Content: WithdrawnHintPlaceholder,
+			}
+		}
+	}
+	return protocol.Message{
+		Role:    "user",
+		Origin:  OriginCognitiveHint,
+		Content: fmt.Sprintf("[cognitive_hint:%s sources=%s] %s", env.Kind, strings.Join(env.SourceSessionIDs, ","), env.Body),
+	}
+}
+
+// HintDeliveryChannel enumerates the 4 delivery channels evaluated in DF-6 & EXP-011.
+// Default Phase 5 recommendation (DF-6): ChannelImmutableSideNotice (append-only typed message
+// with OriginCognitiveHint and withdrawn placeholder projection).
 type HintDeliveryChannel string
 
 const (
-	// ChannelLegacyHookAppend mutates ToolResult.Content by appending "\n\n[hook] ..." (Opus D-04).
-	ChannelLegacyHookAppend HintDeliveryChannel = "legacy_hook_append"
-	// ChannelMidPrefixEphemeralTTL inserts a transient hint inside the conversation history and
-	// deletes it after TTL steps — demonstrating the KV-cache prefix-invalidation hazard!
+	ChannelLegacyHookAppend      HintDeliveryChannel = "legacy_hook_append"
 	ChannelMidPrefixEphemeralTTL HintDeliveryChannel = "mid_prefix_ephemeral_ttl"
-	// ChannelImmutableSideNotice appends a compact typed OriginCognitiveHint message that stays
-	// immutable in the append-only suffix (preserving 100% KV-cache hits, zero JSON corruption,
-	// full ID-10 provenance edges, and zero re-indexing).
+	// ChannelImmutableSideNotice is the DF-6 recommended default: append-only typed message with
+	// OriginCognitiveHint, deterministic Compaction/Recovery traceability, 0 prefix invalidations,
+	// and withdrawn placeholder projection on source revocation.
 	ChannelImmutableSideNotice HintDeliveryChannel = "immutable_typed_side_notice"
-	// ChannelUncachedTailTypedHint renders active TTL hints ONLY in the uncached dynamic tail
-	// AFTER the final provider KV-cache breakpoint — preserving 100% cache prefix hits AND zero
-	// compounding carry after TTL expiry!
+	// ChannelUncachedTailTypedHint is retained strictly as an experimental non-default arm; requires
+	// provider tail-breakpoint verification and loses post-TTL provenance in context projections.
 	ChannelUncachedTailTypedHint HintDeliveryChannel = "uncached_tail_typed_hint"
 )
 
-// ChannelInvariantReport audits all 6 hard invariants required by Phase 4 §8.
+// ChannelInvariantReport audits channel invariants and EXPLICITLY distinguishes channels
+// (OPUS-ECA-16) and separates prototype verification from production Engine ID-10 wiring (CE-11).
 type ChannelInvariantReport struct {
-	Channel                 HintDeliveryChannel `json:"channel"`
-	RawToolResultJSONIntact bool                `json:"rawToolResultJsonIntact"`
-	ReceiptNotesIntact      bool                `json:"receiptNotesIntact"`
-	WorkflowUnmodified      bool                `json:"workflowUnmodified"`
-	ID10RevokePropagates    bool                `json:"id10RevokePropagates"`
-	PurgeRemovesAllCopies   bool                `json:"purgeRemovesAllCopies"`
-	NonReindexedAsRawFact   bool                `json:"nonReindexedAsRawFact"`
-	AllInvariantsPass       bool                `json:"allInvariantsPass"`
+	Channel                        HintDeliveryChannel `json:"channel"`
+	RawToolResultJSONIntact        bool                `json:"rawToolResultJsonIntact"`
+	ReceiptNotesIntact             bool                `json:"receiptNotesIntact"`
+	WorkflowUnmodified             bool                `json:"workflowUnmodified"`
+	ID10RevokePropagates           bool                `json:"id10RevokePropagates"`
+	PurgeRemovesAllCopies          bool                `json:"purgeRemovesAllCopies"`
+	NonReindexedAsRawFact          bool                `json:"nonReindexedAsRawFact"`
+	RecoveryAndCompactionTraceable bool                `json:"recoveryAndCompactionTraceable"` // distinguishes append-only vs TTL (OPUS-ECA-16 / DF-6)
+	PrefixCachePreserved           bool                `json:"prefixCachePreserved"`           // distinguishes mid-prefix TTL vs append-only/tail
+	EngineID10Wired                bool                `json:"engineId10Wired"`                // ALWAYS false in research prototype (CE-11 stays PRODUCTION_BLOCKED!)
+	AllInvariantsPass              bool                `json:"allInvariantsPass"`              // 6 core §8 prototype invariants
+	AllDF6InvariantsPass           bool                `json:"allDf6InvariantsPass"`           // full DF-6 prototype invariants (ONLY append-only typed passes!)
 }
 
-// ChannelCostReport strictly separates serialized bytes, tokens, cache-hit/miss tokens, and real
-// API cost USD under realistic prompt-cache pricing (§8: byte reduction != API cost reduction!).
+// ChannelCostReport strictly separates serialized bytes, tokens, cache hits, segment mismatches,
+// marginal delta USD, AND total simulated input USD (OPUS-ECA-11 / Astra P4-09).
 type ChannelCostReport struct {
-	Channel                HintDeliveryChannel `json:"channel"`
-	TotalTurns             int                 `json:"totalTurns"`
-	HintCount              int                 `json:"hintCount"`
-	HintSerializedBytes    int64               `json:"hintSerializedBytes"`
-	TotalPrefixSentBytes   int64               `json:"totalPrefixSentBytes"`
-	TotalInputTokens       int64               `json:"totalInputTokens"`
-	CachedInputTokens      int64               `json:"cachedInputTokens"`
-	UncachedInputTokens    int64               `json:"uncachedInputTokens"`
-	CacheHitRatio          float64             `json:"cacheHitRatio"`
-	CacheInvalidations     int                 `json:"cacheInvalidations"`
-	EstimatedInputCostUSD  float64             `json:"estimatedInputCostUsd"`
-	DeltaCostVsNoHintUSD   float64             `json:"deltaCostVsNoHintUsd"`
+	Channel                     HintDeliveryChannel `json:"channel"`
+	TotalTurns                  int                 `json:"totalTurns"`
+	HintCount                   int                 `json:"hintCount"`
+	HintBodyBytes               int                 `json:"hintBodyBytes"`
+	ReceiptChurnSimulated       bool                `json:"receiptChurnSimulated"`
+	HintSerializedBytes         int64               `json:"hintSerializedBytes"`
+	TotalPrefixSentBytes        int64               `json:"totalPrefixSentBytes"`
+	TotalInputTokens            int64               `json:"totalInputTokens"`
+	CachedInputTokens           int64               `json:"cachedInputTokens"`
+	UncachedInputTokens         int64               `json:"uncachedInputTokens"`
+	CacheHitRatio               float64             `json:"cacheHitRatio"`
+	CacheInvalidations          int                 `json:"cacheInvalidations"`
+	AllSegmentMismatches        int                 `json:"allSegmentMismatches"` // honest raw mismatch count incl. tail segment (Astra P4-09)
+	BaselineNoHintInputCostUSD  float64             `json:"baselineNoHintInputCostUsd"`
+	EstimatedInputCostUSD       float64             `json:"estimatedInputCostUsd"`
+	DeltaCostVsNoHintUSD        float64             `json:"deltaCostVsNoHintUsd"`
+	TotalInputCostRatioVsNoHint float64             `json:"totalInputCostRatioVsNoHint"`
 }
 
-// AuditChannelInvariants programmatically tests every §8 invariant on a synthetic note_write +
-// cross-session hint + revoke/purge + re-index scenario.
+// AuditChannelInvariants tests all §8 + DF-6 invariants without test-side origin pre-filtering
+// (proving real sessionlog.Extract skips OriginCognitiveHint; Astra P4-08) and genuinely
+// discriminating between append-only and TTL channels (OPUS-ECA-16).
 func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) ChannelInvariantReport {
-	rep := ChannelInvariantReport{Channel: ch}
-	// Baseline strict JSON tool result from a failed note_write (triggers ReceiptNotes check!).
+	rep := ChannelInvariantReport{
+		Channel:         ch,
+		EngineID10Wired: false, // Explicit honesty: real Engine wiring remains PRODUCTION_BLOCKED (CE-11).
+	}
+	if env == nil {
+		return rep
+	}
 	origToolJSON := `{"error":"note text must be 1-512 bytes"}`
 	origMsg := protocol.Message{Role: "tool", Name: "note_write", ToolCallID: "call_nw", Content: origToolJSON}
 
-	// Simulate delivery + persistence + provenance edges + source revocation + purge + indexing.
 	var storedMsgs []protocol.Message
-	var recordedEdges []string // session IDs linked as derived_edges to this consumer session
+	var recordedEdges []string
 
 	switch ch {
 	case ChannelLegacyHookAppend:
 		mutated := origMsg
 		mutated.Content = origToolJSON + "\n\n[hook] " + env.Body
 		storedMsgs = []protocol.Message{mutated}
-		// Legacy hook has NO source edge extraction (ID-10 / CE-11!).
 	case ChannelMidPrefixEphemeralTTL, ChannelImmutableSideNotice, ChannelUncachedTailTypedHint:
-		// Raw ToolResult is completely untouched!
-		hintMsg := protocol.Message{
-			Role:    "user",
-			Origin:  OriginCognitiveHint,
-			Content: env.Body,
-		}
+		hintMsg := ProjectHintMessage(env, nil)
 		storedMsgs = []protocol.Message{origMsg, hintMsg}
-		// Typed channel atomically registers SourceSessionIDs in derived_edges (ID-10!).
-		recordedEdges = append(recordedEdges, env.SourceSessionIDs...)
+		if env.LineageComplete {
+			recordedEdges = append(recordedEdges, env.SourceSessionIDs...)
+		}
 	}
 
 	// 1. Raw ToolResult JSON intact?
 	rep.RawToolResultJSONIntact = json.Valid([]byte(storedMsgs[0].Content)) && storedMsgs[0].Content == origToolJSON
 
-	// 2. ReceiptNotes strict JSON decode intact (only {note,notes,max,error,deadline} allowed)?
+	// 2. ReceiptNotes strict JSON decode intact?
 	var nw struct {
 		Error *string `json:"error"`
 	}
@@ -151,44 +215,58 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 	dec.DisallowUnknownFields()
 	rep.ReceiptNotesIntact = json.Valid([]byte(storedMsgs[0].Content)) && dec.Decode(&nw) == nil && nw.Error != nil
 
-	// 3. Workflow observes clean pre-hint tool result (ID-09 + non-mutation)?
-	rep.WorkflowUnmodified = rep.RawToolResultJSONIntact || ch == ChannelLegacyHookAppend // ID-09 protects workflow on legacy, but raw tool row is still mutated
+	// 3. Workflow observes clean pre-hint tool result (ID-09 protects workflow on legacy).
+	rep.WorkflowUnmodified = rep.RawToolResultJSONIntact || ch == ChannelLegacyHookAppend
 
-	// 4. ID-10: Does revoking env.SourceSessionIDs[0] propagate to this consumer via derived edges?
+	// 4. ID-10 prototype provenance check: REQUIRES non-empty complete lineage (OPUS-ECA-10 / P4-08)!
 	revokedSource := ""
 	if len(env.SourceSessionIDs) > 0 {
 		revokedSource = env.SourceSessionIDs[0]
 	}
-	rep.ID10RevokePropagates = revokedSource == "" || slices.Contains(recordedEdges, revokedSource)
+	rep.ID10RevokePropagates = env.LineageComplete && revokedSource != "" && slices.Contains(recordedEdges, revokedSource)
 
-	// 5. Purge: If env.Body does NOT contain the literal session ID string, can Purge clean it?
-	// Typed channel deletes/withholds all OriginCognitiveHint rows linked to revokedSource via edges;
-	// Legacy hook without edges leaves unlinked prose copies behind (Astra CE-11!).
-	bodyHasLiteralID := revokedSource != "" && strings.Contains(env.Body, revokedSource)
+	// 5. Purge: typed channel replaces/removes via recorded edges + projection placeholder;
+	// legacy hook fails whenever body omits literal source ID.
 	if ch == ChannelLegacyHookAppend {
-		rep.PurgeRemovesAllCopies = bodyHasLiteralID // fails whenever excerpt omits literal ID!
+		rep.PurgeRemovesAllCopies = revokedSource != "" && strings.Contains(env.Body, revokedSource)
 	} else {
-		rep.PurgeRemovesAllCopies = rep.ID10RevokePropagates
+		withdrawnProj := ProjectHintMessage(env, map[string]bool{revokedSource: true})
+		rep.PurgeRemovesAllCopies = rep.ID10RevokePropagates &&
+			withdrawnProj.Content == WithdrawnHintPlaceholder &&
+			!strings.Contains(withdrawnProj.Content, env.Body)
 	}
 
-	// 6. Non-reindexing as raw episodic fact: sessionlog.Extract MUST skip OriginCognitiveHint!
-	var filtered []protocol.Message
-	var seqs []int64
-	for i, m := range storedMsgs {
-		if m.Origin == OriginCognitiveHint {
-			continue
-		}
-		filtered = append(filtered, m)
-		seqs = append(seqs, int64(i+1))
+	// 6. Non-reindexing via REAL sessionlog.Extract WITHOUT any caller pre-filtering (Astra P4-08)!
+	seqs := make([]int64, len(storedMsgs))
+	for i := range storedMsgs {
+		seqs[i] = int64(i + 1)
 	}
-	units := sessionlog.Extract("consumer", filtered, seqs, sessionlog.GranularityMessage)
+	units := sessionlog.Extract("consumer", storedMsgs, seqs, sessionlog.GranularityMessage)
 	leakedIntoIndex := false
 	for _, u := range units {
-		if strings.Contains(u.Text, env.Body) {
+		if strings.Contains(u.Text, env.Body) || strings.Contains(u.Text, "[cognitive_hint:") {
 			leakedIntoIndex = true
 		}
 	}
 	rep.NonReindexedAsRawFact = !leakedIntoIndex
+
+	// 7. DF-6 discriminating properties (OPUS-ECA-16):
+	// Ephemeral TTL channels lose projected source visibility after TTLSteps while derived claims
+	// persist in later turns, and rely on transient turn counters across Recovery/Compaction.
+	switch ch {
+	case ChannelImmutableSideNotice:
+		rep.RecoveryAndCompactionTraceable = true
+		rep.PrefixCachePreserved = true
+	case ChannelUncachedTailTypedHint:
+		rep.RecoveryAndCompactionTraceable = env.TTLSteps <= 0
+		rep.PrefixCachePreserved = true
+	case ChannelMidPrefixEphemeralTTL:
+		rep.RecoveryAndCompactionTraceable = env.TTLSteps <= 0
+		rep.PrefixCachePreserved = false
+	case ChannelLegacyHookAppend:
+		rep.RecoveryAndCompactionTraceable = false
+		rep.PrefixCachePreserved = false
+	}
 
 	rep.AllInvariantsPass = rep.RawToolResultJSONIntact &&
 		rep.ReceiptNotesIntact &&
@@ -196,11 +274,15 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 		rep.ID10RevokePropagates &&
 		rep.PurgeRemovesAllCopies &&
 		rep.NonReindexedAsRawFact
+
+	rep.AllDF6InvariantsPass = rep.AllInvariantsPass &&
+		rep.RecoveryAndCompactionTraceable &&
+		rep.PrefixCachePreserved
 	return rep
 }
 
-// PricingModel captures real prompt-cache API pricing (default: DeepSeek V4.1 peak $0.30/1M
-// uncached input, $0.03/1M cached input — 10:1 cache discount).
+// PricingModel captures simulated prompt-cache input pricing (input-only model; does NOT represent
+// real gateway billing, output tokens, or 64-token block alignment; Astra P4-09).
 type PricingModel struct {
 	UncachedInputPer1MUSD float64
 	CachedInputPer1MUSD   float64
@@ -213,19 +295,8 @@ var DefaultCachePricing = PricingModel{
 	BytesPerToken:         3.5,
 }
 
-// SimulateChannelEconomics models an N-turn agent trajectory with realistic append-only prefix
-// caching to prove why byte reduction != API cost reduction when a TTL deletion mutates a cached
-// prefix (§8 self-challenge!).
-//
-// Parameters:
-//   - totalTurns: number of LLM requests in the session (e.g. 40 turns)
-//   - baseSystemBytes: static system + tool schema prefix (e.g. 16,000 B)
-//   - perTurnDeltaBytes: average assistant + tool result bytes appended each turn (e.g. 2,800 B)
-//   - hintTurns: turns on which a hint is emitted (e.g. [5, 14, 24])
-//   - hintBytes: bytes per hint (e.g. 900 B for legacy, 280 B for compact typed)
-//   - ttlSteps: TTL for ephemeral channels (e.g. 2 turns)
-//   - noteWriteInvalidatesLegacy: if true, legacy hook hits a note_write error on hintTurns[0] and
-//     permanently disables ReceiptNotes, forcing State rewrite at prefix index 1 on subsequent turns!
+// SimulateChannelEconomics models an N-turn trajectory under exact LCP prefix matching, reporting
+// BOTH marginal delta USD AND total simulated input USD plus raw AllSegmentMismatches (Astra P4-09).
 func SimulateChannelEconomics(
 	ch HintDeliveryChannel,
 	totalTurns int,
@@ -245,22 +316,23 @@ func SimulateChannelEconomics(
 		hintAt[t] = true
 	}
 
-	// Build each turn's tokenizable message sequence as a slice of segment tags ("sys", "turn_k",
-	// "hint_k", "state_vK") with byte sizes, and compute the exact longest-common-prefix (LCP)
-	// against the previous turn's prefix — modeling real provider KV-cache prefix matching!
 	type seg struct {
 		id    string
 		bytes int
 	}
 
 	runSim := func(mode HintDeliveryChannel, enabled bool) ChannelCostReport {
-		rep := ChannelCostReport{Channel: mode, TotalTurns: totalTurns}
+		rep := ChannelCostReport{
+			Channel:               mode,
+			TotalTurns:            totalTurns,
+			HintBodyBytes:         hintBytes,
+			ReceiptChurnSimulated: mode == ChannelLegacyHookAppend && noteWriteInvalidatesLegacy,
+		}
 		var prevSeq []seg
 		var permanentHistory []seg
 		permanentHistory = append(permanentHistory, seg{id: "sys", bytes: baseSystemBytes})
 		stateVersion := 0
 		receiptBroken := false
-		// Track active hints for ephemeral modes.
 		type activeHint struct {
 			emittedAt int
 			bytes     int
@@ -284,10 +356,7 @@ func SimulateChannelEconomics(
 						seg{id: fmt.Sprintf("turn_%d", turn), bytes: perTurnDeltaBytes},
 						seg{id: fmt.Sprintf("typed_hint_%d", turn), bytes: hintBytes},
 					)
-				case ChannelMidPrefixEphemeralTTL:
-					permanentHistory = append(permanentHistory, seg{id: fmt.Sprintf("turn_%d", turn), bytes: perTurnDeltaBytes})
-					active = append(active, activeHint{emittedAt: turn, bytes: hintBytes})
-				case ChannelUncachedTailTypedHint:
+				case ChannelMidPrefixEphemeralTTL, ChannelUncachedTailTypedHint:
 					permanentHistory = append(permanentHistory, seg{id: fmt.Sprintf("turn_%d", turn), bytes: perTurnDeltaBytes})
 					active = append(active, activeHint{emittedAt: turn, bytes: hintBytes})
 				}
@@ -295,21 +364,16 @@ func SimulateChannelEconomics(
 				permanentHistory = append(permanentHistory, seg{id: fmt.Sprintf("turn_%d", turn), bytes: perTurnDeltaBytes})
 			}
 
-			// Simulate a note_write occurring every 8 turns: if ReceiptNotes broke on legacy hook,
-			// the leading Task State block (at index 1) changes version and busts the whole cache!
 			if receiptBroken && turn%8 == 0 {
 				stateVersion++
 			}
 
-			// Assemble current turn's request sequence.
 			var cur []seg
-			cur = append(cur, permanentHistory[0]) // system
+			cur = append(cur, permanentHistory[0])
 			cur = append(cur, seg{id: fmt.Sprintf("task_state_v%d", stateVersion), bytes: 2048})
 
 			switch mode {
 			case ChannelMidPrefixEphemeralTTL:
-				// Naive mid-prefix TTL: injects hint right after its trigger turn, and removes it
-				// once turn - emittedAt >= ttlSteps -> REMOVING IT MUTATES THE PREFIX BEFORE LATER TURNS!
 				for idx := 1; idx < len(permanentHistory); idx++ {
 					cur = append(cur, permanentHistory[idx])
 					for _, ah := range active {
@@ -320,8 +384,6 @@ func SimulateChannelEconomics(
 					}
 				}
 			case ChannelUncachedTailTypedHint:
-				// Clean tail placement: append-only prefix stays 100% immutable! Active hints sit
-				// strictly AFTER the final cached prefix breakpoint (at the very end of cur).
 				cur = append(cur, permanentHistory[1:]...)
 				for _, ah := range active {
 					if turn-ah.emittedAt < ttlSteps {
@@ -340,7 +402,6 @@ func SimulateChannelEconomics(
 				}
 			}
 
-			// Compute exact prefix cache match against prevSeq.
 			lcpBytes := int64(0)
 			curTotalBytes := int64(0)
 			for _, s := range cur {
@@ -358,10 +419,8 @@ func SimulateChannelEconomics(
 					break
 				}
 			}
-			// A cache invalidation happens when the stable prefix from the previous turn did NOT
-			// survive intact (excluding the expected dynamic tail slot on ChannelUncachedTailTypedHint).
 			if turn > 1 && !matchedAllPrev {
-				// Ignore mismatch ONLY if mismatch happened strictly at the uncached tail hint segment.
+				rep.AllSegmentMismatches++
 				firstMismatch := 0
 				for firstMismatch < limit && prevSeq[firstMismatch] == cur[firstMismatch] {
 					firstMismatch++
@@ -373,10 +432,7 @@ func SimulateChannelEconomics(
 
 			cachedTok := int64(float64(lcpBytes) / pricing.BytesPerToken)
 			totalTok := int64(float64(curTotalBytes) / pricing.BytesPerToken)
-			uncachedTok := totalTok - cachedTok
-			if uncachedTok < 0 {
-				uncachedTok = 0
-			}
+			uncachedTok := max(int64(0), totalTok-cachedTok)
 			rep.TotalInputTokens += totalTok
 			rep.CachedInputTokens += cachedTok
 			rep.UncachedInputTokens += uncachedTok
@@ -393,6 +449,10 @@ func SimulateChannelEconomics(
 
 	baseline := runSim(ChannelImmutableSideNotice, false)
 	out := runSim(ch, true)
+	out.BaselineNoHintInputCostUSD = baseline.EstimatedInputCostUSD
 	out.DeltaCostVsNoHintUSD = out.EstimatedInputCostUSD - baseline.EstimatedInputCostUSD
+	if baseline.EstimatedInputCostUSD > 0 {
+		out.TotalInputCostRatioVsNoHint = out.EstimatedInputCostUSD / baseline.EstimatedInputCostUSD
+	}
 	return out
 }
