@@ -22,8 +22,16 @@ import (
 )
 
 // LoadDB reads every non-maintenance session of one LumenCortex workspace database, read-only and
-// immutable so the evidence file is never written (no WAL, no journal).
+// immutable so the evidence file is never written (no WAL, no journal). immutable=1 also means the
+// write-ahead log is not read, so a database with a non-empty -wal is refused: its committed
+// transactions would be silently missing. Read a frozen, checkpointed copy instead
+// (13-experiment-methodology §3); never open the evidence file read-write to checkpoint it.
 func LoadDB(path string) ([]*Session, error) {
+	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
+		return nil, fmt.Errorf("%s: write-ahead log of %d bytes is not read under immutable=1; load a checkpointed copy", path, fi.Size())
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() + "?mode=ro&immutable=1"
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
