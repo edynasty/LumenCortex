@@ -47,6 +47,10 @@ type Daemon struct {
 	flightMu     sync.Mutex
 	globalFlight map[string]chan struct{}
 
+	// coordMu serializes all single-writer global/workspace configuration, trust, credential, MCP,
+	// and plugins.json mutations inside the daemon (HP-P2 C7).
+	coordMu sync.Mutex
+
 	mu               sync.Mutex
 	quiescing        bool
 	stopping         bool
@@ -124,12 +128,22 @@ func Start(cfg Config) (*Daemon, error) {
 		},
 		GlobalReceiptLookup: d.handleGlobalCommandReceipt,
 		DaemonHandlers: map[string]DaemonMethodHandler{
-			hostapi.MethodWorkspaceOpen:    d.handleWorkspaceOpen,
-			hostapi.MethodWorkspaceRelease: d.handleWorkspaceRelease,
-			hostapi.MethodWorkspaceClose:   d.handleWorkspaceClose,
-			hostapi.MethodWorkspaceList:    d.handleWorkspaceList,
-			hostapi.MethodDaemonHealth:     d.handleDaemonHealth,
-			hostapi.MethodDaemonDrain:      d.handleDaemonDrain,
+			hostapi.MethodWorkspaceOpen:        d.handleWorkspaceOpen,
+			hostapi.MethodWorkspaceRelease:     d.handleWorkspaceRelease,
+			hostapi.MethodWorkspaceClose:       d.handleWorkspaceClose,
+			hostapi.MethodWorkspaceList:        d.handleWorkspaceList,
+			hostapi.MethodDaemonHealth:         d.handleDaemonHealth,
+			hostapi.MethodDaemonDrain:          d.handleDaemonDrain,
+			hostapi.MethodConfigSchema:         d.handleConfigSchema,
+			hostapi.MethodConfigGet:            d.handleConfigGet,
+			hostapi.MethodConfigPatch:          d.handleConfigPatch,
+			hostapi.MethodConfigTrustSet:       d.handleConfigTrustSet,
+			hostapi.MethodCredentialsStatus:    d.handleCredentialsStatus,
+			hostapi.MethodCredentialsSet:       d.handleCredentialsSet,
+			hostapi.MethodCredentialsDelete:    d.handleCredentialsDelete,
+			hostapi.MethodMCPConfigGet:         d.handleMCPConfigGet,
+			hostapi.MethodMCPConfigUpdate:      d.handleMCPConfigUpdate,
+			hostapi.MethodPluginsDesiredUpdate: d.handlePluginsDesiredUpdate,
 		},
 	})
 

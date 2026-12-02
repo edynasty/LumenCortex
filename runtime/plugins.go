@@ -2,9 +2,12 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/pluginapi"
 )
 
@@ -27,7 +32,20 @@ var (
 	ErrPluginCapability      = errors.New("unsupported plugin capability")
 	ErrPluginNotFound        = errors.New("plugin not found")
 	ErrPluginStateInvalid    = errors.New("plugin state file is invalid")
+	ErrPluginStateConflict   = errors.New("plugin state file changed concurrently")
 )
+
+// ValidPluginID reports whether id matches Core's plugin manifest identifier grammar.
+func ValidPluginID(id string) bool {
+	return pluginIDPattern.MatchString(strings.TrimSpace(id))
+}
+
+// PluginStateDocument describes the global plugins.json desired-state document and its CAS digest.
+type PluginStateDocument struct {
+	Path     string
+	Digest   string
+	Disabled []string
+}
 
 // PluginStateFileName is the global file that records disabled plugins.
 const PluginStateFileName = "plugins.json"
@@ -339,6 +357,49 @@ func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool
 	return nil
 }
 
+// ReconcileDesired applies an already-persisted desired disabled map to this PluginRegistry WITHOUT
+// writing plugins.json. Used by the HP-P2 single-writer daemon coordinator so plugins.json is
+// written once under CAS and every open workspace Engine reconciles its own live plugins.
+func (r *PluginRegistry) ReconcileDesired(ctx context.Context, disabled map[string]bool) error {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+
+	r.mu.Lock()
+	r.disabled = maps.Clone(disabled)
+	if r.disabled == nil {
+		r.disabled = map[string]bool{}
+	}
+	r.stateErr = nil
+	ids := r.sortedIDsLocked()
+	r.mu.Unlock()
+
+	var joined error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return errors.Join(joined, ctx.Err())
+		}
+		r.mu.RLock()
+		entry := r.plugins[id]
+		state := entry.state
+		wantEnabled := !r.disabled[id]
+		r.mu.RUnlock()
+
+		switch {
+		case wantEnabled && state != PluginRunning:
+			if err := r.start(ctx, id); err != nil {
+				joined = errors.Join(joined, err)
+			}
+		case !wantEnabled && state == PluginRunning:
+			if err := r.stop(ctx, id, PluginDisabled); err != nil {
+				joined = errors.Join(joined, err)
+			}
+		case !wantEnabled:
+			r.setState(id, PluginDisabled)
+		}
+	}
+	return joined
+}
+
 func (r *PluginRegistry) setState(id string, state PluginState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -507,8 +568,13 @@ func readPluginState(path string) (map[string]bool, error) {
 }
 
 func writePluginState(path string, disabled map[string]bool) error {
+	_, err := writePluginStateAtomic(path, disabled)
+	return err
+}
+
+func writePluginStateAtomic(path string, disabled map[string]bool) (string, error) {
 	if path == "" {
-		return errors.New("plugin state path is unavailable")
+		return "", errors.New("plugin state path is unavailable")
 	}
 	file := pluginStateFile{Version: 1, Disabled: []string{}}
 	for id, off := range disabled {
@@ -519,16 +585,147 @@ func writePluginState(path string, disabled map[string]bool) error {
 	sort.Strings(file.Disabled)
 	raw, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	raw = append(raw, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
+	tmp, err := os.CreateTemp(dir, ".plugins.json.tmp-*")
+	if err != nil {
+		return "", err
 	}
-	return os.Rename(tmp, path)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return "", err
+	}
+	committed = true
+	return config.Digest(raw), nil
+}
+
+// ReadPluginStateDocument reads plugins.json and returns its sorted disabled plugin list and CAS digest.
+// A missing file returns an empty document with an empty digest.
+func ReadPluginStateDocument(path string) (PluginStateDocument, error) {
+	doc := PluginStateDocument{Path: path, Disabled: []string{}}
+	if strings.TrimSpace(path) == "" {
+		return doc, nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return doc, nil
+	}
+	if err != nil {
+		return PluginStateDocument{}, err
+	}
+	if len(raw) > maxPluginStateBytes {
+		return PluginStateDocument{}, fmt.Errorf("%w: %s exceeds %d bytes", ErrPluginStateInvalid, path, maxPluginStateBytes)
+	}
+	var file pluginStateFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return PluginStateDocument{}, fmt.Errorf("%w: %v", ErrPluginStateInvalid, err)
+	}
+	if file.Version != 1 {
+		return PluginStateDocument{}, fmt.Errorf("%w: unsupported version %d", ErrPluginStateInvalid, file.Version)
+	}
+	doc.Digest = config.Digest(raw)
+	seen := make(map[string]bool, len(file.Disabled))
+	for _, id := range file.Disabled {
+		if !seen[id] {
+			seen[id] = true
+			doc.Disabled = append(doc.Disabled, id)
+		}
+	}
+	sort.Strings(doc.Disabled)
+	return doc, nil
+}
+
+// SavePluginStateCAS atomically updates one plugin's desired enabled state in plugins.json under an
+// advisory file lock and optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
+func SavePluginStateCAS(path, pluginID string, enabled bool, expectedDigest string) (string, map[string]bool, error) {
+	pluginID = strings.TrimSpace(pluginID)
+	if !ValidPluginID(pluginID) {
+		return "", nil, fmt.Errorf("invalid plugin id %q", pluginID)
+	}
+	if strings.TrimSpace(path) == "" {
+		return "", nil, errors.New("plugin state path is unavailable")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	unlock, err := lockPluginStateFile(abs)
+	if err != nil {
+		return "", nil, err
+	}
+	defer unlock()
+
+	doc, err := ReadPluginStateDocument(abs)
+	if err != nil {
+		return "", nil, err
+	}
+	if doc.Digest != expectedDigest {
+		return "", nil, ErrPluginStateConflict
+	}
+	disabled := make(map[string]bool, len(doc.Disabled)+1)
+	for _, id := range doc.Disabled {
+		disabled[id] = true
+	}
+	if enabled {
+		delete(disabled, pluginID)
+	} else {
+		disabled[pluginID] = true
+	}
+	newDigest, err := writePluginStateAtomic(abs, disabled)
+	if err != nil {
+		return "", nil, err
+	}
+	return newDigest, disabled, nil
+}
+
+func lockPluginStateFile(path string) (func(), error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("plugin state lock: %w", err)
+	}
+	sum := sha256.Sum256([]byte("plugins:" + path))
+	dir := filepath.Join(cache, "lumencortex", "plugin-locks")
+	id := hex.EncodeToString(sum[:16])
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l, err := runlock.TryAcquire(dir, id)
+		if err == nil {
+			return func() { _ = l.Release() }, nil
+		}
+		if !errors.Is(err, runlock.ErrHeld) {
+			return nil, fmt.Errorf("plugin state lock: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("plugin state lock: %s is busy", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // pluginHost is the Host one started plugin receives; it is closed when the plugin stops.

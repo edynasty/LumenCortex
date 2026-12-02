@@ -640,6 +640,24 @@ func (e *Engine) SetPluginEnabled(ctx context.Context, id string, enabled bool) 
 	return e.plugins.SetEnabled(ctx, id, enabled)
 }
 
+// ReconcilePluginsDesired applies a persisted global desired disabled-plugin map to this Engine
+// without re-writing plugins.json (used by the HP-P2 daemon single-writer coordinator).
+func (e *Engine) ReconcilePluginsDesired(ctx context.Context, disabled map[string]bool) error {
+	if e.plugins == nil {
+		return nil
+	}
+	return e.plugins.ReconcileDesired(ctx, disabled)
+}
+
+// ReloadMCPConfig updates this Engine's in-memory MCP registry for scope ("global" or "project")
+// after the daemon single-writer commits mcp.json under CAS, stopping any removed or changed servers.
+func (e *Engine) ReloadMCPConfig(scope string, configs map[string]mcp.Config) error {
+	if e.mcpRegistry == nil {
+		return nil
+	}
+	return e.mcpRegistry.ReloadScope(scope, configs)
+}
+
 // Health reports the Engine's state. The agent limit is the configured one when the configuration
 // loads, else the limit the last run start applied.
 func (e *Engine) Health() Health {

@@ -525,6 +525,28 @@ func (m *WorkspaceManager) Engines() map[string]*runtime.Engine {
 	return out
 }
 
+// AuthorizeWorkspace verifies client access to an open workspace and returns its canonical path and
+// Engine (if live). Used by C7 single-writer config/trust/MCP handlers.
+func (m *WorkspaceManager) AuthorizeWorkspace(client *AuthenticatedClient, wsID string) (string, *runtime.Engine, error) {
+	wsID = strings.TrimSpace(wsID)
+	if wsID == "" {
+		return "", nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.byID[wsID]
+	if !ok {
+		return "", nil, hostapi.NewError(hostapi.CodeNotFound, "workspace is not open")
+	}
+	if client != nil && !client.WorkspaceAllowed(entry.canonicalPath, wsID) {
+		return "", nil, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
+	}
+	if entry.state == hostapi.WorkspaceStateStopping {
+		return "", nil, hostapi.NewError(hostapi.CodeServerDraining, "workspace is stopping")
+	}
+	return entry.canonicalPath, entry.engine, nil
+}
+
 func (m *WorkspaceManager) openViewLocked(entry *managedWorkspace, attID string) hostapi.WorkspaceOpenView {
 	return hostapi.WorkspaceOpenView{
 		Workspace:     workspaceViewForEngine(entry.workspaceID, entry.engine),

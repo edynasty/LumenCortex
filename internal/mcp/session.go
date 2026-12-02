@@ -46,6 +46,7 @@ type server struct {
 	cfg       Config
 	scope     string
 	current   session
+	removed   bool
 	starting  bool
 	startDone chan struct{}
 	// lastUsed is when the last call or tool listing touched the server; the idle timer stops it.
@@ -190,6 +191,10 @@ func (s *server) tools() ([]Tool, string) {
 // catalog timeout so a server that never answers cannot hold a run.
 func (s *server) ensure(ctx context.Context) (session, error) {
 	s.mu.Lock()
+	if s.removed {
+		s.mu.Unlock()
+		return nil, ErrNotConnected
+	}
 	if s.cfg.Disabled {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrServerDisabled, s.cfg.ID)
@@ -233,6 +238,13 @@ func (s *server) ensure(ctx context.Context) (session, error) {
 	s.starting = false
 	s.lastStartAttempt = time.Now()
 	s.lastStartFailed = err != nil
+	if err == nil && (s.removed || s.cfg.Disabled || !sameSpawnConfig(s.cfg, cfg)) {
+		s.lastErr = ErrNotConnected.Error()
+		close(done)
+		s.mu.Unlock()
+		_ = started.Close()
+		return nil, ErrNotConnected
+	}
 	if err == nil {
 		s.current = started
 		s.sem = make(chan struct{}, cfg.maxConcurrent())
@@ -247,6 +259,7 @@ func (s *server) ensure(ctx context.Context) (session, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.recordCatalog(cfg, current.Tools())
 	return current, nil
 }
 
@@ -267,7 +280,6 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string) (sessi
 		if err != nil {
 			return nil, err
 		}
-		s.recordCatalog(cfg, client.Tools())
 		return client, nil
 	default:
 		if path, err := exec.LookPath(cfg.Command); err != nil {
@@ -279,7 +291,6 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string) (sessi
 		if err != nil {
 			return nil, err
 		}
-		s.recordCatalog(cfg, client.Tools())
 		return client, nil
 	}
 }
@@ -291,6 +302,10 @@ func (s *server) recordCatalog(cfg Config, tools []Tool) {
 		return
 	}
 	s.mu.Lock()
+	if s.removed || !sameSpawnConfig(s.cfg, cfg) {
+		s.mu.Unlock()
+		return
+	}
 	s.catalog = tools
 	s.catalogSet = true
 	scope := s.scope
@@ -493,6 +508,7 @@ func (s *server) dropClient(failed session) {
 func (s *server) detach() release {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.removed = true
 	return s.takeLocked()
 }
 

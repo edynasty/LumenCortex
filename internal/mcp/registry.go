@@ -16,7 +16,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/runlock"
 )
+
+// ErrConfigConflict reports an optimistic CAS mismatch when saving mcp.json.
+var ErrConfigConflict = errors.New("mcp config file changed concurrently")
 
 const (
 	MaxServers     = 64
@@ -307,15 +313,71 @@ func (r *Registry) DeleteScope(scope, id string) error {
 		r.mu.Unlock()
 		return err
 	}
+	prev, existed := target[id]
 	delete(target, id)
 	stopped := r.stopServersLocked(id)
-	// The host deleted the definition: the catalogs its starts recorded go with it, so an identical
-	// entry written back by anything else is not offered from them before the host starts it again.
-	r.forgetCatalogs(id)
+	// Remove only the catalogs fingerprinted for this deleted entry so a shadowed server in the
+	// other scope keeps its own catalog intact (MCP-002).
+	if existed {
+		r.forgetCatalogsFor(prev, scope)
+	}
 	saveErr := saveConfigFile(path, target)
 	r.mu.Unlock()
 	closeReleases(stopped)
 	return saveErr
+}
+
+// ReloadScope replaces the in-memory configs for scope ("global" or "project") after an external
+// single-writer CAS save (HP-P2 C7 daemon coordinator), stopping removed or changed servers cleanly
+// outside the registry lock and updating fingerprinted catalogs.
+func (r *Registry) ReloadScope(scope string, configs map[string]Config) error {
+	r.mu.Lock()
+	target, _, err := r.scopeLocked(scope)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	next := make(map[string]Config, len(configs))
+	for id, cfg := range configs {
+		cfg.ID = id
+		cfg.Workspace = ""
+		cfg.Scope = ""
+		cfg.BlockedByTrust = false
+		next[id] = cfg
+	}
+	var stopped []release
+	for id, prev := range target {
+		after, stillExists := next[id]
+		if !stillExists {
+			r.forgetCatalogsFor(prev, scope)
+		} else {
+			r.rerecordCatalogs(prev, after, scope)
+		}
+	}
+	changedIDs := make(map[string]bool, len(target)+len(next))
+	for id := range target {
+		changedIDs[id] = true
+	}
+	for id := range next {
+		changedIDs[id] = true
+	}
+	if scope == ScopeGlobal {
+		r.globalConfigs = next
+	} else {
+		r.projectConfigs = next
+	}
+	for id := range changedIDs {
+		if _, existsGlobal := r.globalConfigs[id]; !existsGlobal {
+			if _, existsProject := r.projectConfigs[id]; !existsProject {
+				stopped = append(stopped, r.stopServersLocked(id)...)
+				continue
+			}
+		}
+		stopped = append(stopped, r.reconfigureLocked(id)...)
+	}
+	r.mu.Unlock()
+	closeReleases(stopped)
+	return nil
 }
 
 func (r *Registry) scopeLocked(scope string) (map[string]Config, string, error) {
@@ -789,15 +851,168 @@ func (r *Registry) runtimeWorkspace(workspace string) (string, error) {
 	return filepath.Clean(abs), nil
 }
 
-func loadConfigFile(path string) (map[string]Config, error) {
-	configs := make(map[string]Config)
+func configDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// ReadConfigDocument reads and validates an mcp.json file and returns its validated servers map and
+// "sha256:..." CAS digest. A missing file returns an empty map and empty digest.
+func ReadConfigDocument(path string) (map[string]Config, string, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return configs, nil
+		return map[string]Config{}, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	configs, err := parseConfigBytes(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return configs, configDigest(raw), nil
+}
+
+// SaveConfigCAS validates servers and writes mcp.json atomically under an advisory lock and
+// optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
+func SaveConfigCAS(path string, servers map[string]Config, expectedDigest string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("mcp config path is unavailable")
+	}
+	if len(servers) > MaxServers {
+		return "", errors.New("mcp server configuration limit exceeded")
+	}
+	clean := make(map[string]Config, len(servers))
+	for id, cfg := range servers {
+		id = strings.TrimSpace(id)
+		if cfg.ID == "" {
+			cfg.ID = id
+		}
+		cfg.ID = strings.TrimSpace(cfg.ID)
+		if cfg.ID != id || !serverIDPattern.MatchString(cfg.ID) {
+			return "", fmt.Errorf("invalid mcp server id %q", id)
+		}
+		cfg.Name = strings.TrimSpace(cfg.Name)
+		cfg.Command = strings.TrimSpace(cfg.Command)
+		cfg.URL = strings.TrimSpace(cfg.URL)
+		cfg.Workspace = ""
+		cfg.Scope = ""
+		cfg.BlockedByTrust = false
+		if cfg.ProtocolMode == "" {
+			cfg.ProtocolMode = ModeLegacy
+		}
+		if cfg.ProtocolMode != ModeLegacy && cfg.ProtocolMode != ModeModern {
+			return "", errors.New("unsupported mcp protocol mode")
+		}
+		if err := ValidateConfig(cfg); err != nil {
+			return "", err
+		}
+		if err := validateTools(cfg); err != nil {
+			return "", err
+		}
+		clean[cfg.ID] = cfg
+	}
+	raw, err := json.MarshalIndent(ConfigFile{Servers: clean}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	raw = append(raw, '\n')
+	if len(raw) > MaxConfigBytes {
+		return "", errors.New("mcp configuration exceeds runtime limit")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	unlock, err := lockMCPConfigFile(abs)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
+	curDigest := ""
+	if curRaw, rerr := os.ReadFile(abs); rerr == nil {
+		curDigest = configDigest(curRaw)
+	} else if !os.IsNotExist(rerr) {
+		return "", rerr
+	}
+	if curDigest != expectedDigest {
+		return "", ErrConfigConflict
+	}
+	dir := filepath.Dir(abs)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".mcp.json.tmp-*")
+	if err != nil {
+		return "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp.Name(), abs); err != nil {
+		return "", err
+	}
+	committed = true
+	return configDigest(raw), nil
+}
+
+func lockMCPConfigFile(path string) (func(), error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("mcp config lock: %w", err)
+	}
+	sum := sha256.Sum256([]byte("mcp:" + path))
+	dir := filepath.Join(cache, "lumencortex", "mcp-locks")
+	id := hex.EncodeToString(sum[:16])
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l, err := runlock.TryAcquire(dir, id)
+		if err == nil {
+			return func() { _ = l.Release() }, nil
+		}
+		if !errors.Is(err, runlock.ErrHeld) {
+			return nil, fmt.Errorf("mcp config lock: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("mcp config lock: %s is busy", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func loadConfigFile(path string) (map[string]Config, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return make(map[string]Config), nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return parseConfigBytes(raw)
+}
+
+func parseConfigBytes(raw []byte) (map[string]Config, error) {
+	configs := make(map[string]Config)
 	if len(raw) > MaxConfigBytes {
 		return nil, errors.New("mcp configuration exceeds runtime limit")
 	}
