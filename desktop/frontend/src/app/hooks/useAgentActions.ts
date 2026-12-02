@@ -4,6 +4,8 @@ import { composeQuotedInput, quotesSendable, type EditorSelectionQuote, type Quo
 import { bridge } from "../../lib/bridge";
 import { continueAgentRun, startAgentRun, withStartedRow } from "../../lib/agent-pause-points";
 import { isStartOutcomeUnknown } from "../../lib/start-refusal";
+import { stopOutcomeNotice, type StopNoticeCopy } from "../../lib/execution-tasks";
+import type { AppNotice } from "../NoticeToast";
 import { approveGateAndContinue } from "../../lib/workflow-gate";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
@@ -40,6 +42,9 @@ type Options = {
   setRuntimeKind: Dispatch<SetStateAction<RuntimeKind>>;
   setBusy: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string>>;
+  /** Words for Core's answer to the thread's Stop; an unknown or truncated answer is an error, the rest a notice. */
+  stopCopy: StopNoticeCopy;
+  onNotice: (notice: AppNotice) => void;
   refreshCurrent: (sessionId?: string) => Promise<void>;
   resetSessionRuntime: () => void;
   /** The workflow summary the conversation shows; a gate is approved from it. */
@@ -70,6 +75,8 @@ export function useAgentActions({
   setRuntimeKind,
   setBusy,
   setError,
+  stopCopy,
+  onNotice,
   refreshCurrent,
   resetSessionRuntime,
   workflowSummary,
@@ -179,12 +186,16 @@ export function useAgentActions({
 
   // The thread's Stop is the subtree Stop (ADR-0006 D4): it ends this thread's run and every task and
   // subagent it started that this process runs. Cancelling the run alone would leave its tasks running.
+  // Core's answer is a request per run, not a stop: nothing is marked stopped or interrupted here; the
+  // state read afterwards shows when runs end. What Core could not ask to stop is said, never dropped.
   async function cancelAgent() {
     if (!selectedSessionId || busy) return;
     setBusy(true);
     setError("");
     try {
-      await bridge.cancelSubtree(selectedSessionId);
+      const notice = stopOutcomeNotice(stopCopy, await bridge.cancelSubtree(selectedSessionId));
+      if (notice?.tone === "danger") setError(notice.text);
+      else if (notice) onNotice({ text: notice.text });
       setWorkspaceState(await bridge.state());
       await refreshCurrent(selectedSessionId);
     } catch (err) {

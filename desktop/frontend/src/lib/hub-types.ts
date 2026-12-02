@@ -126,14 +126,18 @@ export type HubEventGap = { lost: number };
 /** Why a Hub stream ended without the panel stopping it. */
 export type HubStreamEnd = "resync" | "cursor_reset" | "revoked" | "closed" | "failed" | string;
 /**
- * One Hub stream delivery through the Host. `events` are applied events in history order, or one live
- * event. `cursor` is the applied cursor, opaque, that a new stream resumes from. `opened` is the first
- * notice: the panel re-reads Core's view once to cover what happened before it. `refresh` asks for the same
- * re-read. `closed` marks the last notice, for `end` with the Host's message in `error`; `reset` says the
- * cursor must not be resumed (the panel rebuilds from Core's view and starts at the end).
+ * One Hub stream delivery through the Host. `events` are processed events in history order, or one live
+ * event. `cursor` is the backend's processed position, opaque; it is not proof that the page applied
+ * anything (`useHubStream` keeps the applied cursor). `stream` is the StartHubEvents call that sent it and
+ * `seq` numbers that stream's notices from 1. `opened` is the first notice: the panel re-reads Core's view
+ * once to cover what happened before it. `refresh` asks for the same re-read. `closed` marks the last
+ * notice, for `end` with the Host's message in `error`; `reset` says no cursor of this stream may be
+ * resumed (the panel rebuilds from Core's view and starts at the end).
  */
 export type HubEventNotice = {
   sessionId: string;
+  stream: number;
+  seq: number;
   events: HostEvent[];
   cursor?: string;
   opened?: boolean;

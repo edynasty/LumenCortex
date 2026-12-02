@@ -2902,7 +2902,7 @@
         "string"
       ],
       "results": [
-        "bool",
+        "int64",
         "error"
       ],
       "domain": "events",
@@ -5608,6 +5608,8 @@
       "kind": "struct",
       "fields": [
         "sessionId string",
+        "stream int64",
+        "seq int64",
         "events []desktop/backend.HostEvent",
         "cursor string ,omitempty",
         "opened bool ,omitempty",

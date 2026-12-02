@@ -19,6 +19,8 @@ const MAX_OUTPUT = 40;
 const MAX_STEERS = 20;
 const MAX_MESSAGES = 200;
 const REFRESH_DELAY_MS = 150;
+/** While the stream is live the view is still read every this many 3s ticks (30s). */
+const LIVE_RECONCILE_TICKS = 10;
 
 export type SteerRow = { commandId: string; sessionId: string; text: string; status: "queued" | "applied" };
 
@@ -109,8 +111,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
         setOutput(rows => [...rows, event].slice(-MAX_OUTPUT));
         continue;
       }
-      // The backend applies a durable event only because this panel re-reads Core's view for it
-      // (desktopEventFamilies): any family, including ones the panel has no handling of its own for.
+      // The backend passes on a durable event only because this panel re-reads Core's view for it
+      // (desktopKnowsEvent, exact reviewed types): including ones the panel has no handling of its own for.
       if (event.reliability !== "live" || changesView(event.type)) refresh = true;
     }
     if (refresh) scheduleRefresh();
@@ -121,10 +123,11 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   // that it happened.
   const stream = useHubStream(rootSessionId, labels.hubStreamOff, {
     onNotice: applyNotice,
+    onMissed: scheduleRefresh,
     onEnd: scheduleRefresh,
     onError: cause => setError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
   });
-  const { live: streamLive, viewRead } = stream;
+  const { live: streamLive, beginRead, viewRead } = stream;
 
   useEffect(() => {
     let disposed = false;
@@ -133,12 +136,14 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     const read = async () => {
       if (reading || failed) return;
       reading = true;
+      // What this read covers is fixed before it begins: only notices taken earlier are in Core's view.
+      const token = beginRead();
       try {
         const next = await bridge.hubView(rootSessionId);
         if (!disposed) {
           setView(next);
           setError("");
-          viewRead();
+          viewRead(token);
         }
       } catch (cause) {
         failed = true;
@@ -148,10 +153,13 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       }
     };
     void read();
-    // Events drive the refresh while the stream is up; without it the view polls.
-    const timer = window.setInterval(() => { if (!streamLive) void read(); }, 3000);
+    // Events drive the refresh while the stream is up; without it the view polls. A live stream is still
+    // reconciled now and then: a Wails delivery has no acknowledgement, and the last notice of a quiet
+    // stream that never arrived leaves no later number to show the hole.
+    let ticks = 0;
+    const timer = window.setInterval(() => { ticks += 1; if (!streamLive || ticks % LIVE_RECONCILE_TICKS === 0) void read(); }, 3000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [rootSessionId, revision, streamLive, viewRead, labels.runtimeUnavailable]);
+  }, [rootSessionId, revision, streamLive, beginRead, viewRead, labels.runtimeUnavailable]);
 
   useEffect(() => {
     let disposed = false;

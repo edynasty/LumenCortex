@@ -8,6 +8,7 @@
  */
 import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { AppNotice } from "../NoticeToast";
 import { sessionRuntime } from "../../lib/session-runtime";
 import { useResolvedRuntime } from "./useResolvedRuntime";
 import { sessionUI } from "../../lib/session-ui";
@@ -46,6 +47,8 @@ type Options = {
   setBusy: Dispatch<SetStateAction<boolean>>;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
   setError: Dispatch<SetStateAction<string>>;
+  /** A window notice: what a Stop could not do that is not a failure (a run held by another process). */
+  onNotice: (notice: AppNotice) => void;
   /** A new conversation has become a thread: show it here. */
   onCreated: (sessionId: string) => void;
   /** Review feedback went to the thread: show its conversation. */
@@ -106,6 +109,8 @@ export function useConversation(options: Options) {
     setRuntimeKind,
     setBusy,
     setError,
+    stopCopy: labels,
+    onNotice: options.onNotice,
     refreshCurrent: data.refreshCurrent,
     resetSessionRuntime: data.reset,
     workflowSummary: data.workflowSummary,

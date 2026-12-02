@@ -248,7 +248,7 @@ func TestProjectSwitchStopsTheHubStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	started, err := app.StartHubEvents(session.ID, "")
-	if err != nil || !started {
+	if err != nil || started == 0 {
 		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
 	}
 	if !hubStreamRunning(app) {
@@ -265,7 +265,7 @@ func TestProjectSwitchStopsTheHubStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started, err := app.StartHubEvents(moved.ID, ""); err != nil || !started {
+	if started, err := app.StartHubEvents(moved.ID, ""); err != nil || started == 0 {
 		t.Fatalf("the stream did not restart: started=%v err=%v", started, err)
 	}
 	if _, err := app.OpenWorkspace(app.backend.WorkspacePath()); err != nil {
@@ -288,13 +288,13 @@ func TestHubStreamWithoutAWindowContextIsRefused(t *testing.T) {
 	}
 	window := app.ctx
 	app.ctx = nil
-	if started, err := app.StartHubEvents(session.ID, ""); err == nil || started {
+	if started, err := app.StartHubEvents(session.ID, ""); err == nil || started != 0 {
 		t.Fatalf("a stream started with no window context: started=%v err=%v", started, err)
 	}
 	closed, cancel := context.WithCancel(context.Background())
 	cancel()
 	app.ctx = closed
-	if started, err := app.StartHubEvents(session.ID, ""); err == nil || started {
+	if started, err := app.StartHubEvents(session.ID, ""); err == nil || started != 0 {
 		t.Fatalf("a stream started on a closed window: started=%v err=%v", started, err)
 	}
 
@@ -318,7 +318,7 @@ func TestHubStreamWithoutAWindowContextIsRefused(t *testing.T) {
 		delivered = append(delivered, notice)
 	}
 	app.ctx = window
-	if started, err := app.StartHubEvents(session.ID, ""); err != nil || !started {
+	if started, err := app.StartHubEvents(session.ID, ""); err != nil || started == 0 {
 		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
 	}
 	// The window's context is changed below; the stream's own opening notice reads it, so it is awaited
@@ -342,6 +342,77 @@ func TestHubStreamWithoutAWindowContextIsRefused(t *testing.T) {
 	}
 }
 
+// Every stream StartHubEvents starts gets a new number, and each notice carries the number of the stream
+// that produced it (DT04 §12.1): a page that started stream N ignores a late notice of a stream before N.
+// The replaced stream delivers nothing after its replacement's first notice, and each stream numbers its
+// own notices from 1 so the page can tell one it never received.
+func TestHubStreamsAreNumberedAndAReplacedOneGoesQuiet(t *testing.T) {
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+	session, err := app.CreateSession("numbered Hub streams")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu        sync.Mutex
+		delivered []backend.HubEventNotice
+	)
+	app.emitHubEvent = func(_ context.Context, notice backend.HubEventNotice) {
+		mu.Lock()
+		delivered = append(delivered, notice)
+		mu.Unlock()
+	}
+	notices := func() []backend.HubEventNotice {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]backend.HubEventNotice(nil), delivered...)
+	}
+	openedBy := func(stream int64) bool {
+		for _, n := range notices() {
+			if n.Stream == stream && n.Opened {
+				return true
+			}
+		}
+		return false
+	}
+	first, err := app.StartHubEvents(session.ID, "")
+	if err != nil || first == 0 {
+		t.Fatalf("first stream: %v %v", first, err)
+	}
+	waitFor(t, "the first stream to open", func() bool { return openedBy(first) })
+	second, err := app.StartHubEvents(session.ID, "")
+	if err != nil || second <= first {
+		t.Fatalf("second stream %d after %d: %v", second, first, err)
+	}
+	waitFor(t, "the second stream to open", func() bool { return openedBy(second) })
+	if _, err := app.backend.ControlHub(context.Background(), backend.HubCommand{SessionID: session.ID, CommandID: "attach-n", Verb: lcx.HubVerbAttach}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the attach to reach the second stream", func() bool {
+		for _, n := range notices() {
+			if n.Stream == second && len(n.Events) > 0 {
+				return true
+			}
+		}
+		return false
+	})
+	seen := map[int64]int64{}
+	secondStarted := false
+	for _, n := range notices() {
+		if n.Stream != first && n.Stream != second {
+			t.Fatalf("a notice of an unknown stream %d: %+v", n.Stream, n)
+		}
+		if n.Stream == second {
+			secondStarted = true
+		} else if secondStarted {
+			t.Fatalf("the replaced stream delivered after its replacement: %+v", n)
+		}
+		if n.Seq != seen[n.Stream]+1 {
+			t.Fatalf("stream %d notice %d follows %d", n.Stream, n.Seq, seen[n.Stream])
+		}
+		seen[n.Stream] = n.Seq
+	}
+}
+
 // A notice the stream itself delivers into a closed window stops the stream without deadlocking: the
 // delivery runs on the stream's goroutine, and stopping waits for that goroutine to leave.
 func TestUndeliverableNoticeFromTheStreamStopsIt(t *testing.T) {
@@ -357,7 +428,7 @@ func TestUndeliverableNoticeFromTheStreamStopsIt(t *testing.T) {
 			openOnce.Do(func() { close(opened) })
 		}
 	}
-	if started, err := app.StartHubEvents(session.ID, ""); err != nil || !started {
+	if started, err := app.StartHubEvents(session.ID, ""); err != nil || started == 0 {
 		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
 	}
 	<-opened

@@ -98,7 +98,7 @@ export type AppAPI = {
   ConfigureHub(id: string, specs: HubTaskSpec[]): Promise<void>;
   GetHubView(id: string): Promise<HubView>;
   ControlHub(command: HubCommand): Promise<HubCommandOutcome>;
-  StartHubEvents(sessionId: string, after: string): Promise<boolean>;
+  StartHubEvents(sessionId: string, after: string): Promise<number>;
   StopHubEvents(): Promise<void>;
   SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
   GetWorkerMessages(root: string, after: number): Promise<WorkerMessagePage>;
@@ -313,7 +313,7 @@ export const bridge = {
   configureHub: (id: string, specs: HubTaskSpec[]) => api().ConfigureHub(id, specs),
   hubView: (id: string) => api().GetHubView(id),
   controlHub: (command: HubCommand) => api().ControlHub(command),
-  /** Replaces the window's Hub stream with one resuming after the cursor of an earlier notice ("" starts at the end); notices arrive on `onHubEvent`. */
+  /** Replaces the window's Hub stream with one resuming after the page's applied cursor ("" starts at the end); returns the stream's number, which its notices on `onHubEvent` carry. */
   startHubEvents: (sessionId: string, after = "") => api().StartHubEvents(sessionId, after),
   stopHubEvents: () => api().StopHubEvents(),
   sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),

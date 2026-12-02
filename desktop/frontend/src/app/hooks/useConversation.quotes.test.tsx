@@ -71,6 +71,7 @@ function render(initial: { sessionId: string; workspace?: string; sessionList?: 
       setBusy: vi.fn(),
       setWorkspaceState: vi.fn(),
       setError: vi.fn(),
+      onNotice: vi.fn(),
       onCreated: vi.fn(),
       onReviewSent: vi.fn(),
     } as Parameters<typeof useConversation>[0]);

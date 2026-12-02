@@ -107,7 +107,10 @@ const EVENTS = [
   runtimeEvent(5, "tool.end", { data: { toolCallId: "k1", name: "bash", ok: false, step: 2 } }),
 ];
 
-let emit: (notice: HubEventNotice) => void;
+// Notices the tests send come from the stream the panel started last, numbered in order.
+let emit: (notice: Omit<HubEventNotice, "stream" | "seq">) => void;
+let streamId = 0;
+let seq = 0;
 let width = 1440;
 
 beforeEach(() => {
@@ -117,10 +120,11 @@ beforeEach(() => {
   mocks.controlAgentDebug.mockResolvedValue({ runId: "r1", state: "running", revision: 8, boundary: { event: "", step: 0 }, breakpoints: [] });
   mocks.hubView.mockResolvedValue(view());
   mocks.workerMessages.mockResolvedValue({ messages: [], cursor: 0, hasMore: false });
-  mocks.startHubEvents.mockResolvedValue(true);
+  streamId = 0;
+  mocks.startHubEvents.mockImplementation(() => { streamId += 1; seq = 0; return Promise.resolve(streamId); });
   mocks.stopHubEvents.mockResolvedValue(undefined);
   mocks.onHubEvent.mockImplementation((callback: (notice: HubEventNotice) => void) => {
-    emit = callback;
+    emit = notice => callback({ ...notice, stream: streamId, seq: ++seq });
     return () => undefined;
   });
   mocks.onRuntimeEvent.mockImplementation(() => () => undefined);
@@ -315,8 +319,8 @@ describe("TimelineView: Hub", () => {
     await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
   });
 
-  // The backend applies a durable event of any family it knows only because the panel re-reads Core's
-  // view for it (DT04-CR13-R-01): families without a handling of their own here are no exception.
+  // The backend passes on a durable event of a reviewed type only because the panel re-reads Core's view
+  // for it (DT04-CR13-R-01, §12.2): types without a handling of their own here are no exception.
   it.each(["budget.spend", "llm.complete", "hub.state.error", "worktree.created", "checks.approved"])(
     "re-reads the view for an applied %s event",
     async (type) => {
@@ -341,7 +345,8 @@ describe("TimelineView: Hub", () => {
   });
 
   it("says why the stream ended when it cannot reconnect, and polls", async () => {
-    mocks.startHubEvents.mockResolvedValueOnce(true).mockRejectedValue(new Error("no workspace is open"));
+    mocks.startHubEvents.mockReset();
+    mocks.startHubEvents.mockImplementationOnce(() => { streamId += 1; seq = 0; return Promise.resolve(streamId); }).mockRejectedValue(new Error("no workspace is open"));
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);
     emit({ sessionId: "s1", cursor: "c1.40", events: [hubEvent(40, "tool.end")] });

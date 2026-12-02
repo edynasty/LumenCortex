@@ -45,27 +45,35 @@ func (a *App) ControlHub(command backend.HubCommand) (backend.HubCommandOutcome,
 	return a.backend.ControlHub(ctx, command)
 }
 
-// StartHubEvents replaces the window's Hub stream with one for sessionID resuming after the cursor of an
-// earlier notice ("" starts at the end of the history). Notices arrive on the hub:event Wails event.
-func (a *App) StartHubEvents(sessionID string, after string) (bool, error) {
+// StartHubEvents replaces the window's Hub stream with one for sessionID resuming after the page's
+// applied cursor ("" starts at the end of the history). Notices arrive on the hub:event Wails event and
+// carry the returned stream number, so the page can ignore a late notice of a stream it replaced.
+func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		// Without the Wails context no notice can reach the page, and a stream that dropped them
 		// would leave the panel claiming to be live over a stale view (HB-07).
-		return false, errNoWindowContext
+		return 0, errNoWindowContext
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return 0, err
 	}
 	// The previous stream stops, and has delivered its last notice, before the new one opens, so no
-	// notice of the old stream follows the new stream's opening notice.
+	// notice of the old stream follows the new stream's opening notice from this side.
 	a.stopHubStream()
-	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, a.emitHubNotice)
+	a.hubMu.Lock()
+	a.hubStreams++
+	stream := a.hubStreams
+	a.hubMu.Unlock()
+	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, func(notice backend.HubEventNotice) {
+		notice.Stream = stream
+		a.emitHubNotice(notice)
+	})
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	a.setHubStream(stop)
-	return true, nil
+	return stream, nil
 }
 
 // errNoWindowContext is returned when a Hub stream is asked for before Wails' startup context exists.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -104,26 +103,65 @@ func cursorReset(err error) (hostapi.CursorResetDetails, bool) {
 	return details, true
 }
 
-// desktopEventFamilies are the event families Desktop handles: the timeline renders every event of
-// them, and the Hub shows each applied one as output or re-reads Core's Hub view for it (steers are also
-// recorded); the re-read is what makes applying an event of any listed family safe.
-// An event outside them, of a type the Host publishes no class for or classes required, is one this
-// Desktop cannot prove it may ignore: the Hub stream stops and the panel rebuilds from Core's view.
-// The list covers every family of the Host's event class catalog (host_events_test.go checks it) and the
-// families Core emits without a published class (DT04-CR-15).
-var desktopEventFamilies = map[string]bool{
-	"agent": true, "attention": true, "budget": true, "capability": true, "check": true, "checks": true,
-	"checkpoint": true, "cognition": true, "context": true, "dap": true, "debug": true, "delivery": true,
-	"edit": true, "eval": true, "execution_notebook": true, "hub": true, "job": true, "jobs": true, "llm": true,
-	"mcp": true, "model": true, "notebook": true, "plugin": true, "provider": true, "request": true, "run": true,
-	"schedule": true, "session": true, "shell": true, "skills": true, "source": true, "subagent": true,
-	"task": true, "task_state": true, "tool": true, "tools": true, "verification": true, "window": true,
-	"work_unit": true, "worker": true, "workflow": true, "worktree": true,
+// Which durable event types this Desktop handles (DT04 §12.2). The rule is Core's (hostclient.Tracker):
+// a type Desktop knows is applied; any other type falls to the Host's published class — optional is
+// handled by re-reading Core's view, required or unpublished stops the stream (resync) because Desktop
+// cannot prove ignoring it is safe. Knowing a family is not knowing its types: "session.frobnicated" is
+// unknown even though "session.complete" is known.
+//
+// Every listed type is handled the same way on every surface that consumes the Hub stream: live output
+// types are rendered as output, steer types as steer rows, and every other durable one by re-reading
+// Core's Hub view, which is the panel's only state. The lists are exact and reviewed; neither grows on
+// its own:
+//   - desktopReviewedPublishedEvents is the Host's class catalog at the pinned contract. A test keeps it
+//     equal to hostapi.EventClasses(), so a type Core adds to the catalog fails the build until reviewed.
+//   - desktopReviewedUnpublishedEvents are types Core 9ccc2007 emits (a literal at an emit/publish site)
+//     without a published class (DT04-CR-15). A test keeps them out of the catalog. Types whose names
+//     Core builds at run time from an open set (hook.<Event>, eval.<type>, debug.<DAP event> other than
+//     the four below, lsp.<type>) are not listed: they stop the stream until Core publishes a class.
+var desktopReviewedPublishedEvents = map[string]bool{
+	"budget.spend": true, "budget.warning": true, "capability.changed": true, "check.accepted": true,
+	"checks.approved": true, "checks.binding_approved": true, "checks.revoked": true, "cognition.finalized": true,
+	"cognition.inheritance.failed": true, "cognition.maintained": true, "dap.output": true, "debug.agent.state": true,
+	"debug.module": true, "delivery.result": true, "edit.committed": true, "edit.conflict": true,
+	"eval.output": true, "hub.events.gap": true, "hub.state.error": true, "job.state": true,
+	"llm.complete": true, "llm.delta": true, "llm.request": true, "mcp.stopped": true,
+	"model.output": true, "notebook.updated": true, "plugin.failed": true, "plugin.hook.failed": true,
+	"provider.cooldown": true, "provider.failover": true, "provider.recovered": true, "provider.retry": true,
+	"provider.retry_stopped": true, "run.started": true, "run.stopped": true, "schedule.changed": true,
+	"schedule.fired": true, "session.complete": true, "session.imported": true, "session.interrupted": true,
+	"session.isolated": true, "session.message": true, "session.projected": true, "session.start": true,
+	"shell.output": true, "skills.error": true, "skills.loaded": true, "source.revoked": true,
+	"subagent.event": true, "subagent.spawned": true, "subagent.stopped": true, "task.delivered": true,
+	"task.lease.claimed": true, "task.lease.error": true, "task.lease.expired": true, "task.lease.rejected": true,
+	"task.lease.released": true, "task.lease.renewed": true, "task.lease.transferred": true, "task.started": true,
+	"task_state.changed": true, "task_state.edit_queued": true, "task_state.evidence_unavailable": true, "task_state.resolved": true,
+	"tool.completed": true, "tool.end": true, "tool.output": true, "tool.start": true,
+	"tool.started": true, "verification.completed": true, "window.capacity_retry": true, "window.overflow": true,
+	"worker.message.acked": true, "worker.message.received": true, "worker.message.sent": true, "worker.result.ready": true,
+	"worker.task.assigned": true, "worker.task.blocked": true, "workflow.approved": true, "worktree.applied": true,
+	"worktree.created": true, "worktree.removed": true,
+}
+
+var desktopReviewedUnpublishedEvents = map[string]bool{
+	"agent.handoff": true, "agent.handoff.failed": true, "agent.paused": true, "agent.resumed": true,
+	"agent.retry": true, "agent.steer.applied": true, "agent.steer.queued": true, "attention.updated": true,
+	"checkpoint.error": true, "checkpoint.saved": true, "checks.blocked_final": true, "cognition.inherited": true,
+	"cognition.read": true, "cognition.recovery.failed": true, "cognition.revalidation.failed": true, "context.reset": true,
+	"context.retrieval.started": true, "debug.continued": true, "debug.exited": true, "debug.stopped": true,
+	"debug.terminated": true, "eval.artifact_transfer": true, "eval.callback": true, "execution_notebook.artifact": true,
+	"execution_notebook.cell": true, "hub.command.accepted": true, "hub.command.rejected": true, "jobs.blocked_final": true,
+	"jobs.cancel_failed": true, "jobs.gate_error": true, "jobs.run_ended": true, "mcp.started": true,
+	"mcp.template.applied": true, "notebook.deleted": true, "provider.cache_fallback": true, "request.settle_failed": true,
+	"session.failed": true, "task_state.edits_applied": true, "tools.deferred": true, "verification.claims_invalidated": true,
+	"verification.gate": true, "verification.post_verify_overridden": true, "verification.review": true, "verification.review_failed": true,
+	"verification.review_invalid": true, "verification.review_skipped": true, "verification.verifier_failed": true, "work_unit.blocked_final": true,
+	"worker.message.delivered": true, "worker.task.completed": true, "workflow.blocked_final": true, "workflow.facts": true,
+	"workflow.gate_waiting": true, "workflow.transition": true,
 }
 
 func desktopKnowsEvent(eventType string) bool {
-	family, _, _ := strings.Cut(eventType, ".")
-	return desktopEventFamilies[family]
+	return desktopReviewedPublishedEvents[eventType] || desktopReviewedUnpublishedEvents[eventType]
 }
 
 const (
@@ -155,11 +193,23 @@ type HubEventGap struct {
 }
 
 // HubEventNotice is one delivery to the panel.
+//
+// Cursor positions (DT04 §12.1). The tracker's received cursor is the newest durable cursor the backend
+// has seen; its processed cursor is the last event the backend put into a notice (Cursor below), and it
+// is what this stream's own next history read continues from. Neither says the page applied anything: a
+// Wails emit has no acknowledgement. The page's applied cursor is its own — the Cursor of a notice it
+// took, promoted only after an authoritative read of Core's view that started after the notice arrived
+// succeeded — and only that one is passed back to StartHubEvents to resume.
 type HubEventNotice struct {
 	SessionID string `json:"sessionId"`
-	// Events are applied events in history order, or one live (cursorless) event.
+	// Stream is the StartHubEvents call that produced the notice; a notice of an earlier stream that
+	// arrives late is ignored by the page. Seq numbers this stream's notices from 1 without gaps, so the
+	// page can tell a notice it never received.
+	Stream int64 `json:"stream"`
+	Seq    int64 `json:"seq"`
+	// Events are processed events in history order, or one live (cursorless) event.
 	Events []HostEvent `json:"events"`
-	// Cursor is the applied cursor after this notice: the position a new stream resumes from.
+	// Cursor is the backend's processed cursor after this notice. It is not an applied cursor (above).
 	Cursor string `json:"cursor,omitempty"`
 	// Opened is the stream's first notice: every event after Cursor reaches the panel from now on, so the
 	// panel re-reads Core's view once to cover what happened before.
@@ -243,6 +293,8 @@ type hubFeed struct {
 	sub     *hostclient.ScopedSubscription
 	tracker *hostclient.Tracker
 	deliver func(HubEventNotice)
+	// seq numbers the notices this stream delivered; only the stream's goroutine touches it.
+	seq int64
 }
 
 func (f *hubFeed) notice() HubEventNotice {
@@ -336,6 +388,8 @@ func (f *hubFeed) catchUp(gap *HubEventGap) bool {
 		for _, ev := range page.Events {
 			switch f.tracker.ObserveHistory(ev) {
 			case hostclient.ActionApply:
+				// MarkApplied here records that the backend processed the event into this notice, which
+				// is what the stream's next read continues from; the page's applied cursor is separate.
 				n.Events = append(n.Events, hostEvent(ev))
 				f.tracker.MarkApplied(ev)
 			case hostclient.ActionRefresh, hostclient.ActionStale:
@@ -394,6 +448,8 @@ func (f *hubFeed) fail(err error) {
 // stop is called may still arrive; none arrives after stop returns, which waits for this goroutine.
 func (f *hubFeed) send(n HubEventNotice) {
 	if f.ctx.Err() == nil {
+		f.seq++
+		n.Seq = f.seq
 		f.deliver(n)
 	}
 }
@@ -410,5 +466,7 @@ func (f *hubFeed) end(end string, err error) {
 	} else {
 		n.Error = end
 	}
+	f.seq++
+	n.Seq = f.seq
 	f.deliver(n)
 }

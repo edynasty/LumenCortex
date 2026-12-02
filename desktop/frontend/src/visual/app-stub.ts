@@ -317,7 +317,7 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       return root ? visualHubView(id, root) : { root: id, generatedAt: new Date(0).toISOString(), cursor: 0, agents: [], tasks: [] };
     },
     ControlHub: async () => { throw new Error("Visual fixture has no live Hub run"); },
-    StartHubEvents: async () => false,
+    StartHubEvents: async () => 0,
     StopHubEvents: async () => undefined,
     ConfigureHub: async () => { throw new Error("Visual fixture has no Hub runtime"); },
     SendWorkerMessage: async () => { throw new Error("Visual fixture has no Hub runtime"); },

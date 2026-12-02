@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/hostclient"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -141,6 +142,10 @@ func TestHubStreamOpensAtTheEndAndDeliversNewEvents(t *testing.T) {
 	}
 	if !hasType(rec.snapshot(), "hub.command.accepted") {
 		t.Fatal("the attach's event never reached the panel")
+	}
+	// The page tells a notice it never received by the stream's numbering.
+	if ns := rec.snapshot(); !seqsContiguous(ns) {
+		t.Fatalf("notice numbers are not 1..%d: %+v", len(ns), ns)
 	}
 }
 
@@ -394,15 +399,55 @@ func TestHostEventsHistoryIsCoresHistory(t *testing.T) {
 	}
 }
 
-// Every family the Host publishes a class for is one Desktop handles, so only a family this build has
-// never seen stops the Hub stream.
-func TestDesktopHandlesEveryPublishedEventFamily(t *testing.T) {
-	for eventType := range hostapi.EventClasses() {
-		if !desktopKnowsEvent(eventType) {
-			t.Errorf("published event type %q is outside Desktop's families", eventType)
+// Desktop knows exact event types, not families (DT04 §12.2). The reviewed published list is the Host's
+// class catalog at the pinned contract, no more and no less, so a type Core adds fails here until it is
+// reviewed; the reviewed unpublished types are not in the catalog (else they belong to the first list).
+// Through Core's own Tracker, a type of a known family that nobody reviewed is a resync, not an apply.
+func TestDesktopKnowsExactReviewedEventTypes(t *testing.T) {
+	catalog := hostapi.EventClasses()
+	for eventType := range catalog {
+		if !desktopReviewedPublishedEvents[eventType] {
+			t.Errorf("published event type %q has not been reviewed by Desktop", eventType)
 		}
 	}
-	if desktopKnowsEvent("memory.written") {
-		t.Error("a family this build does not render counts as handled")
+	for eventType := range desktopReviewedPublishedEvents {
+		if _, ok := catalog[eventType]; !ok {
+			t.Errorf("reviewed published type %q is not in the Host's catalog", eventType)
+		}
 	}
+	for eventType := range desktopReviewedUnpublishedEvents {
+		if class, ok := hostapi.KnownEventClass(eventType); ok {
+			t.Errorf("%q now has the published class %q: move it to the published list", eventType, class)
+		}
+	}
+	cursor := 0
+	durable := func(eventType string) hostapi.EventEnvelope {
+		cursor++
+		return hostapi.EventEnvelope{ID: fmt.Sprintf("e%d", cursor), Type: eventType, SchemaVersion: 1,
+			Reliability: hostapi.ReliabilityDurable, Cursor: fmt.Sprintf("c%d", cursor)}
+	}
+	for _, eventType := range []string{"session.complete", "agent.steer.applied", "task_state.changed"} {
+		if got := hostclient.NewTracker(desktopKnowsEvent).ObserveHistory(durable(eventType)); got != hostclient.ActionApply {
+			t.Errorf("reviewed %q: %v, want apply", eventType, got)
+		}
+	}
+	// A sibling of known types in known families, and a run-time-named type of an open set.
+	for _, eventType := range []string{"session.frobnicated", "run.paused", "task_state.forked", "hook.BeforeToolCall", "debug.breakpoint"} {
+		if desktopKnowsEvent(eventType) {
+			t.Errorf("unreviewed %q counts as known", eventType)
+		}
+		if got := hostclient.NewTracker(desktopKnowsEvent).ObserveHistory(durable(eventType)); got != hostclient.ActionResync {
+			t.Errorf("unreviewed %q: %v, want resync", eventType, got)
+		}
+	}
+}
+
+// seqsContiguous reports whether a stream's notices are numbered 1..n in delivery order.
+func seqsContiguous(ns []HubEventNotice) bool {
+	for i, n := range ns {
+		if n.Seq != int64(i+1) {
+			return false
+		}
+	}
+	return true
 }

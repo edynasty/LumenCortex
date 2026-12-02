@@ -115,6 +115,7 @@ export default function App() {
     labels: t,
     setWorkspaceState: setState,
     setError,
+    onNotice: setNotice,
   };
   // The Agents workspace's conversation: the thread its active tab shows, or a new one.
   const conversation = useConversation({

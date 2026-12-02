@@ -40,6 +40,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
   const setRuntimeKind = vi.fn();
   const setBusy = vi.fn();
   const setError = vi.fn();
+  const onNotice = vi.fn();
   const refreshCurrent = vi.fn().mockResolvedValue(undefined);
   const resetSessionRuntime = vi.fn();
   const replaceWorkflowSummary = vi.fn();
@@ -71,6 +72,11 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     setRuntimeKind,
     setBusy,
     setError,
+    stopCopy: {
+      taskStopElsewhere: "{count} elsewhere", taskStopNone: "none", taskStopTruncated: "truncated",
+      taskStopChanged: "{count} changed", taskStopUnknown: "{count} unknown",
+    },
+    onNotice,
     refreshCurrent,
     resetSessionRuntime,
     workflowSummary: shownSummary,
@@ -91,6 +97,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
       setRuntimeKind,
       setBusy,
       setError,
+      onNotice,
       refreshCurrent,
       resetSessionRuntime,
       replaceWorkflowSummary,
@@ -320,5 +327,28 @@ describe("useAgentActions", () => {
 
     expect(mocks.continueAgent).toHaveBeenCalledWith("session-1", expect.stringContaining("Review feedback for src/a.ts:"), expect.any(Object));
     expect(spies.onReviewSent).toHaveBeenCalledWith("session-1");
+  });
+
+  // The thread's Stop (DT04 StopOutcome): Core's answer is a request, never a stop. Nothing is marked
+  // locally; the state read afterwards is the record, and what Core could not ask to stop is said.
+  it.each([
+    ["every run asked to stop", { requested: ["r1"], elsewhere: [], changed: [], unknown: [], truncated: false }, null, null],
+    ["a run held by another process", { requested: [], elsewhere: ["r1"], changed: [], unknown: [], truncated: false }, "1 elsewhere", null],
+    ["an unknown state", { requested: ["r1"], elsewhere: [], changed: [], unknown: ["r2"], truncated: false }, null, "1 unknown"],
+    ["a truncated list", { requested: ["r1"], elsewhere: [], changed: [], unknown: [], truncated: true }, null, "truncated"],
+  ])("Stop with %s says what Core answered and reads the state", async (_name, outcome, notice, error) => {
+    mocks.cancelSubtree.mockResolvedValue(outcome);
+    const read = { ...baseSession, status: "running" };
+    mocks.state.mockResolvedValue({ workspace: "/repo", sessions: [read] });
+    const { result, spies } = renderActions({ running: true });
+    await act(async () => { await result.current.cancelAgent(); });
+    expect(mocks.cancelSubtree).toHaveBeenCalledWith("session-1");
+    if (notice) expect(spies.onNotice).toHaveBeenCalledWith({ text: notice });
+    else expect(spies.onNotice).not.toHaveBeenCalled();
+    if (error) expect(spies.setError).toHaveBeenCalledWith(error);
+    else expect(spies.setError).not.toHaveBeenCalledWith(expect.stringMatching(/./));
+    // The page takes Core's state as read: the session still says running, not stopped or interrupted.
+    expect(spies.setWorkspaceState).toHaveBeenCalledWith({ workspace: "/repo", sessions: [read] });
+    expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
   });
 });

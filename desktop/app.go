@@ -18,6 +18,8 @@ type App struct {
 	// time, so a new subscription replaces the previous one.
 	hubMu         sync.Mutex
 	stopHubEvents func()
+	// hubStreams numbers StartHubEvents calls; each stream's notices carry its number.
+	hubStreams int64
 
 	// terminals owns every pty of this window (terminal.go); shutdown and a workspace change
 	// close them all.
