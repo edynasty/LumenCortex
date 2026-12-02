@@ -43,55 +43,69 @@ var stopwords = map[string]bool{
 // Stream calls emit for every token occurrence of s, in text order (repeats included, so callers
 // can count term frequency).
 func Stream(s string, t Tokenizer, emit func(string)) {
-	add := func(tok string) {
+	StreamSpans(s, t, func(tok string, _, _ int) { emit(tok) })
+}
+
+// StreamSpans calls emit for every token occurrence of s with its [start, end) byte span in s
+// (OPUS-ECA-33; absorbed from review/cognitive-eca-opus-76845f9@f7af94ba). Token order matches Stream.
+func StreamSpans(s string, t Tokenizer, emit func(tok string, start, end int)) {
+	add := func(tok string, start, end int) {
 		if tok != "" && !stopwords[tok] {
-			emit(tok)
+			emit(tok, start, end)
 		}
 	}
 	var word, cjk []rune
-	flushWord := func() {
+	var wordAt, cjkAt []int
+	flushWord := func(end int) {
 		if len(word) >= 2 {
+			wStart := wordAt[0]
 			lower := strings.ToLower(string(word))
-			add(lower)
+			add(lower, wStart, end)
 			if len(lower) >= 4 && strings.HasSuffix(lower, "s") && !strings.HasSuffix(lower, "ss") {
-				add(lower[:len(lower)-1])
+				add(lower[:len(lower)-1], wStart, end)
 			}
 			if parts := camelParts(word); len(parts) > 1 {
+				wordAt = append(wordAt, end)
+				ri := 0
 				for _, p := range parts {
+					pStart := wordAt[ri]
+					pEnd := wordAt[ri+len(p)]
+					ri += len(p)
 					if len(p) >= 2 {
-						add(strings.ToLower(string(p)))
+						add(strings.ToLower(string(p)), pStart, pEnd)
 					}
 				}
 			}
 		}
-		word = word[:0]
+		word, wordAt = word[:0], wordAt[:0]
 	}
-	flushCJK := func() {
+	flushCJK := func(end int) {
 		switch {
 		case len(cjk) == 1:
-			add(string(cjk))
+			add(string(cjk), cjkAt[0], end)
 		case len(cjk) > 1:
+			cjkAt = append(cjkAt, end)
 			for i := 0; i+1 < len(cjk); i++ {
-				add(string(cjk[i : i+2]))
+				add(string(cjk[i:i+2]), cjkAt[i], cjkAt[i+2])
 			}
 		}
-		cjk = cjk[:0]
+		cjk, cjkAt = cjk[:0], cjkAt[:0]
 	}
-	for _, r := range s {
+	for i, r := range s {
 		switch {
 		case isCJK(r):
-			flushWord()
-			cjk = append(cjk, r)
+			flushWord(i)
+			cjk, cjkAt = append(cjk, r), append(cjkAt, i)
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			flushCJK()
-			word = append(word, r)
+			flushCJK(i)
+			word, wordAt = append(word, r), append(wordAt, i)
 		default:
-			flushWord()
-			flushCJK()
+			flushWord(i)
+			flushCJK(i)
 		}
 	}
-	flushWord()
-	flushCJK()
+	flushWord(len(s))
+	flushCJK(len(s))
 	if t == TokensCode {
 		codeSpans(s, emit)
 	}
@@ -114,32 +128,39 @@ func Distinct(s string, t Tokenizer) []string {
 // digits and the joiners _ . / - : @ # that holds a joiner and is at least three bytes long after
 // trimming joiners from both ends. Compound tokens carry a joiner, so they never collide with the
 // plain words Stream emits; a hex object name is the exception and gets the "#h:" prefix.
-func codeSpans(s string, emit func(string)) {
+func codeSpans(s string, emit func(tok string, start, end int)) {
 	start := -1
 	flush := func(end int) {
 		if start < 0 {
 			return
 		}
+		ts := start + len(s[start:end]) - len(strings.TrimLeft(s[start:end], "_./-:@#"))
 		span := strings.Trim(s[start:end], "_./-:@#")
 		start = -1
 		if len(span) < 3 {
 			return
 		}
+		te := ts + len(span)
 		lower := strings.ToLower(span)
 		if strings.ContainsAny(lower, "_./-:@#") {
-			emit(lower)
+			emit(lower, ts, te)
 			if i := strings.LastIndexByte(lower, '/'); i >= 0 && len(lower)-i-1 >= 3 {
 				base := lower[i+1:]
 				if strings.ContainsAny(base, "_.-") {
-					emit(base)
+					emit(base, ts+i+1, te)
 				}
 			}
 		}
 		// Hex object names: the same commit is written at 7, 8, 12 or 40 characters.
-		for _, part := range strings.FieldsFunc(lower, func(r rune) bool { return strings.ContainsRune("_./-:@#", r) }) {
-			if isHexName(part) {
-				emit("#h:" + part[:7])
+		for a := 0; a < len(lower); {
+			b := a
+			for b < len(lower) && strings.IndexByte("_./-:@#", lower[b]) < 0 {
+				b++
 			}
+			if isHexName(lower[a:b]) {
+				emit("#h:"+lower[a:a+7], ts+a, ts+a+7)
+			}
+			a = b + 1
 		}
 	}
 	for i := range len(s) {

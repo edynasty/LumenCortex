@@ -2,13 +2,19 @@ package sessionlog
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+// OriginCognitiveHint marks typed advisory messages that MUST NEVER be indexed as raw episodic
+// evidence (Astra P4-08 index_origin_control, G4, DF-6).
+const OriginCognitiveHint = "cognitive_hint"
 
 // Kind is what a unit holds.
 type Kind string
@@ -107,6 +113,10 @@ func Extract(sessionID string, msgs []protocol.Message, seqs []int64, g Granular
 	// pending maps a tool call id to the index of its action unit (GranularityExchange).
 	pending := map[string]int{}
 	for i, m := range msgs {
+		// Never index typed cognitive advisory rows as raw episodic observations (Astra P4-08, G4).
+		if m.Origin == OriginCognitiveHint {
+			continue
+		}
 		seq := seqs[i]
 		switch m.Role {
 		case "user", "system":
@@ -182,8 +192,10 @@ func decodeJSONLossless(raw []byte, out any) error {
 		return err
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err == nil {
-		return fmt.Errorf("trailing json tokens")
+	// Require io.EOF strictly: trailing non-JSON prose (e.g. appended text ending with '}')
+	// returns a syntax error on the second Decode and must NOT silently drop the suffix (Astra P4-15).
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("trailing json tokens or non-json suffix")
 	}
 	return nil
 }
@@ -229,6 +241,38 @@ func ResultText(content string) string {
 // a top-level member named skip is left out.
 func valueText(v any, skip string) string {
 	var b strings.Builder
+	walkScalars(v, skip, func(key string, x any) {
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		writeScalar(&b, key, x)
+	})
+	return b.String()
+}
+
+// ArgsLines calls emit with each scalar's line as ArgsText renders it, in ArgsText's order, with the
+// key it is rendered after (an array element's key is its array's). ArgsText(raw) is these lines
+// joined by '\n', except that ArgsText adds no separator while its text is still empty (an empty line
+// before any non-empty one leaves no trace there). It returns false, emitting nothing, when raw is
+// not a single valid JSON value. Absorbed from review/cognitive-eca-opus-76845f9@ee085ad5 & 848a86aa
+// (OPUS-ECA-39/40).
+func ArgsLines(raw json.RawMessage, emit func(key, line string)) bool {
+	var v any
+	if err := decodeJSONLossless(raw, &v); err != nil {
+		return false
+	}
+	var b strings.Builder
+	walkScalars(v, "", func(key string, x any) {
+		b.Reset()
+		writeScalar(&b, key, x)
+		emit(key, b.String())
+	})
+	return true
+}
+
+// walkScalars calls emit with every scalar of decoded JSON v and its key, object members in key
+// order and array elements in order; a top-level member named skip is left out.
+func walkScalars(v any, skip string, emit func(key string, x any)) {
 	var walk func(key string, v any, top bool)
 	walk = func(key string, v any, top bool) {
 		switch x := v.(type) {
@@ -250,16 +294,17 @@ func valueText(v any, skip string) string {
 			}
 		case nil:
 		default:
-			if b.Len() > 0 {
-				b.WriteByte('\n')
-			}
-			if key != "" {
-				b.WriteString(key)
-				b.WriteString(": ")
-			}
-			fmt.Fprint(&b, x)
+			emit(key, x)
 		}
 	}
 	walk("", v, true)
-	return b.String()
+}
+
+// writeScalar writes one rendered scalar: its key and ": " unless the key is empty, then the value.
+func writeScalar(b *strings.Builder, key string, x any) {
+	if key != "" {
+		b.WriteString(key)
+		b.WriteString(": ")
+	}
+	fmt.Fprint(b, x)
 }

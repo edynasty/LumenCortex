@@ -71,6 +71,21 @@ func Replay(calls []Call, mode Mode) Run {
 	for i, c := range calls {
 		r.AllBytes += len(c.Args) + len(c.Result)
 		a, ok := m.Observe(i, c)
+		if c.Outcome == OK {
+			if mode.ResetOnOK {
+				action := mode.Action(c)
+				for sig := range last {
+					if sig.Tool == c.Tool && (mode.AnyArgs || sig.Args == action) {
+						delete(last, sig)
+						delete(first, sig)
+					}
+				}
+			}
+			continue
+		}
+		if c.Outcome == Denied && mode.IgnoreDenied {
+			continue
+		}
 		if c.Outcome != Failed && c.Outcome != Denied {
 			continue
 		}

@@ -2,6 +2,8 @@ package monitor
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -75,14 +77,20 @@ var readOnly = map[string]bool{
 // under a new sentence is the same action (EXP-003 R2).
 const narration = "i"
 
-// actionArgs renders a call's arguments without the narration.
+// actionArgs renders a call's arguments without the narration, preserving exact >53-bit integer
+// identifiers via json.Decoder.UseNumber() (Astra CE-15 numeric_identity fix).
 func actionArgs(raw json.RawMessage) string {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
 	var v map[string]any
-	if json.Unmarshal(raw, &v) == nil {
-		if _, ok := v[narration]; ok {
-			delete(v, narration)
-			if b, err := json.Marshal(v); err == nil {
-				return sessionlog.ArgsText(b)
+	if err := dec.Decode(&v); err == nil {
+		var trailing any
+		if errors.Is(dec.Decode(&trailing), io.EOF) {
+			if _, ok := v[narration]; ok {
+				delete(v, narration)
+				if b, err := json.Marshal(v); err == nil {
+					return sessionlog.ArgsText(b)
+				}
 			}
 		}
 	}
@@ -91,6 +99,8 @@ func actionArgs(raw json.RawMessage) string {
 
 // Calls lists a session's tool calls in order, each with its result and observed outcome. A call
 // without a result row is left out (the run ended before it returned).
+// Batch is the 1-based assistant message index (i+1) so row 0 is never conflated with an unset
+// zero Batch in synthetic callers (Astra CE-08 batch_zero fix).
 func Calls(s *corpus.Session) []Call {
 	type open struct {
 		tool, args string
@@ -102,7 +112,7 @@ func Calls(s *corpus.Session) []Call {
 		switch m.Role {
 		case "assistant":
 			for _, c := range m.ToolCalls {
-				pending[c.ID] = open{c.Name, actionArgs(c.Arguments), i}
+				pending[c.ID] = open{c.Name, actionArgs(c.Arguments), i + 1}
 			}
 		case "tool":
 			o, ok := pending[m.ToolCallID]
