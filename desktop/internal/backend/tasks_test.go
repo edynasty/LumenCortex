@@ -261,7 +261,7 @@ func TestCancelSubtreeStopsARunningTask(t *testing.T) {
 		t.Fatal("the task is not running")
 	}
 	cancelled, err := r.CancelSubtree(ctx, session.ID)
-	if err != nil || !containsString(cancelled, started.SessionID) {
+	if err != nil || !containsString(cancelled.Requested, started.SessionID) {
 		t.Fatalf("CancelSubtree = %v, %v", cancelled, err)
 	}
 	waitSessionsIdle(t, r, started.SessionID)
@@ -274,7 +274,7 @@ func TestCancelSubtreeStopsARunningTask(t *testing.T) {
 		t.Fatalf("parent after Stop: obligations=%v resolution=%+v err=%v", info.Obligations, info.State.Resolution, err)
 	}
 	// Nothing is left to stop.
-	if cancelled, err = r.CancelSubtree(ctx, session.ID); err != nil || len(cancelled) != 0 {
+	if cancelled, err = r.CancelSubtree(ctx, session.ID); err != nil || len(cancelled.Requested) != 0 || len(cancelled.Changed) != 0 || len(cancelled.Unknown) != 0 {
 		t.Fatalf("second Stop = %v, %v", cancelled, err)
 	}
 }

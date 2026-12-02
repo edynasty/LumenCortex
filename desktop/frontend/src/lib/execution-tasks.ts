@@ -1,4 +1,4 @@
-import type { Delegation, Message, SubagentNode, TaskResult, ThreadTask } from "../types";
+import type { Delegation, Message, StopOutcome, SubagentNode, TaskResult, ThreadTask } from "../types";
 import { phaseFolder, sessionPhase } from "./session-phase";
 
 // How a task card presents an execution task (ADR-0006 D4). Task State says whether the task was
@@ -128,4 +128,30 @@ export function verification(result: TaskResult): Verification {
 
 export function delegationOf(value: unknown): Delegation {
   return value === "propose" || value === "isolated" ? value : "none";
+}
+
+/** The copy a subtree Stop's notice is made of (app-copy `taskStop*`). */
+export type StopNoticeCopy = {
+  taskStopElsewhere: string;
+  taskStopNone: string;
+  taskStopTruncated: string;
+  taskStopChanged: string;
+  taskStopUnknown: string;
+};
+
+/**
+ * The notice for Core's answer to a subtree Stop, or null when every run was asked to stop and nothing
+ * else needs saying (the re-read state shows when they end). A request is never called a stop; a
+ * truncated list, a run in another process, a changed run and an unknown state each say so.
+ */
+export function stopOutcomeNotice(copy: StopNoticeCopy, outcome: StopOutcome): { tone: "info" | "danger"; text: string } | null {
+  const count = (text: string, n: number) => text.replace("{count}", String(n));
+  const parts: string[] = [];
+  if (outcome.truncated) parts.push(copy.taskStopTruncated);
+  if (outcome.elsewhere.length) parts.push(count(copy.taskStopElsewhere, outcome.elsewhere.length));
+  if (outcome.changed.length) parts.push(count(copy.taskStopChanged, outcome.changed.length));
+  if (outcome.unknown.length) parts.push(count(copy.taskStopUnknown, outcome.unknown.length));
+  if (!parts.length && !outcome.requested.length) parts.push(copy.taskStopNone);
+  if (!parts.length) return null;
+  return { tone: outcome.truncated || outcome.unknown.length ? "danger" : "info", text: parts.join(" ") };
 }

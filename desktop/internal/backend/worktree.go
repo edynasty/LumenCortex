@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -88,6 +89,11 @@ const (
 	WorktreeRefusalBusy       = "busy"
 	WorktreeRefusalRunHeld    = "runHeld"
 	WorktreeRefusalDependents = "dependents"
+	// WorktreeRefusalRefused is the Host's generic refusal of a deletion (PRECONDITION_FAILED): a
+	// dependent session, a worktree no longer in the inspected state, an unapplied or ignored change,
+	// an uncertain binding or a background job still running. The Host does not say which (DT04-CR-11),
+	// so the page reads Core's inspection again instead of naming a reason.
+	WorktreeRefusalRefused = "refused"
 )
 
 // WorktreeCleanupOutcome holds exactly one of Result and Refusal.
@@ -170,24 +176,58 @@ func (r *Runtime) RemoveSessionWorktree(ctx context.Context, sessionID string, c
 	return WorktreeCleanupOutcome{Result: &result}, nil
 }
 
-// DeleteSession deletes the session, its worktree under the same matrix, and its
-// finished temporary subagents. It is a different operation from removing the
-// worktree: the session and its transcript are gone afterwards.
+// DeleteSession deletes the session, its worktree under the same matrix, and its finished temporary
+// subagents through the Host's session.delete (DT-04, MIGRATED_HOST). It is a different operation from
+// removing the worktree: the session and its transcript are gone afterwards. Core authorizes the
+// deletion and each of its effects (jobs, worktree, fence); a refusal is reported, never retried
+// through the Engine. A failure after Core committed the deletion as cleanup_pending is an error: Core
+// owns finishing it (the next deletion of the session or the next Open), and the page does not
+// present the session as deleted.
 func (r *Runtime) DeleteSession(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (DeleteSessionOutcome, error) {
 	r.mu.RLock()
-	engine := r.engine
+	h, err := r.hostLocked()
 	r.mu.RUnlock()
-	if engine == nil {
-		return DeleteSessionOutcome{}, ErrNoWorkspace
-	}
-	result, err := engine.DeleteSession(ctx, sessionID, cleanup)
 	if err != nil {
-		if refusal := worktreeRefusal(err); refusal != nil {
+		return DeleteSessionOutcome{}, err
+	}
+	if err := h.supported(hostapi.CapSessionsDelete); err != nil {
+		return DeleteSessionOutcome{}, err
+	}
+	req := hostapi.DeleteSessionRequest{Scope: h.client.Session(sessionID), KeepBranch: cleanup.KeepBranch}
+	if cleanup.Discard != nil {
+		req.Discard = &hostapi.WorktreeDiscard{ExpectHead: cleanup.Discard.ExpectHead, ExpectStatusDigest: cleanup.Discard.ExpectStatusDigest}
+	}
+	result, err := h.client.DeleteSession(ctx, req)
+	if err != nil {
+		if refusal := hostDeleteRefusal(err); refusal != nil {
 			return DeleteSessionOutcome{Refusal: refusal}, nil
 		}
 		return DeleteSessionOutcome{}, err
 	}
-	return DeleteSessionOutcome{Result: &result}, nil
+	return DeleteSessionOutcome{Result: &DeleteSessionResult{
+		SessionID:       result.SessionID,
+		DeletedChildren: result.DeletedChildren,
+		// The Host result carries what was done, not the path, branch or commits (the dialog showed
+		// those from Core's inspection before the choice).
+		Worktree: WorktreeCleanupResult{
+			Action: result.WorktreeAction, DirectoryRemoved: result.DirectoryRemoved,
+			BranchKept: result.BranchKept, BranchDeleted: result.BranchDeleted, Discarded: result.Discarded,
+		},
+	}}, nil
+}
+
+// hostDeleteRefusal classifies the Host refusals the cleanup dialog can act on. Anything else
+// (PERMISSION_DENIED, NOT_FOUND, an internal failure, a cleanup Core left pending) stays an error.
+func hostDeleteRefusal(err error) *WorktreeRefusal {
+	switch {
+	case isHostCode(err, hostapi.CodePreconditionFailed):
+		return &WorktreeRefusal{Code: WorktreeRefusalRefused, Message: err.Error()}
+	case isHostCode(err, hostapi.CodeRunHeld):
+		return &WorktreeRefusal{Code: WorktreeRefusalRunHeld, Message: err.Error()}
+	case isHostCode(err, hostapi.CodeLeaseConflict):
+		return &WorktreeRefusal{Code: WorktreeRefusalBusy, Message: err.Error()}
+	}
+	return nil
 }
 
 func (r *Runtime) SessionGitStatus(ctx context.Context, sessionID string) (GitStatus, error) {

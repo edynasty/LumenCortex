@@ -310,7 +310,7 @@ func (a *App) StartProposedTask(parentSessionID, taskID string) (backend.Executi
 	return a.backend.StartProposedTask(context.Background(), parentSessionID, taskID)
 }
 
-func (a *App) CancelSubtree(sessionID string) ([]string, error) {
+func (a *App) CancelSubtree(sessionID string) (backend.StopOutcome, error) {
 	return a.backend.CancelSubtree(context.Background(), sessionID)
 }
 

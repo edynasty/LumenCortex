@@ -287,7 +287,10 @@ export type WorktreeRefusalCode =
   | "stale"
   | "busy"
   | "runHeld"
-  | "dependents";
+  | "dependents"
+  // The Host's generic refusal of a deletion: Core does not say why (a dependent session, a changed
+  // worktree, a running job ...), and sends no inspection.
+  | "refused";
 
 export type WorktreeRefusal = {
   code: WorktreeRefusalCode;
@@ -520,6 +523,13 @@ export type HostEvent = {
  * resumed; the page is then empty and the reader starts again from the beginning.
  */
 export type HostEventsPage = { events: HostEvent[]; nextCursor?: string; prunedThrough?: string; hasMore: boolean; reset?: string };
+/**
+ * Core's answer to a subtree Stop, by target state (backend.StopOutcome). `requested` is a request, not
+ * a confirmation: a run has stopped when Core's state says so. `elsewhere` runs in another process;
+ * `changed` changed generation, was not admitted yet or was left out; `unknown` is a state this build does
+ * not know. `truncated`: Core listed only the first runs, and the others were not asked to stop.
+ */
+export type StopOutcome = { requested: string[]; elsewhere: string[]; changed: string[]; unknown: string[]; truncated: boolean };
 export type RunSnapshot = {
   session: Session; runId?: string; active: boolean; capturedAt: string; cursor: number;
   events: { published: number; dropped: number; persistenceFailures: number };

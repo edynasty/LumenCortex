@@ -102,7 +102,7 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 
 ### 4.2 Stop：`CancelSubtree` → MIGRATED_HOST
 
-- `execution.previewStopSubtree`，对 state 为 `active_here` 的目标 `execution.stopSubtree`，返回 state 为 `requested` 的会话 id。页面契约（返回已停止的 id；空表示无本进程运行）不变。
+- `execution.previewStopSubtree`，只对 state 为 `active_here` 的目标调用 `execution.stopSubtree`。**更正（§4.14）**：原文"页面契约（返回已停止的 id）不变"不准确——`requested` 只是 Core 接受了停止请求，不是已停止的确认；原返回值也丢弃了 `truncated`、`foreign_or_unobserved`、`stale` / `not_admitted` / `not_selected` 与未知取值。§4.14 起改为返回按状态分类的 `StopOutcome`。
 - Host 遍历持久化关系 `subagent` 与 `execution`，即直连遍历经 `parentID` 到达的同一批子运行（任务子会话测试 `TestCancelSubtreeStopsARunningTask` 原样通过）。Core 有意只停止预览中的精确代次，不追随预览后新准入的子运行；预览分页上限 200，远高于 Core 并发 Agent 上限（默认 4）。
 - **行为差异（已接受）**：对不存在的会话，原先返回空列表，现在原样返回 Host 的 `NOT_FOUND`。
 - state 取值未进入 `hostapi`（`DT04-CR-08`），引用 `runtime.HostStop*` 导出常量。
@@ -162,7 +162,7 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 |---|---|---|
 | `DT04-CR-06` | 通用安全拒绝，不以后续握手回溯推断原因，不做路径 / 存在性 oracle | 删除 `hostAdapter.permittedNow`（第二次 `hostclient.Dial`）。`ReadWorkspaceFile` 的 `PERMISSION_DENIED` 一律为新原因 `refused`，文案"Core 拒绝读取"同时覆盖受保护路径、越出检出与当前不允许读取。**行为变化**：撤权后的读取原先是错误，现在与受保护路径同为 `refused`；页面仍不得到文件内容。`SessionReadWorkspaceFile` 仍是 Embedded 直连，保留 Core 哨兵 `protected` |
 | `DT04-CR-07` | 不在 Host 拒绝之后直接读取以补全命令；大小诊断为可选 P3 | 删除 Host 答复后的 `Engine.ListDir`；`too_large` 不再带大小（文案省略"大小 N"）。allowlist 中该绑定的 `coreCalls` 为空、`transitionCalls` 删除。会话读取（Embedded）仍以 `listedSize` 给大小，测试移至 `TestSessionReadWorkspaceFileReadsTheSessionsCheckout` |
-| `DT04-CR-08` | P2 契约卫生；`unknown` / `truncated` / `requested` 保持保守 | 不改：`CancelSubtree` 只把 `active_here` 计为已停止，其余状态（含未知取值）不当作已停止 |
+| `DT04-CR-08` | P2 契约卫生；`unknown` / `truncated` / `requested` 保持保守 | 不改契约：`CancelSubtree` 只对 `active_here` 发出停止，`requested` 只报告为"已请求"，其余状态与未知取值都不当作已停止（`StopOutcome`，§4.14） |
 | `DT04-CR-01` / `02` / `09` | Core 侧最小契约补齐（独立验收后切换精确 SHA） | Desktop 保持 BLOCKED 直连，不预先猜测新字段；等待通过独立验收的 Core 候选 SHA 后完成 Session 与 Start/Continue |
 | `DT04-CR-03` / `04` / `05` / `07` | P2 / P3 / P4，不再作为 HB-S08 前置阻断 | 对应绑定继续保持 Embedded 直连（BLOCKED 标签沿用以说明原因），不阻塞 HB-S08 |
 | Debug | 保留启动前路由与显式不支持参数 | 不改：`config.debug` 的启动仍走预派发 Embedded 过渡，Host 路径失败不回落到 Engine |
@@ -211,6 +211,16 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 - **发现并修复的缺陷**：窗口上下文已关闭时，`emitHubNotice` 在流自身的 goroutine 上同步调用 stop，而 stop 等待该 goroutine 退出——自等待，goroutine 与订阅永不释放。改为在另一个 goroutine 上停止。红/绿：`TestUndeliverableNoticeFromTheStreamStopsIt` 在同步版本上 10 s 超时失败（`logs/33-cr13-deadlock-red.log`），修复后通过。
 - **测试（实现者自验，非独立 PASS）**：真实 Core（Engine + 进程内 Host + Core 事件总线，事件来自真实 Hub `attach` 命令）：`TestHubStreamOpensAtTheEndAndDeliversNewEvents`、`TestHubStreamResumesEveryEventAfterItsCursor`（450 条，超过两页追赶，按历史顺序恰好一次）、`TestHubStreamRepairsAGapFromHistory`（缓冲 1 + 阻塞投递 → Host 报 gap，修复后与历史逐个相等）、`TestHubStreamReportsItsEnd`、`TestHubStreamEndsWhenItsAuthorizationIsRevoked`（`SetGrants` 收回 → `revoked`，新流与历史读取均 `PERMISSION_DENIED`）、`TestHubStreamStopsAtARequiredUnknownEvent`（应用游标不越过未知事件）、`TestHostEventCursorOfAnotherFilterIsAReset`（他 filter 游标 → `cursor_reset`；历史读取返回 `filter_changed`）、`TestHostEventsHistoryIsCoresHistory`（Host 分页历史与 Core 历史 id 序列相等）；前端 `useTimelineEvents.test.ts`（历史 / 搜索分流、reset、不前进、失败不回落）、`TimelineView.test.tsx`（流从末尾开始、opened / refresh 重读、resync 后不续用游标、按游标重连）。
 - **命令**（Core `1ef291d`，`with-local-core.sh`；日志在工作区 `bench/evidence/desktop-hb-s08-dt04-1ef291d-20261202/logs/`）：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`30-cr13-go-test.log`，修 stop 自等待之前）；修复后 `go vet ./... && go build ./... && go test -race . ./internal/backend/ -count=1` 通过（`34-cr13-go-race-green.log`）；前端 `tsc` 通过、`npm run build` 通过（`30-cr13-build.log`）。首次全量 `vitest run`（与 Go 全量并发）有一项失败：未改动的 `useAgentCatalog.test.ts` 在负载下 `expected 'agent' to be 'reviewer'`（`30-cr13-vitest.log`），单独连跑 3 次通过，串行全量重跑 177 文件 1370 项通过（`32-cr13-vitest-rerun.log`）。`direct-allowlist.json` / `wails-binding-baseline.json` 以 `-update-host-allowlist -update-host-baseline` 重新生成后人工核对差异；`frontend-call-map.json` 以脚本重新生成（其中与本次无关的计数与调用方漂移是该快照此前未刷新所致）。
+- **独立审核（`DT04Cr13Review`，OMP `reviewer`，实际模型 `local-anthropic/combo/claude-opus-5-5:high`，未参与实现，只读）**：`59784f9` PASS WITH FINDINGS。`DT04-CR13-R-01`（P2）：`desktopEventFamilies` 让 Tracker 对已知族内的事件返回 `apply`，而 Hub 只对 steer 与 `VIEW_EVENTS` 前缀重读视图，`budget.spend`、`llm.complete`、`hub.state.error`、`worktree.created`、`checks.approved` 被应用却不重读。`DT04-CR13-R-02`（P3）：开启、live 提示与追赶通知不检查流是否已停止；替换流时旧流通知可能晚于新流开启通知。修复见 §4.14。
+
+### 4.14 StopOutcome（CR-08）、Delete 经 Host（CR-11 最小路径）与 CR-13 审核修复
+
+- **Stop（`CancelSubtree`）**：返回 `StopOutcome{requested, elsewhere, changed, unknown, truncated}`（`internal/backend/tasks.go`）。`requested` 只表示 Core 接受了停止请求；`foreign_or_unobserved` → `elsewhere`；`stale` / `not_admitted` / `not_selected` → `changed`（未被请求停止）；`ended` 不列出；未知取值，以及 apply 后仍为 `active_here` 的目标 → `unknown`；预览或 apply 截断 → `truncated`。前端 `stopOutcomeNotice` 对截断与未知以 danger 提示，不把任何一类说成已停止；Stop 后照旧从 Core 重读状态，页面不在本地把会话标成 interrupted。
+- **Delete（`DeleteSession` → MIGRATED_HOST）**：`session.delete`。`PRECONDITION_FAILED` → 通用拒绝 `refused`（Host 不说明原因、不带检查结果，对话框重新读取 `InspectSessionWorktree` 并以新状态约束下一次选择）；`RUN_HELD` → `runHeld`；`LEASE_CONFLICT` → `busy`；`PERMISSION_DENIED`、`NOT_FOUND`、内部失败与 Core 已持久为 `cleanup_pending` 后的失败都保持为错误，页面不显示删除成功，也不回落 Engine 删除。**行为变化**：删除路径不再列出依赖会话、不再区分被借用 / 有改动（`DT04-CR-11`，丰富对话框后置）；移除 Worktree（`RemoveSessionWorktree`）仍是 Embedded 直连，保留原分类。
+- **R-01 修复**：`useAgentHub` 对后端应用的每个持久非输出事件都重读 Core 的 Hub 视图（不论事件族）；live 提示仍按 `VIEW_EVENTS`。红/绿：新增 `TimelineView.test.tsx` 的 5 个 `re-reads the view for an applied <type> event` 用例在旧 `useAgentHub.ts` 上 5/5 失败（`logs/35-r01-red.log`），修复后通过（`logs/36-r01-stop-green.log`）。
+- **R-02 修复**：所有非结束通知经 `hubFeed.send`（流已被要求停止时不投递）；`App.StartHubEvents` 先停止旧流（`stop` 等待其 goroutine 退出）再打开新流，所以旧流通知不会排在新流开启通知之后。顺序本身没有确定性的红测试，只有代码路径与既有流测试回归。
+- **测试（实现者自验，非独立 PASS）**：真实 Core：`TestHostDeleteRefusesWithoutGrantAndNeverFallsBack`（撤权 → `PERMISSION_DENIED`，会话与 Worktree 均在；运行中 → `runHeld` 且运行未停；未知会话 → `NOT_FOUND`；授权后删除，Worktree 目录移除）、`TestWorktreeCleanup…/delete session is a different operation`（脏 Worktree → `refused`、无 inspection、文件未动，按检查结果丢弃后删除）、`TestBorrowerAndDependentsThroughDesktop`、`TestHostStopWithoutGrantLeavesTheRunRunning`、`TestCancelSubtreeStopsARunningTask`（二次 Stop 无 requested / changed / unknown）；`TestStopOutcomeSortsEveryTargetState`（真实 Core 单进程无法布置的状态：他进程、截断、预览后代次变化、未知取值）；前端 `execution-tasks.test.ts`（`stopOutcomeNotice`）、`WorktreeCleanupDialog.test.tsx`（通用拒绝后重读并约束下一次丢弃）。命令：`go vet ./... && go build ./... && go test -race . ./internal/backend/ -run "Stop|Cancel|Delete|Worktree|Borrower|Hub|HostEvent|Undeliverable|ProjectSwitch|SES03|TaskState"` 通过（Core `1ef291d`，`logs/37-workpack-go.log`）；`tsc` 通过；受影响 vitest 6 文件 95 项通过。
+- **未在 Desktop 复现、继承 Core 证据**：Active Job Guard（`ErrJobsStillActive`）与 `cleanup_pending` 的崩溃 / 恢复由 Core `runtime/host_delete_test.go`、`deletion_crash_unix_test.go` 证明；Desktop 只验证其可观察结果（拒绝或错误，无伪造成功、无回落）。
 
 ### 4.8 尚未完成
 

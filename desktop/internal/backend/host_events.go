@@ -105,7 +105,8 @@ func cursorReset(err error) (hostapi.CursorResetDetails, bool) {
 }
 
 // desktopEventFamilies are the event families Desktop handles: the timeline renders every event of
-// them, and for each the Hub either shows it (output), records it (steers) or re-reads Core's Hub view.
+// them, and the Hub shows each applied one as output or re-reads Core's Hub view for it (steers are also
+// recorded); the re-read is what makes applying an event of any listed family safe.
 // An event outside them, of a type the Host publishes no class for or classes required, is one this
 // Desktop cannot prove it may ignore: the Hub stream stops and the panel rebuilds from Core's view.
 // The list covers every family of the Host's event class catalog (host_events_test.go checks it) and the
@@ -180,7 +181,7 @@ type HubEventNotice struct {
 // returned stop function or ctx ends it. after is a cursor an earlier notice gave ("" starts at the end of
 // the history). The subscription is opened, and its binding read, before any history read, so nothing
 // committed in between is lost. A stream that ends any other way delivers one last notice marked Closed;
-// a stream its caller stops delivers nothing more.
+// a stream its caller stops delivers nothing once the stop function returns (it waits for the stream).
 func (r *Runtime) SubscribeHubEvents(ctx context.Context, root, after string, buffer int, deliver func(HubEventNotice)) (func(), error) {
 	if root == "" {
 		return nil, errors.New("hub events need a session")
@@ -267,7 +268,7 @@ func (f *hubFeed) run(open hostapi.ScopedStreamOpen, after string) {
 	}
 	opened := f.notice()
 	opened.Opened = true
-	f.deliver(opened)
+	f.send(opened)
 	for {
 		item, err := f.sub.Next(f.ctx)
 		if err != nil {
@@ -279,7 +280,7 @@ func (f *hubFeed) run(open hostapi.ScopedStreamOpen, after string) {
 			if item.Event != nil {
 				n := f.notice()
 				n.Events = []HostEvent{hostEvent(*item.Event)}
-				f.deliver(n)
+				f.send(n)
 			}
 		case hostclient.ActionDuplicate:
 		case hostclient.ActionResync:
@@ -355,7 +356,7 @@ func (f *hubFeed) catchUp(gap *HubEventGap) bool {
 			gap = nil
 		}
 		if len(n.Events) > 0 || n.Refresh || n.Gap != nil {
-			f.deliver(n)
+			f.send(n)
 		}
 		if !page.HasMore || len(page.Events) == 0 {
 			return true
@@ -387,6 +388,14 @@ func (f *hubFeed) fail(err error) {
 		}
 	}
 	f.end(end, err)
+}
+
+// send delivers n unless the caller has asked the stream to stop. A notice already being delivered when
+// stop is called may still arrive; none arrives after stop returns, which waits for this goroutine.
+func (f *hubFeed) send(n HubEventNotice) {
+	if f.ctx.Err() == nil {
+		f.deliver(n)
+	}
 }
 
 func (f *hubFeed) end(end string, err error) {

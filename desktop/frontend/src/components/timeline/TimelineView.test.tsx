@@ -315,6 +315,19 @@ describe("TimelineView: Hub", () => {
     await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
   });
 
+  // The backend applies a durable event of any family it knows only because the panel re-reads Core's
+  // view for it (DT04-CR13-R-01): families without a handling of their own here are no exception.
+  it.each(["budget.spend", "llm.complete", "hub.state.error", "worktree.created", "checks.approved"])(
+    "re-reads the view for an applied %s event",
+    async (type) => {
+      await timeline();
+      await within(agentsColumn()).findByText(labels.hubLive);
+      const before = mocks.hubView.mock.calls.length;
+      emit({ sessionId: "s1", cursor: "c1.15", events: [hubEvent(15, type)] });
+      await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+    },
+  );
+
   it("falls back to the view when the stream ends and reconnects from its cursor", async () => {
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);

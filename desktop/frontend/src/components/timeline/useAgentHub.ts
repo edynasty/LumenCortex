@@ -22,9 +22,10 @@ const REFRESH_DELAY_MS = 150;
 
 export type SteerRow = { commandId: string; sessionId: string; text: string; status: "queued" | "applied" };
 
-// The event families that change what the view shows: a run's lifecycle and tools, the agent tree, its
-// tasks, leases, jobs, debug sessions and kernels, and the commands and messages that act on them.
-// Output and model deltas only extend the output channel.
+// The event families whose live hints change what the view shows: a run's lifecycle and tools, the agent
+// tree, its tasks, leases, jobs, debug sessions and kernels, and the commands and messages that act on
+// them. Output and model deltas only extend the output channel. A durable event the stream applied is
+// always followed by a re-read (applyNotice), whatever its family.
 const VIEW_EVENTS = ["agent.", "hub.command.", "run.", "session.", "tool.", "subagent.", "task.", "task_state.",
   "worker.", "job.", "debug.", "eval."];
 
@@ -104,8 +105,13 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
         refresh = true;
         continue;
       }
-      if (isOutputEvent(event.type)) setOutput(rows => [...rows, event].slice(-MAX_OUTPUT));
-      if (changesView(event.type)) refresh = true;
+      if (isOutputEvent(event.type)) {
+        setOutput(rows => [...rows, event].slice(-MAX_OUTPUT));
+        continue;
+      }
+      // The backend applies a durable event only because this panel re-reads Core's view for it
+      // (desktopEventFamilies): any family, including ones the panel has no handling of its own for.
+      if (event.reliability !== "live" || changesView(event.type)) refresh = true;
     }
     if (refresh) scheduleRefresh();
   }, [scheduleRefresh]);

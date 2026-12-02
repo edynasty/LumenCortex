@@ -64,22 +64,24 @@ describe("WorktreeCleanupDialog", () => {
     expect(onCompleted).toHaveBeenCalledWith([]);
   });
 
-  it("reports a deletion with the subagents Core deleted, and lists blocking dependents", async () => {
+  it("after the Host's generic refusal of a deletion, reads Core's state again and binds the next choice to it", async () => {
     const user = userEvent.setup();
-    mocks.inspectSessionWorktree.mockResolvedValue({ sessionId: "s1", exists: false, registered: false, branchExists: false });
+    const fresh: WorktreeInspection = { ...dirty, statusDigest: "digest-2", dirtyFiles: ["draft.txt", "newer.txt"] };
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(dirty).mockResolvedValueOnce(fresh);
     mocks.deleteSession
-      .mockResolvedValueOnce({ refusal: { code: "dependents", message: "", dependents: [{ sessionId: "child-1", kind: "subagent", reason: "running" }] } })
-      .mockResolvedValueOnce({ result: { sessionId: "s1", worktree: { action: "none" }, deletedChildren: ["child-1"] } });
+      .mockResolvedValueOnce({ refusal: { code: "refused", message: "PRECONDITION_FAILED" } })
+      .mockResolvedValueOnce({ result: { sessionId: "s1", worktree: { action: "removed", discarded: true }, deletedChildren: ["child-1"] } });
     const onCompleted = vi.fn();
     render(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
 
-    expect(await screen.findByText(labels.worktreeNone)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: labels.deleteSessionSafe }));
-    expect(await screen.findByText("child-1")).toBeInTheDocument();
-    expect(screen.getByText(labels.worktreeRefusalDependents)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(await screen.findByText(labels.worktreeRefusalRefused)).toBeInTheDocument();
+    expect(await screen.findByText("newer.txt")).toBeInTheDocument();
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+    expect(onCompleted).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: labels.deleteSessionSafe }));
-    expect(mocks.deleteSession).toHaveBeenLastCalledWith("s1", {});
+    await user.click(screen.getByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(mocks.deleteSession).toHaveBeenLastCalledWith("s1", { discard: { expectHead: "head-1", expectStatusDigest: "digest-2" } });
     expect(onCompleted).toHaveBeenCalledWith(["s1", "child-1"]);
   });
 });

@@ -105,7 +105,16 @@ export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: 
 
   function refused(value: WorktreeRefusal) {
     setRefusal(value);
-    if (value.inspection) setInspection(value.inspection);
+    if (value.inspection) {
+      setInspection(value.inspection);
+      return;
+    }
+    // A refusal without Core's inspection (the Host's generic refusal of a deletion): read it again,
+    // so the choices offered are still those of what is on disk now.
+    if (!target) return;
+    const sessionId = target.sessionId;
+    setInspection(null);
+    bridge.inspectSessionWorktree(sessionId).then(setInspection, (err) => setError(String(err)));
   }
 
   const role = inspection?.role || "";
@@ -117,7 +126,9 @@ export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: 
         ? labels.worktreeRefusalRunHeld
         : refusal.code === "dependents"
           ? labels.worktreeRefusalDependents
-          : labels.worktreeRefusalChanged
+          : refusal.code === "refused"
+            ? labels.worktreeRefusalRefused
+            : labels.worktreeRefusalChanged
     : "";
 
   return (

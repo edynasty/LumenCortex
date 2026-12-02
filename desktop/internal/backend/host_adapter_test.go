@@ -210,7 +210,7 @@ func TestHostStopWithoutGrantLeavesTheRunRunning(t *testing.T) {
 	waitUntil(t, "the run to ask the model", func() bool { return asked.Load() > 0 })
 
 	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
-	if cancelled, err := r.CancelSubtree(ctx, session.ID); hostCode(err) != hostapi.CodePermissionDenied || cancelled != nil {
+	if cancelled, err := r.CancelSubtree(ctx, session.ID); hostCode(err) != hostapi.CodePermissionDenied || cancelled.Requested != nil {
 		t.Fatalf("Stop without the grant = %v, %v; want PERMISSION_DENIED", cancelled, err)
 	}
 	if !r.supervisor.Active(session.ID) {
@@ -218,12 +218,12 @@ func TestHostStopWithoutGrantLeavesTheRunRunning(t *testing.T) {
 	}
 
 	r.host.embedded.SetGrants(nil)
-	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || !slices.Equal(cancelled, []string{session.ID}) {
+	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || !slices.Equal(cancelled.Requested, []string{session.ID}) || cancelled.Truncated {
 		t.Fatalf("Stop = %v, %v; want the session", cancelled, err)
 	}
 	waitIdle(t, r, ctx)
 	// A session Core does not know is the Host's NOT_FOUND (the direct cancel answered an empty list).
-	if cancelled, err := r.CancelSubtree(ctx, "session_missing"); hostCode(err) != hostapi.CodeNotFound || cancelled != nil {
+	if cancelled, err := r.CancelSubtree(ctx, "session_missing"); hostCode(err) != hostapi.CodeNotFound || cancelled.Requested != nil {
 		t.Fatalf("Stop of an unknown session = %v, %v; want NOT_FOUND", cancelled, err)
 	}
 }
@@ -237,5 +237,65 @@ func TestHostRunHeldReachesThePageAsCoresText(t *testing.T) {
 	stale := hostapi.NewError(hostapi.CodePreconditionFailed, "")
 	if err := pageError(stale); err != stale {
 		t.Fatalf("PRECONDITION_FAILED reached the page as %v", err)
+	}
+}
+
+// DT-04: Delete is the Host's session.delete. A withheld delete grant refuses it before any effect and
+// nothing falls back to the Engine's own deletion; a running session is RUN_HELD (refusal runHeld) and
+// keeps running; a session Core does not know stays the Host's NOT_FOUND; with the grant an idle
+// worktree session is deleted with its worktree, and the result is Core's.
+func TestHostDeleteRefusesWithoutGrantAndNeverFallsBack(t *testing.T) {
+	var asked atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		asked.Add(1)
+		select {
+		case <-req.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
+	r, _ := worktreeRuntime(t)
+	ctx := context.Background()
+	session, identity := worktreeSession(t, r, "a session the user deletes")
+
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	outcome, err := r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
+	if hostCode(err) != hostapi.CodePermissionDenied || outcome.Result != nil || outcome.Refusal != nil {
+		t.Fatalf("Delete without the grant = %+v, %v; want PERMISSION_DENIED", outcome, err)
+	}
+	if _, err := r.GetSession(ctx, session.ID); err != nil || !exists(identity.Path) {
+		t.Fatalf("a refused Delete removed something: session err=%v, worktree exists=%v", err, exists(identity.Path))
+	}
+	r.host.embedded.SetGrants(nil)
+
+	running, err := r.CreateSession(ctx, "a running session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartAgent(ctx, running.ID, AgentConfig{Policy: "read-only", MaxSteps: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the run to ask the model", func() bool { return asked.Load() > 0 })
+	outcome, err = r.DeleteSession(ctx, running.ID, WorktreeCleanup{})
+	if err != nil || outcome.Refusal == nil || outcome.Refusal.Code != WorktreeRefusalRunHeld {
+		t.Fatalf("Delete of a running session = %+v, %v; want refusal runHeld", outcome, err)
+	}
+	if !r.supervisor.Active(running.ID) {
+		t.Fatal("a refused Delete stopped the run")
+	}
+
+	if outcome, err := r.DeleteSession(ctx, "session_missing", WorktreeCleanup{}); hostCode(err) != hostapi.CodeNotFound || outcome.Result != nil {
+		t.Fatalf("Delete of an unknown session = %+v, %v; want NOT_FOUND", outcome, err)
+	}
+
+	outcome, err = r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
+	if err != nil || outcome.Result == nil || outcome.Result.SessionID != session.ID || outcome.Result.Worktree.Action != "removed" || !outcome.Result.Worktree.DirectoryRemoved {
+		t.Fatalf("Delete = %+v, %v; want the session deleted with its worktree", outcome, err)
+	}
+	if _, err := r.GetSession(ctx, session.ID); err == nil || exists(identity.Path) {
+		t.Fatalf("after Delete: session err=%v, worktree exists=%v", err, exists(identity.Path))
 	}
 }

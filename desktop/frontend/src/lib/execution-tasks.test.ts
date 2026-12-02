@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Message, SubagentNode, TaskResult, ThreadTask } from "../types";
-import { latestTaskResults, runningNodes, taskPhase, taskResultOf, tasksInOrder, verification } from "./execution-tasks";
+import type { Message, StopOutcome, SubagentNode, TaskResult, ThreadTask } from "../types";
+import { copy } from "./i18n/app-copy";
+import { latestTaskResults, runningNodes, stopOutcomeNotice, taskPhase, taskResultOf, tasksInOrder, verification } from "./execution-tasks";
 
 const header = "[runtime] An execution task of this thread reached a terminal state. This reports its recorded state; it is not a user message.";
 
@@ -115,5 +116,38 @@ describe("task results", () => {
     expect(verification({ ...base, checks: [{ id: "t", required: true, satisfied: false, status: "failed" }] })).toBe("failed");
     expect(verification({ ...base, checks: [{ id: "t", required: true, satisfied: false, status: "pending" }] })).toBe("pending");
     expect(verification({ ...base, checks: null, checksError: "boom" })).toBe("error");
+  });
+});
+
+describe("stopOutcomeNotice", () => {
+  const none: StopOutcome = { requested: [], elsewhere: [], changed: [], unknown: [], truncated: false };
+  const notice = (patch: Partial<StopOutcome>) =>
+    stopOutcomeNotice(copy.en, { ...none, ...patch });
+
+  it("says nothing more when every run was asked to stop", () => {
+    expect(notice({ requested: ["a", "b"] })).toBeNull();
+  });
+
+  it("says nothing was running for an empty answer", () => {
+    expect(notice({})).toEqual({ tone: "info", text: copy.en.taskStopNone });
+  });
+
+  it("never reports a truncated list as complete, even when the listed runs were requested", () => {
+    const result = notice({ requested: ["a"], truncated: true });
+    expect(result?.tone).toBe("danger");
+    expect(result?.text).toContain(copy.en.taskStopTruncated);
+  });
+
+  it("names runs elsewhere, changed runs and unknown states instead of counting them stopped", () => {
+    const result = notice({ requested: ["a"], elsewhere: ["b", "c"], changed: ["d"], unknown: ["e"] });
+    expect(result?.tone).toBe("danger");
+    expect(result?.text).toContain(copy.en.taskStopElsewhere.replace("{count}", "2"));
+    expect(result?.text).toContain(copy.en.taskStopChanged.replace("{count}", "1"));
+    expect(result?.text).toContain(copy.en.taskStopUnknown.replace("{count}", "1"));
+    expect(result?.text).not.toContain(copy.en.taskStopNone);
+  });
+
+  it("keeps a run elsewhere informational", () => {
+    expect(notice({ elsewhere: ["b"] })).toEqual({ tone: "info", text: copy.en.taskStopElsewhere.replace("{count}", "1") });
   });
 });

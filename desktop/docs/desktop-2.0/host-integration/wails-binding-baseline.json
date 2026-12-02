@@ -110,7 +110,7 @@
         "string"
       ],
       "results": [
-        "[]string",
+        "desktop/backend.StopOutcome",
         "error"
       ],
       "domain": "execution",
@@ -5833,6 +5833,16 @@
         "argumentsBytes int ,omitempty",
         "resultBytes int ,omitempty",
         "contentOmitted bool ,omitempty"
+      ]
+    },
+    "desktop/backend.StopOutcome": {
+      "kind": "struct",
+      "fields": [
+        "requested []string",
+        "elsewhere []string",
+        "changed []string",
+        "unknown []string",
+        "truncated bool"
       ]
     },
     "desktop/backend.SubagentModelMigration": {

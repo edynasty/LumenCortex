@@ -98,7 +98,7 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 			t.Fatal("the tool never produced output")
 		}
 	}
-	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || len(cancelled) == 0 {
+	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || len(cancelled.Requested) == 0 {
 		t.Fatalf("Stop reported no active run: %v %v", cancelled, err)
 	}
 	waitIdle(t, r, ctx)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -276,7 +277,7 @@ func TestWorkspaceStateReflectsCoreRunSupervisor(t *testing.T) {
 		t.Fatalf("active runs=%#v", state.ActiveRuns)
 	}
 
-	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || len(cancelled) != 1 || cancelled[0] != session.ID {
+	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || !slices.Equal(cancelled.Requested, []string{session.ID}) {
 		t.Fatalf("Stop should report the active run: %v %v", cancelled, err)
 	}
 

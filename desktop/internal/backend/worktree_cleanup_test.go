@@ -237,9 +237,13 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 	t.Run("delete session is a different operation", func(t *testing.T) {
 		session, identity := worktreeSession(t, r, "delete me")
 		writeFile(t, filepath.Join(identity.Path, "draft.txt"), "unsaved\n")
+		// Through the Host a dirty worktree is the generic refusal (DT04-CR-11): no reason, no inspection.
 		outcome, err := r.DeleteSession(ctx, session.ID, WorktreeCleanup{})
-		if err != nil || outcome.Refusal == nil || outcome.Refusal.Code != WorktreeRefusalDirty {
+		if err != nil || outcome.Refusal == nil || outcome.Refusal.Code != WorktreeRefusalRefused || outcome.Refusal.Inspection != nil {
 			t.Fatalf("delete of a dirty session: outcome=%+v err=%v", outcome, err)
+		}
+		if !exists(filepath.Join(identity.Path, "draft.txt")) {
+			t.Fatal("a refused deletion touched the worktree")
 		}
 		if _, err := r.GetSession(ctx, session.ID); err != nil {
 			t.Fatalf("a refused deletion removed the session: %v", err)

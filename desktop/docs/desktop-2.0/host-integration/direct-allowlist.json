@@ -331,16 +331,18 @@
     },
     {
       "binding": "DeleteSession",
-      "classification": "BLOCKED",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).DeleteSession"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DeleteSession",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "DT04-CR-11: host/errors.go maps ErrSessionHasDependents, ErrDiscardStale and ErrWorktreeDirty/Unapplied/Ignored/Ownership all to PRECONDITION_FAILED with no details, and ErrWorktreeBorrowed is unmapped (INTERNAL). The cleanup dialog lists the dependent sessions, tells a borrowed or changed worktree from dependents, and replaces its state with Core's fresh WorktreeInspection; none of that survives the Host refusal",
-      "precondition": "Embedded direct call kept unchanged until the Host refusal carries what the dialog shows; no partial migration",
-      "embeddedOnly": true,
-      "targetPhase": "HP-P1C amendment (refusal details)",
-      "retireSlice": "DT-04c after the Core requirement"
+      "reason": "DT-04 (CR-11 P2 minimal): session.delete through the Host. PRECONDITION_FAILED is the generic refusal 'refused' (no reason, no inspection; the dialog reads InspectSessionWorktree again), RUN_HELD -\u003e runHeld, LEASE_CONFLICT -\u003e busy; PERMISSION_DENIED, NOT_FOUND and failures (including a deletion Core left cleanup_pending, which Core finishes) stay errors. No Engine fallback. The rich dialog (dependents list, borrowed vs changed, fresh inspection in the refusal) waits for CR-11 refusal details (P2/P3)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.0 session.delete)",
+      "retireSlice": "DT-04 (done)"
     },
     {
       "binding": "DeleteSkill",

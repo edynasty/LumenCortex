@@ -57,6 +57,9 @@ func (a *App) StartHubEvents(sessionID string, after string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	// The previous stream stops, and has delivered its last notice, before the new one opens, so no
+	// notice of the old stream follows the new stream's opening notice.
+	a.stopHubStream()
 	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, a.emitHubNotice)
 	if err != nil {
 		return false, err

@@ -1,4 +1,4 @@
-import type { ExecutionTask, Message, Session, SubagentNode, TaskResult, ThreadTask } from "../types";
+import type { ExecutionTask, Message, Session, StopOutcome, SubagentNode, TaskResult, ThreadTask } from "../types";
 
 // The C3 scene: a thread whose turn ended (run status "completed") while its objective stays open,
 // with one execution task in each state Core reports. Every value has Core's wire shape. The file
@@ -112,9 +112,9 @@ export function startVisualTask(taskId: string): ExecutionTask {
   return { taskId, sessionId, parentSessionId: taskSession.id, base: "98ab42f", status: "created", runtime: child.runtime };
 }
 
-// CancelSubtree as Core answers it: the ids of the runs it cancelled, which end interrupted.
-export function cancelVisualSubtree(sessionId: string): string[] {
+// CancelSubtree as Core answers it: the runs it was asked to stop (FIXTURE DATA: they end interrupted at once).
+export function cancelVisualSubtree(sessionId: string): StopOutcome {
   const ids = nodesNow.filter((item) => item.active && (sessionId === taskSession.id || item.sessionId === sessionId)).map((item) => item.sessionId);
   nodesNow = nodesNow.map((item) => (ids.includes(item.sessionId) ? { ...item, active: false, status: "interrupted" } : item));
-  return ids;
+  return { requested: ids, elsewhere: [], changed: [], unknown: [], truncated: false };
 }

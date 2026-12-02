@@ -376,12 +376,12 @@ func TestHostBaseline_SES03_CancelInterrupts(t *testing.T) {
 	app, page := baselineApp(t, canonicalTempDir(t))
 	session := startHeldRun(t, app, provider, "a run the page stops")
 
-	cancelled, err := app.CancelSubtree(session.ID)
+	outcome, err := app.CancelSubtree(session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(cancelled, session.ID) {
-		t.Fatalf("CancelSubtree answered %v, which does not name the session", cancelled)
+	if !slices.Contains(outcome.Requested, session.ID) {
+		t.Fatalf("CancelSubtree answered %+v, which does not name the session as requested", outcome)
 	}
 	waitFor(t, "the run to stop", func() bool { return !activeRun(t, app, session.ID) })
 	waitFor(t, "the model request to be cancelled", func() bool { return provider.cancelled.Load() > 0 })

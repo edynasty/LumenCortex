@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTaskState } from "../../components/inspector/useTaskState";
 import { bridge } from "../../lib/bridge";
-import { findNode, runningNodes } from "../../lib/execution-tasks";
-import type { RuntimeEvent, SubagentNode } from "../../types";
+import type { RuntimeEvent, StopOutcome, SubagentNode } from "../../types";
 
 export type TaskNotice = { tone: "info" | "danger"; text: string };
 
@@ -14,8 +13,8 @@ type Options = {
   refreshThread: (sessionId: string) => Promise<void>;
   // Formats an error or a count for display; the hook keeps no copy of its own.
   presentError: (error: string) => string;
-  stopElsewhereText: (count: number) => string;
-  stopNoneText: string;
+  // The notice for Core's answer to a Stop (stopOutcomeNotice), or null.
+  stopNotice: (outcome: StopOutcome) => TaskNotice | null;
 };
 
 // useThreadTasks is the thread's view of its execution tasks: Task State (Core's host view) for what
@@ -28,8 +27,7 @@ export function useThreadTasks({
   subagents,
   refreshThread,
   presentError,
-  stopElsewhereText,
-  stopNoneText,
+  stopNotice,
 }: Options) {
   const taskState = useTaskState({ sessionId, events });
   // Actions in flight, by task id (start) or child session id (stop); a second click is ignored.
@@ -63,28 +61,22 @@ export function useThreadTasks({
     }
   }, [mark, pending, presentError, reread, sessionId]);
 
-  // stop cancels target and its descendants (CancelSubtree). Runs another process holds are not
-  // reachable from here, and the notice says so instead of reporting them stopped.
+  // stop asks Core to stop target and its descendants (CancelSubtree). Core's answer is a request per
+  // run, not a confirmation: the re-read shows when they end. Runs another process holds, runs that
+  // changed, unknown states and a truncated list are reported as such, never as stopped.
   const stop = useCallback(async (target: string) => {
     if (!target || pending[target]) return;
-    const subtree = target === sessionId ? subagents : (() => {
-      const node = findNode(subagents, target);
-      return node ? [node] : [];
-    })();
-    const { elsewhere } = runningNodes(subtree);
     mark(target, true);
     setNotice(null);
     try {
-      const cancelled = await bridge.cancelSubtree(target);
-      if (elsewhere.length > 0) setNotice({ tone: "info", text: stopElsewhereText(elsewhere.length) });
-      else if (cancelled.length === 0) setNotice({ tone: "info", text: stopNoneText });
+      setNotice(stopNotice(await bridge.cancelSubtree(target)));
     } catch (err) {
       setNotice({ tone: "danger", text: presentError(String(err)) });
     } finally {
       mark(target, false);
       await reread();
     }
-  }, [mark, pending, presentError, reread, sessionId, stopElsewhereText, stopNoneText, subagents]);
+  }, [mark, pending, presentError, reread, stopNotice]);
 
   const tasks = useMemo(() => taskState.info?.state.tasks ?? [], [taskState.info]);
 

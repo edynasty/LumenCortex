@@ -5,12 +5,12 @@ import { TaskResultNotice } from "../components/thread/TaskResultNotice";
 import type { RememberNote } from "../components/thread/RememberAction";
 import { bridge } from "../lib/bridge";
 import { presentError } from "../lib/error-presentation";
-import { latestTaskResults, taskResultOf } from "../lib/execution-tasks";
+import { latestTaskResults, stopOutcomeNotice, taskResultOf } from "../lib/execution-tasks";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { reviewReady } from "../lib/session-phase";
 import { isRunningElsewhere } from "../lib/session-status";
 import { sessionUI } from "../lib/session-ui";
-import type { Delegation, Message, RuntimeEvent, Session, SubagentNode } from "../types";
+import type { Delegation, Message, RuntimeEvent, Session, StopOutcome, SubagentNode } from "../types";
 import { useThreadTasks } from "./hooks/useThreadTasks";
 
 export type ThreadTaskExtras = {
@@ -59,15 +59,14 @@ export function ThreadTasksLayer({
 }: Props) {
   const ui = sessionUI(session);
   const present = useCallback((error: string) => presentError(labels, error), [labels]);
-  const stopElsewhere = useCallback((count: number) => labels.taskStopElsewhere.replace("{count}", String(count)), [labels]);
+  const stopNotice = useCallback((outcome: StopOutcome) => stopOutcomeNotice(labels, outcome), [labels]);
   const thread = useThreadTasks({
     sessionId: session.id,
     events,
     subagents,
     refreshThread: onRefreshThread,
     presentError: present,
-    stopElsewhereText: stopElsewhere,
-    stopNoneText: labels.taskStopNone,
+    stopNotice,
   });
   const remember = useCallback<RememberNote>(async (text) => {
     try {

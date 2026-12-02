@@ -50,6 +50,7 @@ import type {
   RuntimeEventQuery,
   RuntimeEventPage,
   HostEventsPage,
+  StopOutcome,
   RunSnapshot,
   WorkerTree,
   RuntimeEventDetails,
@@ -174,7 +175,7 @@ export type AppAPI = {
   StartAgent(sessionId: string, config: AgentConfig): Promise<Session>;
   ContinueAgent(sessionId: string, content: string, config: AgentConfig): Promise<Session>;
   StartProposedTask(parentSessionId: string, taskId: string): Promise<ExecutionTask>;
-  CancelSubtree(sessionId: string): Promise<string[]>;
+  CancelSubtree(sessionId: string): Promise<StopOutcome>;
   GetWorkflowSummary(sessionId: string): Promise<WorkflowSummary | null>;
   ApproveWorkflowGate(sessionId: string, gateId: string, shown: WorkflowSummary): Promise<WorkflowSummary>;
   GetTaskState(sessionId: string): Promise<TaskStateInfo>;
