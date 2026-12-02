@@ -1,6 +1,6 @@
 # DT-04 实施记录：Embedded Host Adapter 与 HB-S08 消费者联调
 
-日期：2026-12-02。分支 `feat/desktop-2.0-dt04-host-integration`（工作树 `wt/desktop-2.0-dt04-host-integration`），自 `3daabe3` 分出。Core 只读参照 `wt/core-hp-p1c-consumer-1ef291d`（detached `1ef291d`）。实现者：Opus（实施与工程自验）；本文不含任何独立 PASS。
+日期：2026-12-02。分支 `feat/desktop-2.0-dt04-host-integration`（工作树 `wt/desktop-2.0-dt04-host-integration`），自 `3daabe3` 分出。Core 只读参照：§1–§4.14 为 `wt/core-hp-p1c-consumer-1ef291d`（detached `1ef291d`）；§4.15 起为已接受的 Core 消费者候选 `wt/core-hb-s08-consumer-9ccc200`（detached `9ccc20075de0f07d472e2d250348a4cb66df616c`，Tree `e593758203bd14fa50c567178dd4fd956f8f8f9b`，干净）。`go.mod` 仍为 `v0.1.4`，经 `scripts/with-local-core.sh` 临时 replace，不提交 pin。实现者：Opus（实施与工程自验）；本文不含任何独立 PASS。
 
 ## 1. DT-04.0 准入（四项）
 
@@ -222,6 +222,68 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 - **测试（实现者自验，非独立 PASS）**：真实 Core：`TestHostDeleteRefusesWithoutGrantAndNeverFallsBack`（撤权 → `PERMISSION_DENIED`，会话与 Worktree 均在；运行中 → `runHeld` 且运行未停；未知会话 → `NOT_FOUND`；授权后删除，Worktree 目录移除）、`TestWorktreeCleanup…/delete session is a different operation`（脏 Worktree → `refused`、无 inspection、文件未动，按检查结果丢弃后删除）、`TestBorrowerAndDependentsThroughDesktop`、`TestHostStopWithoutGrantLeavesTheRunRunning`、`TestCancelSubtreeStopsARunningTask`（二次 Stop 无 requested / changed / unknown）；`TestStopOutcomeSortsEveryTargetState`（真实 Core 单进程无法布置的状态：他进程、截断、预览后代次变化、未知取值）；前端 `execution-tasks.test.ts`（`stopOutcomeNotice`）、`WorktreeCleanupDialog.test.tsx`（通用拒绝后重读并约束下一次丢弃）。命令：`go vet ./... && go build ./... && go test -race . ./internal/backend/ -run "Stop|Cancel|Delete|Worktree|Borrower|Hub|HostEvent|Undeliverable|ProjectSwitch|SES03|TaskState"` 通过（Core `1ef291d`，`logs/37-workpack-go.log`）；`tsc` 通过；受影响 vitest 6 文件 95 项通过。
 - **未在 Desktop 复现、继承 Core 证据**：Active Job Guard（`ErrJobsStillActive`）与 `cleanup_pending` 的崩溃 / 恢复由 Core `runtime/host_delete_test.go`、`deletion_crash_unix_test.go` 证明；Desktop 只验证其可观察结果（拒绝或错误，无伪造成功、无回落）。
 
+### 4.15 绑定 Core `9ccc2007`（Host API 1.2）：会话行、展示补丁、启动意图（`244eef7`）
+
+依据 `bench/evidence/host-hb-s08-core-consumer-accepted-handoff-9ccc200-20261202/`（CORE_CONSUMER_HANDOFF、ACCEPTANCE_RULING）。模块解析与 146 个契约源文件哈希核对：`logs/01-module-resolution.log`、`logs/02-core-checkout-and-source-hashes.log`（工作区 `bench/evidence/desktop-hb-s08-dt04-9ccc200-20261202/`，下同）。
+
+| 绑定 | 分类 | 实现 |
+|---|---|---|
+| `ListSessions` / `GetSession` / `GetState`（会话列表） | MIGRATED_HOST（`DT04-CR-01` 关闭） | `session.rows.list/get`（`sessions.read.v1`）；`Session` 是 `hostapi.SessionRow` 的 Wails 形状；Core 未给出的 runtime / usage 保持未知，不由 Desktop 补造；分页带令牌，失败页是错误 |
+| `UpdateSessionUI` | MIGRATED_HOST（`DT04-CR-02` 部分） | 标题 / 置顶 / 归档走 `session.presentation.patch`，写后经授权行读取，不重发。**带 `delegation` 的补丁**仍为登记的 Embedded 预派发（Host 无委托写入，Core V12-01 P2），在任何 Host 调用前决定，保留"运行中不可归档"拒绝 |
+| `StartAgent` / `ContinueAgent` | MIGRATED_HOST（`DT04-CR-09` 关闭） | `execution.startIntent` + `CapStartRefusals`。每个用户意图一个命令 id，只发送一次；答复丢失或 `after_reconcile` 时按同 namespace / id 读回执，读不到为 `StartOutcomeUnknown`（页面重读状态，不说已启动，不重发）。拒绝原因经 `start-refusals.json` 映射为本地化文案（Go 测试保持两边一致）。`temperature` 由 Core 拒绝，不静默丢弃。**Debug 意图**仍为启动前 Embedded 预派发（`P4_DEFERRED_DEBUG_START`，`DT-NEON-F01`），Host 路径失败不回落 |
+| `GetHealth` | EMBEDDED_TRANSITION（`DT04-CR-14`） | 从 `GetState` 拆出的存储健康只读；`GetState` 其余部分已迁移 |
+
+V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatchesNeverLandInsideADelegationWrite`（真实 Core：委托清除与标题 / 置顶 / 归档交错；下一次 Start 的 `start_task` 提供）与 `TestV12ArchiveOfARunningSessionWritesNothing`（`RUN_HELD` 归档不写入）。去掉 `presentationMu` 后红（`logs/11-v12-red-without-presentationMu.log`），恢复后 `-race` 绿（`logs/10-v12-consumer-race-green.log`）。
+
+回执对账补测（本轮，`start_reconcile_test.go`）：`TestStartLostAnswerReconcilesFromTheReceipt`——Core 已接纳但答复丢失时，页面得到回执中的 run，意图只发一次、模型只被请求一次；答复在到达 Core 前丢失时为 `StartOutcomeUnknown`，不重发、什么也没运行。红：把对账改为换 id 重发的变异，第一种情况失败（第二次发送被 `RUN_HELD` 拒绝，`logs/15-start-reconcile-red-resend-mutation.log`）。
+
+### 4.16 事件应用游标、精确事件类型与线程 Stop（`9beb792`，DT04 §12）
+
+- **应用游标**：Hub 流通知带 `StartHubEvents` 返回的流编号与流内 `seq`；通知的游标是后端已处理位置；页面只把"通知之后开始、并成功完成的视图读取"所覆盖的游标提升为可续流游标（`useHubStream` 的 `beginRead` / `viewRead`）。apply 失败、`seq` 缺口、读取失败、reset、旧流迟到通知、切换会话、卸载各有用例；对旧 hook 红（`logs/13-hubstream-red-previous-useHubStream.log`，9 项失败）。流存活时每 30 s 与 Core 视图对账一次。
+- **精确事件类型**：`desktopKnowsEvent` 由事件族前缀改为已审阅的精确类型：Host 类目录（测试钉住与 `hostapi.EventClasses` 完全相等）加 Core `9ccc2007` 实际发出、未发布类别的类型。同族未审阅的类型（如 `session.frobnicated`）经 Core 的 Tracker 走 resync 而非 apply。对族前缀规则红（`logs/12-event-types-red-family-prefix.log`）。`DT04-CR-15` 仍待 Core 为未发布类型给出类别，Desktop 不再依赖族名。
+- **线程 Stop**：线程工具栏的 Stop 显示 Core 的 `StopOutcome`（`elsewhere` / `changed` 为提示，`unknown` / `truncated` 为错误），不在本地标记 interrupted，随后重读状态。丢弃 outcome 的旧实现上 3 项红（`logs/14-thread-stop-red-outcome-dropped.log`）。
+
+### 4.17 HB-S08 冻结场景（真实 Desktop 消费者，Core `9ccc2007`）
+
+全部经 Wails 绑定的 `App` 方法（或其委托的 `backend.Runtime`），真实 Engine / RunSupervisor / SQLite / 进程内 `host.Embedded`，本地确定性 scripted provider，无付费模型请求。
+
+| 场景 | 测试 | 证明 |
+|---|---|---|
+| WS-01 | `TestHostBaseline_WS01_OpenWorkspaceState`、`TestHBS08_WS01_AliasOpensTheCanonicalProjectIdempotently` | 规范路径（经符号链接打开即规范目录）；会话与 activeRuns 为数组而非 null；经两种路径重复打开幂等，不新增会话 |
+| SES-01 | `TestHostBaseline_SES01_SessionCreateListReadPatch`、`TestHBS08_SES01_PresentationPersistsAcrossApps` | Create → List → Patch(title) → Get；标题与置顶由新 App 从 Core 行读回 |
+| SES-02 | `TestHostBaseline_SES02_RunEventsAndReply`、`TestHBS08_SES02_StartReceiptHistoryAndRow` | 回执带被接纳的 run id 与 phase；持久历史按序含该 run 的 `run.started`、`session.complete`、`run.stopped`；实际模型请求 1 次；回复为持久消息；行记录模型；activeRuns 清空 |
+| SES-03 | `TestHostBaseline_SES03_CancelInterrupts`、`TestHBS08_SES03_ExactStopNeverStopsAReplacementRun` | 精确 Stop（Hub cancel，带 run id 与视图 revision）中断在途请求，会话 `interrupted` / `cancelled`，历史有该 run 的 `run.stopped`；同一 Stop 在替代 run 存活时为 `stale_revision`，替代 run 不被停止；子树 Stop 返回 `StopOutcome`（`requested` 含该会话、无 unknown / truncated）并结束替代 run |
+| SES-04 | `TestHBS08_SES04_ResumeAfterAProcessExit`（真实 OS 进程：重新执行测试二进制，子进程 pid 不同且已退出）；同进程新 App 的 `TestHostBaseline_SES04_ResumeInANewApp`（原名 `…InANewProcess`，按 §15"不得冒充"更名） | 第一进程完成第一轮（回复 A）后退出；本进程打开同一项目，列出该会话为 completed、历史只有 A；`ContinueAgent` 第二轮回复 B 接在 A 之后，第一轮历史不被改写，模型共 2 次 |
+| APR-01 | `TestHostBaseline_APR01_HumanGateWaitsForApproval` | 人工门在模型请求前停在 `waiting_gate`；未知门或其他 revision 的摘要被拒绝且无变化；经 Host 审批后再次 Start 完成 |
+| PERM-01 / 02 | `TestHostBaseline_PERM01_DisabledToolIsNotRun`、`TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites` | 工具策略经 Host 保存；模型发出 `write_file` 时文件不存在（Core 实际执行拒绝）；未知策略被拒绝 |
+| TAB-01 | Vitest `useWorkspaceCommands.test.tsx`（"closing and switching tabs sends nothing to Core"）；Playwright `workspace-modes.spec.ts`（"a switch asks nothing of Core…"，整个外壳挂载，只读调用允许名单：Get / List / Read / Recent / Query / Search / Inspect / Describe） | 关闭运行中会话的 Tab、关闭其他、切换 Agents / IDE：不调用 Stop、删除、中断、重启、释放或写入；运行继续 |
+| HB-UNK-01 | `sessions-model.test.ts`、`useSessionsPage.test.tsx`、`session-phase.test.ts`、`ThreadSignals.test.tsx` | 未知状态独立中性，不归入 completed / idle / review-ready |
+| LIFE-01 / 02 | `TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun`、`TestHostBaseline_LIFE02_ShutdownStopsTheRun` | Embedded 现状：切换项目与退出中断运行（`cancelled`），关闭的窗口不再收到事件；不套用 Daemon detach 语义 |
+
+打包应用（`build/probe`，`uiprobe` 标签、本地 Core `9ccc2007`）：`smoke` 5/5、`m2-a3`（工作流人工门：看板、IDE 徽标、收件箱审批、Agents 一致）7/7、`dt07-thread` 4/4（`probe/` 目录，报告与截图）。构建记录的 commit 带 `-dirty`：唯一改动是 Wails 构建删除被跟踪的 `frontend/dist/.keep`，构建后已恢复。
+
+### 4.18 HP-P1C 受影响安全回归（消费者侧）
+
+| 项 | Desktop 消费者测试 | 继承的 Core 证据（不在 Desktop 重证） |
+|---|---|---|
+| Delete | `TestHostDeleteRefusesWithoutGrantAndNeverFallsBack`（撤权 `PERMISSION_DENIED`、运行中 `runHeld` 且运行不停、未知 `NOT_FOUND`、授权后删除含 Worktree）；`TestWorktreeCleanupOutcomes/delete session is a different operation`（脏 Worktree 通用拒绝、文件未动）；新增 `TestHostDeleteStaleDiscardAndRedelete`（过期丢弃检查被拒绝、不删除、不回落；删除后再删为 `NOT_FOUND`，不出现第二次成功） | Active Job Guard、已授权清理与 fence、`cleanup_pending` 崩溃 / 恢复：Core `runtime/host_delete_test.go`（`TestRefusedHostDeleteLeavesJobWorktreeAndSessionIntact` 等）、`deletion_crash_unix_test.go`、`1ef291d1` 的 job guard 修正。公共消费者无法在无存活 run 时稳定布置活动 job 或在 purge 步骤之间杀进程 |
+| Canonical Workspace | `TestHBS08_WS01_…`（别名打开）；新增 `TestDesktopWorkspaceAliasRetargetKeepsTheBinding`（打开后改链接目标：已打开项目的状态、新会话与工具策略仍属原目录；重新经链接打开另一目录，会话与工具策略独立；原目录可读回改目标后创建的会话） | managed checkout 与 Lease 在别名下的保护：Core `runtime/workspace_binding_alias_test.go`（`TestPersistedWorktreeSpellingThroughAnAliasStaysUsable` 等） |
+| Scoped Stream / History | `TestHubStream*`（scope、replay、gap、revoke、unknown required）、`TestHostEventCursorOfAnotherFilterIsAReset`（filter 绑定）、`TestHostEventsHistoryIsCoresHistory`、新增 `TestHostEventsHistoryIsScopedToTheSession`（会话历史只含本会话事件；他会话游标为 `CURSOR_SCOPE_MISMATCH`）；应用游标见 §4.16 | 订阅 / 历史线性化与游标绑定的服务端实现：Core `ab278573` 及其测试 |
+
+### 4.19 最终集成回归（候选 `1d3a1dd`，Core `9ccc2007`）
+
+日志：`logs/20`–`29`。`tsc --noEmit` 通过；`vitest run` 178 文件 / 1400 例通过；`npm run build` 通过；`go vet ./...`、`go build ./...`、`go test ./... -count=1` 通过；`go test -race . ./internal/backend` 通过；Host 聚焦集（`TestHostBaseline|TestHBS08|TestHostDirectAllowlist|TestHost*|TestHubStream|TestDesktopKnows…`，`-race -v`）43 PASS、1 SKIP（SES-04 子进程入口，设计如此）；打包探针构建通过。Playwright：首跑 `logs/23` 因本机缺 Chromium headless shell 全部无法启动浏览器（环境，非产品）；安装后重跑 `logs/23b` 为 259 / 260。
+
+唯一失败与随后发现的同类问题都是 `244eef7` 迁到 Host 会话行后**测试仍按旧形状造数据或读数据**，产品行为没有变：
+
+- `visual-tests/home.spec.ts`"@1440: the situation gives way before the title"：用旧 `error.message` 原文造失败会话；Host 行只带原因种类（`cause.kind`），原文不再存在，于是没有可截断的情况行。改为 Host 行形状：用一段很长的最终答复首行作为必须让位的情况，另加一行 `cause: {kind: "provider"}` 的失败会话。修正后该 spec 5 / 5。
+- 打包探针 `m2-a1/11-archived`、`m2-a1b/04-pinned`、`07-archived`、`08-undone` 按旧 `ListSessions(500, 0)` 数组与 `metadata.ui` 读 Core 状态；改为 `ListSessions(500, "").sessions` 与行上的 `archived` / `pinned`。重跑：`m2-a1` 13 / 13（`logs/30-probe-m2-a1.log`）；`m2-a1b` 首跑在步骤 08 因 macOS 通知中心横幅遮住点击目标中止（环境，见 `probe/m2-a1b-run1-notification-covered`，此前 04、07 已通过），重跑 9 / 9（`logs/30-probe-m2-a1b-rerun.log`）。
+
+未对全量 Playwright 再跑一遍：改动只在该 spec 与探针脚本。§4.15 的回执对账测试在该候选之后提交，单独 `-race` 通过。
+
 ### 4.8 尚未完成
 
-仍为 `EMBEDDED_TRANSITION`：生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）与只用于时间线搜索的 `ResumeRuntimeEvents`（§4.13，待 Core 历史搜索）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` / `11` / `12` / `13`（仅搜索）/ `14` / `15` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。独立审核只覆盖 DT-04c 增量 `fc3866e..7bfc027`（§4.12）；§4.13 的 CR-13 迁移、DT-04a/b 与更早的 DT-04c 提交（如 `4b9c429`、`fc3866e`）尚无独立审核。
+- `EMBEDDED_TRANSITION`：生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）；`ResumeRuntimeEvents`（仅时间线搜索，`DT04-CR-13`）；`GetHealth`（`DT04-CR-14`）。
+- 登记的预派发：带 `delegation` 的 `UpdateSessionUI`（Core V12-01 P2）、带 Debug 的 `StartAgent` / `ContinueAgent`（HP-P4 `agent_debug`）。
+- 待 Core 处置：`DT04-CR-03` / `04` / `05` / `07` / `10` / `11`（丰富删除对话框）/ `12` / `13`（搜索）/ `14` / `15`（未发布类型的类别）。
+- 独立审核：§4.12、§4.13 的增量已有独立审核；§4.14–§4.19（`f50e948..` 当前候选）尚无独立审核，本文全部为实现者自验。HB-S08 的接受与 HP-P2 准入由 Owner / 规划者裁定，Desktop 不自签。

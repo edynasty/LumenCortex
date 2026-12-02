@@ -142,7 +142,7 @@ Core Host Contract（Core 权威：DTO、错误码、能力、事件、权限）
 | DT-01 | 精简版 Extensible Workbench（`01a/b/d` + `01e` 状态栏） | P1 | **首批（Track A）** | P2 延续 |
 | DT-02 | 修订版 Cognitive Workspace（`02a/b` + `HB-UNK-01` + `02d` + 只读 `02c`） | P1 | **首批（Track B，与 Track A 并行）** | P5 认知部分 |
 | DT-03 | IDE 复用与补全（`03b Shiki` + `⌘L` 先行；`03a` 全文件 Diff / `03e` 写入等 Core） | P1（首批）/ P2（后续） | **`03b` 与 `⌘L` 归 Track A 立即做**；`03a/e/f` 等 Core | P4 |
-| DT-04 | Host Embedded 迁移（`04.0` → `04a` → `04b` → `04c`） | P1（解阻后最高优） | **Core HP-P1C 独立验收 PASS 当日启动** | 新增 |
+| DT-04 | Host Embedded 迁移（`04.0` → `04a` → `04b` → `04c`） | P1（解阻后最高优） | **已实施至 HB-S08 消费者证据（2026-12-02，`feat/desktop-2.0-dt04-host-integration`，Core `9ccc2007`）**：18 个绑定 MIGRATED_HOST（`direct-allowlist.json`），冻结场景与 HP-P1C 消费者回归见 [DT04_IMPLEMENTATION_RECORD.md](host-integration/DT04_IMPLEMENTATION_RECORD.md) §4.17–§4.19；§4.14 之后的增量待独立审核；HB-S08 接受与 HP-P2 准入由 Owner / 规划者裁定 | 新增 |
 | DT-05 | Daemon Client（`05a` → `05b` 含 `ResolveThread` → `05c` 含资源与 D4-1 debug） | P2 | Core HP-P2/P3/P4 各自独立验收并获授权后 | 新增 |
 | DT-06 | Desktop 插件平台 | P3 | HP-21 schema 与 HP-P4 后 | 新增 |
 | DT-07 | 产品精修、残账清理与集中验收（含 MANUAL_UAT 清单） | P2 | **Batch 1 已实施（2026-12-02，`e489578`–`a357cd6`）；Batch 2 已实施（2026-12-02，`b9c4eb1`）；均待独立审核**。剩余：`CP-F08` ②③、`CP-F12` ②（待设计决定）、MANUAL_UAT 清单 | P6 |

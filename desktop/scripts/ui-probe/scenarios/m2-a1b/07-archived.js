@@ -9,11 +9,10 @@ await probe.wait(() => probe.exists(".notice-toast[data-state=\"open\"]"), { tim
 await probe.wait(() => probe.qa(".sessions-row").length === 1, { timeout: 5000, label: "one row left" });
 const notice = probe.q(".notice-toast-text")?.textContent.trim();
 const archived = async () => {
-  const listed = await probe.api.ListSessions(500, 0);
+  const listed = (await probe.api.ListSessions(500, "")).sessions;
   const ui = (id) => {
     const s = listed.find((item) => item.id === id);
-    const metadata = typeof s?.metadata === "string" ? JSON.parse(s.metadata) : s?.metadata;
-    return metadata?.ui?.archived === true;
+    return s?.archived === true;
   };
   return { idle: idle.map(ui), running: ui(running) };
 };

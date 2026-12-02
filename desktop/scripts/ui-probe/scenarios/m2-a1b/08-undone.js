@@ -7,11 +7,10 @@ const { idle, running } = window.__m2b;
 await probe.wait(() => /(Restored|已恢复)/.test(probe.q(".notice-toast-text")?.textContent ?? ""), { timeout: 5000, label: "the undo notice" });
 await probe.wait(() => probe.qa(".sessions-row").length === 5, { timeout: 5000, label: "five rows again" });
 await probe.settle();
-const listed = await probe.api.ListSessions(500, 0);
+const listed = (await probe.api.ListSessions(500, "")).sessions;
 const archived = (id) => {
   const s = listed.find((item) => item.id === id);
-  const metadata = typeof s?.metadata === "string" ? JSON.parse(s.metadata) : s?.metadata;
-  return metadata?.ui?.archived === true;
+  return s?.archived === true;
 };
 const notice = probe.q(".notice-toast-text")?.textContent.trim();
 const secondUndo = probe.qa(".notice-toast button").some((el) => /^(Undo|撤销)$/.test(el.textContent.trim()));

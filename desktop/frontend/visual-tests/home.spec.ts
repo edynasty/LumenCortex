@@ -9,19 +9,23 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+/** A session row in the Host's shape (session.rows.*, Host API 1.2): a cause is a kind, never text. */
 type Shape = {
   title: string;
   status: string;
-  error?: { kind: string; message: string };
+  final?: string;
+  cause?: { kind: string };
 };
 
-const CAUSE = "provider deepseek: 429 Too Many Requests (rate limit reached for deepseek-chat) while reading the project provider configuration";
+/** A final answer whose first line is far wider than the row's free space: the situation that must give way. */
+const FINAL = "The provider configuration loader now resolves project scopes before global ones, and the migration keeps every existing catalog entry";
 /** About 440px at this font: wider than 60% of a 664px row (398px), narrower than its 475px of free space. */
 const LONG_TITLE = "Refactor the provider configuration loader so that project scopes resolve";
 
 const SHAPES: Shape[] = [
   { title: LONG_TITLE, status: "completed" },
-  { title: LONG_TITLE, status: "failed", error: { kind: "provider", message: CAUSE } },
+  { title: LONG_TITLE, status: "completed", final: FINAL },
+  { title: "Provider failure", status: "failed", cause: { kind: "provider" } },
   { title: "Migration notes", status: "completed" },
 ];
 
@@ -44,12 +48,14 @@ async function openWithShapes(page: Page, width: number) {
         ...state,
         activeRuns: [],
         sessions: shapes.map((shape, index) => ({
+          id: `shape-${index}`,
           createdAt: new Date(base + index * 60_000).toISOString(),
           updatedAt: new Date(base + index * 60_000).toISOString(),
           status: shape.status,
           goal: shape.title,
-          error: shape.error,
-          metadata: { ui: { title: shape.title } },
+          title: shape.title,
+          final: shape.final,
+          cause: shape.cause,
         })),
       };
     };

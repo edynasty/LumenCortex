@@ -61,6 +61,8 @@
 
 **Core 裁决（2026-12-02，`bench/evidence/host-platform-consumer-gate-ruling-20261202/`）**：`CR-01` / `02` / `09` 由 Core 做最小补齐（候选须独立验收）；`CR-03` P3、`CR-04` P2/P4、`CR-05` P3、`CR-07` 可选 P3，均不再是 HB-S08 前置；`CR-06` Desktop 改为通用安全拒绝（已执行）；`CR-08` P2，保守语义不变。`CR-10` 为裁决之后登记，待 Core 处置。Desktop 执行记录见 `host-integration/DT04_IMPLEMENTATION_RECORD.md` §4.9。
 
+**Core `9ccc2007`（Host API 1.2，消费者接受候选）之后的 Desktop 状态（2026-12-02，`DT04_IMPLEMENTATION_RECORD.md` §4.15–§4.19）**：`CR-01` 关闭（会话行经 `session.rows.*`）；`CR-02` 标题 / 置顶 / 归档关闭，`delegation` 写入仍缺（Core V12-01 P2），带委托的补丁为登记的 Embedded 预派发；`CR-09` 关闭（`execution.startIntent` + `CapStartRefusals` + 回执对账；Debug 启动仍为 `P4_DEFERRED_DEBUG_START`）；`CR-08` 未变（保守语义，线程 Stop 现在显示 `StopOutcome`）；`CR-15` 仍开放，但 Desktop 已改为按已审阅的精确类型判定，不再依赖族名；`CR-03`/`04`/`05`/`07`/`10`/`11`（丰富删除对话框）/`12`/`13`（搜索）/`14` 不变。
+
 按真实消费字段逐一比对 HP-P1C DTO 与页面读取后，下列缺口使对应绑定不能无损迁移。Desktop **保留现有 Embedded 直连、不部分迁移、不在 Desktop 侧补造字段**，状态在 `host-integration/direct-allowlist.json` 记为 `BLOCKED`（`07` 为已登记的过渡调用；`06`、`08` 的绑定已迁移，缺口由 Desktop 以文档化方式承接）。这些是 Core 契约修订请求，不是 HP-P1C 回归。
 
 | ID | 绑定 | 缺口（Core `1ef291d`） | 页面实际读取 | 请求 |

@@ -11,15 +11,14 @@ const count = (folder) => Number(probe.q(`.sessions-folder[data-folder="${folder
 await probe.wait(() => count("archived") === 1, { timeout: 5000, label: "one archived" });
 await probe.settle();
 const listed = probe.qa(".sessions-row").map((el) => el.getAttribute("title"));
-const stored = (await probe.api.ListSessions(500, 0)).find((s) => s.id === created);
-const metadata = typeof stored?.metadata === "string" ? JSON.parse(stored.metadata) : stored?.metadata;
+const stored = (await probe.api.ListSessions(500, "")).sessions.find((s) => s.id === created);
 probe.qa(".sessions-row").find((el) => el.getAttribute("title") === "Alpha turn ends").focus();
 return {
   activate, click, listed,
   counts: { all: count("all"), created: count("created"), archived: count("archived") },
-  coreArchived: metadata?.ui?.archived === true,
+  coreArchived: stored?.archived === true,
   menuClosed: !probe.exists('[role="menu"]'),
   native: [{ action: "key", key: "f10", modifiers: ["shift", "fn"] }],
-  pass: metadata?.ui?.archived === true && !listed.includes("Charlie not started") && count("all") === 3 && count("created") === 0 &&
+  pass: stored?.archived === true && !listed.includes("Charlie not started") && count("all") === 3 && count("created") === 0 &&
     !probe.exists('[role="menu"]'),
 };

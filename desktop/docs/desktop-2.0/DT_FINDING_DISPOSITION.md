@@ -85,6 +85,16 @@
 | `CP-F01` 加固 | P1 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（只比最后一条回复，历史窗口不判定） | 随 `CP-F01` 一并独立审核 |
 | `INN-03` | P1 | `BLOCKED_BY_CORE`（随 `CP-F05`，`CORE-REQ-19`） | Core |
 
+### 4.2 DT-04 Host 迁移相关（2026-12-02，Core `9ccc2007`）
+
+实施与证据：[host-integration/DT04_IMPLEMENTATION_RECORD.md](host-integration/DT04_IMPLEMENTATION_RECORD.md) §4.15–§4.19；日志在工作区 `bench/evidence/desktop-hb-s08-dt04-9ccc200-20261202/`。
+
+| ID | 级别 | 当前状态 | 剩余门禁 |
+|---|---|---|---|
+| `DT-NEON-F01` | P1 | 普通启动 `IMPLEMENTED`（`execution.startIntent`）；带 Debug 的启动为登记的启动前 Embedded 预派发（`P4_DEFERRED_DEBUG_START`），Host 路径失败不回落；`IMPLEMENTER_VERIFIED` | 独立审核；完全迁移待 HP-P4 `agent_debug`（`BLOCKED_BY_CORE`） |
+| `DT04-CR13-R-01` / `R-02` | P2 / P3 | `IMPLEMENTED`（§4.14）；§4.16 改为精确事件类型与应用游标边界后行为加严；`IMPLEMENTER_VERIFIED` | 独立复核 |
+| `V12-01`（Core 接受裁定的消费者证据） | P2 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（真实 Core 交错测试，去掉 `presentationMu` 红） | 独立审核；Core 侧委托写入为 P2 |
+
 ## 5. 产品设计建议处置表（`REC-01`–`REC-07`）
 
 来源：[reviews/neon-dt-roadmap/PRODUCT_DESIGN_RECOMMENDATIONS.md](reviews/neon-dt-roadmap/PRODUCT_DESIGN_RECOMMENDATIONS.md) §5。

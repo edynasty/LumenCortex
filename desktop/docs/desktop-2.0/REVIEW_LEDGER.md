@@ -605,3 +605,15 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 | `M2-L19` | P3 | 验收矩阵未计入 `AC-I-32`–`47` | 文档 | FIXED（待独立复核） |
 
 集成回归（实现者）：`tsc` 通过；Vitest 177 文件 / 1351 例通过；Playwright 全量 259 / 260，唯一失败是本批 Search `Escape` 引入的真实回归，修正后该 spec 16 / 16（未再跑全量）；Go `vet`/`build`/`test`（本地 Core `6180347`）通过；打包探针 `dt07-thread` 4 / 4（`b9c4eb1`）。`M2-L04`/`M2-L12` 本环境无辅助功能权限，未复现，仍 OPEN。
+
+### DT-04 Host 迁移至 HB-S08 消费者证据（2026-12-02，`f50e948..` 当前候选，Core `9ccc2007`）
+
+实现者：Opus（单会话）。**以下全部为实现者自验，尚无独立审核**；HB-S08 的接受与 HP-P2 准入不由 Desktop 自签。证据：[host-integration/DT04_IMPLEMENTATION_RECORD.md](host-integration/DT04_IMPLEMENTATION_RECORD.md) §4.14–§4.19，工作区 `bench/evidence/desktop-hb-s08-dt04-9ccc200-20261202/`。
+
+| 范围 | 提交 | 红 / 绿 | 状态 |
+|---|---|---|---|
+| StopOutcome、Delete 经 `session.delete`、CR-13 审核修复 | `f50e948` | `logs/35`、`36`（1ef291d 证据目录） | 待独立审核 |
+| 会话行、展示补丁、启动意图（CR-01/02/09）、V12-01 | `244eef7` | `logs/10`、`11` | 待独立审核 |
+| 应用游标、精确事件类型、线程 Stop | `9beb792` | `logs/12`、`13`、`14` | 待独立审核 |
+| HB-S08 冻结场景、HP-P1C 消费者回归、回执对账 | `c3b7183` 及之后 | `logs/15`（回执对账变异红） | 待独立审核 |
+

@@ -5,11 +5,10 @@
 const [activate, press] = __NATIVE__;
 const ids = [...window.__m2b.idle, window.__m2b.running];
 await probe.wait(async () => {
-  const listed = await probe.api.ListSessions(500, 0);
+  const listed = (await probe.api.ListSessions(500, "")).sessions;
   return ids.every((id) => {
     const s = listed.find((item) => item.id === id);
-    const metadata = typeof s?.metadata === "string" ? JSON.parse(s.metadata) : s?.metadata;
-    return metadata?.ui?.pinned === true;
+    return s?.pinned === true;
   });
 }, { timeout: 5000, label: "five pinned in Core" });
 await probe.wait(() => probe.qa(".sessions-batch .page-bar-actions .btn").some((el) => /^(Unpin|取消固定)$/.test(el.textContent.trim())), { timeout: 3000, label: "Unpin in the bar" });
