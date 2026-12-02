@@ -7,6 +7,7 @@ import { isStartOutcomeUnknown } from "../../lib/start-refusal";
 import { stopOutcomeNotice, type StopNoticeCopy } from "../../lib/execution-tasks";
 import type { AppNotice } from "../NoticeToast";
 import { approveGateAndContinue, GateStartError } from "../../lib/workflow-gate";
+import { isChildSession } from "../../lib/session-ui";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
 
@@ -52,6 +53,8 @@ type Options = {
   replaceWorkflowSummary: (summary: WorkflowSummary | null) => void;
   /** Message shown when Core persisted the session but worktree attachment failed (SR-06). */
   worktreeProvisionFailed?: string;
+  /** Message shown when a direct execution entry is blocked on a child session (SR-09). */
+  childRestartHint?: string;
 };
 
 export function useAgentActions({
@@ -84,7 +87,11 @@ export function useAgentActions({
   workflowSummary,
   replaceWorkflowSummary,
   worktreeProvisionFailed,
+  childRestartHint,
 }: Options) {
+  const childGuardMessage = childRestartHint
+    || "A child runs only with its parent's authority and limits: start it again from the parent session's task.";
+  const isBlockedChild = (targetSession?: Session) => Boolean(targetSession && isChildSession(targetSession));
   // A failed Start is reported. When its effect is unknown (the answer and the receipt were both lost),
   // the run may have started: Core's state is read again rather than the Start sent again.
   async function startFailed(sessionId: string, err: unknown) {
@@ -100,6 +107,10 @@ export function useAgentActions({
 
   async function startAgent(sessionId = selectedSessionId) {
     if (!sessionId || busy) return;
+    if (currentSession && sessionId === currentSession.id && isBlockedChild(currentSession)) {
+      setError(childGuardMessage);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -125,6 +136,10 @@ export function useAgentActions({
     const task = composeQuotedInput(typed, quotes, quoteCopy, quoteTarget);
 
     if (currentSession) {
+      if (isBlockedChild(currentSession)) {
+        setError(childGuardMessage);
+        return;
+      }
       if (running) return;
       setBusy(true);
       setError("");
@@ -264,6 +279,10 @@ export function useAgentActions({
 
   async function retryCurrent() {
     if (!currentSession || running || busy) return;
+    if (isBlockedChild(currentSession)) {
+      setError(childGuardMessage);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -283,6 +302,10 @@ export function useAgentActions({
 
   async function sendReviewInstruction(path: string, instruction: string) {
     if (!currentSession || running || busy) return;
+    if (isBlockedChild(currentSession)) {
+      setError(childGuardMessage);
+      return;
+    }
     setBusy(true);
     setError("");
     try {

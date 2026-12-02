@@ -38,7 +38,10 @@ const (
 	// (DT04-CR-17), so Desktop refuses Hub retry and directs the user to continue a new turn in the
 	// conversation under current settings rather than claiming original limits are preserved.
 	HubOutcomeRetryInThread = "retry_in_thread"
-	HubOutcomeRejected      = "rejected"
+	// HubOutcomeChildRequiresParent refuses a direct Hub start or retry of a child session (HB-D08,
+	// SR-09): a child runs only under its parent's launch authority and limits (Core HB-RC3-05).
+	HubOutcomeChildRequiresParent = "child_requires_parent"
+	HubOutcomeRejected            = "rejected"
 	HubOutcomeInvalid       = "invalid"
 	HubOutcomeDuplicate     = "duplicate"
 	// HubOutcomePending answers a retried command id whose first execution has no recorded outcome yet;
@@ -110,13 +113,19 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 	if supervisor == nil {
 		return HubCommandOutcome{}, ErrNoWorkspace
 	}
-	if command.Verb == lcx.HubVerbRetry {
+	if command.Verb == lcx.HubVerbRetry || command.Verb == lcx.HubVerbStart {
 		// Refused before Core is asked: nothing is started, journalled or sent again.
 		session, err := r.GetSession(ctx, command.SessionID)
 		if err != nil {
 			return HubCommandOutcome{}, err
 		}
-		if session.ParentSessionID == "" && session.Kind != "child" {
+		if session.ParentSessionID != "" || session.Kind == "child" {
+			return HubCommandOutcome{
+				Status: lcx.HubRejected, Verb: command.Verb, CommandID: command.CommandID, Code: HubOutcomeChildRequiresParent,
+				Error: "a child session cannot be started or retried directly; start it from the parent session's task", ExpectedRevision: command.ExpectedRevision,
+			}, nil
+		}
+		if command.Verb == lcx.HubVerbRetry {
 			return HubCommandOutcome{
 				Status: lcx.HubRejected, Verb: command.Verb, CommandID: command.CommandID, Code: HubOutcomeRetryInThread,
 				Error: "Hub retry cannot preserve the original run's Host Start limits; open the conversation to continue a new turn with current settings", ExpectedRevision: command.ExpectedRevision,

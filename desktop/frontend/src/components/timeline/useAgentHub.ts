@@ -62,6 +62,7 @@ function refusalText(outcome: HubCommandOutcome, labels: AppCopy): string {
     case "run_held": return labels.hubCommandHeld;
     case "worktree_owned": return labels.hubCommandWorktreeOwned;
     case "retry_in_thread": return labels.hubRetryInThreadHint;
+    case "child_requires_parent": return labels.childRestartHint;
     case "invalid": return labels.hubCommandInvalid;
     case "duplicate": return labels.hubCommandDuplicate;
     default: return outcome.error || labels.hubCommandRejected;

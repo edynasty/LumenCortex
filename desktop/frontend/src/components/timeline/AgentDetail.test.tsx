@@ -16,9 +16,10 @@ const hub = (command = vi.fn()) => ({
 }) as unknown as AgentHub;
 const agent = (overrides: Partial<HubAgent>) => ({ sessionId: "root", state: "failed", live: false, role: "main", revision: 1, ...overrides }) as HubAgent;
 
-// HB-D14: Core's Hub retry does not carry a Host Start's limits, so a top-level agent is retried from its
-// conversation; a child keeps the Hub's retry.
-it("retries a top-level agent from its conversation, and a child through the Hub", async () => {
+// HB-D14 / SR-08 / SR-09: top-level agents navigate to the conversation to continue explicitly under
+// current settings (never sending Hub retry); child agents offer no direct Hub retry and explain that
+// they must be restarted from the parent session's task (Core HB-RC3-05).
+it("navigates a top-level agent to its conversation and blocks direct Hub retry for a child", async () => {
   const user = userEvent.setup();
   const command = vi.fn();
   const onOpenSession = vi.fn();
@@ -29,6 +30,8 @@ it("retries a top-level agent from its conversation, and a child through the Hub
   expect(command).not.toHaveBeenCalled();
 
   view.rerender(<AgentDetail agent={agent({ sessionId: "child", parentSessionId: "root", role: "worker" })} hub={hub(command)} root="root" labels={labels} onOpenSession={onOpenSession} />);
-  await user.click(screen.getByRole("button", { name: labels.hubRetry }));
-  expect(command).toHaveBeenCalledWith("child", "retry");
+  expect(screen.queryByRole("button", { name: labels.hubRetry })).toBeNull();
+  expect(screen.queryByRole("button", { name: labels.hubRetryInThread })).toBeNull();
+  expect(screen.getByText(labels.childRestartHint)).toBeInTheDocument();
+  expect(command).not.toHaveBeenCalled();
 });

@@ -102,13 +102,16 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
           <Button size="sm" disabled={hub.busy || !agent.live} title={agent.live ? undefined : labels.hubCommandInactive} icon={<Icon name="paused" size={13} />} onClick={() => void hub.command(id, "pause")}>{labels.hubPause}</Button>
         )}
         <Button size="sm" disabled={hub.busy || !agent.live} title={agent.live ? undefined : labels.hubCommandInactive} icon={<Icon name="stop" size={13} />} onClick={() => void hub.command(id, "cancel")}>{labels.hubCancel}</Button>
-        {!agent.parentSessionId ? (
-          // HB-D14: a top-level agent's Hub retry would drop its Host Start's limits; its thread's Retry keeps them.
+        {!agent.parentSessionId && (agent.role === "main" || id === root) && (
+          // HB-D14 / SR-08: Hub retry cannot replay original Host Start limits; direct top-level agents
+          // to continue explicitly in conversation under current settings. Child agents offer no direct
+          // Hub retry because Core enforces parent launch authority (HB-D08 / SR-09).
           <Button size="sm" disabled={agent.live} title={agent.live ? labels.tlStillRunning : labels.hubRetryInThreadHint} icon={<Icon name="retry" size={13} />} onClick={() => onOpenSession(id)}>{labels.hubRetryInThread}</Button>
-        ) : (
-          <Button size="sm" disabled={hub.busy || agent.live} title={agent.live ? labels.tlStillRunning : undefined} icon={<Icon name="retry" size={13} />} onClick={() => void hub.command(id, "retry")}>{labels.hubRetry}</Button>
         )}
       </div>
+      {(Boolean(agent.parentSessionId) || (agent.role !== "main" && id !== root)) && (
+        <p className="tl-hint">{labels.childRestartHint}</p>
+      )}
       <PauseNextToggle sessionId={id} labels={labels} />
       <PausePoints agent={agent} run={run} labels={labels} onSent={hub.refresh} />
 

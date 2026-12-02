@@ -1,6 +1,7 @@
 import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
 import { useEffect, useRef } from "react";
 import type { FormEvent, ReactNode, Ref } from "react";
+import { isChildSession } from "../../lib/session-ui";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntimeView, SubagentNode, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
@@ -339,9 +340,8 @@ export function ThreadWorkspace({
         onPickContextFiles={onPickContextFiles}
         onPickContextFolder={onPickContextFolder}
         onRemoveContextPath={onRemoveContextPath}
-        quotes={quotes}
-        onCancel={onCancel}
-        onSubmit={onSubmit}
+        quotes={quotes} readOnlyHint={isChildSession(session) ? labels.childRestartHint : undefined}
+        onCancel={onCancel} onSubmit={onSubmit}
       />
     </div>
     </CodeBlockLabelsContext.Provider>

@@ -116,6 +116,7 @@ export function useConversation(options: Options) {
     workflowSummary: data.workflowSummary,
     replaceWorkflowSummary: data.replaceWorkflowSummary,
     worktreeProvisionFailed: labels.worktreeProvisionFailed,
+    childRestartHint: labels.childRestartHint,
   });
 
   /**

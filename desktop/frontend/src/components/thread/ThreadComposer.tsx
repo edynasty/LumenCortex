@@ -4,6 +4,8 @@ import type { PickerOption } from "../composer/ComposerPickers";
 import { Composer, type ComposerAgent, type ComposerCopy } from "../composer/Composer";
 import type { QuoteChips } from "../composer/SelectionQuotes";
 import { EnvironmentStrip } from "../composer/EnvironmentStrip";
+import { Button } from "../primitives/Button";
+import { Icon } from "../primitives/Icon";
 import type { SettingsPane } from "../settings/SettingsView";
 
 type Props = {
@@ -37,6 +39,8 @@ type Props = {
   onRemoveContextPath: (path: string) => void;
   /** ⌘L's editor selection excerpts (DT-D12); only the IDE's Agent panel has any. */
   quotes?: QuoteChips;
+  /** When set (e.g. child sessions, SR-09), replaces interactive follow-up input with a read-only notice while keeping Stop. */
+  readOnlyHint?: string;
   onCancel: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
@@ -72,9 +76,33 @@ export function ThreadComposer({
   onPickContextFolder,
   onRemoveContextPath,
   quotes,
+  readOnlyHint,
   onCancel,
   onSubmit,
 }: Props) {
+  if (readOnlyHint) {
+    return (
+      <div className="composer-dock">
+        <div className="composer composer-thread composer-readonly">
+          <EnvironmentStrip
+            variant="thread"
+            copy={copy}
+            projectName={projectName}
+            projectPath={projectPath}
+            runtime={runtime}
+          />
+          <div className="composer-readonly-bar" role="status">
+            <p className="thread-outcome-hint">{readOnlyHint}</p>
+            {running && (
+              <Button size="sm" variant="secondary" icon={<Icon name="stop" size={13} />} disabled={busy} onClick={onCancel}>
+                {copy.stop}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="composer-dock">
       <Composer
