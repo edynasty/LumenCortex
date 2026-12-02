@@ -221,7 +221,9 @@ func (i *Instance) Close() error {
 	}
 	var errs []error
 	if i.Listener != nil {
-		errs = append(errs, i.Listener.Close())
+		if err := i.Listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, err)
+		}
 		i.Listener = nil
 	}
 	if err := os.Remove(i.Paths.EndpointPath); err != nil && !errors.Is(err, os.ErrNotExist) {

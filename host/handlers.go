@@ -406,6 +406,9 @@ func handleStartExecution(ctx context.Context, h *callEnv, raw json.RawMessage) 
 }
 
 func (h *callEnv) startHost(ctx context.Context, scope hostapi.Scope, namespace, commandID, digest, capability string, required []string, opts runtime.AgentOptions, limits *runtime.HostIntentLimits) (hostapi.CommandReceipt, error) {
+	if h.cc.TransportKind == hostapi.TransportDaemon {
+		return h.durableStartHost(ctx, scope, namespace, commandID, digest, capability, required, opts, limits)
+	}
 	if commandID == "" || len(commandID) > maxCommandID {
 		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid command identifier")
 	}
@@ -515,6 +518,9 @@ func handleCommandReceipt(ctx context.Context, h *callEnv, raw json.RawMessage) 
 	}
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
+	}
+	if h.cc.TransportKind == hostapi.TransportDaemon {
+		return h.durableLookupReceipt(ctx, req)
 	}
 	e, err := h.receipts.lookup(req.CommandNamespace, req.CommandID)
 	if err != nil {

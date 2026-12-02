@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -33,17 +36,22 @@ type Config struct {
 // Daemon is the single-instance local Go daemon hosting shared canonical workspace Engines and
 // serving Host API 1.3 over a local Unix domain socket.
 type Daemon struct {
-	paths      ProfilePaths
-	instance   *Instance
-	tracker    *ConnTracker
-	clients    *ClientStore
-	workspaces *WorkspaceManager
-	ipc        *IPCServer
+	paths          ProfilePaths
+	instance       *Instance
+	tracker        *ConnTracker
+	clients        *ClientStore
+	globalReceipts *GlobalReceiptStore
+	workspaces     *WorkspaceManager
+	ipc            *IPCServer
+
+	flightMu     sync.Mutex
+	globalFlight map[string]chan struct{}
 
 	mu               sync.Mutex
 	quiescing        bool
 	stopping         bool
 	configGeneration atomic.Uint64
+	testEncodeHook   func(method string, resp any) error
 
 	serveDone chan struct{}
 	stopOnce  sync.Once
@@ -68,6 +76,11 @@ func Start(cfg Config) (*Daemon, error) {
 		_ = inst.Close()
 		return nil, err
 	}
+	globalReceipts, err := OpenGlobalReceiptStore(context.Background(), paths.StateDir)
+	if err != nil {
+		_ = inst.Close()
+		return nil, err
+	}
 
 	version := cfg.ProductVersion
 	if version == "" {
@@ -81,13 +94,15 @@ func Start(cfg Config) (*Daemon, error) {
 	})
 
 	d := &Daemon{
-		paths:      paths,
-		instance:   inst,
-		tracker:    tracker,
-		clients:    clients,
-		workspaces: wsMgr,
-		serveDone:  make(chan struct{}),
-		stopCh:     make(chan struct{}),
+		paths:          paths,
+		instance:       inst,
+		tracker:        tracker,
+		clients:        clients,
+		globalReceipts: globalReceipts,
+		workspaces:     wsMgr,
+		globalFlight:   map[string]chan struct{}{},
+		serveDone:      make(chan struct{}),
+		stopCh:         make(chan struct{}),
 	}
 
 	d.ipc = NewIPCServer(IPCServerConfig{
@@ -97,6 +112,17 @@ func Start(cfg Config) (*Daemon, error) {
 		Tracker:          tracker,
 		Workspaces:       wsMgr,
 		PeerVerifier:     cfg.PeerVerifier,
+		NamespaceForClient: func(clientID, _ string) string {
+			ns, err := d.globalReceipts.EnsureActiveNamespace(context.Background(), clientID)
+			if err != nil {
+				return ""
+			}
+			return ns.Namespace
+		},
+		ResolveNamespace: func(ctx context.Context, clientID, namespace string) (string, string, error) {
+			return d.globalReceipts.LookupNamespace(ctx, namespace, clientID)
+		},
+		GlobalReceiptLookup: d.handleGlobalCommandReceipt,
 		DaemonHandlers: map[string]DaemonMethodHandler{
 			hostapi.MethodWorkspaceOpen:    d.handleWorkspaceOpen,
 			hostapi.MethodWorkspaceRelease: d.handleWorkspaceRelease,
@@ -126,6 +152,9 @@ func (d *Daemon) Paths() ProfilePaths { return d.paths }
 
 // Clients returns the daemon's live ClientStore.
 func (d *Daemon) Clients() *ClientStore { return d.clients }
+
+// GlobalReceipts returns the daemon's durable Global Control Receipt Store.
+func (d *Daemon) GlobalReceipts() *GlobalReceiptStore { return d.globalReceipts }
 
 // Workspaces returns the daemon's WorkspaceManager.
 func (d *Daemon) Workspaces() *WorkspaceManager { return d.workspaces }
@@ -184,10 +213,215 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 		cancel()
 
 		d.workspaces.StopAll(ctx)
+		_ = d.globalReceipts.Close()
 		shutErr = d.instance.Close()
 		<-d.serveDone
 	})
 	return shutErr
+}
+
+func (d *Daemon) acquireGlobalFlight(ctx context.Context, key string) (func(), error) {
+	for {
+		d.flightMu.Lock()
+		if ch, ok := d.globalFlight[key]; ok {
+			d.flightMu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command is still being admitted; read its receipt again")
+			}
+		}
+		ch := make(chan struct{})
+		d.globalFlight[key] = ch
+		d.flightMu.Unlock()
+		return func() {
+			d.flightMu.Lock()
+			delete(d.globalFlight, key)
+			close(ch)
+			d.flightMu.Unlock()
+		}, nil
+	}
+}
+
+func (d *Daemon) mapGlobalReceiptError(ctx context.Context, principalID string, err error) error {
+	switch {
+	case errors.Is(err, session.ErrHostNamespaceUnknown):
+		active := ""
+		if ns, aerr := d.globalReceipts.EnsureActiveNamespace(ctx, principalID); aerr == nil {
+			active = ns.Namespace
+		}
+		return hostapi.NewError(hostapi.CodeReconciliationRequired,
+			"the command namespace is not active on this daemon; reconcile and use the namespace of a new handshake").
+			WithDetails(map[string]string{"commandNamespace": active})
+	case errors.Is(err, session.ErrHostReceiptForbidden):
+		return hostapi.NewError(hostapi.CodePermissionDenied, "command receipt belongs to another client")
+	case errors.Is(err, session.ErrHostReceiptConflict):
+		return hostapi.NewError(hostapi.CodeIdempotencyConflict, "commandId reused with different intent or scope")
+	case errors.Is(err, session.ErrHostReceiptNotFound):
+		return hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received in this namespace")
+	default:
+		return hostapi.NewError(hostapi.CodeInternal, "durable receipt store error")
+	}
+}
+
+func globalReceiptToPublic(rec session.HostCommandReceipt) hostapi.CommandReceipt {
+	out := hostapi.CommandReceipt{
+		CommandNamespace: rec.Namespace,
+		CommandID:        rec.CommandID,
+		Durability:       hostapi.ReceiptDurabilityDurable,
+		DispositionRef:   rec.Disposition,
+	}
+	switch rec.Phase {
+	case session.HostReceiptReserved:
+		out.Phase = hostapi.PhaseAdmitted
+		if out.DispositionRef == "" {
+			out.DispositionRef = "reserved"
+		}
+	case session.HostReceiptAdmitted:
+		out.Phase = hostapi.PhaseAdmitted
+	case session.HostReceiptSettled:
+		out.Phase = hostapi.PhaseSettled
+	case session.HostReceiptRejected:
+		out.Phase = hostapi.PhaseRejected
+		if strings.TrimSpace(rec.ErrorJSON) != "" {
+			var he hostapi.Error
+			if json.Unmarshal([]byte(rec.ErrorJSON), &he) == nil && he.Code != "" {
+				out.Error = &he
+			}
+		}
+	case session.HostReceiptTombstone:
+		out.Phase = hostapi.PhaseSettled
+		out.Outcome = hostapi.OutcomeSucceeded
+		if out.DispositionRef == "" {
+			out.DispositionRef = "tombstone"
+		}
+	}
+	switch rec.Outcome {
+	case "succeeded":
+		out.Outcome = hostapi.OutcomeSucceeded
+	case "failed":
+		out.Outcome = hostapi.OutcomeFailed
+	case "cancelled":
+		out.Outcome = hostapi.OutcomeCancelled
+	case "outcome_unknown", "interrupted":
+		out.Outcome = hostapi.OutcomeUnknown
+	}
+	if rec.Disposition == session.HostDispositionOutcomeUnknown && out.Phase == hostapi.PhaseSettled && out.Outcome == "" {
+		out.Outcome = hostapi.OutcomeUnknown
+	}
+	return out
+}
+
+// RunGlobalDurable executes one daemon/global mutation under the Global Control Receipt Domain
+// (<stateDir>/global_receipts.db) with single-flight dedup, replay fencing, and V12-04 post-commit
+// encode protection.
+func (d *Daemon) RunGlobalDurable(
+	ctx context.Context,
+	client *AuthenticatedClient,
+	method string,
+	req hostapi.IPCRequest,
+	intentDigest string,
+	execFn func() (any, error),
+) (any, *hostapi.CommandReceipt, error) {
+	if req.Command == nil || strings.TrimSpace(req.Command.CommandNamespace) == "" || strings.TrimSpace(req.Command.CommandID) == "" {
+		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command metadata (commandNamespace and commandId) is required")
+	}
+	ns := strings.TrimSpace(req.Command.CommandNamespace)
+	cid := strings.TrimSpace(req.Command.CommandID)
+	release, err := d.acquireGlobalFlight(ctx, ns+"\x00"+cid)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+
+	baseRec := session.HostCommandReceipt{
+		Namespace:    ns,
+		CommandID:    cid,
+		PrincipalID:  client.ClientID,
+		WorkspaceID:  GlobalControlWorkspace,
+		Method:       method,
+		IntentDigest: intentDigest,
+	}
+	existing, created, err := d.globalReceipts.Reserve(ctx, baseRec)
+	if err != nil {
+		return nil, nil, d.mapGlobalReceiptError(ctx, client.ClientID, err)
+	}
+	if !created && existing != nil {
+		pub := globalReceiptToPublic(*existing)
+		switch existing.Phase {
+		case session.HostReceiptRejected:
+			if pub.Error != nil {
+				return nil, nil, pub.Error
+			}
+			return nil, nil, hostapi.NewError(hostapi.CodeInternal, "command was rejected")
+		case session.HostReceiptSettled:
+			if existing.Disposition != "" || strings.TrimSpace(existing.ResultJSON) == "" {
+				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous global command requires reconciliation").WithDetails(pub)
+			}
+			return json.RawMessage(existing.ResultJSON), &pub, nil
+		default:
+			return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command is still in progress; reconcile via command.receipt").WithDetails(pub)
+		}
+	}
+
+	resp, execErr := execFn()
+	if execErr != nil {
+		he, ok := hostapi.AsError(execErr)
+		if !ok {
+			he = hostapi.NewError(hostapi.CodeInternal, "global daemon command failed")
+		}
+		errRaw, _ := json.Marshal(he)
+		rejRec := baseRec
+		rejRec.Phase = session.HostReceiptRejected
+		rejRec.ErrorJSON = string(errRaw)
+		_ = d.globalReceipts.Commit(context.WithoutCancel(ctx), rejRec)
+		return nil, nil, he
+	}
+
+	var rawOut []byte
+	var encErr error
+	if d.testEncodeHook != nil {
+		encErr = d.testEncodeHook(method, resp)
+	}
+	if encErr == nil {
+		rawOut, encErr = json.Marshal(resp)
+	}
+	if encErr != nil || len(rawOut) > hostapi.MaxPageBytes {
+		// V12-04: global side effect ALREADY committed; never mark rejected.
+		unkRec := baseRec
+		unkRec.Phase = session.HostReceiptSettled
+		unkRec.Outcome = "succeeded"
+		unkRec.Disposition = session.HostDispositionOutcomeUnknown
+		_ = d.globalReceipts.Commit(context.WithoutCancel(ctx), unkRec)
+		return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command committed, but response encoding failed; reconcile via command.receipt")
+	}
+
+	settledRec := baseRec
+	settledRec.Phase = session.HostReceiptSettled
+	settledRec.Outcome = "succeeded"
+	settledRec.ResultJSON = string(rawOut)
+	if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), settledRec); cerr != nil {
+		return nil, nil, d.mapGlobalReceiptError(ctx, client.ClientID, cerr)
+	}
+	pub := globalReceiptToPublic(settledRec)
+	return json.RawMessage(rawOut), &pub, nil
+}
+
+func (d *Daemon) handleGlobalCommandReceipt(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error) {
+	if strings.TrimSpace(req.CommandNamespace) == "" || strings.TrimSpace(req.CommandID) == "" {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "commandNamespace and commandId are required")
+	}
+	release, err := d.acquireGlobalFlight(ctx, req.CommandNamespace+"\x00"+req.CommandID)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	release()
+	rec, err := d.globalReceipts.Get(ctx, req.CommandNamespace, req.CommandID, client.ClientID)
+	if err != nil {
+		return hostapi.CommandReceipt{}, d.mapGlobalReceiptError(ctx, client.ClientID, err)
+	}
+	return globalReceiptToPublic(rec), nil
 }
 
 func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
@@ -195,23 +429,21 @@ func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedC
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
-	view, err := d.workspaces.Open(ctx, client, p.Path, p.KeepOpen)
-	if err != nil {
-		return nil, nil, err
-	}
-	return view, nil, nil
+	digest := PlainIntentDigest(hostapi.MethodWorkspaceOpen, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceOpen, req, digest, func() (any, error) {
+		return d.workspaces.Open(ctx, client, p.Path, p.KeepOpen)
+	})
 }
 
-func (d *Daemon) handleWorkspaceRelease(_ context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+func (d *Daemon) handleWorkspaceRelease(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
 	var p hostapi.WorkspaceReleaseRequest
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
-	res, err := d.workspaces.Release(client, p.Scope.WorkspaceID, p.AttachmentID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return res, nil, nil
+	digest := PlainIntentDigest(hostapi.MethodWorkspaceRelease, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceRelease, req, digest, func() (any, error) {
+		return d.workspaces.Release(client, p.Scope.WorkspaceID, p.AttachmentID)
+	})
 }
 
 func (d *Daemon) handleWorkspaceClose(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
@@ -219,11 +451,10 @@ func (d *Daemon) handleWorkspaceClose(ctx context.Context, client *Authenticated
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
-	res, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
-	if err != nil {
-		return nil, nil, err
-	}
-	return res, nil, nil
+	digest := PlainIntentDigest(hostapi.MethodWorkspaceClose, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceClose, req, digest, func() (any, error) {
+		return d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
+	})
 }
 
 func (d *Daemon) handleWorkspaceList(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
@@ -261,67 +492,70 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
-	switch p.Action {
-	case hostapi.DrainActionQuiesce:
-		d.mu.Lock()
-		if d.stopping {
-			d.mu.Unlock()
-			return nil, nil, hostapi.NewError(hostapi.CodeServerDraining, "daemon is already stopping")
-		}
-		d.quiescing = true
-		d.mu.Unlock()
-		d.workspaces.SetQuiescing(true)
-		return hostapi.DaemonDrainResult{
-			State:      d.State(),
-			Workspaces: d.workspaces.List(ctx, client),
-		}, nil, nil
-
-	case hostapi.DrainActionCancelQuiesce:
-		d.mu.Lock()
-		if d.stopping {
-			d.mu.Unlock()
-			return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "cannot cancel quiesce: daemon is already stopping")
-		}
-		d.quiescing = false
-		d.mu.Unlock()
-		d.workspaces.SetQuiescing(false)
-		return hostapi.DaemonDrainResult{
-			State:      d.State(),
-			Workspaces: d.workspaces.List(ctx, client),
-		}, nil, nil
-
-	case hostapi.DrainActionStop:
-		if d.workspaces.HasActiveExecutionWork(ctx) && !p.Confirm {
-			// Automatically enter reversible quiesce so no new work starts while caller decides.
+	digest := PlainIntentDigest(hostapi.MethodDaemonDrain, client.ClientID, req.Params)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodDaemonDrain, req, digest, func() (any, error) {
+		switch p.Action {
+		case hostapi.DrainActionQuiesce:
 			d.mu.Lock()
-			if !d.stopping {
-				d.quiescing = true
+			if d.stopping {
+				d.mu.Unlock()
+				return nil, hostapi.NewError(hostapi.CodeServerDraining, "daemon is already stopping")
 			}
+			d.quiescing = true
 			d.mu.Unlock()
 			d.workspaces.SetQuiescing(true)
 			return hostapi.DaemonDrainResult{
-				State:       d.State(),
-				Unconfirmed: true,
-				Workspaces:  d.workspaces.List(ctx, client),
-			}, nil, nil
-		}
-		d.mu.Lock()
-		d.stopping = true
-		d.quiescing = true
-		d.mu.Unlock()
-		wsSnap := d.workspaces.List(ctx, client)
-		// Trigger asynchronous shutdown right after returning the stopping confirmation so the
-		// caller receives a clean response before the listener closes.
-		go func() {
-			time.Sleep(20 * time.Millisecond)
-			_ = d.Shutdown(context.Background())
-		}()
-		return hostapi.DaemonDrainResult{
-			State:      hostapi.DaemonStateStopping,
-			Workspaces: wsSnap,
-		}, nil, nil
+				State:      d.State(),
+				Workspaces: d.workspaces.List(ctx, client),
+			}, nil
 
-	default:
-		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "action must be quiesce, cancel_quiesce, or stop")
-	}
+		case hostapi.DrainActionCancelQuiesce:
+			d.mu.Lock()
+			if d.stopping {
+				d.mu.Unlock()
+				return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "cannot cancel quiesce: daemon is already stopping")
+			}
+			d.quiescing = false
+			d.mu.Unlock()
+			d.workspaces.SetQuiescing(false)
+			return hostapi.DaemonDrainResult{
+				State:      d.State(),
+				Workspaces: d.workspaces.List(ctx, client),
+			}, nil
+
+		case hostapi.DrainActionStop:
+			if d.workspaces.HasActiveExecutionWork(ctx) && !p.Confirm {
+				// Automatically enter reversible quiesce so no new work starts while caller decides.
+				d.mu.Lock()
+				if !d.stopping {
+					d.quiescing = true
+				}
+				d.mu.Unlock()
+				d.workspaces.SetQuiescing(true)
+				return hostapi.DaemonDrainResult{
+					State:       d.State(),
+					Unconfirmed: true,
+					Workspaces:  d.workspaces.List(ctx, client),
+				}, nil
+			}
+			d.mu.Lock()
+			d.stopping = true
+			d.quiescing = true
+			d.mu.Unlock()
+			wsSnap := d.workspaces.List(ctx, client)
+			// Trigger asynchronous shutdown right after returning the stopping confirmation so the
+			// caller receives a clean response before the listener closes.
+			go func() {
+				time.Sleep(20 * time.Millisecond)
+				_ = d.Shutdown(context.Background())
+			}()
+			return hostapi.DaemonDrainResult{
+				State:      hostapi.DaemonStateStopping,
+				Workspaces: wsSnap,
+			}, nil
+
+		default:
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "action must be quiesce, cancel_quiesce, or stop")
+		}
+	})
 }

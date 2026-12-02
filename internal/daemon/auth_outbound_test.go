@@ -144,6 +144,13 @@ func newIPCTestHarness(t *testing.T, peerVerifier func(net.Conn) (PeerCredential
 		UnaryWriteTimeout:  2 * time.Second,
 		StreamWriteTimeout: 2 * time.Second,
 		PeerVerifier:       peerVerifier,
+		NamespaceForClient: func(clientID, _ string) string {
+			ns, err := eng.EnsureActiveHostNamespace(context.Background(), clientID, facade.WorkspaceID())
+			if err != nil {
+				return ""
+			}
+			return ns.Namespace
+		},
 	})
 
 	sockPath := filepath.Join(base, "d.sock")

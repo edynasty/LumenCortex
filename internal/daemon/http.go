@@ -49,6 +49,12 @@ type IPCServerConfig struct {
 	DaemonHandlers map[string]DaemonMethodHandler
 	// NamespaceForClient returns the active durable CommandNamespace for (clientID, workspaceID).
 	NamespaceForClient func(clientID, workspaceID string) string
+	// ResolveNamespace validates a client-supplied commandNamespace against the daemon's
+	// authoritative namespace registry and returns its status ("active"|"retired") and current active namespace.
+	ResolveNamespace func(ctx context.Context, clientID, namespace string) (status string, activeNamespace string, err error)
+	// GlobalReceiptLookup resolves command.receipt calls whose scope.workspaceId is empty against
+	// the daemon's Global Control Receipt Domain (<stateDir>/global_receipts.db).
+	GlobalReceiptLookup func(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error)
 	// UnaryWriteTimeout overrides DefaultUnaryWriteTimeout when positive.
 	UnaryWriteTimeout time.Duration
 	// StreamWriteTimeout overrides DefaultStreamWriteTimeout when positive.
@@ -275,6 +281,17 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 			s.serveDaemonHandler(w, r, tc, client, m, envReq, s.defaultHandshake)
 			return
 		}
+		if m.Name == hostapi.MethodCommandReceipt && s.cfg.GlobalReceiptLookup != nil {
+			s.serveDaemonHandler(w, r, tc, client, m, envReq, func(ctx context.Context, cli *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+				var rr hostapi.ReceiptRequest
+				if err := host.DecodeStrict(req.Params, &rr); err != nil {
+					return nil, nil, err
+				}
+				rec, err := s.cfg.GlobalReceiptLookup(ctx, cli, rr)
+				return rec, nil, err
+			})
+			return
+		}
 		writeHostError(w, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required"))
 		return
 	}
@@ -320,6 +337,12 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		StrictGrantErrors:   true,
 		CommandMeta:         envReq.Command,
 		HandshakeNamespace:  ns,
+		ResolveDaemonNamespace: func(ctx context.Context, namespace string) (string, string, error) {
+			if s.cfg.ResolveNamespace == nil {
+				return "", "", nil
+			}
+			return s.cfg.ResolveNamespace(ctx, client.ClientID, namespace)
+		},
 		ObservedGeneration: func(gen uint64) {
 			capturedGen = gen
 			release, ok := s.cfg.Tracker.Bind(tc, client.ClientID, gen, nil)
@@ -331,14 +354,14 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		},
 	}
 
-	err = facade.CallWithWriter(r.Context(), cc, m.Name, envReq.Params, func(out json.RawMessage) error {
+	err = facade.CallWithReceiptWriter(r.Context(), cc, m.Name, envReq.Params, func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
 		if bindFailed {
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
 		if capturedGen == 0 {
 			return hostapi.NewError(hostapi.CodeInternal, "missing captured grant generation")
 		}
-		return s.writeIPCResponse(w, tc, out, nil, &headerWritten)
+		return s.writeIPCResponse(w, tc, out, receipt, &headerWritten)
 	})
 	if err != nil && !headerWritten {
 		writeHostError(w, err)

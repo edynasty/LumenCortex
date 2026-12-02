@@ -18,6 +18,10 @@ func (e *Engine) RotateHostNamespace(ctx context.Context, principalID, workspace
 	return e.store.RotateHostNamespace(ctx, principalID, workspaceID)
 }
 
+func (e *Engine) SyncHostNamespace(ctx context.Context, namespace, principalID, workspaceID, status string) error {
+	return e.store.SyncHostNamespace(ctx, namespace, principalID, workspaceID, status)
+}
+
 func (e *Engine) GetHostReceipt(ctx context.Context, namespace, commandID, principalID, workspaceID string) (session.HostCommandReceipt, error) {
 	return e.store.GetHostReceipt(ctx, namespace, commandID, principalID, workspaceID)
 }

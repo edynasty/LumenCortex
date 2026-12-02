@@ -43,6 +43,10 @@ type CallContext struct {
 	// HandshakeNamespace overrides the CommandNamespace reported by host.handshake (used by daemon
 	// durable namespaces bound to the authenticated principal).
 	HandshakeNamespace string
+	// ResolveDaemonNamespace, when set by the daemon transport, validates a client-supplied
+	// commandNamespace against the daemon's authoritative namespace registry, returning its status
+	// ("active" or "retired") and the client's current active namespace for reconciliation.
+	ResolveDaemonNamespace func(ctx context.Context, namespace string) (status string, activeNamespace string, err error)
 	// ObservedGeneration, if non-nil, receives the grant generation captured at call admission so
 	// the IPC transport can bind the live connection before outbound delivery (P2-ENG-03).
 	ObservedGeneration func(gen uint64)
@@ -61,8 +65,10 @@ type WorkspaceFacade struct {
 	workspaceID    string
 	workspacePath  string
 
-	receipts receiptTable
-	diag     diagRing
+	receipts       receiptTable
+	flight         durableFlight
+	diag           diagRing
+	testEncodeHook func(method string, resp any) error
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -177,6 +183,23 @@ func (f *WorkspaceFacade) Call(ctx context.Context, cc *CallContext, method stri
 // For commands, a post-commit revocation refuses disclosure of the response without rolling back or
 // misreporting the already committed Core side effect.
 func (f *WorkspaceFacade) CallWithWriter(ctx context.Context, cc *CallContext, method string, request json.RawMessage, write func(out json.RawMessage) error) error {
+	return f.CallWithReceiptWriter(ctx, cc, method, request, func(out json.RawMessage, _ *hostapi.CommandReceipt) error {
+		if write != nil {
+			return write(out)
+		}
+		return nil
+	})
+}
+
+// CallWithReceiptWriter is CallWithWriter that also delivers the durable *hostapi.CommandReceipt
+// for daemon IPC mutations so the transport envelope carries both result and receipt (P2-ENG-02).
+func (f *WorkspaceFacade) CallWithReceiptWriter(
+	ctx context.Context,
+	cc *CallContext,
+	method string,
+	request json.RawMessage,
+	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
+) error {
 	if cc == nil || cc.Gate == nil {
 		return hostapi.NewError(hostapi.CodeInternal, "missing caller authorization context")
 	}
@@ -200,11 +223,39 @@ func (f *WorkspaceFacade) CallWithWriter(ctx context.Context, cc *CallContext, m
 	if !ok {
 		return hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not implemented on this facade", method))
 	}
+
+	// Daemon IPC mutations require durable receipts (P2-ENG-02) with V12-04 post-commit encode safety.
+	if cc.TransportKind == hostapi.TransportDaemon {
+		if spec, ok := hostapi.LookupIPCMethod(m.Name); ok && spec.RequiresCommandID {
+			switch m.Name {
+			case hostapi.MethodDeleteSession:
+				return f.callDurableDeleteSession(ctx, env, request, grant, write)
+			case hostapi.MethodStartIntent, hostapi.MethodStartExecution:
+				resp, herr := hfn(ctx, env, request)
+				if herr != nil {
+					return f.mapError(herr)
+				}
+				rec, _ := resp.(hostapi.CommandReceipt)
+				out, encErr := f.encodeChecked(m.Name, resp)
+				if encErr != nil {
+					// V12-04: execution already committed in SQLite; never mark rejected.
+					if rec.CommandNamespace != "" && rec.CommandID != "" {
+						_ = f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), rec.CommandNamespace, rec.CommandID, "outcome_unknown")
+					}
+					return hostapi.NewError(hostapi.CodeOutcomeUnknown, "execution started in Core, but response encoding failed; reconcile via command.receipt")
+				}
+				return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, out, &rec, write)
+			default:
+				return f.callDurableWorkspaceMutation(ctx, env, m, request, hfn, grant, write)
+			}
+		}
+	}
+
 	resp, err := hfn(ctx, env, request)
 	if err != nil {
 		return f.mapError(err)
 	}
-	out, err := f.encodeResponse(resp)
+	out, err := f.encodeChecked(m.Name, resp)
 	if err != nil {
 		return err
 	}
@@ -213,19 +264,11 @@ func (f *WorkspaceFacade) CallWithWriter(ctx context.Context, cc *CallContext, m
 	// return behavior.
 	if m.Kind == hostapi.KindCommand && cc.AllowEmbeddedLegacy {
 		if write != nil {
-			return write(out)
+			return write(out, nil)
 		}
 		return nil
 	}
-	unlock, err := cc.Gate.HoldGeneration(ctx, m.Capability, grant)
-	if err != nil {
-		return f.mapError(err)
-	}
-	defer unlock()
-	if write != nil {
-		return write(out)
-	}
-	return nil
+	return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, out, nil, write)
 }
 
 // OpenStream opens one Host API event stream bound to cc's GrantGate and workspace scope.

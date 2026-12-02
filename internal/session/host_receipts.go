@@ -153,6 +153,51 @@ func (s *Store) RotateHostNamespace(ctx context.Context, principalID, workspaceI
 	return out, err
 }
 
+// SyncHostNamespace registers or retires a daemon-issued command namespace in this workspace's
+// SQLite database so a single client handshake namespace works across global and workspace domains
+// while keeping workspace receipts durable inside lumencortex.db. It refuses principal hijacking.
+func (s *Store) SyncHostNamespace(ctx context.Context, namespace, principalID, workspaceID, status string) error {
+	if err := checkHostID("namespace", namespace); err != nil {
+		return err
+	}
+	if err := checkHostID("principalId", principalID); err != nil {
+		return err
+	}
+	if err := checkHostID("workspaceId", workspaceID); err != nil {
+		return err
+	}
+	if status != HostNamespaceActive && status != HostNamespaceRetired {
+		return fmt.Errorf("session: invalid namespace status %q", status)
+	}
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		cur, found, err := getHostNamespace(ctx, conn, namespace)
+		if err != nil {
+			return err
+		}
+		if found {
+			if cur.PrincipalID != principalID {
+				return ErrHostReceiptForbidden
+			}
+			if cur.WorkspaceID != workspaceID {
+				return ErrHostReceiptConflict
+			}
+			if cur.Status == HostNamespaceActive && status == HostNamespaceRetired {
+				_, err = conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ? WHERE namespace = ?`, now(), namespace)
+				return err
+			}
+			return nil
+		}
+		at := now()
+		var retired any
+		if status == HostNamespaceRetired {
+			retired = at
+		}
+		_, err = conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at, retired_at)
+			VALUES(?, ?, ?, ?, ?, ?)`, namespace, principalID, workspaceID, status, at, retired)
+		return err
+	})
+}
+
 // GetHostReceipt reads one durable receipt by (namespace, commandID) while verifying principal and
 // workspace ownership.
 func (s *Store) GetHostReceipt(ctx context.Context, namespace, commandID, principalID, workspaceID string) (HostCommandReceipt, error) {
@@ -298,12 +343,15 @@ func RecordHostReceiptIn(ctx context.Context, conn *sql.Conn, rec HostCommandRec
 		(rec.Phase == HostReceiptReserved || rec.Phase == HostReceiptRejected) {
 		return nil
 	}
-	// Disposition monotonicity: outcome_unknown is absorbing.
+	// Disposition monotonicity: outcome_unknown is absorbing; cleanup_pending clears only when a
+	// completed deletion transitions to tombstone/settled with an empty disposition.
 	disp := rec.Disposition
 	if cur.Disposition == HostDispositionOutcomeUnknown {
 		disp = HostDispositionOutcomeUnknown
 	} else if disp == "" {
-		disp = cur.Disposition
+		if cur.Disposition != HostDispositionCleanupPending || (rec.Phase != HostReceiptTombstone && rec.Phase != HostReceiptSettled) {
+			disp = cur.Disposition
+		}
 	}
 	sessionID := rec.SessionID
 	if sessionID == "" {

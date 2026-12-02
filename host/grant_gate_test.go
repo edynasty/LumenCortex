@@ -121,6 +121,11 @@ func TestWorkspaceFacadeMultiPrincipalIsolationAndQuiesce(t *testing.T) {
 	}
 
 	scope := hostapi.Scope{WorkspaceID: f.h.WorkspaceID()}
+	nsA, err := f.engine.EnsureActiveHostNamespace(ctx, ccA.ClientID, f.h.WorkspaceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ccA.CommandMeta = &hostapi.IPCCommandMeta{CommandNamespace: nsA.Namespace, CommandID: "mp-create-1"}
 	createReq := mustJSON(t, hostapi.CreateSessionRequest{Scope: scope, Goal: "multi-principal"})
 	rawSess, err := f.h.facade.Call(ctx, ccA, hostapi.MethodCreateSession, createReq)
 	if err != nil {
@@ -176,6 +181,11 @@ func TestWorkspaceFacadeMultiPrincipalIsolationAndQuiesce(t *testing.T) {
 
 	// Reversible quiesce: clearing it restores admission.
 	f.h.facade.SetQuiescing(false)
+	nsB, err := f.engine.EnsureActiveHostNamespace(ctx, ccB.ClientID, f.h.WorkspaceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ccB.CommandMeta = &hostapi.IPCCommandMeta{CommandNamespace: nsB.Namespace, CommandID: "mp-create-b-1"}
 	if _, err := f.h.facade.Call(ctx, ccB, hostapi.MethodCreateSession, createReq); err != nil {
 		t.Fatalf("createSession after un-quiesce: %v", err)
 	}

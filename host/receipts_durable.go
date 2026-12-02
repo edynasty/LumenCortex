@@ -1,0 +1,673 @@
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// durableFlight serializes concurrent in-process duplicate IPC mutations targeting the same
+// (namespace, commandID) so only one goroutine runs while duplicates wait and observe the exact
+// committed durable receipt (P2-ENG-02).
+type durableFlight struct {
+	mu     sync.Mutex
+	active map[string]*flightCall
+}
+
+type flightCall struct {
+	done chan struct{}
+}
+
+func (df *durableFlight) acquire(ctx context.Context, key string) (release func(), err error) {
+	for {
+		df.mu.Lock()
+		if df.active == nil {
+			df.active = make(map[string]*flightCall)
+		}
+		if existing, ok := df.active[key]; ok {
+			df.mu.Unlock()
+			select {
+			case <-existing.done:
+				continue
+			case <-ctx.Done():
+				return nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "the command is still being admitted; read its receipt again")
+			}
+		}
+		fc := &flightCall{done: make(chan struct{})}
+		df.active[key] = fc
+		df.mu.Unlock()
+		return func() {
+			df.mu.Lock()
+			delete(df.active, key)
+			close(fc.done)
+			df.mu.Unlock()
+		}, nil
+	}
+}
+
+func canonicalIntentDigest(method string, raw json.RawMessage) string {
+	var body []byte
+	var obj map[string]any
+	if len(raw) > 0 && json.Unmarshal(raw, &obj) == nil && obj != nil {
+		delete(obj, "commandNamespace")
+		delete(obj, "commandId")
+		body, _ = json.Marshal(obj)
+	} else {
+		body = raw
+	}
+	h := sha256.New()
+	h.Write([]byte(method))
+	h.Write([]byte{'\n'})
+	h.Write(body)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+func (f *WorkspaceFacade) activeDurableNamespace(ctx context.Context, cc *CallContext) string {
+	if cc != nil && cc.HandshakeNamespace != "" {
+		return cc.HandshakeNamespace
+	}
+	if cc == nil || strings.TrimSpace(cc.ClientID) == "" {
+		return ""
+	}
+	ns, err := f.engine.EnsureActiveHostNamespace(ctx, cc.ClientID, f.workspaceID)
+	if err != nil {
+		return ""
+	}
+	return ns.Namespace
+}
+
+// syncNamespaceFromDaemon ensures that a daemon-issued principal namespace is mirrored into the
+// workspace SQLite host_command_namespaces table with its authoritative active/retired state.
+func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallContext, namespace string) error {
+	if cc == nil || cc.ResolveDaemonNamespace == nil {
+		return nil
+	}
+	status, activeNS, err := cc.ResolveDaemonNamespace(ctx, namespace)
+	if err != nil {
+		if errors.Is(err, session.ErrHostNamespaceUnknown) {
+			if activeNS == "" {
+				activeNS = f.activeDurableNamespace(ctx, cc)
+			}
+			return reconcile(activeNS)
+		}
+		if errors.Is(err, session.ErrHostReceiptForbidden) {
+			return hostapi.NewError(hostapi.CodePermissionDenied, "command namespace belongs to another client")
+		}
+		return f.mapError(err)
+	}
+	if status == session.HostNamespaceActive || status == session.HostNamespaceRetired {
+		if serr := f.engine.SyncHostNamespace(ctx, namespace, cc.ClientID, f.workspaceID, status); serr != nil {
+			return f.mapDurableReceiptError(ctx, cc, serr)
+		}
+	}
+	return nil
+}
+
+func (f *WorkspaceFacade) mapDurableReceiptError(ctx context.Context, cc *CallContext, err error) error {
+	switch {
+	case errors.Is(err, session.ErrHostNamespaceUnknown):
+		active := f.activeDurableNamespace(ctx, cc)
+		return reconcile(active)
+	case errors.Is(err, session.ErrHostReceiptForbidden):
+		return hostapi.NewError(hostapi.CodePermissionDenied, "command receipt belongs to another client")
+	case errors.Is(err, session.ErrHostReceiptConflict):
+		return hostapi.NewError(hostapi.CodeIdempotencyConflict, "commandId reused with different intent or scope")
+	case errors.Is(err, session.ErrHostReceiptNotFound):
+		return hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received in this namespace")
+	default:
+		return f.mapError(err)
+	}
+}
+
+func (f *WorkspaceFacade) commandMetaOf(cc *CallContext) (namespace, commandID string, err error) {
+	if cc == nil || cc.CommandMeta == nil {
+		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "command metadata (commandNamespace and commandId) is required")
+	}
+	ns := strings.TrimSpace(cc.CommandMeta.CommandNamespace)
+	cid := strings.TrimSpace(cc.CommandMeta.CommandID)
+	if ns == "" || len(ns) > maxCommandID || cid == "" || len(cid) > maxCommandID {
+		return "", "", hostapi.NewError(hostapi.CodeInvalidArgument, "invalid command namespace or commandId")
+	}
+	return ns, cid, nil
+}
+
+func encodeSanitizedError(he *hostapi.Error) string {
+	if he == nil {
+		return ""
+	}
+	raw, err := json.Marshal(he)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func decodeSanitizedError(raw string) *hostapi.Error {
+	if strings.TrimSpace(raw) == "" {
+		return hostapi.NewError(hostapi.CodeInternal, "command was rejected")
+	}
+	var he hostapi.Error
+	if err := json.Unmarshal([]byte(raw), &he); err != nil || he.Code == "" {
+		return hostapi.NewError(hostapi.CodeInternal, "command was rejected")
+	}
+	return &he
+}
+
+func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandReceipt {
+	out := hostapi.CommandReceipt{
+		CommandNamespace: rec.Namespace,
+		CommandID:        rec.CommandID,
+		SessionID:        rec.SessionID,
+		RunID:            rec.RunID,
+		Durability:       hostapi.ReceiptDurabilityDurable,
+		DispositionRef:   rec.Disposition,
+	}
+	if rec.RunEpoch > 0 {
+		out.SessionEpoch = strconv.FormatInt(rec.RunEpoch, 10)
+	}
+	switch rec.Phase {
+	case session.HostReceiptReserved:
+		out.Phase = hostapi.PhaseAdmitted
+		if out.DispositionRef == "" {
+			out.DispositionRef = "reserved"
+		}
+	case session.HostReceiptAdmitted:
+		out.Phase = hostapi.PhaseAdmitted
+	case session.HostReceiptSettled:
+		out.Phase = hostapi.PhaseSettled
+	case session.HostReceiptRejected:
+		out.Phase = hostapi.PhaseRejected
+		out.Error = decodeSanitizedError(rec.ErrorJSON)
+	case session.HostReceiptTombstone:
+		out.Phase = hostapi.PhaseSettled
+		out.Outcome = hostapi.OutcomeSucceeded
+		if out.DispositionRef == "" {
+			out.DispositionRef = "tombstone"
+		}
+	default:
+		out.Phase = hostapi.ReceiptPhase(rec.Phase)
+	}
+	switch rec.Outcome {
+	case "succeeded":
+		out.Outcome = hostapi.OutcomeSucceeded
+	case "failed":
+		out.Outcome = hostapi.OutcomeFailed
+	case "cancelled":
+		out.Outcome = hostapi.OutcomeCancelled
+	case "interrupted", "outcome_unknown":
+		out.Outcome = hostapi.OutcomeUnknown
+	case "waiting_gate":
+		out.SettlementKind = hostapi.SettlementWaitingForApproval
+	}
+	if rec.Disposition == session.HostDispositionOutcomeUnknown && out.Phase == hostapi.PhaseSettled && out.Outcome == "" {
+		out.Outcome = hostapi.OutcomeUnknown
+	}
+	if rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution {
+		if rec.ResultJSON != "" {
+			var eff hostapi.EffectiveIntent
+			if json.Unmarshal([]byte(rec.ResultJSON), &eff) == nil && eff.Mode != "" {
+				out.EffectiveIntent = &eff
+			}
+		}
+	}
+	return out
+}
+
+func (f *WorkspaceFacade) encodeChecked(method string, resp any) (json.RawMessage, error) {
+	if f.testEncodeHook != nil {
+		if err := f.testEncodeHook(method, resp); err != nil {
+			return nil, err
+		}
+	}
+	return f.encodeResponse(resp)
+}
+
+// durableStartHost implements durable SQLite-backed execution.startIntent over daemon IPC (P2-ENG-02).
+func (h *callEnv) durableStartHost(
+	ctx context.Context,
+	scope hostapi.Scope,
+	namespace, commandID, digest, capability string,
+	required []string,
+	opts runtime.AgentOptions,
+	limits *runtime.HostIntentLimits,
+) (hostapi.CommandReceipt, error) {
+	guard, err := h.mutationGuard(ctx, capability, scope, true, required...)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	for _, name := range required {
+		if name == hostapi.CapStartRefusals && limits == nil {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "refusal details require StartIntent")
+		}
+		if err := h.requireCapabilityStatus(name); err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
+	}
+	if strings.TrimSpace(commandID) == "" || len(commandID) > maxCommandID || strings.TrimSpace(namespace) == "" || len(namespace) > maxCommandID {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid command identifier")
+	}
+	principalID := strings.TrimSpace(h.cc.ClientID)
+	if principalID == "" {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
+	}
+	methodName := hostapi.MethodStartExecution
+	if limits != nil {
+		methodName = hostapi.MethodStartIntent
+	}
+
+	releaseFlight, err := h.flight.acquire(ctx, namespace+"\x00"+commandID)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	defer releaseFlight()
+
+	baseRec := session.HostCommandReceipt{
+		Namespace:    namespace,
+		CommandID:    commandID,
+		PrincipalID:  principalID,
+		WorkspaceID:  h.workspaceID,
+		Method:       methodName,
+		IntentDigest: digest,
+		SessionID:    scope.SessionID,
+	}
+	if err := h.syncNamespaceFromDaemon(ctx, h.cc, namespace); err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	existing, created, err := h.engine.ReserveHostReceipt(ctx, baseRec)
+	if err != nil {
+		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
+	}
+	if !created && existing != nil {
+		return h.replayDurableStartReceipt(ctx, *existing, capability, required)
+	}
+
+	commitRec := baseRec
+	commitRec.Phase = session.HostReceiptAdmitted
+	admitted, runErr := h.supervisor.StartHostRunWithReceipt(ctx, scope.SessionID, opts, limits, &commitRec, guard, nil)
+	if runErr != nil && admitted.RunID == "" {
+		he := h.mapError(runErr)
+		var refusal hostapi.StartRefusalReason
+		if slices.Contains(required, hostapi.CapStartRefusals) {
+			refusal = startRefusalReason(runErr, he.Code)
+		}
+		storedErr := he
+		if refusal != "" {
+			cp := *he
+			storedErr = cp.WithDetails(hostapi.StartRefusalDetails{Reason: refusal})
+		}
+		rejRec := baseRec
+		rejRec.Phase = session.HostReceiptRejected
+		rejRec.ErrorJSON = encodeSanitizedError(storedErr)
+		_ = h.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
+		if refusal != "" {
+			generation, _ := ctx.Value(callGrantKey{}).(uint64)
+			release, gerr := h.holdGrantGeneration(ctx, capability, generation, hostapi.CapStartRefusals)
+			if gerr != nil {
+				return hostapi.CommandReceipt{}, gerr
+			}
+			defer release()
+			return hostapi.CommandReceipt{}, storedErr
+		}
+		return hostapi.CommandReceipt{}, he
+	}
+
+	// BeginRun already atomically committed phase='admitted' with run_id and run_epoch.
+	// Best-effort attach the sanitized EffectiveIntent JSON without ever downgrading phase.
+	if eff := publicIntent(admitted.Effective); eff != nil {
+		if effRaw, merr := json.Marshal(eff); merr == nil {
+			updateRec := baseRec
+			updateRec.Phase = session.HostReceiptAdmitted
+			updateRec.SessionID = scope.SessionID
+			updateRec.RunID = admitted.RunID
+			updateRec.RunEpoch = admitted.Epoch
+			updateRec.ResultJSON = string(effRaw)
+			_ = h.engine.CommitHostReceipt(context.WithoutCancel(ctx), updateRec)
+		}
+	}
+	latest, gerr := h.engine.GetHostReceipt(context.WithoutCancel(ctx), namespace, commandID, principalID, h.workspaceID)
+	if gerr == nil {
+		return durableToPublicReceipt(latest), nil
+	}
+	return hostapi.CommandReceipt{
+		CommandNamespace: namespace,
+		CommandID:        commandID,
+		SessionID:        scope.SessionID,
+		RunID:            admitted.RunID,
+		SessionEpoch:     strconv.FormatInt(admitted.Epoch, 10),
+		Phase:            hostapi.PhaseAdmitted,
+		Durability:       hostapi.ReceiptDurabilityDurable,
+		EffectiveIntent:  publicIntent(admitted.Effective),
+	}, nil
+}
+
+func (h *callEnv) replayDurableStartReceipt(ctx context.Context, rec session.HostCommandReceipt, capability string, required []string) (hostapi.CommandReceipt, error) {
+	if rec.Phase == session.HostReceiptRejected {
+		he := decodeSanitizedError(rec.ErrorJSON)
+		if slices.Contains(required, hostapi.CapStartRefusals) {
+			generation, _ := ctx.Value(callGrantKey{}).(uint64)
+			release, gerr := h.holdGrantGeneration(ctx, capability, generation, hostapi.CapStartRefusals)
+			if gerr != nil {
+				return hostapi.CommandReceipt{}, gerr
+			}
+			defer release()
+		} else if he != nil && len(he.Details) > 0 {
+			// Strip opt-in refusal details if this replay did not ask for CapStartRefusals.
+			cp := *he
+			cp.Details = nil
+			he = &cp
+		}
+		return hostapi.CommandReceipt{}, he
+	}
+	return durableToPublicReceipt(rec), nil
+}
+
+// durableLookupReceipt serves command.receipt over daemon IPC from SQLite host_command_receipts.
+func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error) {
+	principalID := strings.TrimSpace(h.cc.ClientID)
+	if principalID == "" {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
+	}
+	if strings.TrimSpace(req.CommandNamespace) == "" || strings.TrimSpace(req.CommandID) == "" {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "commandNamespace and commandId are required")
+	}
+	// If the command is currently executing in-process, wait for admission/settlement first.
+	releaseFlight, err := h.flight.acquire(ctx, req.CommandNamespace+"\x00"+req.CommandID)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	releaseFlight()
+
+	if err := h.syncNamespaceFromDaemon(ctx, h.cc, req.CommandNamespace); err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	rec, err := h.engine.GetHostReceipt(ctx, req.CommandNamespace, req.CommandID, principalID, h.workspaceID)
+	if err != nil {
+		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
+	}
+	if req.Scope.SessionID != "" && rec.SessionID != "" && req.Scope.SessionID != rec.SessionID {
+		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received for this session")
+	}
+	out := durableToPublicReceipt(rec)
+	// Strip opt-in refusal details on legacy command.receipt lookups (HP-P1C contract parity).
+	if out.Error != nil && len(out.Error.Details) > 0 && (rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution) {
+		cp := *out.Error
+		cp.Details = nil
+		out.Error = &cp
+	}
+	return out, nil
+}
+
+// callDurableDeleteSession executes session.delete over daemon IPC with pre-effect reservation
+// (before job-cancel/worktree-cleanup) and atomic tombstone commit inside privacy deletion (P2-ENG-02).
+func (f *WorkspaceFacade) callDurableDeleteSession(
+	ctx context.Context,
+	env *callEnv,
+	request json.RawMessage,
+	grant uint64,
+	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
+) error {
+	var req hostapi.DeleteSessionRequest
+	if err := decode(request, &req); err != nil {
+		return err
+	}
+	guard, err := env.mutationGuard(ctx, hostapi.CapSessionsDelete, req.Scope, true)
+	if err != nil {
+		return err
+	}
+	opts := runtime.WorktreeCleanup{KeepBranch: req.KeepBranch}
+	if req.Discard != nil {
+		if req.Discard.ExpectHead == "" || req.Discard.ExpectStatusDigest == "" {
+			return hostapi.NewError(hostapi.CodeInvalidArgument, "discard needs expectHead and expectStatusDigest")
+		}
+		opts.Discard = &runtime.WorktreeDiscard{ExpectHead: req.Discard.ExpectHead, ExpectStatusDigest: req.Discard.ExpectStatusDigest}
+	}
+	ns, cid, err := f.commandMetaOf(env.cc)
+	if err != nil {
+		return err
+	}
+	principalID := strings.TrimSpace(env.cc.ClientID)
+	if principalID == "" {
+		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
+	}
+	digest := canonicalIntentDigest(hostapi.MethodDeleteSession, request)
+
+	releaseFlight, err := f.flight.acquire(ctx, ns+"\x00"+cid)
+	if err != nil {
+		return err
+	}
+	defer releaseFlight()
+
+	baseRec := session.HostCommandReceipt{
+		Namespace:    ns,
+		CommandID:    cid,
+		PrincipalID:  principalID,
+		WorkspaceID:  f.workspaceID,
+		Method:       hostapi.MethodDeleteSession,
+		IntentDigest: digest,
+		SessionID:    req.Scope.SessionID,
+	}
+	if err := f.syncNamespaceFromDaemon(ctx, env.cc, ns); err != nil {
+		return err
+	}
+	existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
+	if err != nil {
+		return f.mapDurableReceiptError(ctx, env.cc, err)
+	}
+	if !created && existing != nil {
+		return f.deliverReplayedMutation(ctx, env, hostapi.CapSessionsDelete, grant, *existing, write)
+	}
+
+	tombRec := baseRec
+	tombRec.Phase = session.HostReceiptTombstone
+	tombRec.Outcome = "succeeded"
+	res, delErr := f.engine.DeleteHostSessionWithReceipt(ctx, req.Scope.SessionID, opts, guard, &tombRec)
+	if delErr != nil {
+		he := f.mapError(delErr)
+		// Check whether SQLite already committed the privacy fence (admitted/tombstone) before a
+		// later cleanup step failed; if so, NEVER downgrade the receipt to rejected.
+		if latest, gerr := f.engine.GetHostReceipt(context.WithoutCancel(ctx), ns, cid, principalID, f.workspaceID); gerr == nil &&
+			(latest.Phase == session.HostReceiptAdmitted || latest.Phase == session.HostReceiptTombstone) {
+			_ = f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), ns, cid, session.HostDispositionCleanupPending)
+			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but post-delete cleanup reported an error; reconcile via command.receipt")
+		}
+		rejRec := baseRec
+		rejRec.Phase = session.HostReceiptRejected
+		rejRec.ErrorJSON = encodeSanitizedError(he)
+		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
+		return he
+	}
+
+	delView := hostapi.DeleteSessionResult{
+		SessionID:        res.SessionID,
+		DeletedChildren:  res.DeletedChildren,
+		WorktreeAction:   res.Worktree.Action,
+		DirectoryRemoved: res.Worktree.DirectoryRemoved,
+		BranchKept:       res.Worktree.BranchKept,
+		BranchDeleted:    res.Worktree.BranchDeleted,
+		Discarded:        res.Worktree.Discarded,
+	}
+	out, encErr := f.encodeChecked(hostapi.MethodDeleteSession, delView)
+	if encErr != nil {
+		// V12-04: deletion already committed and purged; persist tombstone with outcome_unknown
+		// disposition and NEVER overwrite to rejected.
+		tombRec.Disposition = session.HostDispositionOutcomeUnknown
+		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec)
+		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but response encoding failed; reconcile via command.receipt")
+	}
+
+	tombRec.ResultJSON = string(out)
+	_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec)
+	pubReceipt := durableToPublicReceipt(tombRec)
+	return f.deliverGuardedResponse(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, out, &pubReceipt, write)
+}
+
+// callDurableWorkspaceMutation wraps all non-start, non-delete workspace IPC mutations with durable
+// reserve -> execute -> V12-04 post-commit encode guard -> commit -> grant-guarded write.
+func (f *WorkspaceFacade) callDurableWorkspaceMutation(
+	ctx context.Context,
+	env *callEnv,
+	m hostapi.Method,
+	request json.RawMessage,
+	hfn handler,
+	grant uint64,
+	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
+) error {
+	ns, cid, err := f.commandMetaOf(env.cc)
+	if err != nil {
+		return err
+	}
+	principalID := strings.TrimSpace(env.cc.ClientID)
+	if principalID == "" {
+		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
+	}
+	digest := canonicalIntentDigest(m.Name, request)
+	reqSessionID := extractRequestSessionID(request)
+
+	releaseFlight, err := f.flight.acquire(ctx, ns+"\x00"+cid)
+	if err != nil {
+		return err
+	}
+	defer releaseFlight()
+
+	baseRec := session.HostCommandReceipt{
+		Namespace:    ns,
+		CommandID:    cid,
+		PrincipalID:  principalID,
+		WorkspaceID:  f.workspaceID,
+		Method:       m.Name,
+		IntentDigest: digest,
+		SessionID:    reqSessionID,
+	}
+	if err := f.syncNamespaceFromDaemon(ctx, env.cc, ns); err != nil {
+		return err
+	}
+	existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
+	if err != nil {
+		return f.mapDurableReceiptError(ctx, env.cc, err)
+	}
+	if !created && existing != nil {
+		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, *existing, write)
+	}
+
+	resp, execErr := hfn(ctx, env, request)
+	if execErr != nil {
+		he := f.mapError(execErr)
+		rejRec := baseRec
+		rejRec.Phase = session.HostReceiptRejected
+		rejRec.ErrorJSON = encodeSanitizedError(he)
+		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
+		return he
+	}
+
+	out, encErr := f.encodeChecked(m.Name, resp)
+	if encErr != nil {
+		// V12-04: Core mutation ALREADY committed; preserve settled truth with outcome_unknown
+		// disposition and NEVER overwrite to rejected.
+		unknownRec := baseRec
+		unknownRec.Phase = session.HostReceiptSettled
+		unknownRec.Outcome = "succeeded"
+		unknownRec.Disposition = session.HostDispositionOutcomeUnknown
+		if sid := extractResponseSessionID(resp); sid != "" {
+			unknownRec.SessionID = sid
+		}
+		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unknownRec)
+		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but response encoding failed; reconcile via command.receipt")
+	}
+
+	settledRec := baseRec
+	settledRec.Phase = session.HostReceiptSettled
+	settledRec.Outcome = "succeeded"
+	settledRec.ResultJSON = string(out)
+	if sid := extractResponseSessionID(resp); sid != "" {
+		settledRec.SessionID = sid
+	}
+	if cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), settledRec); cerr != nil {
+		return f.mapError(cerr)
+	}
+	pubReceipt := durableToPublicReceipt(settledRec)
+	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, out, &pubReceipt, write)
+}
+
+func (f *WorkspaceFacade) deliverReplayedMutation(
+	ctx context.Context,
+	env *callEnv,
+	capability string,
+	grant uint64,
+	rec session.HostCommandReceipt,
+	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
+) error {
+	switch rec.Phase {
+	case session.HostReceiptRejected:
+		return decodeSanitizedError(rec.ErrorJSON)
+	case session.HostReceiptSettled, session.HostReceiptTombstone:
+		if rec.Disposition != "" || strings.TrimSpace(rec.ResultJSON) == "" {
+			pub := durableToPublicReceipt(rec)
+			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation").
+				WithDetails(pub)
+		}
+		pub := durableToPublicReceipt(rec)
+		return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, json.RawMessage(rec.ResultJSON), &pub, write)
+	default:
+		pub := durableToPublicReceipt(rec)
+		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command is not yet settled; read its receipt again").
+			WithDetails(pub)
+	}
+}
+
+func (f *WorkspaceFacade) deliverGuardedResponse(
+	ctx context.Context,
+	gate *GrantGate,
+	capability string,
+	grant uint64,
+	out json.RawMessage,
+	receipt *hostapi.CommandReceipt,
+	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
+) error {
+	unlock, err := gate.HoldGeneration(ctx, capability, grant)
+	if err != nil {
+		return f.mapError(err)
+	}
+	defer unlock()
+	if write != nil {
+		return write(out, receipt)
+	}
+	return nil
+}
+
+func extractRequestSessionID(raw json.RawMessage) string {
+	var env struct {
+		Scope struct {
+			SessionID string `json:"sessionId"`
+		} `json:"scope"`
+	}
+	if json.Unmarshal(raw, &env) == nil {
+		return env.Scope.SessionID
+	}
+	return ""
+}
+
+func extractResponseSessionID(resp any) string {
+	switch v := resp.(type) {
+	case hostapi.SessionView:
+		return v.SessionID
+	case hostapi.SessionPresentationPatched:
+		return v.SessionID
+	case hostapi.DeleteSessionResult:
+		return v.SessionID
+	case hostapi.CheckAcceptanceView:
+		return v.SessionID
+	case hostapi.WorkflowView:
+		return v.SessionID
+	}
+	return ""
+}

@@ -243,6 +243,14 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 		t.Fatal(err)
 	}
 
+	// Obtain a durable command namespace via host.handshake before issuing mutations.
+	hs, hsErr, _ := callDaemonRPC[hostapi.HandshakeResponse](t, cli, tok, hostapi.MethodHandshake,
+		hostapi.HandshakeRequest{ClientName: "lifecycle-test", HostAPI: "1.3"}, nil)
+	if hsErr != nil || hs.CommandNamespace == "" {
+		t.Fatalf("handshake failed: %+v err=%v", hs, hsErr)
+	}
+	ns := hs.CommandNamespace
+
 	// Concurrent workspace.open across canonical path and symlink alias must single-flight to ONE workspaceId.
 	var wg sync.WaitGroup
 	results := make([]hostapi.WorkspaceOpenView, 2)
@@ -253,7 +261,7 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 			defer wg.Done()
 			v, he, _ := callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
 				hostapi.WorkspaceOpenRequest{Path: path},
-				&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "open-" + path})
+				&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "open-" + path})
 			results[idx] = v
 			errs[idx] = he
 		}(i, p)
@@ -284,7 +292,7 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 
 	_, heB, _ := callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
 		hostapi.WorkspaceOpenRequest{Path: wsB},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "open-wsB"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "open-wsB"})
 	if heB == nil || heB.Code != hostapi.CodeSchemaTooNew {
 		t.Fatalf("opening future-schema workspace B: got %v, want SCHEMA_TOO_NEW", heB)
 	}
@@ -298,7 +306,7 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 	// Release one attachment on workspace A: workspace stays open and healthy.
 	rel, he, _ := callDaemonRPC[hostapi.WorkspaceReleaseResult](t, cli, tok, hostapi.MethodWorkspaceRelease,
 		hostapi.WorkspaceReleaseRequest{Scope: hostapi.Scope{WorkspaceID: wsAID}, AttachmentID: results[0].AttachmentID},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "rel-1"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "rel-1"})
 	if he != nil || rel.RemainingAttachments != 1 {
 		t.Fatalf("workspace.release: %+v err=%v", rel, he)
 	}
@@ -310,7 +318,7 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 	// (4) workspace.close with confirm=true tears down cleanly and releases db.lock!
 	sess, he, _ := callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
 		hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: wsAID}, Goal: "active-work"},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "sess-1"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "sess-1"})
 	if he != nil {
 		t.Fatalf("createSession on wsA: %v", he)
 	}
@@ -334,7 +342,7 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 
 	closeUnconf, he, _ := callDaemonRPC[hostapi.WorkspaceCloseResult](t, cli, tok, hostapi.MethodWorkspaceClose,
 		hostapi.WorkspaceCloseRequest{Scope: hostapi.Scope{WorkspaceID: wsAID}, Confirm: false},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "close-unconf"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "close-unconf"})
 	if he != nil || closeUnconf.Closed || !closeUnconf.Unconfirmed || closeUnconf.State != hostapi.WorkspaceStateQuiescing || len(closeUnconf.Inventory.ActiveRunSessions) == 0 {
 		t.Fatalf("unconfirmed close with active run: %+v err=%v", closeUnconf, he)
 	}
@@ -342,7 +350,7 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 	// Quiesce blocks new session creation.
 	_, heCreate, _ := callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
 		hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: wsAID}, Goal: "blocked-by-quiesce"},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "sess-blocked"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "sess-blocked"})
 	if heCreate == nil || heCreate.Code != hostapi.CodeServerDraining {
 		t.Fatalf("createSession while quiescing: got %v, want SERVER_DRAINING", heCreate)
 	}
@@ -350,20 +358,20 @@ func TestWorkspaceSingleFlightFaultIsolationAttachmentsAndQuiesceClose(t *testin
 	// Reversible cancel_quiesce restores ready!
 	drainRes, he, _ := callDaemonRPC[hostapi.DaemonDrainResult](t, cli, tok, hostapi.MethodDaemonDrain,
 		hostapi.DaemonDrainRequest{Action: hostapi.DrainActionCancelQuiesce},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "cancel-q"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "cancel-q"})
 	if he != nil || drainRes.State == hostapi.DaemonStateQuiescing {
 		t.Fatalf("cancel_quiesce failed: %+v err=%v", drainRes, he)
 	}
 	if _, he2, _ := callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
 		hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: wsAID}, Goal: "after-unquiesce"},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "sess-after-q"}); he2 != nil {
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "sess-after-q"}); he2 != nil {
 		t.Fatalf("createSession after cancel_quiesce failed: %v", he2)
 	}
 
 	// Confirmed close tears down Engine and releases db.lock cleanly!
 	closeConf, he, _ := callDaemonRPC[hostapi.WorkspaceCloseResult](t, cli, tok, hostapi.MethodWorkspaceClose,
 		hostapi.WorkspaceCloseRequest{Scope: hostapi.Scope{WorkspaceID: wsAID}, Confirm: true},
-		&hostapi.IPCCommandMeta{CommandNamespace: "ns1", CommandID: "close-conf"})
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "close-conf"})
 	if he != nil || !closeConf.Closed || closeConf.State != hostapi.WorkspaceStateClosed {
 		t.Fatalf("confirmed workspace close: %+v err=%v", closeConf, he)
 	}

@@ -155,6 +155,74 @@ func (g *GlobalReceiptStore) EnsureActiveNamespace(ctx context.Context, principa
 	return out, err
 }
 
+// RotateNamespace retires principalID's current active global namespace and creates a fresh active
+// namespace. Previously recorded receipts remain readable and replay-fenced.
+func (g *GlobalReceiptStore) RotateNamespace(ctx context.Context, principalID string) (session.HostCommandNamespace, error) {
+	var out session.HostCommandNamespace
+	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'`, at, principalID, GlobalControlWorkspace); err != nil {
+			return err
+		}
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return err
+		}
+		ns := "gns_" + hex.EncodeToString(b[:])
+		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
+			VALUES(?, ?, ?, 'active', ?)`, ns, principalID, GlobalControlWorkspace, at); err != nil {
+			return err
+		}
+		out = session.HostCommandNamespace{
+			Namespace:   ns,
+			PrincipalID: principalID,
+			WorkspaceID: GlobalControlWorkspace,
+			Status:      session.HostNamespaceActive,
+			CreatedAt:   at,
+		}
+		return nil
+	})
+	return out, err
+}
+
+// LookupNamespace checks whether namespace belongs to principalID and returns its status
+// ("active" or "retired") alongside principalID's current active namespace.
+func (g *GlobalReceiptStore) LookupNamespace(ctx context.Context, namespace, principalID string) (status string, activeNS string, err error) {
+	var owner string
+	qErr := g.db.QueryRowContext(ctx, `SELECT principal_id, status FROM host_command_namespaces WHERE namespace = ?`, namespace).Scan(&owner, &status)
+	if errors.Is(qErr, sql.ErrNoRows) {
+		if active, aerr := g.EnsureActiveNamespace(ctx, principalID); aerr == nil {
+			activeNS = active.Namespace
+		}
+		return "", activeNS, session.ErrHostNamespaceUnknown
+	}
+	if qErr != nil {
+		return "", "", qErr
+	}
+	if owner != principalID {
+		return "", "", session.ErrHostReceiptForbidden
+	}
+	if status != session.HostNamespaceActive {
+		if active, aerr := g.EnsureActiveNamespace(ctx, principalID); aerr == nil {
+			activeNS = active.Namespace
+		}
+	} else {
+		activeNS = namespace
+	}
+	return status, activeNS, nil
+}
+
+// AttachDisposition attaches a crash/encode-failure disposition to an existing global receipt
+// without downgrading its phase.
+func (g *GlobalReceiptStore) AttachDisposition(ctx context.Context, namespace, commandID, disposition string) error {
+	return g.writeTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `UPDATE host_command_receipts SET disposition = ?, updated_at = ?
+			WHERE namespace = ? AND command_id = ?`, disposition, time.Now().UTC().Format(time.RFC3339Nano), namespace, commandID)
+		return err
+	})
+}
+
 // Reserve reserves (namespace, commandID) in global_receipts.db BEFORE the global control effect
 // executes. If already recorded with matching principal/method/intentDigest, returns the existing
 // receipt for exact replay; if conflicting, returns session.ErrHostReceiptConflict.

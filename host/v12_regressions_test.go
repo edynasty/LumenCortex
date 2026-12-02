@@ -283,7 +283,12 @@ func TestV12_07_IPCFencedSessionRefused(t *testing.T) {
 		{hostapi.MethodPatchPresentation, mustJSON(t, hostapi.UpdateSessionUIRequest{Scope: scope, Title: &title})},
 		{hostapi.MethodEventsHistory, mustJSON(t, hostapi.EventsHistoryRequest{Scope: scope})},
 	}
-	for _, tc := range calls {
+	nsFenced, err := f.engine.EnsureActiveHostNamespace(ctx, cc.ClientID, f.h.WorkspaceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range calls {
+		cc.CommandMeta = &hostapi.IPCCommandMeta{CommandNamespace: nsFenced.Namespace, CommandID: fmt.Sprintf("fenced-%d", i)}
 		_, err := f.h.facade.Call(ctx, cc, tc.method, tc.body)
 		code := hostapi.CodeOf(err)
 		if err == nil || (code != hostapi.CodeNotFound && code != hostapi.CodePermissionDenied) {

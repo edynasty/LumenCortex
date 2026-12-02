@@ -66,6 +66,14 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	}
 	opts := runtime.AgentOptions{Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort), Policy: string(req.Policy), Interactive: req.Mode == hostapi.ModeInteractive, Delegation: req.Delegation, ToolDenylist: req.DeniedToolIDs}
 	namespace, command := req.CommandNamespace, req.CommandID
+	if h.cc.CommandMeta != nil {
+		if namespace == "" {
+			namespace = h.cc.CommandMeta.CommandNamespace
+		}
+		if command == "" {
+			command = h.cc.CommandMeta.CommandID
+		}
+	}
 	req.CommandNamespace, req.CommandID = "", ""
 	return h.startHost(ctx, req.Scope, namespace, command, digestIntent(hostapi.MethodStartIntent, req), hostapi.CapExecutionIntent, req.RequiredCapabilities, opts, &limits)
 }
