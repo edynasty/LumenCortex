@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/runlock"
@@ -479,11 +480,10 @@ func (e *Engine) leaseWorkspaceMode(ctx context.Context, sessionID string, exclu
 	return workspace, lease, nil
 }
 
-// cleanupOwnedWorktree runs the locked part of a cleanup for a session whose run
-// lock the caller holds: role, exclusive lease for an owner, fresh inspection,
-// plan, disk work. The returned lease (nil unless an owner) is released by the
-// caller after its database write.
-func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, beforeDisk func() error, receipt *provisionReceipt) (cleanupPlan, *runlock.Lock, error) {
+// cleanupOwnedWorktree inspects and plans under the owner's exclusive lease. A delete wraps the disk
+// step so it can drain jobs first and commit the privacy fence after it, without dropping the lease.
+// The caller holds the session's run lock and releases the returned lease after its database work.
+func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, apply func(func(context.Context) error) error, receipt *provisionReceipt) (cleanupPlan, *runlock.Lock, error) {
 	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil {
 		return cleanupPlan{}, nil, err
@@ -512,7 +512,7 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	}
 	// With a receipt, an inspection must still show the checkout this invocation created: the same registration, branch
 	// and head, clean and unignored, or the compensation is refused.
-	inspect := func() (WorktreeInspection, error) {
+	inspect := func(ctx context.Context) (WorktreeInspection, error) {
 		in, err := e.inspectWorktree(ctx, sessionID, identity)
 		if err != nil || receipt == nil || !receipt.attempted {
 			return in, err
@@ -529,7 +529,7 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		}
 		return in, nil
 	}
-	inspection, err := inspect()
+	inspection, err := inspect(ctx)
 	if err != nil {
 		return fail(err)
 	}
@@ -537,30 +537,35 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	if err != nil {
 		return fail(err)
 	}
-	if beforeDisk != nil {
-		if err := beforeDisk(); err != nil {
-			return fail(err)
-		}
-	}
-	if lease != nil && plan.touchesDisk() {
-		if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
-			return fail(err)
-		}
-		if beforeDisk != nil {
-			// A job's last write can land while its worktree is drained: re-inspect and replan under the same lease,
-			// so a discard authorized by the earlier digest is refused rather than executed.
-			if inspection, err = inspect(); err != nil {
-				return fail(err)
+	worktree := func(ctx context.Context) error {
+		if lease != nil && plan.touchesDisk() {
+			if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
+				return err
 			}
-			if plan, err = planCleanup(inspection, opts); err != nil {
-				return fail(err)
+			if apply != nil {
+				// A job's last write can land during the drain. Replan under the same lease so a
+				// discard authorized against the old digest cannot destroy that write.
+				inspection, err := inspect(ctx)
+				if err != nil {
+					return err
+				}
+				plan, err = planCleanup(inspection, opts)
+				if err != nil {
+					return err
+				}
 			}
 		}
+		if receipt != nil && receipt.attempted {
+			plan.expectBranchHead = receipt.created.Head
+		}
+		return e.executeCleanup(ctx, &plan)
 	}
-	if receipt != nil && receipt.attempted {
-		plan.expectBranchHead = receipt.created.Head
+	if apply != nil {
+		err = apply(worktree)
+	} else {
+		err = worktree(ctx)
 	}
-	if err := e.executeCleanup(ctx, &plan); err != nil {
+	if err != nil {
 		return fail(err)
 	}
 	return plan, lease, nil
@@ -622,22 +627,30 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 // being truncated it fails with ErrDeletionPending; either way the deletion stays pending. A nil error
 // means every local copy in the database files is gone.
 func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, sessionID, opts, false, nil)
+	return e.deleteSession(ctx, sessionID, opts, false, nil, nil)
 }
 
-// DeleteHostSession authorizes once immediately before Core starts irreversible cleanup.
-// The admitted cleanup then runs without holding the Host's grant lock across Git or job waits.
+// DeleteHostSession keeps the job stops, worktree cleanup and privacy fence in flight under the
+// captured grant. Once the fence commits, erasing the fenced content is Core's durable responsibility.
 func (e *Engine) DeleteHostSession(ctx context.Context, sessionID string, opts WorktreeCleanup, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
 	return e.deleteSession(ctx, sessionID, opts, false, nil, guard)
 }
 
-func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guards ...func(context.Context, func() error) error) (DeleteSessionResult, error) {
-	authorize := func() error {
-		if len(guards) != 0 {
-			return guards[0](ctx, func() error { return nil })
-		}
-		return ctx.Err()
+// Limit one admitted Host attempt, not the lifetime of a pending deletion. In-flight admission does
+// not hold the grant mutex while waiting for jobs, Git, or SQLite. Core's own deletion is unchanged.
+func runDeleteEffect(ctx context.Context, guard func(context.Context, func() error) error, effect func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	if guard == nil {
+		return effect(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return guard(ctx, func() error { return effect(ctx) })
+}
+
+func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
 	if receipt != nil && !unstartedOnly {
 		return DeleteSessionResult{}, ErrWorktreeOwnership
 	}
@@ -648,11 +661,7 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 		return DeleteSessionResult{}, err
 	}
 	if pending != nil {
-		if err := authorize(); err != nil {
-			return DeleteSessionResult{}, err
-		}
-		// The fences are committed and the worktree was settled before them: finish the cleanup.
-		if err := e.resumeDeletion(ctx, *pending); err != nil {
+		if err := e.resumeDeletion(ctx, *pending, guard); err != nil {
 			return DeleteSessionResult{}, err
 		}
 		result := DeleteSessionResult{SessionID: sessionID, Worktree: WorktreeCleanupResult{Action: "none"}, DeletedChildren: pending.IDs[1:]}
@@ -685,33 +694,40 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 		return DeleteSessionResult{}, errors.Join(&DependentsError{SessionID: sessionID, Dependents: dependents}, releaseAll())
 	}
 	ids := append([]string{sessionID}, children...)
-	// The session's background jobs end before its worktree or content goes: a queued job never starts, a running
-	// one has its process group killed (ADR-0019 §3). They are cancelled before any disk change.
-	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, func() error {
-		if err := authorize(); err != nil {
-			return err
-		}
-		var stopErr error
-		if e.jobs != nil {
-			for _, id := range ids {
-				if _, err := e.jobs.CancelSession(ctx, id); err != nil {
-					stopErr = errors.Join(stopErr, err)
+	var deletion session.PrivacyDeletion
+	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, func(worktree func(context.Context) error) error {
+		return runDeleteEffect(ctx, guard, func(ctx context.Context) error {
+			// The session's background jobs end before its worktree or content goes (ADR-0019 §3).
+			var stopErr error
+			if e.jobs != nil {
+				for _, id := range ids {
+					if _, err := e.jobs.CancelSession(ctx, id); err != nil {
+						stopErr = errors.Join(stopErr, err)
+					}
 				}
 			}
-		}
-		return stopErr
+			if stopErr != nil {
+				return stopErr
+			}
+			if err := worktree(ctx); err != nil {
+				return err
+			}
+			var err error
+			deletion, _, err = e.store.BeginPrivacyDeletion(ctx, ids)
+			return err
+		})
 	}, receipt)
 	if err != nil {
 		return DeleteSessionResult{}, errors.Join(err, releaseAll())
 	}
-	deletion, _, err := e.store.BeginPrivacyDeletion(ctx, ids)
-	if err == nil {
-		err = e.purgeDeletion(ctx, deletion)
-	}
+	// The committed cleanup_pending fence owns the rest. A cancellation or failure must leave it
+	// recoverable by Core Open regardless of the Host grant that originally admitted the delete.
+	err = e.purgeDeletion(ctx, deletion)
 	err = errors.Join(err, lease.Release(), releaseAll())
 	if err != nil {
 		return DeleteSessionResult{}, err
 	}
+	// Finalizing a settled purge is Core bookkeeping, not a new Host-authorized deletion.
 	e.removeRunLocks(ids)
 	if plan.result.DirectoryRemoved || (plan.prune && plan.result.Action == "removed") {
 		_ = runlock.Remove(e.runDir(), worktreeLeaseID(plan.result.Path))
@@ -812,12 +828,13 @@ func (e *Engine) removeRunLocks(ids []string) {
 	}
 }
 
-// resumeDeletion finishes a deletion left cleanup_pending, under the run locks of its sessions that
-// still exist. A session another caller holds fails it with ErrRunHeld; the deletion stays pending.
-func (e *Engine) resumeDeletion(ctx context.Context, d session.PrivacyDeletion) error {
+// resumeDeletion finishes a committed deletion under the run locks of its sessions that still exist.
+// A fresh Host request must still be admitted for the purge it triggers; automatic recovery at Open
+// owns the same persisted obligation without borrowing the original request's grant.
+func (e *Engine) resumeDeletion(ctx context.Context, d session.PrivacyDeletion, guard func(context.Context, func() error) error) error {
 	locks, err := e.acquireDeleted(ctx, d.IDs)
 	if err == nil {
-		err = e.purgeDeletion(ctx, d)
+		err = runDeleteEffect(ctx, guard, func(ctx context.Context) error { return e.purgeDeletion(ctx, d) })
 	}
 	for _, lock := range locks {
 		err = errors.Join(err, lock.Release())
@@ -838,7 +855,7 @@ func (e *Engine) resumeDeletions(ctx context.Context) {
 		return
 	}
 	for _, d := range pending {
-		_ = e.resumeDeletion(ctx, d)
+		_ = e.resumeDeletion(ctx, d, nil)
 	}
 }
 

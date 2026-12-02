@@ -82,8 +82,11 @@ func TestCleanupRevalidatesDiscardAfterJobDrain(t *testing.T) {
 	}
 	defer lock.Release()
 	discard := WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}}
-	_, lease, err := engine.cleanupOwnedWorktree(ctx, handle.ID, discard, func() error {
-		return os.WriteFile(draft, []byte("new work written during drain\n"), 0600)
+	_, lease, err := engine.cleanupOwnedWorktree(ctx, handle.ID, discard, func(worktree func(context.Context) error) error {
+		if err := os.WriteFile(draft, []byte("new work written during drain\n"), 0600); err != nil {
+			return err
+		}
+		return worktree(ctx)
 	}, nil)
 	if lease != nil {
 		_ = lease.Release()
