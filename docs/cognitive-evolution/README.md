@@ -1,27 +1,33 @@
 # LumenCortex Cognitive Evolution
 
-A living design tree for LC's cognitive architecture: theory, audit, designs, prototypes and experiments, revised by evidence. Branch `research/cognitive-evolution`, worktree `wt/cognitive-evolution`, base Core `main` `d0e631d`. Nothing here is wired into a production path; production changes go through [14](14-core-2.0-integration.md) and an Owner decision.
+A living design tree for LC's cognitive architecture: theory, audit, designs, prototypes and experiments, revised by evidence.
+
+- **Phase 4 ECA Candidate Branch:** `research/cognitive-eca`, worktree `wt/cognitive-eca` (inherited from `research/cognitive-evolution@ae33f58`, base Core `main@d0e631d`, zero edits outside `internal/cogevo/` and `docs/cognitive-evolution/` relative to `ae33f58`).
+- **Audit Freeze Handoff:** Start at **[16 — Phase 4 ECA Freeze & Audit Handoff](16-phase4-eca-handoff.md)** and **[11 — Dual-Review Unified Response Ledger](11-dual-review-response-ledger.md)** (for **Opus 5.5 xhigh** & **Astra 6.1** independent review). Nothing here is wired into a production path, merged, pushed, or released; production changes go through [14](14-core-2.0-integration.md) and explicit Owner decisions.
 
 ## Read in this order
 
 | Doc | Content | Status |
 |---|---|---|
+| [16](16-phase4-eca-handoff.md) | **Phase 4 ECA Freeze & Independent Audit Handoff** (commit separation, checksums, repro commands, honest non-claims) | **FROZEN FOR AUDIT** |
+| [11](11-dual-review-response-ledger.md) | **Unified Dual-Review Response Ledger** (Astra `CE-01..CE-18`, §10 source checks, Carbon self-corrections `S-1..S-5`, conflict adjudications) | `PROPOSED_PHASE4_CANDIDATE` |
 | [00](00-vision-and-principles.md) | Vision, what the Framework can and cannot do, principles, status vocabulary | PROPOSED |
-| [01](01-theoretical-foundations.md) | Cognitive theories graded for evidence and for transfer to frozen-weight LLM agents; adopt / adapt / reject; hypotheses | RESEARCHING |
+| [01](01-theoretical-foundations.md) | Cognitive theories + Phase 4 §7 ECA normative layer with strict `ANALOGY / HYPOTHESIS / OFFLINE_PROTOTYPED / UNPROVEN` grading (`CE-18`) | `PROPOSED_PHASE4_CANDIDATE` |
 | [02](02-current-architecture-audit.md) | Audit of the seven-domain Cognitive Core at `d0e631d`: claims, implementation, use in real runs, over-design, gaps | Snapshot |
-| [03](03-reference-research.md) | Horon, OMP, Claude Code, Codex, OpenCode, Letta, A-Mem, Mem0, graph memory, raw-session tools, LongMemEval / LoCoMo / BEAM; per-source details in [references/](references/) | Done for round 1 |
-| [04](04-target-architecture.md) | Target architecture v0: one loop over the existing substrate; attention controller, authority tiers; the repeated-failure monitor is rejected (EXP-003) | HYPOTHESIS |
-| [05](05-memory-architecture.md) | Memory architecture: raw evidence lane next to curated recall, abstention, supersession, storage and privacy, memory formation | Evidence lane PROTOTYPED, supported offline; coverage gate rejected as a reliability signal; storage measured (EXP-006) |
-| [06](06-attention-architecture.md) | Attention: push on the lifecycle-hook seam, error-triggered precedent push with identity, resolution and de-duplication gates, budget, privacy of pushed text | Per part; error-triggered push PROTOTYPED, offline precondition decided (EXP-008) |
-| [09](09-belief-revision.md) | Belief revision: read-time recheck over the support the writer recorded; lexical support inference and the `touch` trigger rejected | Per part (EXP-005) |
-| [10](10-metacognition.md) | Metacognition: external grounding (kept), identical-repeat notice (rejected by EXP-003), failure signature as a primitive, false completion as the next question (EXP-009) | Mixed, per part |
-| [13](13-experiment-methodology.md) | Claim levels, pre-registration, data, statistics, copied events, model-run rules | PROPOSED |
-| [14](14-core-2.0-integration.md) | Overlap with Core 2.0, Host Contract v1, Integration Dependencies ID-01..10 (ID-09 fixes a defect on `main`) | PROPOSED |
-| [15](15-implementation-roadmap.md) | Research questions, experiment registry, milestones | PROPOSED |
-| [decisions/](decisions/README.md) | Owner decision package 1 (D-01..D-07) and local research decisions (LD-01..13) | Awaiting Owner |
-| [experiments/](experiments/) | Offline, with committed aggregates: [EXP-001](experiments/EXP-001-session-log-retrieval.md) raw session-log retrieval vs `recall`; [EXP-003](experiments/EXP-003-repeated-failure-monitor.md) repeated-failure monitor; [EXP-005](experiments/EXP-005-evidence-binding-and-propagation.md) evidence binding and belief propagation; [EXP-006](experiments/EXP-006-evidence-index-storage-and-abstention.md) index storage and abstention; [EXP-008](experiments/EXP-008-error-triggered-push.md) error-triggered push; [HOOK-PROBE](experiments/HOOK-PROBE.md) what hook feedback does to a run. Paid, awaiting approval: [EXP-002](experiments/EXP-002-memory-in-the-loop.md) memory in the loop | Per report |
-
-Documents 07, 08 and 11–12 (reasoning, learning, executable memory, governance) are written when their first experiment has a result; their current design content lives in [04](04-target-architecture.md) §4 and [15](15-implementation-roadmap.md) §3.
+| [03](03-reference-research.md) | Horon, OMP, Claude Code, Codex, OpenCode, Letta, A-Mem, Mem0, graph memory, raw-session tools, benchmarks | Done for round 1 |
+| [04](04-target-architecture.md) | **ECA Unified Target Architecture**: L1–L4 four-layer closed loop, 7-Domain ↔ ECA capability map, Keep/Simplify/Replace/Defer disposition | `PROPOSED_PHASE4_CANDIDATE` |
+| [05](05-memory-architecture.md) | **L1 Episodic Evidence & 3-Tier Cognitive Navigation**: centered 4 KiB bounded read (`CE-03`), atomic fence swap (`CE-13`), pure-Go `GitBlobSHA1` (`ID-08`) | `PROPOSED_PHASE4_CANDIDATE` |
+| [06](06-attention-architecture.md) | **L3 Attention & NEVI**: 6-arm control matrix, 3-class etiology, `CE-17` refusal stratification; counterfactual utility explicitly `UNPROVEN` | `PROPOSED_PHASE4_CANDIDATE` |
+| [07](07-learning-architecture.md) | **L4 Adaptive Learning & `DiagnosticRepairSchema`**: contrastive episodes, mandatory read-only probes, zero-second-store `ExperienceProposal` parity, Simpson's Paradox confounding proof | `PROPOSED_PHASE4_CANDIDATE` |
+| [08](08-typed-cognitive-hint-channel.md) | **Typed Cognitive Hint Channel**: `OriginCognitiveHint`, 6 hard invariants, `ID-10` production block, KV-cache cost paradox (`uncached_tail_typed_hint` vs self-rejected mid-prefix TTL) | `PROPOSED_PHASE4_CANDIDATE` |
+| [09](09-belief-revision.md) | **L2 Epistemic State & Bounded `RecheckDNF`**: 4-algorithm comparison, `ObsExists` (`CE-09`), strict orthogonal conjunctive privacy propagation | `PROPOSED_PHASE4_CANDIDATE` |
+| [10](10-metacognition.md) | **L3 Metacognition & Soft Completion Grounding**: 4-axis orthogonal states, `BlocksCompletion=false`, normal-iteration counterexample (`6.25` vs `6.15`) | `PROPOSED_PHASE4_CANDIDATE` |
+| [12](12-governance-and-safety.md) | Governance & safety rules `G1–G13` (incl. Phase 4 Privacy-vs-Logic supremacy, `ID-10` gate, no auto-prune / no auto-high-risk / no unauthorized hard completion gate) | `PROPOSED_PHASE4_CANDIDATE` |
+| [13](13-experiment-methodology.md) | Claim levels, pre-registration, data, statistics, copied events, Phase 4 §8 guards (`CE-01` `UNVERIFIABLE` DB rule, `CE-02` retrospective vs prospective, `CE-05/06/08/10/12/14/15`) | `PROPOSED_PHASE4_CANDIDATE` |
+| [14](14-core-2.0-integration.md) | Core 2.0 overlap, Host Contract v1 boundary, Integration Dependencies `ID-01..ID-14`, conflict-free `merge-tree` vs `feat/core-host-contract-v1@9ccc2007` | `PROPOSED_PHASE4_CANDIDATE` |
+| [15](15-implementation-roadmap.md) | Research questions, experiment registry (incl. `EXP-010`, `EXP-002-R`), module disposition, Phase 4→5 milestones | `PROPOSED_PHASE4_CANDIDATE` |
+| [decisions/](decisions/README.md) | Owner decision register (`D-01..D-07` aligned verbatim + `D-08..D-10`) and local research decisions (`LD-01..LD-20`) | Awaiting Audit & Owner |
+| [experiments/](experiments/) | Offline: `EXP-001`, `EXP-003`, `EXP-005`, `EXP-006`, `EXP-008`, `HOOK-PROBE`, **[`EXP-010`](experiments/EXP-010-eca-l1-l4-offline-validation.md)** (`exp010-results.json`). Online (**explicitly `NOT_READY`**): [`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md) (superseding [`EXP-002`](experiments/EXP-002-memory-in-the-loop.md)) | Per report |
 
 ## Main findings of round 1
 
@@ -55,6 +61,8 @@ Documents 07, 08 and 11–12 (reasoning, learning, executable memory, governance
 | `internal/cogevo/attention` | Error-triggered precedent push: cue and class, gates (identity, resolution, de-duplication), rendering ≤ 1,024 B, chronological replay (EXP-008) |
 | `internal/cogevo/cmd/attention-exp` | EXP-008 harness: arms, cost and self-resolution measures, label draw and scoring |
 | `internal/cogevo/cmd/lineage-exp` | Census of copied tool calls and lineages across the corpora and the experiments' splits |
+| `internal/cogevo/eca` | **Phase 4 ECA L1–L4 prototypes**: `l1_navigator.go` (3-tier nav, centered 4 KiB read, atomic fence swap, pure-Go `GitBlobSHA1`), `l2_epistemic.go` (`EvalBoundedDNFWithPrivacy` + 3 baselines), `l3_metacog.go` (6-arm control matrix, `CE-17` refusal stratification, 4-axis soft completion grounding), `hint_channel.go` (`OriginCognitiveHint`, 6 invariants, KV-cache cost simulator), `l4_learning.go` (`DiagnosticRepairSchema`, `ExperienceProposal` adapter, Simpson's Paradox confounding benchmark) |
+| `internal/cogevo/cmd/eca-exp` | **EXP-010 harness**: runs all 5 controlled offline, ablation & counterexample suites (`exp010-results.json`, ~6.7 s, 0 paid calls) |
 
 The only change outside `internal/cogevo` and `docs/cognitive-evolution` is the ID-09 fix (`internal/agent/loop.go`, `internal/agent/callback.go`) with its probe and regression in `runtime/hook_feedback_probe_test.go`.
 
