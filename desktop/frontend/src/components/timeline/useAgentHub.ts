@@ -96,8 +96,15 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   const [eventsLost, setEventsLost] = useState(false);
 
   const mounted = useRef(true);
+  const rootRef = useRef(rootSessionId);
+  rootRef.current = rootSessionId;
   // The steer of a command id, so an applied event (which carries no body) can name what it applied.
   const steerTexts = useRef(new Map<string, { text: string; sessionId: string }>());
+  // SR-03: track per-session unidentified agent.steer.applied arrivals and stream loss epochs so a
+  // steer whose ControlHub answer resolves AFTER an unidentified applied or reset enters as "unknown",
+  // never falsely as "queued" (and without guessing identity from order, timing, or text).
+  const unidentifiedAppliedEpoch = useRef(new Map<string, number>());
+  const lostEpoch = useRef(0);
   const refreshTimer = useRef<number>();
   const refreshPending = useRef(false);
   useEffect(() => {
@@ -131,6 +138,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
           // rows stop claiming to wait; the correlation is a Core requirement (DT04-CR-16), never a guess
           // from order or timing.
           const session = event.sessionId ?? "";
+          unidentifiedAppliedEpoch.current.set(session, (unidentifiedAppliedEpoch.current.get(session) ?? 0) + 1);
           setSteers(rows => rows.map(row => row.status === "queued" && row.sessionId === session ? { ...row, status: "unknown" } : row));
         } else if (commandId) {
           const sent = steerTexts.current.get(commandId);
@@ -162,6 +170,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     onNotice: applyNotice,
     onMissed: scheduleRefresh,
     onLost: () => {
+      lostEpoch.current += 1;
       setEventsLost(true);
       setSteers(rows => rows.map(row => row.status === "queued" ? { ...row, status: "unknown" } : row));
     },
@@ -179,8 +188,17 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     messages: [],
   });
   useEffect(() => {
+    rootRef.current = rootSessionId;
     workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
+    unidentifiedAppliedEpoch.current.clear();
+    lostEpoch.current += 1;
+    steerTexts.current.clear();
     setMessages([]);
+    setSteers([]);
+    setOutput([]);
+    setGap(undefined);
+    setResumed(false);
+    setEventsLost(false);
     setActionError("");
     setViewError("");
     setMessagesError("");
@@ -357,12 +375,25 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   /** A steer; true when Core took it (queued, duplicate, or ran without a recorded outcome). */
   const steer = useCallback(async (agentId: string, text: string): Promise<boolean> => {
     const commandId = crypto.randomUUID();
+    const requestRoot = rootSessionId;
+    const appliedBefore = unidentifiedAppliedEpoch.current.get(agentId) ?? 0;
+    const lostBefore = lostEpoch.current;
     steerTexts.current.set(commandId, { text, sessionId: agentId });
     const outcome = await command(agentId, "steer", { text }, commandId);
     if (!outcome || outcome.status === "rejected") return false;
-    if (mounted.current) setSteers(rows => rows.some(row => row.commandId === commandId) ? rows : [...rows, { commandId, sessionId: agentId, text, status: "queued" as const }].slice(-MAX_STEERS));
+    if (mounted.current && rootRef.current === requestRoot) {
+      const uncertain =
+        (unidentifiedAppliedEpoch.current.get(agentId) ?? 0) > appliedBefore ||
+        lostEpoch.current > lostBefore;
+      const initialStatus: SteerRow["status"] = uncertain ? "unknown" : "queued";
+      setSteers(rows =>
+        rows.some(row => row.commandId === commandId)
+          ? rows
+          : [...rows, { commandId, sessionId: agentId, text, status: initialStatus }].slice(-MAX_STEERS),
+      );
+    }
     return true;
-  }, [command]);
+  }, [command, rootSessionId]);
 
   const handoff = useCallback(async (agentId: string, args: { target?: string; agent?: string; note?: string }): Promise<boolean> => {
     const outcome = await command(agentId, "handoff", args);
