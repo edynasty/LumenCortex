@@ -33,10 +33,10 @@ const (
 	// HubOutcomeWorktreeOwned refuses a handoff of a session that owns a worktree to another session: the
 	// worktree handoff has to move the worktree first (Core's owner rule, L9).
 	HubOutcomeWorktreeOwned = "worktree_owned"
-	// HubOutcomeRetryInThread refuses the Hub's retry of a top-level session (HB-D14). Desktop starts a
-	// top-level run through the Host Start, whose limits (steps, tool calls per step) Core's Hub retry
-	// does not carry: it would run the retry without them. The thread's own Retry starts it through the
-	// Host Start, with the limits.
+	// HubOutcomeRetryInThread refuses the Hub's retry of a top-level session (HB-D14, SR-08). Core
+	// 9ccc2007 does not persist or replay a Host Start's ExecutionLimits/policy/denylist on Hub retry
+	// (DT04-CR-17), so Desktop refuses Hub retry and directs the user to continue a new turn in the
+	// conversation under current settings rather than claiming original limits are preserved.
 	HubOutcomeRetryInThread = "retry_in_thread"
 	HubOutcomeRejected      = "rejected"
 	HubOutcomeInvalid       = "invalid"
@@ -119,7 +119,7 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 		if session.ParentSessionID == "" && session.Kind != "child" {
 			return HubCommandOutcome{
 				Status: lcx.HubRejected, Verb: command.Verb, CommandID: command.CommandID, Code: HubOutcomeRetryInThread,
-				Error: "a top-level session is retried from its thread, which keeps the run's limits", ExpectedRevision: command.ExpectedRevision,
+				Error: "Hub retry cannot preserve the original run's Host Start limits; open the conversation to continue a new turn with current settings", ExpectedRevision: command.ExpectedRevision,
 			}, nil
 		}
 	}

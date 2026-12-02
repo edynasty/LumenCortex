@@ -11,6 +11,8 @@ import { threadOutcome } from "./thread-outcome";
 type Labels = {
   failureTitle: string;
   retry: string;
+  /** Honest disclosure that continuing in conversation uses current settings (SR-08). */
+  retryCurrentSettingsHint?: string;
   /** Why a child offers no Retry here (HB-D08). */
   childRestartHint: string;
   finalAnswer: string;
@@ -60,9 +62,12 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   const retryAction = (variant: "primary" | "secondary") => child
     ? <p className="thread-outcome-hint">{labels.childRestartHint}</p>
     : (
-      <Button variant={variant} icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
-        {labels.retry}
-      </Button>
+      <>
+        <Button variant={variant} icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
+          {labels.retry}
+        </Button>
+        {labels.retryCurrentSettingsHint && <p className="thread-outcome-hint">{labels.retryCurrentSettingsHint}</p>}
+      </>
     );
   const outcome = threadOutcome(session, messages, running, historical);
 

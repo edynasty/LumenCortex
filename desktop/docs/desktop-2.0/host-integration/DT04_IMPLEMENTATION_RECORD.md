@@ -302,13 +302,13 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 | HB-D07 | 审批已成立而 Start 结果未知（`start outcome unknown`）：收件箱行与对话都说明"运行可能已开始"，重读状态，不重发审批或 Start | `PulseInbox.test.tsx`、`useAgentActions.test.ts` 各 1 例 |
 | HB-D08 | 子会话（`parentSessionId` 或行 `kind: child`）不再提供页面栏 Start / Resume 与结果区 Retry（Core 对其直接 Start fail-closed，HB-RC3-05）；改为说明须从父会话的任务重新开始。顶层会话不变 | `PageBar.test.tsx`、`ThreadOutcome.test.tsx` |
 | HB-D13 | All Sessions 合并：Core 报告 live 窗口还有更多（`sessionsMore`）时，即使窗口短于 100 行也视为不完整，窗口之外的旧会话不当作已删除 | `sessions-model.test.ts`"in a short window Core says is incomplete…" |
-| HB-D14 | Hub 的 retry 不携带 Host Start 的步数 / 单步工具上限：Desktop 后端在询问 Core 之前拒绝顶层会话的 Hub retry（`retry_in_thread`，无 run、无 journal、无会话变化）；Timeline 对顶层 Agent 提供"在对话中重试"（经 Host Start，带上限），子 Agent 保持 Hub retry。DFR-01 生命周期测试改用带显式上限的 Hub `start`（`TestControlHubRetryRunOutlivesTheCall` 更名为 `TestControlHubStartedRunOutlivesTheCall`）。忠实保留上限的 retry 需 Core 在 retry 记录中保存 Host 意图上限，交规划者裁决 | `TestHubControlPlaneDrivesARealRun`（refusal 段）、`AgentDetail.test.tsx` |
+| HB-D14 | Hub 的 retry 无法保留原 Host Start 的全部限制（`maxSteps` / `maxToolCallsPerStep` / `maxTokens` / `toolDenylist` 等）：Desktop 后端在询问 Core 之前拒绝顶层会话的 Hub retry（`retry_in_thread`，无 run、无 journal、无会话变化）；Timeline 对顶层 Agent 引导“在对话中继续”，对话中明确提示以当前运行设置开始新回合且须用户手动确认（绝不声称继承原运行上限）；子 Agent 同样阻断直接 Hub Retry（见 SR-09）。DFR-01 生命周期测试改用带显式上限的 Hub `start`。忠实保留原运行限制的 Retry 已正式登记为 Core 需求 `DT04-CR-17` | `TestHubControlPlaneDrivesARealRun`、`TestSR08_TopLevelHubRetryRefusalIsHonest`、`ThreadOutcome.sr08.test.tsx`、`AgentDetail.test.tsx` |
 | HB-D15 | All Sessions 截断：读到的行数超过 5,000（最后一页跨界且无下一页）也报告 `capped` | `useAllSessions.test.ts`（恰好 5,000 / 跨界 / 有下一页三种边界） |
 | NEON-F05 | `frontend-call-map.json` 重新生成（补 `GetHealth`，193 项）并加一致性测试；本记录 §4.15 `temperature` 归因更正；归档运行中会话的 `RUN_HELD` 映射为 `ErrArchiveActive`（其他补丁为 `ErrRunHeld`），命中本地化文案 | `TestHostBaselineManifestsListTheSameBindings`（未重新生成时 192 vs 193）；`TestV12ArchiveOfARunningSessionWritesNothing` |
 | NEON-F06 | ①`host_allowlist_test.go` 写明 AST 遍历的盲区与现存的每个间接接缝；②`EventsHistory` 对 `SchemaVersion > hostapi.SupportedEventSchema` 的页整体拒绝（`ErrEventSchemaUnsupported`）；③Hub 视图与 worker 消息轮询失败后退避重读（3 s 起翻倍，30 s 封顶），不再永久停止；④`execution-capability.ts` 的进程级缓存保持 HP-P4 迁移时移除（未改） | ②`TestHostEventsHistoryRefusesANewerEventSchema`（Core 1.2 只发 schema 1，页在测试中构造）；③`useAgentHub.recovery.test.ts`"keeps polling the view after a failed read…" |
-| NEON-F04 | 证据闭环：统一回归在干净候选上采集（每个日志带 commit、`git status --short` 与 `dirty` 标记），TAB-01 以真实 Core 打包探针 `m1-s0/15-running-close-reopen` 补测 | 见 §4.21 |
+| NEON-F04 | 证据闭环：统一回归在干净候选上采集（每个日志带 commit、`git status --short` 与 `dirty` 标记），TAB-01 以真实 Core 打包探针 `m1-s0/15-running-close-reopen` 补测 | 见工作区 `bench/evidence/desktop-hb-s08-remediation-20261202/`（Round 1）与 `bench/evidence/desktop-hb-s08-remediation-round2-20261202/`（Round 2）（`HBS08-NEON-R-F01` 修正原无效 `§4.21` 指向） |
 
-不在本轮：HB-D03 的精确关联（`DT04-CR-16`，需 Core 合同）；HB-D14 的忠实 retry（需 Core 合同）；`execution-capability.ts` 缓存（HP-P4）。
+不在本轮：HB-D03 的精确关联（`DT04-CR-16`，需 Core 合同）；HB-D14 的忠实 retry（`DT04-CR-17`，需 Core 合同）；`execution-capability.ts` 缓存（HP-P4）。
 
 ### 4.8 尚未完成
 

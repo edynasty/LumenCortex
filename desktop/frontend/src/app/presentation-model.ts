@@ -163,6 +163,7 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     rememberClipped: labels.rememberClipped,
     taskNoteBytes: labels.taskNoteBytes,
     retry: labels.retry,
+    retryCurrentSettingsHint: labels.retryCurrentSettingsHint,
     childRestartHint: labels.childRestartHint,
     failureTitle: labels.error,
     workTitle: labels.workTitle,

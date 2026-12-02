@@ -83,6 +83,7 @@
 | `DT04-CR-15` | `StartHubEvents`（已迁移） | Core `1ef291d` 的非测试源码发出数十种 `hostapi` 事件类目录（82 项）未收录的事件类型（源码 grep 估计约 50 种，如 `agent.paused`、`agent.steer.applied`、`checkpoint.saved`、`workflow.gate_waiting`、`session.failed`）；Host 把未发布类别的事件按 required 处理 | Hub 流：客户端只能用"已处理事件族"判定这些事件可忽略与否，事件族之外的新类型会令流停止并重建 | 为 Core 实际发出的事件类型发布类别（或说明未收录类型不会出现在 v1.1 事件面上），使客户端可按契约而不是按族名判定 |
 | `DT04-CR-14` | `GetState` | 无存储健康投影；会话列表另依赖 `DT04-CR-01` | 存储压力条与 Inspector 读 `health.database`、`usedBytes`、`budget.softBytes` / `hardBytes` / `maxAgents`（`App.tsx`、Inspector） | 只读的存储健康视图（数据库状态、已用字节、软 / 硬预算、Agent 上限或其展示摘要）；之前 `GetState` 保持直连 |
 | `DT04-CR-16` | `ControlHub`（steer）、`StartHubEvents`（已迁移） | Core `9ccc2007` 的持久事件经 `session.projectJournalPayload` 只保留白名单字符串字段，`commandId` 不在 `journalPayloadStrings` 中：真实 Host 投递的 `agent.steer.applied` / `agent.steer.queued` 只剩 `steerSeq`、`requestSeq`（独立审核 `HB-D03`，`13-steer-host-negative.log`；本轮在 `9ccc2007` 上复现）；`HubCommandResult` 也不返回已排队 steer 的 `steerSeq` | Timeline 的指令行按 `commandId` 对应"已排队 → 已应用"。之前 Desktop 不按顺序或时间猜测：收到不可关联的 applied 时把该会话已排队的行标为"状态未知" | 二选一的最小有界修正：持久事件保留 `commandId`（≤128 的标识符，已有 `QueueSteerMessage` 上限），或 steer 的命令结果返回 `steerSeq`；P2，非 HB-S08 阻塞，交 Core 规划者裁决 |
+| `DT04-CR-17` | `ControlHub`（`retry`） | Core `9ccc2007` 未持久化或向 Hub Retry 暴露原 `execution.startIntent` 的 `HostIntentLimits`（`maxSteps`、`maxToolCallsPerStep`、`maxTokens`、`toolDenylist`、`policy`、`effort`），导致 Hub Retry 无法忠实复现原运行限制（独立审核 `HB-D14`、`SR-08`） | Timeline 对顶层会话拒绝直接 Hub Retry，引导用户进入对话查看并手动确认以当前运行设置继续新回合，绝不声称继承原运行限制 | Core 如需支持忠实 Retry，须在运行记录 / Hub Retry 契约中持久化并复放原 `HostIntentLimits` 与权威约束；P2，非 HB-S08 阻塞，交 Core 规划者裁决 |
 
 ## 4. 正式向 Core 聊天线交接的需求摘要
 
@@ -107,3 +108,4 @@
 | 2026-12-01（初稿 `48a60a2`） | 建立：合并 `CORE-REQ-01`–`15`，新增 `CORE-REQ-16`、`17` |
 | 2026-12-01（Neon 审核后定稿） | 同步 Core HP-P1C 最新提交 `a407069`/`dd0dbc8`（干净树、工程自验未独审、HP-P2 HOLD）；记录 Q2/Q4/Q5 裁决：`CORE-REQ-02` 写入正式向 Core 立项，`CORE-REQ-16` 拆为 `16a/16b/16c`，新增 `CORE-REQ-18`（原子双侧 Git Diff 内容对）；登记 D4-1 `config.debug` 与 2 处前端隐性 Core 耦合 |
 | 2026-12-02（DT-07 Batch 1） | 新增 `CORE-REQ-19`（`CP-F05` 准入核实结论 BLOCKED_BY_CORE）；记录 HP-P1C 验收修复候选 `36ed3da` 已推 `origin`，但未在 Core 仓库找到正式独立 PASS 记录，`DT-04.0` 仍未启动 |
+| 2026-12-02（HB-S08 Round 2 Remediation） | 新增 `DT04-CR-17`（忠实 Hub Retry 需 Core 持久化/复放 `HostIntentLimits`；关联 `HB-D14`、`SR-08`） |

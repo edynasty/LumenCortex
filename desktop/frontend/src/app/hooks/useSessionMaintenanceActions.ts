@@ -132,11 +132,23 @@ export function useSessionMaintenanceActions({
     return { done, failed };
   }
 
+  async function reconcileWorkspaceState(sessionId: string) {
+    const project = openWorkspace.current;
+    try {
+      const next = await bridge.state();
+      if (openWorkspace.current === project) setWorkspaceState(next);
+      if (sessionId === selectedSessionId) await refreshCurrent(sessionId).catch(() => undefined);
+    } catch {
+      // Callers keep their existing error/unknown display when reconciliation cannot read Core.
+    }
+  }
+
   return {
     runShell,
     completeWorktreeCleanup,
     updateSessionUI,
     updateSessionsUI,
+    reconcileWorkspaceState,
   };
 }
 

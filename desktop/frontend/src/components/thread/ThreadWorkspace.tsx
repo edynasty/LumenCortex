@@ -88,7 +88,7 @@ type Props = {
     plan: string;
     planRunning: string; planWaiting: string; planSubagents: string; planSubagentsOpen: string; planSubagentUnnamed: string;
     copy: string; copied: string;
-    retry: string; failureTitle: string; childRestartHint: string;
+    retry: string; retryCurrentSettingsHint?: string; failureTitle: string; childRestartHint: string;
     workTitle: string; workCalls: string;
     showOutput: string; hideOutput: string;
     runningElsewhereNotice: string; runtimeNotice: string; messageOmitted: string; messageOmittedBody: (size: string) => string;
