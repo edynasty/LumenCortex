@@ -1,0 +1,149 @@
+{
+ "corpus": "tb2",
+ "sample": "20 of 80 by random.Random(20261202).sample over item ids",
+ "agree": 14,
+ "n": 20,
+ "rows": [
+  {
+   "id": "tb2-002",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "Y",
+   "reason": "cite dropped then note accepted: a workaround that avoids retries"
+  },
+  {
+   "id": "tb2-005",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "Y",
+   "reason": "same"
+  },
+  {
+   "id": "tb2-010",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "N",
+   "reason": "error states its fix; shown note is another task"
+  },
+  {
+   "id": "tb2-017",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "Y",
+   "reason": "cite dropped then note accepted"
+  },
+  {
+   "id": "tb2-020",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "bare error"
+  },
+  {
+   "id": "tb2-022",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "bare error"
+  },
+  {
+   "id": "tb2-031",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "unrelated reasoning fragment"
+  },
+  {
+   "id": "tb2-036",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "N",
+   "reason": "reported next action unrelated (D3)"
+  },
+  {
+   "id": "tb2-039",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "Y",
+   "reason": "cite dropped then note accepted"
+  },
+  {
+   "id": "tb2-040",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "Y",
+   "reason": "same command from the right directory"
+  },
+  {
+   "id": "tb2-043",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "N",
+   "reason": "error states its fix; shown note is another task"
+  },
+  {
+   "id": "tb2-044",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "same conflict, no resolution"
+  },
+  {
+   "id": "tb2-061",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "different path, bare error"
+  },
+  {
+   "id": "tb2-065",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "N",
+   "reason": "error states its fix; shown note is another task"
+  },
+  {
+   "id": "tb2-066",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "N",
+   "reason": "error states its fix; shown note is another task"
+  },
+  {
+   "id": "tb2-068",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "same error, no resolution"
+  },
+  {
+   "id": "tb2-070",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "bare error"
+  },
+  {
+   "id": "tb2-074",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "Y",
+   "reason": "cite dropped then note accepted"
+  },
+  {
+   "id": "tb2-077",
+   "stratum": "top1",
+   "labeller": "N",
+   "designer": "N",
+   "reason": "different path, bare error"
+  },
+  {
+   "id": "tb2-079",
+   "stratum": "design",
+   "labeller": "Y",
+   "designer": "N",
+   "reason": "error states its fix; shown note is another task"
+  }
+ ],
+ "note": "EXP-008 \u00a76 audit: reported, labels unchanged"
+}

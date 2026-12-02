@@ -108,7 +108,7 @@ type corpusCount struct {
 	Sessions       int `json:"sessionsInSplit"`
 	SessionsNoCall int `json:"sessionsWithoutToolCalls"`
 	// InheritedCalls are calls that repeat a call an earlier session of the corpus recorded first (same
-	// tool call id): a forked subagent's (EXP-003 R3) or an OMP session resumed into a new file (R6,
+	// tool call id): a forked subagent's (EXP-003 R3) or an OMP session resumed into a new file (T6,
 	// EXP-008 §9 T1). They are left out. CopiedAcross counts those first recorded in another trial.
 	InheritedCalls int `json:"inheritedCallsDropped"`
 	CopiedAcross   int `json:"inheritedFromOtherTrials"`
@@ -219,7 +219,7 @@ func tb2Key(sum string, ss []*corpus.Session) string {
 }
 
 // lineages reads both corpora once before the replay and attributes every tool-call id to the
-// session that recorded it first (R6): a trial is replayed alone, but a copy can sit in any trial.
+// session that recorded it first (T6): a trial is replayed alone, but a copy can sit in any trial.
 func (st *state) lineages(before time.Time) error {
 	st.lineage, st.trialOf = map[string]*corpus.Lineage{}, map[string]map[string]string{}
 	refs := map[string][]corpus.CallRef{}

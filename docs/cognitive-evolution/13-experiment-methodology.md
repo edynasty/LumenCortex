@@ -37,6 +37,7 @@ Changes after seeing results are allowed only as labelled revisions (R1, R2, …
 - **Strip runtime bookkeeping before mining queries.** Text the runtime adds to every tool result (deadline reports, receipts, framing) is never a query source; whether the index keeps it is a design choice to state (EXP-001 R4 drops the deadline report from both).
 - **One random stream per query type**, derived from (seed, type), so that changing one type's candidate pool does not redraw the others.
 - **Self-reference.** A corpus of this project's own agent sessions contains the sessions that design the experiment; exclude sessions written after a cut-off time and state the overlap.
+- **Copied events.** A transcript can repeat another's events: a forked subagent repeats its parent's calls, and an OMP session resumed into a new file repeats every entry of its source with the same tool-call ids. An event belongs to the earliest session (replay order) that recorded it; copies are not new events, and sessions that share events are one lineage, which a replay treats as the session's own past (`corpus.Lineage`). Count the lineages of every real corpus before splitting it: a lineage that straddles the split is dev/test leakage (EXP-008 §9 T1, EXP-003 T6). Containment-defined gold (EXP-001, EXP-006) is not affected, since every copy counts as gold.
 
 ## 4. Statistics and reporting
 

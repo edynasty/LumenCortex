@@ -108,6 +108,9 @@ func (l *Lineage) Related(a, b string) bool {
 	return ok && ra == l.root[b]
 }
 
+// Root returns the earliest session of session's lineage ("" for an unknown session).
+func (l *Lineage) Root(session string) string { return l.root[session] }
+
 // Shared returns the number of lineages with more than one session and the sessions in them.
 func (l *Lineage) Shared() (lineages, sessions int) {
 	for _, n := range l.size {
