@@ -63,9 +63,9 @@ func (e *Engine) SubscribeRuntimeEventsFiltered(ctx context.Context, sessionID, 
 					return
 				}
 				// A loss is reported before the next delivery, so a reader never mistakes the stream for
-				// complete: the missing range is the durable cursors it must read again.
-				if from, to, lost := e.events.takeLost(sub); lost > 0 {
-					gap := e.events.gapEvent(sessionID, from, to, lost)
+				// complete: report only contiguous lost ranges that strictly preceded this delivery.
+				for _, r := range e.events.takeLostBefore(sub, event.Seq) {
+					gap := e.events.gapEvent(sessionID, r.from, r.to, r.lost)
 					select {
 					case output <- gap:
 					case <-ctx.Done():

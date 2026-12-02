@@ -135,3 +135,38 @@ func TestFilteredSubscriptionGapCarriesMatchingDurableCursors(t *testing.T) {
 		t.Fatalf("gap does not name the lost durable range: %+v", payload)
 	}
 }
+
+// Reproduces the Linux CI 46881992130 race in TestHubEventReplayReconnectAndGap:
+// when a consumer pops delivered event e2 after e1 was dropped, and a subsequent burst drops e3
+// before takeLost runs for e2, gap accounting must NOT merge e1 and e3 across delivered e2 into
+// one gap {from:e1, to:e3, lost:2} (which contains 3 durable events and reports e3 lost before e2).
+func TestGapAccountingDoesNotSpanDeliveredEventBetweenOverflows(t *testing.T) {
+	engine := openTestEngine(t)
+	h := newTestSession(t, engine, "gap boundary")
+	ch, sub, unsubscribe := engine.events.subscribeSessionLossFiltered(1, h.ID, "")
+	defer unsubscribe()
+
+	e1 := engine.events.publish("hub.test.marker", h.ID, map[string]any{"n": 1})
+	e2 := engine.events.publish("hub.test.marker", h.ID, map[string]any{"n": 2}) // drops e1, queues e2
+	delivered := <-ch
+	if delivered.Cursor != e2.Cursor {
+		t.Fatalf("delivered cursor = %d, want %d", delivered.Cursor, e2.Cursor)
+	}
+	// Before the consumer calls takeLost for e2 (e.g. while checking runtimeEventAccess),
+	// a second overflow drops e3 and queues e4.
+	e3 := engine.events.publish("hub.test.marker", h.ID, map[string]any{"n": 3})
+	e4 := engine.events.publish("hub.test.marker", h.ID, map[string]any{"n": 4}) // drops e3, queues e4
+
+	gapsBeforeE2 := engine.events.takeLostBefore(sub, delivered.Seq)
+	if len(gapsBeforeE2) != 1 || gapsBeforeE2[0].from != e1.Cursor || gapsBeforeE2[0].to != e1.Cursor || gapsBeforeE2[0].lost != 1 {
+		t.Fatalf("gaps before e2 = %+v, want single range [%d..%d] lost=1", gapsBeforeE2, e1.Cursor, e1.Cursor)
+	}
+	nextDelivered := <-ch
+	if nextDelivered.Cursor != e4.Cursor {
+		t.Fatalf("next delivered cursor = %d, want %d", nextDelivered.Cursor, e4.Cursor)
+	}
+	gapsBeforeE4 := engine.events.takeLostBefore(sub, nextDelivered.Seq)
+	if len(gapsBeforeE4) != 1 || gapsBeforeE4[0].from != e3.Cursor || gapsBeforeE4[0].to != e3.Cursor || gapsBeforeE4[0].lost != 1 {
+		t.Fatalf("gaps before e4 = %+v, want single range [%d..%d] lost=1", gapsBeforeE4, e3.Cursor, e3.Cursor)
+	}
+}
