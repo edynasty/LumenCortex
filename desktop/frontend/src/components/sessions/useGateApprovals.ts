@@ -103,9 +103,6 @@ export function useGateApprovals(
     })
       .then(({ started }) => {
         setAction(sessionId, started ? { state: "done", gate } : { state: "idle" });
-        if (started) {
-          void Promise.resolve(reconcileRef.current?.(sessionId)).catch(() => undefined);
-        }
       })
       .catch((err: unknown) => {
         const left = err instanceof GateStartError ? err.summary : approved;
