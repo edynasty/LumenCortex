@@ -74,6 +74,7 @@ func tokenCoverage(atom string, set map[string]bool) float64 {
 
 type candidate struct {
 	typ, line, atom, session string
+	tool                     string // the tool of the unit the line came from
 }
 
 // heldOut splits sessions by task: a deterministic hash puts one task in seven into held (EXP-001
@@ -248,7 +249,7 @@ func candidates(ss []*corpus.Session) []candidate {
 					if len(line) < 24 || len(line) > 160 || letters(line) < 12 || !errLine.MatchString(line) {
 						continue
 					}
-					out = append(out, candidate{typ: TypeErr, line: line, atom: corpus.Norm(line), session: s.ID})
+					out = append(out, candidate{typ: TypeErr, line: line, atom: corpus.Norm(line), session: s.ID, tool: u.Tool})
 				}
 			case sessionlog.KindCall:
 				if u.Tool != "shell" && u.Tool != "bash" {
@@ -264,7 +265,7 @@ func candidates(ss []*corpus.Session) []candidate {
 					if len(cmd) < 16 || len(cmd) > 160 || letters(cmd) < 8 {
 						continue
 					}
-					out = append(out, candidate{typ: TypeCmd, line: cmd, atom: corpus.Norm(cmd), session: s.ID})
+					out = append(out, candidate{typ: TypeCmd, line: cmd, atom: corpus.Norm(cmd), session: s.ID, tool: u.Tool})
 				}
 			}
 		}

@@ -1,0 +1,42 @@
+{
+  "args": [
+    "-exp006",
+    "abstain",
+    "-corpus",
+    "omp",
+    "-omp-root",
+    "/Users/tangxingpeng/.omp/agent/sessions",
+    "-omp-limit",
+    "40",
+    "-omp-before",
+    "2026-12-01",
+    "-seeds",
+    "61,62,63",
+    "-per-type",
+    "60",
+    "-split",
+    "dev",
+    "-private",
+    "/tmp/exp006-private/omp",
+    "-out",
+    "/tmp/exp006-r2/abstain-omp-dev"
+  ],
+  "at": "2026-12-02T02:21:11Z",
+  "corpus": "omp",
+  "experiment": "EXP-006",
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "goos": "darwin",
+  "part": "abstain",
+  "perType": 60,
+  "seed": 1,
+  "seeds": [
+    61,
+    62,
+    63
+  ],
+  "sources": [
+    "omp:-IdeaProjects-me-LumenCortex newest 40 before 2026-12-01 children=true"
+  ],
+  "split": "dev"
+}

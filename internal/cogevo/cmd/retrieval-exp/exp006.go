@@ -55,6 +55,21 @@ type q6 struct {
 	Split string `json:"split"`
 	Task  string `json:"task"`
 	Seed  uint64 `json:"seed"`
+	// Source groups the tool an ABSTAIN line came from (§8 R2): "file" for file content and search
+	// results, "other" for everything else.
+	Source string `json:"source,omitempty"`
+}
+
+// fileTools show workspace file content or search over it (LumenCortex and OMP).
+var fileTools = map[string]bool{"read_file": true, "list_dir": true, "find_files": true, "read": true, "grep": true,
+	"glob": true, "find": true, "ast_grep": true, "lsp": true}
+
+// sourceGroup is the Source of a line from a unit of this tool (§8 R2).
+func sourceGroup(tool string) string {
+	if fileTools[tool] || strings.HasPrefix(tool, "lsp_") || strings.Contains(tool, "file_contents") {
+		return "file"
+	}
+	return "other"
 }
 
 // splitOf puts a task in dev or test (§4, as revised in §8): corpus.Split with salt "exp006:".
@@ -243,6 +258,7 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 			continue
 		}
 		add(TypeAbstain, split, task, text, nil, cd.atom)
+		qs[len(qs)-1].Source = sourceGroup(cd.tool)
 	}
 	return qs
 }
@@ -1304,6 +1320,31 @@ func exp006Abstain(o options, seeds []uint64) error {
 		perDraw[strconv.FormatUint(seed, 10)] = evalRule(sub, evals[pick].Rule)
 	}
 	out["perDraw"] = perDraw
+	// §8 R2 (exploratory): the chosen rule's FalseHit by source of the no-answer line, and the number
+	// of distinct tasks behind each query type (queries of one task are not independent).
+	bySource := map[string]share{}
+	for _, g := range []string{"file", "other"} {
+		var sub []rec6
+		for _, x := range recs {
+			if x.Type == TypeAbstain && x.Source == g {
+				sub = append(sub, x)
+			}
+		}
+		bySource[g] = evalRule(sub, evals[pick].Rule).FalseHit
+	}
+	out["abstainBySource"] = bySource
+	taskSets := map[string]map[string]bool{}
+	for _, x := range recs {
+		if taskSets[x.Type] == nil {
+			taskSets[x.Type] = map[string]bool{}
+		}
+		taskSets[x.Type][x.Task] = true
+	}
+	tasksByType := map[string]int{}
+	for t, set := range taskSets {
+		tasksByType[t] = len(set)
+	}
+	out["tasksByType"] = tasksByType
 	if err := writeJSON(filepath.Join(o.out, "abstain-"+o.split+".json"), out); err != nil {
 		return err
 	}
@@ -1357,6 +1398,16 @@ func abstainReport(w io.Writer, o options, counts map[string]int, evals []ruleEv
 		sort.Strings(keys)
 		for _, k := range keys {
 			fmt.Fprintf(w, "\n- draw %s: FalseHit %s; answered with gold %s", k, fmtShare(pd[k].FalseHit), fmtShare(pd[k].AnsweredGold))
+		}
+		fmt.Fprintln(w)
+	}
+	if bs, ok := out["abstainBySource"].(map[string]share); ok {
+		fmt.Fprintf(w, "\nChosen rule FalseHit by source of the no-answer line (§8 R2): file content %s; other %s\n", fmtShare(bs["file"]), fmtShare(bs["other"]))
+	}
+	if tt, ok := out["tasksByType"].(map[string]int); ok {
+		fmt.Fprint(w, "\nDistinct tasks behind the queries:")
+		for _, t := range types {
+			fmt.Fprintf(w, " %s %d;", t, tt[t])
 		}
 		fmt.Fprintln(w)
 	}
