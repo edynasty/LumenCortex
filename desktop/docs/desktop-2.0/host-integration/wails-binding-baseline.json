@@ -5809,7 +5809,9 @@
     "desktop/backend.ToolPermissions": {
       "kind": "struct",
       "fields": [
-        "disabled []string"
+        "disabled []string",
+        "revision int64",
+        "legacyChanged bool ,omitempty"
       ]
     },
     "desktop/backend.WorkspaceState": {

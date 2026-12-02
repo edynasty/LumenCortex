@@ -78,16 +78,19 @@
     },
     {
       "binding": "CancelSubtree",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "execution",
-      "coreCalls": [
-        "(*runtime.RunSupervisor).CancelSubtree"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).PreviewStopSubtree",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StopSubtree"
       ],
-      "reason": "covered by HP-P1C execution.previewStopSubtree/stopSubtree; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "DT-04c: execution.previewStopSubtree then execution.stopSubtree on the active_here targets; returns the requested ids; a refusal is returned unchanged, no supervisor fallback",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "CloseEvalKernel",
@@ -127,17 +130,17 @@
     },
     {
       "binding": "ContinueAgent",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.RunSupervisor).Start",
         "(config.Effort).IsLevel"
       ],
-      "reason": "covered by HP-P1C execution.startIntent; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor; after DT-04c a Debug==nil start goes to execution.startIntent and a Debug!=nil start stays direct as P4_DEFERRED_DEBUG_START (DT-D17)",
+      "reason": "DT04-CR-09: Host start refusals collapse to INVALID_ARGUMENT/INTERNAL with fixed text (the page's provider recovery and localized start errors key on Core's sentinels), and the receipt carries no session row while SessionView is lossy (DT04-CR-01); AgentConfig.temperature has no intent field. Stays direct, unchanged; Debug!=nil stays direct after migration as P4_DEFERRED_DEBUG_START (DT-D17)",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "after DT04-CR-09 and DT04-CR-01"
     },
     {
       "binding": "ControlAgentDebug",
@@ -1039,14 +1042,18 @@
     },
     {
       "binding": "GetToolPermissions",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "permissions",
       "coreCalls": [],
-      "reason": "covered by HP-P1C tools.policy.get; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ToolPolicy",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "DT-04c: tools.policy.get; Core is the only writer of the workspace policy (imports the retired Desktop file once); no Desktop file read/write and no fallback",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "GetWorkerMessages",
@@ -1847,14 +1854,18 @@
     },
     {
       "binding": "SaveToolPermissions",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "permissions",
       "coreCalls": [],
-      "reason": "covered by HP-P1C tools.policy.update; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).UpdateToolPolicy",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "DT-04c: tools.policy.update; Core is the only writer of the workspace policy (imports the retired Desktop file once); no Desktop file read/write and no fallback",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "SearchText",
@@ -2133,17 +2144,17 @@
     },
     {
       "binding": "StartAgent",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "execution",
       "coreCalls": [
         "(*runtime.RunSupervisor).Start",
         "(config.Effort).IsLevel"
       ],
-      "reason": "covered by HP-P1C execution.startIntent; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor; after DT-04c a Debug==nil start goes to execution.startIntent and a Debug!=nil start stays direct as P4_DEFERRED_DEBUG_START (DT-D17)",
+      "reason": "DT04-CR-09: Host start refusals collapse to INVALID_ARGUMENT/INTERNAL with fixed text (the page's provider recovery and localized start errors key on Core's sentinels), and the receipt carries no session row while SessionView is lossy (DT04-CR-01); AgentConfig.temperature has no intent field. Stays direct, unchanged; Debug!=nil stays direct after migration as P4_DEFERRED_DEBUG_START (DT-D17)",
+      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "after DT04-CR-09 and DT04-CR-01"
     },
     {
       "binding": "StartHubEvents",

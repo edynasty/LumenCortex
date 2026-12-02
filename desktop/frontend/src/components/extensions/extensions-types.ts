@@ -120,6 +120,7 @@ export type ExtensionsLabels = {
   permissionsMCP: string;
   permissionsOther: string;
   permissionsEmpty: string;
+  permissionsLegacyChanged: string;
   skills: string;
   skillAdd: string;
   skillEmpty: string;

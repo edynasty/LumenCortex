@@ -28,6 +28,7 @@ const labels = {
   draftBar: draftBarLabels(copy.en),
   effect: copy.en.effectNextRun,
   empty: "No tools",
+  legacyChanged: "Legacy file changed",
 };
 
 describe("ToolPermissionsPanel", () => {
@@ -35,7 +36,7 @@ describe("ToolPermissionsPanel", () => {
     draftStore.reset();
     mocks.toolPermissions.mockReset();
     mocks.saveToolPermissions.mockReset();
-    mocks.toolPermissions.mockResolvedValue({ disabled: [] });
+    mocks.toolPermissions.mockResolvedValue({ disabled: [], revision: 0 });
     mocks.saveToolPermissions.mockImplementation(async (value) => value);
   });
 
@@ -50,23 +51,24 @@ describe("ToolPermissionsPanel", () => {
       />
     );
 
-    const shell = await screen.findByRole("switch", { name: /shell/i });
-    expect(shell).toHaveAttribute("aria-checked", "true");
+    const bash = await screen.findByRole("switch", { name: /^bash$/i });
+    expect(bash).toHaveAttribute("aria-checked", "true");
 
-    await user.click(shell);
-    expect(shell).toHaveAttribute("aria-checked", "false");
+    await user.click(bash);
+    expect(bash).toHaveAttribute("aria-checked", "false");
 
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(mocks.saveToolPermissions).toHaveBeenCalledWith({
-        disabled: ["shell"],
+        disabled: ["bash"],
+        revision: 0,
       });
     });
   });
 
   it("keeps previously disabled unknown tools visible for recovery", async () => {
-    mocks.toolPermissions.mockResolvedValue({ disabled: ["mcp__old__removed"] });
+    mocks.toolPermissions.mockResolvedValue({ disabled: ["mcp__old__removed"], revision: 1 });
 
     render(
       <ToolPermissionsPanel
@@ -81,4 +83,35 @@ describe("ToolPermissionsPanel", () => {
     expect(unknown).toHaveAttribute("aria-checked", "false");
   });
 
+  it("saves against the revision it read and rebases the kept draft after Core refuses", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    mocks.toolPermissions
+      .mockResolvedValueOnce({ disabled: [], revision: 3 })
+      .mockResolvedValueOnce({ disabled: ["lsp_rename"], revision: 4 });
+    mocks.saveToolPermissions
+      .mockRejectedValueOnce(new Error("PRECONDITION_FAILED: policy changed"))
+      .mockImplementationOnce(async (value) => value);
+    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={onError} />);
+
+    await user.click(await screen.findByRole("switch", { name: /^bash$/i }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("Error: PRECONDITION_FAILED: policy changed"));
+    expect(mocks.saveToolPermissions).toHaveBeenLastCalledWith({ disabled: ["bash"], revision: 3 });
+    // The policy is read again; the draft (bash off) is kept over Core's newer policy.
+    await waitFor(() => expect(mocks.toolPermissions).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("switch", { name: /^bash$/i })).toHaveAttribute("aria-checked", "false");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.saveToolPermissions).toHaveBeenLastCalledWith({ disabled: ["bash"], revision: 4 })
+    );
+  });
+
+  it("says why saving is refused while the retired Desktop file changed", async () => {
+    mocks.toolPermissions.mockResolvedValue({ disabled: [], revision: 2, legacyChanged: true });
+    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Legacy file changed");
+  });
 });

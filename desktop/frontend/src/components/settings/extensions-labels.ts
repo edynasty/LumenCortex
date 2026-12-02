@@ -74,6 +74,7 @@ export function extensionsLabels(labels: AppCopy): ExtensionsLabels {
     permissionsMCP: labels.permissionsMCP,
     permissionsOther: labels.permissionsOther,
     permissionsEmpty: labels.permissionsEmpty,
+    permissionsLegacyChanged: labels.permissionsLegacyChanged,
     skills: labels.skills,
     skillAdd: labels.skillAdd,
     skillEmpty: labels.skillEmpty,

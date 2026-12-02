@@ -98,6 +98,7 @@ const labels = {
   permissionsMCP: "MCP tools",
   permissionsOther: "Other",
   permissionsEmpty: "No tools",
+  permissionsLegacyChanged: "Legacy file changed",
   skills: "Skills",
   skillAdd: "Add skill",
   skillEmpty: "No skills yet",
@@ -195,7 +196,7 @@ describe("ExtensionsWorkspace", () => {
     });
     mocks.stopMCP.mockResolvedValue(undefined);
     mocks.refreshMCPTools.mockResolvedValue(undefined);
-    mocks.toolPermissions.mockResolvedValue({ disabled: [] });
+    mocks.toolPermissions.mockResolvedValue({ disabled: [], revision: 0 });
     mocks.saveToolPermissions.mockImplementation(async (value) => value);
     mocks.skills.mockResolvedValue([]);
     mocks.skillContent.mockResolvedValue("");
@@ -268,13 +269,13 @@ describe("ExtensionsWorkspace", () => {
     const user = userEvent.setup();
     renderWorkspace("session-1", "permissions");
 
-    const shellRow = await screen.findByRole("switch", { name: /shell/i });
-    await user.click(shellRow);
+    const bashRow = await screen.findByRole("switch", { name: /^bash$/i });
+    await user.click(bashRow);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(mocks.saveToolPermissions).toHaveBeenCalledWith(
-        expect.objectContaining({ disabled: expect.arrayContaining(["shell"]) })
+        expect.objectContaining({ disabled: expect.arrayContaining(["bash"]) })
       )
     );
   });

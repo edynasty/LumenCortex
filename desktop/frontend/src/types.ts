@@ -1,5 +1,10 @@
+/** The workspace tool policy Core owns (Host API 1.1 tools.policy): deny-only, applied at every Start. */
 export type ToolPermissions = {
   disabled: string[];
+  /** Compare-and-swap token: a save carries the revision it was based on. */
+  revision: number;
+  /** The retired Desktop file changed after Core imported it; saves and Starts are refused until reconciled. */
+  legacyChanged?: boolean;
 };
 
 export type SkillScope = "global" | "project" | "effective";

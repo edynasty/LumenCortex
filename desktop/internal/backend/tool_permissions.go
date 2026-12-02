@@ -1,130 +1,78 @@
 package backend
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
-	"regexp"
+	"context"
 	"sort"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-const (
-	ToolPermissionsFilename = "tool-permissions.json"
-	MaxDisabledTools        = 512
-	MaxToolPermissionsBytes = 128 << 10
-)
-
-var toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
-
+// ToolPermissions is the workspace tool policy as the permissions pane edits it. Core owns the policy
+// (Host API 1.1 tools.policy, HP-P1C C3): it imported the Desktop file once and is the only writer
+// since, the policy is deny-only, and every run's catalog is filtered by it at Start. Revision is the
+// compare-and-swap token of an update; LegacyChanged reports that the retired Desktop file was edited
+// after Core imported it, which Core refuses to guess about (updates and Starts fail until reconciled).
 type ToolPermissions struct {
-	Disabled []string `json:"disabled"`
+	Disabled      []string `json:"disabled"`
+	Revision      int64    `json:"revision"`
+	LegacyChanged bool     `json:"legacyChanged,omitempty"`
 }
 
-func toolPermissionsPath(workspace string) (string, error) {
-	if strings.TrimSpace(workspace) == "" {
-		return "", ErrNoWorkspace
+func toolPermissionsFromHost(v hostapi.ToolPolicyView) ToolPermissions {
+	disabled := v.DisabledToolIDs
+	if disabled == nil {
+		disabled = []string{}
 	}
-	return filepath.Join(workspace, ".lumencortex", ToolPermissionsFilename), nil
+	return ToolPermissions{Disabled: disabled, Revision: v.Revision, LegacyChanged: v.LegacyChanged}
 }
 
-func loadToolPermissions(workspace string) (ToolPermissions, error) {
-	path, err := toolPermissionsPath(workspace)
+// ToolPermissions reads the policy through the Host (DT-04c, MIGRATED_HOST).
+func (r *Runtime) ToolPermissions() (ToolPermissions, error) {
+	r.mu.RLock()
+	h, err := r.hostLocked()
+	r.mu.RUnlock()
 	if err != nil {
 		return ToolPermissions{}, err
 	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return ToolPermissions{Disabled: []string{}}, nil
+	if err := h.supported(hostapi.CapToolPolicyRead); err != nil {
+		return ToolPermissions{}, err
 	}
+	view, err := h.client.ToolPolicy(context.Background(), hostapi.ToolPolicyRequest{Scope: h.client.Workspace()})
 	if err != nil {
 		return ToolPermissions{}, err
 	}
-	if len(raw) > MaxToolPermissionsBytes {
-		return ToolPermissions{}, errors.New("tool permissions configuration exceeds size limit")
-	}
-	var value ToolPermissions
-	if err := json.Unmarshal(raw, &value); err != nil {
+	return toolPermissionsFromHost(view), nil
+}
+
+// SaveToolPermissions replaces the disabled tool ids through the Host under value.Revision. A policy
+// changed since that revision is PRECONDITION_FAILED and nothing is written; an invalid id or list is
+// INVALID_ARGUMENT. Core validates and normalizes the ids. The update is not idempotent, so after an
+// unknown failure the page reads the policy again rather than resending.
+func (r *Runtime) SaveToolPermissions(value ToolPermissions) (ToolPermissions, error) {
+	r.mu.RLock()
+	h, err := r.hostLocked()
+	r.mu.RUnlock()
+	if err != nil {
 		return ToolPermissions{}, err
 	}
-	disabled, err := normalizeDisabledTools(value.Disabled)
+	if err := h.supported(hostapi.CapToolPolicyWrite); err != nil {
+		return ToolPermissions{}, err
+	}
+	disabled := value.Disabled
+	if disabled == nil {
+		disabled = []string{}
+	}
+	view, err := h.client.UpdateToolPolicy(context.Background(), hostapi.UpdateToolPolicyRequest{
+		Scope: h.client.Workspace(), ExpectedRevision: value.Revision, DisabledToolIDs: disabled,
+	})
 	if err != nil {
 		return ToolPermissions{}, err
 	}
-	return ToolPermissions{Disabled: disabled}, nil
+	return toolPermissionsFromHost(view), nil
 }
 
-func saveToolPermissions(workspace string, value ToolPermissions) error {
-	path, err := toolPermissionsPath(workspace)
-	if err != nil {
-		return err
-	}
-	disabled, err := normalizeDisabledTools(value.Disabled)
-	if err != nil {
-		return err
-	}
-	value.Disabled = disabled
-	raw, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	if len(raw) > MaxToolPermissionsBytes {
-		return errors.New("tool permissions configuration exceeds size limit")
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tool-permissions-*.json")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
-}
-
-func normalizeDisabledTools(values []string) ([]string, error) {
-	if len(values) > MaxDisabledTools {
-		return nil, errors.New("too many disabled tools")
-	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		name := strings.TrimSpace(value)
-		if name == "" {
-			continue
-		}
-		if !toolNamePattern.MatchString(name) {
-			return nil, errors.New("invalid tool name in permissions: " + name)
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
+// mergeToolDenylists trims, deduplicates and sorts the run's own denylist.
 func mergeToolDenylists(values ...[]string) []string {
 	seen := map[string]struct{}{}
 	for _, list := range values {
@@ -142,21 +90,4 @@ func mergeToolDenylists(values ...[]string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func (r *Runtime) ToolPermissions() (ToolPermissions, error) {
-	r.mu.RLock()
-	workspace := r.workspace
-	r.mu.RUnlock()
-	return loadToolPermissions(workspace)
-}
-
-func (r *Runtime) SaveToolPermissions(value ToolPermissions) (ToolPermissions, error) {
-	r.mu.RLock()
-	workspace := r.workspace
-	r.mu.RUnlock()
-	if err := saveToolPermissions(workspace, value); err != nil {
-		return ToolPermissions{}, err
-	}
-	return loadToolPermissions(workspace)
 }

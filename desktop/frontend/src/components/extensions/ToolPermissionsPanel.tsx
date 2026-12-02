@@ -16,6 +16,8 @@ type Labels = {
   enabled: string;
   disabled: string;
   empty: string;
+  /** Shown while Core reports the retired Desktop file changed after its import. */
+  legacyChanged: string;
   draftBar: DraftBarLabels;
   /** When a saved change applies. */
   effect: string;
@@ -44,7 +46,8 @@ const builtIns: ToolEntry[] = [
   ["write_file", "Create or replace files", "built-in"],
   ["replace_in_file", "Replace exact text in files", "built-in"],
   ["apply_patch", "Apply atomic file patches", "built-in"],
-  ["shell", "Run shell commands", "built-in"],
+  // The command tool's model-visible name since ADR-0019; Core stores a policy naming "shell" as "bash".
+  ["bash", "Run shell commands", "built-in"],
 ].map(([name, description, category]) => ({ name, description, category: category as ToolEntry["category"] }));
 
 const languageTools: ToolEntry[] = [
@@ -63,21 +66,24 @@ const subagentTools: ToolEntry[] = [
   ["wait_subagent", "Wait for a child agent result"],
 ].map(([name, description]) => ({ name, description, category: "subagents" as const }));
 
-const NO_PERMISSIONS: ToolPermissions = { disabled: [] };
+const NO_PERMISSIONS: ToolPermissions = { disabled: [], revision: 0 };
 
 const samePermissions = (a: ToolPermissions, b: ToolPermissions) =>
   [...a.disabled].sort().join("\n") === [...b.disabled].sort().join("\n");
 
 /**
  * Permissions pane: Demo settings-sheet style — intro, per-category setting lists with switches. The
- * switches edit a draft over Core's file (one per project), so a change survives a pane switch until it
- * is saved or discarded in the bar at the end.
+ * switches edit a draft over Core's workspace tool policy (one per project), so a change survives a pane
+ * switch until it is saved or discarded in the bar at the end. A save carries the revision the pane last
+ * read: Core refuses it if the policy changed since, and the pane then reads the policy again, so the
+ * kept draft is compared with what Core holds now and saving again is a deliberate overwrite.
  */
 export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: Props) {
   const [saved, setSaved] = useState<ToolPermissions>(NO_PERMISSIONS);
   const draft = useDraft({ project: workspace, editor: "permissions", target: "project", baseline: saved, equals: samePermissions });
   const permissions = draft.value;
   const [busy, setBusy] = useState(false);
+  const [reloads, setReloads] = useState(0);
 
   useEffect(() => {
     if (!workspace) {
@@ -95,7 +101,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
     return () => {
       cancelled = true;
     };
-  }, [onError, workspace]);
+  }, [onError, workspace, reloads]);
 
   const entries = useMemo(() => {
     const map = new Map<string, ToolEntry>();
@@ -124,7 +130,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
       const next = new Set(current.disabled);
       if (next.has(name)) next.delete(name);
       else next.add(name);
-      return { disabled: Array.from(next).sort() };
+      return { ...current, disabled: Array.from(next).sort() };
     });
   }
 
@@ -133,10 +139,13 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
     setBusy(true);
     try {
       // The new baseline equals the draft, which then clears itself.
-      setSaved(await bridge.saveToolPermissions(permissions));
+      setSaved(await bridge.saveToolPermissions({ disabled: permissions.disabled, revision: saved.revision }));
       return true;
     } catch (err) {
       onError(String(err));
+      // A refused or unknown save leaves the draft; reading the policy again rebases it on Core's
+      // current revision instead of resending a stale one.
+      setReloads((count) => count + 1);
       return false;
     } finally {
       setBusy(false);
@@ -154,6 +163,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
   return (
     <>
       <p className="pane-intro">{labels.description}</p>
+      {saved.legacyChanged && <p className="pane-intro" role="alert">{labels.legacyChanged}</p>}
 
       {!entries.length ? (
         <div className="empty-state">

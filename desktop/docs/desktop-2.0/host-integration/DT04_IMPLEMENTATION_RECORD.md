@@ -86,6 +86,52 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 
 命令（均经 `LCX_CORE_SOURCE=../core-hp-p1c-consumer-1ef291d scripts/with-local-core.sh`）：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/04-dt04b-go-test.log`）；`go test -race` 覆盖上述 Host 测试与 Host Baseline / allowlist 通过（`logs/05-dt04b-race.log`）；`frontend: tsc --noEmit` 通过。
 
-### 3.5 尚未完成（DT-04c 及之后）
+### 3.5 DT-04b 之后
 
-`DT-04c`（start intent / receipt / stop / approval / tool policy / message / task / events）尚未实施；`HB-S08` 正式证据目录尚未生成；`DT04-CR-01`-`07` 待 Core 处置。DT-04a/b 尚无独立审核。
+见 §4（DT-04c）。
+
+## 4. DT-04c：工具策略、Stop 与启动意图
+
+### 4.1 工具策略：`GetToolPermissions` / `SaveToolPermissions` → MIGRATED_HOST
+
+- `tools.policy.get` / `tools.policy.update`。Core 是唯一写者：首次保存把旧 Desktop 文件 `.lumencortex/tool-permissions.json` 导入 Core 的记录，Desktop 不再读写该文件（`tool_permissions.go` 的文件读写、校验、大小限制全部删除，由 Core 负责）。
+- 线上形状：`ToolPermissions` 增加 `revision`（CAS 令牌）与 `legacyChanged`（Binding 基线已按审阅更新）。
+- `startAgent` 不再把策略并入运行的 denylist：Core 在每次 Start 自己读取并合并策略（`runtime/agent.go` `ToolPolicy` → `sortedUnion`），且在旧文件导入后被改动时拒绝启动（`ErrToolPolicySourceChanged`）。直连 Start 与 Host 由此对同一份策略生效，不存在 Desktop 侧的第二份。
+- 面板：保存携带上次读取的 revision；被 Core 拒绝（策略已被他处修改，或未知失败）时显示错误、保留草稿并重新读取策略，再次保存即是基于新 revision 的明确覆盖。`legacyChanged` 时显示原因（`permissionsLegacyChanged`）。
+- **行为差异（已接受）**：Core 规范化工具 id，`shell`（ADR-0019 之前的命令工具名）存为 `bash`。面板的内置项随之改为 `bash`；否则禁用 `shell` 后面板会显示 `shell` 仍启用、另有未知的 `bash` 已禁用。旧文件中的 `shell` 读出即为 `bash`。
+
+### 4.2 Stop：`CancelSubtree` → MIGRATED_HOST
+
+- `execution.previewStopSubtree`，对 state 为 `active_here` 的目标 `execution.stopSubtree`，返回 state 为 `requested` 的会话 id。页面契约（返回已停止的 id；空表示无本进程运行）不变。
+- Host 遍历持久化关系 `subagent` 与 `execution`，即直连遍历经 `parentID` 到达的同一批子运行（任务子会话测试 `TestCancelSubtreeStopsARunningTask` 原样通过）。Core 有意只停止预览中的精确代次，不追随预览后新准入的子运行；预览分页上限 200，远高于 Core 并发 Agent 上限（默认 4）。
+- **行为差异（已接受）**：对不存在的会话，原先返回空列表，现在原样返回 Host 的 `NOT_FOUND`。
+- state 取值未进入 `hostapi`（`DT04-CR-08`），引用 `runtime.HostStop*` 导出常量。
+
+### 4.3 启动意图：`StartAgent` / `ContinueAgent` → BLOCKED（`DT04-CR-09`）
+
+逐项比对后不迁移，保持原直连、行为不变：
+
+- 页面按 Core 哨兵区分启动拒绝：`errorRecoveryKind` 对未知模型 / 不支持工具调用给出“打开 provider 设置”恢复动作，`error-presentation.ts` 本地化 runHeld、Agent 不适用等原因。Host `mapError` 把这些都变为固定文本码（多数为同一个 `INVALID_ARGUMENT`，未映射的 provider 配置错误为 `INTERNAL`），迁移会让恢复动作与本地化原因消失。
+- 页面以返回的会话替换列表行；回执只有 session / run id，而唯一的 Host 会话读取 `SessionView` 有损（`DT04-CR-01`）。
+- `AgentConfig.temperature` 没有对应的 intent 字段（目前无前端调用方设置它）。
+
+`DT-D17` 不变：迁移之后 `Debug != nil` 的启动仍走直连（`P4_DEFERRED_DEBUG_START`）。
+
+### 4.4 DT-04c 测试（实现者自验，非独立 PASS）
+
+| 测试 | 证明 |
+|---|---|
+| `TestToolPermissionsSaveThroughTheHostUnderARevision` | 经 Host 保存、读取；id 规范化；过期 revision 为 `PRECONDITION_FAILED` 且不写入；空列表重新启用全部 |
+| `TestToolPermissionsRejectInvalidAndOversizedLists` | 非法 id、超过 512 个为 `INVALID_ARGUMENT`，不写入 |
+| `TestToolPermissionsImportTheRetiredDesktopFile` | 旧文件在首次保存前被读取并导入，Desktop 不改写它；导入后被改动：读取报告 `legacyChanged`、保存 `PRECONDITION_FAILED`、`StartAgent` 返回 `ErrToolPolicySourceChanged` |
+| `TestToolPermissionsApplyToTheNextRun` | 对照：full 运行可见 `bash`；禁用后下一次运行发给模型的工具中没有 `bash`（Desktop 不再自行合并） |
+| `TestHostStopWithoutGrantLeavesTheRunRunning` | 撤销 stop 授权：`PERMISSION_DENIED`，运行仍在，没有回落到 supervisor；恢复授权后 Stop 返回该会话 |
+| `TestCancelSubtreeStopsARunningTask`、`TestHostBaseline_SES03_CancelInterrupts`、`TestContinueAgentAfterCancelledToolLeavesPairedTranscript`（未改） | Stop 经 Host 后：任务子运行被停止、二次 Stop 为空；运行中断原因为 cancelled，页面按序收到 `session.interrupted`、`run.stopped`；取消后继续的转录配对 |
+| `ToolPermissionsPanel.test.tsx`（改 / 新增） | 保存携带读取到的 revision；被拒后重新读取、保留草稿、再次保存带新 revision；`legacyChanged` 显示原因 |
+| `TestHostDirectAllowlist`、`TestHostBaselineWailsBindings` | 分类（MIGRATED_HOST 5、BLOCKED 8、EMBEDDED_TRANSITION 12）与绑定形状 |
+
+命令：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/06-dt04c-go-test.log`，含 `TestHostStopWithoutGrantLeavesTheRunRunning` 末尾对未知会话 `NOT_FOUND` 的断言）；`go test -race` 覆盖 Host / 工具策略 / Stop / 文件读取测试与 Host Baseline / allowlist 通过（`logs/07-dt04c-race.log`）；前端 `vitest run` 177 文件 1355 项通过（`logs/08-dt04c-vitest.log`）；`npm run build`（`tsc && vite build`）通过（`logs/09-dt04c-frontend-build.log`）。首轮 `tsc` 因 `src/visual/fixture-data.ts` 的 `ToolPermissions` 缺少 `revision` 失败，已修正后通过。
+
+### 4.5 尚未完成
+
+仍为 `EMBEDDED_TRANSITION`：审批（`ApproveWorkflowGate`、`AcceptCheck`）、`DeleteSession`、消息与任务视图（`MessagePage`、`GetTaskState`、`GetSessionChecks`、`GetWorkflowSummary`）、事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01`-`09` 待 Core 处置。DT-04a/b/c 尚无独立审核。

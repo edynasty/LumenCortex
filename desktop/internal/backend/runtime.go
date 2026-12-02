@@ -433,7 +433,6 @@ func (r *Runtime) StartAgent(ctx context.Context, sessionID string, cfg AgentCon
 // message under the run lock, after Core has reconciled the transcript.
 func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg AgentConfig) (Session, error) {
 	r.mu.RLock()
-	workspace := r.workspace
 	supervisor := r.supervisor
 	r.mu.RUnlock()
 	if supervisor == nil {
@@ -446,11 +445,9 @@ func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg A
 	if !validEffort(cfg.Effort) {
 		return Session{}, fmt.Errorf("%w: %q", lcx.ErrInvalidEffort, strings.TrimSpace(cfg.Effort))
 	}
-	permissions, err := loadToolPermissions(workspace)
-	if err != nil {
-		return Session{}, err
-	}
-	toolDenylist := mergeToolDenylists(permissions.Disabled, cfg.ToolDenylist)
+	// Core applies the workspace tool policy at Start (and refuses while the retired Desktop file has
+	// changed since Core imported it), so only the run's own denylist is sent.
+	toolDenylist := mergeToolDenylists(cfg.ToolDenylist)
 
 	return supervisor.Start(ctx, sessionID, agentOptionsFor(cfg, toolDenylist, input))
 }

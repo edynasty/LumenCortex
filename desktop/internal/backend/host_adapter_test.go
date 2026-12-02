@@ -3,8 +3,12 @@ package backend
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -172,5 +176,51 @@ func TestHostReadFileRevisionAndSymlinks(t *testing.T) {
 	escaped, err := r.ReadWorkspaceFile(ctx, "outside-link.txt")
 	if err != nil || escaped.File != nil || escaped.Problem != FileProtected {
 		t.Fatalf("a link out of the checkout: %+v err=%v, want problem %q and no content", escaped, err, FileProtected)
+	}
+}
+
+// DT-04c: Stop is the Host's preview and exact stop. A withheld stop grant refuses it, nothing falls
+// back to the supervisor's own cancel, and the run keeps running; with the grant Stop names the run.
+func TestHostStopWithoutGrantLeavesTheRunRunning(t *testing.T) {
+	var asked atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		asked.Add(1)
+		select {
+		case <-req.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	// A handler still holding a request must not block the server's Close at the end of the test.
+	defer close(release)
+	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
+	r := openRuntime(t, canonicalDir(t))
+	ctx := context.Background()
+	session, err := r.CreateSession(ctx, "a run the user stops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartAgent(ctx, session.ID, AgentConfig{Policy: "read-only", MaxSteps: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the run to ask the model", func() bool { return asked.Load() > 0 })
+
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	if cancelled, err := r.CancelSubtree(ctx, session.ID); hostCode(err) != hostapi.CodePermissionDenied || cancelled != nil {
+		t.Fatalf("Stop without the grant = %v, %v; want PERMISSION_DENIED", cancelled, err)
+	}
+	if !r.supervisor.Active(session.ID) {
+		t.Fatal("a refused Stop stopped the run")
+	}
+
+	r.host.embedded.SetGrants(nil)
+	if cancelled, err := r.CancelSubtree(ctx, session.ID); err != nil || !slices.Equal(cancelled, []string{session.ID}) {
+		t.Fatalf("Stop = %v, %v; want the session", cancelled, err)
+	}
+	waitIdle(t, r, ctx)
+	// A session Core does not know is the Host's NOT_FOUND (the direct cancel answered an empty list).
+	if cancelled, err := r.CancelSubtree(ctx, "session_missing"); hostCode(err) != hostapi.CodeNotFound || cancelled != nil {
+		t.Fatalf("Stop of an unknown session = %v, %v; want NOT_FOUND", cancelled, err)
 	}
 }

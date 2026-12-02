@@ -76,6 +76,7 @@ export function ExtensionsWorkspace({
             enabled: labels.enabled,
             disabled: labels.disabled,
             empty: labels.permissionsEmpty,
+            legacyChanged: labels.permissionsLegacyChanged,
             draftBar: labels.draftBar,
             effect: labels.effectNextRun,
           }}
