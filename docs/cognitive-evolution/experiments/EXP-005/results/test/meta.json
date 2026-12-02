@@ -1,0 +1,25 @@
+{
+  "args": [
+    "-part",
+    "bc",
+    "-split",
+    "test",
+    "-arm",
+    "bind-5-3",
+    "-dbs",
+    "/tmp/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/bench/evidence",
+    "-out",
+    "/tmp/exp005-r3/test",
+    "-private",
+    "/tmp/exp005-private/test"
+  ],
+  "arm": "bind-5-3",
+  "at": "2026-12-02T02:46:36Z",
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "seconds": 0.823071209,
+  "seed": 5,
+  "split": "test"
+}

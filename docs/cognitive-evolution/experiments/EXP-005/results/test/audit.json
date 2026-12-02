@@ -1,0 +1,378 @@
+{
+ "note": "EXP-005 \u00a76 designer read: 20 random binding labels (random.Random(20261202).sample over pair ids) and all 30 trigger labels; labels not changed",
+ "bind": {
+  "agree": 18,
+  "n": 20,
+  "rows": [
+   {
+    "id": "test-b-003",
+    "arms": [
+     "recent-3"
+    ],
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-010",
+    "arms": [
+     "recent-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-018",
+    "arms": [
+     "recent-3"
+    ],
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-020",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-034",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-039",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-040",
+    "arms": [
+     "bind-5-3",
+     "recent-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-043",
+    "arms": [
+     "bind-5-3",
+     "recent-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-061",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-078",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-080",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "N",
+    "designer": "Y",
+    "reason": "borderline: arguments name the note service command and port; listing shows model_cache and service.log"
+   },
+   {
+    "id": "test-b-086",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-122",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-130",
+    "arms": [
+     "bind-5-3",
+     "recent-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-140",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-143",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-144",
+    "arms": [
+     "recent-3"
+    ],
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-157",
+    "arms": [
+     "recent-3"
+    ],
+    "labeller": "Y",
+    "designer": "Y",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-168",
+    "arms": [
+     "recent-3"
+    ],
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-b-187",
+    "arms": [
+     "bind-5-3"
+    ],
+    "labeller": "N",
+    "designer": "Y",
+    "reason": "borderline: code comment states the note row-major [out,in] weight layout"
+   }
+  ]
+ },
+ "trig": {
+  "agree": 28,
+  "n": 30,
+  "rows": [
+   {
+    "id": "test-t-001",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-002",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-003",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-004",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-005",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-006",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-007",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-008",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-009",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-010",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-011",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-012",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-013",
+    "labeller": "N",
+    "designer": "Y",
+    "reason": "apply_patch to the cli_tool the note describes: the question example \"a file the note describes was changed\" (dev t-017 pattern)"
+   },
+   {
+    "id": "test-t-014",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-015",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-016",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-017",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-018",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-019",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-020",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-021",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-022",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-023",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-024",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-025",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-026",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-027",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-028",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-029",
+    "labeller": "N",
+    "designer": "N",
+    "reason": "agree"
+   },
+   {
+    "id": "test-t-030",
+    "labeller": "N",
+    "designer": "borderline",
+    "reason": "prediction.txt deleted and regenerated with the same content"
+   }
+  ]
+ }
+}

@@ -3,8 +3,8 @@
 - **Status by part:**
   - Read-time recheck over support sets (transitive, circular support → unknown, stale dominates unknown): **PROTOTYPED**, algorithm **EXPERIMENTALLY_SUPPORTED** against an independent oracle (EXP-005 Part A, H-BR-1a).
   - Event-driven invalidation as the only mechanism: **REJECTED** (EXP-005 Part A: blind to changes without an event, keeps reverted changes marked).
-  - Deterministic binding of notes to the observations they were written after: **PROTOTYPED**, see §8 for its status.
-  - Revision triggers on a note's basis (touch, reobserve): **PROTOTYPED**, see §8.
+  - Deterministic binding of notes to the observations they were written after, as automatic support: **REJECTED** (EXP-005 test: precision 0.717 < 0.8). Binding as a suggestion the agent confirms with a cite: **HYPOTHESIS** (§8).
+  - Revision trigger on a later call that names a note's basis (`touch`): **REJECTED** (EXP-005: 1 of 60 first triggers showed the note out of date). Restriction to edit-tool writes: **HYPOTHESIS**, not tested.
   - Contradiction between statements about the same subject: **RESEARCHING** (LC candidates have `Conflict`; notes have nothing).
   - Revision of statement *content* (AGM): not pursued; the framework marks, it does not rewrite.
 - **Date:** 2026-12-02. Baseline Core `d0e631d`; research code at `research/cognitive-evolution`.
@@ -54,8 +54,8 @@ Two observations. First, LC already has the right *kind* of mechanism (lazy, rea
 | B1 | Read-time recheck over typed support sets: file, check, observation, item; transitive; cycles unknown; stale dominates unknown | **PROTOTYPED, supported** | EXP-005 Part A: exact on 270,173 items |
 | B2 | Event-driven marking: walk reverse edges from each change event, never clear | **REJECTED** as the mechanism | Part A: stale recall 0 for changes without an event; false stale 0.109 after reverts; wrong on 6.3% of mixed items |
 | B3 | Direct check of own locators only (today's note cites) | Baseline | Part A: about half of stale items found; nothing transitive |
-| B4 | Bind a note to earlier observations by rare shared tokens (`bind-D-K`) | PROTOTYPED | EXP-005 Part B (§8) |
-| B5 | Revision trigger: a later call touches a note's basis, or repeats a bound observation with a different outcome | PROTOTYPED | EXP-005 Part C (§8) |
+| B4 | Bind a note to earlier observations by rare shared tokens (`bind-D-K`) | **REJECTED** as support; kept as a candidate suggestion | EXP-005 test: `bind-5-3` precision 0.717 [0.630, 0.790], coverage 0.975; beats `recent-3` by 0.192 [0.100, 0.292] |
+| B5 | Revision trigger: a later call touches a note's basis, or repeats a bound observation with a different outcome | **REJECTED** (`touch`); `reobserve` never fired | EXP-005: first-trigger precision 1/30 dev, 0/30 test; 55 of 60 are shell reads or re-runs |
 | B6 | Model-judged contradiction between notes | Not designed | Entailment by the model is self-judgment; needs its own falsifiable protocol |
 | B7 | Environment labels (ATMS-lite: commit, toolchain, model) | Deferred | 01 §3.10 decision; no failure observed that needs it yet |
 
@@ -91,9 +91,10 @@ the top $K$ with positive score bind. $O(\sum_o |T(o)| + |A|)$ per note. No mode
 |---|---|---|---|
 | H-BR-1a | Read-time recheck reports exactly the oracle's status for every item under every mutation class | EXP-005 Part A | **Not falsified**: 270,173 / 270,173 |
 | H-BR-1b | An explicit stale/conflict presentation beats silent overwrite on the downstream rate of acting on stale facts (01 §3.10, second clause) | Needs a model run; not designed | HYPOTHESIS |
-| H-BIND-1 | The binder chosen on dev covers ≥ 80% of notes with precision ≥ 0.8 | EXP-005 Part B, test | §8 |
-| H-BIND-2 | Rare tokens matter: binder precision exceeds recent-3 by ≥ 0.2 | EXP-005 Part B, test | §8 |
-| H-BR-3 | ≥ 50% of first basis triggers make the note outdated | EXP-005 Part C, test | §8 |
+| H-BIND-1 | The binder chosen on dev covers ≥ 80% of notes with precision ≥ 0.8 | EXP-005 Part B, test | **Falsified**: coverage 0.975, precision 0.717 [0.630, 0.790] (dev 0.911) |
+| H-BIND-2 | Rare tokens matter: binder precision exceeds recent-3 by ≥ 0.2 | EXP-005 Part B, test | **Falsified, not robustly**: 0.192 [0.100, 0.292]; two borderline labels would carry it over |
+| H-BR-3 | ≥ 50% of first basis triggers make the note outdated | EXP-005 Part C, test | **Falsified**: 0/30 [0.000, 0.114] (designer ≤ 2/30) |
+| H-BIND-S | Shown candidate observations while writing a note, the agent cites one that shows a statement of the note more often than it cites today (17 of 55 test note versions have an accepted cite) | Needs a model run (EXP-002 family) | HYPOTHESIS |
 
 ## 7. Code
 
@@ -103,3 +104,27 @@ the top $K$ with positive score bind. $O(\sum_o |T(o)| + |A|)$ per note. No mode
 | `internal/cogevo/belief/gen.go` | Generator of items and mutations; Warshall oracle sharing no code with `Recheck` | Test harness |
 | `internal/cogevo/belief/notes.go`, `bind.go`, `trigger.go` | Note versions from `note_write`/`note_remove`, binder arms, excerpt rule, triggers | PROTOTYPED |
 | `internal/cogevo/cmd/belief-exp` | EXP-005 harness: Part A, split draws, blinded pair files, scoring, binder choice | PROTOTYPED |
+
+## 8. Results and current design conclusion
+
+Source: [EXP-005](experiments/EXP-005-evidence-binding-and-propagation.md) §7 (Part A all generated cases; Parts B and C dev and test, labelled by a model labeller and read by the designer).
+
+1. **The revision algorithm is sound; its inputs are the problem.** Read-time recheck over typed support sets matches the independent oracle on 270,173 items under every mutation class, while event marking misses changes made without an event and keeps reverted changes marked. In the recorded TB2 runs, though, 17 of 55 test note versions carry an accepted cite (25 of 116 accepted dev calls kept cites) and claims, checks and cognition rows are empty, so recheck has little to act on.
+2. **Support cannot be inferred lexically.** Binding a note to the earlier observations that share its rare tokens finds an observation showing one of its statements for 39 of 40 notes, but 28% of the observations it binds show none of them. Recheck over such a support set would flag notes for changes to evidence they never rested on. Rare tokens beat recency by 0.19, which is real but too little to close the gap.
+3. **"A later call names the note's file" is not a revision signal.** In both splits the first such call is nearly always the agent reading, testing or serving what the note describes; only edit-tool writes and the one re-run whose output changed were judged to make a note out of date.
+
+**Design conclusion (PROPOSED, not FROZEN).**
+
+- Belief state in LC is **read-time recheck over support that is recorded, not inferred**: note cites (file at blob), check runs (fingerprint and outcome), tool-call provenance edges (already recorded for `recall` sources), item versions. One semantics for all three existing mechanisms (§3): a changed support is `stale`, unverifiable support is `unknown`, stale dominates.
+- The cheapest lever on the input problem is **cite recording**, not inference: of the `note_write` calls that passed cites, 83 of 170 on dev and 39 of 72 on test were refused for a cite (EXP-005 §7.2, §7.6), mostly because the image had no `git` to compute a blob (EXP-005 §0; over all databases 22 cite refusals were absolute paths). A cite that records a content hash without Git, and an observation locator (`session#seq`) as a cite kind, would let the agent state support the framework can verify. These are Integration Dependency candidates under ID-08, not requests: no experiment has yet shown that more recorded support changes what a model does.
+- Lexical binding moves from support to **suggestion** (H-BIND-S): it can propose candidate observations when the agent writes a note; the agent's cite, not the binder, creates support.
+- Triggers: none is proposed for production. Re-running a bound observation and comparing outcome (`reobserve`) is the only trigger with a causal story, and it never fired in the recorded runs.
+
+## 9. Open questions
+
+| Question | Why open | What would answer it |
+|---|---|---|
+| Does an explicit stale mark change what the model does (H-BR-1b)? | No model run yet; L9 suggests confirmation bias can override a mark | A model run with stale and fresh support for the same note (EXP-002 family) |
+| Would agents record support if citing were cheap (H-BIND-S)? | 17 of 55 test note versions have an accepted cite, while 83/170 dev and 39/72 test cite attempts were refused, mostly for the missing-Git cause | Model run with Git-free cites and observation locators |
+| Contradiction between notes about the same subject | "Same subject" is not identifiable without a model; model-judged entailment is self-judgment | A falsifiable protocol for a model judge, or a structural subject key (file, symbol, value name) |
+| Edit-tool writes as a trigger | 2 test first triggers were edit-tool writes; the designer judged 1 Y | Pre-registered on fresh sessions with a larger write population |

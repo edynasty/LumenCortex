@@ -1,6 +1,6 @@
 # EXP-005 — Evidence binding and belief propagation (offline)
 
-- **Status:** pre-registered 2026-12-01. §0 records what was seen before this protocol; §1–6 are the protocol and stay unchanged after the first run; results go in §7 and revisions in §8.
+- **Status:** pre-registered 2026-12-01; **done** 2026-12-02 (test split §7.6: H-BR-1a not falsified; H-BIND-1, H-BIND-2 and H-BR-3 falsified, H-BIND-2 not robustly). §0 records what was seen before this protocol; §1–6 are the protocol and stay unchanged after the first run; results go in §7 and revisions in §8.
 - **Code:** `internal/cogevo/belief` (support sets, read-time recheck, event marker, oracle, binder, triggers; research code, not on any run path), `internal/cogevo/cmd/belief-exp` (harness).
 - **Design under test:** [04](../04-target-architecture.md) §3 (evidence lane, belief state) and H-BR-1 ([01](../01-theoretical-foundations.md) §3.10). **Questions:** RQ6 ([15](../15-implementation-roadmap.md) §1).
 - **Level:** Part A is L1 (algorithm against an oracle); Parts B and C are L2 (mechanism over stored transcripts, [13](../13-experiment-methodology.md) §1). No model is called by the mechanism. Labels come from a model labeller (§6). Nothing here says whether a flag would change what a model does; the second clause of H-BR-1 (explicit conflict against silent overwrite, downstream action rate) needs a model run and is not tested here.
@@ -199,6 +199,35 @@ Run with the dev choice: `belief-exp -part bc -split dev -arm bind-5-3` (the Par
 - **What fires.** By the designer's reading, 24 of the 30 first triggers are shell calls that only read or re-run what the note names: `ls -la /app`, `cat`/`grep` of a log, `curl` of the service the note describes, the agent's own final verification script. The other six write: an `rm` of coverage outputs, a redirect to a new `out.json`, two `write_file`, one `apply_patch`, one `git commit`. `monitor` counts every shell call as possibly mutating (§3.3, by design: a shell call *can* write), so the first later mention of a basis file fires the trigger, and in these sessions the first later mention is almost always a check. The single Y (`dev-t-015`) is a re-run of the note's own differential tests that now prints `fails: 1 of 60` against the note's "byte-identical".
 - **Designer read of all 30 labels** (not changed): three disagreements, all N the designer would mark Y under the question's own example "a file the note describes was changed": `dev-t-017` (an `apply_patch` to the `extract.js` the note describes as verified), `dev-t-018` (a `write_file` of the `conflicts.json` whose hash the note records), `dev-t-028` (a commit removing the secrets the note lists as found). With them the precision is 4/30 = 0.13, still far from 0.5.
 - **No revision.** The trigger did what §3.3 defines; no implementation defect was found, and its low precision is the result, not a defect to fix on dev. Restricting `touch` to writes would be a new design chosen after seeing these labels; it is recorded as a candidate in 09, not tested here. **Prediction before the test run:** H-BR-3 will be falsified on test.
+
+### 7.6 Test split (decisions)
+
+Run 2026-12-02 10:46 at `d699007` (R5 included; nothing `belief-exp` uses changed after it), `belief-exp -part bc -split test -arm bind-5-3`, private files outside the repository. Labeller as in §6: fresh OMP `task` session `Exp005TestLabeller`, `local/combo/deepseek-v4.1-flash:max` (model confirmed in the task result and the session record), one turn, 36 tool calls; binding 211 pairs, Y 125 / N 86; trigger 30 pairs, Y 0. Its transcript shows a reading per item; no label came from a rule over the item text (checked after [EXP-008](EXP-008-error-triggered-push.md) §9 T2 found that failure in another labeller). Scoring `belief-exp -score bind|trig -key … -labels … -out …`. Raw: [`EXP-005/results/test/`](EXP-005/results/test/) (`tables.md`, `bind-scores.md`, `trig-scores.md`, keys, labels, `audit.json`).
+
+Data: 67 trials in the split (9 duplicate database files left out), 70 sessions, 55 note versions, all with at least one candidate (median 23 candidates, 52 anchors); notes with accepted cites 0.309 (17/55); no inherited calls, claims, verification records or cognition rows. tb2 has no tool-call ids shared between sessions, so the copied-event defect of EXP-008 T1 / EXP-003 T6 does not reach this experiment.
+
+| ID | Test | Dev (not deciding) | Decision |
+|---|---|---|---|
+| H-BIND-1 | `bind-5-3` precision **0.717** [0.630, 0.790] (86/120); note coverage 0.975 [0.871, 0.996] (39/40) | 0.911, 1.000 | **Falsified** on precision; coverage holds |
+| H-BIND-2 | precision − `recent-3` **0.192** [0.100, 0.292]; `recent-3` 0.525 [0.436, 0.612] (63/120), coverage 0.725 | 0.267 | **Falsified by the pre-registered rule, not robustly**: the interval contains 0.2 and excludes 0, and two borderline labels (audit below) would carry the point estimate over the bar |
+| H-BR-3 | **0/30**, 0.000 [0.000, 0.114]; bash 0/28, edit tool 0/2 | 1/30 | **Falsified**, as predicted in §7.5 |
+
+Part C, test: note versions with a first trigger 0.545 [0.415, 0.670] (30/55), all `touch`, bash 28 / edit tool 2; triggered versions the agent replaced or removed afterwards 0.067 (2/30); final versions with a trigger 0.528 (28/53).
+
+**Designer read** (labels not changed; `audit.json`). Binding, 20 random labels (seed 20261202): 18 agree; 2 borderline, both `bind-5-3` pairs labelled N that the question's "arguments … contain it" clause would make Y (`test-b-080`: a restart script whose arguments name the note's service command and port; `test-b-187`: a code comment stating the note's row-major `[out, in]` weight layout). Trigger, all 30: 1 disagreement, `test-t-013`, an `apply_patch` to the `cli_tool` the note describes (Y under the question's own example, the pattern of the three dev disagreements), and 1 borderline, `test-t-030` (`prediction.txt` deleted and regenerated with the same content). With every designer disagreement and borderline applied: H-BIND-1 precision 88/120 = 0.733, still falsified; H-BIND-2 about 0.21, which would hold; H-BR-3 at most 2/30.
+
+**What the numbers say.**
+
+1. **The binder finds evidence for nearly every note, but too much of what it binds is not evidence.** For 39 of 40 notes at least one bound observation shows something the note states; about three in ten bound observations show nothing the note states. A flag computed over those observations would be wrong at that rate, which is what the 0.8 bar was set to prevent.
+2. **Dev overstated precision by 0.19** (0.911 → 0.717). `recent-3` fell by 0.12 as well (0.644 → 0.525), and the labeller's Y share fell from 0.71 to 0.59 under the same question and view. Part of the drop is the note population and part is the labeller session; one session per split cannot separate them. Precision here is a model labeller's reading of a 600-byte view, as §7.4 stated.
+3. **Rare shared tokens help, by less than registered.** The binder beats the three most recent observations by 0.19, with an interval that excludes 0.
+4. **A touch is not a sign that a note is out of date.** Over both splits 1 of 60 labelled first triggers was judged one (designer: at most 6 of 60). 55 of the 60 are shell calls (27 dev, 28 test), which in these sessions almost always read or re-run what the note names.
+
+### 7.7 Conclusion
+
+- **Read-time recheck stays** (B1, H-BR-1a): exact against the oracle; it needs support sets that are true by construction — cites with blobs, check fingerprints, recorded tool-call provenance.
+- **Lexical binding is not a support set.** At 0.72 precision it cannot supply the support that recheck would act on without producing wrong flags. It may still serve as a *suggestion* (show the agent candidate observations for a note it is writing, and let a cite record the one it chooses); that is a new hypothesis, not tested here.
+- **The touch trigger is rejected** as a revision signal (H-BR-3, 1/60). Restricting it to writes through edit tools is the remaining candidate (09); on test only 2 first triggers were edit-tool writes, so it needs fresh data and its own pre-registration.
 
 ## 8. Revisions
 
