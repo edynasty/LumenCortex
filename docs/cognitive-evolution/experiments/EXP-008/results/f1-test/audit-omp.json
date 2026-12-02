@@ -1,0 +1,175 @@
+{
+ "corpus": "omp",
+ "sample": "20 of 80 by random.Random(20261202).sample over sorted item ids (the rule of results/test/audit-tb2.json)",
+ "agreeLabeller1": 19,
+ "agreeLabeller2": 19,
+ "n": 20,
+ "designStratum": {
+  "n": 12,
+  "designerY": 9,
+  "labeller1Y": 9,
+  "labeller2Y": 10
+ },
+ "rows": [
+  {
+   "id": "omp-002",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "another timed-out wait, no fix"
+  },
+  {
+   "id": "omp-005",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: the same ?q= query without raw"
+  },
+  {
+   "id": "omp-010",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "another missing path, no fix"
+  },
+  {
+   "id": "omp-017",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "unrelated document text"
+  },
+  {
+   "id": "omp-020",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: the same ?q= query without raw"
+  },
+  {
+   "id": "omp-022",
+   "stratum": "design",
+   "labeller1": "N",
+   "labeller2": "Y",
+   "designer": "N",
+   "reason": "the shown edit is other work on another file (D3)"
+  },
+  {
+   "id": "omp-031",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "unrelated document text"
+  },
+  {
+   "id": "omp-036",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: git -C <repository>"
+  },
+  {
+   "id": "omp-039",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: todo append with a phase"
+  },
+  {
+   "id": "omp-040",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: git inside a worktree"
+  },
+  {
+   "id": "omp-043",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: the edit re-issued after the lines were displayed; weak, the error states its fix"
+  },
+  {
+   "id": "omp-044",
+   "stratum": "design",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "the shown call is unrelated work"
+  },
+  {
+   "id": "omp-061",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: openviking_read with uris array"
+  },
+  {
+   "id": "omp-065",
+   "stratum": "top1",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "the note says the retry with phase Tasks worked"
+  },
+  {
+   "id": "omp-066",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shows the stored tool_calls shape (no 'function' key)"
+  },
+  {
+   "id": "omp-068",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shows the container's actual name lc-int-linux7"
+  },
+  {
+   "id": "omp-070",
+   "stratum": "design",
+   "labeller1": "Y",
+   "labeller2": "Y",
+   "designer": "Y",
+   "reason": "shown fix: openviking_read with uris array"
+  },
+  {
+   "id": "omp-074",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "unrelated log text"
+  },
+  {
+   "id": "omp-077",
+   "stratum": "design",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "the shown query is other work on another file"
+  },
+  {
+   "id": "omp-079",
+   "stratum": "top1",
+   "labeller1": "N",
+   "labeller2": "N",
+   "designer": "N",
+   "reason": "unrelated write result"
+  }
+ ]
+}

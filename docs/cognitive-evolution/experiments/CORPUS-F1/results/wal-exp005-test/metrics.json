@@ -1,0 +1,183 @@
+{
+  "inputs": {
+    "trialsRead": 260,
+    "trialsInSplit": 69,
+    "duplicateDatabases": 5,
+    "sessions": 72,
+    "inheritedCalls": 0,
+    "noteWrites": {
+      "accepted": 55,
+      "refused-cite": 39,
+      "refused-length": 19,
+      "refused-other": 2
+    },
+    "writesWithCites": 72,
+    "acceptedWithCites": 17,
+    "noteVersions": 55,
+    "finalNotes": 53,
+    "finalNotesWithCites": 16,
+    "taskStateBeliefs": {
+      "claims": 0,
+      "verification": 0,
+      "workUnits": 0
+    },
+    "tables": {
+      "check_approvals": 0,
+      "cognition_applications": 0,
+      "cognition_candidates": 0,
+      "cognition_decisions": 0,
+      "cognition_edges": 0,
+      "cognition_nodes": 0,
+      "cognition_observations": 0,
+      "cognition_proposals": 0,
+      "eval_results": 0,
+      "source_fences": 0
+    }
+  },
+  "partB": {
+    "noteVersions": 55,
+    "withCandidates": 55,
+    "candidatesMedian": 23,
+    "anchorsMedian": 52,
+    "citesCoverage": {
+      "num": 17,
+      "den": 55,
+      "value": 0.3090909090909091,
+      "ci95": [
+        0.20282287885116462,
+        0.44028590157535924
+      ]
+    },
+    "arms": [
+      {
+        "arm": "bind-2-1",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 1
+      },
+      {
+        "arm": "bind-2-3",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 3
+      },
+      {
+        "arm": "bind-5-1",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 1
+      },
+      {
+        "arm": "bind-5-3",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 3
+      },
+      {
+        "arm": "bind-inf-1",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 1
+      },
+      {
+        "arm": "bind-inf-3",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 3
+      },
+      {
+        "arm": "recent-3",
+        "boundAny": {
+          "num": 55,
+          "den": 55,
+          "value": 1,
+          "ci95": [
+            0.9347150988829137,
+            1
+          ]
+        },
+        "meanBound": 3
+      }
+    ]
+  },
+  "partC": {
+    "arm": "bind-5-3",
+    "noteVersions": 55,
+    "withTrigger": {
+      "num": 30,
+      "den": 55,
+      "value": 0.5454545454545454,
+      "ci95": [
+        0.41522690241861226,
+        0.6697471974798342
+      ]
+    },
+    "byKind": {
+      "touch": 30
+    },
+    "channel": {
+      "bash": 28,
+      "edit-tool": 2
+    },
+    "endedAfterTrigger": {
+      "num": 2,
+      "den": 30,
+      "value": 0.06666666666666667,
+      "ci95": [
+        0.01847702379127035,
+        0.21323458362616915
+      ]
+    },
+    "finalWithTrigger": {
+      "num": 28,
+      "den": 53,
+      "value": 0.5283018867924528,
+      "ci95": [
+        0.39660081278706294,
+        0.6561775652180385
+      ]
+    }
+  }
+}

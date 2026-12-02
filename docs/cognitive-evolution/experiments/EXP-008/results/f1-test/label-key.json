@@ -1,0 +1,2242 @@
+{
+  "omp-001": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 3380,
+    "precedent": "01a17c6b-1fbd-7000-bf82-72c875deac85#1488",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-002": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16146-eb2e-7000-89f1-049e646f928d",
+    "seq": 1767,
+    "precedent": "01a13e10-aa12-7000-9678-36fb3b7810c1#3588",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-003": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a19b43-a380-7433-9b24-3d7e43bf5c09",
+    "seq": 662,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#5082",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-004": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 2976,
+    "precedent": "01a1cfad-0869-7499-a87b-1ae6e36a0948#1323",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-005": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a19b43-a380-7433-9b24-3d7e43bf5c09/SessionTrace",
+    "seq": 35,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/TimeoutForensics#24",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-006": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16146-eb2e-7000-89f1-049e646f928d",
+    "seq": 1462,
+    "precedent": "01a156bd-e8ce-7000-a5b4-1c3c6a6566a5/DesktopAgentCatalog#460",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-007": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 5480,
+    "precedent": "01a1b11a-1a84-7664-9a98-c26ec2aa96c7#2672",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "task"
+  },
+  "omp-008": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": 588,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d/AgentBehavior#330",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-009": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a22ad1-c313-7142-ac28-301673be6b81",
+    "seq": 91,
+    "precedent": "01a22088-e588-7781-9f9b-dcf3f27f8dd0#13287",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-010": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f/MinimalImpl",
+    "seq": 124,
+    "precedent": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f/OD11ASecondValidator#45",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "omp-011": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1ee53-d85f-75fd-b0b2-3c335a9cfe65",
+    "seq": 1936,
+    "precedent": "01a17c6b-1fbd-7000-bf82-72c875deac85/FixJobs#135",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-012": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a19b43-a380-7433-9b24-3d7e43bf5c09/CargoTrace",
+    "seq": 65,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/TimeoutForensics#24",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-013": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853/SolBaselineRunner",
+    "seq": 6,
+    "precedent": "01a1c5fe-1085-7440-a931-5295d6fa1eb9/DesktopTools#2",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-014": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 207,
+    "precedent": "01a1e796-7fd6-70c0-b065-42a13d758a2e#1461",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-015": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/IPv6Infrastructure",
+    "seq": 109,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#5459",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-016": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853/ReasoningControlMap",
+    "seq": 2,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#4761",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "glob"
+  },
+  "omp-017": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f",
+    "seq": 2626,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a/HarborSetup#305",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-018": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e/CohortAssets",
+    "seq": 3,
+    "precedent": "01a1b962-e269-75c8-9343-303078f1c853/SolBaselineRunner#9",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-019": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 1982,
+    "precedent": "01a1c497-7de4-7097-9e6d-2b8f1e729e17#640",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-020": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a19b43-a380-7433-9b24-3d7e43bf5c09/BatchedTrace",
+    "seq": 44,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/TimeoutForensics#24",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-021": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a/DeltaVerifier",
+    "seq": 119,
+    "precedent": "01a129f3-a837-7000-b185-850b7ff1d681#224",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-022": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 2982,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d#2878",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-023": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f/AstraActualBaseline",
+    "seq": 2,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/TraceExport#6",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "omp-024": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 2333,
+    "precedent": "01a1a98e-08f8-724e-a2a8-af2d5ab13040#2108",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-025": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1ee53-d85f-75fd-b0b2-3c335a9cfe65",
+    "seq": 3115,
+    "precedent": "01a1b962-e269-75c8-9343-303078f1c853/P0OwnerContract#4019",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-026": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f/AnkoFailure",
+    "seq": 76,
+    "precedent": "01a17c6b-1fbd-7000-bf82-72c875deac85/LcRunner#96",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-027": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/VerifierDeps",
+    "seq": 166,
+    "precedent": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/ReadinessCallers#88",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": true,
+    "tool": "edit"
+  },
+  "omp-028": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f/BenchmarkExecution",
+    "seq": 3,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#4209",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-029": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 288,
+    "precedent": "01a1f9a8-8d0e-7115-8e3b-4e616b55057f#1388",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-030": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 2976,
+    "precedent": "01a1cfad-0869-7499-a87b-1ae6e36a0948#1323",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-031": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1cfad-0869-7499-a87b-1ae6e36a0948",
+    "seq": 525,
+    "precedent": "01a1b962-e269-75c8-9343-303078f1c853#5940",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-032": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a156bd-e8ce-7000-a5b4-1c3c6a6566a5",
+    "seq": 341,
+    "precedent": "01a13e10-aa12-7000-9678-36fb3b7810c1#594",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-033": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": 2029,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#5413",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "wait"
+  },
+  "omp-034": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1a4a5-1abd-7450-a9fb-240ca42e7f0a",
+    "seq": 346,
+    "precedent": "01a17c6b-1fbd-7000-bf82-72c875deac85/CoverageMap#105",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-035": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a19079-4d1f-75c2-bb1c-dbf620e25104",
+    "seq": 62,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d#2878",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-036": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a/G1Verifier",
+    "seq": 196,
+    "precedent": "01a169c5-adec-7000-ba03-12abe50f3452#22",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-037": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1ee53-d85f-75fd-b0b2-3c335a9cfe65",
+    "seq": 1767,
+    "precedent": "01a1a98e-08f8-724e-a2a8-af2d5ab13040#2172",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-038": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 6582,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#3050",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-039": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 4447,
+    "precedent": "01a1a485-0976-7062-8a63-3fef5df836a4#502",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "todo"
+  },
+  "omp-040": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a21fee-f472-7679-a285-fb9f2fa2c807",
+    "seq": 24,
+    "precedent": "01a1b962-e269-75c8-9343-303078f1c853/SolBaselineRunner#9",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-041": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": 1404,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d#108",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-042": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "seq": 513,
+    "precedent": "01a156bd-e8ce-7000-a5b4-1c3c6a6566a5#735",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-043": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f",
+    "seq": 4474,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d#1133",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-044": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 65,
+    "precedent": "01a16af1-2ed2-7000-ba78-795f12688a39#478",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-045": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": 5728,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d#1629",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-046": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e",
+    "seq": 1201,
+    "precedent": "01a1a98e-08f8-724e-a2a8-af2d5ab13040#1498",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-047": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a20d6d-738d-74d4-9e20-55cb7bf2d098/R5NotesIndependentValidation3",
+    "seq": 22,
+    "precedent": "01a11fea-9c51-7000-8fa8-9877dbcd2bed#133",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-048": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1cfad-0869-7499-a87b-1ae6e36a0948",
+    "seq": 824,
+    "precedent": "01a13e10-aa12-7000-9678-36fb3b7810c1#1835",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-049": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": 1441,
+    "precedent": "01a17c6b-1fbd-7000-bf82-72c875deac85#1488",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-050": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 385,
+    "precedent": "01a1b11a-1a84-7664-9a98-c26ec2aa96c7#1826",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-051": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f/DeliveryReview",
+    "seq": 2,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/TraceExport#6",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "omp-052": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a16146-eb2e-7000-89f1-049e646f928d/DesktopOMPImport",
+    "seq": 359,
+    "precedent": "01a14e2e-79c8-7000-a476-e66f988ca60b#333",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-053": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1e796-7fd6-70c0-b065-42a13d758a2e/PostureConcurrency",
+    "seq": 125,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/GoTrace#112",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "write"
+  },
+  "omp-054": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 5888,
+    "precedent": "01a17c6b-1fbd-7000-bf82-72c875deac85/R1aGateReview3#114",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-055": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 1975,
+    "precedent": "01a16e68-7512-7000-b319-1b7f2f48fe0a#3902",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-056": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 1856,
+    "precedent": "01a16994-9260-7000-b3ba-92f8077b6964#157",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "grep"
+  },
+  "omp-057": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1cfad-0869-7499-a87b-1ae6e36a0948",
+    "seq": 781,
+    "precedent": "01a1b11a-1a84-7664-9a98-c26ec2aa96c7#2672",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "task"
+  },
+  "omp-058": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 2718,
+    "precedent": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/ReadinessRouteReview#50",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-059": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a/HarborSetup",
+    "seq": 268,
+    "precedent": "01a1703e-d39a-7000-bc50-34a61a3fa424#526",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-060": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a17a88-aa1b-7000-bb8d-058ab0de691f/ProviderRetry",
+    "seq": 2,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/TraceExport#6",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "omp-061": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a19095-96dc-7038-b258-6532de7969ad",
+    "seq": 17,
+    "precedent": "01a19057-f230-73b4-83a4-1e6bf737974c#20",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-062": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 1076,
+    "precedent": "01a156bd-e8ce-7000-a5b4-1c3c6a6566a5#2076",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-063": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": 3226,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d#2878",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-064": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": 5784,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d/ReleasePipeline#142",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "grep"
+  },
+  "omp-065": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": 1425,
+    "precedent": "01a1a485-0976-7062-8a63-3fef5df836a4#504",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "todo"
+  },
+  "omp-066": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1a98e-08f8-724e-a2a8-af2d5ab13040",
+    "seq": 2327,
+    "precedent": "01a17a88-aa1b-7000-bb8d-058ab0de691f/AnkoFailure#132",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-067": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853",
+    "seq": 889,
+    "precedent": "01a13e10-aa12-7000-9678-36fb3b7810c1#1771",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-068": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1cfad-0869-7499-a87b-1ae6e36a0948",
+    "seq": 1592,
+    "precedent": "01a1c7a1-8b0b-77b3-9b0a-f15bfa22105f#1674",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-069": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a16e68-7512-7000-b319-1b7f2f48fe0a",
+    "seq": 5622,
+    "precedent": "01a13e10-aa12-7000-9678-36fb3b7810c1#3608",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-070": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a190e7-2b79-7600-9d00-ddc4b96eef3d",
+    "seq": 15,
+    "precedent": "01a19057-f230-73b4-83a4-1e6bf737974c#20",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "eval"
+  },
+  "omp-071": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1a1d9-3c3b-765e-ab1e-9dcdb17a86c4",
+    "seq": 577,
+    "precedent": "01a16994-9260-7000-b3ba-92f8077b6964#345",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-072": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853/ReasoningControlMap",
+    "seq": 3,
+    "precedent": "01a16146-eb2e-7000-89f1-049e646f928d/DesktopTrustMCP#333",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "glob"
+  },
+  "omp-073": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f/OD11ASecondValidator",
+    "seq": 112,
+    "precedent": "01a1e796-7fd6-70c0-b065-42a13d758a2e/CohortAssets#43",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-074": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f",
+    "seq": 2871,
+    "precedent": "01a1a98e-08f8-724e-a2a8-af2d5ab13040/IPv6Infrastructure#80",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-075": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a20d6d-738d-74d4-9e20-55cb7bf2d098",
+    "seq": 206,
+    "precedent": "01a205f1-3e1b-7172-8c7b-de98e1c6f58f#1346",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-076": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853/NativeGovernorFinalReview",
+    "seq": 4,
+    "precedent": "01a1c5fe-1085-7440-a931-5295d6fa1eb9/DesktopTools#2",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-077": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a1cfad-0869-7499-a87b-1ae6e36a0948",
+    "seq": 1213,
+    "precedent": "01a1b962-e269-75c8-9343-303078f1c853/P0OwnerContract#3689",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "read"
+  },
+  "omp-078": {
+    "corpus": "omp",
+    "strata": [
+      "design"
+    ],
+    "session": "01a22acf-0251-76d9-9e24-d1f531d7d084",
+    "seq": 120,
+    "precedent": "01a156bd-e8ce-7000-a5b4-1c3c6a6566a5#1573",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "edit"
+  },
+  "omp-079": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a1b962-e269-75c8-9343-303078f1c853/ExperienceEngineProof",
+    "seq": 12,
+    "precedent": "01a19b43-a380-7433-9b24-3d7e43bf5c09/FixMCPDeadline#129",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "omp-080": {
+    "corpus": "omp",
+    "strata": [
+      "top1"
+    ],
+    "session": "01a22ad1-c313-7142-ac28-301673be6b81",
+    "seq": 572,
+    "precedent": "01a1c5fe-1085-7440-a931-5295d6fa1eb9/ClaudeCodeCompetitor#41",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-001": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_30e8e9f129c9ea140ce72746",
+    "seq": 24,
+    "precedent": "session_d91aff384e2cf6e5fa4489dd#21",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-002": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_ce17d4541b6c91d6b1784f6f",
+    "seq": 38,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-003": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_4174dfacc7462f4a51d3f83b",
+    "seq": 89,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-004": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_48abfba5001562549d8f94a0",
+    "seq": 47,
+    "precedent": "session_097f40eb5cba73f24afbd7c5#66",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-005": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_aad5f662af532df6edb43785",
+    "seq": 54,
+    "precedent": "session_ed92f8dc2c7f12f19b20321b#58",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-006": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_1b9be94ca117f013eacf3b3f",
+    "seq": 49,
+    "precedent": "session_4379a81e2895862125091142#82",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-007": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_ed92f8dc2c7f12f19b20321b",
+    "seq": 29,
+    "precedent": "session_642f7c727c32448526751dd8#6",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-008": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_e3a1243b9bbb6f778489e6e1",
+    "seq": 24,
+    "precedent": "session_7be479c8bfeaa2acb5e1357d#23",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-009": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_8bda46160d38b43c570a77c5",
+    "seq": 45,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-010": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_ed92f8dc2c7f12f19b20321b",
+    "seq": 55,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-011": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_9c04f4a012e57dfcc03ff68d",
+    "seq": 44,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-012": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_17b41ba2e4d6dace496d0b7b",
+    "seq": 52,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-013": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_8de90429976f4a34d5c75299",
+    "seq": 28,
+    "precedent": "session_5d68168e7767ddcdf688a38d#66",
+    "identity": true,
+    "resolved": true,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-014": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_5e5c045cda630bb4a6f9fc77",
+    "seq": 6,
+    "precedent": "session_0805e244299df76c88a425f0#7",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-015": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_56d557c6dcb954f641053e18",
+    "seq": 45,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-016": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_9eb3b37647dbb3df96ae9d17",
+    "seq": 41,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-017": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_15ee70b159e820ca711c4856",
+    "seq": 35,
+    "precedent": "session_e92ae9a8dd009f9d662af261#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-018": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_eedb83d2e55c2a617bf43d30",
+    "seq": 43,
+    "precedent": "session_3192e76117ac4305acadc6dc#77",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-019": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_15ee70b159e820ca711c4856",
+    "seq": 33,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-020": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_4675fb190e19d105b1975462",
+    "seq": 29,
+    "precedent": "session_07b8ca32c521a38b8a7f0924#45",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-021": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_beec38664b5bdfe18eca2637",
+    "seq": 44,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-022": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_23760ac80cbb31350595aef1",
+    "seq": 30,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-023": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_8733ce07b1218c3ab795e573",
+    "seq": 31,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-024": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_097f40eb5cba73f24afbd7c5",
+    "seq": 43,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-025": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_fa0db01c35f9c284f673f385",
+    "seq": 38,
+    "precedent": "session_097f40eb5cba73f24afbd7c5#90",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-026": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_afea7b806f84f93a5baf2646",
+    "seq": 28,
+    "precedent": "session_5d68168e7767ddcdf688a38d#66",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-027": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_56d557c6dcb954f641053e18",
+    "seq": 43,
+    "precedent": "session_2910f61965ad0454baae0935#43",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-028": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_2910f61965ad0454baae0935",
+    "seq": 41,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-029": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_e58dc1ce38f0073d00b90741",
+    "seq": 34,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-030": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_4174dfacc7462f4a51d3f83b",
+    "seq": 84,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-031": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_48abfba5001562549d8f94a0",
+    "seq": 45,
+    "precedent": "session_097f40eb5cba73f24afbd7c5#90",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-032": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_e92ae9a8dd009f9d662af261",
+    "seq": 49,
+    "precedent": "session_07b8ca32c521a38b8a7f0924#47",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-033": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_40aa25ac3ef72f1390aada72",
+    "seq": 38,
+    "precedent": "session_ce1d2d1374d5c0535ae7d4d7#18",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-034": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_1e41a2f04d4ab502f8e6e135",
+    "seq": 16,
+    "precedent": "session_7be479c8bfeaa2acb5e1357d#23",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-035": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_07b8ca32c521a38b8a7f0924",
+    "seq": 51,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-036": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_011e2521d8f043747b344d6b",
+    "seq": 17,
+    "precedent": "session_8de90429976f4a34d5c75299#28",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-037": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_3a05e29b7dd0b9de8538ffa2",
+    "seq": 15,
+    "precedent": "session_64576aa8c249829c0c8facf2#15",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-038": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_d2c3796ccbeeaba087a66d8d",
+    "seq": 18,
+    "precedent": "session_1e67644f97f2eccbea11f330#22",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-039": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_beec38664b5bdfe18eca2637",
+    "seq": 44,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-040": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_3192e76117ac4305acadc6dc",
+    "seq": 7,
+    "precedent": "session_f4994b69f37a28f37b4d1bbc#10",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-041": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_40aa25ac3ef72f1390aada72",
+    "seq": 35,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-042": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_afea7b806f84f93a5baf2646",
+    "seq": 63,
+    "precedent": "session_27af7f1e6d95bee2b00d8c6e#158",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-043": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_6b3bb58ecdd39beba08b65af",
+    "seq": 6,
+    "precedent": "session_9d13bcbff424ef7f91c69ad8#37",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-044": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_23760ac80cbb31350595aef1",
+    "seq": 30,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-045": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_7822d77395b4041c622b8b68",
+    "seq": 90,
+    "precedent": "session_8733ce07b1218c3ab795e573#15",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-046": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_2910f61965ad0454baae0935",
+    "seq": 41,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-047": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_4174dfacc7462f4a51d3f83b",
+    "seq": 84,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-048": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_1cb879b7abb85d4fc8b5be48",
+    "seq": 10,
+    "precedent": "session_21402786431ac52da92cbc50#17",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-049": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_4675fb190e19d105b1975462",
+    "seq": 33,
+    "precedent": "session_07b8ca32c521a38b8a7f0924#47",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-050": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_beec38664b5bdfe18eca2637",
+    "seq": 30,
+    "precedent": "session_258c8a876df3e1d09766fffc#31",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-051": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_8bda46160d38b43c570a77c5",
+    "seq": 47,
+    "precedent": "session_fa0db01c35f9c284f673f385#67",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-052": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_16d3c10ffc23b27279fc1315",
+    "seq": 7,
+    "precedent": "session_0805e244299df76c88a425f0#7",
+    "identity": false,
+    "resolved": false,
+    "self": "slow",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-053": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_f4994b69f37a28f37b4d1bbc",
+    "seq": 4,
+    "precedent": "session_8bda46160d38b43c570a77c5#4",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-054": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_9eb3b37647dbb3df96ae9d17",
+    "seq": 47,
+    "precedent": "session_097f40eb5cba73f24afbd7c5#66",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-055": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_bfe6e584ce2dba69a6016a55",
+    "seq": 69,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-056": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_cbef183c5bbf10eeca5629d2",
+    "seq": 45,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-057": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_fa0db01c35f9c284f673f385",
+    "seq": 62,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-058": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_f4994b69f37a28f37b4d1bbc",
+    "seq": 41,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-059": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_ed92f8dc2c7f12f19b20321b",
+    "seq": 18,
+    "precedent": "session_667fb6f984c923672e0376df#13",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-060": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_84dabda9d1fa3d985a8c489a",
+    "seq": 45,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-061": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_50eef966e2f97bdbea2b17e9",
+    "seq": 47,
+    "precedent": "session_1b9be94ca117f013eacf3b3f#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-062": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_4885e9b50dd5a28dd3169b0f",
+    "seq": 34,
+    "precedent": "session_1e67644f97f2eccbea11f330#59",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-063": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_40aa25ac3ef72f1390aada72",
+    "seq": 36,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-064": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_bfe6e584ce2dba69a6016a55",
+    "seq": 69,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-065": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_17b41ba2e4d6dace496d0b7b",
+    "seq": 29,
+    "precedent": "session_8de90429976f4a34d5c75299#28",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-066": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_e92ae9a8dd009f9d662af261",
+    "seq": 45,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-067": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_40aa25ac3ef72f1390aada72",
+    "seq": 36,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-068": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_4675fb190e19d105b1975462",
+    "seq": 33,
+    "precedent": "session_e92ae9a8dd009f9d662af261#49",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-069": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_beec38664b5bdfe18eca2637",
+    "seq": 11,
+    "precedent": "session_cbef183c5bbf10eeca5629d2#19",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-070": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_1cb879b7abb85d4fc8b5be48",
+    "seq": 40,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-071": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_48abfba5001562549d8f94a0",
+    "seq": 18,
+    "precedent": "session_64576aa8c249829c0c8facf2#15",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-072": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_6fd772b73c3cc5e93cb54136",
+    "seq": 41,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-073": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_17b41ba2e4d6dace496d0b7b",
+    "seq": 48,
+    "precedent": "session_4379a81e2895862125091142#43",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-074": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_9eb3b37647dbb3df96ae9d17",
+    "seq": 47,
+    "precedent": "session_ce17d4541b6c91d6b1784f6f#39",
+    "identity": true,
+    "resolved": true,
+    "self": "fast",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-075": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_2f48f2e3be71af5d3bf71490",
+    "seq": 16,
+    "precedent": "session_5d68168e7767ddcdf688a38d#66",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-076": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_07b8ca32c521a38b8a7f0924",
+    "seq": 19,
+    "precedent": "session_34aac9f1721a2455c09033e7#42",
+    "identity": false,
+    "resolved": false,
+    "self": "fast",
+    "sameTask": false,
+    "tool": "bash"
+  },
+  "tb2-077": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_eedb83d2e55c2a617bf43d30",
+    "seq": 41,
+    "precedent": "session_fa0db01c35f9c284f673f385#67",
+    "identity": false,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  },
+  "tb2-078": {
+    "corpus": "tb2",
+    "strata": [
+      "top1"
+    ],
+    "session": "session_afea7b806f84f93a5baf2646",
+    "seq": 32,
+    "precedent": "session_beec38664b5bdfe18eca2637#24",
+    "identity": true,
+    "resolved": false,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "bash"
+  },
+  "tb2-079": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_15ee70b159e820ca711c4856",
+    "seq": 33,
+    "precedent": "session_394622a733b62929c6b6e917#38",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": false,
+    "tool": "note_write"
+  },
+  "tb2-080": {
+    "corpus": "tb2",
+    "strata": [
+      "design"
+    ],
+    "session": "session_4174dfacc7462f4a51d3f83b",
+    "seq": 89,
+    "precedent": "session_1e67644f97f2eccbea11f330#58",
+    "identity": true,
+    "resolved": true,
+    "self": "unresolved",
+    "sameTask": true,
+    "tool": "note_write"
+  }
+}

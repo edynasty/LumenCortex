@@ -9,7 +9,7 @@
 
 - EXP-001: the raw lane ranks the right session first for 85–90% of tb2 error-line queries; today's `recall` cannot reach a fact that exists only in tool results, because it ranks goal, brief, notes, resolution and final answer only ([02](../02-current-architecture-audit.md)).
 - 17 of 254 TB2 sessions (6.7%) called `recall`, all with zero hits because each trial's workspace held no other thread; Experience tools were never called ([02](../02-current-architecture-audit.md) §4). In ADR-0010 B3, the one run with multi-thread history, `recall` was called in 12 of 12 runs, but only after the tool description gained a sentence saying when to call it, and in one task the fact was retrieved and not applied. Uptake depends on the description and the situation, so a better ranking is not yet a better outcome.
-- EXP-008 (offline): rate, byte cost and blind-labelled precision of the push; its decision rule decides whether the push arms exist (§3).
+- EXP-008 (offline; decided on the frozen corpus F1, [§8.2](EXP-008-error-triggered-push.md)): the push is cheap on both corpora (H-ATT-1). Its precision (H-ATT-2) holds on omp, weakly: 22/40 = 0.550 [0.398, 0.693], and a second labeller gave 0.725. On tb2 it is labeller-dependent: 0.925 against 0.475, on one disputed precedent. By §3's rule **the push arms exist**. Three of its findings bear on this protocol. (a) 43–55% of pushes land on a failure the agent fixed by itself within 3 calls, so family E must use errors that exploration solves only at a cost (§4). (b) On tb2, 53 of 62 pushes follow LumenCortex's own `note_write` errors; family E uses errors from task code instead (EXP-008 D8). (c) One precedent can be pushed in many sessions (D7), and §7's uptake measure counts whether pushed resolutions are followed.
 - EXP-006 (offline): the abstention rule θ for the evidence list is chosen on dev data; A2 uses that rule.
 - Real LumenCortex trial databases hold 14.9 model requests per session on average (median 14, p90 30), 18.7k prompt tokens and 573 completion tokens per request (`usage_json` of the 248 sessions of the 260 tb2 databases that record usage). This is the basis of §8.
 
@@ -139,7 +139,7 @@ Monetary cap: none is proposed (Owner decision 2026-11-03 for new evaluation pha
 
 | # | Decision | Recommended |
 |---|---|---|
-| 1 | Approve the pilot: 24 trials (18 if EXP-008 drops the push arms), ≤ 720 requests, estimated ≤ $6.3 at the peak direct rate | Approve |
+| 1 | Approve the pilot: 24 trials (the push arms exist after EXP-008, §0), ≤ 720 requests, estimated ≤ $6.3 at the peak direct rate | Approve |
 | 2 | Full run: approve now, gated on a clean pilot report, or decide after the pilot | Decide after the pilot |
 | 3 | Monetary cap for EXP-002 | None (2026-11-03 rule); the finite run boundary of §8 applies |
 | 4 | Add arm A4: raw session logs exported as files the agent may `grep` (no `recall` change). +36 trials in the full run | Not now: EXP-001 and A2 test the same evidence base, and A4 measures a different interface |
@@ -150,4 +150,6 @@ Not run.
 
 ## 12. Revisions
 
-None.
+**Before approval** (the protocol is PROPOSED, so §1–8 may still change; logged for traceability):
+
+- 2026-12-02: §0 and §10 record EXP-008's F1 verdict, which keeps the push arms. No arm, task, measure, size or budget changed.

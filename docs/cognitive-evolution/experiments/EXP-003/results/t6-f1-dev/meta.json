@@ -1,0 +1,79 @@
+{
+  "args": [
+    "-dbs",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/lists/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/tb2",
+    "-omp-root",
+    "~/IdeaProjects/me/LumenCortex/archives/cogevo-corpus-f1-20261202/omp",
+    "-split",
+    "dev",
+    "-out",
+    "/tmp/f1/exp003-dev",
+    "-private",
+    "/tmp/f1-private/exp003-dev"
+  ],
+  "at": "2026-12-02T04:58:58Z",
+  "counts": {
+    "omp": {
+      "trialsRead": 96,
+      "trialsInSplit": 40,
+      "sessionsInSplit": 219,
+      "sessionsWithoutToolCalls": 5,
+      "inheritedCallsDropped": 5651,
+      "inheritedFromOtherTrials": 0,
+      "idCollisions": 0
+    },
+    "tb2": {
+      "trialsRead": 260,
+      "trialsInSplit": 186,
+      "duplicateDatabases": 5,
+      "sessionsInSplit": 186,
+      "sessionsWithoutToolCalls": 57,
+      "inheritedCallsDropped": 0,
+      "inheritedFromOtherTrials": 0,
+      "idCollisions": 55
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "overlapRawArgs": {
+    "omp": [
+      16,
+      16
+    ],
+    "tb2": [
+      0,
+      0
+    ]
+  },
+  "seconds": 86.329747333,
+  "split": "dev",
+  "strata": [
+    {
+      "stratum": "design",
+      "available": 19,
+      "drawn": 19
+    },
+    {
+      "stratum": "raw-args",
+      "available": 19,
+      "drawn": 19
+    },
+    {
+      "stratum": "exit-only",
+      "available": 39,
+      "drawn": 30
+    },
+    {
+      "stratum": "jaccard-0.8",
+      "available": 50,
+      "drawn": 30
+    },
+    {
+      "stratum": "near-miss",
+      "available": 228,
+      "drawn": 30
+    }
+  ]
+}
