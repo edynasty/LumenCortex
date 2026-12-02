@@ -72,12 +72,12 @@ describe("useWorkspaceController", () => {
     await waitFor(() => expect(result.current.recentProjects[0]).toBe("/repo-a"));
 
     mocks.configState.mockImplementation(async () => configFor("/repo-b", "beta/code"));
-    let opened = false;
+    let opened: string | null = null;
     await act(async () => {
       opened = await result.current.openWorkspace("/repo-b");
     });
 
-    expect(opened).toBe(true);
+    expect(opened).toBe("/repo-b");
     await waitFor(() => expect(result.current.config.model).toBe("beta/code"));
     expect(result.current.recentProjects[0]).toBe("/repo-b");
     expect(result.current.recentProjects).toContain("/repo-a");
@@ -93,7 +93,7 @@ describe("useWorkspaceController", () => {
     const setError = vi.fn();
     const { result } = renderHook(() => useWorkspaceController({ setError }));
 
-    let opened: Promise<boolean> = Promise.resolve(true);
+    let opened: Promise<string | null> = Promise.resolve(null);
     act(() => {
       opened = result.current.openWorkspace("/locked");
     });
@@ -101,7 +101,7 @@ describe("useWorkspaceController", () => {
 
     await act(async () => {
       pending.reject(new Error("database is open in another process; close it to change the schema"));
-      expect(await opened).toBe(false);
+      expect(await opened).toBeNull();
     });
 
     expect(result.current.opening).toBe(false);

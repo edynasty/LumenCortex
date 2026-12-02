@@ -40,14 +40,16 @@ export type SessionEntry = {
  * newer `updatedAt` (the live one on a tie: it is refreshed by run events). Every write to a session
  * moves its `updated_at`, so a session that changed since the pages were read is in the live window.
  * A read session that the window held earlier and no longer holds, although it would still belong
- * there by time (the window is not full, or the session is newer than the window's oldest), was
+ * there by time (the window is complete, or the session is newer than the window's oldest), was
  * deleted (DESIGN §3.3). One the window never held (created by another process before the app's state
  * refreshed) stays; one deleted by another process shows until the pages are read again. The result
  * is newest first.
  */
-export function mergeSessions(fetched: readonly Session[], live: readonly Session[], seenLive: ReadonlySet<string>): Session[] {
+export function mergeSessions(fetched: readonly Session[], live: readonly Session[], seenLive: ReadonlySet<string>, liveMore = false): Session[] {
   const liveIds = new Set(live.map((session) => session.id));
-  const full = live.length >= LIVE_WINDOW;
+  // The window ends before Core's last session: Core said it has more, or the window is at its row
+  // count. A page the Host ended short of its row count is not complete (HB-D13).
+  const full = liveMore || live.length >= LIVE_WINDOW;
   const oldest = full ? Math.min(...live.map((session) => time(session.updatedAt))) : 0;
   const deleted = (session: Session) =>
     seenLive.has(session.id) && !liveIds.has(session.id) && (!full || time(session.updatedAt) > oldest);

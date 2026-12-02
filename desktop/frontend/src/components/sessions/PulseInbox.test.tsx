@@ -169,6 +169,23 @@ describe("PulseInbox", () => {
     expect(document.activeElement).toBe(within(inbox()).getByRole("listitem").querySelector(".brief-row"));
   });
 
+  // HB-D07: the Start's answer and its receipt were both lost after the approval stood.
+  it("after an approval that stands but a Start whose outcome is unknown, says the run may have started and re-reads", async () => {
+    // Core's summary after the approval stood lists no gate.
+    mocks.workflowSummary.mockResolvedValueOnce(summary([gate("g1", "Review")])).mockResolvedValue(summary([]));
+    mocks.approveWorkflowGate.mockResolvedValue(summary([]));
+    mocks.startAgent.mockRejectedValue("Error: start outcome unknown: the run may have started; Core's state is read again");
+    setup([session("s1", 3)]);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve and continue: Review" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.gateStartUnknown);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("did not continue");
+    await waitFor(() => expect(mocks.workflowSummary).toHaveBeenCalledTimes(2));
+    expect(mocks.approveWorkflowGate).toHaveBeenCalledTimes(1);
+    expect(mocks.startAgent).toHaveBeenCalledTimes(1);
+    expect(within(inbox()).queryByRole("button", { name: /^Approve/ })).toBeNull();
+  });
+
   it("offers no approval when the gate cannot be read; the row still opens the session", async () => {
     mocks.workflowSummary.mockRejectedValue(new Error("offline"));
     const onOpen = vi.fn();

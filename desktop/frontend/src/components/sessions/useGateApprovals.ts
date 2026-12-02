@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { isStartOutcomeUnknown } from "../../lib/start-refusal";
 import { approveGateAndContinue, pendingHumanGates } from "../../lib/workflow-gate";
 import type { AgentConfig, Session, WorkflowGateSummary, WorkflowSummary } from "../../types";
 import type { SessionEntry } from "./sessions-model";
@@ -17,8 +18,11 @@ export type GateRow = {
   more: number;
   /** "approving" while Core is asked; "done" once a run was started, and the row is on its way out. */
   state: "idle" | "approving" | "done";
-  /** The last attempt's failure; `approved` when Core recorded the approval and only the Start failed. */
-  failure?: { approved: boolean; message: string };
+  /**
+   * The last attempt's failure; `approved` when Core recorded the approval and only the Start failed.
+   * `unknown` when the Start's outcome is unknown: the run may have started (HB-D07).
+   */
+  failure?: { approved: boolean; message: string; unknown?: boolean };
 };
 
 export type GateApprovals = {
@@ -94,7 +98,16 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
       .then(({ started }) => setAction(sessionId, started ? { state: "done", gate } : { state: "idle" }))
       .catch((err: unknown) => {
         const left = approved;
-        if (left) {
+        const unknown = left !== null && isStartOutcomeUnknown(String(err));
+        if (unknown) {
+          // Approved, and the Start's outcome is unknown: the run may have started. Core's summary is
+          // read again; neither the approval nor the Start is sent again. The session's own row follows
+          // Core's state, which a started run updates.
+          setReads((current) => new Map(current).set(sessionId, left));
+          void bridge.workflowSummary(sessionId)
+            .then((summary) => setReads((current) => new Map(current).set(sessionId, summary)))
+            .catch(() => undefined);
+        } else if (left) {
           // Approved but not started: Core keeps the approval, so there is nothing left to approve here.
           setReads((current) => new Map(current).set(sessionId, left));
         } else {
@@ -106,7 +119,7 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
         }
         // The gate this attempt was about stays with the failure, so a later read can tell whether the
         // row is still about it (keep the message) or has moved on to another one (drop it).
-        setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message: String(err) } });
+        setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message: String(err), unknown } });
       })
       .finally(() => inFlight.current.delete(sessionId));
   }, [reads]);

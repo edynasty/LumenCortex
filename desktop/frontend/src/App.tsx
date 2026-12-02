@@ -61,6 +61,7 @@ export default function App() {
   } = useWorkspaceController({ setError });
   // The switch resets the project's per-window state; a running thread asks first (useProjectSwitch).
   const projectSwitch = useProjectSwitch({
+    workspace: state.workspace,
     activeRuns: state.activeRuns.length,
     countActiveRuns: () => bridge.state().then((current) => current.activeRuns.length),
     pick: pickWorkspaceState,
@@ -254,6 +255,7 @@ export default function App() {
       themePreference={themePreference}
       workspace={state.workspace}
       sessions={state.sessions}
+      sessionsMore={state.sessionsMore}
       activeRunIds={activeRunIds}
       groups={sessionGroups}
       recentProjects={recentProjects}

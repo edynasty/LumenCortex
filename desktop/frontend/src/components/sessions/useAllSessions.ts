@@ -16,6 +16,12 @@ type Input = {
   workspace: string;
   /** The app's live window (Core's most recent sessions, refreshed by run events). */
   live: readonly Session[];
+  /**
+   * Core has more sessions than the live window holds (WorkspaceState.sessionsMore). The Host may end
+   * a page short of its row count (its encoding budget), so the row count alone does not say the window
+   * is complete (HB-D13).
+   */
+  liveMore?: boolean;
 };
 
 export type AllSessions = {
@@ -38,7 +44,7 @@ export type AllSessions = {
  * the tab comes to the front, merged with the live window so a status change shows without polling.
  * A read for a project that is no longer open is dropped.
  */
-export function useAllSessions({ enabled, workspace, live }: Input): AllSessions {
+export function useAllSessions({ enabled, workspace, live, liveMore = false }: Input): AllSessions {
   const [fetched, setFetched] = useState<{ workspace: string; sessions: Session[]; capped: boolean } | null>(null);
   // The project whose latest read failed; a read in progress clears it.
   const [failed, setFailed] = useState("");
@@ -64,7 +70,9 @@ export function useAllSessions({ enabled, workspace, live }: Input): AllSessions
           token = page.nextPageToken ?? "";
           more = token !== "";
         }
-        setFetched({ workspace, sessions: sessions.slice(0, SESSIONS_MAX), capped: more });
+        // Capped when a row was dropped or Core has more: a last page that crosses the bound is cut
+        // without a next token (HB-D15).
+        setFetched({ workspace, sessions: sessions.slice(0, SESSIONS_MAX), capped: more || sessions.length > SESSIONS_MAX });
       } catch {
         if (!cancelled) setFailed(workspace);
       }
@@ -81,8 +89,8 @@ export function useAllSessions({ enabled, workspace, live }: Input): AllSessions
   const ownFetched = fetched?.workspace === workspace ? fetched : null;
   // Run events replace the live window many times a second while a thread streams; a hidden tab skips the merge.
   const sessions = useMemo(
-    () => (enabled ? mergeSessions(ownFetched?.sessions ?? [], live, seenLive.current.ids) : []),
-    [enabled, ownFetched, live],
+    () => (enabled ? mergeSessions(ownFetched?.sessions ?? [], live, seenLive.current.ids, liveMore) : []),
+    [enabled, ownFetched, live, liveMore],
   );
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);

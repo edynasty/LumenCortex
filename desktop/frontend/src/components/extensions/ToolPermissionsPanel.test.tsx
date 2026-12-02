@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import { draftBarLabels } from "../settings/DraftBar";
 import { draftStore } from "../settings/draft-store";
-import { ToolPermissionsPanel } from "./ToolPermissionsPanel";
+import { rebasePermissions, ToolPermissionsPanel } from "./ToolPermissionsPanel";
 
 const mocks = vi.hoisted(() => ({
   toolPermissions: vi.fn(),
@@ -103,10 +103,52 @@ describe("ToolPermissionsPanel", () => {
     await waitFor(() => expect(mocks.toolPermissions).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("switch", { name: /^bash$/i })).toHaveAttribute("aria-checked", "false");
 
+    // HB-D05: the save after the refusal replays bash over r4 and keeps the other edit's lsp_rename.
+    await waitFor(() => expect(screen.getByRole("switch", { name: /^lsp_rename$/i })).toHaveAttribute("aria-checked", "false"));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(mocks.saveToolPermissions).toHaveBeenLastCalledWith({ disabled: ["bash"], revision: 4 })
+      expect(mocks.saveToolPermissions).toHaveBeenLastCalledWith({ disabled: ["bash", "lsp_rename"], revision: 4 })
     );
+  });
+
+  // HB-D05 frozen counterexample: bash disabled over r3, the pane left; another edit disables lsp_rename at
+  // r4; back on the pane, the draft is replayed over r4 and the save carries both under r4.
+  it("replays a kept draft over a newer policy on return and never undoes another edit", async () => {
+    const user = userEvent.setup();
+    mocks.toolPermissions
+      .mockResolvedValueOnce({ disabled: [], revision: 3 })
+      .mockResolvedValueOnce({ disabled: ["lsp_rename"], revision: 4 });
+    const first = render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    await user.click(await screen.findByRole("switch", { name: /^bash$/i }));
+    first.unmount();
+
+    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("switch", { name: /^lsp_rename$/i })).toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByRole("switch", { name: /^bash$/i })).toHaveAttribute("aria-checked", "false");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.saveToolPermissions).toHaveBeenLastCalledWith({ disabled: ["bash", "lsp_rename"], revision: 4 })
+    );
+  });
+
+  it("saves nothing before Core's policy was read", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<{ disabled: string[]; revision: number }>();
+    mocks.toolPermissions.mockReturnValueOnce(pending.promise);
+    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    await user.click(await screen.findByRole("switch", { name: /^bash$/i }));
+    expect(screen.getByRole("switch", { name: /^bash$/i })).toHaveAttribute("aria-checked", "true");
+    expect(mocks.saveToolPermissions).not.toHaveBeenCalled();
+    pending.resolve({ disabled: ["edit"], revision: 9 });
+    await waitFor(() => expect(screen.getByRole("switch", { name: /^edit$/i })).toHaveAttribute("aria-checked", "false"));
+  });
+
+  it("rebases only the person's own changes", () => {
+    const draft = { disabled: ["bash", "read"], revision: 3, base: ["read", "write"] };
+    // Since r3: write was re-enabled elsewhere, grep disabled elsewhere. Mine: bash off, write on.
+    expect(rebasePermissions(draft, { disabled: ["grep", "read"], revision: 5 })).toEqual({
+      disabled: ["bash", "grep", "read"], revision: 5, base: ["grep", "read"],
+    });
   });
 
   it("says why saving is refused while the retired Desktop file changed", async () => {

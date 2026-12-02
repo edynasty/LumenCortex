@@ -119,6 +119,8 @@ export function TimelineView({ rootSessionId, labels, onOpenSession }: Props) {
         onStart={(id) => void hub.startTask(id)}
         onCancelWorker={(id) => void hub.cancelWorker(id)}
         onSelectAgent={chooseAgent}
+        stopNotice={hub.stopNotice}
+        error={hub.error}
       />
     );
   } else if (selection.kind === "plan" && tasks.length === 0) {
@@ -190,6 +192,7 @@ export function TimelineView({ rootSessionId, labels, onOpenSession }: Props) {
         )}
         <div className="tl-events">
           {hub.gap && <p className="tl-banner">{fill(labels.hubStreamGap, { lost: hub.gap.lost })}{hub.resumed ? ` ${labels.hubStreamResumed}` : ""}</p>}
+          {hub.eventsLost && <p className="tl-banner" role="status">{labels.hubEventsLost}</p>}
           {events.error && (
             <div className="tl-banner is-bad" role="alert">
               <span>{fill(labels.tlReadFailed, { error: events.error })}</span>

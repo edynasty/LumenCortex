@@ -67,6 +67,17 @@ describe("Core error presentation", () => {
     expect(presentError(copy.en, "Error: something new")).toBe("Error: something new");
   });
 
+  it("words the bridge's archive and too-large refusals, and a Host RUN_HELD on another patch as run-held", () => {
+    for (const locale of ["zh-CN", "en"] as const) {
+      const labels = copy[locale];
+      expect(presentError(labels, "Error: cannot archive an active agent run (RUN_HELD: the session already has an active run)")).toBe(labels.errArchiveActive);
+      expect(presentError(labels, "Error: run is active in another process or engine (RUN_HELD: the session already has an active run)")).toBe(labels.runningElsewhereError);
+      const tooLarge = presentError(labels, "Error: the message is larger than Core accepts");
+      expect(tooLarge).toBe(labels.errGoalTooLarge.replace("{limit}", "1024 KB"));
+      expect(tooLarge).not.toContain("{limit}");
+    }
+  });
+
   it("offers recovery that matches the problem", () => {
     expect(errorRecoveryKind(cases[0][0])).toBe("workspace");
     expect(errorRecoveryKind(cases[1][0])).toBeNull();

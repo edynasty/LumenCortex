@@ -10,6 +10,7 @@ import type {
   HubView,
   WorkerMessage,
 } from "../../lib/hub-types";
+import { stopOutcomeNotice } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { HostEvent } from "../../types";
 import { isOutputEvent } from "./timeline-model";
@@ -21,8 +22,23 @@ const MAX_MESSAGES = 200;
 const REFRESH_DELAY_MS = 150;
 /** While the stream is live the view is still read every this many 3s ticks (30s). */
 const LIVE_RECONCILE_TICKS = 10;
+/**
+ * After a failed read the poll waits before reading again, doubling up to the cap, instead of stopping
+ * for good (HBS08-NEON-F06): a transient failure while the stream is down recovers on its own.
+ */
+const READ_RETRY_MS = 3000;
+const READ_RETRY_MAX_MS = 30000;
 
-export type SteerRow = { commandId: string; sessionId: string; text: string; status: "queued" | "applied" };
+/** When a poll that failed `failures` times in a row reads again. */
+export function readRetryAt(now: number, failures: number): number {
+  return now + Math.min(READ_RETRY_MS * 2 ** Math.max(0, failures - 1), READ_RETRY_MAX_MS);
+}
+
+/**
+ * A steer this window sent. `unknown`: stream events that could carry its applied state were lost and
+ * not replayed (HB-D02), so the page does not claim it is still queued.
+ */
+export type SteerRow = { commandId: string; sessionId: string; text: string; status: "queued" | "applied" | "unknown" };
 
 // The event families whose live hints change what the view shows: a run's lifecycle and tools, the agent
 // tree, its tasks, leases, jobs, debug sessions and kernels, and the commands and messages that act on
@@ -42,6 +58,7 @@ function refusalText(outcome: HubCommandOutcome, labels: AppCopy): string {
     case "run_inactive": return labels.hubCommandInactive;
     case "run_held": return labels.hubCommandHeld;
     case "worktree_owned": return labels.hubCommandWorktreeOwned;
+    case "retry_in_thread": return labels.hubRetryInThreadHint;
     case "invalid": return labels.hubCommandInvalid;
     case "duplicate": return labels.hubCommandDuplicate;
     default: return outcome.error || labels.hubCommandRejected;
@@ -58,6 +75,9 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   const [view, setView] = useState<HubView>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Core's answer to the last worker Stop, when it says something (HB-D06, HBS08-NEON-F03): a request is
+  // not a stop, and a run elsewhere, a changed run, an unknown state or a truncated list each say so.
+  const [stopNotice, setStopNotice] = useState<{ tone: "info" | "danger"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [gap, setGap] = useState<HubEventGap>();
@@ -65,6 +85,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   const [output, setOutput] = useState<HostEvent[]>([]);
   const [steers, setSteers] = useState<SteerRow[]>([]);
   const [messages, setMessages] = useState<WorkerMessage[]>([]);
+  // Stream-only events (steer states, output) were lost and not replayed: the panel says so (HB-D02).
+  const [eventsLost, setEventsLost] = useState(false);
 
   const mounted = useRef(true);
   // The steer of a command id, so an applied event (which carries no body) can name what it applied.
@@ -96,10 +118,18 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       if (event.type === "agent.steer.queued" || event.type === "agent.steer.applied") {
         const commandId = typeof event.data?.commandId === "string" ? event.data.commandId : "";
         const status: SteerRow["status"] = event.type === "agent.steer.applied" ? "applied" : "queued";
-        if (commandId) {
+        if (!commandId && status === "applied") {
+          // Core 9ccc2007 keeps no commandId on a durable steer event (its journal projection drops the
+          // field, HB-D03): a steer of this session was applied and the page cannot tell which. Its queued
+          // rows stop claiming to wait; the correlation is a Core requirement (DT04-CR-16), never a guess
+          // from order or timing.
+          const session = event.sessionId ?? "";
+          setSteers(rows => rows.map(row => row.status === "queued" && row.sessionId === session ? { ...row, status: "unknown" } : row));
+        } else if (commandId) {
           const sent = steerTexts.current.get(commandId);
           setSteers(rows => {
             const known = rows.find(row => row.commandId === commandId);
+            // Idempotent: a replayed event (a resync after a hole) changes nothing it already changed.
             if (known) return rows.map(row => row.commandId === commandId && status === "applied" ? { ...row, status } : row);
             return [...rows, { commandId, sessionId: sent?.sessionId ?? event.sessionId ?? "", text: sent?.text ?? "", status }].slice(-MAX_STEERS);
           });
@@ -108,7 +138,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
         continue;
       }
       if (isOutputEvent(event.type)) {
-        setOutput(rows => [...rows, event].slice(-MAX_OUTPUT));
+        setOutput(rows => rows.some(row => row.id === event.id) ? rows : [...rows, event].slice(-MAX_OUTPUT));
         continue;
       }
       // The backend passes on a durable event only because this panel re-reads Core's view for it
@@ -124,6 +154,10 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   const stream = useHubStream(rootSessionId, labels.hubStreamOff, {
     onNotice: applyNotice,
     onMissed: scheduleRefresh,
+    onLost: () => {
+      setEventsLost(true);
+      setSteers(rows => rows.map(row => row.status === "queued" ? { ...row, status: "unknown" } : row));
+    },
     onEnd: scheduleRefresh,
     onError: cause => setError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
   });
@@ -132,21 +166,25 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   useEffect(() => {
     let disposed = false;
     let reading = false;
-    let failed = false;
+    let failures = 0;
+    let retryAt = 0;
     const read = async () => {
-      if (reading || failed) return;
+      if (reading || Date.now() < retryAt) return;
       reading = true;
       // What this read covers is fixed before it begins: only notices taken earlier are in Core's view.
       const token = beginRead();
       try {
         const next = await bridge.hubView(rootSessionId);
         if (!disposed) {
+          failures = 0;
+          retryAt = 0;
           setView(next);
           setError("");
           viewRead(token);
         }
       } catch (cause) {
-        failed = true;
+        failures += 1;
+        retryAt = readRetryAt(Date.now(), failures);
         if (!disposed) setError(`${labels.runtimeUnavailable}: ${String(cause)}`);
       } finally {
         reading = false;
@@ -164,11 +202,12 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   useEffect(() => {
     let disposed = false;
     let reading = false;
-    let failed = false;
+    let failures = 0;
+    let retryAt = 0;
     let cursor = 0;
     setMessages([]);
     const read = async () => {
-      if (reading || failed) return;
+      if (reading || Date.now() < retryAt) return;
       reading = true;
       try {
         let recent: WorkerMessage[] = [];
@@ -180,9 +219,12 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
           if (page.cursor <= cursor) throw new Error(labels.runtimeUnavailable);
           cursor = page.cursor;
         }
+        failures = 0;
+        retryAt = 0;
         if (!disposed) setMessages(recent);
       } catch (cause) {
-        failed = true;
+        failures += 1;
+        retryAt = readRetryAt(Date.now(), failures);
         if (!disposed) setError(`${labels.runtimeUnavailable}: ${String(cause)}`);
       } finally {
         reading = false;
@@ -255,7 +297,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     setBusy(true);
     try {
       await operation();
-      if (mounted.current) { setError(""); setNotice(""); scheduleRefresh(); }
+      if (mounted.current) { setError(""); setNotice(""); setStopNotice(null); scheduleRefresh(); }
       return true;
     } catch (cause) {
       if (mounted.current) setError(String(cause));
@@ -266,7 +308,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   }, [busy, scheduleRefresh]);
 
   return {
-    view, error, notice, busy, gap, resumed, output, steers, messages,
+    view, error, notice, stopNotice, busy, gap, resumed, output, steers, messages, eventsLost,
     streamLive, streamEnd: stream.end,
     refresh: () => setRevision(value => value + 1),
     command,
@@ -274,7 +316,12 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     handoff,
     configure: (rows: HubTaskSpec[]) => act(() => bridge.configureHub(rootSessionId, rows)),
     startTask: (taskId: string) => act(() => bridge.startProposedTask(rootSessionId, taskId)),
-    cancelWorker: (sessionId: string) => act(() => bridge.cancelSubtree(sessionId)),
+    cancelWorker: async (sessionId: string) => {
+      let answer: ReturnType<typeof stopOutcomeNotice> = null;
+      const done = await act(async () => { answer = stopOutcomeNotice(labels, await bridge.cancelSubtree(sessionId)); });
+      if (done && mounted.current) setStopNotice(answer);
+      return done;
+    },
     sendMessage: (recipient: string, messageId: string, body: string) => act(() => bridge.sendWorkerMessage(rootSessionId, recipient, messageId, body)),
   };
 }

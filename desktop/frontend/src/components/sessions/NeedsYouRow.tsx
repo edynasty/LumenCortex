@@ -22,7 +22,9 @@ export function NeedsYouRow({ row, gates, labels, onOpen }: Props) {
   const gate = gates?.row(row.id);
   if (!gate) return <SessionBriefRow row={row} onOpen={onOpen} />;
 
-  const failure = gate.failure && (gate.failure.approved ? labels.gateStartFailed : labels.gateApproveFailed)(gate.failure.message);
+  const failure = gate.failure && (gate.failure.unknown
+    ? labels.gateStartUnknown
+    : (gate.failure.approved ? labels.gateStartFailed : labels.gateApproveFailed)(gate.failure.message));
   const detail = gate.gate ? [row.parent, gate.gate.title, gate.more ? labels.gateMore(gate.more) : ""].filter(Boolean).join(" · ") : undefined;
   // With another human gate after this one, approving does not continue the run yet.
   const verb = gate.more ? labels.gateApprove : labels.gateApproveContinue;

@@ -15,10 +15,13 @@ type TaskProps = {
   onStart: (taskId: string) => void;
   onCancelWorker: (sessionId: string) => void;
   onSelectAgent: (sessionId: string) => void;
+  /** Core's answer to the last worker Stop, and the last action's error, shown where the action is. */
+  stopNotice?: { tone: "info" | "danger"; text: string } | null;
+  error?: string;
 };
 
 /** One task of the Hub's DAG (module-2-agents DESIGN §14.7): its goal, state, dependencies, worker and lease. */
-export function TaskDetail({ task, agents, busy, labels, onStart, onCancelWorker, onSelectAgent }: TaskProps) {
+export function TaskDetail({ task, agents, busy, labels, onStart, onCancelWorker, onSelectAgent, stopNotice, error }: TaskProps) {
   const state = taskState(task.state, labels);
   const worker = agents.find((row) => row.sessionId === task.workerId);
   return (
@@ -41,6 +44,10 @@ export function TaskDetail({ task, agents, busy, labels, onStart, onCancelWorker
         {task.verification && <div><dt>{labels.tlTaskVerification}</dt><dd>{task.verification}</dd></div>}
       </dl>
       {task.error && <p className="tl-error" role="alert">{task.error}</p>}
+      {stopNotice && (
+        <p className={stopNotice.tone === "danger" ? "tl-error" : "tl-notice"} role={stopNotice.tone === "danger" ? "alert" : "status"}>{stopNotice.text}</p>
+      )}
+      {error && <p className="tl-error" role="alert">{error}</p>}
       <div className="tl-actions">
         <Button
           size="sm"

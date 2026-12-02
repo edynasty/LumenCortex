@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 
 function setup(sessionId = "s1") {
-  const handlers = { onNotice: vi.fn(), onMissed: vi.fn(), onEnd: vi.fn(), onError: vi.fn() };
+  const handlers = { onNotice: vi.fn(), onMissed: vi.fn(), onLost: vi.fn(), onEnd: vi.fn(), onError: vi.fn() };
   const hook = renderHook(({ id }) => useHubStream(id, "off", handlers), { initialProps: { id: sessionId } });
   return { handlers, hook };
 }
@@ -87,7 +87,10 @@ describe("useHubStream: applied cursor", () => {
     expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c1");
   });
 
-  it("does not take the cursor of a notice the page failed to apply, and asks for a read", async () => {
+  // HB-D02: Core's view does not hold what only the stream carries (a steer's applied state, output), so
+  // a later notice or view read never covers a notice the page did not apply: the stream is replaced by
+  // one replaying history after the applied cursor, and nothing later of the broken stream is taken.
+  it("replays history after the applied cursor when a notice could not be applied", async () => {
     const { hook, handlers } = setup();
     const stream = await open(hook);
     act(() => deliver({ stream, seq: 1, opened: true, cursor: "c1" }));
@@ -95,23 +98,63 @@ describe("useHubStream: applied cursor", () => {
     handlers.onNotice.mockImplementationOnce(() => { throw new Error("state update failed"); });
     act(() => deliver({ stream, seq: 2, cursor: "c4", events: [event(4)] }));
     expect(handlers.onMissed).toHaveBeenCalledTimes(1);
-    expect(hook.result.current.beginRead().cursor).toBe("c1");
-    // The next notice applies; a read after it covers both, because the view is Core's whole state.
+    expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c1");
+    // A later notice of the broken stream is neither applied nor taken, and a read promotes nothing past c1.
     act(() => deliver({ stream, seq: 3, cursor: "c6", events: [event(6)] }));
+    expect(handlers.onNotice).toHaveBeenCalledTimes(2);
     read(hook);
-    closeStream(stream, 4);
+    expect(hook.result.current.beginRead().cursor).toBe("c1");
+    // The replay stream re-delivers both events; once applied and read, c6 is the applied cursor.
+    const replay = ++nextStream;
+    await act(async () => { starts[starts.length - 1].resolve(replay); });
+    act(() => deliver({ stream: replay, seq: 1, opened: true, cursor: "c6", events: [event(4), event(6)] }));
+    expect(handlers.onNotice).toHaveBeenLastCalledWith(expect.objectContaining({ stream: replay, events: [event(4), event(6)] }));
+    read(hook);
+    closeStream(replay, 2);
     act(() => hook.result.current.viewRead());
     expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c6");
+    expect(handlers.onLost).not.toHaveBeenCalled();
   });
 
-  it("asks for a read when a notice number is missing", async () => {
+  it("replays history when a notice number is missing, without applying the notice after the hole", async () => {
     const { hook, handlers } = setup();
     const stream = await open(hook);
     act(() => deliver({ stream, seq: 1, opened: true, cursor: "c1" }));
     expect(handlers.onMissed).not.toHaveBeenCalled();
     act(() => deliver({ stream, seq: 3, cursor: "c9", events: [event(9)] }));
     expect(handlers.onMissed).toHaveBeenCalledTimes(1);
-    expect(handlers.onNotice).toHaveBeenCalledTimes(2);
+    expect(handlers.onNotice).toHaveBeenCalledTimes(1);
+    // No read promoted c1 yet: the replay starts after the last notice taken without a hole.
+    expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c1");
+  });
+
+  it("reports the events lost, and carries on, past the resync bound", async () => {
+    const { hook, handlers } = setup();
+    let stream = await open(hook);
+    act(() => deliver({ stream, seq: 1, opened: true, cursor: "c1" }));
+    read(hook);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      act(() => deliver({ stream, seq: 3, cursor: "c9", events: [event(9)] }));
+      stream = ++nextStream;
+      await act(async () => { starts[starts.length - 1].resolve(stream); });
+      act(() => deliver({ stream, seq: 1, opened: true, cursor: "c1" }));
+    }
+    expect(mocks.startHubEvents).toHaveBeenCalledTimes(4);
+    expect(handlers.onLost).not.toHaveBeenCalled();
+    act(() => deliver({ stream, seq: 3, cursor: "c9", events: [event(9)] }));
+    expect(handlers.onLost).toHaveBeenCalledTimes(1);
+    expect(mocks.startHubEvents).toHaveBeenCalledTimes(4);
+    // The notice after the hole is applied and taken: the panel says the events are lost, not caught up.
+    expect(handlers.onNotice).toHaveBeenLastCalledWith(expect.objectContaining({ seq: 3, cursor: "c9" }));
+    expect(hook.result.current.beginRead().cursor).toBe("c9");
+  });
+
+  it("reports the events lost when a hole comes before any cursor was taken", async () => {
+    const { hook, handlers } = setup();
+    const stream = await open(hook);
+    act(() => deliver({ stream, seq: 2, cursor: "c5", events: [event(5)] }));
+    expect(handlers.onLost).toHaveBeenCalledTimes(1);
+    expect(mocks.startHubEvents).toHaveBeenCalledTimes(1);
   });
 
   it("takes a repaired gap like any notice: applied only after the read", async () => {
@@ -129,7 +172,7 @@ describe("useHubStream: applied cursor", () => {
   });
 
   it("starts at the end after a reset, even when a read begun before it finishes later", async () => {
-    const { hook } = setup();
+    const { hook, handlers } = setup();
     const stream = await open(hook);
     act(() => deliver({ stream, seq: 1, opened: true, cursor: "c1" }));
     act(() => deliver({ stream, seq: 2, cursor: "c3", events: [event(3)] }));
@@ -137,6 +180,8 @@ describe("useHubStream: applied cursor", () => {
     closeStream(stream, 3, { end: "resync", reset: true });
     act(() => hook.result.current.viewRead(before));
     expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "");
+    // Nothing between the reset and the new stream's end is replayed.
+    expect(handlers.onLost).toHaveBeenCalledTimes(1);
   });
 });
 

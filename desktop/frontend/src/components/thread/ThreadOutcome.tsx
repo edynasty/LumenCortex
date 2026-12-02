@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isChildSession } from "../../lib/session-ui";
 import { copyText } from "../../lib/clipboard";
 import type { CheckTally } from "../../lib/thread-signals";
 import type { Message, Session } from "../../types";
@@ -10,6 +11,8 @@ import { threadOutcome } from "./thread-outcome";
 type Labels = {
   failureTitle: string;
   retry: string;
+  /** Why a child offers no Retry here (HB-D08). */
+  childRestartHint: string;
   finalAnswer: string;
   copy: string;
   copied: string;
@@ -52,6 +55,15 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   const [finalCopied, setFinalCopied] = useState(false);
   const failed = !running && session.status === "failed";
   const interrupted = !running && session.status === "interrupted";
+  // A child's run needs its parent's launch authority: Core refuses a plain Retry, so none is offered.
+  const child = isChildSession(session);
+  const retryAction = (variant: "primary" | "secondary") => child
+    ? <p className="thread-outcome-hint">{labels.childRestartHint}</p>
+    : (
+      <Button variant={variant} icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
+        {labels.retry}
+      </Button>
+    );
   const outcome = threadOutcome(session, messages, running, historical);
 
   const copyFinal = async (text: string) => {
@@ -97,20 +109,12 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
             <span className="block-kicker">{labels.failureTitle}</span>
             <h3>{failureHeadline}</h3>
           </header>
-          <footer className="block-actions">
-            <Button variant="primary" icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
-              {labels.retry}
-            </Button>
-          </footer>
+          <footer className="block-actions">{retryAction("primary")}</footer>
         </section>
       )}
 
       {interrupted && (
-        <div className="ledger-action">
-          <Button variant="secondary" icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
-            {labels.retry}
-          </Button>
-        </div>
+        <div className="ledger-action">{retryAction("secondary")}</div>
       )}
 
       {outcome.kind === "tail" && (

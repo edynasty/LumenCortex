@@ -144,15 +144,18 @@ export function useWorkspaceController({ setError }: Options) {
     });
   }, []);
 
-  const pickWorkspace = useCallback(async (): Promise<boolean> => {
+  // Both answer with the project open afterwards (Core's canonical path, "" when none), or null when the
+  // open failed and nothing was switched (HB-D10). A cancelled picker answers with the project still open.
+  const pickWorkspace = useCallback(async (): Promise<string | null> => {
     setError("");
     setOpening(true);
     try {
-      setState(await bridge.pickWorkspace());
-      return true;
+      const opened = await bridge.pickWorkspace();
+      setState(opened);
+      return opened.workspace;
     } catch (err) {
       setError(String(err));
-      return false;
+      return null;
     } finally {
       setOpening(false);
     }
@@ -160,15 +163,16 @@ export function useWorkspaceController({ setError }: Options) {
 
   // Opening a project can migrate its database and wait for another process to release it, so
   // the UI shows it as busy until Core answers.
-  const openWorkspace = useCallback(async (path: string): Promise<boolean> => {
+  const openWorkspace = useCallback(async (path: string): Promise<string | null> => {
     setError("");
     setOpening(true);
     try {
-      setState(await bridge.openWorkspace(path));
-      return true;
+      const opened = await bridge.openWorkspace(path);
+      setState(opened);
+      return opened.workspace;
     } catch (err) {
       setError(String(err));
-      return false;
+      return null;
     } finally {
       setOpening(false);
     }

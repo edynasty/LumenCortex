@@ -102,7 +102,12 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
           <Button size="sm" disabled={hub.busy || !agent.live} title={agent.live ? undefined : labels.hubCommandInactive} icon={<Icon name="paused" size={13} />} onClick={() => void hub.command(id, "pause")}>{labels.hubPause}</Button>
         )}
         <Button size="sm" disabled={hub.busy || !agent.live} title={agent.live ? undefined : labels.hubCommandInactive} icon={<Icon name="stop" size={13} />} onClick={() => void hub.command(id, "cancel")}>{labels.hubCancel}</Button>
-        <Button size="sm" disabled={hub.busy || agent.live} title={agent.live ? labels.tlStillRunning : undefined} icon={<Icon name="retry" size={13} />} onClick={() => void hub.command(id, "retry")}>{labels.hubRetry}</Button>
+        {!agent.parentSessionId ? (
+          // HB-D14: a top-level agent's Hub retry would drop its Host Start's limits; its thread's Retry keeps them.
+          <Button size="sm" disabled={agent.live} title={agent.live ? labels.tlStillRunning : labels.hubRetryInThreadHint} icon={<Icon name="retry" size={13} />} onClick={() => onOpenSession(id)}>{labels.hubRetryInThread}</Button>
+        ) : (
+          <Button size="sm" disabled={hub.busy || agent.live} title={agent.live ? labels.tlStillRunning : undefined} icon={<Icon name="retry" size={13} />} onClick={() => void hub.command(id, "retry")}>{labels.hubRetry}</Button>
+        )}
       </div>
       <PauseNextToggle sessionId={id} labels={labels} />
       <PausePoints agent={agent} run={run} labels={labels} onSent={hub.refresh} />
@@ -131,7 +136,7 @@ export function AgentDetail({ agent, hub, root, labels, children, onOpenSession 
           <ol className="tl-steers">
             {steers.map((row) => (
               <li key={row.commandId}>
-                <span className={`tl-pill${row.status === "applied" ? " is-ok" : ""}`}>{row.status === "applied" ? labels.hubSteerApplied : labels.hubSteerQueued}</span>
+                <span className={`tl-pill${row.status === "applied" ? " is-ok" : ""}`}>{row.status === "applied" ? labels.hubSteerApplied : row.status === "unknown" ? labels.hubSteerUnknown : labels.hubSteerQueued}</span>
                 <span>{row.text}</span>
               </li>
             ))}

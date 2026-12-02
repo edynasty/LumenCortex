@@ -1,5 +1,7 @@
 import type { AppCopy } from "./i18n/app-copy";
 import { coreErrorKey, type CoreErrorKey } from "./core-errors";
+import limits from "./core-limits.json";
+import desktopMarkers from "./desktop-errors.json";
 import { isStartOutcomeUnknown, startRefusalReason } from "./start-refusal";
 
 type ErrorLabels = Pick<
@@ -32,6 +34,8 @@ type ErrorLabels = Pick<
   | "errStartInvalidConfig"
   | "errStartCredentialMissing"
   | "errStartOutcomeUnknown"
+  | "errArchiveActive"
+  | "errGoalTooLarge"
 >;
 
 const labelKey: Record<CoreErrorKey, keyof ErrorLabels> = {
@@ -74,12 +78,34 @@ export const startRefusalLabelKey: Record<string, keyof ErrorLabels> = {
   retired_configuration: "errSubagentModelRetired",
 };
 
+// The Desktop backend's own refusals (desktop-errors.json; a Go test keeps it equal to the bridge's
+// sentinels). They are matched after Core's, whose texts they wrap.
+type DesktopErrorKey = keyof typeof desktopMarkers;
+const desktopLabelKey: Record<DesktopErrorKey, keyof ErrorLabels> = {
+  archiveActive: "errArchiveActive",
+  goalTooLarge: "errGoalTooLarge",
+};
+
+function desktopErrorKey(error: string): DesktopErrorKey | null {
+  for (const key of Object.keys(desktopMarkers) as DesktopErrorKey[]) {
+    if (error.includes(desktopMarkers[key])) return key;
+  }
+  return null;
+}
+
+/** The Host's request bound, which a new thread's text must fit (HB-D11), as the copy shows it. */
+function requestLimitText(): string {
+  return `${Math.floor(limits.maxRequestBytes / 1024)} KB`;
+}
+
 // A Core error the UI knows is shown as actionable localized copy. Any other error keeps its text.
 // An invalid configuration keeps Core's detail, because it names the entry to fix.
 export function presentError(labels: ErrorLabels, error: string): string {
   const reason = startRefusalReason(error);
   if (reason) return labels[startRefusalLabelKey[reason]];
   if (isStartOutcomeUnknown(error)) return labels.errStartOutcomeUnknown;
+  const desktop = desktopErrorKey(error);
+  if (desktop) return labels[desktopLabelKey[desktop]].replace("{limit}", requestLimitText());
   const key = coreErrorKey(error);
   if (!key) return error;
   const text = labels[labelKey[key]];

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { shownThreadView, type ThreadView, type WorkspaceRoute } from "../../app/workspace-route";
 import { useExecutionEnabled } from "../../lib/execution-capability";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { sessionUI } from "../../lib/session-ui";
+import { sessionUI, isChildSession } from "../../lib/session-ui";
 import type { Session, SessionRuntimeView } from "../../types";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Button } from "../primitives/Button";
@@ -83,7 +83,8 @@ function WorktreePill({ runtime, running, busy, labels, onOpenScm, onCleanup }: 
 export function PageBar({ route, size, current, parent, runtime, running, busy, labels, onSetRoute, onCleanupWorktree, onCancelAgent, onStartAgent }: Props) {
   const { compact, narrow } = size;
   const executionEnabled = useExecutionEnabled();
-  const startable = !running && (current.status === "created" || current.status === "interrupted");
+  // A child is not started here: Core refuses a plain Start of it (HB-D08); its parent's task starts it.
+  const startable = !running && !isChildSession(current) && (current.status === "created" || current.status === "interrupted");
   const startLabel = current.status === "interrupted" ? labels.resume : labels.start;
   return (
     <div className="page-bar">

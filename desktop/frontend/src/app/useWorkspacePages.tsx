@@ -15,6 +15,8 @@ export type WorkspacePagesInput = {
   route: WorkspaceRoute;
   workspace: string;
   sessions: Session[];
+  /** Core has more sessions than the live window holds (WorkspaceState.sessionsMore). */
+  sessionsMore?: boolean;
   activeRunIds: ReadonlySet<string>;
   catalog: AgentCatalogController;
   labels: AppCopy;
@@ -61,6 +63,7 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     route,
     workspace,
     sessions,
+    sessionsMore: input.sessionsMore,
     activeRunIds: input.activeRunIds,
     agents: input.catalog.agents,
     labels,

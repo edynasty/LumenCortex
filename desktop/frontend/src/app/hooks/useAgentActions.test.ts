@@ -317,6 +317,24 @@ describe("useAgentActions", () => {
     expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
   });
 
+  // HB-D07: after the approval stood, the Start's outcome is unknown; the conversation reconciles with
+  // Core's state like any Start and sends neither again.
+  it("after an approved gate whose Start outcome is unknown, reads the state again and sends nothing again", async () => {
+    mocks.approveWorkflowGate.mockResolvedValue({ pendingGates: [] });
+    mocks.startAgent.mockRejectedValue("Error: start outcome unknown: the run may have started; Core's state is read again");
+    const { result, spies } = renderActions();
+
+    await act(async () => {
+      await result.current.approveGate("gate-1");
+    });
+
+    expect(spies.setError).toHaveBeenLastCalledWith(expect.stringContaining("start outcome unknown"));
+    expect(mocks.state).toHaveBeenCalled();
+    expect(spies.setWorkspaceState).toHaveBeenCalled();
+    expect(mocks.approveWorkflowGate).toHaveBeenCalledTimes(1);
+    expect(mocks.startAgent).toHaveBeenCalledTimes(1);
+  });
+
   it("sends review feedback to the thread and shows its conversation", async () => {
     mocks.continueAgent.mockResolvedValue(undefined);
     const { result, spies } = renderActions();

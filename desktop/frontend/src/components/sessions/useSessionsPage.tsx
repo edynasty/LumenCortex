@@ -32,6 +32,8 @@ type Input = SessionMenuActions & {
   workspace: string;
   /** The app's live window of sessions. */
   sessions: Session[];
+  /** Core has more sessions than the live window holds. */
+  sessionsMore?: boolean;
   activeRunIds: ReadonlySet<string>;
   agents: readonly AgentEntry[];
   labels: AppCopy;
@@ -70,7 +72,7 @@ export function useSessionsPage(input: Input): SessionsPage {
   }, [workspace]);
   const deferredQuery = useDeferredValue(query);
 
-  const all = useAllSessions({ enabled, workspace, live: input.sessions });
+  const all = useAllSessions({ enabled, workspace, live: input.sessions, liveMore: input.sessionsMore === true });
   const now = useNow(30_000);
   const entries = useMemo(() => sessionEntries(all.sessions, input.activeRunIds), [all.sessions, input.activeRunIds]);
   const counts = useMemo(() => folderCounts(entries), [entries]);

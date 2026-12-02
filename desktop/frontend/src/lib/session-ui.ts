@@ -12,6 +12,15 @@ export type SessionUI = {
   childMode?: string;
 };
 
+/**
+ * A child session (a subagent or execution child): Core's parent identity or row kind says so. Its run
+ * is launched only with its parent's original authority and limits, so a plain Start, Resume or Retry of
+ * it is refused (HB-RC3-05); it is started again from its parent's task (HB-D08).
+ */
+export function isChildSession(session: Pick<Session, "parentSessionId" | "kind">): boolean {
+  return Boolean(session.parentSessionId) || session.kind === "child";
+}
+
 /** The presentation of a session as its Host row records it (title, pin, archive, delegation, parent). */
 export function sessionUI(session: Session): SessionUI {
   const parentSessionId = session.parentSessionId || undefined;

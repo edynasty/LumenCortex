@@ -54,19 +54,24 @@ export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const sessionId = target?.sessionId;
+  // The dialog instance an answer belongs to (HB-D04): every inspection, refusal and outcome is applied
+  // only while the dialog still shows the session it was asked for. Another session, or closing the
+  // dialog, starts a new instance, so a late answer for A can never fill B's inspection or choices.
+  const instance = useRef(0);
 
   useEffect(() => {
+    const mine = ++instance.current;
     setInspection(null);
     setRefusal(null);
     setError("");
+    setBusy(false);
     if (!sessionId) return;
-    let cancelled = false;
     bridge.inspectSessionWorktree(sessionId).then(
-      (value) => !cancelled && setInspection(value),
-      (err) => !cancelled && setError(String(err)),
+      (value) => instance.current === mine && setInspection(value),
+      (err) => instance.current === mine && setError(String(err)),
     );
     return () => {
-      cancelled = true;
+      if (instance.current === mine) instance.current += 1;
     };
   }, [sessionId]);
 
@@ -83,38 +88,45 @@ export function WorktreeCleanupDialog({ target, labels, onClose, onCompleted }: 
 
   async function run(choice: WorktreeCleanupChoice) {
     if (!target) return;
+    const mine = instance.current;
+    const current = () => instance.current === mine;
     setBusy(true);
     setError("");
     setRefusal(null);
     try {
       if (target.mode === "delete") {
         const outcome = await bridge.deleteSession(target.sessionId, choice.cleanup);
-        if (outcome.refusal) return refused(outcome.refusal);
+        if (!current()) return;
+        if (outcome.refusal) return refused(outcome.refusal, mine);
         onCompleted([target.sessionId, ...(outcome.result?.deletedChildren ?? [])]);
       } else {
         const outcome = await bridge.removeSessionWorktree(target.sessionId, choice.cleanup);
-        if (outcome.refusal) return refused(outcome.refusal);
+        if (!current()) return;
+        if (outcome.refusal) return refused(outcome.refusal, mine);
         onCompleted([]);
       }
     } catch (err) {
-      setError(String(err));
+      if (current()) setError(String(err));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
-  function refused(value: WorktreeRefusal) {
+  function refused(value: WorktreeRefusal, mine: number) {
     setRefusal(value);
     if (value.inspection) {
       setInspection(value.inspection);
       return;
     }
     // A refusal without Core's inspection (the Host's generic refusal of a deletion): read it again,
-    // so the choices offered are still those of what is on disk now.
+    // so the choices offered are still those of what is on disk now, for this dialog instance only.
     if (!target) return;
     const sessionId = target.sessionId;
     setInspection(null);
-    bridge.inspectSessionWorktree(sessionId).then(setInspection, (err) => setError(String(err)));
+    bridge.inspectSessionWorktree(sessionId).then(
+      (value) => instance.current === mine && setInspection(value),
+      (err) => instance.current === mine && setError(String(err)),
+    );
   }
 
   const role = inspection?.role || "";

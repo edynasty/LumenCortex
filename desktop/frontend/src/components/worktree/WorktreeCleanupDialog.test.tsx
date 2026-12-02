@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
@@ -83,5 +83,39 @@ describe("WorktreeCleanupDialog", () => {
     await user.click(screen.getByRole("button", { name: labels.deleteSessionDiscard }));
     expect(mocks.deleteSession).toHaveBeenLastCalledWith("s1", { discard: { expectHead: "head-1", expectStatusDigest: "digest-2" } });
     expect(onCompleted).toHaveBeenCalledWith(["s1", "child-1"]);
+  });
+
+  // HB-D04: A's deletion is refused generically, A's re-inspection is slow; the dialog is closed and
+  // opened for B, B's inspection answers, then A's. B shows and submits only its own inspection.
+  it("never lets a late inspection of the previous session fill another session's dialog", async () => {
+    const user = userEvent.setup();
+    const b: WorktreeInspection = { ...dirty, sessionId: "s2", path: "/repo/.lumencortex-worktrees/s2", head: "head-b", statusDigest: "digest-b", dirtyFiles: ["b-only.txt"] };
+    const lateA: WorktreeInspection = { ...dirty, statusDigest: "digest-a2", dirtyFiles: ["a-late.txt"] };
+    const reinspectA = Promise.withResolvers<WorktreeInspection>();
+    const inspectB = Promise.withResolvers<WorktreeInspection>();
+    mocks.inspectSessionWorktree
+      .mockResolvedValueOnce(dirty)
+      .mockReturnValueOnce(reinspectA.promise)
+      .mockReturnValueOnce(inspectB.promise);
+    mocks.deleteSession
+      .mockResolvedValueOnce({ refusal: { code: "refused", message: "PRECONDITION_FAILED" } })
+      .mockResolvedValueOnce({ result: { sessionId: "s2", worktree: { action: "removed", discarded: true }, deletedChildren: [] } });
+    const onCompleted = vi.fn();
+    const view = render(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+    await user.click(await screen.findByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(await screen.findByText(labels.worktreeRefusalRefused)).toBeInTheDocument();
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+
+    view.rerender(<WorktreeCleanupDialog target={null} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+    view.rerender(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s2" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+    await act(async () => { inspectB.resolve(b); });
+    expect(await screen.findByText("b-only.txt")).toBeInTheDocument();
+    await act(async () => { reinspectA.resolve(lateA); });
+    expect(screen.queryByText("a-late.txt")).toBeNull();
+    expect(screen.queryByText(labels.worktreeRefusalRefused)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(mocks.deleteSession).toHaveBeenLastCalledWith("s2", { discard: { expectHead: "head-b", expectStatusDigest: "digest-b" } });
+    expect(onCompleted).toHaveBeenCalledWith(["s2"]);
   });
 });

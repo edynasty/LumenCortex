@@ -83,4 +83,21 @@ describe("ThreadOutcome (INN-06)", () => {
     expect(container.querySelector(".failure-block")).not.toBeNull();
     expect(container.querySelector(".result-block, .delivery-tail")).toBeNull();
   });
+
+  // HB-D08: Core refuses a plain Start of a child (HB-RC3-05); the page offers no Retry that it would refuse.
+  it.each([
+    ["failed", { parentSessionId: "root" }],
+    ["interrupted", { parentSessionId: "root" }],
+    ["failed", { kind: "child" }],
+  ] as const)("offers no Retry for a %s child, and says where it is started again", (status, identity) => {
+    const onRetry = vi.fn();
+    render(<ThreadOutcome {...base} onRetry={onRetry} failureHeadline="x" session={session({ status, ...identity })} messages={[]} />);
+    expect(screen.queryByRole("button", { name: labels.retry })).toBeNull();
+    expect(screen.getByText(labels.childRestartHint)).toBeInTheDocument();
+  });
+
+  it.each(["failed", "interrupted"])("keeps Retry for a %s top-level thread", (status) => {
+    render(<ThreadOutcome {...base} failureHeadline="x" session={session({ status, kind: "thread" })} messages={[]} />);
+    expect(screen.getByRole("button", { name: labels.retry })).toBeInTheDocument();
+  });
 });

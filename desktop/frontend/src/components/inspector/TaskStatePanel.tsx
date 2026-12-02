@@ -81,6 +81,8 @@ export type TaskStateLabels = NotesLabels & Pick<
   | "errStartInvalidConfig"
   | "errStartCredentialMissing"
   | "errStartOutcomeUnknown"
+  | "errArchiveActive"
+  | "errGoalTooLarge"
 >;
 
 type Props = {

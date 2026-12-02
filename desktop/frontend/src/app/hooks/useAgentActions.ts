@@ -217,6 +217,12 @@ export function useAgentActions({
       setWorkspaceState(await bridge.state());
       await refreshCurrent(selectedSessionId);
     } catch (err) {
+      // A Start whose outcome is unknown after the approval stood is reconciled like any Start
+      // (HB-D07): the workspace state and the thread are read again, nothing is sent again.
+      if (isStartOutcomeUnknown(String(err))) {
+        await startFailed(selectedSessionId, err);
+        return;
+      }
       setError(String(err));
       // A refused approval may have been made from a summary Core no longer holds: show the current one.
       await refreshCurrent(selectedSessionId).catch(() => undefined);

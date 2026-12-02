@@ -56,6 +56,18 @@ describe("mergeSessions", () => {
     expect(ids(merged)).not.toContain("gone");
     expect(merged).toHaveLength(LIVE_WINDOW + 1);
   });
+
+  // HB-D13: the Host ended the live page short of its row count (its encoding budget) and said it has more.
+  it("in a short window Core says is incomplete, keeps a session older than its oldest", () => {
+    const live = Array.from({ length: 40 }, (_, index) => session(`live${index}`, { updatedAt: at(100 + index) }));
+    const fetched = [session("older", { updatedAt: at(60) }), session("gone", { updatedAt: at(120) })];
+    const seen = new Set(["older", "gone", ...ids(live)]);
+    const merged = mergeSessions(fetched, live, seen, true);
+    expect(ids(merged)).toContain("older");
+    expect(ids(merged)).not.toContain("gone");
+    // A complete short window still says an earlier-seen session that left it was deleted.
+    expect(ids(mergeSessions(fetched, live, seen, false))).not.toContain("older");
+  });
 });
 
 describe("folders", () => {

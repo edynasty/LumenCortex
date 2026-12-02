@@ -106,7 +106,7 @@ export type HubCommand = {
  * execution has no recorded outcome yet) and `unrecorded` (the command ran; Core could not journal its
  * outcome) are outcomes too: the command must not be sent again, the view says what it did.
  */
-export type HubOutcomeCode = "stale_revision" | "run_inactive" | "run_held" | "worktree_owned" | "rejected" | "invalid" | "duplicate" | "pending" | "unrecorded";
+export type HubOutcomeCode = "stale_revision" | "run_inactive" | "run_held" | "worktree_owned" | "retry_in_thread" | "rejected" | "invalid" | "duplicate" | "pending" | "unrecorded";
 export type HubCommandOutcome = {
   status: "accepted" | "rejected" | "duplicate" | "pending" | string;
   verb: string;

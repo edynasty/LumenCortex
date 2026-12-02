@@ -68,24 +68,58 @@ const subagentTools: ToolEntry[] = [
 
 const NO_PERMISSIONS: ToolPermissions = { disabled: [], revision: 0 };
 
+/**
+ * A permissions draft is bound to the policy it was edited over (HB-D05): `revision` is that policy's
+ * CAS token and `base` its disabled list. A save sends the draft's own token, never one read later.
+ */
+type PermissionsDraft = ToolPermissions & { base?: string[] };
+
 const samePermissions = (a: ToolPermissions, b: ToolPermissions) =>
   [...a.disabled].sort().join("\n") === [...b.disabled].sort().join("\n");
 
 /**
+ * The draft replayed over a newer policy: the person's own changes (what they disabled or enabled
+ * relative to the policy they edited) applied to Core's current list, carrying its revision. Whatever
+ * another edit changed in between stays as Core has it.
+ */
+export function rebasePermissions(draft: PermissionsDraft, current: ToolPermissions): PermissionsDraft {
+  const base = new Set(draft.base ?? []);
+  const mine = new Set(draft.disabled);
+  const next = new Set(current.disabled);
+  for (const name of mine) if (!base.has(name)) next.add(name);
+  for (const name of base) if (!mine.has(name)) next.delete(name);
+  return { ...current, disabled: Array.from(next).sort(), base: [...current.disabled] };
+}
+
+/**
  * Permissions pane: Demo settings-sheet style — intro, per-category setting lists with switches. The
  * switches edit a draft over Core's workspace tool policy (one per project), so a change survives a pane
- * switch until it is saved or discarded in the bar at the end. A save carries the revision the pane last
- * read: Core refuses it if the policy changed since, and the pane then reads the policy again, so the
- * kept draft is compared with what Core holds now and saving again is a deliberate overwrite.
+ * switch until it is saved or discarded in the bar at the end. A draft carries the revision of the policy
+ * it was edited over and a save sends it: Core refuses it if the policy changed since. Whenever the pane
+ * reads a newer policy (after a refusal, or on return to the pane), the person's own changes are replayed
+ * over it (rebasePermissions), so another edit's restrictions are never undone by a save.
  */
 export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: Props) {
   const [saved, setSaved] = useState<ToolPermissions>(NO_PERMISSIONS);
-  const draft = useDraft({ project: workspace, editor: "permissions", target: "project", baseline: saved, equals: samePermissions });
+  // The workspace whose policy `saved` is: nothing is saved before Core's policy was read once.
+  const [loaded, setLoaded] = useState("");
+  const ready = Boolean(workspace) && loaded === workspace;
+  const draft = useDraft<PermissionsDraft>({ project: workspace, editor: "permissions", target: "project", baseline: saved, equals: samePermissions, ready });
   const permissions = draft.value;
   const [busy, setBusy] = useState(false);
   const [reloads, setReloads] = useState(0);
 
+  // A kept draft edited over an older policy is replayed over the one just read, so the next save sends
+  // the person's changes with the current token instead of the old list with it.
+  const { set: setDraft } = draft;
+  const draftRevision = draft.dirty && draft.target === "project" ? permissions.revision : undefined;
   useEffect(() => {
+    if (!ready || draftRevision === undefined || draftRevision === saved.revision) return;
+    setDraft((current) => rebasePermissions(current, saved));
+  }, [ready, draftRevision, saved, setDraft]);
+
+  useEffect(() => {
+    setLoaded("");
     if (!workspace) {
       setSaved(NO_PERMISSIONS);
       return;
@@ -93,7 +127,9 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
     let cancelled = false;
     bridge.toolPermissions()
       .then((value) => {
-        if (!cancelled) setSaved(value);
+        if (cancelled) return;
+        setSaved(value);
+        setLoaded(workspace);
       })
       .catch((err) => {
         if (!cancelled) onError(String(err));
@@ -126,25 +162,27 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
   const disabled = useMemo(() => new Set(permissions.disabled), [permissions.disabled]);
 
   function toggle(name: string) {
+    if (!ready) return;
     draft.set((current) => {
       const next = new Set(current.disabled);
       if (next.has(name)) next.delete(name);
       else next.add(name);
-      return { ...current, disabled: Array.from(next).sort() };
+      return { ...current, disabled: Array.from(next).sort(), base: current.base ?? [...current.disabled] };
     });
   }
 
   async function save() {
-    if (!workspace || busy || !draft.dirty) return false;
+    if (!workspace || !ready || busy || !draft.dirty) return false;
     setBusy(true);
     try {
+      // The draft's own token: Core refuses it when the policy moved on since the draft was edited.
       // The new baseline equals the draft, which then clears itself.
-      setSaved(await bridge.saveToolPermissions({ disabled: permissions.disabled, revision: saved.revision }));
+      setSaved(await bridge.saveToolPermissions({ disabled: permissions.disabled, revision: permissions.revision }));
       return true;
     } catch (err) {
       onError(String(err));
-      // A refused or unknown save leaves the draft; reading the policy again rebases it on Core's
-      // current revision instead of resending a stale one.
+      // A refused or unknown save leaves the draft; reading the policy again replays the person's
+      // changes over Core's current one, which they then see and save deliberately.
       setReloads((count) => count + 1);
       return false;
     } finally {

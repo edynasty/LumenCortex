@@ -1,4 +1,5 @@
 {
   "noteBytes": 512,
-  "notes": 32
+  "notes": 32,
+  "maxRequestBytes": 1048576
 }
