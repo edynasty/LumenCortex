@@ -554,18 +554,30 @@ func TestStalledSocketRevocationCompletesUnderOneSecond(t *testing.T) {
 		t.Fatalf("SetGrants on stalled socket took %v, want < 1s (P2-ENG-03)", elapsed)
 	}
 
-	// Verify the stalled socket is severed promptly (EOF/error after draining any already-buffered bytes).
+	// Verify the stalled socket is genuinely severed (NOT merely read-timed-out!) and that the
+	// server drops the active stream cleanly (P2-ENG-03 / M-P2-02 oracle).
 	_ = rawConn.SetReadDeadline(time.Now().Add(time.Second))
 	buf := make([]byte, 4096)
 	severed := false
 	for range 16 {
 		if _, err := reader.Read(buf); err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				t.Fatalf("stalled stream socket timed out instead of being severed on grant replacement: %v", err)
+			}
 			severed = true
 			break
 		}
 	}
 	if !severed {
 		t.Fatal("stalled stream socket remained open after grant replacement")
+	}
+	drainDeadline := time.Now().Add(time.Second)
+	for h.tracker.ActiveStreams() > 0 && time.Now().Before(drainDeadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := h.tracker.ActiveStreams(); got != 0 {
+		t.Fatalf("active streams after stalled-socket grant replacement = %d, want 0", got)
 	}
 
 	// Client B remains completely healthy and unaffected!
