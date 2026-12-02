@@ -51,11 +51,22 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
   // Every id the live window has held for this project: one that leaves it early was deleted (sessions-model mergeSessions).
   const seenLive = useRef<{ workspace: string; ids: Set<string> }>({ workspace: "", ids: new Set() });
   if (seenLive.current.workspace !== workspace) seenLive.current = { workspace, ids: new Set() };
+  // SR-07: per-workspace deletion tombstones stamped by generation so an in-flight multi-page listing
+  // started before `forget(ids)` can never resurrect deleted rows when its later pages resolve.
+  const tombstones = useRef<{ workspace: string; gen: number; deletedAt: Map<string, number> }>({
+    workspace: "",
+    gen: 0,
+    deletedAt: new Map(),
+  });
+  if (tombstones.current.workspace !== workspace) {
+    tombstones.current = { workspace, gen: 0, deletedAt: new Map() };
+  }
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled || !workspace) return;
     let cancelled = false;
+    const startedGen = tombstones.current.gen;
     setFailed("");
     void (async () => {
       const sessions: Session[] = [];
@@ -70,9 +81,17 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
           token = page.nextPageToken ?? "";
           more = token !== "";
         }
+        // Filter any session forgotten while this listing was in flight (SR-07).
+        const visible = tombstones.current.workspace === workspace
+          ? sessions.filter((session) => (tombstones.current.deletedAt.get(session.id) ?? 0) <= startedGen)
+          : sessions;
         // Capped when a row was dropped or Core has more: a last page that crosses the bound is cut
         // without a next token (HB-D15).
-        setFetched({ workspace, sessions: sessions.slice(0, SESSIONS_MAX), capped: more || sessions.length > SESSIONS_MAX });
+        setFetched({
+          workspace,
+          sessions: visible.slice(0, SESSIONS_MAX),
+          capped: more || visible.length > SESSIONS_MAX,
+        });
       } catch {
         if (!cancelled) setFailed(workspace);
       }
@@ -88,19 +107,28 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
 
   const ownFetched = fetched?.workspace === workspace ? fetched : null;
   // Run events replace the live window many times a second while a thread streams; a hidden tab skips the merge.
-  const sessions = useMemo(
-    () => (enabled ? mergeSessions(ownFetched?.sessions ?? [], live, seenLive.current.ids, liveMore) : []),
-    [enabled, ownFetched, live, liveMore],
-  );
+  // SR-07: enforce SESSIONS_MAX and `capped` AFTER merging `ownFetched` with `live` so live additions
+  // never exceed 5,000 rows or hide truncation.
+  const { sessions, capped } = useMemo(() => {
+    if (!enabled) return { sessions: [] as Session[], capped: false };
+    const merged = mergeSessions(ownFetched?.sessions ?? [], live, seenLive.current.ids, liveMore);
+    const overCap = merged.length > SESSIONS_MAX;
+    return {
+      sessions: overCap ? merged.slice(0, SESSIONS_MAX) : merged,
+      capped: Boolean(ownFetched?.capped) || overCap,
+    };
+  }, [enabled, ownFetched, live, liveMore]);
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
   const forget = useCallback((ids: readonly string[]) => {
     if (ids.length === 0) return;
     const gone = new Set(ids);
+    const nextGen = ++tombstones.current.gen;
+    for (const id of ids) tombstones.current.deletedAt.set(id, nextGen);
     setFetched((current) => current && { ...current, sessions: current.sessions.filter((session) => !gone.has(session.id)) });
   }, []);
 
   // A re-read keeps the rows it has on screen: only a first read is "loading".
   const status: AllSessionsStatus = failed && failed === workspace ? "error" : ownFetched ? "ready" : "loading";
-  return { sessions, status, capped: ownFetched?.capped ?? false, stale: status === "error" && ownFetched !== null, reload, forget };
+  return { sessions, status, capped, stale: status === "error" && ownFetched !== null, reload, forget };
 }
