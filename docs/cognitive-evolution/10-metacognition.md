@@ -65,7 +65,7 @@ $$\sigma(a, r) = \big(\text{tool}(a),\ \mathrm{norm}(\text{args}(a)),\ \mathrm{c
 
 - $\mathrm{norm}$: render arguments as sorted `key: value` lines without the harness's narration field; mask timestamps, UUIDs, hex ids of ≥ 7 characters, process ids, per-user temp directories and generated `/tmp` names; keep other numbers and chosen names (`monitor/signature.go` `NormArgs`; narration field dropped in `monitor/monitor.go` `actionArgs`).
 - $\mathrm{class}$: the first error-pattern line of the result (for a JSON result its `error`, `stderr` and `stdout` members; the echoed command and deadline report excluded), normalized as above, digit runs masked, lower-cased, cut at 200 bytes; else the first non-empty line; else `exit=N`; `denied` for a denied call (`monitor/signature.go` `Class`).
-- Counting: $n_\sigma$ per session over calls whose runtime outcome is `failed` or `denied`; a call without a recorded outcome is ignored; calls inherited by a forked subagent (same tool-call id as an earlier session of the run) are dropped.
+- Counting: $n_\sigma$ per session over calls whose runtime outcome is `failed` or `denied`; a call without a recorded outcome is ignored; a call copied from another session is dropped. A copy repeats an earlier session's tool-call id and its recorded call and result, and the session's own source does not record running it: a forked subagent repeats its parent's calls (EXP-003 R3), an OMP session resumed into a new file repeats every call of its source (EXP-003 T6), while independent calls can share an id (EXP-008 §9 T3; `corpus.Lineage`).
 
 **Complexity.** Per failed call $O(|\text{args}| + |r|)$ for normalization and the first-error-line scan, $O(1)$ expected for the count (hash map). Memory $O(F)$ for $F$ distinct failing signatures in the session. The Jaccard variant adds $O(k \cdot t)$ per failure for $k$ earlier signatures of the tool with $t$ tokens each. No model call. Replay of the full test split (93.8k calls) took 54 s including corpus loading and all five arms.
 
@@ -106,7 +106,7 @@ EXP-003 (offline, pre-registered, dev/test split, 0 model calls in the replay, b
 ## 9. Conclusions
 
 1. **Keep grounding, drop the repeat notice.** Core's rule that model text cannot settle anything is the part of metacognition that is both evidence-backed and implemented. The identical-repeat ladder is not built.
-2. **The signature is a primitive, not a feature.** It counts recurring failures as negative evidence for learning ([08](08-learning-architecture.md), EXP-004) and gives belief revision a stable failure identity (EXP-005). It was also to de-duplicate error-triggered pushes; [06](06-attention-architecture.md) §5.4 gate 3 uses the class instead (EXP-008 dev run 1).
+2. **The signature is a primitive, not a feature.** It counts recurring failures as negative evidence for learning (08, EXP-004) and gives belief revision a stable failure identity (EXP-005). It was also to de-duplicate error-triggered pushes; [06](06-attention-architecture.md) §5.4 gate 3 uses the class instead (EXP-008 dev run 1).
 3. **The next metacognition question is false completion, not perseveration.** It is observable end to end on existing data (final claim, external evidence, verifier reward) and decides whether a completion-claim check (D3) is worth a push. EXP-009 tests it offline before any design is proposed.
 4. **No new authority.** Any monitor output is Soft Guidance; stopping or blocking stays with host or user policy ([04](04-target-architecture.md) §4.3).
 

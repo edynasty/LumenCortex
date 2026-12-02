@@ -53,7 +53,7 @@ The ten cross-cutting principles are derived in [01](01-theoretical-foundations.
 Program rules that are not cognitive claims:
 
 - **One loop, one authority.** Everything runs on the existing Engine, Agent Loop, Session Store and Harness. No second agent loop, no second permission system, no separate memory database (task brief §11; [14](14-core-2.0-integration.md)).
-- **The model proposes; the Framework or the host decides.** No memory, score or lesson can raise its own authority (ADR-0023; [11](11-executable-memory.md) when written).
+- **The model proposes; the Framework or the host decides.** No memory, score or lesson can raise its own authority (ADR-0023; 11 when written).
 - **Design, prototype, experiment, revise.** Every core design states its falsifier and the experiment that tests it; a rejected hypothesis is kept with its evidence ([13](13-experiment-methodology.md)).
 - **Experiment success is not a production freeze.** PROTOTYPED and EXPERIMENTALLY_SUPPORTED designs stay off every production path until a FROZEN decision and the Core 2.0 integration in [14](14-core-2.0-integration.md).
 - **Fewer mechanisms, used, beat more mechanisms, dormant.** The audit found four tool-gated feature groups with no use in ordinary runs ([02](02-current-architecture-audit.md) §4); the default answer to "add a memory type" is no.

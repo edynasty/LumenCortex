@@ -2,7 +2,7 @@
 
 - **Status by part:**
   - Push on the existing lifecycle-hook seam: seam **PROTOTYPED and probed** ([HOOK-PROBE](experiments/HOOK-PROBE.md)): prompt-cache stability supported; two Workflow side effects found and fixed on this branch (ID-09); pushed text is indexed as tool output unless excluded (§5.6).
-  - Error-triggered precedent push (§5): **HYPOTHESIS**, offline precondition under test in [EXP-008](experiments/EXP-008-error-triggered-push.md); task benefit is EXP-002 (model in the loop, needs approval).
+  - Error-triggered precedent push (§5): **PROTOTYPED**. The offline precondition was decided in [EXP-008](experiments/EXP-008-error-triggered-push.md) §8.2 on the frozen corpus F1. Cost (H-ATT-1) holds on both corpora. Precision (H-ATT-2) holds on omp, weakly, and is labeller-dependent on tb2 (§8). It goes forward as the push arms of EXP-002; its task benefit is untested (model in the loop, needs approval).
   - Repeated-failure notice: **REJECTED** (EXP-003: no failed TB2 trial reaches three identical failures; 0.08 firings per 100 calls). Its signature is kept for counting and locating failures; pushes are de-duplicated by class (§5.4 gate 3).
   - Start-of-run push, failed-check trigger, user-correction trigger: **HYPOTHESIS**, not tested offline (§4).
   - Write-time importance score and weighted sums of signals: **REJECTED** (no evidence that either predicts need; P5).
@@ -60,7 +60,7 @@ What none of these supplies: weights for combining relevance, recency, importanc
 | ID | Design | Status | Reason |
 |---|---|---|---|
 | T0 | Pull only (today) | Baseline | 6.7% use |
-| T1 | **Error trigger, precedent push**: on a failed call, retrieve an earlier failure of the same class and push it with what resolved it (§5) | HYPOTHESIS, EXP-008 offline, EXP-002 online | Errors are the cue-compatible, supervisory moments |
+| T1 | **Error trigger, precedent push**: on a failed call, retrieve an earlier failure of the same class and push it with what resolved it (§5) | PROTOTYPED. EXP-008: cost holds; precision weak (omp) and labeller-dependent (tb2). EXP-002 online | Errors are the cue-compatible, supervisory moments |
 | T2 | Repeated-failure notice | **REJECTED** | EXP-003: too rare to matter |
 | T3 | Start-of-run push by goal | HYPOTHESIS | GOAL cues are lexically weak (EXP-001); the comparison arm of H-GW-1 in EXP-002 |
 | T4 | Failed-check trigger (check id + failing line) | HYPOTHESIS | External grounding; failed checks are rare in recorded runs (claims and verification records are never filled, 09 §1), so there is no offline population |
@@ -128,7 +128,7 @@ Per failed call: one retrieval ($O(\sum_{t \in q} df(t))$ postings; measured in 
 - **Memory** ([05](05-memory-architecture.md)): the push is a read of the evidence lane with a stricter gate; the abstention rule is the same object.
 - **Metacognition** ([10](10-metacognition.md)): the failure class and signature are the monitor's primitives; the notice ladder itself was rejected.
 - **Belief revision** ([09](09-belief-revision.md)): a push is a statement derived from earlier observations; its support set is the precedent's locators. A purged or fenced source removes the push from future runs; a pushed item is never a source.
-- **Learning** ([08](08-learning-architecture.md), EXP-004): (failure class, resolution) pairs across sessions are the raw material for abstracted procedures; a class with many consistent resolutions is a candidate, one with conflicting resolutions is a counterexample.
+- **Learning** (08, EXP-004): (failure class, resolution) pairs across sessions are the raw material for abstracted procedures; a class with many consistent resolutions is a candidate, one with conflicting resolutions is a counterexample.
 - **Executable memory** (04 §4.3): a push is Soft Guidance. It never blocks, never asks, never changes a tool decision.
 
 ## 6. Hypotheses
@@ -136,8 +136,8 @@ Per failed call: one retrieval ($O(\sum_{t \in q} df(t))$ postings; measured in 
 | ID | Hypothesis | Experiment | Status |
 |---|---|---|---|
 | H-HOOK-1/2/3 | Hook feedback is stored with the row; later requests carry it byte-identically; the Workflow observes the tool's result | HOOK-PROBE | 1, 2 supported; 3 false before the fix (HOOK-WF-1/2), true after |
-| H-ATT-1 | The T1 push costs ≤ 2% of the tool-result bytes of the sessions it runs in | EXP-008 test, per corpus | Pre-registered |
-| H-ATT-2 | ≥ 0.5 of T1 pushes are judged useful for the error they follow | EXP-008 test, blinded labeller | Pre-registered |
+| H-ATT-1 | The T1 push costs ≤ 2% of the tool-result bytes of the sessions it runs in | EXP-008 test, per corpus | **Holds** on both: tb2 0.009 [0.007, 0.012], omp 0.0002 [0.0001, 0.0003] |
+| H-ATT-2 | ≥ 0.5 of T1 pushes are judged useful for the error they follow | EXP-008 test, two blinded labellers (EXP-008 §9 T2) | **omp: holds, weak**, 0.550 [0.398, 0.693] (second labeller 0.725). **tb2: undecided (labeller-dependent)**, 0.925 against 0.475 |
 | H-GW-1 | At equal token budget, error-triggered pushes yield higher repair success than a start-of-run push | EXP-002 | Needs approval and budget |
 
 The 2% bar is a design budget, not an empirical constant: it keeps pushes small next to what the run already reads. The 0.5 bar is the point below which most pushes are noise (S41's positive-predictive-value argument), chosen before any push was labelled.
@@ -148,22 +148,37 @@ The 2% bar is a design budget, not an empirical constant: it keeps pushes small 
 |---|---|---|
 | `runtime/hook_feedback_probe_test.go` | HOOK-PROBE and the HOOK-WF-1/2 regressions | Test |
 | `internal/agent/loop.go`, `callback.go` | HOOK-WF fix (`observed` result) | Research branch only, ID-09 |
-| `internal/cogevo/attention` | Trigger, query, gates, precedent and resolution, rendering, push log, replay | EXP-008 (to be written) |
-| `internal/cogevo/sessionlog` `Index.Add` | Append-only index growth for chronological replay | EXP-008 (to be written) |
+| `internal/cogevo/attention` | Cue, class, query, gates (`History.Choose`), resolution scan (`Resolve`), rendering (`Render`), chronological replay (`Replay`). The push log is modelled as the replay leaving the design arm's pushed text out of the history (`History.Add`); there is no push-log component and no `runtime.LifecycleHook` implementation yet | PROTOTYPED (EXP-008) |
+| `internal/cogevo/sessionlog` `Index.Add` | Append-only index growth for chronological replay | PROTOTYPED (EXP-008) |
+| `internal/cogevo/corpus` `Lineage`, `Refs` | A call belongs to the earliest session that ran it; copies (a resumed or forked session repeating its source's id **and** content, not run by the session itself) are left out corpus-wide, and a trigger never takes a precedent from its own lineage | PROTOTYPED (EXP-008 T1, T3) |
+| `internal/cogevo/cmd/attention-exp`, `cmd/lineage-exp` | EXP-008 harness, label draw and scoring, labeller agreement; corpus lineage census | Research harness |
 
 ## 8. Results
 
-HOOK-PROBE (§3). EXP-008 not run.
+HOOK-PROBE (§3). **EXP-008** (§8.2 of the report; test split of the frozen corpus F1, code `1ebae25`):
+
+| | tb2 | omp |
+|---|---|---|
+| `design` pushes per 100 calls; per 100 failed calls | 3.33; 26.3 | 0.15; 4.5 |
+| Byte share of tool results (H-ATT-1, bar 0.02) | 0.009 | 0.0002 |
+| Judged useful, labeller 1 / labeller 2 (H-ATT-2, bar 0.5) | 0.925 / 0.475 | 0.550 / 0.725 |
+| `top1` (first BM25 unit for the failure line, no gates) judged useful | 4 and 3 of 40 | 1 and 3 of 40 |
+| Pushes on failures the agent resolved by itself within 3 calls | 0.548 | 0.429 |
+| Trigger latency p95 (in-memory prototype) | 8.7 ms | 133 ms |
+
+What they show: (1) the gates (§5.4), not the retrieval, make a push relevant. (2) On tb2, 53 of the 62 pushes follow LumenCortex's own `note_write` errors, and the 40 labelled pushes rest on 12 precedents. The labellers disagree on one of them, `note text must be 1-512 bytes` followed by another task's shorter note: 15 items in the sample, 28 of the 62 pushes. (3) The useful omp pushes show the correct form of a call the agent got wrong, such as a query parameter, an argument name or a container name.
 
 ## 9. Current conclusions
 
 1. The hook seam is the right place for a push only together with ID-09; with it, the push is cache-stable and side-effect free for the Workflow.
 2. A push must not be indexed as evidence; the push log is the minimum mechanism.
-3. Whether any push is worth its tokens is open until EXP-008 (offline precision and cost) and EXP-002 (task effect).
+3. A push is cheap (H-ATT-1). Its precision is at the bar on omp, and on tb2 it depends on whether a precedent from another task counts as useful (EXP-008). Whether any push changes what the model does is open until EXP-002.
+4. **The gates carry the design.** Without identity and resolution gates, the best-ranked unit for the failure line is useful for at most 1 push in 10. With them, the share is 0.48–0.93. A start-of-run push by goal (§4 T3) has no identity gate, so this predicts it will do worse at equal budget. That is H-GW-1's prediction, which EXP-002 tests; it is not a result yet.
+5. **Not gated yet: repetition across sessions.** One precedent can be pushed in many sessions (EXP-008 D7), and nothing learns that a pushed resolution was not followed. EXP-002 counts whether pushed resolutions are followed. A rule that stops pushing such a precedent is a hypothesis for after it.
 
 ## 10. Open questions
 
 1. Does the model read `[hook]` text as evidence, as noise, or as an instruction? Only EXP-002 can tell.
-2. Self-recovery: if most errors are fixed within one or two calls, should the trigger wait for the second failure of the same class (not the same signature)? That is a design change to be decided on EXP-008 dev data, not on test.
+2. Self-recovery: 43–55% of the test pushes land on failures the agent resolved within three calls (EXP-008). Waiting for the second failure of the same class would remove some of them. It was not decided on dev data, and deciding it on the test labels would tune the gate to the deciding sample. It needs new data: EXP-002's logs, or a later corpus.
 3. User corrections and failed checks need labelled definitions and populations before they can be triggers.
 4. How should a push be retracted if its precedent is later fenced or found wrong? Rows are immutable; a later notice is an Agent Loop change (ID-06).

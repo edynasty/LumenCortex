@@ -181,7 +181,7 @@ Constraints: no second memory database (task brief §11), the index is **derived
 | Importance | Not judged at write time. Importance is a read-time property: what the current query, failures and checks make relevant ([04](04-target-architecture.md) §4.1; a separate 06 attention document follows EXP-002/003) | Importance at write time requires predicting future queries; extraction systems that do so lose facts |
 | Event boundaries | Exchange = event; thread = episode; user turn, failed check and error result are deterministic segment markers for snippets and triggers | Protocol gives boundaries; event-segmentation analogy only (§2) |
 | Consolidation | Derived knowledge (notes, candidates, experiences) must cite locators into raw units; a derived item whose support set becomes empty is withdrawn, not silently kept | CLS: slow system built from, not instead of, the fast store; Graphiti `episodes` support sets (03 #15) |
-| Abstraction | Belongs to the learning track ([08](08-learning-architecture.md), not yet written): from repeated episodes to a parameterized procedure, validated before reuse | 03 #11 |
+| Abstraction | Belongs to the learning track (08, not yet written): from repeated episodes to a parameterized procedure, validated before reuse | 03 #11 |
 | Conflict, staleness | §6 | — |
 | Forgetting, archive | Raw is retained or purged by policy; ranking does not forget; archive = excluded from default recall scope but still readable | Interference is handled by abstention (§5.4), not decay |
 
