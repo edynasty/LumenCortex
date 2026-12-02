@@ -313,6 +313,11 @@ func runCorpus(o options, c string, trials []*trialInfo, cnt *corpusCount, draws
 				continue
 			}
 			acc.failed(si.trial)
+			if call.NotStarted {
+				// The runtime answered the call without running it; a push needs a call that ran (§9 P10).
+				acc.notStarted++
+				continue
+			}
 			line := attention.Cue(call)
 			if line == "" {
 				acc.noCue++

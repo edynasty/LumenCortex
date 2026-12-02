@@ -174,6 +174,31 @@ func TestCallsPairsResultsWithOutcomes(t *testing.T) {
 	}
 }
 
+// A call the runtime answered without running it is marked, in LumenCortex by the row's origin and in
+// OMP by the result OMP writes; its outcome is unchanged (EXP-003's counts do not move).
+func TestCallsMarkCallsThatNeverRan(t *testing.T) {
+	args := []byte(`{"command":"make"}`)
+	s := &corpus.Session{
+		Msgs: []protocol.Message{
+			{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "a", Name: "bash", Arguments: args}, {ID: "b", Name: "bash", Arguments: args}, {ID: "c", Name: "bash", Arguments: args}}},
+			{Role: "tool", ToolCallID: "a", Origin: protocol.OriginToolNotStarted, Content: `{"error":"not executed: the reply reached the output token limit while this call was being written; send the call again"}`},
+			{Role: "tool", ToolCallID: "b", Content: "[error]\nTool call was not executed because the assistant ended its turn"},
+			{Role: "tool", ToolCallID: "c", Content: "[error]\nmake: *** No rule to make target 'all'.  Stop."},
+		},
+		Seqs:  []int64{0, 1, 2, 3},
+		Calls: map[string]corpus.CallOutcome{"a": {Known: true}, "b": {Known: true}, "c": {Known: true}},
+	}
+	cs := Calls(s)
+	if len(cs) != 3 || !cs[0].NotStarted || !cs[1].NotStarted || cs[2].NotStarted {
+		t.Fatalf("calls %+v", cs)
+	}
+	for _, c := range cs {
+		if c.Outcome != Failed {
+			t.Fatalf("outcome of %s = %v, want Failed", c.ID, c.Outcome)
+		}
+	}
+}
+
 // OMP's narration argument is the model's sentence about the call, not the call: the same command
 // under a new sentence is the same action (EXP-003 R2).
 func TestCallsDropTheNarrationArgument(t *testing.T) {

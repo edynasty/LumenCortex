@@ -193,18 +193,24 @@ type Push struct {
 // indented.
 const pyTraceback = "Traceback (most recent call last):"
 
+// ompNoOutput is the line OMP writes in place of an empty tool output; on a failed shell call the exit
+// code follows it ("(no output)\n\nCommand exited with code 1"), so it says no more than the exit code.
+const ompNoOutput = "(no output)"
+
 // Cue is the line a failure is recognized by and queried with (06 §5.2): monitor.FailureLine, except
 // that a Python traceback header is replaced by its exception line, the first line after the header
 // that is not indented and matches the error pattern (looked for in the parts after the header too,
 // since a long stream keeps only its head and tail). Empty when there is no such line: a failure with
-// only an exit code, `failed`, or a traceback whose exception was cut away is not a trigger.
+// only an exit code, `failed`, OMP's empty-output placeholder, or a traceback whose exception was cut
+// away is not a trigger. Empty too for a call the runtime never ran (monitor.Call.NotStarted): a push
+// needs a call that ran (EXP-008 §9 P10).
 func Cue(c monitor.Call) string {
-	if c.Outcome != monitor.Failed {
+	if c.Outcome != monitor.Failed || c.NotStarted {
 		return ""
 	}
 	line := monitor.FailureLine(c)
 	switch {
-	case line == "failed" || strings.HasPrefix(line, "exit="):
+	case line == "failed" || line == ompNoOutput || strings.HasPrefix(line, "exit="):
 		return ""
 	case line != pyTraceback:
 		return line

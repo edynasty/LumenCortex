@@ -26,16 +26,17 @@ type trialAcc struct {
 
 // accum collects one corpus's replay (EXP-008 §5).
 type accum struct {
-	corpus   string
-	arms     []string
-	trials   map[*trialInfo]*trialAcc
-	order    []*trialInfo
-	sessions int
-	noCue    int
-	triggers int
-	selfAll  map[string]int
-	latency  []float64
-	pushes   map[string][]push
+	corpus     string
+	arms       []string
+	trials     map[*trialInfo]*trialAcc
+	order      []*trialInfo
+	sessions   int
+	noCue      int
+	notStarted int
+	triggers   int
+	selfAll    map[string]int
+	latency    []float64
+	pushes     map[string][]push
 	// per arm and session: push bytes; per session: result bytes.
 	sessPush  map[string]map[string]int
 	sessBytes map[string]int
@@ -94,7 +95,9 @@ type corpusResult struct {
 	Calls    int    `json:"calls"`
 	Failed   int    `json:"failed"`
 	NoCue    int    `json:"noCue"`
-	Triggers int    `json:"triggers"`
+	// NotStarted are failed calls the runtime answered without running them (§9 P10), not triggers.
+	NotStarted int `json:"notStarted"`
+	Triggers   int `json:"triggers"`
 	// TriggerSelf is the agent's own outcome over all triggers (independent of the arm).
 	TriggerSelf      map[string]int `json:"triggerSelf"`
 	Pushes           int            `json:"pushes"`
@@ -126,7 +129,7 @@ type corpusResult struct {
 func (a *accum) results(seed uint64) []corpusResult {
 	var out []corpusResult
 	for ai, arm := range a.arms {
-		r := corpusResult{Corpus: a.corpus, Arm: arm, Trials: len(a.order), Sessions: a.sessions, NoCue: a.noCue, Triggers: a.triggers,
+		r := corpusResult{Corpus: a.corpus, Arm: arm, Trials: len(a.order), Sessions: a.sessions, NoCue: a.noCue, NotStarted: a.notStarted, Triggers: a.triggers,
 			TriggerSelf: a.selfAll, Kinds: map[string]int{}, Tools: map[string]int{}, Self: map[string]int{}, Ranks: map[string]int{}}
 		var calls, failed, rbytes, pushes, pbytes, fast []float64
 		for _, tr := range a.order {
@@ -331,8 +334,8 @@ func writeTables(w io.Writer, split string, rs []corpusResult, counts map[string
 		first := byCorpus[c][0]
 		fmt.Fprintf(w, "\n## %s\n\nTrials %d (in split %d; duplicate databases left out %d), sessions %d (in split %d); history units at end %d; inherited calls left out %d.\n",
 			c, cnt.Trials, cnt.TrialsInSplit, cnt.DuplicateDBs, cnt.Sessions, cnt.SessionsSplit, cnt.HistoryUnits, cnt.InheritedCalls)
-		fmt.Fprintf(w, "Calls %d, failed %d, failed without a cue %d, triggers %d. The agent's own outcome after a trigger: resolved within 3 calls %d, later %d, unresolved %d.\n\n",
-			first.Calls, first.Failed, first.NoCue, first.Triggers, first.TriggerSelf["fast"], first.TriggerSelf["slow"], first.TriggerSelf["unresolved"])
+		fmt.Fprintf(w, "Calls %d, failed %d, never run %d, failed without a cue %d, triggers %d. The agent's own outcome after a trigger: resolved within 3 calls %d, later %d, unresolved %d.\n\n",
+			first.Calls, first.Failed, first.NotStarted, first.NoCue, first.Triggers, first.TriggerSelf["fast"], first.TriggerSelf["slow"], first.TriggerSelf["unresolved"])
 		fmt.Fprintln(w, "| Arm | Pushes | /100 calls | /100 failed | Sessions with push | Byte share (H-ATT-1) | Session share p50 / p95 | Identity | Resolved | Redundant (self ≤ 3 calls) | Same task | Coverage < 0.8 | Rank 0 / 1-7 / 8-31 |")
 		fmt.Fprintln(w, "|---|---:|---|---|---:|---|---|---|---|---|---|---|---|")
 		for _, r := range byCorpus[c] {

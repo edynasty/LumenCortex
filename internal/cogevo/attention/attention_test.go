@@ -235,6 +235,30 @@ func TestCueNeedsAFailureLine(t *testing.T) {
 	}
 }
 
+// OMP's placeholder for an empty output says no more than the exit code after it, and a call the
+// runtime never ran has nothing to push after (EXP-008 §9 P9, P10); a real error line still cues.
+func TestCueSkipsPlaceholdersAndCallsThatNeverRan(t *testing.T) {
+	fail := func(result string) monitor.Call {
+		return monitor.Call{Outcome: monitor.Failed, Result: result}
+	}
+	notRun := fail("[error]\nTool call was not executed because the provider stream ended with an error before the tool could run")
+	notRun.NotStarted = true
+	cases := []struct {
+		name string
+		c    monitor.Call
+		cue  string
+	}{
+		{"empty output", fail("[error]\n(no output)\n\nCommand exited with code 1"), ""},
+		{"never ran", notRun, ""},
+		{"error line", fail("[error]\nfatal: not a git repository (or any of the parent directories): .git"), "fatal: not a git repository (or any of the parent directories): .git"},
+	}
+	for _, tc := range cases {
+		if got := Cue(tc.c); got != tc.cue {
+			t.Errorf("%s: cue %q, want %q", tc.name, got, tc.cue)
+		}
+	}
+}
+
 // A Python traceback is recognized by its exception, not by the header every traceback shares; two
 // different exceptions are different classes, and a traceback whose exception was cut away has no cue.
 func TestCueOfAPythonTracebackIsItsException(t *testing.T) {

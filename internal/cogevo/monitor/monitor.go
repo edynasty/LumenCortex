@@ -7,6 +7,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/corpus"
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // Outcome is what the runtime observed about a tool call.
@@ -36,7 +37,16 @@ type Call struct {
 	Mutating bool
 	// At is when the call ended; zero when the source does not record it.
 	At time.Time
+	// NotStarted: the runtime answered the call without running it. LumenCortex stores such a row with
+	// origin tool_not_started: a call cut by the output token limit or with unparseable arguments (its
+	// lifecycle hooks do not run) or a denied call (its outcome is Denied). OMP writes "Tool call was not
+	// executed because …" for a call left when the provider stream failed or the turn ended. It does
+	// not change Outcome (EXP-003 counts such calls as it always did).
+	NotStarted bool
 }
+
+// ompNotExecuted starts the result OMP writes for a call it never ran.
+const ompNotExecuted = "Tool call was not executed because "
 
 // readOnly are the tools of LumenCortex and OMP that cannot change the workspace. A tool not listed
 // counts as mutating, so an unknown tool between two identical failures makes the second one not
@@ -97,7 +107,8 @@ func Calls(s *corpus.Session) []Call {
 				continue
 			}
 			delete(pending, m.ToolCallID)
-			c := Call{ID: m.ToolCallID, Seq: s.Seqs[i], Batch: o.batch, Tool: o.tool, Args: o.args, Result: m.Content, Mutating: !readOnly[o.tool]}
+			c := Call{ID: m.ToolCallID, Seq: s.Seqs[i], Batch: o.batch, Tool: o.tool, Args: o.args, Result: m.Content, Mutating: !readOnly[o.tool],
+				NotStarted: m.Origin == protocol.OriginToolNotStarted || strings.HasPrefix(strings.TrimPrefix(m.Content, "[error]\n"), ompNotExecuted)}
 			if oc, ok := s.Calls[m.ToolCallID]; ok && oc.Known {
 				c.At = oc.At
 				switch {
