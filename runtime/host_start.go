@@ -30,6 +30,7 @@ type hostRunStart struct {
 	owner, request context.Context
 	guard          func(context.Context, func() error) error
 	settled        func(HostRunSettlement)
+	durableReceipt *session.HostCommandReceipt
 	admission      HostRunAdmission
 }
 
@@ -37,9 +38,16 @@ type hostRunStart struct {
 // The supervisor owns successful Starts; transport cancellation after commit cannot stop them.
 // settled observes the original durable terminal state before the supervisor releases its run lock.
 func (s *RunSupervisor) StartHostRun(ctx context.Context, id string, opts AgentOptions, limits *HostIntentLimits, guard func(context.Context, func() error) error, settled func(HostRunSettlement)) (HostRunAdmission, error) {
+	return s.StartHostRunWithReceipt(ctx, id, opts, limits, nil, guard, settled)
+}
+
+// StartHostRunWithReceipt is StartHostRun with an optional durable HostCommandReceipt committed
+// atomically inside BeginRun's SQLite BEGIN IMMEDIATE transaction and settled durably when the run
+// reaches its terminal state (HP-P2 / P2-ENG-02).
+func (s *RunSupervisor) StartHostRunWithReceipt(ctx context.Context, id string, opts AgentOptions, limits *HostIntentLimits, receipt *session.HostCommandReceipt, guard func(context.Context, func() error) error, settled func(HostRunSettlement)) (HostRunAdmission, error) {
 	var capacity runCapacity
 	defer capacity.release()
-	binding := &hostRunStart{limits: limits, guard: guard, settled: settled}
+	binding := &hostRunStart{limits: limits, guard: guard, settled: settled, durableReceipt: receipt}
 	if limits != nil {
 		owned := *limits
 		owned.requested = agent.AgentGrant{Policy: opts.Policy, Delegation: opts.Delegation}

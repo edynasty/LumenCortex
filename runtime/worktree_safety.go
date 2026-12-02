@@ -627,13 +627,22 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 // being truncated it fails with ErrDeletionPending; either way the deletion stays pending. A nil error
 // means every local copy in the database files is gone.
 func (e *Engine) DeleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, sessionID, opts, false, nil, nil)
+	return e.deleteSession(ctx, sessionID, opts, false, nil, nil, nil)
 }
 
 // DeleteHostSession keeps the job stops, worktree cleanup and privacy fence in flight under the
 // captured grant. Once the fence commits, erasing the fenced content is Core's durable responsibility.
 func (e *Engine) DeleteHostSession(ctx context.Context, sessionID string, opts WorktreeCleanup, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, sessionID, opts, false, nil, guard)
+	return e.deleteSession(ctx, sessionID, opts, false, nil, guard, nil)
+}
+
+// DeleteHostSessionWithReceipt implements P2-ENG-02 delete pre-effect reservation: BEFORE the first
+// irreversible job-cancel or worktree-cleanup side effect runs, receipt is durably reserved
+// (phase='reserved'); then BeginPrivacyDeletionWithReceipt atomically transitions the receipt to
+// phase='admitted', disposition='cleanup_pending' in the same SQLite transaction as the privacy
+// fence. A crash between reservation and privacy fence reconciles to outcome_unknown without replay.
+func (e *Engine) DeleteHostSessionWithReceipt(ctx context.Context, sessionID string, opts WorktreeCleanup, guard func(context.Context, func() error) error, receipt *session.HostCommandReceipt) (DeleteSessionResult, error) {
+	return e.deleteSession(ctx, sessionID, opts, false, nil, guard, receipt)
 }
 
 // Limit one admitted Host attempt, not the lifetime of a pending deletion. In-flight admission does
@@ -650,7 +659,7 @@ func runDeleteEffect(ctx context.Context, guard func(context.Context, func() err
 	return guard(ctx, func() error { return effect(ctx) })
 }
 
-func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
+func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error, hostReceipt *session.HostCommandReceipt) (DeleteSessionResult, error) {
 	if receipt != nil && !unstartedOnly {
 		return DeleteSessionResult{}, ErrWorktreeOwnership
 	}
@@ -697,6 +706,16 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	var deletion session.PrivacyDeletion
 	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, func(worktree func(context.Context) error) error {
 		return runDeleteEffect(ctx, guard, func(ctx context.Context) error {
+			// P2-ENG-02: durably reserve the delete receipt BEFORE the first irreversible job-cancel
+			// or worktree-cleanup effect so a crash before the privacy fence reconciles honestly to
+			// outcome_unknown and never replays destructive side effects.
+			if hostReceipt != nil {
+				resRec := *hostReceipt
+				resRec.SessionID = sessionID
+				if _, _, err := e.store.ReserveHostReceipt(ctx, resRec); err != nil {
+					return err
+				}
+			}
 			// The session's background jobs end before its worktree or content goes (ADR-0019 §3).
 			var stopErr error
 			if e.jobs != nil {
@@ -713,7 +732,7 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 				return err
 			}
 			var err error
-			deletion, _, err = e.store.BeginPrivacyDeletion(ctx, ids)
+			deletion, _, err = e.store.BeginPrivacyDeletionWithReceipt(ctx, ids, hostReceipt)
 			return err
 		})
 	}, receipt)

@@ -64,5 +64,5 @@ func (e *Engine) admitCognitionRun(ctx context.Context, id string, opts AgentOpt
 // Active, previously executed and parent sessions are refused. Worktree safety,
 // privacy fencing, pending cleanup and error reporting are unchanged.
 func (e *Engine) DiscardUnstartedSession(ctx context.Context, id string, cleanup WorktreeCleanup) (DeleteSessionResult, error) {
-	return e.deleteSession(ctx, id, cleanup, true, nil, nil)
+	return e.deleteSession(ctx, id, cleanup, true, nil, nil, nil)
 }

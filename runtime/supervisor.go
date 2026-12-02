@@ -402,8 +402,14 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		s.mu.Lock()
 		run.terminal = true
 		s.mu.Unlock()
-		if receipt != nil && receipt.settled != nil {
+		if receipt != nil && (receipt.settled != nil || receipt.durableReceipt != nil) {
 			settled = receipt.captureSettlement(s.engine, sessionID, prepared.runID, run.epoch)
+			if receipt.durableReceipt != nil {
+				sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+				outcome := mapHostSettlementOutcome(settled.Status)
+				_ = s.engine.store.SettleRunReceipt(sctx, sessionID, prepared.runID, run.epoch, outcome, "")
+				scancel()
+			}
 		}
 	}()
 

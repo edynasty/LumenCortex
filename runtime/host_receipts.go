@@ -1,0 +1,54 @@
+package runtime
+
+import (
+	"context"
+
+	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/session"
+)
+
+// Engine durable host command receipt facade methods (HP-P2 / P2-ENG-02).
+// These delegate directly to the Engine's single SQLite session.Store without exposing *sql.DB.
+
+func (e *Engine) EnsureActiveHostNamespace(ctx context.Context, principalID, workspaceID string) (session.HostCommandNamespace, error) {
+	return e.store.EnsureActiveHostNamespace(ctx, principalID, workspaceID)
+}
+
+func (e *Engine) RotateHostNamespace(ctx context.Context, principalID, workspaceID string) (session.HostCommandNamespace, error) {
+	return e.store.RotateHostNamespace(ctx, principalID, workspaceID)
+}
+
+func (e *Engine) GetHostReceipt(ctx context.Context, namespace, commandID, principalID, workspaceID string) (session.HostCommandReceipt, error) {
+	return e.store.GetHostReceipt(ctx, namespace, commandID, principalID, workspaceID)
+}
+
+func (e *Engine) ReserveHostReceipt(ctx context.Context, rec session.HostCommandReceipt) (*session.HostCommandReceipt, bool, error) {
+	return e.store.ReserveHostReceipt(ctx, rec)
+}
+
+func (e *Engine) CommitHostReceipt(ctx context.Context, rec session.HostCommandReceipt) error {
+	return e.store.CommitHostReceipt(ctx, rec)
+}
+
+func (e *Engine) AttachHostReceiptDisposition(ctx context.Context, namespace, commandID, disposition string) error {
+	return e.store.AttachHostReceiptDisposition(ctx, namespace, commandID, disposition)
+}
+
+func (e *Engine) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (int, error) {
+	return e.store.CompactRetiredHostReceipts(ctx, keepRows)
+}
+
+func mapHostSettlementOutcome(status string) string {
+	switch status {
+	case agent.StatusCompleted:
+		return "succeeded"
+	case agent.StatusFailed:
+		return "failed"
+	case agent.StatusInterrupted:
+		return "interrupted"
+	case agent.StatusWaitingGate:
+		return "waiting_gate"
+	default:
+		return "outcome_unknown"
+	}
+}

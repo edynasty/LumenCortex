@@ -48,6 +48,8 @@ type StateInfo struct {
 	// LegacyResidue is the legacy state directory when its lumencortex.db still exists but the
 	// external state is in use. It is never read, moved or deleted by T0-S1.
 	LegacyResidue string `json:"legacyResidue,omitempty"`
+	// DBIncarnation is the immutable per-database identifier persisted in metadata['db_incarnation'].
+	DBIncarnation string `json:"dbIncarnation,omitempty"`
 }
 
 const (

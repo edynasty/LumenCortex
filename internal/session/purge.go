@@ -139,6 +139,13 @@ var ErrJobsStillActive = errors.New("session has queued or running jobs")
 // and a privacy row per id in state cleanup_pending, the root's carrying the deletion. A deletion of
 // the same root that is still pending is returned as it is, to resume.
 func (s *Store) BeginPrivacyDeletion(ctx context.Context, ids []string) (PrivacyDeletion, Revocation, error) {
+	return s.BeginPrivacyDeletionWithReceipt(ctx, ids, nil)
+}
+
+// BeginPrivacyDeletionWithReceipt commits the privacy fence and, when receipt is non-nil,
+// atomically advances the durable delete command receipt from 'reserved' to 'admitted' with
+// disposition 'cleanup_pending' in the same BEGIN IMMEDIATE transaction (P2-ENG-02).
+func (s *Store) BeginPrivacyDeletionWithReceipt(ctx context.Context, ids []string, receipt *HostCommandReceipt) (PrivacyDeletion, Revocation, error) {
 	if len(ids) == 0 {
 		return PrivacyDeletion{}, Revocation{}, ErrNotFound
 	}
@@ -223,6 +230,15 @@ func (s *Store) BeginPrivacyDeletion(ctx context.Context, ids []string) (Privacy
 			}
 			if _, err := conn.ExecContext(ctx, `INSERT INTO source_fences(scope_kind, scope_ref, epoch, reason, state, tombstone_json, created_at, updated_at)
 				VALUES('privacy', ?, ?, ?, 'cleanup_pending', ?, ?, ?)`, id, rev.Epoch, ReasonPrivacyDelete, tombstone, at, at); err != nil {
+				return err
+			}
+		}
+		if receipt != nil {
+			rec := *receipt
+			rec.Phase = HostReceiptAdmitted
+			rec.SessionID = ids[0]
+			rec.Disposition = HostDispositionCleanupPending
+			if err := RecordHostReceiptIn(ctx, conn, rec); err != nil {
 				return err
 			}
 		}

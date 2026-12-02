@@ -193,9 +193,9 @@ func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical s
 		_ = eng.Close()
 		return nil, nil, nil, "", err
 	}
-	// CursorInstance uses persistent db_incarnation once C5 populates StateInfo.DBIncarnation;
-	// fallback cleanly to empty (facade instance ID) if not yet populated.
-	dbInc := ""
+	// CursorInstance binds daemon event cursors to the persistent db_incarnation stored in
+	// metadata['db_incarnation'], so cursors survive normal daemon restarts and reset on DB rebuild.
+	dbInc := eng.StateInfo().DBIncarnation
 	facade, err := host.NewWorkspaceFacade(host.FacadeConfig{
 		Engine:         eng,
 		Supervisor:     sup,

@@ -57,6 +57,9 @@ type RunStart struct {
 	WorktreeDigest string
 	// CommitGuard authorizes the already prepared transaction at its commit boundary.
 	CommitGuard func(context.Context, func() error) error
+	// HostReceipt, when non-nil, records the durable admitted Host API receipt inside the same
+	// BEGIN IMMEDIATE transaction as the Run start (P2-ENG-02).
+	HostReceipt *HostCommandReceipt
 }
 
 // BeginRun is the Start transaction. The caller holds the session's run lock and
@@ -293,6 +296,16 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	row, err := getSession(ctx, conn, sessionID)
 	if err != nil {
 		return Session{}, nil, err
+	}
+	if start.HostReceipt != nil {
+		rec := *start.HostReceipt
+		rec.Phase = HostReceiptAdmitted
+		rec.SessionID = sessionID
+		rec.RunID = row.CurrentRunID
+		rec.RunEpoch = row.RunEpoch
+		if err := RecordHostReceiptIn(ctx, conn, rec); err != nil {
+			return Session{}, nil, err
+		}
 	}
 	commit := func() error {
 		if err := ctx.Err(); err != nil {

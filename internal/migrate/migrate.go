@@ -60,8 +60,15 @@ var ErrNoDownMigration = errors.New("no down migration")
 // cleaned (a committed revocation or an unfinished privacy cleanup).
 var ErrLiveFences = errors.New("database holds revocation or privacy fences that a downgrade would discard")
 
+// ErrActiveCommandReceipts means a downgrade below schema 31 would drop host_command_receipts while
+// it holds an active (reserved/admitted) or unresolved (outcome_unknown) durable command receipt.
+var ErrActiveCommandReceipts = errors.New("database holds active or unresolved host command receipts that a downgrade would discard")
+
 // fencesVersion is the schema version that adds source_fences (0006).
 const fencesVersion = 6
+
+// receiptsVersion is the schema version that adds host_command_receipts (0031).
+const receiptsVersion = 31
 
 // LockWait bounds how long Open and Downgrade wait for db.lock. Tests shorten it.
 var LockWait = 30 * time.Second
@@ -324,6 +331,25 @@ func refuseLiveFences(ctx context.Context, path string, v int) error {
 	return nil
 }
 
+// refuseActiveReceipts returns ErrActiveCommandReceipts when the database at version v holds a
+// reserved, admitted, or outcome_unknown host command receipt that a downgrade below 31 would drop.
+func refuseActiveReceipts(ctx context.Context, path string, v int) error {
+	db, err := sql.Open("sqlite3", readOnlySource(path))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM host_command_receipts WHERE phase IN ('reserved', 'admitted') OR disposition = 'outcome_unknown'`).Scan(&n); err != nil {
+		return fmt.Errorf("read host command receipts: %w", err)
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: %d active or unresolved receipts remain; database stays at version %d", ErrActiveCommandReceipts, n, v)
+	}
+	return nil
+}
+
 // useWAL puts the database in WAL mode, as core always has. It writes the header only when the file
 // is not WAL yet.
 func useWAL(ctx context.Context, q querier) error {
@@ -546,6 +572,11 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 	if v >= fencesVersion && to < fencesVersion {
 		// Under the exclusive lock no Engine can add a fence between this read and the down migration.
 		if err := refuseLiveFences(ctx, path, v); err != nil {
+			return v, v, err
+		}
+	}
+	if v >= receiptsVersion && to < receiptsVersion {
+		if err := refuseActiveReceipts(ctx, path, v); err != nil {
 			return v, v, err
 		}
 	}

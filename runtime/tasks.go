@@ -451,7 +451,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 		if releaseErr := releaseBootstrap(); releaseErr != nil {
 			return ExecutionTask{}, errors.Join(cause, releaseErr)
 		}
-		if _, cleanErr := e.deleteSession(context.WithoutCancel(ctx), child, WorktreeCleanup{}, true, &receipt, nil); cleanErr != nil {
+		if _, cleanErr := e.deleteSession(context.WithoutCancel(ctx), child, WorktreeCleanup{}, true, &receipt, nil, nil); cleanErr != nil {
 			return ExecutionTask{}, errors.Join(cause, fmt.Errorf("rollback of execution child %s not confirmed: %w", child, cleanErr))
 		}
 		return ExecutionTask{}, cause

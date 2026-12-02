@@ -272,7 +272,7 @@ func (s *RunSupervisor) startChildSuccessor(ctx context.Context, c ChildRecovery
 				if releaseErr != nil {
 					return errors.Join(provisionErr, releaseErr)
 				}
-				_, cleanErr := e.deleteSession(context.WithoutCancel(ctx), id, WorktreeCleanup{}, true, &receipt, nil)
+				_, cleanErr := e.deleteSession(context.WithoutCancel(ctx), id, WorktreeCleanup{}, true, &receipt, nil, nil)
 				return errors.Join(provisionErr, cleanErr)
 			}
 		}
