@@ -108,10 +108,13 @@ type corpusCount struct {
 	Sessions       int `json:"sessionsInSplit"`
 	SessionsNoCall int `json:"sessionsWithoutToolCalls"`
 	// InheritedCalls are calls that repeat a call an earlier session of the corpus recorded first (same
-	// tool call id): a forked subagent's (EXP-003 R3) or an OMP session resumed into a new file (T6,
-	// EXP-008 §9 T1). They are left out. CopiedAcross counts those first recorded in another trial.
+	// tool call id and recorded content, corpus.Lineage): a forked subagent's (EXP-003 R3) or an OMP
+	// session resumed into a new file (T6, EXP-008 §9 T1). They are left out. CopiedAcross counts those
+	// first recorded in another trial; IDCollisions counts calls whose id an earlier session holds with
+	// other content, which are kept (EXP-008 §9 T3).
 	InheritedCalls int `json:"inheritedCallsDropped"`
 	CopiedAcross   int `json:"inheritedFromOtherTrials"`
+	IDCollisions   int `json:"idCollisions"`
 	SkippedFiles   int `json:"skippedFiles,omitempty"`
 }
 
@@ -280,13 +283,14 @@ func (st *state) trial(c, key string, reward *float64, ss []*corpus.Session) {
 		trials[i].reward = reward
 	}
 	lin, trialOf := st.lineage[c], st.trialOf[c]
+	cnt.IDCollisions = lin.Collisions()
 	for _, s := range ss {
 		cnt.Sessions++
 		var calls []monitor.Call
 		for _, call := range monitor.Calls(s) {
 			if lin.Copied(s.ID, call.ID) {
 				cnt.InheritedCalls++
-				if trialOf[lin.Owner(call.ID)] != trialOf[s.ID] {
+				if trialOf[lin.Owner(s.ID, call.ID)] != trialOf[s.ID] {
 					cnt.CopiedAcross++
 				}
 				continue

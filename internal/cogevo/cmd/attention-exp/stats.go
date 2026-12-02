@@ -332,8 +332,8 @@ func writeTables(w io.Writer, split string, rs []corpusResult, counts map[string
 	for _, c := range order {
 		cnt := counts[c]
 		first := byCorpus[c][0]
-		fmt.Fprintf(w, "\n## %s\n\nTrials %d (in split %d; duplicate databases left out %d), sessions %d (in split %d); history units at end %d; inherited calls left out %d (first recorded in another trial %d); lineages of more than one session %d (%d sessions).\n",
-			c, cnt.Trials, cnt.TrialsInSplit, cnt.DuplicateDBs, cnt.Sessions, cnt.SessionsSplit, cnt.HistoryUnits, cnt.InheritedCalls, cnt.CopiedAcross, cnt.Lineages, cnt.LineageSessions)
+		fmt.Fprintf(w, "\n## %s\n\nTrials %d (in split %d; duplicate databases left out %d), sessions %d (in split %d); history units at end %d; inherited calls left out %d (first recorded in another trial %d); lineages of more than one session %d (%d sessions); calls reusing an earlier session's id with other content, kept %d.\n",
+			c, cnt.Trials, cnt.TrialsInSplit, cnt.DuplicateDBs, cnt.Sessions, cnt.SessionsSplit, cnt.HistoryUnits, cnt.InheritedCalls, cnt.CopiedAcross, cnt.Lineages, cnt.LineageSessions, cnt.IDCollisions)
 		fmt.Fprintf(w, "Calls %d, failed %d, never run %d, failed without a cue %d, triggers %d. The agent's own outcome after a trigger: resolved within 3 calls %d, later %d, unresolved %d.\n\n",
 			first.Calls, first.Failed, first.NotStarted, first.NoCue, first.Triggers, first.TriggerSelf["fast"], first.TriggerSelf["slow"], first.TriggerSelf["unresolved"])
 		fmt.Fprintln(w, "| Arm | Pushes | /100 calls | /100 failed | Sessions with push | Byte share (H-ATT-1) | Session share p50 / p95 | Identity | Resolved | Redundant (self ≤ 3 calls) | Same task | Coverage < 0.8 | Rank 0 / 1-7 / 8-31 |")

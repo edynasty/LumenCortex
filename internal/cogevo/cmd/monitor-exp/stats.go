@@ -241,7 +241,8 @@ func writeTables(w io.Writer, split string, ms []metrics, overlap map[string]*[2
 	}
 	for _, c := range corpora {
 		cnt := counts[c]
-		fmt.Fprintf(w, "\n## %s\n\nTrials read %d, in this split %d; sessions %d (%d without tool calls).\n", c, cnt.TrialsRead, cnt.TrialsInSplit, cnt.Sessions, cnt.SessionsNoCall)
+		fmt.Fprintf(w, "\n## %s\n\nTrials read %d, in this split %d; sessions %d (%d without tool calls); inherited calls left out %d (first recorded in another trial %d); calls reusing an earlier session's id with other content, kept %d.\n",
+			c, cnt.TrialsRead, cnt.TrialsInSplit, cnt.Sessions, cnt.SessionsNoCall, cnt.InheritedCalls, cnt.CopiedAcross, cnt.IDCollisions)
 		fmt.Fprintf(w, "\n### Base rates (§5.1)\n\n| Arm | Trials n≥2 | Trials n≥3 | Failed trials n≥3 | Sessions n≥2 / n≥3 of N |\n|---|---|---|---|---|\n")
 		for _, m := range ms {
 			if m.Corpus == c {

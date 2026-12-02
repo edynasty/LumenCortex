@@ -1,46 +1,78 @@
 package corpus
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
 	"time"
 )
 
-// CallRef is what Lineage needs about one session: its id, start time and the ids of its tool calls.
+// CallRef is what Lineage needs about one session: its id, start time and its tool calls.
 type CallRef struct {
 	Session string
 	Created time.Time
-	Calls   []string
+	Calls   []CallKey
 }
 
-// Refs returns the CallRef of every session: the ids of the tool calls its visible messages carry
-// (assistant tool calls and tool results).
+// CallKey is one tool call of a session: its id and its content key. A copy repeats both; two
+// independent calls can share an id (EXP-008 §9 T3: scripted providers reuse fixed ids, and an
+// upstream derives ids from the call's name and arguments), so the id alone does not name a call.
+type CallKey struct {
+	ID, Key string
+}
+
+// Refs returns the CallRef of every session. A call's key is its id with a hash of the tool name,
+// the arguments and the result text the session recorded for it, so a copied call (same id, same
+// recorded call and result) shares the key and an independent call that reuses the id does not.
 func Refs(ss []*Session) []CallRef {
 	out := make([]CallRef, len(ss))
 	for i, s := range ss {
+		type rec struct{ name, args, result string }
+		recs := map[string]*rec{}
 		var ids []string
+		get := func(id string) *rec {
+			r := recs[id]
+			if r == nil {
+				r = &rec{}
+				recs[id] = r
+				ids = append(ids, id)
+			}
+			return r
+		}
 		for _, m := range s.Msgs {
 			for _, c := range m.ToolCalls {
-				ids = append(ids, c.ID)
+				if c.ID != "" {
+					r := get(c.ID)
+					r.name, r.args = c.Name, string(c.Arguments)
+				}
 			}
 			if m.ToolCallID != "" {
-				ids = append(ids, m.ToolCallID)
+				get(m.ToolCallID).result = m.Content
 			}
 		}
-		out[i] = CallRef{Session: s.ID, Created: s.Created, Calls: ids}
+		calls := make([]CallKey, len(ids))
+		for j, id := range ids {
+			r := recs[id]
+			h := sha256.Sum256([]byte(r.name + "\x00" + r.args + "\x00" + r.result))
+			calls[j] = CallKey{ID: id, Key: id + "\x00" + hex.EncodeToString(h[:16])}
+		}
+		out[i] = CallRef{Session: s.ID, Created: s.Created, Calls: calls}
 	}
 	return out
 }
 
 // Lineage says which tool calls of a corpus are copies of a call another session recorded, and which
-// sessions share recorded history. A tool-call id names one call: a session that holds an id an
-// earlier session already holds copied it (a forked subagent repeats its parent's calls, EXP-003 R3;
-// an OMP session resumed or branched into a new file repeats every entry of its source, EXP-008 §9
-// T1). Earlier is the replay's order, start time then id (attention.Replay). Sessions linked by a
-// shared id form one lineage: what one of them recorded is part of the others' own past.
+// sessions share recorded history. A session that holds a call (id and content key) an earlier
+// session already holds copied it (a forked subagent repeats its parent's calls, EXP-003 R3; an OMP
+// session resumed or branched into a new file repeats every entry of its source, EXP-008 §9 T1).
+// Earlier is the replay's order, start time then id (attention.Replay). Sessions linked by a shared
+// call form one lineage: what one of them recorded is part of the others' own past.
 type Lineage struct {
-	owner map[string]string // call id -> the earliest session holding it
-	root  map[string]string // session id -> its lineage's earliest session
-	size  map[string]int    // lineage root -> sessions in it
+	owner      map[string]string            // call key -> the earliest session holding it
+	key        map[string]map[string]string // session -> call id -> its key in that session
+	root       map[string]string            // session id -> its lineage's earliest session
+	size       map[string]int               // lineage root -> sessions in it
+	collisions int
 }
 
 // NewLineage builds the lineage of the given sessions.
@@ -52,7 +84,8 @@ func NewLineage(refs []CallRef) *Lineage {
 		}
 		return order[a].Session < order[b].Session
 	})
-	l := &Lineage{owner: map[string]string{}, root: map[string]string{}, size: map[string]int{}}
+	l := &Lineage{owner: map[string]string{}, key: map[string]map[string]string{}, root: map[string]string{}, size: map[string]int{}}
+	idOwner := map[string]string{} // call id -> the earliest session holding it, under any key
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(s string) string {
@@ -66,13 +99,26 @@ func NewLineage(refs []CallRef) *Lineage {
 	for i, r := range order {
 		parent[r.Session] = r.Session
 		rank[r.Session] = i
-		for _, id := range r.Calls {
-			if id == "" {
+		keys := l.key[r.Session]
+		if keys == nil {
+			keys = map[string]string{}
+			l.key[r.Session] = keys
+		}
+		for _, c := range r.Calls {
+			if c.ID == "" {
 				continue
 			}
-			first, ok := l.owner[id]
+			if _, seen := keys[c.ID]; !seen {
+				keys[c.ID] = c.Key
+			}
+			first, ok := l.owner[c.Key]
 			if !ok {
-				l.owner[id] = r.Session
+				l.owner[c.Key] = r.Session
+				if prev, held := idOwner[c.ID]; held && prev != r.Session {
+					l.collisions++
+				} else if !held {
+					idOwner[c.ID] = r.Session
+				}
 				continue
 			}
 			// Keep the earliest session as the root, so a lineage is named by where it began.
@@ -93,14 +139,25 @@ func NewLineage(refs []CallRef) *Lineage {
 	return l
 }
 
-// Copied reports whether call id in session was first recorded by another session.
+// Copied reports whether session's call id was first recorded by another session: the same id with
+// the same recorded call and result.
 func (l *Lineage) Copied(session, id string) bool {
-	owner, ok := l.owner[id]
-	return ok && id != "" && owner != session
+	owner := l.Owner(session, id)
+	return owner != "" && owner != session
 }
 
-// Owner returns the session that first recorded call id ("" when no session holds it).
-func (l *Lineage) Owner(id string) string { return l.owner[id] }
+// Owner returns the session that first recorded session's call id ("" when session holds no such id).
+func (l *Lineage) Owner(session, id string) string {
+	key, ok := l.key[session][id]
+	if !ok {
+		return ""
+	}
+	return l.owner[key]
+}
+
+// Collisions returns the number of calls whose id an earlier session holds with other content:
+// independent calls that reuse an id, which an id-only rule would have taken for copies.
+func (l *Lineage) Collisions() int { return l.collisions }
 
 // Related reports whether two sessions belong to one lineage (a session is related to itself).
 func (l *Lineage) Related(a, b string) bool {

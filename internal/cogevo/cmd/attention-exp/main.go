@@ -85,10 +85,12 @@ type corpusCount struct {
 	SessionsSplit  int `json:"sessionsInSplit"`
 	InheritedCalls int `json:"inheritedCallsInSplit"`
 	// CopiedAcross counts the inherited calls in split whose first session is in another trial (§9 T1);
-	// Lineages and LineageSessions count the lineages of more than one session in the corpus.
+	// Lineages and LineageSessions count the lineages of more than one session in the corpus;
+	// IDCollisions counts calls whose id an earlier session holds with other content (§9 T3).
 	CopiedAcross    int `json:"inheritedFromOtherTrials"`
 	Lineages        int `json:"lineages"`
 	LineageSessions int `json:"lineageSessions"`
+	IDCollisions    int `json:"idCollisions"`
 	SkippedFiles    int `json:"skippedFiles,omitempty"`
 	HistoryUnits    int `json:"historyUnitsAtEnd"`
 }
@@ -200,6 +202,7 @@ func prepare(o options, trials []*trialInfo, cnt *corpusCount) ([]*corpus.Sessio
 	}
 	lin := corpus.NewLineage(corpus.Refs(all))
 	cnt.Lineages, cnt.LineageSessions = lin.Shared()
+	cnt.IDCollisions = lin.Collisions()
 	info := map[string]*sessInfo{}
 	for _, tr := range trials {
 		in := splitOf(tr.key) == o.split
@@ -213,7 +216,7 @@ func prepare(o options, trials []*trialInfo, cnt *corpusCount) ([]*corpus.Sessio
 				si.resultBytes += len(c.Result)
 				if lin.Copied(s.ID, c.ID) {
 					si.inherited[i] = true
-					if in && trialOf[lin.Owner(c.ID)] != tr {
+					if in && trialOf[lin.Owner(s.ID, c.ID)] != tr {
 						cnt.CopiedAcross++
 					}
 				}
