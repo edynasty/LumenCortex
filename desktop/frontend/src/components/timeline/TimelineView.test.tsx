@@ -113,7 +113,7 @@ beforeEach(() => {
   });
   mocks.onRuntimeEvent.mockImplementation(() => () => undefined);
   mocks.resumeRuntimeEvents.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(page(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })])));
-  mocks.runtimeEventDetails.mockResolvedValue({ event: EVENTS[3], contentStatus: "metadata_only" });
+  mocks.runtimeEventDetails.mockResolvedValue({ contentStatus: "metadata_only" });
   mocks.controlHub.mockResolvedValue(outcome());
   width = 1440;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ width, height: 800, top: 0, left: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }));
@@ -200,13 +200,36 @@ describe("TimelineView: events", () => {
 
   it("says the arguments and result are Core's bounded copy from the transcript", async () => {
     const user = userEvent.setup();
-    mocks.runtimeEventDetails.mockResolvedValue({ event: EVENTS[3], arguments: { command: "go test" }, result: { content: "ok" }, contentStatus: "bounded_transcript" });
+    mocks.runtimeEventDetails.mockResolvedValue({ arguments: { command: "go test" }, result: { content: "ok" }, contentStatus: "bounded_transcript" });
     await timeline();
     const list = await screen.findByRole("listbox", { name: labels.tlEvents });
     list.focus();
     await user.keyboard("{End}");
     expect(await within(detail()).findByRole("region", { name: labels.tlResult })).toBeInTheDocument();
     expect(within(detail()).getByText(labels.tlContentBounded)).toBeInTheDocument();
+  });
+
+  it("says which part the Host left out for its size, and draws no box for it", async () => {
+    const user = userEvent.setup();
+    mocks.runtimeEventDetails.mockResolvedValue({ arguments: { command: "go test" }, resultBytes: 70 << 10, contentOmitted: true, contentStatus: "bounded_transcript" });
+    await timeline();
+    const list = await screen.findByRole("listbox", { name: labels.tlEvents });
+    list.focus();
+    await user.keyboard("{End}");
+    expect(await within(detail()).findByRole("region", { name: labels.tlArguments })).toBeInTheDocument();
+    expect(within(detail()).queryByRole("region", { name: labels.tlResult })).toBeNull();
+    expect(within(detail()).getByText(fill(labels.tlContentOmitted, { parts: `${labels.tlResult} ${formatByteSize(70 << 10)}` }))).toBeInTheDocument();
+  });
+
+  it("says nothing about the content as complete when Core names a status this Desktop does not know", async () => {
+    const user = userEvent.setup();
+    mocks.runtimeEventDetails.mockResolvedValue({ contentStatus: "unavailable" });
+    await timeline();
+    const list = await screen.findByRole("listbox", { name: labels.tlEvents });
+    list.focus();
+    await user.keyboard("{End}");
+    expect(await within(detail()).findByText(labels.tlContentUnavailable)).toBeInTheDocument();
+    expect(within(detail()).queryByText(labels.tlContentBounded)).toBeNull();
   });
 
   it("draws the disclosure of a folded section with the icon set, not a text glyph", async () => {
