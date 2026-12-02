@@ -66,6 +66,9 @@ type Input = {
   onNewPanelConversation: () => void;
   /** Puts the keyboard in the composer of the workspace in front; false when there is none to take it. */
   onAskAgent: () => boolean;
+  /** ⌘/ and ⌘⇧M: the composer in front takes the keyboard, or opens its model menu (CP-F06). */
+  onFocusComposer: () => boolean;
+  onPickModel: () => boolean;
   onPickWorkspace: () => void;
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
@@ -364,6 +367,11 @@ export function useWorkspaceCommands(input: Input) {
         if (!hasProject) return false;
         if (state.mode === "ide") shell?.revealInspector();
         return input.onAskAgent();
+      case "composer.focus":
+      case "composer.pickModel":
+        if (!hasProject) return false;
+        if (state.mode === "ide") shell?.revealInspector();
+        return command === "composer.focus" ? input.onFocusComposer() : input.onPickModel();
       case "workbench.mode.agents":
       case "workbench.mode.ide":
         if (!hasProject) return false;

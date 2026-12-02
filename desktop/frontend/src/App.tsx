@@ -25,7 +25,8 @@ import { useLayoutPreference } from "./lib/layout-preference";
 import type { RuntimeEvent } from "./types";
 import type { WorktreeCleanupTarget } from "./components/worktree/WorktreeCleanupDialog";
 import { workbench } from "./workbench/store/store";
-import { pruneComposerQuotes, QUOTE_MAX, quoteFocusedEditor, useComposerQuotes } from "./app/hooks/useEditorSelectionQuotes";
+import { useComposerTargets } from "./app/hooks/useComposerTargets";
+import { pruneComposerQuotes, useComposerQuotes } from "./app/hooks/useEditorSelectionQuotes";
 
 // The Agent panel's new conversation keeps its own unsent text; the Agents one is under "".
 const PANEL_NEW_DRAFT = "panel:new";
@@ -82,8 +83,6 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("task");
   const [worktreeCleanupTarget, setWorktreeCleanupTarget] = useState<WorktreeCleanupTarget | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  const panelComposerRef = useRef<HTMLTextAreaElement | null>(null);
 
   // What every composer shares: the window's drafts, agent catalog, permission and remembered model
   // (docs/desktop-2.0/module-3-ide/DESIGN.md §3.4). Each conversation keeps its own agent, model and
@@ -226,36 +225,21 @@ export default function App() {
     resetSessionRuntime: conversation.resetData,
   });
 
+  const targets = useComposerTargets({ workspace: state.workspace, labels: t, addPanelQuote: panel.addQuote, onNotice: setNotice });
+
   function newTask() {
     conversation.resetComposer();
     setRoute({ kind: "new-task" });
     setInspectorOpen(false);
     setSidebarDrawerOpen(false);
-    window.setTimeout(() => composerRef.current?.focus(), 0);
+    targets.focusComposerSoon();
   }
 
-  // The panel's composer takes the keyboard once the panel is on screen; the command that asked showed it
-  // (docked, or a drawer in a narrow window).
-  const focusPanelComposer = () => window.setTimeout(() => panelComposerRef.current?.focus(), 0);
   function newPanelConversation() {
     panel.resetComposer();
     workbench.dispatch({ type: "chatOpen", sessionId: "" });
-    focusPanelComposer();
+    targets.focusPanelComposer();
   }
-  function askAgent(): boolean {
-    const shell = workbench.getState();
-    if (shell.mode === "ide") {
-      // ⌘L with code selected quotes it into the Agent panel's composer (DT-D12); else it only focuses.
-      const quote = quoteFocusedEditor(shell.ide, state.workspace, t);
-      if (quote && panel.addQuote(quote) === "full") setNotice({ text: t.quoteLimit(QUOTE_MAX) });
-      focusPanelComposer();
-      return true;
-    }
-    if (!composerRef.current) return false;
-    composerRef.current.focus();
-    return true;
-  }
-
   return (
     <WorkspaceView
       route={route}
@@ -303,8 +287,8 @@ export default function App() {
       error={error}
       notice={notice}
       ompImport={ompImport}
-      textareaRef={composerRef}
-      panelTextareaRef={panelComposerRef}
+      textareaRef={targets.composerRef}
+      panelTextareaRef={targets.panelComposerRef}
       onSetRoute={setRoute}
       onLayoutChange={setLayout}
       onSidebarDrawerOpenChange={setSidebarDrawerOpen}
@@ -316,7 +300,9 @@ export default function App() {
       onWorktreeCleanupCompleted={(deletedSessionIds) => void completeWorktreeCleanup(deletedSessionIds)}
       onNewTask={newTask}
       onNewPanelConversation={newPanelConversation}
-      onAskAgent={askAgent}
+      onAskAgent={targets.askAgent}
+      onFocusComposer={targets.focusComposer}
+      onPickModel={targets.pickModel}
       onPickWorkspace={projectSwitch.pickWorkspace}
       onOpenWorkspace={projectSwitch.openWorkspace}
       onCreateDebugConversation={() => createDebugConversation(t.rdDebugGoal, setState)}

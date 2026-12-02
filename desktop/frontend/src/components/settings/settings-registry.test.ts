@@ -30,7 +30,7 @@ describe("the settings registry", () => {
     expect(ids("agent").slice(0, 2)).toEqual(["agents", expect.stringMatching(/^shortcut\./)]);
     expect(ids("agent").indexOf("agents")).toBeLessThan(ids("agent").indexOf("general.concurrency"));
     // A title prefix outranks a word inside a title, which outranks a keyword.
-    expect(ids("model")).toEqual(["models", "general.defaultModel", "mcp"]);
+    expect(ids("model")).toEqual(["models", "shortcut.composer.pickModel", "general.defaultModel", "mcp"]);
     // Either language finds the same item, by title or by keyword.
     expect(ids("主题")[0]).toBe("general.theme");
     expect(ids("appearance")[0]).toBe("general.theme");

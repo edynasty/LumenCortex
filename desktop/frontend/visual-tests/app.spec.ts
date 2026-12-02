@@ -14,6 +14,9 @@ import darkPlus from "@shikijs/themes/dark-plus";
 import lightPlus from "@shikijs/themes/light-plus";
 import { replacedColour } from "../src/lib/highlight-colours";
 
+// A thread's composer continues it (CP-F07): its prompt says so, idle or while the run goes on.
+const FOLLOW_UP = /^(Follow up on this thread…|Running; draft your follow-up…)$/;
+
 const WIDTHS = [1568, 1440, 1180, 820, 560] as const;
 
 async function open(page: Page, query = "", width = 1440) {
@@ -1055,7 +1058,7 @@ test.describe("Core-backed interactions", () => {
     await page.keyboard.press("Enter");
     await expect(chip).toHaveAccessibleName("Effort: Auto");
 
-    await page.getByRole("textbox", { name: "Start another task" }).fill("judge this turn");
+    await page.getByRole("textbox", { name: FOLLOW_UP }).fill("judge this turn");
     await page.getByRole("button", { name: "Resume" }).click();
     const sent = await page.evaluate(() => (window as Window & { __lcxEfforts?: { effort?: string }[] }).__lcxEfforts ?? []);
     expect(sent.at(-1)?.effort).toBe("auto");
@@ -1091,7 +1094,7 @@ test.describe("Core-backed interactions", () => {
     await page.keyboard.press("Escape");
 
     // Sending applies it once: the stub re-pins like Core's model.user rule.
-    await page.getByRole("textbox", { name: "Start another task" }).fill("continue with mini");
+    await page.getByRole("textbox", { name: FOLLOW_UP }).fill("continue with mini");
     await page.getByRole("button", { name: "Resume" }).click();
     await expect(page.getByRole("button", { name: /^Model:/ })).toHaveAccessibleName("Model: GPT-5.6 Mini");
     await expect(page.getByRole("button", { name: /^Model:/ })).not.toContainText("Pending");
@@ -1150,7 +1153,7 @@ test.describe("Core-backed interactions", () => {
     await open(page, "", 1180);
     await openThread(page, "Provider settings refactor");
     await page.keyboard.press("ControlOrMeta+/");
-    await expect(page.getByRole("textbox", { name: "Start another task" })).toBeFocused();
+    await expect(page.getByRole("textbox", { name: FOLLOW_UP })).toBeFocused();
     await page.keyboard.press("ControlOrMeta+Shift+KeyM");
     await expect(page.getByRole("textbox", { name: "Search models" })).toBeFocused();
     await page.keyboard.press("Escape");

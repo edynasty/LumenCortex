@@ -21,6 +21,17 @@ import "./composer.css";
 /** The composer's copy: the whole app copy plus the picker placeholder, which depends on config. */
 export type ComposerCopy = AppCopy & { noModels: string };
 
+/** Each mounted composer's model menu, by its input (CP-F06). */
+const pickers = new WeakMap<HTMLTextAreaElement, () => void>();
+
+/** Opens the model menu of the composer whose input this is; false when it has none on screen. */
+export function openModelPicker(textarea: HTMLTextAreaElement | null): boolean {
+  const open = textarea ? pickers.get(textarea) : undefined;
+  if (!open) return false;
+  open();
+  return true;
+}
+
 export type { ComposerAgent };
 
 export const COMPOSER_MAX_HEIGHT = 220;
@@ -146,22 +157,13 @@ export function Composer({
     element.style.height = `${Math.min(element.scrollHeight, COMPOSER_MAX_HEIGHT)}px`;
   }, [value]);
 
-  // Global shortcuts: ⌘/ focuses the composer, ⌘⇧M opens the model picker (no other command in the
-  // window shell uses these).
+  // ⌘⇧M (CP-F06): the keymap's composer.pickModel opens the model menu of the composer in front, found
+  // by its input; the composer itself listens to no window key.
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "m") {
-        event.preventDefault();
-        modelPickerRef.current?.open();
-      } else if (!event.shiftKey && key === "/") {
-        event.preventDefault();
-        innerTextareaRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    const element = innerTextareaRef.current;
+    if (!element) return;
+    pickers.set(element, () => modelPickerRef.current?.open());
+    return () => { pickers.delete(element); };
   }, []);
 
   // Enter sends, Shift+Enter breaks a line. During IME composition Enter confirms the composition
@@ -198,6 +200,9 @@ export function Composer({
   const policyCap = underCeiling(POLICY_ORDER, policy, selectedAgent?.policy ?? "full");
   const capReason = selectedAgent ? copy.agentCapsControls.replace("{agent}", agentName(selectedAgent, copy)) : undefined;
 
+  // A thread's composer continues that thread (CP-F07); it never starts another task.
+  const prompt = variant === "new" ? copy.composerPlaceholder : running ? copy.followUpWhileRunning : copy.followUpPlaceholder;
+
   return (
     <form
       className={`composer ${variant === "new" ? "is-new" : ""} ${running ? "is-running" : ""}`}
@@ -209,8 +214,8 @@ export function Composer({
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         onKeyDown={onTextareaKeyDown}
-        placeholder={variant === "new" ? copy.composerPlaceholder : copy.startAnother}
-        aria-label={variant === "new" ? copy.composerPlaceholder : copy.startAnother}
+        placeholder={prompt}
+        aria-label={prompt}
         rows={variant === "new" ? 3 : 1}
         autoFocus={autoFocus}
         disabled={busy && running}

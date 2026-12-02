@@ -6,6 +6,9 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+// A thread's composer continues it (CP-F07): its prompt says so, idle or while the run goes on.
+const FOLLOW_UP = /^(Follow up on this thread…|Running; draft your follow-up…)$/;
+
 async function open(page: Page, width = 1440, query = "") {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -45,7 +48,7 @@ test("the IDE opens with the Agent panel beside the editors, and a conversation 
 
   await openInPanel(page, "Session tags migration");
   await expect(segment(page, "IDE")).toHaveAttribute("aria-checked", "true");
-  await expect(panel(page).getByRole("textbox", { name: "Start another task" })).toBeVisible();
+  await expect(panel(page).getByRole("textbox", { name: FOLLOW_UP })).toBeVisible();
 
   // The panel's tabs are its own: the Agents title row did not gain one.
   await page.keyboard.press("Control+Meta+1");
@@ -83,7 +86,7 @@ test("a switch leaves the panel's conversation as it was: no Core reads, the sam
   await open(page);
   await toIde(page);
   await openInPanel(page, "Provider settings refactor");
-  const composer = panel(page).getByRole("textbox", { name: "Start another task", includeHidden: true });
+  const composer = panel(page).getByRole("textbox", { name: FOLLOW_UP, includeHidden: true });
   await composer.fill("draft typed in the panel");
   await page.waitForTimeout(300);
   await calls(page);

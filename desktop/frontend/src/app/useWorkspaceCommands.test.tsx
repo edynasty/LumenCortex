@@ -7,6 +7,7 @@ import { bridge } from "../lib/bridge";
 import { initialState } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
+import { keysFor } from "../workbench/commands/default-keybindings";
 import type { IdeController } from "./hooks/useIdeController";
 import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import type { PanelDock } from "./hooks/usePanelDock";
@@ -27,6 +28,8 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
   const onNewTask = vi.fn();
   const onNewPanelConversation = vi.fn();
   const onAskAgent = vi.fn(() => true);
+  const onFocusComposer = vi.fn(() => true);
+  const onPickModel = vi.fn(() => true);
   const onSetRoute = vi.fn();
   const onSettingsChange = vi.fn();
   const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
@@ -56,6 +59,8 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onNewTask,
     onNewPanelConversation,
     onAskAgent,
+    onFocusComposer,
+    onPickModel,
     onPickWorkspace,
     onLocaleChange: vi.fn(),
     onThemePreferenceChange: vi.fn(),
@@ -66,7 +71,7 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onInspectorTabChange: vi.fn(),
     onInspectorOpenChange: vi.fn(),
   }));
-  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, panel, onNewTask, onNewPanelConversation, onAskAgent };
+  return { result, onSetRoute, onMigrateSubagentModel, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, panel, onNewTask, onNewPanelConversation, onAskAgent, onFocusComposer, onPickModel };
 }
 
 describe("the subagentModel migration prompt", () => {
@@ -571,6 +576,23 @@ describe("while the IDE is in front", () => {
     expect(shellActions.revealInspector).toHaveBeenCalledTimes(1);
     expect(onAskAgent).toHaveBeenCalledTimes(2);
     expect(setup("", initialState(), shellActions, "").result.current.run("agent.ask")).toBe(false);
+  });
+
+  // CP-F06: one keymap binding each, so the composer kept mounted behind the other workspace never answers.
+  it("routes ⌘/ and ⌘⇧M to the composer in front through the keymap, showing the Agent panel in the IDE", () => {
+    ideWith("ide-composer");
+    const shellActions = { toggleSidebar: vi.fn(), toggleInspector: vi.fn(), revealInspector: vi.fn(), hideInspector: vi.fn(), toggleBottom: vi.fn(), resetLayout: vi.fn(), inspectorAvailable: true };
+    const { result, onFocusComposer, onPickModel } = setup("", workbench.getState(), shellActions);
+    expect(result.current.run("composer.focus")).toBe(true);
+    expect(result.current.run("composer.pickModel")).toBe(true);
+    expect(shellActions.revealInspector).toHaveBeenCalledTimes(2);
+    workbench.dispatch({ type: "setMode", mode: "agents" });
+    expect(result.current.run("composer.focus")).toBe(true);
+    expect(shellActions.revealInspector).toHaveBeenCalledTimes(2);
+    expect([onFocusComposer.mock.calls.length, onPickModel.mock.calls.length]).toEqual([2, 1]);
+    expect(setup("", initialState(), shellActions, "").result.current.run("composer.focus")).toBe(false);
+    expect(keysFor("composer.focus")).toEqual(["mod+/"]);
+    expect(keysFor("composer.pickModel")).toEqual(["shift+mod+m"]);
   });
 
   it("Settings opens as an editor in the active group, not as an Agents tab", () => {

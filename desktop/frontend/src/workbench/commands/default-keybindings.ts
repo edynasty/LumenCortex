@@ -43,6 +43,8 @@ export type CommandId =
   | "debug.stepOut"
   | "debug.toggleBreakpoint"
   | "agent.ask"
+  | "composer.focus"
+  | "composer.pickModel"
   | "settings.search"
   | "sessions.search"
   // Run from menus only; no default key.
@@ -96,6 +98,11 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   { key: "shift+mod+d", command: "ide.view.debug", when: "hasProject" },
   // Ask Agent (module-3-ide/DESIGN.md §3.5): the Agent panel's composer in the IDE, the thread's in Agents.
   { key: "mod+l", command: "agent.ask", when: "hasProject", inTerminal: true },
+  // The composer in front (CP-F06): the Agent panel's in the IDE, the conversation's in Agents. One
+  // binding each, so a composer kept mounted behind the other workspace never answers. Not from the code
+  // editor: ⌘/ is its Toggle Line Comment.
+  { key: "mod+/", command: "composer.focus", when: "hasProject && !codeFocus" },
+  { key: "shift+mod+m", command: "composer.pickModel", when: "hasProject && !codeFocus" },
   // Find in Settings (module-1-shell DESIGN §7.7): only while a Settings view is on screen, where no
   // editor or terminal has the key.
   { key: "mod+f", command: "settings.search", when: "settingsVisible" },

@@ -29,6 +29,8 @@ export const COMMAND_META = {
   "app.settings": { category: "app", title: (l) => l.cmdSettings },
   "session.new": { category: "app", title: (l) => l.cmdNewThread },
   "agent.ask": { category: "app", title: (l) => l.askAgent },
+  "composer.focus": { category: "app", title: (l) => l.cmdFocusComposer },
+  "composer.pickModel": { category: "app", title: (l) => l.cmdPickModel },
   "settings.search": { category: "app", title: (l) => l.cmdSettingsSearch },
   "sessions.search": { category: "app", title: (l) => l.cmdSessionsSearch },
 

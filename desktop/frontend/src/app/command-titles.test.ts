@@ -16,7 +16,7 @@ const ALL_COMMANDS: CommandId[] = [
   "workbench.tab.closeOthers", "workbench.tab.closeToRight", "workbench.tab.closeAll", "workbench.tab.pin", "workbench.tab.unpin",
   "debug.start", "debug.stop", "debug.stepOver", "debug.stepInto", "debug.stepOut", "debug.toggleBreakpoint",
   "workbench.mode.agents", "workbench.mode.ide", "ide.quickOpen", "ide.view.explorer", "ide.view.search", "ide.view.scm", "ide.view.debug",
-  "agent.ask", "settings.search", "sessions.search",
+  "agent.ask", "composer.focus", "composer.pickModel", "settings.search", "sessions.search",
 ];
 
 describe("command titles and categories", () => {

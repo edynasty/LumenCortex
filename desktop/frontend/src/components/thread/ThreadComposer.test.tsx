@@ -1,9 +1,9 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 import { copy, type AppCopy } from "../../lib/i18n/app-copy";
-import type { ComposerCopy } from "../composer/Composer";
+import { openModelPicker, type ComposerCopy } from "../composer/Composer";
 import { ThreadComposer } from "./ThreadComposer";
 
 const t = copy.en;
@@ -61,10 +61,37 @@ function renderComposer(overrides: Partial<Parameters<typeof ThreadComposer>[0]>
 }
 
 describe("ThreadComposer", () => {
+  // CP-F07: a thread's composer continues that thread; its prompt never offers another task.
+  it("prompts a follow-up on the thread, idle and while the run goes on", () => {
+    renderComposer();
+    expect(screen.getByRole("textbox", { name: t.followUpPlaceholder })).toHaveAttribute("placeholder", t.followUpPlaceholder);
+    cleanup();
+    renderComposer({ running: true });
+    expect(screen.getByRole("textbox", { name: t.followUpWhileRunning })).toBeInTheDocument();
+  });
+
+  // CP-F06: two composers stay mounted (Agents and the IDE panel); the window's keys reach neither
+  // directly, and the keymap opens the model menu of the one it names by its input.
+  it("listens to no window key and opens only the named composer's model menu", () => {
+    const models = [{ ref: "p/m", label: "m", group: "p", description: "", isDefault: true, missingSecret: false, efforts: [] }];
+    renderComposer({ models, modelRef: "p/m" });
+    renderComposer({ models, modelRef: "p/m" });
+    const [first, second] = screen.getAllByRole("textbox", { name: t.followUpPlaceholder }) as HTMLTextAreaElement[];
+    fireEvent.keyDown(window, { key: "/", code: "Slash", metaKey: true });
+    fireEvent.keyDown(window, { key: "M", code: "KeyM", metaKey: true, shiftKey: true });
+    expect(document.activeElement).not.toBe(first);
+    expect(document.activeElement).not.toBe(second);
+    expect(screen.queryByRole("textbox", { name: "Search models" })).toBeNull();
+    act(() => expect(openModelPicker(second)).toBe(true));
+    const search = screen.getByRole("textbox", { name: "Search models" });
+    expect(second.closest("form")).toContainElement(search);
+    expect(openModelPicker(null)).toBe(false);
+  });
+
   it("disables send until follow-up text exists and sends on Enter", async () => {
     const user = userEvent.setup();
     const props = renderComposer();
-    const input = screen.getByRole("textbox", { name: t.startAnother });
+    const input = screen.getByRole("textbox", { name: t.followUpPlaceholder });
     expect(screen.getByRole("button", { name: t.resume })).toBeDisabled();
     await user.type(input, "next step");
     expect(props.onGoalChange).toHaveBeenCalled();
@@ -79,7 +106,7 @@ describe("ThreadComposer", () => {
 
   it("Enter submits and Shift+Enter does not", () => {
     const props = renderComposer({ goal: "continue" });
-    const input = screen.getByRole("textbox", { name: t.startAnother });
+    const input = screen.getByRole("textbox", { name: t.followUpPlaceholder });
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(props.onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
@@ -88,7 +115,7 @@ describe("ThreadComposer", () => {
 
   it("does not send while an IME composition is confirming (isComposing Enter)", () => {
     const props = renderComposer({ goal: "continue" });
-    const input = screen.getByRole("textbox", { name: t.startAnother });
+    const input = screen.getByRole("textbox", { name: t.followUpPlaceholder });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(props.onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });

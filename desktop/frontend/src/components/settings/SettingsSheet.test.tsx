@@ -107,13 +107,14 @@ describe("Settings search", () => {
     const options = within(screen.getByRole("listbox", { name: copy.en.settingsSearchResults })).getAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual([
       expect.stringContaining(copy.en.settingsModels),
+      expect.stringContaining(copy.en.cmdPickModel),
       expect.stringContaining(copy.en.settingsDefaultModel),
       expect.stringContaining(copy.en.settingsMcp),
     ]);
     expect(searchField()).toHaveAttribute("aria-activedescendant", options[0].id);
-    await user.keyboard("{ArrowDown}");
-    expect(options[1]).toHaveAttribute("aria-selected", "true");
-    expect(searchField()).toHaveAttribute("aria-activedescendant", options[1].id);
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(options[2]).toHaveAttribute("aria-selected", "true");
+    expect(searchField()).toHaveAttribute("aria-activedescendant", options[2].id);
 
     await user.keyboard("{Enter}");
     const item = await waitFor(() => {

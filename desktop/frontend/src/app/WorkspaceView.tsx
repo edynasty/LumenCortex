@@ -1,134 +1,24 @@
-import { useRef, type FormEvent, type Ref } from "react";
-import type { InspectorTab } from "../components/inspector/inspector-types";
-import type { OmpImportSheet } from "./hooks/useWorkspaceController";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
-import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
+import { useRef } from "react";
+import type { CommandId } from "../workbench/commands/default-keybindings";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
 import { useIdeController } from "./hooks/useIdeController";
 import { useWorkspaceDebug } from "./hooks/useWorkspaceDebug";
 import { usePanelDock } from "./hooks/usePanelDock";
-import type { AppCopy, Locale } from "../lib/i18n/app-copy";
-import type { LayoutPreference } from "../lib/layout-preference";
-import type { LSPWorkspaceStatus } from "../lib/lsp-status";
-import type { ThemePreference } from "../lib/theme";
-import type { AgentPolicy, ConfigState, Delegation, Health, LSPDiagnostic, RuntimeEvent, Session } from "../types";
-import type { InspectorSubject } from "./hooks/useInspectorSubject";
-import type { AgentCatalogController } from "./hooks/useAgentCatalog";
-import type { Conversation } from "./hooks/useConversation";
-import type { ConfiguredModelOption } from "./model-selection";
 import { agentName } from "./agent-catalog";
 import { AgentPanel } from "./AgentPanel";
 import { WorkspaceChrome } from "./WorkspaceChrome";
 import { AgentsInspector } from "./AgentsInspector";
 import { WorkspaceLayers } from "./WorkspaceLayers";
 import { WorkspaceRouteContent } from "./WorkspaceRouteContent";
-import { useWorkspacePages, type WorkspacePagesInput } from "./useWorkspacePages";
-import { useWorkspaceCommands, type SettingsState } from "./useWorkspaceCommands";
-import type { WorkspaceRoute } from "./workspace-route";
-import type { WorkbenchState } from "../workbench/store/types";
-import type { AppNotice } from "./NoticeToast";
+import { useWorkspacePages } from "./useWorkspacePages";
+import { useWorkspaceCommands } from "./useWorkspaceCommands";
 import { workbench } from "../workbench/store/store";
-import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
 import { PulseInbox } from "../components/sessions/PulseInbox";
 import { useNeedsYou } from "./hooks/useNeedsYou";
 import { HomeSections, useHomeSections } from "../components/home/HomeSections";
-
-type Props = WorkspacePagesInput & {
-  route: WorkspaceRoute;
-  /** The Agents workspace's conversation: its open thread, or a new one. */
-  conversation: Conversation;
-  /** The IDE Agent panel's conversation (docs/desktop-2.0/module-3-ide/DESIGN.md §3). */
-  panel: Conversation;
-  parent?: Session;
-  locale: Locale;
-  labels: AppCopy;
-  themePreference: ThemePreference;
-  workspace: string;
-  sessions: Session[];
-  activeRunIds: ReadonlySet<string>;
-  groups: SidebarGroup[];
-  recentProjects: string[];
-  /** Recent projects whose directory no longer exists; greyed and removable. */
-  missingProjects: string[];
-  onRemoveRecentProject: (path: string) => void;
-  selectedSessionId: string;
-  health?: Health;
-  pressure: number;
-  layout: LayoutPreference;
-  sidebarDrawerOpen: boolean;
-  inspectorOpen: boolean;
-  inspectorTab: InspectorTab;
-  settings: SettingsState;
-  paletteOpen: boolean;
-  /** The Agents conversation's runtime events; the panel's are `panelEvents`. */
-  events: RuntimeEvent[];
-  panelEvents: RuntimeEvent[];
-  /** What the Agents inspector shows (DESIGN §8 of module 2), and that session's runtime events. */
-  inspectorSubject: InspectorSubject;
-  inspectorEvents: RuntimeEvent[];
-  config: ConfigState;
-  catalog: AgentCatalogController;
-  trusting: boolean;
-  configuredModels: ConfiguredModelOption[];
-  maxSteps: number;
-  policy: AgentPolicy;
-  command: string;
-  lspCommand: string;
-  lspArgs: string;
-  lspLanguage: string;
-  lspStatus: LSPWorkspaceStatus;
-  lspDiagnosticPath: string;
-  lspDiagnostics: LSPDiagnostic[];
-  busy: boolean;
-  worktreeCleanupTarget: WorktreeCleanupTarget | null;
-  error: string;
-  notice: AppNotice | null;
-  ompImport: OmpImportSheet;
-  textareaRef: Ref<HTMLTextAreaElement>;
-  panelTextareaRef: Ref<HTMLTextAreaElement>;
-  workbenchState: WorkbenchState;
-  projectSwitch: ProjectSwitchConfirm;
-  onSetRoute: (route: WorkspaceRoute) => void;
-  onLayoutChange: (layout: LayoutPreference) => void;
-  onSidebarDrawerOpenChange: (open: boolean) => void;
-  onInspectorOpenChange: (open: boolean) => void;
-  onInspectorTabChange: (tab: InspectorTab) => void;
-  onSettingsChange: (settings: SettingsState) => void;
-  onPaletteOpenChange: (open: boolean) => void;
-  onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
-  onWorktreeCleanupCompleted: (deletedSessionIds: string[]) => void;
-  onNewTask: () => void;
-  onNewPanelConversation: () => void;
-  onAskAgent: () => boolean;
-  onPickWorkspace: () => void;
-  onOpenWorkspace: (path: string) => void;
-  /** Creates the conversation program debugging hangs under (module-4-debug DESIGN §3.2); its id. */
-  onCreateDebugConversation: () => Promise<string>;
-  // onRenameSession, onPinSession, onArchiveSession, onUpdateSessions and onNotice: WorkspacePagesInput.
-  onLocaleChange: (locale: Locale) => void;
-  onThemePreferenceChange: (theme: ThemePreference) => void;
-  onConfigChanged: () => void;
-  onTrustWorkspace: () => void;
-  onMigrateSubagentModel: () => void;
-  onError: (message: string) => void;
-  onClearError: () => void;
-  onPolicyChange: (value: AgentPolicy) => void;
-  onMaxStepsChange: (value: number) => void;
-  onCommandChange: (value: string) => void;
-  onLSPCommandChange: (value: string) => void;
-  onLSPArgsChange: (value: string) => void;
-  onLSPLanguageChange: (value: string) => void;
-  onLSPDiagnosticPathChange: (value: string) => void;
-  onRefreshLSPDiagnostics: () => void;
-  onStartLSP: () => void;
-  onStopLSP: () => void;
-  onOpenSubagent: (sessionId: string) => void;
-  /** Runs a shell command in a session's checkout (the inspector's subject). */
-  onRunShell: (event: FormEvent<HTMLFormElement>, sessionId: string) => void;
-  onDelegationChange: (sessionId: string, delegation: Delegation) => void;
-};
+import type { WorkspaceViewProps as Props } from "./workspace-view-props";
 
 export function WorkspaceView(props: Props) {
   const { route, conversation: c, labels, workspace, groups, settings, error } = props;
@@ -146,10 +36,16 @@ export function WorkspaceView(props: Props) {
     if (pinned !== null && pinned !== sessionId) workbench.dispatch({ type: "ideTether", pinned: sessionId });
     workbench.dispatch({ type: "setMode", mode: "ide" });
   };
-  const ide = useIdeController({ workspace, workbenchState: props.workbenchState, onError: props.onError, onAskAgent: props.onAskAgent });
+  const runCommand = useRef<(command: CommandId) => boolean>(() => false);
+  const ide = useIdeController({
+    workspace, workbenchState: props.workbenchState, onError: props.onError,
+    // The editor head's Ask Agent is the ⌘L command, which also shows the Agent panel first.
+    onAskAgent: () => runCommand.current("agent.ask"),
+  });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
-  const { navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
+  const { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
+  runCommand.current = run;
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);

@@ -46,6 +46,8 @@ function setup(route: WorkspaceRoute, error: string) {
     onNewTask: vi.fn(),
     onNewPanelConversation: vi.fn(),
     onAskAgent: vi.fn(),
+    onFocusComposer: vi.fn(),
+    onPickModel: vi.fn(),
     onPickWorkspace: vi.fn(),
     onLocaleChange: vi.fn(),
     onThemePreferenceChange: vi.fn(),
