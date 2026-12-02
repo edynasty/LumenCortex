@@ -567,6 +567,8 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 
 | ID | 严重度 | 问题 | 修复 | 状态 |
 |---|---|---|---|---|
-| `DTI-R-V2a` | P3 | 内置语法写成 26 门，`highlight.ts` `GRAMMARS` 实为 25 门（C++、Ruby 已排除） | 改为 25、5/25 | FIXED（待复核） |
-| `DTI-R-V2b` | P3 | "macOS 13 及更早全部纯文本"过度：Safari 17（WebKit 17）也提供给 macOS 12–13 | 改为"WebKit 低于 17 时（10.13–11 全部；12–13 未装 Safari 17+ 时）"；`highlight.ts` 注释同改 | FIXED（待复核） |
-| `DTI-R-V2c` | P3 | 计划头部标 `AUTOMATED_TESTS_PASS` / `PACKAGED_APP_VERIFIED`，与 README §0.2 定义冲突（Playwright 9 例既有失败、4 个打包场景阻断） | 头部改为 `PARTIAL` 并写明覆盖部分 | FIXED（待复核） |
+| `DTI-R-V2a` | P3 | 内置语法写成 26 门，`highlight.ts` `GRAMMARS` 实为 25 门（C++、Ruby 已排除） | 改为 25、5/25 | VERIFIED（`DtDocVerify`，`d35b588`） |
+| `DTI-R-V2b` | P3 | "macOS 13 及更早全部纯文本"过度：Safari 17（WebKit 17）也提供给 macOS 12–13 | 改为"WebKit 低于 17 时（10.13–11 全部；12–13 未装 Safari 17+ 时）"；`highlight.ts` 注释同改 | VERIFIED（`DtDocVerify`，`d35b588`） |
+| `DTI-R-V2c` | P3 | 计划头部标 `AUTOMATED_TESTS_PASS` / `PACKAGED_APP_VERIFIED`，与 README §0.2 定义冲突（Playwright 9 例既有失败、4 个打包场景阻断） | 头部改为 `PARTIAL` 并写明覆盖部分 | VERIFIED（`DtDocVerify`，`d35b588`） |
+
+复核时补证：Vitest 在 `d35b588` 上重跑 167 文件 1276 例全部通过（相对 `063c445` 只改了一处注释）。至此 DT 首批实施工作包的审核发现全部 VERIFIED。
