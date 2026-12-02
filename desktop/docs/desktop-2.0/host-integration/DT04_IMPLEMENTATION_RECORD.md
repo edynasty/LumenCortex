@@ -194,9 +194,9 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 - 审核者：`DT04cDeltaReview`（OMP `reviewer`，实际模型 `local-anthropic/combo/claude-opus-5-5:high`），未参与实现。结论：无 P0-P2；分页、空 JSON 行、迁移与 BLOCKED 判断、测试均 PASS。
 - `DT04C-R-01`（P3）：CR-12 只写了 `task.view`，漏掉 v1.0 `task.state.get` 已带引用与 `windowStartSeq`；真正缺口是证据错误文本、超 512 KiB state、版本不可排序。分类不变（BLOCKED），已更正登记表、allowlist 原因与 §4.10。
 - `DT04C-R-02`（P3）：§4.11 对 64 KiB 省略的说明有误（实际 Core 先把整体限制在 16 KiB 并替换为标记），已更正。
-- 偏差记录：本次审核以只读方式委派（任务说明禁止编辑），因此两项文档更正由实现者完成，再交原审核者核对关闭，而非“发现者修复”。审核者另提示一个未覆盖的测试缺口：按字节裁剪的页面（`hasMore` 且行数少于 limit）；已补 `TestHostMessagePageTrimmedByBytesPagesEveryRowOnce`（6 轮约 900 KiB 回复，最新页被字节裁剪，按 `before = 最旧 seq` 翻页逐行等于 Core，且无重复、无遗漏）。
-- 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`）通过（`logs/29-dt04c-review-fix-go-test.log`）；allowlist / baseline / wire-type 测试通过（`logs/28`）。前端未改动。关闭状态：待原审核者核对。
+- 偏差记录：本次审核以只读方式委派（任务说明禁止编辑），因此两项文档更正由实现者完成，再交原审核者核对关闭，而非“发现者修复”。审核者另提示一个未覆盖的测试缺口：按字节裁剪的页面（`hasMore` 且行数少于 limit）；已补 `TestHostMessagePageTrimmedByBytesPagesEveryRowOnce`（6 轮约 900 KiB 回复，最新页被字节裁剪，按 `before = 最旧 seq` 翻页，收集到的 seq 序列与 Core 完整页的 seq 序列逐个相等，即无重复、无遗漏；该测试只比较 seq，行内容的逐字节一致由 `TestHostMessagePageIsCoresTranscript` 覆盖）。
+- 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`）通过（`logs/29-dt04c-review-fix-go-test.log`）；allowlist / baseline / wire-type 测试通过（`logs/28`）。前端未改动。关闭状态：原审核者核对 `8db1c42..7bfc027`，`R-01` / `R-02` / 新测试均 CLOSED；其复核又提出 `DT04C-R-03`（本条测试描述过度）与 `DT04C-R-04`（§4.8 审核状态过时）两项 P3 文档问题，已在本节与 §4.8 更正。
 
 ### 4.8 尚未完成
 
-仍为 `EMBEDDED_TRANSITION`：只剩生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` / `11` / `12` / `13` / `14` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。DT-04a/b/c 尚无独立审核。
+仍为 `EMBEDDED_TRANSITION`：只剩生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` / `11` / `12` / `13` / `14` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。独立审核只覆盖本轮 DT-04c 增量 `fc3866e..7bfc027`（§4.12）；DT-04a/b 与更早的 DT-04c 提交（如 `4b9c429`、`fc3866e`）尚无独立审核。
