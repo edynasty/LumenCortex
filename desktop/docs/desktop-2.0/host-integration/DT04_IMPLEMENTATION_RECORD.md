@@ -132,6 +132,28 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 
 命令：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/06-dt04c-go-test.log`，含 `TestHostStopWithoutGrantLeavesTheRunRunning` 末尾对未知会话 `NOT_FOUND` 的断言）；`go test -race` 覆盖 Host / 工具策略 / Stop / 文件读取测试与 Host Baseline / allowlist 通过（`logs/07-dt04c-race.log`）；前端 `vitest run` 177 文件 1355 项通过（`logs/08-dt04c-vitest.log`）；`npm run build`（`tsc && vite build`）通过（`logs/09-dt04c-frontend-build.log`）。首轮 `tsc` 因 `src/visual/fixture-data.ts` 的 `ToolPermissions` 缺少 `revision` 失败，已修正后通过。
 
-### 4.5 尚未完成
+### 4.5 工作流审批：`GetWorkflowSummary` / `ApproveWorkflowGate` → MIGRATED_HOST
 
-仍为 `EMBEDDED_TRANSITION`：审批（`ApproveWorkflowGate`、`AcceptCheck`）、`DeleteSession`、消息与任务视图（`MessagePage`、`GetTaskState`、`GetSessionChecks`、`GetWorkflowSummary`）、事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01`-`09` 待 Core 处置。DT-04a/b/c 尚无独立审核。
+- `workflow.summary` 映射到页面已有的摘要形状（无工作流时仍为 `null`），并附上读取时的审批基准：Task State `revision`、`runId`、`runEpoch`（不透明，原样交回）。`facts` 不在 Host 视图中（Core 有意排除），页面从未读取，已从线上形状删除。`WorkflowSummary` / `WorkflowGateSummary` 现为 Go 线上类型，纳入 `TestWireTypesMatchGoDTOs`。
+- `ApproveWorkflowGate(sessionId, gateId, shown)`：绑定页面所展示摘要的 workflow / action / revision / run，经 `workflow.approveGate` 审批。审批人为 Host principal `desktop-user`，与直连记录的 actor 相同。
+- **行为差异（有意）**：原直连“按闸门当前状态”审批；现在页面所见状态已变化（revision、run 身份、工作流动作）时 Core 拒绝（`PRECONDITION_FAILED` / `STALE_EPOCH`），不写入。会话卡在失败后重新读取线程；收件箱在未记录审批的失败后重新读取该会话的摘要，下一次审批以新摘要为前提。
+- `RUN_HELD` 与 Core `ErrRunHeld` 一一对应，适配层还原为该哨兵，页面原有的本地化文案保持；其余 Host 码原样返回（页面尚无按 Host 码本地化的展示，文字为 `CODE: message`）。
+
+### 4.6 检查：`GetSessionChecks` / `AcceptCheck` → BLOCKED（`DT04-CR-10`）
+
+检查面板显示命令、结果 artifact（日志 / diff）与配置警告（含信任动作），`checks.sessionView` 均未提供；`checks.acceptResult` 的前提来自该视图，单独迁移 `AcceptCheck` 只能由 Desktop 临时读取目标、绑定一个页面未展示的状态。两者保持直连。
+
+### 4.7 4.5 的测试（实现者自验，非独立 PASS）
+
+| 测试 | 证明 |
+|---|---|
+| `TestHostBaseline_APR01_HumanGateWaitsForApproval`（改） | 经 Host：闸门列为待处理；以读到的摘要审批未知闸门被拒、不改变；以另一 revision 的摘要审批被拒、不改变；以读到的摘要审批后无待处理人工闸门，再次 Start 完成 |
+| `TestHostRunHeldReachesThePageAsCoresText` | `RUN_HELD` 还原为 `ErrRunHeld`（页面本地化文案）；`PRECONDITION_FAILED` 原样返回 |
+| `TestWireTypesMatchGoDTOs`（扩展） | `WorkflowSummary`、`WorkflowGateSummary` 与 `types.ts` 字段及可选性一致 |
+| `workflow-gate.test.ts`、`useAgentActions.test.ts`、`PulseInbox.test.tsx`（改 / 新增） | 审批携带所展示的摘要；会话卡被拒后显示原因、不启动、重新读取线程；收件箱被拒后重新读取，下一次审批以新摘要（新 revision）为前提 |
+
+命令：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/10-dt04c-wf-go-test.log`）；`go test -race` 覆盖 Host / 工具策略 / Stop 测试与 Host Baseline / allowlist / 线上类型通过（`logs/11-dt04c-wf-race.log`）；前端 `vitest run` 177 文件 1357 项通过（`logs/12-dt04c-wf-vitest.log`）；`npm run build` 通过（`logs/13-dt04c-wf-frontend-build.log`）。分类：MIGRATED_HOST 7、BLOCKED 10、EMBEDDED_TRANSITION 8。
+
+### 4.8 尚未完成
+
+仍为 `EMBEDDED_TRANSITION`：`DeleteSession`、消息与任务视图（`MessagePage`、`GetTaskState`）、事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01`-`10` 待 Core 处置。DT-04a/b/c 尚无独立审核。

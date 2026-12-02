@@ -174,7 +174,7 @@ export type AppAPI = {
   StartProposedTask(parentSessionId: string, taskId: string): Promise<ExecutionTask>;
   CancelSubtree(sessionId: string): Promise<string[]>;
   GetWorkflowSummary(sessionId: string): Promise<WorkflowSummary | null>;
-  ApproveWorkflowGate(sessionId: string, gateId: string): Promise<WorkflowSummary>;
+  ApproveWorkflowGate(sessionId: string, gateId: string, shown: WorkflowSummary): Promise<WorkflowSummary>;
   GetTaskState(sessionId: string): Promise<TaskStateInfo>;
   SetTaskBrief(sessionId: string, brief: string): Promise<TaskStateInfo>;
   EditTaskReference(sessionId: string, edit: TaskReferenceEdit): Promise<TaskStateInfo>;
@@ -401,7 +401,7 @@ export const bridge = {
   startProposedTask: (parentSessionId: string, taskId: string) => api().StartProposedTask(parentSessionId, taskId),
   cancelSubtree: (sessionId: string) => api().CancelSubtree(sessionId),
   workflowSummary: (sessionId: string) => api().GetWorkflowSummary(sessionId),
-  approveWorkflowGate: (sessionId: string, gateId: string) => api().ApproveWorkflowGate(sessionId, gateId),
+  approveWorkflowGate: (sessionId: string, gateId: string, shown: WorkflowSummary) => api().ApproveWorkflowGate(sessionId, gateId, shown),
   taskState: (sessionId: string) => api().GetTaskState(sessionId),
   setTaskBrief: (sessionId: string, brief: string) => api().SetTaskBrief(sessionId, brief),
   editTaskReference: (sessionId: string, edit: TaskReferenceEdit) => api().EditTaskReference(sessionId, edit),

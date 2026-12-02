@@ -57,7 +57,7 @@
 | **Pause Points 硬编码内部事件/工具枚举（`DT-NEON-F10`）** | `frontend/src/lib/agent-pause-points.ts:59-72` 直接写死 Core 内部事件名与工具名字符串 | Core 内部事件或工具重命名将导致断点条件静默失效 | 随 HP-P1C/HP-P4 迁移核对稳定事件/暂停点枚举（长期应由 Core 能力或 schema 声明） |
 | **执行能力进程级永久缓存（`DT-NEON-F10`）** | `frontend/src/lib/execution-capability.ts:11-39` 首次探测后整个进程生命周期永不刷新 | 接入 Host 能力快照、切换工作区或 Daemon 权限变更后 UI 展示过期能力 | 在 `DT-04b` / `DT-04c` 替换为按 Host `Capability` 快照与工作区生命周期刷新，同步更新 `ADAPTER_MIGRATION.md` |
 
-### 3.1 DT-04b / DT-04c 消费者实测的 Host 契约缺口（`DT04-CR-01`-`09`，2026-12-02，Core `1ef291d`）
+### 3.1 DT-04b / DT-04c 消费者实测的 Host 契约缺口（`DT04-CR-01`-`10`，2026-12-02，Core `1ef291d`）
 
 按真实消费字段逐一比对 HP-P1C DTO 与页面读取后，下列缺口使对应绑定不能无损迁移。Desktop **保留现有 Embedded 直连、不部分迁移、不在 Desktop 侧补造字段**，状态在 `host-integration/direct-allowlist.json` 记为 `BLOCKED`（`07` 为已登记的过渡调用；`06`、`08` 的绑定已迁移，缺口由 Desktop 以文档化方式承接）。这些是 Core 契约修订请求，不是 HP-P1C 回归。
 
@@ -72,6 +72,7 @@
 | `DT04-CR-07` | `ReadWorkspaceFile`（已迁移） | `PAYLOAD_TOO_LARGE` 不带文件大小，v1.1 无目录列举方法 | "文件过大（N MB）" | 在 details 带 `size`；之前 Desktop 在 Host 答复后以登记的 `Engine.ListDir` 读取大小 |
 | `DT04-CR-08` | `CancelSubtree`（已迁移） | `StopTargetView.State` 的取值（`active_here`、`requested`、`not_admitted` …）未在 `hostapi` 或 v1.1 schema 中枚举，只是 `runtime.HostStop*` 常量 | 选择要停止的目标、统计已停止的会话 | 在 `hostapi` 与 schema 中声明 state 枚举；之前 Desktop 引用 `runtime.HostStop*` 导出常量（编译期绑定，不写字面量） |
 | `DT04-CR-09` | `StartAgent`、`ContinueAgent` | 启动拒绝经 `mapError` 变为固定文本码：未知模型 / 模型不支持工具调用 / effort 无效 / 未知 Agent / Agent 不适用于对话 / Agent 用途不符同为 `INVALID_ARGUMENT`，工具策略源已变更为 `PRECONDITION_FAILED`，未映射错误（如 provider 配置）为 `INTERNAL`；回执不带会话行；`StartIntentRequest` 无 temperature | `errorRecoveryKind`（未知模型 / 不支持工具调用 → 打开 provider 设置）、`error-presentation.ts` 的本地化启动错误；启动后以返回的会话替换列表行 | 拒绝 details 带稳定的原因（或细分码）；回执附可用的会话视图（依赖 `DT04-CR-01`）；是否支持 temperature 由 Core 决定 |
+| `DT04-CR-10` | `GetSessionChecks`、`AcceptCheck` | `checks.sessionView` 不带检查命令（`spec.command`）、结果的 artifact 哈希、配置警告（含信任入口）；`checks.acceptResult` 必须以该视图的 acceptance target 为前提，两者只能一起迁移 | 检查面板显示命令、日志 / diff artifact 链接、配置警告与“信任工作区”动作；接受检查 | `SessionCheckView` 带命令（或其展示摘要）、`CheckResultView` 带 artifact 哈希、视图带配置警告；之前保持直连，不由 Desktop 以第二次读取拼装 |
 
 ## 4. 正式向 Core 聊天线交接的需求摘要
 

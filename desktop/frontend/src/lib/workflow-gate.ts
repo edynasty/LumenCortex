@@ -21,8 +21,10 @@ export type GateApproval = {
 };
 
 /**
- * Approves one human gate, then starts the session again when Core reports that no human gate is
- * left. Core leaves the session in `waiting_gate` after an approval and releases the run lock; the
+ * Approves one human gate of `shown`, the summary the person approved from, then starts the session
+ * again when Core reports that no human gate is left. Core decides the gate only in the state `shown`
+ * was read at; if the workflow, its revision or the run changed since, the approval is refused and
+ * nothing is written (the caller reads the summary again). Core leaves the session in `waiting_gate` after an approval and releases the run lock; the
  * host has to Start it (Core `runtime/agent.go` ApproveWorkflowGate). The Start carries no input: the
  * run continues the session where the gate stopped it.
  *
@@ -32,11 +34,12 @@ export type GateApproval = {
  */
 export async function approveGateAndContinue(
   sessionId: string,
+  shown: WorkflowSummary,
   gateId: string,
   config: () => AgentConfig,
   onApproved?: (summary: WorkflowSummary) => Promise<void> | void,
 ): Promise<GateApproval> {
-  const summary = await bridge.approveWorkflowGate(sessionId, gateId);
+  const summary = await bridge.approveWorkflowGate(sessionId, gateId, shown);
   await onApproved?.(summary);
   if (pendingHumanGates(summary).length > 0) return { summary, started: false };
   await startAgentRun(sessionId, config());

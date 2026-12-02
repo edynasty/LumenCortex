@@ -106,6 +106,7 @@ export function useConversation(options: Options) {
     setError,
     refreshCurrent: data.refreshCurrent,
     resetSessionRuntime: data.reset,
+    workflowSummary: data.workflowSummary,
     replaceWorkflowSummary: data.replaceWorkflowSummary,
   });
 

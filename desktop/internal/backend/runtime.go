@@ -494,26 +494,6 @@ func (r *Runtime) ContinueAgent(ctx context.Context, sessionID, content string, 
 	return r.startAgent(ctx, sessionID, content, cfg)
 }
 
-func (r *Runtime) WorkflowSummary(ctx context.Context, sessionID string) (any, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return nil, ErrNoWorkspace
-	}
-	return engine.WorkflowSummary(ctx, sessionID)
-}
-
-func (r *Runtime) ApproveWorkflowGate(ctx context.Context, sessionID, gateID, actor string) (any, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return nil, ErrNoWorkspace
-	}
-	return engine.ApproveWorkflowGate(ctx, sessionID, gateID, actor)
-}
-
 func (r *Runtime) Events(buffer int) (<-chan Event, func(), bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

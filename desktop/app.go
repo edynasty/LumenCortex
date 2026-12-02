@@ -314,12 +314,13 @@ func (a *App) CancelSubtree(sessionID string) ([]string, error) {
 	return a.backend.CancelSubtree(context.Background(), sessionID)
 }
 
-func (a *App) GetWorkflowSummary(sessionID string) (any, error) {
+func (a *App) GetWorkflowSummary(sessionID string) (*backend.WorkflowSummary, error) {
 	return a.backend.WorkflowSummary(context.Background(), sessionID)
 }
 
-func (a *App) ApproveWorkflowGate(sessionID, gateID string) (any, error) {
-	return a.backend.ApproveWorkflowGate(context.Background(), sessionID, gateID, "desktop-user")
+// ApproveWorkflowGate approves gateID from shown, the summary the page displayed (DT-04c).
+func (a *App) ApproveWorkflowGate(sessionID, gateID string, shown backend.WorkflowSummary) (*backend.WorkflowSummary, error) {
+	return a.backend.ApproveWorkflowGate(context.Background(), sessionID, gateID, shown)
 }
 
 func (a *App) GetTaskState(sessionID string) (backend.TaskStateInfo, error) {

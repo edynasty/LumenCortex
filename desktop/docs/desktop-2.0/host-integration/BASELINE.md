@@ -73,7 +73,7 @@
 | SES-02 | INVARIANT | 运行活过绑定调用；页面按序收到 `run.started` → `session.complete` → `run.stopped`；回复在持久历史里，会话 `completed`，无活动运行。回复随 `session.complete` 后重读消息出现，不是文本增量（`M2-L18`） | `TestHostBaseline_SES02_RunEventsAndReply` |
 | SES-03 | INVARIANT | 页面的停止（`CancelSubtree`）取消在途模型请求；会话 `interrupted`、原因 `kind: cancelled`；页面按序收到 `session.interrupted` → `run.stopped` | `TestHostBaseline_SES03_CancelInterrupts` |
 | SES-04 | INVARIANT | 会话与历史活过 App；新 App 打开同一项目列出它（同状态同回复），`ContinueAgent` 的第二轮回复进入同一历史 | `TestHostBaseline_SES04_ResumeInANewProcess` |
-| APR-01 | INVARIANT | 带人工闸门的工作流在任何模型请求之前停在 `waiting_gate`；闸门列为待处理；审批未知闸门被拒且不改变任何东西；以 `desktop-user` 审批后不再有待处理人工闸门，再次 Start 完成会话（会话卡与收件箱共用的路径，`lib/workflow-gate.ts`） | `internal/backend` `TestHostBaseline_APR01_HumanGateWaitsForApproval` |
+| APR-01 | INVARIANT | 带人工闸门的工作流在任何模型请求之前停在 `waiting_gate`；闸门列为待处理；审批未知闸门、或以另一 Task State revision 的摘要审批（DT-04c 起审批绑定页面所见状态）被拒且不改变任何东西；以页面读到的摘要、`desktop-user` 审批后不再有待处理人工闸门，再次 Start 完成会话（会话卡与收件箱共用的路径，`lib/workflow-gate.ts`） | `internal/backend` `TestHostBaseline_APR01_HumanGateWaitsForApproval` |
 | PERM-01 | INVARIANT | 设置里禁用的工具（`SaveToolPermissions`）不被执行：模型请求 `write_file`，文件不出现，运行照常结束。页面只保存列表，不做权限判断 | `TestHostBaseline_PERM01_DisabledToolIsNotRun` |
 | PERM-02 | INVARIANT | 只读策略由 Core 执行：`write_file` 被拒、文件不出现；未知策略被拒 | `TestHostBaseline_PERM02_ReadOnlyPolicyRefusesWrites` |
 | LIFE-01 | EMBEDDED_ONLY（HP-02） | 切换项目替换 Engine，旧项目的在途运行被取消；回到该项目，会话 `interrupted` / `cancelled`，无活动运行 | `TestHostBaseline_LIFE01_ProjectSwitchStopsTheRun` |

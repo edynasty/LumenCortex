@@ -14,7 +14,7 @@ function summary(gates: Pick<WorkflowGateSummary, "id" | "title">[]): WorkflowSu
     terminal: false,
     status: "waiting_gate",
     canFinish: false,
-    facts: {},
+    revision: "tv1",
     pendingGates: gates.map((gate) => ({ ...gate, type: "human", description: "" })),
   };
 }

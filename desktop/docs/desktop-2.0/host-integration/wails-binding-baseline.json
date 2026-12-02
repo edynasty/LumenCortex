@@ -77,10 +77,11 @@
       "method": "ApproveWorkflowGate",
       "params": [
         "string",
-        "string"
+        "string",
+        "desktop/backend.WorkflowSummary"
       ],
       "results": [
-        "any",
+        "*desktop/backend.WorkflowSummary",
         "error"
       ],
       "domain": "permissions",
@@ -1472,7 +1473,7 @@
         "string"
       ],
       "results": [
-        "any",
+        "*desktop/backend.WorkflowSummary",
         "error"
       ],
       "domain": "task",
@@ -5812,6 +5813,32 @@
         "disabled []string",
         "revision int64",
         "legacyChanged bool ,omitempty"
+      ]
+    },
+    "desktop/backend.WorkflowGateSummary": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "type string",
+        "title string",
+        "description string"
+      ]
+    },
+    "desktop/backend.WorkflowSummary": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "title string",
+        "currentAction string",
+        "currentTitle string",
+        "terminal bool",
+        "status string",
+        "allowedTools []string ,omitempty",
+        "canFinish bool",
+        "pendingGates []desktop/backend.WorkflowGateSummary",
+        "revision string",
+        "runId string ,omitempty",
+        "runEpoch string ,omitempty"
       ]
     },
     "desktop/backend.WorkspaceState": {

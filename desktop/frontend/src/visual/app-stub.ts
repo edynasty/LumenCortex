@@ -223,7 +223,7 @@ const gateSummary: WorkflowSummary = {
   status: "waiting_gate",
   canFinish: false,
   pendingGates: [{ id: "gate-apply", type: "human", title: "Apply migration 0007_session_tags", description: "Writes the new session_tags table to the workspace database." }],
-  facts: {},
+  revision: "tv4",
 };
 
 // The project checkout's status. Staging moves a file between git's index and worktree columns, so a

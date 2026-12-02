@@ -17,7 +17,7 @@ const session = (id: string, minute: number, overrides: Partial<Session> = {}): 
   ({ id, createdAt: at(minute), updatedAt: at(minute), status: "waiting_gate", goal: `Goal ${id}`, ...overrides });
 const gate = (id: string, title = id): WorkflowGateSummary => ({ id, type: "human", title, description: "" });
 const summary = (pendingGates: WorkflowGateSummary[]): WorkflowSummary => ({
-  id: "wf", title: "wf", currentAction: "", currentTitle: "", terminal: false, status: "waiting_gate", canFinish: false, pendingGates, facts: {},
+  id: "wf", title: "wf", currentAction: "", currentTitle: "", terminal: false, status: "waiting_gate", canFinish: false, pendingGates, revision: "tv1",
 });
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -103,7 +103,7 @@ describe("PulseInbox", () => {
     expect(mocks.approveWorkflowGate).toHaveBeenCalledTimes(1);
 
     await act(async () => approval.resolve(summary([])));
-    expect(mocks.approveWorkflowGate).toHaveBeenCalledWith("s1", "g1");
+    expect(mocks.approveWorkflowGate).toHaveBeenCalledWith("s1", "g1", summary([gate("g1", "Review the plan")]));
     expect(mocks.startAgent).toHaveBeenCalledWith("s1", { policy: "workspace", maxSteps: 7 });
     await waitFor(() => expect(button.closest("li")).toHaveClass("is-leaving"));
     // The approved gate keeps its name while the row fades.
@@ -137,6 +137,23 @@ describe("PulseInbox", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Approval failed: gate is not pending");
     expect(screen.getByRole("button", { name: "Approve and continue: Review" })).toHaveAttribute("aria-disabled", "false");
     expect(mocks.startAgent).not.toHaveBeenCalled();
+    // Nothing was recorded: the row reads Core's summary again, so the next attempt names its state.
+    await waitFor(() => expect(mocks.workflowSummary).toHaveBeenCalledTimes(2));
+  });
+
+  it("approves the next attempt from the summary read after a refusal", async () => {
+    const before = { ...summary([gate("g1", "Review")]), revision: "tv1" };
+    const after = { ...summary([gate("g1", "Review")]), revision: "tv2" };
+    mocks.workflowSummary.mockResolvedValueOnce(before).mockResolvedValue(after);
+    mocks.approveWorkflowGate.mockRejectedValueOnce("PRECONDITION_FAILED: ").mockResolvedValue(summary([gate("g2", "Next")]));
+    setup([session("s1", 3)]);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve and continue: Review" }));
+    await screen.findByRole("alert");
+    await waitFor(() => expect(mocks.workflowSummary).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole("button", { name: "Approve and continue: Review" }));
+    expect(mocks.approveWorkflowGate).toHaveBeenNthCalledWith(1, "s1", "g1", before);
+    expect(mocks.approveWorkflowGate).toHaveBeenNthCalledWith(2, "s1", "g1", after);
   });
 
   it("after an approval that stands but a Start that failed, says so and offers nothing more to approve", async () => {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 // DT-04b: the migrated bindings reach Core through the Host adapter, which serves the Runtime's own
@@ -222,5 +223,17 @@ func TestHostStopWithoutGrantLeavesTheRunRunning(t *testing.T) {
 	// A session Core does not know is the Host's NOT_FOUND (the direct cancel answered an empty list).
 	if cancelled, err := r.CancelSubtree(ctx, "session_missing"); hostCode(err) != hostapi.CodeNotFound || cancelled != nil {
 		t.Fatalf("Stop of an unknown session = %v, %v; want NOT_FOUND", cancelled, err)
+	}
+}
+
+// DT-04c: a run held elsewhere reaches the page as Core's own text, which it localizes; a Host code that
+// stands for several Core errors stays the Host's answer.
+func TestHostRunHeldReachesThePageAsCoresText(t *testing.T) {
+	if err := pageError(hostapi.NewError(hostapi.CodeRunHeld, "")); !errors.Is(err, lcx.ErrRunHeld) {
+		t.Fatalf("RUN_HELD reached the page as %v", err)
+	}
+	stale := hostapi.NewError(hostapi.CodePreconditionFailed, "")
+	if err := pageError(stale); err != stale {
+		t.Fatalf("PRECONDITION_FAILED reached the page as %v", err)
 	}
 }

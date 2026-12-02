@@ -41,6 +41,8 @@ type Options = {
   setError: Dispatch<SetStateAction<string>>;
   refreshCurrent: (sessionId?: string) => Promise<void>;
   resetSessionRuntime: () => void;
+  /** The workflow summary the conversation shows; a gate is approved from it. */
+  workflowSummary: WorkflowSummary | null;
   replaceWorkflowSummary: (summary: WorkflowSummary | null) => void;
 };
 
@@ -69,6 +71,7 @@ export function useAgentActions({
   setError,
   refreshCurrent,
   resetSessionRuntime,
+  workflowSummary,
   replaceWorkflowSummary,
 }: Options) {
   async function startAgent(sessionId = selectedSessionId) {
@@ -183,11 +186,11 @@ export function useAgentActions({
   }
 
   async function approveGate(gateId: string) {
-    if (!selectedSessionId || busy) return;
+    if (!selectedSessionId || busy || !workflowSummary) return;
     setBusy(true);
     setError("");
     try {
-      await approveGateAndContinue(selectedSessionId, gateId, getAgentConfig, async (summary) => {
+      await approveGateAndContinue(selectedSessionId, workflowSummary, gateId, getAgentConfig, async (summary) => {
         replaceWorkflowSummary(summary);
         await refreshCurrent(selectedSessionId);
       });
@@ -195,6 +198,8 @@ export function useAgentActions({
       await refreshCurrent(selectedSessionId);
     } catch (err) {
       setError(String(err));
+      // A refused approval may have been made from a summary Core no longer holds: show the current one.
+      await refreshCurrent(selectedSessionId).catch(() => undefined);
     } finally {
       setBusy(false);
     }

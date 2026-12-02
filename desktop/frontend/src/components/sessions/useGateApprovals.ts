@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { approveGateAndContinue, pendingHumanGates } from "../../lib/workflow-gate";
-import type { AgentConfig, Session, WorkflowGateSummary } from "../../types";
+import type { AgentConfig, Session, WorkflowGateSummary, WorkflowSummary } from "../../types";
 import type { SessionEntry } from "./sessions-model";
 
 export type GateRow = {
@@ -36,7 +36,8 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
   const configRef = useRef(config);
   configRef.current = config;
 
-  const [reads, setReads] = useState<ReadonlyMap<string, WorkflowGateSummary[]>>(new Map());
+  // Core's summary per session, as last read: a gate is approved from the summary it was shown in.
+  const [reads, setReads] = useState<ReadonlyMap<string, WorkflowSummary | null>>(new Map());
   const [actions, setActions] = useState<ReadonlyMap<string, Action>>(new Map());
   const inFlight = useRef(new Set<string>());
 
@@ -49,12 +50,12 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
     for (const id of ids) {
       // A failed read leaves no gate to approve: the row then only opens the session (DESIGN §5).
       bridge.workflowSummary(id)
-        .then((summary) => pendingHumanGates(summary))
-        .catch(() => [])
-        .then((gates) => {
+        .catch(() => null)
+        .then((summary) => {
           // A read begun before an approval in progress would bring the approved gate back.
           if (cancelled || inFlight.current.has(id)) return;
-          setReads((current) => new Map(current).set(id, gates));
+          const gates = pendingHumanGates(summary);
+          setReads((current) => new Map(current).set(id, summary));
           setActions((current) => {
             const action = current.get(id);
             // The row's last action was about another gate: an approval that started a run which then
@@ -78,21 +79,31 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
 
   const approve = useCallback((sessionId: string) => {
     const session = sessions.current.get(sessionId);
-    const gate = reads.get(sessionId)?.[0];
-    if (!session || !gate || inFlight.current.has(sessionId)) return;
+    const shown = reads.get(sessionId);
+    const gate = pendingHumanGates(shown)[0];
+    if (!session || !shown || !gate || inFlight.current.has(sessionId)) return;
     inFlight.current.add(sessionId);
     // The row keeps naming this gate while Core is asked and while it fades out.
     setAction(sessionId, { state: "approving", gate });
-    let left: WorkflowGateSummary[] | null = null;
-    approveGateAndContinue(sessionId, gate.id, () => configRef.current(session), (summary) => {
-      left = pendingHumanGates(summary);
+    let approved: WorkflowSummary | null = null;
+    approveGateAndContinue(sessionId, shown, gate.id, () => configRef.current(session), (summary) => {
+      approved = summary;
       // Another human gate: the row stays and names it.
-      if (left.length > 0) setReads((current) => new Map(current).set(sessionId, left!));
+      if (pendingHumanGates(summary).length > 0) setReads((current) => new Map(current).set(sessionId, summary));
     })
       .then(({ started }) => setAction(sessionId, started ? { state: "done", gate } : { state: "idle" }))
       .catch((err: unknown) => {
-        // Approved but not started: Core keeps the approval, so there is nothing left to approve here.
-        if (left) setReads((current) => new Map(current).set(sessionId, left!));
+        const left = approved;
+        if (left) {
+          // Approved but not started: Core keeps the approval, so there is nothing left to approve here.
+          setReads((current) => new Map(current).set(sessionId, left));
+        } else {
+          // Refused: the row may have shown a summary Core no longer holds, so the next attempt needs
+          // the current one.
+          void bridge.workflowSummary(sessionId)
+            .then((summary) => setReads((current) => new Map(current).set(sessionId, summary)))
+            .catch(() => undefined);
+        }
         // The gate this attempt was about stays with the failure, so a later read can tell whether the
         // row is still about it (keep the message) or has moved on to another one (drop it).
         setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message: String(err) } });
@@ -102,7 +113,7 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
 
   const row = useCallback((sessionId: string): GateRow | undefined => {
     if (!sessions.current.has(sessionId)) return undefined;
-    const gates = reads.get(sessionId) ?? [];
+    const gates = pendingHumanGates(reads.get(sessionId));
     const action = actions.get(sessionId);
     const busy = action && action.state !== "idle";
     return {

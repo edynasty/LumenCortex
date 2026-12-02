@@ -4,16 +4,16 @@
   "entries": [
     {
       "binding": "AcceptCheck",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "permissions",
       "coreCalls": [
         "(*runtime.Engine).AcceptCheck"
       ],
-      "reason": "covered by HP-P1C checks.acceptResult; migration is the DT-04c slice",
+      "reason": "DT04-CR-10: checks.sessionView lacks the check command, result artifact hashes and config warnings the Checks panel renders; acceptResult needs the target from that view, so the pair migrates together",
       "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (after DT04-CR-10)"
     },
     {
       "binding": "AcquireWriteLease",
@@ -53,16 +53,19 @@
     },
     {
       "binding": "ApproveWorkflowGate",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "permissions",
-      "coreCalls": [
-        "(*runtime.Engine).ApproveWorkflowGate"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ApproveWorkflowGate",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "covered by HP-P1C workflow.approveGate; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
-      "embeddedOnly": true,
+      "reason": "DT-04c: workflow.approveGate bound to the workflow/action/revision/run of the summary the page showed; stale view refused (nothing written, page re-reads); RUN_HELD returned as Core's ErrRunHeld; approver is the Host principal desktop-user",
+      "precondition": "Host handshake advertises the capability; refusals returned unchanged",
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "AttachProgramDebug",
@@ -952,16 +955,16 @@
     },
     {
       "binding": "GetSessionChecks",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "task",
       "coreCalls": [
         "(*runtime.Engine).SessionChecks"
       ],
-      "reason": "covered by HP-P1C checks.sessionView; migration is the DT-04c slice",
+      "reason": "DT04-CR-10: checks.sessionView lacks the check command, result artifact hashes and config warnings the Checks panel renders; acceptResult needs the target from that view, so the pair migrates together",
       "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (after DT04-CR-10)"
     },
     {
       "binding": "GetSessionRuntime",
@@ -1081,16 +1084,18 @@
     },
     {
       "binding": "GetWorkflowSummary",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "task",
-      "coreCalls": [
-        "(*runtime.Engine).WorkflowSummary"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).WorkflowSummary"
       ],
-      "reason": "covered by HP-P1C workflow.summary; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
-      "embeddedOnly": true,
+      "reason": "DT-04c: workflow.summary mapped onto the page's summary plus its approval basis (revision, run id/epoch); null when no workflow; facts are not in the Host view and unused",
+      "precondition": "Host handshake advertises the capability; refusals returned unchanged",
+      "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "GitCommit",

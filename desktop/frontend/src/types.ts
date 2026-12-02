@@ -450,7 +450,13 @@ export type WorkflowSummary = {
   allowedTools?: string[];
   canFinish: boolean;
   pendingGates: WorkflowGateSummary[];
-  facts: Record<string, unknown>;
+  /**
+   * The approval basis the summary was read at (Core's Task State revision and run identity). Opaque:
+   * an approval hands it back unchanged, and Core refuses it when the state changed since.
+   */
+  revision: string;
+  runId?: string;
+  runEpoch?: string;
 };
 
 export type WorkspaceState = {

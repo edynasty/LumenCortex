@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentActions } from "./useAgentActions";
+import type { WorkflowSummary } from "../../types";
 
 const mocks = vi.hoisted(() => ({
   startAgent: vi.fn(),
@@ -22,6 +23,11 @@ const baseSession = {
   updatedAt: "2026-09-22T03:00:00Z",
   status: "created",
   goal: "task",
+};
+
+const shownSummary: WorkflowSummary = {
+  id: "wf", title: "wf", currentAction: "apply", currentTitle: "Apply", terminal: false, status: "waiting_gate", canFinish: false,
+  pendingGates: [{ id: "gate-1", type: "human", title: "Gate", description: "" }], revision: "tv3", runId: "run-1", runEpoch: "2",
 };
 
 function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]> = {}) {
@@ -67,6 +73,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     setError,
     refreshCurrent,
     resetSessionRuntime,
+    workflowSummary: shownSummary,
     replaceWorkflowSummary,
     ...overrides,
   };
@@ -256,8 +263,22 @@ describe("useAgentActions", () => {
       await result.current.approveGate("gate-1");
     });
 
+    expect(mocks.approveWorkflowGate).toHaveBeenCalledWith("session-1", "gate-1", shownSummary);
     expect(spies.replaceWorkflowSummary).toHaveBeenCalledWith({ pendingGates: [] });
     expect(mocks.startAgent).toHaveBeenCalledWith("session-1", expect.any(Object));
+    expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
+  });
+
+  it("after a refused approval shows why, starts nothing and reads the thread again", async () => {
+    mocks.approveWorkflowGate.mockRejectedValue("PRECONDITION_FAILED: ");
+    const { result, spies } = renderActions();
+
+    await act(async () => {
+      await result.current.approveGate("gate-1");
+    });
+
+    expect(spies.setError).toHaveBeenLastCalledWith("PRECONDITION_FAILED: ");
+    expect(mocks.startAgent).not.toHaveBeenCalled();
     expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
   });
 

@@ -61,9 +61,10 @@ func waitRunReleased(t *testing.T, r *Runtime, sessionID string) {
 }
 
 // TestHostBaseline_APR01_HumanGateWaitsForApproval: a run whose workflow carries a human gate stops in
-// waiting_gate before any model request; the gate is listed as pending; approving it (as the page does,
-// actor "desktop-user") leaves no pending human gate; the next Start completes the session. Approving
-// an unknown gate is refused and changes nothing. This is the approval path of the conversation card
+// waiting_gate before any model request; the gate is listed as pending; approving it from the summary
+// the page read (actor "desktop-user") leaves no pending human gate; the next Start completes the
+// session. Approving an unknown gate, or from a summary of another Task State revision (DT-04c), is
+// refused and changes nothing. This is the approval path of the conversation card
 // and the inbox (frontend/src/lib/workflow-gate.ts).
 func TestHostBaseline_APR01_HumanGateWaitsForApproval(t *testing.T) {
 	configPath := useConfigDir(t)
@@ -99,27 +100,37 @@ func TestHostBaseline_APR01_HumanGateWaitsForApproval(t *testing.T) {
 	if requests.Load() != 0 {
 		t.Fatalf("a gated run made %d model requests before approval", requests.Load())
 	}
-	summaryValue, err := r.WorkflowSummary(ctx, session.ID)
-	if err != nil {
-		t.Fatal(err)
+	summary, err := r.WorkflowSummary(ctx, session.ID)
+	if err != nil || summary == nil {
+		t.Fatalf("workflow summary = %v, %v", summary, err)
 	}
-	summary := decodeGateSummary(t, summaryValue)
-	if len(summary.PendingGates) != 1 || summary.PendingGates[0].ID != "apply-0007" || summary.PendingGates[0].Type != "human" {
-		t.Fatalf("session %s (%s) lists pending gates %+v, want the one human gate apply-0007", session.ID, waiting.Status, summary.PendingGates)
+	pending := decodeGateSummary(t, summary)
+	if len(pending.PendingGates) != 1 || pending.PendingGates[0].ID != "apply-0007" || pending.PendingGates[0].Type != "human" {
+		t.Fatalf("session %s (%s) lists pending gates %+v, want the one human gate apply-0007", session.ID, waiting.Status, pending.PendingGates)
 	}
 
-	if _, err := r.ApproveWorkflowGate(ctx, session.ID, "no-such-gate", "desktop-user"); err == nil {
+	if _, err := r.ApproveWorkflowGate(ctx, session.ID, "no-such-gate", *summary); err == nil {
 		t.Fatal("approving an unknown gate succeeded")
 	}
 	if again := decodeGateSummary(t, mustSummary(t, r, session.ID)); len(again.PendingGates) != 1 {
 		t.Fatalf("a refused approval changed the pending gates to %+v", again.PendingGates)
 	}
+	// The approval names the state the person was shown: a summary of another Task State revision is
+	// refused and changes nothing (the page then reads the summary again).
+	stale := *summary
+	stale.Revision = "tv999999"
+	if _, err := r.ApproveWorkflowGate(ctx, session.ID, "apply-0007", stale); err == nil {
+		t.Fatal("approving from a stale summary succeeded")
+	}
+	if again := decodeGateSummary(t, mustSummary(t, r, session.ID)); len(again.PendingGates) != 1 {
+		t.Fatalf("a stale approval changed the pending gates to %+v", again.PendingGates)
+	}
 
-	approvedValue, err := r.ApproveWorkflowGate(ctx, session.ID, "apply-0007", "desktop-user")
+	approved, err := r.ApproveWorkflowGate(ctx, session.ID, "apply-0007", *summary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, gate := range decodeGateSummary(t, approvedValue).PendingGates {
+	for _, gate := range decodeGateSummary(t, approved).PendingGates {
 		if gate.Type == "human" {
 			t.Fatalf("after approval a human gate is still pending: %+v", gate)
 		}
