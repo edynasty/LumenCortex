@@ -51,11 +51,12 @@ type Daemon struct {
 	// and plugins.json mutations inside the daemon (HP-P2 C7).
 	coordMu sync.Mutex
 
-	mu               sync.Mutex
-	quiescing        bool
-	stopping         bool
-	configGeneration atomic.Uint64
-	testEncodeHook   func(method string, resp any) error
+	mu                 sync.Mutex
+	quiescing          bool
+	stopping           bool
+	configGeneration   atomic.Uint64
+	testEncodeHook     func(method string, resp any) error
+	testPostEffectHook func(method string) error
 
 	serveDone chan struct{}
 	stopOnce  sync.Once
@@ -109,6 +110,10 @@ func Start(cfg Config) (*Daemon, error) {
 		stopCh:         make(chan struct{}),
 	}
 
+	clients.SetOnRevoke(func(clientID string) {
+		_ = d.globalReceipts.RetireActiveForPrincipal(context.Background(), clientID)
+	})
+
 	d.ipc = NewIPCServer(IPCServerConfig{
 		ServerInstanceID: inst.Endpoint.ServerInstanceID,
 		ProductVersion:   version,
@@ -125,6 +130,9 @@ func Start(cfg Config) (*Daemon, error) {
 		},
 		ResolveNamespace: func(ctx context.Context, clientID, namespace string) (string, string, error) {
 			return d.globalReceipts.LookupNamespace(ctx, namespace, clientID)
+		},
+		RetireNamespace: func(ctx context.Context, clientID, namespace string) (string, bool, error) {
+			return d.globalReceipts.RetireAndRotateIfActive(ctx, clientID, namespace)
 		},
 		GlobalReceiptLookup: d.handleGlobalCommandReceipt,
 		DaemonHandlers: map[string]DaemonMethodHandler{
@@ -327,16 +335,75 @@ func globalReceiptToPublic(rec session.HostCommandReceipt) hostapi.CommandReceip
 	return out
 }
 
+// GlobalEffect tracks the pre-effect -> in-progress -> committed side-effect barrier for one
+// durable global daemon mutation so errors occurring after an irreversible disk or lifecycle side
+// effect NEVER settle the receipt as 'rejected' (WP-B2).
+type GlobalEffect struct {
+	inProgress  bool
+	committed   bool
+	disposition string
+}
+
+// MarkInProgress records that the handler has entered an irreversible disk/lifecycle write.
+func (e *GlobalEffect) MarkInProgress() {
+	if e != nil {
+		e.inProgress = true
+	}
+}
+
+// MarkCommitted records that the irreversible side effect has landed on disk or in daemon state.
+// Optional disposition (e.g. session.HostDispositionCleanupPending) is preserved on receipt settlement.
+func (e *GlobalEffect) MarkCommitted(disposition string) {
+	if e != nil {
+		e.inProgress = true
+		e.committed = true
+		if disposition != "" {
+			e.disposition = disposition
+		}
+	}
+}
+
+func isProvablyPreEffectGlobalError(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx != nil && ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if he, ok := hostapi.AsError(err); ok {
+		switch he.Code {
+		case hostapi.CodeInvalidArgument, hostapi.CodeNotFound, hostapi.CodePermissionDenied,
+			hostapi.CodeNotAuthenticated, hostapi.CodePreconditionFailed, hostapi.CodeStaleEpoch,
+			hostapi.CodeRunHeld, hostapi.CodeNotSupported,
+			hostapi.CodeServerDraining, hostapi.CodeIdempotencyConflict, hostapi.CodePayloadTooLarge:
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func (d *Daemon) checkPostEffectHook(method string) error {
+	if d != nil && d.testPostEffectHook != nil {
+		return d.testPostEffectHook(method)
+	}
+	return nil
+}
+
 // RunGlobalDurable executes one daemon/global mutation under the Global Control Receipt Domain
-// (<stateDir>/global_receipts.db) with single-flight dedup, replay fencing, and V12-04 post-commit
-// encode protection.
+// (<stateDir>/global_receipts.db) with single-flight dedup, replay fencing, WP-B2 post-effect
+// error truth, and V12-04 post-commit encode protection.
 func (d *Daemon) RunGlobalDurable(
 	ctx context.Context,
 	client *AuthenticatedClient,
 	method string,
 	req hostapi.IPCRequest,
 	intentDigest string,
-	execFn func() (any, error),
+	execFn func(effect *GlobalEffect) (any, error),
 ) (any, *hostapi.CommandReceipt, error) {
 	if req.Command == nil || strings.TrimSpace(req.Command.CommandNamespace) == "" || strings.TrimSpace(req.Command.CommandID) == "" {
 		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command metadata (commandNamespace and commandId) is required")
@@ -379,8 +446,28 @@ func (d *Daemon) RunGlobalDurable(
 		}
 	}
 
-	resp, execErr := execFn()
+	effect := &GlobalEffect{}
+	resp, execErr := execFn(effect)
 	if execErr != nil {
+		// WP-B2: Never falsely settle as 'rejected' once an irreversible global side effect
+		// committed or entered an ambiguous write phase.
+		if effect.committed || (effect.inProgress && !isProvablyPreEffectGlobalError(ctx, execErr)) {
+			disp := effect.disposition
+			if disp == "" {
+				disp = session.HostDispositionOutcomeUnknown
+			}
+			outcome := "outcome_unknown"
+			if effect.committed && disp == session.HostDispositionCleanupPending {
+				outcome = "succeeded"
+			}
+			unkRec := baseRec
+			unkRec.Phase = session.HostReceiptSettled
+			unkRec.Outcome = outcome
+			unkRec.Disposition = disp
+			_ = d.globalReceipts.Commit(context.WithoutCancel(ctx), unkRec)
+			pub := globalReceiptToPublic(unkRec)
+			return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command side effect may have committed before an error occurred; reconcile via command.receipt").WithDetails(pub)
+		}
 		he, ok := hostapi.AsError(execErr)
 		if !ok {
 			he = hostapi.NewError(hostapi.CodeInternal, "global daemon command failed")
@@ -414,6 +501,7 @@ func (d *Daemon) RunGlobalDurable(
 	settledRec := baseRec
 	settledRec.Phase = session.HostReceiptSettled
 	settledRec.Outcome = "succeeded"
+	settledRec.Disposition = effect.disposition
 	settledRec.ResultJSON = string(rawOut)
 	if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), settledRec); cerr != nil {
 		return nil, nil, d.mapGlobalReceiptError(ctx, client.ClientID, cerr)
@@ -444,8 +532,16 @@ func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedC
 		return nil, nil, err
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceOpen, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceOpen, req, digest, func() (any, error) {
-		return d.workspaces.Open(ctx, client, p.Path, p.KeepOpen)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceOpen, req, digest, func(effect *GlobalEffect) (any, error) {
+		view, err := d.workspaces.Open(ctx, client, p.Path, p.KeepOpen)
+		if err != nil {
+			return nil, err
+		}
+		effect.MarkCommitted("")
+		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceOpen); herr != nil {
+			return nil, herr
+		}
+		return view, nil
 	})
 }
 
@@ -455,8 +551,16 @@ func (d *Daemon) handleWorkspaceRelease(ctx context.Context, client *Authenticat
 		return nil, nil, err
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceRelease, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceRelease, req, digest, func() (any, error) {
-		return d.workspaces.Release(client, p.Scope.WorkspaceID, p.AttachmentID)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceRelease, req, digest, func(effect *GlobalEffect) (any, error) {
+		res, err := d.workspaces.Release(client, p.Scope.WorkspaceID, p.AttachmentID)
+		if err != nil {
+			return nil, err
+		}
+		effect.MarkCommitted("")
+		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceRelease); herr != nil {
+			return nil, herr
+		}
+		return res, nil
 	})
 }
 
@@ -466,8 +570,20 @@ func (d *Daemon) handleWorkspaceClose(ctx context.Context, client *Authenticated
 		return nil, nil, err
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceClose, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceClose, req, digest, func() (any, error) {
-		return d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceClose, req, digest, func(effect *GlobalEffect) (any, error) {
+		res, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
+		if err != nil {
+			return nil, err
+		}
+		disp := ""
+		if res.State == hostapi.WorkspaceStateClosed && res.Unconfirmed {
+			disp = session.HostDispositionCleanupPending
+		}
+		effect.MarkCommitted(disp)
+		if herr := d.checkPostEffectHook(hostapi.MethodWorkspaceClose); herr != nil {
+			return nil, herr
+		}
+		return res, nil
 	})
 }
 
@@ -507,7 +623,7 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 		return nil, nil, err
 	}
 	digest := PlainIntentDigest(hostapi.MethodDaemonDrain, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodDaemonDrain, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodDaemonDrain, req, digest, func(effect *GlobalEffect) (any, error) {
 		switch p.Action {
 		case hostapi.DrainActionQuiesce:
 			d.mu.Lock()
@@ -518,6 +634,10 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 			d.quiescing = true
 			d.mu.Unlock()
 			d.workspaces.SetQuiescing(true)
+			effect.MarkCommitted("")
+			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
+				return nil, herr
+			}
 			return hostapi.DaemonDrainResult{
 				State:      d.State(),
 				Workspaces: d.workspaces.List(ctx, client),
@@ -532,6 +652,10 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 			d.quiescing = false
 			d.mu.Unlock()
 			d.workspaces.SetQuiescing(false)
+			effect.MarkCommitted("")
+			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
+				return nil, herr
+			}
 			return hostapi.DaemonDrainResult{
 				State:      d.State(),
 				Workspaces: d.workspaces.List(ctx, client),
@@ -546,6 +670,10 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 				}
 				d.mu.Unlock()
 				d.workspaces.SetQuiescing(true)
+				effect.MarkCommitted("")
+				if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
+					return nil, herr
+				}
 				return hostapi.DaemonDrainResult{
 					State:       d.State(),
 					Unconfirmed: true,
@@ -556,6 +684,7 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 			d.stopping = true
 			d.quiescing = true
 			d.mu.Unlock()
+			effect.MarkCommitted("")
 			wsSnap := d.workspaces.List(ctx, client)
 			// Trigger asynchronous shutdown right after returning the stopping confirmation so the
 			// caller receives a clean response before the listener closes.
@@ -563,6 +692,9 @@ func (d *Daemon) handleDaemonDrain(ctx context.Context, client *AuthenticatedCli
 				time.Sleep(20 * time.Millisecond)
 				_ = d.Shutdown(context.Background())
 			}()
+			if herr := d.checkPostEffectHook(hostapi.MethodDaemonDrain); herr != nil {
+				return nil, herr
+			}
 			return hostapi.DaemonDrainResult{
 				State:      hostapi.DaemonStateStopping,
 				Workspaces: wsSnap,

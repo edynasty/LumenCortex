@@ -58,6 +58,7 @@ func handleToolPolicyUpdate(ctx context.Context, h *callEnv, raw json.RawMessage
 	}
 	var view hostapi.ToolPolicyView
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		policy, err := h.engine.CommitToolPolicy(ctx, commit)
 		if err != nil {
 			return err
@@ -66,6 +67,10 @@ func handleToolPolicyUpdate(ctx context.Context, h *callEnv, raw json.RawMessage
 		return nil
 	}); err != nil {
 		return nil, toolPolicyError(err)
+	}
+	h.markEffectCommitted("", "")
+	if err := h.checkPostEffectHook(hostapi.MethodToolPolicyUpdate); err != nil {
+		return nil, err
 	}
 	return view, nil
 }

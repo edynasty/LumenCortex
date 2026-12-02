@@ -118,7 +118,16 @@ type ClientStore struct {
 	mu       sync.RWMutex
 	records  map[string]ClientRecord
 	gates    map[string]*host.GrantGate
+	onRevoke func(clientID string)
 	lastStat fileFingerprint
+}
+
+// SetOnRevoke registers a callback invoked after a client is permanently revoked on disk
+// (used by Daemon to retire the revoked principal's active command namespace).
+func (s *ClientStore) SetOnRevoke(fn func(clientID string)) {
+	s.mu.Lock()
+	s.onRevoke = fn
+	s.mu.Unlock()
 }
 
 type fileFingerprint struct {
@@ -424,9 +433,13 @@ func (s *ClientStore) Revoke(clientID string) error {
 
 	s.mu.RLock()
 	gate := s.gates[clientID]
+	onRevoke := s.onRevoke
 	s.mu.RUnlock()
 	if gate != nil {
 		gate.Close()
+	}
+	if onRevoke != nil {
+		onRevoke(clientID)
 	}
 	return nil
 }

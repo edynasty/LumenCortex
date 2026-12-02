@@ -499,6 +499,11 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 		_ = engine.Close()
 		return nil, fmt.Errorf("reconcile host command receipts: %w", err)
 	}
+	// Enforce bounded durable host receipt retention & retired-namespace GC on startup (WP-B1).
+	if _, err := store.MaintainHostReceipts(ctx); err != nil {
+		_ = engine.Close()
+		return nil, fmt.Errorf("maintain host command receipts: %w", err)
+	}
 	if err := engine.recoverCognitiveRuns(ctx); err != nil {
 		_ = engine.Close()
 		return nil, fmt.Errorf("recover cognition: %w", err)

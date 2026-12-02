@@ -8,6 +8,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/migrate"
@@ -24,6 +26,11 @@ type Store struct {
 	// approvals a write of one of the definition files revokes (ADR-0017). Set once before any run.
 	checkProject     string
 	checkDefinitions []string
+
+	// Host command receipt retention policy and periodic maintenance counter (WP-B1).
+	receiptPolicyMu sync.RWMutex
+	receiptPolicy   HostReceiptRetentionPolicy
+	receiptCommits  atomic.Int64
 }
 
 type Session struct {

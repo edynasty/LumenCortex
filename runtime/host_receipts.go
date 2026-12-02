@@ -42,6 +42,22 @@ func (e *Engine) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (
 	return e.store.CompactRetiredHostReceipts(ctx, keepRows)
 }
 
+func (e *Engine) SetHostReceiptRetentionPolicy(p session.HostReceiptRetentionPolicy) {
+	e.store.SetHostReceiptRetentionPolicy(p)
+}
+
+func (e *Engine) MaintainHostReceipts(ctx context.Context) (session.HostReceiptMaintenanceResult, error) {
+	return e.store.MaintainHostReceipts(ctx)
+}
+
+func (e *Engine) ActiveHostNamespaceSaturated(ctx context.Context, namespace string) (bool, error) {
+	return e.store.ActiveHostNamespaceSaturated(ctx, namespace)
+}
+
+func (e *Engine) HostReceiptStats(ctx context.Context) (session.HostReceiptStats, error) {
+	return e.store.HostReceiptStats(ctx)
+}
+
 func mapHostSettlementOutcome(status string) string {
 	switch status {
 	case agent.StatusCompleted:

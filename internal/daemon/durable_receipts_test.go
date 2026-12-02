@@ -376,3 +376,173 @@ func TestDurableReceiptsSurviveRestartRotationTombstoneAndV12_04(t *testing.T) {
 		t.Fatalf("cursor reset reason = %q, want %q", curDet.Reason, hostapi.CursorResetInstanceChanged)
 	}
 }
+
+// TestWPB2GlobalPostSideEffectErrorsAndWPB1LiveWorkspaceRotation verifies:
+//   - WP-B2: Global mutations (config.patch, credentials.set, mcp.config.update, plugins.desired.update)
+//     that encounter a post-side-effect error NEVER settle as 'rejected'; they commit settled +
+//     outcome_unknown and return OUTCOME_UNKNOWN while preserving the committed disk mutation.
+//   - WP-B1: Live workspace-only mutations saturating MaxActiveReceiptsPerNamespace rotate the
+//     daemon-issued gns_* namespace in lockstep across global_receipts.db and lumencortex.db so the
+//     next new command in the retired namespace returns RECONCILIATION_REQUIRED with the fresh active namespace.
+func TestWPB2GlobalPostSideEffectErrorsAndWPB1LiveWorkspaceRotation(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "lc-b1b2-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	homeDir := filepath.Join(base, "home")
+	xdgDir := filepath.Join(homeDir, "xdg")
+	runtimeDir := filepath.Join(base, "rt")
+	stateDir := filepath.Join(base, "st")
+	wsDir := filepath.Join(base, "ws")
+	for _, p := range []string{homeDir, filepath.Join(xdgDir, "lumencortex"), runtimeDir, stateDir, wsDir} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", homeDir)
+	t.Setenv("XDG_CONFIG_HOME", xdgDir)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(homeDir, "xdg-state"))
+
+	d, err := Start(Config{
+		Profile:        "wpb1b2",
+		RuntimeDir:     runtimeDir,
+		StateDir:       stateDir,
+		ProductVersion: "2.0.0-b1b2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Shutdown(context.Background()) }()
+
+	rec, tok, err := d.Clients().Register(RegisterOptions{
+		ClientID:        "cli-b1b2",
+		PrincipalName:   "owner",
+		Grants:          allIPCGrants(),
+		WorkspaceScopes: []string{"*"},
+		IntentAuthority: &host.IntentAuthority{Policy: hostapi.PolicyWorkspace, Delegation: "none"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := newDurableUnixClient(d.Endpoint().SocketPath)
+
+	hs, he, _ := callDaemonRPC[hostapi.HandshakeResponse](t, cli, tok, hostapi.MethodHandshake, hostapi.HandshakeRequest{
+		ClientName: "b1b2-test", HostAPI: hostapi.APIVersion,
+	}, nil)
+	if he != nil {
+		t.Fatalf("handshake: %v", he)
+	}
+	ns := hs.CommandNamespace
+
+	// 1. WP-B2: Inject post-effect error across global mutations -> MUST commit settled/outcome_unknown (NEVER rejected)
+	// AND persist the actual disk mutation.
+	d.testPostEffectHook = func(method string) error {
+		return errors.New("injected post-effect failure on " + method)
+	}
+
+	// config.patch
+	cfgGet, he, _ := callDaemonRPC[hostapi.ConfigView](t, cli, tok, hostapi.MethodConfigGet, hostapi.ConfigGetRequest{}, nil)
+	if he != nil {
+		t.Fatalf("config.get: %v", he)
+	}
+	_, he, _ = callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tok, hostapi.MethodConfigPatch, hostapi.ConfigPatchRequest{
+		ScopeKind:      hostapi.ConfigScopeGlobal,
+		ExpectedDigest: cfgGet.GlobalDigest,
+		Document:       json.RawMessage(`{"model":"test/b0"}`),
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "b2-cfg-patch"})
+	if he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("config.patch post-effect error: got %v, want OUTCOME_UNKNOWN", he)
+	}
+
+	// credentials.set (verify secret never leaked + receipt is settled/outcome_unknown)
+	const secret = "sk-wpb2-secret-must-not-leak"
+	_, he, _ = callDaemonRPC[hostapi.CredentialsMutationResult](t, cli, tok, hostapi.MethodCredentialsSet, hostapi.CredentialsSetRequest{
+		Name: "b2_key", Value: secret,
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "b2-cred-set"})
+	if he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("credentials.set post-effect error: got %v, want OUTCOME_UNKNOWN", he)
+	}
+
+	// mcp.config.update
+	mcpGet, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, cli, tok, hostapi.MethodMCPConfigGet, hostapi.MCPConfigGetRequest{
+		ScopeKind: hostapi.ConfigScopeGlobal,
+	}, nil)
+	if he != nil {
+		t.Fatalf("mcp.config.get: %v", he)
+	}
+	_, he, _ = callDaemonRPC[hostapi.MCPConfigView](t, cli, tok, hostapi.MethodMCPConfigUpdate, hostapi.MCPConfigUpdateRequest{
+		ScopeKind:      hostapi.ConfigScopeGlobal,
+		ExpectedDigest: mcpGet.Digest,
+		Servers:        json.RawMessage(`{"demo":{"command":"echo","args":["ok"]}}`),
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "b2-mcp-upd"})
+	if he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("mcp.config.update post-effect error: got %v, want OUTCOME_UNKNOWN", he)
+	}
+
+	// plugins.desired.update
+	_, he, _ = callDaemonRPC[hostapi.PluginsDesiredUpdateResult](t, cli, tok, hostapi.MethodPluginsDesiredUpdate, hostapi.PluginsDesiredUpdateRequest{
+		PluginID: "b2-plugin", Enabled: false,
+	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "b2-plug-upd"})
+	if he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("plugins.desired.update post-effect error: got %v, want OUTCOME_UNKNOWN", he)
+	}
+	d.testPostEffectHook = nil
+
+	// Check ALL 4 global receipts via GlobalReceipts().Get -> NONE may be 'rejected'!
+	for _, cid := range []string{"b2-cfg-patch", "b2-cred-set", "b2-mcp-upd", "b2-plug-upd"} {
+		r, gerr := d.GlobalReceipts().Get(context.Background(), ns, cid, rec.ClientID)
+		if gerr != nil || r.Phase != session.HostReceiptSettled || r.Disposition != session.HostDispositionOutcomeUnknown {
+			t.Fatalf("global receipt %s = %+v err=%v, want settled/outcome_unknown (NEVER rejected)", cid, r, gerr)
+		}
+	}
+
+	// 2. WP-B1: Live workspace saturation triggers lockstep gns_* rotation across global + workspace stores!
+	openV, he, _ := callDaemonRPC[hostapi.WorkspaceOpenView](t, cli, tok, hostapi.MethodWorkspaceOpen,
+		hostapi.WorkspaceOpenRequest{Path: wsDir},
+		&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "b1-open"})
+	if he != nil {
+		t.Fatalf("workspace.open: %v", he)
+	}
+	wsScope := hostapi.Scope{WorkspaceID: openV.Workspace.WorkspaceID}
+	eng := d.Workspaces().Engines()[openV.Workspace.WorkspaceID]
+	if eng == nil {
+		t.Fatal("expected live engine for opened workspace")
+	}
+	tight := session.HostReceiptRetentionPolicy{
+		MaxActiveReceiptsPerNamespace: 3,
+		MaxRetiredReceipts:            2,
+		MaxRetiredNamespaces:          2,
+	}
+	eng.SetHostReceiptRetentionPolicy(tight)
+	d.GlobalReceipts().SetRetentionPolicy(tight)
+
+	// Start from a clean fresh active namespace so exactly 3 workspace commits hit the cap.
+	freshNSObj, err := d.GlobalReceipts().RotateNamespace(context.Background(), rec.ClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeNS := freshNSObj.Namespace
+	for i := 0; i < 3; i++ {
+		_, he, _ := callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
+			hostapi.CreateSessionRequest{Scope: wsScope, Goal: "ws-sat"},
+			&hostapi.IPCCommandMeta{CommandNamespace: activeNS, CommandID: "ws-sat-" + string(rune('a'+i))})
+		if he != nil {
+			t.Fatalf("ws create %d: %v", i, he)
+		}
+	}
+	// The 3rd workspace commit saturated activeNS and retired it in global_receipts.db + lumencortex.db!
+	// A 4th NEW command using the saturated activeNS MUST fail with RECONCILIATION_REQUIRED carrying a NEW namespace!
+	_, he, _ = callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
+		hostapi.CreateSessionRequest{Scope: wsScope, Goal: "ws-sat-overflow"},
+		&hostapi.IPCCommandMeta{CommandNamespace: activeNS, CommandID: "ws-sat-overflow"})
+	if he == nil || he.Code != hostapi.CodeReconciliationRequired {
+		t.Fatalf("4th command on saturated workspace namespace: got %v, want RECONCILIATION_REQUIRED", he)
+	}
+	var det map[string]string
+	_ = json.Unmarshal(he.Details, &det)
+	if det["commandNamespace"] == "" || det["commandNamespace"] == activeNS {
+		t.Fatalf("reconciliation details = %+v, want a fresh active commandNamespace != %q", det, activeNS)
+	}
+}

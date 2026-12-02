@@ -38,8 +38,17 @@ func (h *callEnv) stopExact(ctx context.Context, capability string, scope hostap
 	}
 	target := runtime.HostStopTarget{SessionID: scope.SessionID, RunID: runID, Epoch: n}
 	var state string
-	if err := guard(ctx, func() error { state = h.supervisor.StopHostRun(target); return nil }); err != nil {
+	if err := guard(ctx, func() error {
+		state = h.supervisor.StopHostRun(target)
+		return nil
+	}); err != nil {
 		return result, err
+	}
+	if state == runtime.HostStopRequested {
+		h.markEffectCommitted(scope.SessionID, "")
+		if err := h.checkPostEffectHook(hostapi.MethodStopRun); err != nil {
+			return result, err
+		}
 	}
 	if state == runtime.HostStopEnded {
 		state, err = h.engine.HostExactRunStatus(ctx, target)
@@ -126,6 +135,10 @@ func handleStopSubtree(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	}
 	var result []runtime.HostStopView
 	if err := guard(ctx, func() error { result = h.supervisor.ApplyHostSubtree(rows, targets); return nil }); err != nil {
+		return nil, err
+	}
+	h.markEffectCommitted(req.Scope.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodStopSubtree); err != nil {
 		return nil, err
 	}
 	return stopViews(result, more), nil

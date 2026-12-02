@@ -47,6 +47,10 @@ type CallContext struct {
 	// commandNamespace against the daemon's authoritative namespace registry, returning its status
 	// ("active" or "retired") and the client's current active namespace for reconciliation.
 	ResolveDaemonNamespace func(ctx context.Context, namespace string) (status string, activeNamespace string, err error)
+	// RetireDaemonNamespace, when set by the daemon transport, atomically retires a saturated
+	// daemon-issued command namespace in global_receipts.db and mints a fresh active namespace so
+	// workspace-only traffic never grows one active namespace without bound (WP-B1).
+	RetireDaemonNamespace func(ctx context.Context, namespace string) (newActiveNamespace string, rotated bool, err error)
 	// ObservedGeneration, if non-nil, receives the grant generation captured at call admission so
 	// the IPC transport can bind the live connection before outbound delivery (P2-ENG-03).
 	ObservedGeneration func(gen uint64)
@@ -65,10 +69,11 @@ type WorkspaceFacade struct {
 	workspaceID    string
 	workspacePath  string
 
-	receipts       receiptTable
-	flight         durableFlight
-	diag           diagRing
-	testEncodeHook func(method string, resp any) error
+	receipts           receiptTable
+	flight             durableFlight
+	diag               diagRing
+	testEncodeHook     func(method string, resp any) error
+	testPostEffectHook func(method string) error
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -165,7 +170,8 @@ func (f *WorkspaceFacade) MapError(err error) *hostapi.Error { return f.mapError
 // ambient or global principal state.
 type callEnv struct {
 	*WorkspaceFacade
-	cc *CallContext
+	cc     *CallContext
+	effect *mutationEffect
 }
 
 // Call executes one unary Host API method for the caller in cc and returns the encoded response.

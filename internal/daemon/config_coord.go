@@ -15,6 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -125,14 +126,20 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 	}
 
 	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
-		defer d.coordMu.Unlock()
+		effect.MarkInProgress()
 		newDigest, saveErr := config.Save(targetPath, parsed, p.ExpectedDigest)
 		if saveErr != nil {
+			d.coordMu.Unlock()
 			return nil, mapConfigError(saveErr)
 		}
 		gen := d.BumpConfigGeneration()
+		d.coordMu.Unlock()
+		effect.MarkCommitted("")
+		if herr := d.checkPostEffectHook(hostapi.MethodConfigPatch); herr != nil {
+			return nil, herr
+		}
 		return hostapi.ConfigPatchResult{
 			ScopeKind:        p.ScopeKind,
 			Digest:           newDigest,
@@ -157,25 +164,33 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 	globalPath := filepath.Join(gdir, config.FileName)
 
 	digest := PlainIntentDigest(hostapi.MethodConfigTrustSet, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigTrustSet, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigTrustSet, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
-		defer d.coordMu.Unlock()
-
 		doc, rerr := config.ReadDocument(globalPath)
 		if rerr != nil {
+			d.coordMu.Unlock()
 			return nil, mapConfigError(rerr)
 		}
 		if doc.Digest != p.ExpectedGlobalDigest {
+			d.coordMu.Unlock()
 			return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration changed concurrently")
 		}
 		if err := config.ApplyWorkspaceTrust(&doc.File, wsPath, p.Trusted); err != nil {
+			d.coordMu.Unlock()
 			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path cannot be trusted")
 		}
+		effect.MarkInProgress()
 		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
 		if serr != nil {
+			d.coordMu.Unlock()
 			return nil, mapConfigError(serr)
 		}
 		gen := d.BumpConfigGeneration()
+		d.coordMu.Unlock()
+		effect.MarkCommitted("")
+		if herr := d.checkPostEffectHook(hostapi.MethodConfigTrustSet); herr != nil {
+			return nil, herr
+		}
 		return hostapi.ConfigTrustSetResult{
 			WorkspaceID:      p.Scope.WorkspaceID,
 			Trusted:          p.Trusted,
@@ -235,16 +250,21 @@ func (d *Daemon) handleCredentialsSet(ctx context.Context, client *Authenticated
 	// to PlainIntentDigest, logs, errors, or receipt payloads. Use HMAC-SHA256 keyed by the private
 	// 0600 receipt_hmac.key inside stateDir (P2-ENG-02).
 	digest := d.globalReceipts.SensitiveIntentDigest(hostapi.MethodCredentialsSet, client.ClientID, name, p.Value)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodCredentialsSet, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodCredentialsSet, req, digest, func(effect *GlobalEffect) (any, error) {
 		store, err := d.openCredentialStore()
 		if err != nil {
 			return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "credential store is unavailable")
 		}
 		d.coordMu.Lock()
+		effect.MarkInProgress()
 		serr := store.Set(name, p.Value)
 		d.coordMu.Unlock()
 		if serr != nil {
 			return nil, mapCredentialError(name, serr)
+		}
+		effect.MarkCommitted("")
+		if herr := d.checkPostEffectHook(hostapi.MethodCredentialsSet); herr != nil {
+			return nil, herr
 		}
 		return hostapi.CredentialsMutationResult{
 			Name:       name,
@@ -263,16 +283,21 @@ func (d *Daemon) handleCredentialsDelete(ctx context.Context, client *Authentica
 		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "credential name is required")
 	}
 	digest := PlainIntentDigest(hostapi.MethodCredentialsDelete, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodCredentialsDelete, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodCredentialsDelete, req, digest, func(effect *GlobalEffect) (any, error) {
 		store, err := d.openCredentialStore()
 		if err != nil {
 			return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "credential store is unavailable")
 		}
 		d.coordMu.Lock()
+		effect.MarkInProgress()
 		derr := store.Delete(name)
 		d.coordMu.Unlock()
 		if derr != nil {
 			return nil, mapCredentialError(name, derr)
+		}
+		effect.MarkCommitted("")
+		if herr := d.checkPostEffectHook(hostapi.MethodCredentialsDelete); herr != nil {
+			return nil, herr
 		}
 		return hostapi.CredentialsMutationResult{
 			Name:       name,
@@ -324,8 +349,9 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 	}
 
 	digest := PlainIntentDigest(hostapi.MethodMCPConfigUpdate, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodMCPConfigUpdate, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodMCPConfigUpdate, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
+		effect.MarkInProgress()
 		newDigest, serr := mcp.SaveConfigCAS(path, servers, p.ExpectedDigest)
 		if serr != nil {
 			d.coordMu.Unlock()
@@ -336,14 +362,28 @@ func (d *Daemon) handleMCPConfigUpdate(ctx context.Context, client *Authenticate
 		}
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
+		// WP-B2: mcp.json is already durably written on disk; any reload/encode error from here
+		// onward MUST preserve settled/outcome_unknown (or cleanup_pending) truth, NEVER rejected.
+		effect.MarkCommitted("")
 
 		// Reconcile affected live Engines so removed or modified MCP servers stop immediately.
+		reloadFailed := false
 		if scopeKind == hostapi.ConfigScopeGlobal {
 			for _, eng := range d.workspaces.Engines() {
-				_ = eng.ReloadMCPConfig(mcp.ScopeGlobal, servers)
+				if rerr := eng.ReloadMCPConfig(mcp.ScopeGlobal, servers); rerr != nil {
+					reloadFailed = true
+				}
 			}
 		} else if wsEng != nil {
-			_ = wsEng.ReloadMCPConfig(mcp.ScopeProject, servers)
+			if rerr := wsEng.ReloadMCPConfig(mcp.ScopeProject, servers); rerr != nil {
+				reloadFailed = true
+			}
+		}
+		if reloadFailed {
+			effect.MarkCommitted(session.HostDispositionCleanupPending)
+		}
+		if herr := d.checkPostEffectHook(hostapi.MethodMCPConfigUpdate); herr != nil {
+			return nil, herr
 		}
 
 		canonicalRaw, merr := json.Marshal(redactMCPServers(servers))
@@ -396,8 +436,9 @@ func (d *Daemon) handlePluginsDesiredUpdate(ctx context.Context, client *Authent
 	}
 
 	digest := PlainIntentDigest(hostapi.MethodPluginsDesiredUpdate, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodPluginsDesiredUpdate, req, digest, func() (any, error) {
+	return d.RunGlobalDurable(ctx, client, hostapi.MethodPluginsDesiredUpdate, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
+		effect.MarkInProgress()
 		newDigest, disabled, serr := runtime.SavePluginStateCAS(statePath, pluginID, p.Enabled, p.ExpectedDigest)
 		if serr != nil {
 			d.coordMu.Unlock()
@@ -412,6 +453,9 @@ func (d *Daemon) handlePluginsDesiredUpdate(ctx context.Context, client *Authent
 		}
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
+		// WP-B2: plugins.json is already durably written on disk; reconcile or context errors from
+		// here onward MUST preserve settled truth (never regress to rejected).
+		effect.MarkCommitted("")
 
 		// Reconcile every currently open Engine in deterministic workspaceId order WITHOUT
 		// re-writing plugins.json; report per-workspace degraded/failure counts honestly.
@@ -444,6 +488,9 @@ func (d *Daemon) handlePluginsDesiredUpdate(ctx context.Context, client *Authent
 				Degraded:           degraded,
 				FailureCount:       failures,
 			})
+		}
+		if herr := d.checkPostEffectHook(hostapi.MethodPluginsDesiredUpdate); herr != nil {
+			return nil, herr
 		}
 
 		return hostapi.PluginsDesiredUpdateResult{

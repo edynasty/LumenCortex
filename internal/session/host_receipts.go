@@ -24,7 +24,69 @@ const (
 	HostDispositionNone           = ""
 	HostDispositionCleanupPending = "cleanup_pending"
 	HostDispositionOutcomeUnknown = "outcome_unknown"
+
+	// DefaultHostMaxActiveReceiptsPerNamespace bounds settled/rejected/tombstone rows accumulated
+	// in a single active namespace before runtime rotates to a fresh active namespace (WP-B1).
+	DefaultHostMaxActiveReceiptsPerNamespace = 1024
+	// DefaultHostMaxRetiredReceipts bounds settled/rejected/tombstone rows retained across retired
+	// namespaces for exact replay before older retired rows are deleted (WP-B1).
+	DefaultHostMaxRetiredReceipts = 512
+	// DefaultHostMaxRetiredNamespaces bounds empty retired namespace rows retained in
+	// host_command_namespaces before oldest empty retired fences are deleted (WP-B1).
+	DefaultHostMaxRetiredNamespaces = 64
 )
+
+// HostReceiptRetentionPolicy defines hard storage upper bounds for durable host command namespaces
+// and receipts across both Workspace and Global Control receipt stores (WP-B1).
+type HostReceiptRetentionPolicy struct {
+	MaxActiveReceiptsPerNamespace int
+	MaxRetiredReceipts            int
+	MaxRetiredNamespaces          int
+}
+
+// DefaultHostReceiptRetentionPolicy returns the production bounded retention policy.
+func DefaultHostReceiptRetentionPolicy() HostReceiptRetentionPolicy {
+	return HostReceiptRetentionPolicy{
+		MaxActiveReceiptsPerNamespace: DefaultHostMaxActiveReceiptsPerNamespace,
+		MaxRetiredReceipts:            DefaultHostMaxRetiredReceipts,
+		MaxRetiredNamespaces:          DefaultHostMaxRetiredNamespaces,
+	}
+}
+
+// NormalizeHostReceiptRetentionPolicy fills zero/negative fields with production defaults while
+// preserving explicit non-negative values (including 0 when explicitly requested via Maintain).
+func NormalizeHostReceiptRetentionPolicy(p HostReceiptRetentionPolicy) HostReceiptRetentionPolicy {
+	d := DefaultHostReceiptRetentionPolicy()
+	if p.MaxActiveReceiptsPerNamespace <= 0 {
+		p.MaxActiveReceiptsPerNamespace = d.MaxActiveReceiptsPerNamespace
+	}
+	if p.MaxRetiredReceipts < 0 {
+		p.MaxRetiredReceipts = d.MaxRetiredReceipts
+	}
+	if p.MaxRetiredNamespaces < 0 {
+		p.MaxRetiredNamespaces = d.MaxRetiredNamespaces
+	}
+	return p
+}
+
+// HostReceiptMaintenanceResult reports concrete actions performed by one linearized maintenance pass.
+type HostReceiptMaintenanceResult struct {
+	RotatedLocalNamespaces    int
+	SaturatedDaemonNamespaces []string
+	DeletedRetiredReceipts    int
+	DeletedRetiredNamespaces  int
+}
+
+// HostReceiptStats reports exact table counts for bounded-growth verification and diagnostics.
+type HostReceiptStats struct {
+	ActiveNamespaces   int
+	RetiredNamespaces  int
+	TotalReceipts      int
+	RetiredReceipts    int
+	ProtectedReceipts  int
+	TombstoneReceipts  int
+	ActiveReceiptsByNS map[string]int
+}
 
 var (
 	ErrHostNamespaceUnknown = errors.New("host command namespace is unknown or retired")
@@ -116,9 +178,27 @@ func (s *Store) EnsureActiveHostNamespace(ctx context.Context, principalID, work
 	return out, err
 }
 
-// RotateHostNamespace retires any currently active namespace for (principalID, workspaceID) and
-// creates a fresh active namespace. Previously recorded command IDs in retired namespaces remain
-// readable and replay-fenced; new command IDs in retired namespaces are refused.
+// SetHostReceiptRetentionPolicy configures the runtime bounded retention policy for this store.
+func (s *Store) SetHostReceiptRetentionPolicy(p HostReceiptRetentionPolicy) {
+	s.receiptPolicyMu.Lock()
+	s.receiptPolicy = NormalizeHostReceiptRetentionPolicy(p)
+	s.receiptPolicyMu.Unlock()
+}
+
+// HostReceiptRetentionPolicy returns the effective bounded retention policy for this store.
+func (s *Store) HostReceiptRetentionPolicy() HostReceiptRetentionPolicy {
+	s.receiptPolicyMu.RLock()
+	p := s.receiptPolicy
+	s.receiptPolicyMu.RUnlock()
+	if p.MaxActiveReceiptsPerNamespace <= 0 {
+		return DefaultHostReceiptRetentionPolicy()
+	}
+	return p
+}
+
+// RotateHostNamespace retires any currently active namespace for (principalID, workspaceID),
+// creates a fresh active namespace, and runs bounded retired-receipt GC inside the same
+// BEGIN IMMEDIATE transaction (linearized with concurrent Reserve/Commit).
 func (s *Store) RotateHostNamespace(ctx context.Context, principalID, workspaceID string) (HostCommandNamespace, error) {
 	if err := checkHostID("principalId", principalID); err != nil {
 		return HostCommandNamespace{}, err
@@ -126,6 +206,7 @@ func (s *Store) RotateHostNamespace(ctx context.Context, principalID, workspaceI
 	if err := checkHostID("workspaceId", workspaceID); err != nil {
 		return HostCommandNamespace{}, err
 	}
+	policy := s.HostReceiptRetentionPolicy()
 	var out HostCommandNamespace
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		at := now()
@@ -139,6 +220,9 @@ func (s *Store) RotateHostNamespace(ctx context.Context, principalID, workspaceI
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
 			VALUES(?, ?, ?, 'active', ?)`, ns, principalID, workspaceID, at); err != nil {
+			return err
+		}
+		if _, _, err := pruneRetiredHostReceiptsIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); err != nil {
 			return err
 		}
 		out = HostCommandNamespace{
@@ -169,6 +253,7 @@ func (s *Store) SyncHostNamespace(ctx context.Context, namespace, principalID, w
 	if status != HostNamespaceActive && status != HostNamespaceRetired {
 		return fmt.Errorf("session: invalid namespace status %q", status)
 	}
+	policy := s.HostReceiptRetentionPolicy()
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
 		cur, found, err := getHostNamespace(ctx, conn, namespace)
 		if err != nil {
@@ -182,7 +267,10 @@ func (s *Store) SyncHostNamespace(ctx context.Context, namespace, principalID, w
 				return ErrHostReceiptConflict
 			}
 			if cur.Status == HostNamespaceActive && status == HostNamespaceRetired {
-				_, err = conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ? WHERE namespace = ?`, now(), namespace)
+				if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ? WHERE namespace = ?`, now(), namespace); err != nil {
+					return err
+				}
+				_, _, err = pruneRetiredHostReceiptsIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces)
 				return err
 			}
 			return nil
@@ -192,9 +280,15 @@ func (s *Store) SyncHostNamespace(ctx context.Context, namespace, principalID, w
 		if status == HostNamespaceRetired {
 			retired = at
 		}
-		_, err = conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at, retired_at)
-			VALUES(?, ?, ?, ?, ?, ?)`, namespace, principalID, workspaceID, status, at, retired)
-		return err
+		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at, retired_at)
+			VALUES(?, ?, ?, ?, ?, ?)`, namespace, principalID, workspaceID, status, at, retired); err != nil {
+			return err
+		}
+		if status == HostNamespaceRetired {
+			_, _, err = pruneRetiredHostReceiptsIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces)
+			return err
+		}
+		return nil
 	})
 }
 
@@ -219,6 +313,12 @@ func (s *Store) GetHostReceipt(ctx context.Context, namespace, commandID, princi
 		return HostCommandReceipt{}, err
 	}
 	if !found {
+		// If the namespace is retired, a missing receipt may have been pruned by bounded GC;
+		// fail closed with ErrHostNamespaceUnknown (RECONCILIATION_REQUIRED) rather than NOT_FOUND
+		// so callers never mistake a GC'd retired command for an unexecuted one (WP-B1).
+		if nsRow.Status == HostNamespaceRetired {
+			return HostCommandReceipt{}, ErrHostNamespaceUnknown
+		}
 		return HostCommandReceipt{}, ErrHostReceiptNotFound
 	}
 	if rec.PrincipalID != principalID {
@@ -388,10 +488,26 @@ func RecordHostReceiptIn(ctx context.Context, conn *sql.Conn, rec HostCommandRec
 }
 
 // CommitHostReceipt records or advances a durable command receipt in its own BEGIN IMMEDIATE
-// transaction.
+// transaction and enforces runtime bounded retention (auto-rotation of saturated workspace-local
+// namespaces + true deletion GC of retired rows beyond policy limits).
 func (s *Store) CommitHostReceipt(ctx context.Context, rec HostCommandReceipt) error {
+	policy := s.HostReceiptRetentionPolicy()
+	n := s.receiptCommits.Add(1)
+	checkMaintain := rec.Phase == HostReceiptSettled || rec.Phase == HostReceiptRejected || rec.Phase == HostReceiptTombstone
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
-		return RecordHostReceiptIn(ctx, conn, rec)
+		if err := RecordHostReceiptIn(ctx, conn, rec); err != nil {
+			return err
+		}
+		if !checkMaintain {
+			return nil
+		}
+		// Run saturation check + bounded GC on every terminal commit when caps are small, or every
+		// 16 terminal commits under default production bounds, keeping commit overhead O(1).
+		if policy.MaxActiveReceiptsPerNamespace <= 64 || policy.MaxRetiredReceipts <= 64 || n%16 == 0 {
+			_, err := maintainHostReceiptsIn(ctx, conn, policy)
+			return err
+		}
+		return nil
 	})
 }
 
@@ -539,7 +655,7 @@ func (s *Store) ReconcileOrphanedHostReceipts(ctx context.Context) (int, error) 
 // CompactRetiredHostReceipts compacts settled/rejected receipts in retired namespaces beyond
 // keepRows into payload-free 'tombstone' rows that preserve the exact (namespace, command_id,
 // principal_id, workspace_id, method, intent_digest) replay fence. It NEVER touches 'reserved',
-// 'admitted', or 'outcome_unknown' receipts.
+// 'admitted', 'outcome_unknown', or 'cleanup_pending' receipts.
 func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (int, error) {
 	if keepRows < 0 {
 		keepRows = 0
@@ -550,7 +666,7 @@ func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (i
 		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
 			SET phase = 'tombstone', result_json = NULL, error_json = NULL, updated_at = ?
 			WHERE phase IN ('settled', 'rejected')
-			  AND disposition <> 'outcome_unknown'
+			  AND disposition NOT IN ('outcome_unknown', 'cleanup_pending')
 			  AND namespace IN (SELECT namespace FROM host_command_namespaces WHERE status = 'retired')
 			  AND (namespace, command_id) NOT IN (
 				SELECT namespace, command_id FROM host_command_receipts
@@ -566,6 +682,196 @@ func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (i
 		return nil
 	})
 	return compacted, err
+}
+
+// MaintainHostReceipts runs one linearized retention/rotation/GC pass under BEGIN IMMEDIATE (WP-B1):
+//  1. Auto-rotates saturated workspace-local ('ns_*') active namespaces reaching
+//     MaxActiveReceiptsPerNamespace and reports any saturated daemon-synced ('gns_*') namespaces
+//     so the Daemon rotates both domains in lockstep.
+//  2. Truly DELETES retired settled/rejected/tombstone receipts beyond MaxRetiredReceipts while
+//     preserving all active, reserved, admitted, outcome_unknown, and cleanup_pending receipts.
+//  3. Truly DELETES empty retired namespace rows beyond MaxRetiredNamespaces (deleted retired
+//     namespaces remain permanently replay-fenced because unknown namespaces fail closed with
+//     ErrHostNamespaceUnknown / RECONCILIATION_REQUIRED).
+func (s *Store) MaintainHostReceipts(ctx context.Context) (HostReceiptMaintenanceResult, error) {
+	policy := s.HostReceiptRetentionPolicy()
+	var res HostReceiptMaintenanceResult
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		var merr error
+		res, merr = maintainHostReceiptsIn(ctx, conn, policy)
+		return merr
+	})
+	return res, err
+}
+
+// ActiveHostNamespaceSaturated reports whether an active namespace has accumulated at least
+// MaxActiveReceiptsPerNamespace terminal receipts and should be rotated.
+func (s *Store) ActiveHostNamespaceSaturated(ctx context.Context, namespace string) (bool, error) {
+	policy := s.HostReceiptRetentionPolicy()
+	var status string
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT n.status,
+		(SELECT COUNT(*) FROM host_command_receipts r
+		 WHERE r.namespace = n.namespace
+		   AND r.phase IN ('settled', 'rejected', 'tombstone'))
+		FROM host_command_namespaces n WHERE n.namespace = ?`, namespace).Scan(&status, &count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return status == HostNamespaceActive && count >= policy.MaxActiveReceiptsPerNamespace, nil
+}
+
+// HostReceiptStats returns exact namespace and receipt counts for bounded-storage verification.
+func (s *Store) HostReceiptStats(ctx context.Context) (HostReceiptStats, error) {
+	stats := HostReceiptStats{ActiveReceiptsByNS: map[string]int{}}
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status = 'retired' THEN 1 ELSE 0 END), 0)
+		FROM host_command_namespaces`).Scan(&stats.ActiveNamespaces, &stats.RetiredNamespaces); err != nil {
+		return HostReceiptStats{}, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		COUNT(*),
+		COALESCE(SUM(CASE WHEN n.status = 'retired' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN r.phase IN ('reserved', 'admitted') OR r.disposition IN ('outcome_unknown', 'cleanup_pending') THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN r.phase = 'tombstone' THEN 1 ELSE 0 END), 0)
+		FROM host_command_receipts r
+		JOIN host_command_namespaces n ON n.namespace = r.namespace`).Scan(
+		&stats.TotalReceipts, &stats.RetiredReceipts, &stats.ProtectedReceipts, &stats.TombstoneReceipts); err != nil {
+		return HostReceiptStats{}, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT r.namespace, COUNT(*)
+		FROM host_command_receipts r
+		JOIN host_command_namespaces n ON n.namespace = r.namespace
+		WHERE n.status = 'active'
+		GROUP BY r.namespace`)
+	if err != nil {
+		return HostReceiptStats{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns string
+		var c int
+		if err := rows.Scan(&ns, &c); err != nil {
+			return HostReceiptStats{}, err
+		}
+		stats.ActiveReceiptsByNS[ns] = c
+	}
+	return stats, rows.Err()
+}
+
+func maintainHostReceiptsIn(ctx context.Context, conn *sql.Conn, policy HostReceiptRetentionPolicy) (HostReceiptMaintenanceResult, error) {
+	policy = NormalizeHostReceiptRetentionPolicy(policy)
+	var out HostReceiptMaintenanceResult
+
+	// 1. Identify saturated active namespaces (>= MaxActiveReceiptsPerNamespace terminal rows).
+	rows, err := conn.QueryContext(ctx, `SELECT n.namespace, n.principal_id, n.workspace_id
+		FROM host_command_namespaces n
+		WHERE n.status = 'active'
+		  AND (SELECT COUNT(*) FROM host_command_receipts r
+		       WHERE r.namespace = n.namespace
+		         AND r.phase IN ('settled', 'rejected', 'tombstone')) >= ?`, policy.MaxActiveReceiptsPerNamespace)
+	if err != nil {
+		return out, err
+	}
+	type satNS struct{ ns, principal, workspace string }
+	var saturated []satNS
+	for rows.Next() {
+		var item satNS
+		if err := rows.Scan(&item.ns, &item.principal, &item.workspace); err != nil {
+			rows.Close()
+			return out, err
+		}
+		saturated = append(saturated, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+
+	at := now()
+	for _, item := range saturated {
+		if strings.HasPrefix(item.ns, "gns_") {
+			// Daemon-issued namespace: report so Daemon rotates global_receipts.db in lockstep.
+			out.SaturatedDaemonNamespaces = append(out.SaturatedDaemonNamespaces, item.ns)
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+			WHERE namespace = ? AND status = 'active'`, at, item.ns); err != nil {
+			return out, err
+		}
+		fresh, err := newHostNamespaceID()
+		if err != nil {
+			return out, err
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
+			VALUES(?, ?, ?, 'active', ?)`, fresh, item.principal, item.workspace, at); err != nil {
+			return out, err
+		}
+		out.RotatedLocalNamespaces++
+	}
+
+	// 2. Truly DELETE excess retired terminal receipts and excess empty retired namespaces.
+	delRecs, delNS, err := pruneRetiredHostReceiptsIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces)
+	if err != nil {
+		return out, err
+	}
+	out.DeletedRetiredReceipts = delRecs
+	out.DeletedRetiredNamespaces = delNS
+	return out, nil
+}
+
+// pruneRetiredHostReceiptsIn truly deletes oldest settled/rejected/tombstone rows in retired
+// namespaces beyond maxRetiredReceipts (never touching active, reserved, admitted, outcome_unknown,
+// or cleanup_pending rows), then deletes oldest empty retired namespaces beyond maxRetiredNamespaces.
+func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredReceipts, maxRetiredNamespaces int) (deletedReceipts int, deletedNamespaces int, err error) {
+	if maxRetiredReceipts < 0 {
+		maxRetiredReceipts = 0
+	}
+	if maxRetiredNamespaces < 0 {
+		maxRetiredNamespaces = 0
+	}
+	resRec, err := conn.ExecContext(ctx, `DELETE FROM host_command_receipts
+		WHERE phase IN ('settled', 'rejected', 'tombstone')
+		  AND disposition NOT IN ('outcome_unknown', 'cleanup_pending')
+		  AND namespace IN (SELECT namespace FROM host_command_namespaces WHERE status = 'retired')
+		  AND rowid NOT IN (
+			SELECT r2.rowid FROM host_command_receipts r2
+			JOIN host_command_namespaces n2 ON n2.namespace = r2.namespace
+			WHERE n2.status = 'retired'
+			  AND r2.phase IN ('settled', 'rejected', 'tombstone')
+			  AND r2.disposition NOT IN ('outcome_unknown', 'cleanup_pending')
+			ORDER BY r2.updated_at DESC, r2.rowid DESC
+			LIMIT ?
+		  )`, maxRetiredReceipts)
+	if err != nil {
+		return 0, 0, err
+	}
+	if n, _ := resRec.RowsAffected(); n > 0 {
+		deletedReceipts = int(n)
+	}
+
+	resNS, err := conn.ExecContext(ctx, `DELETE FROM host_command_namespaces
+		WHERE status = 'retired'
+		  AND NOT EXISTS (
+			SELECT 1 FROM host_command_receipts r WHERE r.namespace = host_command_namespaces.namespace
+		  )
+		  AND namespace NOT IN (
+			SELECT namespace FROM host_command_namespaces
+			WHERE status = 'retired'
+			ORDER BY COALESCE(retired_at, created_at) DESC, namespace DESC
+			LIMIT ?
+		  )`, maxRetiredNamespaces)
+	if err != nil {
+		return deletedReceipts, 0, err
+	}
+	if n, _ := resNS.RowsAffected(); n > 0 {
+		deletedNamespaces = int(n)
+	}
+	return deletedReceipts, deletedNamespaces, nil
 }
 
 func mapSessionStatusToOutcome(status string) string {

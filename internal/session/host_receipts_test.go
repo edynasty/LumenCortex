@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 )
 
@@ -221,5 +223,213 @@ func TestDurableHostReceiptsAtomicBeginRunDeleteReconcileAndCompaction(t *testin
 	}
 	if stillAdmitted.Phase != HostReceiptAdmitted {
 		t.Fatalf("admitted receipt was compacted: %+v", stillAdmitted)
+	}
+}
+
+// TestWPB1WorkspaceReceiptsBoundedRetentionRotationReplayFenceAndRestart verifies all WP-B1
+// invariants on the workspace receipt store:
+//   - Hard storage bounds: active namespace saturation auto-rotates, excess retired receipts and
+//     empty retired namespaces are truly DELETED (no unbounded tombstone growth).
+//   - Protected receipts (admitted, outcome_unknown, cleanup_pending) are never pruned.
+//   - Deleted retired receipts & deleted retired namespaces preserve the replay fence: both
+//     ReserveHostReceipt and GetHostReceipt fail closed with ErrHostNamespaceUnknown
+//     (RECONCILIATION_REQUIRED) rather than re-executing or returning misleading NOT_FOUND.
+//   - Concurrent rotation + Reserve/Commit linearizes cleanly under -race.
+//   - Restart and fresh DB rebuild never restore execution eligibility for retired namespaces.
+func TestWPB1WorkspaceReceiptsBoundedRetentionRotationReplayFenceAndRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := HostReceiptRetentionPolicy{
+		MaxActiveReceiptsPerNamespace: 4,
+		MaxRetiredReceipts:            3,
+		MaxRetiredNamespaces:          2,
+	}
+	store.SetHostReceiptRetentionPolicy(policy)
+
+	firstNS, err := store.EnsureActiveHostNamespace(ctx, "cli-b1", "ws-b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed one admitted and one outcome_unknown receipt in firstNS: GC must NEVER delete them.
+	admittedRec := HostCommandReceipt{
+		Namespace:    firstNS.Namespace,
+		CommandID:    "keep-admitted",
+		PrincipalID:  "cli-b1",
+		WorkspaceID:  "ws-b1",
+		Method:       "execution.startIntent",
+		IntentDigest: "sha256:keep-admitted",
+		Phase:        HostReceiptAdmitted,
+		RunID:        "run-keep",
+		RunEpoch:     1,
+	}
+	if err := store.CommitHostReceipt(ctx, admittedRec); err != nil {
+		t.Fatal(err)
+	}
+	unknownRec := HostCommandReceipt{
+		Namespace:    firstNS.Namespace,
+		CommandID:    "keep-unknown",
+		PrincipalID:  "cli-b1",
+		WorkspaceID:  "ws-b1",
+		Method:       "session.create",
+		IntentDigest: "sha256:keep-unknown",
+		Phase:        HostReceiptSettled,
+		Outcome:      "outcome_unknown",
+		Disposition:  HostDispositionOutcomeUnknown,
+	}
+	if err := store.CommitHostReceipt(ctx, unknownRec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Commit 20 terminal receipts; runtime auto-rotation + deletion GC must trigger automatically.
+	var retiredOldCmds []struct{ ns, cid string }
+	var retiredNSList []string
+	curNS := firstNS.Namespace
+	for i := 0; i < 20; i++ {
+		active, err := store.EnsureActiveHostNamespace(ctx, "cli-b1", "ws-b1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if active.Namespace != curNS {
+			retiredNSList = append(retiredNSList, curNS)
+			curNS = active.Namespace
+		}
+		cid := fmt.Sprintf("cmd-%02d", i)
+		rec := HostCommandReceipt{
+			Namespace:    curNS,
+			CommandID:    cid,
+			PrincipalID:  "cli-b1",
+			WorkspaceID:  "ws-b1",
+			Method:       "session.create",
+			IntentDigest: fmt.Sprintf("sha256:%02d", i),
+			Phase:        HostReceiptSettled,
+			Outcome:      "succeeded",
+			ResultJSON:   `{"sessionId":"s"}`,
+		}
+		if _, created, err := store.ReserveHostReceipt(ctx, rec); err != nil || !created {
+			t.Fatalf("Reserve %s: created=%v err=%v", cid, created, err)
+		}
+		if err := store.CommitHostReceipt(ctx, rec); err != nil {
+			t.Fatalf("Commit %s: %v", cid, err)
+		}
+		if i < 8 {
+			retiredOldCmds = append(retiredOldCmds, struct{ ns, cid string }{curNS, cid})
+		}
+	}
+	if len(retiredNSList) < 3 {
+		t.Fatalf("expected runtime auto-rotation to retire >= 3 namespaces across 20 commits (cap=4), retired=%d", len(retiredNSList))
+	}
+
+	stats, err := store.HostReceiptStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Non-protected retired receipts MUST be strictly bounded by MaxRetiredReceipts (no unbounded tombstones!).
+	nonProtectedRetired := stats.RetiredReceipts - stats.ProtectedReceipts
+	if nonProtectedRetired > policy.MaxRetiredReceipts {
+		t.Fatalf("retired non-protected receipts = %d > MaxRetiredReceipts %d (stats=%+v)", nonProtectedRetired, policy.MaxRetiredReceipts, stats)
+	}
+	if stats.TombstoneReceipts > 0 {
+		t.Fatalf("expected true deletion GC rather than unbounded tombstones, got %d tombstones", stats.TombstoneReceipts)
+	}
+	if stats.ActiveNamespaces != 1 {
+		t.Fatalf("active namespaces = %d, want 1", stats.ActiveNamespaces)
+	}
+
+	// Protected receipts (admitted & outcome_unknown) survived every GC pass!
+	if got, err := store.GetHostReceipt(ctx, firstNS.Namespace, "keep-admitted", "cli-b1", "ws-b1"); err != nil || got.Phase != HostReceiptAdmitted {
+		t.Fatalf("protected admitted receipt lost: %+v err=%v", got, err)
+	}
+	if got, err := store.GetHostReceipt(ctx, firstNS.Namespace, "keep-unknown", "cli-b1", "ws-b1"); err != nil || got.Disposition != HostDispositionOutcomeUnknown {
+		t.Fatalf("protected outcome_unknown receipt lost: %+v err=%v", got, err)
+	}
+
+	// Pruned commands in retired/deleted namespaces MUST fail closed with ErrHostNamespaceUnknown (never re-execute or return NOT_FOUND).
+	oldest := retiredOldCmds[0]
+	if _, _, err := store.ReserveHostReceipt(ctx, HostCommandReceipt{
+		Namespace:    oldest.ns,
+		CommandID:    oldest.cid,
+		PrincipalID:  "cli-b1",
+		WorkspaceID:  "ws-b1",
+		Method:       "session.create",
+		IntentDigest: "sha256:00",
+	}); !errors.Is(err, ErrHostNamespaceUnknown) {
+		t.Fatalf("replaying pruned retired command (%s/%s): got %v, want ErrHostNamespaceUnknown", oldest.ns, oldest.cid, err)
+	}
+	if _, err := store.GetHostReceipt(ctx, oldest.ns, oldest.cid, "cli-b1", "ws-b1"); !errors.Is(err, ErrHostNamespaceUnknown) {
+		t.Fatalf("GetHostReceipt for pruned retired command (%s/%s): got %v, want ErrHostNamespaceUnknown", oldest.ns, oldest.cid, err)
+	}
+
+	// Concurrent rotation + Reserve/Commit linearizes cleanly under -race.
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 5; j++ {
+				if id%2 == 0 {
+					_, _ = store.RotateHostNamespace(ctx, "cli-b1", "ws-b1")
+				} else {
+					ns, err := store.EnsureActiveHostNamespace(ctx, "cli-b1", "ws-b1")
+					if err != nil {
+						return
+					}
+					r := HostCommandReceipt{
+						Namespace:    ns.Namespace,
+						CommandID:    fmt.Sprintf("conc-%d-%d", id, j),
+						PrincipalID:  "cli-b1",
+						WorkspaceID:  "ws-b1",
+						Method:       "session.create",
+						IntentDigest: fmt.Sprintf("sha256:c-%d-%d", id, j),
+						Phase:        HostReceiptSettled,
+						Outcome:      "succeeded",
+					}
+					if _, created, err := store.ReserveHostReceipt(ctx, r); err == nil && created {
+						_ = store.CommitHostReceipt(ctx, r)
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	// Reopen DB: retired/deleted namespaces remain permanently replay-fenced after restart!
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, _, err := reopened.ReserveHostReceipt(ctx, HostCommandReceipt{
+		Namespace:    firstNS.Namespace,
+		CommandID:    "brand-new-after-restart",
+		PrincipalID:  "cli-b1",
+		WorkspaceID:  "ws-b1",
+		Method:       "session.create",
+		IntentDigest: "sha256:after-restart",
+	}); !errors.Is(err, ErrHostNamespaceUnknown) {
+		t.Fatalf("retired namespace after restart: got %v, want ErrHostNamespaceUnknown", err)
+	}
+
+	// Rebuilt DB (fresh directory): old active namespace also fails closed with ErrHostNamespaceUnknown!
+	rebuilt, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rebuilt.Close()
+	if _, _, err := rebuilt.ReserveHostReceipt(ctx, HostCommandReceipt{
+		Namespace:    curNS,
+		CommandID:    "old-cmd-on-rebuilt-db",
+		PrincipalID:  "cli-b1",
+		WorkspaceID:  "ws-b1",
+		Method:       "session.create",
+		IntentDigest: "sha256:rebuilt",
+	}); !errors.Is(err, ErrHostNamespaceUnknown) {
+		t.Fatalf("old namespace on rebuilt DB: got %v, want ErrHostNamespaceUnknown", err)
 	}
 }

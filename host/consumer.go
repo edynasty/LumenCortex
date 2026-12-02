@@ -89,8 +89,13 @@ func handlePatchPresentation(ctx context.Context, h *callEnv, raw json.RawMessag
 		}
 	}
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		return h.engine.PatchHostPresentation(ctx, req.Scope.SessionID, req.Title, req.Pinned, req.Archived)
 	}); err != nil {
+		return nil, err
+	}
+	h.markEffectCommitted(req.Scope.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodPatchPresentation); err != nil {
 		return nil, err
 	}
 	return hostapi.SessionPresentationPatched{SessionID: req.Scope.SessionID}, nil

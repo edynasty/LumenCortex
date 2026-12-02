@@ -718,21 +718,58 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 			}
 			// The session's background jobs end before its worktree or content goes (ADR-0019 §3).
 			var stopErr error
+			sideEffectStarted := false
 			if e.jobs != nil {
 				for _, id := range ids {
-					if _, err := e.jobs.CancelSession(ctx, id); err != nil {
+					cancelledCount, err := e.jobs.CancelSession(ctx, id)
+					if cancelledCount > 0 {
+						sideEffectStarted = true
+					}
+					if err != nil {
+						sideEffectStarted = true
 						stopErr = errors.Join(stopErr, err)
 					}
 				}
 			}
+			markPostEffectUnknown := func() {
+				if hostReceipt == nil || !sideEffectStarted {
+					return
+				}
+				unk := *hostReceipt
+				unk.SessionID = sessionID
+				unk.Phase = session.HostReceiptSettled
+				unk.Outcome = "outcome_unknown"
+				unk.Disposition = session.HostDispositionOutcomeUnknown
+				_ = e.store.CommitHostReceipt(context.WithoutCancel(ctx), unk)
+			}
 			if stopErr != nil {
+				markPostEffectUnknown()
 				return stopErr
 			}
 			if err := worktree(ctx); err != nil {
+				// Preflight worktree refusals (busy/dirty/stale discard/ownership) happen before
+				// executeCleanup touches disk; preserve pre-effect rejection ONLY when no jobs were
+				// already cancelled. Any other error may have mutated disk -> outcome_unknown (WP-B2).
+				isPreCleanupRefusal := errors.Is(err, ErrWorktreeBusy) ||
+					errors.Is(err, ErrWorktreeDirty) ||
+					errors.Is(err, ErrWorktreeUnapplied) ||
+					errors.Is(err, ErrWorktreeIgnored) ||
+					errors.Is(err, ErrWorktreeBorrowed) ||
+					errors.Is(err, ErrWorktreeOwnership)
+				if !isPreCleanupRefusal {
+					sideEffectStarted = true
+				}
+				markPostEffectUnknown()
 				return err
 			}
+			// Mark sideEffectStarted unconditionally once worktree callback ran so a subsequent
+			// BeginPrivacyDeletionWithReceipt failure never falsely settles the receipt as rejected.
+			sideEffectStarted = true
 			var err error
 			deletion, _, err = e.store.BeginPrivacyDeletionWithReceipt(ctx, ids, hostReceipt)
+			if err != nil {
+				markPostEffectUnknown()
+			}
 			return err
 		})
 	}, receipt)

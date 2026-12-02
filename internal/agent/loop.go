@@ -86,12 +86,12 @@ type Loop struct {
 	// level is decided.
 	Verifier verify.Verifier
 	// Reviewer is the single, opt-in, read-only independent review (spec §22); nil disables it.
-	Reviewer      verify.Reviewer
+	Reviewer verify.Reviewer
 	// Prepare performs run-owned setup before the loop snapshots Task State and transcript.
 	Prepare func(context.Context, *Options) error
 	// BeforeFirstRequest performs deferred model/tool discovery only after the workflow gate.
 	BeforeFirstRequest func(context.Context, *Options) error
-	DebugBoundary func(context.Context, DebugBoundary) error
+	DebugBoundary      func(context.Context, DebugBoundary) error
 }
 
 // run is the Task State a run works on: the run's current state, the workflow and work units decoded
@@ -630,9 +630,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				toolResult       protocol.ToolResult
 				observedOverride *protocol.ToolResult
 				x                *execution
-				post       *session.ExecutionResult
-				edges      []session.DerivedEdge
-				cb         *callbackDispatcher
+				post             *session.ExecutionResult
+				edges            []session.DerivedEdge
+				cb               *callbackDispatcher
 				// notStarted is set only by a branch that returns before admission or dispatch.
 				notStarted bool
 				// Lineage is extracted from the ORIGINAL result before any display compaction, hook

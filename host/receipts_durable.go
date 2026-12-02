@@ -16,6 +16,109 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
+// mutationEffect tracks the pre-effect -> in-progress -> committed side-effect barrier for one
+// durable workspace IPC mutation so an error occurring after a side effect started or committed is
+// NEVER misrepresented as phase='rejected' (WP-B2).
+type mutationEffect struct {
+	inProgress  bool
+	committed   bool
+	sessionID   string
+	disposition string
+}
+
+func (h *callEnv) markEffectInProgress() {
+	if h != nil && h.effect != nil {
+		h.effect.inProgress = true
+	}
+}
+
+func (h *callEnv) markEffectCommitted(sessionID, disposition string) {
+	if h != nil && h.effect != nil {
+		h.effect.inProgress = true
+		h.effect.committed = true
+		if sessionID != "" {
+			h.effect.sessionID = sessionID
+		}
+		if disposition != "" {
+			h.effect.disposition = disposition
+		}
+	}
+}
+
+func (h *callEnv) checkPostEffectHook(method string) error {
+	if h != nil && h.WorkspaceFacade != nil && h.WorkspaceFacade.testPostEffectHook != nil {
+		return h.WorkspaceFacade.testPostEffectHook(method)
+	}
+	return nil
+}
+
+// isProvablyPreEffectError reports whether err is a known deterministic refusal that happens
+// before any irreversible state write commits (validation, CAS conflict, permission, missing row).
+func isProvablyPreEffectError(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx != nil && ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if he, ok := hostapi.AsError(err); ok {
+		switch he.Code {
+		case hostapi.CodeInvalidArgument, hostapi.CodeNotFound, hostapi.CodePermissionDenied,
+			hostapi.CodeNotAuthenticated, hostapi.CodePreconditionFailed, hostapi.CodeStaleEpoch,
+			hostapi.CodeRunHeld, hostapi.CodeNotSupported,
+			hostapi.CodeServerDraining, hostapi.CodeIdempotencyConflict, hostapi.CodePayloadTooLarge:
+			return true
+		default:
+			return false
+		}
+	}
+	switch {
+	case errors.Is(err, session.ErrNotFound),
+		errors.Is(err, session.ErrRunSuperseded),
+		errors.Is(err, runtime.ErrRunHeld),
+		errors.Is(err, runtime.ErrApprovalStale),
+		errors.Is(err, runtime.ErrAcceptanceStale),
+		errors.Is(err, runtime.ErrSpecUnapproved),
+		errors.Is(err, runtime.ErrNoFingerprint),
+		errors.Is(err, runtime.ErrUnknownCheck),
+		errors.Is(err, runtime.ErrNoWorkflow),
+		errors.Is(err, runtime.ErrUnknownWorkflowGate),
+		errors.Is(err, runtime.ErrWorkflowGateNotHuman),
+		errors.Is(err, runtime.ErrWorkflowGateNotPending),
+		errors.Is(err, runtime.ErrToolPolicyConflict),
+		errors.Is(err, runtime.ErrToolPolicySourceChanged),
+		errors.Is(err, runtime.ErrToolPolicyInvalid),
+		errors.Is(err, runtime.ErrWorktreeBusy),
+		errors.Is(err, runtime.ErrWorktreeDirty),
+		errors.Is(err, runtime.ErrWorktreeUnapplied),
+		errors.Is(err, runtime.ErrWorktreeIgnored),
+		errors.Is(err, runtime.ErrWorktreeBorrowed),
+		errors.Is(err, runtime.ErrWorktreeOwnership):
+		return true
+	}
+	return false
+}
+
+// maybeRotateSaturatedDaemonNamespace checks whether a daemon-issued command namespace reached the
+// store's MaxActiveReceiptsPerNamespace cap after a terminal workspace commit and, if so, retires
+// and rotates it in lockstep across global_receipts.db and lumencortex.db (WP-B1).
+func (f *WorkspaceFacade) maybeRotateSaturatedDaemonNamespace(ctx context.Context, cc *CallContext, ns string) {
+	if cc == nil || cc.RetireDaemonNamespace == nil || !strings.HasPrefix(ns, "gns_") {
+		return
+	}
+	bg := context.WithoutCancel(ctx)
+	sat, err := f.engine.ActiveHostNamespaceSaturated(bg, ns)
+	if err != nil || !sat {
+		return
+	}
+	if _, rotated, rerr := cc.RetireDaemonNamespace(bg, ns); rerr == nil && rotated {
+		_ = f.engine.SyncHostNamespace(bg, ns, cc.ClientID, f.workspaceID, session.HostNamespaceRetired)
+	}
+}
+
 // durableFlight serializes concurrent in-process duplicate IPC mutations targeting the same
 // (namespace, commandID) so only one goroutine runs while duplicates wait and observe the exact
 // committed durable receipt (P2-ENG-02).
@@ -295,6 +398,12 @@ func (h *callEnv) durableStartHost(
 	commitRec.Phase = session.HostReceiptAdmitted
 	admitted, runErr := h.supervisor.StartHostRunWithReceipt(ctx, scope.SessionID, opts, limits, &commitRec, guard, nil)
 	if runErr != nil && admitted.RunID == "" {
+		// WP-B2: verify SQLite did not already commit phase='admitted'/'settled' before recording rejected.
+		if latest, gerr := h.engine.GetHostReceipt(context.WithoutCancel(ctx), namespace, commandID, principalID, h.workspaceID); gerr == nil &&
+			(latest.Phase == session.HostReceiptAdmitted || latest.Phase == session.HostReceiptSettled || latest.Phase == session.HostReceiptTombstone) {
+			pub := durableToPublicReceipt(latest)
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "execution may have been admitted in Core; reconcile via command.receipt").WithDetails(pub)
+		}
 		he := h.mapError(runErr)
 		var refusal hostapi.StartRefusalReason
 		if slices.Contains(required, hostapi.CapStartRefusals) {
@@ -309,6 +418,7 @@ func (h *callEnv) durableStartHost(
 		rejRec.Phase = session.HostReceiptRejected
 		rejRec.ErrorJSON = encodeSanitizedError(storedErr)
 		_ = h.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
+		h.maybeRotateSaturatedDaemonNamespace(ctx, h.cc, namespace)
 		if refusal != "" {
 			generation, _ := ctx.Value(callGrantKey{}).(uint64)
 			release, gerr := h.holdGrantGeneration(ctx, capability, generation, hostapi.CapStartRefusals)
@@ -473,17 +583,26 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 	res, delErr := f.engine.DeleteHostSessionWithReceipt(ctx, req.Scope.SessionID, opts, guard, &tombRec)
 	if delErr != nil {
 		he := f.mapError(delErr)
-		// Check whether SQLite already committed the privacy fence (admitted/tombstone) before a
-		// later cleanup step failed; if so, NEVER downgrade the receipt to rejected.
-		if latest, gerr := f.engine.GetHostReceipt(context.WithoutCancel(ctx), ns, cid, principalID, f.workspaceID); gerr == nil &&
-			(latest.Phase == session.HostReceiptAdmitted || latest.Phase == session.HostReceiptTombstone) {
-			_ = f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), ns, cid, session.HostDispositionCleanupPending)
-			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but post-delete cleanup reported an error; reconcile via command.receipt")
+		// WP-B2: Check whether SQLite already committed the privacy fence (admitted/tombstone) or
+		// a post-job-cancel/worktree-cleanup outcome_unknown receipt before a later step failed;
+		// if so, NEVER downgrade the receipt to rejected.
+		if latest, gerr := f.engine.GetHostReceipt(context.WithoutCancel(ctx), ns, cid, principalID, f.workspaceID); gerr == nil {
+			switch latest.Phase {
+			case session.HostReceiptAdmitted, session.HostReceiptTombstone:
+				_ = f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), ns, cid, session.HostDispositionCleanupPending)
+				latest.Disposition = session.HostDispositionCleanupPending
+				pub := durableToPublicReceipt(latest)
+				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but post-delete cleanup reported an error; reconcile via command.receipt").WithDetails(pub)
+			case session.HostReceiptSettled:
+				pub := durableToPublicReceipt(latest)
+				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion began irreversible side effects before failing; reconcile via command.receipt").WithDetails(pub)
+			}
 		}
 		rejRec := baseRec
 		rejRec.Phase = session.HostReceiptRejected
 		rejRec.ErrorJSON = encodeSanitizedError(he)
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
+		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 		return he
 	}
 
@@ -507,6 +626,7 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 
 	tombRec.ResultJSON = string(out)
 	_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec)
+	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(tombRec)
 	return f.deliverGuardedResponse(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, out, &pubReceipt, write)
 }
@@ -559,13 +679,38 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, *existing, write)
 	}
 
+	env.effect = &mutationEffect{}
 	resp, execErr := hfn(ctx, env, request)
 	if execErr != nil {
+		// WP-B2: Never falsely settle a command as 'rejected' once an irreversible side effect
+		// committed or entered an ambiguous write phase (e.g. post-commit read-back error,
+		// context cancellation during commit, or storage/IO ambiguity).
+		if env.effect.committed || (env.effect.inProgress && !isProvablyPreEffectError(ctx, execErr)) {
+			disp := env.effect.disposition
+			if disp == "" {
+				disp = session.HostDispositionOutcomeUnknown
+			}
+			outcome := "outcome_unknown"
+			if env.effect.committed && disp == session.HostDispositionCleanupPending {
+				outcome = "succeeded"
+			}
+			unkRec := baseRec
+			unkRec.Phase = session.HostReceiptSettled
+			unkRec.Outcome = outcome
+			unkRec.Disposition = disp
+			if env.effect.sessionID != "" {
+				unkRec.SessionID = env.effect.sessionID
+			}
+			_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unkRec)
+			pub := durableToPublicReceipt(unkRec)
+			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command side effect may have committed before an error occurred; reconcile via command.receipt").WithDetails(pub)
+		}
 		he := f.mapError(execErr)
 		rejRec := baseRec
 		rejRec.Phase = session.HostReceiptRejected
 		rejRec.ErrorJSON = encodeSanitizedError(he)
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
+		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 		return he
 	}
 
@@ -579,6 +724,8 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		unknownRec.Disposition = session.HostDispositionOutcomeUnknown
 		if sid := extractResponseSessionID(resp); sid != "" {
 			unknownRec.SessionID = sid
+		} else if env.effect.sessionID != "" {
+			unknownRec.SessionID = env.effect.sessionID
 		}
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unknownRec)
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but response encoding failed; reconcile via command.receipt")
@@ -590,10 +737,13 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	settledRec.ResultJSON = string(out)
 	if sid := extractResponseSessionID(resp); sid != "" {
 		settledRec.SessionID = sid
+	} else if env.effect.sessionID != "" {
+		settledRec.SessionID = env.effect.sessionID
 	}
 	if cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), settledRec); cerr != nil {
 		return f.mapError(cerr)
 	}
+	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(settledRec)
 	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, out, &pubReceipt, write)
 }

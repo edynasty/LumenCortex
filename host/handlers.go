@@ -232,10 +232,15 @@ func handleCreateSession(ctx context.Context, h *callEnv, raw json.RawMessage) (
 	}
 	var handle *runtime.SessionHandle
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		var err error
 		handle, err = h.engine.NewSession(ctx, runtime.SessionOptions{Goal: req.Goal, Input: req.Input})
 		return err
 	}); err != nil {
+		return nil, err
+	}
+	h.markEffectCommitted(handle.ID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodCreateSession); err != nil {
 		return nil, err
 	}
 	_, info, err := h.engine.Session(ctx, handle.ID)
@@ -348,10 +353,15 @@ func handleUpdateSessionUI(ctx context.Context, h *callEnv, raw json.RawMessage)
 	}
 	var info runtime.SessionInfo
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		var err error
 		info, err = h.engine.UpdateSessionUI(ctx, req.Scope.SessionID, runtime.SessionUIPatch{Title: req.Title, Pinned: req.Pinned, Archived: req.Archived})
 		return err
 	}); err != nil {
+		return nil, err
+	}
+	h.markEffectCommitted(req.Scope.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodUpdateSessionUI); err != nil {
 		return nil, err
 	}
 	return sessionView(info), nil
@@ -659,8 +669,13 @@ func handleCancelJob(ctx context.Context, h *callEnv, raw json.RawMessage) (any,
 	if err != nil {
 		return nil, err
 	}
+	h.markEffectInProgress()
 	j, err := h.engine.CancelHostJob(ctx, req.JobID, guard)
 	if err != nil {
+		return nil, err
+	}
+	h.markEffectCommitted(j.SessionID, "")
+	if err := h.checkPostEffectHook(hostapi.MethodCancelJob); err != nil {
 		return nil, err
 	}
 	return jobView(j), nil
@@ -816,10 +831,15 @@ func handleApproveChecks(ctx context.Context, h *callEnv, raw json.RawMessage) (
 		return nil, err
 	}
 	if err := guard(ctx, func() error {
+		h.markEffectInProgress()
 		_, commitErr := prepared.Commit(ctx)
 		return commitErr
 	}); err != nil {
 		return nil, approvalFailure(err)
+	}
+	h.markEffectCommitted("", "")
+	if err := h.checkPostEffectHook(hostapi.MethodApproveChecks); err != nil {
+		return nil, err
 	}
 	s, err := h.engine.CheckApprovalState(ctx)
 	if err != nil {
