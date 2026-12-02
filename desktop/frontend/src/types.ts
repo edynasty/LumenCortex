@@ -462,6 +462,8 @@ export type Session = {
   cause?: { kind: string; at?: string };
   runtime?: { kind: string; branch?: string };
   usage?: SessionUsage;
+  /** Set only by CreateSessionWithRuntime when Core persisted the session but AttachWorktree failed (SR-06). */
+  worktreeError?: string;
 };
 
 /** One page of session rows, newest first; `nextPageToken` continues it, absent at the end. */

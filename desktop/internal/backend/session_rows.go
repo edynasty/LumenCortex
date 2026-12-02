@@ -43,6 +43,11 @@ type Session struct {
 	Cause           *SessionCause         `json:"cause,omitempty"`
 	Runtime         *SessionRuntimeRecord `json:"runtime,omitempty"`
 	Usage           *SessionUsage         `json:"usage,omitempty"`
+	// WorktreeError is populated only on the direct answer to CreateSessionWithRuntime when Core
+	// already persisted the session but AttachWorktree subsequently failed (SR-06): the session exists
+	// as local without an attached worktree, so callers keep its identity without creating duplicates
+	// and do not silently treat it as worktree-ready.
+	WorktreeError string `json:"worktreeError,omitempty"`
 }
 
 // SessionCause is the category Core recorded for how the session's last run ended, and when.

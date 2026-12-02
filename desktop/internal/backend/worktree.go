@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -26,6 +28,40 @@ const (
 	RuntimeWorktree = lcx.RuntimeWorktree
 )
 
+// preflightWorktree verifies deterministic Git prerequisites before writing any session row to Core
+// (SR-06): a non-Git workspace, an empty Git repo with no commits (no HEAD), or an unresolvable base
+// ref is refused with zero persistent side effects.
+func preflightWorktree(ctx context.Context, workspace, base string) error {
+	if strings.TrimSpace(workspace) == "" {
+		return ErrNoWorkspace
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = "HEAD"
+	}
+	if strings.HasPrefix(base, "-") {
+		return fmt.Errorf("invalid worktree base ref %q", base)
+	}
+	inside := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--is-inside-work-tree")
+	out, err := inside.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" && err != nil {
+			msg = err.Error()
+		}
+		return fmt.Errorf("worktree requires a git repository: %s", msg)
+	}
+	rev := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--verify", "--quiet", base+"^{commit}")
+	if revOut, err := rev.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(revOut))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("worktree base %q is not a valid commit: %s", base, msg)
+	}
+	return nil
+}
+
 func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, paths []string, runtimeKind, base string) (Session, error) {
 	runtimeKind = strings.TrimSpace(runtimeKind)
 	if runtimeKind == "" {
@@ -33,6 +69,19 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	}
 	if runtimeKind != RuntimeLocal && runtimeKind != RuntimeWorktree {
 		return Session{}, errors.New("invalid session runtime")
+	}
+
+	if runtimeKind == RuntimeWorktree {
+		r.mu.RLock()
+		workspace := r.workspace
+		hasEngine := r.engine != nil
+		r.mu.RUnlock()
+		if !hasEngine {
+			return Session{}, ErrNoWorkspace
+		}
+		if err := preflightWorktree(ctx, workspace, base); err != nil {
+			return Session{}, err
+		}
 	}
 
 	created, err := r.createSessionWithContext(ctx, goal, paths)
@@ -45,14 +94,29 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 
 	r.mu.RLock()
 	engine := r.engine
+	hook := r.attachWorktreeHook
 	r.mu.RUnlock()
 	if engine == nil {
-		return Session{}, ErrNoWorkspace
+		// Session was already persisted before workspace closed; never hide its identity.
+		row := Session{ID: created, Kind: "thread", Goal: goal, WorktreeError: ErrNoWorkspace.Error()}
+		return row, nil
 	}
-	if _, err := engine.AttachWorktree(ctx, created, base); err != nil {
-		return Session{}, err
+	var attachErr error
+	if hook != nil {
+		attachErr = hook(ctx, created, base)
+	} else {
+		_, attachErr = engine.AttachWorktree(ctx, created, base)
 	}
-	return r.createdRow(ctx, created, goal), nil
+	row := r.createdRow(ctx, created, goal)
+	if attachErr != nil {
+		// SR-06: Core already persisted `created`, so never return an empty Session with an error
+		// (which Wails drops over the bridge and leads callers to create duplicate sessions). Return
+		// the persisted identity with an explicit WorktreeError so the UI navigates to the thread,
+		// does not treat it as worktree-ready, and does not auto-start a local run.
+		row.WorktreeError = attachErr.Error()
+		return row, nil
+	}
+	return row, nil
 }
 
 func (r *Runtime) SessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {

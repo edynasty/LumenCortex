@@ -50,6 +50,8 @@ type Options = {
   /** The workflow summary the conversation shows; a gate is approved from it. */
   workflowSummary: WorkflowSummary | null;
   replaceWorkflowSummary: (summary: WorkflowSummary | null) => void;
+  /** Message shown when Core persisted the session but worktree attachment failed (SR-06). */
+  worktreeProvisionFailed?: string;
 };
 
 export function useAgentActions({
@@ -81,6 +83,7 @@ export function useAgentActions({
   resetSessionRuntime,
   workflowSummary,
   replaceWorkflowSummary,
+  worktreeProvisionFailed,
 }: Options) {
   // A failed Start is reported. When its effect is unknown (the answer and the receipt were both lost),
   // the run may have started: Core's state is read again rather than the Start sent again.
@@ -170,6 +173,17 @@ export function useAgentActions({
       clearContextPaths();
       clearQuotes();
       setRuntimeKind("local");
+
+      // SR-06: Core persisted the session, but worktree provisioning failed. We already navigated to
+      // the persisted thread so retrying never creates duplicate sessions; do NOT silently auto-start
+      // a local run when the user requested an isolated worktree.
+      if (created.worktreeError) {
+        const message = worktreeProvisionFailed
+          ? worktreeProvisionFailed.replace("{error}", created.worktreeError)
+          : `Worktree creation failed (session created in local mode, run not started): ${created.worktreeError}`;
+        setError(message);
+        return;
+      }
 
       try {
         const outcome = await startAgentRun(session.id, getAgentConfig());

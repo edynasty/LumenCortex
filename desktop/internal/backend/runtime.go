@@ -73,6 +73,9 @@ type Runtime struct {
 	// debugRebuildHook, when set by a test, runs during a same-project debug rebuild after the candidate
 	// Engine/Host is built and right before acquiring r.mu.Lock() to swap (SR-01).
 	debugRebuildHook func()
+	// attachWorktreeHook, when set by a test, replaces engine.AttachWorktree in CreateSessionWithRuntime
+	// to exercise post-write worktree provisioning failure (SR-06). Nil in production.
+	attachWorktreeHook func(ctx context.Context, sessionID, base string) error
 }
 
 type Health = lcx.Health

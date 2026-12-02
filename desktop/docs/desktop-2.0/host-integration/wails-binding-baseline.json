@@ -5845,7 +5845,8 @@
         "childMode string ,omitempty",
         "cause *desktop/backend.SessionCause ,omitempty",
         "runtime *desktop/backend.SessionRuntimeRecord ,omitempty",
-        "usage *desktop/backend.SessionUsage ,omitempty"
+        "usage *desktop/backend.SessionUsage ,omitempty",
+        "worktreeError string ,omitempty"
       ]
     },
     "desktop/backend.SessionCause": {
