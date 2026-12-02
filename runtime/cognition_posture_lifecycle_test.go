@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 30 binds worktree confirmation without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 30 {
+	// Format 31 adds durable host command receipts without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 31 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {
