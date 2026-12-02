@@ -303,12 +303,6 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	loc.StateInfo.DBIncarnation = store.DBIncarnation()
-	// Reconcile any orphaned durable host command receipts left by a previous crash before opening
-	// the Engine for new Host traffic (HP-P2 / P2-ENG-02).
-	if _, err := store.ReconcileOrphanedHostReceipts(ctx); err != nil {
-		_ = store.Close()
-		return nil, fmt.Errorf("reconcile host command receipts: %w", err)
-	}
 	// The diagnostics log lives beside the database. A log that cannot be opened must not fail the
 	// Engine: it falls back to a discard logger and DiagnosticStats reports the reason.
 	diagLog, diagErr := openDiagnostics(repoDir, workspace)
@@ -498,6 +492,13 @@ func OpenContext(ctx context.Context, opts Options) (*Engine, error) {
 	// pass can fire them.
 	engine.bindScheduledJobs(engine)
 	engine.resumeDeletions(ctx)
+	// Reconcile orphaned durable host command receipts AFTER reconcileRunning & resumeDeletions so
+	// runs interrupted by SIGKILL and resumed privacy deletions settle their receipts durably before
+	// this Engine serves new Host traffic (HP-P2 / P2-ENG-02).
+	if _, err := store.ReconcileOrphanedHostReceipts(ctx); err != nil {
+		_ = engine.Close()
+		return nil, fmt.Errorf("reconcile host command receipts: %w", err)
+	}
 	if err := engine.recoverCognitiveRuns(ctx); err != nil {
 		_ = engine.Close()
 		return nil, fmt.Errorf("recover cognition: %w", err)
