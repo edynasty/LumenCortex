@@ -82,7 +82,7 @@ describe("SR-09: unified child execution entry guards across UI and actions", ()
     render(
       <ThreadComposer
         runtime={{ kind: "local" }}
-        copy={{ ...labels, noModels: "" }}
+        copy={labels}
         projectName="repo"
         projectPath="/repo"
         modelRef=""
@@ -130,8 +130,8 @@ describe("SR-09: unified child execution entry guards across UI and actions", ()
       contextPaths: [],
       contextLabel: "Context",
       quotes: [],
-      quoteTarget: { workspace: "/repo", checkoutKey: "", id: childSession.id },
-      quoteCopy: { header: "", truncated: "", otherCheckout: "", blocked: "" },
+      quoteTarget: { workspace: "/repo", checkoutKey: "", label: "Project", id: childSession.id },
+      quoteCopy: { header: "", source: "", sourceDiff: "", truncated: "", otherCheckout: "", blocked: "" },
       clearQuotes: vi.fn(),
       runtimeKind: "local",
       getAgentConfig: () => ({ policy: "workspace", maxSteps: 8 }),
@@ -143,7 +143,7 @@ describe("SR-09: unified child execution entry guards across UI and actions", ()
       setRuntimeKind: vi.fn(),
       setBusy: vi.fn(),
       setError,
-      stopCopy: { elsewhere: "", changed: "", unknown: "", truncated: "", none: "" },
+      stopCopy: labels,
       onNotice: vi.fn(),
       refreshCurrent: vi.fn().mockResolvedValue(undefined),
       resetSessionRuntime: vi.fn(),

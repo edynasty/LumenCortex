@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { copy } from "../../lib/i18n/app-copy";
 import { useAgentActions } from "./useAgentActions";
 import type { Session } from "../../types";
 
@@ -48,8 +49,8 @@ describe("SR-06: frontend handling of persisted session when worktree provisioni
       contextPaths: [],
       contextLabel: "Context",
       quotes: [],
-      quoteTarget: { workspace: "/repo", checkoutKey: "", id: "" },
-      quoteCopy: { header: "", truncated: "", otherCheckout: "", blocked: "" },
+      quoteTarget: { workspace: "/repo", checkoutKey: "", label: "Project", id: "" },
+      quoteCopy: { header: "", source: "", sourceDiff: "", truncated: "", otherCheckout: "", blocked: "" },
       clearQuotes: vi.fn(),
       runtimeKind: "worktree",
       getAgentConfig: () => ({ policy: "workspace", maxSteps: 8 }),
@@ -61,7 +62,7 @@ describe("SR-06: frontend handling of persisted session when worktree provisioni
       setRuntimeKind,
       setBusy: vi.fn(),
       setError,
-      stopCopy: { elsewhere: "", changed: "", unknown: "", truncated: "", none: "" },
+      stopCopy: copy.en,
       onNotice: vi.fn(),
       refreshCurrent: vi.fn().mockResolvedValue(undefined),
       resetSessionRuntime: vi.fn(),

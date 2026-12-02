@@ -24,7 +24,7 @@ const event = (id: string, type: string, data: Record<string, unknown> = {}) => 
   id, type, data, sessionId: root, reliability: "durable", cursor: id, schemaVersion: 1, at: "2026-12-02T00:00:00Z",
 });
 const msg = (seq: number, body: string): WorkerMessage => ({
-  seq, id: `m-${seq}`, rootSessionId: root, sender: root, recipient: "w1", body, sentAt: "2026-12-02T00:00:00Z",
+  seq, id: `m-${seq}`, rootId: root, senderId: root, recipientId: "w1", body, createdAt: "2026-12-02T00:00:00Z",
 });
 const deliver = (stream: number, seq: number, patch: Partial<HubEventNotice>) =>
   act(() => notify({ sessionId: root, stream, seq, events: [], ...patch }));

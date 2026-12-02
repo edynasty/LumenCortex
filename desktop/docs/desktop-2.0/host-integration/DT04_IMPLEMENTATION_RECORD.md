@@ -310,6 +310,22 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 
 不在本轮：HB-D03 的精确关联（`DT04-CR-16`，需 Core 合同）；HB-D14 的忠实 retry（`DT04-CR-17`，需 Core 合同）；`execution-capability.ts` 缓存（HP-P4）。
 
+### 4.21 HB-S08 第二轮整改（SR-01～SR-09，候选 `d532569` 之后）
+
+承接 GPT-6.2 Sol 独立工程复审 `f82c38c`（`HB_S08_SOL_REMEDIATION_REVISE_REQUIRED`，提出 `SR-01`–`SR-09`）与 Gemini Neon 独立复审 `78b1f89`（提出 `HBS08-NEON-R-F01`）。本轮由 Gemini Neon XHigh 担任实施者完成全部 9 个工作包（A–I）生产修复与红→绿验证，**全部为实现者自验，不自签独立 PASS，须交 GPT-6.2 Sol 独立复验**。完整逐项台账、红/绿原日志、Sol 复现探针复跑日志与打包 WKWebView 探针结果位于工作区 `bench/evidence/desktop-hb-s08-remediation-round2-20261202/`。
+
+| 工作包 | Finding | 关键生产修复 | 对应回归 |
+|---|---|---|---|
+| A | `SR-01`（P1，含 `HB-D01` / `NEON-F02` / `LIFE-01/02`） | `Runtime.OpenWorkspace` 同目录 Debug 重建在 `r.mu.Lock()` 下通过 Host `ActiveRuns` 原子复核空闲态，发现并发准入即中止切换并释放候选；`startDebugEmbedded` / `StartProposedTask` / `ControlHub(start/retry)` 持 `r.mu.RLock()` 覆盖准入；`App.OpenWorkspace` 与 `App.shutdown` 以 `lifecycleMu` 串行化并加 `closed` / `generation` 保护 | `sr01_lifecycle_test.go`、`app_sr01_lifecycle_test.go`（`-race`） |
+| B | `SR-02`（P1，含 `HB-D02` / `NEON-F06`） | `useHubStream` 首次 `StartHubEvents` 失败后清流态并按指数退避重连；`App.StartHubEvents` 先开新流再停旧流（失败保留原健康流、成功门控切换无重叠）；`useAgentHub` 分离错误槽、`WorkerMessages` 逐页提交游标不丢页且不覆盖旧页；静默流周期性经 `events.history` 有界补偿尾部丢通知 | `app_sr02_hub_test.go`、`useAgentHub.sr02.test.ts` |
+| C | `SR-03`（P2，独立于 Core `DT04-CR-16`） | `useAgentHub` 按 session 记录未标识 `agent.steer.applied` 代次与 `onLost` 代次；在途 steer 若在 `ControlHub` 返回前已收到未标识 `applied` 或发生流重置，则以 `unknown` 入行（不按顺序/时间猜测），后续新 steer 保持独立 `queued`，切换 `rootSessionId` 清空状态 | `useAgentHub.sr03.test.ts` |
+| D | `SR-04`（P2，含 `HB-D04`） | `WorktreeCleanupDialog` 绑定 `(workspace, sessionId, mode, instance, inspectSeq)` 完整操作身份（同会话 `remove`↔`delete` 切换立即隔离并重检）；已提交的 `deleteSession`/`removeSessionWorktree` 在对话框已关闭后仍按同工作区通知父级清理 Tab/列表/状态，且不误关其他会话对话框 | `WorktreeCleanupDialog.sr04.test.tsx` |
+| E | `SR-05`（P2，含 `HB-D07` / `APR-01`） | `approveGateAndContinue` 将 `onApproved` 展示刷新异常与已提交审批及后续 `startAgentRun` 解耦，引入 `GateStartError` 区分 6 种状态；`useAgentActions` 与 `useGateApprovals`（PulseInbox）在 `StartOutcomeUnknown` 后主动触发权威工作区/会话状态对账（`bridge.state()` + `workflowSummary`） | `workflow-gate.sr05.test.tsx` |
+| F | `SR-06`（P1，含 `HB-D11` / `SES-01`） | `CreateSessionWithRuntime(worktree)` 写前执行只读 Git/HEAD 预检（非 Git/无提交/无效基线零写入）；若写后 `AttachWorktree` 仍失败则通过 `Session.WorktreeError` 返回已持久化 Session ID 与失败原因（更新 `wails-binding-baseline.json`），前端绑定并导航到该会话、提示失败原因且绝不静默本地自动启动 | `app_sr06_creation_probe_test.go`、`sr06_worktree_create_test.go`、`useAgentActions.sr06.test.ts` |
+| G | `SR-07`（P2，含 `HB-D13` / `HB-D15`） | `useAllSessions` 增加按工作区与请求代次记录的 `forget` tombstone（在途分页不再复活已删会话），并在 `mergeSessions` 合并 `live` 后强制执行 `SESSIONS_MAX=5000` 裁剪与 `capped` 判定 | `useAllSessions.sr07.test.ts` |
+| H | `SR-08`（P2，含 `HB-D14` / `HBS08-NEON-R-F01`） | 修正 ZH/EN 文案与 `hub.go` 拒绝文本，诚实说明在对话中以当前设置继续新回合、须用户显式点击确认且不继承原运行 Token 上限或单次工具禁用列表；在 `CORE_REQUIREMENTS_REGISTER.md` 正式登记 `DT04-CR-17`；补齐 `host_allowlist_test.go` 间接接缝清单与本文档 `§4.21` 指向 | `sr08_hub_retry_test.go`、`ThreadOutcome.sr08.test.tsx` |
+| I | `SR-09`（P2，含 `HB-D08`） | 统一子会话直接执行入口拦截：`AgentDetail` 隐藏子会话 Hub Retry；`ThreadComposer` 为子会话呈现只读提示（保留运行中 Stop）；`useAgentActions` 阻断子会话 Start/Continue/Retry/Review；后端 `ControlHub` 前置拒绝子会话 `retry`/`start`（`child_requires_parent`），完整保留父级 `StartProposedTask` 与子会话只读/Stop | `sr09_child_guards_test.go`、`sr09_child_guards.test.tsx`、`AgentDetail.test.tsx` |
+
 ### 4.8 尚未完成
 
 - `EMBEDDED_TRANSITION`：生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）；`ResumeRuntimeEvents`（仅时间线搜索，`DT04-CR-13`）；`GetHealth`（`DT04-CR-14`）。

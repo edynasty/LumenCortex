@@ -4,6 +4,7 @@ import { approveGateAndContinue } from "./workflow-gate";
 import { useAgentActions } from "../app/hooks/useAgentActions";
 import { useGateApprovals } from "../components/sessions/useGateApprovals";
 import { needsYouEntries, sessionEntries } from "../components/sessions/sessions-model";
+import { copy } from "./i18n/app-copy";
 import type { Session, WorkflowGateSummary, WorkflowSummary } from "../types";
 
 const mocks = vi.hoisted(() => ({
@@ -83,8 +84,8 @@ describe("SR-05: workflow gate approval, start, and authoritative read state sep
       contextPaths: [],
       contextLabel: "Context",
       quotes: [],
-      quoteTarget: { workspace: "/repo", checkoutKey: "", id: "session-1" },
-      quoteCopy: { header: "", truncated: "", otherCheckout: "", blocked: "" },
+      quoteTarget: { workspace: "/repo", checkoutKey: "", label: "Project", id: "session-1" },
+      quoteCopy: { header: "", source: "", sourceDiff: "", truncated: "", otherCheckout: "", blocked: "" },
       clearQuotes: vi.fn(),
       runtimeKind: "local",
       getAgentConfig: () => ({ policy: "workspace", maxSteps: 8 }),
@@ -96,7 +97,7 @@ describe("SR-05: workflow gate approval, start, and authoritative read state sep
       setRuntimeKind: vi.fn(),
       setBusy,
       setError,
-      stopCopy: { elsewhere: "", changed: "", unknown: "", truncated: "", none: "" },
+      stopCopy: copy.en,
       onNotice: vi.fn(),
       refreshCurrent,
       resetSessionRuntime: vi.fn(),
@@ -181,8 +182,8 @@ describe("SR-05: workflow gate approval, start, and authoritative read state sep
       contextPaths: [],
       contextLabel: "Context",
       quotes: [],
-      quoteTarget: { workspace: "/repo", checkoutKey: "", id: "session-1" },
-      quoteCopy: { header: "", truncated: "", otherCheckout: "", blocked: "" },
+      quoteTarget: { workspace: "/repo", checkoutKey: "", label: "Project", id: "session-1" },
+      quoteCopy: { header: "", source: "", sourceDiff: "", truncated: "", otherCheckout: "", blocked: "" },
       clearQuotes: vi.fn(),
       runtimeKind: "local",
       getAgentConfig: () => ({ policy: "workspace", maxSteps: 8 }),
@@ -194,7 +195,7 @@ describe("SR-05: workflow gate approval, start, and authoritative read state sep
       setRuntimeKind: vi.fn(),
       setBusy: vi.fn(),
       setError,
-      stopCopy: { elsewhere: "", changed: "", unknown: "", truncated: "", none: "" },
+      stopCopy: copy.en,
       onNotice: vi.fn(),
       refreshCurrent,
       resetSessionRuntime: vi.fn(),
