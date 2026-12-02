@@ -197,7 +197,7 @@ export function TimelineView({ rootSessionId, labels, onOpenSession }: Props) {
             </div>
           )}
           {events.trimmed && <p className="tl-banner">{fill(labels.tlTrimmed, { n: WINDOW_EVENTS })}</p>}
-          {events.prunedThrough > 0 && !events.trimmed && <p className="tl-banner">{labels.tlPruned}</p>}
+          {events.pruned && !events.trimmed && <p className="tl-banner">{labels.tlPruned}</p>}
           {events.loading && rows.length === 0 ? (
             <div className="tl-skeleton" aria-busy="true" aria-label={labels.loading}>
               {Array.from({ length: 6 }, (_, index) => <span key={index} />)}

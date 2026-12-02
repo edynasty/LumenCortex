@@ -36,6 +36,9 @@ type Runtime struct {
 	// host serves the Stable Host Contract over engine and supervisor (DT-04b); it is opened and
 	// closed with them and never owns a runtime of its own.
 	host *hostAdapter
+	// eventKnown reports the event types the Hub stream handles (desktopKnowsEvent when nil); a test
+	// narrows it to drive a type this Desktop does not understand through a real Core.
+	eventKnown func(eventType string) bool
 	// debugDiscover is the app's "find this Mac's debuggers" setting; debugSource is what the open
 	// project's debugger was configured from (module-4-debug DESIGN §3.1).
 	debugDiscover bool

@@ -45,9 +45,9 @@ func (a *App) ControlHub(command backend.HubCommand) (backend.HubCommandOutcome,
 	return a.backend.ControlHub(ctx, command)
 }
 
-// StartHubEvents replaces the window's Hub stream with one for sessionID resuming after cursor. Events,
-// including a repaired hub.events.gap, arrive on the hub:event Wails event.
-func (a *App) StartHubEvents(sessionID string, after float64) (bool, error) {
+// StartHubEvents replaces the window's Hub stream with one for sessionID resuming after the cursor of an
+// earlier notice ("" starts at the end of the history). Notices arrive on the hub:event Wails event.
+func (a *App) StartHubEvents(sessionID string, after string) (bool, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		// Without the Wails context no notice can reach the page, and a stream that dropped them
@@ -57,11 +57,7 @@ func (a *App) StartHubEvents(sessionID string, after float64) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	cursor := uint64(0)
-	if after > 0 {
-		cursor = uint64(after)
-	}
-	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, cursor, 0, a.emitHubNotice)
+	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, a.emitHubNotice)
 	if err != nil {
 		return false, err
 	}
@@ -74,13 +70,13 @@ var errNoWindowContext = errors.New("the window is not ready for a Hub event str
 
 // emitHubNotice delivers one Hub notice to the page. A notice it cannot deliver never disappears
 // silently (HB-07): the stream is stopped instead, so the page sees it end and falls back to reading
-// the view, whose cursor Core repairs from durable history. That is the only case left after
-// StartHubEvents refused a missing context: the window is closing, and a stream that kept running
-// would emit into nothing.
+// Core's view. That is the only case left after StartHubEvents refused a missing context: the window is
+// closing, and a stream that kept running would emit into nothing. The notice arrives on the stream's own
+// goroutine and stopping waits for that goroutine to leave, so the stop runs on another one.
 func (a *App) emitHubNotice(notice backend.HubEventNotice) {
 	ctx := a.ctx
 	if ctx == nil || ctx.Err() != nil {
-		a.stopHubStream()
+		go a.stopHubStream()
 		return
 	}
 	a.emitHubEvent(ctx, notice)

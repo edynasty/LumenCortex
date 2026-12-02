@@ -49,6 +49,7 @@ import type {
   RuntimeEvent,
   RuntimeEventQuery,
   RuntimeEventPage,
+  HostEventsPage,
   RunSnapshot,
   WorkerTree,
   RuntimeEventDetails,
@@ -92,12 +93,13 @@ export type AppAPI = {
   ConfigureHub(id: string, specs: HubTaskSpec[]): Promise<void>;
   GetHubView(id: string): Promise<HubView>;
   ControlHub(command: HubCommand): Promise<HubCommandOutcome>;
-  StartHubEvents(sessionId: string, after: number): Promise<boolean>;
+  StartHubEvents(sessionId: string, after: string): Promise<boolean>;
   StopHubEvents(): Promise<void>;
   SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
   GetWorkerMessages(root: string, after: number): Promise<WorkerMessagePage>;
   QueryRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
   ResumeRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
+  GetEventsHistory(sessionId: string, after: string, limit: number): Promise<HostEventsPage>;
   GetExecutionTimeline(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
   GetRunSnapshot(sessionId: string): Promise<RunSnapshot>;
   GetWorkerTree(sessionId: string): Promise<WorkerTree>;
@@ -305,13 +307,15 @@ export const bridge = {
   configureHub: (id: string, specs: HubTaskSpec[]) => api().ConfigureHub(id, specs),
   hubView: (id: string) => api().GetHubView(id),
   controlHub: (command: HubCommand) => api().ControlHub(command),
-  /** Replaces the window's Hub stream with one resuming after `after`; notices arrive on `onHubEvent`. */
-  startHubEvents: (sessionId: string, after = 0) => api().StartHubEvents(sessionId, after),
+  /** Replaces the window's Hub stream with one resuming after the cursor of an earlier notice ("" starts at the end); notices arrive on `onHubEvent`. */
+  startHubEvents: (sessionId: string, after = "") => api().StartHubEvents(sessionId, after),
   stopHubEvents: () => api().StopHubEvents(),
   sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),
   workerMessages: (root: string, after = 0) => api().GetWorkerMessages(root, after),
   queryRuntimeEvents: (query: RuntimeEventQuery) => api().QueryRuntimeEvents(query),
   resumeRuntimeEvents: (query: RuntimeEventQuery) => api().ResumeRuntimeEvents(query),
+  /** One page of durable history through the Host (events.history); the timeline's search goes to `resumeRuntimeEvents` instead. */
+  eventsHistory: (sessionId: string, after: string, limit: number) => api().GetEventsHistory(sessionId, after, limit),
   executionTimeline: (query: RuntimeEventQuery) => api().GetExecutionTimeline(query),
   runSnapshot: (sessionId: string) => api().GetRunSnapshot(sessionId),
   workerTree: (sessionId: string) => api().GetWorkerTree(sessionId),

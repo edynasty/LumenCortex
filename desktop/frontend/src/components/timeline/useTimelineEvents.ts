@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../lib/bridge";
-import type { RuntimeEvent } from "../../types";
+import type { HostEvent, RuntimeEvent } from "../../types";
 import { compareEvents, eventKey, isTimelineEvent } from "./timeline-model";
 
 export const WINDOW_EVENTS = 500;
@@ -34,11 +34,32 @@ function cursorExpired(cause: unknown): boolean {
 }
 
 /**
- * One session's runtime events as a continuous window (module-2-agents DESIGN §14.6). History is read
- * from Core's durable cursor to the newest page before any live notification joins, so the window never
- * holds early pages and live events with an unseen hole between them. Afterwards a poll continues from
- * the cursor each second and repairs missed notifications; a live notification never advances the
- * cursor. With a search, Core does the matching and the poll alone brings new matches.
+ * A Host history event as a timeline row's event. `order` is its position in the history read, which is
+ * Core's order: the Host's cursor is opaque and only ever handed back, so rows are ordered by the read.
+ * The Host carries no correlation id; a tool event's call is its payload's `toolCallId`.
+ */
+export function historyEvent(event: HostEvent, order: number): RuntimeEvent {
+  return {
+    id: event.id, schemaVersion: event.schemaVersion, runId: event.runId, workerId: event.workerId, taskId: event.taskId,
+    phase: event.phase, reliability: event.reliability === "durable" ? "durable" : undefined,
+    seq: order, cursor: order, at: event.at, type: event.type, sessionId: event.sessionId, data: event.data,
+  };
+}
+
+/**
+ * One session's runtime events as a continuous window (module-2-agents DESIGN §14.6).
+ *
+ * Without a search the window is the session's durable history through the Host (events.history, DT-04c
+ * CR-13), read to the newest page before any live notification joins, so the window never holds early
+ * pages and live events with an unseen hole between them. Afterwards a poll continues from the Host's
+ * cursor each second and repairs missed notifications. A live notification of a durable event only
+ * triggers that read; a live-only event (no cursor: an edit, for example) joins the window as it arrives.
+ * A cursor the Host cannot resume (retention, another instance) is a reset: the read starts again from the
+ * beginning and ids dedupe the overlap.
+ *
+ * A search is a separate product query, routed before any call to Core's search (ResumeRuntimeEvents, a
+ * registered Embedded entry): Core does the matching and the poll alone brings new matches. A history read
+ * the Host refuses is never retried through the search entry.
  *
  * `live` off freezes what is shown once the history read has caught up; reading continues, and turning it
  * back on shows the current window.
@@ -49,7 +70,7 @@ export function useTimelineEvents(sessionId: string, search: string) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [trimmed, setTrimmed] = useState(false);
-  const [prunedThrough, setPrunedThrough] = useState(0);
+  const [pruned, setPruned] = useState(false);
   const [live, setLiveState] = useState(true);
   const [revision, setRevision] = useState(0);
   const liveRef = useRef(true);
@@ -67,10 +88,13 @@ export function useTimelineEvents(sessionId: string, search: string) {
     let reading = false;
     let failed = false;
     let caughtUp = false;
+    // The search's cursor (Core's, numeric) and the history's (the Host's, opaque); one of them is used.
     let cursor = 0;
+    let after = "";
+    let order = 0;
     let stash: RuntimeEvent[] = [];
     windowRef.current = [];
-    setEvents([]); setLoading(true); setError(""); setTrimmed(false); setPrunedThrough(0);
+    setEvents([]); setLoading(true); setError(""); setTrimmed(false); setPruned(false);
 
     const merge = (incoming: RuntimeEvent[]) => {
       if (!incoming.length) return;
@@ -80,21 +104,45 @@ export function useTimelineEvents(sessionId: string, search: string) {
       if (liveRef.current) setEvents(next.events);
     };
 
-    // Pages from the cursor until Core says there is no more. The first call is the history read.
+    // One page of the search from Core; returns whether there is more.
+    const searchPage = async (): Promise<boolean> => {
+      const page = await bridge.resumeRuntimeEvents({ sessionId, search, after: cursor, limit: PAGE });
+      if (disposed) return false;
+      if (page.hasMore && page.cursor <= cursor) throw new Error("Core returned a page that does not advance the cursor");
+      cursor = Math.max(cursor, page.cursor);
+      setPruned(page.prunedThrough > 0);
+      merge(page.events.filter((event) => isTimelineEvent(event.type)));
+      return page.hasMore;
+    };
+    // One page of durable history through the Host; returns whether there is more.
+    const historyPage = async (): Promise<boolean> => {
+      const page = await bridge.eventsHistory(sessionId, after, PAGE);
+      if (disposed) return false;
+      if (page.reset) {
+        if (!after) throw new Error(`the Host refused the start of the history (${page.reset})`);
+        // The cursor cannot be resumed: read again from the start of what Core keeps.
+        after = "";
+        setTrimmed(true);
+        return true;
+      }
+      if (page.hasMore && (!page.nextCursor || page.nextCursor === after)) throw new Error("the Host returned a page that does not advance the cursor");
+      if (page.nextCursor) after = page.nextCursor;
+      setPruned(Boolean(page.prunedThrough));
+      merge(page.events.filter((event) => isTimelineEvent(event.type)).map((event) => historyEvent(event, ++order)));
+      return page.hasMore;
+    };
+    const nextPage = search ? searchPage : historyPage;
+
+    // Pages from the cursor until there is no more. The first call is the history read.
     const read = async () => {
       if (disposed || reading || failed) return;
       reading = true;
       let again = false;
       try {
-        for (;;) {
-          const page = await bridge.resumeRuntimeEvents({ sessionId, search: search || undefined, after: cursor, limit: PAGE });
+        while (await nextPage()) {
           if (disposed) return;
-          if (page.hasMore && page.cursor <= cursor) throw new Error("Core returned a page that does not advance the cursor");
-          cursor = Math.max(cursor, page.cursor);
-          setPrunedThrough(page.prunedThrough);
-          merge(page.events.filter((event) => isTimelineEvent(event.type)));
-          if (!page.hasMore) break;
         }
+        if (disposed) return;
         if (!caughtUp) {
           caughtUp = true;
           const held = stash;
@@ -107,7 +155,7 @@ export function useTimelineEvents(sessionId: string, search: string) {
         setError("");
       } catch (cause) {
         if (disposed) return;
-        if (cursorExpired(cause) && cursor > 0) {
+        if (search && cursorExpired(cause) && cursor > 0) {
           // Retention passed the cursor: read again at once from the start of what Core keeps (the
           // history read has not caught up yet, so no poll would). Ids dedupe the overlap.
           cursor = 0;
@@ -128,6 +176,11 @@ export function useTimelineEvents(sessionId: string, search: string) {
     let pending: RuntimeEvent[] = [];
     const unsubscribe = search ? () => undefined : onRuntimeEvent((event) => {
       if (event.sessionId !== sessionId || !isTimelineEvent(event.type)) return;
+      if (event.cursor) {
+        // A durable event: the history read brings it, in Core's order.
+        if (caughtUp) void read();
+        return;
+      }
       if (!caughtUp) {
         stash.push(event);
         if (stash.length > WINDOW_EVENTS) stash.shift();
@@ -147,7 +200,7 @@ export function useTimelineEvents(sessionId: string, search: string) {
   }, [sessionId, search, revision]);
 
   return {
-    events, loading, error, trimmed, prunedThrough, live, setLive,
+    events, loading, error, trimmed, pruned, live, setLive,
     /** Continue after a failed read, from the cursor reached. */
     retry: () => resume.current(),
     /** Read the window again from the start. */

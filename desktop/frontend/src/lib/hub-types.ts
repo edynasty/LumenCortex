@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from "../types";
+import type { HostEvent } from "../types";
 
 /** The root's task DAG, as Core's Hub View projects it. */
 export type HubTaskSpec = { id: string; goal: string; dependsOn?: string[]; agent?: string };
@@ -121,19 +121,28 @@ export type HubCommandOutcome = {
   revision: number;
 };
 
-/** Live deliveries a full buffer dropped: the durable cursor range the panel read again. */
-export type HubEventGap = { from: number; to: number; lost: number };
+/** Live deliveries the stream lost; the stream read the history it missed. */
+export type HubEventGap = { lost: number };
+/** Why a Hub stream ended without the panel stopping it. */
+export type HubStreamEnd = "resync" | "cursor_reset" | "revoked" | "closed" | "failed" | string;
 /**
- * One Hub stream delivery. `closed` marks the stream's last notice: it ended without the panel stopping it,
- * for the reason in `error`, and `cursor` is the last event it delivered.
+ * One Hub stream delivery through the Host. `events` are applied events in history order, or one live
+ * event. `cursor` is the applied cursor, opaque, that a new stream resumes from. `opened` is the first
+ * notice: the panel re-reads Core's view once to cover what happened before it. `refresh` asks for the same
+ * re-read. `closed` marks the last notice, for `end` with the Host's message in `error`; `reset` says the
+ * cursor must not be resumed (the panel rebuilds from Core's view and starts at the end).
  */
 export type HubEventNotice = {
   sessionId: string;
-  events: RuntimeEvent[];
-  cursor: number;
+  events: HostEvent[];
+  cursor?: string;
+  opened?: boolean;
   gap?: HubEventGap;
   repaired?: boolean;
+  refresh?: boolean;
   closed?: boolean;
+  end?: HubStreamEnd;
+  reset?: boolean;
   error?: string;
 };
 

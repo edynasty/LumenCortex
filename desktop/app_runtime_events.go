@@ -42,6 +42,14 @@ func (a *App) QueryRuntimeEvents(q backend.RuntimeEventQuery) (backend.RuntimeEv
 	defer cancel()
 	return a.backend.QueryRuntimeEvents(ctx, q)
 }
+
+// GetEventsHistory reads one page of the session's durable history through the Host (events.history).
+// The timeline's text search does not come here: the page sends a search to ResumeRuntimeEvents.
+func (a *App) GetEventsHistory(sessionID, after string, limit int) (backend.HostEventsPage, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.EventsHistory(ctx, sessionID, after, limit)
+}
 func (a *App) ResumeRuntimeEvents(q backend.RuntimeEventQuery) (backend.RuntimeEventPage, error) {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()

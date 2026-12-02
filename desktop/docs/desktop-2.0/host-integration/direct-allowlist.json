@@ -716,6 +716,20 @@
       "retireSlice": "HP-P4 consumer slice"
     },
     {
+      "binding": "GetEventsHistory",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EventsHistory",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "DT-04c CR-13: the timeline's durable history, page by page through events.history; the Host's cursor is opaque (rows keep the read's order), CURSOR_EXPIRED is a reset with its reason and the read starts again from the beginning; a refusal is shown, never answered from the search entry",
+      "embeddedOnly": true,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
       "binding": "GetExecutionTimeline",
       "classification": "UNUSED",
       "domain": "events",
@@ -1675,16 +1689,16 @@
     },
     {
       "binding": "ResumeRuntimeEvents",
-      "classification": "BLOCKED",
+      "classification": "EMBEDDED_TRANSITION",
       "domain": "events",
       "coreCalls": [
         "(*runtime.Engine).ResumeRuntimeEvents"
       ],
-      "reason": "DT04-CR-13: events.history has no text search; the timeline's search box reads history with `search` (useTimelineEvents)",
-      "precondition": "Embedded direct call kept unchanged until the Host history read can search; no partial migration (the unsearched read alone would split the timeline over two paths)",
+      "reason": "DT04-CR-13: the timeline's text search only. events.history has no text search, so useTimelineEvents routes a non-empty search here before any call; every unsearched read (the timeline's history and the Hub stream) goes through events.history. A history read the Host refuses is never retried through this entry",
+      "precondition": "Embedded profile only, and only with a search: a daemon profile shows no timeline search until Core's history read can search (DT04-CR-13 residual)",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C amendment (history search)",
-      "retireSlice": "DT-04c after the Core requirement"
+      "retireSlice": "after Core adds history search"
     },
     {
       "binding": "RevealInFinder",
@@ -2161,16 +2175,29 @@
     },
     {
       "binding": "StartHubEvents",
-      "classification": "DEFERRED_P3",
+      "classification": "MIGRATED_HOST",
       "domain": "events",
-      "coreCalls": [
-        "(*runtime.Engine).ResumeRuntimeEvents",
-        "(*runtime.Engine).SubscribeRuntimeEvents"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EventsHistory",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SubscribeEventsScoped",
+        "(*hostclient.ScopedSubscription).Close",
+        "(*hostclient.ScopedSubscription).Next",
+        "(*hostclient.ScopedSubscription).Open",
+        "(*hostclient.Tracker).After",
+        "(*hostclient.Tracker).HandleQueryError",
+        "(*hostclient.Tracker).HistoryDone",
+        "(*hostclient.Tracker).MarkApplied",
+        "(*hostclient.Tracker).ObserveHistory",
+        "(*hostclient.Tracker).ObserveHistoryPage",
+        "(*hostclient.Tracker).ObserveScopedStream",
+        "hostclient.NewTracker"
       ],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "reason": "DT-04c CR-13: the Hub stream is events.subscribeScoped (wake-ups, live output) plus events.history (the events), fed into one hostclient.Tracker: the stream's instance/filter/schema binding, received vs applied cursor, gap repair from history, cursor reset, revocation and a stop at any event this Desktop cannot prove it may ignore (a required or unclassified type outside its families, a newer schema); the panel's state stays Core's Hub view, which it re-reads",
       "embeddedOnly": true,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "StartLSP",
@@ -2222,13 +2249,13 @@
     },
     {
       "binding": "StopHubEvents",
-      "classification": "DEFERRED_P3",
+      "classification": "DESKTOP_ONLY",
       "domain": "events",
       "coreCalls": [],
-      "reason": "task editing, subagent/hub control, Git, worktree, files/search, context, cognitive projection or checks detail: HP-P3 scope",
+      "reason": "stops the window's Host event subscription (a Desktop-owned goroutine and stream); calls neither Core nor the Host",
       "embeddedOnly": false,
-      "targetPhase": "HP-P3",
-      "retireSlice": "HP-P3 consumer slice"
+      "targetPhase": "none",
+      "retireSlice": "none"
     },
     {
       "binding": "StopLSP",

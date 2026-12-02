@@ -7,7 +7,7 @@ const RECONNECT_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 
 type Handlers = {
-  /** A delivery of the live stream: its events, cursor and any gap. */
+  /** A delivery of the live stream: its events, cursor, any gap, and whether the view must be re-read. */
   onNotice: (next: HubEventNotice) => void;
   /** The stream ended without the panel stopping it; the panel reads its view instead. */
   onEnd: () => void;
@@ -16,43 +16,52 @@ type Handlers = {
 };
 
 /**
- * The window's Hub event stream for one session. It starts at the cursor of the first view the panel
- * read (`viewRead`), then resumes after the last event a stream delivered. A stream that ended without
- * delivering anything restarts from the newer of its cursor and the view's (Core's answer to an expired
- * cursor is to reload the projection), and only after a delay that doubles each time, so a stream Core
- * keeps closing cannot become a reconnect loop. Restarts happen on a view read, which the panel's poll
- * keeps doing while the stream is down.
+ * The window's Hub event stream for one session, through the Host. The first view the panel reads starts
+ * it at the end of the history (`viewRead`); its opening notice makes the panel read the view once more,
+ * so nothing between the two is missed. Afterwards a stream resumes after the applied cursor of the last
+ * notice. A stream that ended for a resync or a refused cursor does not resume that cursor: the panel
+ * re-reads Core's view and the next stream starts at the end again. A stream that ended without opening is
+ * restarted only after a delay that doubles each time, so a stream the Host keeps refusing cannot become a
+ * reconnect loop. Restarts happen on a view read, which the panel's poll keeps doing while the stream is down.
  */
 export function useHubStream(sessionId: string, fallbackEnd: string, handlers: Handlers) {
   const [live, setLive] = useState(false);
   // Why the last stream ended, while the panel polls instead.
   const [end, setEnd] = useState("");
   // The stream to run: the cursor it resumes after. A new value replaces the window's stream.
-  const [connection, setConnection] = useState<{ after: number; attempt: number }>();
+  const [connection, setConnection] = useState<{ after: string; attempt: number }>();
   const started = useRef(false);
-  const cursor = useRef(0);
+  const cursor = useRef("");
   const delivered = useRef(false);
   const failures = useRef(0);
-  const reconnect = useRef<{ at: number; fromView: boolean }>();
+  const reconnect = useRef<{ at: number }>();
   const current = useRef({ handlers, fallbackEnd });
   current.current = { handlers, fallbackEnd };
 
-  // The listener lives as long as the panel and stops the window's stream when it goes.
+  // The listener lives as long as the panel's session and stops the window's stream when it goes. A
+  // cursor belongs to its session, so another session starts over.
   useEffect(() => {
     let disposed = false;
+    started.current = false;
+    cursor.current = "";
+    delivered.current = false;
+    failures.current = 0;
+    reconnect.current = undefined;
+    setConnection(undefined);
     const off = onHubEvent(next => {
       if (disposed || next.sessionId !== sessionId) return;
       if (next.closed) {
         failures.current = delivered.current ? 0 : failures.current + 1;
         const delay = failures.current ? Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** (failures.current - 1)) : 0;
-        reconnect.current = { at: Date.now() + delay, fromView: !delivered.current };
+        reconnect.current = { at: Date.now() + delay };
+        cursor.current = next.reset ? "" : next.cursor || cursor.current;
         setLive(false);
         setEnd(next.error || current.current.fallbackEnd);
         current.current.handlers.onEnd();
         return;
       }
-      cursor.current = Math.max(cursor.current, next.cursor);
-      if (next.events.length) delivered.current = true;
+      if (next.cursor) cursor.current = next.cursor;
+      if (next.opened || next.events.length) delivered.current = true;
       current.current.handlers.onNotice(next);
     });
     return () => { disposed = true; off(); void bridge.stopHubEvents().catch(() => undefined); };
@@ -73,18 +82,15 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     return () => { disposed = true; };
   }, [sessionId, connection]);
 
-  /** The panel read a view at this cursor: the first starts the stream, a later one restarts an ended stream once its delay has passed. */
-  const viewRead = useCallback((viewCursor: number) => {
+  /** The panel read its view: the first read starts the stream, a later one restarts an ended stream once its delay has passed. */
+  const viewRead = useCallback(() => {
     const pending = reconnect.current;
     if (!started.current) {
       started.current = true;
-      cursor.current = viewCursor;
-      setConnection({ after: viewCursor, attempt: 0 });
+      setConnection({ after: cursor.current, attempt: 0 });
     } else if (pending && Date.now() >= pending.at) {
       reconnect.current = undefined;
-      const after = pending.fromView ? Math.max(cursor.current, viewCursor) : cursor.current;
-      cursor.current = after;
-      setConnection(previous => ({ after, attempt: (previous?.attempt ?? 0) + 1 }));
+      setConnection(previous => ({ after: cursor.current, attempt: (previous?.attempt ?? 0) + 1 }));
     }
   }, []);
 

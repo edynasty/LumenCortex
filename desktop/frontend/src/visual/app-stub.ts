@@ -347,6 +347,19 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     GetEditSnapshot: async () => ({ leaseCount: 0 }),
     QueryRuntimeEvents: queryEvents,
     ResumeRuntimeEvents: queryEvents,
+    // Core's durable history through the Host, from the same FIXTURE DATA; the cursor is opaque.
+    GetEventsHistory: async (id, after, limit) => {
+      const rows = visualEvents.filter(event => event.sessionId === id && event.reliability !== "live");
+      const from = after ? Number(after.slice(3)) : 0;
+      const matches = rows.filter(event => (event.cursor ?? event.seq) > from);
+      const events = matches.slice(0, limit || 200);
+      const last = events.at(-1);
+      return {
+        events: events.map(event => ({ id: event.id ?? `${id}:${event.seq}`, type: event.type, schemaVersion: event.schemaVersion ?? 1, reliability: "durable", sessionId: event.sessionId, runId: event.runId, workerId: event.workerId, taskId: event.taskId, phase: event.phase, at: event.at, cursor: `cx.${event.cursor ?? event.seq}`, data: event.data })),
+        nextCursor: last ? `cx.${last.cursor ?? last.seq}` : after,
+        hasMore: matches.length > events.length,
+      };
+    },
     GetExecutionTimeline: queryEvents,
     GetRunSnapshot: async id => ({ session: find(id), active: find(id).status === "running", capturedAt: at(45), cursor: visualEvents.at(-1)?.seq ?? 0, events: { published: visualEvents.length, dropped: 0, persistenceFailures: 0 } }),
     GetWorkerTree: async id => ({ root: { sessionId: id, kind: "main", goal: find(id).goal, status: find(id).status, active: find(id).status === "running", createdAt: find(id).createdAt, updatedAt: find(id).updatedAt, runtime: runtimeOf(id), children: id === session.id ? subagents : [] }, capturedAt: at(45), maxDepth: 4, maxNodes: 100 }),

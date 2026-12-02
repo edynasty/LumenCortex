@@ -956,6 +956,21 @@
       "coreTypes": []
     },
     {
+      "method": "GetEventsHistory",
+      "params": [
+        "string",
+        "string",
+        "int"
+      ],
+      "results": [
+        "desktop/backend.HostEventsPage",
+        "error"
+      ],
+      "domain": "events",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
       "method": "GetExecutionTimeline",
       "params": [
         "core/internal/session.RuntimeEventQuery"
@@ -2897,7 +2912,7 @@
       "method": "StartHubEvents",
       "params": [
         "string",
-        "float64"
+        "string"
       ],
       "results": [
         "bool",
@@ -3262,9 +3277,7 @@
       "payload": "desktop/backend.HubEventNotice",
       "domain": "events",
       "target": "host",
-      "coreTypes": [
-        "core/pluginapi.Event"
-      ]
+      "coreTypes": []
     },
     {
       "event": "terminal:output",
@@ -5554,6 +5567,35 @@
         "size int64 ,omitempty"
       ]
     },
+    "desktop/backend.HostEvent": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "type string",
+        "schemaVersion int",
+        "reliability string",
+        "sessionId string ,omitempty",
+        "runId string ,omitempty",
+        "workerId string ,omitempty",
+        "taskId string ,omitempty",
+        "phase string ,omitempty",
+        "at time.Time",
+        "cursor string ,omitempty",
+        "data encoding/json.RawMessage ,omitempty",
+        "dataBytes int ,omitempty",
+        "dataOmitted bool ,omitempty"
+      ]
+    },
+    "desktop/backend.HostEventsPage": {
+      "kind": "struct",
+      "fields": [
+        "events []desktop/backend.HostEvent",
+        "nextCursor string ,omitempty",
+        "prunedThrough string ,omitempty",
+        "hasMore bool",
+        "reset string ,omitempty"
+      ]
+    },
     "desktop/backend.HubCommandOutcome": {
       "kind": "struct",
       "fields": [
@@ -5573,8 +5615,6 @@
     "desktop/backend.HubEventGap": {
       "kind": "struct",
       "fields": [
-        "from uint64",
-        "to uint64",
         "lost int"
       ]
     },
@@ -5582,11 +5622,15 @@
       "kind": "struct",
       "fields": [
         "sessionId string",
-        "events []core/pluginapi.Event",
-        "cursor uint64",
+        "events []desktop/backend.HostEvent",
+        "cursor string ,omitempty",
+        "opened bool ,omitempty",
         "gap *desktop/backend.HubEventGap ,omitempty",
         "repaired bool ,omitempty",
+        "refresh bool ,omitempty",
         "closed bool ,omitempty",
+        "end string ,omitempty",
+        "reset bool ,omitempty",
         "error string ,omitempty"
       ]
     },

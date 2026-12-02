@@ -495,6 +495,31 @@ export type RuntimeEventPage = {
   events: RuntimeEvent[]; cursor: number; highWatermark: number;
   prunedThrough: number; hasMore: boolean;
 };
+/**
+ * One event as the Host delivers it (events.history, the Hub stream). `cursor` is opaque: it is only ever
+ * handed back to the Host. `data` is absent with its size when the Host left it out for its size.
+ */
+export type HostEvent = {
+  id: string;
+  type: string;
+  schemaVersion: number;
+  reliability: "live" | "durable" | "unavailable" | string;
+  sessionId?: string;
+  runId?: string;
+  workerId?: string;
+  taskId?: string;
+  phase?: string;
+  at: string;
+  cursor?: string;
+  data?: Record<string, unknown>;
+  dataBytes?: number;
+  dataOmitted?: boolean;
+};
+/**
+ * One page of durable history through the Host. `reset` is the Host's reason the cursor cannot be
+ * resumed; the page is then empty and the reader starts again from the beginning.
+ */
+export type HostEventsPage = { events: HostEvent[]; nextCursor?: string; prunedThrough?: string; hasMore: boolean; reset?: string };
 export type RunSnapshot = {
   session: Session; runId?: string; active: boolean; capturedAt: string; cursor: number;
   events: { published: number; dropped: number; persistenceFailures: number };

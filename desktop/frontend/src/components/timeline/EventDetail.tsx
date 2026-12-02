@@ -76,7 +76,6 @@ export function EventDetail({ row, labels }: { row: TimelineRow; labels: AppCopy
     [labels.tlFactStep, text(event.data?.step)],
     [labels.tlFactToolCall, text(event.data?.toolCallId) || (event.type.startsWith("tool.") ? event.correlationId ?? "" : "")],
     [labels.tlFactSession, event.sessionId ?? ""],
-    [labels.tlFactCursor, event.cursor ? String(event.cursor) : ""],
     [labels.tlFactReliability, reliabilityWord(event.reliability, labels)],
   ];
 

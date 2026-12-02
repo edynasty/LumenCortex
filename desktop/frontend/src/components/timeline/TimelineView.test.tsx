@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HubAgent, HubCommandOutcome, HubEventNotice, HubView, WorkerMessage } from "../../lib/hub-types";
-import type { RuntimeEvent, RuntimeEventPage } from "../../types";
+import type { HostEvent, HostEventsPage, RuntimeEvent, RuntimeEventPage } from "../../types";
 import { fill } from "./timeline-copy";
 import { formatByteSize } from "../../lib/omp-import";
 import { TimelineView } from "./TimelineView";
@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   startProposedTask: vi.fn(),
   cancelSubtree: vi.fn(),
   resumeRuntimeEvents: vi.fn(),
+  eventsHistory: vi.fn(),
   runtimeEventDetails: vi.fn(),
   onHubEvent: vi.fn(),
   onRuntimeEvent: vi.fn(),
@@ -75,12 +76,23 @@ function outcome(patch: Partial<HubCommandOutcome> = {}): HubCommandOutcome {
   return { status: "accepted", verb: "pause", commandId: "cmd", agent: agent({ state: "pause_requested" }), expectedRevision: 7, revision: 8, ...patch };
 }
 
-function hubEvent(seq: number, type: string, data: Record<string, unknown> = {}) {
-  return { seq, at: "2026-11-11T00:00:00Z", type, sessionId: "s1", data };
+function hubEvent(seq: number, type: string, data: Record<string, unknown> = {}): HostEvent {
+  return { id: `h${seq}`, schemaVersion: 1, reliability: "durable", cursor: `c1.${seq}`, at: "2026-11-11T00:00:00Z", type, sessionId: "s1", data };
 }
 
 function runtimeEvent(cursor: number, type: string, patch: Partial<RuntimeEvent> = {}): RuntimeEvent {
   return { id: `e${cursor}`, seq: cursor, cursor, sessionId: "s1", runId: "r1", at: `2026-11-11T00:00:${String(cursor).padStart(2, "0")}Z`, type, data: {}, ...patch };
+}
+
+/** Core's history as the Host returns it: the same events, an opaque cursor, no correlation id. */
+function historyPage(events: RuntimeEvent[], after: string): HostEventsPage {
+  const from = after ? Number(after.slice(3)) : 0;
+  const rows = events.filter((event) => (event.cursor ?? 0) > from);
+  return {
+    events: rows.map((event) => ({ id: event.id!, type: event.type, schemaVersion: 1, reliability: "durable", sessionId: event.sessionId, runId: event.runId, at: event.at, cursor: `c1.${event.cursor}`, data: event.data })),
+    nextCursor: rows.length ? `c1.${rows.at(-1)!.cursor}` : after || undefined,
+    hasMore: false,
+  };
 }
 
 function page(events: RuntimeEvent[]): RuntimeEventPage {
@@ -112,7 +124,8 @@ beforeEach(() => {
     return () => undefined;
   });
   mocks.onRuntimeEvent.mockImplementation(() => () => undefined);
-  mocks.resumeRuntimeEvents.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(page(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })])));
+  mocks.resumeRuntimeEvents.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(page(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })])))
+  mocks.eventsHistory.mockImplementation((sessionId: string, after: string) => Promise.resolve(historyPage(sessionId === "s1" ? EVENTS : [runtimeEvent(9, "llm.request", { sessionId: "c1" })], after)));
   mocks.runtimeEventDetails.mockResolvedValue({ contentStatus: "metadata_only" });
   mocks.controlHub.mockResolvedValue(outcome());
   width = 1440;
@@ -252,17 +265,39 @@ describe("TimelineView: events", () => {
     const user = userEvent.setup();
     await timeline();
     await user.click(within(agentsColumn()).getByRole("button", { name: /^scout/ }));
-    await waitFor(() => expect(mocks.resumeRuntimeEvents).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "c1" })));
+    await waitFor(() => expect(mocks.eventsHistory).toHaveBeenCalledWith("c1", expect.any(String), expect.any(Number)));
     expect(await screen.findByRole("listbox", { name: "Events of scout" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "scout" })).toBeInTheDocument();
   });
 });
 
 describe("TimelineView: Hub", () => {
-  it("resumes the live stream from the cursor of the view it rendered", async () => {
+  it("starts the live stream at the end of the history and re-reads the view when it opens", async () => {
     await timeline();
-    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenCalledWith("s1", 12));
-    expect(mocks.startHubEvents).not.toHaveBeenCalledWith("s1", 0);
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenCalledWith("s1", ""));
+    const before = mocks.hubView.mock.calls.length;
+    emit({ sessionId: "s1", cursor: "c1.12", events: [], opened: true });
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("re-reads the view when the stream handled an event by refreshing", async () => {
+    await timeline();
+    await within(agentsColumn()).findByText(labels.hubLive);
+    const before = mocks.hubView.mock.calls.length;
+    emit({ sessionId: "s1", cursor: "c1.14", events: [], refresh: true });
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("rebuilds from the view and starts at the end, not from the cursor, after a resync", async () => {
+    await timeline();
+    await within(agentsColumn()).findByText(labels.hubLive);
+    emit({ sessionId: "s1", cursor: "c1.40", events: [hubEvent(40, "tool.end")] });
+    const before = mocks.hubView.mock.calls.length;
+    emit({ sessionId: "s1", cursor: "c1.40", events: [], closed: true, end: "resync", reset: true, error: "resync" });
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenCalledTimes(2));
+    expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "");
+    expect(mocks.startHubEvents).not.toHaveBeenCalledWith("s1", "c1.40");
   });
 
   it("writes no start time for an agent that is not running: Core sends Go's zero time for it", async () => {
@@ -276,18 +311,18 @@ describe("TimelineView: Hub", () => {
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);
     const before = mocks.hubView.mock.calls.length;
-    emit({ sessionId: "s1", cursor: 13, events: [hubEvent(13, "run.stopped", { reason: "completed" })] });
+    emit({ sessionId: "s1", cursor: "c1.13", events: [hubEvent(13, "run.stopped", { reason: "completed" })] });
     await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("falls back to the view when the stream ends and reconnects from its cursor", async () => {
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);
-    emit({ sessionId: "s1", cursor: 40, events: [hubEvent(40, "tool.end")] });
+    emit({ sessionId: "s1", cursor: "c1.40", events: [hubEvent(40, "tool.end")] });
     await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(1));
     const before = mocks.hubView.mock.calls.length;
-    emit({ sessionId: "s1", cursor: 40, events: [], closed: true, error: "the runtime closed the event stream" });
-    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", 40));
+    emit({ sessionId: "s1", cursor: "c1.40", events: [], closed: true, error: "the runtime closed the event stream" });
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c1.40"));
     expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before);
     expect(await within(agentsColumn()).findByText(labels.hubLive)).toBeInTheDocument();
   });
@@ -296,12 +331,12 @@ describe("TimelineView: Hub", () => {
     mocks.startHubEvents.mockResolvedValueOnce(true).mockRejectedValue(new Error("no workspace is open"));
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);
-    emit({ sessionId: "s1", cursor: 40, events: [hubEvent(40, "tool.end")] });
-    emit({ sessionId: "s1", cursor: 40, events: [], closed: true, error: "the runtime closed the event stream" });
+    emit({ sessionId: "s1", cursor: "c1.40", events: [hubEvent(40, "tool.end")] });
+    emit({ sessionId: "s1", cursor: "c1.40", events: [], closed: true, error: "the runtime closed the event stream" });
     // Generous waits: the reconnect runs through real timers, and a loaded full run (1 of 2 on
     // 2026-11-28) took longer than Testing Library's default second.
     const slow = { timeout: 5000 };
-    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", 40), slow);
+    await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c1.40"), slow);
     expect(await within(agentsColumn()).findByText(/the runtime closed the event stream/, {}, slow)).toBeInTheDocument();
     expect(await within(agentsColumn()).findByText(/no workspace is open/, {}, slow)).toBeInTheDocument();
     expect(within(agentsColumn()).getByText(labels.tlPolling)).toBeInTheDocument();
@@ -309,7 +344,7 @@ describe("TimelineView: Hub", () => {
 
   it("shows the repaired gap when Core's live buffer dropped deliveries", async () => {
     await timeline();
-    emit({ sessionId: "s1", events: [], cursor: 30, gap: { from: 13, to: 18, lost: 4 }, repaired: true });
+    emit({ sessionId: "s1", events: [], cursor: "c1.30", gap: { lost: 4 }, repaired: true });
     expect(await screen.findByText(/dropped 4 events/)).toBeInTheDocument();
     expect(screen.getByText(/Resumed from the cursor/)).toBeInTheDocument();
   });
@@ -355,8 +390,8 @@ describe("TimelineView: Hub", () => {
     const command = mocks.controlHub.mock.calls.at(-1)?.[0];
     expect(command).toMatchObject({ verb: "steer", args: { text: "fix the rollback" }, expectedRevision: 7 });
 
-    emit({ sessionId: "s1", cursor: 21, events: [hubEvent(20, "agent.steer.queued", { commandId: command.commandId, steerSeq: 1 })] });
-    emit({ sessionId: "s1", cursor: 22, events: [hubEvent(21, "agent.steer.applied", { commandId: command.commandId, steerSeq: 1 })] });
+    emit({ sessionId: "s1", cursor: "c1.21", events: [hubEvent(20, "agent.steer.queued", { commandId: command.commandId, steerSeq: 1 })] });
+    emit({ sessionId: "s1", cursor: "c1.22", events: [hubEvent(21, "agent.steer.applied", { commandId: command.commandId, steerSeq: 1 })] });
     expect(await within(detail()).findByText(labels.hubSteerApplied)).toBeInTheDocument();
     expect(within(detail()).getByText("fix the rollback")).toBeInTheDocument();
   });

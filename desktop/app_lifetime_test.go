@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -246,7 +247,7 @@ func TestProjectSwitchStopsTheHubStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := app.StartHubEvents(session.ID, 0)
+	started, err := app.StartHubEvents(session.ID, "")
 	if err != nil || !started {
 		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
 	}
@@ -264,7 +265,7 @@ func TestProjectSwitchStopsTheHubStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started, err := app.StartHubEvents(moved.ID, 0); err != nil || !started {
+	if started, err := app.StartHubEvents(moved.ID, ""); err != nil || !started {
 		t.Fatalf("the stream did not restart: started=%v err=%v", started, err)
 	}
 	if _, err := app.OpenWorkspace(app.backend.WorkspacePath()); err != nil {
@@ -287,33 +288,91 @@ func TestHubStreamWithoutAWindowContextIsRefused(t *testing.T) {
 	}
 	window := app.ctx
 	app.ctx = nil
-	if started, err := app.StartHubEvents(session.ID, 0); err == nil || started {
+	if started, err := app.StartHubEvents(session.ID, ""); err == nil || started {
 		t.Fatalf("a stream started with no window context: started=%v err=%v", started, err)
 	}
 	closed, cancel := context.WithCancel(context.Background())
 	cancel()
 	app.ctx = closed
-	if started, err := app.StartHubEvents(session.ID, 0); err == nil || started {
+	if started, err := app.StartHubEvents(session.ID, ""); err == nil || started {
 		t.Fatalf("a stream started on a closed window: started=%v err=%v", started, err)
 	}
 
-	// A live stream delivers, and one whose window closes ends rather than dropping the notice.
-	var delivered []backend.HubEventNotice
-	app.emitHubEvent = func(_ context.Context, notice backend.HubEventNotice) { delivered = append(delivered, notice) }
+	// A live stream delivers, and one whose window closes ends rather than dropping the notice. The
+	// stream itself also delivers (its opening notice), so only the notices sent here are counted.
+	var (
+		mu        sync.Mutex
+		delivered []backend.HubEventNotice
+	)
+	opened := make(chan struct{})
+	var openOnce sync.Once
+	app.emitHubEvent = func(_ context.Context, notice backend.HubEventNotice) {
+		if notice.SessionID != "manual" {
+			if notice.Opened {
+				openOnce.Do(func() { close(opened) })
+			}
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		delivered = append(delivered, notice)
+	}
 	app.ctx = window
-	if started, err := app.StartHubEvents(session.ID, 0); err != nil || !started {
+	if started, err := app.StartHubEvents(session.ID, ""); err != nil || !started {
 		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
 	}
-	app.emitHubNotice(backend.HubEventNotice{SessionID: session.ID, Cursor: 7})
-	if len(delivered) != 1 || delivered[0].Cursor != 7 {
+	// The window's context is changed below; the stream's own opening notice reads it, so it is awaited
+	// first.
+	<-opened
+	app.emitHubNotice(backend.HubEventNotice{SessionID: "manual", Cursor: "c1.x"})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(delivered) != 1 || delivered[0].Cursor != "c1.x" {
 		t.Fatalf("a deliverable notice did not reach the page: %+v", delivered)
 	}
 	app.ctx = closed
-	app.emitHubNotice(backend.HubEventNotice{SessionID: session.ID, Closed: true})
-	if hubStreamRunning(app) {
-		t.Fatal("a notice that could not be delivered left the stream running")
-	}
+	mu.Unlock()
+	app.emitHubNotice(backend.HubEventNotice{SessionID: "manual", Closed: true})
+	// The stop runs off the delivering goroutine (a real notice arrives on the stream's own goroutine,
+	// which the stop waits for), so it is awaited rather than assumed.
+	waitFor(t, "the stream to stop after an undeliverable notice", func() bool { return !hubStreamRunning(app) })
+	mu.Lock()
 	if len(delivered) != 1 {
 		t.Fatalf("a notice was emitted into a closed window: %+v", delivered)
 	}
+}
+
+// A notice the stream itself delivers into a closed window stops the stream without deadlocking: the
+// delivery runs on the stream's goroutine, and stopping waits for that goroutine to leave.
+func TestUndeliverableNoticeFromTheStreamStopsIt(t *testing.T) {
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+	session, err := app.CreateSession("an undeliverable notice from the stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan struct{})
+	var openOnce sync.Once
+	app.emitHubEvent = func(_ context.Context, notice backend.HubEventNotice) {
+		if notice.Opened {
+			openOnce.Do(func() { close(opened) })
+		}
+	}
+	if started, err := app.StartHubEvents(session.ID, ""); err != nil || !started {
+		t.Fatalf("the stream did not start: started=%v err=%v", started, err)
+	}
+	<-opened
+	// The window's context ends without the stream's own context ending: the next notice is undeliverable.
+	closed, cancel := context.WithCancel(context.Background())
+	cancel()
+	app.ctx = closed
+	if _, err := app.backend.ControlHub(context.Background(), backend.HubCommand{SessionID: session.ID, CommandID: "attach-1", Verb: lcx.HubVerbAttach}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stream to stop after an undeliverable notice", func() bool { return !hubStreamRunning(app) })
+	// The stream's goroutine left (a stop that waited for itself would keep it, and its subscription,
+	// forever).
+	waitFor(t, "the stream's goroutine to leave", func() bool {
+		buf := make([]byte, 1<<20)
+		return !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "backend.(*hubFeed).run")
+	})
 }

@@ -99,7 +99,7 @@ func bindingClassification() map[string]bindingClass {
 			"GetSessionChecks", "GetCheckResults", "GetCheckArtifact",
 			"ConfigureHub", "GetHubView", "ControlHub", "SendWorkerMessage", "GetWorkerMessages"),
 		classes("events", targetHost,
-			"QueryRuntimeEvents", "ResumeRuntimeEvents", "GetRunSnapshot", "GetExecutionTimeline",
+			"QueryRuntimeEvents", "ResumeRuntimeEvents", "GetEventsHistory", "GetRunSnapshot", "GetExecutionTimeline",
 			"GetRuntimeEventDetails", "StartHubEvents", "StopHubEvents"),
 		classes("tools", targetHost,
 			"StartMCP", "StopMCP", "GetMCPStatuses", "GetMCPTools", "RefreshMCPTools",

@@ -11,7 +11,7 @@ import type {
   WorkerMessage,
 } from "../../lib/hub-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { RuntimeEvent } from "../../types";
+import type { HostEvent } from "../../types";
 import { isOutputEvent } from "./timeline-model";
 import { useHubStream } from "./useHubStream";
 
@@ -59,7 +59,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   const [revision, setRevision] = useState(0);
   const [gap, setGap] = useState<HubEventGap>();
   const [resumed, setResumed] = useState(false);
-  const [output, setOutput] = useState<RuntimeEvent[]>([]);
+  const [output, setOutput] = useState<HostEvent[]>([]);
   const [steers, setSteers] = useState<SteerRow[]>([]);
   const [messages, setMessages] = useState<WorkerMessage[]>([]);
 
@@ -87,7 +87,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       setGap(next.gap);
       setResumed(Boolean(next.repaired));
     }
-    let refresh = false;
+    // The opening notice and an event the stream handled by re-reading both ask for Core's view.
+    let refresh = Boolean(next.opened || next.refresh);
     for (const event of next.events) {
       if (event.type === "agent.steer.queued" || event.type === "agent.steer.applied") {
         const commandId = typeof event.data?.commandId === "string" ? event.data.commandId : "";
@@ -109,8 +110,9 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     if (refresh) scheduleRefresh();
   }, [scheduleRefresh]);
 
-  // Live stream: Core's events with a cursor, and the gap it reports when its buffer dropped deliveries.
-  // The backend already re-read the durable range a gap named; the view only reports that it happened.
+  // Live stream through the Host: applied events in history order, live output, and the gap it reports
+  // when deliveries were lost. The backend already read the history a gap missed; the view only reports
+  // that it happened.
   const stream = useHubStream(rootSessionId, labels.hubStreamOff, {
     onNotice: applyNotice,
     onEnd: scheduleRefresh,
@@ -130,7 +132,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
         if (!disposed) {
           setView(next);
           setError("");
-          viewRead(next.cursor);
+          viewRead();
         }
       } catch (cause) {
         failed = true;
