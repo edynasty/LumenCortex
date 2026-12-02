@@ -54,8 +54,11 @@ const ompNotExecuted = "Tool call was not executed because "
 var readOnly = map[string]bool{
 	// LumenCortex (internal/toolset: tools without MutatesWorkspace); note and notebook tools change run
 	// memory, not the workspace.
-	"read_file": true, "list_dir": true, "find_files": true, "recall": true, "read_thread": true,
-	"read_knowledge": true, "job_status": true, "job_list": true, "job_output": true, "job_wait": true,
+	"read_file": true, "list_dir": true, "find_files": true, "search_text": true, "read_skill": true,
+	"recall": true, "read_thread": true, "read_knowledge": true, "recall_experiences": true,
+	"adopt_experience": true, "propose_experience": true, "task_inspect": true,
+	"worker_inbox": true, "worker_send_message": true,
+	"job_status": true, "job_list": true, "job_output": true, "job_wait": true,
 	"lsp_definition": true, "lsp_hover": true, "lsp_references": true, "lsp_diagnostics": true,
 	"lsp_document_symbols": true, "lsp_workspace_symbols": true, "notebook_list": true,
 	"notebook_read": true, "notebook_update": true, "note_write": true, "list_subagents": true,
@@ -137,6 +140,10 @@ type Mode struct {
 	Jaccard float64
 	// AnyArgs ignores the arguments: the signature is (tool, class) (arm "error persists").
 	AnyArgs bool
+	// ResetOnOK resets counters for matching tool/action signatures when an OK call succeeds (CE-07).
+	ResetOnOK bool
+	// IgnoreDenied skips policy-denied (not executed) calls from failure-repeat counting (CE-07).
+	IgnoreDenied bool
 }
 
 // Sig is σ = (tool, norm(args), class(r)).
@@ -200,6 +207,20 @@ func New(mode Mode) *Monitor {
 // Observe takes the next call of the session and returns the alert it raises, if any. Only failed or
 // denied calls count; a call with an unknown outcome is ignored.
 func (m *Monitor) Observe(i int, c Call) (Alert, bool) {
+	if c.Outcome == OK {
+		if m.mode.ResetOnOK {
+			action := m.mode.Action(c)
+			for sig := range m.counts {
+				if sig.Tool == c.Tool && (m.mode.AnyArgs || sig.Args == action) {
+					delete(m.counts, sig)
+				}
+			}
+		}
+		return Alert{}, false
+	}
+	if c.Outcome == Denied && m.mode.IgnoreDenied {
+		return Alert{}, false
+	}
 	if c.Outcome != Failed && c.Outcome != Denied {
 		return Alert{}, false
 	}

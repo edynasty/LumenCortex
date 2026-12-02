@@ -92,6 +92,15 @@ func heldOut(ss []*corpus.Session) (keep, held []*corpus.Session) {
 	return keep, held
 }
 
+// typeRNG derives an independent deterministic PCG stream per query type (CE-05 / LD-08), so
+// adding or removing candidates of one type never perturbs another type's sampled queries.
+func typeRNG(seed uint64, tag string) *rand.Rand {
+	h := fnv.New64a()
+	h.Write([]byte("type-rng:" + tag))
+	s2 := h.Sum64() ^ 0x9e3779b97f4a7c15
+	return rand.New(rand.NewPCG(seed^s2, s2))
+}
+
 // RealQueries builds the real-data query set from corpus c (EXP-001 protocol §4). Held-out tasks
 // (a deterministic hash split) are removed from the returned evaluation corpus; their evidence
 // becomes abstention queries. perType bounds each type.
@@ -101,7 +110,6 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	rawNorm := map[string]string{}
 	sumNorm := map[string]string{}
 	sumToks := map[string]map[string]bool{}
@@ -147,8 +155,9 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 		qs = append(qs, Query{ID: fmt.Sprintf("%s-%03d", typ, countType(qs, typ)+1), Type: typ, Text: text, Gold: gold, Atom: atom, Covered: covered})
 	}
 	for _, typ := range []string{TypeErr, TypeCmd} {
+		trng := typeRNG(seed, typ)
 		pool := filterType(evalCands, typ)
-		rng.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+		trng.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
 		seen := map[string]bool{}
 		for _, cd := range pool {
 			if countType(qs, typ) >= perType {
@@ -158,7 +167,7 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 				continue
 			}
 			seen[cd.atom] = true
-			text := sampleWords(cd.line, 6, rng)
+			text := sampleWords(cd.line, 6, trng)
 			if text == "" {
 				continue
 			}
@@ -183,12 +192,13 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 			}
 		}
 	}
-	rng.Shuffle(len(notes), func(i, j int) { notes[i], notes[j] = notes[j], notes[i] })
+	noteRNG := typeRNG(seed, TypeNote)
+	noteRNG.Shuffle(len(notes), func(i, j int) { notes[i], notes[j] = notes[j], notes[i] })
 	for _, cd := range notes {
 		if countType(qs, TypeNote) >= perType {
 			break
 		}
-		text := sampleWords(cd.line, 6, rng)
+		text := sampleWords(cd.line, 6, noteRNG)
 		gold := goldOf(cd.atom, sumNorm)
 		if text == "" || len(gold) == 0 || len(gold) > 5 {
 			continue
@@ -205,12 +215,13 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 		byTask[s.TaskKey] = append(byTask[s.TaskKey], s.ID)
 	}
 	sort.Strings(tasks)
+	goalRNG := typeRNG(seed, TypeGoal)
 	for _, key := range tasks {
 		if countType(qs, TypeGoal) >= perType {
 			break
 		}
 		goal := eval.ByID[byTask[key][0]].Thread.Goal
-		text := sampleWords(corpus.FirstChars(goal, 400), 5, rng)
+		text := sampleWords(corpus.FirstChars(goal, 400), 5, goalRNG)
 		if text == "" {
 			continue
 		}
@@ -218,7 +229,8 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 	}
 	// Abstention: evidence from held-out tasks that no evaluation session contains.
 	heldCands := candidates(held)
-	rng.Shuffle(len(heldCands), func(i, j int) { heldCands[i], heldCands[j] = heldCands[j], heldCands[i] })
+	absRNG := typeRNG(seed, TypeAbstain)
+	absRNG.Shuffle(len(heldCands), func(i, j int) { heldCands[i], heldCands[j] = heldCands[j], heldCands[i] })
 	seen := map[string]bool{}
 	for _, cd := range heldCands {
 		if countType(qs, TypeAbstain) >= perType {
@@ -228,7 +240,7 @@ func RealQueries(all *corpus.Corpus, seed uint64, perType int) (*corpus.Corpus, 
 			continue
 		}
 		seen[cd.atom] = true
-		text := sampleWords(cd.line, 6, rng)
+		text := sampleWords(cd.line, 6, absRNG)
 		if text == "" || len(goldOf(cd.atom, rawNorm)) > 0 {
 			continue
 		}

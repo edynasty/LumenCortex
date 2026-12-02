@@ -137,7 +137,6 @@ func exp006Load(o options, seeds []uint64) ([]exp006World, []string, error) {
 // sampleWords, gold by containment), with a query's split given by its source task, up to perType
 // queries per type and split, and error lines with 6-50 gold sessions kept as ERR-COMMON.
 func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, perType int) []q6 {
-	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	rawNorm := map[string]string{}
 	sumNorm := map[string]string{}
 	for _, s := range eval.Sessions {
@@ -164,8 +163,9 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 	}
 	cands := candidates(eval.Sessions)
 	for _, typ := range []string{TypeErr, TypeCmd} {
+		trng := typeRNG(seed, "exp006:"+typ)
 		pool := filterType(cands, typ)
-		rng.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+		trng.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
 		seen := map[string]bool{}
 		for _, cd := range pool {
 			if seen[cd.atom] {
@@ -177,7 +177,7 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 			if !room(typ, split) && (typ != TypeErr || !room(TypeErrCommon, split)) {
 				continue
 			}
-			text := sampleWords(cd.line, 6, rng)
+			text := sampleWords(cd.line, 6, trng)
 			if text == "" {
 				continue
 			}
@@ -203,14 +203,15 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 			}
 		}
 	}
-	rng.Shuffle(len(notes), func(i, j int) { notes[i], notes[j] = notes[j], notes[i] })
+	noteRNG := typeRNG(seed, "exp006:"+TypeNote)
+	noteRNG.Shuffle(len(notes), func(i, j int) { notes[i], notes[j] = notes[j], notes[i] })
 	for _, cd := range notes {
 		task := eval.ByID[cd.session].TaskKey
 		split := splitOf(task)
 		if !room(TypeNote, split) {
 			continue
 		}
-		text := sampleWords(cd.line, 6, rng)
+		text := sampleWords(cd.line, 6, noteRNG)
 		if text == "" {
 			continue
 		}
@@ -227,12 +228,13 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 		byTask[s.TaskKey] = append(byTask[s.TaskKey], s.ID)
 	}
 	sort.Strings(tasks)
+	goalRNG := typeRNG(seed, "exp006:"+TypeGoal)
 	for _, key := range tasks {
 		split := splitOf(key)
 		if !room(TypeGoal, split) {
 			continue
 		}
-		if text := sampleWords(corpus.FirstChars(eval.ByID[byTask[key][0]].Thread.Goal, 400), 5, rng); text != "" {
+		if text := sampleWords(corpus.FirstChars(eval.ByID[byTask[key][0]].Thread.Goal, 400), 5, goalRNG); text != "" {
 			add(TypeGoal, split, key, text, byTask[key], "")
 		}
 	}
@@ -241,7 +243,8 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 		heldTask[s.ID] = s.TaskKey
 	}
 	heldCands := candidates(held)
-	rng.Shuffle(len(heldCands), func(i, j int) { heldCands[i], heldCands[j] = heldCands[j], heldCands[i] })
+	absRNG := typeRNG(seed, "exp006:"+TypeAbstain)
+	absRNG.Shuffle(len(heldCands), func(i, j int) { heldCands[i], heldCands[j] = heldCands[j], heldCands[i] })
 	seen := map[string]bool{}
 	for _, cd := range heldCands {
 		if seen[cd.atom] {
@@ -253,7 +256,7 @@ func exp006Queries(eval *corpus.Corpus, held []*corpus.Session, seed uint64, per
 		if !room(TypeAbstain, split) {
 			continue
 		}
-		text := sampleWords(cd.line, 6, rng)
+		text := sampleWords(cd.line, 6, absRNG)
 		if text == "" || len(goldOf(cd.atom, rawNorm)) > 0 {
 			continue
 		}

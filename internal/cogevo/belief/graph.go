@@ -211,12 +211,16 @@ func Recheck(g *Graph, w World) (out map[string]Status, evals int) {
 				break
 			}
 		}
+		inComp := make(map[string]bool, len(comp))
+		for _, u := range comp {
+			inComp[u] = true
+		}
 		s = Applicable
 		cyclic := len(comp) > 1
 		for _, u := range comp {
 			s = max(s, own[u])
 			for _, x := range edges[u] {
-				if slices.Contains(comp, x) {
+				if inComp[x] {
 					cyclic = cyclic || x == u
 					continue
 				}

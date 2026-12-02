@@ -10,9 +10,8 @@ import (
 	"strings"
 )
 
-// ErrorLine is the error pattern of EXP-001 (cmd/retrieval-exp/queries.go errLine), reused so both
-// experiments call the same lines errors.
-var ErrorLine = regexp.MustCompile(`(?i)(error|exception|traceback|failed|failure|fatal|not found|no such file|denied|refused|timed? ?out|cannot|could not|unable to|invalid|missing|undefined|segmentation fault|killed)`)
+// ErrorLine matches substantive error/failure lines including Go test failures (--- FAIL:, FAIL\t).
+var ErrorLine = regexp.MustCompile(`(?i)(error|exception|traceback|failed|failure|fatal|not found|no such file|denied|refused|timed? ?out|cannot|could not|unable to|invalid|missing|undefined|segmentation fault|killed|---\s+fail:|^\s*fail\t)`)
 
 // Volatile parts of arguments and error lines: values that differ between two runs of the same action.
 var (
@@ -141,7 +140,9 @@ func FailureLine(c Call) string {
 	return "failed"
 }
 
-// failureLine finds a failed call's first error line, else its first non-empty line, and its exit code.
+// failureLine preserves EXP-003 replay parity: finds a failed call's first ErrorLine match, else
+// its first non-empty line, and its exit code. Use DiagnosticFailureLine for ECA L3/L4 extraction
+// that descends past Python traceback headers and matches Go test failures.
 func failureLine(c Call) (line, exit string, failed bool) {
 	if c.Outcome != Failed && c.Outcome != Denied {
 		return "", "", false
@@ -166,6 +167,63 @@ func failureLine(c Call) (line, exit string, failed bool) {
 		}
 	}
 	return first, exit, true
+}
+
+// DiagnosticFailureLine extracts the substantive exception or test-failure line (descending past
+// Python's "Traceback (most recent call last):" header and matching Go "--- FAIL:" / "FAIL\t").
+func DiagnosticFailureLine(c Call) string {
+	if c.Outcome != Failed && c.Outcome != Denied {
+		return ""
+	}
+	if c.Outcome == Denied {
+		return "denied"
+	}
+	parts, exit := resultText(c.Result)
+	first := ""
+	pyHeaderSeen := false
+	for _, p := range parts {
+		for _, rawLine := range strings.Split(p, "\n") {
+			l := strings.TrimSpace(rawLine)
+			if l == "" {
+				continue
+			}
+			if first == "" {
+				first = l
+			}
+			if l == "Traceback (most recent call last):" {
+				pyHeaderSeen = true
+				continue
+			}
+			if pyHeaderSeen {
+				if rawLine[0] != ' ' && rawLine[0] != '\t' && ErrorLine.MatchString(l) {
+					return l
+				}
+				continue
+			}
+			if ErrorLine.MatchString(l) {
+				return l
+			}
+		}
+	}
+	if pyHeaderSeen {
+		return "Traceback (most recent call last):"
+	}
+	if first != "" {
+		return first
+	}
+	if exit != "" {
+		return "exit=" + exit
+	}
+	return "failed"
+}
+
+// DiagnosticClass returns the normalized error class of DiagnosticFailureLine(c).
+func DiagnosticClass(c Call) string {
+	line := DiagnosticFailureLine(c)
+	if line == "" || line == "denied" || line == "failed" || strings.HasPrefix(line, "exit=") {
+		return line
+	}
+	return classOf(line)
 }
 
 func classOf(line string) string {

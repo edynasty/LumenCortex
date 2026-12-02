@@ -78,11 +78,25 @@ type Lineage struct {
 	key        map[string]map[string]string // session -> call id -> its key in that session
 	root       map[string]string            // session id -> its lineage's earliest session
 	size       map[string]int               // lineage root -> sessions in it
+	ambiguous  map[string]map[string]bool   // session -> call id with >=2 independent Ran producers (CE-06)
 	collisions int
 }
 
-// NewLineage builds the lineage of the given sessions.
+// NewLineage builds the lineage of the given sessions (preserving legacy EXP-008 earliest-owner
+// semantics while recording multi-producer ambiguity via Ambiguous). For privacy/provenance
+// enforcement (CE-06), use NewStrictLineage which fails closed on ambiguous provenance.
 func NewLineage(refs []CallRef) *Lineage {
+	return newLineage(refs, false)
+}
+
+// NewStrictLineage builds a fail-closed lineage (CE-06): when >=2 independent earlier sessions
+// executed the same call key (Ran == true), a later non-Ran session without a persisted parent
+// edge is marked Ambiguous and NEVER silently attributed or unioned onto the first producer.
+func NewStrictLineage(refs []CallRef) *Lineage {
+	return newLineage(refs, true)
+}
+
+func newLineage(refs []CallRef, strictAmbiguity bool) *Lineage {
 	order := append([]CallRef(nil), refs...)
 	sort.SliceStable(order, func(a, b int) bool {
 		if !order[a].Created.Equal(order[b].Created) {
@@ -90,8 +104,15 @@ func NewLineage(refs []CallRef) *Lineage {
 		}
 		return order[a].Session < order[b].Session
 	})
-	l := &Lineage{owner: map[string]string{}, key: map[string]map[string]string{}, root: map[string]string{}, size: map[string]int{}}
-	idOwner := map[string]string{} // call id -> the earliest session holding it, under any key
+	l := &Lineage{
+		owner:     map[string]string{},
+		key:       map[string]map[string]string{},
+		root:      map[string]string{},
+		size:      map[string]int{},
+		ambiguous: map[string]map[string]bool{},
+	}
+	producers := map[string][]string{} // base key -> independent sessions that executed it (Ran == true)
+	idOwner := map[string]string{}     // call id -> the earliest session holding it, under any key
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(s string) string {
@@ -117,12 +138,27 @@ func NewLineage(refs []CallRef) *Lineage {
 			if _, seen := keys[c.ID]; seen {
 				continue
 			}
-			key := c.Key
-			first, ok := l.owner[key]
+			baseKey := c.Key
+			key := baseKey
+			first, ok := l.owner[baseKey]
+			if c.Ran {
+				producers[baseKey] = append(producers[baseKey], r.Session)
+			}
 			if ok && first != r.Session && c.Ran {
 				// The session ran this call itself: an independent call with a copy's content.
 				key += "\x00ran:" + r.Session
 				ok = false
+			}
+			if ok && !c.Ran && len(producers[baseKey]) > 1 {
+				if l.ambiguous[r.Session] == nil {
+					l.ambiguous[r.Session] = map[string]bool{}
+				}
+				l.ambiguous[r.Session][c.ID] = true
+				if strictAmbiguity {
+					keys[c.ID] = baseKey + "\x00ambiguous:" + r.Session
+					l.owner[keys[c.ID]] = ""
+					continue
+				}
 			}
 			keys[c.ID] = key
 			if !ok {
@@ -150,6 +186,12 @@ func NewLineage(refs []CallRef) *Lineage {
 		l.size[root]++
 	}
 	return l
+}
+
+// Ambiguous reports whether session's call id matched multiple independent Ran producers so its
+// exact copy source cannot be inferred from content equality alone (CE-06).
+func (l *Lineage) Ambiguous(session, id string) bool {
+	return l.ambiguous[session][id]
 }
 
 // Copied reports whether session's call id was first recorded by another session: the same id with

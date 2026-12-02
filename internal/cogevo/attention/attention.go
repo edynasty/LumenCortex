@@ -109,17 +109,24 @@ func Similar(a, b monitor.Call) bool {
 	return a.Tool == b.Tool && monitor.ArgsJaccard(a.Args, b.Args) >= SimilarJaccard
 }
 
-// Resolve scans the calls after calls[p], a failed call. The first similar call that succeeds resolves
-// it; a similar call failing with the same class continues the scan; any other outcome of a similar
-// call, or the end of the session, leaves it unresolved.
+// Resolve scans the calls after calls[p], a failed call. The first similar call issued in a
+// strictly later decision batch (when batches are recorded, CE-08) that succeeds resolves it; a
+// similar call failing with the same class continues the scan; any other outcome of a similar
+// call, or the end of the session, leaves it unresolved. Failed mutating calls do not overwrite a
+// preceding successful mutating Change.
 func Resolve(calls []monitor.Call, p int) Resolution {
 	r := Resolution{Success: -1, Change: -1}
 	class := Class(calls[p])
 	change := -1
 	for j := p + 1; j < len(calls); j++ {
 		c := calls[j]
+		// CE-08: a sibling call already emitted in the exact same assistant batch did not observe
+		// calls[p]'s failure and cannot count as post-failure resolution or repair.
+		if calls[p].Batch > 0 && c.Batch > 0 && c.Batch <= calls[p].Batch {
+			continue
+		}
 		if !Similar(calls[p], c) {
-			if c.Mutating {
+			if c.Mutating && c.Outcome == monitor.OK {
 				change = j
 			}
 			continue
@@ -287,11 +294,13 @@ func (h *History) Choose(a Arm, st *State, calls []monitor.Call, i int, hits []s
 				p.Identity = p.Precedent.Calls[j].Outcome == monitor.Failed && p.Precedent.classes[j] == class
 			}
 		}
+		if p.PrecCall >= 0 && p.Precedent.Calls[p.PrecCall].Outcome == monitor.Failed {
+			p.Res = Resolve(p.Precedent.Calls, p.PrecCall)
+		}
 		if !a.Any {
 			if !p.Identity {
 				continue
 			}
-			p.Res = Resolve(p.Precedent.Calls, p.PrecCall)
 			if a.Resolved && !p.Res.Resolved {
 				continue
 			}

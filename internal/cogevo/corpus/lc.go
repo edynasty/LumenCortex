@@ -102,6 +102,9 @@ ORDER BY s.id`, threadctx.MaxFinalBytes)
 			rs = append(rs, r)
 		}
 		mrows.Close()
+		if err := mrows.Err(); err != nil {
+			return nil, err
+		}
 		s.Msgs, s.Seqs, _ = sessionlog.DecodeRows(rs)
 		if s.Calls, err = callOutcomes(db, s.ID); err != nil {
 			return nil, err
