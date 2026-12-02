@@ -84,8 +84,13 @@ type corpusCount struct {
 	Sessions       int `json:"sessions"`
 	SessionsSplit  int `json:"sessionsInSplit"`
 	InheritedCalls int `json:"inheritedCallsInSplit"`
-	SkippedFiles   int `json:"skippedFiles,omitempty"`
-	HistoryUnits   int `json:"historyUnitsAtEnd"`
+	// CopiedAcross counts the inherited calls in split whose first session is in another trial (§9 T1);
+	// Lineages and LineageSessions count the lineages of more than one session in the corpus.
+	CopiedAcross    int `json:"inheritedFromOtherTrials"`
+	Lineages        int `json:"lineages"`
+	LineageSessions int `json:"lineageSessions"`
+	SkippedFiles    int `json:"skippedFiles,omitempty"`
+	HistoryUnits    int `json:"historyUnitsAtEnd"`
 }
 
 func load(o options, c string, before time.Time, cnt *corpusCount) ([]*trialInfo, error) {
@@ -181,28 +186,37 @@ func run(o options) error {
 	return nil
 }
 
-// prepare computes every session's calls, inherited calls (a tool-call id seen in an earlier session
-// of the same trial, EXP-003 R3), result bytes and later request counts.
-func prepare(o options, trials []*trialInfo, cnt *corpusCount) ([]*corpus.Session, map[string]*sessInfo) {
-	info := map[string]*sessInfo{}
+// prepare computes every session's calls, inherited calls (a tool-call id an earlier session of the
+// corpus recorded first: a forked child's, EXP-003 R3, or a resumed OMP session's copies, §9 T1),
+// result bytes and later request counts, and the corpus's lineage.
+func prepare(o options, trials []*trialInfo, cnt *corpusCount) ([]*corpus.Session, map[string]*sessInfo, *corpus.Lineage) {
 	var all []*corpus.Session
+	trialOf := map[string]*trialInfo{}
+	for _, tr := range trials {
+		for _, s := range tr.sessions {
+			all = append(all, s)
+			trialOf[s.ID] = tr
+		}
+	}
+	lin := corpus.NewLineage(corpus.Refs(all))
+	cnt.Lineages, cnt.LineageSessions = lin.Shared()
+	info := map[string]*sessInfo{}
 	for _, tr := range trials {
 		in := splitOf(tr.key) == o.split
 		if in {
 			cnt.TrialsInSplit++
 		}
-		earlier := map[string]bool{}
 		for _, s := range tr.sessions {
 			cnt.Sessions++
 			si := &sessInfo{trial: tr, inSplit: in, calls: monitor.Calls(s), inherited: map[int]bool{}, reqAfter: map[int64]int{}}
 			for i, c := range si.calls {
 				si.resultBytes += len(c.Result)
-				if c.ID != "" && earlier[c.ID] {
+				if lin.Copied(s.ID, c.ID) {
 					si.inherited[i] = true
+					if in && trialOf[lin.Owner(c.ID)] != tr {
+						cnt.CopiedAcross++
+					}
 				}
-			}
-			for _, c := range si.calls {
-				earlier[c.ID] = true
 			}
 			after := 0
 			for i := len(s.Msgs) - 1; i >= 0; i-- {
@@ -217,10 +231,37 @@ func prepare(o options, trials []*trialInfo, cnt *corpusCount) ([]*corpus.Sessio
 				cnt.InheritedCalls += len(si.inherited)
 			}
 			info[s.ID] = si
-			all = append(all, s)
 		}
 	}
-	return all, info
+	return all, info, lin
+}
+
+// search returns the history's top attention.Candidates units for q, leaving out the units of
+// session's own lineage: a session never sees itself (attention.Replay), and a session that shares
+// recorded calls with it holds part of its own past (§9 T1). It asks for more units until enough
+// remain or the history has no more.
+func search(h *attention.History, lin *corpus.Lineage, session, q string) []sessionlog.UnitHit {
+	for k := attention.Candidates; ; k *= 2 {
+		hits := h.Index.Search(q, k)
+		var out []sessionlog.UnitHit
+		for i, hit := range hits {
+			if lin.Related(session, h.Index.Units[hit.Unit].SessionID) {
+				if out == nil {
+					out = append(make([]sessionlog.UnitHit, 0, len(hits)), hits[:i]...)
+				}
+				continue
+			}
+			if out != nil {
+				out = append(out, hit)
+			}
+		}
+		if out == nil {
+			return hits
+		}
+		if len(out) >= attention.Candidates || len(hits) < k {
+			return out[:min(len(out), attention.Candidates)]
+		}
+	}
 }
 
 // push is one arm's push at one trigger, as recorded (no text).
@@ -265,7 +306,7 @@ func selfOutcome(calls []monitor.Call, i int) string {
 }
 
 func runCorpus(o options, c string, trials []*trialInfo, cnt *corpusCount, draws map[string]*reservoir) ([]corpusResult, error) {
-	all, info := prepare(o, trials, cnt)
+	all, info, lin := prepare(o, trials, cnt)
 	acc := newAccum(c, append(names(attention.SharedArms), "nolog"))
 	priv, err := os.Create(filepath.Join(o.private, c+"-pushes.jsonl"))
 	if err != nil {
@@ -326,7 +367,7 @@ func runCorpus(o options, c string, trials []*trialInfo, cnt *corpusCount, draws
 			tg := trigger{si: si, s: s, i: i, self: selfOutcome(si.calls, i)}
 			acc.trigger(tg.self)
 			t := time.Now()
-			lineHits := h.Index.Search(line, attention.Candidates)
+			lineHits := search(h, lin, s.ID, line)
 			tg.search = time.Since(t)
 			var pathHits []sessionlog.UnitHit
 			for ai, a := range attention.SharedArms {
@@ -334,7 +375,7 @@ func runCorpus(o options, c string, trials []*trialInfo, cnt *corpusCount, draws
 				if a.Paths {
 					if q := attention.Query(a, call, line); q != line {
 						if pathHits == nil {
-							pathHits = h.Index.Search(q, attention.Candidates)
+							pathHits = search(h, lin, s.ID, q)
 						}
 						hits = pathHits
 					}
@@ -370,7 +411,7 @@ func runCorpus(o options, c string, trials []*trialInfo, cnt *corpusCount, draws
 			if line == "" {
 				continue
 			}
-			p, ok := h2.Choose(attention.ArmDesign, st, si.calls, i, h2.Index.Search(line, attention.Candidates))
+			p, ok := h2.Choose(attention.ArmDesign, st, si.calls, i, search(h2, lin, s.ID, line))
 			if !ok {
 				continue
 			}

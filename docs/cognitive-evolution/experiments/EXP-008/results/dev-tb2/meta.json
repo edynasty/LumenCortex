@@ -1,0 +1,37 @@
+{
+  "args": [
+    "-dbs",
+    "/tmp/lc-dbs-real.txt",
+    "-dbroot",
+    "~/IdeaProjects/me/LumenCortex/bench/evidence",
+    "-omp-root",
+    "~/.omp/agent/sessions",
+    "-corpora",
+    "tb2",
+    "-split",
+    "dev",
+    "-out",
+    "/tmp/exp008/dev-tb2",
+    "-private",
+    "/tmp/exp008-private/dev-tb2",
+    "-labels",
+    "0"
+  ],
+  "at": "2026-12-02T01:46:34Z",
+  "counts": {
+    "tb2": {
+      "trials": 251,
+      "trialsInSplit": 106,
+      "duplicateDatabases": 9,
+      "sessions": 254,
+      "sessionsInSplit": 109,
+      "inheritedCallsInSplit": 0,
+      "historyUnitsAtEnd": 10950
+    }
+  },
+  "go": "go1.26.5",
+  "goarch": "arm64",
+  "labels": {},
+  "seconds": 6.600423708,
+  "split": "dev"
+}

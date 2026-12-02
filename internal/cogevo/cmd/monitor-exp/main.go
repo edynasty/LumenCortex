@@ -107,9 +107,11 @@ type corpusCount struct {
 	DuplicateDBs   int `json:"duplicateDatabases,omitempty"`
 	Sessions       int `json:"sessionsInSplit"`
 	SessionsNoCall int `json:"sessionsWithoutToolCalls"`
-	// InheritedCalls are calls of a forked subagent that repeat a call of an earlier session of the same
-	// trial (same tool call id); they are left out (EXP-003 R3).
+	// InheritedCalls are calls that repeat a call an earlier session of the corpus recorded first (same
+	// tool call id): a forked subagent's (EXP-003 R3) or an OMP session resumed into a new file (R6,
+	// EXP-008 §9 T1). They are left out. CopiedAcross counts those first recorded in another trial.
 	InheritedCalls int `json:"inheritedCallsDropped"`
+	CopiedAcross   int `json:"inheritedFromOtherTrials"`
 	SkippedFiles   int `json:"skippedFiles,omitempty"`
 }
 
@@ -122,6 +124,10 @@ type state struct {
 	draws   map[string]*reservoir
 	events  *json.Encoder
 	order   []string
+	// lineage is each corpus's attribution of tool-call ids to the session that recorded them first;
+	// trialOf maps a session to its trial (database hash or top-level OMP session).
+	lineage map[string]*corpus.Lineage
+	trialOf map[string]map[string]string
 }
 
 func run(o options) error {
@@ -153,6 +159,9 @@ func run(o options) error {
 	}
 	st.draws[nearMiss] = newReservoir(o.pairs, o.seed, nearMiss)
 	started := time.Now()
+	if err := st.lineages(before); err != nil {
+		return err
+	}
 
 	err = corpus.EachDB(o.dbList, o.dbRoot, func(sum string, ss []*corpus.Session) error {
 		c := st.count("tb2")
@@ -161,11 +170,7 @@ func run(o options) error {
 			c.DuplicateDBs++
 			return nil
 		}
-		key := ss[0].Task
-		if key == "" {
-			key = "db:" + sum
-		}
-		st.trial("tb2", key, ss[0].Reward, ss)
+		st.trial("tb2", tb2Key(sum, ss), ss[0].Reward, ss)
 		return nil
 	})
 	if err != nil {
@@ -205,6 +210,49 @@ func run(o options) error {
 	return nil
 }
 
+// tb2Key is a TB2 trial's split key: its task, or its database hash when the trial records none.
+func tb2Key(sum string, ss []*corpus.Session) string {
+	if ss[0].Task != "" {
+		return ss[0].Task
+	}
+	return "db:" + sum
+}
+
+// lineages reads both corpora once before the replay and attributes every tool-call id to the
+// session that recorded it first (R6): a trial is replayed alone, but a copy can sit in any trial.
+func (st *state) lineages(before time.Time) error {
+	st.lineage, st.trialOf = map[string]*corpus.Lineage{}, map[string]map[string]string{}
+	refs := map[string][]corpus.CallRef{}
+	add := func(c, trial string, ss []*corpus.Session) {
+		if st.trialOf[c] == nil {
+			st.trialOf[c] = map[string]string{}
+		}
+		for _, s := range ss {
+			st.trialOf[c][s.ID] = trial
+		}
+		refs[c] = append(refs[c], corpus.Refs(ss)...)
+	}
+	err := corpus.EachDB(st.o.dbList, st.o.dbRoot, func(sum string, ss []*corpus.Session) error {
+		if len(ss) > 0 {
+			add("tb2", "db:"+sum, ss)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := corpus.EachOMP(st.o.ompRoot, st.o.ompProject, 0, before, true, func(tree []*corpus.Session) error {
+		add("omp", tree[0].ID, tree)
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, c := range []string{"tb2", "omp"} {
+		st.lineage[c] = corpus.NewLineage(refs[c])
+	}
+	return nil
+}
+
 func (st *state) count(c string) *corpusCount {
 	if st.counts[c] == nil {
 		st.counts[c] = &corpusCount{}
@@ -231,19 +279,19 @@ func (st *state) trial(c, key string, reward *float64, ss []*corpus.Session) {
 	for i := range trials {
 		trials[i].reward = reward
 	}
-	earlier := map[string]bool{}
+	lin, trialOf := st.lineage[c], st.trialOf[c]
 	for _, s := range ss {
 		cnt.Sessions++
 		var calls []monitor.Call
 		for _, call := range monitor.Calls(s) {
-			if call.ID != "" && earlier[call.ID] {
+			if lin.Copied(s.ID, call.ID) {
 				cnt.InheritedCalls++
+				if trialOf[lin.Owner(call.ID)] != trialOf[s.ID] {
+					cnt.CopiedAcross++
+				}
 				continue
 			}
 			calls = append(calls, call)
-		}
-		for _, call := range calls {
-			earlier[call.ID] = true
 		}
 		if len(calls) == 0 {
 			cnt.SessionsNoCall++
