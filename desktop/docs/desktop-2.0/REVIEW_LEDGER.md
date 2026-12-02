@@ -168,7 +168,7 @@ F01、F02、O01、O03 均已复核。
 | M2-L16 | P3 | 探针 `m1-s3/02` 在 Core 列出新会话之后、发送打开它的 Tab 之前（约 50 ms）数 Tab，3 次中 2 次只数到 2 个。A2-7 的回归发现 | `224cd1e`：发送后等到该会话的 Tab；之后 3 次 13 / 13 |
 | M2-L17 | P3 | 探针 `m1-s4/17` 假定对话在运行中逐段变长，只等 6 s。对话只在 Core 存下回复后才显示它（`M2-L18`），本地 Core 下回复落在该步第 7.5 s，连续 3 次失败 | `224cd1e`：等待覆盖约 10 s 回复的剩余时间，注释写明增长的是存下的回复；之后 3 次 22 / 22（与 `M2-L12` 的间歇失败不同：那是不同步、不确定的失败，仍 OPEN） |
 | M2-L18 | P2 | 运行中的回复不逐段出现在对话里：40 段、约 10 s 的回复，每 500 ms 采样主区一直 238 个字符，运行结束时一次增长 616（整条回复）。本地 Core `b21049c` 不发文本增量事件（`llm.delta` 只出现在 `durableEvent` 的非持久列表里，没有发送者）；Desktop 只在 `session.complete`、`tool.end` 等事件后重读消息。交互规格"流式输出：文本直接追加"未满足。钉住的 `v0.1.4` 未单独核对 | **OPEN**，Core 依赖：工作区 `TODO.md` `CORE-REQ-13`（P2，score 51） |
-| M2-L19 | P3 | [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md) 的 `AC-I` 行仍是 31 条：I3-T 的 `AC-I-32`–`AC-I-39` 与 I3-E1 的 `AC-I-40`–`AC-I-47` 已在模块 3 按条目验收，但没有计入矩阵的条数与汇总（`AC-I-40`–`AC-I-47` 也还没有写进 [LC_DESKTOP_ACCEPTANCE_CRITERIA.md](LC_DESKTOP_ACCEPTANCE_CRITERIA.md)）。A2-7 更新矩阵时发现 | **OPEN**：矩阵 §2 已写明未计入；下一次矩阵重新计数时补齐 |
+| M2-L19 | P3 | [ACCEPTANCE_MATRIX.md](ACCEPTANCE_MATRIX.md) 的 `AC-I` 行仍是 31 条：I3-T 的 `AC-I-32`–`AC-I-39` 与 I3-E1 的 `AC-I-40`–`AC-I-47` 已在模块 3 按条目验收，但没有计入矩阵的条数与汇总（`AC-I-40`–`AC-I-47` 也还没有写进 [LC_DESKTOP_ACCEPTANCE_CRITERIA.md](LC_DESKTOP_ACCEPTANCE_CRITERIA.md)）。A2-7 更新矩阵时发现 | DT-07 Batch 2（2026-12-02）：矩阵计入 `AC-I-32`–`47`（总数 155 → 171），`AC-I-40`–`47` 写进验收标准。FIXED，待独立复核 |
 | M2-L20 | P2 | Notebook 视图里的资源检查只在挂载时读 Core：第一次运行后内核行已是活着的 Python 内核，资源检查仍写"此会话尚无 Kernel"、受控进程 0，要离开再回来才对（打包应用 `m2-a8`，运行 `2026-11-28T10-57-27Z-m2-a8` 快照 `03`）。同一处：受控进程列表的类名 `.pd-breakpoints` 在 D4-2a 删掉 `program-debug.css` 后没有规则，显示成浏览器默认列表 | `373a0f3`：内核列表作为刷新键、重读时保留内容；`.ri-processes` 样式。先红后绿：`ResourceInspector.test.tsx`；探针步骤 03 加断言，`2026-11-28T11-02-13Z-m2-a8` 起通过 |
 | M2-L21 | P3 | Notebook 单元格前的数字对代码格是内核执行序、对 Markdown 格是位置："Markdown、代码、代码、代码"读作 1、1、2、3（Chromium 原型截图） | `373a0f3`：数字一律是位置，执行序单列 `[n]`。先红后绿："numbers cells by position…" |
 | M2-L22 | P2 | `useExecutionEnabled` 在没有 Wails 绑定的宿主里让 `bridge.evalConfig()` 的同步抛错进入渲染，设计"读失败按关闭处理"不成立；路由与命令测试组 37 项失败。打包应用里绑定总在，用户到不了 | `373a0f3`：调用移进 promise 链。既有 37 项即红，修复后全量 Vitest 154 个文件 1176 项通过 |
@@ -589,3 +589,19 @@ D4-2 打包验收（`5767d03..378d5ea`：`4deff80`、`d1d572d`、`285f873`、`cf
 | `CP-F05` | P1 | IDE 编辑器无磁盘态 LSP 诊断 | 未改代码 | 准入核实：宿主诊断读取会启动语言服务器、结果无 revision（记录 §3） | **BLOCKED_BY_CORE**（`CORE-REQ-19`） |
 
 集成回归（`a357cd6`，实现者）：`tsc --noEmit` 通过；Vitest 172 文件 / 1312 例通过；`vite build` 通过；Playwright 全量 260 / 260；Go `vet`/`build`/`test`（本地 Core `6180347`）通过；打包探针 `smoke` 5/5、`m3-shiki` 5/5、新 `dt07-thread` 2/2。需要辅助功能权限的四个场景仍为 MANUAL_UAT_REQUIRED（本轮未重试）。
+
+### DT-07 Batch 2 产品精修（2026-12-02，`a84f858..b9c4eb1`）
+
+发现者：Carbon Max（同上）。实现者：Opus 单会话。**以下全部为实现者自验，尚无独立复核**。证据：[DT07_BATCH2_IMPLEMENTATION_RECORD.md](DT07_BATCH2_IMPLEMENTATION_RECORD.md)。单一提交 `b9c4eb1`；红 / 绿为把本批 17 个测试文件叠加到父提交 `a84f858` 运行。
+
+| ID | 严重度 | 问题 | 红（父提交） | 状态 |
+|---|---|---|---|---|
+| `CP-F08` + `INN-01` | P2 | 认知反例不透出到主区；来源不可跳；说明冗长 | `context-inspector` 4/9 失败、`ThreadSignals` 2/12、`ContextInspector` 模块级 | FIXED（部分：②③ DEFERRED；待独立复核） |
+| `CP-F09` + `INN-02` | P2 | 缺 Open in IDE、批量暂存；搜索清不掉；未跟踪 Diff 空态 | `useIdeNavigate`、`diff-selection` 模块级；`ScmView` 3/3、`SearchView` 2/4、`SelectionQuotes` 1/4、`FilesPanel` 3/11 | FIXED（待独立复核） |
+| `INN-04` | P2 | Diff 行号写意见、词级标记 | `ReviewDiffViewer` 2/5、`diff` 2/6 | FIXED（待独立复核） |
+| `INN-05` | P2 | 子 Agent 快跳 | `ThreadProgress` 3/3 | FIXED（待独立复核） |
+| `CP-F12` | P3 | 重复状态词、排序、英文 ARIA、错误原文 | `HomeSections` 2/4、`sessions-model` 1/22 | FIXED（①③④⑤；② DEFERRED；待独立复核） |
+| `CP-F01` 加固 | P1 | 最终结果卡比对范围过宽 | `ThreadOutcome.transcript` 2/5 | FIXED（待独立复核） |
+| `M2-L19` | P3 | 验收矩阵未计入 `AC-I-32`–`47` | 文档 | FIXED（待独立复核） |
+
+集成回归（实现者）：`tsc` 通过；Vitest 177 文件 / 1351 例通过；Playwright 全量 259 / 260，唯一失败是本批 Search `Escape` 引入的真实回归，修正后该 spec 16 / 16（未再跑全量）；Go `vet`/`build`/`test`（本地 Core `6180347`）通过；打包探针 `dt07-thread` 4 / 4（`b9c4eb1`）。`M2-L04`/`M2-L12` 本环境无辅助功能权限，未复现，仍 OPEN。

@@ -24,6 +24,7 @@
 | **DT 审核 Finding（`DT-DR-01`–`06` + `DT-NEON-F01`–`10`）** | 16 | 10 | 9（工作包级） | 2（`DT-NEON-F01`、`F10`，均随 `DT-04`） | 7 | 3 |
 | **初稿调查 Finding（`DT01-F01`）** | 1 | 1 | 1（工作包级） | 0 | 0 | 0 |
 | **Carbon 产品 Finding（DT-07 Batch 1 范围）** | 9 | 8 | 0（待独立审核） | 0 | 1（`CP-F05`） | 0 |
+| **Carbon 产品 Finding（DT-07 Batch 2 范围：`CP-F08`/`F09`/`F12`、`INN-01`/`02`/`04`/`05`）** | 7 | 7（`CP-F08`、`F12` 为部分） | 0（待独立审核） | 0 | 0（`INN-03` 随 `CP-F05` 计在 Batch 1） | 2（`CP-F08` ②③、`CP-F12` ②） |
 | **产品设计建议（`REC-01`–`07`）** | 7 | 6 | — | — | — | 1 |
 
 > 单项 Finding 可同时具备多个正交状态（例如首批切片已实现并经工作包审核，但完整能力仍等 Core 契约：`IMPLEMENTED` + `INDEPENDENTLY_VERIFIED` + `BLOCKED_BY_CORE`），不因其中一项完成而掩盖其余未闭环项。
@@ -67,8 +68,22 @@
 | `CP-F10` | P2 | 10 例 Playwright 选择器假红 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（全量 260 / 260） | `a357cd6` | 独立审核 |
 | `CP-F11` | P2 | 代码块无行号 / 折叠 / 本地化复制；正文 13px；窄窗隐藏复制 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（词级 Diff 高亮除外，归 `INN-04`） | `faa8a6e` | 独立审核 |
 | `CP-F05` | P1 | IDE Monaco 无磁盘态 LSP 诊断 | **`BLOCKED_BY_CORE`**（`CORE-REQ-19`）；行为未变 | — | Core：宿主只附着不启动的诊断读取 + 结果带内容 revision |
-| `CP-F08`/`F09`/`F12`、`INN-01`–`05` | P2–P3 | 见原报告 | `DEFERRED` → DT-07 Batch 2 | — | — |
+| `CP-F08`/`F09`/`F12`、`INN-01`–`05` | P2–P3 | 见原报告 | 见下方 §4.1（Batch 2） | `b9c4eb1` | — |
 | `CP-C01`–`C05` | — | Core 后续阶段能力 | `BLOCKED_BY_CORE` | — | 见 [CORE_REQUIREMENTS_REGISTER.md](CORE_REQUIREMENTS_REGISTER.md) |
+
+### 4.1 DT-07 Batch 2（2026-12-02）
+
+实施与证据：[DT07_BATCH2_IMPLEMENTATION_RECORD.md](DT07_BATCH2_IMPLEMENTATION_RECORD.md)（实现者 Opus，单一提交 `b9c4eb1`）。
+
+| ID | 级别 | 当前状态 | 剩余门禁 |
+|---|---|---|---|
+| `CP-F08` + `INN-01` | P2 | `IMPLEMENTED`（低语、聚焦、来源种类与文件来源打开、说明收进图标）+ `IMPLEMENTER_VERIFIED`；② 关注项去重、③ 租约持有人映射 `DEFERRED` | 独立审核；②③ 后续 P3 |
+| `CP-F09` + `INN-02` | P2 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（打包：Diff 头打开 IDE、全部暂存经 Core 核对） | 独立审核；IDE 切换询问、`⌘L` Diff 摘录的真实输入属 MANUAL_UAT |
+| `INN-04`（含 `CP-F11` 第 5 点） | P2 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（打包：词级标记、行号写意见） | 独立审核 |
+| `INN-05` | P2 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED` | 独立审核 |
+| `CP-F12` | P3 | ①③④⑤ `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`；② `DEFERRED`（已验收的 §3.1 布局，需设计 / Owner 决定）；⑥ 按 Carbon 原文接受，不改 | 独立审核 |
+| `CP-F01` 加固 | P1 | `IMPLEMENTED` + `IMPLEMENTER_VERIFIED`（只比最后一条回复，历史窗口不判定） | 随 `CP-F01` 一并独立审核 |
+| `INN-03` | P1 | `BLOCKED_BY_CORE`（随 `CP-F05`，`CORE-REQ-19`） | Core |
 
 ## 5. 产品设计建议处置表（`REC-01`–`REC-07`）
 

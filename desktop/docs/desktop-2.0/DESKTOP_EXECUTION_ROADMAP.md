@@ -76,7 +76,8 @@
 
 - **DT 审核设计 Finding（16 项，`DT-DR-01`–`06` + `DT-NEON-F01`–`10`）**：2026-12-01 完成设计修订；首批实施（`aa32b2a`–`063c445`）后，10 项含 `IMPLEMENTED`、其中 9 项经工作包级独立审核（`DtImplReview`），2026-12-02 已按提交与审核记录在 [DT_FINDING_DISPOSITION.md](DT_FINDING_DISPOSITION.md) 改正；`DT-NEON-F01`、`F10` 仍 `IMPLEMENTATION_PENDING`（随 `DT-04`）。
 - **Carbon 产品 Finding（DT-07 Batch 1）**：`CP-F01`–`F04`、`F06`、`F07`、`F10`、`F11` 已实施并经实现者自验，待独立审核；`CP-F05` 为 `BLOCKED_BY_CORE`（`CORE-REQ-19`）。见 [DT07_BATCH1_IMPLEMENTATION_RECORD.md](DT07_BATCH1_IMPLEMENTATION_RECORD.md)。
-- **历史 OPEN**：`M2-L04`、`M2-L12`（`m1-s4` 打包探针间歇失败，疑似输入法浮窗）→ DT-07 按 3 次上限复现定性；`M2-L18`（Core）；`M2-L19`（验收矩阵计数未更新）→ DT-07 文档项；`M4-L17` 待独立审核 → DT-07 首批。
+- **Carbon 产品 Finding（DT-07 Batch 2）**：`CP-F08`/`F09`/`F12`、`INN-01`/`02`/`04`/`05` 已实施（`b9c4eb1`，`CP-F08` ②③ 与 `CP-F12` ② 除外）并经实现者自验，待独立审核；`INN-03` 随 `CP-F05` 阻塞于 Core。见 [DT07_BATCH2_IMPLEMENTATION_RECORD.md](DT07_BATCH2_IMPLEMENTATION_RECORD.md)。
+- **历史 OPEN**：`M2-L04`、`M2-L12`（`m1-s4` 打包探针间歇失败，疑似输入法浮窗）→ 本环境无辅助功能权限、未能复现，仍 OPEN，需在 Owner 机器上按 3 次上限复现定性；`M2-L18`（Core）；`M2-L19` 已在 DT-07 Batch 2 补齐矩阵与验收条目（待独立复核）；`M4-L17` 待独立审核。
 - **历史 DEFERRED（P3）**：`S2R-IR-O01`、`S4-IR-O02`（Owner）、`S5-IR-O09`、`M2A1-IR-O04/O08`、`M2A3-IR-O02/O04`、`M2A4-IR-O01/O03/O04`、`M2A5-IR-O03/O04`、`M2A6-IR-O04/O07`、`R3-IR-O2–O9`。
 - **历史 Core 依赖**：`M2A5-IR-O02`、`HB08-IR-O01/O02`、`HB-02`、`HB-04`。
 - **DT01-F01（P3）**：已随 `DT-01b`（`ecca9eb`）实施，工作包级独立审核覆盖。
@@ -144,7 +145,7 @@ Core Host Contract（Core 权威：DTO、错误码、能力、事件、权限）
 | DT-04 | Host Embedded 迁移（`04.0` → `04a` → `04b` → `04c`） | P1（解阻后最高优） | **Core HP-P1C 独立验收 PASS 当日启动** | 新增 |
 | DT-05 | Daemon Client（`05a` → `05b` 含 `ResolveThread` → `05c` 含资源与 D4-1 debug） | P2 | Core HP-P2/P3/P4 各自独立验收并获授权后 | 新增 |
 | DT-06 | Desktop 插件平台 | P3 | HP-21 schema 与 HP-P4 后 | 新增 |
-| DT-07 | 产品精修、残账清理与集中验收（含 MANUAL_UAT 清单） | P2 | **Batch 1 已实施（2026-12-02，`e489578`–`a357cd6`，待独立审核）**；Batch 2（`CP-F08`/`F09`/`F12`、`INN-01`–`05`）可与 `DT-04` 并行 | P6 |
+| DT-07 | 产品精修、残账清理与集中验收（含 MANUAL_UAT 清单） | P2 | **Batch 1 已实施（2026-12-02，`e489578`–`a357cd6`）；Batch 2 已实施（2026-12-02，`b9c4eb1`）；均待独立审核**。剩余：`CP-F08` ②③、`CP-F12` ②（待设计决定）、MANUAL_UAT 清单 | P6 |
 | DT-08 | 生产切换与正式发版 | P1（终点） | Core 正式发布 + Owner 授权 | P3 / P5 发布部分 |
 
 ## 8. 首批双轨实施顺序（摘要；完整计划见 [DT_FIRST_IMPLEMENTATION_PLAN.md](DT_FIRST_IMPLEMENTATION_PLAN.md)）
