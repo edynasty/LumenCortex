@@ -3,6 +3,8 @@ package corpus
 import (
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // keys gives each id the content key a faithful copy repeats.
@@ -92,5 +94,40 @@ func TestLineageKeepsIndependentCallsThatReuseAnID(t *testing.T) {
 	}
 	if l.Collisions() != 1 {
 		t.Errorf("Collisions() = %d, want 1 (trialB's call)", l.Collisions())
+	}
+}
+
+// Two trials can make the same call with the same result: `read_knowledge {}` under the fixed id
+// `call_cog` returns the same empty catalog in a fresh container (found in the F1 tb2 corpus,
+// EXP-008 §9 T3). Content alone cannot tell them from a copy; LumenCortex's journal can, since a
+// session's own tool.end records that it ran the call. OMP outcomes come from the result text and do
+// not mark a call as run, so an OMP copy with equal content is still a copy.
+func TestLineageKeepsIdenticalCallsEachSessionRan(t *testing.T) {
+	t0 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	msgs := []protocol.Message{
+		{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "call_cog", Name: "read_knowledge", Arguments: []byte(`{}`)}}},
+		{Role: "tool", ToolCallID: "call_cog", Content: `{"candidates":[]}`},
+	}
+	ran := map[string]CallOutcome{"call_cog": {Known: true, OK: true, At: t0}}
+	ss := []*Session{
+		{ID: "lcA", Harness: HarnessLC, Created: t0, Msgs: msgs, Calls: ran},
+		{ID: "lcB", Harness: HarnessLC, Created: t0.Add(time.Hour), Msgs: msgs, Calls: ran},
+		{ID: "lcFork", Harness: HarnessLC, Created: t0.Add(2 * time.Hour), Msgs: msgs, Calls: map[string]CallOutcome{}},
+		{ID: "ompA", Harness: HarnessOMP, Created: t0, Msgs: msgs, Calls: map[string]CallOutcome{"call_cog": {Known: true, OK: true}}},
+		{ID: "ompCopy", Harness: HarnessOMP, Created: t0.Add(time.Hour), Msgs: msgs, Calls: map[string]CallOutcome{"call_cog": {Known: true, OK: true}}},
+	}
+	lc := NewLineage(Refs(ss[:3]))
+	if lc.Copied("lcB", "call_cog") || lc.Related("lcA", "lcB") || lc.Owner("lcB", "call_cog") != "lcB" {
+		t.Error("a call the session's journal records running was taken for a copy")
+	}
+	if !lc.Copied("lcFork", "call_cog") || lc.Owner("lcFork", "call_cog") != "lcA" || !lc.Related("lcFork", "lcA") || lc.Related("lcFork", "lcB") {
+		t.Error("a call the session did not run, with the earliest session's content, must be a copy of it")
+	}
+	if lc.Collisions() != 1 {
+		t.Errorf("Collisions() = %d, want 1 (lcB's call)", lc.Collisions())
+	}
+	omp := NewLineage(Refs(ss[3:]))
+	if !omp.Copied("ompCopy", "call_cog") || !omp.Related("ompA", "ompCopy") || omp.Collisions() != 0 {
+		t.Error("an OMP call with a copy's id and content must stay a copy")
 	}
 }

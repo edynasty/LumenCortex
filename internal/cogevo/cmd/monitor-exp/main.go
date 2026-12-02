@@ -108,10 +108,10 @@ type corpusCount struct {
 	Sessions       int `json:"sessionsInSplit"`
 	SessionsNoCall int `json:"sessionsWithoutToolCalls"`
 	// InheritedCalls are calls that repeat a call an earlier session of the corpus recorded first (same
-	// tool call id and recorded content, corpus.Lineage): a forked subagent's (EXP-003 R3) or an OMP
-	// session resumed into a new file (T6, EXP-008 §9 T1). They are left out. CopiedAcross counts those
-	// first recorded in another trial; IDCollisions counts calls whose id an earlier session holds with
-	// other content, which are kept (EXP-008 §9 T3).
+	// tool call id and recorded content, not run by the session itself; corpus.Lineage): a forked
+	// subagent's (EXP-003 R3) or an OMP session resumed into a new file (T6, EXP-008 §9 T1). They are
+	// left out. CopiedAcross counts those first recorded in another trial; IDCollisions counts calls
+	// that share an earlier session's id without being copies, which are kept (EXP-008 §9 T3).
 	InheritedCalls int `json:"inheritedCallsDropped"`
 	CopiedAcross   int `json:"inheritedFromOtherTrials"`
 	IDCollisions   int `json:"idCollisions"`

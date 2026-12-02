@@ -17,8 +17,12 @@ type CallRef struct {
 // CallKey is one tool call of a session: its id and its content key. A copy repeats both; two
 // independent calls can share an id (EXP-008 §9 T3: scripted providers reuse fixed ids, and an
 // upstream derives ids from the call's name and arguments), so the id alone does not name a call.
+// Ran is set when the session's own source records running the call (a LumenCortex journal
+// tool.end of that session): such a call is the session's own event even when an earlier session
+// holds the same id and content, as two trials that start with the same probe call do.
 type CallKey struct {
 	ID, Key string
+	Ran     bool
 }
 
 // Refs returns the CallRef of every session. A call's key is its id with a hash of the tool name,
@@ -54,7 +58,9 @@ func Refs(ss []*Session) []CallRef {
 		for j, id := range ids {
 			r := recs[id]
 			h := sha256.Sum256([]byte(r.name + "\x00" + r.args + "\x00" + r.result))
-			calls[j] = CallKey{ID: id, Key: id + "\x00" + hex.EncodeToString(h[:16])}
+			// An OMP outcome is read from the result text, so it says nothing about where the call ran.
+			ran := s.Harness == HarnessLC && s.Calls[id].Known
+			calls[j] = CallKey{ID: id, Key: id + "\x00" + hex.EncodeToString(h[:16]), Ran: ran}
 		}
 		out[i] = CallRef{Session: s.ID, Created: s.Created, Calls: calls}
 	}
@@ -108,12 +114,19 @@ func NewLineage(refs []CallRef) *Lineage {
 			if c.ID == "" {
 				continue
 			}
-			if _, seen := keys[c.ID]; !seen {
-				keys[c.ID] = c.Key
+			if _, seen := keys[c.ID]; seen {
+				continue
 			}
-			first, ok := l.owner[c.Key]
+			key := c.Key
+			first, ok := l.owner[key]
+			if ok && first != r.Session && c.Ran {
+				// The session ran this call itself: an independent call with a copy's content.
+				key += "\x00ran:" + r.Session
+				ok = false
+			}
+			keys[c.ID] = key
 			if !ok {
-				l.owner[c.Key] = r.Session
+				l.owner[key] = r.Session
 				if prev, held := idOwner[c.ID]; held && prev != r.Session {
 					l.collisions++
 				} else if !held {
@@ -140,7 +153,7 @@ func NewLineage(refs []CallRef) *Lineage {
 }
 
 // Copied reports whether session's call id was first recorded by another session: the same id with
-// the same recorded call and result.
+// the same recorded call and result, in a call the session's source does not record running.
 func (l *Lineage) Copied(session, id string) bool {
 	owner := l.Owner(session, id)
 	return owner != "" && owner != session
@@ -155,8 +168,9 @@ func (l *Lineage) Owner(session, id string) string {
 	return l.owner[key]
 }
 
-// Collisions returns the number of calls whose id an earlier session holds with other content:
-// independent calls that reuse an id, which an id-only rule would have taken for copies.
+// Collisions returns the number of calls that share an id with an earlier session's call without
+// being a copy of it (other content, or a call the session ran itself): independent calls that
+// reuse an id, which an id-only rule would have taken for copies.
 func (l *Lineage) Collisions() int { return l.collisions }
 
 // Related reports whether two sessions belong to one lineage (a session is related to itself).

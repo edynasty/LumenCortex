@@ -86,7 +86,7 @@ type corpusCount struct {
 	InheritedCalls int `json:"inheritedCallsInSplit"`
 	// CopiedAcross counts the inherited calls in split whose first session is in another trial (§9 T1);
 	// Lineages and LineageSessions count the lineages of more than one session in the corpus;
-	// IDCollisions counts calls whose id an earlier session holds with other content (§9 T3).
+	// IDCollisions counts calls that share an earlier session's id without being copies (§9 T3).
 	CopiedAcross    int `json:"inheritedFromOtherTrials"`
 	Lineages        int `json:"lineages"`
 	LineageSessions int `json:"lineageSessions"`
