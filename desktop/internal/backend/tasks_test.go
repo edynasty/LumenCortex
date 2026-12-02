@@ -185,7 +185,9 @@ func TestDelegationGrantProposalStartAndDelivery(t *testing.T) {
 		t.Fatalf("obligations after the child finished: %v %v", info.Obligations, err)
 	}
 
-	// The parent's next turn receives the result once, as a task_result row.
+	// The parent's next turn receives the result once. Core 1ef291d (HB-RC3-04) delivers a first
+	// notification as a runtime_notice row led by protocol.TaskResultHeader and a redelivery as a
+	// task_result row; both carry the same TaskResult JSON after the header line.
 	if _, err := r.ContinueAgent(ctx, session.ID, "how did it go?", AgentConfig{Policy: "read-only", MaxSteps: 4, Delegation: "propose"}); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +206,9 @@ func TestDelegationGrantProposalStartAndDelivery(t *testing.T) {
 		if err := json.Unmarshal(m.JSON, &row); err != nil {
 			t.Fatal(err)
 		}
-		if row.Origin != protocol.OriginTaskResult {
+		taskRow := row.Origin == protocol.OriginTaskResult ||
+			(row.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(row.Content, protocol.TaskResultHeader+"\n"))
+		if !taskRow {
 			continue
 		}
 		_, raw, _ := strings.Cut(row.Content, "\n")

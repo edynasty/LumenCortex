@@ -82,10 +82,18 @@ function payloadOf(message: Message): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-// A task_result row is Core's header line, a newline, then the TaskResult JSON.
+// Core's TaskResultHeader: the first line of every task result row.
+const TASK_RESULT_HEADER = "[runtime] An execution task of this thread reached a terminal state. This reports its recorded state; it is not a user message.";
+
+// A task result row is Core's header line, a newline, then the TaskResult JSON. Core 1ef291d writes a
+// first notification as origin runtime_notice and a redelivery as task_result (runtime/tasks.go); a
+// runtime notice is a task result only when it starts with the header, as Core's own projection decides.
 export function taskResultOf(message: Message): TaskResult | null {
   const payload = payloadOf(message);
-  if (!payload || payload.origin !== "task_result" || typeof payload.content !== "string") return null;
+  if (!payload || typeof payload.content !== "string") return null;
+  const isTaskResult = payload.origin === "task_result"
+    || (payload.origin === "runtime_notice" && payload.content.startsWith(TASK_RESULT_HEADER + "\n"));
+  if (!isTaskResult) return null;
   const newline = payload.content.indexOf("\n");
   if (newline < 0) return null;
   try {

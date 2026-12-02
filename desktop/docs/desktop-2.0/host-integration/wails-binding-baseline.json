@@ -232,6 +232,8 @@
         "core/internal/debugger.Snapshot",
         "core/internal/session.RunPause",
         "core/internal/session.TaskLease",
+        "core/protocol.InputUsage",
+        "core/protocol.TokenBucket",
         "core/runtime.ExecutionKernel",
         "core/runtime.HubAgent",
         "core/runtime.HubCommand",
@@ -483,6 +485,9 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
+        "core/config.Budget",
+        "core/config.Effort",
+        "core/internal/taskstate.ChildEffortInputs",
         "core/internal/taskstate.Cite",
         "core/internal/taskstate.ConstraintDecision",
         "core/internal/taskstate.ConstraintDeviationAcceptance",
@@ -538,6 +543,9 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
+        "core/config.Budget",
+        "core/config.Effort",
+        "core/internal/taskstate.ChildEffortInputs",
         "core/internal/taskstate.Cite",
         "core/internal/taskstate.ConstraintDecision",
         "core/internal/taskstate.ConstraintDeviationAcceptance",
@@ -929,6 +937,8 @@
       "domain": "agent",
       "target": "host",
       "coreTypes": [
+        "core/internal/agent.ProjectionMode",
+        "core/internal/agent.PromptProjection",
         "core/runtime.EffectivePromptResult",
         "core/runtime.PromptLayer",
         "core/runtime.PromptTool"
@@ -990,6 +1000,8 @@
         "core/internal/debugger.Snapshot",
         "core/internal/session.RunPause",
         "core/internal/session.TaskLease",
+        "core/protocol.InputUsage",
+        "core/protocol.TokenBucket",
         "core/runtime.ExecutionKernel",
         "core/runtime.HubAgent",
         "core/runtime.HubSpend",
@@ -1259,6 +1271,7 @@
         "core/internal/evaluator.Input",
         "core/internal/evaluator.Result",
         "core/internal/evaluator.Spec",
+        "core/runtime.AcceptanceTarget",
         "core/runtime.CheckInfo",
         "core/runtime.ChecksInfo"
       ]
@@ -1357,6 +1370,9 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
+        "core/config.Budget",
+        "core/config.Effort",
+        "core/internal/taskstate.ChildEffortInputs",
         "core/internal/taskstate.Cite",
         "core/internal/taskstate.ConstraintDecision",
         "core/internal/taskstate.ConstraintDeviationAcceptance",
@@ -2082,6 +2098,9 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
+        "core/config.Budget",
+        "core/config.Effort",
+        "core/internal/taskstate.ChildEffortInputs",
         "core/internal/taskstate.Cite",
         "core/internal/taskstate.ConstraintDecision",
         "core/internal/taskstate.ConstraintDeviationAcceptance",
@@ -2168,6 +2187,9 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
+        "core/config.Budget",
+        "core/config.Effort",
+        "core/internal/taskstate.ChildEffortInputs",
         "core/internal/taskstate.Cite",
         "core/internal/taskstate.ConstraintDecision",
         "core/internal/taskstate.ConstraintDeviationAcceptance",
@@ -2813,6 +2835,9 @@
       "domain": "task",
       "target": "host",
       "coreTypes": [
+        "core/config.Budget",
+        "core/config.Effort",
+        "core/internal/taskstate.ChildEffortInputs",
         "core/internal/taskstate.Cite",
         "core/internal/taskstate.ConstraintDecision",
         "core/internal/taskstate.ConstraintDeviationAcceptance",
@@ -3269,6 +3294,16 @@
     }
   ],
   "types": {
+    "core/config.Budget": {
+      "kind": "struct",
+      "fields": [
+        "maxToolCalls int ,omitempty",
+        "maxModelRequests int ,omitempty",
+        "tokenBudget int64 ,omitempty",
+        "costWarningUsd float64 ,omitempty",
+        "costLimitUsd float64 ,omitempty"
+      ]
+    },
     "core/config.Concurrency": {
       "kind": "struct",
       "fields": [
@@ -3481,6 +3516,20 @@
         "boundary core/internal/agent.DebugBoundary",
         "breakpoints []core/internal/agent.DebugBreakpoint",
         "reason string ,omitempty"
+      ]
+    },
+    "core/internal/agent.ProjectionMode": {
+      "kind": "string"
+    },
+    "core/internal/agent.PromptProjection": {
+      "kind": "struct",
+      "fields": [
+        "requestId string",
+        "mode core/internal/agent.ProjectionMode",
+        "receiptNotes bool",
+        "floorRelaxed bool",
+        "prefixDigests []string",
+        "toolsDigest string"
       ]
     },
     "core/internal/debugger.Breakpoint": {
@@ -3951,6 +4000,15 @@
         "error string ,omitempty"
       ]
     },
+    "core/internal/taskstate.ChildEffortInputs": {
+      "kind": "struct",
+      "fields": [
+        "requestId string ,omitempty",
+        "lock core/config.Effort ,omitempty",
+        "max core/config.Effort ,omitempty",
+        "suggestion core/config.Effort ,omitempty"
+      ]
+    },
     "core/internal/taskstate.Cite": {
       "kind": "struct",
       "fields": [
@@ -4159,7 +4217,11 @@
         "maxSteps int ,omitempty",
         "maxToolCallsPerStep int ,omitempty",
         "maxTokens int ,omitempty",
-        "toolDenylist []string ,omitempty"
+        "toolDenylist []string ,omitempty",
+        "deadlineKnown bool ,omitempty",
+        "deadline *time.Time ,omitempty",
+        "budget *core/config.Budget ,omitempty",
+        "childEffort *core/internal/taskstate.ChildEffortInputs ,omitempty"
       ]
     },
     "core/internal/taskstate.TaskMark": {
@@ -4167,7 +4229,17 @@
       "fields": [
         "seq int64",
         "status string",
-        "delivery string ,omitempty"
+        "delivery string ,omitempty",
+        "notificationId string ,omitempty",
+        "source string ,omitempty",
+        "sourceId string ,omitempty",
+        "generation int64 ,omitempty",
+        "sourceRunId string ,omitempty",
+        "attempts int ,omitempty",
+        "lastRunId string ,omitempty",
+        "noticeSeq int64 ,omitempty",
+        "ackRequestId string ,omitempty",
+        "disposition string ,omitempty"
       ]
     },
     "core/internal/taskstate.UnitCheck": {
@@ -4331,15 +4403,7 @@
     },
     "core/internal/workflow.Gate": {
       "kind": "struct",
-      "fields": [
-        "id string",
-        "type string",
-        "title string",
-        "description string",
-        "fact string",
-        "equals any",
-        "condition any"
-      ]
+      "customJSON": true
     },
     "core/internal/workflow.Outcome": {
       "kind": "struct",
@@ -4441,10 +4505,43 @@
         "capabilities []string"
       ]
     },
+    "core/protocol.InputUsage": {
+      "kind": "struct",
+      "fields": [
+        "ordinary core/protocol.TokenBucket",
+        "cacheRead core/protocol.TokenBucket",
+        "cacheWrite core/protocol.TokenBucket",
+        "writeNotApplicable int64 ,omitempty",
+        "completeInputs int64",
+        "completeOutputs int64",
+        "reportedTotals int64 ,omitempty",
+        "invalidTotals int64 ,omitempty",
+        "readCoveredInput int64",
+        "readCoveredTokens int64"
+      ]
+    },
+    "core/protocol.TokenBucket": {
+      "kind": "struct",
+      "fields": [
+        "tokens int64",
+        "known int64",
+        "derived int64 ,omitempty",
+        "invalid int64 ,omitempty"
+      ]
+    },
+    "core/runtime.AcceptanceTarget": {
+      "kind": "struct",
+      "fields": [
+        "specDigest string",
+        "approvalEpoch int64",
+        "fingerprint string"
+      ]
+    },
     "core/runtime.ActiveRun": {
       "kind": "struct",
       "fields": [
         "sessionId string",
+        "runId string ,omitempty",
         "startedAt time.Time",
         "cancelRequested bool ,omitempty"
       ]
@@ -4482,9 +4579,13 @@
       "kind": "struct",
       "fields": [
         "spec core/internal/evaluator.Spec",
+        "specDigest string",
+        "approved bool",
         "satisfied bool",
         "deciding *core/internal/evaluator.Result ,omitempty",
-        "newest *core/internal/evaluator.Result ,omitempty"
+        "newest *core/internal/evaluator.Result ,omitempty",
+        "acceptance *core/runtime.AcceptanceTarget ,omitempty",
+        "refused string ,omitempty"
       ]
     },
     "core/runtime.ChecksInfo": {
@@ -4494,6 +4595,8 @@
         "env core/internal/evaluator.Env",
         "setDigest string",
         "approved bool",
+        "epoch int64 ,omitempty",
+        "approvalRevision int64 ,omitempty",
         "checks []core/runtime.CheckInfo",
         "warnings []core/config.Warning ,omitempty"
       ]
@@ -4602,6 +4705,7 @@
         "delegation string",
         "layers []core/runtime.PromptLayer",
         "tools []core/runtime.PromptTool",
+        "lastProjection *core/internal/agent.PromptProjection ,omitempty",
         "warnings []string ,omitempty"
       ]
     },
@@ -4733,6 +4837,7 @@
         "promptTokens int64",
         "completionTokens int64",
         "totalTokens int64",
+        "inputUsage *core/protocol.InputUsage ,omitempty",
         "costKnown bool"
       ]
     },
@@ -5031,7 +5136,8 @@
         "branch string ,omitempty",
         "base string ,omitempty",
         "head string ,omitempty",
-        "owner string ,omitempty"
+        "owner string ,omitempty",
+        "provisioning bool ,omitempty"
       ]
     },
     "core/runtime.SessionUIPatch": {
@@ -5097,6 +5203,7 @@
         "version int64",
         "pendingEdits int",
         "state core/internal/taskstate.State",
+        "notifications []core/internal/taskstate.TaskMark ,omitempty",
         "obligations []string",
         "readyForReview bool",
         "evidenceError string ,omitempty"

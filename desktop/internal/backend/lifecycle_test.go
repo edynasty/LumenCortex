@@ -117,14 +117,25 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 	for i, m := range got {
 		roles[i] = m.Role
 	}
-	if want := "user,assistant,tool,user,assistant"; strings.Join(roles, ",") != want {
+	// Core 1ef291d (HB-RC3-03): the continued run records one runtime notice (role user, origin
+	// runtime_notice) after the user's follow-up: Core's recovery evidence that the cancelled command's
+	// outcome is unknown. It is never the user's words; the page shows it as a runtime record, and the
+	// follow-up stays the only user turn after the tool row.
+	if want := "user,assistant,tool,user,user,assistant"; strings.Join(roles, ",") != want {
+		for i, m := range got {
+			t.Logf("row %d role=%s origin=%q content=%.80q", i, m.Role, m.Origin, m.Content)
+		}
 		t.Fatalf("roles = %v, want %s", roles, want)
 	}
 	if got[2].ToolCallID != "sleep-1" || got[2].Origin != "tool_interrupted" {
 		t.Fatalf("tool row = %+v, want runtime result for sleep-1 with origin tool_interrupted", got[2])
 	}
-	if got[3].Content != "now check the result" || got[3].Origin != "" {
-		t.Fatalf("follow-up row = %+v", got[3])
+	followUp, notice := got[3], got[4]
+	if followUp.Content != "now check the result" || followUp.Origin != "" {
+		t.Fatalf("follow-up row = %+v", followUp)
+	}
+	if notice.Origin != "runtime_notice" || !strings.HasPrefix(notice.Content, "[runtime] ") {
+		t.Fatalf("row 4 = %+v, want Core's runtime notice", notice)
 	}
 
 	mu.Lock()

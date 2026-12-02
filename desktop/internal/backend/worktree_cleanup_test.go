@@ -260,9 +260,12 @@ func TestWorktreeCleanupOutcomes(t *testing.T) {
 	})
 }
 
-// A worktree session spawns a read-only borrower. Parent completion cancels that
-// owned invocation; explicitly resuming the child through the host gives it its
-// own lifetime. Its lease then blocks owner removal until the child ends.
+// A worktree session spawns a read-only borrower. Parent completion cancels that owned invocation.
+// Core 1ef291d (HB-RC3-05) refuses to start the child again through the host: a child runs only
+// under its original launch authority and limits, so Desktop's Start fails closed and changes
+// nothing. The ended borrower still names the owner's worktree, refuses its own removal and is
+// deleted with its owner. (The running-borrower lease against the owner is Core's regression,
+// runtime/child_worktree_test.go; Desktop can no longer start a borrower on its own.)
 func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	parentWaiting := make(chan struct{})
 	releaseParent := make(chan struct{})
@@ -326,31 +329,29 @@ func TestBorrowerAndDependentsThroughDesktop(t *testing.T) {
 	if r.isActive(t, child) {
 		t.Fatal("owned child survived parent completion")
 	}
-	if _, err := r.StartAgent(ctx, child, AgentConfig{MaxSteps: 4}); err != nil {
+	before, err := r.RecentMessages(ctx, child, 50)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := r.StartAgent(ctx, child, AgentConfig{MaxSteps: 4}); !errors.Is(err, lcx.ErrChildLaunchContract) {
+		t.Fatalf("direct start of an owned child: err=%v, want ErrChildLaunchContract", err)
+	}
+	if r.isActive(t, child) {
+		t.Fatal("a refused child start left a run")
+	}
+	if after, err := r.RecentMessages(ctx, child, 50); err != nil || len(after) != len(before) {
+		t.Fatalf("a refused child start wrote to the transcript: %d -> %d rows, err=%v", len(before), len(after), err)
 	}
 	childRuntime, err := r.InspectSessionWorktree(ctx, child)
 	if err != nil || childRuntime.Role != lcx.WorktreeBorrower || childRuntime.Owner != parent.ID || childRuntime.Path != identity.Path {
 		t.Fatalf("child inspection=%+v err=%v", childRuntime, err)
 	}
 
-	outcome, err = r.RemoveSessionWorktree(ctx, parent.ID, WorktreeCleanup{})
-	refused(t, outcome, err, WorktreeRefusalBusy)
-	if _, err := r.ApplySessionWorktree(ctx, parent.ID); !errors.Is(err, lcx.ErrWorktreeBusy) {
-		t.Fatalf("apply while the borrower runs: err=%v, want ErrWorktreeBusy", err)
-	}
-	deleted, err := r.DeleteSession(ctx, parent.ID, WorktreeCleanup{})
-	if err != nil || deleted.Refusal == nil || deleted.Refusal.Code != WorktreeRefusalDependents ||
-		len(deleted.Refusal.Dependents) != 1 || deleted.Refusal.Dependents[0].SessionID != child || deleted.Refusal.Dependents[0].Reason != "running" {
-		t.Fatalf("delete while the child runs: outcome=%+v err=%v", deleted, err)
-	}
-
 	close(releaseChild)
-	waitUntil(t, "the child's run to end", func() bool { return !r.isActive(t, child) })
 	outcome, err = r.RemoveSessionWorktree(ctx, child, inspected(t, r, child))
 	refused(t, outcome, err, WorktreeRefusalBorrowed)
 
-	deleted, err = r.DeleteSession(ctx, parent.ID, WorktreeCleanup{})
+	deleted, err := r.DeleteSession(ctx, parent.ID, WorktreeCleanup{})
 	if err != nil || deleted.Result == nil || !slices.Equal(deleted.Result.DeletedChildren, []string{child}) || !deleted.Result.Worktree.DirectoryRemoved {
 		t.Fatalf("delete after the child ended: outcome=%+v err=%v", deleted, err)
 	}

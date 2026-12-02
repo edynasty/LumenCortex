@@ -30,8 +30,12 @@
           "description": "Effort requested unless overridden for a run. Absent → provider default. Auto resolves one concrete level before the first request. Tool failure counts never change it. Each model fits the level to reasoning.efforts and encodes it with reasoning.format.",
           "$ref": "#/$defs/effortRequest"
         },
+        "subagentMax": {
+          "description": "Maximum reasoning effort for native children. A workspace may lower the global limit. Omission adds no limit and never raises the selected effort.",
+          "$ref": "#/$defs/effort"
+        },
         "auto": {
-          "description": "Auto effort resolver, used when effort.default or a run's effort is \"auto\". A judge model classifies each user turn (new input plus the previous request and last reply, truncated) into none|low|medium|high|max; a judge failure, timeout, unusable answer or absent model falls back to a deterministic heuristic. The result is capped at max, then fitted to each candidate's reasoning.efforts; a candidate whose list offers nothing at or below max sends no reasoning parameter (rule effort.auto_unavailable).",
+          "description": "Auto effort resolver, used when effort.default or a run's effort is \"auto\". A judge model classifies each user turn (new input plus the previous request and last reply, truncated) into none|low|medium|high|max; a judge failure, timeout, unusable answer or absent model falls back to a deterministic heuristic. The result is capped at max, then lowered to the highest level at or below it that the candidate's reasoning.efforts and adapter both carry; a candidate with no such level sends no reasoning parameter (rule effort.auto_unavailable). An explicit effort the candidate does not carry is refused, not fitted upward.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -40,7 +44,7 @@
               "$ref": "#/$defs/modelRef"
             },
             "max": {
-              "description": "Ceiling for the classified level. Absent → high.",
+              "description": "Ceiling for the classified level. Absent → xhigh (the highest level the default ceiling allows).",
               "$ref": "#/$defs/effort"
             },
             "timeoutSeconds": {
@@ -157,7 +161,7 @@
           }
         },
         "retry": {
-          "description": "Finite availability recovery within one response step after the initial failover sweep. Every recovery request is admitted separately; all candidates share maxRetries. Backoff uses 75-100% jitter and honours each candidate's Retry-After. Deadline, cancellation and an optional outage window also stop recovery. No whole-run token or cost budget is set here.",
+          "description": "Availability recovery is shared across steps, candidates and same-contract Resume. Initial candidate sweeps and bounded protocol adaptation are separate. Every send is admitted and metered. Retry-After, deadline, cancellation and an optional outage window still apply; a wait longer than five minutes interrupts without an early retry.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -166,7 +170,7 @@
               "type": "boolean"
             },
             "maxRetries": {
-              "description": "Additional availability recovery requests per response step across all candidates, after the initial failover sweep. Absent or zero uses 6; zero never means unlimited. disabled prevents recovery requests.",
+              "description": "Additional availability recovery dispatches shared by an execution contract after its initial sweeps. Absent or zero uses six; positive values tighten that ceiling. No-input Resume cannot replenish it. disabled prevents availability recovery, not bounded protocol negotiation.",
               "type": "integer",
               "minimum": 0
             },
@@ -327,7 +331,7 @@
           "maxLength": 16384
         },
         "effort": {
-          "description": "Default effort of every candidate without its own. Absent → effort.default. A thread's per-run override still wins; children never inherit it.",
+          "description": "Default effort of every candidate without its own. A child uses its own profile before falling back to the parent's dispatched effort. The parent and host ceilings still apply.",
           "$ref": "#/$defs/effortRequest"
         },
         "models": {
@@ -494,6 +498,11 @@
             }
           }
         },
+        "promptCache": {
+          "description": "Explicit Anthropic prompt-cache capability opt-in for this declared model or endpoint. Absent or off sends no cache markers. 5m uses Anthropic's default ephemeral TTL; 1h requests the premium one-hour TTL. No endpoint hostname is inferred.",
+          "type": "string",
+          "enum": ["off", "5m", "1h"]
+        },
         "toolCalling": {
           "description": "Whether the model accepts tool specs. Agent runs always send tools, so models with false are never chosen as session, subagent or failover model. Default true.",
           "type": "boolean"
@@ -513,13 +522,15 @@
           }
         },
         "cost": {
-          "description": "List price in US dollars per million tokens, used by run budgets (ADR-0019 §6). Cache discounts are not modelled. Absent → the model's cost is unknown: runs report it as such and a run with costLimitUsd does not send to it.",
+          "description": "Effective list rates in US dollars per million tokens for this configured model and cache TTL, used by run budgets (ADR-0019 §6). Each configured cacheRead or cacheWrite value is the single effective rate for that model/TTL. If this object is absent, all model cost is unknown; if an optional cache rate is absent, that reported cache category is unpriced and estimated.",
           "type": "object",
           "additionalProperties": false,
           "required": ["input", "output"],
           "properties": {
-            "input": { "description": "USD per million input (prompt) tokens.", "type": "number", "minimum": 0 },
-            "output": { "description": "USD per million output (completion) tokens.", "type": "number", "minimum": 0 }
+            "input": { "description": "USD per million ordinary input (prompt) tokens.", "type": "number", "minimum": 0 },
+            "output": { "description": "USD per million output (completion) tokens.", "type": "number", "minimum": 0 },
+            "cacheRead": { "description": "Optional effective USD per million cached input tokens read for this model and configured cache TTL.", "type": "number", "minimum": 0 },
+            "cacheWrite": { "description": "Optional effective USD per million input tokens written to cache for this model and configured cache TTL.", "type": "number", "minimum": 0 }
           }
         }
       }

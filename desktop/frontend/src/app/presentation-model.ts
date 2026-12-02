@@ -177,6 +177,7 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     originImported: labels.originImported,
     originImportedNotice: labels.originImportedNotice,
     originImportedMarker: labels.originImportedMarker,
+    originRuntimeRecord: labels.originRuntimeRecord,
     signalChecks: labels.signalChecks,
     signalChecksHint: labels.signalChecksHint,
     signalUsage: labels.signalUsage,

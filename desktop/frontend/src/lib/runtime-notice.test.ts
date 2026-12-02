@@ -10,6 +10,7 @@ const labels: RuntimeNoticeCopy = {
   originImported: "History imported from another runtime",
   originImportedNotice: "OMP notice",
   originImportedMarker: "OMP session event",
+  originRuntimeRecord: "Runtime record",
 };
 
 describe("runtimeNotice", () => {
@@ -41,6 +42,11 @@ describe("runtimeNotice", () => {
       title: labels.originImportedNotice,
       body: content,
     });
+  });
+
+  it("shows Core's runtime notice as a runtime record, not as the user's words", () => {
+    const content = "[runtime] Recorded terminal transition; not a user instruction.\n{}";
+    expect(runtimeNotice(labels, "runtime_notice", content)).toEqual({ title: labels.originRuntimeRecord, body: content });
   });
 
   it("falls back to the raw origin for a value this build does not know", () => {

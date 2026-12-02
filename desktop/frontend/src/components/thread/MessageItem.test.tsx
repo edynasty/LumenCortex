@@ -22,6 +22,7 @@ const labels = {
   originImported: t.originImported,
   originImportedNotice: t.originImportedNotice,
   originImportedMarker: t.originImportedMarker,
+  originRuntimeRecord: t.originRuntimeRecord,
   workTitle: t.workTitle,
   workCalls: t.workCalls,
   showOutput: t.showOutput,

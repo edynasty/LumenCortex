@@ -6,7 +6,8 @@ export type RuntimeNoticeCopy = Record<
   | "originTurn"
   | "originImported"
   | "originImportedNotice"
-  | "originImportedMarker",
+  | "originImportedMarker"
+  | "originRuntimeRecord",
   string
 >;
 
@@ -33,6 +34,10 @@ export function runtimeNotice(labels: RuntimeNoticeCopy, origin: string, content
       return { title: labels.originImportedNotice, body: content };
     case "imported_marker":
       return { title: labels.originImportedMarker, body: content };
+    // Core's durable runtime evidence (protocol.OriginRuntimeNotice): a recorded transition or resume
+    // context, written as a user-role row but never the user's words. Its content is Core's own text.
+    case "runtime_notice":
+      return { title: labels.originRuntimeRecord, body: content };
     default:
       return { title: origin, body: content };
   }

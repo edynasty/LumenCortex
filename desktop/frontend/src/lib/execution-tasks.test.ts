@@ -95,6 +95,13 @@ describe("task results", () => {
     expect(taskResultOf({ sessionId: "p", seq: 1, role: "user", json: { origin: "task_result", content: header + "\n{" } })).toBeNull();
   });
 
+  it("reads Core's first notification, a runtime notice led by the header, as the same result", () => {
+    const content = header + "\n" + JSON.stringify({ sessionId: "c1", objective: "o", status: "completed", checks: [], notificationId: "n1", pull: "task_inspect" });
+    expect(taskResultOf({ sessionId: "p", seq: 4, role: "user", json: { origin: "runtime_notice", content } })?.status).toBe("completed");
+    // Any other runtime notice is not a task result, even when it carries JSON.
+    expect(taskResultOf({ sessionId: "p", seq: 5, role: "user", json: { origin: "runtime_notice", content: "[runtime] Recorded terminal transition; not a user instruction.\n{\"sessionId\":\"c1\"}" } })).toBeNull();
+  });
+
   it("keeps the newest delivered transition of each child", () => {
     const results = latestTaskResults([resultRow(3, { status: "interrupted" }), resultRow(9, { status: "completed" })]);
     expect(results.get("c1")?.status).toBe("completed");
