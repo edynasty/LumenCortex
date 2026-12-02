@@ -1,21 +1,54 @@
 name: ci
 
+# Legacy Node.js reference verification (consolidated with former harness-ci.yml).
+# Go is the sole production runtime (see README.md); this workflow runs only when
+# legacy JS files are modified on main/PRs to main, or when explicitly dispatched.
 on:
   push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ci.yml'
   pull_request:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-js-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [22, 24]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22
           cache: npm
       - run: npm ci
+      - name: Syntax-check legacy JS harness modules
+        run: |
+          node --check src/search-index.js
+          node --check src/lsp.js
+          node --check src/mcp.js
+          node --check src/subagent.js
+          node --check src/parallel.js
+          node --check src/tui.js
+          node --check src/cli.js
       - run: npm test
-      - run: npm run benchmark

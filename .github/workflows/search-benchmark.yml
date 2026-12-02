@@ -1,17 +1,15 @@
 name: search-benchmark
 
+# Legacy JS 100k-node index and mutation benchmark (manual-only; no automatic push trigger).
 on:
-  push:
-    branches: [main]
-    paths:
-      - "src/search-index.js"
-      - "src/graph.js"
-      - "src/repository.js"
-      - "src/database.js"
-      - "scripts/benchmark-search.js"
-      - "scripts/benchmark-mutation.js"
-      - ".github/workflows/search-benchmark.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-benchmark-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   benchmark:
@@ -19,6 +17,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
