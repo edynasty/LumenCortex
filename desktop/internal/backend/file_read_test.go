@@ -49,22 +49,22 @@ func TestReadWorkspaceFileReturnsTheFileOrCoresReason(t *testing.T) {
 		"gone.go":                    FileNotFound,
 		"src":                        FileNotRegular,
 		"big.txt":                    FileTooLarge,
-		".lumencortex/runs/data.txt": FileProtected,
+		".lumencortex/runs/data.txt": FileRefused,
 	} {
 		read, err := r.ReadWorkspaceFile(ctx, path)
 		if err != nil || read.Problem != want || read.File != nil {
 			t.Errorf("%s: %+v err=%v, want problem %q", path, read, err, want)
 		}
 	}
-	// Core names the size of a file too large to read only in its error text; the page gets the size
-	// Core lists for the file instead.
-	if read, _ := r.ReadWorkspaceFile(ctx, "big.txt"); read.Size != 4<<20+1 {
-		t.Errorf("too large: size %d, want %d", read.Size, 4<<20+1)
+	// The Host's PAYLOAD_TOO_LARGE carries no size and the adapter does not list the checkout after the
+	// Host answered (DT04-CR-07): the page says "too large" without a size.
+	if read, _ := r.ReadWorkspaceFile(ctx, "big.txt"); read.Size != 0 {
+		t.Errorf("too large through the Host: size %d, want 0 (unknown)", read.Size)
 	}
-	// Leaving the checkout is refused by Core like a protected path: the Host answers both with
-	// PERMISSION_DENIED and does not say which (DT-04b), so the page explains both with one sentence.
-	if read, err := r.ReadWorkspaceFile(ctx, "../outside.txt"); err != nil || read.Problem != FileProtected {
-		t.Fatalf("a path out of the checkout: %+v err=%v, want problem %q", read, err, FileProtected)
+	// Leaving the checkout is refused like a protected path: the Host answers both with
+	// PERMISSION_DENIED and the page explains both with one generic sentence (DT04-CR-06).
+	if read, err := r.ReadWorkspaceFile(ctx, "../outside.txt"); err != nil || read.Problem != FileRefused {
+		t.Fatalf("a path out of the checkout: %+v err=%v, want problem %q", read, err, FileRefused)
 	}
 }
 
@@ -91,6 +91,14 @@ func TestSessionReadWorkspaceFileReadsTheSessionsCheckout(t *testing.T) {
 	worktree, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "README.md")
 	if err != nil || worktree.File == nil || worktree.File.Content != "worktree copy\n" {
 		t.Fatalf("worktree read: %+v err=%v", worktree, err)
+	}
+	// The session read is still Core's direct call: Core names a too-large file's size only in its
+	// error text, so the page gets the size Core lists for the file instead.
+	if err := os.WriteFile(filepath.Join(identity.Path, "big.txt"), bytes.Repeat([]byte("a"), 4<<20+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if big, err := r.SessionReadWorkspaceFile(ctx, isolated.ID, "big.txt"); err != nil || big.Problem != FileTooLarge || big.Size != 4<<20+1 {
+		t.Fatalf("too large in the worktree: %+v err=%v, want problem %q with size %d", big, err, FileTooLarge, 4<<20+1)
 	}
 	project, err := r.ReadWorkspaceFile(ctx, "README.md")
 	if err != nil || project.File == nil || project.File.Content == "worktree copy\n" || project.File.Revision == worktree.File.Revision {

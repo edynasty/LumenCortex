@@ -149,6 +149,8 @@ function fileNote(state: FileState, labels: AppCopy): Note | null {
           return { icon: "file", title: labels.ideFileNotRegular, body: labels.ideFileNotRegularBody };
         case "protected":
           return { icon: "lock", title: labels.ideFileProtected, body: labels.ideFileProtectedBody };
+        case "refused":
+          return { icon: "lock", title: labels.ideFileRefused, body: labels.ideFileRefusedBody };
         case "worktree_missing":
           return { icon: "failed", title: labels.ideFileWorktreeMissing, body: labels.ideFileWorktreeMissingBody };
       }

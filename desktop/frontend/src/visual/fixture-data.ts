@@ -927,9 +927,10 @@ function visualRevision(text: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0").repeat(8);
 }
 
-/** Core's ReadWorkspaceFile over the fixture tree: text, a binary, a protected path, a missing one. */
-export function visualReadFile(path: string): FileRead {
-  if (path === ".lumencortex" || path.startsWith(".lumencortex/")) return { problem: "protected" };
+/** Core's ReadWorkspaceFile over the fixture tree: text, a binary, a refused path, a missing one. The project read
+ * goes through the Host, which refuses a protected path generically; the session read keeps Core's sentinel. */
+export function visualReadFile(path: string, refusal: "refused" | "protected" = "refused"): FileRead {
+  if (path === ".lumencortex" || path.startsWith(".lumencortex/")) return { problem: refusal };
   const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   const entry = visualDirs[parent]?.entries.find((candidate) => candidate.path === path);
   if (!entry) return { problem: "not_found" };
@@ -1005,7 +1006,7 @@ export function visualAppStub() {
     ListDir: async (path: string) => visualDirListing(path),
     SessionListDir: async (_sessionId: string, path: string) => visualDirListing(path),
     ReadWorkspaceFile: async (path: string) => visualReadFile(path),
-    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => visualReadFile(path),
+    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => visualReadFile(path, "protected"),
     RevealInFinder: async () => undefined,
     SessionRevealInFinder: async () => undefined,
     // The harness has no pty: a started terminal stays blank and a closed one is simply gone.

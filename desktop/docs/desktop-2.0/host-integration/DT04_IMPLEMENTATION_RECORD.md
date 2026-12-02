@@ -43,7 +43,7 @@ DT-04a 首轮在 `1ef291d` 上运行完整 Go 测试的失败与修正过程保�
 | 绑定 | 处置 | 依据 |
 |---|---|---|
 | `CreateSession` | **MIGRATED_HOST**：`sessions.create` | 新会话无 metadata / usage / error / provider / model；`SessionView` 覆盖其全部字段。Core 存 `metadata` 为 `{}`，Host 路径省略，页面两者同读为"无 metadata"（`session-ui.ts`） |
-| `ReadWorkspaceFile` | **MIGRATED_HOST**：`files.read` | `FileView` 与 `WorkspaceFile` 字段一一对应（path / revision / size / binary / content / bom / eol）。码映射：`NOT_FOUND`→不存在；`INVALID_ARGUMENT`→非普通文件；`PAYLOAD_TOO_LARGE`→过大；`PERMISSION_DENIED`→仅当新鲜握手证明能力仍被授予时才算"受保护"，否则原样作为错误返回（撤权不是文件属性） |
+| `ReadWorkspaceFile` | **MIGRATED_HOST**：`files.read` | `FileView` 与 `WorkspaceFile` 字段一一对应（path / revision / size / binary / content / bom / eol）。码映射：`NOT_FOUND`→不存在；`INVALID_ARGUMENT`→非普通文件；`PAYLOAD_TOO_LARGE`→过大；`PERMISSION_DENIED`→通用拒绝 `refused`（受保护路径、越出检出与未授权能力不区分；见 §4.9） |
 | `ListSessions`、`GetSession` | **BLOCKED**（`DT04-CR-01`） | 迁移会丢失模型、运行时徽标、委托、错误原因、用量 |
 | `UpdateSessionUI` | **BLOCKED**（`DT04-CR-02`） | 请求无 `delegation`，响应缺字段 |
 | `GetSubagentTree` | **BLOCKED**（`DT04-CR-03`） | 节点无 mode / runtime / delivery / review / usage |
@@ -52,7 +52,7 @@ DT-04a 首轮在 `1ef291d` 上运行完整 Go 测试的失败与修正过程保�
 
 BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，不在 Desktop 侧补造字段（缺口登记于 `CORE_REQUIREMENTS_REGISTER.md` §3.1）。
 
-**行为差异（已接受、已记录）**：越出检出目录的路径（`../x`、指向外部的符号链接）原先是错误，现在与受保护路径同为"受保护的路径"：Host 对 `ErrProtectedPath` / `ErrPathEscape` 同码 `PERMISSION_DENIED` 且不区分（`DT04-CR-06`）。说明文案改为覆盖两类（`ideFileProtectedBody`）。**过渡调用**：过大文件的大小仍在 Host 答复 `PAYLOAD_TOO_LARGE` 之后读 `Engine.ListDir`（`DT04-CR-07`），登记为该绑定唯一的 `transitionCalls`，不替代读取本身。
+**行为差异（已接受、已记录）**：越出检出目录的路径（`../x`、指向外部的符号链接）原先是错误，现在与受保护路径同为"受保护的路径"：Host 对 `ErrProtectedPath` / `ErrPathEscape` 同码 `PERMISSION_DENIED` 且不区分（`DT04-CR-06`）。说明文案改为覆盖两类（`ideFileProtectedBody`）。**过渡调用**：过大文件的大小曾在 Host 答复 `PAYLOAD_TOO_LARGE` 之后读 `Engine.ListDir`（`DT04-CR-07`）；按 2026-12-02 Core 裁决已移除，见 §4.9。
 
 ### 3.3 directAllowlist（`direct-allowlist.json`）
 
@@ -154,6 +154,23 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 
 命令：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/10-dt04c-wf-go-test.log`）；`go test -race` 覆盖 Host / 工具策略 / Stop 测试与 Host Baseline / allowlist / 线上类型通过（`logs/11-dt04c-wf-race.log`）；前端 `vitest run` 177 文件 1357 项通过（`logs/12-dt04c-wf-vitest.log`）；`npm run build` 通过（`logs/13-dt04c-wf-frontend-build.log`）。分类：MIGRATED_HOST 7、BLOCKED 10、EMBEDDED_TRANSITION 8。
 
+### 4.9 Core 消费者裁决（2026-12-02）的 Desktop 侧执行
+
+依据 `bench/evidence/host-platform-consumer-gate-ruling-20261202/CONSUMER_GATE_RULING.md`：
+
+| 项 | 裁决 | Desktop 处置 |
+|---|---|---|
+| `DT04-CR-06` | 通用安全拒绝，不以后续握手回溯推断原因，不做路径 / 存在性 oracle | 删除 `hostAdapter.permittedNow`（第二次 `hostclient.Dial`）。`ReadWorkspaceFile` 的 `PERMISSION_DENIED` 一律为新原因 `refused`，文案"Core 拒绝读取"同时覆盖受保护路径、越出检出与当前不允许读取。**行为变化**：撤权后的读取原先是错误，现在与受保护路径同为 `refused`；页面仍不得到文件内容。`SessionReadWorkspaceFile` 仍是 Embedded 直连，保留 Core 哨兵 `protected` |
+| `DT04-CR-07` | 不在 Host 拒绝之后直接读取以补全命令；大小诊断为可选 P3 | 删除 Host 答复后的 `Engine.ListDir`；`too_large` 不再带大小（文案省略"大小 N"）。allowlist 中该绑定的 `coreCalls` 为空、`transitionCalls` 删除。会话读取（Embedded）仍以 `listedSize` 给大小，测试移至 `TestSessionReadWorkspaceFileReadsTheSessionsCheckout` |
+| `DT04-CR-08` | P2 契约卫生；`unknown` / `truncated` / `requested` 保持保守 | 不改：`CancelSubtree` 只把 `active_here` 计为已停止，其余状态（含未知取值）不当作已停止 |
+| `DT04-CR-01` / `02` / `09` | Core 侧最小契约补齐（独立验收后切换精确 SHA） | Desktop 保持 BLOCKED 直连，不预先猜测新字段；等待通过独立验收的 Core 候选 SHA 后完成 Session 与 Start/Continue |
+| `DT04-CR-03` / `04` / `05` / `07` | P2 / P3 / P4，不再作为 HB-S08 前置阻断 | 对应绑定继续保持 Embedded 直连（BLOCKED 标签沿用以说明原因），不阻塞 HB-S08 |
+| Debug | 保留启动前路由与显式不支持参数 | 不改：`config.debug` 的启动仍走预派发 Embedded 过渡，Host 路径失败不回落到 Engine |
+
+测试（实现者自验）：`TestHostRevokedGrantRefusesWithoutFallback`（改：撤权读取为 `refused`、无内容、无错误，不再二次握手）；`TestReadWorkspaceFileReturnsTheFileOrCoresReason`（改：受保护与越出为 `refused`，过大无大小）；`TestHostReadFileRevisionAndSymlinks`（改：外部链接为 `refused`）；`TestSessionReadWorkspaceFileReadsTheSessionsCheckout`（新增过大文件的列举大小断言）；打包探针 `m3-editor/10-problems`、`11-too-large` 同步改断言（本轮未重跑打包探针）。
+
+命令：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/14-cr0607-go-test.log`）；`go test -race`（Host / 文件读取 / Host Baseline / allowlist / 线上类型）通过（`logs/15-cr0607-race.log`）；`tsc --noEmit` 通过（`logs/16-cr0607-tsc.log`）；`vitest run` 177 文件 1357 项通过（`logs/17-cr0607-vitest.log`）；`npm run build` 通过（`logs/18-cr0607-frontend-build.log`）。
+
 ### 4.8 尚未完成
 
-仍为 `EMBEDDED_TRANSITION`：`DeleteSession`、消息与任务视图（`MessagePage`、`GetTaskState`）、事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01`-`10` 待 Core 处置。DT-04a/b/c 尚无独立审核。
+仍为 `EMBEDDED_TRANSITION`：`DeleteSession`、消息与任务视图（`MessagePage`、`GetTaskState`）、事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。DT-04a/b/c 尚无独立审核。

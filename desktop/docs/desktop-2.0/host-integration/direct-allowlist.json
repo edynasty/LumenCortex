@@ -1523,19 +1523,13 @@
       "binding": "ReadWorkspaceFile",
       "classification": "MIGRATED_HOST",
       "domain": "workspace",
-      "coreCalls": [
-        "(*runtime.Engine).ListDir"
-      ],
+      "coreCalls": [],
       "hostCalls": [
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).ReadFile",
-        "(*hostclient.Client).Workspace",
-        "hostclient.Dial"
+        "(*hostclient.Client).Workspace"
       ],
-      "transitionCalls": {
-        "(*runtime.Engine).ListDir": "size of a too-large file: PAYLOAD_TOO_LARGE carries no size and v1.1 has no listing method; read only after the Host answered, never instead of it (DT04-CR-07)"
-      },
-      "reason": "files.read through hostclient over host.Embedded; stable codes classify the editor's reasons",
+      "reason": "files.read through hostclient over host.Embedded; stable codes classify the editor's reasons; PERMISSION_DENIED is one generic refusal (DT04-CR-06) and PAYLOAD_TOO_LARGE carries no size, nothing is read after the Host answered (DT04-CR-07)",
       "embeddedOnly": true,
       "targetPhase": "HP-P1 (v1.0)",
       "retireSlice": "DT-04b (done)"

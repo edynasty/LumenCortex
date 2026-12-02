@@ -1,7 +1,8 @@
 // @screenshot too-large
 // @timeout 20000
 // The real ⌘P opened LC's Go to File (not anything of the editor's); the 5 MB file opened from it shows
-// Core's reason and the size Core lists for it (5,000,000 bytes) instead of text. Then a real ⌘P again.
+// Core's reason instead of text. The Host's PAYLOAD_TOO_LARGE carries no size and the adapter lists nothing
+// after the Host answered (DT04-CR-07), so the note gives no size. Then a real ⌘P again.
 await probe.wait(() => document.activeElement?.getAttribute("role") === "combobox", { timeout: 5000, label: "Go to File" });
 const title = document.activeElement.getAttribute("aria-label");
 probe.type(document.activeElement, "big.txt");
@@ -12,5 +13,5 @@ const note = probe.text(".ide-group .ide-blocked");
 return {
   palette: title, nativeResults: __NATIVE__, note,
   native: [{ action: "key", key: "p", modifiers: ["cmd"] }],
-  pass: note.includes("大小 4.8 MB；"),
+  pass: note.includes("超过 4 MiB") && !note.includes("大小"),
 };

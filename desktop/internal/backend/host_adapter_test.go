@@ -86,9 +86,11 @@ func TestHostRevokedGrantRefusesWithoutFallback(t *testing.T) {
 	if list, err := r.engine.ListSessions(ctx, 10, 0); err != nil || len(list) != 0 {
 		t.Fatalf("a refused create wrote a session: %+v err=%v", list, err)
 	}
+	// The read is refused with the same generic answer as a protected path (DT04-CR-06): the adapter
+	// does not ask the Host again to guess why, and the page never sees the file.
 	read, err := r.ReadWorkspaceFile(ctx, "a.txt")
-	if hostCode(err) != hostapi.CodePermissionDenied || read.File != nil || read.Problem != "" {
-		t.Fatalf("read with no grant: %+v err=%v; a withheld grant is an error, not a property of the file", read, err)
+	if err != nil || read.File != nil || read.Problem != FileRefused {
+		t.Fatalf("read with no grant: %+v err=%v; want problem %q and no content", read, err, FileRefused)
 	}
 
 	r.host.embedded.SetGrants(nil)
@@ -175,8 +177,8 @@ func TestHostReadFileRevisionAndSymlinks(t *testing.T) {
 		t.Fatalf("a link inside the checkout: %+v err=%v", inside, err)
 	}
 	escaped, err := r.ReadWorkspaceFile(ctx, "outside-link.txt")
-	if err != nil || escaped.File != nil || escaped.Problem != FileProtected {
-		t.Fatalf("a link out of the checkout: %+v err=%v, want problem %q and no content", escaped, err, FileProtected)
+	if err != nil || escaped.File != nil || escaped.Problem != FileRefused {
+		t.Fatalf("a link out of the checkout: %+v err=%v, want problem %q and no content", escaped, err, FileRefused)
 	}
 }
 

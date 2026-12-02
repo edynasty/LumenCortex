@@ -78,17 +78,6 @@ func (h *hostAdapter) supported(capability string) error {
 	return nil
 }
 
-// permittedNow asks the Host whether capability is granted at this moment. A PERMISSION_DENIED answer
-// means either a withheld grant or Core's own refusal of the target (a protected path, a fence); only
-// a fresh handshake tells them apart without reading error text.
-func (h *hostAdapter) permittedNow(ctx context.Context, capability string) bool {
-	fresh, err := hostclient.Dial(ctx, h.embedded, hostClientName, HostClientVersion)
-	if err != nil {
-		return false
-	}
-	return fresh.Capability(capability).Permitted
-}
-
 // host returns the open workspace's adapter. The caller holds r.mu (read).
 func (r *Runtime) hostLocked() (*hostAdapter, error) {
 	if r.host == nil {

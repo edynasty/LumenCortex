@@ -950,7 +950,9 @@ export type WorkspaceFile = {
 };
 
 /** Why Core would not read a file; anything else rejects the call. */
-export type FileReadProblem = "not_found" | "too_large" | "not_regular" | "protected" | "worktree_missing";
+/** `refused` is the Host's generic refusal of a project read (a protected path, a path out of the checkout or a withheld
+ * grant, not told apart); `protected` is Core's own sentinel on the session read, still a direct call. */
+export type FileReadProblem = "not_found" | "too_large" | "not_regular" | "protected" | "refused" | "worktree_missing";
 
 /** The file, or Core's reason for not reading it; a file too large to read carries its listed size. */
 export type FileRead = { file?: WorkspaceFile; problem?: FileReadProblem; size?: number };

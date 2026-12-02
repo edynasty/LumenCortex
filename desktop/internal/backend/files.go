@@ -52,6 +52,9 @@ const (
 	FileNotRegular      = "not_regular"
 	FileProtected       = "protected"
 	FileWorktreeMissing = "worktree_missing"
+	// FileRefused is the Host's PERMISSION_DENIED for a read: a protected path, a path out of the
+	// checkout and a withheld grant share the code, and the page says one sentence for all of them.
+	FileRefused = "refused"
 )
 
 // FileRead is the file the editor shows, or the reason Core gave for not reading it. Every other
@@ -59,18 +62,18 @@ const (
 type FileRead struct {
 	File    *WorkspaceFile `json:"file,omitempty"`
 	Problem string         `json:"problem,omitempty"`
-	// Size is the size Core lists for a file too large to read; 0 when the listing no longer has it.
+	// Size is the size Core lists for a file too large to read; 0 when it is not known (the Host's
+	// PAYLOAD_TOO_LARGE carries no size, or the listing no longer has the file).
 	Size int64 `json:"size,omitempty"`
 }
 
 // ReadWorkspaceFile reads one file of the project checkout through the Host (DT-04b, MIGRATED_HOST).
 // Core keeps the read inside the checkout and away from LumenCortex's state; the adapter only
-// classifies the Host's stable code. A refusal the Host gives for the call itself (a withheld grant,
-// a draining server) stays an error: the page must not read it as a property of the file.
+// classifies the Host's stable code. Nothing else is asked after the Host answered: no second
+// handshake to guess why a read was refused, no listing to learn a refused file's size.
 func (r *Runtime) ReadWorkspaceFile(ctx context.Context, path string) (FileRead, error) {
 	r.mu.RLock()
 	h, err := r.hostLocked()
-	engine := r.engine
 	r.mu.RUnlock()
 	if err != nil {
 		return FileRead{}, err
@@ -90,14 +93,9 @@ func (r *Runtime) ReadWorkspaceFile(ctx context.Context, path string) (FileRead,
 		// not a regular file (a directory, a device).
 		return FileRead{Problem: FileNotRegular}, nil
 	case hostapi.CodePayloadTooLarge:
-		// The Host does not say the size; the listing of the same checkout does. This listing is a
-		// registered Embedded transition read (direct-allowlist.json, "ReadWorkspaceFile/tooLargeSize")
-		// that runs only after the Host has answered: it never stands in for the read.
-		return FileRead{Problem: FileTooLarge, Size: listedSize(path, func(dir string) (DirListing, error) { return engine.ListDir(ctx, dir) })}, nil
+		return FileRead{Problem: FileTooLarge}, nil
 	case hostapi.CodePermissionDenied:
-		if h.permittedNow(ctx, hostapi.CapFilesRead) {
-			return FileRead{Problem: FileProtected}, nil
-		}
+		return FileRead{Problem: FileRefused}, nil
 	}
 	return FileRead{}, err
 }

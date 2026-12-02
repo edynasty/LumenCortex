@@ -44,7 +44,7 @@ export type IdeSwitchAsk = { from: string; to: string; confirm: () => void };
 export type NavigateLabels = Pick<
   AppCopy,
   | "scmCheckout" | "ideNavNoCheckout" | "ideNavUnreadable" | "ideNavChanged" | "ideNavFailed"
-  | "ideFileNotFound" | "ideFileTooLarge" | "ideFileNotRegular" | "ideFileProtected" | "ideFileWorktreeMissing"
+  | "ideFileNotFound" | "ideFileTooLarge" | "ideFileNotRegular" | "ideFileProtected" | "ideFileRefused" | "ideFileWorktreeMissing"
 >;
 
 export function problemText(problem: FileReadProblem, labels: NavigateLabels): string {
@@ -53,6 +53,7 @@ export function problemText(problem: FileReadProblem, labels: NavigateLabels): s
     case "too_large": return labels.ideFileTooLarge;
     case "not_regular": return labels.ideFileNotRegular;
     case "protected": return labels.ideFileProtected;
+    case "refused": return labels.ideFileRefused;
     case "worktree_missing": return labels.ideFileWorktreeMissing;
     default: return String(problem);
   }
