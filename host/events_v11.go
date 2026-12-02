@@ -10,7 +10,7 @@ import (
 )
 
 // handleEventsHistory is events.history: the same Core store and bus as events.query, with a cursor
-// bound to the workspace, session, filter, event schema and store instance (HP1-F07). A pointer of
+// bound to the workspace, session, filter, cursor schema and store instance (HP1-F07). A pointer of
 // another filter, schema, instance or a position ahead of committed history is CURSOR_EXPIRED, so a
 // broader or narrower query can never silently continue from something this filter left out.
 func handleEventsHistory(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {

@@ -3,9 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/edynasty/LumenCortex/internal/diag"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
@@ -32,10 +32,19 @@ func (e *Engine) ResumeRuntimeEvents(ctx context.Context, query RuntimeEventQuer
 // subscriber's bounded buffer had to drop events, the next delivery is preceded by one
 // hub.events.gap{from,to,lost} for the durable cursors that were lost.
 func (e *Engine) SubscribeRuntimeEvents(ctx context.Context, sessionID string, buffer int) (<-chan Event, func(), error) {
+	return e.SubscribeRuntimeEventsFiltered(ctx, sessionID, "", buffer)
+}
+
+// SubscribeRuntimeEventsFiltered is SubscribeRuntimeEvents restricted to one exact event type; "" is
+// every session event, so the legacy surface is unchanged. The selector is applied before a delivery
+// is queued: excluded events never fill the buffer, never displace a matching event and never produce
+// a gap, while a synthetic gap still reaches the subscriber as a control item. It is the live side of
+// events.history's exact-Type selector (HP1C-SOL-F03).
+func (e *Engine) SubscribeRuntimeEventsFiltered(ctx context.Context, sessionID, eventType string, buffer int) (<-chan Event, func(), error) {
 	if err := e.runtimeEventAccess(ctx, sessionID); err != nil {
 		return nil, nil, err
 	}
-	source, sub, unsubscribe := e.events.subscribeSessionLoss(buffer, sessionID)
+	source, sub, unsubscribe := e.events.subscribeSessionLossFiltered(buffer, sessionID, eventType)
 	ctx, cancel := context.WithCancel(ctx)
 	output := make(chan Event, min(max(buffer, 1), 4096))
 	go func() {

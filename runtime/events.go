@@ -27,7 +27,9 @@ type Event = pluginapi.Event
 //     one. When it makes room it discards that subscriber's oldest queued event;
 //     the new event is delivered. Two subscribers that both overflow on the same
 //     event add two. Events left unread in a buffer when a subscriber unsubscribes
-//     or the bus closes are not counted.
+//     or the bus closes are not counted. A subscriber with an exact event-type
+//     filter is charged only for deliveries of that type: an excluded event is not
+//     one of its deliveries, so it never adds to Dropped or turns into a gap.
 //
 // Published and Dropped are read independently, so a snapshot taken during
 // concurrent publishing may show a Dropped that includes deliveries of an event
@@ -41,6 +43,10 @@ type EventStats struct {
 type subscriber struct {
 	ch        chan Event
 	sessionID string
+	// filter is the exact event type this subscriber receives; "" receives every event. It is matched
+	// before a delivery enters the queue, so an excluded event never displaces a queued matching event,
+	// never adds to Dropped and never turns into a gap.
+	filter string
 	// lostFrom and lostTo delimit the durable cursors a full buffer made undeliverable since the
 	// subscriber last asked: a reader reports them as one gap and repairs it by resuming from its cursor.
 	lostFrom uint64
@@ -108,6 +114,13 @@ func (b *eventBus) subscribeSession(buffer int, sessionID string) (<-chan Event,
 // reports the durable cursors a full buffer made undeliverable: a reader turns them into one
 // hub.events.gap and repairs the loss by resuming from its own cursor.
 func (b *eventBus) subscribeSessionLoss(buffer int, sessionID string) (<-chan Event, *subscriber, func()) {
+	return b.subscribeSessionLossFiltered(buffer, sessionID, "")
+}
+
+// subscribeSessionLossFiltered subscribes to the exact event type of sessionID; "" is every event.
+// The selector is applied at queueing time, so ordinary excluded events have no delivery cost and
+// cannot manufacture a loss (HP1C-SOL-F03).
+func (b *eventBus) subscribeSessionLossFiltered(buffer int, sessionID, filter string) (<-chan Event, *subscriber, func()) {
 	if buffer <= 0 {
 		buffer = 128
 	}
@@ -121,7 +134,7 @@ func (b *eventBus) subscribeSessionLoss(buffer int, sessionID string) (<-chan Ev
 	}
 	b.nextSubID++
 	id := b.nextSubID
-	s := &subscriber{ch: make(chan Event, buffer), sessionID: sessionID}
+	s := &subscriber{ch: make(chan Event, buffer), sessionID: sessionID, filter: filter}
 	b.subs[id] = s
 	return s.ch, s, func() {
 		b.mu.Lock()
@@ -199,6 +212,10 @@ func (b *eventBus) publish(eventType, sessionID string, payload any) Event {
 	b.published.Add(1)
 	for _, s := range b.subs {
 		if s.sessionID != "" && s.sessionID != sessionID {
+			continue
+		}
+		// Match before queueing. Loss controls are generated per subscriber, outside this loop.
+		if s.filter != "" && s.filter != eventType {
 			continue
 		}
 		select {
@@ -302,6 +319,10 @@ func (b *eventBus) forgetRun(sessionID, runID string) {
 	}
 }
 
+// gapEventType is the control item a subscriber receives instead of a lost durable range. It is not a
+// data event: a filtered subscriber still receives it, so a loss is never hidden by the selector.
+const gapEventType = "hub.events.gap"
+
 // gapEvent is the subscriber-facing record of lost deliveries: the durable cursor range it must read
 // again. It is built for one subscriber, so it never enters the bus or another subscriber's stream.
 func (b *eventBus) gapEvent(sessionID string, from, to uint64, lost int) Event {
@@ -311,7 +332,7 @@ func (b *eventBus) gapEvent(sessionID string, from, to uint64, lost int) Event {
 	runID := b.runs[sessionID]
 	b.mu.Unlock()
 	return Event{
-		ID: id, SchemaVersion: 1, At: time.Now().UTC(), Type: "hub.events.gap",
+		ID: id, SchemaVersion: 1, At: time.Now().UTC(), Type: gapEventType,
 		SessionID: sessionID, RunID: runID, Data: raw, Sensitivity: "session", Reliability: "live",
 		Seq: b.nextEventID.Add(1),
 	}

@@ -16,8 +16,8 @@ import (
 )
 
 // Event cursors are opaque to clients: "c1." + base64url(workspace "|" session "|" instance "|"
-// filter "|" cursor schema "|" position). A cursor is bound to the workspace, session, filter, event
-// schema and store instance it was issued by (HP1-F07): replaying a filtered pointer as an unfiltered
+// filter "|" cursor schema "|" position). A cursor is bound to the workspace, session, filter,
+// cursor schema and store instance it was issued by (HP1-F07): replaying a filtered pointer as an unfiltered
 // one, or one of another server instance, is a reset the client rebuilds from, never a silent resume
 // into a different history. The binding is checked on every use.
 type eventCursor struct {
@@ -194,7 +194,7 @@ func (h *Embedded) openEventStream(ctx context.Context, method string, request j
 	if err != nil {
 		return nil, err
 	}
-	generation, err := h.captureGrant(m.Capability)
+	generation, grantSignal, err := h.captureGrantWatch(m.Capability)
 	if err != nil {
 		return nil, err
 	}
@@ -225,21 +225,36 @@ func (h *Embedded) openEventStream(ctx context.Context, method string, request j
 	// The subscription lives until the client closes it, its context ends or the server closes.
 	subCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(h.ctx, cancel)
-	events, unsubscribe, err := h.engine.SubscribeRuntimeEvents(subCtx, scope.SessionID, buffer)
+	var events <-chan runtime.Event
+	var unsubscribe func()
+	if scoped {
+		// The v1.1 stream and events.history share one selector and cursor space: the exact Type filter
+		// is applied by Core's bus before any queue/drop accounting, so excluded events cannot produce a
+		// false gap. The 1.0 stream keeps Core's unfiltered subscription (HP1C-SOL-F03).
+		events, unsubscribe, err = h.engine.SubscribeRuntimeEventsFiltered(subCtx, scope.SessionID, filter, buffer)
+	} else {
+		events, unsubscribe, err = h.engine.SubscribeRuntimeEvents(subCtx, scope.SessionID, buffer)
+	}
 	if err != nil {
 		stop()
 		cancel()
 		return nil, h.mapError(err)
 	}
-	b := h.cursorBinding(filter, hostapi.SupportedEventSchema)
+	cursorSchema := hostapi.SupportedEventSchema
+	var wake <-chan struct{}
+	if scoped {
+		cursorSchema = hostapi.CursorSchemaV11
+		wake = grantSignal
+	}
+	b := h.cursorBinding(filter, cursorSchema)
 	stream := &eventStream{
 		h: h, capability: m.Capability, sessionID: scope.SessionID, ctx: subCtx, events: events,
-		binding: b, generation: generation, scoped: scoped,
+		binding: b, generation: generation, scoped: scoped, wake: wake,
 		release: func() { stop(); cancel(); unsubscribe() },
 	}
 	if scoped {
 		stream.pending = []hostapi.ScopedStreamItem{{Kind: hostapi.StreamOpen, Open: &hostapi.ScopedStreamOpen{
-			SessionID: scope.SessionID, Instance: h.instanceID, CursorSchema: hostapi.CursorSchemaV11, Filter: filterID(filter),
+			SessionID: scope.SessionID, Instance: b.instance, CursorSchema: b.schema, Filter: b.filter,
 		}}}
 	}
 	return stream, nil
@@ -254,6 +269,9 @@ type eventStream struct {
 	binding    eventCursor
 	generation uint64
 	scoped     bool
+	// wake is the scoped stream's signal that the captured grant generation was replaced; nil on the
+	// legacy stream, whose items are admitted at their next delivery.
+	wake <-chan struct{}
 	// pending holds items produced before any event: the scoped stream's opening binding.
 	pending []hostapi.ScopedStreamItem
 	once    sync.Once
@@ -261,41 +279,55 @@ type eventStream struct {
 }
 
 func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
-	if len(s.pending) > 0 {
-		item := s.pending[0]
-		s.pending = s.pending[1:]
-		raw, err := json.Marshal(item)
-		if err != nil {
-			return nil, s.h.mapError(err)
-		}
-		return raw, nil
-	}
-	select {
-	case <-ctx.Done():
+	if err := ctx.Err(); err != nil {
 		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
-	case e, ok := <-s.events:
-		if !ok {
-			s.Close()
-			if s.h.closed.Load() {
-				return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
-			}
-			if s.ctx.Err() != nil && ctx.Err() == nil {
-				return nil, hostapi.NewError(hostapi.CodeCancelled, "")
-			}
-			// Core ended the subscription: the session became unreadable (deleted, fenced) or Core closed.
-			return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
-		}
-		// The final delivery is admitted against the grant generation captured at establishment: a
-		// revocation or replacement either refuses this item or waits for it to be built.
+	}
+	if len(s.pending) > 0 {
 		release, err := s.h.holdGrantGeneration(ctx, s.capability, s.generation)
 		if err != nil {
 			s.Close()
 			return nil, err
 		}
-		raw, err := func() ([]byte, error) {
-			defer release()
-			return s.encode(e)
-		}()
+		defer release()
+		if s.ctx.Err() != nil {
+			return nil, hostapi.NewError(hostapi.CodeCancelled, "")
+		}
+		item := s.pending[0]
+		s.pending = nil
+		return json.Marshal(item)
+	}
+	select {
+	case <-ctx.Done():
+		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
+	case <-s.wake:
+		// A quiet scoped stream must not wait for another event once its grant is replaced.
+		s.Close()
+		if s.h.closed.Load() {
+			return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
+		}
+		return nil, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
+	case e, ok := <-s.events:
+		if !ok {
+			cancelled := s.ctx.Err() != nil
+			s.Close()
+			if s.h.closed.Load() {
+				return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
+			}
+			if cancelled && ctx.Err() == nil {
+				return nil, hostapi.NewError(hostapi.CodeCancelled, "")
+			}
+			return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
+		}
+		release, err := s.h.holdGrantGeneration(ctx, s.capability, s.generation)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		defer release()
+		if s.scoped && s.ctx.Err() != nil {
+			return nil, hostapi.NewError(hostapi.CodeCancelled, "")
+		}
+		raw, err := s.encode(e)
 		if err != nil {
 			return nil, s.h.mapError(err)
 		}

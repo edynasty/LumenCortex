@@ -80,6 +80,9 @@ type Embedded struct {
 	grantsDrained   sync.Cond
 	grants          map[string]bool // nil: all supported
 	grantGeneration uint64
+	// grantsSignal is closed and replaced whenever the generation changes, waking a scoped stream that
+	// waits for an event it may never receive: a grant replacement ends even a quiet stream promptly.
+	grantsSignal chan struct{}
 	// inflight counts the admitted, still running effects of each grant generation. Only the current
 	// generation admits, so after SetGrants publishes a new one every counted effect is older.
 	inflight map[uint64]int
@@ -140,7 +143,8 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 		instanceID:      hex.EncodeToString(id[:]),
 		workspaceID:     "ws_" + hex.EncodeToString(sum[:16]), workspacePath: info.Workspace,
 		ctx: ctx, cancel: cancel,
-		inflight: map[uint64]int{},
+		inflight:     map[uint64]int{},
+		grantsSignal: make(chan struct{}),
 	}
 	h.grantsDrained.L = &h.grantsMu
 	h.receipts.init(h.instanceID)
@@ -151,8 +155,8 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 // SetGrants replaces the principal's grants. It publishes the new grants and generation atomically, so
 // no effect of an older generation is admitted from then on, and returns once every effect admitted
 // under an older generation has left: after it returns no side effect runs under the replaced grants.
-// Open streams of a revoked capability end at their next item. It must not be called from inside a
-// guarded effect.
+// Open 1.1 scoped streams end promptly (even when no event arrives); the 1.0 stream ends at its next
+// item. It must not be called from inside a guarded effect.
 func (h *Embedded) SetGrants(grants []string) {
 	var m map[string]bool
 	if grants != nil {
@@ -164,8 +168,16 @@ func (h *Embedded) SetGrants(grants []string) {
 	h.grantsMu.Lock()
 	defer h.grantsMu.Unlock()
 	h.grants = m
-	h.grantGeneration++
+	h.advanceGenerationLocked()
 	h.drainLocked(h.grantGeneration)
+}
+
+// advanceGenerationLocked starts a new grant generation and wakes every scoped stream blocked on the
+// old one. The caller holds grantsMu; closing a channel never blocks, so no delivery wait starts here.
+func (h *Embedded) advanceGenerationLocked() {
+	h.grantGeneration++
+	close(h.grantsSignal)
+	h.grantsSignal = make(chan struct{})
 }
 
 // drainLocked waits, with grantsMu released while waiting, until no effect admitted under a generation
@@ -202,7 +214,7 @@ func (h *Embedded) Close() error {
 	h.grantsMu.Lock()
 	defer h.grantsMu.Unlock()
 	if h.closed.CompareAndSwap(false, true) {
-		h.grantGeneration++
+		h.advanceGenerationLocked()
 		h.cancel()
 	}
 	h.drainLocked(h.grantGeneration)
@@ -439,15 +451,23 @@ func requestFields(typ reflect.Type) (map[string]requestField, int) {
 // captureGrant and holdGrantGeneration bracket preparation and delivery without holding
 // an authorization lock while reading from the store or waiting for the next stream item.
 func (h *Embedded) captureGrant(capability string) (uint64, error) {
+	generation, _, err := h.captureGrantWatch(capability)
+	return generation, err
+}
+
+// captureGrantWatch captures the generation and the signal of its replacement in one critical section,
+// so a stream that opens beside SetGrants either holds the old generation with the signal that wakes it
+// or the new one. The signal is never nil for a live server.
+func (h *Embedded) captureGrantWatch(capability string) (uint64, <-chan struct{}, error) {
 	h.grantsMu.Lock()
 	defer h.grantsMu.Unlock()
 	if h.closed.Load() {
-		return 0, hostapi.NewError(hostapi.CodeServerDraining, "")
+		return 0, nil, hostapi.NewError(hostapi.CodeServerDraining, "")
 	}
 	if !h.grantedLocked(capability) {
-		return 0, hostapi.NewError(hostapi.CodePermissionDenied, "")
+		return 0, nil, hostapi.NewError(hostapi.CodePermissionDenied, "")
 	}
-	return h.grantGeneration, nil
+	return h.grantGeneration, h.grantsSignal, nil
 }
 
 func (h *Embedded) grantedLocked(capability string) bool {
