@@ -340,6 +340,12 @@ export default function App() {
       }}
       onRunShell={runShell}
       onDelegationChange={(sessionId, delegation) => void updateSessionUI(sessionId, { delegation })}
+      onReconcileWorkspaceState={async (sessionId) => {
+        const expectedWorkspace = state.workspace;
+        const next = await bridge.state();
+        if (next.workspace === expectedWorkspace) setState(next);
+        if (sessionId === selected) await conversation.refresh(sessionId).catch(() => undefined);
+      }}
     />
   );
 }

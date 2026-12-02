@@ -12,7 +12,13 @@ import { buildAgentConfig } from "../agent-config";
  * limit the person set in the composer and the session's own delegation, and leaves the effort to
  * Core's default.
  */
-export function useNeedsYou(sessions: readonly Session[], activeRunIds: ReadonlySet<string>, policy: AgentPolicy, maxSteps: number) {
+export function useNeedsYou(
+  sessions: readonly Session[],
+  activeRunIds: ReadonlySet<string>,
+  policy: AgentPolicy,
+  maxSteps: number,
+  onReconcileState?: (sessionId: string) => Promise<void> | void,
+) {
   const { entries, titles } = useMemo(() => {
     const all = sessionEntries(sessions, activeRunIds);
     return { entries: needsYouEntries(all), titles: new Map(all.map((entry) => [entry.session.id, entry.title])) };
@@ -21,6 +27,6 @@ export function useNeedsYou(sessions: readonly Session[], activeRunIds: Readonly
     (session: Session) => buildAgentConfig(undefined, policy, maxSteps, sessionUI(session).delegation),
     [policy, maxSteps],
   );
-  const gates = useGateApprovals(entries, config);
+  const gates = useGateApprovals(entries, config, onReconcileState);
   return { entries, titles, gates };
 }

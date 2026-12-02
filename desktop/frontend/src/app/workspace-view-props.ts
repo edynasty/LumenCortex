@@ -115,4 +115,6 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   /** Runs a shell command in a session's checkout (the inspector's subject). */
   onRunShell: (event: FormEvent<HTMLFormElement>, sessionId: string) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
+  /** Re-reads authoritative workspace and session state after a gate approval or unknown Start (SR-05). */
+  onReconcileWorkspaceState?: (sessionId: string) => Promise<void>;
 };

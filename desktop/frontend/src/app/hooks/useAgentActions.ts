@@ -6,7 +6,7 @@ import { continueAgentRun, startAgentRun, withStartedRow } from "../../lib/agent
 import { isStartOutcomeUnknown } from "../../lib/start-refusal";
 import { stopOutcomeNotice, type StopNoticeCopy } from "../../lib/execution-tasks";
 import type { AppNotice } from "../NoticeToast";
-import { approveGateAndContinue } from "../../lib/workflow-gate";
+import { approveGateAndContinue, GateStartError } from "../../lib/workflow-gate";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
 
@@ -210,17 +210,34 @@ export function useAgentActions({
     setBusy(true);
     setError("");
     try {
-      await approveGateAndContinue(selectedSessionId, workflowSummary, gateId, getAgentConfig, async (summary) => {
+      const outcome = await approveGateAndContinue(selectedSessionId, workflowSummary, gateId, getAgentConfig, async (summary) => {
         replaceWorkflowSummary(summary);
         await refreshCurrent(selectedSessionId);
       });
-      setWorkspaceState(await bridge.state());
-      await refreshCurrent(selectedSessionId);
+      // Approval committed (and Start succeeded when no human gate remained). Reconcile authoritative
+      // workspace and thread state independently so a read failure never masks the committed action (SR-05).
+      try {
+        setWorkspaceState(await bridge.state());
+        await refreshCurrent(selectedSessionId);
+        if (outcome.refreshError) setError(String(outcome.refreshError));
+      } catch (readErr) {
+        setError(String(readErr));
+      }
     } catch (err) {
-      // A Start whose outcome is unknown after the approval stood is reconciled like any Start
-      // (HB-D07): the workspace state and the thread are read again, nothing is sent again.
-      if (isStartOutcomeUnknown(String(err))) {
-        await startFailed(selectedSessionId, err);
+      if (err instanceof GateStartError) {
+        // Approval stood on Core; only the follow-up Start failed or its outcome is unknown (HB-D07, SR-05).
+        replaceWorkflowSummary(err.summary);
+        if (err.unknown) {
+          await startFailed(selectedSessionId, err.cause);
+          return;
+        }
+        setError(String(err.cause));
+        try {
+          setWorkspaceState(await bridge.state());
+          await refreshCurrent(selectedSessionId);
+        } catch {
+          // Keep the Start failure visible; never report a committed approval as approval rejected.
+        }
         return;
       }
       setError(String(err));

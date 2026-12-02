@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { isStartOutcomeUnknown } from "../../lib/start-refusal";
-import { approveGateAndContinue, pendingHumanGates } from "../../lib/workflow-gate";
+import { approveGateAndContinue, GateStartError, pendingHumanGates } from "../../lib/workflow-gate";
 import type { AgentConfig, Session, WorkflowGateSummary, WorkflowSummary } from "../../types";
 import type { SessionEntry } from "./sessions-model";
 
@@ -32,13 +32,19 @@ export type GateApprovals = {
 };
 type Action = Pick<GateRow, "state" | "failure" | "gate">;
 
-export function useGateApprovals(entries: readonly SessionEntry[], config: (session: Session) => AgentConfig): GateApprovals {
+export function useGateApprovals(
+  entries: readonly SessionEntry[],
+  config: (session: Session) => AgentConfig,
+  onReconcileState?: (sessionId: string) => Promise<void> | void,
+): GateApprovals {
   const gated = entries.filter((entry) => entry.phase === "gate");
   const key = gated.map((entry) => `${entry.session.id}@${entry.session.updatedAt}`).join("|");
   const sessions = useRef(new Map<string, Session>());
   sessions.current = new Map(gated.map((entry) => [entry.session.id, entry.session]));
   const configRef = useRef(config);
   configRef.current = config;
+  const reconcileRef = useRef(onReconcileState);
+  reconcileRef.current = onReconcileState;
 
   // Core's summary per session, as last read: a gate is approved from the summary it was shown in.
   const [reads, setReads] = useState<ReadonlyMap<string, WorkflowSummary | null>>(new Map());
@@ -95,21 +101,33 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
       // Another human gate: the row stays and names it.
       if (pendingHumanGates(summary).length > 0) setReads((current) => new Map(current).set(sessionId, summary));
     })
-      .then(({ started }) => setAction(sessionId, started ? { state: "done", gate } : { state: "idle" }))
+      .then(({ started }) => {
+        setAction(sessionId, started ? { state: "done", gate } : { state: "idle" });
+        if (started) {
+          void Promise.resolve(reconcileRef.current?.(sessionId)).catch(() => undefined);
+        }
+      })
       .catch((err: unknown) => {
-        const left = approved;
-        const unknown = left !== null && isStartOutcomeUnknown(String(err));
-        if (unknown) {
-          // Approved, and the Start's outcome is unknown: the run may have started. Core's summary is
-          // read again; neither the approval nor the Start is sent again. The session's own row follows
-          // Core's state, which a started run updates.
+        const left = err instanceof GateStartError ? err.summary : approved;
+        const message = err instanceof GateStartError ? String(err.cause) : String(err);
+        const unknown = err instanceof GateStartError ? err.unknown : (left !== null && isStartOutcomeUnknown(message));
+        if (unknown && left) {
+          // Approved, and the Start's outcome is unknown: the run may have started. Reconcile BOTH
+          // Core's workflow summary AND authoritative workspace/session/run state (SR-05) without
+          // re-sending either the approval or the Start.
           setReads((current) => new Map(current).set(sessionId, left));
           void bridge.workflowSummary(sessionId)
             .then((summary) => setReads((current) => new Map(current).set(sessionId, summary)))
             .catch(() => undefined);
+          if (reconcileRef.current) {
+            void Promise.resolve(reconcileRef.current(sessionId)).catch(() => undefined);
+          } else if (typeof bridge.state === "function") {
+            void bridge.state().catch(() => undefined);
+          }
         } else if (left) {
           // Approved but not started: Core keeps the approval, so there is nothing left to approve here.
           setReads((current) => new Map(current).set(sessionId, left));
+          void Promise.resolve(reconcileRef.current?.(sessionId)).catch(() => undefined);
         } else {
           // Refused: the row may have shown a summary Core no longer holds, so the next attempt needs
           // the current one.
@@ -119,7 +137,7 @@ export function useGateApprovals(entries: readonly SessionEntry[], config: (sess
         }
         // The gate this attempt was about stays with the failure, so a later read can tell whether the
         // row is still about it (keep the message) or has moved on to another one (drop it).
-        setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message: String(err), unknown } });
+        setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message, unknown } });
       })
       .finally(() => inFlight.current.delete(sessionId));
   }, [reads]);

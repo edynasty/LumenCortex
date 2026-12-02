@@ -52,7 +52,13 @@ export function WorkspaceView(props: Props) {
   const plugins = usePluginCatalog({ enabled: Boolean(workspace), labels, onError: props.onError });
   const page = useWorkspacePages(props);
   const home = useHomeSections(props.sessions, props.activeRunIds);
-  const needsYou = useNeedsYou(props.sessions, props.activeRunIds, props.policy, props.maxSteps);
+  const needsYou = useNeedsYou(
+    props.sessions,
+    props.activeRunIds,
+    props.policy,
+    props.maxSteps,
+    props.onReconcileWorkspaceState,
+  );
   // The inbox opens a session, or the "Needs you" folder, in the Agents workspace: theirs (DESIGN §5).
   const inAgents = (go: () => void) => {
     workbench.dispatch({ type: "setMode", mode: "agents" });
