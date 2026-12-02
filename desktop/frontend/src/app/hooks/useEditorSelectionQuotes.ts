@@ -231,6 +231,25 @@ export function composeQuotedInput(task: string, quotes: readonly EditorSelectio
   return `${task}\n\n${copy.header}\n\n${blocks.join("\n\n")}`;
 }
 
+/**
+ * The inverse of composeQuotedInput, for a sent message (CP-F02): what the user typed and the excerpt
+ * section, split at the first excerpt header of any locale the message may have been sent in. A message
+ * without one is all typed text.
+ */
+export function splitQuotedText(content: string, headers: readonly string[]): { typed: string; header: string; excerpts: string } | null {
+  let best: { at: number; header: string } | null = null;
+  for (const header of headers) {
+    const at = content.indexOf(`\n\n${header}\n\n`);
+    if (at >= 0 && (!best || at < best.at)) best = { at, header };
+  }
+  if (!best) return null;
+  return {
+    typed: content.slice(0, best.at),
+    header: best.header,
+    excerpts: content.slice(best.at + best.header.length + 4),
+  };
+}
+
 export type AddQuoteResult = "added" | "present" | "full";
 
 const NO_QUOTES: readonly EditorSelectionQuote[] = [];

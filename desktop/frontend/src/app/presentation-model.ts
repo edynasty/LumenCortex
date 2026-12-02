@@ -120,6 +120,7 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     running: labels.running,
     noMessages: labels.noMessages,
     finalAnswer: labels.finalAnswer,
+    quotes: labels.quotes,
     outcomeDone: labels.outcomeDone,
     outcomeChecks: labels.outcomeChecks,
     outcomeCopyFinal: labels.outcomeCopyFinal,

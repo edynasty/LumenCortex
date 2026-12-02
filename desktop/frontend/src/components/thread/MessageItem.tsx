@@ -4,7 +4,12 @@ import { runtimeNotice, type RuntimeNoticeCopy } from "../../lib/runtime-notice"
 import type { Message } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { Markdown } from "./Markdown";
+import { splitQuotedText } from "../../app/hooks/useEditorSelectionQuotes";
+import { copy as appCopy } from "../../lib/i18n/app-copy";
 import { messagePayload } from "./thread-entries";
+
+// A message keeps the header of the language it was sent in, whatever the window shows now.
+const QUOTE_HEADERS = Object.values(appCopy).map((locale) => locale.quoteHeader);
 import { WorkGroup } from "./WorkGroup";
 import { RememberButton, RememberEditor, type RememberLabels, type RememberNote } from "./RememberAction";
 
@@ -23,6 +28,8 @@ type Labels = {
   copy: string;
   copied: string;
   runtimeNotice: string;
+  /** The folded excerpt section of a message sent with ⌘L quotes. */
+  quotes: string;
 } & RuntimeNoticeCopy &
   AppCopyKeys &
   RememberLabels;
@@ -108,10 +115,19 @@ export function MessageItem({ message, labels, onRemember, settled = false }: Pr
   }
 
   if (message.role === "user") {
+    // ⌘L excerpts sent with the message fold under their header (CP-F02); the text stays exactly as sent.
+    const quoted = splitQuotedText(content, QUOTE_HEADERS);
     return (
       <div className={`msg-user${arrival}`} aria-label={labels.roleUser}>
         <div className="msg-user-bubble">
-          {content}
+          {quoted ? quoted.typed : content}
+          {quoted && (
+            <details className="msg-user-quotes">
+              <summary><Icon name="quote" size={12} />{labels.quotes}</summary>
+              <p className="msg-user-quotes-header">{quoted.header}</p>
+              <Markdown text={quoted.excerpts} />
+            </details>
+          )}
           <CopyAction text={content} labels={labels} />
         </div>
         {rememberButton && <div className="msg-actions">{rememberButton}</div>}

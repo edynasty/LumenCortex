@@ -70,7 +70,7 @@ type Props = {
   textareaRef: Ref<HTMLTextAreaElement>;
   labels: SignalLabels & {
     newTask: string; running: string;
-    noMessages: string; finalAnswer: string;
+    noMessages: string; finalAnswer: string; quotes: string;
     outcomeDone: string; outcomeChecks: string; outcomeCopyFinal: string; outcomeOpenChanges: string; outcomeOpenInIde: string;
     start: string;
     roleUser: string; roleAssistant: string;

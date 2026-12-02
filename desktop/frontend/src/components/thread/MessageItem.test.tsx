@@ -33,7 +33,31 @@ const labels = {
   rememberCancel: t.rememberCancel,
   rememberClipped: t.rememberClipped,
   taskNoteBytes: t.taskNoteBytes,
+  quotes: t.quotes,
 };
+
+describe("MessageItem ⌘L excerpts (CP-F02)", () => {
+  it("folds the excerpts a message was sent with under their header, in either language, and copies the message as sent", async () => {
+    for (const header of [copy.en.quoteHeader, copy["zh-CN"].quoteHeader]) {
+      const content = `why is this slow?\n\n${header}\n\nsrc/a.go:3-4 (Project checkout, revision abc when read)\n\`\`\`\`go\nx := "\`\`\`"\n\`\`\`\`\n`;
+      const { container, unmount } = render(<MessageItem message={{ sessionId: "s", seq: 1, role: "user", json: { content } }} labels={labels} />);
+      const bubble = container.querySelector(".msg-user-bubble")!;
+      expect(bubble.firstChild?.textContent).toBe("why is this slow?");
+      const details = container.querySelector("details.msg-user-quotes")!;
+      expect(details.hasAttribute("open")).toBe(false);
+      expect(details.querySelector("summary")).toHaveTextContent(t.quotes);
+      expect(details.querySelector(".thread-code-block")).not.toBeNull();
+      expect(details.textContent).toContain('x := "```"');
+      unmount();
+    }
+  });
+
+  it("leaves a message without an excerpt header as typed", () => {
+    const { container } = render(<MessageItem message={{ sessionId: "s", seq: 1, role: "user", json: { content: "a\n\n```go\nb\n```" } }} labels={labels} />);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelector(".msg-user-bubble")).toHaveTextContent("```go");
+  });
+});
 
 describe("MessageItem Remember", () => {
   it("seeds the editor with the message cut to the note bound and saves the edited text", async () => {
