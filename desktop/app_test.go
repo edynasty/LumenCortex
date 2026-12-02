@@ -167,6 +167,8 @@ func TestWireTypesMatchGoDTOs(t *testing.T) {
 		"Skill":                   reflect.TypeOf(backend.Skill{}),
 		"WorkflowSummary":         reflect.TypeOf(backend.WorkflowSummary{}),
 		"WorkflowGateSummary":     reflect.TypeOf(backend.WorkflowGateSummary{}),
+		"Message":                 reflect.TypeOf(backend.PageMessage{}),
+		"MessagePage":             reflect.TypeOf(backend.MessagePage{}),
 	} {
 		ts, goSide := tsFields(t, src, name), goFields(typ)
 		if !reflect.DeepEqual(ts, goSide) {

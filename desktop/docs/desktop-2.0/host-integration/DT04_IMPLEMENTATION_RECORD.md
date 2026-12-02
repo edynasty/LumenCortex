@@ -171,6 +171,15 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 
 命令：`go vet ./... && go build ./... && go test ./... -count=1` 通过（`logs/14-cr0607-go-test.log`）；`go test -race`（Host / 文件读取 / Host Baseline / allowlist / 线上类型）通过（`logs/15-cr0607-race.log`）；`tsc --noEmit` 通过（`logs/16-cr0607-tsc.log`）；`vitest run` 177 文件 1357 项通过（`logs/17-cr0607-vitest.log`）；`npm run build` 通过（`logs/18-cr0607-frontend-build.log`）。
 
+### 4.10 消息页：`MessagePage` → MIGRATED_HOST；删除与任务视图 → BLOCKED
+
+- `MessagePage` 改走 `session.messages`（v1.0 原始页，`internal/backend/messages.go`），不再透出 `lcx.MessagePage`。Host 每行的 `content` 就是 Core 为宿主存储的行 JSON，页面的渲染（工具参数 / 输出、origin、任务结果行）不变。不选 `session.messageViews`：它按设计不带工具参数与输出，工作组会丢失内容。
+- **行为差异（实现者记录，待独立审核确认）**：超过 `MaxMessageContentBytes`（1 MiB）的行只带大小（`contentOmitted` + `contentBytes`），对话里显示“这条消息过大，未显示”并给出大小，不再画成空回合；这种工具行不并入工作组。页由 Host 按行数与字节限界，从最旧行的 seq 继续翻页。
+- `DeleteSession` → BLOCKED（`DT04-CR-11`）：Host 的拒绝丢掉了清理对话框依赖的子类与 details。
+- `GetTaskState` → BLOCKED（`DT04-CR-12`）：`task.view` 缺上下文引用与历史窗口起点。
+- 测试（实现者自验，非独立 PASS）：`TestHostMessagePageIsCoresTranscript`（真实 Core + 脚本化 provider：Host 页逐行等于 Core 存储行；超限行只带大小；翻页；收回读授权 → `PERMISSION_DENIED`；未知会话 → `NOT_FOUND`）；`TestWireTypesMatchGoDTOs` 增加 `Message` / `MessagePage`；`MessageItem.test.tsx` 增加超限行提示与分组用例。
+- 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`，`with-local-core.sh`）通过（`logs/19-dt04c-msg-go-test.log`）；前端 `tsc` 通过、`vitest run` 177 文件 1359 项通过、`npm run build` 通过（`logs/20`-`22`）。首次 vitest 因 `ThreadWorkspace.tsx` 超过 350 行拆分阈值失败一项，已合并标签行后重跑通过。
+
 ### 4.8 尚未完成
 
-仍为 `EMBEDDED_TRANSITION`：`DeleteSession`、消息与任务视图（`MessagePage`、`GetTaskState`）、事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。DT-04a/b/c 尚无独立审核。
+仍为 `EMBEDDED_TRANSITION`：事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` / `11` / `12` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。DT-04a/b/c 尚无独立审核。

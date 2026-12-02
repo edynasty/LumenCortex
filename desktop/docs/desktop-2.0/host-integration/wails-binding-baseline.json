@@ -1791,15 +1791,12 @@
         "int"
       ],
       "results": [
-        "core/runtime.MessagePage",
+        "desktop/backend.MessagePage",
         "error"
       ],
       "domain": "session",
       "target": "host",
-      "coreTypes": [
-        "core/runtime.Message",
-        "core/runtime.MessagePage"
-      ]
+      "coreTypes": []
     },
     {
       "method": "MigrateSubagentModel",
@@ -4986,14 +4983,6 @@
         "withheld bool ,omitempty"
       ]
     },
-    "core/runtime.MessagePage": {
-      "kind": "struct",
-      "fields": [
-        "messages []core/runtime.Message",
-        "hasMore bool",
-        "nextBefore int64"
-      ]
-    },
     "core/runtime.PluginCatalog": {
       "kind": "struct",
       "fields": [
@@ -5627,6 +5616,14 @@
         "lastError string ,omitempty"
       ]
     },
+    "desktop/backend.MessagePage": {
+      "kind": "struct",
+      "fields": [
+        "messages []desktop/backend.PageMessage",
+        "hasMore bool",
+        "nextBefore int64"
+      ]
+    },
     "desktop/backend.ModelLimit": {
       "kind": "struct",
       "fields": [
@@ -5639,6 +5636,18 @@
       "fields": [
         "format string ,omitempty",
         "efforts []string ,omitempty"
+      ]
+    },
+    "desktop/backend.PageMessage": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "seq int64",
+        "role string",
+        "json encoding/json.RawMessage",
+        "withheld bool ,omitempty",
+        "contentOmitted bool ,omitempty",
+        "contentBytes int ,omitempty"
       ]
     },
     "desktop/backend.ProgramDebugAdapter": {

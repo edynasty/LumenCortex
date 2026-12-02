@@ -40,7 +40,8 @@ export function groupEntries(messages: Message[], running: boolean, overrides: M
     work = [];
   };
   for (const message of messages) {
-    const isWork = message.role === "tool" && !messageOrigin(message) && !overrides.has(message);
+    // A row the Host did not carry (too large) shows on its own line, not as an empty call in a group.
+    const isWork = message.role === "tool" && !message.contentOmitted && !messageOrigin(message) && !overrides.has(message);
     if (isWork) {
       work.push(message);
       continue;

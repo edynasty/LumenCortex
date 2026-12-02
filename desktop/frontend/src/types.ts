@@ -509,7 +509,13 @@ export type Message = {
   sessionId: string;
   seq: number;
   role: string;
+  /** Null for a row the Host does not carry because it exceeds its message bound (`contentOmitted`). */
   json: unknown;
+  /** A row no run sends again (revoked source, privacy); still shown. */
+  withheld?: boolean;
+  contentOmitted?: boolean;
+  /** The size of an omitted row. */
+  contentBytes?: number;
 };
 
 export type MessagePage = {

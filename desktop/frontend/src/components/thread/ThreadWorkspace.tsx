@@ -91,7 +91,7 @@ type Props = {
     retry: string; failureTitle: string;
     workTitle: string; workCalls: string;
     showOutput: string; hideOutput: string;
-    runningElsewhereNotice: string; runtimeNotice: string;
+    runningElsewhereNotice: string; runtimeNotice: string; messageOmitted: string; messageOmittedBody: (size: string) => string;
     originToolInterrupted: string; originToolInterruptedBody: string;
     originCompletionBlocked: string; originResume: string; originTurn: string;
     originImported: string; originImportedNotice: string; originImportedMarker: string; originRuntimeRecord: string;

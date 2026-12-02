@@ -169,6 +169,8 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     hideOutput: labels.hideOutput,
     runningElsewhereNotice: labels.runningElsewhereNotice,
     runtimeNotice: labels.runtimeNotice,
+    messageOmitted: labels.messageOmitted,
+    messageOmittedBody: labels.messageOmittedBody,
     originToolInterrupted: labels.originToolInterrupted,
     originToolInterruptedBody: labels.originToolInterruptedBody,
     originCompletionBlocked: labels.originCompletionBlocked,

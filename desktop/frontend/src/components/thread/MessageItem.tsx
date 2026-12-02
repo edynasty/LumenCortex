@@ -7,6 +7,7 @@ import { Markdown } from "./Markdown";
 import { splitQuotedText } from "../../app/hooks/useEditorSelectionQuotes";
 import { copy as appCopy } from "../../lib/i18n/app-copy";
 import { messagePayload } from "./thread-entries";
+import { formatByteSize } from "../../lib/omp-import";
 
 // A message keeps the header of the language it was sent in, whatever the window shows now.
 const QUOTE_HEADERS = Object.values(appCopy).map((locale) => locale.quoteHeader);
@@ -28,6 +29,9 @@ type Labels = {
   copy: string;
   copied: string;
   runtimeNotice: string;
+  /** A row larger than the Host's message bound arrives without its content. */
+  messageOmitted: string;
+  messageOmittedBody: (size: string) => string;
   /** The folded excerpt section of a message sent with ⌘L quotes. */
   quotes: string;
 } & RuntimeNoticeCopy &
@@ -63,7 +67,26 @@ function CopyAction({ text, labels }: { text: string; labels: Pick<Labels, "copy
   );
 }
 
-export function MessageItem({ message, labels, onRemember, settled = false }: Props) {
+export function MessageItem(props: Props) {
+  if (props.message.contentOmitted) return <OmittedMessage message={props.message} labels={props.labels} />;
+  return <StoredMessage {...props} />;
+}
+
+// A row the Host did not carry: say so instead of drawing an empty turn (its JSON is null).
+function OmittedMessage({ message, labels }: Pick<Props, "message" | "labels">) {
+  const size = message.contentBytes ? formatByteSize(message.contentBytes) : "";
+  return (
+    <div className="notice-line tone-info" role="note" aria-label={`${labels.runtimeNotice}: ${labels.messageOmitted}`}>
+      <Icon name="file" size={14} />
+      <span className="notice-line-body">
+        <strong>{labels.messageOmitted}</strong>
+        <p>{labels.messageOmittedBody(size)}</p>
+      </span>
+    </div>
+  );
+}
+
+function StoredMessage({ message, labels, onRemember, settled = false }: Props) {
   const arrival = settled ? " is-settled" : "";
   const [noting, setNoting] = useState(false);
   const [saved, setSaved] = useState(false);

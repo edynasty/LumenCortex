@@ -331,16 +331,16 @@
     },
     {
       "binding": "DeleteSession",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "session",
       "coreCalls": [
         "(*runtime.Engine).DeleteSession"
       ],
-      "reason": "covered by HP-P1C session.delete (v1.1 typed refusal, cleanup); migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "DT04-CR-11: host/errors.go maps ErrSessionHasDependents, ErrDiscardStale and ErrWorktreeDirty/Unapplied/Ignored/Ownership all to PRECONDITION_FAILED with no details, and ErrWorktreeBorrowed is unmapped (INTERNAL). The cleanup dialog lists the dependent sessions, tells a borrowed or changed worktree from dependents, and replaces its state with Core's fresh WorktreeInspection; none of that survives the Host refusal",
+      "precondition": "Embedded direct call kept unchanged until the Host refusal carries what the dialog shows; no partial migration",
       "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "targetPhase": "HP-P1C amendment (refusal details)",
+      "retireSlice": "DT-04c after the Core requirement"
     },
     {
       "binding": "DeleteSkill",
@@ -1032,16 +1032,16 @@
     },
     {
       "binding": "GetTaskState",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "task",
       "coreCalls": [
         "(*runtime.Engine).TaskState"
       ],
-      "reason": "covered by HP-P1C task.view / task.result.get; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "DT04-CR-12: task.view has no context references (context panel, ContextDetail, the reference counts on the context map) and no windowStartSeq (TaskStatePanel history window). Notes (text/by/at/cite paths), tasks, obligations, readyForReview and resolution state/by are carried",
+      "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
       "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "targetPhase": "HP-P3 (task projection)",
+      "retireSlice": "DT-04c after the Core requirement"
     },
     {
       "binding": "GetToolPermissions",
@@ -1326,16 +1326,18 @@
     },
     {
       "binding": "MessagePage",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "session",
-      "coreCalls": [
-        "(*runtime.Engine).MessagePage"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Messages",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "covered by HP-P1C session.messageViews; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "DT-04c: session.messages (v1.0 raw page): each carried row is Core's stored row; a row over MaxMessageContentBytes arrives as contentOmitted + contentBytes and the thread shows a notice; Host pages are bounded by rows and bytes and continue from the oldest seq",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "MigrateSubagentModel",

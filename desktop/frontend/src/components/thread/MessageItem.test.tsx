@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Message } from "../../types";
 import { MessageItem } from "./MessageItem";
+import { groupEntries } from "./thread-entries";
+import { formatByteSize } from "../../lib/omp-import";
 
 const t = copy.en;
 const labels = {
@@ -14,6 +16,8 @@ const labels = {
   copy: t.copy,
   copied: t.copied,
   runtimeNotice: t.runtimeNotice,
+  messageOmitted: t.messageOmitted,
+  messageOmittedBody: t.messageOmittedBody,
   originToolInterrupted: t.originToolInterrupted,
   originToolInterruptedBody: t.originToolInterruptedBody,
   originCompletionBlocked: t.originCompletionBlocked,
@@ -167,5 +171,26 @@ describe("MessageItem runtime rows", () => {
     );
     expect(screen.getByText("Handing this to the auditor.")).toBeTruthy();
     expect(screen.getByRole("button", { name: t.rememberTitle })).toBeTruthy();
+  });
+});
+
+describe("MessageItem rows the Host did not carry", () => {
+  it("says a too-large row was not shown, with its size, instead of drawing its null JSON", () => {
+    const { container } = render(
+      <MessageItem labels={labels} onRemember={vi.fn()} message={{ sessionId: "s", seq: 4, role: "assistant", json: null, contentOmitted: true, contentBytes: 3 << 20 }} />,
+    );
+    expect(screen.getByRole("note").textContent).toContain(t.messageOmitted);
+    expect(container.textContent).toContain(t.messageOmittedBody(formatByteSize(3 << 20)));
+    expect(container.textContent).not.toContain("{}");
+    expect(container.querySelector("button")).toBeNull();
+  });
+});
+
+describe("groupEntries with a row the Host did not carry", () => {
+  it("keeps a too-large tool row out of the work group so it is not drawn as an empty call", () => {
+    const call = row("tool", { role: "tool", name: "read_file", content: "{}" });
+    const big: Message = { sessionId: "s", seq: 9, role: "tool", json: null, contentOmitted: true, contentBytes: 2 << 20 };
+    const entries = groupEntries([call, big], false, new Map());
+    expect(entries.map((entry) => entry.kind)).toEqual(["work", "message"]);
   });
 });

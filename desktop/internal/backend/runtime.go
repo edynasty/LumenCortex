@@ -58,7 +58,6 @@ type FileResult = lcx.FileResult
 type GitStatus = lcx.GitStatus
 type GitDiff = lcx.GitDiff
 type GitActionResult = lcx.GitActionResult
-type MessagePage = lcx.MessagePage
 type SessionUIPatch = lcx.SessionUIPatch
 
 type AgentConfig struct {
@@ -275,16 +274,6 @@ func (r *Runtime) CreateSession(ctx context.Context, goal string) (Session, erro
 		return Session{}, err
 	}
 	return sessionFromHost(view), nil
-}
-
-func (r *Runtime) MessagePage(ctx context.Context, sessionID string, beforeSeq int64, limit int) (MessagePage, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return MessagePage{}, ErrNoWorkspace
-	}
-	return engine.MessagePage(ctx, sessionID, beforeSeq, limit)
 }
 
 func (r *Runtime) RecentMessages(ctx context.Context, sessionID string, limit int) ([]Message, error) {
