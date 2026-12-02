@@ -14,7 +14,7 @@ import { stopOutcomeNotice } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { HostEvent } from "../../types";
 import { isOutputEvent } from "./timeline-model";
-import { useHubStream } from "./useHubStream";
+import { useHubStream, type HubReadToken } from "./useHubStream";
 
 const MAX_OUTPUT = 40;
 const MAX_STEERS = 20;
@@ -22,6 +22,9 @@ const MAX_MESSAGES = 200;
 const REFRESH_DELAY_MS = 150;
 /** While the stream is live the view is still read every this many 3s ticks (30s). */
 const LIVE_RECONCILE_TICKS = 10;
+/** Bounded history reconciliation per live reconcile tick for silently dropped trailing notices (SR-02 B4). */
+const HISTORY_RECONCILE_LIMIT = 200;
+const MAX_HISTORY_RECONCILE_PAGES = 5;
 /**
  * After a failed read the poll waits before reading again, doubling up to the cap, instead of stopping
  * for good (HBS08-NEON-F06): a transient failure while the stream is down recovers on its own.
@@ -73,7 +76,11 @@ function refusalText(outcome: HubCommandOutcome, labels: AppCopy): string {
  */
 export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   const [view, setView] = useState<HubView>();
-  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [viewError, setViewError] = useState("");
+  const [messagesError, setMessagesError] = useState("");
+  const [streamError, setStreamError] = useState("");
+  const error = actionError || viewError || messagesError || streamError;
   const [notice, setNotice] = useState("");
   // Core's answer to the last worker Stop, when it says something (HB-D06, HBS08-NEON-F03): a request is
   // not a stop, and a run elsewhere, a changed run, an unknown state or a truncated list each say so.
@@ -159,16 +166,66 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       setSteers(rows => rows.map(row => row.status === "queued" ? { ...row, status: "unknown" } : row));
     },
     onEnd: scheduleRefresh,
-    onError: cause => setError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
+    onConnected: () => setStreamError(""),
+    onError: cause => setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
   });
-  const { live: streamLive, beginRead, viewRead } = stream;
+  const { live: streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset } = stream;
+
+  // SR-02 B3: track committed worker-message cursor and rows per root session so a mid-pagination failure
+  // never drops committed pages or jumps past unapplied data, and subsequent incremental polls keep history.
+  const workerStateRef = useRef<{ root: string; cursor: number; messages: WorkerMessage[] }>({
+    root: rootSessionId,
+    cursor: 0,
+    messages: [],
+  });
+  useEffect(() => {
+    workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
+    setMessages([]);
+    setActionError("");
+    setViewError("");
+    setMessagesError("");
+    setStreamError("");
+  }, [rootSessionId]);
 
   useEffect(() => {
     let disposed = false;
     let reading = false;
     let failures = 0;
     let retryAt = 0;
-    const read = async () => {
+    const reconcileTrailingHistory = async (token: HubReadToken) => {
+      if (typeof bridge.eventsHistory !== "function") return;
+      let after = getAppliedCursor();
+      if (!after) return;
+      for (let pageIndex = 0; pageIndex < MAX_HISTORY_RECONCILE_PAGES; pageIndex++) {
+        const page = await bridge.eventsHistory(rootSessionId, after, HISTORY_RECONCILE_LIMIT);
+        if (disposed) return;
+        if (page.reset) {
+          handleHistoryReset(token);
+          return;
+        }
+        if (page.events.length > 0) {
+          applyNotice({
+            sessionId: rootSessionId,
+            stream: 0,
+            seq: 0,
+            events: page.events,
+            cursor: page.nextCursor,
+            repaired: true,
+          });
+        }
+        if (page.nextCursor) {
+          after = page.nextCursor;
+          advanceReconciledCursor(token, page.nextCursor);
+        }
+        if (!page.hasMore) return;
+        if (!page.nextCursor) {
+          handleHistoryReset(token);
+          return;
+        }
+      }
+      handleHistoryReset(token);
+    };
+    const read = async (reconcileTrailing = false) => {
       if (reading || Date.now() < retryAt) return;
       reading = true;
       // What this read covers is fixed before it begins: only notices taken earlier are in Core's view.
@@ -179,53 +236,74 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
           failures = 0;
           retryAt = 0;
           setView(next);
-          setError("");
+          setViewError("");
           viewRead(token);
+          if (reconcileTrailing && streamLive) {
+            await reconcileTrailingHistory(token);
+          }
         }
       } catch (cause) {
         failures += 1;
         retryAt = readRetryAt(Date.now(), failures);
-        if (!disposed) setError(`${labels.runtimeUnavailable}: ${String(cause)}`);
+        if (!disposed) setViewError(`${labels.runtimeUnavailable}: ${String(cause)}`);
       } finally {
         reading = false;
       }
     };
-    void read();
+    void read(false);
     // Events drive the refresh while the stream is up; without it the view polls. A live stream is still
     // reconciled now and then: a Wails delivery has no acknowledgement, and the last notice of a quiet
     // stream that never arrived leaves no later number to show the hole.
     let ticks = 0;
-    const timer = window.setInterval(() => { ticks += 1; if (!streamLive || ticks % LIVE_RECONCILE_TICKS === 0) void read(); }, 3000);
+    const timer = window.setInterval(() => {
+      ticks += 1;
+      if (!streamLive) void read(false);
+      else if (ticks % LIVE_RECONCILE_TICKS === 0) void read(true);
+    }, 3000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [rootSessionId, revision, streamLive, beginRead, viewRead, labels.runtimeUnavailable]);
+  }, [rootSessionId, revision, streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable]);
 
   useEffect(() => {
     let disposed = false;
     let reading = false;
     let failures = 0;
     let retryAt = 0;
-    let cursor = 0;
-    setMessages([]);
     const read = async () => {
       if (reading || Date.now() < retryAt) return;
       reading = true;
       try {
-        let recent: WorkerMessage[] = [];
+        if (workerStateRef.current.root !== rootSessionId) {
+          workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
+        }
+        let nextCursor = workerStateRef.current.cursor;
+        let committed = workerStateRef.current.messages;
         for (;;) {
-          const page = await bridge.workerMessages(rootSessionId, cursor);
-          if (disposed) return;
-          recent = [...recent, ...page.messages].slice(-MAX_MESSAGES);
+          const page = await bridge.workerMessages(rootSessionId, nextCursor);
+          if (disposed || workerStateRef.current.root !== rootSessionId) return;
+          if (page.hasMore && page.cursor <= nextCursor) {
+            throw new Error(labels.runtimeUnavailable);
+          }
+          if (page.messages.length > 0) {
+            const seen = new Set(committed.map(m => `${m.seq}:${m.id}`));
+            const fresh = page.messages.filter(m => !seen.has(`${m.seq}:${m.id}`));
+            if (fresh.length > 0) {
+              committed = [...committed, ...fresh].slice(-MAX_MESSAGES);
+            }
+          }
+          const advanced = page.cursor > nextCursor ? page.cursor : nextCursor;
+          // Commit each completed page atomically: messages and cursor advance together (SR-02 B3).
+          workerStateRef.current = { root: rootSessionId, cursor: advanced, messages: committed };
+          setMessages(committed);
+          nextCursor = advanced;
           if (!page.hasMore) break;
-          if (page.cursor <= cursor) throw new Error(labels.runtimeUnavailable);
-          cursor = page.cursor;
         }
         failures = 0;
         retryAt = 0;
-        if (!disposed) setMessages(recent);
+        if (!disposed) setMessagesError("");
       } catch (cause) {
         failures += 1;
         retryAt = readRetryAt(Date.now(), failures);
-        if (!disposed) setError(`${labels.runtimeUnavailable}: ${String(cause)}`);
+        if (!disposed) setMessagesError(`${labels.runtimeUnavailable}: ${String(cause)}`);
       } finally {
         reading = false;
       }
@@ -263,10 +341,13 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     setBusy(true);
     try {
       const outcome = await bridge.controlHub({ sessionId: agent.sessionId, runId: agent.runId, commandId, expectedRevision: agent.revision, verb, args });
-      if (mounted.current) applyOutcome(outcome);
+      if (mounted.current) {
+        setActionError("");
+        applyOutcome(outcome);
+      }
       return outcome;
     } catch (cause) {
-      if (mounted.current) setError(String(cause));
+      if (mounted.current) setActionError(String(cause));
       return undefined;
     } finally {
       if (mounted.current) setBusy(false);
@@ -297,10 +378,10 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     setBusy(true);
     try {
       await operation();
-      if (mounted.current) { setError(""); setNotice(""); setStopNotice(null); scheduleRefresh(); }
+      if (mounted.current) { setActionError(""); setNotice(""); setStopNotice(null); scheduleRefresh(); }
       return true;
     } catch (cause) {
-      if (mounted.current) setError(String(cause));
+      if (mounted.current) setActionError(String(cause));
       return false;
     } finally {
       if (mounted.current) setBusy(false);

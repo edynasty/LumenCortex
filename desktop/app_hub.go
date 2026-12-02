@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
@@ -58,9 +59,10 @@ func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	// The previous stream stops, and has delivered its last notice, before the new one opens, so no
-	// notice of the old stream follows the new stream's opening notice from this side.
-	a.stopHubStream()
+	// Open the replacement stream BEFORE stopping the previous one (SR-02 B2): if SubscribeHubEvents
+	// fails, the existing healthy stream stays active instead of leaving the window streamless. Once the
+	// replacement opens, its deliveries wait on `ready` until the previous stream has stopped completely,
+	// preserving strict stream ordering with zero overlap or dual active consumers.
 	a.hubMu.Lock()
 	if a.hubClosed {
 		a.hubMu.Unlock()
@@ -70,28 +72,45 @@ func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 	stream := a.hubStreams
 	a.hubMu.Unlock()
 	gen := a.backend.Generation()
+	ready := make(chan struct{})
+	cancelled := make(chan struct{})
+	var cancelOnce sync.Once
+	cancelGate := func() { cancelOnce.Do(func() { close(cancelled) }) }
+
 	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, func(notice backend.HubEventNotice) {
+		select {
+		case <-ready:
+		case <-cancelled:
+			return
+		}
 		notice.Stream = stream
 		a.emitHubNotice(notice)
 	})
 	if err != nil {
+		cancelGate()
 		return 0, err
+	}
+	wrappedStop := func() {
+		cancelGate()
+		stop()
 	}
 	a.hubMu.Lock()
 	if a.hubClosed || a.backend.Generation() != gen || a.hubStreams != stream {
 		a.hubMu.Unlock()
-		stop()
+		wrappedStop()
 		if a.isClosed() {
 			return 0, errAppClosing
 		}
 		return 0, errors.New("Hub event stream was superseded before it could install")
 	}
 	previous := a.stopHubEvents
-	a.stopHubEvents = stop
+	a.stopHubEvents = wrappedStop
+	a.hubActiveStream = stream
 	a.hubMu.Unlock()
 	if previous != nil {
 		previous()
 	}
+	close(ready)
 	return stream, nil
 }
 
@@ -104,6 +123,14 @@ var errNoWindowContext = errors.New("the window is not ready for a Hub event str
 // closing, and a stream that kept running would emit into nothing. The notice arrives on the stream's own
 // goroutine and stopping waits for that goroutine to leave, so the stop runs on another one.
 func (a *App) emitHubNotice(notice backend.HubEventNotice) {
+	if notice.Stream != 0 {
+		a.hubMu.Lock()
+		active := a.hubActiveStream
+		a.hubMu.Unlock()
+		if notice.Stream != active {
+			return
+		}
+	}
 	ctx := a.ctx
 	if ctx == nil || ctx.Err() != nil {
 		go a.stopHubStream()
@@ -121,6 +148,9 @@ func (a *App) setHubStream(stop func()) {
 	a.hubMu.Lock()
 	previous := a.stopHubEvents
 	a.stopHubEvents = stop
+	if stop == nil {
+		a.hubActiveStream = 0
+	}
 	a.hubMu.Unlock()
 	if previous != nil {
 		previous()
@@ -132,6 +162,7 @@ func (a *App) stopHubStreamForShutdown() {
 	a.hubClosed = true
 	stop := a.stopHubEvents
 	a.stopHubEvents = nil
+	a.hubActiveStream = 0
 	a.hubMu.Unlock()
 	if stop != nil {
 		stop()
@@ -142,6 +173,7 @@ func (a *App) stopHubStream() {
 	a.hubMu.Lock()
 	stop := a.stopHubEvents
 	a.stopHubEvents = nil
+	a.hubActiveStream = 0
 	a.hubMu.Unlock()
 	if stop != nil {
 		stop()

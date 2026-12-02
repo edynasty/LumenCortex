@@ -23,6 +23,8 @@ type Handlers = {
   onLost: () => void;
   /** The stream ended without the panel stopping it; the panel reads its view instead. */
   onEnd: () => void;
+  /** The stream connected (StartHubEvents returned a positive stream number). */
+  onConnected?: () => void;
   /** The stream could not be started. */
   onError: (cause: unknown) => void;
 };
@@ -135,7 +137,10 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
       return;
     }
     if (missing && hole()) return;
-    if (next.opened || next.events.length) delivered.current = true;
+    if (next.opened || next.events.length) {
+      delivered.current = true;
+      failures.current = 0;
+    }
     try {
       handlers.onNotice(next);
     } catch {
@@ -161,6 +166,8 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     held.current = [];
     broken.current = false;
     resyncs.current = [];
+    setLive(false);
+    setEnd("");
     setConnection(undefined);
     const off = onHubEvent(next => {
       if (disposed || next.sessionId !== sessionId || next.stream <= floor.current) return;
@@ -190,9 +197,11 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
         if (!id) {
           // No stream was started (a host without one): the panel polls.
           held.current = [];
+          heldOverflow.current = false;
           setLive(false);
           return;
         }
+        reconnect.current = undefined;
         floor.current = Math.max(floor.current, id - 1);
         stream.current = id;
         const mine = held.current.filter(next => next.stream === id);
@@ -201,6 +210,7 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
         heldOverflow.current = false;
         setLive(true);
         setEnd("");
+        current.current.handlers.onConnected?.();
         for (const next of mine) {
           if (stream.current !== id) break;
           take(next);
@@ -210,7 +220,16 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
       })
       .catch(cause => {
         if (disposed) return;
+        // SR-02 B1: a failed StartHubEvents must clear stream state and schedule bounded exponential
+        // backoff reconnect instead of leaving started=true with no retry timer forever.
         held.current = [];
+        heldOverflow.current = false;
+        stream.current = undefined;
+        broken.current = false;
+        setLive(false);
+        failures.current += 1;
+        const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** (failures.current - 1));
+        reconnect.current = { at: Date.now() + delay };
         current.current.handlers.onError(cause);
       });
     return () => { disposed = true; };
@@ -235,5 +254,21 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     }
   }, [sessionId]);
 
-  return { live, end, beginRead, viewRead };
+  const getAppliedCursor = useCallback(() => applied.current, []);
+
+  const advanceReconciledCursor = useCallback((token: HubReadToken, nextCursor: string) => {
+    if (!nextCursor || token.session !== sessionId || token.epoch !== epoch.current || broken.current) return;
+    taken.current = nextCursor;
+    applied.current = nextCursor;
+  }, [sessionId]);
+
+  const handleHistoryReset = useCallback((token: HubReadToken) => {
+    if (token.session !== sessionId || token.epoch !== epoch.current) return;
+    applied.current = "";
+    taken.current = "";
+    epoch.current += 1;
+    current.current.handlers.onLost();
+  }, [sessionId]);
+
+  return { live, end, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset };
 }

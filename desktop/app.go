@@ -26,11 +26,12 @@ type App struct {
 
 	// hubMu guards the window's one Hub event stream (app_hub.go). The inspector shows one root at a
 	// time, so a new subscription replaces the previous one.
-	hubMu         sync.Mutex
-	stopHubEvents func()
+	hubMu           sync.Mutex
+	stopHubEvents   func()
 	// hubStreams numbers StartHubEvents calls; each stream's notices carry its number.
-	hubStreams int64
-	hubClosed  bool
+	hubStreams      int64
+	hubActiveStream int64
+	hubClosed       bool
 
 	// terminals owns every pty of this window (terminal.go); shutdown and a workspace change
 	// close them all.
