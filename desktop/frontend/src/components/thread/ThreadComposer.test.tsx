@@ -73,7 +73,7 @@ describe("ThreadComposer", () => {
   // CP-F06: two composers stay mounted (Agents and the IDE panel); the window's keys reach neither
   // directly, and the keymap opens the model menu of the one it names by its input.
   it("listens to no window key and opens only the named composer's model menu", () => {
-    const models = [{ ref: "p/m", label: "m", group: "p", description: "", isDefault: true, missingSecret: false, efforts: [] }];
+    const models = [{ value: "p/m", label: "m", group: "p" }];
     renderComposer({ models, modelRef: "p/m" });
     renderComposer({ models, modelRef: "p/m" });
     const [first, second] = screen.getAllByRole("textbox", { name: t.followUpPlaceholder }) as HTMLTextAreaElement[];

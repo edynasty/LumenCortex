@@ -74,6 +74,29 @@ beforeEach(() => {
 });
 
 describe("DeliveryChecklist", () => {
+  // CP-F04: folded to its summary line the checklist gives the diff its room; Apply stays on that line,
+  // and the choice holds for the next session the window shows.
+  it("folds to its summary line with Apply on it, and stays folded for another session", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness sessionId="s1" />);
+    const apply = await screen.findByRole("button", { name: labels.handoffApply });
+    const list = document.querySelector<HTMLElement>(".delivery-list")!;
+    expect(list.hidden).toBe(false);
+    expect(row(labels.deliveryHandoff)).toContainElement(apply);
+
+    await user.click(screen.getByRole("button", { name: labels.deliveryCollapse }));
+    expect(list.hidden).toBe(true);
+    expect(screen.getByRole("button", { name: labels.deliveryExpand })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(labels.deliveryTitle).closest("header")).toContainElement(screen.getByRole("button", { name: labels.handoffApply }));
+
+    unmount();
+    render(<Harness sessionId="s2" />);
+    await screen.findByRole("button", { name: labels.handoffApply });
+    expect(document.querySelector<HTMLElement>(".delivery-list")!.hidden).toBe(true);
+    await user.click(screen.getByRole("button", { name: labels.deliveryExpand }));
+    expect(document.querySelector<HTMLElement>(".delivery-list")!.hidden).toBe(false);
+  });
+
   it("shows another session as still reading, never with the previous one's conclusions, and drops a late reply", async () => {
     const first = deferred<WorktreeInspection>();
     const second = deferred<WorktreeInspection>();

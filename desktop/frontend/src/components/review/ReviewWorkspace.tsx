@@ -82,7 +82,9 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               <span className="changes-summary-text">{labels.changedFiles} · {review.status.files.length}</span>
               <DiffCount added={stats.additions} removed={stats.deletions} />
             </span>
+            {/* Branch only; the checkout's path is its tooltip, as on the page bar's worktree chip (CP-F04). */}
             <RuntimeIdentity
+              compact
               runtime={runtime}
               localLabel={labels.localRuntime}
               worktreeLabel={labels.worktreeRuntime}
@@ -113,7 +115,8 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               )}
               {canStage && <Button size="sm" variant="ghost" onClick={() => void review.stage()} disabled={review.actionBusy}>{labels.stage}</Button>}
               {canUnstage && <Button size="sm" variant="ghost" onClick={() => void review.unstage()} disabled={review.actionBusy}>{labels.unstage}</Button>}
-              <Button size="sm" variant="danger" icon={<RotateCcw size={12} />} disabled={!review.selectedPath || review.actionBusy} onClick={() => setRevertOpen(true)}>
+              {/* Quiet until pointed at: reverting asks first, and must not outweigh Stage (CP-F04). */}
+              <Button size="sm" variant="ghost" className="is-destructive" icon={<RotateCcw size={12} />} disabled={!review.selectedPath || review.actionBusy} onClick={() => setRevertOpen(true)}>
                 {labels.revert}
               </Button>
             </div>
@@ -168,7 +171,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               <span>{labels.reviewInstruction}</span>
             </div>
             <textarea
-              rows={2}
+              rows={instruction ? 3 : 1}
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
               placeholder={labels.reviewInstructionPlaceholder}

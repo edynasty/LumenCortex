@@ -35,6 +35,10 @@ function word(labels: AppCopy, conclusion: Conclusion): string {
   return labels.deliveryNa;
 }
 
+// Folded to its summary line (CP-F04): the person's last choice, for every session in this window, so the
+// diff keeps the room they gave it while they move between threads.
+let foldedChoice = false;
+
 function handoffRead(handoff: Props["handoff"]): Read<WorktreeHandoffPlan> {
   if (handoff.readError) return { state: "error", error: handoff.readError };
   return handoff.plan ? { state: "ok", value: handoff.plan } : { state: "loading" };
@@ -47,6 +51,12 @@ function handoffRead(handoff: Props["handoff"]): Read<WorktreeHandoffPlan> {
  */
 export function DeliveryChecklist({ sessionId, runtimeKind, sessionStatus, revision, running, busy, handoff, onRefreshView, labels }: Props) {
   const titleId = useId();
+  const listId = useId();
+  const [folded, setFolded] = useState(foldedChoice);
+  const fold = (next: boolean) => {
+    foldedChoice = next;
+    setFolded(next);
+  };
   const { reads, refresh } = useDeliveryReads({ sessionId, runtimeKind, revision, running });
   const present = (error: string) => presentError(labels, error);
   const items = deliveryItems({ sessionId, runtimeKind, sessionStatus, ...reads, handoff: handoffRead(handoff) }, labels, present);
@@ -79,13 +89,15 @@ export function DeliveryChecklist({ sessionId, runtimeKind, sessionStatus, revis
   ) : null;
 
   return (
-    <section className="delivery" aria-labelledby={titleId}>
+    <section className={`delivery${folded ? " is-folded" : ""}`} aria-labelledby={titleId}>
       <header className="delivery-head">
         <Icon name="apply" size={14} />
         <h2 id={titleId}>{labels.deliveryTitle}</h2>
         {summary && <span className="delivery-counts">{summary}</span>}
         {running && <span className="delivery-running">{labels.deliveryRunning}</span>}
         <span className="delivery-spacer" />
+        {/* Folded, Apply stays one press away on the summary line. */}
+        {folded && applyAction}
         <IconButton
           size="sm"
           icon={<Icon name="refresh" size={13} />}
@@ -96,8 +108,17 @@ export function DeliveryChecklist({ sessionId, runtimeKind, sessionStatus, revis
             onRefreshView?.();
           }}
         />
+        <IconButton
+          size="sm"
+          icon={<Icon name={folded ? "expand" : "collapse"} size={13} />}
+          label={folded ? labels.deliveryExpand : labels.deliveryCollapse}
+          aria-expanded={!folded}
+          aria-controls={listId}
+          onClick={() => fold(!folded)}
+        />
       </header>
-      <ul className="delivery-list">
+      {folded && applyNote}
+      <ul className="delivery-list" id={listId} hidden={folded}>
         {items.map((entry) => (
           <DeliveryRow
             key={entry.id}

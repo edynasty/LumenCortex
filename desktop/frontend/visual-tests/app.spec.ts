@@ -1160,6 +1160,24 @@ test.describe("Core-backed interactions", () => {
     await expect(page.getByRole("button", { name: /^Model:/ })).toBeFocused();
   });
 
+  // CP-F04: at 1440×900 the folded checklist leaves the diff most of the view; Revert is a quiet button.
+  test("the Changes view folds its checklist to one line and gives the diff the room", async ({ page }) => {
+    await open(page, "", 1440);
+    await openThread(page, "Provider settings refactor");
+    await page.getByRole("radio", { name: "Changes" }).click();
+    await expect(page.locator(".diff-view")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Revert" })).toHaveClass(/btn-ghost/);
+    await expect(page.locator(".changes-toolbar .runtime-path")).toHaveCount(0);
+    const height = (selector: string) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().height);
+    const unfolded = await height(".diff-scroll");
+    await page.getByRole("button", { name: "Collapse delivery checklist" }).click();
+    expect(await height(".delivery")).toBeLessThanOrEqual(40);
+    const folded = await height(".diff-scroll");
+    expect(folded).toBeGreaterThan(unfolded);
+    expect(folded).toBeGreaterThanOrEqual(520);
+    await page.getByRole("button", { name: "Expand delivery checklist" }).click();
+  });
+
   test("split diff is unavailable at the 820px compact breakpoint", async ({ page }) => {
     await open(page, "", 820);
     await openThread(page, "Provider settings refactor");
