@@ -715,6 +715,16 @@ func (m *Manager) List(sessionID string) []Snapshot {
 	slices.SortFunc(out, func(a, b Snapshot) int { return a.StartedAt.Compare(b.StartedAt) })
 	return out
 }
+
+// ActiveCount returns the total number of active debug sessions managed by this Manager.
+func (m *Manager) ActiveCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
 func (m *Manager) lock(ctx context.Context, c Control) (*session, func(), error) {
 	s, err := m.lookup(c.SessionID, c.DebugID)
 	if err != nil {

@@ -178,3 +178,66 @@ func (e *Engine) ownedShutdownJobs(ctx context.Context) ([]ShutdownJob, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
+
+// HostResourceInventory summarizes every live resource currently owned by this Engine so a host
+// (such as the local daemon) can make informed quiesce/close decisions without duplicating tracking
+// state (HP-19).
+type HostResourceInventory struct {
+	ActiveRunSessions   []string
+	ActiveJobs          int
+	AdmittingJobs       int
+	LSPServers          int
+	MCPServers          int
+	RunningPlugins      int
+	ActiveDebugSessions int
+}
+
+// HasActiveExecutionWork reports whether the Engine currently owns active runs, queued/running
+// jobs, or in-flight job admissions that require confirmation before an irreversible close.
+func (inv HostResourceInventory) HasActiveExecutionWork() bool {
+	return len(inv.ActiveRunSessions) > 0 || inv.ActiveJobs > 0 || inv.AdmittingJobs > 0
+}
+
+// ResourceInventory reads a point-in-time snapshot of all resources owned by this Engine.
+func (e *Engine) ResourceInventory(ctx context.Context) HostResourceInventory {
+	var inv HostResourceInventory
+	e.runsMu.Lock()
+	inv.ActiveRunSessions = e.trackedSessionsLocked()
+	inv.AdmittingJobs = e.jobAdmissions
+	e.runsMu.Unlock()
+	if inv.ActiveRunSessions == nil {
+		inv.ActiveRunSessions = []string{}
+	}
+	if rows, err := e.ownedShutdownJobs(ctx); err == nil {
+		inv.ActiveJobs = len(rows)
+	}
+	e.lspMu.Lock()
+	for _, mgr := range e.lspManagers {
+		for _, srv := range mgr.Servers() {
+			if srv.State == "running" || srv.PID > 0 {
+				inv.LSPServers++
+			}
+		}
+	}
+	e.lspMu.Unlock()
+	if e.mcpRegistry != nil {
+		if statuses, err := e.mcpRegistry.Statuses(""); err == nil {
+			for _, st := range statuses {
+				if st.Running {
+					inv.MCPServers++
+				}
+			}
+		}
+	}
+	if e.plugins != nil {
+		for _, p := range e.plugins.Catalog().Plugins {
+			if p.State == PluginRunning {
+				inv.RunningPlugins++
+			}
+		}
+	}
+	if e.dapManager != nil {
+		inv.ActiveDebugSessions = e.dapManager.ActiveCount()
+	}
+	return inv
+}
