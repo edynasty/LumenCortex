@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,4 +89,68 @@ func TestHostMessagePageIsCoresTranscript(t *testing.T) {
 	if _, err := r.MessagePage(ctx, "session_missing", -1, 100); hostCode(err) != hostapi.CodeNotFound {
 		t.Fatalf("page of an unknown session: err %v, want NOT_FOUND", err)
 	}
+}
+
+// A page the Host trims by bytes (hasMore with fewer rows than asked) continues from its oldest row:
+// paging the way the conversation does (before = the oldest loaded seq) reads every row exactly once.
+func TestHostMessagePageTrimmedByBytesPagesEveryRowOnce(t *testing.T) {
+	reply := strings.Repeat("b", 900<<10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		replyText(w, reply)
+	}))
+	defer server.Close()
+	writeTestCatalog(t, useConfigDir(t), server.URL+"/v1", "test/a")
+	r := openRuntime(t, canonicalDir(t))
+	ctx := context.Background()
+	session, err := r.CreateSession(ctx, "long answers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartAgent(ctx, session.ID, AgentConfig{Policy: "read-only", MaxSteps: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitSessionsIdle(t, r, session.ID)
+	for range 5 {
+		if _, err := r.ContinueAgent(ctx, session.ID, "again", AgentConfig{Policy: "read-only", MaxSteps: 1}); err != nil {
+			t.Fatal(err)
+		}
+		waitSessionsIdle(t, r, session.ID)
+	}
+	core, err := r.engine.MessagePage(ctx, session.ID, -1, 200)
+	if err != nil || core.HasMore {
+		t.Fatalf("Core page: %d rows hasMore %v err %v", len(core.Messages), core.HasMore, err)
+	}
+
+	page, err := r.MessagePage(ctx, session.ID, -1, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.HasMore || len(page.Messages) >= len(core.Messages) || page.NextBefore != page.Messages[0].Seq {
+		t.Fatalf("newest page: %d of %d rows, hasMore %v, nextBefore %d; want a byte-trimmed page", len(page.Messages), len(core.Messages), page.HasMore, page.NextBefore)
+	}
+	var seqs []int64
+	for pages := 0; ; pages++ {
+		if pages > len(core.Messages) {
+			t.Fatal("paging does not end")
+		}
+		seqs = append(seqsOf(page.Messages, func(m PageMessage) int64 { return m.Seq }), seqs...)
+		if !page.HasMore {
+			break
+		}
+		if page, err = r.MessagePage(ctx, session.ID, page.Messages[0].Seq, 200); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := seqsOf(core.Messages, func(m Message) int64 { return m.Seq }); !slices.Equal(seqs, want) {
+		t.Fatalf("paged seqs %v, Core's %v", seqs, want)
+	}
+}
+
+// seqsOf lists the rows' seqs in order.
+func seqsOf[T any](rows []T, seq func(T) int64) []int64 {
+	out := make([]int64, len(rows))
+	for i, row := range rows {
+		out[i] = seq(row)
+	}
+	return out
 }

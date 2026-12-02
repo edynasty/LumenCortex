@@ -1039,7 +1039,7 @@
       "coreCalls": [
         "(*runtime.Engine).TaskState"
       ],
-      "reason": "DT04-CR-12: task.view has no context references (context panel, ContextDetail, the reference counts on the context map) and no windowStartSeq (TaskStatePanel history window). Notes (text/by/at/cite paths), tasks, obligations, readyForReview and resolution state/by are carried",
+      "reason": "DT04-CR-12: task.view has no context references or windowStartSeq; v1.0 task.state.get carries the full state but gives evidenceError only as a bool (the panel and delivery model show the error text) and refuses state over 512 KiB with PAYLOAD_TOO_LARGE. Its opaque revision cannot be ordered; Desktop can track request order itself, so that part is not asked of Core",
       "precondition": "Embedded direct call kept unchanged until Core projects every field the page reads; no partial migration",
       "embeddedOnly": true,
       "targetPhase": "HP-P3 (task projection)",

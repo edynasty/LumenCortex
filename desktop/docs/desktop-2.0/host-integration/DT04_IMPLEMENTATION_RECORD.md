@@ -176,18 +176,26 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 - `MessagePage` 改走 `session.messages`（v1.0 原始页，`internal/backend/messages.go`），不再透出 `lcx.MessagePage`。Host 每行的 `content` 就是 Core 为宿主存储的行 JSON，页面的渲染（工具参数 / 输出、origin、任务结果行）不变。不选 `session.messageViews`：它按设计不带工具参数与输出，工作组会丢失内容。
 - **行为差异（实现者记录，待独立审核确认）**：超过 `MaxMessageContentBytes`（1 MiB）的行只带大小（`contentOmitted` + `contentBytes`），对话里显示“这条消息过大，未显示”并给出大小，不再画成空回合；这种工具行不并入工作组。页由 Host 按行数与字节限界，从最旧行的 seq 继续翻页。
 - `DeleteSession` → BLOCKED（`DT04-CR-11`）：Host 的拒绝丢掉了清理对话框依赖的子类与 details。
-- `GetTaskState` → BLOCKED（`DT04-CR-12`）：`task.view` 缺上下文引用与历史窗口起点。
+- `GetTaskState` → BLOCKED（`DT04-CR-12`）：`task.view` 缺上下文引用与历史窗口起点；`task.state.get` 虽带完整 state，但证据错误只是布尔、state 超 512 KiB 被拒绝，版本只有不透明 revision（独立审核 `DT04C-R-01` 更正）。
 - 测试（实现者自验，非独立 PASS）：`TestHostMessagePageIsCoresTranscript`（真实 Core + 脚本化 provider：Host 页逐行等于 Core 存储行；超限行只带大小；翻页；收回读授权 → `PERMISSION_DENIED`；未知会话 → `NOT_FOUND`）；`TestWireTypesMatchGoDTOs` 增加 `Message` / `MessagePage`；`MessageItem.test.tsx` 增加超限行提示与分组用例。
 - 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`，`with-local-core.sh`）通过（`logs/19-dt04c-msg-go-test.log`）；前端 `tsc` 通过、`vitest run` 177 文件 1359 项通过、`npm run build` 通过（`logs/20`-`22`）。首次 vitest 因 `ThreadWorkspace.tsx` 超过 350 行拆分阈值失败一项，已合并标签行后重跑通过。
 
 ### 4.11 事件与工作区状态：`GetRuntimeEventDetails` → MIGRATED_HOST；`ResumeRuntimeEvents`、`GetState` → BLOCKED
 
 - `GetRuntimeEventDetails` 改走 `events.detail`（`internal/backend/runtime_events.go`），Desktop 的 `RuntimeEventDetails` 不再是 `lcx` 别名：只带页面读取的 `contentStatus`、`arguments`、`result` 及 Host 的 `argumentsBytes` / `resultBytes` / `contentOmitted`；原 `event` 字段页面从未读取，已去掉（时间线行本身有事件）。
-- **行为差异（实现者记录，待独立审核确认）**：超过 `MaxEventDetailBytes`（64 KiB）的参数或结果只带大小，详情说明“超过 64 KiB 的内容未显示”并列出大小；Core 未命名的状态为 `unavailable`，详情说明未显示，不当作完整内容。Core 已把单个字符串截到 2048 字节，因此只有非常宽的文档才会触发省略。
+- **行为差异（实现者记录，待独立审核确认）**：超过 `MaxEventDetailBytes`（64 KiB）的参数或结果只带大小，详情说明“超过 64 KiB 的内容未显示”并列出大小；Core 未命名的状态为 `unavailable`，详情说明未显示，不当作完整内容。在 Core `1ef291d` 下 64 KiB 省略不可达：Core 用 `diag.EventPayload` 把参数与结果整体限制在 16 KiB（`maxRecordBytes`），更大的改写为 `{"withheld":"oversized event"}` 标记，页面在“有界副本”说明下显示该标记（与迁移前相同）；省略说明是对 Host 契约的防御（独立审核 `DT04C-R-02` 更正）。
 - `ResumeRuntimeEvents` → BLOCKED（`DT04-CR-13`）：`events.history` 无搜索。时间线的实时事件仍来自 `OpenWorkspace` 订阅的 Engine 事件（生命周期 owner，HP-P2）。
 - `GetState` → BLOCKED：会话列表依赖 `DT04-CR-01`，存储健康无 Host 投影（`DT04-CR-14`）；活动运行单独可由 `sessions.activeRuns` 覆盖，但不做部分迁移。
 - 测试（实现者自验，非独立 PASS）：`TestHostEventDetailIsCoresDetail`（真实 Core + 脚本化 `read_file` 调用：Host 详情逐字节等于 Core 的参数与结果、大小一致；无工具调用的事件为 metadata_only；收回 `events.detail` 授权 → `PERMISSION_DENIED`）；`TestWireTypesMatchGoDTOs` 增加 `RuntimeEventDetails`；`TimelineView.test.tsx` 增加省略与 `unavailable` 用例。
 - 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`）通过（`logs/23-dt04c-evt-go-test.log`）；前端 `tsc` 通过、`vitest run` 177 文件 1361 项通过、`npm run build` 通过（`logs/24`-`26`）；`GetState` 改分类后重跑 `TestWireTypesMatchGoDTOs|TestHostDirectAllowlist|TestHostBaseline` 通过（`logs/27`）。
+
+### 4.12 独立审核（`fc3866e..8db1c42`）
+
+- 审核者：`DT04cDeltaReview`（OMP `reviewer`，实际模型 `local-anthropic/combo/claude-opus-5-5:high`），未参与实现。结论：无 P0-P2；分页、空 JSON 行、迁移与 BLOCKED 判断、测试均 PASS。
+- `DT04C-R-01`（P3）：CR-12 只写了 `task.view`，漏掉 v1.0 `task.state.get` 已带引用与 `windowStartSeq`；真正缺口是证据错误文本、超 512 KiB state、版本不可排序。分类不变（BLOCKED），已更正登记表、allowlist 原因与 §4.10。
+- `DT04C-R-02`（P3）：§4.11 对 64 KiB 省略的说明有误（实际 Core 先把整体限制在 16 KiB 并替换为标记），已更正。
+- 偏差记录：本次审核以只读方式委派（任务说明禁止编辑），因此两项文档更正由实现者完成，再交原审核者核对关闭，而非“发现者修复”。审核者另提示一个未覆盖的测试缺口：按字节裁剪的页面（`hasMore` 且行数少于 limit）；已补 `TestHostMessagePageTrimmedByBytesPagesEveryRowOnce`（6 轮约 900 KiB 回复，最新页被字节裁剪，按 `before = 最旧 seq` 翻页逐行等于 Core，且无重复、无遗漏）。
+- 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`）通过（`logs/29-dt04c-review-fix-go-test.log`）；allowlist / baseline / wire-type 测试通过（`logs/28`）。前端未改动。关闭状态：待原审核者核对。
 
 ### 4.8 尚未完成
 
