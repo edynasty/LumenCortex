@@ -18,7 +18,7 @@ import (
 
 // ---- handshake and workspace ----
 
-func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleHandshake(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.HandshakeRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -36,7 +36,14 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	if minor < 2 {
 		// Before 1.2 the server reported 1.1 even to a 1.0 client. Preserve that answer.
 		version = "1.1"
-		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool { return c.Name == hostapi.CapStartRefusals })
+		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
+			return c.Name == hostapi.CapStartRefusals || isV13OnlyAddedCapability(c.Name)
+		})
+	} else if minor == 2 {
+		version = "1.2"
+		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
+			return isV13OnlyAddedCapability(c.Name)
+		})
 	}
 	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
 	for _, c := range caps {
@@ -64,33 +71,76 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	ns := h.cc.HandshakeNamespace
+	if ns == "" {
+		ns = h.receipts.current()
+	}
+	instID := h.cc.ServerInstanceID
+	if instID == "" {
+		instID = h.instanceID
+	}
+	transport := h.cc.TransportKind
+	if transport == "" {
+		transport = hostapi.TransportEmbedded
+	}
 	return hostapi.HandshakeResponse{
-		HostAPI: version, WireProtocol: "", ProductVersion: h.product, Transport: hostapi.TransportEmbedded,
-		ServerInstanceID: h.instanceID, CommandNamespace: h.receipts.current(), Workspace: ws, Capabilities: caps,
+		HostAPI: version, WireProtocol: h.cc.WireProtocol, ProductVersion: h.product, Transport: transport,
+		ServerInstanceID: instID, CommandNamespace: ns, Workspace: ws, Capabilities: caps,
 	}, nil
 }
 
-// capabilities is the handshake's capability list: every implemented capability (supported, available,
-// permitted per grant) followed by every defined but unimplemented one (unsupported, with its phase).
-func (h *Embedded) capabilities() []hostapi.CapabilityStatus {
+// isV13OnlyAddedCapability identifies capabilities that did not exist in v1.0/v1.1/v1.2 handshakes.
+// CapDaemonDetach, CapReceiptsDurable and CapConfiguration existed in v1.0-v1.2 as unsupported, so
+// they stay listed (with Supported=false on Embedded).
+func isV13OnlyAddedCapability(name string) bool {
+	switch name {
+	case hostapi.CapDaemonAdmin, hostapi.CapCredentialsRead, hostapi.CapCredentialsWrite,
+		hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// capabilities is the handshake's capability list: every implemented capability (supported,
+// available, permitted per transport and grant) followed by every defined but unimplemented one.
+func (h *callEnv) capabilities() []hostapi.CapabilityStatus {
 	engine, supervisor, jobs := h.supervisor.HostReady()
-	h.grantsMu.Lock()
-	defer h.grantsMu.Unlock()
+	gate := h.cc.Gate
+	isDaemon := h.cc.TransportKind == hostapi.TransportDaemon
 	var out []hostapi.CapabilityStatus
 	for _, name := range hostapi.SupportedCapabilities() {
+		if !isDaemon && hostapi.IsDaemonOnlyCapability(name) {
+			reason := "HP-P2: requires local daemon host"
+			if name == hostapi.CapReceiptsDurable {
+				reason = "HP-P2: durable admission receipts"
+			} else if name == hostapi.CapConfiguration {
+				reason = "requires local daemon host"
+			}
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: reason})
+			continue
+		}
+		if isDaemon && !h.cc.AllowEmbeddedLegacy && hostapi.IsEmbeddedOnlyCapability(name) {
+			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: "embedded-only legacy capability; not exposed on daemon IPC"})
+			continue
+		}
 		available := engine
 		switch name {
-		case hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapReceiptsProcess:
+		case hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapReceiptsProcess,
+			hostapi.CapDaemonDetach, hostapi.CapReceiptsDurable, hostapi.CapDaemonAdmin,
+			hostapi.CapConfiguration, hostapi.CapCredentialsRead, hostapi.CapCredentialsWrite,
+			hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite:
 			available = true
 		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns, hostapi.CapStartRefusals:
 			available = supervisor
 		case hostapi.CapJobsRead, hostapi.CapJobsCancel:
 			available = jobs
 		}
-		c := hostapi.CapabilityStatus{Name: name, Supported: true, Available: available, Permitted: h.grantedLocked(name)}
+		permitted := gate.Permitted(name)
 		if name == hostapi.CapStartRefusals {
-			c.Permitted = c.Permitted && h.grantedLocked(hostapi.CapExecutionIntent)
+			permitted = permitted && gate.Permitted(hostapi.CapExecutionIntent)
 		}
+		c := hostapi.CapabilityStatus{Name: name, Supported: true, Available: available, Permitted: permitted}
 		if !c.Available {
 			c.Reason = "the Core service is unavailable"
 		} else if !c.Permitted {
@@ -110,18 +160,18 @@ func (h *Embedded) capabilities() []hostapi.CapabilityStatus {
 	return out
 }
 
-func (h *Embedded) workspaceView() (hostapi.WorkspaceView, error) {
+func (f *WorkspaceFacade) workspaceView() (hostapi.WorkspaceView, error) {
 	// Trust is read now, as a Start does (ADR-0013); a configuration that does not load is untrusted, so
 	// the view never claims more than Core would grant.
-	cfg, err := config.Load(h.workspacePath)
+	cfg, err := config.Load(f.workspacePath)
 	trusted := err == nil && cfg.Effective().Trusted
 	return hostapi.WorkspaceView{
-		WorkspaceID: h.workspaceID, Path: h.workspacePath, DisplayName: filepath.Base(h.workspacePath),
-		Trusted: trusted, StateMode: string(h.engine.StateInfo().Mode),
+		WorkspaceID: f.workspaceID, Path: f.workspacePath, DisplayName: filepath.Base(f.workspacePath),
+		Trusted: trusted, StateMode: string(f.engine.StateInfo().Mode),
 	}, nil
 }
 
-func handleDescribeWorkspace(_ context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleDescribeWorkspace(_ context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.DescribeWorkspaceRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -168,7 +218,7 @@ func errorKind(raw json.RawMessage) string {
 	return e.Kind
 }
 
-func handleCreateSession(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleCreateSession(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.CreateSessionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -215,7 +265,7 @@ func parsePageToken(tok string) (int, error) {
 	return n, nil
 }
 
-func handleListSessions(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ListSessionsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -243,13 +293,18 @@ func handleListSessions(ctx context.Context, h *Embedded, raw json.RawMessage) (
 	return page, nil
 }
 
-func handleGetSession(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleGetSession(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.GetSessionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
 	if err := h.scope(req.Scope, true); err != nil {
 		return nil, err
+	}
+	if !h.cc.AllowEmbeddedLegacy {
+		if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+			return nil, err
+		}
 	}
 	_, info, err := h.engine.Session(ctx, req.Scope.SessionID)
 	if err != nil {
@@ -258,7 +313,7 @@ func handleGetSession(ctx context.Context, h *Embedded, raw json.RawMessage) (an
 	return sessionView(info), nil
 }
 
-func handleMessages(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleMessages(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.MessagesRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -277,7 +332,7 @@ func handleMessages(ctx context.Context, h *Embedded, raw json.RawMessage) (any,
 	return h.boundedLegacyMessages(ctx, req.Scope.SessionID, before, hostapi.ClampLimit(req.Limit, 50))
 }
 
-func handleUpdateSessionUI(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleUpdateSessionUI(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.UpdateSessionUIRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -285,6 +340,11 @@ func handleUpdateSessionUI(ctx context.Context, h *Embedded, raw json.RawMessage
 	guard, err := h.mutationGuard(ctx, hostapi.CapSessionsWrite, req.Scope, true)
 	if err != nil {
 		return nil, err
+	}
+	if !h.cc.AllowEmbeddedLegacy {
+		if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+			return nil, err
+		}
 	}
 	var info runtime.SessionInfo
 	if err := guard(ctx, func() error {
@@ -297,7 +357,7 @@ func handleUpdateSessionUI(ctx context.Context, h *Embedded, raw json.RawMessage
 	return sessionView(info), nil
 }
 
-func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleDeleteSession(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.DeleteSessionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -328,7 +388,7 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 
 const maxCommandID = 128
 
-func handleStartExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleStartExecution(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.StartExecutionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -345,7 +405,7 @@ func handleStartExecution(ctx context.Context, h *Embedded, raw json.RawMessage)
 	return h.startHost(ctx, req.Scope, req.CommandNamespace, req.CommandID, intentOf(req), hostapi.CapExecutionStart, req.RequiredCapabilities, opts, nil)
 }
 
-func (h *Embedded) startHost(ctx context.Context, scope hostapi.Scope, namespace, commandID, digest, capability string, required []string, opts runtime.AgentOptions, limits *runtime.HostIntentLimits) (hostapi.CommandReceipt, error) {
+func (h *callEnv) startHost(ctx context.Context, scope hostapi.Scope, namespace, commandID, digest, capability string, required []string, opts runtime.AgentOptions, limits *runtime.HostIntentLimits) (hostapi.CommandReceipt, error) {
 	if commandID == "" || len(commandID) > maxCommandID {
 		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid command identifier")
 	}
@@ -357,8 +417,8 @@ func (h *Embedded) startHost(ctx context.Context, scope hostapi.Scope, namespace
 		if name == hostapi.CapStartRefusals && limits == nil {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "refusal details require StartIntent")
 		}
-		if !h.usable(name) {
-			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable")
+		if err := h.requireCapabilityStatus(name); err != nil {
+			return hostapi.CommandReceipt{}, err
 		}
 	}
 	entry, owner, err := h.receipts.reserve(namespace, commandID, digest)
@@ -395,16 +455,25 @@ func (h *Embedded) startHost(ctx context.Context, scope hostapi.Scope, namespace
 	return h.receipt(namespace, commandID, entry)
 }
 
-func (h *Embedded) usable(name string) bool {
+func (h *callEnv) requireCapabilityStatus(name string) error {
 	for _, c := range h.capabilities() {
 		if c.Name == name {
-			return c.Usable()
+			if !c.Supported || !c.Available {
+				return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable")
+			}
+			if !c.Permitted {
+				if h.cc.StrictGrantErrors {
+					return hostapi.NewError(hostapi.CodePermissionDenied, "a required capability is not granted")
+				}
+				return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable")
+			}
+			return nil
 		}
 	}
-	return false
+	return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable")
 }
 
-func (h *Embedded) receipt(namespace, commandID string, e *receiptEntry) (hostapi.CommandReceipt, error) {
+func (f *WorkspaceFacade) receipt(namespace, commandID string, e *receiptEntry) (hostapi.CommandReceipt, error) {
 	r := hostapi.CommandReceipt{
 		CommandNamespace: namespace, CommandID: commandID, SessionID: e.sessID, RunID: e.admitted.RunID,
 		Durability: hostapi.ReceiptDurabilityProcess,
@@ -439,7 +508,7 @@ func (h *Embedded) receipt(namespace, commandID string, e *receiptEntry) (hostap
 	return r, nil
 }
 
-func handleCommandReceipt(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleCommandReceipt(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ReceiptRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -460,7 +529,7 @@ func handleCommandReceipt(ctx context.Context, h *Embedded, raw json.RawMessage)
 	return h.receipt(req.CommandNamespace, req.CommandID, e)
 }
 
-func handleCancelExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleCancelExecution(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.CancelExecutionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -468,7 +537,7 @@ func handleCancelExecution(ctx context.Context, h *Embedded, raw json.RawMessage
 	return h.stopExact(ctx, hostapi.CapExecutionCancel, req.Scope, req.Preconditions.RunID, "")
 }
 
-func handleGetExecution(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleGetExecution(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.GetExecutionRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -504,7 +573,7 @@ func jobView(j runtime.JobInfo) hostapi.JobView {
 	}
 }
 
-func handleListJobs(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleListJobs(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ListJobsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -531,7 +600,7 @@ func handleListJobs(ctx context.Context, h *Embedded, raw json.RawMessage) (any,
 }
 
 // job reads a job and checks it belongs to the request's session, when one is named.
-func (h *Embedded) job(ctx context.Context, raw json.RawMessage) (hostapi.JobRequest, runtime.JobInfo, error) {
+func (h *callEnv) job(ctx context.Context, raw json.RawMessage) (hostapi.JobRequest, runtime.JobInfo, error) {
 	var req hostapi.JobRequest
 	if err := decode(raw, &req); err != nil {
 		return req, runtime.JobInfo{}, err
@@ -552,7 +621,7 @@ func (h *Embedded) job(ctx context.Context, raw json.RawMessage) (hostapi.JobReq
 	return req, j, nil
 }
 
-func handleGetJob(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleGetJob(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	_, j, err := h.job(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -560,7 +629,7 @@ func handleGetJob(ctx context.Context, h *Embedded, raw json.RawMessage) (any, e
 	return jobView(j), nil
 }
 
-func handleJobOutput(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleJobOutput(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	req, _, err := h.job(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -575,7 +644,7 @@ func handleJobOutput(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	return hostapi.JobOutputView{JobID: out.JobID, State: hostapi.JobState(out.State), Stdout: stream(out.Stdout), Stderr: stream(out.Stderr)}, nil
 }
 
-func handleCancelJob(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleCancelJob(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	req, _, err := h.job(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -593,7 +662,7 @@ func handleCancelJob(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 
 // ---- task state ----
 
-func handleTaskState(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleTaskState(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.TaskStateRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -629,7 +698,7 @@ func handleTaskState(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 
 // ---- tools, files, checks, plugins, subagents ----
 
-func handleToolCapabilities(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleToolCapabilities(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ToolCapabilitiesRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -652,7 +721,7 @@ func handleToolCapabilities(ctx context.Context, h *Embedded, raw json.RawMessag
 	return out, nil
 }
 
-func handleReadFile(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleReadFile(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ReadFileRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -701,7 +770,7 @@ func checkApprovalView(s runtime.CheckApprovalState) hostapi.CheckApprovalView {
 	return v
 }
 
-func handleCheckApproval(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleCheckApproval(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.CheckApprovalRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -719,7 +788,7 @@ func handleCheckApproval(ctx context.Context, h *Embedded, raw json.RawMessage) 
 // handleApproveChecks records an approval by the user through this host. The approver kind is "user"
 // and the actor is the configured principal: a request cannot name either (strict decoding refuses
 // approvedBy/actor fields), and Core re-checks the set digest against the configuration now.
-func handleApproveChecks(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleApproveChecks(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.ApproveChecksRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -731,7 +800,7 @@ func handleApproveChecks(ctx context.Context, h *Embedded, raw json.RawMessage) 
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "setDigest is required")
 	}
 	prepared, err := h.engine.PrepareLegacyCheckSetApproval(ctx, runtime.ApproveChecksRequest{
-		SetDigest: req.SetDigest, ApprovedBy: session.ApprovedByUser, Actor: h.principal.Name, DecisionRef: req.DecisionRef,
+		SetDigest: req.SetDigest, ApprovedBy: session.ApprovedByUser, Actor: h.cc.Principal.Name, DecisionRef: req.DecisionRef,
 	})
 	if err != nil {
 		return nil, approvalFailure(err)
@@ -753,7 +822,7 @@ func handleApproveChecks(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	return checkApprovalView(s), nil
 }
 
-func handlePlugins(_ context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handlePlugins(_ context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.PluginsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -793,7 +862,7 @@ func subagentNodes(nodes []runtime.SubagentNode) []hostapi.SubagentNodeView {
 	return out
 }
 
-func handleSubagentTree(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleSubagentTree(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.SubagentTreeRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err

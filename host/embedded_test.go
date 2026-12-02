@@ -181,7 +181,7 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 		hostapi.MethodUpdateSessionUI:      `{"scope":` + foreignSess + `,"title":"x"}`,
 		hostapi.MethodListSessionRows:      `{"scope":` + foreignWS + `}`,
 		hostapi.MethodGetSessionRow:        `{"scope":` + foreignSess + `}`,
-		hostapi.MethodPatchPresentation:   `{"scope":` + foreignSess + `,"title":"x"}`,
+		hostapi.MethodPatchPresentation:    `{"scope":` + foreignSess + `,"title":"x"}`,
 		hostapi.MethodDeleteSession:        `{"scope":` + foreignSess + `}`,
 		hostapi.MethodStartExecution:       `{"scope":` + foreignSess + `,"commandNamespace":"n","commandId":"c"}`,
 		hostapi.MethodCancelExecution:      `{"scope":` + foreignSess + `}`,
@@ -219,6 +219,12 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 	}
 	for _, m := range hostapi.Catalog() {
 		if m.Kind == hostapi.KindStream || m.Name == hostapi.MethodHandshake {
+			continue
+		}
+		if hostapi.IsDaemonOnlyCapability(m.Capability) {
+			if _, e := h.raw(m.Name, `{}`); e == nil || e.Code != hostapi.CodeNotSupported {
+				t.Fatalf("daemon-only %s on Embedded: %v, want NOT_SUPPORTED", m.Name, e)
+			}
 			continue
 		}
 		body, ok := bodies[m.Name]

@@ -1,0 +1,17 @@
+{
+  "workspaceId": "string-1",
+  "state": "string-1",
+  "closed": true,
+  "unconfirmed": true,
+  "inventory": {
+    "activeRunSessions": [
+      "string-3"
+    ],
+    "activeJobs": 3,
+    "admittingJobs": 3,
+    "lspServers": 3,
+    "mcpServers": 3,
+    "runningPlugins": 3,
+    "activeDebugSessions": 3
+  }
+}

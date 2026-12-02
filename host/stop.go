@@ -20,7 +20,7 @@ func stopEpoch(value string) (int64, error) {
 	return n, nil
 }
 
-func (h *Embedded) stopExact(ctx context.Context, capability string, scope hostapi.Scope, runID, epoch string) (hostapi.CancelExecutionResult, error) {
+func (h *callEnv) stopExact(ctx context.Context, capability string, scope hostapi.Scope, runID, epoch string) (hostapi.CancelExecutionResult, error) {
 	var result hostapi.CancelExecutionResult
 	guard, err := h.mutationGuard(ctx, capability, scope, true)
 	if err != nil {
@@ -61,7 +61,7 @@ func (h *Embedded) stopExact(ctx context.Context, capability string, scope hosta
 	return result, nil
 }
 
-func handleStopRun(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleStopRun(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.StopRunRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func stopViews(rows []runtime.HostStopView, truncated bool) hostapi.StopSubtreeR
 	return out
 }
 
-func handlePreviewStopSubtree(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handlePreviewStopSubtree(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.PreviewStopSubtreeRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -95,7 +95,7 @@ func handlePreviewStopSubtree(ctx context.Context, h *Embedded, raw json.RawMess
 	return stopViews(rows, more), nil
 }
 
-func handleStopSubtree(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleStopSubtree(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.StopSubtreeRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err

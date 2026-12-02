@@ -36,15 +36,15 @@ func filterID(filter string) string {
 	return "f" + hex.EncodeToString(sum[:8])
 }
 
-func (h *Embedded) cursorBinding(filter string, schema int) eventCursor {
-	return eventCursor{instance: h.instanceID, filter: filterID(filter), schema: schema}
+func (f *WorkspaceFacade) cursorBinding(filter string, schema int) eventCursor {
+	return eventCursor{instance: f.cursorInstance, filter: filterID(filter), schema: schema}
 }
 
-func (h *Embedded) encodeCursor(b eventCursor, sessionID string, cursor uint64) string {
+func (f *WorkspaceFacade) encodeCursor(b eventCursor, sessionID string, cursor uint64) string {
 	if cursor == 0 {
 		return ""
 	}
-	body := strings.Join([]string{h.workspaceID, sessionID, b.instance, b.filter, strconv.Itoa(b.schema), strconv.FormatUint(cursor, 10)}, "|")
+	body := strings.Join([]string{f.workspaceID, sessionID, b.instance, b.filter, strconv.Itoa(b.schema), strconv.FormatUint(cursor, 10)}, "|")
 	return "c1." + base64.RawURLEncoding.EncodeToString([]byte(body))
 }
 
@@ -52,7 +52,7 @@ func (h *Embedded) encodeCursor(b eventCursor, sessionID string, cursor uint64) 
 // A cursor of another scope is CURSOR_SCOPE_MISMATCH; a cursor of another filter, schema or instance
 // is CURSOR_EXPIRED with the reset reason, so the client rebuilds instead of reading a different
 // history. A malformed token is INVALID_ARGUMENT.
-func (h *Embedded) decodeCursor(sessionID string, b eventCursor, tok string) (uint64, error) {
+func (f *WorkspaceFacade) decodeCursor(sessionID string, b eventCursor, tok string) (uint64, error) {
 	if tok == "" {
 		return 0, nil
 	}
@@ -75,7 +75,7 @@ func (h *Embedded) decodeCursor(sessionID string, b eventCursor, tok string) (ui
 	if err != nil || n == 0 {
 		return 0, invalid()
 	}
-	if parts[0] != h.workspaceID || parts[1] != sessionID {
+	if parts[0] != f.workspaceID || parts[1] != sessionID {
 		return 0, hostapi.NewError(hostapi.CodeCursorScopeMismatch, "")
 	}
 	if parts[2] != b.instance {
@@ -98,7 +98,7 @@ func cursorReset(reason string, b eventCursor) *hostapi.Error {
 
 // envelope converts a Core event, bounding its data. Live events never carry a cursor; a durable one
 // carries the cursor of the query or subscription that delivered it.
-func (h *Embedded) envelope(e runtime.Event, b eventCursor) hostapi.EventEnvelope {
+func (f *WorkspaceFacade) envelope(e runtime.Event, b eventCursor) hostapi.EventEnvelope {
 	v := hostapi.EventEnvelope{
 		ID: e.ID, Type: e.Type, SchemaVersion: e.SchemaVersion, Reliability: e.Reliability, SessionID: e.SessionID,
 		RunID: e.RunID, WorkerID: e.WorkerID, TaskID: e.TaskID, Phase: e.Phase, At: e.At,
@@ -107,7 +107,7 @@ func (h *Embedded) envelope(e runtime.Event, b eventCursor) hostapi.EventEnvelop
 		v.Reliability = hostapi.ReliabilityLive
 	}
 	if e.Cursor > 0 && v.Reliability == hostapi.ReliabilityDurable {
-		v.Cursor = h.encodeCursor(b, e.SessionID, e.Cursor)
+		v.Cursor = f.encodeCursor(b, e.SessionID, e.Cursor)
 	}
 	if len(e.Data) > hostapi.MaxEventDataBytes {
 		v.DataBytes, v.DataOmitted = len(e.Data), true
@@ -117,7 +117,7 @@ func (h *Embedded) envelope(e runtime.Event, b eventCursor) hostapi.EventEnvelop
 	return v
 }
 
-func handleQueryEvents(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleQueryEvents(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.QueryEventsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -173,8 +173,8 @@ func handleQueryEvents(ctx context.Context, h *Embedded, raw json.RawMessage) (a
 	return out, nil
 }
 
-// Stream implements hostapi.Transport: events.subscribe (1.0) and events.subscribeScoped (1.1).
-func (h *Embedded) Stream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
+// openStream dispatches stream methods: events.subscribe (1.0) and events.subscribeScoped (1.1).
+func (h *callEnv) openStream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
 	switch method {
 	case hostapi.MethodSubscribeEvents:
 		return h.openEventStream(ctx, method, request, false)
@@ -189,14 +189,17 @@ func (h *Embedded) Stream(ctx context.Context, method string, request json.RawMe
 // openEventStream opens one event subscription. The grant generation is captured here, at
 // establishment: a stream whose capability was revoked or replaced never delivers a further item, so a
 // revocation cannot be outrun by a reader that already holds the channel.
-func (h *Embedded) openEventStream(ctx context.Context, method string, request json.RawMessage, scoped bool) (hostapi.Stream, error) {
+func (h *callEnv) openEventStream(ctx context.Context, method string, request json.RawMessage, scoped bool) (hostapi.Stream, error) {
 	m, err := h.admit(ctx, method, hostapi.KindStream)
 	if err != nil {
 		return nil, err
 	}
-	generation, grantSignal, err := h.captureGrantWatch(m.Capability)
+	generation, grantSignal, err := h.cc.Gate.CaptureWatch(m.Capability)
 	if err != nil {
 		return nil, err
+	}
+	if h.cc.ObservedGeneration != nil {
+		h.cc.ObservedGeneration(generation)
 	}
 	scope, filter, buffer := hostapi.Scope{}, "", 0
 	if scoped {
@@ -245,10 +248,13 @@ func (h *Embedded) openEventStream(ctx context.Context, method string, request j
 	if scoped {
 		cursorSchema = hostapi.CursorSchemaV11
 		wake = grantSignal
+	} else if !h.cc.AllowEmbeddedLegacy {
+		// On daemon IPC, even a quiet v1.0 stream wakes immediately on grant replacement.
+		wake = grantSignal
 	}
 	b := h.cursorBinding(filter, cursorSchema)
 	stream := &eventStream{
-		h: h, capability: m.Capability, sessionID: scope.SessionID, ctx: subCtx, events: events,
+		h: h.WorkspaceFacade, gate: h.cc.Gate, capability: m.Capability, sessionID: scope.SessionID, ctx: subCtx, events: events,
 		binding: b, generation: generation, scoped: scoped, wake: wake,
 		release: func() { stop(); cancel(); unsubscribe() },
 	}
@@ -261,7 +267,8 @@ func (h *Embedded) openEventStream(ctx context.Context, method string, request j
 }
 
 type eventStream struct {
-	h          *Embedded
+	h          *WorkspaceFacade
+	gate       *GrantGate
 	capability string
 	sessionID  string
 	ctx        context.Context
@@ -269,8 +276,8 @@ type eventStream struct {
 	binding    eventCursor
 	generation uint64
 	scoped     bool
-	// wake is the scoped stream's signal that the captured grant generation was replaced; nil on the
-	// legacy stream, whose items are admitted at their next delivery.
+	// wake is the stream's signal that the captured grant generation was replaced; nil on the
+	// legacy Embedded stream, whose items are admitted at their next delivery.
 	wake <-chan struct{}
 	// pending holds items produced before any event: the scoped stream's opening binding.
 	pending []hostapi.ScopedStreamItem
@@ -283,7 +290,7 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
 	}
 	if len(s.pending) > 0 {
-		release, err := s.h.holdGrantGeneration(ctx, s.capability, s.generation)
+		release, err := s.gate.HoldGeneration(ctx, s.capability, s.generation)
 		if err != nil {
 			s.Close()
 			return nil, err
@@ -300,9 +307,9 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 	case <-ctx.Done():
 		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
 	case <-s.wake:
-		// A quiet scoped stream must not wait for another event once its grant is replaced.
+		// A quiet scoped or daemon stream must not wait for another event once its grant is replaced.
 		s.Close()
-		if s.h.closed.Load() {
+		if s.h.closed.Load() || s.gate.Closed() {
 			return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
 		}
 		return nil, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
@@ -310,7 +317,7 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 		if !ok {
 			cancelled := s.ctx.Err() != nil
 			s.Close()
-			if s.h.closed.Load() {
+			if s.h.closed.Load() || s.gate.Closed() {
 				return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
 			}
 			if cancelled && ctx.Err() == nil {
@@ -318,7 +325,7 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 			}
 			return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
 		}
-		release, err := s.h.holdGrantGeneration(ctx, s.capability, s.generation)
+		release, err := s.gate.HoldGeneration(ctx, s.capability, s.generation)
 		if err != nil {
 			s.Close()
 			return nil, err

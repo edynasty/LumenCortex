@@ -1,0 +1,8 @@
+{
+  "scope": {
+    "workspaceId": "string-2",
+    "sessionId": "string-2"
+  },
+  "confirm": true,
+  "expectedRevision": "string-1"
+}

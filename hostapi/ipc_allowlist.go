@@ -1,0 +1,179 @@
+package hostapi
+
+// ExposureTier classifies whether a catalog method may be exposed on the local daemon IPC transport
+// (Amendment A3). No IPC router may expose methods by iterating Catalog() without checking this map.
+type ExposureTier string
+
+const (
+	ExposureIPC          ExposureTier = "ipc"
+	ExposureEmbeddedOnly ExposureTier = "embedded_only"
+)
+
+// MutationClass classifies how an IPC method handles side-effect durability and idempotency (P2-ENG-02).
+type MutationClass string
+
+const (
+	// MutationNone is a read-only query or event stream.
+	MutationNone MutationClass = "none"
+	// MutationDurableReceipt is a workspace-scoped non-idempotent or stateful mutation backed by
+	// durable SQLite host_command_receipts in the workspace store.
+	MutationDurableReceipt MutationClass = "durable_receipt"
+	// MutationIdempotentPresent is an intrinsically idempotent workspace mutation whose atomic write
+	// still binds principal, scope, and durable receipt tracking when command identity is supplied.
+	MutationIdempotentPresent MutationClass = "idempotent_presentation"
+	// MutationGlobalControl is a daemon-global mutation backed by the daemon's global control
+	// receipt domain (never borrowing an arbitrary workspace database).
+	MutationGlobalControl MutationClass = "global_control"
+	// MutationLifecycle is a daemon/workspace lifecycle or attachment command.
+	MutationLifecycle MutationClass = "lifecycle"
+)
+
+// IPCMethodSpec is the explicit A3 classification for one catalog method.
+type IPCMethodSpec struct {
+	Method            string
+	Exposure          ExposureTier
+	Mutation          MutationClass
+	RequiresCommandID bool
+	Notes             string
+}
+
+// ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
+// fails compilation/CI if any catalog method is missing or any spec names an unknown method.
+var ipcAllowlist = map[string]IPCMethodSpec{
+	// ---- v1.0 handshake (1) ----
+	MethodHandshake: {MethodHandshake, ExposureIPC, MutationNone, false, "authenticated peer+token handshake"},
+
+	// ---- v1.0 audited non-raw queries (13) ----
+	MethodDescribeWorkspace: {MethodDescribeWorkspace, ExposureIPC, MutationNone, false, "bounded workspace view"},
+	MethodListSessions:      {MethodListSessions, ExposureIPC, MutationNone, false, "bounded session list"},
+	MethodGetSession:        {MethodGetSession, ExposureIPC, MutationNone, false, "bounded session view"},
+	MethodGetExecution:      {MethodGetExecution, ExposureIPC, MutationNone, false, "run identity view"},
+	MethodCommandReceipt:    {MethodCommandReceipt, ExposureIPC, MutationNone, false, "receipt lookup"},
+	MethodListJobs:          {MethodListJobs, ExposureIPC, MutationNone, false, "bounded jobs list"},
+	MethodGetJob:            {MethodGetJob, ExposureIPC, MutationNone, false, "single job view"},
+	MethodJobOutput:         {MethodJobOutput, ExposureIPC, MutationNone, false, "bounded job output"},
+	MethodToolCapabilities:  {MethodToolCapabilities, ExposureIPC, MutationNone, false, "tool capability list"},
+	MethodReadFile:          {MethodReadFile, ExposureIPC, MutationNone, false, "guarded workspace file read"},
+	MethodCheckApproval:     {MethodCheckApproval, ExposureIPC, MutationNone, false, "check approval state"},
+	MethodPlugins:           {MethodPlugins, ExposureIPC, MutationNone, false, "plugin catalog view"},
+	MethodSubagentTree:      {MethodSubagentTree, ExposureIPC, MutationNone, false, "subagent tree view"},
+
+	// ---- v1.0 audited non-raw commands (4) ----
+	MethodCreateSession:   {MethodCreateSession, ExposureIPC, MutationDurableReceipt, true, "atomic session create + durable receipt"},
+	MethodUpdateSessionUI: {MethodUpdateSessionUI, ExposureIPC, MutationIdempotentPresent, true, "atomic field-patched UI update + durable receipt"},
+	MethodDeleteSession:   {MethodDeleteSession, ExposureIPC, MutationDurableReceipt, true, "pre-effect reserved receipt + privacy fence linkage"},
+	MethodCancelJob:       {MethodCancelJob, ExposureIPC, MutationDurableReceipt, true, "job cancel + durable receipt"},
+
+	// ---- v1.0 explicitly excluded embedded-only legacy methods (7) ----
+	MethodSessionMessages: {MethodSessionMessages, ExposureEmbeddedOnly, MutationNone, false, "raw transcript rows; IPC uses session.messageViews"},
+	MethodTaskState:       {MethodTaskState, ExposureEmbeddedOnly, MutationNone, false, "raw TaskState JSON; IPC uses task.view/task.result.get"},
+	MethodQueryEvents:     {MethodQueryEvents, ExposureEmbeddedOnly, MutationNone, false, "unscoped legacy events query; IPC uses events.history"},
+	MethodSubscribeEvents: {MethodSubscribeEvents, ExposureEmbeddedOnly, MutationNone, false, "unscoped legacy stream; IPC uses events.subscribeScoped"},
+	MethodStartExecution:  {MethodStartExecution, ExposureEmbeddedOnly, MutationNone, false, "unconstrained legacy start; IPC uses execution.startIntent"},
+	MethodCancelExecution: {MethodCancelExecution, ExposureEmbeddedOnly, MutationNone, false, "legacy cancel without epoch CAS; IPC uses execution.stopRun/stopSubtree"},
+	MethodApproveChecks:   {MethodApproveChecks, ExposureEmbeddedOnly, MutationNone, false, "legacy approval without current revision; IPC uses checks.approveCurrent"},
+
+	// ---- v1.1 typed methods (18, all IPC allowed) ----
+	MethodStopRun:               {MethodStopRun, ExposureIPC, MutationDurableReceipt, true, "exact run/epoch stop + durable receipt"},
+	MethodPreviewStopSubtree:    {MethodPreviewStopSubtree, ExposureIPC, MutationNone, false, "read-only subtree stop preview"},
+	MethodStopSubtree:           {MethodStopSubtree, ExposureIPC, MutationDurableReceipt, true, "exact subtree stop + durable receipt"},
+	MethodStartIntent:           {MethodStartIntent, ExposureIPC, MutationDurableReceipt, true, "constrained start intent + BeginRun atomic receipt"},
+	MethodActiveRuns:            {MethodActiveRuns, ExposureIPC, MutationNone, false, "bounded active runs view"},
+	MethodEventsHistory:         {MethodEventsHistory, ExposureIPC, MutationNone, false, "scoped cursor-bound history"},
+	MethodSubscribeEventsScoped: {MethodSubscribeEventsScoped, ExposureIPC, MutationNone, false, "scoped NDJSON live stream"},
+	MethodEventsDetail:          {MethodEventsDetail, ExposureIPC, MutationNone, false, "bounded sanitized event detail"},
+	MethodApproveCurrentChecks:  {MethodApproveCurrentChecks, ExposureIPC, MutationDurableReceipt, true, "CAS check approval + atomic receipt"},
+	MethodSessionChecks:         {MethodSessionChecks, ExposureIPC, MutationNone, false, "bounded session checks view"},
+	MethodAcceptCheckResult:     {MethodAcceptCheckResult, ExposureIPC, MutationDurableReceipt, true, "CAS check acceptance + atomic receipt"},
+	MethodWorkflowSummary:       {MethodWorkflowSummary, ExposureIPC, MutationNone, false, "typed workflow summary"},
+	MethodApproveWorkflowGate:   {MethodApproveWorkflowGate, ExposureIPC, MutationDurableReceipt, true, "CAS workflow gate approval + atomic receipt"},
+	MethodMessageViews:          {MethodMessageViews, ExposureIPC, MutationNone, false, "bounded sanitized message views"},
+	MethodTaskView:              {MethodTaskView, ExposureIPC, MutationNone, false, "bounded task view"},
+	MethodTaskResult:            {MethodTaskResult, ExposureIPC, MutationNone, false, "bounded task result view"},
+	MethodToolPolicyGet:         {MethodToolPolicyGet, ExposureIPC, MutationNone, false, "effective workspace tool policy"},
+	MethodToolPolicyUpdate:      {MethodToolPolicyUpdate, ExposureIPC, MutationDurableReceipt, true, "CAS tool policy write + durable receipt"},
+
+	// ---- v1.2 consumer contract methods (3, all IPC allowed) ----
+	MethodListSessionRows:   {MethodListSessionRows, ExposureIPC, MutationNone, false, "bounded sanitized session rows list"},
+	MethodGetSessionRow:     {MethodGetSessionRow, ExposureIPC, MutationNone, false, "bounded sanitized session row"},
+	MethodPatchPresentation: {MethodPatchPresentation, ExposureIPC, MutationIdempotentPresent, true, "atomic presentation patch + durable receipt"},
+
+	// ---- v1.3 HP-P2 daemon lifecycle & workspace methods (6, all IPC allowed) ----
+	MethodWorkspaceOpen:    {MethodWorkspaceOpen, ExposureIPC, MutationLifecycle, true, "open/attach canonical workspace"},
+	MethodWorkspaceRelease: {MethodWorkspaceRelease, ExposureIPC, MutationLifecycle, true, "release client workspace attachment"},
+	MethodWorkspaceClose:   {MethodWorkspaceClose, ExposureIPC, MutationLifecycle, true, "quiesce/close managed workspace"},
+	MethodWorkspaceList:    {MethodWorkspaceList, ExposureIPC, MutationNone, false, "list daemon-managed workspaces"},
+	MethodDaemonHealth:     {MethodDaemonHealth, ExposureIPC, MutationNone, false, "daemon health & resource counters"},
+	MethodDaemonDrain:      {MethodDaemonDrain, ExposureIPC, MutationGlobalControl, true, "quiesce/cancel_quiesce/stop daemon"},
+
+	// ---- v1.3 HP-P2 configuration, credentials, MCP & plugin single-writer methods (10, all IPC allowed) ----
+	MethodConfigSchema:         {MethodConfigSchema, ExposureIPC, MutationNone, false, "canonical Core config JSON schema + digest"},
+	MethodConfigGet:            {MethodConfigGet, ExposureIPC, MutationNone, false, "redacted config view + CAS digests"},
+	MethodConfigPatch:          {MethodConfigPatch, ExposureIPC, MutationGlobalControl, true, "single-writer CAS config write + global receipt"},
+	MethodConfigTrustSet:       {MethodConfigTrustSet, ExposureIPC, MutationGlobalControl, true, "canonical workspace trust write + global receipt"},
+	MethodCredentialsStatus:    {MethodCredentialsStatus, ExposureIPC, MutationNone, false, "stored secret names only (never values)"},
+	MethodCredentialsSet:       {MethodCredentialsSet, ExposureIPC, MutationGlobalControl, true, "write-only secret store update + HMAC-protected receipt"},
+	MethodCredentialsDelete:    {MethodCredentialsDelete, ExposureIPC, MutationGlobalControl, true, "secret deletion + global receipt"},
+	MethodMCPConfigGet:         {MethodMCPConfigGet, ExposureIPC, MutationNone, false, "MCP server config + CAS digest"},
+	MethodMCPConfigUpdate:      {MethodMCPConfigUpdate, ExposureIPC, MutationGlobalControl, true, "single-writer CAS MCP config write + global receipt"},
+	MethodPluginsDesiredUpdate: {MethodPluginsDesiredUpdate, ExposureIPC, MutationGlobalControl, true, "single-writer plugins.json CAS + multi-Engine reconcile"},
+}
+
+// LookupIPCMethod returns the explicit A3 classification for method.
+func LookupIPCMethod(method string) (IPCMethodSpec, bool) {
+	spec, ok := ipcAllowlist[method]
+	return spec, ok
+}
+
+// IPCMethodAllowed reports whether method is explicitly allowed on the daemon IPC transport.
+func IPCMethodAllowed(method string) bool {
+	spec, ok := ipcAllowlist[method]
+	return ok && spec.Exposure == ExposureIPC
+}
+
+// IPCAllowlist returns all catalog methods explicitly allowed on the daemon IPC transport, in catalog order.
+func IPCAllowlist() []Method {
+	out := make([]Method, 0, len(catalog))
+	for _, m := range catalog {
+		if IPCMethodAllowed(m.Name) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// EmbeddedOnlyMethods returns all catalog methods explicitly excluded from daemon IPC, in catalog order.
+func EmbeddedOnlyMethods() []Method {
+	out := make([]Method, 0, 7)
+	for _, m := range catalog {
+		if spec, ok := ipcAllowlist[m.Name]; ok && spec.Exposure == ExposureEmbeddedOnly {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// IsDaemonOnlyCapability reports whether name is served only by the local daemon transport
+// and must be reported as Supported=false on Embedded handshakes.
+func IsDaemonOnlyCapability(name string) bool {
+	switch name {
+	case CapDaemonDetach, CapReceiptsDurable, CapDaemonAdmin,
+		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
+		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsEmbeddedOnlyCapability reports whether name belongs exclusively to Embedded-only legacy methods
+// and must be reported as Supported=false on daemon IPC handshakes.
+func IsEmbeddedOnlyCapability(name string) bool {
+	switch name {
+	case CapExecutionStart, CapExecutionCancel, CapTaskStateRead,
+		CapEventsQuery, CapEventsSubscribe, CapChecksApprove:
+		return true
+	default:
+		return false
+	}
+}

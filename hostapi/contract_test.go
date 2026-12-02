@@ -15,12 +15,13 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// updateSchema regenerates only the current additive schema; 1.0 and 1.1 are frozen.
-var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.2 schema only")
+// updateSchema regenerates only the current additive schema; 1.0, 1.1 and 1.2 are frozen.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.3 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
 const schemaV11Path = "schema/host-api-v1.1.json"
 const schemaV12Path = "schema/host-api-v1.2.json"
+const schemaV13Path = "schema/host-api-v1.3.json"
 
 // dtos are the named types of the contract, by the names the catalog uses. Every type the catalog
 // names must be here, and every type reachable from them must belong to this package or be one of the
@@ -37,6 +38,15 @@ func register(vs ...any) {
 var v11DTOs = map[string]bool{}
 
 var v12DTOs = map[string]bool{}
+
+var v13DTOs = map[string]bool{}
+
+func registerV13(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v13DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
 
 func registerV12(vs ...any) {
 	register(vs...)
@@ -79,6 +89,23 @@ func init() {
 		hostapi.ToolPolicyRequest{}, hostapi.ToolPolicyView{}, hostapi.UpdateToolPolicyRequest{},
 	)
 	registerV12(hostapi.SessionRow{}, hostapi.SessionRowPage{}, hostapi.SessionPresentationPatched{}, hostapi.StartRefusalDetails{})
+	registerV13(
+		hostapi.IPCCommandMeta{}, hostapi.IPCRequest{}, hostapi.IPCResponse{},
+		hostapi.WorkspaceOpenRequest{}, hostapi.WorkspaceOpenView{},
+		hostapi.WorkspaceReleaseRequest{}, hostapi.WorkspaceReleaseResult{},
+		hostapi.WorkspaceCloseRequest{}, hostapi.WorkspaceCloseResult{},
+		hostapi.WorkspaceListRequest{}, hostapi.WorkspaceListView{},
+		hostapi.DaemonHealthRequest{}, hostapi.DaemonHealthView{},
+		hostapi.DaemonDrainRequest{}, hostapi.DaemonDrainResult{},
+		hostapi.ConfigSchemaRequest{}, hostapi.ConfigSchemaView{},
+		hostapi.ConfigGetRequest{}, hostapi.ConfigView{},
+		hostapi.ConfigPatchRequest{}, hostapi.ConfigPatchResult{},
+		hostapi.ConfigTrustSetRequest{}, hostapi.ConfigTrustSetResult{},
+		hostapi.CredentialsStatusRequest{}, hostapi.CredentialsStatusView{},
+		hostapi.CredentialsSetRequest{}, hostapi.CredentialsDeleteRequest{}, hostapi.CredentialsMutationResult{},
+		hostapi.MCPConfigGetRequest{}, hostapi.MCPConfigUpdateRequest{}, hostapi.MCPConfigView{},
+		hostapi.PluginsDesiredUpdateRequest{}, hostapi.PluginsDesiredUpdateResult{},
+	)
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
 	for i, c := range codes {
@@ -206,7 +233,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -256,7 +283,7 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
 		path  string
 		minor int
-	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}} {
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}} {
 		t.Run(spec.path, func(t *testing.T) {
 			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
@@ -288,6 +315,9 @@ func generateSchema(minor int) map[string]any {
 	if minor >= 2 {
 		supported[hostapi.CapStartRefusals] = true
 	}
+	if minor >= 3 {
+		supported[hostapi.CapReceiptsDurable] = true
+	}
 	for _, m := range hostapi.Catalog() {
 		_, since, _ := hostapi.ParseVersion(m.Since)
 		if since > minor {
@@ -299,6 +329,9 @@ func generateSchema(minor int) map[string]any {
 	}
 	if !legacy {
 		requests["ExecutionLimits"], requests["StopTarget"] = true, true
+	}
+	if minor >= 3 {
+		requests["IPCCommandMeta"], requests["IPCRequest"] = true, true
 	}
 	supportedNames := make([]string, 0, len(supported))
 	for s := range supported {
@@ -381,7 +414,7 @@ func generateSchema(minor int) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -391,6 +424,12 @@ func generateSchema(minor int) map[string]any {
 		define(dtos[name])
 	}
 	unsupported := hostapi.UnsupportedCapabilities()
+	if minor < 3 {
+		// Frozen v1.0, v1.1 and v1.2 schemas listed HP-P2 capabilities as unsupported.
+		unsupported[hostapi.CapReceiptsDurable] = "HP-P2: durable admission receipts"
+		unsupported[hostapi.CapDaemonDetach] = "HP-P2: local daemon host"
+		unsupported[hostapi.CapConfiguration] = "not in Host API v1"
+	}
 	unsupportedNames := make([]string, 0, len(unsupported))
 	for name := range unsupported {
 		unsupportedNames = append(unsupportedNames, name)
@@ -400,8 +439,14 @@ func generateSchema(minor int) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID}[minor]
-	version := [...]string{"1.0", "1.1", "1.2"}[minor]
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3"}[minor]
+	transports := []string{hostapi.TransportEmbedded}
+	durability := []string{hostapi.ReceiptDurabilityProcess}
+	if minor >= 3 {
+		transports = []string{hostapi.TransportEmbedded, hostapi.TransportDaemon}
+		durability = []string{hostapi.ReceiptDurabilityProcess, hostapi.ReceiptDurabilityDurable}
+	}
 	return map[string]any{
 		"$schema":    "https://json-schema.org/draft/2020-12/schema",
 		"$id":        id,
@@ -410,12 +455,12 @@ func generateSchema(minor int) map[string]any {
 		"errors":     codeSpecs,
 		"limits":     map[string]int{"maxRequestBytes": hostapi.MaxRequestBytes, "maxMessageContentBytes": hostapi.MaxMessageContentBytes, "maxPageBytes": hostapi.MaxPageBytes, "maxPageItems": hostapi.MaxPageItems, "maxEventDataBytes": hostapi.MaxEventDataBytes},
 		"events":     map[string]any{"supportedSchema": hostapi.SupportedEventSchema, "reliability": []string{hostapi.ReliabilityDurable, hostapi.ReliabilityLive}, "streamItemKinds": []string{hostapi.StreamEvent, hostapi.StreamGap}},
-		"transports": []string{hostapi.TransportEmbedded},
+		"transports": transports,
 		"capabilities": map[string]any{
 			"supported":   supportedNames,
 			"unsupported": unsupportedList,
 		},
-		"receiptDurability": []string{hostapi.ReceiptDurabilityProcess},
+		"receiptDurability": durability,
 		"$defs":             defs,
 	}
 }

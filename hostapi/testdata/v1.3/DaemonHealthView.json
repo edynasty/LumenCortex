@@ -1,0 +1,12 @@
+{
+  "serverInstanceId": "string-1",
+  "hostApi": "string-1",
+  "wireProtocol": "string-1",
+  "productVersion": "string-1",
+  "state": "string-1",
+  "startedAt": "2026-12-01T00:00:00Z",
+  "workspaceCount": 2,
+  "degradedCount": 2,
+  "activeStreams": 2,
+  "configGeneration": 2
+}

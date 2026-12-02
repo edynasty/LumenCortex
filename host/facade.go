@@ -1,0 +1,247 @@
+package host
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync/atomic"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/runtime"
+)
+
+// FacadeConfig configures a WorkspaceFacade shared by Embedded or by multiple authenticated daemon
+// IPC principals targeting the same canonical workspace Engine and RunSupervisor.
+type FacadeConfig struct {
+	Engine     *runtime.Engine
+	Supervisor *runtime.RunSupervisor
+	// ProductVersion is reported by handshakes; empty reports Engine.Health().Version.
+	ProductVersion string
+	// CursorInstance binds opaque event cursors. Empty generates a fresh per-facade random ID
+	// (Embedded default); daemon mode supplies the persistent db_incarnation so cursors survive
+	// normal daemon restarts and reset on database rebuild.
+	CursorInstance string
+}
+
+// CallContext binds one authenticated caller's identity, grant gate, transport mode and optional
+// Host API 1.3 IPC command metadata to a single RPC or stream invocation. Zero ambient state.
+type CallContext struct {
+	ClientID            string
+	Principal           Principal
+	IntentAuthority     IntentAuthority
+	Gate                *GrantGate
+	AllowEmbeddedLegacy bool
+	TransportKind       string
+	WireProtocol        string
+	ServerInstanceID    string
+	StrictGrantErrors   bool
+	CommandMeta         *hostapi.IPCCommandMeta
+	// HandshakeNamespace overrides the CommandNamespace reported by host.handshake (used by daemon
+	// durable namespaces bound to the authenticated principal).
+	HandshakeNamespace string
+	// ObservedGeneration, if non-nil, receives the grant generation captured at call admission so
+	// the IPC transport can bind the live connection before outbound delivery (P2-ENG-03).
+	ObservedGeneration func(gen uint64)
+}
+
+// WorkspaceFacade is the shared, workspace-scoped Host Facade over one open Engine and its
+// RunSupervisor. It owns no second runtime, session store, or recovery system; Embedded wraps one
+// WorkspaceFacade with one GrantGate, and the local daemon shares one WorkspaceFacade per workspace
+// across concurrent authenticated clients.
+type WorkspaceFacade struct {
+	engine         *runtime.Engine
+	supervisor     *runtime.RunSupervisor
+	product        string
+	instanceID     string
+	cursorInstance string
+	workspaceID    string
+	workspacePath  string
+
+	receipts receiptTable
+	diag     diagRing
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	quiescing atomic.Bool
+	closed    atomic.Bool
+}
+
+// NewWorkspaceFacade constructs a WorkspaceFacade over an open Engine and its RunSupervisor.
+func NewWorkspaceFacade(cfg FacadeConfig) (*WorkspaceFacade, error) {
+	if cfg.Engine == nil || !cfg.Supervisor.OwnsEngine(cfg.Engine) {
+		return nil, errors.New("host: supervisor must belong to the supplied Engine")
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, fmt.Errorf("host: instance id: %w", err)
+	}
+	instanceID := hex.EncodeToString(id[:])
+	cursorInst := cfg.CursorInstance
+	if cursorInst == "" {
+		cursorInst = instanceID
+	}
+	info := cfg.Engine.StateInfo()
+	sum := sha256.Sum256([]byte(info.Workspace))
+	product := cfg.ProductVersion
+	if product == "" {
+		product = cfg.Engine.Health().Version
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &WorkspaceFacade{
+		engine:         cfg.Engine,
+		supervisor:     cfg.Supervisor,
+		product:        product,
+		instanceID:     instanceID,
+		cursorInstance: cursorInst,
+		workspaceID:    "ws_" + hex.EncodeToString(sum[:16]),
+		workspacePath:  info.Workspace,
+		ctx:            ctx,
+		cancel:         cancel,
+	}
+	f.receipts.init(f.instanceID)
+	return f, nil
+}
+
+// WorkspaceID returns the opaque canonical workspace identifier.
+func (f *WorkspaceFacade) WorkspaceID() string { return f.workspaceID }
+
+// WorkspacePath returns the canonical workspace path anchored by Core.
+func (f *WorkspaceFacade) WorkspacePath() string { return f.workspacePath }
+
+// InstanceID returns this facade's process-instance identifier.
+func (f *WorkspaceFacade) InstanceID() string { return f.instanceID }
+
+// CursorInstance returns the instance binding embedded in issued event cursors.
+func (f *WorkspaceFacade) CursorInstance() string { return f.cursorInstance }
+
+// Engine returns the underlying Engine owned by the workspace manager.
+func (f *WorkspaceFacade) Engine() *runtime.Engine { return f.engine }
+
+// Supervisor returns the underlying RunSupervisor owned by the workspace manager.
+func (f *WorkspaceFacade) Supervisor() *runtime.RunSupervisor { return f.supervisor }
+
+// Diagnostic returns the internal error text for a DiagnosticID, for host-local logs only.
+func (f *WorkspaceFacade) Diagnostic(id string) (string, bool) { return f.diag.get(id) }
+
+// SetQuiescing toggles reversible quiesce mode (HP-02 / HP-19): while true, new top-level session
+// creation and execution starts are refused with SERVER_DRAINING, while active-run stops, approvals,
+// queries and receipts remain permitted.
+func (f *WorkspaceFacade) SetQuiescing(q bool) { f.quiescing.Store(q) }
+
+// Quiescing reports whether this facade is currently quiescing.
+func (f *WorkspaceFacade) Quiescing() bool { return f.quiescing.Load() }
+
+// Closed reports whether Close has been called on this facade.
+func (f *WorkspaceFacade) Closed() bool { return f.closed.Load() }
+
+// Close stops new admissions and cancels open streams served by this facade.
+func (f *WorkspaceFacade) Close() error {
+	if f.closed.CompareAndSwap(false, true) {
+		f.cancel()
+	}
+	return nil
+}
+
+// DecodeStrict validates and decodes raw strictly against the concrete struct pointer v using the
+// Host API strict JSON schema rules (no unknown fields, no duplicate keys, no trailing tokens,
+// bounded by MaxRequestBytes). Exported for internal/daemon.
+func DecodeStrict(raw json.RawMessage, v any) error { return decode(raw, v) }
+
+// MapError maps any Core error to a sanitized *hostapi.Error and records unmapped errors under a
+// DiagnosticID on this facade. Exported for internal/daemon.
+func (f *WorkspaceFacade) MapError(err error) *hostapi.Error { return f.mapError(err) }
+
+// callEnv binds one call's shared WorkspaceFacade and explicit per-caller CallContext without any
+// ambient or global principal state.
+type callEnv struct {
+	*WorkspaceFacade
+	cc *CallContext
+}
+
+// Call executes one unary Host API method for the caller in cc and returns the encoded response.
+func (f *WorkspaceFacade) Call(ctx context.Context, cc *CallContext, method string, request json.RawMessage) (json.RawMessage, error) {
+	var encoded json.RawMessage
+	err := f.CallWithWriter(ctx, cc, method, request, func(out json.RawMessage) error {
+		encoded = out
+		return nil
+	})
+	return encoded, err
+}
+
+// CallWithWriter executes one unary Host API method for cc and invokes write inside the caller's
+// GrantGate generation guard so that outbound bytes are never written after revocation (P2-ENG-03).
+// For commands, a post-commit revocation refuses disclosure of the response without rolling back or
+// misreporting the already committed Core side effect.
+func (f *WorkspaceFacade) CallWithWriter(ctx context.Context, cc *CallContext, method string, request json.RawMessage, write func(out json.RawMessage) error) error {
+	if cc == nil || cc.Gate == nil {
+		return hostapi.NewError(hostapi.CodeInternal, "missing caller authorization context")
+	}
+	env := &callEnv{WorkspaceFacade: f, cc: cc}
+	m, err := env.admit(ctx, method, hostapi.KindQuery, hostapi.KindCommand)
+	if err != nil {
+		return err
+	}
+	if f.quiescing.Load() && isQuiesceBlockedMethod(m.Name) {
+		return hostapi.NewError(hostapi.CodeServerDraining, "workspace is quiescing; new top-level work is paused")
+	}
+	grant, err := cc.Gate.Capture(m.Capability)
+	if err != nil {
+		return err
+	}
+	if cc.ObservedGeneration != nil {
+		cc.ObservedGeneration(grant)
+	}
+	ctx = context.WithValue(ctx, callGrantKey{}, grant)
+	hfn, ok := handlers[m.Name]
+	if !ok {
+		return hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not implemented on this facade", method))
+	}
+	resp, err := hfn(ctx, env, request)
+	if err != nil {
+		return f.mapError(err)
+	}
+	out, err := f.encodeResponse(resp)
+	if err != nil {
+		return err
+	}
+	// Hold the captured grant generation across outbound delivery for queries and for daemon IPC
+	// command responses (P2-ENG-03). Embedded command responses retain their v1.0/v1.1 post-commit
+	// return behavior.
+	if m.Kind == hostapi.KindCommand && cc.AllowEmbeddedLegacy {
+		if write != nil {
+			return write(out)
+		}
+		return nil
+	}
+	unlock, err := cc.Gate.HoldGeneration(ctx, m.Capability, grant)
+	if err != nil {
+		return f.mapError(err)
+	}
+	defer unlock()
+	if write != nil {
+		return write(out)
+	}
+	return nil
+}
+
+// OpenStream opens one Host API event stream bound to cc's GrantGate and workspace scope.
+func (f *WorkspaceFacade) OpenStream(ctx context.Context, cc *CallContext, method string, request json.RawMessage) (hostapi.Stream, error) {
+	if cc == nil || cc.Gate == nil {
+		return nil, hostapi.NewError(hostapi.CodeInternal, "missing caller authorization context")
+	}
+	env := &callEnv{WorkspaceFacade: f, cc: cc}
+	return env.openStream(ctx, method, request)
+}
+
+func isQuiesceBlockedMethod(method string) bool {
+	switch method {
+	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent:
+		return true
+	default:
+		return false
+	}
+}

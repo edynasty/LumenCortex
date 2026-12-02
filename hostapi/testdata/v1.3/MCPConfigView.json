@@ -1,0 +1,8 @@
+{
+  "scopeKind": "string-1",
+  "digest": "string-1",
+  "configGeneration": 2,
+  "servers": {
+    "k": 1
+  }
+}

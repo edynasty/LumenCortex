@@ -131,7 +131,9 @@ func buildCatalog() []Method {
 	methods = append(methods, V11ApprovalCatalog()...)
 	methods = append(methods, V11ProjectionCatalog()...)
 	methods = append(methods, V11ToolPolicyCatalog()...)
-	return append(methods, consumerCatalog...)
+	methods = append(methods, consumerCatalog...)
+	methods = append(methods, v13DaemonCatalog...)
+	return append(methods, v13ConfigCatalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.
@@ -153,8 +155,6 @@ func LookupMethod(name string) (Method, bool) {
 
 // Unsupported capabilities of v1 and the phase that delivers each (ADR-0026 frontier).
 var unsupported = map[string]string{
-	CapReceiptsDurable:    "HP-P2: durable admission receipts",
-	CapDaemonDetach:       "HP-P2: local daemon host",
 	CapTaskStateEdit:      "not in Host API v1; planned with the Task domain extension",
 	CapFilesWriteCAS:      "not in Host API v1 (CORE-REQ-02 writes are not implemented in Core)",
 	CapRecoveryChild:      "HP-P3: recovery and reconciliation through the host",
@@ -163,7 +163,6 @@ var unsupported = map[string]string{
 	CapLSP:                "HP-P4: LSP lifecycle",
 	CapPluginsManage:      "HP-P4: plugin lifecycle",
 	CapPluginsDeclarative: "HP-P4: declarative plugin contributions",
-	CapConfiguration:      "not in Host API v1",
 	CapCognitive:          "not in Host API v1",
 }
 
@@ -177,9 +176,9 @@ func UnsupportedCapabilities() map[string]string {
 }
 
 // SupportedCapabilities lists the capabilities the v1 catalog implements, sorted, including the
-// process-scoped receipts that no method is named after.
+// process-scoped and durable receipts that no method is named after.
 func SupportedCapabilities() []string {
-	seen := map[string]bool{CapReceiptsProcess: true, CapStartRefusals: true}
+	seen := map[string]bool{CapReceiptsProcess: true, CapReceiptsDurable: true, CapStartRefusals: true}
 	for _, m := range catalog {
 		seen[m.Capability] = true
 	}

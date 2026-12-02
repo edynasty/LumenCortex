@@ -13,7 +13,7 @@ import (
 // bound to the workspace, session, filter, cursor schema and store instance (HP1-F07). A pointer of
 // another filter, schema, instance or a position ahead of committed history is CURSOR_EXPIRED, so a
 // broader or narrower query can never silently continue from something this filter left out.
-func handleEventsHistory(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleEventsHistory(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.EventsHistoryRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func handleEventsHistory(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	}
 	out := hostapi.EventsHistoryPage{
 		Events: make([]hostapi.EventEnvelope, 0, len(page.Events)), HasMore: page.HasMore,
-		CursorSchema: hostapi.CursorSchemaV11, Filter: b.filter, Instance: h.instanceID,
+		CursorSchema: hostapi.CursorSchemaV11, Filter: b.filter, Instance: b.instance,
 		NextCursor:    h.encodeCursor(b, sessionID, page.Cursor),
 		PrunedThrough: h.encodeCursor(b, sessionID, page.PrunedThrough),
 		HighWatermark: h.encodeCursor(b, sessionID, page.HighWatermark),
@@ -75,7 +75,7 @@ func handleEventsHistory(ctx context.Context, h *Embedded, raw json.RawMessage) 
 // handleEventsDetail is events.detail: a bounded, sanitized projection of already authorized transcript
 // rows for one event, resolved through Core's existing fence and withheld rules (HP1-F06). It never
 // copies the transcript, never returns provider payloads and never grants anything.
-func handleEventsDetail(ctx context.Context, h *Embedded, raw json.RawMessage) (any, error) {
+func handleEventsDetail(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.EventDetailRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
