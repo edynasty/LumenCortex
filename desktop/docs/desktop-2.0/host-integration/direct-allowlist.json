@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "DT-04 §16 Embedded transition register. coreCalls/hostCalls are computed from the source by host_allowlist_test.go (Core 1ef291d via scripts/with-local-core.sh); classification and reasons are reviewed. A daemon profile must close every entry whose coreCalls is non-empty; none exists in this build.",
+  "note": "DT-04 §16 Embedded transition register. coreCalls/hostCalls are computed from the source by host_allowlist_test.go (Core 9ccc2007 via scripts/with-local-core.sh); classification and reasons are reviewed. A daemon profile must close every entry whose coreCalls is non-empty; none exists in this build.",
   "entries": [
     {
       "binding": "AcceptCheck",

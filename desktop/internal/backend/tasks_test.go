@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	lcx "github.com/edynasty/LumenCortex/runtime"
 	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 const taskObjective = "Write ok.txt in the task worktree"
