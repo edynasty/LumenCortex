@@ -11,6 +11,11 @@ func (c *Client) StartIntent(ctx context.Context, req hostapi.StartIntentRequest
 		return hostapi.CommandReceipt{}, err
 	}
 	for _, cap := range req.RequiredCapabilities {
+		if cap == hostapi.CapStartRefusals {
+			if err := c.requireConsumerAPI(); err != nil {
+				return hostapi.CommandReceipt{}, err
+			}
+		}
 		if err := c.require(cap); err != nil {
 			return hostapi.CommandReceipt{}, err
 		}

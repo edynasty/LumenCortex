@@ -130,7 +130,8 @@ func buildCatalog() []Method {
 	methods = append(methods, v11EventCatalog...)
 	methods = append(methods, V11ApprovalCatalog()...)
 	methods = append(methods, V11ProjectionCatalog()...)
-	return append(methods, V11ToolPolicyCatalog()...)
+	methods = append(methods, V11ToolPolicyCatalog()...)
+	return append(methods, consumerCatalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.
@@ -178,7 +179,7 @@ func UnsupportedCapabilities() map[string]string {
 // SupportedCapabilities lists the capabilities the v1 catalog implements, sorted, including the
 // process-scoped receipts that no method is named after.
 func SupportedCapabilities() []string {
-	seen := map[string]bool{CapReceiptsProcess: true}
+	seen := map[string]bool{CapReceiptsProcess: true, CapStartRefusals: true}
 	for _, m := range catalog {
 		seen[m.Capability] = true
 	}

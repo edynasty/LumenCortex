@@ -25,6 +25,38 @@ type SessionUIPatch struct {
 	Delegation *string `json:"delegation,omitempty"`
 }
 
+// PatchHostPresentation applies an authorized presentation patch without changing delegation.
+// Setting archived holds the same per-session lock as Start until the patch is durable. This
+// serializes with other Engines too, without treating a dead process's stale status as activity.
+func (e *Engine) PatchHostPresentation(ctx context.Context, sessionID string, title *string, pinned, archived *bool) error {
+	if archived != nil && *archived {
+		lock, err := e.acquireRun(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
+	}
+	patch := make(map[string]any, 3)
+	if title != nil {
+		patch["title"] = strings.TrimSpace(*title)
+	}
+	if pinned != nil {
+		patch["pinned"] = *pinned
+	}
+	if archived != nil {
+		patch["archived"] = *archived
+	}
+	if len(patch) == 0 {
+		_, err := e.store.Get(ctx, sessionID)
+		return err
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	return e.store.PatchSessionPresentation(ctx, sessionID, raw)
+}
+
 func (e *Engine) UpdateSessionUI(ctx context.Context, sessionID string, patch SessionUIPatch) (SessionInfo, error) {
 	var delegation string
 	if patch.Delegation != nil {

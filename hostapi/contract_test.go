@@ -15,11 +15,12 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// updateSchema regenerates only the additive schema; 1.0 is a frozen contract.
-var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.1 schema only")
+// updateSchema regenerates only the current additive schema; 1.0 and 1.1 are frozen.
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.2 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
 const schemaV11Path = "schema/host-api-v1.1.json"
+const schemaV12Path = "schema/host-api-v1.2.json"
 
 // dtos are the named types of the contract, by the names the catalog uses. Every type the catalog
 // names must be here, and every type reachable from them must belong to this package or be one of the
@@ -34,6 +35,15 @@ func register(vs ...any) {
 }
 
 var v11DTOs = map[string]bool{}
+
+var v12DTOs = map[string]bool{}
+
+func registerV12(vs ...any) {
+	register(vs...)
+	for _, v := range vs {
+		v12DTOs[reflect.TypeOf(v).Name()] = true
+	}
+}
 
 func registerV11(vs ...any) {
 	register(vs...)
@@ -68,6 +78,7 @@ func init() {
 		hostapi.MessageViewsRequest{}, hostapi.MessageViewsPage{}, hostapi.TaskViewRequest{}, hostapi.TaskView{}, hostapi.TaskResultRequest{}, hostapi.TaskResultView{},
 		hostapi.ToolPolicyRequest{}, hostapi.ToolPolicyView{}, hostapi.UpdateToolPolicyRequest{},
 	)
+	registerV12(hostapi.SessionRow{}, hostapi.SessionRowPage{}, hostapi.SessionPresentationPatched{}, hostapi.StartRefusalDetails{})
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
 	for i, c := range codes {
@@ -86,7 +97,12 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeOf(hostapi.Outcome("")):       {"succeeded", "failed", "cancelled", "outcome_unknown"},
 	reflect.TypeOf(hostapi.Policy("")):        {"read-only", "workspace", "full"},
 	reflect.TypeOf(hostapi.Retry("")):         {"never", "same_command", "after_refresh", "after_reconcile"},
-	reflect.TypeOf(hostapi.Code("")):          nil, // filled from Codes()
+	reflect.TypeOf(hostapi.StartRefusalReason("")): {
+		string(hostapi.StartUnknownModel), string(hostapi.StartModelWithoutTools), string(hostapi.StartUnknownAgent),
+		string(hostapi.StartAgentIneligible), string(hostapi.StartInvalidEffort), string(hostapi.StartIntentUnsupported),
+		string(hostapi.StartPolicyChanged), string(hostapi.StartInvalidConfig), string(hostapi.StartCredentialMissing), string(hostapi.StartRetiredConfig),
+	},
+	reflect.TypeOf(hostapi.Code("")): nil, // filled from Codes()
 }
 
 var (
@@ -190,7 +206,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -238,16 +254,16 @@ func TestUnknownEnumValuesAreConservative(t *testing.T) {
 // with -update-schema and the diff reviewed.
 func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
-		path   string
-		legacy bool
-	}{{schemaPath, true}, {schemaV11Path, false}} {
+		path  string
+		minor int
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}} {
 		t.Run(spec.path, func(t *testing.T) {
-			got, err := json.MarshalIndent(generateSchema(spec.legacy), "", "  ")
+			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
 				t.Fatal(err)
 			}
 			got = append(got, '\n')
-			if *updateSchema && !spec.legacy {
+			if *updateSchema && spec.minor == hostapi.APIMinor {
 				if err := os.WriteFile(spec.path, got, 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -264,12 +280,17 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	}
 }
 
-func generateSchema(legacy bool) map[string]any {
+func generateSchema(minor int) map[string]any {
+	legacy := minor == 0
 	requests := map[string]bool{"Scope": true, "Preconditions": true, "WorktreeDiscard": true}
 	methods := make([]hostapi.Method, 0)
 	supported := map[string]bool{hostapi.CapReceiptsProcess: true}
+	if minor >= 2 {
+		supported[hostapi.CapStartRefusals] = true
+	}
 	for _, m := range hostapi.Catalog() {
-		if legacy && m.Since != "1.0" {
+		_, since, _ := hostapi.ParseVersion(m.Since)
+		if since > minor {
 			continue
 		}
 		methods = append(methods, m)
@@ -360,7 +381,7 @@ func generateSchema(legacy bool) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if legacy && v11DTOs[name] {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -379,10 +400,8 @@ func generateSchema(legacy bool) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id, version := hostapi.SchemaV11ID, hostapi.APIVersion
-	if legacy {
-		id, version = hostapi.SchemaID, "1.0"
-	}
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2"}[minor]
 	return map[string]any{
 		"$schema":    "https://json-schema.org/draft/2020-12/schema",
 		"$id":        id,

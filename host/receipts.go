@@ -36,7 +36,8 @@ type receiptEntry struct {
 	settledMu sync.Mutex
 	settled   *runtime.HostRunSettlement
 	sessID    string
-	err       *hostapi.Error // the rejection, when the Start refused
+	err       *hostapi.Error             // the rejection, when the Start refused
+	refusal   hostapi.StartRefusalReason // opt-in detail, never included in the legacy receipt lookup
 }
 
 func (t *receiptTable) init(instanceID string) {

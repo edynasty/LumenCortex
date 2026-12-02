@@ -18,10 +18,22 @@ import (
 // addFixtures writes the wire fixture of a contract type that has none. It never rewrites an existing
 // fixture: fixtures are the wire a released v1 client or server already speaks, so they are
 // append-only. A fixture that no longer decodes is a breaking change, not a fixture to regenerate.
-var addFixtures = flag.Bool("add-fixtures", false, "write missing Host API 1.1 fixtures (never overwrites)")
+var addFixtures = flag.Bool("add-fixtures", false, "write missing Host API 1.2 fixtures (never overwrites)")
 
 const fixtureDir = "testdata/v1"
 const fixtureV11Dir = "testdata/v1.1"
+const fixtureV12Dir = "testdata/v1.2"
+
+func fixtureDirectory(name string) string {
+	switch {
+	case v12DTOs[name]:
+		return fixtureV12Dir
+	case v11DTOs[name]:
+		return fixtureV11Dir
+	default:
+		return fixtureDir
+	}
+}
 
 // HP-G02/HP-G05: every contract type has a committed v1 wire fixture with every field set. The current
 // DTO must decode it strictly (no field renamed, removed or retyped) and encode it back to the same
@@ -39,13 +51,10 @@ func TestV1WireFixturesStillDecode(t *testing.T) {
 	}
 	for _, name := range names {
 		typ := dtos[name]
-		dir := fixtureDir
-		if v11DTOs[name] {
-			dir = fixtureV11Dir
-		}
+		dir := fixtureDirectory(name)
 		path := filepath.Join(dir, name+".json")
 		want, err := os.ReadFile(path)
-		if os.IsNotExist(err) && *addFixtures && dir == fixtureV11Dir {
+		if os.IsNotExist(err) && *addFixtures && dir == fixtureV12Dir {
 			v := reflect.New(typ)
 			fill(v.Elem(), 0)
 			raw, err := json.MarshalIndent(v.Interface(), "", "  ")
@@ -95,14 +104,14 @@ func TestV1WireFixturesStillDecode(t *testing.T) {
 			}
 		}
 	}
-	for _, dir := range []string{fixtureDir, fixtureV11Dir} {
+	for _, dir := range []string{fixtureDir, fixtureV11Dir, fixtureV12Dir} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range entries {
 			name := e.Name()[:len(e.Name())-len(filepath.Ext(e.Name()))]
-			if _, ok := dtos[name]; !ok || v11DTOs[name] != (dir == fixtureV11Dir) {
+			if _, ok := dtos[name]; !ok || fixtureDirectory(name) != dir {
 				t.Fatalf("unexpected fixture %s/%s", dir, e.Name())
 			}
 		}

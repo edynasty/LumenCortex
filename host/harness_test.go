@@ -119,7 +119,7 @@ func newHarness(t *testing.T, p *scripted, o harnessOptions) *harness {
 		raw, _ := json.Marshal(workspace)
 		trust = `"trustedWorkspaces": [` + string(raw) + `], `
 	}
-	doc := `{` + trust + `"model": "test/m0", "providers": {"test": {"settings": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"m0": {"modelID": "m0"}}}}}`
+	doc := `{` + trust + `"model": "test/m0", "providers": {"test": {"settings": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"m0": {"modelID": "m0"}, "no-tools": {"toolCalling": false}}}}}`
 	if err := os.MkdirAll(filepath.Join(home, "xdg", "lumencortex"), 0o755); err != nil {
 		t.Fatal(err)
 	}

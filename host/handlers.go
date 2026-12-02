@@ -23,7 +23,7 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	major, _, err := hostapi.ParseVersion(req.HostAPI)
+	major, minor, err := hostapi.ParseVersion(req.HostAPI)
 	if err != nil {
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "hostApi must be <major>.<minor>")
 	}
@@ -32,6 +32,12 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 			fmt.Sprintf("this server speaks Host API %s; a %d.x client is not supported", hostapi.APIVersion, major))
 	}
 	caps := h.capabilities()
+	version := hostapi.APIVersion
+	if minor < 2 {
+		// Before 1.2 the server reported 1.1 even to a 1.0 client. Preserve that answer.
+		version = "1.1"
+		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool { return c.Name == hostapi.CapStartRefusals })
+	}
 	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
 	for _, c := range caps {
 		byName[c.Name] = c
@@ -59,7 +65,7 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 		return nil, err
 	}
 	return hostapi.HandshakeResponse{
-		HostAPI: hostapi.APIVersion, WireProtocol: "", ProductVersion: h.product, Transport: hostapi.TransportEmbedded,
+		HostAPI: version, WireProtocol: "", ProductVersion: h.product, Transport: hostapi.TransportEmbedded,
 		ServerInstanceID: h.instanceID, CommandNamespace: h.receipts.current(), Workspace: ws, Capabilities: caps,
 	}, nil
 }
@@ -76,12 +82,15 @@ func (h *Embedded) capabilities() []hostapi.CapabilityStatus {
 		switch name {
 		case hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapReceiptsProcess:
 			available = true
-		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns:
+		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns, hostapi.CapStartRefusals:
 			available = supervisor
 		case hostapi.CapJobsRead, hostapi.CapJobsCancel:
 			available = jobs
 		}
 		c := hostapi.CapabilityStatus{Name: name, Supported: true, Available: available, Permitted: h.grantedLocked(name)}
+		if name == hostapi.CapStartRefusals {
+			c.Permitted = c.Permitted && h.grantedLocked(hostapi.CapExecutionIntent)
+		}
 		if !c.Available {
 			c.Reason = "the Core service is unavailable"
 		} else if !c.Permitted {
@@ -345,6 +354,9 @@ func (h *Embedded) startHost(ctx context.Context, scope hostapi.Scope, namespace
 		return hostapi.CommandReceipt{}, err
 	}
 	for _, name := range required {
+		if name == hostapi.CapStartRefusals && limits == nil {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "refusal details require StartIntent")
+		}
 		if !h.usable(name) {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not usable")
 		}
@@ -358,12 +370,26 @@ func (h *Embedded) startHost(ctx context.Context, scope hostapi.Scope, namespace
 		entry.admitted, err = h.supervisor.StartHostRun(ctx, scope.SessionID, opts, limits, guard, entry.settle)
 		if err != nil {
 			entry.err = h.mapError(err)
+			if entry.admitted.RunID == "" && slices.Contains(required, hostapi.CapStartRefusals) {
+				entry.refusal = startRefusalReason(err, entry.err.Code)
+			}
 		}
 		close(entry.done)
 	} else if err := entry.wait(ctx); err != nil {
 		return hostapi.CommandReceipt{}, err
 	}
 	if entry.err != nil {
+		if entry.refusal != "" {
+			// Check current grants at delivery too: validation can fail before the Start commit guard.
+			generation, _ := ctx.Value(callGrantKey{}).(uint64)
+			release, err := h.holdGrantGeneration(ctx, capability, generation, hostapi.CapStartRefusals)
+			if err != nil {
+				return hostapi.CommandReceipt{}, err
+			}
+			defer release()
+			detailed := *entry.err
+			return hostapi.CommandReceipt{}, detailed.WithDetails(hostapi.StartRefusalDetails{Reason: entry.refusal})
+		}
 		return hostapi.CommandReceipt{}, entry.err
 	}
 	return h.receipt(namespace, commandID, entry)

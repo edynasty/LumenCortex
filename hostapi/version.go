@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 1
+	APIMinor = 2
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -20,6 +20,9 @@ const SchemaID = "lc.hostapi.v1"
 
 // SchemaV11ID names the additive v1.1 schema. SchemaID remains the v1.0 artifact ID.
 const SchemaV11ID = "lc.hostapi.v1.1"
+
+// SchemaV12ID names the additive consumer contract; 1.0 and 1.1 stay frozen.
+const SchemaV12ID = "lc.hostapi.v1.2"
 
 // Transport kinds a handshake reports. Only TransportEmbedded exists in v1.
 const (
