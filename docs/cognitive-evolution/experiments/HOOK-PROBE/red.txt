@@ -1,0 +1,13 @@
+# red: TestHookFeedbackProbe against unfixed internal/agent (HEAD 9fe84bc, probe file uncommitted), 2026-12-02T00:37:02Z
+=== RUN   TestHookFeedbackProbe
+    hook_feedback_probe_test.go:104: run (probe, "true", feedback true): status interrupted, agent reached max steps: 6
+    hook_feedback_probe_test.go:105: plain row: "{\"cancelled\":false,\"command\":\"true\",\"durationNanos\":N,\"exitCode\":0,\"stderr\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false},\"stdout\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false}}"
+    hook_feedback_probe_test.go:106: pushed row: "{\"cancelled\":false,\"command\":\"true\",\"durationNanos\":N,\"exitCode\":0,\"stderr\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false},\"stdout\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false}}\n\n[hook] earlier session s1 seq 40: same error; fixed by pinning numpy"
+    hook_feedback_probe_test.go:126: c1 row carried byte-identically by 5 later requests
+    hook_feedback_probe_test.go:134: HOOK-WF-1 (lost fact): with feedback the JSON result no longer parses, so {result: exitCode, equals: 0} fails: passed=false (status interrupted), true without
+    hook_feedback_probe_test.go:136: run (forge, "false", feedback false): status interrupted, agent reached max steps: 6
+    hook_feedback_probe_test.go:142: HOOK-WF-2 (forged fact): the feedback's text satisfied {result: content, contains: ...} for a command that failed (status completed)
+--- FAIL: TestHookFeedbackProbe (1.04s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/runtime	1.420s
+FAIL

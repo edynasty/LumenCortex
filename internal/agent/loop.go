@@ -801,7 +801,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 				}
 			}
-			// Post hooks observe every call, a denied one included.
+			// Post hooks observe every call, a denied one included. Their feedback is advice to the model,
+			// not tool output: the Workflow observes the result as the tool returned it (HOOK-WF-1/2).
+			observed := toolResult
 			if isEvalTool(call.Name) {
 				evalPost := l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterEval, HookRequest{
 					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
@@ -825,7 +827,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			// Observing the wrapper again would apply one action to a later Workflow stage.
 			if cb == nil || !cb.application {
 				var wfErr error
-				workflowTransition, workflowDenied, wfErr = l.observeWorkflow(ctx, r, sessionID, opts.RunID, step, call.Name, args, toolResult)
+				workflowTransition, workflowDenied, wfErr = l.observeWorkflow(ctx, r, sessionID, opts.RunID, step, call.Name, args, observed)
 				if wfErr != nil {
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig, Err: wfErr})
 				}

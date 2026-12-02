@@ -1,0 +1,10 @@
+# green: TestHookFeedbackProbe with the fix (observed result captured before hook feedback in loop.go and callback.go), 2026-12-02T00:37:23Z
+=== RUN   TestHookFeedbackProbe
+    hook_feedback_probe_test.go:106: plain row: "{\"cancelled\":false,\"command\":\"true\",\"durationNanos\":N,\"exitCode\":0,\"stderr\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false},\"stdout\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false}}"
+    hook_feedback_probe_test.go:107: pushed row: "{\"cancelled\":false,\"command\":\"true\",\"durationNanos\":N,\"exitCode\":0,\"stderr\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false},\"stdout\":{\"head\":\"\",\"tail\":\"\",\"total\":0,\"truncated\":false}}\n\n[hook] earlier session s1 seq 40: same error; fixed by pinning numpy"
+    hook_feedback_probe_test.go:127: c1 row carried byte-identically by 2 later requests
+    hook_feedback_probe_test.go:137: run (forge, "false", feedback false): status interrupted, agent reached max steps: 6
+    hook_feedback_probe_test.go:138: run (forge, "false", feedback true): status interrupted, agent reached max steps: 6
+--- PASS: TestHookFeedbackProbe (1.03s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	1.603s

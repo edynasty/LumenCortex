@@ -1,17 +1,17 @@
 # 14 — Core 2.0 integration: dependencies and conflicts
 
-- **Status:** PROPOSED. Date 2026-12-01. Baseline Core `main` `d0e631d`; Core 2.0 Host Platform per ADR-0026 (Accepted 2026-12-01; HP-P0/HP-P1 authorized, HP-P2..P5 not) on `feat/core-host-contract-v1` `e1b169e` and the design package `wt/core-host-platform-design/docs/reports/host-platform-20261201/`.
+- **Status:** PROPOSED. Date 2026-12-01, revised 2026-12-02 (HOOK-PROBE, ID-09, HP-P1C overlap). Baseline Core `main` `d0e631d`; Core 2.0 Host Platform per ADR-0026 (Accepted 2026-12-01; HP-P0/HP-P1 authorized, HP-P2..P5 not) on `feat/core-host-contract-v1` (`e1b169e` at first writing, `36ed3da` after HP-P1C on 2026-12-02) and the design package `wt/core-host-platform-design/docs/reports/host-platform-20261201/`.
 - **Rule:** research code stays under `internal/cogevo/` and `docs/cognitive-evolution/` on `research/cognitive-evolution`. Nothing here is wired into a production path. Any production change to a shared authoritative module is raised as an Integration Dependency (ID) below and coordinated with the Core 2.0 owner before implementation.
 
-## 1. Current overlap: none
+## 1. Current overlap
 
 | Parallel line | Files it changes (vs `main`) | Overlap with this branch |
 |---|---|---|
-| `feat/core-host-contract-v1` (HP-P1) | `hostapi/`, `host/`, `hostclient/`, `runtime/engine.go`, `runtime/supervisor.go`, `internal/toolset/path.go` | None: this branch adds only `internal/cogevo/**` and docs |
+| `feat/core-host-contract-v1` (HP-P1, HP-P1C) `36ed3da` | `hostapi/`, `host/`, `hostclient/`, `runtime/engine.go`, `runtime/supervisor.go`, `runtime/agent.go`, `runtime/checks.go`, `runtime/toolpolicy.go`, `runtime/workflow_approval.go` and other `runtime/` files, `internal/session/`, `internal/toolset/path.go`, `internal/agent/loop.go` (two run hooks `Prepare`, `BeforeFirstRequest`, 14 lines) | `internal/agent/loop.go`: both branches edit it, in different hunks (HP-P1C at the loop's start and first request; this branch at the post-hook Workflow observation, ID-09). See the merge check below |
 | `feat/core-req-02-host-file-read` | `internal/toolset/host_read*.go`, `guard_test.go` | None |
 | Host platform / desktop baseline design worktrees | `docs/reports/**` | None |
 
-The research branch has not modified any existing file outside `docs/cognitive-evolution/`. It can be rebased on any Core 2.0 commit without conflict.
+Outside `internal/cogevo/` and `docs/cognitive-evolution/`, this branch changes only the ID-09 fix (`internal/agent/loop.go`, `internal/agent/callback.go`) and adds its regression test (`runtime/hook_feedback_probe_test.go`). Everything else rebases on any Core 2.0 commit without conflict; ID-09 is not merged from here (§3).
 
 ## 2. What the Stable Host Contract v1 says about cognition
 
@@ -25,7 +25,7 @@ Consequences for this program:
 
 ## 3. Integration Dependencies
 
-Ordered by when the roadmap ([15](15-implementation-roadmap.md)) would need them. None is requested yet; each becomes a request only after its experiment supports it and the Owner accepts the decision named.
+Ordered by when the roadmap ([15](15-implementation-roadmap.md)) would need them. ID-01..ID-08 are not requested; each becomes a request only after its experiment supports it and the Owner accepts the decision named. ID-09 is different: it fixes a defect that exists on `main` now, so it is offered for independent review and Core 2.0 coordination without waiting for any experiment.
 
 | ID | Production change | Shared authority touched | Trigger (evidence needed first) | Coordination |
 |---|---|---|---|---|
@@ -33,10 +33,11 @@ Ordered by when the roadmap ([15](15-implementation-roadmap.md)) would need them
 | **ID-02** Evidence index storage | Either (a) derived postings tables in `lumencortex.db` via a new migration, or (b) an in-process index built lazily per workspace (no migration) | (a) production Migration, Session Store, `PurgeStep` derived-table list; (b) Engine memory budget | EXP-006 footprint and cold-build time; decision D-02 | (a) Runtime owner is the single implementer of session migrations (Core 2.0 plan §5); serial integration; migration only after upgrade-check/backup gates (plan §7). (b) Must fit the HP-P3 Engine resource budget |
 | **ID-03** Per-unit time | Time per message for supersession and display | `session_messages` has no time column (`0001_v1.sql`) | EXP-006 intent rule shows recency is needed per unit, not per session | Prefer a join to existing `journal` / `agent_steps` times (no schema change); a column is a migration under ID-02 rules |
 | **ID-04** Privacy and fences for derived index | Purge deletes the index rows of purged sessions; fenced sessions are excluded | Privacy deletion contract, source fences | With ID-02(a) | Join the existing purge derived list; (b) needs only invalidation on purge |
-| **ID-05** Attention push | A trusted `runtime.LifecycleHook` on `AfterToolCall` returning bounded feedback | **No Agent Loop change** (existing hook seam, [04](04-target-architecture.md) §4.1); the Engine registers it | EXP-008 offline rate and cost; EXP-002 approved and positive. The repeated-failure monitor that shared this seam was rejected (EXP-003, decisions LD-09) | Registration point is host/Engine configuration. Must not be registered by default before D-04. Hook deadline 5 s, feedback ≤ 1,024 B are existing limits |
-| **ID-06** Structured notice (only if needed) | A distinct row origin or a structured field for pushed items | Agent Loop, Recovery Contract (ADR-0025), window projection | Only if EXP-002 shows `[hook]` text feedback is not used or is confused with tool output | Highest-risk item; would need its own ADR. Not planned |
+| **ID-05** Attention push | A trusted `runtime.LifecycleHook` on `AfterToolCall` returning bounded feedback, plus its push log | Agent Loop through **ID-09** (required before any session with a Workflow); otherwise the existing hook seam ([04](04-target-architecture.md) §4.1); the Engine registers it. The first draft's "no Agent Loop change" is withdrawn ([HOOK-PROBE](experiments/HOOK-PROBE.md) §5) | EXP-008 offline rate, precision and cost; EXP-002 approved and positive. The repeated-failure monitor that shared this seam was rejected (EXP-003, decisions LD-09) | Registration point is host/Engine configuration. Must not be registered by default before D-04. Hook deadline 5 s, feedback ≤ 1,024 B are existing limits. The evidence index must drop pushed text from stored rows using the push log ([06](06-attention-architecture.md) §5.6) until ID-06 exists |
+| **ID-06** Structured notice (only if needed) | A distinct row origin or a structured field for pushed items | Agent Loop, Recovery Contract (ADR-0025), window projection | HOOK-PROBE H-HOOK-1: feedback is stored as plain text inside the tool row, so only a push log can separate it. Needed if the push log proves unreliable (for example, other hooks' feedback in the same row), or if EXP-002 shows `[hook]` text is not used or is confused with tool output | Highest-risk item; would need its own ADR. Not planned |
 | **ID-07** Abstracted procedures | Changes to Experience records / validation | Cognition tables (`0014`–`0017` migrations), ADR-0023 | EXP-004 | Migration rules as ID-02(a); ADR-0023 amendment |
 | **ID-08** Belief propagation | Failed check marks dependent notes / claims | Task State, claims, ADR-0023 | EXP-005 | Task State is in the Host contract's `TaskStateView`; marking must be additive and read-only through the host |
+| **ID-09** Workflow observes the tool result, not hook feedback | `observeWorkflow` receives the result before `appendHookFeedback`: one captured value in the top-level call path (`loop.go`) and in Experience application actions (`callback.go`) | Agent Loop | **None: a P2 correctness defect on `main` `d0e631d` today**, independent of cognition (HOOK-WF-1: an `AfterToolCall`/`AfterEval` feedback makes a JSON result unparseable, so a result condition never holds; HOOK-WF-2: a content condition can match the feedback's words, completing a workflow for a failed command). Reproduced, red/green in [HOOK-PROBE](experiments/HOOK-PROBE.md) | Fix and regression on this branch; not merged from here. Needs an independent reviewer who did not write it, then a Core 2.0 owner decision on which line carries it. Rebases on HP-P1C's `loop.go` (different hunks). Both call paths (`loop.go`, `callback.go`) have a red/green regression |
 
 ## 4. Boundaries this program will not cross
 

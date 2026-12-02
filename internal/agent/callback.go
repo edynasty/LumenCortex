@@ -337,6 +337,7 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		result.OK, result.Interrupted = false, true
 		result.Content = toolErrorContent("nested result provenance is incomplete; content withheld")
 	}
+	observed := result // the Workflow observes the tool's result, not hook feedback (HOOK-WF-1/2)
 	postHook := d.loop.runHook(ctx, d.sessionID, d.runID, verifyEventAfterToolCall, HookRequest{
 		Step: d.step, ToolCallID: callID, ToolName: name, ToolArgs: args, ToolResult: &result,
 	})
@@ -353,7 +354,7 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 			d.loop.Checks.Mutated()
 		}
 		var wfErr error
-		transitioned, workflowDenied, wfErr = d.loop.observeWorkflow(ctx, d.run, d.sessionID, d.runID, d.step, name, args, result)
+		transitioned, workflowDenied, wfErr = d.loop.observeWorkflow(ctx, d.run, d.sessionID, d.runID, d.step, name, args, observed)
 		if wfErr != nil {
 			d.stop = &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: wfErr}
 		} else if workflowDenied {
