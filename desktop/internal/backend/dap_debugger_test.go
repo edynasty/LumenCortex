@@ -2,10 +2,13 @@ package backend
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestDebugHostConfigurationRejectsAmbiguousInput(t *testing.T) {
@@ -119,5 +122,57 @@ func TestProgramDebugHostFollowsTheSettingAtOpen(t *testing.T) {
 	}
 	if host := r.ProgramDebugHost(); host.Source != "" || len(host.Adapters) != 0 {
 		t.Fatalf("closed: %+v", host)
+	}
+}
+
+// A changed debugger setting is applied by reopening the project only while nothing runs (WS-01 /
+// HB-D01 with module-4-debug §3.1): with a run active the reopen keeps the engine, so the run goes on
+// and the setting waits; once the run has ended the same reopen rebuilds the engine with it.
+func TestReopenAppliesTheDebugSettingOnlyWithoutARun(t *testing.T) {
+	t.Setenv("LCX_DEBUG_CONFIG", "")
+	workspace := setupGitWorkspace(t)
+	block := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(block) }) }
+	t.Cleanup(unblock)
+	r := openChecksWorkspace(t, workspace, func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case <-block:
+			replyText(w, "done")
+		case <-req.Context().Done():
+		}
+	})
+	ctx := context.Background()
+	session, err := r.CreateSession(ctx, "running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartAgent(ctx, session.ID, AgentConfig{MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !r.supervisor.Active(session.ID); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run never became active")
+		}
+	}
+	generation := r.Generation()
+	r.SetProgramDebugDiscovery(true)
+	if _, err := r.OpenWorkspace(ctx, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if r.Generation() != generation || !r.supervisor.Active(session.ID) || r.ProgramDebugHost().Source != "" {
+		t.Fatalf("a reopen with a run active replaced the engine (generation %d -> %d, active %v, source %q)",
+			generation, r.Generation(), r.supervisor.Active(session.ID), r.ProgramDebugHost().Source)
+	}
+	unblock()
+	waitSessionsIdle(t, r, session.ID)
+	if _, err := r.OpenWorkspace(ctx, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if r.Generation() == generation || r.ProgramDebugHost().Source != DebugSourceSetting {
+		t.Fatalf("the reopen after the run did not apply the setting: generation %d, source %q", r.Generation(), r.ProgramDebugHost().Source)
+	}
+	if got, err := r.GetSession(ctx, session.ID); err != nil || got.Status != "completed" {
+		t.Fatalf("the session after the rebuild: %+v %v", got, err)
 	}
 }

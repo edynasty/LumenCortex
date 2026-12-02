@@ -287,7 +287,8 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 
 | Finding | 修复 | 回归（red → green） |
 |---|---|---|
-| HB-D01、NEON-F02（WS-01） | 经别名或规范路径重新打开已打开的项目是幂等的：不替换 Engine、Supervisor，不停 run、Hub 流与终端，只重读状态 | `TestHBS08R_WS01_ReopenKeepsTheRunStreamAndTerminal`；`TestHBS08R_SwitchToAnotherProjectStillStopsTheRun`（LIFE-01 不变） |
+| HB-D01、NEON-F02（WS-01） | 经别名或规范路径重新打开已打开的项目是幂等的：不替换 Engine、Supervisor，不停 run、Hub 流与终端，只重读状态。唯一例外：调试器设置（module-4-debug §3.1"项目打开时生效"，调试页"重新打开项目"链接）改变且**没有运行中的 run** 时，同项目重开照旧重建 Engine 以应用设置；有 run 时保留 Engine，设置等下次打开（统一回归首跑发现幂等重开使该链接失效，`TestProgramDebugHostFollowsTheSettingAtOpen` 红，随即修正） | `TestHBS08R_WS01_ReopenKeepsTheRunStreamAndTerminal`；`TestHBS08R_SwitchToAnotherProjectStillStopsTheRun`（LIFE-01 不变）；`TestReopenAppliesTheDebugSettingOnlyWithoutARun`、`TestProgramDebugHostFollowsTheSettingAtOpen` |
+| HB-D12 附带 | `TestListDirListsTheOpenWorkspace`、`TestRevealInFinderConfinesToTheListing` 原先钉住打开时的拼写（`/var/…`），改为规范路径（`/private/var/…`），与 HB-D12 的规范路径约定一致 | 同上两测 |
 | HB-D10 | 打开失败（状态读不出）不切换：原项目、其 run 与订阅保留；前端 `useProjectSwitch` / `useWorkspaceController` 在失败时不清选中、不改路由 | `TestHBS08R_FailedOpenKeepsTheOpenProject`；`useProjectSwitch.test.ts`、`useWorkspaceController.test.ts` |
 | HB-D12、NEON-F02 | Desktop 侧路径（工具策略、上下文附件、worktree 检查）一律用打开时的规范目录，别名改指向后不漂移 | `TestHBS08R_AliasRetargetKeepsDesktopPathsOnTheOpenProject` |
 | HB-D09 | Start 的 Host 调用内 Core 构造 provider：`credentialResolver` 不再二次取 `r.mu` 读锁，排队的写者不会与之死锁 | `TestHBS08R_StartProviderFactoryDoesNotDeadlockAQueuedWriter`（未修复时超时） |

@@ -195,7 +195,8 @@ func sameDirectory(a, b string) bool {
 // OpenWorkspace opens the project at path and answers with its state.
 //
 // The same project, under any spelling, is not reopened (WS-01, HB-D01): its Engine, supervisor, Host,
-// runs and streams are kept and its state is read again. Another project is opened as a candidate first,
+// runs and streams are kept and its state is read again. The one exception is a changed debugger setting
+// with no run active, which rebuilds the engine as an open of that project always did. Another project is opened as a candidate first,
 // and its state is read through the candidate's Host before anything is switched (HB-D10): when the open
 // or that read fails only the candidate is released, and the project that was open stays open with its
 // runs. Only then does the switch commit and close the previous project's Host, supervisor and Engine,
@@ -212,14 +213,20 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	defer r.lifecycle.Unlock()
 	r.mu.RLock()
 	current, open := r.workspace, r.host != nil
-	discover := r.debugDiscover
+	discover, openedDebugSource := r.debugDiscover, r.debugSource
 	r.mu.RUnlock()
-	if open && sameDirectory(abs, current) {
-		return r.State(ctx)
-	}
 	debug, debugSource, err := hostDebugOptions(discover)
 	if err != nil {
 		return WorkspaceState{}, err
+	}
+	if open && sameDirectory(abs, current) {
+		state, err := r.State(ctx)
+		// The debugger is built when a project opens (module-4-debug §3.1), so a changed setting is what
+		// reopening the same project still applies: Core is rebuilt, as before WS-01, but only while no run
+		// is active. A run keeps the engine it runs in and the setting waits for the next open.
+		if err != nil || debugSource == openedDebugSource || len(state.ActiveRuns) > 0 {
+			return state, err
+		}
 	}
 	execution, err := EvalOptions()
 	if err != nil {

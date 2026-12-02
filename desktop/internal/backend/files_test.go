@@ -35,8 +35,9 @@ func TestListDirListsTheOpenWorkspace(t *testing.T) {
 	if _, err := runtime.ListDir(context.Background(), ".."); err == nil {
 		t.Fatal("a listing outside the workspace should be refused")
 	}
-	if runtime.WorkspacePath() != root {
-		t.Fatalf("workspace=%q want %q", runtime.WorkspacePath(), root)
+	// The open project's path is Core's canonical one (HB-D12): t.TempDir is under a symlinked /var.
+	if want, _ := filepath.EvalSymlinks(root); runtime.WorkspacePath() != want {
+		t.Fatalf("workspace=%q want %q", runtime.WorkspacePath(), want)
 	}
 }
 
@@ -80,6 +81,8 @@ func TestRevealInFinderConfinesToTheListing(t *testing.T) {
 	if err := runtime.RevealInFinder(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
+	// Finder is given paths under the canonical project (HB-D12).
+	root, _ = filepath.EvalSymlinks(root)
 	if len(revealed) != 2 || revealed[0] != filepath.Join(root, "src", "main.go") || !asReveal[0] {
 		t.Fatalf("revealed=%v asReveal=%v", revealed, asReveal)
 	}
