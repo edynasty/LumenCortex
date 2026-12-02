@@ -113,6 +113,15 @@ func TestRecheckUnhashable(t *testing.T) {
 	}
 }
 
+// An item the world still knows at the pinned version but the graph does not hold gives nothing to
+// rest on: stale, not unknown (the generator never builds this case).
+func TestRecheckItemOutsideGraph(t *testing.T) {
+	g := mustGraph(t, Derived{ID: "x", Version: "v1", Support: []Locator{item("y")}})
+	if got, _ := Recheck(g, world()); got["x"] != Stale {
+		t.Fatalf("got %v, want stale", got["x"])
+	}
+}
+
 // Recheck agrees with the oracle on every generated case (H-BR-1a; the harness runs the full set).
 func TestRecheckMatchesOracle(t *testing.T) {
 	cases := 0

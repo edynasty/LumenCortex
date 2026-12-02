@@ -112,8 +112,101 @@ The **first trigger** of a note version is the earliest such call. No parameter 
 
 ## 7. Results
 
-Not run.
+Run 2026-12-02 at commit `418a1c1` (code frozen for Part A before its run). Raw output: `EXP-005/results/part-a/` (`tables.md`, `metrics.json`), `EXP-005/results/dev/`.
+
+### 7.1 Part A — propagation (all generated cases)
+
+`go run ./internal/cogevo/cmd/belief-exp -part a -out docs/cognitive-evolution/experiments/EXP-005/results/part-a` (1.0 s wall, 4,400 cases, 270,173 items).
+
+| Class | Truth stale / unknown | `recheck` exact | `event` stale recall / false stale / unknown | `direct` stale recall / unknown |
+|---|---|---|---|---|
+| edit | 1,954 / 330 | 1.000 | 1.000 / 0.000 / 0.000 | 0.486 / 0.000 |
+| edit-unobserved | 2,060 / 405 | 1.000 | **0.000** / 0.000 / 0.000 | 0.473 / 0.000 |
+| delete | 2,053 / 294 | 1.000 | 1.000 / 0.000 / 0.000 | 0.471 / 0.000 |
+| revert | 0 / 402 | 1.000 | n/a / **0.109** / 0.000 | n/a / 0.000 |
+| check-fail | 4,499 / 186 | 1.000 | 1.000 / 0.000 / 0.000 | 0.526 / 0.000 |
+| revise | 789 / 263 | 1.000 | 1.000 / 0.000 / 0.000 | 0.492 / 0.000 |
+| revoke | 1,136 / 319 | 1.000 | 1.000 / 0.000 / 0.000 | 0.435 / 0.000 |
+| unhashable | 0 / 2,318 | 1.000 | n/a / 0.000 / 0.000 | n/a / 0.396 |
+| mixed | 14,952 / 3,987 | 1.000 | 0.873 / 0.017 / 0.000 | 0.481 / 0.223 |
+
+(Truth-unknown items in single-class rows other than `unhashable` come from cycles.) Wilson intervals in `tables.md`; the narrowest `recheck` interval on stale recall is [0.995, 1.000] (`revise`, 789 items).
+
+- **H-BR-1a: not falsified.** `recheck` equals the oracle on all 270,173 items, every class.
+- `event` (exploratory): misses every change that arrives without an event (stale recall 0 on `edit-unobserved`), keeps reverted changes marked (false stale 0.109 on `revert`), and has no unknown. In the mixed set it is wrong on 6.3% of items.
+- `direct` (what note cites give today): catches about half of the stale items, the ones with a directly changed locator; transitive staleness is invisible to it.
+- Work: `recheck` evaluates 2.5 locators per item per full read (151 per read, mean 60 items); `event` visits 2.9 items per event (7.2 for a failed check, which has more dependents in the generator).
+- **Mutation check of the oracle test** (`TestRecheckMatchesOracle`, 880 of the generated cases): disabling cycle detection fails it at the first case with a cycle (applicable for unknown); dropping propagation from earlier components fails it at seed 2 (applicable for stale). Changing an item locator whose target the graph does not hold from stale to unknown passed: the generator never builds that case. A unit test was added for it (`TestRecheckItemOutsideGraph`, red with the change, green without; §8 R1).
+
+### 7.2 Measure 0 — belief inputs (dev)
+
+| Input | Dev |
+|---|---|
+| Sessions (deduplicated; 9 duplicate database files) | 184 |
+| Claims, verification records, work units; cognition, check and fence rows | all 0 |
+| `note_write` calls: accepted / refused for length / refused for a cite / other | 116 / 83 / 83 / 0 |
+| Calls passing cites / accepted with cites kept | 170 / 25 |
+| Final notes / with at least one cite | 104 / 24 |
+
+Across all 260 databases (duplicates included, exploration script) the refusal texts are: `note text must be 1-512 bytes of text` 102, `cited path … is not a file in this workspace` 100, `cited path … must be relative to the workspace` 22, `note not found` 2. Most cite refusals are the missing-Git cause of §0; 22 are absolute paths.
+
+### 7.3 Part B — binding, dev run 1 (superseded view)
+
+30 note versions, 183 pairs, labeller `local/combo/deepseek-v4.1-flash:max` (fresh OMP `task` session `Exp005DevLabeller`, model confirmed in the task result): Y 92, N 91. Raw: `EXP-005/results/dev-run1/`.
+
+| Arm | Precision | Note coverage | Mean bound | Precision − recent-3 |
+|---|---|---|---|---|
+| bind-2-1 | 0.633 [0.455, 0.781] | 0.633 | 1.00 | 0.189 [0.000, 0.378] |
+| bind-2-3 | 0.593 [0.487, 0.691] | 0.900 | 2.87 | 0.149 [0.019, 0.282] |
+| bind-5-1 | 0.600 [0.423, 0.754] | 0.600 | 1.00 | 0.156 [0.000, 0.311] |
+| bind-5-3 | 0.578 [0.475, 0.675] | 0.867 | 3.00 | 0.133 [0.022, 0.244] |
+| bind-inf-1 | 0.567 [0.392, 0.726] | 0.567 | 1.00 | 0.122 [−0.056, 0.300] |
+| bind-inf-3 | 0.556 [0.453, 0.654] | 0.833 | 3.00 | 0.111 [−0.022, 0.244] |
+| recent-3 | 0.444 [0.346, 0.547] | 0.767 | 3.00 | — |
+
+No arm reached 0.85. Reading the 11 N labels of `bind-2-1` showed that the labeller's view, not the binding, decided several of them: 6 were structured writes (`write_file`, `notebook_update`) of which the view showed only the first 300 bytes of arguments, a script's docstring head, not the part the note describes (`dev-b-095`: the `PRIORITY` list appears further down in the content), and in shell results the excerpt's head was the echoed command, not the output (`dev-b-123`: the stub-git `CALL …` lines that state the note's claim were cut away). Reading the excerpt code for the disassembly pair `dev-b-082` showed a third defect: anchors were matched as substrings, so an anchor such as `0x40` occurs inside an address like `0x401000` (no specific occurrence in a labelled pair was checked). These are defects of §6's view, fixed as R2–R4 before any test pair was drawn; dev was redrawn with the same seed (the key is byte-identical) and labelled again in a fresh session (§7.4). The run-1 labels are kept and are not used for the binder choice.
+
+### 7.4 Part B — binding, dev run 2 (view R2–R4)
+
+Same 30 note versions and 183 pairs (pair file and key byte-identical to run 1; only the excerpts changed), labeller `local/combo/deepseek-v4.1-flash:max`, fresh OMP `task` session `Exp005DevLabeller2` (model confirmed in the task result): Y 130, N 53. Raw: `EXP-005/results/dev/` (`bind-scores.md`, `bind-labels.json`).
+
+| Arm | Precision | Note coverage | Mean bound | Precision − recent-3 |
+|---|---|---|---|---|
+| bind-2-1 | 0.900 [0.744, 0.965] | 0.900 | 1.00 | 0.256 [0.100, 0.400] |
+| bind-2-3 | 0.826 [0.732, 0.891] | 0.967 | 2.87 | 0.181 [0.044, 0.312] |
+| bind-5-1 | 0.933 [0.787, 0.982] | 0.933 | 1.00 | 0.289 [0.178, 0.400] |
+| **bind-5-3** | **0.911 [0.834, 0.954]** | **1.000** | 3.00 | **0.267 [0.167, 0.367]** |
+| bind-inf-1 | 0.900 [0.744, 0.965] | 0.900 | 1.00 | 0.256 [0.122, 0.378] |
+| bind-inf-3 | 0.889 [0.807, 0.939] | 0.967 | 3.00 | 0.244 [0.111, 0.378] |
+| recent-3 | 0.644 [0.542, 0.736] | 0.900 | 3.00 | — |
+
+- **Binder choice (§6): `bind-5-3`**, the highest note coverage among the arms with precision ≥ 0.85. It is the only binder run on test.
+- **The view decides much of the measured precision.** Every arm rose, `recent-3` by 0.20. Of the 13 pairs whose excerpt R2–R4 did not change, all 13 got the same label in both sessions (6 Y, 7 N); of the 170 whose excerpt changed, 41 went N → Y and 3 Y → N. The labelled precision is precision as the labeller sees it in a 600-byte excerpt and depends on the excerpt rule; the rule is now frozen for test.
+- **Designer read of 20 labels** (uniform draw, seed 20261202, labels not changed): no disagreement. Three are borderline. `dev-b-157` (N) and `dev-b-122` (N): the excerpt shows something next to the note's statement (an empty `/logs/verifier` listing for a note saying no verifier exists; an installer whose cut ends at `if command -v syste…` for a note saying the container has no systemd) without showing the statement; N is the reading the question asks for. `dev-b-078` (Y): the note's two hash prefixes appear in the output only because the agent's own script printed them as literals it had typed. The question counts arguments that contain a statement as showing it, so the Y follows the question; it is also the case a binder cannot tell from support: **an observation that echoes what the agent already believed binds as support**. The question is pre-registered and stays; this is a stated limit of H-BIND-1, and a design consequence for 09 (§3: bound support distinguishes output from arguments).
+
+### 7.5 Part C — revision triggers, dev
+
+Run with the dev choice: `belief-exp -part bc -split dev -arm bind-5-3` (the Part B pair file and key it rewrote are byte-identical to §7.4's, so those labels still apply). Labeller as in §6, fresh OMP `task` session `Exp005DevTrigLabeller` (`local/combo/deepseek-v4.1-flash:max`, model confirmed in the task result): 30 pairs, Y 1, N 29. Raw: `EXP-005/results/dev/` (`tables.md`, `trig-scores.md`, `trig-labels.json`).
+
+| Measure | Dev |
+|---|---|
+| Note versions with a first trigger | 0.603 [0.512, 0.688] (70/116) |
+| First trigger by kind / channel | touch 70, reobserve 0 / bash 66, edit tool 4 |
+| Triggered versions the agent replaced or removed afterwards | 0.171 [0.101, 0.276] (12/70) |
+| Final versions with a trigger | 0.558 [0.462, 0.649] (58/104) |
+| **Precision of the first trigger** | **0.033 [0.006, 0.167] (1/30)**; bash 1/27, edit tool 0/3 |
+
+- **What fires.** By the designer's reading, 24 of the 30 first triggers are shell calls that only read or re-run what the note names: `ls -la /app`, `cat`/`grep` of a log, `curl` of the service the note describes, the agent's own final verification script. The other six write: an `rm` of coverage outputs, a redirect to a new `out.json`, two `write_file`, one `apply_patch`, one `git commit`. `monitor` counts every shell call as possibly mutating (§3.3, by design: a shell call *can* write), so the first later mention of a basis file fires the trigger, and in these sessions the first later mention is almost always a check. The single Y (`dev-t-015`) is a re-run of the note's own differential tests that now prints `fails: 1 of 60` against the note's "byte-identical".
+- **Designer read of all 30 labels** (not changed): three disagreements, all N the designer would mark Y under the question's own example "a file the note describes was changed": `dev-t-017` (an `apply_patch` to the `extract.js` the note describes as verified), `dev-t-018` (a `write_file` of the `conflicts.json` whose hash the note records), `dev-t-028` (a commit removing the secrets the note lists as found). With them the precision is 4/30 = 0.13, still far from 0.5.
+- **No revision.** The trigger did what §3.3 defines; no implementation defect was found, and its low precision is the result, not a defect to fix on dev. Restricting `touch` to writes would be a new design chosen after seeing these labels; it is recorded as a candidate in 09, not tested here. **Prediction before the test run:** H-BR-3 will be falsified on test.
 
 ## 8. Revisions
 
-None.
+| ID | When | Change | Why | Effect on results |
+|---|---|---|---|---|
+| R1 | After Part A, before any label | Unit test `TestRecheckItemOutsideGraph` | Mutation check (§7.1): a branch of `recheck` the generator never reaches | None: test only, mechanism unchanged |
+| R2 | After dev run 1 | The labeller sees a shell result without its echoed `command` member (`withoutEcho`) | The echo repeats the arguments and filled the excerpt's head before the output (§7.3) | View only; binders unchanged; same pairs |
+| R3 | After dev run 1 | Arguments are shown by the same anchor-window rule as results, and both views are up to 600 bytes (were: first 300 bytes of arguments) | Structured writes carry their content in arguments; the matching part was cut away (§7.3) | View only |
+| R4 | After dev run 1 | An anchor occurs only at token boundaries (`tokenIndex`) | Substring matching finds anchors inside longer tokens (§7.3) | View only; tested red/green in `TestExcerpt` |
+
+Run-1 artifacts: the dev directory of run 1 was overwritten by the redraw before it was moved; `dev-run1/` was regenerated with the binary built from `418a1c1` (the labelled code), and its private pair file is byte-identical to the one the labeller judged, so `dev-run1/` is the run-1 output. Its `meta.json` carries the regeneration time.

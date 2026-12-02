@@ -159,4 +159,9 @@ func TestExcerpt(t *testing.T) {
 	if ex := Excerpt("abc def", Anchors("unrelated words"), 4); ex != "abc …" {
 		t.Fatalf("head %q", ex)
 	}
+	// R4: an anchor occurs only at token boundaries, so "0x40" is found after its prefix in 0x401000.
+	asm := "0x401000: sub rsp,0x8 " + strings.Repeat("z", 400) + " cmp DWORD [rsp+0x40],1"
+	if ex := Excerpt(asm, Anchors("rsp+0x40 holds the flag"), 600); !strings.Contains(ex, "[rsp+0x40],1") || strings.Contains(ex, "sub rsp") {
+		t.Fatalf("token boundary %q", ex)
+	}
 }

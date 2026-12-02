@@ -15,11 +15,11 @@ import (
 	"github.com/edynasty/LumenCortex/internal/cogevo/sessionlog"
 )
 
-// What the labeller sees (EXP-005 §6).
+// What the labeller sees (EXP-005 §6, revisions R2-R3): arguments and result each by the anchor-window
+// rule, at most 600 bytes each; the result without the echoed command.
 const (
-	argsBytes    = 300
-	excerptBytes = 600
-	recentArm    = "recent-3"
+	viewBytes = 600
+	recentArm = "recent-3"
 )
 
 // drawSize is the number of note versions drawn per split for each pair kind (EXP-005 §6).
@@ -329,8 +329,23 @@ type pairView struct {
 
 func view(id string, n *noteRec, call int) pairView {
 	c := n.calls[call]
-	return pairView{ID: id, Note: n.v.Text, Tool: c.Tool, Args: cut(c.Args, argsBytes),
-		Result: belief.Excerpt(sessionlog.ResultText(c.Result), n.anchors, excerptBytes)}
+	return pairView{ID: id, Note: n.v.Text, Tool: c.Tool, Args: belief.Excerpt(c.Args, n.anchors, viewBytes),
+		Result: belief.Excerpt(sessionlog.ResultText(withoutEcho(c.Result)), n.anchors, viewBytes)}
+}
+
+// withoutEcho drops the top-level "command" member a shell result echoes (R2): it repeats the
+// arguments shown above it and would fill the excerpt's head before the output.
+func withoutEcho(result string) string {
+	var v map[string]json.RawMessage
+	if json.Unmarshal([]byte(result), &v) != nil || v["command"] == nil {
+		return result
+	}
+	delete(v, "command")
+	b, err := json.Marshal(v)
+	if err != nil {
+		return result
+	}
+	return string(b)
 }
 
 // bindKey is the key of a binding draw: which arms bound which pair to which note. No transcript text.

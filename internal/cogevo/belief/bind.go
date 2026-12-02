@@ -144,9 +144,10 @@ func Recent(cands []int, k int) []int {
 	return out
 }
 
-// Excerpt is what a labeller sees of a result (EXP-005 §6): up to three windows around the first
-// occurrence of the note's anchors of four or more bytes, longest anchors first, joined, at most max
-// bytes; the head when no anchor occurs. The rule does not depend on which arm drew the pair.
+// Excerpt is what a labeller sees of a result or of arguments (EXP-005 §6): up to three windows around
+// the first occurrence of the note's anchors of four or more bytes, longest anchors first, joined, at
+// most max bytes; the head when no anchor occurs. An occurrence starts and ends at a token boundary
+// (revision R4: "0x40" does not occur in "0x401000"). The rule does not depend on which arm drew the pair.
 func Excerpt(text string, anchors []string, limit int) string {
 	const before, after = 80, 120
 	lower := strings.ToLower(text)
@@ -160,7 +161,7 @@ func Excerpt(text string, anchors []string, limit int) string {
 	type span struct{ lo, hi int }
 	var spans []span
 	for _, a := range order {
-		i := strings.Index(lower, a)
+		i := tokenIndex(lower, a)
 		if i < 0 || i >= len(text) { // lower-casing can change a rune's length; never index past text
 			continue
 		}
@@ -192,6 +193,27 @@ func Excerpt(text string, anchors []string, limit int) string {
 		b.WriteString(strings.ToValidUTF8(text[s.lo:s.hi], ""))
 	}
 	return cutBytes(b.String(), limit)
+}
+
+// tokenIndex is the first index of a in s where it is not part of a longer ASCII word: the bytes on
+// either side are not ASCII letters, digits or '_'. -1 if there is none.
+func tokenIndex(s, a string) int {
+	for off := 0; off <= len(s)-len(a); {
+		i := strings.Index(s[off:], a)
+		if i < 0 {
+			return -1
+		}
+		i += off
+		if (i == 0 || !wordByte(s[i-1])) && (i+len(a) == len(s) || !wordByte(s[i+len(a)])) {
+			return i
+		}
+		off = i + 1
+	}
+	return -1
+}
+
+func wordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 func cutBytes(s string, n int) string {
