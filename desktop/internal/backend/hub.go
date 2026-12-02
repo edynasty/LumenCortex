@@ -123,6 +123,19 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 			}, nil
 		}
 	}
+	if command.Verb == lcx.HubVerbStart || command.Verb == lcx.HubVerbRetry {
+		// Hold r.mu.RLock() across run admission so a same-project debug rebuild cannot swap the Engine
+		// while a Hub start/retry is admitting a run (SR-01).
+		r.mu.RLock()
+		sup := r.supervisor
+		if sup == nil {
+			r.mu.RUnlock()
+			return HubCommandOutcome{}, ErrNoWorkspace
+		}
+		result, err := sup.Command(context.WithoutCancel(ctx), command)
+		r.mu.RUnlock()
+		return hubControlOutcome(command, result, err)
+	}
 	if hubVerbStartsRun(command.Verb) {
 		ctx = context.WithoutCancel(ctx)
 	}

@@ -62,9 +62,14 @@ func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 	// notice of the old stream follows the new stream's opening notice from this side.
 	a.stopHubStream()
 	a.hubMu.Lock()
+	if a.hubClosed {
+		a.hubMu.Unlock()
+		return 0, errAppClosing
+	}
 	a.hubStreams++
 	stream := a.hubStreams
 	a.hubMu.Unlock()
+	gen := a.backend.Generation()
 	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, func(notice backend.HubEventNotice) {
 		notice.Stream = stream
 		a.emitHubNotice(notice)
@@ -72,7 +77,21 @@ func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	a.setHubStream(stop)
+	a.hubMu.Lock()
+	if a.hubClosed || a.backend.Generation() != gen || a.hubStreams != stream {
+		a.hubMu.Unlock()
+		stop()
+		if a.isClosed() {
+			return 0, errAppClosing
+		}
+		return 0, errors.New("Hub event stream was superseded before it could install")
+	}
+	previous := a.stopHubEvents
+	a.stopHubEvents = stop
+	a.hubMu.Unlock()
+	if previous != nil {
+		previous()
+	}
 	return stream, nil
 }
 
@@ -105,6 +124,17 @@ func (a *App) setHubStream(stop func()) {
 	a.hubMu.Unlock()
 	if previous != nil {
 		previous()
+	}
+}
+
+func (a *App) stopHubStreamForShutdown() {
+	a.hubMu.Lock()
+	a.hubClosed = true
+	stop := a.stopHubEvents
+	a.stopHubEvents = nil
+	a.hubMu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }
 

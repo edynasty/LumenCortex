@@ -15,12 +15,11 @@ type ExecutionTask = lcx.ExecutionTask
 // already started proposal, a workspace without a commit and a parent at its child limit.
 func (r *Runtime) StartProposedTask(ctx context.Context, parentID, taskID string) (ExecutionTask, error) {
 	r.mu.RLock()
-	supervisor := r.supervisor
-	r.mu.RUnlock()
-	if supervisor == nil {
+	defer r.mu.RUnlock()
+	if r.supervisor == nil {
 		return ExecutionTask{}, ErrNoWorkspace
 	}
-	return supervisor.StartProposedTask(ctx, parentID, taskID)
+	return r.supervisor.StartProposedTask(ctx, parentID, taskID)
 }
 
 // StopOutcome is Core's answer to a subtree Stop, by target state. Requested lists the runs Core was

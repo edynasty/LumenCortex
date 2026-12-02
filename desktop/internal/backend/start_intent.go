@@ -266,11 +266,13 @@ func (r *Runtime) startDebugEmbedded(ctx context.Context, sessionID, input strin
 	}
 	r.mu.RLock()
 	supervisor := r.supervisor
-	r.mu.RUnlock()
 	if supervisor == nil {
+		r.mu.RUnlock()
 		return StartOutcome{}, ErrNoWorkspace
 	}
-	if _, err := supervisor.Start(ctx, sessionID, agentOptionsFor(cfg, mergeToolDenylists(cfg.ToolDenylist), input)); err != nil {
+	_, err := supervisor.Start(ctx, sessionID, agentOptionsFor(cfg, mergeToolDenylists(cfg.ToolDenylist), input))
+	r.mu.RUnlock()
+	if err != nil {
 		return StartOutcome{}, err
 	}
 	out := StartOutcome{SessionID: sessionID, Phase: startPhaseEmbedded}

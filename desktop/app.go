@@ -2,15 +2,25 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+var errAppClosing = errors.New("application is shutting down")
+
 type App struct {
 	ctx        context.Context
 	backend    *backend.Runtime
+	// lifecycleMu serializes App.OpenWorkspace and App.shutdown so workspace switches and teardown
+	// agree on one generation owner and stale opens cannot tear down a newer workspace's streams,
+	// terminals, or event forwarder (SR-01).
+	lifecycleMu sync.Mutex
+	closedMu    sync.RWMutex
+	closed      bool
+
 	eventMu    sync.Mutex
 	stopEvents func()
 
@@ -20,6 +30,7 @@ type App struct {
 	stopHubEvents func()
 	// hubStreams numbers StartHubEvents calls; each stream's notices carry its number.
 	hubStreams int64
+	hubClosed  bool
 
 	// terminals owns every pty of this window (terminal.go); shutdown and a workspace change
 	// close them all.
@@ -37,6 +48,10 @@ type App struct {
 	// fields because Wails' EventsEmit needs the lifecycle context, which a test does not have.
 	emitHubEvent     func(ctx context.Context, notice backend.HubEventNotice)
 	emitRuntimeEvent func(ctx context.Context, event backend.Event)
+
+	// afterBackendOpenHook, when set by a test, runs in OpenWorkspace immediately after backend.OpenWorkspace
+	// succeeds (SR-01). Nil in production.
+	afterBackendOpenHook func(path string)
 }
 
 func NewApp() *App {
@@ -60,9 +75,20 @@ func (a *App) startup(ctx context.Context) {
 	a.startUIProbe(ctx)
 }
 
+func (a *App) isClosed() bool {
+	a.closedMu.RLock()
+	defer a.closedMu.RUnlock()
+	return a.closed
+}
+
 func (a *App) shutdown(context.Context) {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	a.closedMu.Lock()
+	a.closed = true
+	a.closedMu.Unlock()
 	a.stopEventForwarder()
-	a.stopHubStream()
+	a.stopHubStreamForShutdown()
 	if a.terminals != nil {
 		a.terminals.CloseAll()
 	}
@@ -114,12 +140,20 @@ func (a *App) PickWorkspace() (backend.WorkspaceState, error) {
 }
 
 func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.isClosed() {
+		return backend.WorkspaceState{}, errAppClosing
+	}
 	previous := a.backend.WorkspacePath()
 	generation := a.backend.Generation()
 	state, err := a.backend.OpenWorkspace(context.Background(), path)
 	if err != nil {
 		// Nothing was switched (HB-D10): the open project, its streams and its terminals stay as they were.
 		return backend.WorkspaceState{}, err
+	}
+	if a.afterBackendOpenHook != nil {
+		a.afterBackendOpenHook(path)
 	}
 	// The open project again, under any spelling (WS-01, HB-D01): Core kept its engine, so its runs, the
 	// event forwarder, the Hub stream and the terminals all stay.

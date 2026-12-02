@@ -70,6 +70,9 @@ type Runtime struct {
 	// providerHook, when set by a test, runs as Core asks the provider factory for a run's client: inside
 	// the Start's Host call, before the credential resolver is built (HB-D09).
 	providerHook func()
+	// debugRebuildHook, when set by a test, runs during a same-project debug rebuild after the candidate
+	// Engine/Host is built and right before acquiring r.mu.Lock() to swap (SR-01).
+	debugRebuildHook func()
 }
 
 type Health = lcx.Health
@@ -219,7 +222,8 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if err != nil {
 		return WorkspaceState{}, err
 	}
-	if open && sameDirectory(abs, current) {
+	sameProject := open && sameDirectory(abs, current)
+	if sameProject {
 		state, err := r.State(ctx)
 		// The debugger is built when a project opens (module-4-debug §3.1), so a changed setting is what
 		// reopening the same project still applies: Core is rebuilt, as before WS-01, but only while no run
@@ -257,7 +261,28 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 		return WorkspaceState{}, err
 	}
 
+	if sameProject && r.debugRebuildHook != nil {
+		r.debugRebuildHook()
+	}
+
 	r.mu.Lock()
+	if sameProject && r.host != nil {
+		// Re-check active runs atomically under r.mu.Lock() before swapping (SR-01). Run admissions hold
+		// r.mu.RLock() across admission, so holding r.mu.Lock() linearizes this check with every Start:
+		// any run admitted after the initial idle check is seen here and aborts the rebuild, while any
+		// Start blocked on r.mu.RLock() will see the newly installed Host after unlock.
+		observed, activeErr := r.host.client.ActiveRuns(ctx)
+		if activeErr != nil {
+			r.mu.Unlock()
+			release(nextHost)
+			return WorkspaceState{}, activeErr
+		}
+		if len(observed.Runs) > 0 || observed.Truncated {
+			r.mu.Unlock()
+			release(nextHost)
+			return r.State(ctx)
+		}
+	}
 	previous := r.engine
 	previousSupervisor := r.supervisor
 	previousHost := r.host

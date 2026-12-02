@@ -65,13 +65,29 @@ func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", errors.New("terminal directory is outside the workspace")
 	}
-	return a.terminals.Start(real, cols, rows)
+	gen := a.backend.Generation()
+	if a.isClosed() {
+		return "", errAppClosing
+	}
+	id, err := a.terminals.Start(real, cols, rows)
+	if err != nil {
+		return "", err
+	}
+	if a.isClosed() || a.backend.Generation() != gen {
+		_ = a.terminals.Close(id)
+		return "", errAppClosing
+	}
+	return id, nil
 }
 
 // SessionTerminalStart opens a shell at the root of the session's checkout: its worktree, or the
 // workspace for a local session (the IDE tethered to that checkout). The directory comes from
 // Core's session record, never from the page.
 func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, error) {
+	if a.isClosed() {
+		return "", errAppClosing
+	}
+	gen := a.backend.Generation()
 	root, err := a.backend.SessionCheckoutRoot(context.Background(), sessionID)
 	if err != nil {
 		return "", err
@@ -80,7 +96,15 @@ func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, er
 	if err != nil {
 		return "", err
 	}
-	return a.terminals.Start(real, cols, rows)
+	id, err := a.terminals.Start(real, cols, rows)
+	if err != nil {
+		return "", err
+	}
+	if a.isClosed() || a.backend.Generation() != gen {
+		_ = a.terminals.Close(id)
+		return "", errAppClosing
+	}
+	return id, nil
 }
 
 func (a *App) TerminalWrite(id, data string) error {

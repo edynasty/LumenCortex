@@ -7,13 +7,13 @@ package main
 // Engine call in a helper, and a new direct call cannot appear unregistered.
 //
 // What the walk does not see (HBS08-NEON-F06): a call through a function-typed field or variable
-// (startIntentHook, presentationWriteHook, rowReadHook, eventKnown), through an interface method
-// (credentialStore) or of a generic function instantiated with several type arguments
-// (*ast.IndexListExpr) is not followed to its target. Such a seam must not call Core outside the Host
-// contract on the production path: today each is nil in production (test hooks), a Desktop-only
-// predicate, or Core's own credential store handed to the provider factory (HB-D09). A new one needs
-// the same review, recorded here, because this test cannot catch it. The HB-S08 review audited each by
-// hand at 255cba5.
+// (startIntentHook, presentationWriteHook, rowReadHook, providerHook, debugRebuildHook,
+// afterBackendOpenHook, eventKnown), through an interface method (credentialStore) or of a generic
+// function instantiated with several type arguments (*ast.IndexListExpr) is not followed to its target.
+// Such a seam must not call Core outside the Host contract on the production path: today each is nil
+// in production (test hooks), a Desktop-only predicate, or Core's own credential store handed to the
+// provider factory (HB-D09). A new one needs the same review, recorded here, because this test cannot
+// catch it. The HB-S08 review audited each by hand at 255cba5 and round-2 remediation.
 //
 // Regenerate the computed calls (classifications are kept) after a deliberate change, and review:
 //
