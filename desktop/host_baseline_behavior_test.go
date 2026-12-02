@@ -393,10 +393,11 @@ func TestHostBaseline_SES03_CancelInterrupts(t *testing.T) {
 	}
 }
 
-// TestHostBaseline_SES04_ResumeInANewProcess (INVARIANT): a session and its history survive the app; a
+// TestHostBaseline_SES04_ResumeInANewApp (INVARIANT): a session and its history survive the app; a
 // new App over the same project lists it with the same status and reply, and continues it with a second
-// turn whose reply joins the same history.
-func TestHostBaseline_SES04_ResumeInANewProcess(t *testing.T) {
+// turn whose reply joins the same history. Both Apps run in this OS process; the resume after a real
+// process exit is TestHBS08_SES04_ResumeAfterAProcessExit.
+func TestHostBaseline_SES04_ResumeInANewApp(t *testing.T) {
 	provider := newScriptedProvider(t, "first reply", "second reply")
 	baselineHome(t, provider.catalog())
 	workspace := canonicalTempDir(t)
