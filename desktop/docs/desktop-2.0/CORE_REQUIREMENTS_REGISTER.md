@@ -77,6 +77,8 @@
 | `DT04-CR-10` | `GetSessionChecks`、`AcceptCheck` | `checks.sessionView` 不带检查命令（`spec.command`）、结果的 artifact 哈希、配置警告（含信任入口）；`checks.acceptResult` 必须以该视图的 acceptance target 为前提，两者只能一起迁移 | 检查面板显示命令、日志 / diff artifact 链接、配置警告与“信任工作区”动作；接受检查 | `SessionCheckView` 带命令（或其展示摘要）、`CheckResultView` 带 artifact 哈希、视图带配置警告；之前保持直连，不由 Desktop 以第二次读取拼装 |
 | `DT04-CR-11` | `DeleteSession` | `host/errors.go` 把 `ErrSessionHasDependents`、`ErrDiscardStale` 与 `ErrWorktreeDirty` / `Unapplied` / `Ignored` / `Ownership` 一律映射为不带 details 的 `PRECONDITION_FAILED`；`ErrWorktreeBorrowed` 未映射（落为 `INTERNAL`） | 清理对话框列出依赖会话、区分“被借用 / 有改动”与“有依赖”，并用 Core 新的 `WorktreeInspection` 替换自身状态（`WorktreeCleanupDialog.tsx`） | `session.delete` 的拒绝带稳定子类与必要 details（依赖会话 ID、最新检查结果或其展示摘要），借用映射为稳定码；之前保持直连 |
 | `DT04-CR-12` | `GetTaskState` | `task.view` 无上下文引用（references）与 `windowStartSeq` | 上下文面板 / `ContextDetail` / 上下文图的引用计数；`TaskStatePanel` 的历史窗口。笔记（text/by/at/cite 路径）、任务、obligations、readyForReview、resolution 的 state/by 已覆盖 | `TaskView` 带引用（kind/target/included/note 或其展示投影）与历史窗口起点；之前保持直连，不做部分迁移 |
+| `DT04-CR-13` | `ResumeRuntimeEvents` | `events.history` 没有文本搜索参数 | 时间线搜索框以 `search` 读取历史（`useTimelineEvents.ts`） | `EventsHistoryRequest` 带有界文本搜索（语义与 Core `RuntimeEventQuery.Search` 一致）；之前保持直连，不做只迁移无搜索读取的部分迁移 |
+| `DT04-CR-14` | `GetState` | 无存储健康投影；会话列表另依赖 `DT04-CR-01` | 存储压力条与 Inspector 读 `health.database`、`usedBytes`、`budget.softBytes` / `hardBytes` / `maxAgents`（`App.tsx`、Inspector） | 只读的存储健康视图（数据库状态、已用字节、软 / 硬预算、Agent 上限或其展示摘要）；之前 `GetState` 保持直连 |
 
 ## 4. 正式向 Core 聊天线交接的需求摘要
 

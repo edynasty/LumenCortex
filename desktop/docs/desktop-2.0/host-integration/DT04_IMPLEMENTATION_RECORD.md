@@ -180,6 +180,15 @@ BLOCKED 绑定保持原 Embedded 直连、行为不变，不做部分迁移，�
 - 测试（实现者自验，非独立 PASS）：`TestHostMessagePageIsCoresTranscript`（真实 Core + 脚本化 provider：Host 页逐行等于 Core 存储行；超限行只带大小；翻页；收回读授权 → `PERMISSION_DENIED`；未知会话 → `NOT_FOUND`）；`TestWireTypesMatchGoDTOs` 增加 `Message` / `MessagePage`；`MessageItem.test.tsx` 增加超限行提示与分组用例。
 - 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`，`with-local-core.sh`）通过（`logs/19-dt04c-msg-go-test.log`）；前端 `tsc` 通过、`vitest run` 177 文件 1359 项通过、`npm run build` 通过（`logs/20`-`22`）。首次 vitest 因 `ThreadWorkspace.tsx` 超过 350 行拆分阈值失败一项，已合并标签行后重跑通过。
 
+### 4.11 事件与工作区状态：`GetRuntimeEventDetails` → MIGRATED_HOST；`ResumeRuntimeEvents`、`GetState` → BLOCKED
+
+- `GetRuntimeEventDetails` 改走 `events.detail`（`internal/backend/runtime_events.go`），Desktop 的 `RuntimeEventDetails` 不再是 `lcx` 别名：只带页面读取的 `contentStatus`、`arguments`、`result` 及 Host 的 `argumentsBytes` / `resultBytes` / `contentOmitted`；原 `event` 字段页面从未读取，已去掉（时间线行本身有事件）。
+- **行为差异（实现者记录，待独立审核确认）**：超过 `MaxEventDetailBytes`（64 KiB）的参数或结果只带大小，详情说明“超过 64 KiB 的内容未显示”并列出大小；Core 未命名的状态为 `unavailable`，详情说明未显示，不当作完整内容。Core 已把单个字符串截到 2048 字节，因此只有非常宽的文档才会触发省略。
+- `ResumeRuntimeEvents` → BLOCKED（`DT04-CR-13`）：`events.history` 无搜索。时间线的实时事件仍来自 `OpenWorkspace` 订阅的 Engine 事件（生命周期 owner，HP-P2）。
+- `GetState` → BLOCKED：会话列表依赖 `DT04-CR-01`，存储健康无 Host 投影（`DT04-CR-14`）；活动运行单独可由 `sessions.activeRuns` 覆盖，但不做部分迁移。
+- 测试（实现者自验，非独立 PASS）：`TestHostEventDetailIsCoresDetail`（真实 Core + 脚本化 `read_file` 调用：Host 详情逐字节等于 Core 的参数与结果、大小一致；无工具调用的事件为 metadata_only；收回 `events.detail` 授权 → `PERMISSION_DENIED`）；`TestWireTypesMatchGoDTOs` 增加 `RuntimeEventDetails`；`TimelineView.test.tsx` 增加省略与 `unavailable` 用例。
+- 命令：`go vet ./... && go build ./... && go test ./... -count=1`（Core `1ef291d`）通过（`logs/23-dt04c-evt-go-test.log`）；前端 `tsc` 通过、`vitest run` 177 文件 1361 项通过、`npm run build` 通过（`logs/24`-`26`）；`GetState` 改分类后重跑 `TestWireTypesMatchGoDTOs|TestHostDirectAllowlist|TestHostBaseline` 通过（`logs/27`）。
+
 ### 4.8 尚未完成
 
-仍为 `EMBEDDED_TRANSITION`：事件（`ResumeRuntimeEvents`、`GetRuntimeEventDetails`）、`GetState`，以及生命周期 owner（`OpenWorkspace`、`PickWorkspace`）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` / `11` / `12` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。DT-04a/b/c 尚无独立审核。
+仍为 `EMBEDDED_TRANSITION`：只剩生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）。`HB-S08` 正式证据目录尚未生成；`DT04-CR-01` / `02` / `09` 待 Core 最小补齐并独立验收，`DT04-CR-10` / `11` / `12` / `13` / `14` 待 Core 处置，`CR-03` / `04` / `05` / `07` 已裁定为非 HB-S08 前置（§4.9）。DT-04a/b/c 尚无独立审核。

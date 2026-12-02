@@ -4,6 +4,7 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { RuntimeEventDetails } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { InspectorArtifact } from "../inspector/InspectorArtifact";
+import { formatByteSize } from "../../lib/omp-import";
 import { clockTime, describeRow, fill } from "./timeline-copy";
 import type { TimelineRow } from "./timeline-model";
 
@@ -23,7 +24,17 @@ function contentNote(status: string, labels: AppCopy): string {
   if (status === "withheld") return labels.tlContentWithheld;
   // Arguments and result from the transcript, each string cut by Core's event payload bound (AC-A-18).
   if (status === "bounded_transcript") return labels.tlContentBounded;
+  if (status === "unavailable") return labels.tlContentUnavailable;
   return "";
+}
+
+// The parts the Host left out for their size, each with its size.
+function omittedNote(detail: RuntimeEventDetails | undefined, labels: AppCopy): string {
+  if (!detail?.contentOmitted) return "";
+  const parts: string[] = [];
+  if (detail.arguments == null && detail.argumentsBytes) parts.push(`${labels.tlArguments} ${formatByteSize(detail.argumentsBytes)}`);
+  if (detail.result == null && detail.resultBytes) parts.push(`${labels.tlResult} ${formatByteSize(detail.resultBytes)}`);
+  return fill(labels.tlContentOmitted, { parts: parts.join(", ") });
 }
 
 function json(value: unknown): string {
@@ -57,6 +68,7 @@ export function EventDetail({ row, labels }: { row: TimelineRow; labels: AppCopy
 
   const status = detail?.contentStatus ?? (event.reliability === "live" ? "metadata_only" : "");
   const note = contentNote(status, labels);
+  const omitted = omittedNote(detail, labels);
   const artifact = text(event.data?.artifactId);
   const facts: Array<[string, string]> = [
     [labels.tlFactType, row.start ? `${row.start.type} → ${event.type}` : event.type],
@@ -85,6 +97,7 @@ export function EventDetail({ row, labels }: { row: TimelineRow; labels: AppCopy
       {loading && <p className="tl-hint">{labels.tlContentLoading}</p>}
       {error && <p className="tl-error" role="alert">{fill(labels.tlDetailFailed, { error })}</p>}
       {note && <p className="tl-hint">{note}</p>}
+      {omitted && <p className="tl-hint">{omitted}</p>}
       {detail?.arguments !== undefined && detail.arguments !== null && (
         <section className="tl-section" aria-label={labels.tlArguments}>
           <div className="section-label">{labels.tlArguments}</div>

@@ -358,8 +358,8 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
       if (!event) throw new Error("visual event not found");
       // Core matches the event's correlation (its tool call) against the transcript's tool calls.
       const call = event.correlationId ? visualToolTranscript[event.correlationId] : undefined;
-      if (!call) return { event, contentStatus: "metadata_only" };
-      return { event, contentStatus: "bounded_transcript", arguments: call.arguments, result: call.result };
+      if (!call) return { contentStatus: "metadata_only" };
+      return { contentStatus: "bounded_transcript", arguments: call.arguments, result: call.result };
     },
     PickWorkspace: async () => { open = true; return state(open); },
     // A recent entry under a removed folder is reported missing, so the greyed row can be seen.

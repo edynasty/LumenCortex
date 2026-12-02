@@ -5,6 +5,7 @@ import { copy } from "../../lib/i18n/app-copy";
 import type { HubAgent, HubCommandOutcome, HubEventNotice, HubView, WorkerMessage } from "../../lib/hub-types";
 import type { RuntimeEvent, RuntimeEventPage } from "../../types";
 import { fill } from "./timeline-copy";
+import { formatByteSize } from "../../lib/omp-import";
 import { TimelineView } from "./TimelineView";
 
 const mocks = vi.hoisted(() => ({

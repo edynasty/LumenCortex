@@ -500,7 +500,16 @@ export type RunSnapshot = {
   events: { published: number; dropped: number; persistenceFailures: number };
 };
 export type WorkerTree = { root: SubagentNode; capturedAt: string; maxDepth: number; maxNodes: number };
-export type RuntimeEventDetails = { event: RuntimeEvent; arguments?: unknown; result?: unknown; contentStatus: string };
+// One stored event's detail through the Host (events.detail). An argument or result over the Host's
+// detail bound is left out with its size (contentOmitted); "unavailable" is a status Core did not name.
+export type RuntimeEventDetails = {
+  contentStatus: "metadata_only" | "bounded_transcript" | "withheld" | "unavailable" | string;
+  arguments?: unknown;
+  result?: unknown;
+  argumentsBytes?: number;
+  resultBytes?: number;
+  contentOmitted?: boolean;
+};
 export type AgentDebugBreakpoint = { id: string; event: string; enabled: boolean; once?: boolean; tool?: string; agent?: string; conditions?: Record<string, string> };
 export type AgentDebugSnapshot = { runId: string; state: string; revision: number; boundary: { event: string; step: number; tool?: string; toolCallId?: string }; breakpoints: AgentDebugBreakpoint[]; reason?: string };
 export type AgentDebugCommand = { sessionId: string; runId: string; revision: number; action: string; breakpoints?: AgentDebugBreakpoint[] };

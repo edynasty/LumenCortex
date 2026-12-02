@@ -917,16 +917,18 @@
     },
     {
       "binding": "GetRuntimeEventDetails",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "MIGRATED_HOST",
       "domain": "events",
-      "coreCalls": [
-        "(*runtime.Engine).GetRuntimeEventDetails"
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).EventDetail",
+        "(*hostclient.Client).Session"
       ],
-      "reason": "covered by HP-P1C events.detail; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "DT-04c: events.detail: the arguments and result Core resolves from the transcript, byte for byte; a part over MaxEventDetailBytes (64 KiB) is left out with its size and the detail says so; an unknown status is 'unavailable' and is never shown as complete",
       "embeddedOnly": true,
       "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "retireSlice": "DT-04c (done)"
     },
     {
       "binding": "GetSession",
@@ -1004,18 +1006,18 @@
     },
     {
       "binding": "GetState",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "workspace",
       "coreCalls": [
         "(*runtime.Engine).Health",
         "(*runtime.Engine).ListSessions",
         "(*runtime.RunSupervisor).Runs"
       ],
-      "reason": "covered by HP-P1C workspace.describe/activeRuns; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "sessions need the session list projection (DT04-CR-01); storage health (database, usedBytes, budget soft/hard bytes and maxAgents) has no Host projection (DT04-CR-14). Active runs alone are covered (sessions.activeRuns: sessionId)",
+      "precondition": "Embedded direct call kept unchanged until both projections exist; no partial migration",
       "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "targetPhase": "HP-P1C amendment (DT04-CR-01) + DT04-CR-14",
+      "retireSlice": "DT-04c after the Core requirements"
     },
     {
       "binding": "GetSubagentTree",
@@ -1673,16 +1675,16 @@
     },
     {
       "binding": "ResumeRuntimeEvents",
-      "classification": "EMBEDDED_TRANSITION",
+      "classification": "BLOCKED",
       "domain": "events",
       "coreCalls": [
         "(*runtime.Engine).ResumeRuntimeEvents"
       ],
-      "reason": "covered by HP-P1C events.history + events.subscribeScoped; migration is the DT-04c slice",
-      "precondition": "trusted in-process Embedded only; same Engine/RunSupervisor",
+      "reason": "DT04-CR-13: events.history has no text search; the timeline's search box reads history with `search` (useTimelineEvents)",
+      "precondition": "Embedded direct call kept unchanged until the Host history read can search; no partial migration (the unsearched read alone would split the timeline over two paths)",
       "embeddedOnly": true,
-      "targetPhase": "HP-P1C (v1.1)",
-      "retireSlice": "DT-04c"
+      "targetPhase": "HP-P1C amendment (history search)",
+      "retireSlice": "DT-04c after the Core requirement"
     },
     {
       "binding": "RevealInFinder",

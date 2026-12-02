@@ -1214,15 +1214,12 @@
         "string"
       ],
       "results": [
-        "core/runtime.RuntimeEventDetails",
+        "desktop/backend.RuntimeEventDetails",
         "error"
       ],
       "domain": "events",
       "target": "host",
-      "coreTypes": [
-        "core/pluginapi.Event",
-        "core/runtime.RuntimeEventDetails"
-      ]
+      "coreTypes": []
     },
     {
       "method": "GetSession",
@@ -5074,15 +5071,6 @@
         "cursor uint64"
       ]
     },
-    "core/runtime.RuntimeEventDetails": {
-      "kind": "struct",
-      "fields": [
-        "event core/pluginapi.Event",
-        "arguments encoding/json.RawMessage ,omitempty",
-        "result encoding/json.RawMessage ,omitempty",
-        "contentStatus string"
-      ]
-    },
     "core/runtime.RuntimeOwner": {
       "kind": "struct",
       "fields": [
@@ -5790,6 +5778,17 @@
       "fields": [
         "levels []string",
         "accepted map[string][]string"
+      ]
+    },
+    "desktop/backend.RuntimeEventDetails": {
+      "kind": "struct",
+      "fields": [
+        "contentStatus string",
+        "arguments encoding/json.RawMessage ,omitempty",
+        "result encoding/json.RawMessage ,omitempty",
+        "argumentsBytes int ,omitempty",
+        "resultBytes int ,omitempty",
+        "contentOmitted bool ,omitempty"
       ]
     },
     "desktop/backend.SubagentModelMigration": {
