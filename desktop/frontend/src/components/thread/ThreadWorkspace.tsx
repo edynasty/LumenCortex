@@ -1,3 +1,4 @@
+import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
 import { useEffect, useRef } from "react";
 import type { FormEvent, ReactNode, Ref } from "react";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntime, WorkflowSummary } from "../../types";
@@ -71,6 +72,8 @@ type Props = {
   labels: SignalLabels & {
     newTask: string; running: string;
     noMessages: string; finalAnswer: string; quotes: string;
+    /** Code blocks in the transcript: copy and fold (CP-F11). */
+    code: CodeBlockLabels;
     outcomeDone: string; outcomeChecks: string; outcomeCopyFinal: string; outcomeOpenChanges: string; outcomeOpenInIde: string;
     start: string;
     roleUser: string; roleAssistant: string;
@@ -182,6 +185,7 @@ export function ThreadWorkspace({
   const action = useJumpToAction(); // the attention line points at the approval card or failure block below
 
   return (
+    <CodeBlockLabelsContext.Provider value={labels.code}>
     <div className="thread-view">
       <div
         className="ledger-scroll"
@@ -329,5 +333,6 @@ export function ThreadWorkspace({
         onSubmit={onSubmit}
       />
     </div>
+    </CodeBlockLabelsContext.Provider>
   );
 }

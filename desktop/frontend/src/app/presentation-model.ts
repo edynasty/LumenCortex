@@ -121,6 +121,7 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     noMessages: labels.noMessages,
     finalAnswer: labels.finalAnswer,
     quotes: labels.quotes,
+    code: { copy: labels.copy, copied: labels.copied, showAll: labels.codeShowAll, showLess: labels.codeShowLess },
     outcomeDone: labels.outcomeDone,
     outcomeChecks: labels.outcomeChecks,
     outcomeCopyFinal: labels.outcomeCopyFinal,

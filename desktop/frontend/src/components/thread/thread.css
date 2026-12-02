@@ -190,7 +190,7 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
 .outcome-checks.is-open > svg { color: var(--warn); }
 
 /* —— Markdown —— */
-.thread-markdown { color: var(--fg-2); font-size: var(--text-sm); line-height: var(--leading-read); overflow-wrap: anywhere; }
+.thread-markdown { color: var(--fg-2); font-size: var(--text-md); line-height: var(--leading-read); overflow-wrap: anywhere; }
 .thread-markdown > :first-child { margin-top: 0; }
 .thread-markdown > :last-child { margin-bottom: 0; }
 .thread-markdown p { margin: 0 0 10px; }
@@ -232,14 +232,27 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
   min-height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 10px;
   border-bottom: 1px solid var(--line); color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-2xs);
 }
+/* Copy says what it does and, for a moment, that it did (CP-F11). */
 .thread-code-head button {
-  width: var(--ctl-icon); height: var(--ctl-icon); display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-inset);
-  background: transparent; color: var(--fg-3); cursor: pointer;
+  min-height: var(--ctl-icon); display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; border-radius: var(--r-inset);
+  background: transparent; color: var(--fg-3); font: inherit; font-family: var(--font-ui); cursor: pointer;
 }
 .thread-code-head button:hover { background: var(--state-hover); color: var(--fg); }
-.thread-code-block pre { max-height: 420px; overflow: auto; margin: 0; padding: 11px 12px; white-space: pre; }
+/* No height cap (CP-F11): a long block folds to its first lines instead of trapping the wheel. */
+.thread-code-block pre { overflow-x: auto; margin: 0; padding: 11px 12px 11px 0; white-space: pre; }
 .thread-code-block code { color: var(--fg-2); font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.65; }
 .thread-code-line { display: block; min-height: 1.65em; }
+/* Line numbers: a gutter the selection skips, as wide as the last number. */
+.thread-code-line::before {
+  content: attr(data-line); display: inline-block; width: var(--gutter, 2ch); margin-right: 12px; padding: 0 0 0 12px;
+  box-sizing: content-box; color: var(--fg-3); text-align: right; user-select: none; font-variant-numeric: tabular-nums;
+}
+.thread-code-block.is-folded pre { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.thread-code-fold {
+  display: block; width: 100%; min-height: 28px; padding: 0 12px; border: 0; border-top: 1px solid var(--line);
+  background: transparent; color: var(--fg-3); font: inherit; font-size: var(--text-2xs); text-align: left; cursor: pointer;
+}
+.thread-code-fold:hover { background: var(--state-hover); color: var(--fg); }
 
 /* Shiki tokens (lib/highlight.ts): VS Code's Dark+ by default, Light+ under the light theme. */
 .hl.has-color { color: var(--hl-dark, inherit); }
@@ -257,7 +270,8 @@ code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var
   .ledger { padding: 14px 10px 32px; }
   .composer-dock { padding: 0 8px 10px; }
   .task-intro h1 { font-size: var(--text-lg); }
-  .msg-assistant .msg-action { display: none; }
+  /* No hover on a narrow (often touch) window: the actions stay, quiet, instead of vanishing (CP-F11). */
+  .msg-assistant .msg-action { opacity: 0.7; }
 }
 
 /* —— Status signals (ThreadSignals, DT-02a) ——
@@ -294,3 +308,6 @@ button.signal-chip:focus-visible { outline: 2px solid var(--accent-line); outlin
 @container thread (max-width: 479px) {
   .signal-chip.is-checks { display: none; }
 }
+
+/* The IDE Agent panel is a narrow column: its reading size stays one step smaller (DESIGN_SYSTEM §7). */
+.agent-panel-conversation .thread-markdown { font-size: var(--text-sm); }
