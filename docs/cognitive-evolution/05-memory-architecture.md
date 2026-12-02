@@ -1,7 +1,7 @@
 # 05 — Memory Architecture
 
-- **Status:** HYPOTHESIS overall. §5.2–5.4 (raw evidence lane ranking, tokenizer, result shape, abstention) are **PROTOTYPED** and **EXPERIMENTALLY_SUPPORTED at mechanism level** by [EXP-001](experiments/EXP-001-session-log-retrieval.md) as revised (R4), with abstention **weak**; §5.1 (message index, exchange display) is **PROPOSED** after R4 rejected exchange units as the ranking unit; §5.5 (semantic lane), §6 (supersession), §7 (storage) and §8 (formation) are **PROPOSED**. Nothing here is wired into a run path, and no task-success claim is made (that is EXP-002, not yet approved).
-- **Date:** 2026-12-01. Baseline: Core `main` `d0e631d`.
+- **Status:** HYPOTHESIS overall. §5.2–5.3 (raw evidence lane ranking, tokenizer, result shape) are **PROTOTYPED** and **EXPERIMENTALLY_SUPPORTED at mechanism level** by [EXP-001](experiments/EXP-001-session-log-retrieval.md) as revised (R4); §5.4 abstention by lexical coverage is **falsified as a reliability gate** on held-out queries ([EXP-006](experiments/EXP-006-evidence-index-storage-and-abstention.md) H-ABS-1) and kept as a cost gate with exact match facts (PROPOSED); §5.1 (message index, exchange display) is **PROPOSED** after R4 rejected exchange units as the ranking unit; §7 storage is **measured** (EXP-006 Part S: both arms exact) with a PROPOSED choice; §5.5 (semantic lane), §6 (supersession) and §8 (formation) are **PROPOSED**. Nothing here is wired into a run path, and no task-success claim is made (that is EXP-002, not yet approved).
+- **Date:** 2026-12-01, revised 2026-12-02 (EXP-006). Baseline: Core `main` `d0e631d`.
 - **Inputs:** [01](01-theoretical-foundations.md) theory; [02](02-current-architecture-audit.md) audit; [03](03-reference-research.md) external systems; [EXP-001](experiments/EXP-001-session-log-retrieval.md) results.
 - **Code:** `internal/cogevo/sessionlog` (prototype), `internal/cogevo/cmd/retrieval-exp` (experiment harness).
 
@@ -113,7 +113,18 @@ An evidence list is shown only if the top unit's coverage reaches θ; otherwise 
 | omp | exchange | 1.000 | 0.875 | 0.775 | 0.600 | 0.918 |
 | omp | message | 1.000 | 0.800 | 0.725 | 0.525 | 0.909 |
 
-H7a weak (EXP-001 §7.6, R4): FalseHit falls with θ while positives stay answered, but even θ = 1.0 (every query term in one unit) leaves a quarter to a third of tb2 and half or more of omp no-answer queries with a false hit; short queries made of common words are covered by some unit of any large history. These are sweeps over the **test** queries; θ must be chosen on a separate dev split before any confirmatory run ([13](13-experiment-methodology.md)). A raw lane without abstention is worse than today on false hits (synth 0.667 vs 0.183), so **θ is part of the design, not a tuning detail**, and **lexical coverage alone may gate a pulled `recall` result but never an unrequested push**: a push needs a trigger that already ties it to the current state (the same error text just observed, a repeated failing action; [04](04-target-architecture.md) §4.1–4.2). Second signals for EXP-006: a minimum number of distinct matched terms, coverage of the query's rarest term, and restricting the lane to the current task's recent threads when the query is not explicitly historical.
+H7a weak (EXP-001 §7.6, R4): FalseHit falls with θ while positives stay answered, but even θ = 1.0 (every query term the history holds in one unit; a term that occurs nowhere is left out of that coverage, EXP-006 R3) leaves a quarter to a third of tb2 and half or more of omp no-answer queries with a false hit. A raw lane without abstention is worse than today on false hits (synth 0.667 vs 0.183), so **the gate is part of the design, not a tuning detail**.
+
+**Held-out test (EXP-006 §7.3): H-ABS-1 falsified.** Of 33 rules (coverage over the query terms the history holds, over all query terms, all-terms coverage plus the rarest term; θ 0–1), the dev split chose `cov-all ≥ 1.0` on both corpora. On held-out queries it answers 0.906 (tb2) and 0.878 (omp) of known-item positives with a gold session in the top 8, and leaves FalseHit **0.193** [0.153, 0.242] and **0.306** [0.243, 0.376] against the 0.10 bar (tb2's no-answer lines come from one held-out task). The false hits are queries made of words that are common in the workspace (generic shell exploration on tb2; source lines read in several versions on omp): full coverage is cheap for them, and a hit is not evidence of the same event. `cov-all` answers no query that holds one word the history does not (0 of 1,229 perturbed positives).
+
+**Design (revised 2026-12-02, PROPOSED).**
+
+1. Coverage is a **cost gate, not a truth signal.** A pulled `recall` shows the evidence list when the top unit holds every query term (`cov-all ≥ 1.0`, the dev-chosen rule); otherwise it says that no record holds all of them.
+2. The result **names the query terms that occur in no record** of the workspace. That is exact and deterministic; 28–62% of no-answer queries carry such a term, and so does every query with a misremembered word, which `cov-all` would otherwise answer with silence. The model can drop or replace the word and ask again instead of reading an empty answer as "this never happened".
+3. Each evidence item shows the query terms it matched; nothing in the result claims the hit is the event the model meant.
+4. **Lexical coverage never licenses an unrequested push**: a push needs a trigger that already ties it to the current state (the same error class just observed; [04](04-target-architecture.md) §4.1–4.2).
+
+(2) and (3) are exact by construction offline; whether a model uses them is EXP-002's question. Untested gates that remain: a minimum number of distinct matched terms, a document-frequency ceiling on the query's terms (the common-word queries above), and restricting the lane to the current task when the query is not explicitly historical.
 
 ### 5.5 Semantic lane (optional, PROPOSED)
 
@@ -135,21 +146,30 @@ Supersession evidence (R1, exploratory): reordering the top sessions that matche
 
 Proposal: (1) every evidence item carries its time (§5.1), and when two evidence items match the same terms the newer is marked `newer` / the older `superseded?` — shown, not removed; (2) newest-first reordering only when the query has an explicit current-value intent (a deterministic cue list such as *current*, *now*, *latest*, *现在*, *当前*, or a host-supplied flag), tested in EXP-006 against both UPDATE and non-UPDATE queries; (3) no global recency boost on the evidence lane. A model never decides supersession by writing text; it can only read both items.
 
+EXP-006 §7.4: on synthetic UPDATE queries the cue rule raises Latest@1 from 0–6 of 10 to 10 of 10 in all five worlds and changes no other query's top hit. On real queries the cue words are incidental (a `current` in code or a command, ≤ 5% of any query type), and the rule moved MRR in both directions on 7–9 cue-bearing positives per split. It stays PROPOSED: harmless, nearly idle, benefit shown only on synthetic data.
+
 ## 7. Storage, privacy and lifecycle (PROPOSED; Integration Dependency)
 
 Constraints: no second memory database (task brief §11), the index is **derived and rebuildable** from `session_messages`, and every existing guard applies to it.
 
 | Concern | Rule |
 |---|---|
-| Location | A derived table set in the workspace's existing `lumencortex.db` (production migration ⇒ Integration Dependency in [14](14-core-2.0-integration.md)), or an in-process index built lazily per workspace. Never a separate store |
-| Write path | Index a message when its row is committed, in the writer's transaction or a bounded follow-up batch; no model call. The display pairing is resolved at query time from `tool_call_id`, so a call is indexed before its result exists |
+| Location | An in-process index built lazily per workspace (recommended, see below), or a derived table set in the workspace's existing `lumencortex.db` (production migration ⇒ Integration Dependency in [14](14-core-2.0-integration.md)). Never a separate store |
+| Write path | In-process (recommended): none; the index catches up at query time from rows with a higher per-session sequence number than it holds. Table arm: index a message when its row is committed, in the writer's transaction or a bounded follow-up batch (p95 72 ms at 400 MB, above the bar, so batched). No model call either way. The display pairing is resolved at query time from `tool_call_id`, so a call is indexed before its result exists |
 | Truth and ADR-0023 | ADR-0023 forbids introducing raw command text as durable cognitive memory ("commands remain in the existing observable transcript"). Proposed reading (needs Owner/ADR confirmation, decision D-03 in [decisions](decisions/README.md)): the index is a lookup structure over that transcript, not a memory record. It stores **hashed terms** (64-bit hash of each token, query terms hashed the same way; BM25 is unchanged up to hash collisions), unit locators, lengths and counts — no text. Hashing is not secrecy: common tokens are recoverable by dictionary, so protection still rests on the transcript's own handling and on purge. Displayed snippets are re-read from `session_messages` at query time, exactly the text `read_thread(transcript=true)` already shows, which has no redaction today. An in-process index built lazily holds no durable copy at all |
 | Fences | A session-scope source fence excludes the session's units, exactly as `recall` already reads a fenced thread as withdrawn (02 §3) |
-| Privacy deletion | `PurgeStep` deletes the units and postings of purged sessions; the index tables join the purge's derived-table list |
+| Privacy deletion | Purge deletes the purged sessions' rows **and rewrites rows of other sessions that copy the deleted content** (`internal/session/purge.go` `removeCopies`). In-process: purge drops the workspace's index, rebuilt on the next evidence query, which covers both. Table arm: `PurgeStep` must delete the purged sessions' units and postings (EXP-006: no residue, rebuild equal) **and** re-index every rewritten row; EXP-006 did not model the rewrite, so hashed terms of deleted content would survive in a table arm that only deletes |
 | Retention | Raw rows follow the session's retention; the index never outlives them. "Forgetting" in ranking is not used except for current-value intent (§6) |
-| Rebuild | Dropping the derived tables loses nothing; a rebuild from `session_messages` reproduces them byte-for-byte (determinism invariant of the prototype) |
+| Rebuild | Dropping the index loses nothing; a rebuild from `session_messages` reproduces it exactly (determinism invariant of the prototype; EXP-006 parity and rebuild equality) |
 
-Open choice (EXP-006): a hashed postings table read by Go code vs an in-process index rebuilt lazily per workspace. SQLite FTS5 is the less suitable option: it needs the `sqlite_fts5` build tag on every host build (ADR-0010 deferred it) and stores plaintext tokens, which conflicts with the ADR-0023 rule above. Measure index size, write overhead per message, cold-build time and BM25 parity with the prototype on tb2 and omp. The in-memory prototype peaked at 8.2 GB resident holding every compared retriever's index over omp at once (EXP-001 §7.9, R4); the footprint of a single index has not been measured and must be before any choice.
+**Measured (EXP-006 §7.2).** Both arms rank identically (0 differing top-8 lists over 7,080 queries, no hash collision); the table holds none of 4,000 sampled tokens, and purge leaves no unit or posting (a rebuild without the purged sessions equals the purged table). Costs on this machine:
+
+| | tb2-size history (10.9 MB indexed text) | 400 MB history (omp) |
+|---|---|---|
+| In-process index: heap, cold build, warm query p50 / p95 | 27 MB, 0.8 s, 1.2 / 2.7 ms | 507 MB, 31 s, 59 / 262 ms |
+| Table: file, write p95 per message, warm query p50 / p95 | 26.6 MB, 14.8 ms, 3.8 / 9.4 ms | 1.22 GB, 72 ms (bar 29 ms: H-ST-2 falsified), 185 / 965 ms |
+
+**Recommendation for D-02 (PROPOSED).** The in-process index: built in the background on the first evidence query of a workspace, brought up to date at query time from the rows newer than those it holds (per-session sequence numbers), and dropped on purge or fence change. It is sized against the Engine's resource budget (Core 2.0 HP-P3); a workspace whose history exceeds the budget gets no evidence lane, and the result says so instead of searching a partial index. This needs no migration, no Session Store or write-path change, no new `PurgeStep` entry and no 3× disk copy, and it queries three to four times faster. The table arm stays the measured alternative and becomes a request only if real workspace histories routinely exceed the budget. Not measured: catch-up cost at query time and the rebuild after purge (expected at most the cold build above). SQLite FTS5 remains the less suitable option: it needs the `sqlite_fts5` build tag on every host build (ADR-0010 deferred it) and stores plaintext tokens, which conflicts with the ADR-0023 rule above.
 
 ## 8. Memory formation
 
@@ -179,7 +199,7 @@ Notes keep their role as **key expansion and decision record**: LongMemEval's be
 | ID | Question | Status |
 |---|---|---|
 | EXP-001 | Raw-log retrieval vs `recall` offline; unit, tokenizer, aggregation, embedding, fusion, abstention, supersession, exploration cost | **Done**, revised R4 after a challenge review ([report](experiments/EXP-001-session-log-retrieval.md) §2.1) |
-| EXP-006 | Retrieval-lane follow-up, offline, no model calls: storage (hashed postings vs lazy in-process index), single-index footprint, write overhead; message index with exchange display (result bytes); θ chosen on a dev split and confirmed on a fresh split; current-value intent rule; large-history abstention signals; omp over several query draws; a common-error query class (C6) | Planned |
+| EXP-006 | Retrieval-lane follow-up, offline: storage arms (parity, write cost, footprint, purge, privacy), abstention chosen on dev and tested on held-out queries, current-value rule, common errors | **Done** ([report](experiments/EXP-006-evidence-index-storage-and-abstention.md) §7): H-ST-1, H-ST-3 not falsified; H-ST-2 falsified at 400 MB; H-ABS-1 falsified on both corpora |
 | EXP-002 | Does the two-lane `recall` change task outcomes? Model in the loop on multi-thread workspaces; arms: today's recall, two-lane, summary-only, no recall | Protocol and budget must be approved by the Owner first; must not touch formal TB2 |
 
 ## 11. Current conclusions and open questions
@@ -190,15 +210,15 @@ Conclusions, each at the strength EXP-001 (R4) supports:
 2. A lexical, code-aware raw lane with exact locators finds error and command evidence that `recall` cannot. (Supported offline, known-item queries, five tb2 draws and one omp draw.)
 3. The raw lane ranks messages and shows exchanges. (Ranking measured; display pairing proposed.)
 4. Curated and raw results are shown as two lists in one call, not fused. (Exploratory.)
-5. The raw lane must abstain; θ is part of the design; lexical coverage is too weak to license a push. (Weak on tb2, weaker on 400 MB.)
-6. Supersession needs intent. (Exploratory.)
+5. The raw lane must gate its output, but lexical coverage is a cost gate, not a reliability signal: no rule reached 0.10 false hits on held-out queries (EXP-006). The result names terms that occur nowhere and the terms each hit matched; coverage never licenses a push.
+6. Supersession needs intent; the cue rule is harmless and nearly idle on real queries. (Exploratory.)
 7. Embeddings are not a primary retriever for this domain. (Supported for this one model.)
 
 Open questions:
 
 1. Does any of this change task success, tokens or turns with a model in the loop? (EXP-002, needs approval.)
-2. How does the lane rank common errors (many gold sessions)? EXP-001 dropped queries with > 5 gold sessions (C6), and those are the errors an attention trigger would meet most.
-3. What abstention signal works on a 400 MB history?
+2. ~~How does the lane rank common errors?~~ Answered (EXP-006 §7.4): errors with 6–50 gold sessions get a gold session at rank 1 for 0.86–0.89 of queries, precision in the top 8 0.75–0.81.
+3. What signal separates a hit on the same event from a hit on common words? Coverage does not (EXP-006). Candidates: a document-frequency ceiling on query terms, minimum distinct matched terms, task scope; each needs no-answer sources from many tasks.
 4. Do real non-known-item queries (approximate memory of an error) behave like PARA (where lexical fails)? Only real usage logs or a model-written query set can tell.
 5. Is a 4 + 4 split right, or should the evidence lane get the budget only when the threads lane is weak?
 6. Should the raw lane search subagent transcripts of the same parent by default? (omp contains them; LC child runs are separate sessions linked by `session_relations`.)
@@ -209,3 +229,4 @@ Open questions:
 |---|---|---|
 | 2026-12-01 | First version. Rejected B (replace recall), C (fused ranking), D (write-time extraction as default), E (embedding primary); recommended G | EXP-001 runs synth seeds 1/2, tb2, omp; A1 post-hoc |
 | 2026-12-01 | R4: §5.1 exchange units → message index with exchange display (H3 rejected on real data); tokenizer gain restated as weak on real data; abstention restated as weak and barred from licensing pushes; all real-corpus numbers replaced; old open question 2 (command units) answered | EXP-001 §2.1 challenge review, R4 runs (tb2 five draws, omp) |
+| 2026-12-02 | §5.4 abstention restated as a cost gate after H-ABS-1 was falsified on held-out queries; result names unseen terms and matched terms; §7 storage measured, D-02 recommendation (in-process index); §6 cue rule result; open question 2 answered | EXP-006 §7 (test split at `18c878a`, Part S on synth, tb2, omp) |
