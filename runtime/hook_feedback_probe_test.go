@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -203,4 +204,124 @@ func TestHookFeedbackDoesNotReachWorkflowFromExperienceActions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// H-HOOK-4 (HOOK-PROBE §3): Core records no provenance for hook feedback. A `recall` result that cites
+// another session stores an edge from its tool row to that session, so a revocation of the source
+// reaches the reader and a privacy deletion of the source removes the copy (the control). An
+// AfterToolCall feedback that copies the same session's text stores no edge, so the revocation does not
+// reach the reader. The deletion still removes the copy when the feedback names the source's id (its
+// copy scan matches tool rows that name a deleted id, session.copyFilter), and leaves it in the
+// database file when it does not. A precedent push (06 §5.6) relies on both properties; if Core starts
+// recording hook provenance, or its deletion stops matching ids, this test fails and 06 §5.6 /
+// HOOK-PROBE are revised.
+// A locator-only push (12 §4, H-GOV-2) copies nothing: the content enters the reader through the
+// model's own `read_thread` call, whose provenance Core records, so the revocation reaches the reader
+// and the deletion removes the copy, as for `recall`.
+func TestHookFeedbackCarriesNoProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		mode            string
+		reached, atRest bool
+	}{
+		{"recall", true, false},       // control
+		{"push-named", false, false},  // feedback names the source's id
+		{"push-unnamed", false, true}, // feedback copies the marker only
+		{"push-locator", true, false}, // feedback names the source; the model reads it with read_thread
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			reached, atRest := hookProvenanceWorld(t, tc.mode)
+			t.Logf("%s: revocation reached the reader=%v; copy at rest after deleting the source: %v", tc.mode, reached, atRest)
+			if reached != tc.reached || (len(atRest) > 0) != tc.atRest {
+				t.Fatalf("want reached=%v, copy at rest=%v: Core's provenance of hook feedback changed; revise 06 §5.6 and HOOK-PROBE H-HOOK-4", tc.reached, tc.atRest)
+			}
+		})
+	}
+}
+
+// hookProvenanceWorld runs a source session whose answer holds a marker and one reader that gets the
+// marker from `recall` (found by another word of the answer, so the reader's own call does not hold
+// the marker), from an AfterToolCall feedback on a failing call, or from a `read_thread` call that
+// follows a feedback naming only the source; then it revokes and deletes the source. It reports
+// whether the revocation fenced, withheld or isolated the reader, and the database files that still
+// hold the marker after the deletion.
+func hookProvenanceWorld(t *testing.T, mode string) (bool, []string) {
+	const secret = "zebrasrc4f1"
+	ctx := context.Background()
+	e := openTestEngine(t)
+	run := func(goal, final string, calls ...protocol.ToolCall) string {
+		t.Helper()
+		handle, err := e.NewSession(ctx, SessionOptions{Goal: goal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider := &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			if n <= len(calls) {
+				return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{calls[n-1]}}}, nil
+			}
+			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: final}}, nil
+		}}
+		if result, err := e.runAgentWith(ctx, handle.ID, provider, AgentOptions{Policy: "full", MaxSteps: 4}); err != nil || result.Status != "completed" {
+			t.Fatalf("%s: status %s, %v", goal, result.Status, err)
+		}
+		return handle.ID
+	}
+	source := run("source session", "the fix was pinning "+secret+" in quokkalib")
+	var reader, callID string
+	if mode == "recall" {
+		args, _ := json.Marshal(map[string]any{"query": "quokkalib"})
+		callID = "r1"
+		reader = run("reader", "done", protocol.ToolCall{ID: callID, Name: "recall", Arguments: args})
+	} else {
+		feedback := "[memory] an earlier session: the fix was pinning " + secret
+		switch mode {
+		case "push-named":
+			feedback = "[memory] earlier session " + source + ": the fix was pinning " + secret
+		case "push-locator":
+			feedback = "[memory] earlier session " + source + " failed the same way and resolved it; open it with read_thread(\"" + source + "\")"
+		}
+		if err := e.RegisterLifecycleHook(&platformHook{id: "memory-push", events: []LifecycleEvent{LifecycleAfterToolCall},
+			fn: func(_ context.Context, r LifecycleRequest) (LifecycleResult, error) {
+				return LifecycleResult{Decision: HookContinue, Feedback: feedback}, nil
+			}}); err != nil {
+			t.Fatal(err)
+		}
+		args, _ := json.Marshal(map[string]any{"command": "false"})
+		calls := []protocol.ToolCall{{ID: "b1", Name: "bash", Arguments: args}}
+		callID = "b1"
+		if mode == "push-locator" {
+			read, _ := json.Marshal(map[string]any{"id": source})
+			calls = append(calls, protocol.ToolCall{ID: "t1", Name: "read_thread", Arguments: read})
+			callID = "t1"
+		}
+		reader = run("reader", "done", calls...)
+	}
+	msgs, err := e.store.MessagesBefore(ctx, reader, -1, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := false
+	for _, row := range msgs {
+		var m protocol.Message
+		if err := json.Unmarshal(row.JSON, &m); err != nil {
+			t.Fatal(err)
+		}
+		copied = copied || (m.Role == "tool" && m.ToolCallID == callID && strings.Contains(m.Content, secret))
+	}
+	if !copied {
+		t.Fatalf("fixture: the reader's %s row does not hold the source's marker", mode)
+	}
+	rev, err := e.RevokeSource(ctx, SourceSession, source, "probe_withdrawal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.store.Projection(ctx, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("reader: fenced=%v withheld=%v isolated=%q", slices.Contains(rev.Sessions, reader), p.Withheld, p.Isolated)
+	reached := slices.Contains(rev.Sessions, reader) || len(p.Withheld) > 0 || p.Isolated != ""
+	if _, err := e.DeleteSession(ctx, source, WorktreeCleanup{}); err != nil {
+		t.Fatal(err)
+	}
+	return reached, textAtRest(t, e.store.Path(), secret)
 }
