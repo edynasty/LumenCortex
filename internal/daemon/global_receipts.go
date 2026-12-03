@@ -702,11 +702,15 @@ func (g *GlobalReceiptStore) AttachDisposition(ctx context.Context, namespace, c
 
 // Reserve reserves (namespace, commandID) in global_receipts.db BEFORE the global control effect
 // executes. If already recorded with matching principal/method/intentDigest, returns the existing
-// receipt for exact replay; if conflicting, returns session.ErrHostReceiptConflict.
+// receipt for exact replay (even at 100% capacity); if conflicting, returns
+// session.ErrHostReceiptConflict; for genuinely new commands, atomically enforces active-namespace,
+// per-principal unresolved, store-wide unresolved, and total-row admission bounds inside
+// BEGIN IMMEDIATE (P2-FINAL-02).
 func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostCommandReceipt) (*session.HostCommandReceipt, bool, error) {
 	if rec.WorkspaceID == "" {
 		rec.WorkspaceID = GlobalControlWorkspace
 	}
+	policy := g.RetentionPolicy()
 	var existing *session.HostCommandReceipt
 	var created bool
 	err := g.writeTx(ctx, func(conn *sql.Conn) error {
@@ -743,6 +747,9 @@ func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostComman
 		if nsStatus != session.HostNamespaceActive {
 			return session.ErrHostNamespaceUnknown
 		}
+		if err := session.CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneGlobalRetiredIn); err != nil {
+			return err
+		}
 		at := time.Now().UTC().Format(time.RFC3339Nano)
 		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_receipts(
 				namespace, command_id, principal_id, workspace_id, method, intent_digest,
@@ -755,6 +762,19 @@ func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostComman
 		return nil
 	})
 	return existing, created, err
+}
+
+// AcknowledgeRetiredOutcomeUnknown explicitly acknowledges a reconciled settled/outcome_unknown
+// receipt in a retired global namespace without fabricating success/failure or touching active or
+// in-flight receipts (P2-FINAL-02).
+func (g *GlobalReceiptStore) AcknowledgeRetiredOutcomeUnknown(ctx context.Context, namespace, commandID, principalID string) (bool, error) {
+	var acked bool
+	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+		var aerr error
+		acked, aerr = session.AcknowledgeRetiredOutcomeUnknownIn(ctx, conn, namespace, commandID, principalID, time.Now().UTC().Format(time.RFC3339Nano))
+		return aerr
+	})
+	return acked, err
 }
 
 // Commit settles or rejects a global control receipt atomically (preserving monotonicity) and
@@ -773,7 +793,15 @@ func (g *GlobalReceiptStore) Commit(ctx context.Context, rec session.HostCommand
 		if !checkMaintain {
 			return nil
 		}
-		if policy.MaxActiveReceiptsPerNamespace <= 64 || policy.MaxRetiredReceipts <= 64 || n%16 == 0 {
+		shouldMaintain := policy.MaxActiveReceiptsPerNamespace <= 64 || policy.MaxRetiredReceipts <= 64 || n%16 == 0
+		if !shouldMaintain {
+			var nsCount int
+			if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts WHERE namespace = ?`, rec.Namespace).Scan(&nsCount); err != nil {
+				return err
+			}
+			shouldMaintain = nsCount >= policy.MaxActiveReceiptsPerNamespace
+		}
+		if shouldMaintain {
 			_, err := maintainGlobalIn(ctx, conn, policy)
 			return err
 		}
@@ -868,8 +896,10 @@ func maintainGlobalIn(ctx context.Context, conn *sql.Conn, policy session.HostRe
 		FROM host_command_namespaces n
 		WHERE n.status = 'active'
 		  AND (SELECT COUNT(*) FROM host_command_receipts r
+		       WHERE r.namespace = n.namespace) >= ?
+		  AND EXISTS (SELECT 1 FROM host_command_receipts r
 		       WHERE r.namespace = n.namespace
-		         AND r.phase IN ('settled', 'rejected', 'tombstone')) >= ?`, policy.MaxActiveReceiptsPerNamespace)
+		         AND r.phase IN ('settled', 'rejected', 'tombstone'))`, policy.MaxActiveReceiptsPerNamespace)
 	if err != nil {
 		return out, err
 	}

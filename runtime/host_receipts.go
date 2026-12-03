@@ -62,6 +62,14 @@ func (e *Engine) SetHostReceiptRetentionPolicy(p session.HostReceiptRetentionPol
 	e.store.SetHostReceiptRetentionPolicy(p)
 }
 
+func (e *Engine) HostReceiptRetentionPolicy() session.HostReceiptRetentionPolicy {
+	return e.store.HostReceiptRetentionPolicy()
+}
+
+func (e *Engine) AcknowledgeRetiredHostReceiptOutcomeUnknown(ctx context.Context, namespace, commandID, principalID string) (bool, error) {
+	return e.store.AcknowledgeRetiredHostReceiptOutcomeUnknown(ctx, namespace, commandID, principalID)
+}
+
 func (e *Engine) MaintainHostReceipts(ctx context.Context) (session.HostReceiptMaintenanceResult, error) {
 	return e.store.MaintainHostReceipts(ctx)
 }

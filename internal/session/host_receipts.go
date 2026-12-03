@@ -35,31 +35,46 @@ const (
 	// DefaultHostMaxRetiredNamespaces bounds empty retired namespace rows retained in
 	// host_command_namespaces before oldest empty retired fences are deleted (WP-B1).
 	DefaultHostMaxRetiredNamespaces = 64
+	// DefaultHostMaxUnresolvedPerPrincipal bounds in-flight and unresolved receipts
+	// (reserved, admitted, outcome_unknown, cleanup_pending) across ALL namespaces (active and
+	// retired) owned by one principal so namespace rotation cannot bypass unresolved bounds (P2-FINAL-02).
+	DefaultHostMaxUnresolvedPerPrincipal = 1024
+	// DefaultHostMaxUnresolvedTotal bounds unresolved receipts across all principals in one store (P2-FINAL-02).
+	DefaultHostMaxUnresolvedTotal = 4096
+	// DefaultHostMaxTotalReceipts bounds total rows retained in host_command_receipts across all
+	// active and retired namespaces in one store (P2-FINAL-02).
+	DefaultHostMaxTotalReceipts = 8192
 
 	// hostReceiptNSSeqPrefix prefixes per-namespace monotonic reservation sequence counters stored
 	// in the workspace SQLite metadata table (never decremented by GC/pruning, P2-FINAL-01).
 	hostReceiptNSSeqPrefix = "host_receipt_ns_seq:"
 )
 
-// HostReceiptRetentionPolicy defines hard storage upper bounds for durable host command namespaces
-// and receipts across both Workspace and Global Control receipt stores (WP-B1).
+// HostReceiptRetentionPolicy defines hard storage and admission upper bounds for durable host
+// command namespaces and receipts across both Workspace and Global Control receipt stores (WP-B1 / P2-FINAL-02).
 type HostReceiptRetentionPolicy struct {
 	MaxActiveReceiptsPerNamespace int
 	MaxRetiredReceipts            int
 	MaxRetiredNamespaces          int
+	MaxUnresolvedPerPrincipal     int
+	MaxUnresolvedTotal            int
+	MaxTotalReceipts              int
 }
 
-// DefaultHostReceiptRetentionPolicy returns the production bounded retention policy.
+// DefaultHostReceiptRetentionPolicy returns the production bounded retention and admission policy.
 func DefaultHostReceiptRetentionPolicy() HostReceiptRetentionPolicy {
 	return HostReceiptRetentionPolicy{
 		MaxActiveReceiptsPerNamespace: DefaultHostMaxActiveReceiptsPerNamespace,
 		MaxRetiredReceipts:            DefaultHostMaxRetiredReceipts,
 		MaxRetiredNamespaces:          DefaultHostMaxRetiredNamespaces,
+		MaxUnresolvedPerPrincipal:     DefaultHostMaxUnresolvedPerPrincipal,
+		MaxUnresolvedTotal:            DefaultHostMaxUnresolvedTotal,
+		MaxTotalReceipts:              DefaultHostMaxTotalReceipts,
 	}
 }
 
-// NormalizeHostReceiptRetentionPolicy fills zero/negative fields with production defaults while
-// preserving explicit non-negative values (including 0 when explicitly requested via Maintain).
+// NormalizeHostReceiptRetentionPolicy fills unset (<=0) admission/retention fields with production
+// defaults while preserving explicit positive limits (and explicit 0 for retired caps).
 func NormalizeHostReceiptRetentionPolicy(p HostReceiptRetentionPolicy) HostReceiptRetentionPolicy {
 	d := DefaultHostReceiptRetentionPolicy()
 	if p.MaxActiveReceiptsPerNamespace <= 0 {
@@ -70,6 +85,25 @@ func NormalizeHostReceiptRetentionPolicy(p HostReceiptRetentionPolicy) HostRecei
 	}
 	if p.MaxRetiredNamespaces < 0 {
 		p.MaxRetiredNamespaces = d.MaxRetiredNamespaces
+	}
+	if p.MaxUnresolvedPerPrincipal <= 0 {
+		p.MaxUnresolvedPerPrincipal = d.MaxUnresolvedPerPrincipal
+		if p.MaxUnresolvedPerPrincipal < p.MaxActiveReceiptsPerNamespace {
+			p.MaxUnresolvedPerPrincipal = p.MaxActiveReceiptsPerNamespace
+		}
+	}
+	if p.MaxUnresolvedTotal <= 0 {
+		p.MaxUnresolvedTotal = d.MaxUnresolvedTotal
+		if p.MaxUnresolvedTotal < p.MaxUnresolvedPerPrincipal {
+			p.MaxUnresolvedTotal = p.MaxUnresolvedPerPrincipal
+		}
+	}
+	if p.MaxTotalReceipts <= 0 {
+		p.MaxTotalReceipts = d.MaxTotalReceipts
+		minTotal := p.MaxActiveReceiptsPerNamespace + p.MaxRetiredReceipts + p.MaxUnresolvedTotal
+		if p.MaxTotalReceipts < minTotal {
+			p.MaxTotalReceipts = minTotal
+		}
 	}
 	return p
 }
@@ -94,10 +128,11 @@ type HostReceiptStats struct {
 }
 
 var (
-	ErrHostNamespaceUnknown = errors.New("host command namespace is unknown or retired")
-	ErrHostReceiptConflict  = errors.New("host command id reused with different intent or scope")
-	ErrHostReceiptForbidden = errors.New("host command receipt belongs to another principal")
-	ErrHostReceiptNotFound  = errors.New("host command receipt not found")
+	ErrHostNamespaceUnknown        = errors.New("host command namespace is unknown or retired")
+	ErrHostReceiptConflict         = errors.New("host command id reused with different intent or scope")
+	ErrHostReceiptForbidden        = errors.New("host command receipt belongs to another principal")
+	ErrHostReceiptNotFound         = errors.New("host command receipt not found")
+	ErrHostReceiptCapacityExceeded = errors.New("host command receipt admission capacity exceeded")
 )
 
 // HostCommandNamespace is one durable namespace owned by (PrincipalID, WorkspaceID).
@@ -437,11 +472,14 @@ func (s *Store) ReserveHostReceipt(ctx context.Context, rec HostCommandReceipt) 
 }
 
 // ReserveHostReceiptWithContinuity is ReserveHostReceipt that also returns the updated monotonic
-// workspace continuity sequence when a new reservation is created (P2-FINAL-01).
+// workspace continuity sequence when a new reservation is created (P2-FINAL-01) and atomically
+// enforces active-namespace, per-principal unresolved, store-wide unresolved, and total-row
+// admission bounds inside BEGIN IMMEDIATE (P2-FINAL-02).
 func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCommandReceipt, minSeq int64) (*HostCommandReceipt, bool, int64, error) {
 	if err := validateReceiptKey(rec); err != nil {
 		return nil, false, 0, err
 	}
+	policy := s.HostReceiptRetentionPolicy()
 	var existing *HostCommandReceipt
 	var created bool
 	var newSeq int64
@@ -477,6 +515,9 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 		if nsRow.Status != HostNamespaceActive {
 			return ErrHostNamespaceUnknown
 		}
+		if err := CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneRetiredHostReceiptsIn); err != nil {
+			return err
+		}
 		at := now()
 		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_receipts(
 				namespace, command_id, principal_id, workspace_id, method, intent_digest,
@@ -495,6 +536,130 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 		return nil
 	})
 	return existing, created, newSeq, err
+}
+
+// CheckHostReceiptAdmissionIn atomically enforces per-active-namespace, per-principal unresolved
+// (across active + retired namespaces), store-wide unresolved, and total-row bounds inside an open
+// BEGIN IMMEDIATE transaction before admitting a genuinely NEW receipt (P2-FINAL-02).
+// Existing command lookups/replays bypass this check so authorized reconciliation is never blocked.
+func CheckHostReceiptAdmissionIn(
+	ctx context.Context,
+	conn *sql.Conn,
+	policy HostReceiptRetentionPolicy,
+	namespace, principalID string,
+	pruneRetired func(ctx context.Context, conn *sql.Conn, maxRetiredReceipts, maxRetiredNamespaces int) (int, int, error),
+) error {
+	policy = NormalizeHostReceiptRetentionPolicy(policy)
+
+	var nsCount int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts WHERE namespace = ?`, namespace).Scan(&nsCount); err != nil {
+		return err
+	}
+	if nsCount >= policy.MaxActiveReceiptsPerNamespace {
+		return ErrHostReceiptCapacityExceeded
+	}
+
+	var principalUnresolved int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts
+		WHERE principal_id = ?
+		  AND (phase IN ('reserved', 'admitted') OR disposition IN ('outcome_unknown', 'cleanup_pending'))`, principalID).Scan(&principalUnresolved); err != nil {
+		return err
+	}
+	if principalUnresolved >= policy.MaxUnresolvedPerPrincipal {
+		return ErrHostReceiptCapacityExceeded
+	}
+
+	var totalUnresolved int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts
+		WHERE phase IN ('reserved', 'admitted') OR disposition IN ('outcome_unknown', 'cleanup_pending')`).Scan(&totalUnresolved); err != nil {
+		return err
+	}
+	if totalUnresolved >= policy.MaxUnresolvedTotal {
+		return ErrHostReceiptCapacityExceeded
+	}
+
+	var totalRows int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts`).Scan(&totalRows); err != nil {
+		return err
+	}
+	if totalRows >= policy.MaxTotalReceipts {
+		// Reclaim clean retired receipts first (NEVER touching active, reserved, admitted,
+		// outcome_unknown, or cleanup_pending rows), then re-check the total ceiling.
+		if pruneRetired != nil {
+			if _, _, err := pruneRetired(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); err != nil {
+				return err
+			}
+			if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts`).Scan(&totalRows); err != nil {
+				return err
+			}
+		}
+		if totalRows >= policy.MaxTotalReceipts {
+			return ErrHostReceiptCapacityExceeded
+		}
+	}
+	return nil
+}
+
+// AcknowledgeRetiredOutcomeUnknownIn explicitly reconciles and acknowledges a settled
+// 'outcome_unknown' receipt in a RETIRED namespace by transitioning it to a payload-free tombstone
+// with outcome='outcome_unknown' and disposition=” inside BEGIN IMMEDIATE (P2-FINAL-02).
+// It NEVER touches active namespaces, in-flight ('reserved'/'admitted') rows, or 'cleanup_pending'
+// rows, and NEVER fabricates 'succeeded' or 'failed'.
+func AcknowledgeRetiredOutcomeUnknownIn(ctx context.Context, conn *sql.Conn, namespace, commandID, principalID string, at string) (bool, error) {
+	if err := checkHostID("namespace", namespace); err != nil {
+		return false, err
+	}
+	if err := checkHostID("commandId", commandID); err != nil {
+		return false, err
+	}
+	nsRow, foundNS, err := getHostNamespace(ctx, conn, namespace)
+	if err != nil {
+		return false, err
+	}
+	if !foundNS {
+		return false, ErrHostNamespaceUnknown
+	}
+	if principalID != "" && nsRow.PrincipalID != principalID {
+		return false, ErrHostReceiptForbidden
+	}
+	if nsRow.Status != HostNamespaceRetired {
+		return false, ErrHostReceiptConflict
+	}
+	rec, found, err := getHostReceiptRow(ctx, conn, namespace, commandID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, ErrHostReceiptNotFound
+	}
+	if principalID != "" && rec.PrincipalID != principalID {
+		return false, ErrHostReceiptForbidden
+	}
+	if rec.Phase == HostReceiptTombstone && rec.Outcome == "outcome_unknown" && rec.Disposition == "" {
+		return false, nil
+	}
+	if rec.Phase != HostReceiptSettled || rec.Disposition != HostDispositionOutcomeUnknown {
+		return false, ErrHostReceiptConflict
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
+		SET phase = 'tombstone', outcome = 'outcome_unknown', result_json = NULL, error_json = NULL, disposition = '', updated_at = ?
+		WHERE namespace = ? AND command_id = ?`, at, namespace, commandID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// AcknowledgeRetiredHostReceiptOutcomeUnknown explicitly acknowledges a reconciled outcome_unknown
+// receipt in a retired namespace so operator/host reconciliation can safely release unresolved
+// budget without deleting unresolved truth or fabricating an outcome (P2-FINAL-02).
+func (s *Store) AcknowledgeRetiredHostReceiptOutcomeUnknown(ctx context.Context, namespace, commandID, principalID string) (bool, error) {
+	var acked bool
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		var aerr error
+		acked, aerr = AcknowledgeRetiredOutcomeUnknownIn(ctx, conn, namespace, commandID, principalID, now())
+		return aerr
+	})
+	return acked, err
 }
 
 // RecordHostReceiptIn atomically records or advances a durable command receipt inside an existing
@@ -610,9 +775,18 @@ func (s *Store) CommitHostReceipt(ctx context.Context, rec HostCommandReceipt) e
 		if !checkMaintain {
 			return nil
 		}
-		// Run saturation check + bounded GC on every terminal commit when caps are small, or every
-		// 16 terminal commits under default production bounds, keeping commit overhead O(1).
-		if policy.MaxActiveReceiptsPerNamespace <= 64 || policy.MaxRetiredReceipts <= 64 || n%16 == 0 {
+		// Run saturation check + bounded GC on every terminal commit when caps are small, every
+		// 16 terminal commits under default bounds, or immediately whenever this namespace reaches
+		// MaxActiveReceiptsPerNamespace so non-multiple-of-16 caps rotate promptly (WP-B1 / P2-FINAL-02).
+		shouldMaintain := policy.MaxActiveReceiptsPerNamespace <= 64 || policy.MaxRetiredReceipts <= 64 || n%16 == 0
+		if !shouldMaintain {
+			var nsCount int
+			if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts WHERE namespace = ?`, rec.Namespace).Scan(&nsCount); err != nil {
+				return err
+			}
+			shouldMaintain = nsCount >= policy.MaxActiveReceiptsPerNamespace
+		}
+		if shouldMaintain {
 			_, err := maintainHostReceiptsIn(ctx, conn, policy)
 			return err
 		}
@@ -814,23 +988,24 @@ func (s *Store) MaintainHostReceipts(ctx context.Context) (HostReceiptMaintenanc
 }
 
 // ActiveHostNamespaceSaturated reports whether an active namespace has accumulated at least
-// MaxActiveReceiptsPerNamespace terminal receipts and should be rotated.
+// MaxActiveReceiptsPerNamespace total rows (with at least one terminal receipt) and should be rotated.
 func (s *Store) ActiveHostNamespaceSaturated(ctx context.Context, namespace string) (bool, error) {
 	policy := s.HostReceiptRetentionPolicy()
 	var status string
-	var count int
+	var totalCount, termCount int
 	err := s.db.QueryRowContext(ctx, `SELECT n.status,
+		(SELECT COUNT(*) FROM host_command_receipts r WHERE r.namespace = n.namespace),
 		(SELECT COUNT(*) FROM host_command_receipts r
 		 WHERE r.namespace = n.namespace
 		   AND r.phase IN ('settled', 'rejected', 'tombstone'))
-		FROM host_command_namespaces n WHERE n.namespace = ?`, namespace).Scan(&status, &count)
+		FROM host_command_namespaces n WHERE n.namespace = ?`, namespace).Scan(&status, &totalCount, &termCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return status == HostNamespaceActive && count >= policy.MaxActiveReceiptsPerNamespace, nil
+	return status == HostNamespaceActive && totalCount >= policy.MaxActiveReceiptsPerNamespace && termCount > 0, nil
 }
 
 // HostReceiptStats returns exact namespace and receipt counts for bounded-storage verification.
@@ -876,13 +1051,18 @@ func maintainHostReceiptsIn(ctx context.Context, conn *sql.Conn, policy HostRece
 	policy = NormalizeHostReceiptRetentionPolicy(policy)
 	var out HostReceiptMaintenanceResult
 
-	// 1. Identify saturated active namespaces (>= MaxActiveReceiptsPerNamespace terminal rows).
+	// 1. Identify saturated active namespaces (>= MaxActiveReceiptsPerNamespace total rows with
+	// at least one terminal receipt so partially-unresolved active namespaces rotate cleanly instead
+	// of deadlocking at the admission ceiling, while unresolved rows remain bounded globally by
+	// MaxUnresolvedPerPrincipal / MaxUnresolvedTotal).
 	rows, err := conn.QueryContext(ctx, `SELECT n.namespace, n.principal_id, n.workspace_id
 		FROM host_command_namespaces n
 		WHERE n.status = 'active'
 		  AND (SELECT COUNT(*) FROM host_command_receipts r
+		       WHERE r.namespace = n.namespace) >= ?
+		  AND EXISTS (SELECT 1 FROM host_command_receipts r
 		       WHERE r.namespace = n.namespace
-		         AND r.phase IN ('settled', 'rejected', 'tombstone')) >= ?`, policy.MaxActiveReceiptsPerNamespace)
+		         AND r.phase IN ('settled', 'rejected', 'tombstone'))`, policy.MaxActiveReceiptsPerNamespace)
 	if err != nil {
 		return out, err
 	}

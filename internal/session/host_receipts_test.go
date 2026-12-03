@@ -433,3 +433,136 @@ func TestWPB1WorkspaceReceiptsBoundedRetentionRotationReplayFenceAndRestart(t *t
 		t.Fatalf("old namespace on rebuilt DB: got %v, want ErrHostNamespaceUnknown", err)
 	}
 }
+
+// TestP2Final02WorkspaceReceiptAdmissionAtCapacityAndRecovery verifies atomic 1024->1025 admission
+// bounds in workspace SQLite, cross-rotation unresolved ceiling enforcement, non-blocking replay/Get
+// at full capacity, on-demand retired GC under MaxTotalReceipts without deleting unresolved truth,
+// and explicit retired outcome_unknown acknowledgement.
+func TestP2Final02WorkspaceReceiptAdmissionAtCapacityAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ns, err := store.EnsureActiveHostNamespace(ctx, "cli-ws-cap", "ws-cap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := store.HostReceiptRetentionPolicy().MaxActiveReceiptsPerNamespace
+	if cap != DefaultHostMaxActiveReceiptsPerNamespace {
+		t.Fatalf("default cap=%d, want %d", cap, DefaultHostMaxActiveReceiptsPerNamespace)
+	}
+	for i := 0; i <= cap; i++ {
+		cid := fmt.Sprintf("ws-pending-%d", i)
+		_, created, err := store.ReserveHostReceipt(ctx, HostCommandReceipt{
+			Namespace:    ns.Namespace,
+			CommandID:    cid,
+			PrincipalID:  ns.PrincipalID,
+			WorkspaceID:  ns.WorkspaceID,
+			Method:       "session.create",
+			IntentDigest: "sha256:" + cid,
+		})
+		if i == cap {
+			if !errors.Is(err, ErrHostReceiptCapacityExceeded) || created {
+				t.Fatalf("workspace reservation %d: created=%v err=%v, want ErrHostReceiptCapacityExceeded", i+1, created, err)
+			}
+		} else if err != nil || !created {
+			t.Fatalf("workspace reservation %d: created=%v err=%v", i, created, err)
+		}
+	}
+	// Existing replay & Get work at 100% capacity.
+	existing, created, err := store.ReserveHostReceipt(ctx, HostCommandReceipt{
+		Namespace:    ns.Namespace,
+		CommandID:    "ws-pending-0",
+		PrincipalID:  ns.PrincipalID,
+		WorkspaceID:  ns.WorkspaceID,
+		Method:       "session.create",
+		IntentDigest: "sha256:ws-pending-0",
+	})
+	if err != nil || created || existing == nil || existing.CommandID != "ws-pending-0" {
+		t.Fatalf("existing workspace replay at cap: existing=%+v created=%v err=%v", existing, created, err)
+	}
+	if _, err := store.GetHostReceipt(ctx, ns.Namespace, "ws-pending-0", ns.PrincipalID, ns.WorkspaceID); err != nil {
+		t.Fatalf("GetHostReceipt at cap: %v", err)
+	}
+
+	// Separate store: verify rotation cannot bypass MaxUnresolvedPerPrincipal + MaxTotalReceipts GC + recovery.
+	store2, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store2.Close()
+	store2.SetHostReceiptRetentionPolicy(HostReceiptRetentionPolicy{
+		MaxActiveReceiptsPerNamespace: 3,
+		MaxRetiredReceipts:            1,
+		MaxRetiredNamespaces:          1,
+		MaxUnresolvedPerPrincipal:     2,
+		MaxUnresolvedTotal:            3,
+		MaxTotalReceipts:              5,
+	})
+	nsA, err := store2.EnsureActiveHostNamespace(ctx, "cli-r", "ws-r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		rec := HostCommandReceipt{
+			Namespace:    nsA.Namespace,
+			CommandID:    fmt.Sprintf("ws-unk-%d", i),
+			PrincipalID:  "cli-r",
+			WorkspaceID:  "ws-r",
+			Method:       "session.create",
+			IntentDigest: fmt.Sprintf("sha256:ws-unk-%d", i),
+			Phase:        HostReceiptSettled,
+			Outcome:      "outcome_unknown",
+			Disposition:  HostDispositionOutcomeUnknown,
+		}
+		if _, created, err := store2.ReserveHostReceipt(ctx, rec); err != nil || !created {
+			t.Fatalf("reserve %s: %v", rec.CommandID, err)
+		}
+		if err := store2.CommitHostReceipt(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nsB, err := store2.RotateHostNamespace(ctx, "cli-r", "ws-r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := store2.ReserveHostReceipt(ctx, HostCommandReceipt{
+		Namespace:    nsB.Namespace,
+		CommandID:    "ws-bypass-attempt",
+		PrincipalID:  "cli-r",
+		WorkspaceID:  "ws-r",
+		Method:       "session.create",
+		IntentDigest: "sha256:ws-bypass",
+	}); !errors.Is(err, ErrHostReceiptCapacityExceeded) || created {
+		t.Fatalf("workspace rotation bypassed unresolved cap: created=%v err=%v", created, err)
+	}
+	// Maintenance MUST NOT delete unresolved rows.
+	if _, err := store2.MaintainHostReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store2.GetHostReceipt(ctx, nsA.Namespace, "ws-unk-0", "cli-r", "ws-r"); err != nil || got.Disposition != HostDispositionOutcomeUnknown {
+		t.Fatalf("MaintainHostReceipts lost unresolved row: got=%+v err=%v", got, err)
+	}
+	// Explicit acknowledgement frees 1 slot without fabricating outcome.
+	acked, err := store2.AcknowledgeRetiredHostReceiptOutcomeUnknown(ctx, nsA.Namespace, "ws-unk-0", "cli-r")
+	if err != nil || !acked {
+		t.Fatalf("AcknowledgeRetiredHostReceiptOutcomeUnknown: acked=%v err=%v", acked, err)
+	}
+	gotAck, err := store2.GetHostReceipt(ctx, nsA.Namespace, "ws-unk-0", "cli-r", "ws-r")
+	if err != nil || gotAck.Phase != HostReceiptTombstone || gotAck.Outcome != "outcome_unknown" || gotAck.Disposition != "" {
+		t.Fatalf("acked workspace receipt = %+v err=%v", gotAck, err)
+	}
+	if _, created, err := store2.ReserveHostReceipt(ctx, HostCommandReceipt{
+		Namespace:    nsB.Namespace,
+		CommandID:    "ws-after-ack-ok",
+		PrincipalID:  "cli-r",
+		WorkspaceID:  "ws-r",
+		Method:       "session.create",
+		IntentDigest: "sha256:ws-after-ack-ok",
+	}); err != nil || !created {
+		t.Fatalf("reserve after ack: created=%v err=%v", created, err)
+	}
+}

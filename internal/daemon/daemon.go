@@ -300,6 +300,8 @@ func (d *Daemon) mapGlobalReceiptError(ctx context.Context, principalID string, 
 		return hostapi.NewError(hostapi.CodeIdempotencyConflict, "commandId reused with different intent or scope")
 	case errors.Is(err, session.ErrHostReceiptNotFound):
 		return hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received in this namespace")
+	case errors.Is(err, session.ErrHostReceiptCapacityExceeded):
+		return hostapi.NewError(hostapi.CodeCapacityExceeded, "durable command receipt capacity exceeded; settle or reconcile pending commands before submitting new work")
 	default:
 		return hostapi.NewError(hostapi.CodeInternal, "durable receipt store error")
 	}
@@ -332,7 +334,9 @@ func globalReceiptToPublic(rec session.HostCommandReceipt) hostapi.CommandReceip
 		}
 	case session.HostReceiptTombstone:
 		out.Phase = hostapi.PhaseSettled
-		out.Outcome = hostapi.OutcomeSucceeded
+		if rec.Outcome == "" {
+			out.Outcome = hostapi.OutcomeSucceeded
+		}
 		if out.DispositionRef == "" {
 			out.DispositionRef = "tombstone"
 		}
@@ -454,7 +458,7 @@ func (d *Daemon) RunGlobalDurable(
 				return nil, nil, pub.Error
 			}
 			return nil, nil, hostapi.NewError(hostapi.CodeInternal, "command was rejected")
-		case session.HostReceiptSettled:
+		case session.HostReceiptSettled, session.HostReceiptTombstone:
 			if existing.Disposition != "" || strings.TrimSpace(existing.ResultJSON) == "" {
 				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous global command requires reconciliation").WithDetails(pub)
 			}

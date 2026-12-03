@@ -326,7 +326,8 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 		// ambiguous I/O or cancellation error, leave pending_seq advanced so recovery fails closed.
 		if errors.Is(rerr, session.ErrHostReceiptConflict) ||
 			errors.Is(rerr, session.ErrHostNamespaceUnknown) ||
-			errors.Is(rerr, session.ErrHostReceiptForbidden) {
+			errors.Is(rerr, session.ErrHostReceiptForbidden) ||
+			errors.Is(rerr, session.ErrHostReceiptCapacityExceeded) {
 			cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
 		}
 		return nil, false, f.mapDurableReceiptError(ctx, cc, rerr)
@@ -355,6 +356,8 @@ func (f *WorkspaceFacade) mapDurableReceiptError(ctx context.Context, cc *CallCo
 		return hostapi.NewError(hostapi.CodeIdempotencyConflict, "commandId reused with different intent or scope")
 	case errors.Is(err, session.ErrHostReceiptNotFound):
 		return hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received in this namespace")
+	case errors.Is(err, session.ErrHostReceiptCapacityExceeded):
+		return hostapi.NewError(hostapi.CodeCapacityExceeded, "durable command receipt capacity exceeded; settle or reconcile pending commands before submitting new work")
 	default:
 		return f.mapError(err)
 	}
@@ -421,7 +424,9 @@ func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandRecei
 		out.Error = decodeSanitizedError(rec.ErrorJSON)
 	case session.HostReceiptTombstone:
 		out.Phase = hostapi.PhaseSettled
-		out.Outcome = hostapi.OutcomeSucceeded
+		if rec.Outcome == "" {
+			out.Outcome = hostapi.OutcomeSucceeded
+		}
 		if out.DispositionRef == "" {
 			out.DispositionRef = "tombstone"
 		}
