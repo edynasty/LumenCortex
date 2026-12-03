@@ -79,18 +79,18 @@ func NewWorkspaceManager(cfg WorkspaceManagerConfig) *WorkspaceManager {
 func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient, rawPath string, keepOpen bool) (hostapi.WorkspaceOpenView, error) {
 	canonical, err := runtime.CanonicalWorkspacePath(rawPath)
 	if err != nil {
-		return hostapi.WorkspaceOpenView{}, hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path does not exist or is not a directory")
+		return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path does not exist or is not a directory"))
 	}
 	wsID := runtime.WorkspaceIDForCanonical(canonical)
 	if !client.WorkspaceAllowed(canonical, wsID) {
-		return hostapi.WorkspaceOpenView{}, hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace")
+		return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace"))
 	}
 
 	for {
 		m.mu.Lock()
 		if m.stopping {
 			m.mu.Unlock()
-			return hostapi.WorkspaceOpenView{}, hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping")
+			return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
 		}
 		entry, exists := m.byID[wsID]
 		if exists {
@@ -102,11 +102,13 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 				case <-wait:
 					continue
 				case <-ctx.Done():
-					return hostapi.WorkspaceOpenView{}, hostapi.NewError(hostapi.CodeCancelled, "")
+					// This caller only waited on another opener's single-flight attempt: it created no
+					// attachment and opened no Engine, so its own command provably had no effect.
+					return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeCancelled, ""))
 				}
 			case hostapi.WorkspaceStateStopping:
 				m.mu.Unlock()
-				return hostapi.WorkspaceOpenView{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is stopping")
+				return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeServerDraining, "workspace is stopping"))
 			case hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing:
 				if keepOpen {
 					entry.keepOpen = true
@@ -142,7 +144,12 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			opening.faultErr = openErr
 			close(opening.openDone)
 			m.mu.Unlock()
-			return hostapi.WorkspaceOpenView{}, faultErrorForOpen(faultCode, openErr)
+			faultErr := error(faultErrorForOpen(faultCode, openErr))
+			var pre *preEffectError
+			if errors.As(openErr, &pre) {
+				faultErr = markPreEffect(faultErr)
+			}
+			return hostapi.WorkspaceOpenView{}, faultErr
 		}
 
 		m.mu.Lock()
@@ -153,7 +160,9 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			_ = facade.Close()
 			sup.Close()
 			_ = eng.Close()
-			return hostapi.WorkspaceOpenView{}, hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping")
+			// The Engine was fully opened (its scheduler may have run) before being torn down: the
+			// effect of this command cannot be proven absent, whatever the refusal code says.
+			return hostapi.WorkspaceOpenView{}, markEffectUncertain(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
 		}
 		opening.engine = eng
 		opening.supervisor = sup
@@ -189,6 +198,13 @@ func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical s
 		})
 	}
 	if err != nil {
+		// Only runtime.OpenContext's documented no-write refusals are pre-effect: each is returned while
+		// locating/binding the state or taking the schema lock, before the store, scheduler, jobs,
+		// plugins or MCP start. Any other failure may follow started subsystems (DT04-CR-18) and is
+		// left unclassified, which the durable command layer settles as outcome_unknown.
+		if isNoWriteEngineOpenRefusal(err) {
+			return nil, nil, nil, "", markPreEffect(err)
+		}
 		return nil, nil, nil, "", err
 	}
 	sup, err := runtime.NewRunSupervisor(eng)
@@ -623,6 +639,46 @@ func sanitizeOpenError(err error) string {
 		return "unknown error"
 	}
 	return "workspace open failed"
+}
+
+// preEffectError marks a workspace.open refusal proven to precede every effect of THIS command: no
+// attachment was created and this call started no Engine subsystem (P2INC-OPUS-F04). The durable
+// command layer settles it as rejected even when the request context was cancelled.
+type preEffectError struct{ err error }
+
+func (e *preEffectError) Error() string { return e.err.Error() }
+func (e *preEffectError) Unwrap() error { return e.err }
+
+// effectUncertainError marks a failure that happened after this command may have produced an effect
+// (for example an Engine was opened, so its scheduler may have run, and then torn down). It overrides
+// code-based pre-effect classification so the receipt stays outcome_unknown.
+type effectUncertainError struct{ err error }
+
+func (e *effectUncertainError) Error() string { return e.err.Error() }
+func (e *effectUncertainError) Unwrap() error { return e.err }
+
+func markPreEffect(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &preEffectError{err: err}
+}
+
+func markEffectUncertain(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &effectUncertainError{err: err}
+}
+
+// isNoWriteEngineOpenRefusal reports runtime.OpenContext refusals documented as writing nothing and
+// opening no Engine: schema too new, schema lock unavailable, state bound to another workspace, and
+// repository-carried state.
+func isNoWriteEngineOpenRefusal(err error) bool {
+	return errors.Is(err, runtime.ErrSchemaTooNew) ||
+		errors.Is(err, runtime.ErrDatabaseInUse) ||
+		errors.Is(err, runtime.ErrStateBindingMismatch) ||
+		errors.Is(err, runtime.ErrRepositoryCarriedState)
 }
 
 func newAttachmentID() string {

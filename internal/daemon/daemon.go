@@ -405,6 +405,17 @@ func isProvablyPreEffectGlobalError(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
 	}
+	// Explicit effect-boundary markers from the handler win over code-based classification
+	// (P2INC-OPUS-F04): a marked pre-effect refusal is rejected even when the request was cancelled,
+	// and a marked effect-uncertain failure is never rejected, whatever its code.
+	var pre *preEffectError
+	if errors.As(err, &pre) {
+		return true
+	}
+	var uncertain *effectUncertainError
+	if errors.As(err, &uncertain) {
+		return false
+	}
 	if ctx != nil && ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		return false
 	}
@@ -529,7 +540,12 @@ func (d *Daemon) RunGlobalDurable(
 		rejRec := baseRec
 		rejRec.Phase = session.HostReceiptRejected
 		rejRec.ErrorJSON = string(errRaw)
-		_ = d.globalReceipts.Commit(context.WithoutCancel(ctx), rejRec)
+		if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), rejRec); cerr != nil {
+			// P2INC-OPUS-F04: the refusal is not durably recorded, so command.receipt cannot report it
+			// (the reservation stays in flight and startup recovery settles it outcome_unknown). Never
+			// answer with a rejection the durable record does not hold.
+			return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "the command was refused, but its durable receipt could not be settled; reconcile via command.receipt")
+		}
 		return nil, nil, he
 	}
 
