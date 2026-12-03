@@ -31,7 +31,7 @@
 | EXP-005 | H-BR-1a, H-BIND-1/2, H-BR-3 | L1/L2 | Generated support graphs; tb2 and omp notes | 0 in the mechanism; labeller (DeepSeek V4.1 Flash, fresh OMP `task` session per split) for binder and trigger labels | **Done**: recheck supported, binder and `touch` trigger rejected ([report](experiments/EXP-005-evidence-binding-and-propagation.md)) | — |
 | EXP-008 | H-ATT-1, H-ATT-2: cost and precision of an error-triggered push (H-GW-1 offline precondition) | L2 | tb2, omp replay on the frozen corpus F1 | 0 in the replay; two labellers (DeepSeek V4.1 Flash, GPT-6.2 Sol; fresh OMP `task` sessions) | **Done**: H-ATT-1 holds on both; H-ATT-2 holds on omp (weak), labeller-dependent on tb2; push arms go to EXP-002 ([report](experiments/EXP-008-error-triggered-push.md)) | — |
 | EXP-009 | H-META-SR (RQ13) | L2 | tb2 trials with verifier reward | 0 in the run; labeller sample for the claim rule | To pre-register | 4 |
-| EXP-002 | H-E2-1..4 (H-GW-1, RQ2, RQ3) | L3 | Purpose-built continuation tasks, not TB2 ([protocol](experiments/EXP-002-memory-in-the-loop.md)) | Yes | **Needs Owner approval** (decision D-05): pilot 24 trials | 5 |
+| EXP-002 | H-E2-1..4 (H-GW-1, RQ2, RQ3) | L3 | Purpose-built continuation tasks, not TB2 ([protocol](experiments/EXP-002-memory-in-the-loop.md)) | Yes | **[SUPERSEDED by EXP-002-R Single Budget Authority `1,300`/`7,500`, `NOT_READY` — see §4 & §9]** *(legacy draft: pilot 24 trials)* | 5 |
 | EXP-004 | H-PROC-1, H-SOAR-1, H-CLS-1 | L2 then L3 | Archive mining of repeated task families; then model runs | Later | Planned | 6 |
 | EXP-007 | H-WM-1 | L3 | Same task set as EXP-002 | Yes | Planned, needs approval | 7 |
 
@@ -91,14 +91,14 @@ Documents 06–12 are written when their first experiment has a result, not befo
 
 ---
 
-## 6. Phase 4 ECA 整合修订、模块处置清单与 Phase 5 路线图（2026-12-02）
+## 6. Phase 4 ECA 整合修订、模块处置清单与 Phase 5 路线图（2026-12-02，历史快照；预算数字 `720`/`721st` 已被 §4 & §9 唯一权威 `1,300`/`7,500` 废止）
 
 ### 6.1 Phase 4 新增实验与文档映射
 
 | 编号 / 文档 | 类型 | 内容摘要 | 当前状态 |
 |---|---|---|---|
 | **`EXP-010`** | 离线算法 / 消融 / 反例套件（L1 + 回顾 L2） | 覆盖 L1 居中 4 KiB 截断修复、L2 四算法含隐私正交对比、L3 六臂与四轴软完成接地、§8 四通道不变量与 KV-Cache 成本悖论、L4 迁移/探针/契约与辛普森悖论混淆（零付费调用，耗时 `6.72 s`） | **已完成**（[`EXP-010`](experiments/EXP-010-eca-l1-l4-offline-validation.md)，[`exp010-results.json`](experiments/EXP-010/results/exp010-results.json)） |
-| **`EXP-002-R`** | 在线模型因果验证协议（L3：M1 单会话控制 + M2 跨会话学习） | 取代旧 `EXP-002` 试点计划；纳入全部 6 个 §7 控制臂、类型化尾槽通道真实缓存核验、L4 跨会话 Schema 迁移/反例对照与本地硬请求闸门（`721st blocked`） | **`NOT_READY`（待 Owner 审批 + 离线预检与硬闸门自测）**（[`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md)） |
+| **`EXP-002-R`** | 在线模型因果验证协议（L3：M1 单会话控制 + M2 跨会话学习） | *[Phase 4 历史快照；旧 `721st blocked` 预算已被 §4 & §9 唯一预算权威 `1,300` 试点 / `7,500` 正式研究废止]* 取代旧 `EXP-002` 试点计划 | **`NOT_READY`**（见最新 [`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md)） |
 | **`07` / `08` / `11`** | Phase 4 核心设计文档 | [`07-learning-architecture.md`](07-learning-architecture.md)（L4 Diagnostic-Repair Schema）、[`08-typed-cognitive-hint-channel.md`](08-typed-cognitive-hint-channel.md)（类型化认知提示通道）、[`11-dual-review-response-ledger.md`](11-dual-review-response-ledger.md)（双审查统一响应台账） | **`PROPOSED_PHASE4_CANDIDATE`** |
 
 ### 6.2 现有七领域模块处置矩阵（保留 / 简化 / 替换 / 暂缓）
@@ -117,7 +117,7 @@ Documents 06–12 are written when their first experiment has a result, not befo
 | 阶段 | 目标 | 准出证据 | 硬门禁 |
 |---|---|---|---|
 | **M4-Freeze（本次交付）** | 冻结 `research/cognitive-eca` 候选分支与完整离线证据包，提交 **Opus 5.5 xhigh** 与 **Astra 6.1** 独立双审 | 全部设计文档 11 要素齐全、`go test -race ./internal/cogevo/...` 全绿、`EXP-010` 可复现、`merge-tree` 零冲突、零付费调用 | 不合并、不推送、不启用生产 |
-| **M5-PreFlight（双审通过后，离线）** | 按双审意见修订；实现 `EXP-002-R` 离线任务种子、脚本化 Dry-Run 与本地代理硬请求上限自测（证明第 721 次请求被拒且零 Key 修改）；预注册并运行 `EXP-009`（零付费完成接地校准） | 离线 V1–V3 全过、本地代理硬闸门回环测试通过、`EXP-009` 报告归档 | 零付费调用；`EXP-002-R` 仍处于 `NOT_READY` 直到预检全绿 |
+| **M5-PreFlight（历史快照）** | *[旧 `721st` 预算表述已由 §4 & §9 `1,300`/`7,500` 唯一权威废止]* 按双审意见修订；实现 `EXP-002-R` 离线任务种子、脚本化 Dry-Run 与本地代理硬请求上限自测 | 离线 V1–V3 全过、本地代理硬闸门回环测试通过、`EXP-009` 报告归档 | 零付费调用；`EXP-002-R` 维持 `NOT_READY` |
 | **M5-Online（Owner 明确审批后）** | 依次执行 `EXP-002-R` M1（单会话六臂控制与缓存实测）→ 试点报告 → Owner 放行 M2（跨会话 L4 学习与反例对照） | 真实请求级计量账本、Sub2API 实际计费对账、因果任务胜率与缓存命中率报告 | **必须 Owner 逐阶段明确授权**；严禁触碰正式 TB2 |
 | **M6-Core2.0（仅对实证获胜机制）** | 仅将 `EXP-002-R` 证明正净收益的最小能力经 `ID-01..ID-15` 与 `IDEP-P5-1..6` 分步合入 Core 2.0 | FROZEN 决策包 + Core 2.0 负责人联合评审 | 零 Host Contract v1 破坏、零未经批准的 Schema 迁移 |
 
@@ -144,10 +144,16 @@ Documents 06–12 are written when their first experiment has a result, not befo
 
 ---
 
-## 8. Phase 6 双审缺陷修复与收敛里程碑（2026-12-03，Neon 实施，当前唯一活跃权威）
+## 8. Phase 6 双审缺陷修复里程碑（2026-12-03，历史快照，输入 `47963622`）
 
-- **统一台账**：[`21-phase6-unified-finding-register.md`](21-phase6-unified-finding-register.md)（全量接收 Opus 67 项 + Astra 95 项矩阵 + `ORACLE-A..D` / `F1/F3/F4` / `ADM-01..21`，按 10 根因簇分批红→绿修复，绝不自闭）。
-- **离线修订验证**：[`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md)（保留 `EXP-010/results/` 与 `EXP-011/results/` 不变）与 [`EXP-002-R/offline-dry-run-phase6.json`](experiments/EXP-002-R/offline-dry-run-phase6.json)（保留 Phase 5 `offline-dry-run.json` 不变）。
-- **唯一活跃预算权威**：`EXP-002-R` Stage 1 工程试点 **`1,300`**（`250` pre-fork + `900` branch + `150` recovery reserve），Stage 2 正式实验（`N=120` forks，无条件功效 `83.34% >= 80%`）**`7,500`**（`1,500` pre-fork + `5,400` branch + `600` recovery reserve），由 [`BudgetConfig.Validate()`](../../internal/cogevo/cmd/exp002r-runner/main.go) 唯一校验。
-- **下阶段唯一门禁**：交付冻结交接包 [`22-phase6-neon-freeze-handoff.md`](22-phase6-neon-freeze-handoff.md) 给 **Gemini Carbon** 与 **Astra 6.1** 并行独立审核；审核通过且 G1–G4 满足后，方由 Owner 决定是否批准 `EXP-002-R` Stage 1 试点（`1,300` 硬上限）；`M7-Core2.0` 仅限实证获胜机制且当前严格 **`BLOCKED`**。
+- **统一台账**：[`21-phase6-unified-finding-register.md`](21-phase6-unified-finding-register.md) 与交接 [`22-phase6-neon-freeze-handoff.md`](22-phase6-neon-freeze-handoff.md)（已完成 Astra Phase 6 独立复验，触发进入 Phase 7 修复）。
+
+---
+
+## 9. Phase 7 Astra Phase 6 审计缺陷修复与冻结里程碑（2026-12-03，当前唯一活跃权威）
+
+- **统一台账**：[`23-phase7-astra-audit-remediation-register.md`](23-phase7-astra-audit-remediation-register.md)（全量接收 Astra Phase 6 10 份报告 + 226 项矩阵 + 44 项新/残余编号，分 6 批红→绿修复，绝不自闭）。
+- **离线修订验证**：[`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md) §6 修订产物 [`exp012-revised-phase7.json`](experiments/EXP-012/results/exp012-revised-phase7.json) 与 [`EXP-002-R/offline-dry-run-phase7.json`](experiments/EXP-002-R/offline-dry-run-phase7.json)（100% 保留 `EXP-010/results/`、`EXP-011/results/`、`exp012-results.json`、`offline-dry-run.json` 与 `offline-dry-run-phase6.json` 只读未改）。
+- **唯一活跃预算权威**：`EXP-002-R` Stage 1 工程试点 **`1,300`**（`250` pre-fork + `900` branch + `150` recovery reserve），Stage 2 正式实验（`N=120` forks，无条件功效 `83.34% >= 80%`）**`7,500`**（`1,500` pre-fork + `5,400` branch + `600` recovery reserve），由 [`BudgetConfig.Validate()`](../../internal/cogevo/cmd/exp002r-runner/main.go) 唯一校验，并已补齐单次恢复 15 步跨重启硬限、名义步数界校验与 `:018080`/`DialContext` 防护。
+- **下阶段唯一门禁**：交付冻结交接包 [`24-phase7-freeze-handoff.md`](24-phase7-freeze-handoff.md) 给 **Gemini Carbon** 与 **Astra 6.1** 独立复核；`EXP-002-R` 严格维持 **`NOT_READY`**，生产 `ID-10` 维持 **`PRODUCTION_BLOCKER_OPEN`**，`COG-EXPERIENCE-STEP-DEADLOCK` 维持 **`OPEN`**，`Beta-UCB` & `DiagnosticRepairSchema` 维持 **`NOT_FROZEN`**，生产集成严格 **`BLOCKED`**。
 

@@ -38,13 +38,28 @@
 
 ---
 
-## 3. 最小修复设计选项（供 Core 主线负责人裁决，`IDEP-P5-5`）
+## 3. 最小修复设计选项与方案 A1 的 5 处隐含卡点（`P6-AUD-DEADLOCK-01`，供 Core 主线裁决 `IDEP-P5-5`）
 
-| 选项 | 完整改动点（含 Phase 6 补全） | 语义效果与权衡 | 推荐度 |
+### 3.1 方案 A1 超越“三点 `8 -> 16`”的 5 处隐含卡点（Phase 7 补全）
+
+Astra Phase 6 独立审计（`L3_L4_AUDIT.md` §4.2，`P6-AUD-DEADLOCK-01`）经真实 Core 包追踪实证：若方案 A1 仅将 `toolset/cognitive.go:21`、`runtime/experience_execution.go:167` 与 `session/cognitive_completion.go:47` 的 `8` 改为 `16`，9–16 步 Experience 在 Core 生产链路上仍受以下 **5 处隐含卡点**制约：
+
+| 卡点编号 | 精确 Core 生产源码位置 | 实测阻断机制 |
+|---|---|---|
+| **`#C-H1`** | `runtime/experience_execution.go:35` | `decodeCognitiveInput` 强制单次工具调用 JSON `<= 32,768 B`；16 个中等写入动作（约 `2.2 KB/步`）序列化即超 `36 KB` 被直接拒收（`"cognitive input exceeds bound"`） |
+| **`#C-H2`** | `internal/knowledge/experience.go:56` + `runtime/experience_reuse.go:77` | `ExperienceProposal.Strategy` 上限仍为 `8` 条文本，且 `adopt_experience` **完全不向消费侧返回 `Origin.Trace.Steps` 的步数/工具名/参数摘要**，消费侧模型无法盲猜出与 9–16 步源轨迹逐位置 SHA-256 `ArgsDigest` 一致的调用序列 |
+| **`#C-H3`** | `internal/session/experience.go:55` vs `internal/agent/callback.go:38-52, 168, 181-186, 269` | `Store.ExperienceOrigin` 合法提取 `edit_go`、`lsp_rename` 等工具进入 `Origin.Trace.Steps`，但执行阶段 `callbackDispatcher` 沙箱硬拒这些工具（`"tool is outside the execution sandbox"`），导致 1–16 步均落入 `state="unknown"` |
+| **`#C-H4`** | `internal/agent/loop.go:725-727` & `internal/agent/callback.go:252` | 16 个嵌套动作共享外层**单次 `apply_experience` 的 `ToolDeadline`**，9–16 步 `bash` 构建/测试极易中途超时并留下半途工作区副作用 |
+| **`#C-H5`** | `internal/session/experience.go:100-102` | 同一源会话累积 `> 8` 条 `eval_results` 会置位同一个 `origin.Trace.Truncated = true`，在 `validateExperience:206` 与 `matchExperienceActions:69` 两处同时封死 1–16 步经验 |
+
+### 3.2 修复设计选项对比（**明确推荐方案 A2**）
+
+| 选项 | 完整改动点 | 语义效果与权衡 | 推荐度 |
 |---|---|---|---|
-| **方案 A1（统一放宽至共享常量 `MaxExperienceSteps = 16`）** | 必须同步修改**三处**硬编码 `8` 为共享常量 `knowledge.MaxExperienceSteps`：<br>1. `internal/toolset/cognitive.go:21`（`"maxItems": knowledge.MaxExperienceSteps`）；<br>2. `runtime/experience_execution.go:167`；<br>3. `internal/session/cognitive_completion.go:47`。<br>同时明确文档化或拆解 `session/experience.go:101` 的 `ChecksTruncated` 与 `StepsTruncated` | 使“可提取的非截断执行轨迹（1–16 步）”与“模型工具 Schema / 运行时 / 存储准入序列”三层集合 100% 一致；需确认单次 `apply_experience` 最多执行 16 步符合 Core 工具步数安全预算 | 若业务需支持 9–16 步精确宏重放，选 **完整三点 A1** |
-| **方案 A2（保持单次应用上限 8 步，提取侧显式对齐）** | 将 `knowledge.MaxExperienceSteps` 明确拆分为观测上限（16）与可精确重放上限（`MaxExecutableExperienceSteps = 8`），源轨迹 $>8$ 步时在提取阶段显式标注为仅指导不可精确重放（不生成“看似可应用实则必拒”的 9–16 步死结记录） | 保持单次 `apply_experience` $\le 8$ 步的安全半径与模型 Schema 不变，零扩大执行面 | **保守推荐**；消除隐式死结且零扩大单次工具执行半径 |
+| **方案 A2（优先推荐：保持单次应用上限 8 步，提取侧显式对齐并拆分截断标志）** | 1. 保持单次 `apply_experience` `<= 8` 步安全半径与 `toolset` Schema 不变；<br>2. 将 `MaxExperienceSteps` 明确区分为观测上限（16）与可精确重放上限（`MaxExecutableExperienceSteps = 8`），`>8` 步源轨迹在提取/验证阶段显式标为仅指导不可精确重放；<br>3. 拆分 `StepsTruncated` 与 `ChecksTruncated`（解耦 `#C-H5`），并在提取期过滤 `#C-H3` 沙箱外工具或显式标记不可自动重放 | 零扩大单次工具执行半径、规避 `#C-H1`/`#C-H2`/`#C-H4` 大规模协议改动，同时根治隐式 9–16 步死结与 `#C-H3`/`#C-H5` | **强烈优先推荐（Core 主线首选）** |
+| **方案 A1（完整放宽至 16 步 — 需同时解耦 `#C-H1..#C-H5`）** | 除三处 `8 -> 16`（`toolset/cognitive.go:21`、`runtime/experience_execution.go:167`、`session/cognitive_completion.go:47`）外，**还必须同步处理 `#C-H1..#C-H5`**（输入字节上限、`Strategy` 与 `adopt_experience` 轨迹可见性、沙箱工具对称性、嵌套超时预算与 `ChecksTruncated` 拆分） | 改动面显著大于单纯三点修改，单次调用安全半径翻倍 | 仅当业务明确刚需 9–16 步精确宏重放且愿意一并解决 `#C-H1..#C-H5` 时才考虑 |
 
+> **状态声明（不可混淆）**：本分支严格遵循零修改共享 Core 生产文件红线；**`COG-EXPERIENCE-STEP-DEADLOCK`（`OPUS-ECA-21` / `IDEP-P5-5`）在 Core 生产代码中维持 `OPEN` / `HANDED_TO_CORE_MAINLINE`**，待 Core 主线团队在独立分支按方案 A2 实施修复与验证。
 > 注：`runtime/experience.go:210` 的 `failed_origin_action_is_not_success` 属 Core 既有正向经验语义设计，**不在本缺陷修复中放宽**；若未来需要支持“从失败后修复的对比片段提取经验”，须由 Core 主线单独设计显式 `origin_mode` 契约并经独立安全审核。
 
 ---
