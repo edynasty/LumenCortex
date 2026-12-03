@@ -122,3 +122,22 @@ func linkOrFile(dirfd int, name, where string) string {
 	}
 	return "ancestor_not_directory"
 }
+
+// entryIdentity is the device, inode and ctime of path itself (never a link target). ctime cannot be set back by an
+// unprivileged writer, so an in-place rewrite that restores size and mtime still changes it.
+func entryIdentity(path string) string {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return "unreadable"
+	}
+	return strconv.FormatUint(uint64(st.Dev), 10) + ":" + strconv.FormatUint(st.Ino, 10) + ":" + strconv.FormatInt(st.Ctim.Nano(), 10)
+}
+
+// rootEntryIdentity is the device and inode of the checkout directory itself; a rename keeps both.
+func rootEntryIdentity(path string) string {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return "unreadable"
+	}
+	return strconv.FormatUint(uint64(st.Dev), 10) + ":" + strconv.FormatUint(st.Ino, 10)
+}

@@ -752,14 +752,20 @@ func TestIgnoredFilesStopTheSafeDefault(t *testing.T) {
 		}
 	})
 
-	t.Run("keep branch removes them explicitly", func(t *testing.T) {
+	t.Run("keep branch removes them only as confirmed", func(t *testing.T) {
 		engine, root, handle, identity := ignoredWorktree(t)
-		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
+		_, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true})
+		refusal(t, err, ErrWorktreeIgnored)
+		in, err := engine.InspectSessionWorktree(ctx, handle.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := engine.RemoveSessionWorktree(ctx, handle.ID, WorktreeCleanup{KeepBranch: true, Expect: &WorktreeExpectation{Head: in.Head, StatusDigest: in.StatusDigest}})
 		if err != nil || !result.DirectoryRemoved || !slices.Equal(result.IgnoredFiles, []string{".env", "node_modules/"}) {
 			t.Fatalf("result=%+v err=%v", result, err)
 		}
 		if pathExists(identity.Path) || !branchExists(root, identity.Branch) {
-			t.Fatal("KeepBranch must remove the directory and keep the branch")
+			t.Fatal("a confirmed KeepBranch must remove the directory and keep the branch")
 		}
 	})
 

@@ -436,16 +436,19 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 	}
 }
 
-const cleanupUsage = "[--keep-branch | --discard <head> <status-digest>]"
+const cleanupUsage = "[--keep-branch [<head> <status-digest>] | --discard <head> <status-digest>]"
 
-// parseCleanupFlags reads the ADR-0005 cleanup options. --discard repeats the head
-// and status digest printed by `worktree inspect`, so it destroys only what was shown.
+// parseCleanupFlags reads the ADR-0005 cleanup options. --discard, and --keep-branch
+// when the checkout has ignored entries, repeat the head and status digest printed by
+// `worktree inspect`, so they destroy only what was shown.
 func parseCleanupFlags(args []string) (lcx.WorktreeCleanup, error) {
 	switch {
 	case len(args) == 0:
 		return lcx.WorktreeCleanup{}, nil
 	case len(args) == 1 && args[0] == "--keep-branch":
 		return lcx.WorktreeCleanup{KeepBranch: true}, nil
+	case len(args) == 3 && args[0] == "--keep-branch":
+		return lcx.WorktreeCleanup{KeepBranch: true, Expect: &lcx.WorktreeExpectation{Head: args[1], StatusDigest: args[2]}}, nil
 	case len(args) == 3 && args[0] == "--discard":
 		return lcx.WorktreeCleanup{Discard: &lcx.WorktreeDiscard{ExpectHead: args[1], ExpectStatusDigest: args[2]}}, nil
 	}

@@ -89,12 +89,32 @@ func (s *Service) GitRemoveWorktree(ctx context.Context, path string, force bool
 	return err
 }
 
+// GitMoveWorktree renames a registered worktree and updates its registration. Git refuses a locked worktree, one with
+// submodules, and an existing destination; the directory keeps its identity (one rename).
+func (s *Service) GitMoveWorktree(ctx context.Context, from, to string) error {
+	from, to = filepath.Clean(strings.TrimSpace(from)), filepath.Clean(strings.TrimSpace(to))
+	if from == "" || from == "." || to == "" || to == "." {
+		return errors.New("worktree paths are required")
+	}
+	if _, err := os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
+		// git moves into an existing directory instead of refusing; a move must never nest a checkout.
+		return fmt.Errorf("worktree move destination exists: %s", to)
+	}
+	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "worktree", "move", from, to)
+	return err
+}
+
 // WorktreeStatus is the uncommitted state of a working tree:
 //   - Files: the dirty paths (tracked and untracked, not ignored);
 //   - Ignored: the ignored entries, a fully ignored directory as one "dir/" entry,
 //     which `git worktree remove` deletes although git reports the tree clean;
 //   - Digest: covers both git listings plus the size, mode and mtime of every listed
-//     path, so it changes when a listed file is edited, not only when the list does.
+//     path, so it changes when a listed file is edited, not only when the list does,
+//     and the tree witness (DT04-CR-19): the checkout directory's identity and the
+//     metadata of every entry below it, ignored directories included, so a nested edit
+//     inside node_modules/ or a replaced checkout changes it too.
+//   - Unverifiable: why Digest cannot bind a destructive confirmation (the tree is past
+//     the witness bounds); empty when it can.
 type WorktreeStatus struct {
 	Files   []string `json:"files"`
 	Ignored []string `json:"ignored"`
@@ -102,6 +122,7 @@ type WorktreeStatus struct {
 	// Ignored is a prefix.
 	IgnoredTruncated bool   `json:"ignoredTruncated,omitempty"`
 	Digest           string `json:"digest"`
+	Unverifiable     string `json:"unverifiable,omitempty"`
 }
 
 // GitWorktreeStatus reads the status of the service's working tree. A dirty listing
@@ -151,6 +172,11 @@ func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error)
 			hash.Write([]byte("absent"))
 		}
 	}
+	reason, err := writeTreeWitness(s.workspace, hash)
+	if err != nil {
+		return WorktreeStatus{}, err
+	}
+	out.Unverifiable = reason
 	out.Digest = "sha256:" + hex.EncodeToString(hash.Sum(nil))
 	return out, nil
 }
@@ -165,16 +191,6 @@ func (s *Service) GitBranchHead(ctx context.Context, branch string) (string, err
 		return "", err
 	}
 	return strings.TrimSpace(string(raw)), nil
-}
-
-// GitDeleteBranch deletes a local branch whatever its merge state; callers decide
-// beforehand that nothing on it would be lost.
-func (s *Service) GitDeleteBranch(ctx context.Context, branch string) error {
-	if err := s.checkBranchName(ctx, branch); err != nil {
-		return err
-	}
-	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "branch", "-D", branch)
-	return err
 }
 
 // GitDeleteBranchAt deletes the branch only while it still points at expected, so a tip that moved since it was

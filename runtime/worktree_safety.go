@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,11 @@ var (
 	ErrDiscardStale         = errors.New("session worktree changed since the discard was authorized")
 	ErrSessionHasDependents = errors.New("session has descendant sessions that need explicit handling")
 	ErrWorktreeIgnored      = errors.New("session worktree has ignored files that removal would delete")
+	// ErrWorktreeChanged: the checkout no longer has the inspected or confirmed HEAD and status digest.
+	ErrWorktreeChanged = errors.New("session worktree changed since it was inspected")
+	// ErrWorktreeUnbindable: the inspection is incomplete (ignored listing truncated, or a tree past the witness
+	// bounds), so no confirmation can be bound to what a destructive cleanup would delete.
+	ErrWorktreeUnbindable = errors.New("session worktree state cannot be bound to a confirmation")
 )
 
 // Worktree roles of a bound session.
@@ -78,7 +85,10 @@ type WorktreeInspection struct {
 	IgnoredTruncated bool     `json:"ignoredTruncated,omitempty"`
 	// StatusDigest covers the dirty and ignored listings and the size, mode and mtime
 	// of every listed path.
-	StatusDigest     string   `json:"statusDigest,omitempty"`
+	StatusDigest string `json:"statusDigest,omitempty"`
+	// Unverifiable says why StatusDigest cannot bind a destructive confirmation; such a
+	// checkout is refused rather than discarded on a partial witness.
+	Unverifiable     string   `json:"unverifiable,omitempty"`
 	UnappliedCommits []string `json:"unappliedCommits,omitempty"`
 	// Uncertain says why ownership could not be established.
 	Uncertain string `json:"uncertain,omitempty"`
@@ -86,10 +96,12 @@ type WorktreeInspection struct {
 
 // WorktreeCleanup selects what a removal may do beyond the safe default.
 type WorktreeCleanup struct {
-	// KeepBranch removes the worktree directory, including its ignored files, when it
-	// has no uncommitted changes, and keeps its branch; for an uncertain binding it
-	// leaves the disk untouched.
-	KeepBranch bool `json:"keepBranch,omitempty"`
+	// KeepBranch removes the worktree directory when it has no uncommitted changes, and
+	// keeps its branch; for an uncertain binding it leaves the disk untouched. Ignored
+	// entries are deleted only under Expect, the confirmation of the inspected checkout
+	// (DT04-CR-19); without it ignored entries refuse the cleanup like the default.
+	KeepBranch bool                 `json:"keepBranch,omitempty"`
+	Expect     *WorktreeExpectation `json:"expect,omitempty"`
 	// Discard authorizes destroying uncommitted changes, ignored files and unapplied
 	// commits. It is honoured only while the worktree still has the inspected HEAD and
 	// status digest.
@@ -99,6 +111,14 @@ type WorktreeCleanup struct {
 type WorktreeDiscard struct {
 	ExpectHead         string `json:"expectHead"`
 	ExpectStatusDigest string `json:"expectStatusDigest"`
+}
+
+// WorktreeExpectation is the inspected checkout a KeepBranch cleanup is confirmed against: the same Head and
+// StatusDigest an inspection reported. The digest covers the checkout directory's identity and every entry below it,
+// so it also binds the path's checkout, not only its listing.
+type WorktreeExpectation struct {
+	Head         string `json:"head"`
+	StatusDigest string `json:"statusDigest"`
 }
 
 // WorktreeCleanupResult reports what a cleanup did.
@@ -133,7 +153,7 @@ func (r *WorktreeRefusal) Error() string {
 	case errors.Is(r.Err, ErrWorktreeUnapplied):
 		return fmt.Sprintf("%v: %d commit(s) on %s; keep the branch or discard explicitly", r.Err, len(in.UnappliedCommits), in.Branch)
 	case errors.Is(r.Err, ErrWorktreeIgnored):
-		return fmt.Sprintf("%v: %d entr(ies) in %s, e.g. %s; keep the branch or discard explicitly", r.Err, len(in.IgnoredFiles), in.Path, strings.Join(firstN(in.IgnoredFiles, 5), ", "))
+		return fmt.Sprintf("%v: %d entr(ies) in %s, e.g. %s; confirm the inspected checkout (KeepBranch with Expect) or discard explicitly", r.Err, len(in.IgnoredFiles), in.Path, strings.Join(firstN(in.IgnoredFiles, 5), ", "))
 	case errors.Is(r.Err, ErrWorktreeOwnership):
 		return fmt.Sprintf("%v: %s (%s)", r.Err, in.Uncertain, in.Path)
 	default:
@@ -239,7 +259,7 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 	}
 
 	path := e.worktreeResourcePath(identity.Path)
-	info, statErr := os.Stat(path)
+	info, statErr := os.Lstat(path) // a link at the bound path is not the checkout (DT04-CR-19)
 	switch {
 	case statErr == nil && info.IsDir():
 		out.Exists = true
@@ -288,6 +308,7 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 			return out, err
 		}
 		out.DirtyFiles, out.StatusDigest = status.Files, status.Digest
+		out.Unverifiable = status.Unverifiable
 		out.IgnoredFiles, out.IgnoredTruncated = status.Ignored, status.IgnoredTruncated
 	} else {
 		out.Registered = registered != nil
@@ -323,6 +344,8 @@ type cleanupPlan struct {
 	// expectBranchHead, when set, deletes the branch only while it still points at this commit.
 	expectBranchHead string
 	result           WorktreeCleanupResult
+	// inspected is the state the plan was decided on; the quarantined checkout must still match it.
+	inspected WorktreeInspection
 }
 
 func (p cleanupPlan) touchesDisk() bool { return p.remove || p.prune || p.deleteBranch }
@@ -333,21 +356,34 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 	if opts.KeepBranch && opts.Discard != nil {
 		return cleanupPlan{}, errors.New("KeepBranch and Discard are mutually exclusive")
 	}
-	plan := cleanupPlan{result: WorktreeCleanupResult{Path: in.Path, Branch: in.Branch}}
+	if opts.Expect != nil && !opts.KeepBranch {
+		return cleanupPlan{}, errors.New("Expect confirms a KeepBranch cleanup; a Discard carries its own expectation")
+	}
+	plan := cleanupPlan{inspected: in, result: WorktreeCleanupResult{Path: in.Path, Branch: in.Branch}}
 	refuse := func(err error) (cleanupPlan, error) {
 		return cleanupPlan{}, &WorktreeRefusal{Err: err, Inspection: in}
 	}
 	switch in.Role {
 	case "":
+		if opts.Discard != nil || opts.Expect != nil {
+			// A confirmation was given for an owner checkout this session no longer has; it completes nothing.
+			return refuse(ErrWorktreeChanged)
+		}
 		plan.result.Action = "none"
 		return plan, nil
 	case WorktreeBorrower:
 		if opts.Discard != nil {
 			return refuse(ErrWorktreeBorrowed)
 		}
+		if opts.Expect != nil {
+			return refuse(ErrWorktreeChanged)
+		}
 		plan.result.Action = "unbound"
 		return plan, nil
 	case WorktreeUncertain:
+		if opts.Expect != nil {
+			return refuse(ErrWorktreeChanged)
+		}
 		if !opts.KeepBranch {
 			return refuse(ErrWorktreeOwnership)
 		}
@@ -358,8 +394,13 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 
 	plan.result.Action = "removed"
 	plan.remove, plan.prune = in.Exists, !in.Exists
+	// A confirmation binds a checkout only through a complete inspection of it.
+	bindable := !in.Exists || (in.Unverifiable == "" && !in.IgnoredTruncated)
 	switch {
 	case opts.Discard != nil:
+		if !bindable {
+			return refuse(ErrWorktreeUnbindable)
+		}
 		if opts.Discard.ExpectHead != in.Head || opts.Discard.ExpectStatusDigest != in.StatusDigest {
 			return refuse(ErrDiscardStale)
 		}
@@ -367,19 +408,27 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 		plan.deleteBranch = in.BranchExists
 		plan.result.Discarded = true
 		plan.result.Commits = in.UnappliedCommits
+	case opts.Expect != nil && !bindable:
+		return refuse(ErrWorktreeUnbindable)
+	case opts.Expect != nil && (opts.Expect.Head != in.Head || opts.Expect.StatusDigest != in.StatusDigest):
+		return refuse(ErrWorktreeChanged)
 	case len(in.DirtyFiles) > 0:
 		return refuse(ErrWorktreeDirty)
 	case len(in.UnappliedCommits) > 0 && !opts.KeepBranch:
 		return refuse(ErrWorktreeUnapplied)
-	case len(in.IgnoredFiles) > 0 && !opts.KeepBranch:
-		// git worktree remove deletes ignored files without --force; the safe default
-		// destroys nothing git cannot restore (ADR-0005 §5).
+	case len(in.IgnoredFiles) > 0 && opts.Expect == nil:
+		// git worktree remove deletes ignored files although git reports the tree clean. Only a confirmation bound to
+		// the inspected entries deletes them: not the safe default, not a bare KeepBranch (DT04-CR-19).
 		return refuse(ErrWorktreeIgnored)
 	case opts.KeepBranch:
 		plan.result.BranchKept = in.BranchExists
 		plan.result.Commits = in.UnappliedCommits
 	default:
 		plan.deleteBranch = in.BranchExists
+	}
+	if plan.deleteBranch {
+		// Only the inspected tip is deleted; a commit that lands later keeps the branch.
+		plan.expectBranchHead = in.Head
 	}
 	if plan.remove {
 		plan.result.IgnoredFiles = in.IgnoredFiles
@@ -405,10 +454,12 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 		return err
 	}
 	if plan.remove {
-		if err := e.repo.GitRemoveWorktree(ctx, path, plan.force); err != nil {
+		ignored, err := e.removeQuarantined(ctx, path, plan)
+		if err != nil {
 			return err
 		}
 		plan.result.DirectoryRemoved = true
+		plan.result.IgnoredFiles = ignored
 	}
 	if plan.prune {
 		if err := e.repo.GitPruneWorktrees(ctx); err != nil {
@@ -416,14 +467,11 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 		}
 	}
 	if plan.deleteBranch {
-		var branchErr error
-		if plan.expectBranchHead != "" {
-			branchErr = e.repo.GitDeleteBranchAt(ctx, plan.result.Branch, plan.expectBranchHead)
-		} else {
-			branchErr = e.repo.GitDeleteBranch(ctx, plan.result.Branch)
+		if err := e.checkBranchNotCheckedOut(ctx, plan.result.Branch); err != nil {
+			return err
 		}
-		if branchErr != nil {
-			return branchErr
+		if err := e.repo.GitDeleteBranchAt(ctx, plan.result.Branch, plan.expectBranchHead); err != nil {
+			return err
 		}
 		plan.result.BranchDeleted = true
 	}
@@ -509,6 +557,12 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	fail := func(err error) (cleanupPlan, *runlock.Lock, error) {
 		_ = lease.Release()
 		return cleanupPlan{}, nil, err
+	}
+	if lease != nil {
+		// An interrupted cleanup can leave the checkout under its quarantine name; it goes back before inspection.
+		if err := e.recoverQuarantine(ctx, identity.Path); err != nil {
+			return fail(err)
+		}
 	}
 	// With a receipt, an inspection must still show the checkout this invocation created: the same registration, branch
 	// and head, clean and unignored, or the compensation is refused.
@@ -735,6 +789,141 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	result := DeleteSessionResult{SessionID: sessionID, Worktree: plan.result, DeletedChildren: children}
 	_ = e.store.Journal(ctx, "session.delete", map[string]any{"sessionId": sessionID, "worktree": plan.result, "deletedChildren": children})
 	return result, nil
+}
+
+// Removal goes through a quarantine (DT04-CR-19). The checkout is renamed, in one step, to a fresh name beside it;
+// from then on a writer that resolves the bound path no longer reaches it. The quarantined checkout must still have
+// the HEAD and status digest the plan was decided on (the digest covers the directory's identity and every entry
+// below it); otherwise it is moved back and the cleanup is refused. Only a matching checkout is removed. What is
+// left open: a process already holding a descriptor or working directory inside the checkout can still write into it
+// between the last check and the removal; Core cannot revoke those handles and does not claim to.
+const quarantinePrefix = ".lc-quarantine-"
+
+// testHookQuarantined, when set, runs after the checkout moved to its quarantine and before it is verified.
+var testHookQuarantined func(path, quarantine string)
+
+func quarantinePath(path string) (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), quarantinePrefix+filepath.Base(path)+"-"+hex.EncodeToString(b[:])), nil
+}
+
+// isQuarantineOf reports whether name is a quarantine name quarantinePath gives path.
+func isQuarantineOf(name, path string) bool {
+	suffix, ok := strings.CutPrefix(name, quarantinePrefix+filepath.Base(path)+"-")
+	if !ok || len(suffix) != 16 {
+		return false
+	}
+	_, err := hex.DecodeString(suffix)
+	return err == nil
+}
+
+// removeQuarantined removes the checkout at path as plan decided and returns the ignored entries it deleted.
+func (e *Engine) removeQuarantined(ctx context.Context, path string, plan *cleanupPlan) ([]string, error) {
+	quarantine, err := quarantinePath(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.repo.GitMoveWorktree(ctx, path, quarantine); err != nil {
+		return nil, fmt.Errorf("quarantine the worktree before removal: %w", err)
+	}
+	if testHookQuarantined != nil {
+		testHookQuarantined(path, quarantine)
+	}
+	restore := func(cause error) error {
+		if err := e.moveBack(context.WithoutCancel(ctx), quarantine, path); err != nil {
+			return errors.Join(cause, err)
+		}
+		return cause
+	}
+	status, err := e.verifyQuarantine(ctx, quarantine, plan)
+	if err != nil {
+		return nil, restore(err)
+	}
+	if err := e.repo.GitRemoveWorktree(ctx, quarantine, plan.force); err != nil {
+		if _, statErr := os.Lstat(quarantine); statErr == nil {
+			return nil, restore(err)
+		}
+		return nil, err
+	}
+	return status.Ignored, nil
+}
+
+// verifyQuarantine proves the quarantined checkout is the one the plan was decided on.
+func (e *Engine) verifyQuarantine(ctx context.Context, quarantine string, plan *cleanupPlan) (repository.WorktreeStatus, error) {
+	repo, err := repository.New(quarantine)
+	if err != nil {
+		return repository.WorktreeStatus{}, err
+	}
+	status, err := repo.GitWorktreeStatus(ctx)
+	if err != nil {
+		return status, err
+	}
+	head, err := repo.GitHead(ctx)
+	if err != nil {
+		return status, err
+	}
+	in := plan.inspected
+	if head == in.Head && status.Digest == in.StatusDigest && status.Unverifiable == in.Unverifiable {
+		return status, nil
+	}
+	changed := in
+	changed.Head, changed.StatusDigest, changed.Unverifiable = head, status.Digest, status.Unverifiable
+	changed.DirtyFiles, changed.IgnoredFiles, changed.IgnoredTruncated = status.Files, status.Ignored, status.IgnoredTruncated
+	stale := ErrWorktreeChanged
+	if plan.result.Discarded {
+		stale = ErrDiscardStale
+	}
+	return status, &WorktreeRefusal{Err: stale, Inspection: changed}
+}
+
+// moveBack returns a quarantined checkout to its bound path. A path that was recreated meanwhile is never replaced or
+// nested into (GitMoveWorktree refuses an existing destination): the checkout stays in quarantine, and the binding then
+// inspects as uncertain until someone resolves it.
+func (e *Engine) moveBack(ctx context.Context, quarantine, path string) error {
+	if err := e.repo.GitMoveWorktree(ctx, quarantine, path); err != nil {
+		return fmt.Errorf("%w: the checkout was kept at %s: %v", ErrWorktreeOwnership, quarantine, err)
+	}
+	return nil
+}
+
+// recoverQuarantine returns a checkout an interrupted removal left in quarantine. The caller holds the worktree's
+// exclusive lease, so no cleanup of this checkout is in flight.
+func (e *Engine) recoverQuarantine(ctx context.Context, bound string) error {
+	path := e.worktreeResourcePath(bound)
+	worktrees, err := e.repo.GitWorktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range worktrees {
+		if !isQuarantineOf(filepath.Base(w.Path), path) || !sameDirectory(filepath.Dir(w.Path), e.worktreeRoot) {
+			continue
+		}
+		if info, err := os.Lstat(w.Path); err != nil || !info.IsDir() {
+			continue // a removed quarantine's registration; prune drops it
+		}
+		if err := e.moveBack(ctx, w.Path, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkBranchNotCheckedOut refuses to delete a branch another registered worktree has checked out: deleting the ref
+// under it would leave that checkout on a dangling HEAD.
+func (e *Engine) checkBranchNotCheckedOut(ctx context.Context, branch string) error {
+	worktrees, err := e.repo.GitWorktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range worktrees {
+		if !w.Detached && w.Branch == branch {
+			return fmt.Errorf("%w: branch %q is checked out in %s", ErrWorktreeBusy, branch, w.Path)
+		}
+	}
+	return nil
 }
 
 // testHookPurgeStep, when set, runs after each committed PurgeStep (tests kill the process there).
