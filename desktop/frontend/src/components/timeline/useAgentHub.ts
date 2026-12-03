@@ -27,8 +27,14 @@ const HISTORY_RECONCILE_LIMIT = 200;
 const MAX_HISTORY_RECONCILE_PAGES = 5;
 /** Bounded pause before continuing remaining history pages when a reconcile tick hit the 5-page cap (R3-B4). */
 const HISTORY_CONTINUE_DELAY_MS = 1000;
-/** Bounded durable-event dedup window per root session across History/Live/Replay (R2-SOL-03 / R3-B2). */
+/** Bounded transient retry policy for events.history catch-up without resetting applied cursor (R3-SOL-04). */
+export const MAX_HISTORY_TRANSIENT_RETRIES = 5;
+const HISTORY_RETRY_BASE_MS = 2000;
+const HISTORY_RETRY_MAX_MS = 30000;
+/** Bounded durable-event dedup window for non-steer events per root session (R2-SOL-03 / R3-B2). */
 const MAX_SEEN_DURABLE_EVENTS = 4096;
+/** Dedicated bounded dedup table for unidentified agent.steer.applied events (R3-SOL-05). */
+export const MAX_SEEN_STEER_EVENTS = 4096;
 /**
  * After a failed read the poll waits before reading again, doubling up to the cap, instead of stopping
  * for good (HBS08-NEON-F06): a transient failure while the stream is down recovers on its own.
@@ -36,18 +42,61 @@ const MAX_SEEN_DURABLE_EVENTS = 4096;
 const READ_RETRY_MS = 3000;
 const READ_RETRY_MAX_MS = 30000;
 
+const TERMINAL_HISTORY_ERROR_PATTERNS = [
+  "event schema newer",
+  "event cursor schema newer",
+  "event type unsupported",
+  "unsupported event",
+  "unsupported schema",
+  "unsupported cursor",
+  "unsupported capability",
+  "unimplemented",
+  "cursor_expired",
+  "cursor expired",
+  "cursor_scope_mismatch",
+  "cursor scope mismatch",
+  "permission_denied",
+  "permission denied",
+  "invalid_argument",
+  "invalid argument",
+  "session not found",
+  "instance_changed",
+  "filter_changed",
+  "schema_changed",
+] as const;
+
 /** When a poll that failed `failures` times in a row reads again. */
 export function readRetryAt(now: number, failures: number): number {
   return now + Math.min(READ_RETRY_MS * 2 ** Math.max(0, failures - 1), READ_RETRY_MAX_MS);
 }
 
-function durableEventKey(root: string, event: HostEvent): string | null {
+/** When a transient events.history failure retries from its preserved applied cursor (R3-SOL-04). */
+export function historyRetryAt(now: number, failures: number): number {
+  return now + Math.min(HISTORY_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), HISTORY_RETRY_MAX_MS);
+}
+
+/**
+ * Distinguishes terminal history contract refusals (fail closed via reset, never retry or skip)
+ * from transient transport/service failures (preserve cursor and retry with bounded backoff).
+ */
+export function isTerminalHistoryError(cause: unknown): boolean {
+  const text = String(cause).toLowerCase();
+  return TERMINAL_HISTORY_ERROR_PATTERNS.some(pattern => text.includes(pattern));
+}
+
+function durableEventKey(scope: string, event: HostEvent): string | null {
   if (event.reliability === "live") return null;
   const schema = event.schemaVersion ?? 1;
   const session = event.sessionId ?? "";
-  if (event.id) return `${root}\0${schema}\0id:${event.id}`;
-  if (event.cursor) return `${root}\0${schema}\0${session}\0${event.type}\0c:${event.cursor}`;
+  if (event.id) return `${scope}\0${schema}\0${session}\0id:${event.id}`;
+  if (event.cursor) return `${scope}\0${schema}\0${session}\0${event.type}\0c:${event.cursor}`;
   return null;
+}
+
+function isUnidentifiedSteerApplied(event: HostEvent): boolean {
+  if (event.type !== "agent.steer.applied") return false;
+  const commandId = typeof event.data?.commandId === "string" ? event.data.commandId : "";
+  return !commandId;
 }
 
 function rememberDurableEvent(seen: Set<string>, key: string): boolean {
@@ -133,8 +182,9 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   const [actionError, setActionError] = useState("");
   const [viewError, setViewError] = useState("");
   const [messagesError, setMessagesError] = useState("");
+  const [historyError, setHistoryError] = useState("");
   const [streamError, setStreamError] = useState("");
-  const error = actionError || viewError || messagesError || streamError;
+  const error = actionError || viewError || messagesError || historyError || streamError;
   const [notice, setNotice] = useState("");
   // Core's answer to the last worker Stop, when it says something (HB-D06, HBS08-NEON-F03): a request is
   // not a stop, and a run elsewhere, a changed run, an unknown state or a truncated list each say so.
@@ -152,6 +202,9 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   const mounted = useRef(true);
   const rootRef = useRef(rootSessionId);
   rootRef.current = rootSessionId;
+  const scopeKey = `${workspace}\0${workspaceGeneration}\0${rootSessionId}`;
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
   // The steer of a command id, so an applied event (which carries no body) can name what it applied.
   const steerTexts = useRef(new Map<string, { text: string; sessionId: string }>());
   // SR-03: track per-session unidentified agent.steer.applied arrivals and stream loss epochs so a
@@ -159,12 +212,22 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   // never falsely as "queued" (and without guessing identity from order, timing, or text).
   const unidentifiedAppliedEpoch = useRef(new Map<string, number>());
   const lostEpoch = useRef(0);
-  // R2-SOL-03 / R3-B2: bounded durable event deduplication keyed by (root, schema, id/cursor),
-  // shared across History and Live and preserved across resets/reconnects (cleared only on root change).
+  // R2-SOL-03 / R3-B2: bounded durable event deduplication for general events, isolated from
+  // unidentified agent.steer.applied so high-volume filler events never evict steer dedup entries.
   const seenDurableEvents = useRef(new Set<string>());
-  // R3-B4: when history catch-up pauses at MAX_HISTORY_RECONCILE_PAGES with a valid nextCursor,
-  // continue from the preserved cursor on the next bounded tick without losing events or needing Live traffic.
+  // R3-SOL-05: dedicated bounded dedup table for unidentified agent.steer.applied. Never FIFO-evicts
+  // recorded entries; if distinct unidentified steer events exceed MAX_SEEN_STEER_EVENTS, fails safe
+  // (surfaces eventsLost and transitions steers to unknown rather than silently forgetting old keys).
+  const seenUnidentifiedSteerApplied = useRef(new Set<string>());
+  const steerDedupSaturated = useRef(false);
+  // R3-B4 & R3-SOL-04: bounded history catch-up continuation and transient-error retry state.
+  // Stored in refs so normal view refreshes do not lose preserved cursors or backoff deadlines.
   const historyPendingMore = useRef(false);
+  const historyContinueAtRef = useRef(0);
+  const historyTransientFailures = useRef(0);
+  const historyRetryAtRef = useRef(0);
+  const historyRetryExhausted = useRef(false);
+  const forceReconcileRef = useRef(false);
   const refreshTimer = useRef<number>();
   const refreshPending = useRef(false);
   useEffect(() => {
@@ -188,13 +251,28 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     }
     // The opening notice and an event the stream handled by re-reading both ask for Core's view.
     let refresh = Boolean(next.opened || next.refresh);
-    const activeRoot = rootRef.current;
+    const activeScope = scopeRef.current;
     for (const event of next.events) {
-      const key = durableEventKey(activeRoot, event);
-      if (key !== null && !rememberDurableEvent(seenDurableEvents.current, key)) {
-        // R2-SOL-03 / R3-B2: identical durable event already applied (across History, Live, gap
-        // replay, or post-reset replay). Skip idempotently so it never mutates newer steers or epochs.
-        continue;
+      const key = durableEventKey(activeScope, event);
+      if (key !== null) {
+        if (isUnidentifiedSteerApplied(event)) {
+          if (seenUnidentifiedSteerApplied.current.has(key)) {
+            // R3-SOL-05: identical unidentified steer.applied already recorded in dedicated table.
+            continue;
+          }
+          if (seenUnidentifiedSteerApplied.current.size < MAX_SEEN_STEER_EVENTS) {
+            seenUnidentifiedSteerApplied.current.add(key);
+          } else {
+            // Bounded capacity reached for unidentified steer.applied: do NOT FIFO-evict existing keys.
+            // Surface honest uncertainty (eventsLost) instead of silently forgetting earlier events.
+            steerDedupSaturated.current = true;
+            lostEpoch.current += 1;
+            setEventsLost(true);
+          }
+        } else if (!rememberDurableEvent(seenDurableEvents.current, key)) {
+          // R2-SOL-03 / R3-B2: identical durable event already applied across History/Live/Replay.
+          continue;
+        }
       }
       if (event.type === "agent.steer.queued" || event.type === "agent.steer.applied") {
         const commandId = typeof event.data?.commandId === "string" ? event.data.commandId : "";
@@ -263,10 +341,18 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   });
   useEffect(() => {
     rootRef.current = rootSessionId;
+    scopeRef.current = `${workspace}\0${workspaceGeneration}\0${rootSessionId}`;
     workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
     unidentifiedAppliedEpoch.current.clear();
     seenDurableEvents.current.clear();
+    seenUnidentifiedSteerApplied.current.clear();
+    steerDedupSaturated.current = false;
     historyPendingMore.current = false;
+    historyContinueAtRef.current = 0;
+    historyTransientFailures.current = 0;
+    historyRetryAtRef.current = 0;
+    historyRetryExhausted.current = false;
+    forceReconcileRef.current = false;
     lostEpoch.current += 1;
     steerTexts.current.clear();
     setMessages([]);
@@ -278,6 +364,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     setActionError("");
     setViewError("");
     setMessagesError("");
+    setHistoryError("");
     setStreamError("");
   }, [rootSessionId, workspace, workspaceGeneration]);
 
@@ -288,25 +375,43 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     let retryAt = 0;
     let continueTimer: number | undefined;
     const armContinue = () => {
-      if (disposed || !historyPendingMore.current || continueTimer !== undefined) return;
+      if (disposed || !streamLive || historyRetryExhausted.current || !historyPendingMore.current || continueTimer !== undefined) {
+        return;
+      }
+      const targetAt = historyRetryAtRef.current > 0 ? historyRetryAtRef.current : historyContinueAtRef.current;
+      const delay = targetAt > 0 ? Math.max(0, targetAt - Date.now()) : HISTORY_CONTINUE_DELAY_MS;
       continueTimer = window.setTimeout(() => {
         continueTimer = undefined;
-        if (!disposed && historyPendingMore.current) void read(true);
-      }, HISTORY_CONTINUE_DELAY_MS);
+        if (!disposed && historyPendingMore.current && !historyRetryExhausted.current) {
+          void read(true);
+        }
+      }, delay);
     };
     const reconcileTrailingHistory = async (token: HubReadToken) => {
       if (typeof bridge.eventsHistory !== "function") return;
+      if (historyRetryExhausted.current) return;
+      if (historyRetryAtRef.current > Date.now()) {
+        armContinue();
+        return;
+      }
       let after = getAppliedCursor();
       if (!after) {
         historyPendingMore.current = false;
+        historyContinueAtRef.current = 0;
         return;
       }
       try {
         for (let pageIndex = 0; pageIndex < MAX_HISTORY_RECONCILE_PAGES; pageIndex++) {
           const page = await bridge.eventsHistory(rootSessionId, after, HISTORY_RECONCILE_LIMIT);
           if (disposed || rootRef.current !== rootSessionId) return;
+          // Any successful history page clears prior transient history error/backoff state.
+          historyTransientFailures.current = 0;
+          historyRetryAtRef.current = 0;
+          historyRetryExhausted.current = false;
+          setHistoryError("");
           if (page.reset) {
             historyPendingMore.current = false;
+            historyContinueAtRef.current = 0;
             handleHistoryReset(token);
             return;
           }
@@ -323,6 +428,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
           if (page.nextCursor) {
             if (page.hasMore && page.nextCursor === after) {
               historyPendingMore.current = false;
+              historyContinueAtRef.current = 0;
               handleHistoryReset(token);
               return;
             }
@@ -331,10 +437,12 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
           }
           if (!page.hasMore) {
             historyPendingMore.current = false;
+            historyContinueAtRef.current = 0;
             return;
           }
           if (!page.nextCursor) {
             historyPendingMore.current = false;
+            historyContinueAtRef.current = 0;
             handleHistoryReset(token);
             return;
           }
@@ -342,14 +450,39 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
         // R3-B4: preserve page 5's valid nextCursor instead of resetting/reporting eventsLost, and
         // continue remaining pages on a bounded continuation timer even without new Live traffic.
         historyPendingMore.current = true;
+        historyContinueAtRef.current = Date.now() + HISTORY_CONTINUE_DELAY_MS;
         armContinue();
       } catch (cause) {
         if (disposed || rootRef.current !== rootSessionId) return;
-        // R3-B3: fail closed on rejected history pages (e.g. unknown required event or newer schema)
-        // without advancing cursor past the refused page.
-        historyPendingMore.current = false;
-        setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`);
-        handleHistoryReset(token);
+        if (isTerminalHistoryError(cause)) {
+          // R3-B3 / R3-SOL-04: fail closed on terminal contract refusals (unknown required event,
+          // newer schema/cursor schema, permission/cursor reset) without retrying or skipping.
+          historyPendingMore.current = false;
+          historyContinueAtRef.current = 0;
+          historyTransientFailures.current = 0;
+          historyRetryAtRef.current = 0;
+          historyRetryExhausted.current = false;
+          setHistoryError("");
+          setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`);
+          handleHistoryReset(token);
+          return;
+        }
+        // R3-SOL-04: transient transport/service failure preserves the last applied cursor (never
+        // resets or skips) and retries with bounded exponential backoff without requiring Live notices.
+        const nextFailures = historyTransientFailures.current + 1;
+        historyTransientFailures.current = nextFailures;
+        setHistoryError(`${labels.hubStreamUnavailable}: ${String(cause)}`);
+        if (nextFailures <= MAX_HISTORY_TRANSIENT_RETRIES) {
+          historyPendingMore.current = true;
+          historyContinueAtRef.current = 0;
+          historyRetryAtRef.current = historyRetryAt(Date.now(), nextFailures);
+          armContinue();
+        } else {
+          historyPendingMore.current = false;
+          historyContinueAtRef.current = 0;
+          historyRetryAtRef.current = 0;
+          historyRetryExhausted.current = true;
+        }
       }
     };
     const read = async (reconcileTrailing = false) => {
@@ -377,8 +510,10 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
         reading = false;
       }
     };
-    void read(false);
-    if (streamLive && historyPendingMore.current) armContinue();
+    const shouldReconcileNow = forceReconcileRef.current;
+    forceReconcileRef.current = false;
+    void read(shouldReconcileNow);
+    if (streamLive && historyPendingMore.current && !historyRetryExhausted.current) armContinue();
     // Events drive the refresh while the stream is up; without it the view polls. A live stream is still
     // reconciled now and then: a Wails delivery has no acknowledgement, and the last notice of a quiet
     // stream that never arrived leaves no later number to show the hole.
@@ -386,7 +521,9 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     const timer = window.setInterval(() => {
       ticks += 1;
       if (!streamLive) void read(false);
-      else if (historyPendingMore.current || ticks % LIVE_RECONCILE_TICKS === 0) void read(true);
+      else if (!historyRetryExhausted.current && (historyPendingMore.current || ticks % LIVE_RECONCILE_TICKS === 0)) {
+        if (historyRetryAtRef.current <= Date.now()) void read(true);
+      }
     }, 3000);
     return () => {
       disposed = true;
@@ -504,6 +641,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     if (!outcome || outcome.status === "rejected") return false;
     if (mounted.current && rootRef.current === requestRoot) {
       const uncertain =
+        steerDedupSaturated.current ||
         (unidentifiedAppliedEpoch.current.get(agentId) ?? 0) > appliedBefore ||
         lostEpoch.current > lostBefore;
       const initialStatus: SteerRow["status"] = uncertain ? "unknown" : "queued";
@@ -544,7 +682,17 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     view, error, notice, stopNotice, busy, gap, resumed, output, steers, messages, eventsLost,
     streamLive, streamEnd: stream.end, streamExhausted: stream.exhausted,
     reconnectStream: stream.reconnect,
-    refresh: () => setRevision(value => value + 1),
+    refresh: () => {
+      if (historyRetryExhausted.current || historyTransientFailures.current > 0 || historyPendingMore.current) {
+        historyTransientFailures.current = 0;
+        historyRetryAtRef.current = 0;
+        historyRetryExhausted.current = false;
+        historyPendingMore.current = true;
+        historyContinueAtRef.current = 0;
+        forceReconcileRef.current = true;
+      }
+      setRevision(value => value + 1);
+    },
     command,
     steer,
     handoff,
