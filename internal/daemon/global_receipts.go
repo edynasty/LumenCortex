@@ -244,25 +244,30 @@ func (g *GlobalReceiptStore) EnsureActiveNamespaceForHandshake(ctx context.Conte
 
 // Verify implements host.WorkspaceContinuityCoordinator: verifies namespace ownership/status and
 // proves workspace receipt continuity (store identity, db_incarnation, monotonic seq >= pending_seq
-// and committed_seq) against the external Global Control Receipt Domain (P2-FINAL-01).
+// and committed_seq) against the external Global Control Receipt Domain (P2-FINAL-01 / SOL-P2-INC-01).
+// Any continuity refusal durably commits status='fenced' BEFORE returning ErrHostNamespaceUnknown so
+// the fence never rolls back with the semantic refusal error.
 func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceContinuityInfo) (status string, activeNS string, err error) {
 	if strings.TrimSpace(info.Namespace) == "" || strings.TrimSpace(info.WorkspaceID) == "" || strings.TrimSpace(info.PrincipalID) == "" {
 		return "", "", session.ErrHostNamespaceUnknown
 	}
-	err = g.writeTx(ctx, func(conn *sql.Conn) error {
+	var semanticErr error
+	txErr := g.writeTx(ctx, func(conn *sql.Conn) error {
 		var owner, nsStatus string
 		qErr := conn.QueryRowContext(ctx, `SELECT principal_id, status FROM host_command_namespaces WHERE namespace = ?`, info.Namespace).Scan(&owner, &nsStatus)
 		if errors.Is(qErr, sql.ErrNoRows) {
 			_ = conn.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
 				WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
 				ORDER BY created_at DESC LIMIT 1`, info.PrincipalID, GlobalControlWorkspace).Scan(&activeNS)
-			return session.ErrHostNamespaceUnknown
+			semanticErr = session.ErrHostNamespaceUnknown
+			return nil
 		}
 		if qErr != nil {
 			return qErr
 		}
 		if owner != info.PrincipalID {
-			return session.ErrHostReceiptForbidden
+			semanticErr = session.ErrHostReceiptForbidden
+			return nil
 		}
 		if nsStatus == session.HostNamespaceActive {
 			activeNS = info.Namespace
@@ -292,7 +297,8 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 				return nil
 			}
 			// If the workspace already holds a positive sequence for this namespace without an
-			// external continuity record, fail closed rather than blindly adopting unverified state.
+			// external continuity record, durably commit the 'fenced' record BEFORE returning
+			// ErrHostNamespaceUnknown (SOL-P2-INC-01).
 			if info.CurrentSeq > 0 {
 				if _, ierr := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
 						namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
@@ -301,7 +307,8 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 					return ierr
 				}
 				activeNS = ""
-				return session.ErrHostNamespaceUnknown
+				semanticErr = session.ErrHostNamespaceUnknown
+				return nil
 			}
 			if _, ierr := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
 					namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
@@ -316,13 +323,15 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 			return cErr
 		}
 		if cPrincipal != info.PrincipalID {
-			return session.ErrHostReceiptForbidden
+			semanticErr = session.ErrHostReceiptForbidden
+			return nil
 		}
 		if cStatus == "fenced" {
 			if activeNS == info.Namespace {
 				activeNS = ""
 			}
-			return session.ErrHostNamespaceUnknown
+			semanticErr = session.ErrHostNamespaceUnknown
+			return nil
 		}
 		identityChanged := cStoreID != info.StoreID || cInc != info.DBIncarnation
 		seqRegressed := info.CurrentSeq < cCommitted || info.CurrentSeq < cPending
@@ -334,7 +343,8 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 			if activeNS == info.Namespace {
 				activeNS = ""
 			}
-			return session.ErrHostNamespaceUnknown
+			semanticErr = session.ErrHostNamespaceUnknown
+			return nil
 		}
 		// Normal restart after a crash between workspace Reserve and ConfirmReserve:
 		// workspace committed the expected reservation (CurrentSeq >= pending_seq) under the exact
@@ -349,11 +359,19 @@ func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceCont
 		status = nsStatus
 		return nil
 	})
-	return status, activeNS, err
+	if txErr != nil {
+		return "", "", txErr
+	}
+	if semanticErr != nil {
+		return "", activeNS, semanticErr
+	}
+	return status, activeNS, nil
 }
 
 // BeginReserve implements host.WorkspaceContinuityCoordinator: durably advances external pending_seq
 // in global_receipts.db BEFORE workspace ReserveHostReceipt and BEFORE any side effect (P2-FINAL-01).
+// Any continuity refusal durably commits status='fenced' BEFORE returning ErrHostNamespaceUnknown
+// (SOL-P2-INC-01), and any fence persistence error fails closed without accepting the namespace.
 func (g *GlobalReceiptStore) BeginReserve(ctx context.Context, info host.WorkspaceContinuityInfo) (int64, error) {
 	if g.testBeginReserveHook != nil {
 		if err := g.testBeginReserveHook(info); err != nil {
@@ -361,20 +379,24 @@ func (g *GlobalReceiptStore) BeginReserve(ctx context.Context, info host.Workspa
 		}
 	}
 	var expectedSeq int64
-	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+	var semanticErr error
+	txErr := g.writeTx(ctx, func(conn *sql.Conn) error {
 		var owner, nsStatus string
 		qErr := conn.QueryRowContext(ctx, `SELECT principal_id, status FROM host_command_namespaces WHERE namespace = ?`, info.Namespace).Scan(&owner, &nsStatus)
 		if errors.Is(qErr, sql.ErrNoRows) {
-			return session.ErrHostNamespaceUnknown
+			semanticErr = session.ErrHostNamespaceUnknown
+			return nil
 		}
 		if qErr != nil {
 			return qErr
 		}
 		if owner != info.PrincipalID {
-			return session.ErrHostReceiptForbidden
+			semanticErr = session.ErrHostReceiptForbidden
+			return nil
 		}
 		if nsStatus != session.HostNamespaceActive {
-			return session.ErrHostNamespaceUnknown
+			semanticErr = session.ErrHostNamespaceUnknown
+			return nil
 		}
 
 		var (
@@ -390,11 +412,14 @@ func (g *GlobalReceiptStore) BeginReserve(ctx context.Context, info host.Workspa
 		at := time.Now().UTC().Format(time.RFC3339Nano)
 		if errors.Is(cErr, sql.ErrNoRows) {
 			if info.CurrentSeq > 0 {
-				_, _ = conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
+				if _, ierr := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
 						namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
 					VALUES(?, ?, ?, ?, ?, ?, ?, 'fenced', ?)`,
-					info.Namespace, info.WorkspaceID, info.PrincipalID, info.StoreID, info.DBIncarnation, info.CurrentSeq, info.CurrentSeq, at)
-				return session.ErrHostNamespaceUnknown
+					info.Namespace, info.WorkspaceID, info.PrincipalID, info.StoreID, info.DBIncarnation, info.CurrentSeq, info.CurrentSeq, at); ierr != nil {
+					return ierr
+				}
+				semanticErr = session.ErrHostNamespaceUnknown
+				return nil
 			}
 			expectedSeq = 1
 			_, err := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
@@ -407,9 +432,14 @@ func (g *GlobalReceiptStore) BeginReserve(ctx context.Context, info host.Workspa
 			return cErr
 		}
 		if cStatus != "active" || cStoreID != info.StoreID || cInc != info.DBIncarnation || info.CurrentSeq < cCommitted || info.CurrentSeq < cPending {
-			_, _ = conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET status = 'fenced', updated_at = ?
-				WHERE namespace = ? AND workspace_id = ?`, at, info.Namespace, info.WorkspaceID)
-			return session.ErrHostNamespaceUnknown
+			if cStatus != "fenced" {
+				if _, uerr := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET status = 'fenced', updated_at = ?
+					WHERE namespace = ? AND workspace_id = ?`, at, info.Namespace, info.WorkspaceID); uerr != nil {
+					return uerr
+				}
+			}
+			semanticErr = session.ErrHostNamespaceUnknown
+			return nil
 		}
 		base := info.CurrentSeq
 		if cPending > base {
@@ -420,7 +450,13 @@ func (g *GlobalReceiptStore) BeginReserve(ctx context.Context, info host.Workspa
 			WHERE namespace = ? AND workspace_id = ? AND status = 'active'`, expectedSeq, at, info.Namespace, info.WorkspaceID)
 		return err
 	})
-	return expectedSeq, err
+	if txErr != nil {
+		return 0, txErr
+	}
+	if semanticErr != nil {
+		return 0, semanticErr
+	}
+	return expectedSeq, nil
 }
 
 // ConfirmReserve implements host.WorkspaceContinuityCoordinator: durably advances external
