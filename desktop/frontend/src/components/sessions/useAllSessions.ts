@@ -55,6 +55,10 @@ type TombstoneEntry = {
 type WorkspaceTombstoneBucket = {
   gen: number;
   liveSeq: number;
+  /** Loads with loadId <= minValidLoadId are discarded if capacity trimming dropped older inactive tombstones. */
+  minValidLoadId: number;
+  /** Exact stale live array reference invalidated when active tombstones overflow TOMBSTONE_MAX (R3-SOL-06). */
+  invalidatedLive: readonly Session[] | null;
   inFlightLoads: Map<number, number>; // loadId -> startedGen
   entries: Map<string, TombstoneEntry>;
 };
@@ -70,7 +74,7 @@ function getOrCreateBucket(
     store.set(ws, bucket);
     return bucket;
   }
-  bucket = { gen: 0, liveSeq: 0, inFlightLoads: new Map(), entries: new Map() };
+  bucket = { gen: 0, liveSeq: 0, minValidLoadId: 0, invalidatedLive: null, inFlightLoads: new Map(), entries: new Map() };
   store.set(ws, bucket);
   while (store.size > MAX_TOMBSTONE_WORKSPACES) {
     const oldestKey = store.keys().next().value;
@@ -87,17 +91,54 @@ function hasOlderInFlightLoad(bucket: WorkspaceTombstoneBucket, gen: number): bo
   return false;
 }
 
-function pruneReconciledTombstones(bucket: WorkspaceTombstoneBucket) {
+function pruneReconciledTombstones(
+  bucket: WorkspaceTombstoneBucket,
+  currentLiveIds: ReadonlySet<string>,
+  currentFetchedIds: ReadonlySet<string>,
+  currentLoadSeq: number,
+): { overflowedActive: boolean } {
+  // Pass 1 (R3-SOL-06): only evict a reconciled tombstone when it is ABSENT from the CURRENT live
+  // and fetched projections (never trusting an earlier optimistic prune after stale live returned),
+  // absent from a post-delete complete pagination, and no older in-flight load can still land.
   for (const [id, entry] of bucket.entries) {
-    if (entry.absentFromLive && entry.absentFromFullLoad && !hasOlderInFlightLoad(bucket, entry.gen)) {
+    if (
+      !currentLiveIds.has(id) &&
+      !currentFetchedIds.has(id) &&
+      entry.absentFromLive &&
+      entry.absentFromFullLoad &&
+      !hasOlderInFlightLoad(bucket, entry.gen)
+    ) {
       bucket.entries.delete(id);
     }
   }
-  while (bucket.entries.size > TOMBSTONE_MAX) {
-    const oldest = bucket.entries.keys().next().value;
-    if (oldest === undefined) break;
-    bucket.entries.delete(oldest);
+  // Pass 2 (R3-SOL-06): if over capacity, trim ONLY inactive entries (not in current live or fetched)
+  // first, invalidating older in-flight loads so a trimmed ID cannot be resurrected by a late page.
+  if (bucket.entries.size > TOMBSTONE_MAX) {
+    let trimmedInactive = false;
+    for (const id of bucket.entries.keys()) {
+      if (bucket.entries.size <= TOMBSTONE_MAX) break;
+      if (!currentLiveIds.has(id) && !currentFetchedIds.has(id)) {
+        bucket.entries.delete(id);
+        trimmedInactive = true;
+      }
+    }
+    if (trimmedInactive) {
+      bucket.minValidLoadId = Math.max(bucket.minValidLoadId, currentLoadSeq);
+    }
   }
+  // Pass 3 (R3-SOL-06): if active-projection tombstones themselves exceed TOMBSTONE_MAX, never
+  // drop protection silently while keeping the untrusted projection. Signal caller to invalidate the
+  // stale projection and trigger an authoritative reload, then cap memory to TOMBSTONE_MAX.
+  if (bucket.entries.size > TOMBSTONE_MAX) {
+    bucket.minValidLoadId = Math.max(bucket.minValidLoadId, currentLoadSeq);
+    while (bucket.entries.size > TOMBSTONE_MAX) {
+      const oldest = bucket.entries.keys().next().value;
+      if (oldest === undefined) break;
+      bucket.entries.delete(oldest);
+    }
+    return { overflowedActive: true };
+  }
+  return { overflowedActive: false };
 }
 
 /**
@@ -119,6 +160,10 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
   const loadSeqRef = useRef(0);
   const activeWorkspaceRef = useRef(workspace);
   activeWorkspaceRef.current = workspace;
+  const currentLiveRef = useRef(live);
+  currentLiveRef.current = live;
+  const fetchedRef = useRef(fetched);
+  fetchedRef.current = fetched;
   const [tombstoneVersion, setTombstoneVersion] = useState(0);
   const [attempt, setAttempt] = useState(0);
 
@@ -145,8 +190,18 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
         }
         const currentBucket = getOrCreateBucket(tombstonesByWorkspace.current, workspace);
         currentBucket.inFlightLoads.delete(loadId);
+        if (loadId <= currentBucket.minValidLoadId) {
+          // Load started before a tombstone capacity trim/invalidation; discard rather than risking resurrection.
+          return;
+        }
         // Filter any session forgotten while this listing was in flight (SR-07) or still tombstoned.
         const visible = sessions.filter((session) => !currentBucket.entries.has(session.id));
+        const visibleIds = new Set(visible.map((session) => session.id));
+        const activeLive =
+          activeWorkspaceRef.current === workspace && currentBucket.invalidatedLive !== currentLiveRef.current
+            ? currentLiveRef.current
+            : [];
+        const currentLiveIds = new Set(activeLive.map((session) => session.id));
         // Only a complete listing (started at or after a tombstone's gen, not truncated) proves Core's
         // durable pages no longer contain the deleted session (R3 C3 provable eviction boundary).
         if (!more && sessions.length < SESSIONS_MAX) {
@@ -156,7 +211,7 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
               entry.absentFromFullLoad = true;
             }
           }
-          pruneReconciledTombstones(currentBucket);
+          pruneReconciledTombstones(currentBucket, currentLiveIds, visibleIds, loadSeqRef.current);
         }
         // Capped when a row was dropped or Core has more: a last page that crosses the bound is cut
         // without a next token (HB-D15).
@@ -182,32 +237,44 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
     if (!workspace) return;
     const bucket = tombstonesByWorkspace.current.get(workspace);
     if (!bucket) return;
+    if (bucket.invalidatedLive !== null && bucket.invalidatedLive !== live) {
+      bucket.invalidatedLive = null;
+    }
     bucket.liveSeq += 1;
-    const liveIds = new Set(live.map((session) => session.id));
+    const effectiveLive = bucket.invalidatedLive === live ? [] : live;
+    const liveIds = new Set(effectiveLive.map((session) => session.id));
     for (const [id, entry] of bucket.entries) {
-      if (bucket.liveSeq > entry.recordedLiveSeq && !liveIds.has(id)) {
+      if (liveIds.has(id)) {
+        // R3-SOL-06: bidirectional absence tracking — a returning stale live snapshot cancels any
+        // earlier optimistic prune so the tombstone stays armed until live truly stays clean.
+        entry.absentFromLive = false;
+      } else if (bucket.liveSeq > entry.recordedLiveSeq) {
         entry.absentFromLive = true;
       }
     }
-    pruneReconciledTombstones(bucket);
+    const currentFetchedIds = new Set(
+      fetchedRef.current?.workspace === workspace ? fetchedRef.current.sessions.map((s) => s.id) : [],
+    );
+    pruneReconciledTombstones(bucket, liveIds, currentFetchedIds, loadSeqRef.current);
   }, [workspace, live]);
 
   const ownFetched = fetched?.workspace === workspace ? fetched : null;
   // Run events replace the live window many times a second while a thread streams; a hidden tab skips the merge.
-  // SR-07 + R2-SOL-05: apply per-workspace tombstones to BOTH fetched AND live rows before merging,
-  // then enforce SESSIONS_MAX and `capped` AFTER merging so live additions never exceed 5,000 rows or
-  // resurrect deleted rows while bridge.state() is in flight or failed.
+  // SR-07 + R2-SOL-05 + R3-SOL-06: apply per-workspace tombstones to BOTH fetched AND live rows before merging,
+  // exclude invalidated stale live projections when active tombstones overflowed TOMBSTONE_MAX,
+  // then enforce SESSIONS_MAX and `capped` AFTER merging.
   const { sessions, capped } = useMemo(() => {
     void tombstoneVersion;
     if (!enabled) return { sessions: [] as Session[], capped: false };
     const bucket = workspace ? tombstonesByWorkspace.current.get(workspace) : undefined;
     const hasTombstones = Boolean(bucket && bucket.entries.size > 0);
+    const effectiveLive = bucket && bucket.invalidatedLive === live ? ([] as readonly Session[]) : live;
     const visibleFetched = hasTombstones
       ? (ownFetched?.sessions ?? []).filter((session) => !bucket!.entries.has(session.id))
       : (ownFetched?.sessions ?? []);
     const visibleLive = hasTombstones
-      ? live.filter((session) => !bucket!.entries.has(session.id))
-      : live;
+      ? effectiveLive.filter((session) => !bucket!.entries.has(session.id))
+      : effectiveLive;
     const merged = mergeSessions(visibleFetched, visibleLive, seenLive.current.ids, liveMore);
     const overCap = merged.length > SESSIONS_MAX;
     return {
@@ -221,6 +288,7 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
     if (ids.length === 0) return;
     const ws = targetWorkspace ?? activeWorkspaceRef.current;
     const gone = new Set(ids);
+    let overflowedActive = false;
     if (ws) {
       const bucket = getOrCreateBucket(tombstonesByWorkspace.current, ws);
       const nextGen = ++bucket.gen;
@@ -232,15 +300,31 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
           absentFromFullLoad: false,
         });
       }
-      pruneReconciledTombstones(bucket);
+      const isActiveWs = ws === activeWorkspaceRef.current;
+      const effectiveLive =
+        isActiveWs && bucket.invalidatedLive !== currentLiveRef.current ? currentLiveRef.current : [];
+      const currentLiveIds = new Set(effectiveLive.map((s) => s.id));
+      const currentFetchedIds = new Set(
+        fetchedRef.current?.workspace === ws
+          ? fetchedRef.current.sessions.filter((s) => !gone.has(s.id)).map((s) => s.id)
+          : [],
+      );
+      const pruned = pruneReconciledTombstones(bucket, currentLiveIds, currentFetchedIds, loadSeqRef.current);
+      overflowedActive = pruned.overflowedActive;
+      if (overflowedActive && isActiveWs) {
+        bucket.invalidatedLive = currentLiveRef.current;
+      }
     }
-    setFetched((current) =>
-      current && (!ws || current.workspace === ws)
-        ? { ...current, sessions: current.sessions.filter((session) => !gone.has(session.id)) }
-        : current,
-    );
+    setFetched((current) => {
+      if (!current || (ws && current.workspace !== ws)) return current;
+      if (overflowedActive) return null;
+      return { ...current, sessions: current.sessions.filter((session) => !gone.has(session.id)) };
+    });
     if (!ws || ws === activeWorkspaceRef.current) {
       setTombstoneVersion((value) => value + 1);
+      if (overflowedActive) {
+        setAttempt((value) => value + 1);
+      }
     }
   }, []);
 
