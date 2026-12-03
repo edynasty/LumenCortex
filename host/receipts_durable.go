@@ -67,8 +67,9 @@ func isProvablyPreEffectError(ctx context.Context, err error) bool {
 	if he, ok := hostapi.AsError(err); ok {
 		switch he.Code {
 		case hostapi.CodeInvalidArgument, hostapi.CodeNotFound, hostapi.CodePermissionDenied,
-			hostapi.CodeNotAuthenticated, hostapi.CodePreconditionFailed, hostapi.CodeStaleEpoch,
-			hostapi.CodeRunHeld, hostapi.CodeNotSupported,
+			hostapi.CodeNotAuthenticated, hostapi.CodeWorkspaceUntrusted, hostapi.CodeLeaseConflict,
+			hostapi.CodePreconditionFailed, hostapi.CodeStaleEpoch,
+			hostapi.CodeRunHeld, hostapi.CodeSchemaTooNew, hostapi.CodeNotSupported,
 			hostapi.CodeServerDraining, hostapi.CodeIdempotencyConflict, hostapi.CodePayloadTooLarge:
 			return true
 		default:
