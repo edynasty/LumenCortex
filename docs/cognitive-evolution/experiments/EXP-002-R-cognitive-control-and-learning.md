@@ -1,15 +1,23 @@
 # EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与工程准入包（Research Convergence 版）
 
-- **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；须经 Astra & Carbon 双独立审核通过并获 Owner 书面批准 [`STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md) 后，方可解锁 Stage 1 工程试点！）**
-- **修订日期**：2026-12-03（Phase 6 吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21`；Phase 7 补齐 `P6-EXP002R-01..06`；**Research Convergence 补齐 `ADM-06` 真实研究态配对分叉执行器 `internal/cogevo/exp002r/`、20 题隔离 Stage 1 任务仓与外部 Verifier、14 项请求/Token/故障硬门禁、20 题 Mock E2E 演练与 G4 Owner 授权申请**）
+- **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；`NewAdmissionProxy` 对真实上游硬返回 `ErrUntrustedUpstream`；须经 Astra & Carbon 最终定向复验通过、先获 Owner 书面批准独立前置验证 [`PROVIDER-ONLINE-VALIDATION-REQUEST.md`](EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md) 完成线上路由/计费/上界核实，并获 Owner 书面批准 [`STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md) 后，方可解锁 Stage 1 工程试点！）**
+- **修订日期**：2026-12-03（Phase 6 吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21`；Phase 7 补齐 `P6-EXP002R-01..06`；Research Convergence 补齐 `ADM-06` 真实配对分叉执行器与 20 题隔离任务仓；Stage 1 Final Admission 修复 `S1-F01..07` 与 `EXP002R-ADM-01..04`/`STAT-03`；Astra 复审修复 14 项 `A01..A14`；**Final Local Admission Closure 收尾 `RV-01`（快照恢复前零副作用契约与 `ToolSchemasSHA256` 绑定）、`RV-02`（报告显式暴露代理停机/未确定锁定/超报 Token 账务）、`EXP002R-REG-DOC-01`（$t^*$ 完整公开工具轮口径同步）、`EXP002R-REG-OBS-01` & `EXP002R-LIMIT-SINGLEPROC`（Stage 1 单进程限制显式告知与正式登记）及独立 Provider 在线验证申请**）
 - **可执行组件**：
-  - **真实研究态配对分叉执行器（`ADM-06` / G2 + Stage 1 Final Admission 加固）**：[`internal/cogevo/exp002r/`](../../../internal/cogevo/exp002r/)（`executor.go`, `snapshot.go`, `protocol_openai.go`, `tools.go`, `proxy.go`, `procgroup.go`, `sandbox.go`, `corpus.go`, `stats.go`, `mock_provider.go`）
-  - **CLI 入口**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（`-mode=dry-run` 保持 Phase 7 预检逐字节兼容；`-mode=mock-e2e` 运行 20 题全链路配对分叉 Mock 演练且拒绝覆盖旧冻结件；`-mode=live` 硬拒绝非零退出）
-- **Stage 1 Final Admission 修订工件（详见 [`28-exp002r-stage1-admission-remediation-ledger.md`](../28-exp002r-stage1-admission-remediation-ledger.md) 与 [`29-exp002r-stage1-admission-handoff.md`](../29-exp002r-stage1-admission-handoff.md)）**：
+  - **真实研究态配对分叉执行器（`ADM-06` / G2 + Stage 1 Final Local Closure）**：[`internal/cogevo/exp002r/`](../../../internal/cogevo/exp002r/)（`executor.go`, `snapshot.go`, `protocol_openai.go`, `tools.go`, `proxy.go`, `procgroup.go`, `sandbox.go`, `corpus.go`, `verdict.go`, `stats.go`, `mock_provider.go`）
+  - **CLI 入口**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（`-mode=dry-run` 保持 Phase 7 预检逐字节兼容；`-mode=mock-e2e` 运行 20 题全链路配对分叉 Mock 演练且 `O_EXCL` 硬拒绝覆盖任何已存在工件；`-mode=live` 硬拒绝非零退出）
+- **Final Local Admission Closure 修订工件（详见 [`31-exp002r-final-local-closure-ledger.md`](../31-exp002r-final-local-closure-ledger.md) 与 [`32-exp002r-final-local-closure-handoff.md`](../32-exp002r-final-local-closure-handoff.md)）**：
   - **G3 20 题隔离任务仓与外部 Verifier（只读未改）**：[`EXP-002-R/stage1-corpus/`](EXP-002-R/stage1-corpus/)（`MANIFEST.sha256` SHA-256 = **`c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804`**，`123` 文件，20/20 初始/正确/作弊/超时全矩阵通过）
-  - **G2 新修订 20 题 Mock E2E 演练产物**：[`EXP-002-R/stage1-mock-e2e-drill-remediated.json`](EXP-002-R/stage1-mock-e2e-drill-remediated.json)（SHA-256 = **`41b88575a4b2ce2889f7134ca1ae350687379920e8bf553f8fce986879603a9a`**，`20` 尝试 / `17` 合格分叉 / `3` 纯可观察弃权、`246` 请求、`293,869` Total Tokens、macOS Seatbelt 内核沙箱、双次重跑 `0` 逻辑漂移；`referenceFixtureDriven=true`，仅证工程链路，不代表真实模型收益）
-  - **历史修复前 Mock E2E 工件（原样只读保留）**：[`EXP-002-R/stage1-mock-e2e-drill.json`](EXP-002-R/stage1-mock-e2e-drill.json)（SHA-256 = **`0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`**）
-  - **G4 修订版 Stage 1 Owner 书面授权申请**：[`EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md)（明确 `$15.00 USD` 保守预留熔断上限、五层分离账务、OpenAI wire 协议与无 fallback 契约、Seatbelt OS 沙箱、进程组清理与 7 类 ITT 分类）
+  - **G2 最新 v4 20 题 Mock E2E 双次独立重放产物（代码与工件冻结提交 `97226f4a` / Tree `a740d575`）**：
+    - [`EXP-002-R/final-local-closure/stage1-mock-e2e-v4-a.json`](EXP-002-R/final-local-closure/stage1-mock-e2e-v4-a.json)（SHA-256 = **`0bab5321b81dde23251d5731b4872f9d457c42e3f5ab3a8772d1f4f055827d1e`**）
+    - [`EXP-002-R/final-local-closure/stage1-mock-e2e-v4-b.json`](EXP-002-R/final-local-closure/stage1-mock-e2e-v4-b.json)（SHA-256 = **`42364e98b657ccc50b023f13a7da71c8af9e194fe22f4d54cc643d40975fa835`**）
+    - [`EXP-002-R/final-local-closure/v3-vs-v4-diff.json`](EXP-002-R/final-local-closure/v3-vs-v4-diff.json)（SHA-256 = **`0e501f7455e58b67dc1d7b650778bed631b78b435a405aa111e1740edca16fc5`**）
+    - 结果不变式：`20` 尝试 / `17` 合格分叉 / `3` 纯可观察弃权 / `51` 臂 / `246` 请求 / `293,869` Total Tokens（`278,125` 输入含 `247,865` 缓存 + `15,744` 输出）；`proxyHalted=false`, `proxyUncertainLockedTokens=0`, `proxyObservedOverrunTokens=0`, `actualCostStatus=UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`, `supplierBillCapVerified=false`；去除 `effectiveTimeMs` 后 `v4-a == v4-b` 零漂移；较 `v3` 工作区哈希与对话前缀哈希 `0/17` 变化、完整/逻辑快照哈希 `17/17` 因新增 `ToolSchemasSHA256` 与 `bash` 单进程说明而预期更新；`referenceFixtureDriven=true`，仅证工程链路，**不代表真实模型认知收益**。
+  - **独立前置审批：Provider 在线验证申请**：[`EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md`](EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md)（独立验证协议兼容性、实际模型路由、Usage/账单核实、最坏 Token 上界依据、供应商侧费用约束与最多 2 次非敏感短请求停机边界）
+  - **G4 修订版 Stage 1 Owner 书面授权申请**：[`EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md)（明确 `$15.00 USD` 仅为本地保守预留阈值而非供应商账单硬上限、Stage 1 禁用恢复 `HTTP 403 RECOVERY_DISABLED`、RV-01 恢复前契约、RV-02 停机/未确定/超报分离账务与 `EXP002R-LIMIT-SINGLEPROC` 单进程限制）
+  - **历史 Mock E2E 工件（100% 原样只读保留）**：
+    - Astra v3：[`EXP-002-R/astra-remediation/stage1-mock-e2e-v3-a.json`](EXP-002-R/astra-remediation/stage1-mock-e2e-v3-a.json)（SHA-256 `f697b9477904943fc6be70cbb05222cbf5d47837aa245b43681bdadcce71883c`）与 `v3-b`
+    - v2：[`EXP-002-R/stage1-mock-e2e-drill-remediated.json`](EXP-002-R/stage1-mock-e2e-drill-remediated.json)（SHA-256 `41b88575a4b2ce2889f7134ca1ae350687379920e8bf553f8fce986879603a9a`）
+    - v1：[`EXP-002-R/stage1-mock-e2e-drill.json`](EXP-002-R/stage1-mock-e2e-drill.json)（SHA-256 `0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`）
 - **历史冻结工件（100% 只读保留，执行器硬拒绝原地覆盖，`ADM-20`）**：
   - Phase 7：[`EXP-002-R/offline-dry-run-phase7.json`](EXP-002-R/offline-dry-run-phase7.json)（SHA-256 `bb9577e6b95aaf6b03dd1faba63d66e0b0e50a9f22e7839b2aa5644cd2250e7a`）
   - Phase 6：[`EXP-002-R/offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)（SHA-256 `a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e`）
@@ -42,13 +50,14 @@
 
 ### 1.2 形式化分叉时刻谓词 $t^*$、快照绑定与分支顺序随机化
 
-1. **形式化 $t^*$ 触发谓词（非举例定义）**：在任务基线预分叉流（步数 $t \in [1, \text{PreforkMaxSteps}=10]$）中，取**首次**同时满足以下全部条件的工具调用结束时刻为 $t^*$：
-   - `call.Outcome == monitor.Failed` 且 `ClassifyEtiology(call) == EtiologyDomainExecution`；
-   - `L1 NavIndex` 在严格时间因果守卫（`prior.UpdatedAt <= activeStart`）、同血缘排除（`prior.LineageRoot != current.LineageRoot`）与实时 `source_fences` 授权检查下，命中至少 1 条同错误类已解决先例；
+1. **形式化 $t^*$ 触发谓词（`EXP002R-REG-DOC-01` 口径同步）**：在任务基线预分叉流（步数 $t \in [1, \text{PreforkMaxSteps}=10]$）中，取**包含首次合格领域执行失败的完整公开工具调用轮结束时刻**为 $t^*$——即当一轮 `assistant` 消息声明一个或多个 `tool_calls` 时，必须按序执行完该轮全部工具调用并记录每一项对应的公开 `role="tool"` 结果后，方在轮次边界冻结快照并触发分叉（杜绝半截工具轮、杜绝缺失 `tool_call_id` 对应结果或重复 `tool_call_id`；若中途取消则保留真实已执行前缀、绝不伪造未执行工具结果，且不触发分叉）：
+   - 该完整工具轮中至少有一项非只读工具调用满足 `call.Outcome == monitor.Failed` 且 `ClassifyEtiology(call) == EtiologyDomainExecution`（排除 `grep`/`diff`/`ls`/`git status` 等只读检查命令误触发）；
+   - `L1 NavIndex` 在严格时间因果守卫（`prior.UpdatedAt <= activeStart`）、同血缘排除（`prior.LineageRoot != current.LineageRoot`）与实时 `source_fences` 授权检查下，仅依据真实可观察失败输出命中至少 1 条同错误类已解决先例（零真值偷看）；
    - 该候选通过 `SpecificityThresholdGate`（首次失败 `ExcessInfoNats >= 14.4`，同类/同实体重复域失败 `>= 8.31`）且 L2 对其绑定主张判定 `Usable == true`。
-   - 若任务在 $t \le 10$ 内结束或未触发 $t^*$，记为 `forkless_task`（计入 `ForklessTaskAllowance` 预算，不计入配对分叉样本 $N$）。
-2. **完整快照绑定（`ADM-18`）**：在 $t^*$ 计算并校验 `PreForkFullSnapshotHash`，绑定：(a) 全部工作区文件路径、**POSIX 文件权限位**与字节内容；(b) 精确 **`git rev-parse HEAD`** 与 `git status --porcelain`；(c) 至 $t^*$ 为止的精确对话前缀 SHA-256（`PreForkConvPrefixHash`）。
+   - 若任务在 $t \le 10$ 内结束或未触发 $t^*$，记为 `forkless_task` 或 `unmatched_no_precedent`（计入预分叉基线记录，产生 `0` 个实验臂、`0` 次分支请求，不进入配对分叉样本 $N$）。
+2. **完整快照绑定与恢复前零副作用校验（`ADM-18` + `A12/A13` + `RV-01`）**：在 $t^*$ 计算并校验 `PreForkWorkspaceHash`、`PreForkConvPrefixHash`、`SystemPromptSHA256`、`ToolSchemasSHA256`、`EnvironmentFingerprint`、`PreForkFullSnapshotHash`（零正则归并原始完整身份）与 `CanonicalLogicalSnapshotHash`（领域分隔 `exp002r.logical.v3\x00`，对用户可见公开正文零正则归并），覆盖：(a) 全部工作区文件路径、POSIX 权限位、字节内容与 `.git` 对象；(b) 精确 `git rev-parse HEAD` 与 `git status --porcelain`；(c) 至 $t^*$ 为止的完整合法公开对话前缀、模型可见系统提示与全部工具 JSON Schema 摘要；(d) 锁定可信运行时环境指纹（Python 解释器、动态库及标准库文件指纹）。`RestoreForkSnapshotToArm` 在**任何目录创建、`.git` 复制或工作区文件写入之前**强制完成当前可信环境指纹核验（拒空/全零/不一致）、`ValidateCompleteObservableHistory`（完整工具调用轮、精确 `tool_call_id` 一一对应、无重复 ID）与全部文件/全快照/逻辑哈希一致性校验，校验失败则零副作用直接拒绝。
 3. **分支执行顺序随机化（`P5-LOOP-07`）**：每个分叉点使用预注册确定性种子随机置换 `[inject_hint, silent_control, placebo_hint]` 的执行顺序，消除上游延迟/网关缓存漂移引起的顺序混杂。
+4. **Stage 1 单进程沙箱限制正式登记（`EXP002R-LIMIT-SINGLEPROC` & `EXP002R-REG-OBS-01`）**：Stage 1 隔离执行器采用 macOS Seatbelt 单进程运行策略（允许同进程多线程执行，如 Python `threading`、`unittest` 与单进程 CLI；内核级拒绝子进程派生、管道 `|`、后台任务 `&`、复合链 `&&`/`;` 及外联网络）。该限制**已同步写入模型可见 `bash` 工具 JSON Schema 描述**并纳入 `ToolSchemasSHA256` 快照身份绑定，三臂 100% 相同，避免无谓消耗步数；同时明确登记为 **Stage 1 试点专用工程边界，绝不外推宣称为通用多进程 Agent 沙箱证明**。
 
 ### 1.3 互斥判定规则、多重比较校正与缺失处理（`ADM-01` / `P5-LOOP-07`）
 
@@ -61,7 +70,9 @@
   - **`SUPPORT`（支持）**：$H_{\text{primary}}$ 精确双侧 $p \le 0.05$ **且** $n_{10} > n_{01}$（正向胜出）**且** `inject_hint` 对 `placebo_hint` 点估计非负（若同时要求机制确证，则两对比须通过 Holm-Bonferroni）；
   - **`FALSIFY`（证伪）**：满足以下任一条件：(a) $H_{\text{primary}}$ 精确双侧 $p \le 0.05$ 且 $n_{01} > n_{10}$（显著退化）；或 (b) $d \ge 25$ 且针对分歧胜率 $p_{\text{win}} = n_{10}/d$ 计算的精确双侧 95% Clopper-Pearson 置信区间上界严格小于 **`0.55`**（即分歧胜率超额量 $p_{\text{win}} - 0.50 < +0.05$，`P6-EXP002R-02` 明确参数尺度为二项分歧胜率，而配对绝对通过率差 $\Delta = (n_{10}-n_{01})/N$ 另附配对区间并列报告）；或 (c) `inject_hint` 显著劣于 `placebo_hint`（$p \le 0.025$ 且负向）；
   - **`INCONCLUSIVE`（证据不足）**：上述两者均未触发（例如分歧对数 $d$ 不足或 95% 区间同时跨越 $0$ 与 $+0.15$）。
-- **缺失与上游故障处理**：仅当某分支发生经审计确认的非模型上游故障（SSE 截断/EOF/5xx/环境异常）时，保留原始记录并允许从同一 $t^*$ 快照独立恢复最多 2 次；若 2 次恢复后仍不可用，该分叉记为 `infra_incomplete`，同时报告完整配对分析（Complete-Pair）与最坏情况边界敏感性（Worst-Case ITT Bounds）。模型正常完成但验证失败**绝不重试**。
+- **缺失、12 类精确结果/ITT 分类与 Stage 1 禁用恢复（`A05/A06/A11` + `EXP002R-STAT-03`）**：
+  - 全部 12 类 `OutcomeCategory` 严格分离有效模型结果与基础设施不完整：(a) **有效模型/ITT 结局（`InfraIncomplete=false`）**：`verifier_passed`、`verifier_failed`、`model_failure`、`agent_arm_timeout`（单臂自身 900s 超时按 ITT 计入失败，不剔除）；(b) **基础设施不完整（`InfraIncomplete=true`）**：`verifier_timeout`、`verifier_crash`、`verifier_signal_termination`、`sandbox_profile_failure`、`infrastructure_failure`、`provider_failure`、`experiment_interrupted`、`unknown_outcome`（绝不误算为模型错答）。
+  - **Stage 1 恢复明确禁用（方案 B，`HTTP 403 RECOVERY_DISABLED`）**：Stage 1 工程试点期代理对所有 `recovery` 请求统一拒绝并保留 `RecoveryReserveRequests=150` 不挪用给正常分叉臂；任意基础设施不完整分叉直接保留原始轨迹并记为 `infra_incomplete`，同时报告完整配对分析（Complete-Pair）与最坏情况边界敏感性（Worst-Case ITT Bounds）。Stage 2 若启用恢复（最多 2 次/题），须另行实现受控恢复绑定契约并经独立审核。模型正常完成但验证失败**绝不重试**。
 
 ---
 
@@ -116,14 +127,13 @@ $$\text{MaxRequests} = \underbrace{(N_{\text{fork}} + N_{\text{forkless}})\cdot 
 | **Stage 1：工程试点** | `20` | `250 + 900 + 150` | **`1,300`**（单题 `<= 85`） | **`12,000,000`**（`120,000` / 分支） | `<= 2` / `900 s` | **`false`（锁定）** |
 | **Stage 2：正式研究** | `120` | `1,500 + 5,400 + 600` | **`7,500`**（单题 `<= 85`） | **`72,000,000`**（`120,000` / 分支） | `<= 2` / `900 s` | **`false`（锁定）** |
 
-- **三项预算分离硬原则**：
-  1. **请求数 != Token 数**：`AdmissionProxy` 分别持久化 `TotalForwarded`/`MaxRequests` 与 `TotalTokens`/`MaxTokens`（含 `BranchTokens`/`MaxTokensPerBranch`），`TotalTokens = PromptTokens + CompletionTokens`，`CachedTokens` 单列绝不双计；
-  2. **本地代理计数 != 供应商实际账单**：`ProxyState.ActualCostStatus` 恒标 `UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`；实际 `ACTUAL COST USD` 仅来自运行后授权 Sub2API/上游账单记录；
-  3. **不确定状态 fail-closed**：启动时检测到空/损坏状态文件、孤立 `.tmp` 文件或异常退出遗留的未决 `"in_flight"` 账本条目，立即拒绝启动（`ErrBudgetStateUncertain`）；上述上限为防失控工程护栏，**不是已批准消费额度**。
-
-- **独立恢复计量（`ADM-05`）**：上游故障恢复请求使用专用分支标签 `exp002r/<stage>/recovery/<fork>/s<step>` 与 `X-Recovery-Attempt: 1|2`，由 `AdmissionProxy` 记入独立计数器 `RecoveryForwardedCount <= RecoveryReserveRequests` 与 `TaskRecoveryRetries[fork] <= 2`，**不侵占**正常分叉分支的 15 步限额；
+- **预算、停机与真实账单分离硬原则（`A07/A08/A14` + `RV-02`）**：
+  1. **请求数 != Token 数 != 供应商美元账单**：`AdmissionProxy` 与 `PairedForkRunReport` 严格分离 `ProxyTotalRequests`、`ProxyTotalTokens`（已验证结算：`Prompt + Completion`，`CachedTokens` 单列绝不双计）、`ProxySettledEstCostUSD`（参考估算）、`ProxyUncertainLockedTokens` / `ProxyUncertainLockedCostUSD`（未决/故障/超报锁定预留）、`ProxyObservedOverrunTokens`（上游超报可观测用量，仅审计不混入结算或双计锁定）、`ProxyHalted` / `ProxyHaltReason`；
+  2. **本地代理计数 != 供应商实际账单**：`ActualCostStatus` 恒标 `UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING` 且 `SupplierBillCapVerified = false`；Stage 1 的 `$15.00 USD` 仅为**本地保守预留熔断阈值**，**不是**供应商侧美元账单硬上限；实际 `ACTUAL COST USD` 仅来自运行后授权 Sub2API / 上游账单记录；
+  3. **无可信最坏上界不拨号 & 不确定状态 fail-closed**：`NewAdmissionProxy` 对真实上游当前硬返回 `ErrUntrustedUpstream`；任何缺失/非法/部分 `usage`、响应超 2 MiB、流式响应、上游 5xx/超时、模型不符、结算 `fsync` 失败或上游回报用量超预留，均立刻锁定最坏预留并将 `Halted=true` 持久化落盘（重启不清空），且完整透传至最终运行报告；
+  4. **Stage 1 禁用恢复（`A11`）**：Stage 1 代理对所有 `recovery` 请求硬返回 `HTTP 403 RECOVERY_DISABLED`，`RecoveryReserveRequests=150` 保留不挪用至正常实验臂；Stage 2 如需启用恢复另行立项审查。
 - **逐分支步数防失控（`ADM-10`）**：`AdmissionProxy` 解析五段标签并按 `BranchSteps[stage/branch/fork]` 强制单分支 $\le 15$ 步（预分叉 $\le 10$ 步），杜绝单一失控分支耗尽全局预算；
-- **Owner 2026-11-03 成本原则**：不以累计美元封顶作为自动停止条件；上述上限为防失控工程护栏，且全程不修改任何现有 Sub2API Key 的配额/权限/过期时间。
+- **Owner 2026-11-02 / 2026-11-03 成本与密钥原则**：复用现有授权 Sub2API Key，全程绝不新建、轮换或修改任何现有 Key 的配额/权限/过期时间；上述上限为防失控工程护栏，**不是已批准消费额度**。
 
 ---
 
