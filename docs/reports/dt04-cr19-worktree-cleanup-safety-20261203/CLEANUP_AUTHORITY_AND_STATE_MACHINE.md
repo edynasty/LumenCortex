@@ -1,44 +1,71 @@
-# DT04-CR-19 — Cleanup authority and state machine
+# DT04-CR-19 — Cleanup Authority and State Machine
 
-One path for every owner cleanup: `cleanupOwnedWorktree` (`runtime/worktree_safety.go`).
+Every owner worktree cleanup—`DeleteSession`, `RemoveSessionWorktree`, Host `session.delete`, and `lcx-go worktree remove`—executes through the single authoritative pipeline `cleanupOwnedWorktree` (`runtime/worktree_safety.go`) and the bounded Recoverable Quarantine Vault (`runtime/worktree_quarantine_vault.go`).
 
-```
-Host: decode (unknown fields → INVALID_ARGUMENT) → mutationGuard(CapSessionsDelete, scope)
-Core: run locks (session + temporary descendants)
+```text
+Host: decode (unknown fields → INVALID_ARGUMENT)
+   → version/capability negotiation (1.3 required for Expect / RequiredCapabilities)
+   → mutationGuard(CapSessionsDelete [+ CapSessionDeleteConfirm when Expect/Discard], scope)
+Core: validateCleanupOptions (empty Expect, Discard+Expect, incomplete Discard → ErrInvalidCleanupOptions)
+   → run locks (session + temporary descendants)
    → worktree lease (exclusive)
-   → recoverQuarantine (move back a checkout an interrupted cleanup left as .lc-quarantine-<name>-<16 hex>)
-   → inspect (role, registration, HEAD, listings, tree witness)
-   → planCleanup (matrix + confirmation)          ── refuse: nothing written
-   → [Delete only] job cancel, under the captured grant
-   → stop LSP/MCP for the path
-   → git worktree move path → quarantine          ── fail (locked, submodules): refuse, nothing moved
-   → verifyQuarantine (HEAD, digest, unverifiable) ── mismatch: move back, refuse ErrWorktreeChanged / ErrDiscardStale
-   → git worktree remove quarantine (--force only for Discard) ── fail: move back if the directory is still there
-   → branch: refuse if checked out elsewhere; update-ref -d at the inspected tip
-   → [Delete] BeginPrivacyDeletion fence → purge   ── cleanup_pending from here (unchanged)
+   → recoverQuarantine:
+        1) recoverStagedVaultEntries (.lc-quarantine-vault/.staging-*):
+             - if metadata committed: finalize atomic rename to entry dir
+             - if uncommitted staging: move checkout back to original path if free, else preserve in vault as recovery_pending
+        2) legacy .lc-quarantine-<name>-<16 hex>: move back if original path is free
+   → [Stage: preflight] inspect (role, registration, HEAD, listings, IgnoredTruncated, CheckoutIdentity, TreeWitness)
+   → [Stage: preflight] planCleanup (matrix + unified Expect/Discard)      ── refuse: ProvablyPreEffect=true
+   → [Stage: job_drain] [Delete only] cancel active jobs under captured grant (tracks cancelledJobs)
+   → [Stage: replan] re-inspect + planCleanup + inspectionDrifted check    ── refuse: ProvablyPreEffect=(cancelledJobs==0)
+   → [Stage: execute_cleanup] stop LSP/MCP services for checkout path      ── SideEffectStarted=true from here
+   → [Stage: execute_cleanup] git worktree move path → .lc-quarantine-*    ── fail (locked/submodules): refuse, nothing moved
+   → [Stage: execute_cleanup] verifyQuarantine (HEAD, digest, CheckoutIdentity, !Unverifiable, !IgnoredTruncated)
+        ── mismatch: moveBack → refuse ErrWorktreeChanged / ErrDiscardStale (or QuarantineKept if dest recreated)
+   → [Stage: execute_cleanup] stageAndCommitToVault (under wt_quarantine_vault lock):
+        1) enforce vault quota (MaxEntries=32, MaxBytes=256 MiB); run safe GC ONLY on expired witness-unchanged entries
+           ── full: moveBack → refuse ErrQuarantineVaultFull
+        2) stage under .lc-quarantine-vault/.staging-<id>/payload via atomic same-FS os.Rename
+        3) re-compute ComputeWorktreeTreeWitness post-move:
+           ── mismatch (late open-FD/cwd write before commit): moveBack → refuse ErrWorktreeChanged / ErrDiscardStale
+        4) write metadata.json (fsync) + atomic os.Rename(.staging-<id> → <id>)
+        5) GitPruneWorktreesNow(ctx) (`git worktree prune --expire now`)   ── DirectoryRemoved=true, Quarantined=true
+   → [Stage: execute_cleanup] branch (Default/Discard):
+        refuse if checked out elsewhere (ErrWorktreeBusy); update-ref -d <ref> <inspected-head>
+   → [Stage: privacy_fence] [Delete] BeginPrivacyDeletion fence            ── PrivacyFenced=true from here (cleanup_pending)
+   → [Stage: purge] [Delete] purge session/run/transcript state
    → [Remove] unbind runtime key
-   → journal; release
+   → journal; release locks
 ```
 
-## Matrix change (ADR-0005 §5)
+## Matrix (ADR-0005 §5 — Final Contract Closure)
 
-| Owner's worktree | default | `KeepBranch` | `KeepBranch` + matching `Expect` | `Discard` (matching) |
-|---|---|---|---|---|
-| clean | remove, delete branch at tip | remove, keep branch | same | force remove, delete branch at tip |
-| unapplied commits | `ErrWorktreeUnapplied` | remove, keep branch | same | force remove, delete branch at tip |
-| ignored entries | `ErrWorktreeIgnored` | **`ErrWorktreeIgnored`** (was: delete them) | remove with them, keep branch | force remove, delete branch at tip |
-| dirty | `ErrWorktreeDirty` | `ErrWorktreeDirty` | `ErrWorktreeDirty` | force remove, delete branch at tip |
-| incomplete inspection (truncated ignored listing, witness bound) | as above | as above | `ErrWorktreeUnbindable` | `ErrWorktreeUnbindable` |
-| stale confirmation | — | — | `ErrWorktreeChanged` | `ErrDiscardStale` |
-| borrower / uncertain / no worktree | unbind / `ErrWorktreeOwnership` / none | unbind / retain / none | **`ErrWorktreeChanged`** | `ErrWorktreeBorrowed` / `ErrWorktreeOwnership` / **`ErrWorktreeChanged`** |
+| Owner's worktree | `Default` | `Default` + `Expect` | `KeepBranch` | `KeepBranch` + `Expect` | `Discard` (matching) |
+|---|---|---|---|---|---|
+| clean | vault + prune, delete branch at tip | same (only if `Expect` matches) | vault + prune, keep branch | same (only if `Expect` matches) | vault + prune, delete branch at tip |
+| unapplied commits | `ErrWorktreeUnapplied` | `ErrWorktreeUnapplied` (never widened) | vault + prune, keep branch | same (only if `Expect` matches) | vault + prune, delete branch at tip |
+| ignored entries | `ErrWorktreeIgnored` | `ErrWorktreeIgnored` (never widened) | **`ErrWorktreeIgnored`** | vault + prune (reports `IgnoredFiles`), keep branch | vault + prune (reports `IgnoredFiles`), delete branch at tip |
+| dirty | `ErrWorktreeDirty` | `ErrWorktreeDirty` (never widened) | `ErrWorktreeDirty` | `ErrWorktreeDirty` | vault + prune, delete branch at tip |
+| `IgnoredTruncated` or `Unverifiable` | `ErrWorktreeUnbindable` | `ErrWorktreeUnbindable` | `ErrWorktreeUnbindable` | `ErrWorktreeUnbindable` | `ErrWorktreeUnbindable` |
+| stale confirmation / option mismatch | — | `ErrWorktreeChanged` | — | `ErrWorktreeChanged` | `ErrDiscardStale` |
+| borrower / uncertain / no worktree | unbind / `ErrWorktreeOwnership` / none | **`ErrWorktreeChanged`** (borrower→`ErrWorktreeBorrowed`) | unbind / retain / none | **`ErrWorktreeChanged`** (borrower→`ErrWorktreeBorrowed`) | `ErrWorktreeBorrowed` / `ErrWorktreeOwnership` / **`ErrWorktreeChanged`** |
+| empty `Expect`, `Discard+Expect`, incomplete `Discard` | — | `ErrInvalidCleanupOptions` | — | `ErrInvalidCleanupOptions` | `ErrInvalidCleanupOptions` |
 
-All new refusals are `*WorktreeRefusal` carrying the fresh inspection and map to Host `PRECONDITION_FAILED` (`host/errors.go`).
+## Vault Lifecycle Operations (`runtime/worktree_quarantine_vault.go`, CLI `lcx-go worktree quarantine`)
 
-## Authority sources
+| Operation | Behavior |
+|---|---|
+| `ListQuarantinedWorktrees` | Lists vaulted entries, live-checking each entry's `TreeWitness` (`state="quarantined"` vs `state="drifted"`). |
+| `InspectQuarantinedWorktree(id)` | Returns full metadata, current witness verification result, and drift detection status. |
+| `RestoreQuarantinedWorktree(id, dest)` | Restores vaulted payload to original or target path; refuses if destination already exists (never overwrites). |
+| `PurgeQuarantinedWorktree(id, expectWitness)` | Witness-CAS permanent deletion: stages under `.purging-<id>`, re-verifies `TreeWitness == expectWitness`, aborts & restores to `<id>` if mutated; deletes only when witness matches. |
+| `PruneQuarantinedWorktrees(now)` | Safe GC: removes ONLY expired entries whose live `TreeWitness` matches recorded commit witness. Any drifted entry is marked `state="drifted"` and is **never** auto-deleted. |
+
+## Authority Sources
 
 | Kind | Source | Confirmation |
 |---|---|---|
-| user-confirmed destructive (ignored, dirty, unapplied+discard) | Host grant + user's `Expect`/`Discard` | required, compared under lease and in quarantine |
-| non-interactive safe cleanup (default, bare KeepBranch without ignored) | Host grant or CLI | none; deletes only Git-restorable state |
-| recovery | Core itself under the lease | none; only moves a quarantined checkout back, never deletes |
-| provision compensation | the provision receipt | unchanged (existing receipt check) |
+| User-confirmed destructive (`KeepBranch+Expect`, `Discard`) | Host grant (`CapSessionsDelete` + `CapSessionDeleteConfirm`) + user's `Expect`/`Discard` | Required; compared under lease, after job drain, in quarantine, and post-vault-move |
+| Constrained safe cleanup (`Default`, `Default+Expect`, bare `KeepBranch`) | Host grant (`CapSessionsDelete` [+ `CapSessionDeleteConfirm` if `Expect`]) or CLI | Optional on `Default` (constrains target without widening); deletes only Git-restorable state into quarantine vault |
+| Recovery (`recoverQuarantine`) | Core under exclusive worktree lease + vault lock | None; never deletes user work—only moves uncommitted quarantine back or preserves in vault |
+| Vault manual purge (`PurgeQuarantinedWorktree`) | Operator / CLI with exact `TreeWitness` | Witness-CAS required; refuses if post-detach writes occurred |

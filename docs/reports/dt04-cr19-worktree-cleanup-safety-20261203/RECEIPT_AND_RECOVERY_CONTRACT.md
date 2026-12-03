@@ -1,32 +1,72 @@
-# DT04-CR-19 — Receipt and recovery contract
+# DT04-CR-19 — Receipt, Stage Classification & Recovery Contract
 
-## On this branch (`9ccc2007` successor)
+## Stage & Side-Effect Classification Contract (`runtime/worktree_safety.go`)
 
-`session.delete` has no command ID and no durable Host receipt on this baseline (`hostapi.DeleteSessionRequest` has none). The only durable obligation is the privacy-deletion fence (`BeginPrivacyDeletion`, `cleanup_pending`), which CR-19 does not change: it commits only after the worktree step succeeded.
+Error sentinel inspection (`errors.Is(err, ErrWorktreeDirty|ErrWorktreeBusy|ErrWorktreeOwnership|...)`) is **not safe** for durable receipt settlement because the exact same sentinel can occur before any side effect (e.g., `ErrWorktreeChanged` in `preflight`) or after irreversible/visible side effects (e.g., `ErrWorktreeChanged` after job cancellation in `replan`, `ErrWorktreeOwnership` when move-back fails leaving `QuarantineKept=true`, or `ErrWorktreeBusy` after the checkout has already been quarantined and detached).
 
-| Point of refusal | Effects already done | What the caller gets | Recovery |
-|---|---|---|---|
-| `planCleanup` (matrix, confirmation, role) | none | `*WorktreeRefusal`, `PRECONDITION_FAILED` | none needed |
-| Delete: job cancel failed | jobs of the session may be cancelled | the job error (unchanged) | retry |
-| `git worktree move` refused (locked, submodules, destination exists) | LSP/MCP stopped (Delete: jobs cancelled) | error; checkout untouched | retry after the cause is resolved |
-| `verifyQuarantine` mismatch | LSP/MCP stopped, checkout moved and moved back (Delete: jobs cancelled) | `ErrWorktreeChanged` / `ErrDiscardStale` with the changed inspection | re-inspect, re-confirm |
-| move back refused (bound path recreated) | checkout kept under its quarantine name | `ErrWorktreeOwnership` "kept at <quarantine>" | the next cleanup under the lease moves it back once the path is free; until then the binding inspects uncertain |
-| `git worktree remove` failed, directory still present | as above | error, after moving back | retry |
-| branch checked out elsewhere / tip moved | directory removed | `ErrWorktreeBusy` / ref error; session stays bound | retry converges through the "directory missing" rows |
-| crash after the move | checkout under quarantine name | — | `recoverQuarantine` on the next cleanup, before inspection |
+CR-19 introduces an explicit, exported stage & side-effect classification contract:
 
-Rules kept:
+- `type DeleteStage string`:
+  - `DeleteStagePreflight = "preflight"`
+  - `DeleteStageJobDrain = "job_drain"`
+  - `DeleteStageReplan = "replan"`
+  - `DeleteStageExecuteCleanup = "execute_cleanup"`
+  - `DeleteStagePrivacyFence = "privacy_fence"`
+  - `DeleteStagePurge = "purge"`
+- `type CleanupEffectError struct`:
+  - `Stage DeleteStage`
+  - `SideEffectStarted bool`
+  - `JobsCancelled int`
+  - `QuarantineKept bool`
+  - `DirectoryRemoved bool`
+  - `Quarantined bool`
+  - `PrivacyFenced bool`
+  - `Err error` (`Unwrap()` preserves all underlying `*WorktreeRefusal` and sentinel errors for `errors.Is`/`errors.As`)
+- `func ClassifyCleanupError(err error) CleanupErrorClassification`:
+  - Returns `{Classified, Stage, ProvablyPreEffect, SideEffectStarted, JobsCancelled, QuarantineKept, DirectoryRemoved, Quarantined, PrivacyFenced}`.
+  - **Fail-closed default:** Any non-nil error that does NOT wrap `*CleanupEffectError` returns `Classified=false`, `ProvablyPreEffect=false`, `SideEffectStarted=true` so callers never falsely settle an unknown error as an effect-free `rejected`.
 
-- No confirmation is persisted. A restart or retry inspects again; an old `Expect`/`Discard` applies only if the checkout is still identical (same root inode, entries, ctimes, HEAD).
-- Recovery never deletes. It only moves a quarantined checkout back.
-- `IgnoredFiles` in the result is the list from the quarantined checkout that matched the plan (`removeQuarantined` returns `status.Ignored` of the verified quarantine); a truncated list never reaches removal.
+## Stage-by-Stage Settlement Matrix
 
-## Integration requirement with HP-P2 receipts (hard)
+| Point of Failure | `Stage` | `SideEffectStarted` | `ProvablyPreEffect` | Key Flags | Required Receipt / Recovery Outcome |
+|---|---|---|---|---|---|
+| Pre-admission Host decode / scope / capability / grant check | (before Core delete) | `false` | `true` (Host pre-admission) | — | `rejected` (no Core cleanup started) |
+| Option validation (`ErrInvalidCleanupOptions`) or first `planCleanup` refusal | `preflight` | `false` | `true` | — | `rejected` (zero side effects) |
+| Job cancellation error (`cancelledJobs == 0` vs `> 0`) | `job_drain` | `cancelledJobs > 0` | `cancelledJobs == 0` | `JobsCancelled` | `rejected` only if `JobsCancelled == 0`; else `outcome_unknown` |
+| Post-drain replan refusal (`ErrWorktreeChanged`, `ErrDiscardStale`, `ErrWorktreeIgnored`, etc.) | `replan` | `cancelledJobs > 0` | `cancelledJobs == 0` | `JobsCancelled` | `rejected` only if `JobsCancelled == 0`; **if `JobsCancelled > 0`, `outcome_unknown`** |
+| `stopServices` / `git worktree move` / `verifyQuarantine` mismatch / vault quota refusal (moved back cleanly) | `execute_cleanup` | `true` | `false` | `JobsCancelled` | `outcome_unknown` (never `rejected`: services stopped and/or move attempted) |
+| Move-back refused (original path recreated) | `execute_cleanup` | `true` | `false` | `QuarantineKept=true` | `outcome_unknown`; checkout preserved in quarantine/vault until path is free |
+| Post-vault-commit branch check/CAS failure (`ErrWorktreeBusy` / ref CAS mismatch) | `execute_cleanup` | `true` | `false` | `DirectoryRemoved=true`, `Quarantined=true` | `outcome_unknown`; retry converges through directory-missing rows while checkout stays recoverable in vault |
+| `BeginPrivacyDeletion` failure | `privacy_fence` | `true` | `false` | `DirectoryRemoved`, `Quarantined` | `outcome_unknown`; fence not committed |
+| Post-fence purge failure | `purge` | `true` | `false` | `PrivacyFenced=true`, `DirectoryRemoved`, `Quarantined` | Durable `cleanup_pending` (privacy fence committed; retry finishes purge idempotently) |
+| Unwrapped / unknown sentinel error | `""` | `true` | `false` | `Classified=false` | Fail closed → `outcome_unknown` |
 
-HP-P2 (`fix/core-p2-opus-inc-remediation-20261203` `3f1d3adf`, `runtime/worktree_safety.go` `deleteSession`) reserves a delete receipt before job cancel and classifies a worktree-callback error as pre-effect (`rejected`) when `errors.Is(err, ErrWorktreeBusy|Dirty|Unapplied|Ignored|Borrowed|Ownership)`.
+## Recovery Invariants (Verified in `runtime/dt04_cr19_receipt_stage_test.go` & `runtime/dt04_cr19_residual_window_test.go`)
 
-The worktree callback (`cleanupOwnedWorktree` → `worktree`) has two stages. (1) After the job drain it replans under the same lease (`checkWorkspaceJobs` → `inspect` → `planCleanup`, pre-existing); refusals there (`ErrWorktreeIgnored`, `ErrWorktreeChanged`, `ErrWorktreeUnbindable`, `ErrDiscardStale`, …) come before any disk work, and HP-P2 already accounts for the job cancel through `cancelledCount`. (2) `executeCleanup`: every error from it is **post-effect** (at least LSP/MCP stopped; possibly checkout moved, kept in quarantine, or directory removed). From stage 2, `ErrWorktreeOwnership` ("kept at quarantine") and `ErrWorktreeBusy` (branch checked out elsewhere, after removal) are in HP-P2's `isPreCleanupRefusal` list and would be recorded as effect-free rejections; `ErrWorktreeChanged`/`ErrDiscardStale` from the quarantine check are not in the list and would be recorded `outcome_unknown`, which is accurate. The planning refusals before the callback (first `planCleanup`) never reach the classifier.
+1. No confirmation (`Expect` / `Discard`) is ever persisted across restarts.
+2. Crash recovery (`recoverQuarantine` + `recoverStagedVaultEntries`) never deletes user data and never overwrites a recreated original path.
+3. `DeleteSessionResult.IgnoredFiles` reports the exact non-truncated ignored list verified in quarantine; `Quarantined=true` reports vault commit.
+4. `outcome_unknown` is never rewritten and never triggers automatic replay of a destructive delete.
 
-Required at integration: classify by stage, not by error type: an error returned by `executeCleanup` sets `sideEffectStarted = true`; a stage-1 replan refusal keeps the job-cancel accounting. Tests to add on the integrated branch: a quarantine mismatch and a move-back refusal under `DeleteHostSessionWithReceipt` settle `outcome_unknown`; a first-plan refusal settles `rejected`.
+## Exact Integration Patch for HP-P2 (`fix/core-p2-opus-inc-remediation-20261203` @ `3f1d3adf`)
 
-Not changed by CR-19: `outcome_unknown` is never rewritten; no automatic replay of a delete.
+HP-P2's frozen worktree (`wt/core-p2-opus-inc-remediation-20261203` @ `3f1d3adf`) was **not modified** by this CR-19 task. When integrating CR-19 into HP-P2, apply the following minimal, exact changes on the integration branch:
+
+1. **`host/receipts_durable.go` (`isProvablyPreEffectError` / delete receipt settlement):**
+   - Replace sentinel-based `isProvablyPreEffectError(err)` checks with:
+     ```go
+     cls := runtime.ClassifyCleanupError(err)
+     if cls.PrivacyFenced {
+         // Record/preserve durable cleanup_pending resume state; do NOT mark rejected.
+     }
+     preEffect := cls.ProvablyPreEffect // true ONLY for classified preflight/0-cancel-replan
+     ```
+   - Keep pre-admission Host transport/decode/grant denials (errors occurring before `DeleteHostSessionWithReceipt` enters `deleteSession`) mapped to `rejected` explicitly via the `effectEntered` flag, never by matching Core worktree sentinels.
+2. **`runtime/worktree_safety.go` (`DeleteHostSessionWithReceipt`):**
+   - `DeleteHostSessionWithReceipt` already delegates to `deleteSession`; merging CR-19 automatically wraps all 6 stages in `*CleanupEffectError` while keeping `errors.Is`/`errors.As` intact.
+3. **`host/handlers.go` / `host/worktree_refusal_v13.go`:**
+   - Merge `isV13OnlyAddedCapability` to return `true` for both `hostapi.CapSessionDeleteConfirm` and HP-P2's 1.3 capabilities (`CapDaemonDetach`, `CapReceiptsDurable`, `CapConfiguration`), then regenerate `hostapi/schema/host-api-v1.3.json` once.
+4. **Required HP-P2 integration tests to add on the merged branch:**
+   - Same `ErrWorktreeChanged` / `ErrDiscardStale` settles `rejected` in `preflight` vs `outcome_unknown` when raised in `replan` after `cancelledJobs > 0` or in `execute_cleanup` (`verifyQuarantine` mismatch).
+   - Move-back failure (`QuarantineKept=true`, `ErrWorktreeOwnership`) and post-vault branch CAS failure (`DirectoryRemoved=true`, `Quarantined=true`, `ErrWorktreeBusy`) settle `outcome_unknown`, never `rejected`.
+   - Post-fence purge failure (`PrivacyFenced=true`) enters durable `cleanup_pending` and converges idempotently on retry.

@@ -1,0 +1,45 @@
+m2-no-tree-witness KILLED ['--- FAIL: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (3.05s)', '--- FAIL: TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation (0.83s)']
+m18-vault-safe-gc-deletes-drifted-entry KILLED ['--- FAIL: TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge (1.87s)', 'FAIL']
+m20-receipt-stage-ignores-side-effect-flag KILLED ['--- FAIL: TestCR19CleanupErrorStageAndSideEffectClassification (4.76s)', 'FAIL']
+[
+  {
+    "mutant": "m2-no-tree-witness",
+    "file": "internal/repository/worktree_tree_witness.go",
+    "tests": "TestCR19ConfirmationsGoStale|TestCR19ReplacedCheckout",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (3.05s)",
+      "--- FAIL: TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation (0.83s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t4.836s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m18-vault-safe-gc-deletes-drifted-entry",
+    "file": "runtime/worktree_quarantine_vault.go",
+    "tests": "TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved|TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge (1.87s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t4.736s",
+      "FAIL"
+    ]
+  },
+  {
+    "mutant": "m20-receipt-stage-ignores-side-effect-flag",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19CleanupErrorStageAndSideEffectClassification",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19CleanupErrorStageAndSideEffectClassification (4.76s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t5.300s",
+      "FAIL"
+    ]
+  }
+]

@@ -1,46 +1,55 @@
-# DT04-CR-19 — Acceptance matrix
+# DT04-CR-19 — Acceptance Matrix (Final Contract Closure)
 
-Status: **PASS** = covered by a test run green after the last code edit (`logs/02-green-candidate-final.log`, `logs/gates/`); **PASS (existing)** = pre-existing test, run in the full suite; **PARTIAL** = covered with a stated gap; **N/A** = does not exist on this baseline. Real Git repositories and the real filesystem throughout; no mocks.
+**Candidate:** `4ea710e1f3e3357f9a058ad5b74ffdd02bbd8819` / tree `e54b578d40662bef20dee6157a9737b8c32dcd46`.
+**Status Legend:** **PASS** = verified green on frozen candidate `4ea710e1` in both full normal (`logs/go-test-normal-final.log`) and full `-race` (`logs/go-test-race-final.log`) suites; **PASS (existing)** = pre-existing test green in both full suites; **PARTIAL / N/A** = explicit scope boundary documented truthfully. Real Git repositories, real filesystem, real OS subprocesses, and real `SIGKILL` throughout—zero mocks.
 
 | ID | Scenario | Test(s) | Status |
 |---|---|---|---|
-| AC01 | ignored `.env` added after confirmation | `TestCR19BareKeepBranchNeverDeletesIgnoredEntries`, `TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_ignored_file`, RED probe `TestCR19ProbeBareKeepBranchAfterTheCheck` | PASS (RED on `9ccc2007`) |
-| AC02 | HEAD changes after confirmation | `TestCR19ConfirmationsGoStaleOnEveryProtectedChange/HEAD_moves` | PASS |
-| AC03 | digest / protected content changes | `…/same-size_rewrite_inside_an_ignored_directory_with_the_mtime_restored`, RED probe `TestCR19ProbeDiscardAfterSameSizeRewrite` | PASS (RED on `9ccc2007`) on darwin; linux by build tag, not run natively |
-| AC04 | checkout path moved or replaced | `TestCR19LinkAtTheBoundPathIsNotTheCheckout`, `TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation`, RED probe `TestCR19ProbeDiscardAfterCheckoutReplaced` | PASS (RED on `9ccc2007`) |
-| AC05 | owner → uncertain / borrower / none | `TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges` (real `git switch`), `TestCR19ConfirmationNeedsTheOwnerBinding` (borrower, none: plan level) | PASS; borrower transition at plan level only |
-| AC06 | write after Desktop's last check, before dispatch | Desktop `3170af81` `TestOpusTCResidualWindowAfterRereadIsCoreCR19`, original probe, unmodified, embedded candidate Core (`logs/03-desktop-residual-window-probe-final.log`): refused `PRECONDITION_FAILED`, `.env` kept | PASS |
-| AC07 | change between Core's last check and removal | `TestCR19WriteBeforeRemovalIsCaughtInQuarantine` (4 modes, deterministic hook after the move), `TestCR19RecreatedPathIsNeverOverwritten` | PASS; open-descriptor writer not covered (documented limit) |
-| AC08 | last write during job drain / resource stop | pre-existing replan after `checkWorkspaceJobs`; any later write before the move is caught by the same quarantine check as AC07 | PARTIAL: no dedicated barrier at LSP/MCP stop |
-| AC09 | branch ref moves after confirmation | `TestCR19BranchDeletionIsBoundToTheInspectedTip` | PASS |
-| AC10 | file added/changed inside ignored directory | `…/new_file_inside_an_ignored_directory`, `TestWorktreeDigestSurvivesTheQuarantineAndSeesNestedIgnoredEdits`, RED probe `TestCR19ProbeDiscardAfterNestedIgnoredFile` | PASS (RED on `9ccc2007`) |
-| AC11 | legitimate default | `TestWorktreeCleanupMatrix`, `TestDeleteSessionCleansItsWorktree` | PASS (existing) |
-| AC12 | legitimate KeepBranch | `TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout`, `TestIgnoredFilesStopTheSafeDefault/keep_branch_removes_them_only_as_confirmed` | PASS |
-| AC13 | legitimate Discard | `TestWorktreeCleanupMatrix`, `TestCR19HostKeepBranchCannotDeleteIgnoredEntries` (confirmed discard via Host) | PASS |
-| AC14 | Delete and Remove agree | every CR-19 runtime test runs both entry points (`cleanupEntries`); one `planCleanup`/`executeCleanup` | PASS |
-| AC15 | Host grant revoked | `TestHostDeleteGrantLinearization` | PASS (existing) |
-| AC16 | repeated commandId | `session.delete` has no command ID on `9ccc2007` | N/A; HP-P2 integration (`RECEIPT_AND_RECOVERY_CONTRACT.md`) |
-| AC17 | crash during cleanup | `TestCR19InterruptedQuarantineIsRecovered` (state a dead cleanup leaves, simulated by `git worktree move`); purge crash tests unchanged | PARTIAL: no process kill inside the quarantine step |
-| AC18 | restart recovery | same test: a fresh call recovers before inspecting; no confirmation persisted | PASS |
-| AC19 | result `IgnoredFiles` truthful | `TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout` (list = deleted entries); truncated list cannot bind (`TestCR19IncompleteInspectionRefusesConfirmations`) | PASS in runtime; Host 1.2 result has no field (`HOST_API_COMPATIBILITY.md` P-1) |
-| AC20 | old Host client | `TestCR19HostKeepBranchCannotDeleteIgnoredEntries` (RED on `9ccc2007`) | PASS; KeepBranch-over-ignored narrowed for Host clients until P-1 |
+| AC01 | Ignored `.env` added after confirmation | `TestCR19BareKeepBranchNeverDeletesIgnoredEntries`, `TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_ignored_file`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries`, RED probe `logs/01-red-base-9ccc2007.log` | **PASS** (RED on `9ccc2007`) |
+| AC02 | HEAD changes after confirmation | `TestCR19ConfirmationsGoStaleOnEveryProtectedChange/HEAD_moves`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` | **PASS** |
+| AC03 | Digest / protected content changes (incl. same-size rewrite with restored mtime) | `TestCR19ConfirmationsGoStaleOnEveryProtectedChange/same-size_rewrite_inside_an_ignored_directory_with_the_mtime_restored` | **PASS** on darwin (`darwin \|\| linux` build tag; Linux cross-built/vetted only, not run natively) |
+| AC04 | Checkout path moved, symlinked, or replaced | `TestCR19LinkAtTheBoundPathIsNotTheCheckout`, `TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` (`CheckoutIdentity` mismatch) | **PASS** (RED on `9ccc2007`) |
+| AC05 | Role changes (`owner` → `uncertain` / `borrower` / `none`) | `TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges` (real `git switch`), `TestCR19ConfirmationNeedsTheOwnerBinding`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` | **PASS** |
+| AC06 | Write after Desktop's last reread, before Host dispatch | Unmodified Desktop `5b6d7995` probe `TestOpusTCResidualWindowAfterRereadIsCoreCR19` + full Desktop `internal/backend` `-race` suite (`139.390s`, `logs/desktop-5b6d7995-consumer-verify.log`) + Opus baseline check on Desktop `3170af81` | **PASS** |
+| AC07 | Change between Core's last check and removal (incl. external process open-FD & live `cwd` writes!) | `TestCR19WriteBeforeRemovalIsCaughtInQuarantine`, `TestCR19RecreatedPathIsNeverOverwritten`, `TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved`, `TestCR19RealProcessCWDCreateFileAfterVerifyQuarantineIsCaughtAndPreserved` | **PASS** (before-commit rolled back; post-detach preserved in quarantine vault as `drifted`, immune to safe GC, restorable) |
+| AC08 | Late write during job drain and LSP/MCP service stop | `TestCR19DeterministicDriftAtJobDrainAndServiceStop` (deterministic per-Engine hooks at both `job_drain` and `after_stop_services`) | **PASS** |
+| AC09 | Branch ref moves or checked out elsewhere after inspection | `TestCR19BranchDeletionIsBoundToTheInspectedTip` | **PASS** |
+| AC10 | File added/changed inside ignored directory | `TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_file_inside_an_ignored_directory`, `TestWorktreeDigestSurvivesTheQuarantineAndSeesNestedIgnoredEdits` | **PASS** (RED on `9ccc2007`) |
+| AC11 | Legitimate `Default` (and `Default+Expect` without widening) | `TestWorktreeCleanupMatrix`, `TestDeleteSessionCleansItsWorktree`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` | **PASS** |
+| AC12 | Legitimate `KeepBranch` (bare and `KeepBranch+Expect`) | `TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout`, `TestIgnoredFilesStopTheSafeDefault/keep_branch_removes_them_only_as_confirmed`, `TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants` | **PASS** |
+| AC13 | Legitimate `Discard` (runtime & Host) | `TestWorktreeCleanupMatrix`, `TestCR19HostKeepBranchCannotDeleteIgnoredEntries`, `TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants` | **PASS** |
+| AC14 | `DeleteSession` and `RemoveSessionWorktree` agree | Unified `cleanupOwnedWorktree` exercised across both entry points in all CR-19 runtime suites | **PASS** |
+| AC15 | Host grant enforcement (`CapSessionsDelete` + `CapSessionDeleteConfirm` + revocation) | `TestHostDeleteGrantLinearization`, `TestCR19HostV13VersionAndCapabilityNegotiation`, `TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants` (`PERMISSION_DENIED` vs `NOT_SUPPORTED`, `holdGrantGeneration`) | **PASS** |
+| AC16 | Durable receipt stage/side-effect classification & idempotency contract | `TestCR19CleanupErrorStageAndSideEffectClassification` (all 8 stage/flag cases + fail-closed unwrapped sentinel); HP-P2 `3f1d3adf` integration patch documented in `RECEIPT_AND_RECOVERY_CONTRACT.md` | **PASS** for Core stage contract; HP-P2 integrated receipt test deferred to HP-P2 merge |
+| AC17 | Real process crash (`SIGKILL`) during quarantine move & vault staging | `TestCR19RealProcessSIGKILLDuringQuarantineAndVaultStagingRecoversWithoutReplay` (`before_vault_move` + `after_vault_move`), `TestCR19RecoveryNeverOverwritesRecreatedOriginalPath` | **PASS** |
+| AC18 | Restart recovery & quarantine vault lifecycle | `TestCR19InterruptedQuarantineIsRecovered`, `TestCR19RealProcessSIGKILLDuringQuarantineAndVaultStagingRecoversWithoutReplay`, `TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge` | **PASS** |
+| AC19 | Truthful `IgnoredFiles` & `Quarantined` reporting across runtime + Host API 1.3 | `TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout`, `TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants`, `TestCR19IncompleteInspectionRefusesConfirmations`, isolated Desktop `5b6d7995` `TestCR19DesktopV13ConsumerContractVerification` | **PASS** |
+| AC20 | Pre-1.3 Host client & server compatibility (no silent drop / no leak) | `TestCR19HostKeepBranchCannotDeleteIgnoredEntries`, `TestCR19HostV13VersionAndCapabilityNegotiation`, `TestV12ServerCannotSilentlyDropDeleteExpect`, zero diff on frozen `host-api-v1{,.1,.2}.json` + `testdata/v1{,.1,.2}` | **PASS** |
 
-## Mutation check (final: `logs/06-mutants-final.log`, all 13 killed; history `05`, `05b`, `05c`)
+## Mutation Verification (`probes/mutants_v2.py` — 20/20 KILLED)
 
-13 mutants on the new guards, each run against its targeted tests in an isolated copy; an unmutated control passes. All 13 KILLED by a failing test (not by a build failure). m4 was retargeted after the first run showed a duplicated runtime-level guard; the duplicate was removed (`05b`).
+Run against isolated copies of the frozen candidate (`logs/mutants-v2.log` + `logs/mutants-v2-rerun3.log`); Opus's historical 13-mutant script (`probes/mutants.py`, `logs/06-mutants-final.log`) is preserved untouched. Unmutated control `m0` `SURVIVED`; all 20 mutants `m1`–`m20` `KILLED` by failing behavioral assertions (zero build-failure false kills):
 
-| Mutant | Killed by |
-|---|---|
-| m1 bare KeepBranch deletes ignored | `TestCR19BareKeepBranch…`, `TestIgnoredFilesStopTheSafeDefault` |
-| m2 no tree witness | `TestCR19ConfirmationsGoStale…`, `TestCR19ReplacedCheckout…` |
-| m3 quarantine not verified | `TestCR19WriteBeforeRemoval…` |
-| m4 move over an existing destination | `TestCR19RecreatedPath…` |
-| m5 no quarantine recovery | `TestCR19InterruptedQuarantine…` |
-| m6 branch deleted under another checkout | `TestCR19BranchDeletion…` |
-| m7 branch delete without CAS | `TestCR19BranchDeletion…` |
-| m8 incomplete inspection honoured | `TestCR19IncompleteInspection…` |
-| m9 Expect mismatch ignored | `TestCR19ConfirmationsGoStale…` |
-| m10 witness bound ignored | `TestWorktreeDigestPastTheBound…` |
-| m11 Host error mapping dropped | `TestCR19HostKeepBranch…` |
-| m12 confirmation applied to uncertain binding | `TestCR19OwnerConfirmation…`, `TestCR19ConfirmationNeedsTheOwner…` |
-| m13 confirmation applied without a worktree | `TestCR19ConfirmationNeedsTheOwner…` |
+| Mutant | Guard Under Test | Killing Test(s) |
+|---|---|---|
+| `m0` | Unmutated baseline control | `SURVIVED` (expected) |
+| `m1` | Bare `KeepBranch` deletes ignored | `TestCR19BareKeepBranchNeverDeletesIgnoredEntries`, `TestIgnoredFilesStopTheSafeDefault` |
+| `m2` | Tree witness omitted from digest | `TestCR19ConfirmationsGoStaleOnEveryProtectedChange`, `TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation` |
+| `m3` | Quarantine verification skipped | `TestCR19WriteBeforeRemovalIsCaughtInQuarantine` |
+| `m4` | Move overwrites existing destination | `TestCR19RecreatedPathIsNeverOverwritten` |
+| `m5` | Quarantine recovery disabled | `TestCR19RealProcessSIGKILLDuringQuarantineAndVaultStagingRecoversWithoutReplay`, `TestCR19InterruptedQuarantineIsRecovered` |
+| `m6` | Branch deleted while checked out elsewhere | `TestCR19BranchDeletionIsBoundToTheInspectedTip` |
+| `m7` | Branch deleted without tip CAS | `TestCR19BranchDeletionIsBoundToTheInspectedTip` |
+| `m8` | Unbindable/truncated inspection honoured | `TestCR19IncompleteInspectionRefusesConfirmations` |
+| `m9` | `Expect` mismatch ignored | `TestCR19ConfirmationsGoStaleOnEveryProtectedChange`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` |
+| `m10` | Tree witness entry/depth bound ignored | `TestWorktreeDigestPastTheBoundIsUnverifiable` |
+| `m11` | Host error mapping dropped | `TestCR19HostKeepBranchCannotDeleteIgnoredEntries`, `TestCR19HostV13DeleteConfirmExpectRefusalsAndGrants` |
+| `m12` | Confirmation applied to uncertain binding | `TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges`, `TestCR19ConfirmationNeedsTheOwnerBinding` |
+| `m13` | Confirmation applied without worktree | `TestCR19ConfirmationNeedsTheOwnerBinding` |
+| `m14` | `Default+Expect` widens to delete ignored | `TestCR19IncompleteInspectionRefusesConfirmations`, `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` |
+| `m15` | Host 1.2 session leaks 1.3 `CapSessionDeleteConfirm` | `TestCR19HostV13VersionAndCapabilityNegotiation` |
+| `m16` | `hostclient` drops pre-1.3 `Expect` capability guard | `TestV12ServerCannotSilentlyDropDeleteExpect` |
+| `m17` | Post-move vault tree-witness check disabled | `TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved`, `TestCR19RealProcessCWDCreateFileAfterVerifyQuarantineIsCaughtAndPreserved` |
+| `m18` | Vault safe GC auto-deletes drifted entry | `TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge` |
+| `m19` | Vault quota enforcement disabled | `TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge` |
+| `m20` | `ClassifyCleanupError` ignores `SideEffectStarted` flag | `TestCR19CleanupErrorStageAndSideEffectClassification` |

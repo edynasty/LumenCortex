@@ -1,0 +1,23 @@
+
+== Repository state (mode: local) ==
+commit: 4ea710e1f3e3357f9a058ad5b74ffdd02bbd8819
+branch: fix/core-dt04-cr19-worktree-cleanup-safety-20261203
+runtime version: 0.1.4-preview
+expected tag: v0.1.4
+tag: none (local check)
+
+Uncommitted state:
+untracked files (not ignored):
+?? docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/mutants_v2.py
+Continuing because --allow-dirty was given.
+
+== Toolchain ==
+go: go version go1.26.5 darwin/arm64
+git: git version 2.54.0 (Apple Git-157)
+platform: Darwin (arm64)
+cgo: 1
+
+== Tests skipped (--skip-tests) ==
+
+== Result ==
+OK: release check passed (mode=local, runtime 0.1.4-preview, commit 4ea710e1f3e3357f9a058ad5b74ffdd02bbd8819)

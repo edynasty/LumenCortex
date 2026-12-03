@@ -1,20 +1,29 @@
-# DT04-CR-19 — Filesystem concurrency boundaries
+# DT04-CR-19 — Filesystem Concurrency Boundaries & Residual Write-Window Closure
 
-| Writer / event | Window | Outcome | Evidence |
+Core makes no false claim that userspace code can revoke OS kernel file descriptors or live `cwd` handles held by an uncooperating external process. Instead, CR-19 closes every cooperative and path-resolving race **before** commit and turns the irreducible non-cooperating open-FD/`cwd` residual window into a **non-destructive, witness-verified, recoverable outcome** via the Recoverable Quarantine Vault (`.lc-quarantine-vault`).
+
+| Writer / Event | Window | Outcome | Evidence |
 |---|---|---|---|
-| Desktop or user before Host dispatch | user check → Core lease | caught by Core's inspection under the lease (bare KeepBranch refuses ignored; confirmations compare) | `TestOpusTCResidualWindowAfterRereadIsCoreCR19` on candidate; `TestCR19BareKeepBranchNeverDeletesIgnoredEntries` |
-| LC run, borrower, host worktree op | any | excluded by run lock + worktree lease (unchanged) | existing lease tests |
-| any writer resolving the bound path, after Core's inspection, before the move (job cancel, LSP/MCP stop) | inspection → quarantine | change is in the moved directory; `verifyQuarantine` refuses and moves back | `TestCR19WriteBeforeRemovalIsCaughtInQuarantine` writes after the move, the latest point; earlier writes reach the same check |
-| writer resolving the bound path after the move | quarantine → remove | writes create a new path, not inside the checkout; the new path is never removed and blocks move-back (checkout kept in quarantine, reported) | `TestCR19RecreatedPathIsNeverOverwritten` |
-| process holding an open descriptor or cwd inside the checkout | verify → `git worktree remove` | **not closed.** Core cannot revoke kernel handles; the write may be deleted | documented limit (ADR-0005 Limits) |
-| link or replacement at the bound path | any | link fails path validation; a replacement has a different root inode and entry inodes | `TestCR19LinkAtTheBoundPathIsNotTheCheckout`, `TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation` |
-| crash between move and remove | — | next cleanup (under lease) moves the quarantine back before inspecting; the old confirmation applies only if the checkout is still identical | `TestCR19InterruptedQuarantineIsRecovered` |
-| branch commit after inspection | inspection → delete | `update-ref -d <ref> <inspected>` fails; branch kept | `TestCR19BranchDeletionIsBoundToTheInspectedTip` |
+| Desktop or user before Host dispatch | user check → Core lease | Caught by Core inspection under exclusive lease (bare `KeepBranch` refuses ignored; `Expect`/`Discard` compare `HEAD`, `StatusDigest`, `CheckoutIdentity`, `Role`, `Branch`, `HasIgnored`). | `TestOpusTCResidualWindowAfterRereadIsCoreCR19` on Desktop `5b6d7995` (`logs/desktop-5b6d7995-consumer-verify.log`), `TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries` |
+| LC run, borrower, concurrent host worktree op | any | Excluded by session/descendant run locks + exclusive worktree lease. | Existing lease tests + full `-race` suite |
+| Writer modifying checkout during job drain or LSP/MCP stop | preflight → replan / service stop → quarantine move | Caught by `inspectionDrifted` after job drain and by `verifyQuarantine` after `git worktree move`. | `TestCR19DeterministicDriftAtJobDrainAndServiceStop` |
+| Any writer resolving the bound path before `git worktree move` | inspection → move | Change moves into `.lc-quarantine-*`; `verifyQuarantine` fails and moves checkout back (`ErrWorktreeChanged`/`ErrDiscardStale`). | `TestCR19WriteBeforeRemovalIsCaughtInQuarantine` |
+| Writer resolving the bound path after `git worktree move` | move → vault commit / rollback | Creates a separate directory at the original path; never overwritten on rollback or recovery (original checkout stays preserved in quarantine/vault). | `TestCR19RecreatedPathIsNeverOverwritten`, `TestCR19RecoveryNeverOverwritesRecreatedOriginalPath` |
+| **External OS process holding open FD or live `cwd` inside checkout (before vault commit)** | `verifyQuarantine` → atomic rename into `.lc-quarantine-vault/.staging-<id>` | Post-move `ComputeWorktreeTreeWitness` detects the late write before commit, aborts vault commit, moves checkout back (if original path free) or preserves it, and refuses with `ErrWorktreeChanged` / `ErrDiscardStale`. | `TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved`, `TestCR19RealProcessCWDCreateFileAfterVerifyQuarantineIsCaughtAndPreserved` |
+| **External OS process holding open FD or live `cwd` inside checkout (after vault commit / detach)** | post-detach | Because Core never performs immediate irreversible `rm -rf`, the late write lands inside `.lc-quarantine-vault/<id>/payload`. Live inspection marks the entry `state="drifted"`; `PruneQuarantinedWorktrees` safe GC **never** auto-deletes drifted entries; `PurgeQuarantinedWorktree` refuses stale witness; operator/user recovers bytes intact via `RestoreQuarantinedWorktree`. | `TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved`, `TestCR19RealProcessCWDCreateFileAfterVerifyQuarantineIsCaughtAndPreserved`, `TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge` |
+| Symlink or directory replacement at bound path | any | Symlink fails path validation; replaced directory has a different `CheckoutIdentity` (root `dev:inode`) and per-entry inodes. | `TestCR19LinkAtTheBoundPathIsNotTheCheckout`, `TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation` |
+| **Real `SIGKILL` crash during quarantine move or vault staging** | before/after vault move | Next cleanup acquires lease + `wt_quarantine_vault` lock and calls `recoverQuarantine` + `recoverStagedVaultEntries`: uncommitted staging restores to original path (if free) without replaying deletion; committed staging finalizes idempotently; recreated original path is never overwritten. | `TestCR19RealProcessSIGKILLDuringQuarantineAndVaultStagingRecoversWithoutReplay`, `TestCR19RecoveryNeverOverwritesRecreatedOriginalPath` |
+| Branch ref moved or checked out elsewhere after inspection | inspection → branch delete | Refused (`ErrWorktreeBusy` or `update-ref -d <ref> <inspected-head>` CAS mismatch); branch kept. | `TestCR19BranchDeletionIsBoundToTheInspectedTip` |
 
-## Platform scope
+## Vault Bounds & GC Safety (`runtime/worktree_quarantine_vault.go`)
 
-- Tree witness with inode and ctime: darwin and linux (`inspection_unix.go`, build tag `darwin || linux`). ctime cannot be set back by an unprivileged writer, so an in-place same-size rewrite with a restored mtime changes the digest.
-- Other platforms (`inspection_other.go`): `entryIdentity` and `rootEntryIdentity` return `""`, so the witness covers path, mode, size and mtime only, with no checkout identity: a same-size rewrite with a restored mtime, or an identical replacement checkout, is not detected there. Windows was cross-built and vetted only; no native run.
-- Quarantine is a sibling rename within the worktree root, so it never crosses a filesystem.
-- Bounds: 2^19 entries, depth 256 (`worktree_tree_witness.go`). Past either, the digest is marked unverifiable and binds no confirmation.
-- Content is not hashed: metadata witness only. A writer able to restore inode, size, mtime **and** ctime (root, or direct device access) is out of scope.
+- Hard defaults: `MaxEntries = 32`, `MaxBytes = 256 MiB`, `Retention = 7 days` (configurable via `EngineConfig` / `QuarantineVaultConfig` for tests/deployments).
+- Vault sits under `e.worktreeRoot/.lc-quarantine-vault` on the same filesystem so staging and commit are atomic `os.Rename` operations.
+- When full, Core runs safe GC first (deleting ONLY expired entries whose live `TreeWitness` still equals their commit witness). If still over quota, Core refuses with `ErrQuarantineVaultFull` (`CAPACITY_EXCEEDED`), rolls back quarantine, and never evicts unexpired or drifted entries.
+
+## Platform Scope (Truthful Reporting)
+
+- **macOS (`darwin/arm64`):** Full tree witness (`dev`, `inode`, `ctime`, `mode`, `size`, `mtime`) + real OS subprocesses + real `SIGKILL` + full normal & `-race` suites verified natively.
+- **Linux (`linux/amd64`):** Same `darwin || linux` build-tag witness code (`internal/repository/inspection_unix.go`); cross-built (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`) and CR-19 packages cross-vetted; **no native Linux test execution on this macOS host**.
+- **Windows (`windows/amd64`):** `inspection_other.go` falls back to path/mode/size/mtime (no inode/ctime); cross-built and CR-19 packages cross-vetted; **no native Windows test execution on this macOS host**.
+- **Witness limits:** `2^19` entries, max depth `256` (`worktree_tree_witness.go`); exceeding either sets `Unverifiable=true` and fails closed. Root/direct block-device tampering that forges inode + ctime + size + mtime simultaneously is out of scope.
