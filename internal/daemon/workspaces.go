@@ -27,6 +27,9 @@ type WorkspaceManagerConfig struct {
 	// OpenEngine overrides runtime.Open in tests when needed; nil uses runtime.Open with canonical
 	// workspace path and zero RepoDir override.
 	OpenEngine func(ctx context.Context, canonicalPath string) (*runtime.Engine, error)
+	// OnWorkspaceOpened, when set, runs after a workspace Engine is opened (before clients can
+	// submit commands to it) so the daemon can verify external receipt continuity (P2-FINAL-01).
+	OnWorkspaceOpened func(ctx context.Context, workspaceID string, eng *runtime.Engine) error
 }
 
 type managedAttachment struct {
@@ -206,6 +209,14 @@ func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical s
 		sup.Close()
 		_ = eng.Close()
 		return nil, nil, nil, "", err
+	}
+	if m.cfg.OnWorkspaceOpened != nil {
+		if cerr := m.cfg.OnWorkspaceOpened(ctx, facade.WorkspaceID(), eng); cerr != nil {
+			_ = facade.Close()
+			sup.Close()
+			_ = eng.Close()
+			return nil, nil, nil, "", cerr
+		}
 	}
 	return eng, sup, facade, dbInc, nil
 }

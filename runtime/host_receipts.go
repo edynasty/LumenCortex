@@ -22,12 +22,28 @@ func (e *Engine) SyncHostNamespace(ctx context.Context, namespace, principalID, 
 	return e.store.SyncHostNamespace(ctx, namespace, principalID, workspaceID, status)
 }
 
+func (e *Engine) RetireHostNamespaceIfPresent(ctx context.Context, namespace, principalID, workspaceID string) error {
+	return e.store.RetireHostNamespaceIfPresent(ctx, namespace, principalID, workspaceID)
+}
+
+func (e *Engine) HostReceiptStoreID() string {
+	return e.store.HostReceiptStoreID()
+}
+
+func (e *Engine) HostReceiptContinuitySeq(ctx context.Context, namespace string) (int64, error) {
+	return e.store.HostReceiptContinuitySeq(ctx, namespace)
+}
+
 func (e *Engine) GetHostReceipt(ctx context.Context, namespace, commandID, principalID, workspaceID string) (session.HostCommandReceipt, error) {
 	return e.store.GetHostReceipt(ctx, namespace, commandID, principalID, workspaceID)
 }
 
 func (e *Engine) ReserveHostReceipt(ctx context.Context, rec session.HostCommandReceipt) (*session.HostCommandReceipt, bool, error) {
 	return e.store.ReserveHostReceipt(ctx, rec)
+}
+
+func (e *Engine) ReserveHostReceiptWithContinuity(ctx context.Context, rec session.HostCommandReceipt, minSeq int64) (*session.HostCommandReceipt, bool, int64, error) {
+	return e.store.ReserveHostReceiptWithContinuity(ctx, rec, minSeq)
 }
 
 func (e *Engine) CommitHostReceipt(ctx context.Context, rec session.HostCommandReceipt) error {

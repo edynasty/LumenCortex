@@ -96,6 +96,16 @@ func Start(cfg Config) (*Daemon, error) {
 		ProviderFactory:    cfg.ProviderFactory,
 		CredentialResolver: cfg.CredentialResolver,
 		OpenEngine:         cfg.OpenEngine,
+		OnWorkspaceOpened: func(ctx context.Context, workspaceID string, eng *runtime.Engine) error {
+			return globalReceipts.ReconcileWorkspaceOnOpen(
+				ctx,
+				workspaceID,
+				eng.HostReceiptStoreID(),
+				eng.StateInfo().DBIncarnation,
+				eng.HostReceiptContinuitySeq,
+				eng.RetireHostNamespaceIfPresent,
+			)
+		},
 	})
 
 	d := &Daemon{
@@ -128,6 +138,14 @@ func Start(cfg Config) (*Daemon, error) {
 			}
 			return ns.Namespace
 		},
+		HandshakeNamespaceForClient: func(clientID string) string {
+			ns, err := d.globalReceipts.EnsureActiveNamespaceForHandshake(context.Background(), clientID)
+			if err != nil {
+				return ""
+			}
+			return ns.Namespace
+		},
+		WorkspaceContinuity: d.globalReceipts,
 		ResolveNamespace: func(ctx context.Context, clientID, namespace string) (string, string, error) {
 			return d.globalReceipts.LookupNamespace(ctx, namespace, clientID)
 		},

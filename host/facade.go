@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -27,6 +28,27 @@ type FacadeConfig struct {
 	CursorInstance string
 }
 
+// WorkspaceContinuityInfo identifies one workspace SQLite store and its monotonic receipt
+// reservation sequence for a given principal command namespace (P2-FINAL-01).
+type WorkspaceContinuityInfo struct {
+	Namespace     string
+	PrincipalID   string
+	WorkspaceID   string
+	StoreID       string
+	DBIncarnation string
+	CurrentSeq    int64
+}
+
+// WorkspaceContinuityCoordinator binds workspace receipt namespaces to an external durable
+// continuity authority (Global Control Receipt Domain) that does not roll back when a single
+// workspace SQLite database is restored from backup or rebuilt (P2-FINAL-01).
+type WorkspaceContinuityCoordinator interface {
+	Verify(ctx context.Context, info WorkspaceContinuityInfo) (status string, activeNamespace string, err error)
+	BeginReserve(ctx context.Context, info WorkspaceContinuityInfo) (expectedSeq int64, err error)
+	ConfirmReserve(ctx context.Context, info WorkspaceContinuityInfo, newSeq int64) error
+	AbortReserve(ctx context.Context, info WorkspaceContinuityInfo, expectedSeq int64)
+}
+
 // CallContext binds one authenticated caller's identity, grant gate, transport mode and optional
 // Host API 1.3 IPC command metadata to a single RPC or stream invocation. Zero ambient state.
 type CallContext struct {
@@ -43,6 +65,9 @@ type CallContext struct {
 	// HandshakeNamespace overrides the CommandNamespace reported by host.handshake (used by daemon
 	// durable namespaces bound to the authenticated principal).
 	HandshakeNamespace string
+	// WorkspaceContinuity, when set by the daemon transport, enforces external pre-effect receipt
+	// continuity across workspace DB restores, rebuilds, and crash windows (P2-FINAL-01).
+	WorkspaceContinuity WorkspaceContinuityCoordinator
 	// ResolveDaemonNamespace, when set by the daemon transport, validates a client-supplied
 	// commandNamespace against the daemon's authoritative namespace registry, returning its status
 	// ("active" or "retired") and the client's current active namespace for reconciliation.
@@ -71,6 +96,7 @@ type WorkspaceFacade struct {
 
 	receipts           receiptTable
 	flight             durableFlight
+	continuityMu       sync.Mutex
 	diag               diagRing
 	testEncodeHook     func(method string, resp any) error
 	testPostEffectHook func(method string) error

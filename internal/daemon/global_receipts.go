@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/internal/session"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -38,6 +39,10 @@ type GlobalReceiptStore struct {
 	policyMu sync.RWMutex
 	policy   session.HostReceiptRetentionPolicy
 	commits  atomic.Int64
+
+	// Test-only hooks for deterministic pre-effect crash-window verification (P2-FINAL-01).
+	testBeginReserveHook   func(info host.WorkspaceContinuityInfo) error
+	testConfirmReserveHook func(info host.WorkspaceContinuityInfo, newSeq int64) error
 }
 
 // OpenGlobalReceiptStore opens or creates <stateDir>/global_receipts.db (0600 inside 0700 stateDir)
@@ -164,6 +169,383 @@ func (g *GlobalReceiptStore) EnsureActiveNamespace(ctx context.Context, principa
 		return nil
 	})
 	return out, err
+}
+
+// EnsureActiveNamespaceForHandshake returns principalID's active global namespace, automatically
+// rotating to a fresh active namespace if the current active namespace has any fenced workspace
+// continuity record (so a client performing a fresh handshake after a workspace restore/rebuild
+// receives a clean command namespace for new work, P2-FINAL-01).
+func (g *GlobalReceiptStore) EnsureActiveNamespaceForHandshake(ctx context.Context, principalID string) (session.HostCommandNamespace, error) {
+	policy := g.RetentionPolicy()
+	var out session.HostCommandNamespace
+	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+		row := conn.QueryRowContext(ctx, `SELECT namespace, principal_id, workspace_id, status, created_at, COALESCE(retired_at, '')
+			FROM host_command_namespaces
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
+			ORDER BY created_at DESC LIMIT 1`, principalID, GlobalControlWorkspace)
+		err := row.Scan(&out.Namespace, &out.PrincipalID, &out.WorkspaceID, &out.Status, &out.CreatedAt, &out.RetiredAt)
+		if err == nil {
+			var fencedCount int
+			if ferr := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_receipt_continuity WHERE namespace = ? AND status = 'fenced'`, out.Namespace).Scan(&fencedCount); ferr != nil {
+				return ferr
+			}
+			if fencedCount == 0 {
+				return nil
+			}
+			at := time.Now().UTC().Format(time.RFC3339Nano)
+			if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ? WHERE namespace = ? AND status = 'active'`, at, out.Namespace); err != nil {
+				return err
+			}
+			var b [16]byte
+			if _, err := rand.Read(b[:]); err != nil {
+				return err
+			}
+			fresh := "gns_" + hex.EncodeToString(b[:])
+			if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
+				VALUES(?, ?, ?, 'active', ?)`, fresh, principalID, GlobalControlWorkspace, at); err != nil {
+				return err
+			}
+			if _, _, err := pruneGlobalRetiredIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); err != nil {
+				return err
+			}
+			out = session.HostCommandNamespace{
+				Namespace:   fresh,
+				PrincipalID: principalID,
+				WorkspaceID: GlobalControlWorkspace,
+				Status:      session.HostNamespaceActive,
+				CreatedAt:   at,
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return err
+		}
+		ns := "gns_" + hex.EncodeToString(b[:])
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
+			VALUES(?, ?, ?, 'active', ?)`, ns, principalID, GlobalControlWorkspace, at); err != nil {
+			return err
+		}
+		out = session.HostCommandNamespace{
+			Namespace:   ns,
+			PrincipalID: principalID,
+			WorkspaceID: GlobalControlWorkspace,
+			Status:      session.HostNamespaceActive,
+			CreatedAt:   at,
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Verify implements host.WorkspaceContinuityCoordinator: verifies namespace ownership/status and
+// proves workspace receipt continuity (store identity, db_incarnation, monotonic seq >= pending_seq
+// and committed_seq) against the external Global Control Receipt Domain (P2-FINAL-01).
+func (g *GlobalReceiptStore) Verify(ctx context.Context, info host.WorkspaceContinuityInfo) (status string, activeNS string, err error) {
+	if strings.TrimSpace(info.Namespace) == "" || strings.TrimSpace(info.WorkspaceID) == "" || strings.TrimSpace(info.PrincipalID) == "" {
+		return "", "", session.ErrHostNamespaceUnknown
+	}
+	err = g.writeTx(ctx, func(conn *sql.Conn) error {
+		var owner, nsStatus string
+		qErr := conn.QueryRowContext(ctx, `SELECT principal_id, status FROM host_command_namespaces WHERE namespace = ?`, info.Namespace).Scan(&owner, &nsStatus)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			_ = conn.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
+				WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
+				ORDER BY created_at DESC LIMIT 1`, info.PrincipalID, GlobalControlWorkspace).Scan(&activeNS)
+			return session.ErrHostNamespaceUnknown
+		}
+		if qErr != nil {
+			return qErr
+		}
+		if owner != info.PrincipalID {
+			return session.ErrHostReceiptForbidden
+		}
+		if nsStatus == session.HostNamespaceActive {
+			activeNS = info.Namespace
+		} else {
+			_ = conn.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
+				WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
+				ORDER BY created_at DESC LIMIT 1`, info.PrincipalID, GlobalControlWorkspace).Scan(&activeNS)
+		}
+
+		var (
+			cPrincipal string
+			cStoreID   string
+			cInc       string
+			cCommitted int64
+			cPending   int64
+			cStatus    string
+		)
+		cErr := conn.QueryRowContext(ctx, `SELECT principal_id, store_id, db_incarnation, committed_seq, pending_seq, status
+			FROM workspace_receipt_continuity WHERE namespace = ? AND workspace_id = ?`,
+			info.Namespace, info.WorkspaceID).Scan(&cPrincipal, &cStoreID, &cInc, &cCommitted, &cPending, &cStatus)
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		if errors.Is(cErr, sql.ErrNoRows) {
+			if nsStatus == session.HostNamespaceRetired {
+				// Retired namespace without continuity record (e.g. never touched this workspace):
+				// pass through retired status so lookup fails closed on missing receipts.
+				status = nsStatus
+				return nil
+			}
+			// If the workspace already holds a positive sequence for this namespace without an
+			// external continuity record, fail closed rather than blindly adopting unverified state.
+			if info.CurrentSeq > 0 {
+				if _, ierr := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
+						namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
+					VALUES(?, ?, ?, ?, ?, ?, ?, 'fenced', ?)`,
+					info.Namespace, info.WorkspaceID, info.PrincipalID, info.StoreID, info.DBIncarnation, info.CurrentSeq, info.CurrentSeq, at); ierr != nil {
+					return ierr
+				}
+				activeNS = ""
+				return session.ErrHostNamespaceUnknown
+			}
+			if _, ierr := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
+					namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
+				VALUES(?, ?, ?, ?, ?, 0, 0, 'active', ?)`,
+				info.Namespace, info.WorkspaceID, info.PrincipalID, info.StoreID, info.DBIncarnation, at); ierr != nil {
+				return ierr
+			}
+			status = nsStatus
+			return nil
+		}
+		if cErr != nil {
+			return cErr
+		}
+		if cPrincipal != info.PrincipalID {
+			return session.ErrHostReceiptForbidden
+		}
+		if cStatus == "fenced" {
+			if activeNS == info.Namespace {
+				activeNS = ""
+			}
+			return session.ErrHostNamespaceUnknown
+		}
+		identityChanged := cStoreID != info.StoreID || cInc != info.DBIncarnation
+		seqRegressed := info.CurrentSeq < cCommitted || info.CurrentSeq < cPending
+		if identityChanged || seqRegressed {
+			if _, uerr := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET status = 'fenced', updated_at = ?
+				WHERE namespace = ? AND workspace_id = ?`, at, info.Namespace, info.WorkspaceID); uerr != nil {
+				return uerr
+			}
+			if activeNS == info.Namespace {
+				activeNS = ""
+			}
+			return session.ErrHostNamespaceUnknown
+		}
+		// Normal restart after a crash between workspace Reserve and ConfirmReserve:
+		// workspace committed the expected reservation (CurrentSeq >= pending_seq) under the exact
+		// same store_id and db_incarnation, so heal committed_seq monotonically.
+		if info.CurrentSeq >= cPending && cCommitted < info.CurrentSeq {
+			if _, uerr := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity
+				SET committed_seq = ?, pending_seq = MAX(pending_seq, ?), updated_at = ?
+				WHERE namespace = ? AND workspace_id = ?`, info.CurrentSeq, info.CurrentSeq, at, info.Namespace, info.WorkspaceID); uerr != nil {
+				return uerr
+			}
+		}
+		status = nsStatus
+		return nil
+	})
+	return status, activeNS, err
+}
+
+// BeginReserve implements host.WorkspaceContinuityCoordinator: durably advances external pending_seq
+// in global_receipts.db BEFORE workspace ReserveHostReceipt and BEFORE any side effect (P2-FINAL-01).
+func (g *GlobalReceiptStore) BeginReserve(ctx context.Context, info host.WorkspaceContinuityInfo) (int64, error) {
+	if g.testBeginReserveHook != nil {
+		if err := g.testBeginReserveHook(info); err != nil {
+			return 0, err
+		}
+	}
+	var expectedSeq int64
+	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+		var owner, nsStatus string
+		qErr := conn.QueryRowContext(ctx, `SELECT principal_id, status FROM host_command_namespaces WHERE namespace = ?`, info.Namespace).Scan(&owner, &nsStatus)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return session.ErrHostNamespaceUnknown
+		}
+		if qErr != nil {
+			return qErr
+		}
+		if owner != info.PrincipalID {
+			return session.ErrHostReceiptForbidden
+		}
+		if nsStatus != session.HostNamespaceActive {
+			return session.ErrHostNamespaceUnknown
+		}
+
+		var (
+			cStoreID   string
+			cInc       string
+			cCommitted int64
+			cPending   int64
+			cStatus    string
+		)
+		cErr := conn.QueryRowContext(ctx, `SELECT store_id, db_incarnation, committed_seq, pending_seq, status
+			FROM workspace_receipt_continuity WHERE namespace = ? AND workspace_id = ?`,
+			info.Namespace, info.WorkspaceID).Scan(&cStoreID, &cInc, &cCommitted, &cPending, &cStatus)
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		if errors.Is(cErr, sql.ErrNoRows) {
+			if info.CurrentSeq > 0 {
+				_, _ = conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
+						namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
+					VALUES(?, ?, ?, ?, ?, ?, ?, 'fenced', ?)`,
+					info.Namespace, info.WorkspaceID, info.PrincipalID, info.StoreID, info.DBIncarnation, info.CurrentSeq, info.CurrentSeq, at)
+				return session.ErrHostNamespaceUnknown
+			}
+			expectedSeq = 1
+			_, err := conn.ExecContext(ctx, `INSERT INTO workspace_receipt_continuity(
+					namespace, workspace_id, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status, updated_at)
+				VALUES(?, ?, ?, ?, ?, 0, 1, 'active', ?)`,
+				info.Namespace, info.WorkspaceID, info.PrincipalID, info.StoreID, info.DBIncarnation, at)
+			return err
+		}
+		if cErr != nil {
+			return cErr
+		}
+		if cStatus != "active" || cStoreID != info.StoreID || cInc != info.DBIncarnation || info.CurrentSeq < cCommitted || info.CurrentSeq < cPending {
+			_, _ = conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET status = 'fenced', updated_at = ?
+				WHERE namespace = ? AND workspace_id = ?`, at, info.Namespace, info.WorkspaceID)
+			return session.ErrHostNamespaceUnknown
+		}
+		base := info.CurrentSeq
+		if cPending > base {
+			base = cPending
+		}
+		expectedSeq = base + 1
+		_, err := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET pending_seq = ?, updated_at = ?
+			WHERE namespace = ? AND workspace_id = ? AND status = 'active'`, expectedSeq, at, info.Namespace, info.WorkspaceID)
+		return err
+	})
+	return expectedSeq, err
+}
+
+// ConfirmReserve implements host.WorkspaceContinuityCoordinator: durably advances external
+// committed_seq after workspace ReserveHostReceipt succeeds and BEFORE any side effect (P2-FINAL-01).
+func (g *GlobalReceiptStore) ConfirmReserve(ctx context.Context, info host.WorkspaceContinuityInfo, newSeq int64) error {
+	if g.testConfirmReserveHook != nil {
+		if err := g.testConfirmReserveHook(info, newSeq); err != nil {
+			return err
+		}
+	}
+	return g.writeTx(ctx, func(conn *sql.Conn) error {
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		res, err := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity
+			SET committed_seq = MAX(committed_seq, ?), pending_seq = MAX(pending_seq, ?), updated_at = ?
+			WHERE namespace = ? AND workspace_id = ? AND store_id = ? AND db_incarnation = ? AND status = 'active'`,
+			newSeq, newSeq, at, info.Namespace, info.WorkspaceID, info.StoreID, info.DBIncarnation)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return session.ErrHostNamespaceUnknown
+		}
+		return nil
+	})
+}
+
+// AbortReserve implements host.WorkspaceContinuityCoordinator: rolls back pending_seq ONLY when
+// workspace ReserveHostReceipt provably refused admission without writing a row.
+func (g *GlobalReceiptStore) AbortReserve(ctx context.Context, info host.WorkspaceContinuityInfo, expectedSeq int64) {
+	_ = g.writeTx(ctx, func(conn *sql.Conn) error {
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		_, err := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity
+			SET pending_seq = committed_seq, updated_at = ?
+			WHERE namespace = ? AND workspace_id = ? AND status = 'active' AND pending_seq = ? AND committed_seq < ?`,
+			at, info.Namespace, info.WorkspaceID, expectedSeq, expectedSeq)
+		return err
+	})
+}
+
+// ReconcileWorkspaceOnOpen checks all recorded namespace continuity bindings for workspaceID when
+// the daemon opens or reopens a workspace engine. Any restored/rebuilt workspace database immediately
+// fences all affected namespaces in global_receipts.db AND retires stale local mirrors (P2-FINAL-01).
+func (g *GlobalReceiptStore) ReconcileWorkspaceOnOpen(
+	ctx context.Context,
+	workspaceID, storeID, dbIncarnation string,
+	readSeq func(ctx context.Context, namespace string) (int64, error),
+	retireLocal func(ctx context.Context, namespace, principalID, workspaceID string) error,
+) error {
+	type binding struct {
+		namespace    string
+		principalID  string
+		storeID      string
+		incarnation  string
+		committedSeq int64
+		pendingSeq   int64
+		status       string
+	}
+	var bindings []binding
+	rows, err := g.db.QueryContext(ctx, `SELECT namespace, principal_id, store_id, db_incarnation, committed_seq, pending_seq, status
+		FROM workspace_receipt_continuity WHERE workspace_id = ?`, workspaceID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var b binding
+		if err := rows.Scan(&b.namespace, &b.principalID, &b.storeID, &b.incarnation, &b.committedSeq, &b.pendingSeq, &b.status); err != nil {
+			rows.Close()
+			return err
+		}
+		bindings = append(bindings, b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	var toFence []binding
+	type healItem struct {
+		namespace string
+		seq       int64
+	}
+	var toHeal []healItem
+	for _, b := range bindings {
+		wsSeq, rerr := readSeq(ctx, b.namespace)
+		if rerr != nil {
+			toFence = append(toFence, b)
+			continue
+		}
+		if b.status == "fenced" || b.storeID != storeID || b.incarnation != dbIncarnation || wsSeq < b.committedSeq || wsSeq < b.pendingSeq {
+			toFence = append(toFence, b)
+			continue
+		}
+		if wsSeq >= b.pendingSeq && b.committedSeq < wsSeq {
+			toHeal = append(toHeal, healItem{namespace: b.namespace, seq: wsSeq})
+		}
+	}
+
+	if len(toFence) > 0 || len(toHeal) > 0 {
+		if err := g.writeTx(ctx, func(conn *sql.Conn) error {
+			at := time.Now().UTC().Format(time.RFC3339Nano)
+			for _, b := range toFence {
+				if _, err := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity SET status = 'fenced', updated_at = ?
+					WHERE namespace = ? AND workspace_id = ?`, at, b.namespace, workspaceID); err != nil {
+					return err
+				}
+			}
+			for _, h := range toHeal {
+				if _, err := conn.ExecContext(ctx, `UPDATE workspace_receipt_continuity
+					SET committed_seq = ?, pending_seq = MAX(pending_seq, ?), updated_at = ?
+					WHERE namespace = ? AND workspace_id = ? AND status = 'active'`,
+					h.seq, h.seq, at, h.namespace, workspaceID); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	for _, b := range toFence {
+		if retireLocal != nil {
+			_ = retireLocal(ctx, b.namespace, b.principalID, workspaceID)
+		}
+	}
+	return nil
 }
 
 // SetRetentionPolicy configures the bounded runtime retention policy for global_receipts.db (WP-B1).
@@ -654,6 +1036,19 @@ CREATE TABLE IF NOT EXISTS host_command_receipts (
   updated_at    TEXT NOT NULL,
   PRIMARY KEY (namespace, command_id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS workspace_receipt_continuity (
+  namespace      TEXT NOT NULL REFERENCES host_command_namespaces(namespace) ON DELETE CASCADE,
+  workspace_id   TEXT NOT NULL CHECK(length(workspace_id) BETWEEN 1 AND 128),
+  principal_id   TEXT NOT NULL CHECK(length(principal_id) BETWEEN 1 AND 128),
+  store_id       TEXT NOT NULL CHECK(length(store_id) BETWEEN 1 AND 128),
+  db_incarnation TEXT NOT NULL CHECK(length(db_incarnation) BETWEEN 1 AND 128),
+  committed_seq  INTEGER NOT NULL DEFAULT 0 CHECK(committed_seq >= 0),
+  pending_seq    INTEGER NOT NULL DEFAULT 0 CHECK(pending_seq >= 0),
+  status         TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'fenced')),
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (namespace, workspace_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_global_ws_continuity_ws ON workspace_receipt_continuity(workspace_id, status);
 `
 	_, err := db.ExecContext(ctx, ddl)
 	return err

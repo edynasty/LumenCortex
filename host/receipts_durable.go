@@ -189,15 +189,62 @@ func (f *WorkspaceFacade) activeDurableNamespace(ctx context.Context, cc *CallCo
 	return ns.Namespace
 }
 
+func (f *WorkspaceFacade) continuityInfo(ctx context.Context, namespace, principalID string) (WorkspaceContinuityInfo, error) {
+	seq, err := f.engine.HostReceiptContinuitySeq(ctx, namespace)
+	if err != nil {
+		return WorkspaceContinuityInfo{}, err
+	}
+	return WorkspaceContinuityInfo{
+		Namespace:     namespace,
+		PrincipalID:   principalID,
+		WorkspaceID:   f.workspaceID,
+		StoreID:       f.engine.HostReceiptStoreID(),
+		DBIncarnation: f.engine.StateInfo().DBIncarnation,
+		CurrentSeq:    seq,
+	}, nil
+}
+
 // syncNamespaceFromDaemon ensures that a daemon-issued principal namespace is mirrored into the
-// workspace SQLite host_command_namespaces table with its authoritative active/retired state.
+// workspace SQLite host_command_namespaces table ONLY when external continuity proof confirms the
+// workspace database has not been restored to an older backup or rebuilt (P2-FINAL-01).
 func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallContext, namespace string) error {
-	if cc == nil || cc.ResolveDaemonNamespace == nil {
+	if cc == nil {
+		return nil
+	}
+	if cc.WorkspaceContinuity != nil {
+		info, err := f.continuityInfo(ctx, namespace, cc.ClientID)
+		if err != nil {
+			return f.mapError(err)
+		}
+		status, activeNS, err := cc.WorkspaceContinuity.Verify(ctx, info)
+		if err != nil {
+			if errors.Is(err, session.ErrHostNamespaceUnknown) {
+				// Fail closed locally as well so a stale active mirror can never survive.
+				_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), namespace, cc.ClientID, f.workspaceID)
+				if activeNS == "" {
+					activeNS = f.activeDurableNamespace(ctx, cc)
+				}
+				return reconcile(activeNS)
+			}
+			if errors.Is(err, session.ErrHostReceiptForbidden) {
+				return hostapi.NewError(hostapi.CodePermissionDenied, "command namespace belongs to another client")
+			}
+			return f.mapError(err)
+		}
+		if status == session.HostNamespaceActive || status == session.HostNamespaceRetired {
+			if serr := f.engine.SyncHostNamespace(ctx, namespace, cc.ClientID, f.workspaceID, status); serr != nil {
+				return f.mapDurableReceiptError(ctx, cc, serr)
+			}
+		}
+		return nil
+	}
+	if cc.ResolveDaemonNamespace == nil {
 		return nil
 	}
 	status, activeNS, err := cc.ResolveDaemonNamespace(ctx, namespace)
 	if err != nil {
 		if errors.Is(err, session.ErrHostNamespaceUnknown) {
+			_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), namespace, cc.ClientID, f.workspaceID)
 			if activeNS == "" {
 				activeNS = f.activeDurableNamespace(ctx, cc)
 			}
@@ -214,6 +261,87 @@ func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallC
 		}
 	}
 	return nil
+}
+
+// reserveWithContinuity performs pre-effect durable command reservation coupled to the external
+// Global Control Receipt Domain continuity protocol (P2-FINAL-01):
+//  1. Verify external continuity (fails closed with RECONCILIATION_REQUIRED on restore/rebuild/crash).
+//  2. Check existing workspace receipt first so authorized replays/reconciliations never bump seq.
+//  3. For genuinely new commands:
+//     a) BeginReserve durably bumps pending_seq in global_receipts.db BEFORE workspace reserve.
+//     b) ReserveHostReceiptWithContinuity atomically inserts 'reserved' + bumps workspace seq.
+//     c) ConfirmReserve durably bumps committed_seq in global_receipts.db BEFORE any side effect.
+func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallContext, baseRec session.HostCommandReceipt) (*session.HostCommandReceipt, bool, error) {
+	if cc == nil || cc.WorkspaceContinuity == nil {
+		if err := f.syncNamespaceFromDaemon(ctx, cc, baseRec.Namespace); err != nil {
+			return nil, false, err
+		}
+		existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
+		if err != nil {
+			return nil, false, f.mapDurableReceiptError(ctx, cc, err)
+		}
+		return existing, created, nil
+	}
+
+	f.continuityMu.Lock()
+	defer f.continuityMu.Unlock()
+
+	if err := f.syncNamespaceFromDaemon(ctx, cc, baseRec.Namespace); err != nil {
+		return nil, false, err
+	}
+
+	// Check existing command receipt BEFORE touching external pending_seq so replays on active or
+	// retired namespaces reconcile cleanly without advancing continuity state.
+	cur, gerr := f.engine.GetHostReceipt(ctx, baseRec.Namespace, baseRec.CommandID, baseRec.PrincipalID, baseRec.WorkspaceID)
+	if gerr == nil {
+		if cur.PrincipalID != baseRec.PrincipalID {
+			return nil, false, f.mapDurableReceiptError(ctx, cc, session.ErrHostReceiptForbidden)
+		}
+		if cur.WorkspaceID != baseRec.WorkspaceID || cur.Method != baseRec.Method || cur.IntentDigest != baseRec.IntentDigest {
+			return nil, false, f.mapDurableReceiptError(ctx, cc, session.ErrHostReceiptConflict)
+		}
+		return &cur, false, nil
+	}
+	if !errors.Is(gerr, session.ErrHostReceiptNotFound) {
+		return nil, false, f.mapDurableReceiptError(ctx, cc, gerr)
+	}
+
+	info, err := f.continuityInfo(ctx, baseRec.Namespace, baseRec.PrincipalID)
+	if err != nil {
+		return nil, false, f.mapError(err)
+	}
+	expectedSeq, err := cc.WorkspaceContinuity.BeginReserve(ctx, info)
+	if err != nil {
+		if errors.Is(err, session.ErrHostNamespaceUnknown) {
+			_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), baseRec.Namespace, baseRec.PrincipalID, f.workspaceID)
+			return nil, false, reconcile("")
+		}
+		return nil, false, f.mapDurableReceiptError(ctx, cc, err)
+	}
+
+	existing, created, newSeq, rerr := f.engine.ReserveHostReceiptWithContinuity(ctx, baseRec, expectedSeq)
+	if rerr != nil {
+		// Only roll back external pending_seq when workspace reservation provably refused admission
+		// without writing a row (e.g. capacity limit, conflict, retired/unknown namespace). On any
+		// ambiguous I/O or cancellation error, leave pending_seq advanced so recovery fails closed.
+		if errors.Is(rerr, session.ErrHostReceiptConflict) ||
+			errors.Is(rerr, session.ErrHostNamespaceUnknown) ||
+			errors.Is(rerr, session.ErrHostReceiptForbidden) {
+			cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
+		}
+		return nil, false, f.mapDurableReceiptError(ctx, cc, rerr)
+	}
+	if !created && existing != nil {
+		cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
+		return existing, false, nil
+	}
+	if cerr := cc.WorkspaceContinuity.ConfirmReserve(context.WithoutCancel(ctx), info, newSeq); cerr != nil {
+		// Workspace reservation committed AND external pending_seq is durably recorded, but
+		// ConfirmReserve failed before any business side effect began: fail closed without running
+		// the business effect.
+		return nil, false, hostapi.NewError(hostapi.CodeOutcomeUnknown, "failed to confirm external receipt continuity before execution; reconcile via command.receipt")
+	}
+	return nil, true, nil
 }
 
 func (f *WorkspaceFacade) mapDurableReceiptError(ctx context.Context, cc *CallContext, err error) error {
@@ -383,12 +511,9 @@ func (h *callEnv) durableStartHost(
 		IntentDigest: digest,
 		SessionID:    scope.SessionID,
 	}
-	if err := h.syncNamespaceFromDaemon(ctx, h.cc, namespace); err != nil {
-		return hostapi.CommandReceipt{}, err
-	}
-	existing, created, err := h.engine.ReserveHostReceipt(ctx, baseRec)
+	existing, created, err := h.reserveWithContinuity(ctx, h.cc, baseRec)
 	if err != nil {
-		return hostapi.CommandReceipt{}, h.mapDurableReceiptError(ctx, h.cc, err)
+		return hostapi.CommandReceipt{}, err
 	}
 	if !created && existing != nil {
 		return h.replayDurableStartReceipt(ctx, *existing, capability, required)
@@ -566,12 +691,9 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 		IntentDigest: digest,
 		SessionID:    req.Scope.SessionID,
 	}
-	if err := f.syncNamespaceFromDaemon(ctx, env.cc, ns); err != nil {
-		return err
-	}
-	existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
+	existing, created, err := f.reserveWithContinuity(ctx, env.cc, baseRec)
 	if err != nil {
-		return f.mapDurableReceiptError(ctx, env.cc, err)
+		return err
 	}
 	if !created && existing != nil {
 		return f.deliverReplayedMutation(ctx, env, hostapi.CapSessionsDelete, grant, *existing, write)
@@ -668,12 +790,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		IntentDigest: digest,
 		SessionID:    reqSessionID,
 	}
-	if err := f.syncNamespaceFromDaemon(ctx, env.cc, ns); err != nil {
-		return err
-	}
-	existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
+	existing, created, err := f.reserveWithContinuity(ctx, env.cc, baseRec)
 	if err != nil {
-		return f.mapDurableReceiptError(ctx, env.cc, err)
+		return err
 	}
 	if !created && existing != nil {
 		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, *existing, write)

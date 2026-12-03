@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -34,6 +35,10 @@ const (
 	// DefaultHostMaxRetiredNamespaces bounds empty retired namespace rows retained in
 	// host_command_namespaces before oldest empty retired fences are deleted (WP-B1).
 	DefaultHostMaxRetiredNamespaces = 64
+
+	// hostReceiptNSSeqPrefix prefixes per-namespace monotonic reservation sequence counters stored
+	// in the workspace SQLite metadata table (never decremented by GC/pruning, P2-FINAL-01).
+	hostReceiptNSSeqPrefix = "host_receipt_ns_seq:"
 )
 
 // HostReceiptRetentionPolicy defines hard storage upper bounds for durable host command namespaces
@@ -125,6 +130,11 @@ type HostCommandReceipt struct {
 	Disposition  string
 	CreatedAt    string
 	UpdatedAt    string
+}
+
+func sha256SumHex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 func newHostNamespaceID() (string, error) {
@@ -237,6 +247,91 @@ func (s *Store) RotateHostNamespace(ctx context.Context, principalID, workspaceI
 	return out, err
 }
 
+// HostReceiptStoreID returns a deterministic opaque store identity bound to this workspace
+// database's canonical on-disk path (P2-FINAL-01).
+func (s *Store) HostReceiptStoreID() string {
+	p := strings.TrimSpace(s.Path())
+	if p == "" {
+		return ""
+	}
+	sum := sha256SumHex(p)
+	return "store_" + sum[:32]
+}
+
+// HostReceiptContinuitySeq reads the monotonic reservation counter persisted in metadata for
+// namespace inside this workspace SQLite database. GC and compaction never decrement it (P2-FINAL-01).
+func (s *Store) HostReceiptContinuitySeq(ctx context.Context, namespace string) (int64, error) {
+	if err := checkHostID("namespace", namespace); err != nil {
+		return 0, err
+	}
+	return readHostNamespaceSeqIn(ctx, s.db, namespace)
+}
+
+func readHostNamespaceSeqIn(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, namespace string) (int64, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, hostReceiptNSSeqPrefix+namespace).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	if _, serr := fmt.Sscanf(strings.TrimSpace(raw), "%d", &seq); serr != nil || seq < 0 {
+		return 0, fmt.Errorf("session: invalid continuity seq for %q: %q", namespace, raw)
+	}
+	return seq, nil
+}
+
+func bumpHostNamespaceSeqIn(ctx context.Context, conn *sql.Conn, namespace string, minSeq int64) (int64, error) {
+	cur, err := readHostNamespaceSeqIn(ctx, conn, namespace)
+	if err != nil {
+		return 0, err
+	}
+	next := cur + 1
+	if minSeq > next {
+		next = minSeq
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO metadata(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		hostReceiptNSSeqPrefix+namespace, fmt.Sprintf("%d", next)); err != nil {
+		return 0, err
+	}
+	return next, nil
+}
+
+// RetireHostNamespaceIfPresent retires an existing local mirror of namespace in this workspace DB
+// without creating one if it does not exist. Used when external control continuity fails closed
+// or the global domain has retired/pruned the namespace (P2-FINAL-01).
+func (s *Store) RetireHostNamespaceIfPresent(ctx context.Context, namespace, principalID, workspaceID string) error {
+	if err := checkHostID("namespace", namespace); err != nil {
+		return err
+	}
+	policy := s.HostReceiptRetentionPolicy()
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
+		cur, found, err := getHostNamespace(ctx, conn, namespace)
+		if err != nil || !found {
+			return err
+		}
+		if principalID != "" && cur.PrincipalID != principalID {
+			return ErrHostReceiptForbidden
+		}
+		if workspaceID != "" && cur.WorkspaceID != workspaceID {
+			return ErrHostReceiptConflict
+		}
+		if cur.Status == HostNamespaceActive {
+			if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ? WHERE namespace = ?`, now(), namespace); err != nil {
+				return err
+			}
+			_, _, err = pruneRetiredHostReceiptsIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces)
+			return err
+		}
+		return nil
+	})
+}
+
 // SyncHostNamespace registers or retires a daemon-issued command namespace in this workspace's
 // SQLite database so a single client handshake namespace works across global and workspace domains
 // while keeping workspace receipts durable inside lumencortex.db. It refuses principal hijacking.
@@ -334,13 +429,22 @@ func (s *Store) GetHostReceipt(ctx context.Context, namespace, commandID, princi
 //     intentDigest match (returning ErrHostReceiptConflict on mismatch), and returns (existing, false, nil)
 //     even when namespace is retired (replay fence).
 //   - If (namespace, commandID) does not exist: requires namespace to be 'active' and owned by
-//     (principalID, workspaceID), inserts phase='reserved', and returns (nil, true, nil).
+//     (principalID, workspaceID), inserts phase='reserved', atomically increments the workspace
+//     continuity counter for namespace (P2-FINAL-01), and returns (nil, true, nil).
 func (s *Store) ReserveHostReceipt(ctx context.Context, rec HostCommandReceipt) (*HostCommandReceipt, bool, error) {
+	existing, created, _, err := s.ReserveHostReceiptWithContinuity(ctx, rec, 0)
+	return existing, created, err
+}
+
+// ReserveHostReceiptWithContinuity is ReserveHostReceipt that also returns the updated monotonic
+// workspace continuity sequence when a new reservation is created (P2-FINAL-01).
+func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCommandReceipt, minSeq int64) (*HostCommandReceipt, bool, int64, error) {
 	if err := validateReceiptKey(rec); err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	var existing *HostCommandReceipt
 	var created bool
+	var newSeq int64
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		nsRow, foundNS, err := getHostNamespace(ctx, conn, rec.Namespace)
 		if err != nil {
@@ -382,10 +486,15 @@ func (s *Store) ReserveHostReceipt(ctx context.Context, rec HostCommandReceipt) 
 			nullIfEmpty(rec.SessionID), at, at); err != nil {
 			return err
 		}
+		seq, err := bumpHostNamespaceSeqIn(ctx, conn, rec.Namespace, minSeq)
+		if err != nil {
+			return err
+		}
+		newSeq = seq
 		created = true
 		return nil
 	})
-	return existing, created, err
+	return existing, created, newSeq, err
 }
 
 // RecordHostReceiptIn atomically records or advances a durable command receipt inside an existing

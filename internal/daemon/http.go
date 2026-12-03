@@ -47,8 +47,14 @@ type IPCServerConfig struct {
 	// DaemonHandlers maps daemon-scoped methods (workspace.*, daemon.*, config.*, credentials.*,
 	// mcp.*, plugins.*) to their implementations.
 	DaemonHandlers map[string]DaemonMethodHandler
-	// NamespaceForClient returns the active durable CommandNamespace for (clientID, workspaceID).
+	// NamespaceForClient returns the active durable CommandNamespace for (clientID, workspaceID)
+	// without rotating it on ordinary workspace calls.
 	NamespaceForClient func(clientID, workspaceID string) string
+	// HandshakeNamespaceForClient returns the active durable CommandNamespace for host.handshake,
+	// rotating away from any namespace carrying a fenced workspace continuity record (P2-FINAL-01).
+	HandshakeNamespaceForClient func(clientID string) string
+	// WorkspaceContinuity binds workspace receipt namespaces to external global continuity (P2-FINAL-01).
+	WorkspaceContinuity host.WorkspaceContinuityCoordinator
 	// ResolveNamespace validates a client-supplied commandNamespace against the daemon's
 	// authoritative namespace registry and returns its status ("active"|"retired") and current active namespace.
 	ResolveNamespace func(ctx context.Context, clientID, namespace string) (status string, activeNamespace string, err error)
@@ -340,6 +346,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		StrictGrantErrors:   true,
 		CommandMeta:         envReq.Command,
 		HandshakeNamespace:  ns,
+		WorkspaceContinuity: s.cfg.WorkspaceContinuity,
 		ResolveDaemonNamespace: func(ctx context.Context, namespace string) (string, string, error) {
 			if s.cfg.ResolveNamespace == nil {
 				return "", "", nil
@@ -698,7 +705,11 @@ func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedCli
 			WithDetails(map[string][]string{"capabilities": denied})
 	}
 	ns := "ns_" + s.cfg.ServerInstanceID
-	if s.cfg.NamespaceForClient != nil {
+	if s.cfg.HandshakeNamespaceForClient != nil {
+		if custom := s.cfg.HandshakeNamespaceForClient(client.ClientID); custom != "" {
+			ns = custom
+		}
+	} else if s.cfg.NamespaceForClient != nil {
 		if custom := s.cfg.NamespaceForClient(client.ClientID, ""); custom != "" {
 			ns = custom
 		}
