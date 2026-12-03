@@ -326,9 +326,21 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 | H | `SR-08`（P2，含 `HB-D14` / `HBS08-NEON-R-F01`） | 修正 ZH/EN 文案与 `hub.go` 拒绝文本，诚实说明在对话中以当前设置继续新回合、须用户显式点击确认且不继承原运行 Token 上限或单次工具禁用列表；在 `CORE_REQUIREMENTS_REGISTER.md` 正式登记 `DT04-CR-17`；补齐 `host_allowlist_test.go` 间接接缝清单与本文档 `§4.21` 指向 | `sr08_hub_retry_test.go`、`ThreadOutcome.sr08.test.tsx` |
 | I | `SR-09`（P2，含 `HB-D08`） | 统一子会话直接执行入口拦截：`AgentDetail` 隐藏子会话 Hub Retry；`ThreadComposer` 为子会话呈现只读提示（保留运行中 Stop）；`useAgentActions` 阻断子会话 Start/Continue/Retry/Review；后端 `ControlHub` 前置拒绝子会话 `retry`/`start`（`child_requires_parent`），完整保留父级 `StartProposedTask` 与子会话只读/Stop | `sr09_child_guards_test.go`、`sr09_child_guards.test.tsx`、`AgentDetail.test.tsx` |
 
+### 4.22 HB-S08 第三轮整改（工作包 A–E，候选 `561458e` 之后）
+
+承接 GPT-6.2 Sol Round 2 独立复验 `9d58049`（`HB_S08_SOL_ROUND2_REMEDIATION_REVISE_REQUIRED`，提出 `R2-SOL-01`–`R2-SOL-05` 及若干子审查边界）。本轮由 Gemini Neon XHigh 担任实施者完成工作包 A（Workspace 资源所有权）、B（事件可靠性与有界重连）、C（跨 Workspace 删除与墓碑投影）、D（审批隔离与 Review 草稿保护）、E（Worktree 创建工作区固定），并正式登记 `DT04-CR-18`。**全部为实现者自验，不自签独立 PASS，须交 GPT-6.2 Sol 独立复验**。完整逐项台账、红/绿日志、Sol Round 1 & Round 2 原样探针复跑日志与打包 WKWebView 探针结果位于工作区 `bench/evidence/desktop-hb-s08-remediation-round3-20261203/`。
+
+| 工作包 | 覆盖项 | 关键生产修复 | 对应回归 |
+|---|---|---|---|
+| A | `R2-SOL-01`（P1）、A2–A5（`SR-01` / `HB-D01` / `NEON-F02` / `LIFE-01`） | 为 Hub 事件流、PTY 终端与 runtime 事件转发器引入统一 `WorkspaceOwner` generation 所有权；`App.OpenWorkspace` 收尾仅清理 `< newOwner.Generation` 的旧资源，不破坏新发布的 B 资源；`Runtime` 跟踪 `activeHandoffs` 阻断交接中同目录 Debug 重建（不跨 20s 等待持有读锁）；消除同目录 Debug 推测性候选创建并在 `CORE_REQUIREMENTS_REGISTER.md` 登记 `DT04-CR-18`；`StopHubEvents` 引入 `hubStopEpoch` 拦截晚返回订阅 | `app_r3_ownership_test.go`、`r3_ownership_test.go`（`-race`）、Sol `app-round2.go.txt` |
+| B | `R2-SOL-02`（P1）、`R2-SOL-03`（P2）、B3–B5（`SR-02` / `SR-03` / `HB-D02` / `HB-D03` / `NEON-F06`） | `useHubStream` 改为单所有权直连与有限自动重连预算（`MAX_AUTO_RECONNECT_ATTEMPTS = 5`），耗尽后进入显式降级轮询并提供手动 `reconnectStream`；`useAgentHub` 跨 History/Live/重连/reset 维护有界 durable 事件去重集（4096）防止旧 `agent.steer.applied` 重放污染新 Steer；`EventsHistory` 补齐 `hostclient.Tracker` 同构 fail-closed（`ErrEventTypeUnsupported` / `ErrEventCursorSchemaUnsupported`）且前端拒绝时不推游标；超过 5 页历史保留第 5 页游标并按有界续读定时续跑；`WorkerMessages` 对未 `acked` 消息从 `oldestUnackedSeq - 1` 原地刷新 `delivery` 并在全部 `acked` 后恢复增量轮询 | `r3_events_test.go`（`-race`）、`useAgentHub.r3.test.ts`、Sol `state-round2.review.test.ts` |
+| C | `R2-SOL-04`（P2）、`R2-SOL-05`（P2）、C1–C3（`SR-04` / `SR-07` / `HB-D04` / `HB-D13`） | `WorktreeCleanupDialog` 严格校验 `workspace`、`workspaceGeneration` 与 `inspectedOwner`（含 `checkoutPath`），切出 workspace 立即失效关闭，同项目通过 1-arg `onCompleted`、跨项目通过 `onCrossWorkspaceDeleted` 隔离；`useSessionMaintenanceActions` 增加单调 `workspaceGenRef` 防止 A→B→A 晚到刷新回写并立即从 active `workspaceState` 裁剪已删 ID；`useAllSessions` 对 `fetched` 与 `live` 合并前均过滤每工作区有界 LRU tombstone，仅在更新代次 live 与完整分页均缺失且无旧在途加载时淘汰 | `r3_delete_projection.test.tsx`、Sol `state-round2.review.test.ts` |
+| D | D1–D3（`SR-05` / `SR-09` / `HB-D07` / `HB-D08`） | `useAgentActions` 引入 `(workspace, sessionId, epoch)` 所有权快照隔离跨线程及 A→B→A 审批回调；`reconcileAuthoritative` 与 `useSessionRuntimeState.refreshCurrent` 改为 `Promise.allSettled` 独立回读（`bridge.state()` 失败不再阻断 `workflowSummary` 刷新）；`sendReviewInstruction` 返回显式 `ReviewInstructionOutcome`，`ReviewWorkspace` 仅在 `sent` 时清空草稿，子会话拦截或失败时保留草稿并展示拒绝原因 | `r3_approval_isolation.test.tsx` |
+| E | E1–E3（`SR-06` / `HB-D11`） | `CreateSessionWithRuntime` 固定单一 `workspacePin` 贯穿 preflight → create → attach → row 回读，跨切边界分别返回 `ErrWorkspaceChanged`（create 前零写入、create 后保留 A 真实 ID + `WorktreeError`、attach 中线性化于 A 引擎，对 B 零写入）；`preflightWorktree` 改用 `git rev-parse --git-dir` 支持 bare 仓库并将精确 `"-"` 映射为 `"@{-1}^{commit}"`，同时维持旗标注入零写入拒绝 | `r3_worktree_binding_test.go`（`-race`） |
+
 ### 4.8 尚未完成
 
 - `EMBEDDED_TRANSITION`：生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）；`ResumeRuntimeEvents`（仅时间线搜索，`DT04-CR-13`）；`GetHealth`（`DT04-CR-14`）。
 - 登记的预派发：带 `delegation` 的 `UpdateSessionUI`（Core V12-01 P2）、带 Debug 的 `StartAgent` / `ContinueAgent`（HP-P4 `agent_debug`）。
-- 待 Core 处置：`DT04-CR-03` / `04` / `05` / `07` / `10` / `11`（丰富删除对话框）/ `12` / `13`（搜索）/ `14` / `15`（未发布类型的类别）。
-- 独立审核：§4.12、§4.13 的增量已有独立审核；§4.14–§4.19（`f50e948..` 当前候选）尚无独立审核，本文全部为实现者自验。HB-S08 的接受与 HP-P2 准入由 Owner / 规划者裁定，Desktop 不自签。
+- 待 Core 处置：`DT04-CR-03` / `04` / `05` / `07` / `10` / `11`（丰富删除对话框）/ `12` / `13`（搜索）/ `14` / `15`（未发布类型的类别）/ `16`（steer 精确关联）/ `17`（忠实 Hub Retry）/ `18`（候选 Engine 延迟启动 Scheduler）。
+- 独立审核：§4.12、§4.13、§4.21 已有独立审核记录；§4.22（`561458e..` Round 3 候选）全部为实现者自验，待 GPT-6.2 Sol 独立复验。HB-S08 的接受与 HP-P2 准入由 Owner / 规划者裁定，Desktop 不自签。
