@@ -749,13 +749,22 @@ func (g *GlobalReceiptStore) RetireAndRotateIfActive(ctx context.Context, princi
 }
 
 // RetireActiveForPrincipal retires any active namespace owned strictly by principalID WITHOUT
-// creating a replacement and WITHOUT touching any other principal's namespaces or receipts
-// (used on permanent client revocation, WP-B1 / Opus O05 / SOL-P2-INC-03).
+// creating a replacement and WITHOUT touching any other principal's active namespaces or any
+// receipt row (used on permanent client revocation, WP-B1 / Opus O05 / SOL-P2-INC-03).
+//
+// SOL-P2-INC-04: in the same transaction it enforces the empty-retired-namespace retention bound
+// with pruneGlobalEmptyRetiredNamespacesIn, which deletes namespace metadata only (never a receipt,
+// never an active namespace). The full pruneGlobalRetiredIn (which also deletes other principals'
+// retired receipts) stays off this path.
 func (g *GlobalReceiptStore) RetireActiveForPrincipal(ctx context.Context, principalID string) error {
+	policy := g.RetentionPolicy()
 	return g.writeTx(ctx, func(conn *sql.Conn) error {
 		at := time.Now().UTC().Format(time.RFC3339Nano)
-		_, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
-			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'`, at, principalID, GlobalControlWorkspace)
+		if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'`, at, principalID, GlobalControlWorkspace); err != nil {
+			return err
+		}
+		_, err := pruneGlobalEmptyRetiredNamespacesIn(ctx, conn, policy.MaxRetiredNamespaces)
 		return err
 	})
 }
@@ -1206,7 +1215,22 @@ func pruneGlobalRetiredIn(ctx context.Context, conn *sql.Conn, maxRetiredReceipt
 		deletedReceipts = int(n)
 	}
 
-	resNS, err := conn.ExecContext(ctx, `DELETE FROM host_command_namespaces
+	deletedNamespaces, err = pruneGlobalEmptyRetiredNamespacesIn(ctx, conn, maxRetiredNamespaces)
+	return deletedReceipts, deletedNamespaces, err
+}
+
+// pruneGlobalEmptyRetiredNamespacesIn deletes retired namespace rows that own no receipt row at all
+// and fall outside the newest maxRetiredNamespaces retired namespaces. It never deletes a receipt
+// or an active namespace. A deleted namespace is unknown to every authority check (Verify,
+// LookupNamespace, Reserve, FilterRetiredNamespaces), which all fail closed for unknown names, and
+// namespaces are minted only as fresh random gns_ tokens, so deletion cannot make an old command
+// executable again. Its workspace_receipt_continuity rows cascade with it: they fence only that
+// namespace, which is already unusable once it is unknown.
+func pruneGlobalEmptyRetiredNamespacesIn(ctx context.Context, conn *sql.Conn, maxRetiredNamespaces int) (int, error) {
+	if maxRetiredNamespaces < 0 {
+		maxRetiredNamespaces = 0
+	}
+	res, err := conn.ExecContext(ctx, `DELETE FROM host_command_namespaces
 		WHERE status = 'retired'
 		  AND NOT EXISTS (
 			SELECT 1 FROM host_command_receipts r WHERE r.namespace = host_command_namespaces.namespace
@@ -1218,12 +1242,10 @@ func pruneGlobalRetiredIn(ctx context.Context, conn *sql.Conn, maxRetiredReceipt
 			LIMIT ?
 		  )`, maxRetiredNamespaces)
 	if err != nil {
-		return deletedReceipts, 0, err
+		return 0, err
 	}
-	if n, _ := resNS.RowsAffected(); n > 0 {
-		deletedNamespaces = int(n)
-	}
-	return deletedReceipts, deletedNamespaces, nil
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // ReconcileOrphaned marks any surviving 'reserved' global receipts after a crash as 'settled' with
