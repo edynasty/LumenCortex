@@ -1,0 +1,15 @@
+{
+  "expected": "same process group only",
+  "result": {
+    "duration_ms": 852,
+    "error": "context deadline exceeded",
+    "outcome": "verifier_timeout",
+    "output": "OWNED=72387\nOWNED=72391",
+    "passed": false,
+    "task": "FIXTURE"
+  },
+  "not_alive_150ms_after_return": [
+    true,
+    true
+  ]
+}

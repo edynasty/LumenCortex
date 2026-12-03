@@ -1,0 +1,18 @@
+{
+  "unavailable": {
+    "duration_ms": 0,
+    "error": "OS kernel sandbox (macOS Seatbelt /usr/bin/sandbox-exec) unavailable; refusing unsandboxed execution: stat /nonexistent-exp002r-audit-no-launcher: no such file or directory",
+    "outcome": "verifier_infra_error",
+    "output": "OS kernel sandbox (macOS Seatbelt /usr/bin/sandbox-exec) unavailable; refusing unsandboxed execution: stat /nonexistent-exp002r-audit-no-launcher: no such file or directory",
+    "passed": false,
+    "task": "S1-01"
+  },
+  "profile-load-rejected": {
+    "duration_ms": 15,
+    "error": "",
+    "outcome": "verifier_failed",
+    "output": "sandbox-exec: syntax error: expecting ')'",
+    "passed": false,
+    "task": "S1-01"
+  }
+}

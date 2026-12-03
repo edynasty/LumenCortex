@@ -1,0 +1,42 @@
+{
+  "absent": {
+    "duration_ms": 0,
+    "error": "external verifier missing: stat /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/astra-final-3tnji1r1/tmprhv4xe9y/cor/verifiers/a.py: no such file or directory",
+    "outcome": "verifier_infra_error",
+    "output": "external verifier missing: stat /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/astra-final-3tnji1r1/tmprhv4xe9y/cor/verifiers/a.py: no such file or directory",
+    "passed": false,
+    "task": "AUDIT"
+  },
+  "ordinary_failure": {
+    "duration_ms": 50,
+    "error": "",
+    "outcome": "verifier_failed",
+    "output": "",
+    "passed": false,
+    "task": "AUDIT"
+  },
+  "interpreter_fault": {
+    "duration_ms": 53,
+    "error": "",
+    "outcome": "verifier_failed",
+    "output": "Traceback (most recent call last):\n  File \"/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/astra-final-3tnji1r1/tmpg8spn46u/cor/verifiers/a.py\", line 1, in <module>\n    raise RuntimeError(\"fixture: verifier infrastructure unavailable\")\nRuntimeError: fixture: verifier infrastructure unavailable",
+    "passed": false,
+    "task": "AUDIT"
+  },
+  "abnormal_exit": {
+    "duration_ms": 33,
+    "error": "",
+    "outcome": "verifier_failed",
+    "output": "",
+    "passed": false,
+    "task": "AUDIT"
+  },
+  "cancel": {
+    "duration_ms": 301,
+    "error": "context canceled",
+    "outcome": "experiment_interrupted",
+    "output": "entered",
+    "passed": false,
+    "task": "AUDIT"
+  }
+}

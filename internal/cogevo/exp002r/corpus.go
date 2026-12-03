@@ -352,109 +352,61 @@ type VerifierResult struct {
 	Err        error           `json:"-"`
 }
 
-// RunExternalVerifierDetailed executes the external behavioral verifier strictly OUTSIDE workspaceDir,
-// inside an isolated process group with a private TMPDIR and bounded pipe drain, distinguishing
-// verifier_passed, verifier_failed, verifier_timeout, and verifier_infra_error (Owner §7 / S1-F05).
+// RunExternalVerifierDetailed launches the frozen behavioral oracle in a private sandbox.
+// A missing trustworthy terminal verdict is an infrastructure observation, never a model score.
 func RunExternalVerifierDetailed(ctx context.Context, corpusRoot string, spec Stage1TaskSpec, workspaceDir string, timeout time.Duration) VerifierResult {
-	verifierAbs := filepath.Join(corpusRoot, filepath.FromSlash(spec.VerifierRelPath))
-	if _, statErr := os.Stat(verifierAbs); statErr != nil {
-		return VerifierResult{
-			Outcome: OutcomeVerifierInfraError,
-			Output:  fmt.Sprintf("external verifier missing: %v", statErr),
-			Err:     fmt.Errorf("external verifier missing: %w", statErr),
-		}
+	if !filepath.IsLocal(spec.VerifierRelPath) || spec.TaskID == "" || strings.ContainsAny(spec.TaskID, "\r\n") {
+		return infraVerdict(OutcomeInfrastructureFailure, errors.New("invalid verifier identity"))
 	}
-	// Ensure verifier is strictly OUTSIDE workspaceDir!
-	wsAbs, absErr := filepath.Abs(workspaceDir)
-	if absErr != nil {
-		return VerifierResult{
-			Outcome: OutcomeVerifierInfraError,
-			Output:  fmt.Sprintf("resolve workspaceDir: %v", absErr),
-			Err:     absErr,
-		}
+	root, err := filepath.EvalSymlinks(corpusRoot)
+	if err != nil {
+		return infraVerdict(OutcomeInfrastructureFailure, err)
 	}
-	vAbs, vAbsErr := filepath.Abs(verifierAbs)
-	if vAbsErr != nil {
-		return VerifierResult{
-			Outcome: OutcomeVerifierInfraError,
-			Output:  fmt.Sprintf("resolve verifierAbs: %v", vAbsErr),
-			Err:     vAbsErr,
-		}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return infraVerdict(OutcomeInfrastructureFailure, err)
 	}
-	relCheck, relErr := filepath.Rel(wsAbs, vAbs)
-	if relErr == nil && !strings.HasPrefix(relCheck, "..") {
-		err := fmt.Errorf("security violation: verifier %s is inside agent workspace %s", vAbs, wsAbs)
-		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: err.Error(), Err: err}
+	vAbs, err := filepath.EvalSymlinks(filepath.Join(root, spec.VerifierRelPath))
+	if err != nil {
+		return infraVerdict(OutcomeInfrastructureFailure, err)
+	}
+	rel, err := filepath.Rel(root, vAbs)
+	if err != nil || !filepath.IsLocal(rel) {
+		return infraVerdict(OutcomeInfrastructureFailure, errors.New("verifier outside corpus"))
+	}
+	wsAbs, err := filepath.EvalSymlinks(workspaceDir)
+	if err != nil {
+		return infraVerdict(OutcomeInfrastructureFailure, err)
+	}
+	wsAbs, err = filepath.Abs(wsAbs)
+	if err != nil {
+		return infraVerdict(OutcomeInfrastructureFailure, err)
+	}
+	inside, err := filepath.Rel(wsAbs, vAbs)
+	if err != nil || filepath.IsLocal(inside) {
+		return infraVerdict(OutcomeInfrastructureFailure, errors.New("verifier inside workspace"))
 	}
 
 	vTmp, tmpErr := os.MkdirTemp("", "exp002r-verifier-tmp-*")
 	if tmpErr != nil {
-		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: tmpErr.Error(), Err: tmpErr}
+		return infraVerdict(OutcomeInfrastructureFailure, tmpErr)
 	}
 	defer os.RemoveAll(vTmp)
 
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	profile, profErr := BuildVerifierSeatbeltProfile(wsAbs, vAbs, vTmp)
-	if profErr != nil {
-		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: profErr.Error(), Err: profErr}
+	profile, err := BuildVerifierSeatbeltProfile(wsAbs, vAbs, vTmp)
+	if err != nil {
+		return infraVerdict(OutcomeSandboxProfileFailure, err)
 	}
-	sbBin, sbArgs, sbErr := wrapWithSeatbelt(profile, "python3", "-B", vAbs, wsAbs)
-	if sbErr != nil {
-		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: sbErr.Error(), Err: sbErr}
+	python, err := stagePythonPath()
+	if err != nil {
+		return infraVerdict(OutcomeInfrastructureFailure, err)
 	}
-	env := []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + vTmp,
-		"TMPDIR=" + vTmp,
-		"PYTHONDONTWRITEBYTECODE=1",
-		"LC_ALL=C",
-		"LANG=C",
-		"TZ=UTC",
-	}
-	procRes := runCommandWithProcessGroup(ctx, timeout, vTmp, env, sbBin, sbArgs...)
-	if procRes.LaunchErr != nil {
-		return VerifierResult{
-			Outcome:    OutcomeVerifierInfraError,
-			Output:     procRes.LaunchErr.Error(),
-			DurationMs: procRes.DurationMs,
-			Err:        procRes.LaunchErr,
-		}
-	}
-	if procRes.TimedOut {
-		return VerifierResult{
-			Outcome:    OutcomeVerifierTimeout,
-			Passed:     false,
-			TimedOut:   true,
-			Output:     procRes.Output,
-			DurationMs: procRes.DurationMs,
-			Err:        context.DeadlineExceeded,
-		}
-	}
-	if procRes.Canceled {
-		return VerifierResult{
-			Outcome:    OutcomeExperimentInterrupted,
-			Passed:     false,
-			Output:     procRes.Output,
-			DurationMs: procRes.DurationMs,
-			Err:        context.Canceled,
-		}
-	}
-	if procRes.ExitCode == 0 {
-		return VerifierResult{
-			Outcome:    OutcomeVerifierPassed,
-			Passed:     true,
-			Output:     procRes.Output,
-			DurationMs: procRes.DurationMs,
-		}
-	}
-	return VerifierResult{
-		Outcome:    OutcomeVerifierFailed,
-		Passed:     false,
-		Output:     procRes.Output,
-		DurationMs: procRes.DurationMs,
-	}
+	env := []string{"PATH=" + filepath.Dir(python) + ":/usr/bin:/bin", "HOME=" + vTmp, "TMPDIR=" + vTmp, "LC_ALL=C", "LANG=C", "TZ=UTC"}
+	proc := runSandboxedCommand(ctx, timeout, vTmp, env, profile, python, "-I", "-B", "-S", "-X", "utf8", "-c", verifierEntry, vAbs, wsAbs, spec.TaskID)
+	return classifyVerifier(proc, spec.TaskID)
 }
 
 // RunExternalVerifier runs the external behavioral verifier script stored OUTSIDE the agent workspace.

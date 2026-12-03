@@ -1,0 +1,8 @@
+{
+  "method": "fstat only on a probe-owned synthetic unlinked temp file; no bytes read, no external connection",
+  "fd": 9,
+  "tool_closed": false,
+  "tool_inherited": true,
+  "verifier_closed": false,
+  "verifier_inherited": true
+}

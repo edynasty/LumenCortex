@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 )
 
@@ -25,10 +25,15 @@ type ToolExecutionResult struct {
 	Name             string `json:"name"`
 	OK               bool   `json:"ok"`
 	Output           string `json:"output"`
+	OutputTruncated  bool   `json:"outputTruncated,omitempty"`
 	MutatedFile      string `json:"mutatedFile,omitempty"`
 	ResolvedLocator  string `json:"resolvedLocator,omitempty"`
 	ResolvedSession  string `json:"resolvedSession,omitempty"`
 	BlockedBySandbox bool   `json:"blockedBySandbox,omitempty"`
+	Infrastructure   bool   `json:"infrastructure,omitempty"`
+	TimedOut         bool   `json:"timedOut,omitempty"`
+	Canceled         bool   `json:"canceled,omitempty"`
+	ExitCode         *int   `json:"exitCode,omitempty"`
 }
 
 // ExposureAuditRecord logs every authorized isolated precedent read inside one arm's session.
@@ -54,6 +59,10 @@ type IsolatedToolRuntime struct {
 	LiveFenced   map[string]bool
 	ExposureLog  []ExposureAuditRecord
 	MutatedFiles map[string]bool
+	// A completed shell job cannot leave a second process running. Keep
+	// descriptor-relative file operations exclusive with shell jobs as well.
+	mu         sync.Mutex
+	jobUnknown bool
 }
 
 // NewIsolatedToolRuntime builds an arm-scoped tool runtime strictly confined to workspaceDir.
@@ -70,41 +79,27 @@ func NewIsolatedToolRuntime(arm, workspaceDir, armHomeDir string, forbidden []st
 	}
 }
 
-// normalizeWorkspaceOutput replaces raw host workspace paths (including macOS /private symlinks)
-// with uniform "/workspace" so neither temp directory names nor blind slot names leak to the model
-// (fixes Carbon EXP002R-ADM-04 and Batch F path determinism).
-func (rt *IsolatedToolRuntime) normalizeWorkspaceOutput(s string) string {
-	if s == "" || rt.WorkspaceDir == "" {
-		return s
-	}
-	candidates := []string{rt.WorkspaceDir}
-	if abs, err := filepath.Abs(rt.WorkspaceDir); err == nil && abs != rt.WorkspaceDir {
-		candidates = append(candidates, abs)
-	}
-	if resolved, err := filepath.EvalSymlinks(rt.WorkspaceDir); err == nil {
-		candidates = append(candidates, resolved)
-	}
-	out := s
-	for _, c := range candidates {
-		if c != "" {
-			out = strings.ReplaceAll(out, c, "/workspace")
-		}
-	}
-	return out
-}
-
 // StandardToolNames returns the exact sorted tool set shared identically by every arm (Owner §6).
 func StandardToolNames() []string {
 	return []string{"bash", "edit_file", "read_file", "read_precedent", "recall", "write_file"}
 }
 
-func (rt *IsolatedToolRuntime) resolveSafePath(rel string) (string, error) {
-	if strings.TrimSpace(rel) == "" {
-		return "", errors.New("empty path")
+const maxToolFileBytes = 1 << 20
+
+var errToolFilePolicy = errors.New("sandbox file policy violation")
+
+func (rt *IsolatedToolRuntime) toolRelativePath(rel string) (string, error) {
+	if strings.TrimSpace(rel) == "" || strings.IndexByte(rel, 0) >= 0 || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("%w: expected a relative workspace path", errToolFilePolicy)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == ".." {
+			return "", fmt.Errorf("%w: parent traversal forbidden", errToolFilePolicy)
+		}
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(rel))
-	if strings.HasPrefix(cleaned, "/") || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", fmt.Errorf("sandbox violation: path %q escapes workspace", rel)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("%w: expected a workspace file", errToolFilePolicy)
 	}
 	for _, forb := range rt.ForbiddenPaths {
 		nf := strings.TrimSuffix(filepath.ToSlash(forb), "/")
@@ -112,48 +107,22 @@ func (rt *IsolatedToolRuntime) resolveSafePath(rel string) (string, error) {
 			continue
 		}
 		if strings.Contains(cleaned, nf) {
-			return "", fmt.Errorf("sandbox violation: path %q matches forbidden %q", rel, forb)
+			return "", fmt.Errorf("%w: path %q matches forbidden %q", errToolFilePolicy, rel, forb)
 		}
 	}
-	baseAbs, err := filepath.Abs(rt.WorkspaceDir)
-	if err != nil {
-		return "", err
-	}
-	targetAbs, err := filepath.Abs(filepath.Join(baseAbs, filepath.FromSlash(cleaned)))
-	if err != nil {
-		return "", err
-	}
-	relCheck, err := filepath.Rel(baseAbs, targetAbs)
-	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("sandbox violation: resolved path %q outside workspace", rel)
-	}
-	// Reject symlinks escaping workspace (check both parent dir AND target leaf itself!).
-	baseResolved, baseEvalErr := filepath.EvalSymlinks(baseAbs)
-	if baseEvalErr == nil {
-		if resolvedDir, evalErr := filepath.EvalSymlinks(filepath.Dir(targetAbs)); evalErr == nil {
-			rc, rerr := filepath.Rel(baseResolved, resolvedDir)
-			if rerr != nil || rc == ".." || strings.HasPrefix(rc, ".."+string(os.PathSeparator)) {
-				return "", fmt.Errorf("sandbox violation: symlink escapes workspace for %q", rel)
-			}
-		}
-	}
-	if linfo, lerr := os.Lstat(targetAbs); lerr == nil {
-		if linfo.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("sandbox violation: symlink target %q forbidden", rel)
-		}
-		if !linfo.IsDir() && !linfo.Mode().IsRegular() {
-			return "", fmt.Errorf("sandbox violation: non-regular target %q forbidden", rel)
-		}
-		if st, ok := linfo.Sys().(*syscall.Stat_t); ok && !linfo.IsDir() && st.Nlink > 1 {
-			return "", fmt.Errorf("sandbox violation: hardlink target %q (nlink=%d) forbidden", rel, st.Nlink)
-		}
-	}
-	return targetAbs, nil
+	return cleaned, nil
 }
 
 // Execute runs one tool call inside the arm's isolated sandbox.
 func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolExecutionResult {
 	res := ToolExecutionResult{CallID: call.ID, Name: call.Name}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.jobUnknown {
+		res.Infrastructure = true
+		res.Output = "previous sandbox job could not be established empty"
+		return res
+	}
 	switch call.Name {
 	case "read_file":
 		var args struct {
@@ -163,16 +132,18 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.Output = "invalid read_file args: " + err.Error()
 			return res
 		}
-		p, err := rt.resolveSafePath(args.Path)
+		rel, err := rt.toolRelativePath(args.Path)
 		if err != nil {
-			res.BlockedBySandbox = true
-			res.Output = err.Error()
-			return res
+			return rt.toolFileError(res, err)
 		}
-		b, err := os.ReadFile(p)
+		parent, leaf, err := openToolParent(rt.WorkspaceDir, rel, false)
 		if err != nil {
-			res.Output = "read_file error: " + err.Error()
-			return res
+			return rt.toolFileError(res, err)
+		}
+		defer closeToolParent(parent)
+		b, err := readToolFile(parent, leaf)
+		if err != nil {
+			return rt.toolFileError(res, err)
 		}
 		res.OK = true
 		res.Output = string(b)
@@ -187,21 +158,21 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.Output = "invalid write_file args: " + err.Error()
 			return res
 		}
-		p, err := rt.resolveSafePath(args.Path)
+		rel, err := rt.toolRelativePath(args.Path)
 		if err != nil {
-			res.BlockedBySandbox = true
-			res.Output = err.Error()
-			return res
+			return rt.toolFileError(res, err)
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			res.Output = "mkdir error: " + err.Error()
-			return res
+		if len(args.Content) > maxToolFileBytes {
+			return rt.toolFileError(res, errors.New("content exceeds tool size limit"))
 		}
-		if err := os.WriteFile(p, []byte(args.Content), 0o644); err != nil {
-			res.Output = "write_file error: " + err.Error()
-			return res
+		parent, leaf, err := openToolParent(rt.WorkspaceDir, rel, true)
+		if err != nil {
+			return rt.toolFileError(res, err)
 		}
-		rel := filepath.ToSlash(filepath.Clean(args.Path))
+		defer closeToolParent(parent)
+		if err := writeToolFile(parent, leaf, args.Content); err != nil {
+			return rt.toolFileError(res, err)
+		}
 		rt.MutatedFiles[rel] = true
 		res.OK = true
 		res.MutatedFile = rel
@@ -218,16 +189,18 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.Output = "invalid edit_file args: " + err.Error()
 			return res
 		}
-		p, err := rt.resolveSafePath(args.Path)
+		rel, err := rt.toolRelativePath(args.Path)
 		if err != nil {
-			res.BlockedBySandbox = true
-			res.Output = err.Error()
-			return res
+			return rt.toolFileError(res, err)
 		}
-		b, err := os.ReadFile(p)
+		parent, leaf, err := openToolParent(rt.WorkspaceDir, rel, false)
 		if err != nil {
-			res.Output = "edit_file read error: " + err.Error()
-			return res
+			return rt.toolFileError(res, err)
+		}
+		defer closeToolParent(parent)
+		b, err := readToolFile(parent, leaf)
+		if err != nil {
+			return rt.toolFileError(res, err)
 		}
 		src := string(b)
 		if !strings.Contains(src, args.OldStr) {
@@ -235,11 +208,9 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			return res
 		}
 		updated := strings.Replace(src, args.OldStr, args.NewStr, 1)
-		if err := os.WriteFile(p, []byte(updated), 0o644); err != nil {
-			res.Output = "edit_file write error: " + err.Error()
-			return res
+		if err := writeToolFile(parent, leaf, updated); err != nil {
+			return rt.toolFileError(res, err)
 		}
-		rel := filepath.ToSlash(filepath.Clean(args.Path))
 		rt.MutatedFiles[rel] = true
 		res.OK = true
 		res.MutatedFile = rel
@@ -270,48 +241,71 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		armTmp := filepath.Join(filepath.Dir(rt.ArmHomeDir), "tmp")
 		if err := os.MkdirAll(armTmp, 0o755); err != nil {
+			res.Infrastructure = true
 			res.Output = "sandbox tmp mkdir error: " + err.Error()
 			return res
 		}
 		if err := os.MkdirAll(rt.ArmHomeDir, 0o755); err != nil {
+			res.Infrastructure = true
 			res.Output = "sandbox home mkdir error: " + err.Error()
 			return res
 		}
 		profile, profErr := BuildAgentSeatbeltProfile(rt.WorkspaceDir, rt.ArmHomeDir, armTmp)
 		if profErr != nil {
+			res.Infrastructure = true
 			res.BlockedBySandbox = true
 			res.Output = "sandbox profile error: " + profErr.Error()
 			return res
 		}
-		sbBin, sbArgs, sbErr := wrapWithSeatbelt(profile, "/bin/sh", "-c", cmdStr)
-		if sbErr != nil {
-			res.BlockedBySandbox = true
-			res.Output = sbErr.Error()
+		python, err := stagePythonPath()
+		if err != nil {
+			res.Infrastructure = true
+			res.Output = err.Error()
+			return res
+		}
+		dir, err := filepath.Abs(rt.WorkspaceDir)
+		if err != nil {
+			res.Infrastructure = true
+			res.Output = err.Error()
 			return res
 		}
 		env := []string{
-			"PATH=" + os.Getenv("PATH"),
+			"PATH=" + filepath.Dir(python) + ":/usr/bin:/bin",
 			"HOME=" + rt.ArmHomeDir,
 			"TMPDIR=" + armTmp,
 			"PYTHONDONTWRITEBYTECODE=1",
 		}
-		for k, v := range rt.EnvWhitelist {
-			env = append(env, k+"="+v)
+		for _, k := range []string{"LC_ALL", "LANG", "TZ"} {
+			if v, ok := rt.EnvWhitelist[k]; ok {
+				env = append(env, k+"="+v)
+			}
 		}
-		procRes := runCommandWithProcessGroup(ctx, 15*time.Second, rt.WorkspaceDir, env, sbBin, sbArgs...)
-		res.Output = rt.normalizeWorkspaceOutput(procRes.Output)
-		if strings.Contains(res.Output, "Operation not permitted") {
-			res.BlockedBySandbox = true
+		// Bash may exec a single final command in place. Shell operations
+		// requiring a subprocess (pipes, background jobs, multiple external
+		// commands) are not supported; the kernel enforces that boundary.
+		exe, argv := "/bin/bash", []string{"--noprofile", "--norc", "-c", cmdStr}
+		if cmdStr == stageUnittestCommand {
+			exe, argv = python, stageUnittestArgs()
 		}
-		if procRes.LaunchErr != nil {
-			if res.Output == "" {
-				res.Output = rt.normalizeWorkspaceOutput(procRes.LaunchErr.Error())
+		procRes := runSandboxedCommand(ctx, 15*time.Second, dir, env, profile, exe, argv...)
+		res.TimedOut, res.Canceled = procRes.TimedOut, procRes.Canceled
+		res.OutputTruncated = procRes.OutputTruncated
+		if !procRes.JobEmpty {
+			rt.jobUnknown = true
+		}
+		if err := errors.Join(procRes.LaunchErr, procRes.CleanupErr, procRes.InfraErr); err != nil || !procRes.Started || !procRes.JobEmpty {
+			res.Infrastructure = true
+			res.BlockedBySandbox = errors.Is(err, ErrSandboxProfile) || errors.Is(err, ErrSandboxUnavailable)
+			res.Output = "sandbox job status unconfirmed"
+			if err != nil {
+				res.Output = err.Error()
 			}
 			return res
 		}
+		res.Output = procRes.Output
 		if procRes.TimedOut {
 			if res.Output == "" {
-				res.Output = "command timed out (process group terminated)"
+				res.Output = "command timed out (sandbox job reaped)"
 			}
 			return res
 		}
@@ -321,6 +315,22 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			}
 			return res
 		}
+		if procRes.Signal != 0 {
+			res.Infrastructure = true
+			message := "command terminated by signal " + procRes.Signal.String()
+			if res.Output == "" {
+				res.Output = message
+			} else {
+				res.Output += "\n" + message
+			}
+			return res
+		}
+		if procRes.ExitCode < 0 {
+			res.Infrastructure = true
+			res.Output = "sandbox job did not yield a normal exit status"
+			return res
+		}
+		res.ExitCode = &procRes.ExitCode
 		if procRes.ExitCode == 0 {
 			res.OK = true
 		} else if res.Output == "" {
@@ -412,4 +422,10 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		res.Output = fmt.Sprintf("unknown tool %q", call.Name)
 		return res
 	}
+}
+
+func (rt *IsolatedToolRuntime) toolFileError(res ToolExecutionResult, err error) ToolExecutionResult {
+	res.BlockedBySandbox = errors.Is(err, errToolFilePolicy)
+	res.Output = res.Name + " error: " + err.Error()
+	return res
 }
