@@ -128,7 +128,7 @@ function refusalText(outcome: HubCommandOutcome, labels: AppCopy): string {
  * read at. Core owns the state; the hook keeps only the last projection it read, the events its stream
  * delivered and the steers this window sent. What the person types stays in the components.
  */
-export function useAgentHub(rootSessionId: string, labels: AppCopy) {
+export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = "", workspaceGeneration = 0) {
   const [view, setView] = useState<HubView>();
   const [actionError, setActionError] = useState("");
   const [viewError, setViewError] = useState("");
@@ -249,6 +249,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       onError: cause => setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
     },
     labels.hubStreamDegraded,
+    workspace,
+    workspaceGeneration,
   );
   const { live: streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset } = stream;
 
@@ -277,7 +279,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     setViewError("");
     setMessagesError("");
     setStreamError("");
-  }, [rootSessionId]);
+  }, [rootSessionId, workspace, workspaceGeneration]);
 
   useEffect(() => {
     let disposed = false;
@@ -391,7 +393,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       window.clearInterval(timer);
       if (continueTimer !== undefined) window.clearTimeout(continueTimer);
     };
-  }, [rootSessionId, revision, streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable, labels.hubStreamUnavailable]);
+  }, [rootSessionId, workspace, workspaceGeneration, revision, streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable, labels.hubStreamUnavailable]);
 
   useEffect(() => {
     let disposed = false;
@@ -448,7 +450,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     void read();
     const timer = window.setInterval(() => { void read(); }, 2000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [rootSessionId, revision, labels.runtimeUnavailable]);
+  }, [rootSessionId, workspace, workspaceGeneration, revision, labels.runtimeUnavailable]);
 
   const applyOutcome = useCallback((outcome: HubCommandOutcome) => {
     if (outcome.agent?.sessionId) {

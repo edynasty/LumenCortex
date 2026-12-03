@@ -106,11 +106,13 @@ describe("R3 Workpack B — Bounded Reconnect, Idempotency, Fail-Closed History,
     expect(result.current.streamLive).toBe(true);
     expect(result.current.streamExhausted).toBe(false);
     deliver(1, { opened: true, cursor: "c1" }, 3);
+    // R3-SOL-01: Opened alone does not reset retry budget; proven useful event progress does.
+    deliver(2, { cursor: "c2", events: [{ id: "ev-ok", type: "run.started", sessionId: root, cursor: "c2", reliability: "durable", schemaVersion: 1, at: "2026-12-03T00:00:00Z" }] }, 3);
 
     // Now transport permanently fails; full fresh budget of MAX_AUTO_RECONNECT_ATTEMPTS applies after close.
     mocks.startHubEvents.mockRejectedValue(new Error("permanent"));
     const callsBeforeClose = mocks.startHubEvents.mock.calls.length;
-    deliver(2, { closed: true, end: "failed", error: "dropped" }, 3);
+    deliver(3, { closed: true, end: "failed", error: "dropped" }, 3);
     await tick(600_000);
     expect(mocks.startHubEvents.mock.calls.length - callsBeforeClose).toBe(MAX_AUTO_RECONNECT_ATTEMPTS);
     expect(result.current.streamExhausted).toBe(true);
