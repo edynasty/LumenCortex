@@ -252,6 +252,9 @@ func TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix(t *testing.T)
 			}
 
 			// 4. Timeout injection on EVERY task's target module MUST yield verifier_timeout (NOT verifier_failed!).
+			// Scale timeout from measured rGood.DurationMs (min 600ms, max 2s vs 30s sleep) so Darwin Seatbelt +
+			// Python 3.11.9 cold-start under -race contention finishes exec before the deadline expires,
+			// paired with TestBatchD_S1F05_DeterministicStartupBarrierTimeout below for strict barrier synchronization.
 			for rel := range ref.GoodFiles {
 				if strings.HasSuffix(rel, ".py") {
 					hangCode := "import time\ntime.sleep(30)\n"
@@ -262,9 +265,13 @@ func TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix(t *testing.T)
 					break
 				}
 			}
-			rTO := RunExternalVerifierDetailed(context.Background(), corpusRoot, sp, ws, 250*time.Millisecond)
+			hangTimeout := max(600*time.Millisecond, time.Duration(rGood.DurationMs)*3*time.Millisecond)
+			if hangTimeout > 2*time.Second {
+				hangTimeout = 2 * time.Second
+			}
+			rTO := RunExternalVerifierDetailed(context.Background(), corpusRoot, sp, ws, hangTimeout)
 			if rTO.Outcome != OutcomeVerifierTimeout || rTO.Passed || !rTO.TimedOut {
-				errCh <- fmt.Errorf("%s timeout injection expected verifier_timeout, got %s (passed=%v timedOut=%v out=%s)", sp.TaskID, rTO.Outcome, rTO.Passed, rTO.TimedOut, rTO.Output)
+				errCh <- fmt.Errorf("%s timeout injection expected verifier_timeout, got %s (passed=%v timedOut=%v dur=%dms out=%s)", sp.TaskID, rTO.Outcome, rTO.Passed, rTO.TimedOut, rTO.DurationMs, rTO.Output)
 				return
 			}
 		}()
@@ -274,5 +281,59 @@ func TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix(t *testing.T)
 	close(errCh)
 	for e := range errCh {
 		t.Error(e)
+	}
+}
+
+// TestBatchD_S1F05_DeterministicStartupBarrierTimeout eliminates startup timing races completely by
+// synchronizing on an explicit payload readiness file BEFORE triggering deadline/cancellation, proving
+// timeout/cancel classification and empty-job cleanup deterministically under arbitrary CPU load.
+func TestBatchD_S1F05_DeterministicStartupBarrierTimeout(t *testing.T) {
+	dir := t.TempDir()
+	readyFile := filepath.Join(dir, "payload_started.ready")
+	lateFile := filepath.Join(dir, "post_timeout_write.leak")
+	profile, err := BuildAgentSeatbeltProfile(dir, dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	py, err := stagePythonPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf(`import pathlib, time
+pathlib.Path(%q).write_text("READY")
+time.sleep(30)
+pathlib.Path(%q).write_text("LEAK")
+`, readyFile, lateFile)
+
+	// Start payload with generous outer deadline; once readiness barrier fires, verify started state
+	// and trigger timeout/cancel deterministically (never races with Seatbelt/Python bootstrap!).
+	jobCtx, cancelJob := context.WithCancel(context.Background())
+	defer cancelJob()
+	resCh := make(chan ProcessRunResult, 1)
+	go func() {
+		resCh <- runSandboxedCommand(jobCtx, 10*time.Second, dir, []string{"LC_ALL=C", "TZ=UTC"}, profile, py, "-I", "-B", "-S", "-c", script)
+	}()
+
+	// Explicit state barrier: wait until payload itself proves execution began inside Seatbelt!
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, statErr := os.Stat(readyFile); statErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancelJob()
+			t.Fatalf("payload failed to reach startup readiness barrier within 5s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Now cancel deterministically AFTER payload is proven running!
+	cancelJob()
+	res := <-resCh
+	if !res.Started || !res.JobEmpty || !res.Canceled || res.CleanupErr != nil {
+		t.Fatalf("post-barrier cancel expected Started=true JobEmpty=true Canceled=true, got %+v", res)
+	}
+	if _, statErr := os.Lstat(lateFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("payload wrote late file after barrier-synchronized teardown: %v", statErr)
 	}
 }

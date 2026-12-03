@@ -559,8 +559,9 @@ func executeOnePairedTask(
 		preforkReqs++
 		preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 
-		// t* is a boundary between public turns, not between calls. Record the
-		// first qualifying failure but let every remaining call run in order.
+		// EXP002R-REG-DOC-01: Formal fork moment t* is the end of the complete public tool-call turn
+		// containing the first qualifying domain execution failure. Record the first qualifying failure
+		// and complete all remaining declared calls in order before snapshotting.
 		toolInfraFailure := false
 		complete := executeObservableTurn(ctx, rt, &messages, resp, func(tc ToolCall, result ToolExecutionResult) {
 			toolInfraFailure = toolInfraFailure || result.Infrastructure || result.Canceled

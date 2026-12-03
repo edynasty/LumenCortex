@@ -148,16 +148,24 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	}
 	failFsync.Store(false)
 	resp, _ = doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", validBody)
-	if resp.StatusCode != http.StatusServiceUnavailable || upHits.Load() != 0 { t.Fatal("failed persistence was not fail-closed") }
-	if reopened, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg); err == nil && !reopened.IsStopped() { t.Fatal("failed persistence resumed") }
+	if resp.StatusCode != http.StatusServiceUnavailable || upHits.Load() != 0 {
+		t.Fatal("failed persistence was not fail-closed")
+	}
+	if reopened, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg); err == nil && !reopened.IsStopped() {
+		t.Fatal("failed persistence resumed")
+	}
 	srv.Close()
 	statePath = filepath.Join(t.TempDir(), "clean.json")
 	proxy, err = NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv = httptest.NewServer(proxy)
 	defer srv.Close()
 	resp, _ = doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", validBody)
-	if resp.StatusCode != http.StatusOK { t.Fatalf("clean admission returned %d", resp.StatusCode) }
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("clean admission returned %d", resp.StatusCode)
+	}
 
 	// Gate 6: Duplicate Request ID -> 409, 0 extra upstream hits.
 	resp, _ = doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s2", "", validBody)
@@ -182,7 +190,9 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 
 	// Stage 1 recovery has no admissible identity; it is disabled on both sides of restart.
 	resp, _ = doProxyReq(t, srv.URL, "rec-1", "exp002r/paired_fork_pilot/recovery/S1-01/s1", "1", validBody)
-	if resp.StatusCode != http.StatusForbidden { t.Fatalf("unbound recovery: got %d", resp.StatusCode) }
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unbound recovery: got %d", resp.StatusCode)
+	}
 	// Gate 5: Restart proxy from persisted state; verify cap raise is rejected!
 	raisedCfg := cfg
 	raisedCfg.MaxRequests = 99
@@ -203,13 +213,19 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	defer srv2.Close()
 
 	resp, _ = doProxyReq(t, srv2.URL, "rec-2", "exp002r/paired_fork_pilot/recovery/S1-01/s2", "1", validBody)
-	if resp.StatusCode != http.StatusForbidden { t.Fatalf("recovery enabled by restart: %d", resp.StatusCode) }
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("recovery enabled by restart: %d", resp.StatusCode)
+	}
 	for _, arm := range []string{ArmSilentControl, ArmInjectHint} {
 		resp, _ = doProxyReq(t, srv2.URL, "normal-"+arm, "exp002r/paired_fork_pilot/"+arm+"/S1-01/s1", "", validBody)
-		if resp.StatusCode != http.StatusOK { t.Fatalf("ordinary %s: %d", arm, resp.StatusCode) }
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("ordinary %s: %d", arm, resp.StatusCode)
+		}
 	}
 	resp, _ = doProxyReq(t, srv2.URL, "task-over", "exp002r/paired_fork_pilot/placebo_hint/S1-01/s1", "", validBody)
-	if resp.StatusCode != http.StatusTooManyRequests { t.Fatalf("task request cap: %d", resp.StatusCode) }
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("task request cap: %d", resp.StatusCode)
+	}
 
 	// Gate 7: Verify durable metering separates Tokens from Requests and does NOT double-count cached tokens!
 	snap := proxy2.StateSnapshot()

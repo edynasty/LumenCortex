@@ -121,12 +121,18 @@ func StandardOpenAITools(enabled []string) []OpenAIToolDefinition {
 		"bash": {
 			Type: "function",
 			Function: OpenAIFunctionDef{
-				Name:        "bash",
-				Description: "Execute a bounded shell command inside the isolated /workspace directory.",
+				Name: "bash",
+				Description: "Execute a single-process shell command inside the isolated /workspace directory " +
+					"(Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: threads are allowed, " +
+					"but pipes '|', background jobs '&', child subprocesses, and compound chains '&&'/';' are NOT supported; " +
+					"working directory is already set to /workspace, so do NOT use 'cd /workspace && ...').",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"command": map[string]any{"type": "string", "description": "Shell command to run in /workspace"},
+						"command": map[string]any{
+							"type":        "string",
+							"description": "Single-process command to run directly in /workspace (no pipes, background jobs, subprocesses, or 'cd /workspace && ...')",
+						},
 					},
 					"required":             []string{"command"},
 					"additionalProperties": false,
