@@ -322,6 +322,14 @@ func TestHubStreamStopsAtARequiredUnknownEvent(t *testing.T) {
 	if end.Cursor != open.Cursor {
 		t.Fatalf("the applied cursor moved past the unknown event: %q, opened at %q", end.Cursor, open.Cursor)
 	}
+	// R3-B3: EventsHistory must enforce the same fail-closed rule as the Hub stream while the event
+	// type is unknown; restoring desktopKnowsEvent lets the test confirm the event sits after end.Cursor.
+	if _, err := r.EventsHistory(context.Background(), session.ID, end.Cursor, 100); !errors.Is(err, ErrEventTypeUnsupported) {
+		t.Fatalf("EventsHistory with unknown required event err=%v, want ErrEventTypeUnsupported", err)
+	}
+	r.mu.Lock()
+	r.eventKnown = nil
+	r.mu.Unlock()
 	if after := historyAfter(t, r, session.ID, end.Cursor); len(after) == 0 {
 		t.Fatal("history after the applied cursor does not hold the unknown event")
 	}
