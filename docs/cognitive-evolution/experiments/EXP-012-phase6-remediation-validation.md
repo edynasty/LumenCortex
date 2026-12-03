@@ -73,3 +73,26 @@ go run ./internal/cogevo/cmd/eca-exp12 \
 | DF-3 结果→未来决策真实闭环 & 时间因果守卫 | **全部 `true`** | 闭合 `P5-LOOP-01` 与 `P5-LOOP-06` |
 | 14 类破坏性命令高危门控（12 Opus + 2 Astra） | **`true`** | 闭合 `P5-L4-08` 与 `F4-3` |
 | 配对 `Beta-UCB` 50 种子合成反例（**`NOT_FROZEN`**） | 固定 $z$ 错选 `5/50` vs anytime `50/50`；自适应提升均值 **`+0.2138`**（真值 `+0.15`）；非平稳滞后均值 **`41.07%`** [`p5=20.5%`, `p95=68.0%`]；按方案安慰剂后验 **`0.8151`** vs 随机化 ITT **`-0.0007`** | 闭合 `F4-4`、`P5-L4-11`、`P5-L4-13`，维持 **`NOT_FROZEN`** |
+
+---
+
+## 6. Phase 7 独立审计修订补遗（响应 `EXP12-AUD-01..05`、`L2-P6-03`、`L1-AUD-07/08`、`P6-AUD-L4-01`）
+
+- **不可变快照声明**：Phase 6 原始冻结快照 [`EXP-012/results/exp012-results.json`](EXP-012/results/exp012-results.json)（SHA-256 `3495bc72e19052ec7d294819cf0dd8da682d3b6f5d1559305ccb19c1de2ecd1f`）**100% 保持只读未改**（`eca-exp12` 已硬拒绝覆盖 `exp010/011/012-results.json`）。
+- **Phase 7 修订产物**：[`EXP-012/results/exp012-revised-phase7.json`](EXP-012/results/exp012-revised-phase7.json)（`-fixed-timestamp=2026-12-03T00:00:00Z`，SHA-256 **`c7dacde0552a42b72b0878e64c55b0389b84459d828eb7cb4624014bbc22512a`**，零付费调用），并附独立单元测试 [`exp12_phase7_test.go`](../../../internal/cogevo/cmd/eca-exp12/exp12_phase7_test.go) 与洁净室暴力 $2^{|U_1|}$ 稳定击败集 Oracle [`oracle.go`](../../../internal/cogevo/cmd/eca-exp12/oracle.go)。
+
+```bash
+go test -race -count=1 -v ./internal/cogevo/cmd/eca-exp12/...
+go run ./internal/cogevo/cmd/eca-exp12 -fixed-timestamp=2026-12-03T00:00:00Z \
+  -out docs/cognitive-evolution/experiments/EXP-012/results/exp012-revised-phase7.json
+```
+
+| 审计编号 | Phase 6 脚本/口径缺陷 | Phase 7 修订实测值（`exp012-revised-phase7.json`） |
+|---|---|---|
+| **`EXP12-AUD-01` / `L2-P6-03..06`** | Part 2 漏设 `Pin:"v1"` + `snap.Versions` 致 `Item` 边全退化为 `Stale`；脚本无暴力 Oracle；缺 `E-4096`；`AsymFenced1500` 用永假 `<0` 检查；`OverBound1000` 重复算同一图；`OX38` 未测 4,000 节点 2,000 键；未披露 `\|S\|=N` 标度 | 全部补齐 `Pin:"v1"` + `snap.Versions` 并经独立 [`oracle.go`](../../../internal/cogevo/cmd/eca-exp12/oracle.go) 核验：<br>- **`T-4096`**：`0` 不安全、`0` 证书违背、`448` 零模型、`4` 多模型、标准 WFS $\Phi_{\text{std}}$ 保守漏判 **`32`**（由 Phase 6 的 `64` 减半）；<br>- **`E-4096`**：`4,096` 图、`0` 不安全、`0` 证书违背；<br>- **`T-10000-pure`**：`0` 不安全、`0` 证书违背、`0` 顺序错误、实测 **`1,950`** 未决环图（含 **`1,880`** 零模型图，不再为空转 `0`）；<br>- **`AsymFenced-1500`**（含真实 `Item` 边与混合洁净+围栏子句）：`0` 不安全、`0` 证书违背；<br>- **`OverBound-1000`**（1,000 张按种子变化的 9–12 子句异构图）：`0` 不安全、`0` 重排翻转；<br>- **诚实标度**：活链 `\|S\|=1` `27,994 → 111,994`（**`4.0006×`**，$O(N)$，`allApplicable=true`）；`\|S\|=N` `N=500→2000` `138,737 → 2,150,963`（**`15.50×`**，如实揭示 $O(N^2)$ 集合输出界）；双 Tarjan SCC 派生闭包 `S=2000` 仅 **`70,004 evals`**（原 `2,001,003`）；真实 **`OX38 K=2000`**（`4,000` 节点 / `2,000` 键）全冲突通过（`~1.9 ms`） |
+| **`EXP12-AUD-02` / `L1-AUD-07..08`** | 两阶段检索仅在单会话索引测 37 例且未验 `ExactLocator`；`OX20` 字段命名与反向控制未补齐 | 完整披露双层 `ExactLocator` 召回：<br>- 单会话微型索引：`31/37`（全量 362 例 `299/362`）；<br>- **全量 258 会话 TB2 `NavIndex`（`Top-8 ExactLocator`）**：`SearchDamped` **`161/362 (44.48%)`** vs 原始 BM25 **`129/362 (35.64%)`**（`+8.84 pp`），按目标会话精确拒绝零泄漏 **`362/362`**；<br>- `ox20RarePlusCommonCases` 修正命名 + 反向控制验证短聚焦文档 `s01` 仍稳胜 26 KB 长文档（`ox20ReverseControlShortFocusedWins = true`） |
+| **`EXP12-AUD-03`** | Part 3 任务内配对差值静默丢弃单边任务且未报两阶段 Bootstrap | 完整披露：`pairedTasksCount = 13 / 9 / 6`，显式列出各子母体被丢弃的单边任务（如 `all_rewarded` 丢弃 `pytorch-model-cli`），并列报告两阶段分层聚类 Bootstrap 95% CI（`B=10,000`：`all_rewarded` **`[-6.07, +0.32]` 跨零**、`completed_status` **`[-2.92, +7.65]` 跨零**、`model_claims_success` **`[-5.62, +10.73]` 跨零**）及 72 无奖构成（`48 synthetic-task, 13 empty-task, 11 formal TB2`）与 14 题构成（`13 formal W13 + 1 synthetic-task`） |
+| **`EXP12-AUD-04`** | `HostVerifiedRecordCount = 0` 系字面量赋值；`70/70` vs `79/79` 注释漂移 | `HostVerifiedRecordCount` 改为真实动态扫描全部 258 会话 `Beliefs.Claims` / `Beliefs.Verification` / `DBRows["eval_results"]`（实测 `0` → `N/A`）；同时并列报告双分母合取校验：`len(tc.Arguments)>512` **`79/79`** 与 `len(unit.Text)>512` **`70/70`** |
+| **`EXP12-AUD-05` / `P6-AUD-L4-01` / `P6-AUD-L4-06`** | 10 族多因套件实为手工合成夹具；未对真实 `CORPUS-F1` 唯一探针 Schema 执行 `EvaluateDisambiguatingProbe` 自检（Phase 6 实为 `0/1` 失败） | 显式标注 `synthetic10FamilyBenchmarkLabel = HAND_CODED_SYNTHETIC_10_FAMILY_UNIT_BENCHMARK_NOT_CORPUS_F1`；新增真实 `CORPUS-F1` 探针自匹配实测：`f1RealProbeSelfMatchPassed =` **`1 / 1 (100%)`**（验证 `cutUTF8TokenBoundary` 修复 `P6-AUD-L4-01`）；破坏性命令扩展校验全部 **23** 类变体（`destructive23FormsAllHighRisk = true`） |
+
+> **科学边界重申**：`EXP-012` Phase 7 修订版仍严格属于 **L1 算法不变量 + L2 离线回顾诊断**，对在线模型任务成功率（L3 证据）的证明力严格为 **0%**；`EXP-002-R` 维持 **`NOT_READY`**，生产 `ID-10` 维持 **`PRODUCTION_BLOCKER_OPEN`**，`Beta-UCB` 与 `DiagnosticRepairSchema` 维持 **`NOT_FROZEN`**。

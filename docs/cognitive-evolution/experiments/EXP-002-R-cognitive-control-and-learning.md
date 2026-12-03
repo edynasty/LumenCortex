@@ -1,11 +1,13 @@
-# EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与离线预检包（Phase 6 收敛版）
+# EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与离线预检包（Phase 7 加固版）
 
 - **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；本阶段仅批准离线协议、离线预检执行器、唯一预算权威与本地回环代理验证！）**
-- **修订日期**：2026-12-03（Phase 6 全面吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21` 全部发现）
-- **可执行离线预检器与代理**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（测试：[`runner_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_test.go)、[`runner_phase6_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_phase6_test.go)）
+- **修订日期**：2026-12-03（Phase 6 吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21`；Phase 7 补齐 Astra `P6-EXP002R-01..06`）
+- **可执行离线预检器与代理**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（测试：[`runner_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_test.go)、[`runner_phase6_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_phase6_test.go)、[`runner_phase7_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_phase7_test.go)）
   - **诚实范围声明（`ADM-06` / `P5-LOOP-12`）**：本二进制的当前实现范围为 **`offline_preflight_and_admission_proxy_only_no_live_agent_executor`**（离线预算/功效/V1–V3 预检 + fail-closed 本地回环准入代理）；真实多轮 Core Agent 分叉执行与状态恢复编排须在 G1–G4 获批后于研究隔离开关下另行接入，不将离线预检全绿夸大为在线执行器就绪。
-- **Phase 6 字节级可复现离线预检工件**：[`EXP-002-R/offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)（`-fixed-timestamp=2026-12-03T00:00:00Z`，双次重跑 SHA-256 逐字节一致：**`a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e`**，`allOfflineGatesPass: true`，`externalNetworkDialAttempts: 0`）
-- **历史 Phase 5 冻结工件（只读保留，执行器禁止原地覆盖，`ADM-20`）**：[`EXP-002-R/offline-dry-run.json`](EXP-002-R/offline-dry-run.json)（SHA-256 保持 `9bc30c51e087927ac4c1a4f8da0bcd21804392c7ec70ab874e5e5941f5c6e1cc` 未变）
+- **Phase 7 字节级可复现离线预检工件**：[`EXP-002-R/offline-dry-run-phase7.json`](EXP-002-R/offline-dry-run-phase7.json)（`-fixed-timestamp=2026-12-03T00:00:00Z`，双次重跑 SHA-256 逐字节一致：**`bb9577e6b95aaf6b03dd1faba63d66e0b0e50a9f22e7839b2aa5644cd2250e7a`**，`allOfflineGatesPass: true`，`externalNetworkDialAttempts: 0`）
+- **历史冻结工件（只读保留，执行器硬拒绝原地覆盖，`ADM-20`）**：
+  - Phase 6：[`EXP-002-R/offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)（SHA-256 `a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e`）
+  - Phase 5：[`EXP-002-R/offline-dry-run.json`](EXP-002-R/offline-dry-run.json)（SHA-256 `9bc30c51e087927ac4c1a4f8da0bcd21804392c7ec70ab874e5e5941f5c6e1cc`）
 - **模型与密钥硬规则（Owner 2026-11-02 / 2026-11-03）**：固定单模型 **`deepseek-v4.1-flash`**（DeepSeek V4.1 Flash 1017），**复用现有授权 Sub2API Key 与既有路由，严禁创建/轮换/更改任何现有 Key 的配额、过期时间或权限**；不使用 Claude；严禁触碰正式 TB2 数据集、运行器、Docker 配置或历史账本。
 
 > [!CAUTION]
@@ -51,7 +53,7 @@
   - **独立跨会话学习队列（M2）**：待 M1 证实先例定位推送具备正向净收益后再单独预注册，比较“有 L4 历史反例抑制/闭合笔记回流”vs“无 L4 回流”。
 - **互斥决策规则（仅适用于正式研究 $N=120$；工程试点 $N=20$ 严禁下显著性结论）**：
   - **`SUPPORT`（支持）**：$H_{\text{primary}}$ 精确双侧 $p \le 0.05$ **且** $n_{10} > n_{01}$（正向胜出）**且** `inject_hint` 对 `placebo_hint` 点估计非负（若同时要求机制确证，则两对比须通过 Holm-Bonferroni）；
-  - **`FALSIFY`（证伪）**：满足以下任一条件：(a) $H_{\text{primary}}$ 精确双侧 $p \le 0.05$ 且 $n_{01} > n_{10}$（显著退化）；或 (b) $d \ge 25$ 且 `inject_hint` 的精确双侧 95% Clopper-Pearson 置信区间上界低于 $+0.05$（排除具实用价值的正净收益）；或 (c) `inject_hint` 显著劣于 `placebo_hint`（$p \le 0.025$ 且负向）；
+  - **`FALSIFY`（证伪）**：满足以下任一条件：(a) $H_{\text{primary}}$ 精确双侧 $p \le 0.05$ 且 $n_{01} > n_{10}$（显著退化）；或 (b) $d \ge 25$ 且针对分歧胜率 $p_{\text{win}} = n_{10}/d$ 计算的精确双侧 95% Clopper-Pearson 置信区间上界严格小于 **`0.55`**（即分歧胜率超额量 $p_{\text{win}} - 0.50 < +0.05$，`P6-EXP002R-02` 明确参数尺度为二项分歧胜率，而配对绝对通过率差 $\Delta = (n_{10}-n_{01})/N$ 另附配对区间并列报告）；或 (c) `inject_hint` 显著劣于 `placebo_hint`（$p \le 0.025$ 且负向）；
   - **`INCONCLUSIVE`（证据不足）**：上述两者均未触发（例如分歧对数 $d$ 不足或 95% 区间同时跨越 $0$ 与 $+0.15$）。
 - **缺失与上游故障处理**：仅当某分支发生经审计确认的非模型上游故障（SSE 截断/EOF/5xx/环境异常）时，保留原始记录并允许从同一 $t^*$ 快照独立恢复最多 2 次；若 2 次恢复后仍不可用，该分叉记为 `infra_incomplete`，同时报告完整配对分析（Complete-Pair）与最坏情况边界敏感性（Worst-Case ITT Bounds）。模型正常完成但验证失败**绝不重试**。
 
@@ -82,7 +84,7 @@
 | `10` | `9` | `0.0215` | `14.9%` | `24.4%` | `37.6%` | `54.4%` |
 | `20` | `15` | `0.0414` | `41.6%` | `61.7%` | `80.4%` | `93.3%` |
 | `30` | `21` | `0.0428` | `58.9%` | `80.3%` | `93.9%` | `99.0%` |
-| `36` | `25` | `0.0288` | `61.3%` | `83.2%` | `95.6%` | `99.5%` |
+| `36` | `25` | `0.0288` | `60.9%` | `83.3%` | `95.8%` | `99.5%` |
 | `40` | `27` | `0.0385` | `70.3%` | `89.7%` | `98.1%` | `99.9%` |
 | `50` | `33` | `0.0328` | `78.2%` | `94.5%` | `99.4%` | `99.98%` |
 
@@ -105,24 +107,25 @@ $$\text{MaxRequests} = \underbrace{(N_{\text{fork}} + N_{\text{forkless}})\cdot 
 
 ---
 
-## 4. Phase 6 离线可执行验证结果（修复 `P5-LOOP-10/11/12`、`ADM-09..21`）
+## 4. Phase 7 离线可执行验证与代理加固结果（修复 `P5-LOOP-10/11/12`、`ADM-09..21`、`P6-EXP002R-01..06`）
 
-### 4.1 复现命令（零付费、零外网、不覆盖 Phase 5 冻结工件）
+### 4.1 复现命令（零付费、零外网、不覆盖 Phase 5/6 冻结工件）
 
 ```bash
 go test -race -count=1 -v ./internal/cogevo/cmd/exp002r-runner/...
 go run ./internal/cogevo/cmd/exp002r-runner -mode=dry-run \
   -fixed-timestamp=2026-12-03T00:00:00Z \
-  -out docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run-phase6.json
+  -out docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run-phase7.json
 ```
 
-### 4.2 实测结果总览（[`offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)，全部运行期实测、零自证常量）
+### 4.2 实测结果总览（[`offline-dry-run-phase7.json`](EXP-002-R/offline-dry-run-phase7.json)，全部运行期实测、零自证常量）
 
-1. **Fail-Closed 持久化与准入代理（`P5-LOOP-10/11/12`、`ADM-05/09/10/11/12/15`）**：
-   - **持久化失败即闭（`ADM-09` / `P5-LOOP-10`）**：将状态目录设为只读 `0500` 后发起请求，代理回滚内存预留并返回 **`HTTP 503`（`PERSISTENCE_FAILED_CLOSED`）**，上游命中严格 **`0`**；启动时拒收 0 字节损坏状态文件与 `Stage` 不匹配状态文件；
+1. **Fail-Closed 持久化与准入代理（`P5-LOOP-10/11/12`、`ADM-05/09/10/11/12/15`、`P6-EXP002R-04..06`）**：
+   - **持久化失败即闭（`ADM-09` / `P5-LOOP-10`）**：将状态目录设为只读 `0500` 后发起请求，代理回滚全部内存预留（含 `RecoveryAttemptSteps`）并返回 **`HTTP 503`（`PERSISTENCE_FAILED_CLOSED`）**，上游命中严格 **`0`**；启动时拒收 0 字节损坏状态文件与 `Stage` 不匹配状态文件；
    - **严格 JSON 单键解析与规范重序列化（`P5-LOOP-11`）**：拒收重复 `"model"` 键、大小写折叠 `"MODEL"` 键（`HTTP 400`，`0` 上游命中），转发规范重序列化 JSON；超 2 MiB 请求体返回显式 **`HTTP 413`**（`ADM-12`）；
-   - **唯一 ID、结构化标签、单分支步数、独立恢复与并发信号量（`ADM-05/10/11`）**：重复 `X-Request-ID` 返回 `HTTP 409`；非法 `X-Exp-Tag` 返回 `HTTP 400`；单分支超限返回 `HTTP 429`（`BRANCH_STEP_CAP_REACHED`）；并发突发实测 `maxObservedInFlight == 2 <= 2`；账本 `Seq` 严格单调唯一；
-   - **本地网关 `:18080` 与非回环双阻断（`P5-LOOP-12`）**：离线模式拒接 `127.0.0.1:18080` 与一切非 loopback 地址；运行期实测 `upstreamAuthHeadersObserved == 0`、`externalNetworkDialAttempts == 0`（离线默认关闭认证透传；在线传输层显式开启 `ForwardAuthHeader=true` 已通过独立单测验证，`ADM-12`）。
+   - **唯一 ID、结构化标签、名义步数界、单分支/单次恢复步数与独立恢复池（`ADM-05/10/11`、`P6-EXP002R-04/05`）**：重复 `X-Request-ID` 返回 `HTTP 409`；非法 `X-Exp-Tag` 或名义步数越界（如 `s99`、`prefork/s11`）返回 `HTTP 400`（`STEP_OUT_OF_RANGE`）；`RecoveryReserveRequests == 0` 立即拦截所有 `recovery` 请求（`HTTP 429 RECOVERY_RESERVE_EXHAUSTED`）；每次恢复尝试独立限 `MaxStepsPerBranch = 15` 步且跨重启持久化（`HTTP 429 RECOVERY_STEP_CAP_REACHED`）；并发突发实测 `maxObservedInFlight == 2 <= 2`；账本 `Seq` 严格单调唯一；
+   - **本地网关 `:18080`（含前导零 `:018080`）与 `DialContext` 双层阻断（`P5-LOOP-12`、`P6-EXP002R-06`）**：构造期解析数值端口拒绝 `18080`/`018080` 与一切非 loopback 主机，自定义 `http.Transport.DialContext` 在拨号前后二次核验解析 IP 为 loopback 且端口 `!= 18080`；运行期实测 `upstreamAuthHeadersObserved == 0`、`externalNetworkDialAttempts == 0`。
+   - **账单边界声明**：本地 `AdmissionProxy` 的 `MaxRequests` 为绑定单状态文件的请求次数与并发工程护栏，不等同于 Sub2API 网关侧的实际美元账单硬上限。
 2. **非空转 V1–V3 行为与通道隔离预检（4 类任务骨架，`100% PASS`）**：
    - **V1 行为级外部 Python Verifier（`ADM-17`）**：4/4 任务全部通过四类补丁测试：`goodPatch` 通过；**`wrongPlusAnswerLinePatch`（错误逻辑 + 注释/变量塞入答案串）全部失败**；`stalePatch` 全部失败；`blindEditPatch` 全部失败；
    - **V2 非空转前序会话泄漏扫描 + 双正对照（`ADM-16`）**：为每任务构建真实前序会话目录写入 `SECRET_*`，扫描全工作区（含未跟踪文件）与 `git log --all -p`——洁净候选 4/4 `CLEAN`；**植入未跟踪文件正对照 4/4 检出 `DIRTY`**；**植入 Git 历史后删除正对照 4/4 检出 `DIRTY`**；

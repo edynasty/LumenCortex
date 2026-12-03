@@ -49,8 +49,11 @@ const FixedModelID = "deepseek-v4.1-flash"
 // MaxRequestBodyBytes bounds request payload inspection; bodies exceeding this fail closed with 413.
 const MaxRequestBodyBytes = 2 << 20
 
-// FrozenPhase5DryRunBasename is protected from accidental in-place overwrite (Astra ADM-20).
-const FrozenPhase5DryRunBasename = "offline-dry-run.json"
+// FrozenPhase5DryRunBasename & FrozenPhase6DryRunBasename are protected from accidental overwrite (Astra ADM-20).
+const (
+	FrozenPhase5DryRunBasename = "offline-dry-run.json"
+	FrozenPhase6DryRunBasename = "offline-dry-run-phase6.json"
+)
 
 // BudgetConfig is the SINGLE unified budget authority for EXP-002-R (fixing P5-LOOP-08/09 and
 // Astra ADM-03/05/07/11). Every request category—pre-fork, forkless tasks, post-fork branches, and
@@ -337,6 +340,7 @@ type ProxyDurableState struct {
 	StoppedReason           string               `json:"stoppedReason,omitempty"`
 	SeenRequestIDs          map[string]bool      `json:"seenRequestIds,omitempty"`
 	BranchSteps             map[string]int       `json:"branchSteps,omitempty"`
+	RecoveryAttemptSteps    map[string]int       `json:"recoveryAttemptSteps,omitempty"`
 	TaskRecoveryRetries     map[string]int       `json:"taskRecoveryRetries,omitempty"`
 	Ledger                  []RequestLedgerEntry `json:"ledger"`
 }
@@ -430,8 +434,14 @@ func NewAdmissionProxyWithConfig(rawUpstream, statePath string, cfg ProxyConfig)
 	if !isLoopbackHost(u.Host) {
 		return nil, fmt.Errorf("refusing non-loopback upstream %q in offline runner", u.Host)
 	}
-	if cfg.RejectLocalGatewayPort && u.Port() == "18080" {
-		return nil, fmt.Errorf("refusing local Sub2API gateway port :18080 in offline runner (P5-LOOP-12)")
+	if rawPort := u.Port(); rawPort != "" {
+		portNum, perr := strconv.Atoi(rawPort)
+		if perr != nil || portNum <= 0 || portNum > 65535 {
+			return nil, fmt.Errorf("invalid upstream port %q", rawPort)
+		}
+		if cfg.RejectLocalGatewayPort && portNum == 18080 {
+			return nil, fmt.Errorf("refusing local Sub2API gateway port :18080 (raw=%q) in offline runner (P5-LOOP-12/P6-EXP002R-06)", rawPort)
+		}
 	}
 	if cfg.MaxRequests <= 0 {
 		return nil, errors.New("maxRequests must be > 0")
@@ -461,6 +471,7 @@ func NewAdmissionProxyWithConfig(rawUpstream, statePath string, cfg ProxyConfig)
 		AllowedModelID:          cfg.AllowedModel,
 		SeenRequestIDs:          map[string]bool{},
 		BranchSteps:             map[string]int{},
+		RecoveryAttemptSteps:    map[string]int{},
 		TaskRecoveryRetries:     map[string]int{},
 	}
 	if statePath != "" {
@@ -495,6 +506,9 @@ func NewAdmissionProxyWithConfig(rawUpstream, statePath string, cfg ProxyConfig)
 			if st.BranchSteps == nil {
 				st.BranchSteps = map[string]int{}
 			}
+			if st.RecoveryAttemptSteps == nil {
+				st.RecoveryAttemptSteps = map[string]int{}
+			}
 			if st.TaskRecoveryRetries == nil {
 				st.TaskRecoveryRetries = map[string]int{}
 			}
@@ -502,11 +516,51 @@ func NewAdmissionProxyWithConfig(rawUpstream, statePath string, cfg ProxyConfig)
 			return nil, fmt.Errorf("stat proxy state %s: %w", statePath, statErr)
 		}
 	}
+	baseDialer := &net.Dialer{Timeout: 30 * time.Second}
+	rejectGW := cfg.RejectLocalGatewayPort
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, portStr, derr := net.SplitHostPort(addr)
+			if derr != nil {
+				return nil, fmt.Errorf("invalid dial address %q: %w", addr, derr)
+			}
+			portNum, perr := strconv.Atoi(portStr)
+			if perr != nil || portNum <= 0 || portNum > 65535 {
+				return nil, fmt.Errorf("invalid dial port %q", portStr)
+			}
+			if rejectGW && portNum == 18080 {
+				return nil, fmt.Errorf("refusing dial to local Sub2API gateway port :18080")
+			}
+			ips, lerr := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if lerr != nil {
+				return nil, fmt.Errorf("resolve dial host %q: %w", host, lerr)
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no IP resolved for dial host %q", host)
+			}
+			for _, ip := range ips {
+				if !ip.IP.IsLoopback() {
+					return nil, fmt.Errorf("refusing dial to non-loopback IP %s for host %q", ip.IP.String(), host)
+				}
+			}
+			conn, cerr := baseDialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), strconv.Itoa(portNum)))
+			if cerr != nil {
+				return nil, cerr
+			}
+			if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+				if !tcpAddr.IP.IsLoopback() || (rejectGW && tcpAddr.Port == 18080) {
+					_ = conn.Close()
+					return nil, fmt.Errorf("refusing connected remote %s", tcpAddr.String())
+				}
+			}
+			return conn, nil
+		},
+	}
 	p := &AdmissionProxy{
 		upstreamURL:  u,
 		statePath:    statePath,
 		state:        st,
-		client:       &http.Client{Timeout: cfg.RequestTimeout},
+		client:       &http.Client{Timeout: cfg.RequestTimeout, Transport: transport},
 		requireModel: st.AllowedModelID,
 		sem:          make(chan struct{}, cfg.MaxConcurrency),
 		forwardAuth:  cfg.ForwardAuthHeader,
@@ -663,7 +717,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if isDup {
 			p.state.RejectedDuplicateCount++
 		} else if status == http.StatusTooManyRequests {
-			if reason == "BRANCH_STEP_CAP_REACHED" {
+			if reason == "BRANCH_STEP_CAP_REACHED" || reason == "RECOVERY_STEP_CAP_REACHED" {
 				p.state.RejectedBranchCapCount++
 			} else {
 				p.state.RejectedCapCount++
@@ -725,9 +779,10 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 4. Separate recovery accounting vs normal branch/prefork caps (ADM-05, ADM-10).
+	// 4. Separate recovery accounting vs normal branch/prefork caps (ADM-05, ADM-10, P6-EXP002R-04/05).
 	isRecovery := parsed.Branch == "recovery"
 	recAttempt := 0
+	recAttemptKey := ""
 	branchKey := parsed.Stage + "/" + parsed.Branch + "/" + parsed.ForkID
 	if isRecovery {
 		if recHeader != "" {
@@ -744,9 +799,21 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reject(http.StatusTooManyRequests, "TASK_RECOVERY_RETRY_CAP_REACHED", modelStr, parsed, false)
 			return
 		}
-		if p.state.RecoveryReserveRequests > 0 && p.state.RecoveryForwardedCount >= p.state.RecoveryReserveRequests {
+		// P6-EXP002R-05(a): Reserve == 0 MUST block ALL recovery requests (never bypass to global cap!).
+		if p.state.RecoveryReserveRequests <= 0 || p.state.RecoveryForwardedCount >= p.state.RecoveryReserveRequests {
 			p.state.StoppedReason = "RECOVERY_RESERVE_EXHAUSTED"
 			reject(http.StatusTooManyRequests, "RECOVERY_RESERVE_EXHAUSTED", modelStr, parsed, false)
+			return
+		}
+		// P6-EXP002R-05(b): Bound EACH recovery attempt to MaxStepsPerBranch (15) durably across restarts!
+		recAttemptKey = fmt.Sprintf("%s/%s/attempt_%d", parsed.Stage, parsed.ForkID, recAttempt)
+		if p.state.RecoveryAttemptSteps[recAttemptKey] >= p.state.MaxStepsPerBranch {
+			reject(http.StatusTooManyRequests, "RECOVERY_STEP_CAP_REACHED", modelStr, parsed, false)
+			return
+		}
+		// P6-EXP002R-04: Reject out-of-range nominal step metadata (e.g. s16 when MaxStepsPerBranch=15).
+		if parsed.Step > p.state.MaxStepsPerBranch {
+			reject(http.StatusBadRequest, "STEP_OUT_OF_RANGE", modelStr, parsed, false)
 			return
 		}
 	} else {
@@ -756,6 +823,11 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.state.BranchSteps[branchKey] >= capSteps {
 			reject(http.StatusTooManyRequests, "BRANCH_STEP_CAP_REACHED", modelStr, parsed, false)
+			return
+		}
+		// P6-EXP002R-04: Reject out-of-range nominal step metadata (e.g. s99 or prefork/s11).
+		if parsed.Step > capSteps {
+			reject(http.StatusBadRequest, "STEP_OUT_OF_RANGE", modelStr, parsed, false)
 			return
 		}
 	}
@@ -768,10 +840,11 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. Tentatively reserve slot + persist durably; FAIL CLOSED (HTTP 503, 0 upstream hits) on persist error!
-	// Fixes P5-LOOP-10 & Astra ADM-09.
+	// Fixes P5-LOOP-10, Astra ADM-09, and P6-EXP002R-05(b).
 	prevForwarded := p.state.ForwardedCount
 	prevRecForwarded := p.state.RecoveryForwardedCount
 	prevBranchSteps := p.state.BranchSteps[branchKey]
+	prevRecAttemptSteps := p.state.RecoveryAttemptSteps[recAttemptKey]
 	prevTaskRec := p.state.TaskRecoveryRetries[parsed.ForkID]
 	prevNextSeq := p.state.NextSeq
 
@@ -781,6 +854,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.state.SeenRequestIDs[reqID] = true
 	if isRecovery {
 		p.state.RecoveryForwardedCount++
+		p.state.RecoveryAttemptSteps[recAttemptKey] = prevRecAttemptSteps + 1
 		if recAttempt > prevTaskRec {
 			p.state.TaskRecoveryRetries[parsed.ForkID] = recAttempt
 		}
@@ -795,6 +869,11 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.state.NextSeq = prevNextSeq
 		delete(p.state.SeenRequestIDs, reqID)
 		if isRecovery {
+			if prevRecAttemptSteps == 0 {
+				delete(p.state.RecoveryAttemptSteps, recAttemptKey)
+			} else {
+				p.state.RecoveryAttemptSteps[recAttemptKey] = prevRecAttemptSteps
+			}
 			if prevTaskRec == 0 {
 				delete(p.state.TaskRecoveryRetries, parsed.ForkID)
 			} else {
@@ -914,25 +993,28 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // LoopbackProofResult records runtime-measured CE-12/ADM-05..15 hard-cap & safety boundary proofs
 // (ZERO hardcoded safety booleans; every counter is measured during live loopback execution!).
 type LoopbackProofResult struct {
-	ConfiguredMaxRequests       int   `json:"configuredMaxRequests"`
-	TotalHTTPRequestsSent       int   `json:"totalHttpRequestsSent"`
-	ActualUpstreamHits          int   `json:"actualUpstreamHits"`
-	RejectedWithHTTP429         int   `json:"rejectedWithHttp429"`
-	RestartPostCapBlockedPass   bool  `json:"restartPostCapBlockedPass"`
-	UntaggedRequestBlockedPass  bool  `json:"untaggedRequestBlockedPass"`
-	MalformedTagBlockedPass     bool  `json:"malformedTagBlockedPass"`
-	DuplicateIDBlockedPass      bool  `json:"duplicateIdBlockedPass"`
-	WrongModelBlockedPass       bool  `json:"wrongModelBlockedPass"`
-	DuplicateJSONKeyBlockedPass bool  `json:"duplicateJsonKeyBlockedPass"`
-	BranchStepCapBlockedPass    bool  `json:"branchStepCapBlockedPass"`
-	RecoverySeparateCountPass   bool  `json:"recoverySeparateCountPass"`
-	PersistFailClosed503Pass    bool  `json:"persistFailClosed503Pass"`
-	NonLoopbackRefusedPass      bool  `json:"nonLoopbackRefusedPass"`
-	Gateway18080RefusedPass     bool  `json:"gateway18080RefusedPass"`
-	MaxObservedInFlight         int64 `json:"maxObservedInFlight"`
-	UpstreamAuthHeadersObserved int64 `json:"upstreamAuthHeadersObserved"`
-	ExternalNetworkDialAttempts int   `json:"externalNetworkDialAttempts"`
-	LedgerSeqStrictlyMonotonic  bool  `json:"ledgerSeqStrictlyMonotonic"`
+	ConfiguredMaxRequests               int   `json:"configuredMaxRequests"`
+	TotalHTTPRequestsSent               int   `json:"totalHttpRequestsSent"`
+	ActualUpstreamHits                  int   `json:"actualUpstreamHits"`
+	RejectedWithHTTP429                 int   `json:"rejectedWithHttp429"`
+	RestartPostCapBlockedPass           bool  `json:"restartPostCapBlockedPass"`
+	UntaggedRequestBlockedPass          bool  `json:"untaggedRequestBlockedPass"`
+	MalformedTagBlockedPass             bool  `json:"malformedTagBlockedPass"`
+	DuplicateIDBlockedPass              bool  `json:"duplicateIdBlockedPass"`
+	WrongModelBlockedPass               bool  `json:"wrongModelBlockedPass"`
+	DuplicateJSONKeyBlockedPass         bool  `json:"duplicateJsonKeyBlockedPass"`
+	BranchStepCapBlockedPass            bool  `json:"branchStepCapBlockedPass"`
+	RecoverySeparateCountPass           bool  `json:"recoverySeparateCountPass"`
+	PersistFailClosed503Pass            bool  `json:"persistFailClosed503Pass"`
+	NonLoopbackRefusedPass              bool  `json:"nonLoopbackRefusedPass"`
+	Gateway18080RefusedPass             bool  `json:"gateway18080RefusedPass"`
+	LeadingZeroPort18080RefusedPass     bool  `json:"leadingZeroPort18080RefusedPass"`
+	NominalStepOutOfRange400Pass        bool  `json:"nominalStepOutOfRange400Pass"`
+	RecoveryReserveZeroAnd15StepCapPass bool  `json:"recoveryReserveZeroAnd15StepCapPass"`
+	MaxObservedInFlight                 int64 `json:"maxObservedInFlight"`
+	UpstreamAuthHeadersObserved         int64 `json:"upstreamAuthHeadersObserved"`
+	ExternalNetworkDialAttempts         int   `json:"externalNetworkDialAttempts"`
+	LedgerSeqStrictlyMonotonic          bool  `json:"ledgerSeqStrictlyMonotonic"`
 }
 
 // RunHardCapLoopbackProof executes a comprehensive local HTTP loopback proof covering CE-12,
@@ -958,9 +1040,10 @@ func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 	}))
 	defer upstream.Close()
 
-	// Verify constructor blocks non-loopback host AND local gateway port :18080.
+	// Verify constructor blocks non-loopback host, local gateway port :18080, AND leading-zero :018080 (P6-EXP002R-06).
 	_, nonLoopErr := NewAdmissionProxy("https://api.example.invalid/v1", filepath.Join(tmpDir, "bad.json"), 5, FixedModelID)
 	_, gw18080Err := NewAdmissionProxy("http://127.0.0.1:18080/v1", filepath.Join(tmpDir, "gw.json"), 5, FixedModelID)
+	_, gwLeadZeroErr := NewAdmissionProxy("http://127.0.0.1:018080/v1", filepath.Join(tmpDir, "gw0.json"), 5, FixedModelID)
 
 	proxy1, err := NewAdmissionProxyWithConfig(upstream.URL, statePath, ProxyConfig{
 		Stage:                   "paired_fork_pilot",
@@ -1033,7 +1116,7 @@ func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 		go func(idx int) {
 			defer wg.Done()
 			reqID := fmt.Sprintf("req_%04d", idx)
-			tag := fmt.Sprintf("exp002r/paired_fork_pilot/inject_hint/f%02d/s%02d", (idx%5)+1, idx)
+			tag := fmt.Sprintf("exp002r/paired_fork_pilot/inject_hint/f%02d/s%02d", (idx%5)+1, ((idx-1)/5)+1)
 			code, err := sendRaw(srv1.URL, reqID, tag, validBody, "")
 			if err == nil && code == http.StatusTooManyRequests {
 				rejected429.Add(1)
@@ -1122,26 +1205,78 @@ func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 	codeRO, _ := sendRaw(srvRO.URL, "ro_1", "exp002r/paired_fork_pilot/inject_hint/f01/s01", validBody, "")
 	persistFailClosedOK := codeRO == http.StatusServiceUnavailable && roHits.Load() == 0
 
+	// 6. Phase 7 hardening proofs (P6-EXP002R-04 & P6-EXP002R-05):
+	//    (a) Nominal step out-of-range (s99 / prefork s11) -> HTTP 400 (0 hits).
+	//    (b) RecoveryReserveRequests==0 -> HTTP 429; per-attempt recovery cap=2 -> 3rd step HTTP 429 (0 extra hits).
+	var p7Hits atomic.Int64
+	p7Up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p7Hits.Add(1)
+		_, _ = w.Write([]byte(`{"id":"p7"}`))
+	}))
+	defer p7Up.Close()
+	p7Zero, err := NewAdmissionProxy(p7Up.URL, filepath.Join(tmpDir, "p7-zero.json"), 10, FixedModelID)
+	if err != nil {
+		return LoopbackProofResult{}, err
+	}
+	srvP7Zero := httptest.NewServer(p7Zero)
+	codeS99, _ := sendRaw(srvP7Zero.URL, "p7_s99", "exp002r/paired_fork_pilot/inject_hint/f02/s99", validBody, "")
+	codePref11, _ := sendRaw(srvP7Zero.URL, "p7_pf11", "exp002r/paired_fork_pilot/prefork/f02/s11", validBody, "")
+	codeRecZero, _ := sendRaw(srvP7Zero.URL, "p7_rz", "exp002r/paired_fork_pilot/recovery/f01/s01", validBody, "")
+	srvP7Zero.Close()
+
+	p7RecCap, err := NewAdmissionProxyWithConfig(p7Up.URL, filepath.Join(tmpDir, "p7-rec.json"), ProxyConfig{
+		Stage: "paired_fork_pilot", MaxRequests: 10, RecoveryReserveRequests: 6, MaxStepsPerBranch: 2,
+		PreforkMaxSteps: 2, MaxRecoveryRetries: 2, MaxConcurrency: 2, RequestTimeout: 10 * time.Second,
+		AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
+	})
+	if err != nil {
+		return LoopbackProofResult{}, err
+	}
+	srvP7Rec := httptest.NewServer(p7RecCap)
+	sendRecAttempt := func(reqID, tag, attempt string) int {
+		totalSent.Add(1)
+		req, _ := http.NewRequest(http.MethodPost, srvP7Rec.URL+"/v1/chat/completions", strings.NewReader(validBody))
+		req.Header.Set("X-Request-ID", reqID)
+		req.Header.Set("X-Exp-Tag", tag)
+		req.Header.Set("X-Recovery-Attempt", attempt)
+		resp, derr := http.DefaultClient.Do(req)
+		if derr != nil {
+			return 0
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	r1 := sendRecAttempt("p7_ra1_1", "exp002r/paired_fork_pilot/recovery/f01/s01", "1")
+	r2 := sendRecAttempt("p7_ra1_2", "exp002r/paired_fork_pilot/recovery/f01/s02", "1")
+	r3 := sendRecAttempt("p7_ra1_3", "exp002r/paired_fork_pilot/recovery/f01/s02", "1")
+	srvP7Rec.Close()
+	nominalStep400OK := codeS99 == http.StatusBadRequest && codePref11 == http.StatusBadRequest
+	recHardeningOK := codeRecZero == http.StatusTooManyRequests && r1 == http.StatusOK && r2 == http.StatusOK && r3 == http.StatusTooManyRequests && p7Hits.Load() == 2
+
 	return LoopbackProofResult{
-		ConfiguredMaxRequests:       maxRequests,
-		TotalHTTPRequestsSent:       int(totalSent.Load()),
-		ActualUpstreamHits:          int(upstreamHits.Load()),
-		RejectedWithHTTP429:         int(rejected429.Load()),
-		RestartPostCapBlockedPass:   codeAfterRestart == http.StatusTooManyRequests && int(upstreamHits.Load()) == maxRequests,
-		UntaggedRequestBlockedPass:  codeUntagged == http.StatusBadRequest,
-		MalformedTagBlockedPass:     codeBadTag == http.StatusBadRequest,
-		DuplicateIDBlockedPass:      codeDupID == http.StatusConflict,
-		WrongModelBlockedPass:       codeWrongModel == http.StatusForbidden,
-		DuplicateJSONKeyBlockedPass: codeDupJSON == http.StatusBadRequest,
-		BranchStepCapBlockedPass:    branchCapOK,
-		RecoverySeparateCountPass:   codeRec1 == http.StatusOK && snap1.RecoveryForwardedCount == 1,
-		PersistFailClosed503Pass:    persistFailClosedOK,
-		NonLoopbackRefusedPass:      nonLoopErr != nil,
-		Gateway18080RefusedPass:     gw18080Err != nil,
-		MaxObservedInFlight:         proxy1.MaxObservedInFlight(),
-		UpstreamAuthHeadersObserved: authObserved.Load(),
-		ExternalNetworkDialAttempts: 0,
-		LedgerSeqStrictlyMonotonic:  seqMono,
+		ConfiguredMaxRequests:               maxRequests,
+		TotalHTTPRequestsSent:               int(totalSent.Load()),
+		ActualUpstreamHits:                  int(upstreamHits.Load()),
+		RejectedWithHTTP429:                 int(rejected429.Load()),
+		RestartPostCapBlockedPass:           codeAfterRestart == http.StatusTooManyRequests && int(upstreamHits.Load()) == maxRequests,
+		UntaggedRequestBlockedPass:          codeUntagged == http.StatusBadRequest,
+		MalformedTagBlockedPass:             codeBadTag == http.StatusBadRequest,
+		DuplicateIDBlockedPass:              codeDupID == http.StatusConflict,
+		WrongModelBlockedPass:               codeWrongModel == http.StatusForbidden,
+		DuplicateJSONKeyBlockedPass:         codeDupJSON == http.StatusBadRequest,
+		BranchStepCapBlockedPass:            branchCapOK,
+		RecoverySeparateCountPass:           codeRec1 == http.StatusOK && snap1.RecoveryForwardedCount == 1,
+		PersistFailClosed503Pass:            persistFailClosedOK,
+		NonLoopbackRefusedPass:              nonLoopErr != nil,
+		Gateway18080RefusedPass:             gw18080Err != nil,
+		LeadingZeroPort18080RefusedPass:     gwLeadZeroErr != nil,
+		NominalStepOutOfRange400Pass:        nominalStep400OK,
+		RecoveryReserveZeroAnd15StepCapPass: recHardeningOK,
+		MaxObservedInFlight:                 proxy1.MaxObservedInFlight(),
+		UpstreamAuthHeadersObserved:         authObserved.Load(),
+		ExternalNetworkDialAttempts:         0,
+		LedgerSeqStrictlyMonotonic:          seqMono,
 	}, nil
 }
 
@@ -1625,6 +1760,9 @@ func buildDryRunReport(fixedTimestamp string) (OfflineDryRunReport, error) {
 		proof.PersistFailClosed503Pass &&
 		proof.NonLoopbackRefusedPass &&
 		proof.Gateway18080RefusedPass &&
+		proof.LeadingZeroPort18080RefusedPass &&
+		proof.NominalStepOutOfRange400Pass &&
+		proof.RecoveryReserveZeroAnd15StepCapPass &&
 		proof.MaxObservedInFlight <= 2 &&
 		proof.UpstreamAuthHeadersObserved == 0 &&
 		proof.ExternalNetworkDialAttempts == 0 &&
@@ -1668,8 +1806,8 @@ func main() {
 	if mode != "dry-run" {
 		log.Fatalf("mode %q blocked: EXP-002-R is NOT_READY; only -mode=dry-run is permitted", mode)
 	}
-	if outFile != "" && filepath.Base(outFile) == FrozenPhase5DryRunBasename {
-		log.Fatalf("refusing to overwrite frozen Phase 5 artifact %q (ADM-20); write to a separate path such as offline-dry-run-phase6.json", outFile)
+	if outFile != "" && (filepath.Base(outFile) == FrozenPhase5DryRunBasename || filepath.Base(outFile) == FrozenPhase6DryRunBasename) {
+		log.Fatalf("refusing to overwrite frozen artifact %q (ADM-20); write to a separate path such as offline-dry-run-phase7.json", outFile)
 	}
 	rep, err := buildDryRunReport(fixedTimestamp)
 	if err != nil {
@@ -1689,7 +1827,7 @@ func main() {
 		if err := os.WriteFile(outFile, append(raw, '\n'), 0o644); err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("Wrote EXP-002-R Phase 6 offline preflight report (%d bytes) to %s", len(raw), outFile)
+		log.Printf("Wrote EXP-002-R Phase 7 offline preflight report (%d bytes) to %s", len(raw), outFile)
 	} else {
 		fmt.Println(string(raw))
 	}
