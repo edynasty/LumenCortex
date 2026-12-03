@@ -60,6 +60,7 @@ type ArmRunResult struct {
 	Arm                        string                `json:"arm"`
 	BlindSlot                  string                `json:"blindSlot"`
 	WorkspaceDir               string                `json:"workspaceDir"`
+	OutcomeCategory            OutcomeCategory       `json:"outcomeCategory"`
 	VerifierPassed             bool                  `json:"verifierPassed"`
 	VerifierOutput             string                `json:"verifierOutput"`
 	InfraIncomplete            bool                  `json:"infraIncomplete"`
@@ -122,35 +123,36 @@ type PairedTaskResult struct {
 
 // PairedForkRunReport is the full reproducible artifact produced by PairedForkExecutor.
 type PairedForkRunReport struct {
-	SchemaVersion                  string              `json:"schemaVersion"`
-	GeneratedAtUTC                 string              `json:"generatedAtUtc"`
-	ProviderMode                   string              `json:"providerMode"` // "offline_mock_provider_engineering_drill_only"
-	Cohort                         string              `json:"cohort"`
-	AllowPaidNetwork               bool                `json:"allowPaidNetwork"`
-	EXP002RStatus                  string              `json:"exp002rStatus"` // "NOT_READY"
-	RandomSeed                     int64               `json:"randomSeed"`
-	ModelConfig                    ModelConfig         `json:"modelConfig"`
-	BudgetSpec                     StageBudgetSpec     `json:"budgetSpec"`
-	ManifestFilesVerified          int                 `json:"manifestFilesVerified"`
-	TotalTasksAttempted            int                 `json:"totalTasksAttempted"`
-	TotalForksTriggered            int                 `json:"totalForksTriggered"`
-	TotalEligibleForks             int                 `json:"totalEligibleForks"`
-	TotalForklessTasks             int                 `json:"totalForklessTasks"`
-	TotalUnmatchedNoPrecedentTasks int                 `json:"totalUnmatchedNoPrecedentTasks"`
-	TotalPreforkInfraErrors        int                 `json:"totalPreforkInfraErrors"`
-	AllCrossArmIsolated            bool                `json:"allCrossArmIsolated"`
-	AllPlaceboEqualBytes           bool                `json:"allPlaceboEqualBytes"`
-	AllHiddenReasoningExcl         bool                `json:"allHiddenReasoningExcluded"`
-	ProxyTotalRequests             int                 `json:"proxyTotalRequests"`
-	ProxyTotalPromptTokens         int64               `json:"proxyTotalPromptTokens"`
-	ProxyTotalCachedTokens         int64               `json:"proxyTotalCachedTokens"`
-	ProxyTotalCompletionTok        int64               `json:"proxyTotalCompletionTokens"`
-	ProxyTotalTokens               int64               `json:"proxyTotalTokens"`
-	ProxyMaxInFlight               int64               `json:"proxyMaxObservedInFlight"`
-	ActualCostStatus               string              `json:"actualCostStatus"`
-	PrimaryContrast                PairedContrastStats `json:"primaryContrastInjectVsSilent"`
-	SecondaryContrast              PairedContrastStats `json:"secondaryContrastInjectVsPlacebo"`
-	Tasks                          []PairedTaskResult  `json:"tasks"`
+	SchemaVersion                  string                  `json:"schemaVersion"`
+	GeneratedAtUTC                 string                  `json:"generatedAtUtc"`
+	ProviderMode                   string                  `json:"providerMode"` // "offline_mock_provider_engineering_drill_only"
+	Cohort                         string                  `json:"cohort"`
+	AllowPaidNetwork               bool                    `json:"allowPaidNetwork"`
+	EXP002RStatus                  string                  `json:"exp002rStatus"` // "NOT_READY"
+	RandomSeed                     int64                   `json:"randomSeed"`
+	ModelConfig                    ModelConfig             `json:"modelConfig"`
+	BudgetSpec                     StageBudgetSpec         `json:"budgetSpec"`
+	ManifestFilesVerified          int                     `json:"manifestFilesVerified"`
+	TotalTasksAttempted            int                     `json:"totalTasksAttempted"`
+	TotalForksTriggered            int                     `json:"totalForksTriggered"`
+	TotalEligibleForks             int                     `json:"totalEligibleForks"`
+	TotalForklessTasks             int                     `json:"totalForklessTasks"`
+	TotalUnmatchedNoPrecedentTasks int                     `json:"totalUnmatchedNoPrecedentTasks"`
+	TotalPreforkInfraErrors        int                     `json:"totalPreforkInfraErrors"`
+	OutcomeCounts                  map[OutcomeCategory]int `json:"outcomeCounts"`
+	AllCrossArmIsolated            bool                    `json:"allCrossArmIsolated"`
+	AllPlaceboEqualBytes           bool                    `json:"allPlaceboEqualBytes"`
+	AllHiddenReasoningExcl         bool                    `json:"allHiddenReasoningExcluded"`
+	ProxyTotalRequests             int                     `json:"proxyTotalRequests"`
+	ProxyTotalPromptTokens         int64                   `json:"proxyTotalPromptTokens"`
+	ProxyTotalCachedTokens         int64                   `json:"proxyTotalCachedTokens"`
+	ProxyTotalCompletionTok        int64                   `json:"proxyTotalCompletionTokens"`
+	ProxyTotalTokens               int64                   `json:"proxyTotalTokens"`
+	ProxyMaxInFlight               int64                   `json:"proxyMaxObservedInFlight"`
+	ActualCostStatus               string                  `json:"actualCostStatus"`
+	PrimaryContrast                PairedContrastStats     `json:"primaryContrastInjectVsSilent"`
+	SecondaryContrast              PairedContrastStats     `json:"secondaryContrastInjectVsPlacebo"`
+	Tasks                          []PairedTaskResult      `json:"tasks"`
 }
 
 // ExecutorConfig controls the research-mode paired-fork runner (ADM-06).
@@ -165,8 +167,10 @@ type ExecutorConfig struct {
 	FixedTimestamp string
 	SystemPrompt   string
 	// Pinned reference catalog list-price rates (USD per 1M tokens) strictly for non-billing estimates.
-	RefInputUSDPer1M  float64
-	RefOutputUSDPer1M float64
+	RefInputUSDPer1M        float64
+	RefOutputUSDPer1M       float64
+	ArmTimeoutOverride      time.Duration // optional test override; 0 uses spec.TimeoutSeconds (900s)
+	VerifierTimeoutOverride time.Duration // optional test override; 0 uses 30s
 }
 
 // DefaultSystemPrompt is shared 100% identically across silent_control, inject_hint, and placebo_hint.
@@ -386,6 +390,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		AllPlaceboEqualBytes:   true,
 		AllHiddenReasoningExcl: true,
 		ActualCostStatus:       ActualCostUnknown,
+		OutcomeCounts:          map[OutcomeCategory]int{},
 		Tasks:                  make([]PairedTaskResult, 0, len(specs)),
 	}
 
@@ -418,6 +423,9 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		for _, armRes := range taskRes.Arms {
 			if !armRes.CrossArmIsolationClean {
 				report.AllCrossArmIsolated = false
+			}
+			if armRes.OutcomeCategory != "" {
+				report.OutcomeCounts[armRes.OutcomeCategory]++
 			}
 		}
 
@@ -711,7 +719,11 @@ func executeOnePairedTask(
 
 		armRT := NewIsolatedToolRuntime(arm, armWS, armHome, spec.ForbiddenPaths, envWhitelist, snap.AccessiblePrecedents)
 		armStart := time.Now()
-		armCtx, cancelArm := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
+		armTimeout := time.Duration(spec.TimeoutSeconds) * time.Second
+		if cfg.ArmTimeoutOverride > 0 {
+			armTimeout = cfg.ArmTimeoutOverride
+		}
+		armCtx, cancelArm := context.WithTimeout(ctx, armTimeout)
 
 		res := ArmRunResult{
 			Arm:              arm,
@@ -724,31 +736,63 @@ func executeOnePairedTask(
 			HintLocator:      armHintLocator,
 		}
 
+		var armInterrupted bool
+		var armTimedOut bool
+		var armProviderFailed bool
+
 		for step := 1; step <= spec.BranchMaxSteps; step++ {
-			if armCtx.Err() != nil {
-				res.StopReason = "timeout_or_canceled"
-				res.FailureReason = armCtx.Err().Error()
+			if ctx.Err() != nil {
+				res.StopReason = "experiment_interrupted"
+				res.FailureReason = ctx.Err().Error()
+				res.OutcomeCategory = OutcomeExperimentInterrupted
 				res.InfraIncomplete = true
+				armInterrupted = true
+				break
+			}
+			if armCtx.Err() != nil {
+				// EXP002R-STAT-03 (Carbon): Arm-level timeout with active parent ctx is an ITT failure
+				// (VerifierPassed=false, InfraIncomplete=false), NEVER dropped from paired contrast!
+				res.StopReason = "agent_arm_timeout"
+				res.FailureReason = armCtx.Err().Error()
+				res.OutcomeCategory = OutcomeAgentArmTimeout
+				res.VerifierPassed = false
+				res.InfraIncomplete = false
+				armTimedOut = true
 				break
 			}
 			if cfg.Proxy.IsStopped() {
 				res.StopReason = "run_stopped"
 				res.FailureReason = "proxy_stopped"
+				res.OutcomeCategory = OutcomeExperimentInterrupted
 				res.InfraIncomplete = true
+				armInterrupted = true
 				break
 			}
 			reqID := fmt.Sprintf("%s-%s-s%d", spec.TaskID, arm, step)
 			expTag := fmt.Sprintf("exp002r/%s/%s/%s/s%d", cfg.Budget.Stage, arm, spec.TaskID, step)
 			resp, statusCode, callErr := sendProviderRequest(armCtx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, armMsgs, toolsCfg.EnabledTools)
 			if callErr != nil || statusCode >= 400 {
-				res.StopReason = fmt.Sprintf("proxy_http_%d", statusCode)
+				if ctx.Err() != nil || cfg.Proxy.IsStopped() {
+					res.StopReason = "experiment_interrupted"
+					res.OutcomeCategory = OutcomeExperimentInterrupted
+					res.InfraIncomplete = true
+					armInterrupted = true
+				} else if armCtx.Err() == context.DeadlineExceeded || errors.Is(callErr, context.DeadlineExceeded) {
+					res.StopReason = "agent_arm_timeout"
+					res.OutcomeCategory = OutcomeAgentArmTimeout
+					res.VerifierPassed = false
+					res.InfraIncomplete = false // ITT failure — stays in paired denominator!
+					armTimedOut = true
+				} else {
+					res.StopReason = fmt.Sprintf("proxy_http_%d", statusCode)
+					res.OutcomeCategory = OutcomeProviderFailure
+					res.InfraIncomplete = true
+					armProviderFailed = true
+				}
 				if callErr != nil {
 					res.FailureReason = callErr.Error()
 				} else {
 					res.FailureReason = fmt.Sprintf("http_status_%d", statusCode)
-				}
-				if statusCode >= 500 || statusCode == 0 {
-					res.InfraIncomplete = true
 				}
 				break
 			}
@@ -795,6 +839,26 @@ func executeOnePairedTask(
 					ToolCallID: tc.ID,
 					Content:    execRes.Output,
 				})
+				if ctx.Err() != nil {
+					res.StopReason = "experiment_interrupted"
+					res.FailureReason = ctx.Err().Error()
+					res.OutcomeCategory = OutcomeExperimentInterrupted
+					res.InfraIncomplete = true
+					armInterrupted = true
+					break
+				}
+				if armCtx.Err() == context.DeadlineExceeded {
+					res.StopReason = "agent_arm_timeout"
+					res.FailureReason = armCtx.Err().Error()
+					res.OutcomeCategory = OutcomeAgentArmTimeout
+					res.VerifierPassed = false
+					res.InfraIncomplete = false
+					armTimedOut = true
+					break
+				}
+			}
+			if armInterrupted || armTimedOut {
+				break
 			}
 			if step == spec.BranchMaxSteps && res.StopReason == "" {
 				res.StopReason = "max_branch_steps_reached"
@@ -811,17 +875,30 @@ func executeOnePairedTask(
 			_ = os.WriteFile(filepath.Join(armDir, "session_store.json"), sessRaw, 0o600)
 		}
 
-		// Run identical external behavioral Verifier strictly OUTSIDE armWS!
-		passed, vOut, vErr := RunExternalVerifier(cfg.CorpusRoot, spec, armWS)
-		if vErr != nil {
-			res.VerifierPassed = false
-			res.VerifierOutput = vErr.Error()
-			res.InfraIncomplete = true
-		} else {
-			res.VerifierPassed = passed
-			res.VerifierOutput = vOut
-			if !passed && res.FailureReason == "" {
-				res.FailureReason = "verifier_failed"
+		// Run identical external behavioral Verifier strictly OUTSIDE armWS when arm reached evaluation!
+		if !armInterrupted && !armTimedOut && !armProviderFailed {
+			vTimeout := 30 * time.Second
+			if cfg.VerifierTimeoutOverride > 0 {
+				vTimeout = cfg.VerifierTimeoutOverride
+			}
+			vRes := RunExternalVerifierDetailed(ctx, cfg.CorpusRoot, spec, armWS, vTimeout)
+			res.OutcomeCategory = vRes.Outcome
+			res.VerifierPassed = vRes.Passed
+			res.VerifierOutput = vRes.Output
+			switch vRes.Outcome {
+			case OutcomeVerifierPassed:
+				res.InfraIncomplete = false
+			case OutcomeVerifierFailed:
+				res.InfraIncomplete = false
+				if res.FailureReason == "" {
+					res.FailureReason = "verifier_failed"
+				}
+			case OutcomeVerifierTimeout, OutcomeVerifierInfraError, OutcomeExperimentInterrupted:
+				// S1-F05: verifier timeout / infra error is NEVER misclassified as model wrong answer!
+				res.InfraIncomplete = true
+				if res.FailureReason == "" {
+					res.FailureReason = string(vRes.Outcome)
+				}
 			}
 		}
 

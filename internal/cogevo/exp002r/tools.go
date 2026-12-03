@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -257,25 +256,41 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 				return res
 			}
 		}
-		cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(cmdCtx, "/bin/sh", "-c", cmdStr)
-		cmd.Dir = rt.WorkspaceDir
+		armTmp := filepath.Join(filepath.Dir(rt.ArmHomeDir), "tmp")
+		_ = os.MkdirAll(armTmp, 0o755)
 		env := []string{
 			"PATH=" + os.Getenv("PATH"),
 			"HOME=" + rt.ArmHomeDir,
+			"TMPDIR=" + armTmp,
 			"PYTHONDONTWRITEBYTECODE=1",
 		}
 		for k, v := range rt.EnvWhitelist {
 			env = append(env, k+"="+v)
 		}
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		res.Output = rt.normalizeWorkspaceOutput(strings.TrimSpace(string(out)))
-		if err == nil {
+		procRes := runCommandWithProcessGroup(ctx, 15*time.Second, rt.WorkspaceDir, env, "/bin/sh", "-c", cmdStr)
+		res.Output = rt.normalizeWorkspaceOutput(procRes.Output)
+		if procRes.LaunchErr != nil {
+			if res.Output == "" {
+				res.Output = rt.normalizeWorkspaceOutput(procRes.LaunchErr.Error())
+			}
+			return res
+		}
+		if procRes.TimedOut {
+			if res.Output == "" {
+				res.Output = "command timed out (process group terminated)"
+			}
+			return res
+		}
+		if procRes.Canceled {
+			if res.Output == "" {
+				res.Output = "command canceled"
+			}
+			return res
+		}
+		if procRes.ExitCode == 0 {
 			res.OK = true
 		} else if res.Output == "" {
-			res.Output = rt.normalizeWorkspaceOutput(err.Error())
+			res.Output = fmt.Sprintf("exit status %d", procRes.ExitCode)
 		}
 		return res
 

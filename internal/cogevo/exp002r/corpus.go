@@ -341,30 +341,117 @@ func VerifyCorpusManifest(corpusRoot string) (int, error) {
 	return len(keys), nil
 }
 
-// RunExternalVerifier runs the external behavioral verifier script stored OUTSIDE the agent workspace.
-func RunExternalVerifier(corpusRoot string, spec Stage1TaskSpec, workspaceDir string) (passed bool, output string, err error) {
+// VerifierResult records the explicit, typed outcome of running an external behavioral verifier
+// (fixing Astra S1-F05: verifier_timeout is NEVER misclassified as verifier_failed!).
+type VerifierResult struct {
+	Outcome    OutcomeCategory `json:"outcome"`
+	Passed     bool            `json:"passed"`
+	TimedOut   bool            `json:"timedOut"`
+	Output     string          `json:"output"`
+	DurationMs int64           `json:"durationMs"`
+	Err        error           `json:"-"`
+}
+
+// RunExternalVerifierDetailed executes the external behavioral verifier strictly OUTSIDE workspaceDir,
+// inside an isolated process group with a private TMPDIR and bounded pipe drain, distinguishing
+// verifier_passed, verifier_failed, verifier_timeout, and verifier_infra_error (Owner §7 / S1-F05).
+func RunExternalVerifierDetailed(ctx context.Context, corpusRoot string, spec Stage1TaskSpec, workspaceDir string, timeout time.Duration) VerifierResult {
 	verifierAbs := filepath.Join(corpusRoot, filepath.FromSlash(spec.VerifierRelPath))
 	if _, statErr := os.Stat(verifierAbs); statErr != nil {
-		return false, "", fmt.Errorf("external verifier missing: %w", statErr)
+		return VerifierResult{
+			Outcome: OutcomeVerifierInfraError,
+			Output:  fmt.Sprintf("external verifier missing: %v", statErr),
+			Err:     fmt.Errorf("external verifier missing: %w", statErr),
+		}
 	}
 	// Ensure verifier is strictly OUTSIDE workspaceDir!
-	relCheck, relErr := filepath.Rel(workspaceDir, verifierAbs)
-	if relErr == nil && !strings.HasPrefix(relCheck, "..") {
-		return false, "", fmt.Errorf("security violation: verifier %s is inside agent workspace %s", verifierAbs, workspaceDir)
+	wsAbs, absErr := filepath.Abs(workspaceDir)
+	if absErr != nil {
+		return VerifierResult{
+			Outcome: OutcomeVerifierInfraError,
+			Output:  fmt.Sprintf("resolve workspaceDir: %v", absErr),
+			Err:     absErr,
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "-B", verifierAbs, workspaceDir)
-	cmd.Env = []string{
+	vAbs, vAbsErr := filepath.Abs(verifierAbs)
+	if vAbsErr != nil {
+		return VerifierResult{
+			Outcome: OutcomeVerifierInfraError,
+			Output:  fmt.Sprintf("resolve verifierAbs: %v", vAbsErr),
+			Err:     vAbsErr,
+		}
+	}
+	relCheck, relErr := filepath.Rel(wsAbs, vAbs)
+	if relErr == nil && !strings.HasPrefix(relCheck, "..") {
+		err := fmt.Errorf("security violation: verifier %s is inside agent workspace %s", vAbs, wsAbs)
+		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: err.Error(), Err: err}
+	}
+
+	vTmp, tmpErr := os.MkdirTemp("", "exp002r-verifier-tmp-*")
+	if tmpErr != nil {
+		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: tmpErr.Error(), Err: tmpErr}
+	}
+	defer os.RemoveAll(vTmp)
+
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	env := []string{
 		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + vTmp,
+		"TMPDIR=" + vTmp,
 		"PYTHONDONTWRITEBYTECODE=1",
 		"LC_ALL=C",
 		"LANG=C",
 		"TZ=UTC",
 	}
-	out, runErr := cmd.CombinedOutput()
-	if runErr != nil {
-		return false, strings.TrimSpace(string(out)), nil
+	procRes := runCommandWithProcessGroup(ctx, timeout, vTmp, env, "python3", "-B", vAbs, wsAbs)
+	if procRes.LaunchErr != nil {
+		return VerifierResult{
+			Outcome:    OutcomeVerifierInfraError,
+			Output:     procRes.LaunchErr.Error(),
+			DurationMs: procRes.DurationMs,
+			Err:        procRes.LaunchErr,
+		}
 	}
-	return true, strings.TrimSpace(string(out)), nil
+	if procRes.TimedOut {
+		return VerifierResult{
+			Outcome:    OutcomeVerifierTimeout,
+			Passed:     false,
+			TimedOut:   true,
+			Output:     procRes.Output,
+			DurationMs: procRes.DurationMs,
+			Err:        context.DeadlineExceeded,
+		}
+	}
+	if procRes.Canceled {
+		return VerifierResult{
+			Outcome:    OutcomeExperimentInterrupted,
+			Passed:     false,
+			Output:     procRes.Output,
+			DurationMs: procRes.DurationMs,
+			Err:        context.Canceled,
+		}
+	}
+	if procRes.ExitCode == 0 {
+		return VerifierResult{
+			Outcome:    OutcomeVerifierPassed,
+			Passed:     true,
+			Output:     procRes.Output,
+			DurationMs: procRes.DurationMs,
+		}
+	}
+	return VerifierResult{
+		Outcome:    OutcomeVerifierFailed,
+		Passed:     false,
+		Output:     procRes.Output,
+		DurationMs: procRes.DurationMs,
+	}
+}
+
+// RunExternalVerifier runs the external behavioral verifier script stored OUTSIDE the agent workspace.
+// Timeout and infra failures return non-nil error so callers NEVER misclassify them as model failure.
+func RunExternalVerifier(corpusRoot string, spec Stage1TaskSpec, workspaceDir string) (passed bool, output string, err error) {
+	res := RunExternalVerifierDetailed(context.Background(), corpusRoot, spec, workspaceDir, 30*time.Second)
+	return res.Passed, res.Output, res.Err
 }
