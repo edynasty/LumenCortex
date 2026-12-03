@@ -1,107 +1,138 @@
-# EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与离线预检报告
+# EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与离线预检包（Phase 6 收敛版）
 
-- **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；DF-8 仅批准协议、离线执行器、预算与计量设计！）**
-- **修订日期**：2026-12-02（Phase 5 `DF-8` 完整重写，全面吸收 Opus `OPUS-ECA-19/32`、Astra `P4-14` / `CE-12/14` 与 Owner §§11–12 全部要求）
-- **可执行离线执行器**：[`internal/cogevo/cmd/exp002r-runner/`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（含单元/回环测试 [`runner_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_test.go)）
-- **冻结离线预检工件**：[`EXP-002-R/offline-dry-run.json`](EXP-002-R/offline-dry-run.json)（SHA-256: `9bc30c51e087927ac4c1a4f8da0bcd21804392c7ec70ab874e5e5941f5c6e1cc`，`paidModelRequestsSent: 0`，`allOfflineGatesPass: true`）
+- **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；本阶段仅批准离线协议、离线预检执行器、唯一预算权威与本地回环代理验证！）**
+- **修订日期**：2026-12-03（Phase 6 全面吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21` 全部发现）
+- **可执行离线预检器与代理**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（测试：[`runner_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_test.go)、[`runner_phase6_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_phase6_test.go)）
+  - **诚实范围声明（`ADM-06` / `P5-LOOP-12`）**：本二进制的当前实现范围为 **`offline_preflight_and_admission_proxy_only_no_live_agent_executor`**（离线预算/功效/V1–V3 预检 + fail-closed 本地回环准入代理）；真实多轮 Core Agent 分叉执行与状态恢复编排须在 G1–G4 获批后于研究隔离开关下另行接入，不将离线预检全绿夸大为在线执行器就绪。
+- **Phase 6 字节级可复现离线预检工件**：[`EXP-002-R/offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)（`-fixed-timestamp=2026-12-03T00:00:00Z`，双次重跑 SHA-256 逐字节一致：**`a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e`**，`allOfflineGatesPass: true`，`externalNetworkDialAttempts: 0`）
+- **历史 Phase 5 冻结工件（只读保留，执行器禁止原地覆盖，`ADM-20`）**：[`EXP-002-R/offline-dry-run.json`](EXP-002-R/offline-dry-run.json)（SHA-256 保持 `9bc30c51e087927ac4c1a4f8da0bcd21804392c7ec70ab874e5e5941f5c6e1cc` 未变）
 - **模型与密钥硬规则（Owner 2026-11-02 / 2026-11-03）**：固定单模型 **`deepseek-v4.1-flash`**（DeepSeek V4.1 Flash 1017），**复用现有授权 Sub2API Key 与既有路由，严禁创建/轮换/更改任何现有 Key 的配额、过期时间或权限**；不使用 Claude；严禁触碰正式 TB2 数据集、运行器、Docker 配置或历史账本。
 
 > [!CAUTION]
-> **保持 `NOT_READY` 的显式门禁（全部满足并获 Owner 书面授权前，绝不解锁 `AllowPaidNetwork`）**：
-> 1. **Phase 5 双独立复验通过**：Opus 5.5 xhigh 与 Astra 6.1 独立复验本收敛分支并关闭阻塞项；
-> 2. **生产侧实验隔离开关就绪**：仅在研究实验配置下启用 `DF-6` 追加式类型化提示（`immutable_typed_side_notice`）与 `ID-10` 边追踪（严禁污染默认 CLI/Desktop 生产路径）；
-> 3. **真实多任务配对语料清单冻结**：将当前 4 类离线 V1–V3 合成骨架扩充至 20 个（试点）独立隔离 Git 任务仓并冻结 `MANIFEST.sha256`；
-> 4. **Owner 逐阶段书面批准**：先批试点（`900` 请求硬上限），试点报告审结后再另批正式研究（`4,500` 请求硬上限）。
+> **保持 `NOT_READY` 的四项硬准入门（G1–G4 全部留证并获 Owner 书面授权前，绝不解锁 `AllowPaidNetwork`）**：
+> - **G1（双独立审核通过）**：Gemini Carbon 与 Astra 6.1 独立复验 Phase 6 分支并确认协议与代理无 `OPEN` 阻塞项；
+> - **G2（研究态隔离开关 + `ID-10` 生产接线就绪）**：仅在研究配置下启用 Locator-only `OriginCognitiveHint`（`IDEP-P5-2`）与 `derived_origins` 边追踪，不污染默认 CLI/Desktop 路径，并为在线传输层配置安全认证透传（`ForwardAuthHeader`）与合理长超时；
+> - **G3（冻结独立隔离任务仓清单）**：将当前 4 类行为级离线 V1–V3 合成骨架扩充至 20 个（试点）/ 120 个（正式）独立隔离 Git 任务仓及配套外部确定性行为 Verifier，冻结 `MANIFEST.sha256`；
+> - **G4（Owner 逐阶段书面批准）**：先批工程试点（`1,300` 总请求硬上限），试点报告审结后再另批正式研究（`7,500` 总请求硬上限）。
 
 ---
 
-## 1. 为什么改为配对分叉设计（`DF-8` / `OPUS-ECA-19/32`）
+## 1. 预注册单因子配对分叉设计（修复 `P5-LOOP-07` 与 `ADM-01/02`）
 
-Phase 4 的非配对 6 臂试点（6 题 × 6 臂 = 36 trials）在双审中被证明统计功效严重不足：由于不同编码任务本身难度方差巨大，6 题无配对设计几乎无法区分真实净收益与任务噪声。
+### 1.1 唯一主终点与单一主要对比（杜绝多机制混并）
 
-Phase 5 遵循 **`DF-8`** 改用**同状态快照单因子配对分叉（Paired-Fork）设计**：
-1. **确定性分叉时刻（Fork Moment）**：在一个独立任务的基线执行流首次触发预注册候选条件（例如：遇到具备已验证先例的领域失败、或处于长输出检索/跨路径排障节点）的**精确时刻 $t^*$** 暂停；
-2. **精确状态快照（State Snapshot）**：在 $t^*$ 冻结并校验：
-   - 完整工作区文件树内容摘要 `PreForkWorkspaceHash`（SHA-256）；
-   - Git 仓库 HEAD 与工作树状态；
-   - 至 $t^*$ 为止的精确对话前缀（字节级一致，确保三分支分叉前零差异）；
-3. **工具与文件系统严格隔离（Branch Isolation）**：从同一快照深度克隆三个物理隔离的工作区副本（写入 `inject_hint` 目录的文件在 `silent_control` 与 `placebo_hint` 中绝对不可见），所有分支受相同外部确定性 Shell Verifier、相同超时（`900 s`）与相同剩余步数预算（`MaxStepsPerBranch = 15`）约束；
-4. **单因子三分支对照（Single-Factor 3-Branch Comparison）**：
-   - **`inject_hint`（治疗分支）**：在 $t^*$ 通过 `DF-6` 追加式类型化提示通道（`OriginCognitiveHint`）注入真实候选提示（L1 居中定位 / L3 先例定位 / L4 `PROBE → REPAIR → VERIFY`）；
-   - **`silent_control`（静默对照）**：在 $t^*$ 零动态注入（基线或 `error_pull_prompt` 静态基线），衡量相对不干预的总净因果效应；
-   - **`placebo_hint`（等字节安慰剂对照）**：在 $t^*$ 通过完全相同的 `OriginCognitiveHint` 格式与等字节数注入无关/无信息中性提示，严格剥离“纯格式提醒效应 / 注意力重聚焦效应”与“真实跨会话信息内容效应”！
+- **唯一主要终点（Primary Endpoint）**：分支结束时（在 `MaxStepsPerBranch = 15` 步与 `900 s` 超时内）由**工作区外部确定性行为 Verifier** 判定的二值通过/失败（`pass ∈ {0, 1}`）。
+  - **单分叉胜负（Win）操作化定义**：对同一分叉点 $f$ 上的配对二元组 $(Y_{\text{inject}}, Y_{\text{control}}) \in \{0,1\}^2$：
+    - `inject_win` 当且仅当 $(1, 0)$；
+    - `control_win` 当且仅当 $(0, 1)$；
+    - **平局（Tie）**：$(1, 1)$ 与 $(0, 0)$，不计入符号检验分歧对数 $d = n_{10} + n_{01}$，但**必须**在结果表中完整报告 $(n_{11}, n_{10}, n_{01}, n_{00})$ 与绝对通过率差 $\Delta = (n_{10}-n_{01})/N$。
+- **冻结的三分支单因子定义（彻底消除 `ADM-02` 歧义与三机制混并）**：
+  - **三分支完全共享的底座**：所有三分支在分叉前后的工具集合、**主动 `Recall` 工具可用性**、审批策略、沙箱、Verifier 与剩余预算 **100% 完全相同**；
+  - **`inject_hint`（治疗分支 — 单一机制）**：仅在分叉时刻 $t^*$ 通过 `DF-6` 追加式 **Locator-only `OriginCognitiveHint`** 通道注入**单一机制**的先例定位符（指向已验证解决的 L1 历史先例会话/序号，**零历史正文落盘**，引导模型按需通过宿主授权路径读取并校验；L4 跨会话 Schema 迁移对比另立独立队列 M2，绝不与 M1 混池）；
+  - **`silent_control`（冻结静默对照）**：在 $t^*$ **零动态提示注入**（删除 Phase 5 “或 `error_pull_prompt` 静态基线”的模糊表述！主动 `Recall` 工具与系统提示在三分支中完全一致，使 `inject_hint vs silent_control` 成为严格单因子对比）；
+  - **`placebo_hint`（精确等字节安慰剂对照）**：在 $t^*$ 通过同一 `OriginCognitiveHint` 通道注入**逐字节等长**（`len(placeboMsg.Content) == len(injectMsg.Content)`，已由 `exp002r-runner` 实测校验）的无信息中性占位定位信封，用于剥离“格式重聚焦效应”与“真实先例定位信息内容效应”。
+
+### 1.2 形式化分叉时刻谓词 $t^*$、快照绑定与分支顺序随机化
+
+1. **形式化 $t^*$ 触发谓词（非举例定义）**：在任务基线预分叉流（步数 $t \in [1, \text{PreforkMaxSteps}=10]$）中，取**首次**同时满足以下全部条件的工具调用结束时刻为 $t^*$：
+   - `call.Outcome == monitor.Failed` 且 `ClassifyEtiology(call) == EtiologyDomainExecution`；
+   - `L1 NavIndex` 在严格时间因果守卫（`prior.UpdatedAt <= activeStart`）、同血缘排除（`prior.LineageRoot != current.LineageRoot`）与实时 `source_fences` 授权检查下，命中至少 1 条同错误类已解决先例；
+   - 该候选通过 `SpecificityThresholdGate`（首次失败 `ExcessInfoNats >= 14.4`，同类/同实体重复域失败 `>= 8.31`）且 L2 对其绑定主张判定 `Usable == true`。
+   - 若任务在 $t \le 10$ 内结束或未触发 $t^*$，记为 `forkless_task`（计入 `ForklessTaskAllowance` 预算，不计入配对分叉样本 $N$）。
+2. **完整快照绑定（`ADM-18`）**：在 $t^*$ 计算并校验 `PreForkFullSnapshotHash`，绑定：(a) 全部工作区文件路径、**POSIX 文件权限位**与字节内容；(b) 精确 **`git rev-parse HEAD`** 与 `git status --porcelain`；(c) 至 $t^*$ 为止的精确对话前缀 SHA-256（`PreForkConvPrefixHash`）。
+3. **分支执行顺序随机化（`P5-LOOP-07`）**：每个分叉点使用预注册确定性种子随机置换 `[inject_hint, silent_control, placebo_hint]` 的执行顺序，消除上游延迟/网关缓存漂移引起的顺序混杂。
+
+### 1.3 互斥判定规则、多重比较校正与缺失处理（`ADM-01` / `P5-LOOP-07`）
+
+- **主要对比与次要对比层级（Holm-Bonferroni 校正）**：
+  - **主要假设 $H_{\text{primary}}$**：`inject_hint` vs `silent_control`（严格双侧精确二项符号检验，$\alpha = 0.05$）；
+  - **次要机制敏感性对比 $H_{\text{placebo}}$**：`inject_hint` vs `placebo_hint`（检验真实信息内容净增益；若联合宣称两项显著，采用 **Holm-Bonferroni** 逐步校正：较小 $p$ 须 $\le 0.025$，较大 $p$ 须 $\le 0.05$）；
+  - **次要效率与行为观测终点（不计入主显著性门控，完整并列报告）**：`TOTAL TOKENS`（缓存单列不双计）、`EFFECTIVE TIME`、`ACTUAL COST USD`（缺失标 `UNKNOWN`）、`cached_tokens` 命中率、定位符解析率、先探针再修复遵从率；
+  - **独立跨会话学习队列（M2）**：待 M1 证实先例定位推送具备正向净收益后再单独预注册，比较“有 L4 历史反例抑制/闭合笔记回流”vs“无 L4 回流”。
+- **互斥决策规则（仅适用于正式研究 $N=120$；工程试点 $N=20$ 严禁下显著性结论）**：
+  - **`SUPPORT`（支持）**：$H_{\text{primary}}$ 精确双侧 $p \le 0.05$ **且** $n_{10} > n_{01}$（正向胜出）**且** `inject_hint` 对 `placebo_hint` 点估计非负（若同时要求机制确证，则两对比须通过 Holm-Bonferroni）；
+  - **`FALSIFY`（证伪）**：满足以下任一条件：(a) $H_{\text{primary}}$ 精确双侧 $p \le 0.05$ 且 $n_{01} > n_{10}$（显著退化）；或 (b) $d \ge 25$ 且 `inject_hint` 的精确双侧 95% Clopper-Pearson 置信区间上界低于 $+0.05$（排除具实用价值的正净收益）；或 (c) `inject_hint` 显著劣于 `placebo_hint`（$p \le 0.025$ 且负向）；
+  - **`INCONCLUSIVE`（证据不足）**：上述两者均未触发（例如分歧对数 $d$ 不足或 95% 区间同时跨越 $0$ 与 $+0.15$）。
+- **缺失与上游故障处理**：仅当某分支发生经审计确认的非模型上游故障（SSE 截断/EOF/5xx/环境异常）时，保留原始记录并允许从同一 $t^*$ 快照独立恢复最多 2 次；若 2 次恢复后仍不可用，该分叉记为 `infra_incomplete`，同时报告完整配对分析（Complete-Pair）与最坏情况边界敏感性（Worst-Case ITT Bounds）。模型正常完成但验证失败**绝不重试**。
 
 ---
 
-## 2. 精确双侧 $\alpha=0.05$ 符号检验功效表（修正 Opus 脚本单双侧差异）
+## 2. 精确双侧条件与无条件功效表（修复 `P5-LOOP-08`、`ADM-03`、`ADM-04`）
 
 > [!NOTE]
-> **Phase 5 审计发现并纠正的细节**：Opus 审查报告 `LEARNING_AND_CAUSALITY_REVIEW.md:109` 文字标注为“双侧 $\alpha=0.05$”，但其附带脚本 `raw/exp002r_paired_power.py:13` 实际执行的是单侧 `sf < 0.05`。本协议与 [`exp002r-runner`](../../../internal/cogevo/cmd/exp002r-runner/main.go) 采用**严格双侧精确二项符号检验**（要求 $2 \cdot P_{H_0}(X \ge k_{\text{crit}}) \le 0.05$，$H_0: p = 0.5$），下表直接由 `exp002r-runner` 生成并冻结于 [`offline-dry-run.json`](EXP-002-R/offline-dry-run.json)：
+> - **引用精确修正（`ADM-04`）**：Opus Phase 4 报告 `LEARNING_AND_CAUSALITY_REVIEW.md:109` 正文标注双侧 $\alpha=0.05$，但其脚本 `raw/exp002r_paired_power.py` 在 **`:4`** 注释说明单侧并在 **`:26`** 执行单侧判定 `if d and sf(n10, d) < alpha:`（`:13` 为 `def sf(k, n):` 辅助函数）。
+> - **无条件功效修正（`P5-LOOP-08` / `ADM-03`）**：真实运行时分歧对数 $D \sim \text{Binomial}(N, r_{\text{disc}})$ 为随机变量。Phase 5 将条件于固定 $d=30$ 的 `80.3%` 误写为 “100 分叉达到 $\ge 80\%$ 功效”——实际对随机 $D \sim \text{Binomial}(100, 0.30)$ 求期望的**无条件功效仅为 `74.66%`**（Holm $\alpha=0.025$ 下仅 `66.10%`）。Phase 6 因此将**正式研究样本量上调至 `N = 120` 分叉**（无条件主对比功效 **`83.34% >= 80%`**）。
 
-| 分歧对数 $d$（一方胜、另一方负） | 精确双侧临界胜场 $k_{\text{crit}}$ | 精确一类错误率 $\alpha_{\text{exact}}$ | $p_{\text{win}}=0.70$ 功效 | $p_{\text{win}}=0.75$ 功效 | $p_{\text{win}}=0.80$ 功效 | $p_{\text{win}}=0.85$ 功效 |
+### 2.1 无条件精确双侧功效表（$D \sim \text{Binomial}(N, 0.30)$，$p_{\text{win}}=0.75$，由 `exp002r-runner` 精确计算）
+
+| 分叉总数 $N$ | 期望分歧对 $E[D]$ | 检验水平 $\alpha_{\text{two-sided}}$ | 精确无条件功效 | 精确无条件零假设拒绝率 | 阶段定位 |
+|---:|---:|---:|---:|---:|---|
+| **`20`**（Stage 1 试点） | `6.0` | `0.050` | **`9.90%`** | `1.30%` | **仅工程可行性试点**（测分歧率/缓存/遵从率，**严禁做显著性宣称**） |
+| `20` | `6.0` | `0.025` | `4.92%` | `0.46%` | 同上（Holm 档） |
+| `100`（Phase 5 旧设计） | `30.0` | `0.050` | `74.66%` | `3.07%` | **低于 80% 门线（已废弃）** |
+| `100` | `30.0` | `0.025` | `66.10%` | `1.64%` | 低于 80% 门线 |
+| **`120`**（**Stage 2 正式研究**） | `36.0` | `0.050` | **`83.34%`** | `3.31%` | **主对比满足 $\ge 80\%$ 无条件功效** |
+| `120` | `36.0` | `0.025` | `76.07%` | `1.69%` | 若需 Holm 双对比均 $\ge 80\%$ 见 `N=150` |
+| `150`（双对比满功效参考） | `45.0` | `0.050` / `0.025` | `91.60%` / **`86.11%`** | `3.60%` / `1.71%` | 备选扩样参考 |
+
+### 2.2 条件于固定分歧对 $d$ 的精确双侧 $\alpha=0.05$ 功效参考
+
+| $d$ | $k_{\text{crit}}$ | $\alpha_{\text{exact}}$ | $p_{\text{win}}=0.70$ | $p_{\text{win}}=0.75$ | $p_{\text{win}}=0.80$ | $p_{\text{win}}=0.85$ |
 |---:|---:|---:|---:|---:|---:|---:|
 | `10` | `9` | `0.0215` | `14.9%` | `24.4%` | `37.6%` | `54.4%` |
-| `15` | `12` | `0.0352` | `29.7%` | `46.1%` | `64.8%` | `82.3%` |
-| `20` | `15` | `0.0414` | `41.6%` | `61.7%` | **`80.4%`** | **`93.3%`** |
-| `25` | `18` | `0.0433` | `51.2%` | `72.7%` | **`89.1%`** | **`97.5%`** |
-| `30` | `21` | `0.0428` | `58.9%` | **`80.3%`** | **`93.9%`** | **`99.0%`** |
-| `40` | `27` | `0.0385` | `70.3%` | **`89.7%`** | **`98.1%`** | **`99.9%`** |
-| `50` | `33` | `0.0328` | `78.2%` | **`94.5%`** | **`99.4%`** | **`99.98%`** |
-
-**样本量含义**：
-- 若真实配对分歧率约为 `30%` 且条件胜率 $p_{\text{win}} \ge 0.75$，需约 **`100` 个分叉点（产生 $\approx 30$ 个分歧对）**才能在严格双侧 $\alpha=0.05$ 下达到 $\ge 80\%$ 统计功效；
-- **试点阶段（`20` 分叉点）**的科学目标不是做最终显著性宣称，而是实测：(1) 真实分歧率与 `cached_tokens` 命中率、(2) 模型采纳率与探针遵从率、(3) 排除明显负效应或网关故障，再决定是否申请 `100` 分叉点正式研究。
+| `20` | `15` | `0.0414` | `41.6%` | `61.7%` | `80.4%` | `93.3%` |
+| `30` | `21` | `0.0428` | `58.9%` | `80.3%` | `93.9%` | `99.0%` |
+| `36` | `25` | `0.0288` | `61.3%` | `83.2%` | `95.6%` | `99.5%` |
+| `40` | `27` | `0.0385` | `70.3%` | `89.7%` | `98.1%` | `99.9%` |
+| `50` | `33` | `0.0328` | `78.2%` | `94.5%` | `99.4%` | `99.98%` |
 
 ---
 
-## 3. 单一统一预算权威与三项主效率指标（修复 Astra `P4-14` `720 vs 1080` 冲突）
+## 3. 唯一统一预算权威（修复 `P5-LOOP-09`、`ADM-05/07/11`）
 
-全部预算数字由 [`BudgetConfig.Validate()`](../../../internal/cogevo/cmd/exp002r-runner/main.go) 单一代码结构强制校验精确等式 `MaxRequests == ForkCount * BranchesPerFork * MaxStepsPerBranch`（任何算术不一致即拒绝运行）：
+由 [`BudgetConfig.Validate()`](../../../internal/cogevo/cmd/exp002r-runner/main.go) 单一代码结构强制校验精确分解等式，彻底废除所有历史冲突数字（`720` / `900` / `1,080` / `4,500`）：
 
-| 阶段 | 分叉点 `ForkCount` | 每分叉分支数 | 每分支步数上限 | **单一权威防失控硬上限 `MaxRequests`** | 并发上限 | 单分支超时 | `AllowPaidNetwork` |
-|---|---:|---:|---:|---:|---:|---:|---|
-| **Stage 1：配对分叉试点** | `20` | `3` | `15` | **`900`**（`20 × 3 × 15`） | `<= 2` | `900 s` | **`false`（锁定）** |
-| **Stage 2：配对分叉正式** | `100` | `3` | `15` | **`4,500`**（`100 × 3 × 15`） | `<= 2` | `900 s` | **`false`（锁定）** |
+$$\text{MaxRequests} = \underbrace{(N_{\text{fork}} + N_{\text{forkless}})\cdot S_{\text{prefork}}}_{\text{PreforkMaxRequests}} + \underbrace{N_{\text{fork}} \cdot 3 \cdot S_{\text{branch}}}_{\text{BranchMaxRequests}} + \underbrace{N_{\text{rec\_tasks}} \cdot R_{\max} \cdot S_{\text{branch}}}_{\text{RecoveryReserveRequests}}$$
 
-- **Owner 2026-11-03 成本口径**：不以累计美元封顶作为自动停止条件；上述 `MaxRequests` 是**防止死循环与失控调用的本地工程硬护栏**，且全程不修改现有 Sub2API Key 的任何配额、过期时间或权限；
-- **三项主效率输出指标（与原始 Verifier 成功率并列报告，不合成加权分）**：
-  1. **TOTAL TOKENS**（总输入含缓存 + 输出，缓存单列绝不重复相加；缺失标 `UNKNOWN`）；
-  2. **EFFECTIVE TIME**（墙钟时间仅扣减可归因上游 429/5xx/传输失败等待及退避，保留原始墙钟与明细）；
-  3. **ACTUAL COST USD**（按每请求唯一 `X-Request-ID` 与 `X-Exp-Tag: exp002r/<stage>/<branch>/<fork>/<step>` 对账本地 Sub2API 实付账单，无法对账处保持 `UNKNOWN`）。
+| 阶段 | 分叉数 $N_{\text{fork}}$ | 无分叉冗余 $N_{\text{forkless}}$ | 预分叉预算（10 步） | 三分支预算（15 步） | 独立上游恢复冗余（$\le 2$ 次/题） | **唯一权威总硬上限 `MaxRequests`** | 并发硬界 | 单分支超时 | `AllowPaidNetwork` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **Stage 1：工程试点** | `20` | `5` | `250` | `900` | `150`（`5×2×15`） | **`1,300`** | `<= 2`（硬校验） | `900 s`（硬校验） | **`false`（锁定）** |
+| **Stage 2：正式研究** | `120` | `30` | `1,500` | `5,400` | `600`（`20×2×15`） | **`7,500`** | `<= 2`（硬校验） | `900 s`（硬校验） | **`false`（锁定）** |
+
+- **独立恢复计量（`ADM-05`）**：上游故障恢复请求使用专用分支标签 `exp002r/<stage>/recovery/<fork>/s<step>` 与 `X-Recovery-Attempt: 1|2`，由 `AdmissionProxy` 记入独立计数器 `RecoveryForwardedCount <= RecoveryReserveRequests` 与 `TaskRecoveryRetries[fork] <= 2`，**不侵占**正常分叉分支的 15 步限额；
+- **逐分支步数防失控（`ADM-10`）**：`AdmissionProxy` 解析五段标签并按 `BranchSteps[stage/branch/fork]` 强制单分支 $\le 15$ 步（预分叉 $\le 10$ 步），杜绝单一失控分支耗尽全局预算；
+- **Owner 2026-11-03 成本原则**：不以累计美元封顶作为自动停止条件；上述上限为防失控工程护栏，且全程不修改任何现有 Sub2API Key 的配额/权限/过期时间。
 
 ---
 
-## 4. 离线可执行验证结果（修复 Astra `CE-12` 硬上限回环自测与 V1–V3）
+## 4. Phase 6 离线可执行验证结果（修复 `P5-LOOP-10/11/12`、`ADM-09..21`）
 
-执行命令（零付费、零外网）：
+### 4.1 复现命令（零付费、零外网、不覆盖 Phase 5 冻结工件）
+
 ```bash
 go test -race -count=1 -v ./internal/cogevo/cmd/exp002r-runner/...
 go run ./internal/cogevo/cmd/exp002r-runner -mode=dry-run \
-  -out docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run.json
+  -fixed-timestamp=2026-12-03T00:00:00Z \
+  -out docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run-phase6.json
 ```
 
-实测验证结果（[`offline-dry-run.json`](EXP-002-R/offline-dry-run.json)，`allOfflineGatesPass: true`）：
-1. **`CE-12` 本地 HTTP 回环硬请求上限与重启持久化证明（`TestExp002RHardRequestCapLoopbackAndRestartPersistence` PASS）**：
-   - 在真实 `httptest.Server` 计数目标 + 本地 `AdmissionProxy` 上配置 `MaxRequests = 20`（单元测试亦验证 `12`），发送 `25` 个有效请求：目标服务器精确收到 **`20`** 次请求，第 `21..25` 次在转发前被硬拒绝返回 **`HTTP 429`（`HARD_MAX_REQUESTS_REACHED`）**；
-   - **进程重启持久化验证**：关闭代理实例并从原子落盘的 `proxy-state.json` 重载新代理实例后，再发第 `26` 次请求仍被硬拒绝（`HTTP 429`），上游命中数严格维持 **`20`**；
-   - **元信息与模型锁**：缺失 `X-Request-ID` / `X-Exp-Tag` 返回 `HTTP 400`（`0` 上游命中）；错误模型（`claude-opus-4`）返回 `HTTP 403`（`0` 上游命中）；任何非 loopback 地址在构造期即被拒绝；`sharedSub2ApiKeyTouched = false`。
-2. **V1–V3 配对分叉隔离预检（4 类任务骨架 `100% PASS`）**：
-   - **V1**：正确补丁通过外部确定性验证器，错误/盲改补丁全部失败（`4/4`）；
-   - **V2**：初始工作区及完整 `git log --all -p` 历史扫描确认跨会话答案零泄漏（`4/4`）；
-   - **V3**：三分支克隆前 `PreForkWorkspaceHash` 逐字节一致，向 `inject_hint` 写入文件在 `silent_control` 与 `placebo_hint` 中不可见（`4/4`）。
+### 4.2 实测结果总览（[`offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)，全部运行期实测、零自证常量）
+
+1. **Fail-Closed 持久化与准入代理（`P5-LOOP-10/11/12`、`ADM-05/09/10/11/12/15`）**：
+   - **持久化失败即闭（`ADM-09` / `P5-LOOP-10`）**：将状态目录设为只读 `0500` 后发起请求，代理回滚内存预留并返回 **`HTTP 503`（`PERSISTENCE_FAILED_CLOSED`）**，上游命中严格 **`0`**；启动时拒收 0 字节损坏状态文件与 `Stage` 不匹配状态文件；
+   - **严格 JSON 单键解析与规范重序列化（`P5-LOOP-11`）**：拒收重复 `"model"` 键、大小写折叠 `"MODEL"` 键（`HTTP 400`，`0` 上游命中），转发规范重序列化 JSON；超 2 MiB 请求体返回显式 **`HTTP 413`**（`ADM-12`）；
+   - **唯一 ID、结构化标签、单分支步数、独立恢复与并发信号量（`ADM-05/10/11`）**：重复 `X-Request-ID` 返回 `HTTP 409`；非法 `X-Exp-Tag` 返回 `HTTP 400`；单分支超限返回 `HTTP 429`（`BRANCH_STEP_CAP_REACHED`）；并发突发实测 `maxObservedInFlight == 2 <= 2`；账本 `Seq` 严格单调唯一；
+   - **本地网关 `:18080` 与非回环双阻断（`P5-LOOP-12`）**：离线模式拒接 `127.0.0.1:18080` 与一切非 loopback 地址；运行期实测 `upstreamAuthHeadersObserved == 0`、`externalNetworkDialAttempts == 0`（离线默认关闭认证透传；在线传输层显式开启 `ForwardAuthHeader=true` 已通过独立单测验证，`ADM-12`）。
+2. **非空转 V1–V3 行为与通道隔离预检（4 类任务骨架，`100% PASS`）**：
+   - **V1 行为级外部 Python Verifier（`ADM-17`）**：4/4 任务全部通过四类补丁测试：`goodPatch` 通过；**`wrongPlusAnswerLinePatch`（错误逻辑 + 注释/变量塞入答案串）全部失败**；`stalePatch` 全部失败；`blindEditPatch` 全部失败；
+   - **V2 非空转前序会话泄漏扫描 + 双正对照（`ADM-16`）**：为每任务构建真实前序会话目录写入 `SECRET_*`，扫描全工作区（含未跟踪文件）与 `git log --all -p`——洁净候选 4/4 `CLEAN`；**植入未跟踪文件正对照 4/4 检出 `DIRTY`**；**植入 Git 历史后删除正对照 4/4 检出 `DIRTY`**；
+   - **V3 全快照绑定 + 真实 `DF-6` 等字节通道（`ADM-02/18/19`）**：正例验证 `chmod 0755`、新增提交与改动对话前缀均改变 `PreForkFullSnapshotHash`；真实调用 `eca.BuildLocatorHintEnvelope` 与 `eca.ProjectHintMessage`，实测 `inject_hint` 与 `placebo_hint` **逐字节等长**（`166==166`、`175==175`、`172==172`、`172==172` B）且定位符信封零历史正文落盘；
+   - **环境隔离与字节级可复现（`ADM-20/21`）**：隔离 `HOME`/`GIT_CONFIG_GLOBAL=/dev/null`/`commit.gpgsign=false`/`core.hooksPath=/dev/null` 并固定提交时间，在注入 `commit.gpgsign=true` 恶劣环境下仍 100% 通过，且 `-fixed-timestamp` 双次运行产出完全一致的 SHA-256，尝试覆盖冻结 Phase 5 工件 `offline-dry-run.json` 被硬拒绝。
 
 ---
 
-## 5. 随机 Holdout 与在线实验治理硬边界（Owner §12 / `G17`）
+## 5. 随机 Holdout 与在线实验治理硬边界（Owner §11 / `G17`）
 
-1. **绝不对生产用户开启随机 Holdout**：一切随机分派与配对分叉严格限定于经 Owner 批准的离线/隔离研究实验任务队列；
-2. **绝不为对照而关闭安全或验证底座**：任何实验臂均**严禁关闭**审批（Approval）、沙箱（Sandbox）、工具策略（Tool Policy）、来源隐私围栏（`source_fences` / `PurgeSession`）或 Host/User 声明的 Required Checks；对照差异仅限于是否注入软认知提示；
-3. **异常恢复纪律**：仅确认非模型原因（SSE 截断、EOF、畸形 DSML、5xx、环境异常）时保留首次日志并最多独立恢复 2 次；模型正常完成但功能失败绝不自动重试；
-4. **紧急停止条件**：Owner 叫停、检测到模型/路由回退、出现未带 `X-Exp-Tag` 请求、硬上限闸门触发、或任何未授权工作区写入。
-
----
-
-## 6. 修订记录
-
-- `2026-12-02`（Phase 4）：首版 M1/M2 非配对协议（标记 `NOT_READY`）。
-- `2026-12-02`（Phase 5 `DF-8`）：重写为三分支配对分叉协议，统一预算单一权威（`900` / `4,500`），修正双侧 $\alpha=0.05$ 精确符号检验功效表，并实现与验证可执行离线执行器、V1–V3 隔离与 `CE-12` 本地回环硬上限重启持久化自测；**保持 `NOT_READY`，0 付费请求**。
+1. **绝不对生产用户开启随机 Holdout**：一切配对分叉仅限经 Owner 批准的离线/隔离研究任务队列；
+2. **绝不为对照关闭安全/验证底座**：任何臂严禁关闭 Approval、Sandbox、Tool Policy、`source_fences`/`PurgeSession` 或 Host Required Checks；
+3. **紧急停止条件**：Owner 叫停、检测到模型/路由回退、出现未带合法 `X-Exp-Tag` 或重复 `X-Request-ID` 请求、任一硬上限或持久化故障闸门触发、或任何未授权工作区写入。

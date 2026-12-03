@@ -10,23 +10,25 @@ func TestExp002RBudgetSingleAuthorityAndOfflineLock(t *testing.T) {
 	if err := pilot.Validate(); err != nil {
 		t.Fatalf("DefaultPilotBudget invalid: %v", err)
 	}
-	if pilot.MaxRequests != 900 || pilot.AllowPaidNetwork {
-		t.Fatalf("expected pilot MaxRequests=900 and AllowPaidNetwork=false, got %+v", pilot)
+	if pilot.BranchMaxRequests != 900 || pilot.PreforkMaxRequests != 250 || pilot.RecoveryReserveRequests != 150 || pilot.MaxRequests != 1300 || pilot.AllowPaidNetwork {
+		t.Fatalf("unexpected pilot budget authority: %+v", pilot)
 	}
 
 	full := DefaultFullStudyBudget()
 	if err := full.Validate(); err != nil {
 		t.Fatalf("DefaultFullStudyBudget invalid: %v", err)
 	}
-	if full.MaxRequests != 4500 || full.AllowPaidNetwork {
-		t.Fatalf("expected full MaxRequests=4500 and AllowPaidNetwork=false, got %+v", full)
+	if full.ForkCount != 120 || full.BranchMaxRequests != 5400 || full.PreforkMaxRequests != 1500 || full.RecoveryReserveRequests != 600 || full.MaxRequests != 7500 || full.AllowPaidNetwork {
+		t.Fatalf("unexpected full study budget authority: %+v", full)
 	}
 
-	// Mismatched arithmetic (reproducing Astra P4-14 720 vs 1080 bug) MUST be rejected.
-	badMath := pilot
-	badMath.MaxRequests = 720
-	if err := badMath.Validate(); err == nil {
-		t.Fatalf("expected arithmetic mismatch (720 != 900) to fail validation")
+	// Legacy contradictory or mismatched budgets (720, 900, 1080, 4500) MUST fail validation.
+	for _, badCap := range []int{720, 900, 1080, 4500} {
+		badMath := pilot
+		badMath.MaxRequests = badCap
+		if err := badMath.Validate(); err == nil {
+			t.Fatalf("expected legacy/mismatched MaxRequests=%d to fail validation", badCap)
+		}
 	}
 
 	// Paid network unlock MUST be rejected while NOT_READY.
@@ -45,10 +47,6 @@ func TestExp002RBudgetSingleAuthorityAndOfflineLock(t *testing.T) {
 }
 
 func TestExp002RExactTwoSidedSignTestPower(t *testing.T) {
-	// Verify exact two-sided alpha=0.05 sign test at d=10, p=0.80:
-	// Under H0=0.5, 2*(C(10,10)+C(10,9))/1024 = 22/1024 = 0.021484 <= 0.05 (kCrit=9),
-	// whereas k=8 would give 2*56/1024 = 0.109375 > 0.05 (NOT valid two-sided 0.05!).
-	// Exact two-sided power at p=0.80: P(X>=9) + P(X<=1) = 0.8^10 + 10*0.8^9*0.2 + 0.2^10 + 10*0.2^9*0.8 ~= 0.375814.
 	c10 := ExactTwoSidedSignTestPower(10, 0.80, 0.05)
 	if c10.CriticalMinWins != 9 {
 		t.Fatalf("expected two-sided kCrit=9 for d=10 alpha=0.05, got %+v", c10)
@@ -60,7 +58,6 @@ func TestExp002RExactTwoSidedSignTestPower(t *testing.T) {
 		t.Fatalf("unexpected exact two-sided power for d=10 p=0.80: got %.6f", c10.ExactPower)
 	}
 
-	// Verify 80% power is reached by d=25 at p=0.80 (two-sided alpha=0.05).
 	c25 := ExactTwoSidedSignTestPower(25, 0.80, 0.05)
 	if c25.ExactPower < 0.80 || c25.ExactSizeAlpha > 0.05 {
 		t.Fatalf("expected >=80%% two-sided power at d=25 p=0.80, got %+v", c25)
@@ -78,28 +75,31 @@ func TestExp002RHardRequestCapLoopbackAndRestartPersistence(t *testing.T) {
 	if proof.RejectedWithHTTP429 != 5 {
 		t.Fatalf("CE-12: expected 5 requests hard-rejected with HTTP 429, got %d (%+v)", proof.RejectedWithHTTP429, proof)
 	}
-	if !proof.RestartPostCapBlockedPass {
-		t.Fatalf("CE-12: request after proxy restart MUST remain blocked with 0 extra upstream hits: %+v", proof)
-	}
-	if !proof.UntaggedRequestBlockedPass || !proof.WrongModelBlockedPass || !proof.NonLoopbackRefusedPass || proof.SharedSub2APIKeyTouched {
-		t.Fatalf("safety boundary check failed: %+v", proof)
+	if !proof.RestartPostCapBlockedPass || !proof.PersistFailClosed503Pass || !proof.DuplicateJSONKeyBlockedPass ||
+		!proof.UntaggedRequestBlockedPass || !proof.MalformedTagBlockedPass || !proof.DuplicateIDBlockedPass ||
+		!proof.WrongModelBlockedPass || !proof.BranchStepCapBlockedPass || !proof.RecoverySeparateCountPass ||
+		!proof.NonLoopbackRefusedPass || !proof.Gateway18080RefusedPass ||
+		proof.MaxObservedInFlight > 2 || proof.UpstreamAuthHeadersObserved != 0 || !proof.LedgerSeqStrictlyMonotonic {
+		t.Fatalf("Phase 6 loopback safety boundary proof failed: %+v", proof)
 	}
 }
 
 func TestExp002RPairedForkV1V2V3IsolationAndDryRun(t *testing.T) {
-	rep, err := buildDryRunReport()
+	rep, err := buildDryRunReport("2026-12-03T00:00:00Z")
 	if err != nil {
 		t.Fatalf("buildDryRunReport failed: %v", err)
 	}
-	if !rep.AllOfflineGatesPass || rep.PaidModelRequestsSent != 0 || rep.ExperimentStatus != "NOT_READY_OFFLINE_DRY_RUN_ONLY" {
+	if !rep.AllOfflineGatesPass || rep.ExperimentStatus != "NOT_READY_OFFLINE_PREFLIGHT_ONLY" || rep.LoopbackHardCapProof.ExternalNetworkDialAttempts != 0 {
 		t.Fatalf("dry-run report failed invariants: %+v", rep)
 	}
 	if len(rep.PairedForkV1V2V3Checks) != 4 {
 		t.Fatalf("expected 4 synthetic paired-fork families, got %d", len(rep.PairedForkV1V2V3Checks))
 	}
 	for _, r := range rep.PairedForkV1V2V3Checks {
-		if !r.V1CorrectPatchPass || !r.V1WrongPatchFails || !r.V2ZeroLeakGitScan || !r.V3BranchIsolatedPass {
-			t.Fatalf("V1/V2/V3 failed for %s: %+v", r.TaskID, r)
+		if !r.V1GoodPatchBehaviorPass || !r.V1WrongPlusAnswerLineFails || !r.V1StalePatchFails || !r.V1BlindEditPatchFails ||
+			!r.V2CleanCandidatePass || !r.V2PositiveUntrackedDetected || !r.V2PositiveGitHistoryDetected ||
+			!r.V3SnapshotBindsHeadAndMode || !r.V3BranchIsolatedPass || !r.V3LocatorOnlyZeroProsePass || !r.V3EqualBytePlaceboExactPass {
+			t.Fatalf("Phase 6 V1/V2/V3 behavioral/non-vacuous check failed for %s: %+v", r.TaskID, r)
 		}
 	}
 }

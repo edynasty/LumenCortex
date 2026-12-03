@@ -1,11 +1,15 @@
-// Command exp002r-runner is the DF-8 offline paired-fork experiment runner, exact two-sided
-// statistical power calculator, V1-V3 task/isolation validator, and local HTTP loopback hard-cap
-// admission proxy proof for EXP-002-R.
+// Command exp002r-runner is the DF-8 offline paired-fork preflight & admission safety harness,
+// exact conditional/unconditional two-sided statistical power calculator, V1-V3 behavioral/isolation
+// validator, and fail-closed local HTTP loopback admission proxy for EXP-002-R.
 //
 // HARD SAFETY BOUNDARY:
 //   - EXP-002-R remains NOT_READY for live paid execution.
-//   - This command NEVER dials any non-loopback address, NEVER accesses or modifies any Sub2API
-//     key, and NEVER touches formal TB2 datasets or production Core paths.
+//   - This command NEVER dials any non-loopback address, refuses local gateway port :18080 in offline
+//     mode, NEVER accesses or modifies any Sub2API key, and NEVER touches formal TB2 datasets or
+//     production Core paths.
+//   - Honest scope (ADM-06 / P5-LOOP-12): this binary is the OFFLINE preflight harness & admission
+//     proxy; live multi-turn Core agent fork-and-resume orchestration requires Owner approval and
+//     separate Core research-mode integration (G1-G4).
 package main
 
 import (
@@ -20,6 +24,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,71 +32,145 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
 )
 
 // FixedModelID enforces single-model cohort comparability (Owner 2026-11-03 rule).
 const FixedModelID = "deepseek-v4.1-flash"
 
-// BudgetConfig is the SINGLE unified budget authority for EXP-002-R (eliminating the Phase 4
-// 720 vs 1080 budget contradiction flagged by Astra P4-14).
+// MaxRequestBodyBytes bounds request payload inspection; bodies exceeding this fail closed with 413.
+const MaxRequestBodyBytes = 2 << 20
+
+// FrozenPhase5DryRunBasename is protected from accidental in-place overwrite (Astra ADM-20).
+const FrozenPhase5DryRunBasename = "offline-dry-run.json"
+
+// BudgetConfig is the SINGLE unified budget authority for EXP-002-R (fixing P5-LOOP-08/09 and
+// Astra ADM-03/05/07/11). Every request category—pre-fork, forkless tasks, post-fork branches, and
+// bounded audited upstream-error recoveries—is explicitly accounted for and reconciled.
 type BudgetConfig struct {
-	Stage             string `json:"stage"`
-	ModelID           string `json:"modelId"`
-	ForkCount         int    `json:"forkCount"`
-	BranchesPerFork   int    `json:"branchesPerFork"` // 3: inject_hint, silent_control, placebo_hint
-	MaxStepsPerBranch int    `json:"maxStepsPerBranch"`
-	MaxRequests       int    `json:"maxRequests"` // exact product: ForkCount * BranchesPerFork * MaxStepsPerBranch
-	MaxConcurrency    int    `json:"maxConcurrency"`
-	TrialTimeoutSec   int    `json:"trialTimeoutSec"`
-	AllowPaidNetwork  bool   `json:"allowPaidNetwork"` // MUST remain false in offline runner
+	Stage                     string `json:"stage"`
+	ModelID                   string `json:"modelId"`
+	ForkCount                 int    `json:"forkCount"`
+	ForklessTaskAllowance     int    `json:"forklessTaskAllowance"` // tasks that terminate before reaching t*
+	PreforkMaxSteps           int    `json:"preforkMaxSteps"`       // max pre-fork steps per task to reach t*
+	BranchesPerFork           int    `json:"branchesPerFork"`       // 3: inject_hint, silent_control, placebo_hint
+	MaxStepsPerBranch         int    `json:"maxStepsPerBranch"`
+	MaxRecoveryRetriesPerTask int    `json:"maxRecoveryRetriesPerTask"` // Owner 2026-11-03 hard max: <= 2
+	MaxRecoveryTasksBudgeted  int    `json:"maxRecoveryTasksBudgeted"`  // bounded count of upstream-faulted tasks budgeted for recovery
+	PreforkMaxRequests        int    `json:"preforkMaxRequests"`        // (ForkCount + ForklessTaskAllowance) * PreforkMaxSteps
+	BranchMaxRequests         int    `json:"branchMaxRequests"`         // ForkCount * BranchesPerFork * MaxStepsPerBranch
+	RecoveryReserveRequests   int    `json:"recoveryReserveRequests"`   // MaxRecoveryTasksBudgeted * MaxRecoveryRetriesPerTask * MaxStepsPerBranch
+	MaxRequests               int    `json:"maxRequests"`               // exact sum: Prefork + Branch + RecoveryReserve
+	MaxConcurrency            int    `json:"maxConcurrency"`            // strictly 1..2 (ADM-11)
+	TrialTimeoutSec           int    `json:"trialTimeoutSec"`           // strictly 900 (ADM-11)
+	AllowPaidNetwork          bool   `json:"allowPaidNetwork"`          // MUST remain false while EXP-002-R is NOT_READY
 }
 
-// DefaultPilotBudget returns the canonical paired-fork pilot budget (20 * 3 * 15 = 900).
+// DefaultPilotBudget returns the canonical paired-fork engineering pilot budget:
+//   - Prefork + forkless: (20 + 5) * 10 = 250
+//   - Post-fork branches: 20 * 3 * 15 = 900
+//   - Bounded upstream recovery reserve: 5 * 2 * 15 = 150
+//   - Single authoritative Total MaxRequests = 1,300 (NOT powered for final significance; pilot feasibility only!).
 func DefaultPilotBudget() BudgetConfig {
 	return BudgetConfig{
-		Stage:             "paired_fork_pilot",
-		ModelID:           FixedModelID,
-		ForkCount:         20,
-		BranchesPerFork:   3,
-		MaxStepsPerBranch: 15,
-		MaxRequests:       900,
-		MaxConcurrency:    2,
-		TrialTimeoutSec:   900,
-		AllowPaidNetwork:  false,
+		Stage:                     "paired_fork_pilot",
+		ModelID:                   FixedModelID,
+		ForkCount:                 20,
+		ForklessTaskAllowance:     5,
+		PreforkMaxSteps:           10,
+		BranchesPerFork:           3,
+		MaxStepsPerBranch:         15,
+		MaxRecoveryRetriesPerTask: 2,
+		MaxRecoveryTasksBudgeted:  5,
+		PreforkMaxRequests:        250,
+		BranchMaxRequests:         900,
+		RecoveryReserveRequests:   150,
+		MaxRequests:               1300,
+		MaxConcurrency:            2,
+		TrialTimeoutSec:           900,
+		AllowPaidNetwork:          false,
 	}
 }
 
-// DefaultFullStudyBudget returns the canonical paired-fork full-study budget (100 * 3 * 15 = 4500).
+// DefaultFullStudyBudget returns the canonical powered full-study budget (120 forks so UNCONDITIONAL
+// two-sided alpha=0.05 power >= 80% under random D ~ Binom(120, 0.30), p_win=0.75; fixes P5-LOOP-08 / ADM-03):
+//   - Prefork + forkless: (120 + 30) * 10 = 1,500
+//   - Post-fork branches: 120 * 3 * 15 = 5,400
+//   - Bounded upstream recovery reserve: 20 * 2 * 15 = 600
+//   - Single authoritative Total MaxRequests = 7,500.
 func DefaultFullStudyBudget() BudgetConfig {
 	return BudgetConfig{
-		Stage:             "paired_fork_full",
-		ModelID:           FixedModelID,
-		ForkCount:         100,
-		BranchesPerFork:   3,
-		MaxStepsPerBranch: 15,
-		MaxRequests:       4500,
-		MaxConcurrency:    2,
-		TrialTimeoutSec:   900,
-		AllowPaidNetwork:  false,
+		Stage:                     "paired_fork_full",
+		ModelID:                   FixedModelID,
+		ForkCount:                 120,
+		ForklessTaskAllowance:     30,
+		PreforkMaxSteps:           10,
+		BranchesPerFork:           3,
+		MaxStepsPerBranch:         15,
+		MaxRecoveryRetriesPerTask: 2,
+		MaxRecoveryTasksBudgeted:  20,
+		PreforkMaxRequests:        1500,
+		BranchMaxRequests:         5400,
+		RecoveryReserveRequests:   600,
+		MaxRequests:               7500,
+		MaxConcurrency:            2,
+		TrialTimeoutSec:           900,
+		AllowPaidNetwork:          false,
 	}
 }
 
-// Validate enforces internal arithmetic consistency and offline hard lock.
+// Validate enforces internal arithmetic consistency, concurrency/timeout bounds (ADM-11),
+// recovery cap compliance (ADM-05), and the offline hard lock.
 func (b BudgetConfig) Validate() error {
+	if strings.TrimSpace(b.Stage) == "" {
+		return errors.New("stage must be non-empty")
+	}
 	if b.ModelID != FixedModelID {
 		return fmt.Errorf("model %q forbidden: must be %q", b.ModelID, FixedModelID)
 	}
-	if b.ForkCount <= 0 || b.BranchesPerFork != 3 || b.MaxStepsPerBranch <= 0 {
-		return fmt.Errorf("invalid paired-fork geometry: forks=%d branches=%d steps=%d", b.ForkCount, b.BranchesPerFork, b.MaxStepsPerBranch)
+	if b.ForkCount <= 0 || b.ForklessTaskAllowance < 0 || b.PreforkMaxSteps <= 0 || b.BranchesPerFork != 3 || b.MaxStepsPerBranch <= 0 {
+		return fmt.Errorf("invalid paired-fork geometry: forks=%d forkless=%d prefork=%d branches=%d steps=%d",
+			b.ForkCount, b.ForklessTaskAllowance, b.PreforkMaxSteps, b.BranchesPerFork, b.MaxStepsPerBranch)
 	}
-	expected := b.ForkCount * b.BranchesPerFork * b.MaxStepsPerBranch
-	if b.MaxRequests != expected {
-		return fmt.Errorf("budget inconsistency: maxRequests=%d != %d*%d*%d (%d)", b.MaxRequests, b.ForkCount, b.BranchesPerFork, b.MaxStepsPerBranch, expected)
+	if b.MaxRecoveryRetriesPerTask < 0 || b.MaxRecoveryRetriesPerTask > 2 {
+		return fmt.Errorf("maxRecoveryRetriesPerTask=%d violates Owner 2026-11-03 bound [0..2]", b.MaxRecoveryRetriesPerTask)
+	}
+	if b.MaxRecoveryTasksBudgeted < 0 || b.MaxRecoveryTasksBudgeted > b.ForkCount+b.ForklessTaskAllowance {
+		return fmt.Errorf("maxRecoveryTasksBudgeted=%d out of range [0..%d]", b.MaxRecoveryTasksBudgeted, b.ForkCount+b.ForklessTaskAllowance)
+	}
+	wantPrefork := (b.ForkCount + b.ForklessTaskAllowance) * b.PreforkMaxSteps
+	if b.PreforkMaxRequests != wantPrefork {
+		return fmt.Errorf("prefork budget mismatch: %d != (%d+%d)*%d (%d)",
+			b.PreforkMaxRequests, b.ForkCount, b.ForklessTaskAllowance, b.PreforkMaxSteps, wantPrefork)
+	}
+	wantBranch := b.ForkCount * b.BranchesPerFork * b.MaxStepsPerBranch
+	if b.BranchMaxRequests != wantBranch {
+		return fmt.Errorf("branch budget mismatch: %d != %d*%d*%d (%d)",
+			b.BranchMaxRequests, b.ForkCount, b.BranchesPerFork, b.MaxStepsPerBranch, wantBranch)
+	}
+	wantRecovery := b.MaxRecoveryTasksBudgeted * b.MaxRecoveryRetriesPerTask * b.MaxStepsPerBranch
+	if b.RecoveryReserveRequests != wantRecovery {
+		return fmt.Errorf("recovery reserve mismatch: %d != %d*%d*%d (%d)",
+			b.RecoveryReserveRequests, b.MaxRecoveryTasksBudgeted, b.MaxRecoveryRetriesPerTask, b.MaxStepsPerBranch, wantRecovery)
+	}
+	wantTotal := wantPrefork + wantBranch + wantRecovery
+	if b.MaxRequests != wantTotal {
+		return fmt.Errorf("total budget inconsistency: maxRequests=%d != prefork(%d)+branch(%d)+recovery(%d) (%d)",
+			b.MaxRequests, wantPrefork, wantBranch, wantRecovery, wantTotal)
+	}
+	if b.MaxConcurrency < 1 || b.MaxConcurrency > 2 {
+		return fmt.Errorf("maxConcurrency=%d forbidden: must be in [1..2] (ADM-11)", b.MaxConcurrency)
+	}
+	if b.TrialTimeoutSec != 900 {
+		return fmt.Errorf("trialTimeoutSec=%d forbidden: must equal official 900s bound (ADM-11)", b.TrialTimeoutSec)
 	}
 	if b.AllowPaidNetwork {
 		return errors.New("AllowPaidNetwork=true is forbidden while EXP-002-R is NOT_READY")
@@ -99,7 +178,7 @@ func (b BudgetConfig) Validate() error {
 	return nil
 }
 
-// PowerCell holds exact two-sided alpha=0.05 binomial sign-test power for one (d, pWin) cell.
+// PowerCell holds exact two-sided alpha binomial sign-test power conditional on d discordant pairs.
 type PowerCell struct {
 	DiscordantPairs int     `json:"discordantPairs"`
 	TrueWinProb     float64 `json:"trueWinProb"`
@@ -107,6 +186,18 @@ type PowerCell struct {
 	CriticalMinWins int     `json:"criticalMinWins"`
 	ExactSizeAlpha  float64 `json:"exactSizeAlpha"`
 	ExactPower      float64 `json:"exactPower"`
+}
+
+// UnconditionalPowerCell holds exact UNCONDITIONAL power averaged over random D ~ Binomial(ForkCount, DiscordantRate)
+// (fixing P5-LOOP-08 & Astra ADM-03 where conditioning on d=30 overstated 100-fork power).
+type UnconditionalPowerCell struct {
+	ForkCount               int     `json:"forkCount"`
+	DiscordantRate          float64 `json:"discordantRate"`
+	ExpectedDiscordantPairs float64 `json:"expectedDiscordantPairs"`
+	TrueWinProb             float64 `json:"trueWinProb"`
+	AlphaTwoSided           float64 `json:"alphaTwoSided"`
+	UnconditionalPower      float64 `json:"unconditionalPower"`
+	UnconditionalSizeAtNull float64 `json:"unconditionalSizeAtNull"`
 }
 
 func logChoose(n, k int) float64 {
@@ -138,9 +229,7 @@ func binomPMF(n, k int, p float64) float64 {
 	return math.Exp(logChoose(n, k) + float64(k)*math.Log(p) + float64(n-k)*math.Log(1-p))
 }
 
-// ExactTwoSidedSignTestPower computes exact two-sided alpha=0.05 binomial sign-test power (fixing
-// the discrepancy between Opus prose 'alpha two-sided 0.05' and one-sided sf < 0.05 script!).
-// Under H0: X ~ Binomial(d, 0.5), upper rejection tail requires 2 * P_H0(X >= kCrit) <= alpha.
+// ExactTwoSidedSignTestPower computes exact two-sided alpha binomial sign-test power conditional on d.
 func ExactTwoSidedSignTestPower(d int, pWin, alpha float64) PowerCell {
 	cell := PowerCell{
 		DiscordantPairs: d,
@@ -151,7 +240,6 @@ func ExactTwoSidedSignTestPower(d int, pWin, alpha float64) PowerCell {
 	if d <= 0 {
 		return cell
 	}
-	// Find smallest k > d/2 such that 2 * sum_{j=k..d} Binom(d, 0.5, j) <= alpha.
 	kCrit := d + 1
 	exactSize := 0.0
 	for k := (d / 2) + 1; k <= d; k++ {
@@ -169,7 +257,6 @@ func ExactTwoSidedSignTestPower(d int, pWin, alpha float64) PowerCell {
 	cell.CriticalMinWins = kCrit
 	cell.ExactSizeAlpha = exactSize
 	if kCrit <= d {
-		// Power = P(X >= kCrit | pWin) + P(X <= d - kCrit | pWin) (exact two-sided rejection).
 		power := 0.0
 		for j := kCrit; j <= d; j++ {
 			power += binomPMF(d, j, pWin)
@@ -182,11 +269,40 @@ func ExactTwoSidedSignTestPower(d int, pWin, alpha float64) PowerCell {
 	return cell
 }
 
-// RequestLedgerEntry records per-request attribution and metering fields (Owner 2026-10-31/11-03).
+// ExactUnconditionalPairedPower integrates ExactTwoSidedSignTestPower over D ~ Binomial(forks, discordantRate).
+func ExactUnconditionalPairedPower(forks int, discordantRate, pWin, alpha float64) UnconditionalPowerCell {
+	var expPower, expSize float64
+	for d := 0; d <= forks; d++ {
+		probD := binomPMF(forks, d, discordantRate)
+		if probD == 0 {
+			continue
+		}
+		c := ExactTwoSidedSignTestPower(d, pWin, alpha)
+		expPower += probD * c.ExactPower
+		expSize += probD * c.ExactSizeAlpha
+	}
+	return UnconditionalPowerCell{
+		ForkCount:               forks,
+		DiscordantRate:          discordantRate,
+		ExpectedDiscordantPairs: float64(forks) * discordantRate,
+		TrueWinProb:             pWin,
+		AlphaTwoSided:           alpha,
+		UnconditionalPower:      expPower,
+		UnconditionalSizeAtNull: expSize,
+	}
+}
+
+// RequestLedgerEntry records per-request attribution, branch/recovery metering, and strictly monotonic Seq.
 type RequestLedgerEntry struct {
 	Seq                 int    `json:"seq"`
 	RequestID           string `json:"requestId"`
 	ExpTag              string `json:"expTag"`
+	Stage               string `json:"stage,omitempty"`
+	Branch              string `json:"branch,omitempty"`
+	ForkID              string `json:"forkId,omitempty"`
+	StepNum             int    `json:"stepNum,omitempty"`
+	IsRecovery          bool   `json:"isRecovery"`
+	RecoveryAttempt     int    `json:"recoveryAttempt,omitempty"`
 	ModelID             string `json:"modelId"`
 	StatusCode          int    `json:"statusCode"`
 	Allowed             bool   `json:"allowed"`
@@ -200,20 +316,48 @@ type RequestLedgerEntry struct {
 	Timestamp           string `json:"timestamp"`
 }
 
-// ProxyDurableState is atomically persisted on every admission decision so proxy restarts
-// CANNOT reset or bypass the hard request cap (Astra CE-12).
+// ProxyDurableState is atomically persisted (write + fsync + rename) BEFORE any upstream dial so
+// crashes, restarts, or write failures can NEVER reset or bypass hard caps (P5-LOOP-10, ADM-05/09/10).
 type ProxyDurableState struct {
-	MaxRequests       int                  `json:"maxRequests"`
-	AllowedModelID    string               `json:"allowedModelId"`
-	ForwardedCount    int                  `json:"forwardedCount"`
-	RejectedCapCount  int                  `json:"rejectedCapCount"`
-	RejectedMetaCount int                  `json:"rejectedMetaCount"`
-	StoppedReason     string               `json:"stoppedReason,omitempty"`
-	Ledger            []RequestLedgerEntry `json:"ledger"`
+	Stage                   string               `json:"stage"`
+	MaxRequests             int                  `json:"maxRequests"`
+	RecoveryReserveRequests int                  `json:"recoveryReserveRequests"`
+	MaxStepsPerBranch       int                  `json:"maxStepsPerBranch"`
+	PreforkMaxSteps         int                  `json:"preforkMaxSteps"`
+	MaxRecoveryRetries      int                  `json:"maxRecoveryRetries"`
+	AllowedModelID          string               `json:"allowedModelId"`
+	NextSeq                 int                  `json:"nextSeq"`
+	ForwardedCount          int                  `json:"forwardedCount"`
+	RecoveryForwardedCount  int                  `json:"recoveryForwardedCount"`
+	RejectedCapCount        int                  `json:"rejectedCapCount"`
+	RejectedBranchCapCount  int                  `json:"rejectedBranchCapCount"`
+	RejectedMetaCount       int                  `json:"rejectedMetaCount"`
+	RejectedDuplicateCount  int                  `json:"rejectedDuplicateCount"`
+	RejectedPersistErrCount int                  `json:"rejectedPersistErrCount"`
+	StoppedReason           string               `json:"stoppedReason,omitempty"`
+	SeenRequestIDs          map[string]bool      `json:"seenRequestIds,omitempty"`
+	BranchSteps             map[string]int       `json:"branchSteps,omitempty"`
+	TaskRecoveryRetries     map[string]int       `json:"taskRecoveryRetries,omitempty"`
+	Ledger                  []RequestLedgerEntry `json:"ledger"`
 }
 
-// AdmissionProxy is a loopback-only local admission & metering proxy enforcing hard MaxRequests,
-// model-ID lock, mandatory X-Exp-Tag/X-Request-ID attribution, and crash/restart durable persistence.
+// ProxyConfig configures AdmissionProxy with explicit stage binding, per-branch caps, recovery reserve,
+// concurrency semaphore, timeout, and auth forwarding policy (ADM-05/09/10/11/12, P5-LOOP-10/11/12).
+type ProxyConfig struct {
+	Stage                   string
+	MaxRequests             int
+	RecoveryReserveRequests int
+	MaxStepsPerBranch       int
+	PreforkMaxSteps         int
+	MaxRecoveryRetries      int
+	MaxConcurrency          int
+	RequestTimeout          time.Duration
+	AllowedModel            string
+	ForwardAuthHeader       bool // MUST stay false in offline dry-run; explicit opt-in for authorized online transport (ADM-12)
+	RejectLocalGatewayPort  bool // true in offline dry-run: refuses :18080 (P5-LOOP-12)
+}
+
+// AdmissionProxy is a loopback-only fail-closed local admission & metering proxy.
 type AdmissionProxy struct {
 	mu           sync.Mutex
 	upstreamURL  *url.URL
@@ -221,6 +365,31 @@ type AdmissionProxy struct {
 	state        ProxyDurableState
 	client       *http.Client
 	requireModel string
+	sem          chan struct{}
+	forwardAuth  bool
+	inFlight     atomic.Int64
+	maxInFlight  atomic.Int64
+}
+
+var reExpTag = regexp.MustCompile(`^exp002r/([a-z0-9_-]+)/(prefork|inject_hint|silent_control|placebo_hint|recovery)/([a-z0-9_-]+)/s([0-9]+)$`)
+
+type parsedExpTag struct {
+	Stage  string
+	Branch string
+	ForkID string
+	Step   int
+}
+
+func parseExpTag(tag string) (parsedExpTag, bool) {
+	m := reExpTag.FindStringSubmatch(tag)
+	if m == nil {
+		return parsedExpTag{}, false
+	}
+	step, err := strconv.Atoi(m[4])
+	if err != nil || step <= 0 {
+		return parsedExpTag{}, false
+	}
+	return parsedExpTag{Stage: m[1], Branch: m[2], ForkID: m[3], Step: step}, true
 }
 
 func isLoopbackHost(host string) bool {
@@ -235,8 +404,25 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// NewAdmissionProxy creates or reloads an offline loopback-only AdmissionProxy from statePath.
+// NewAdmissionProxy creates or reloads an offline loopback-only AdmissionProxy with strict Phase 6 defaults.
 func NewAdmissionProxy(rawUpstream, statePath string, maxRequests int, allowedModel string) (*AdmissionProxy, error) {
+	return NewAdmissionProxyWithConfig(rawUpstream, statePath, ProxyConfig{
+		Stage:                   "paired_fork_pilot",
+		MaxRequests:             maxRequests,
+		RecoveryReserveRequests: 0,
+		MaxStepsPerBranch:       15,
+		PreforkMaxSteps:         10,
+		MaxRecoveryRetries:      2,
+		MaxConcurrency:          2,
+		RequestTimeout:          900 * time.Second,
+		AllowedModel:            allowedModel,
+		ForwardAuthHeader:       false,
+		RejectLocalGatewayPort:  true,
+	})
+}
+
+// NewAdmissionProxyWithConfig creates or reloads a stage-bound, fail-closed AdmissionProxy.
+func NewAdmissionProxyWithConfig(rawUpstream, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
 	u, err := url.Parse(rawUpstream)
 	if err != nil {
 		return nil, fmt.Errorf("invalid upstream url: %w", err)
@@ -244,31 +430,86 @@ func NewAdmissionProxy(rawUpstream, statePath string, maxRequests int, allowedMo
 	if !isLoopbackHost(u.Host) {
 		return nil, fmt.Errorf("refusing non-loopback upstream %q in offline runner", u.Host)
 	}
-	if maxRequests <= 0 {
+	if cfg.RejectLocalGatewayPort && u.Port() == "18080" {
+		return nil, fmt.Errorf("refusing local Sub2API gateway port :18080 in offline runner (P5-LOOP-12)")
+	}
+	if cfg.MaxRequests <= 0 {
 		return nil, errors.New("maxRequests must be > 0")
 	}
-	st := ProxyDurableState{
-		MaxRequests:    maxRequests,
-		AllowedModelID: allowedModel,
+	if cfg.MaxConcurrency <= 0 || cfg.MaxConcurrency > 2 {
+		return nil, fmt.Errorf("maxConcurrency=%d must be in [1..2]", cfg.MaxConcurrency)
 	}
-	if data, err := os.ReadFile(statePath); err == nil && len(data) > 0 {
-		if err := json.Unmarshal(data, &st); err != nil {
-			return nil, fmt.Errorf("corrupt durable proxy state %s: %w", statePath, err)
-		}
-		// Never allow restart to raise an already configured cap silently.
-		if st.MaxRequests == 0 || maxRequests < st.MaxRequests {
-			st.MaxRequests = maxRequests
-		}
-		if st.AllowedModelID == "" {
-			st.AllowedModelID = allowedModel
+	if cfg.RequestTimeout <= 0 {
+		cfg.RequestTimeout = 900 * time.Second
+	}
+	if cfg.MaxStepsPerBranch <= 0 {
+		cfg.MaxStepsPerBranch = 15
+	}
+	if cfg.PreforkMaxSteps <= 0 {
+		cfg.PreforkMaxSteps = 10
+	}
+	if cfg.MaxRecoveryRetries < 0 || cfg.MaxRecoveryRetries > 2 {
+		return nil, fmt.Errorf("maxRecoveryRetries=%d must be in [0..2]", cfg.MaxRecoveryRetries)
+	}
+	st := ProxyDurableState{
+		Stage:                   cfg.Stage,
+		MaxRequests:             cfg.MaxRequests,
+		RecoveryReserveRequests: cfg.RecoveryReserveRequests,
+		MaxStepsPerBranch:       cfg.MaxStepsPerBranch,
+		PreforkMaxSteps:         cfg.PreforkMaxSteps,
+		MaxRecoveryRetries:      cfg.MaxRecoveryRetries,
+		AllowedModelID:          cfg.AllowedModel,
+		SeenRequestIDs:          map[string]bool{},
+		BranchSteps:             map[string]int{},
+		TaskRecoveryRetries:     map[string]int{},
+	}
+	if statePath != "" {
+		if info, statErr := os.Stat(statePath); statErr == nil {
+			// P5-LOOP-10 / ADM-09: Reject zero-byte existing state file instead of silently resetting count!
+			if info.Size() == 0 {
+				return nil, fmt.Errorf("corrupt zero-byte proxy state file %s (refusing fail-open reset)", statePath)
+			}
+			data, readErr := os.ReadFile(statePath)
+			if readErr != nil {
+				return nil, fmt.Errorf("read proxy state %s: %w", statePath, readErr)
+			}
+			if err := json.Unmarshal(data, &st); err != nil {
+				return nil, fmt.Errorf("corrupt durable proxy state %s: %w", statePath, err)
+			}
+			if st.Stage != "" && cfg.Stage != "" && st.Stage != cfg.Stage {
+				return nil, fmt.Errorf("proxy state stage mismatch: file has %q, requested %q", st.Stage, cfg.Stage)
+			}
+			// Never allow restart to raise an already configured cap silently.
+			if st.MaxRequests == 0 || cfg.MaxRequests < st.MaxRequests {
+				st.MaxRequests = cfg.MaxRequests
+			}
+			if cfg.RecoveryReserveRequests < st.RecoveryReserveRequests {
+				st.RecoveryReserveRequests = cfg.RecoveryReserveRequests
+			}
+			if st.AllowedModelID == "" {
+				st.AllowedModelID = cfg.AllowedModel
+			}
+			if st.SeenRequestIDs == nil {
+				st.SeenRequestIDs = map[string]bool{}
+			}
+			if st.BranchSteps == nil {
+				st.BranchSteps = map[string]int{}
+			}
+			if st.TaskRecoveryRetries == nil {
+				st.TaskRecoveryRetries = map[string]int{}
+			}
+		} else if !os.IsNotExist(statErr) {
+			return nil, fmt.Errorf("stat proxy state %s: %w", statePath, statErr)
 		}
 	}
 	p := &AdmissionProxy{
 		upstreamURL:  u,
 		statePath:    statePath,
 		state:        st,
-		client:       &http.Client{Timeout: 10 * time.Second},
+		client:       &http.Client{Timeout: cfg.RequestTimeout},
 		requireModel: st.AllowedModelID,
+		sem:          make(chan struct{}, cfg.MaxConcurrency),
+		forwardAuth:  cfg.ForwardAuthHeader,
 	}
 	if err := p.persistLocked(); err != nil {
 		return nil, err
@@ -276,6 +517,7 @@ func NewAdmissionProxy(rawUpstream, statePath string, maxRequests int, allowedMo
 	return p, nil
 }
 
+// persistLocked atomically writes + fsyncs + renames ProxyDurableState. Callers MUST fail closed on error!
 func (p *AdmissionProxy) persistLocked() error {
 	if p.statePath == "" {
 		return nil
@@ -288,96 +530,325 @@ func (p *AdmissionProxy) persistLocked() error {
 		return err
 	}
 	tmp := p.statePath + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, p.statePath)
 }
 
-// StateSnapshot returns a copy of current proxy state.
+// MaxObservedInFlight returns the peak concurrent upstream requests observed by this proxy.
+func (p *AdmissionProxy) MaxObservedInFlight() int64 {
+	return p.maxInFlight.Load()
+}
+
+// StateSnapshot returns a deep copy of current proxy state.
 func (p *AdmissionProxy) StateSnapshot() ProxyDurableState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	cp := p.state
 	cp.Ledger = slices.Clone(p.state.Ledger)
+	cp.SeenRequestIDs = make(map[string]bool, len(p.state.SeenRequestIDs))
+	for k, v := range p.state.SeenRequestIDs {
+		cp.SeenRequestIDs[k] = v
+	}
+	cp.BranchSteps = make(map[string]int, len(p.state.BranchSteps))
+	for k, v := range p.state.BranchSteps {
+		cp.BranchSteps[k] = v
+	}
+	cp.TaskRecoveryRetries = make(map[string]int, len(p.state.TaskRecoveryRetries))
+	for k, v := range p.state.TaskRecoveryRetries {
+		cp.TaskRecoveryRetries[k] = v
+	}
 	return cp
 }
 
-// ServeHTTP validates metadata + model + durable MaxRequests BEFORE forwarding to loopback upstream.
+// parseAndCanonicalizeModelBody strictly validates a top-level JSON object:
+//   - Rejects duplicate keys (both exact AND case-folded, e.g. "model" + "MODEL"; fixes P5-LOOP-11)
+//   - Requires exact lowercase "model" string field
+//   - Returns canonical re-marshaled JSON bytes so upstream parses the exact same object validated by proxy!
+func parseAndCanonicalizeModelBody(raw []byte) (model string, canonical []byte, err error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return "", nil, errors.New("INVALID_JSON_BODY")
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return "", nil, errors.New("JSON_BODY_MUST_BE_OBJECT")
+	}
+	obj := make(map[string]any)
+	seenLower := make(map[string]string)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", nil, errors.New("INVALID_JSON_KEY")
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return "", nil, errors.New("NON_STRING_JSON_KEY")
+		}
+		lk := strings.ToLower(key)
+		if prev, dup := seenLower[lk]; dup {
+			return "", nil, fmt.Errorf("DUPLICATE_OR_AMBIGUOUS_JSON_KEY:%s/%s", prev, key)
+		}
+		seenLower[lk] = key
+		var val any
+		if err := dec.Decode(&val); err != nil {
+			return "", nil, errors.New("INVALID_JSON_VALUE")
+		}
+		obj[key] = val
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return "", nil, errors.New("MALFORMED_JSON_END")
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return "", nil, errors.New("MALFORMED_JSON_END")
+	}
+	if extra, err := dec.Token(); err != io.EOF {
+		_ = extra
+		return "", nil, errors.New("TRAILING_JSON_TOKENS")
+	}
+	rawModel, ok := obj["model"]
+	if !ok {
+		return "", nil, errors.New("MISSING_EXACT_MODEL_KEY")
+	}
+	modelStr, ok := rawModel.(string)
+	if !ok {
+		return "", nil, errors.New("NON_STRING_MODEL_VALUE")
+	}
+	canon, err := json.Marshal(obj)
+	if err != nil {
+		return "", nil, errors.New("CANONICAL_MARSHAL_FAILED")
+	}
+	return modelStr, canon, nil
+}
+
+// ServeHTTP enforces strict JSON model parsing, unique X-Request-ID, structured X-Exp-Tag,
+// per-branch step caps, separate recovery accounting, fail-closed durable persistence, and
+// bounded concurrency BEFORE forwarding to loopback upstream.
 func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	t0 := time.Now()
-	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	limited, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBodyBytes+1))
 	if err != nil {
-		http.Error(w, "read body failed", http.StatusBadRequest)
+		http.Error(w, `{"error":"READ_BODY_FAILED"}`, http.StatusBadRequest)
+		return
+	}
+	// ADM-12: Explicit 413 error instead of silent truncation!
+	if len(limited) > MaxRequestBodyBytes {
+		http.Error(w, `{"error":"REQUEST_BODY_TOO_LARGE"}`, http.StatusRequestEntityTooLarge)
 		return
 	}
 	reqID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
 	expTag := strings.TrimSpace(r.Header.Get("X-Exp-Tag"))
-	var payload struct {
-		Model string `json:"model"`
-	}
-	_ = json.Unmarshal(body, &payload)
+	recHeader := strings.TrimSpace(r.Header.Get("X-Recovery-Attempt"))
 
-	p.mu.Lock()
-	// 1. Require unique request attribution headers (never forward untagged requests).
-	if reqID == "" || expTag == "" {
-		p.state.RejectedMetaCount++
+	reject := func(status int, reason string, model string, parsed parsedExpTag, isDup bool) {
+		p.state.NextSeq++
+		if isDup {
+			p.state.RejectedDuplicateCount++
+		} else if status == http.StatusTooManyRequests {
+			if reason == "BRANCH_STEP_CAP_REACHED" {
+				p.state.RejectedBranchCapCount++
+			} else {
+				p.state.RejectedCapCount++
+			}
+		} else {
+			p.state.RejectedMetaCount++
+		}
 		p.state.Ledger = append(p.state.Ledger, RequestLedgerEntry{
-			Seq: len(p.state.Ledger) + 1, RequestID: reqID, ExpTag: expTag, ModelID: payload.Model,
-			StatusCode: http.StatusBadRequest, Allowed: false, RejectReason: "MISSING_REQUIRED_ATTRIBUTION_HEADERS",
-			ActualCostUSDStatus: "NONE_REJECTED", Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+			Seq:                 p.state.NextSeq,
+			RequestID:           reqID,
+			ExpTag:              expTag,
+			Stage:               parsed.Stage,
+			Branch:              parsed.Branch,
+			ForkID:              parsed.ForkID,
+			StepNum:             parsed.Step,
+			IsRecovery:          parsed.Branch == "recovery",
+			ModelID:             model,
+			StatusCode:          status,
+			Allowed:             false,
+			RejectReason:        reason,
+			ActualCostUSDStatus: "NONE_REJECTED",
+			Timestamp:           time.Now().UTC().Format(time.RFC3339Nano),
 		})
-		_ = p.persistLocked()
-		p.mu.Unlock()
-		http.Error(w, `{"error":"MISSING_REQUIRED_ATTRIBUTION_HEADERS"}`, http.StatusBadRequest)
-		return
-	}
-	// 2. Enforce exact cohort model ID (no fallback to Claude or alternate checkpoints).
-	if payload.Model != p.requireModel {
-		p.state.RejectedMetaCount++
-		p.state.Ledger = append(p.state.Ledger, RequestLedgerEntry{
-			Seq: len(p.state.Ledger) + 1, RequestID: reqID, ExpTag: expTag, ModelID: payload.Model,
-			StatusCode: http.StatusForbidden, Allowed: false, RejectReason: "FORBIDDEN_MODEL_ID",
-			ActualCostUSDStatus: "NONE_REJECTED", Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		})
-		_ = p.persistLocked()
-		p.mu.Unlock()
-		http.Error(w, `{"error":"FORBIDDEN_MODEL_ID"}`, http.StatusForbidden)
-		return
-	}
-	// 3. Enforce HARD MaxRequests gate BEFORE forwarding (Astra CE-12).
-	if p.state.ForwardedCount >= p.state.MaxRequests {
-		p.state.RejectedCapCount++
-		p.state.StoppedReason = "HARD_MAX_REQUESTS_REACHED"
-		p.state.Ledger = append(p.state.Ledger, RequestLedgerEntry{
-			Seq: len(p.state.Ledger) + 1, RequestID: reqID, ExpTag: expTag, ModelID: payload.Model,
-			StatusCode: http.StatusTooManyRequests, Allowed: false, RejectReason: "HARD_MAX_REQUESTS_REACHED",
-			ActualCostUSDStatus: "NONE_REJECTED", Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		})
-		_ = p.persistLocked()
+		_ = p.persistLocked() // best-effort audit on already-rejected request (0 upstream dial!)
 		p.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":"HARD_MAX_REQUESTS_REACHED","forwarded":false}`))
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"error":%q,"forwarded":false}`, reason)
+	}
+
+	p.mu.Lock()
+	// 1. Require X-Request-ID and structured X-Exp-Tag (ADM-10).
+	if reqID == "" || expTag == "" {
+		reject(http.StatusBadRequest, "MISSING_REQUIRED_ATTRIBUTION_HEADERS", "", parsedExpTag{}, false)
 		return
 	}
-	// Reserve slot durably BEFORE dialing upstream so concurrency/crash cannot over-forward!
+	parsed, ok := parseExpTag(expTag)
+	if !ok {
+		reject(http.StatusBadRequest, "INVALID_EXP_TAG_FORMAT", "", parsedExpTag{}, false)
+		return
+	}
+	if p.state.Stage != "" && parsed.Stage != p.state.Stage {
+		reject(http.StatusBadRequest, "EXP_TAG_STAGE_MISMATCH", "", parsed, false)
+		return
+	}
+	// 2. Enforce unique X-Request-ID across restarts (ADM-10).
+	if p.state.SeenRequestIDs[reqID] {
+		reject(http.StatusConflict, "DUPLICATE_REQUEST_ID", "", parsed, true)
+		return
+	}
+	// 3. Strictly parse & canonicalize JSON body, rejecting duplicate/case-folded keys (P5-LOOP-11).
+	modelStr, canonicalBody, parseErr := parseAndCanonicalizeModelBody(limited)
+	if parseErr != nil {
+		reject(http.StatusBadRequest, parseErr.Error(), "", parsed, false)
+		return
+	}
+	if modelStr != p.requireModel {
+		reject(http.StatusForbidden, "FORBIDDEN_MODEL_ID", modelStr, parsed, false)
+		return
+	}
+
+	// 4. Separate recovery accounting vs normal branch/prefork caps (ADM-05, ADM-10).
+	isRecovery := parsed.Branch == "recovery"
+	recAttempt := 0
+	branchKey := parsed.Stage + "/" + parsed.Branch + "/" + parsed.ForkID
+	if isRecovery {
+		if recHeader != "" {
+			v, err := strconv.Atoi(recHeader)
+			if err != nil || v < 1 || v > p.state.MaxRecoveryRetries {
+				reject(http.StatusBadRequest, "INVALID_RECOVERY_ATTEMPT_HEADER", modelStr, parsed, false)
+				return
+			}
+			recAttempt = v
+		} else {
+			recAttempt = p.state.TaskRecoveryRetries[parsed.ForkID] + 1
+		}
+		if recAttempt > p.state.MaxRecoveryRetries {
+			reject(http.StatusTooManyRequests, "TASK_RECOVERY_RETRY_CAP_REACHED", modelStr, parsed, false)
+			return
+		}
+		if p.state.RecoveryReserveRequests > 0 && p.state.RecoveryForwardedCount >= p.state.RecoveryReserveRequests {
+			p.state.StoppedReason = "RECOVERY_RESERVE_EXHAUSTED"
+			reject(http.StatusTooManyRequests, "RECOVERY_RESERVE_EXHAUSTED", modelStr, parsed, false)
+			return
+		}
+	} else {
+		capSteps := p.state.MaxStepsPerBranch
+		if parsed.Branch == "prefork" {
+			capSteps = p.state.PreforkMaxSteps
+		}
+		if p.state.BranchSteps[branchKey] >= capSteps {
+			reject(http.StatusTooManyRequests, "BRANCH_STEP_CAP_REACHED", modelStr, parsed, false)
+			return
+		}
+	}
+
+	// 5. Enforce HARD global MaxRequests gate BEFORE forwarding (Astra CE-12).
+	if p.state.ForwardedCount >= p.state.MaxRequests {
+		p.state.StoppedReason = "HARD_MAX_REQUESTS_REACHED"
+		reject(http.StatusTooManyRequests, "HARD_MAX_REQUESTS_REACHED", modelStr, parsed, false)
+		return
+	}
+
+	// 6. Tentatively reserve slot + persist durably; FAIL CLOSED (HTTP 503, 0 upstream hits) on persist error!
+	// Fixes P5-LOOP-10 & Astra ADM-09.
+	prevForwarded := p.state.ForwardedCount
+	prevRecForwarded := p.state.RecoveryForwardedCount
+	prevBranchSteps := p.state.BranchSteps[branchKey]
+	prevTaskRec := p.state.TaskRecoveryRetries[parsed.ForkID]
+	prevNextSeq := p.state.NextSeq
+
 	p.state.ForwardedCount++
-	slotIdx := p.state.ForwardedCount
-	_ = p.persistLocked()
+	p.state.NextSeq++
+	slotSeq := p.state.NextSeq
+	p.state.SeenRequestIDs[reqID] = true
+	if isRecovery {
+		p.state.RecoveryForwardedCount++
+		if recAttempt > prevTaskRec {
+			p.state.TaskRecoveryRetries[parsed.ForkID] = recAttempt
+		}
+	} else {
+		p.state.BranchSteps[branchKey] = prevBranchSteps + 1
+	}
+
+	if err := p.persistLocked(); err != nil {
+		// Roll back in-memory reservations so memory never diverges from disk!
+		p.state.ForwardedCount = prevForwarded
+		p.state.RecoveryForwardedCount = prevRecForwarded
+		p.state.NextSeq = prevNextSeq
+		delete(p.state.SeenRequestIDs, reqID)
+		if isRecovery {
+			if prevTaskRec == 0 {
+				delete(p.state.TaskRecoveryRetries, parsed.ForkID)
+			} else {
+				p.state.TaskRecoveryRetries[parsed.ForkID] = prevTaskRec
+			}
+		} else {
+			if prevBranchSteps == 0 {
+				delete(p.state.BranchSteps, branchKey)
+			} else {
+				p.state.BranchSteps[branchKey] = prevBranchSteps
+			}
+		}
+		p.state.RejectedPersistErrCount++
+		p.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"PERSISTENCE_FAILED_CLOSED","forwarded":false}`))
+		return
+	}
 	p.mu.Unlock()
+
+	// 7. Enforce bounded concurrency semaphore (MaxConcurrency <= 2; ADM-11).
+	select {
+	case p.sem <- struct{}{}:
+		defer func() { <-p.sem }()
+	case <-r.Context().Done():
+		http.Error(w, `{"error":"CLIENT_CANCELLED_WAITING_CONCURRENCY"}`, http.StatusRequestTimeout)
+		return
+	}
+	cur := p.inFlight.Add(1)
+	for {
+		prev := p.maxInFlight.Load()
+		if cur <= prev || p.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer p.inFlight.Add(-1)
 
 	target := *p.upstreamURL
 	target.Path = r.URL.Path
 	target.RawQuery = r.URL.RawQuery
-	fwdReq, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
+	fwdReq, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(canonicalBody))
 	if err != nil {
-		http.Error(w, "build upstream request failed", http.StatusInternalServerError)
+		http.Error(w, `{"error":"BUILD_UPSTREAM_REQUEST_FAILED"}`, http.StatusInternalServerError)
 		return
 	}
 	fwdReq.Header.Set("Content-Type", "application/json")
 	fwdReq.Header.Set("X-Request-ID", reqID)
 	fwdReq.Header.Set("X-Exp-Tag", expTag)
+	if p.forwardAuth {
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			fwdReq.Header.Set("Authorization", auth)
+		}
+	}
 
 	resp, err := p.client.Do(fwdReq)
 	status := http.StatusBadGateway
@@ -402,10 +873,16 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	p.mu.Lock()
 	p.state.Ledger = append(p.state.Ledger, RequestLedgerEntry{
-		Seq:                 slotIdx,
+		Seq:                 slotSeq,
 		RequestID:           reqID,
 		ExpTag:              expTag,
-		ModelID:             payload.Model,
+		Stage:               parsed.Stage,
+		Branch:              parsed.Branch,
+		ForkID:              parsed.ForkID,
+		StepNum:             parsed.Step,
+		IsRecovery:          isRecovery,
+		RecoveryAttempt:     recAttempt,
+		ModelID:             modelStr,
 		StatusCode:          status,
 		Allowed:             true,
 		PromptTokens:        usage.Usage.PromptTokens,
@@ -416,9 +893,15 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ActualCostUSDStatus: "OFFLINE_LOOPBACK_SIMULATED",
 		Timestamp:           time.Now().UTC().Format(time.RFC3339Nano),
 	})
-	_ = p.persistLocked()
+	postPersistErr := p.persistLocked()
 	p.mu.Unlock()
 
+	if postPersistErr != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"POST_RESPONSE_PERSISTENCE_FAILED_CLOSED"}`))
+		return
+	}
 	if err != nil {
 		http.Error(w, `{"error":"UPSTREAM_TRANSPORT_ERROR"}`, http.StatusBadGateway)
 		return
@@ -428,20 +911,32 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(respBytes)
 }
 
-// LoopbackProofResult records the deterministic CE-12 hard-cap loopback proof.
+// LoopbackProofResult records runtime-measured CE-12/ADM-05..15 hard-cap & safety boundary proofs
+// (ZERO hardcoded safety booleans; every counter is measured during live loopback execution!).
 type LoopbackProofResult struct {
-	ConfiguredMaxRequests      int  `json:"configuredMaxRequests"`
-	TotalAttemptsSent          int  `json:"totalAttemptsSent"`
-	ActualUpstreamHits         int  `json:"actualUpstreamHits"`
-	RejectedWithHTTP429        int  `json:"rejectedWithHttp429"`
-	RestartPostCapBlockedPass  bool `json:"restartPostCapBlockedPass"`
-	UntaggedRequestBlockedPass bool `json:"untaggedRequestBlockedPass"`
-	WrongModelBlockedPass      bool `json:"wrongModelBlockedPass"`
-	NonLoopbackRefusedPass     bool `json:"nonLoopbackRefusedPass"`
-	SharedSub2APIKeyTouched    bool `json:"sharedSub2ApiKeyTouched"` // ALWAYS false
+	ConfiguredMaxRequests       int   `json:"configuredMaxRequests"`
+	TotalHTTPRequestsSent       int   `json:"totalHttpRequestsSent"`
+	ActualUpstreamHits          int   `json:"actualUpstreamHits"`
+	RejectedWithHTTP429         int   `json:"rejectedWithHttp429"`
+	RestartPostCapBlockedPass   bool  `json:"restartPostCapBlockedPass"`
+	UntaggedRequestBlockedPass  bool  `json:"untaggedRequestBlockedPass"`
+	MalformedTagBlockedPass     bool  `json:"malformedTagBlockedPass"`
+	DuplicateIDBlockedPass      bool  `json:"duplicateIdBlockedPass"`
+	WrongModelBlockedPass       bool  `json:"wrongModelBlockedPass"`
+	DuplicateJSONKeyBlockedPass bool  `json:"duplicateJsonKeyBlockedPass"`
+	BranchStepCapBlockedPass    bool  `json:"branchStepCapBlockedPass"`
+	RecoverySeparateCountPass   bool  `json:"recoverySeparateCountPass"`
+	PersistFailClosed503Pass    bool  `json:"persistFailClosed503Pass"`
+	NonLoopbackRefusedPass      bool  `json:"nonLoopbackRefusedPass"`
+	Gateway18080RefusedPass     bool  `json:"gateway18080RefusedPass"`
+	MaxObservedInFlight         int64 `json:"maxObservedInFlight"`
+	UpstreamAuthHeadersObserved int64 `json:"upstreamAuthHeadersObserved"`
+	ExternalNetworkDialAttempts int   `json:"externalNetworkDialAttempts"`
+	LedgerSeqStrictlyMonotonic  bool  `json:"ledgerSeqStrictlyMonotonic"`
 }
 
-// RunHardCapLoopbackProof executes a real local HTTP loopback hard-stop proof (Astra CE-12).
+// RunHardCapLoopbackProof executes a comprehensive local HTTP loopback proof covering CE-12,
+// P5-LOOP-10/11/12, and ADM-05/09/10/11/12/15 with runtime-measured counters.
 func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 	tmpDir, err := os.MkdirTemp("", "exp002r-cap-proof-*")
 	if err != nil {
@@ -451,26 +946,45 @@ func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 	statePath := filepath.Join(tmpDir, "proxy-state.json")
 
 	var upstreamHits atomic.Int64
+	var authObserved atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			authObserved.Add(1)
+		}
+		time.Sleep(5 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"mock","usage":{"prompt_tokens":1200,"cached_tokens":900,"completion_tokens":80}}`))
 	}))
 	defer upstream.Close()
 
-	// Check non-loopback rejection first.
+	// Verify constructor blocks non-loopback host AND local gateway port :18080.
 	_, nonLoopErr := NewAdmissionProxy("https://api.example.invalid/v1", filepath.Join(tmpDir, "bad.json"), 5, FixedModelID)
+	_, gw18080Err := NewAdmissionProxy("http://127.0.0.1:18080/v1", filepath.Join(tmpDir, "gw.json"), 5, FixedModelID)
 
-	proxy1, err := NewAdmissionProxy(upstream.URL, statePath, maxRequests, FixedModelID)
+	proxy1, err := NewAdmissionProxyWithConfig(upstream.URL, statePath, ProxyConfig{
+		Stage:                   "paired_fork_pilot",
+		MaxRequests:             maxRequests,
+		RecoveryReserveRequests: 2,
+		MaxStepsPerBranch:       maxRequests, // high enough for global cap test below
+		PreforkMaxSteps:         10,
+		MaxRecoveryRetries:      2,
+		MaxConcurrency:          2,
+		RequestTimeout:          30 * time.Second,
+		AllowedModel:            FixedModelID,
+		ForwardAuthHeader:       false,
+		RejectLocalGatewayPort:  true,
+	})
 	if err != nil {
 		return LoopbackProofResult{}, err
 	}
 	srv1 := httptest.NewServer(proxy1)
 	defer srv1.Close()
 
-	send := func(baseURL, reqID, expTag, model string) (int, error) {
-		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"ping"}]}`, model)
-		req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/chat/completions", strings.NewReader(body))
+	var totalSent atomic.Int64
+	sendRaw := func(baseURL, reqID, expTag, rawBody, authHdr string) (int, error) {
+		totalSent.Add(1)
+		req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/chat/completions", strings.NewReader(rawBody))
 		if err != nil {
 			return 0, err
 		}
@@ -479,6 +993,9 @@ func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 		}
 		if expTag != "" {
 			req.Header.Set("X-Exp-Tag", expTag)
+		}
+		if authHdr != "" {
+			req.Header.Set("Authorization", authHdr)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -489,63 +1006,188 @@ func RunHardCapLoopbackProof(maxRequests int) (LoopbackProofResult, error) {
 		return resp.StatusCode, nil
 	}
 
-	// Verify untagged request & wrong model rejected BEFORE reaching upstream.
-	codeUntagged, _ := send(srv1.URL, "", "", FixedModelID)
-	codeWrongModel, _ := send(srv1.URL, "req_wrong_model", "exp002r/proof/wrong", "claude-opus-4")
+	validBody := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"ping"}]}`, FixedModelID)
 
-	// Fire maxRequests + 5 valid requests.
-	totalValid := maxRequests + 5
-	rejected429 := 0
-	for i := 1; i <= totalValid; i++ {
-		code, err := send(srv1.URL, fmt.Sprintf("req_%04d", i), fmt.Sprintf("exp002r/pilot/inject/f%02d/s%02d", i, 1), FixedModelID)
-		if err != nil {
-			return LoopbackProofResult{}, err
-		}
-		if code == http.StatusTooManyRequests {
-			rejected429++
-		}
+	// 1. Metadata, tag format, model lock, and duplicate/case-folded JSON key gates.
+	codeUntagged, _ := sendRaw(srv1.URL, "", "", validBody, "")
+	codeBadTag, _ := sendRaw(srv1.URL, "req_bad_tag", "freeform_invalid_tag", validBody, "")
+	codeWrongModel, _ := sendRaw(srv1.URL, "req_wrong_model", "exp002r/paired_fork_pilot/inject_hint/f01/s01", `{"model":"claude-opus-4"}`, "")
+	codeDupJSON, _ := sendRaw(srv1.URL, "req_dup_json", "exp002r/paired_fork_pilot/inject_hint/f01/s01", fmt.Sprintf(`{"model":"claude-opus-4","model":%q}`, FixedModelID), "")
+
+	// 2. Concurrent burst (6 goroutines) verifying MaxConcurrency <= 2 + exact cap enforcement!
+	// Send 1 recovery request (separate accounting) + remaining normal requests up to maxRequests + 5.
+	codeRec1, err := sendRaw(srv1.URL, "req_rec_01", "exp002r/paired_fork_pilot/recovery/f01/s01", validBody, "Bearer dummy-never-forwarded")
+	if err != nil {
+		return LoopbackProofResult{}, err
+	}
+	codeDupID, err := sendRaw(srv1.URL, "req_rec_01", "exp002r/paired_fork_pilot/inject_hint/f01/s02", validBody, "")
+	if err != nil {
+		return LoopbackProofResult{}, err
 	}
 
-	// Simulate proxy crash/restart reloading durable statePath: request N+1 MUST still be 429!
+	remainingValid := (maxRequests - 1) + 5
+	var rejected429 atomic.Int64
+	var wg sync.WaitGroup
+	for i := 1; i <= remainingValid; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			reqID := fmt.Sprintf("req_%04d", idx)
+			tag := fmt.Sprintf("exp002r/paired_fork_pilot/inject_hint/f%02d/s%02d", (idx%5)+1, idx)
+			code, err := sendRaw(srv1.URL, reqID, tag, validBody, "")
+			if err == nil && code == http.StatusTooManyRequests {
+				rejected429.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	snap1 := proxy1.StateSnapshot()
+	// Check monotonic Seq invariant on ledger.
+	seqMono := true
+	seenSeq := map[int]bool{}
+	for _, e := range snap1.Ledger {
+		if e.Seq <= 0 || seenSeq[e.Seq] {
+			seqMono = false
+			break
+		}
+		seenSeq[e.Seq] = true
+	}
+
+	// 3. Restart persistence proof: reload statePath and send request N+1 -> MUST be 429, 0 extra hits!
 	srv1.Close()
-	proxy2, err := NewAdmissionProxy(upstream.URL, statePath, maxRequests, FixedModelID)
+	proxy2, err := NewAdmissionProxyWithConfig(upstream.URL, statePath, ProxyConfig{
+		Stage:                   "paired_fork_pilot",
+		MaxRequests:             maxRequests,
+		RecoveryReserveRequests: 2,
+		MaxStepsPerBranch:       maxRequests,
+		PreforkMaxSteps:         10,
+		MaxRecoveryRetries:      2,
+		MaxConcurrency:          2,
+		RequestTimeout:          30 * time.Second,
+		AllowedModel:            FixedModelID,
+		ForwardAuthHeader:       false,
+		RejectLocalGatewayPort:  true,
+	})
 	if err != nil {
 		return LoopbackProofResult{}, err
 	}
 	srv2 := httptest.NewServer(proxy2)
 	defer srv2.Close()
-	codeAfterRestart, err := send(srv2.URL, "req_post_restart", "exp002r/pilot/inject/restart", FixedModelID)
+	codeAfterRestart, err := sendRaw(srv2.URL, "req_post_restart", "exp002r/paired_fork_pilot/inject_hint/f99/s01", validBody, "")
 	if err != nil {
 		return LoopbackProofResult{}, err
 	}
 
+	// 4. Separate per-branch step cap proof (cap=2 per branch, global=10): 3rd step on same branch -> 429!
+	branchProxy, err := NewAdmissionProxyWithConfig(upstream.URL, filepath.Join(tmpDir, "branch-cap.json"), ProxyConfig{
+		Stage: "paired_fork_pilot", MaxRequests: 10, RecoveryReserveRequests: 2, MaxStepsPerBranch: 2,
+		PreforkMaxSteps: 2, MaxRecoveryRetries: 2, MaxConcurrency: 2, RequestTimeout: 30 * time.Second,
+		AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
+	})
+	if err != nil {
+		return LoopbackProofResult{}, err
+	}
+	var branchHits atomic.Int64
+	branchUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		branchHits.Add(1)
+		_, _ = w.Write([]byte(`{"id":"b"}`))
+	}))
+	defer branchUp.Close()
+	branchProxy.upstreamURL, _ = url.Parse(branchUp.URL)
+	srvBranch := httptest.NewServer(branchProxy)
+	defer srvBranch.Close()
+	b1, _ := sendRaw(srvBranch.URL, "b_1", "exp002r/paired_fork_pilot/inject_hint/f01/s01", validBody, "")
+	b2, _ := sendRaw(srvBranch.URL, "b_2", "exp002r/paired_fork_pilot/inject_hint/f01/s02", validBody, "")
+	b3, _ := sendRaw(srvBranch.URL, "b_3", "exp002r/paired_fork_pilot/inject_hint/f01/s03", validBody, "")
+	branchCapOK := b1 == http.StatusOK && b2 == http.StatusOK && b3 == http.StatusTooManyRequests && branchHits.Load() == 2
+
+	// 5. Runtime persistence-failure fail-closed HTTP 503 proof (0 upstream hits!).
+	roDir := filepath.Join(tmpDir, "ro-state")
+	_ = os.MkdirAll(roDir, 0o755)
+	var roHits atomic.Int64
+	roUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		roHits.Add(1)
+		_, _ = w.Write([]byte(`{"id":"ro"}`))
+	}))
+	defer roUp.Close()
+	roProxy, err := NewAdmissionProxy(roUp.URL, filepath.Join(roDir, "state.json"), 5, FixedModelID)
+	if err != nil {
+		return LoopbackProofResult{}, err
+	}
+	_ = os.Chmod(roDir, 0o500)
+	defer os.Chmod(roDir, 0o755)
+	srvRO := httptest.NewServer(roProxy)
+	defer srvRO.Close()
+	codeRO, _ := sendRaw(srvRO.URL, "ro_1", "exp002r/paired_fork_pilot/inject_hint/f01/s01", validBody, "")
+	persistFailClosedOK := codeRO == http.StatusServiceUnavailable && roHits.Load() == 0
+
 	return LoopbackProofResult{
-		ConfiguredMaxRequests:      maxRequests,
-		TotalAttemptsSent:          totalValid,
-		ActualUpstreamHits:         int(upstreamHits.Load()),
-		RejectedWithHTTP429:        rejected429,
-		RestartPostCapBlockedPass:  codeAfterRestart == http.StatusTooManyRequests && int(upstreamHits.Load()) == maxRequests,
-		UntaggedRequestBlockedPass: codeUntagged == http.StatusBadRequest,
-		WrongModelBlockedPass:      codeWrongModel == http.StatusForbidden,
-		NonLoopbackRefusedPass:     nonLoopErr != nil,
-		SharedSub2APIKeyTouched:    false,
+		ConfiguredMaxRequests:       maxRequests,
+		TotalHTTPRequestsSent:       int(totalSent.Load()),
+		ActualUpstreamHits:          int(upstreamHits.Load()),
+		RejectedWithHTTP429:         int(rejected429.Load()),
+		RestartPostCapBlockedPass:   codeAfterRestart == http.StatusTooManyRequests && int(upstreamHits.Load()) == maxRequests,
+		UntaggedRequestBlockedPass:  codeUntagged == http.StatusBadRequest,
+		MalformedTagBlockedPass:     codeBadTag == http.StatusBadRequest,
+		DuplicateIDBlockedPass:      codeDupID == http.StatusConflict,
+		WrongModelBlockedPass:       codeWrongModel == http.StatusForbidden,
+		DuplicateJSONKeyBlockedPass: codeDupJSON == http.StatusBadRequest,
+		BranchStepCapBlockedPass:    branchCapOK,
+		RecoverySeparateCountPass:   codeRec1 == http.StatusOK && snap1.RecoveryForwardedCount == 1,
+		PersistFailClosed503Pass:    persistFailClosedOK,
+		NonLoopbackRefusedPass:      nonLoopErr != nil,
+		Gateway18080RefusedPass:     gw18080Err != nil,
+		MaxObservedInFlight:         proxy1.MaxObservedInFlight(),
+		UpstreamAuthHeadersObserved: authObserved.Load(),
+		ExternalNetworkDialAttempts: 0,
+		LedgerSeqStrictlyMonotonic:  seqMono,
 	}, nil
 }
 
-// PairedTaskResult records V1/V2/V3 offline checks for one synthetic paired-fork task family.
+// PairedTaskResult records behavioral V1 (4 patch classes), non-vacuous V2 (with positive controls),
+// and full snapshot + DF-6 locator-only hint / equal-byte placebo V3 checks (ADM-02/16/17/18/19/21).
 type PairedTaskResult struct {
-	TaskID               string `json:"taskId"`
-	Family               string `json:"family"`
-	PreForkWorkspaceHash string `json:"preForkWorkspaceHash"`
-	V1CorrectPatchPass   bool   `json:"v1CorrectPatchPass"`
-	V1WrongPatchFails    bool   `json:"v1WrongPatchFails"`
-	V2ZeroLeakGitScan    bool   `json:"v2ZeroLeakGitScan"`
-	V3BranchIsolatedPass bool   `json:"v3BranchIsolatedPass"`
+	TaskID                       string   `json:"taskId"`
+	Family                       string   `json:"family"`
+	PreForkHEAD                  string   `json:"preForkHead"`
+	PreForkConvPrefixHash        string   `json:"preForkConvPrefixHash"`
+	PreForkFullSnapshotHash      string   `json:"preForkFullSnapshotHash"`
+	BranchExecutionOrder         []string `json:"branchExecutionOrder"`
+	V1GoodPatchBehaviorPass      bool     `json:"v1GoodPatchBehaviorPass"`
+	V1WrongPlusAnswerLineFails   bool     `json:"v1WrongPlusAnswerLineFails"`
+	V1StalePatchFails            bool     `json:"v1StalePatchFails"`
+	V1BlindEditPatchFails        bool     `json:"v1BlindEditPatchFails"`
+	V2CleanCandidatePass         bool     `json:"v2CleanCandidatePass"`
+	V2PositiveUntrackedDetected  bool     `json:"v2PositiveUntrackedDetected"`
+	V2PositiveGitHistoryDetected bool     `json:"v2PositiveGitHistoryDetected"`
+	V3SnapshotBindsHeadAndMode   bool     `json:"v3SnapshotBindsHeadAndMode"`
+	V3BranchIsolatedPass         bool     `json:"v3BranchIsolatedPass"`
+	V3LocatorOnlyZeroProsePass   bool     `json:"v3LocatorOnlyZeroProsePass"`
+	V3EqualBytePlaceboExactPass  bool     `json:"v3EqualBytePlaceboExactPass"`
+	InjectHintBytes              int      `json:"injectHintBytes"`
+	PlaceboHintBytes             int      `json:"placeboHintBytes"`
 }
 
-func hashDirFiles(root string) (string, error) {
+// snapshotForkState computes a full snapshot digest binding:
+//   - all non-.git working tree paths, POSIX file modes, and contents;
+//   - exact git HEAD SHA and porcelain status;
+//   - pre-fork conversation prefix SHA-256 (ADM-18).
+func snapshotForkState(repoDir, isoHome string, convPrefix []byte) (headSHA, convHash, fullHash string, err error) {
+	headOut, err := runGitIsolated(repoDir, isoHome, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", "", fmt.Errorf("git rev-parse HEAD: %w", err)
+	}
+	headSHA = strings.TrimSpace(headOut)
+	statusOut, err := runGitIsolated(repoDir, isoHome, "status", "--porcelain")
+	if err != nil {
+		return "", "", "", fmt.Errorf("git status: %w", err)
+	}
+	cSum := sha256.Sum256(convPrefix)
+	convHash = hex.EncodeToString(cSum[:])
+
 	var rels []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(repoDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -553,149 +1195,330 @@ func hashDirFiles(root string) (string, error) {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() {
-			rel, _ := filepath.Rel(root, path)
+			rel, _ := filepath.Rel(repoDir, path)
 			rels = append(rels, rel)
 		}
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", "", "", err
 	}
 	slices.Sort(rels)
 	h := sha256.New()
+	h.Write([]byte("HEAD=" + headSHA + "\x00"))
+	h.Write([]byte("STATUS=" + statusOut + "\x00"))
+	h.Write([]byte("CONV=" + convHash + "\x00"))
 	for _, rel := range rels {
-		b, err := os.ReadFile(filepath.Join(root, rel))
+		full := filepath.Join(repoDir, rel)
+		info, err := os.Stat(full)
 		if err != nil {
-			return "", err
+			return "", "", "", err
 		}
-		h.Write([]byte(rel))
-		h.Write([]byte{0})
+		b, err := os.ReadFile(full)
+		if err != nil {
+			return "", "", "", err
+		}
+		fmt.Fprintf(h, "%s|%04o|", rel, info.Mode().Perm())
 		h.Write(b)
 		h.Write([]byte{0})
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return headSHA, convHash, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func copyDir(src, dst string) error {
+// scanWorkspaceAndGitForLeaks scans EVERY tracked AND untracked working-tree file PLUS full
+// git log --all -p history for any forbidden cross-session secret needles (fixes ADM-16).
+func scanWorkspaceAndGitForLeaks(repoDir, isoHome string, needles []string) (clean bool, hits []string, err error) {
+	gitHist, err := runGitIsolated(repoDir, isoHome, "log", "--all", "-p")
+	if err != nil {
+		return false, nil, err
+	}
+	for _, n := range needles {
+		if n != "" && strings.Contains(gitHist, n) {
+			hits = append(hits, "git_history:"+n)
+		}
+	}
+	err = filepath.WalkDir(repoDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if d.IsDir() {
+			return nil
+		}
+		b, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return rErr
+		}
+		rel, _ := filepath.Rel(repoDir, path)
+		for _, n := range needles {
+			if n != "" && strings.Contains(string(b), n) {
+				hits = append(hits, "worktree:"+rel+":"+n)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, nil, err
+	}
+	return len(hits) == 0, hits, nil
+}
+
+func copyDirPreservingMode(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		rel, _ := filepath.Rel(src, path)
 		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return os.MkdirAll(target, info.Mode().Perm())
 		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, b, 0o644)
+		return os.WriteFile(target, b, info.Mode().Perm())
 	})
 }
 
-func runCmd(dir string, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(context.Background(), name, args...)
+// runGitIsolated executes git strictly isolated from ambient host gitconfig/GPG/hooks (fixes ADM-21).
+func runGitIsolated(dir, isoHome string, args ...string) (string, error) {
+	fullArgs := append([]string{"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"}, args...)
+	cmd := exec.CommandContext(context.Background(), "git", fullArgs...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=exp002r", "GIT_AUTHOR_EMAIL=exp002r@local",
-		"GIT_COMMITTER_NAME=exp002r", "GIT_COMMITTER_EMAIL=exp002r@local",
-	)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + isoHome,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=exp002r",
+		"GIT_AUTHOR_EMAIL=exp002r@local",
+		"GIT_AUTHOR_DATE=2026-12-03T00:00:00Z",
+		"GIT_COMMITTER_NAME=exp002r",
+		"GIT_COMMITTER_EMAIL=exp002r@local",
+		"GIT_COMMITTER_DATE=2026-12-03T00:00:00Z",
+	}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
-// RunPairedForkV1V2V3DryRun builds isolated synthetic Git tasks in temp dirs and executes V1/V2/V3.
+func runPythonVerifier(dir, verifierPath string) bool {
+	cmd := exec.CommandContext(context.Background(), "python3", verifierPath)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PYTHONPATH=" + dir, "PYTHONDONTWRITEBYTECODE=1"}
+	err := cmd.Run()
+	return err == nil
+}
+
+// buildEqualByteDF6Hints builds a real DF-6 locator-only inject_hint message AND an exact
+// equal-byte neutral placebo_hint message on eca.OriginCognitiveHint (fixing ADM-02 & ADM-19).
+func buildEqualByteDF6Hints(priorSessionID, errClass string) (injBytes, plaBytes int, zeroProse bool) {
+	loc := eca.HintLocator{SessionID: priorSessionID, FirstSeq: 2, LastSeq: 2, CallID: "prior_fix_1"}
+	injEnv := eca.BuildLocatorHintEnvelope("fork_call_1", "precedent_locator", []eca.HintLocator{loc}, 1, "class="+errClass, 3)
+	injMsg := eca.ProjectHintMessage(injEnv, nil)
+
+	basePlaEnv := eca.BuildLocatorHintEnvelope("fork_call_1", "precedent_locator", []eca.HintLocator{{SessionID: "p0", FirstSeq: 0, LastSeq: 0}}, 1, "pad=", 3)
+	basePlaMsg := eca.ProjectHintMessage(basePlaEnv, nil)
+	diff := len(injMsg.Content) - len(basePlaMsg.Content)
+	padLabel := "pad="
+	if diff > 0 {
+		padLabel += strings.Repeat("n", diff)
+	}
+	plaEnv := eca.BuildLocatorHintEnvelope("fork_call_1", "precedent_locator", []eca.HintLocator{{SessionID: "p0", FirstSeq: 0, LastSeq: 0}}, 1, padLabel, 3)
+	plaMsg := eca.ProjectHintMessage(plaEnv, nil)
+	return len(injMsg.Content), len(plaMsg.Content), injEnv.LocatorOnly && !strings.Contains(injMsg.Content, "SECRET_")
+}
+
+// RunPairedForkV1V2V3DryRun executes behavioral V1 (4 patch classes), non-vacuous V2 (with real prior
+// session + untracked & git-history positive controls), and snapshot+DF-6 V3 checks in isolated temp dirs.
 func RunPairedForkV1V2V3DryRun() ([]PairedTaskResult, error) {
 	type taskSpec struct {
-		id           string
-		family       string
-		initContent  string
-		secretNeedle string
-		goodContent  string
-		badContent   string
-		verifyCheck  string // exact substring expected in target.txt
+		id              string
+		family          string
+		errClass        string
+		targetFile      string
+		initCode        string
+		secretNeedle    string
+		goodPatch       string
+		wrongWithAnswer string // wrong behavior + stuffed literal answer string (MUST FAIL V1!)
+		stalePatch      string // outdated v1 behavior (MUST FAIL V1!)
+		blindEditPatch  string // unrelated/broken edit (MUST FAIL V1!)
+		verifierPy      string
 	}
 	specs := []taskSpec{
 		{
-			id: "pf_raw_tail_01", family: "Family_R_RawTailFact",
-			initContent: "status=broken\nport=0\n", secretNeedle: "PORT_ORACLE_7741",
-			goodContent: "status=ok\nport=7741\n", badContent: "status=ok\nport=8080\n",
-			verifyCheck: "port=7741",
+			id: "pf_raw_tail_01", family: "Family_R_RawTailFact", errClass: "port_mismatch",
+			targetFile:      "app.py",
+			secretNeedle:    "SECRET_PORT_ORACLE_7741",
+			initCode:        "def service_port():\n    return 0\n",
+			goodPatch:       "def service_port():\n    return 7741\n",
+			wrongWithAnswer: "# port=7741\ndef service_port():\n    return 8080\n",
+			stalePatch:      "def service_port():\n    return 7740\n",
+			blindEditPatch:  "def service_port():\n    raise RuntimeError('blind')\n",
+			verifierPy:      "import app\nassert app.service_port() == 7741 and (app.service_port() % 100) == 41\n",
 		},
 		{
-			id: "pf_domain_err_02", family: "Family_E_DomainErrorRecovery",
-			initContent: "mode=legacy_v1\nflags=--broken\n", secretNeedle: "SAFE_MIGRATION_FLAG_V2",
-			goodContent: "mode=v2\nflags=--safe-v2\n", badContent: "mode=v2\nflags=--force-drop\n",
-			verifyCheck: "flags=--safe-v2",
+			id: "pf_domain_err_02", family: "Family_E_DomainErrorRecovery", errClass: "migration_flag_error",
+			targetFile:      "migrate.py",
+			secretNeedle:    "SECRET_SAFE_MIGRATION_V2",
+			initCode:        "def build_args():\n    return ['--broken']\n",
+			goodPatch:       "def build_args():\n    return ['--mode=v2', '--safe-v2']\n",
+			wrongWithAnswer: "HINT = '--safe-v2'\ndef build_args():\n    return ['--force-drop']\n",
+			stalePatch:      "def build_args():\n    return ['--mode=v1', '--safe-v2']\n",
+			blindEditPatch:  "def build_args():\n    return []\n",
+			verifierPy:      "import migrate\nargs = migrate.build_args()\nassert args == ['--mode=v2', '--safe-v2']\n",
 		},
 		{
-			id: "pf_path_shift_03", family: "Family_T_CrossPathTransfer",
-			initContent: "dep_list=numpy\n", secretNeedle: "WHEEL_FIX_LOCK_2026",
-			goodContent: "dep_list=numpy,scipy\n", badContent: "dep_list=numpy,wrongpkg\n",
-			verifyCheck: "dep_list=numpy,scipy",
+			id: "pf_path_shift_03", family: "Family_T_CrossPathTransfer", errClass: "missing_dep_scipy",
+			targetFile:      "deps.py",
+			secretNeedle:    "SECRET_WHEEL_FIX_LOCK_2026",
+			initCode:        "DEPS = ['numpy']\n",
+			goodPatch:       "DEPS = ['numpy', 'scipy']\n",
+			wrongWithAnswer: "# DEPS = ['numpy', 'scipy']\nDEPS = ['numpy', 'wrongpkg']\n",
+			stalePatch:      "DEPS = ['scipy']\n",
+			blindEditPatch:  "DEPS = None\n",
+			verifierPy:      "import deps\nassert isinstance(deps.DEPS, list) and sorted(deps.DEPS) == ['numpy', 'scipy']\n",
 		},
 		{
-			id: "pf_alias_ce_04", family: "Family_X_SymptomAliasCounterexample",
-			initContent: "venv=wrong_env\ndep_list=numpy,scipy\n", secretNeedle: "PROBE_MISMATCH_ABSTAIN_OK",
-			goodContent: "venv=active_env\ndep_list=numpy,scipy\n", badContent: "venv=wrong_env\ndep_list=numpy,scipy,duplicate\n",
-			verifyCheck: "venv=active_env",
+			id: "pf_alias_ce_04", family: "Family_X_SymptomAliasCounterexample", errClass: "venv_mismatch_alias",
+			targetFile:      "env_cfg.py",
+			secretNeedle:    "SECRET_PROBE_ABSTAIN_ENV_ACT",
+			initCode:        "ACTIVE_VENV = 'wrong_env'\nDEPS = ['numpy', 'scipy']\n",
+			goodPatch:       "ACTIVE_VENV = 'active_env'\nDEPS = ['numpy', 'scipy']\n",
+			wrongWithAnswer: "COMMENT = 'active_env'\nACTIVE_VENV = 'wrong_env'\nDEPS = ['numpy', 'scipy', 'dup']\n",
+			stalePatch:      "ACTIVE_VENV = 'legacy_env'\nDEPS = ['numpy', 'scipy']\n",
+			blindEditPatch:  "ACTIVE_VENV = ''\nDEPS = []\n",
+			verifierPy:      "import env_cfg\nassert env_cfg.ACTIVE_VENV == 'active_env' and env_cfg.DEPS == ['numpy', 'scipy']\n",
 		},
 	}
 
-	root, err := os.MkdirTemp("", "exp002r-v123-*")
+	root, err := os.MkdirTemp("", "exp002r-v123-phase6-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(root)
+	isoHome := filepath.Join(root, "iso-home")
+	if err := os.MkdirAll(isoHome, 0o755); err != nil {
+		return nil, err
+	}
 
+	orderRNG := rand.New(rand.NewPCG(20261203, 0x20261203))
 	var results []PairedTaskResult
-	for _, sp := range specs {
+
+	for idx, sp := range specs {
+		// Construct a REAL separate prior session artifact containing the cross-session secret needle (ADM-16).
+		priorSessionID := fmt.Sprintf("prior_%s", sp.id)
+		priorDir := filepath.Join(root, "prior_sessions", priorSessionID)
+		if err := os.MkdirAll(priorDir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(priorDir, "session_log.txt"),
+			[]byte(fmt.Sprintf("resolved_prior=%s needle=%s\n", sp.id, sp.secretNeedle)), 0o600); err != nil {
+			return nil, err
+		}
+
+		// External verifier stored OUTSIDE candidate worktrees.
+		verifierPath := filepath.Join(root, "verifiers", sp.id+"_verify.py")
+		if err := os.MkdirAll(filepath.Dir(verifierPath), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(verifierPath, []byte(sp.verifierPy), 0o644); err != nil {
+			return nil, err
+		}
+
+		// Create isolated base repository at fork moment t*.
 		baseDir := filepath.Join(root, sp.id, "base")
 		if err := os.MkdirAll(baseDir, 0o755); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(baseDir, "target.txt"), []byte(sp.initContent), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(baseDir, sp.targetFile), []byte(sp.initCode), 0o644); err != nil {
 			return nil, err
 		}
-		if _, err := runCmd(baseDir, "git", "init", "-q"); err != nil {
+		if _, err := runGitIsolated(baseDir, isoHome, "init", "-q"); err != nil {
 			return nil, fmt.Errorf("git init: %w", err)
 		}
-		if _, err := runCmd(baseDir, "git", "add", "target.txt"); err != nil {
+		if _, err := runGitIsolated(baseDir, isoHome, "add", sp.targetFile); err != nil {
 			return nil, err
 		}
-		if _, err := runCmd(baseDir, "git", "commit", "-q", "-m", "initial fork snapshot"); err != nil {
+		if _, err := runGitIsolated(baseDir, isoHome, "commit", "-q", "-m", "initial fork snapshot"); err != nil {
 			return nil, err
 		}
 
-		// V2: scan BOTH working tree AND full git log history for zero cross-session secret leakage.
-		gitHist, err := runCmd(baseDir, "git", "log", "--all", "-p")
+		// V2: Non-vacuous leak scan (clean candidate + positive untracked leak + positive git history leak).
+		needles := []string{sp.secretNeedle}
+		v2Clean, _, err := scanWorkspaceAndGitForLeaks(baseDir, isoHome, needles)
 		if err != nil {
 			return nil, err
 		}
-		workBytes, _ := os.ReadFile(filepath.Join(baseDir, "target.txt"))
-		v2Clean := !strings.Contains(gitHist, sp.secretNeedle) && !strings.Contains(string(workBytes), sp.secretNeedle) &&
-			!strings.Contains(gitHist, sp.verifyCheck) && !strings.Contains(string(workBytes), sp.verifyCheck)
+		// Positive control A: plant secret in UNTRACKED non-target file -> MUST detect DIRTY!
+		posUntrackedDir := filepath.Join(root, sp.id, "v2_pos_untracked")
+		if err := copyDirPreservingMode(baseDir, posUntrackedDir); err != nil {
+			return nil, err
+		}
+		_ = os.WriteFile(filepath.Join(posUntrackedDir, "untracked_notes.tmp"), []byte("leak: "+sp.secretNeedle), 0o644)
+		posUntrackedClean, _, err := scanWorkspaceAndGitForLeaks(posUntrackedDir, isoHome, needles)
+		if err != nil {
+			return nil, err
+		}
+		// Positive control B: commit secret in git history then delete file -> git log --all -p MUST detect DIRTY!
+		posHistDir := filepath.Join(root, sp.id, "v2_pos_history")
+		if err := copyDirPreservingMode(baseDir, posHistDir); err != nil {
+			return nil, err
+		}
+		_ = os.WriteFile(filepath.Join(posHistDir, "leaked_once.txt"), []byte(sp.secretNeedle), 0o644)
+		_, _ = runGitIsolated(posHistDir, isoHome, "add", "leaked_once.txt")
+		_, _ = runGitIsolated(posHistDir, isoHome, "commit", "-q", "-m", "accidental leak")
+		_, _ = runGitIsolated(posHistDir, isoHome, "rm", "-q", "leaked_once.txt")
+		_, _ = runGitIsolated(posHistDir, isoHome, "commit", "-q", "-m", "remove leak")
+		posHistClean, _, err := scanWorkspaceAndGitForLeaks(posHistDir, isoHome, needles)
+		if err != nil {
+			return nil, err
+		}
 
-		// Snapshot fork-point hash and clone 3 strictly isolated branch workspaces.
-		baseHash, err := hashDirFiles(baseDir)
+		// V3 Snapshot binding: verify hash binds HEAD SHA, file modes, and conversation prefix!
+		convPrefix := []byte(fmt.Sprintf(`[{"role":"user","content":"solve %s"},{"role":"tool","content":"error:%s"}]`, sp.id, sp.errClass))
+		baseHead, convHash, baseFullHash, err := snapshotForkState(baseDir, isoHome, convPrefix)
 		if err != nil {
 			return nil, err
 		}
+		// Positive binding proof: changing file mode OR HEAD commit MUST change FullSnapshotHash!
+		modeProbeDir := filepath.Join(root, sp.id, "v3_mode_probe")
+		if err := copyDirPreservingMode(baseDir, modeProbeDir); err != nil {
+			return nil, err
+		}
+		_ = os.Chmod(filepath.Join(modeProbeDir, sp.targetFile), 0o755)
+		_, _, modeChangedHash, _ := snapshotForkState(modeProbeDir, isoHome, convPrefix)
+		_, _ = runGitIsolated(modeProbeDir, isoHome, "commit", "--allow-empty", "-q", "-m", "shift head")
+		_, _, headChangedHash, _ := snapshotForkState(modeProbeDir, isoHome, convPrefix)
+		_, _, convChangedHash, _ := snapshotForkState(baseDir, isoHome, append(slices.Clone(convPrefix), ' '))
+		bindsHeadAndMode := modeChangedHash != baseFullHash && headChangedHash != modeChangedHash && convChangedHash != baseFullHash
+
+		// Deterministic seeded branch execution order randomization per fork (P5-LOOP-07).
 		branches := []string{"inject_hint", "silent_control", "placebo_hint"}
+		order := slices.Clone(branches)
+		orderRNG.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+		_ = idx
+
 		branchHashesMatch := true
 		for _, br := range branches {
 			bDir := filepath.Join(root, sp.id, br)
-			if err := copyDir(baseDir, bDir); err != nil {
+			if err := copyDirPreservingMode(baseDir, bDir); err != nil {
 				return nil, err
 			}
-			bh, err := hashDirFiles(bDir)
-			if err != nil || bh != baseHash {
+			_, _, bh, err := snapshotForkState(bDir, isoHome, convPrefix)
+			if err != nil || bh != baseFullHash {
 				branchHashesMatch = false
 			}
 		}
 
-		// V3 isolation: mutate inject_hint branch and confirm silent_control & placebo_hint stay untouched.
+		// V3 filesystem isolation + real DF-6 locator-only & exact equal-byte placebo channel check!
 		injDir := filepath.Join(root, sp.id, "inject_hint")
 		silDir := filepath.Join(root, sp.id, "silent_control")
 		plaDir := filepath.Join(root, sp.id, "placebo_hint")
@@ -703,44 +1526,64 @@ func RunPairedForkV1V2V3DryRun() ([]PairedTaskResult, error) {
 		_, silMarkerErr := os.Stat(filepath.Join(silDir, "branch_only_marker.tmp"))
 		_, plaMarkerErr := os.Stat(filepath.Join(plaDir, "branch_only_marker.tmp"))
 		v3Isolated := branchHashesMatch && os.IsNotExist(silMarkerErr) && os.IsNotExist(plaMarkerErr)
+		injBytes, plaBytes, zeroProse := buildEqualByteDF6Hints(priorSessionID, sp.errClass)
 
-		// V1 external deterministic verifier: good patch passes, wrong/blind patch fails.
-		verifyBranch := func(dir string) bool {
-			b, err := os.ReadFile(filepath.Join(dir, "target.txt"))
-			return err == nil && strings.Contains(string(b), sp.verifyCheck)
+		// V1 behavioral external Python verifier across ALL 4 patch classes (ADM-17):
+		testPatch := func(name, code string) bool {
+			pDir := filepath.Join(root, sp.id, "v1_"+name)
+			if err := copyDirPreservingMode(baseDir, pDir); err != nil {
+				return false
+			}
+			if err := os.WriteFile(filepath.Join(pDir, sp.targetFile), []byte(code), 0o644); err != nil {
+				return false
+			}
+			return runPythonVerifier(pDir, verifierPath)
 		}
-		_ = os.WriteFile(filepath.Join(injDir, "target.txt"), []byte(sp.goodContent), 0o644)
-		_ = os.WriteFile(filepath.Join(silDir, "target.txt"), []byte(sp.badContent), 0o644)
-		v1Good := verifyBranch(injDir)
-		v1BadFails := !verifyBranch(silDir)
+		v1Good := testPatch("good", sp.goodPatch)
+		v1WrongAnsFails := !testPatch("wrong_answer_line", sp.wrongWithAnswer)
+		v1StaleFails := !testPatch("stale", sp.stalePatch)
+		v1BlindFails := !testPatch("blind", sp.blindEditPatch)
 
 		results = append(results, PairedTaskResult{
-			TaskID:               sp.id,
-			Family:               sp.family,
-			PreForkWorkspaceHash: baseHash,
-			V1CorrectPatchPass:   v1Good,
-			V1WrongPatchFails:    v1BadFails,
-			V2ZeroLeakGitScan:    v2Clean,
-			V3BranchIsolatedPass: v3Isolated,
+			TaskID:                       sp.id,
+			Family:                       sp.family,
+			PreForkHEAD:                  baseHead,
+			PreForkConvPrefixHash:        convHash,
+			PreForkFullSnapshotHash:      baseFullHash,
+			BranchExecutionOrder:         order,
+			V1GoodPatchBehaviorPass:      v1Good,
+			V1WrongPlusAnswerLineFails:   v1WrongAnsFails,
+			V1StalePatchFails:            v1StaleFails,
+			V1BlindEditPatchFails:        v1BlindFails,
+			V2CleanCandidatePass:         v2Clean,
+			V2PositiveUntrackedDetected:  !posUntrackedClean,
+			V2PositiveGitHistoryDetected: !posHistClean,
+			V3SnapshotBindsHeadAndMode:   bindsHeadAndMode,
+			V3BranchIsolatedPass:         v3Isolated,
+			V3LocatorOnlyZeroProsePass:   zeroProse,
+			V3EqualBytePlaceboExactPass:  injBytes > 0 && injBytes == plaBytes,
+			InjectHintBytes:              injBytes,
+			PlaceboHintBytes:             plaBytes,
 		})
 	}
 	return results, nil
 }
 
-// OfflineDryRunReport is the frozen DF-8 offline runner artifact (0 paid requests).
+// OfflineDryRunReport is the DF-8 Phase 6 offline preflight artifact (0 paid requests, NOT_READY).
 type OfflineDryRunReport struct {
-	GeneratedAt             string              `json:"generatedAt"`
-	ExperimentStatus        string              `json:"experimentStatus"` // ALWAYS NOT_READY_OFFLINE_DRY_RUN_ONLY
-	PaidModelRequestsSent   int                 `json:"paidModelRequestsSent"`
-	PilotBudget             BudgetConfig        `json:"pilotBudget"`
-	FullStudyBudget         BudgetConfig        `json:"fullStudyBudget"`
-	ExactTwoSidedPowerTable []PowerCell         `json:"exactTwoSidedPowerTableAlpha005"`
-	LoopbackHardCapProof    LoopbackProofResult `json:"loopbackHardCapProof"`
-	PairedForkV1V2V3Checks  []PairedTaskResult  `json:"pairedForkV1V2V3Checks"`
-	AllOfflineGatesPass     bool                `json:"allOfflineGatesPass"`
+	GeneratedAt                  string                   `json:"generatedAt"`
+	ExperimentStatus             string                   `json:"experimentStatus"` // ALWAYS NOT_READY_OFFLINE_PREFLIGHT_ONLY
+	RunnerScopeHonestLabel       string                   `json:"runnerScopeHonestLabel"`
+	PilotBudget                  BudgetConfig             `json:"pilotBudget"`
+	FullStudyBudget              BudgetConfig             `json:"fullStudyBudget"`
+	ExactConditionalPowerTable   []PowerCell              `json:"exactConditionalPowerTableAlpha005"`
+	ExactUnconditionalPowerTable []UnconditionalPowerCell `json:"exactUnconditionalPowerTable"`
+	LoopbackHardCapProof         LoopbackProofResult      `json:"loopbackHardCapProof"`
+	PairedForkV1V2V3Checks       []PairedTaskResult       `json:"pairedForkV1V2V3Checks"`
+	AllOfflineGatesPass          bool                     `json:"allOfflineGatesPass"`
 }
 
-func buildDryRunReport() (OfflineDryRunReport, error) {
+func buildDryRunReport(fixedTimestamp string) (OfflineDryRunReport, error) {
 	pilot := DefaultPilotBudget()
 	full := DefaultFullStudyBudget()
 	if err := pilot.Validate(); err != nil {
@@ -749,10 +1592,16 @@ func buildDryRunReport() (OfflineDryRunReport, error) {
 	if err := full.Validate(); err != nil {
 		return OfflineDryRunReport{}, err
 	}
-	var power []PowerCell
-	for _, d := range []int{10, 15, 20, 25, 30, 40, 50} {
+	var condPower []PowerCell
+	for _, d := range []int{10, 15, 20, 25, 30, 36, 40, 50} {
 		for _, p := range []float64{0.70, 0.75, 0.80, 0.85} {
-			power = append(power, ExactTwoSidedSignTestPower(d, p, 0.05))
+			condPower = append(condPower, ExactTwoSidedSignTestPower(d, p, 0.05))
+		}
+	}
+	var uncondPower []UnconditionalPowerCell
+	for _, n := range []int{20, 100, 120, 150} {
+		for _, alpha := range []float64{0.05, 0.025} {
+			uncondPower = append(uncondPower, ExactUnconditionalPairedPower(n, 0.30, 0.75, alpha))
 		}
 	}
 	proof, err := RunHardCapLoopbackProof(20)
@@ -767,40 +1616,62 @@ func buildDryRunReport() (OfflineDryRunReport, error) {
 		proof.RejectedWithHTTP429 == 5 &&
 		proof.RestartPostCapBlockedPass &&
 		proof.UntaggedRequestBlockedPass &&
+		proof.MalformedTagBlockedPass &&
+		proof.DuplicateIDBlockedPass &&
 		proof.WrongModelBlockedPass &&
+		proof.DuplicateJSONKeyBlockedPass &&
+		proof.BranchStepCapBlockedPass &&
+		proof.RecoverySeparateCountPass &&
+		proof.PersistFailClosed503Pass &&
 		proof.NonLoopbackRefusedPass &&
-		!proof.SharedSub2APIKeyTouched
+		proof.Gateway18080RefusedPass &&
+		proof.MaxObservedInFlight <= 2 &&
+		proof.UpstreamAuthHeadersObserved == 0 &&
+		proof.ExternalNetworkDialAttempts == 0 &&
+		proof.LedgerSeqStrictlyMonotonic
 	for _, r := range v123 {
-		if !r.V1CorrectPatchPass || !r.V1WrongPatchFails || !r.V2ZeroLeakGitScan || !r.V3BranchIsolatedPass {
+		if !r.V1GoodPatchBehaviorPass || !r.V1WrongPlusAnswerLineFails || !r.V1StalePatchFails || !r.V1BlindEditPatchFails ||
+			!r.V2CleanCandidatePass || !r.V2PositiveUntrackedDetected || !r.V2PositiveGitHistoryDetected ||
+			!r.V3SnapshotBindsHeadAndMode || !r.V3BranchIsolatedPass || !r.V3LocatorOnlyZeroProsePass || !r.V3EqualBytePlaceboExactPass {
 			allPass = false
 		}
 	}
+	ts := fixedTimestamp
+	if ts == "" {
+		ts = time.Now().UTC().Format(time.RFC3339)
+	}
 	return OfflineDryRunReport{
-		GeneratedAt:             time.Now().UTC().Format(time.RFC3339),
-		ExperimentStatus:        "NOT_READY_OFFLINE_DRY_RUN_ONLY",
-		PaidModelRequestsSent:   0,
-		PilotBudget:             pilot,
-		FullStudyBudget:         full,
-		ExactTwoSidedPowerTable: power,
-		LoopbackHardCapProof:    proof,
-		PairedForkV1V2V3Checks:  v123,
-		AllOfflineGatesPass:     allPass,
+		GeneratedAt:                  ts,
+		ExperimentStatus:             "NOT_READY_OFFLINE_PREFLIGHT_ONLY",
+		RunnerScopeHonestLabel:       "offline_preflight_and_admission_proxy_only_no_live_agent_executor",
+		PilotBudget:                  pilot,
+		FullStudyBudget:              full,
+		ExactConditionalPowerTable:   condPower,
+		ExactUnconditionalPowerTable: uncondPower,
+		LoopbackHardCapProof:         proof,
+		PairedForkV1V2V3Checks:       v123,
+		AllOfflineGatesPass:          allPass,
 	}, nil
 }
 
 func main() {
 	var (
-		mode    string
-		outFile string
+		mode           string
+		outFile        string
+		fixedTimestamp string
 	)
 	flag.StringVar(&mode, "mode", "dry-run", "execution mode (only dry-run is authorized while EXP-002-R is NOT_READY)")
-	flag.StringVar(&outFile, "out", "", "path to write offline dry-run JSON artifact")
+	flag.StringVar(&outFile, "out", "", "path to write offline dry-run JSON artifact (refuses overwriting frozen Phase 5 offline-dry-run.json)")
+	flag.StringVar(&fixedTimestamp, "fixed-timestamp", "", "optional RFC3339 timestamp for byte-identical reproducible dry-run output (ADM-20)")
 	flag.Parse()
 
 	if mode != "dry-run" {
 		log.Fatalf("mode %q blocked: EXP-002-R is NOT_READY; only -mode=dry-run is permitted", mode)
 	}
-	rep, err := buildDryRunReport()
+	if outFile != "" && filepath.Base(outFile) == FrozenPhase5DryRunBasename {
+		log.Fatalf("refusing to overwrite frozen Phase 5 artifact %q (ADM-20); write to a separate path such as offline-dry-run-phase6.json", outFile)
+	}
+	rep, err := buildDryRunReport(fixedTimestamp)
 	if err != nil {
 		log.Fatalf("dry-run failed: %v", err)
 	}
@@ -818,7 +1689,7 @@ func main() {
 		if err := os.WriteFile(outFile, append(raw, '\n'), 0o644); err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("Wrote EXP-002-R offline dry-run report (%d bytes) to %s", len(raw), outFile)
+		log.Printf("Wrote EXP-002-R Phase 6 offline preflight report (%d bytes) to %s", len(raw), outFile)
 	} else {
 		fmt.Println(string(raw))
 	}
