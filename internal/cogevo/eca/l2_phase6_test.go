@@ -321,7 +321,48 @@ func TestPhase6L2_P5L208_ValidateExposureCancelSemantics(t *testing.T) {
 // independentStableDefeatOracle is a completely independent brute-force 2^|U1| reference oracle
 // for Phase 6 item-level asymmetric + multi-valued + fenced-invisible conflict semantics.
 // Shares ZERO evaluation code with l2_epistemic.go.
+// independentStableDefeatOracle is a clean-room brute-force 2^|U1| stable defeat model enumerator
+// sharing ZERO evaluation code with l2_epistemic.go (Phase 7 L2-P6-05 standard unilateral WFS &
+// L2-P6-06 clean-clause opponent participation).
 func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot) (alwaysApp map[string]bool, modelCount int, u1Count int) {
+	// Local standalone helpers (no calls into l2_epistemic.go helpers).
+	parseObsSess := func(ref string) string {
+		s := ref
+		for i := 0; i < len(s); i++ {
+			if s[i] == '[' {
+				s = s[:i]
+				break
+			}
+		}
+		for i := len(s) - 1; i >= 0; i-- {
+			if s[i] == '@' {
+				s = s[:i]
+				break
+			}
+		}
+		for i := len(s) - 1; i > 0; i-- {
+			if s[i] == ':' || s[i] == '#' {
+				return s[:i]
+			}
+		}
+		return ""
+	}
+	claimValOf := func(it EpistemicItem) (string, bool) {
+		if it.ClaimKey == "" {
+			return "", false
+		}
+		if it.ClaimValue != "" {
+			return it.ClaimValue, true
+		}
+		if it.Polarity > 0 {
+			return "+1", true
+		}
+		if it.Polarity < 0 {
+			return "-1", true
+		}
+		return "", false
+	}
+
 	// 1. Independently compute transitive fenced sessions.
 	fencedSess := map[string]bool{}
 	for s, f := range snap.FencedSessions {
@@ -344,43 +385,24 @@ func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot
 			}
 		}
 	}
-	// 2. Independently compute transitive item privacy (conjunctive across ALL clauses).
-	itemPriv := map[string]bool{}
+
+	// 2. Independently track own-session fencing (L2-P6-06: an item whose own write session is fenced
+	// cannot participate in conflict checks; an item with clean own write session can contest via
+	// purely clean clauses even if another corroborating clause cites a fenced Obs/Item).
+	ownFenced := map[string]bool{}
 	for _, it := range items {
 		for _, s := range it.ProvenanceSessions {
 			if fencedSess[s] {
-				itemPriv[it.ID] = true
-			}
-		}
-		for _, cl := range it.Justifications {
-			for _, l := range cl {
-				if l.Kind == belief.Obs {
-					if sid := obsSessionID(l.Ref); fencedSess[sid] {
-						itemPriv[it.ID] = true
-					}
-				}
-			}
-		}
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, it := range items {
-			if itemPriv[it.ID] {
-				continue
-			}
-			for _, cl := range it.Justifications {
-				for _, l := range cl {
-					if l.Kind == belief.Item && itemPriv[l.Ref] {
-						itemPriv[it.ID] = true
-						changed = true
-					}
-				}
+				ownFenced[it.ID] = true
 			}
 		}
 	}
 
 	// 3. Independent full-clause (NO truncation!) Horn grounding.
-	hasFullClause := func(it EpistemicItem, app map[string]bool) bool {
+	hasClause := func(it EpistemicItem, app map[string]bool, cleanOnly bool) bool {
+		if cleanOnly && ownFenced[it.ID] {
+			return false
+		}
 		for _, cl := range it.Justifications {
 			if len(cl) == 0 {
 				continue
@@ -402,6 +424,9 @@ func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot
 					if !snap.ObsExists[l.Ref] || snap.Revoked[l.Key()] {
 						ok = false
 					}
+					if cleanOnly && fencedSess[parseObsSess(l.Ref)] {
+						ok = false
+					}
 				case belief.Item:
 					v, hasV := snap.Versions[l.Ref]
 					if snap.Revoked[l.Key()] || !hasV || v != l.Pin || !app[l.Ref] {
@@ -419,7 +444,7 @@ func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot
 		return false
 	}
 
-	ground := func(blocked map[string]bool) map[string]bool {
+	ground := func(blocked map[string]bool, cleanOnly bool) map[string]bool {
 		app := map[string]bool{}
 		for changed := true; changed; {
 			changed = false
@@ -427,7 +452,10 @@ func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot
 				if app[it.ID] || blocked[it.ID] || it.Withdrawn || snap.WithdrawnItems[it.ID] || len(it.Justifications) == 0 {
 					continue
 				}
-				if hasFullClause(it, app) {
+				if cleanOnly && ownFenced[it.ID] {
+					continue
+				}
+				if hasClause(it, app, cleanOnly) {
 					app[it.ID] = true
 					changed = true
 				}
@@ -440,37 +468,38 @@ func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot
 		if attacker.Withdrawn || snap.WithdrawnItems[attacker.ID] || target.Withdrawn || snap.WithdrawnItems[target.ID] {
 			return false
 		}
-		// Fenced sources are non-existent in effective conflict checks (Owner §6).
-		if itemPriv[attacker.ID] || itemPriv[target.ID] {
+		if ownFenced[attacker.ID] || ownFenced[target.ID] {
 			return false
 		}
 		if attacker.ClaimKey == "" || attacker.ClaimKey != target.ClaimKey {
 			return false
 		}
-		va, oka := itemClaimValue(&attacker)
-		vt, okt := itemClaimValue(&target)
+		va, oka := claimValOf(attacker)
+		vt, okt := claimValOf(target)
 		if !oka || !okt || va == vt {
+			return false
+		}
+		if !attacker.ValidTime.Overlaps(target.ValidTime) {
 			return false
 		}
 		// Core AssessCognition rule: weaker evidence cannot override stronger evidence.
 		return attacker.EvidenceRank >= target.EvidenceRank
 	}
 
+	// Standard unilateral defeat operator Phi_std(S): target is defeated iff a cleanly grounded
+	// opposing attacker exists in ground(S, cleanOnly=true).
 	phi := func(blocked map[string]bool) map[string]bool {
-		m := ground(blocked)
-		sup := map[string]bool{}
+		mClean := ground(blocked, true)
+		supClean := map[string]bool{}
 		for _, it := range items {
-			if !it.Withdrawn && !snap.WithdrawnItems[it.ID] && hasFullClause(it, m) {
-				sup[it.ID] = true
+			if !it.Withdrawn && !snap.WithdrawnItems[it.ID] && hasClause(it, mClean, true) {
+				supClean[it.ID] = true
 			}
 		}
 		out := map[string]bool{}
 		for _, target := range items {
-			if !sup[target.ID] {
-				continue
-			}
 			for _, attacker := range items {
-				if sup[attacker.ID] && conflicts(attacker, target) {
+				if supClean[attacker.ID] && conflicts(attacker, target) {
 					out[target.ID] = true
 					break
 				}
@@ -507,7 +536,7 @@ func independentStableDefeatOracle(items []EpistemicItem, snap *EvidenceSnapshot
 			}
 		}
 		if eq {
-			models = append(models, ground(s))
+			models = append(models, ground(s, false))
 		}
 	}
 

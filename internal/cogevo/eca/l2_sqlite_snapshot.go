@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
@@ -11,12 +12,14 @@ import (
 )
 
 // SQLiteSnapshotWorld is a non-test SnapshotWorld adapter aligned with Core's existing SQLite WAL
-// session.Store (Owner §6 / P5-L2-08):
+// session.Store (Owner §6 / P5-L2-08 / L2-P6-08):
 //   - Acquires one read-only SQLite WAL transaction reading `source_fences.epoch`, active
-//     `source_fences`, and `derived_origins` (failing closed on ANY SQL error, including
-//     `derived_origins` queries — never swallowing errors).
-//   - Captures WorkspaceFingerprint via WorkspaceFingerprinter (when provided) and re-verifies BOTH
-//     `source_fences.epoch` and `WorkspaceFingerprint` at exposure time (`ValidateExposure`).
+//     `source_fences`, `derived_origins`, and `session_relations` (matching Core
+//     internal/session/fences.go:146-148; failing closed on ANY SQL error).
+//   - Defensively clones caller-supplied mutable maps (Files, Checks, Obs, Versions, WithdrawnItems, Revoked).
+//   - Captures WorkspaceFingerprint via WorkspaceFingerprinter (when provided) and ALWAYS re-verifies BOTH
+//     `source_fences.epoch` and `WorkspaceFingerprint` at exposure time (`ValidateExposure`), including
+//     when the initial fingerprint was empty `""` (L2-P6-08(a)).
 //
 // NOTE (Production Boundary / IDEP-P5-3): SQLiteSnapshotWorld validates single-decision snapshot
 // consistency against Core's SQLite WAL store; atomic delivery + derived_origins commit remains a
@@ -28,6 +31,7 @@ type SQLiteSnapshotWorld struct {
 	Obs                    map[string]bool
 	Versions               map[string]string
 	WithdrawnItems         map[string]bool
+	Revoked                map[string]bool
 	WorkspaceFingerprinter func(ctx context.Context) (string, error)
 	OnAfterAcquire         func()
 }
@@ -74,23 +78,31 @@ func (w *SQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, _ SnapshotKey
 		return nil, err
 	}
 
-	// P5-L2-08: fail closed on derived_origins errors — NEVER swallow query or scan errors.
+	// P5-L2-08 & L2-P6-08(b): fail closed on derived_origins / session_relations errors and align
+	// all three Core revocation reachability edges (internal/session/fences.go:146-148).
 	derived := map[string][]string{}
-	drows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id, source_ref FROM derived_origins WHERE source_kind = 'session'`)
+	drows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT session_id, source_ref FROM derived_origins WHERE source_kind = 'session'
+		UNION
+		SELECT DISTINCT child_session_id, parent_session_id FROM session_relations
+		UNION
+		SELECT DISTINCT substr(target_ref, 9), session_id FROM derived_origins WHERE kind = 'child_session' AND target_ref LIKE 'session:%'`)
 	if err != nil {
-		return nil, fmt.Errorf("read derived_origins failed: %w", err)
+		return nil, fmt.Errorf("read derived_origins/session_relations failed: %w", err)
 	}
 	for drows.Next() {
 		var child, parent string
 		if err := drows.Scan(&child, &parent); err != nil {
 			drows.Close()
-			return nil, fmt.Errorf("scan derived_origins failed: %w", err)
+			return nil, fmt.Errorf("scan derived_origins/session_relations failed: %w", err)
 		}
-		derived[child] = append(derived[child], parent)
+		if child != "" && parent != "" {
+			derived[child] = append(derived[child], parent)
+		}
 	}
 	if err := drows.Err(); err != nil {
 		drows.Close()
-		return nil, fmt.Errorf("iterate derived_origins failed: %w", err)
+		return nil, fmt.Errorf("iterate derived_origins/session_relations failed: %w", err)
 	}
 	if err := drows.Close(); err != nil {
 		return nil, err
@@ -112,11 +124,12 @@ func (w *SQLiteSnapshotWorld) AcquireSnapshot(ctx context.Context, _ SnapshotKey
 			CapturedAt:           time.Now().UTC(),
 		},
 		Consistent:         true,
-		Files:              w.Files,
-		Checks:             w.Checks,
-		ObsExists:          w.Obs,
-		Versions:           w.Versions,
-		WithdrawnItems:     w.WithdrawnItems,
+		Files:              maps.Clone(w.Files),
+		Checks:             maps.Clone(w.Checks),
+		ObsExists:          maps.Clone(w.Obs),
+		Versions:           maps.Clone(w.Versions),
+		WithdrawnItems:     maps.Clone(w.WithdrawnItems),
+		Revoked:            maps.Clone(w.Revoked),
 		FencedSessions:     fenced,
 		SessionDerivedFrom: derived,
 	}
@@ -133,7 +146,8 @@ func (w *SQLiteSnapshotWorld) ValidateExposure(ctx context.Context, rev Snapshot
 	if w == nil || w.DBPath == "" {
 		return fmt.Errorf("%w: empty sqlite db path", ErrSnapshotInconsistent)
 	}
-	if w.WorkspaceFingerprinter != nil && rev.WorkspaceFingerprint != "" {
+	// L2-P6-08(a): ALWAYS re-check WorkspaceFingerprinter when configured, even if initial fingerprint was "".
+	if w.WorkspaceFingerprinter != nil {
 		curFP, err := w.WorkspaceFingerprinter(ctx)
 		if err != nil {
 			return err

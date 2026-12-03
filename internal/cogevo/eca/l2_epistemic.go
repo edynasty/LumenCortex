@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	"math/bits"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
+	"github.com/edynasty/LumenCortex/internal/knowledge"
 )
 
 // Admission bounds preventing DNF combinatorial explosion when combining derived clauses (DF-2).
@@ -193,6 +194,9 @@ type EpistemicItem struct {
 	// EvidenceRank maps directly from Core knowledge.EvidenceLevel(app) (Owner §6 / runtime/cognitive_assessment.go:225):
 	// an opposing party v attacks u iff v.EvidenceRank >= u.EvidenceRank (default 0 = equal rank).
 	EvidenceRank int
+	// ValidTime optionally restricts conflict checks to overlapping half-open intervals [From, Until)
+	// matching Core knowledge.ClaimsConflict (L2-P6-02). Zero endpoints are unbounded.
+	ValidTime knowledge.ValidTime
 	// Withdrawn marks explicit logical retraction/supersession (orthogonal to PrivacyWithheld).
 	Withdrawn bool
 	// ProvenanceSessions lists source sessions declared by the writer.
@@ -220,6 +224,10 @@ type EpistemicGraph struct {
 //   - When enforceBounds is false (diagnostic/adversarial evaluation), the graph is accepted,
 //     oversized items are flagged, and evaluation inspects ALL clauses without runtime truncation.
 func NewEpistemicGraph(items []EpistemicItem, enforceBounds bool) (*EpistemicGraph, error) {
+	return newEpistemicGraphWithMaxWidth(items, MaxDNFClauseWidth, enforceBounds)
+}
+
+func newEpistemicGraphWithMaxWidth(items []EpistemicItem, maxClauseWidth int, enforceBounds bool) (*EpistemicGraph, error) {
 	if enforceBounds && len(items) > MaxGraphItems {
 		return nil, fmt.Errorf("%w: graph has %d items > %d", ErrSupportBoundExceeded, len(items), MaxGraphItems)
 	}
@@ -243,18 +251,31 @@ func NewEpistemicGraph(items []EpistemicItem, enforceBounds bool) (*EpistemicGra
 		}
 		for cIdx, cl := range it.Justifications {
 			totalLocators += len(cl)
-			if len(cl) > MaxDNFClauseWidth {
+			if len(cl) > maxClauseWidth {
 				g.oversizedItems[it.ID] = true
 				g.oversized = true
 				if enforceBounds {
-					return nil, fmt.Errorf("%w: item %s clause %d has %d locators > %d", ErrSupportBoundExceeded, it.ID, cIdx, len(cl), MaxDNFClauseWidth)
+					return nil, fmt.Errorf("%w: item %s clause %d has %d locators > %d", ErrSupportBoundExceeded, it.ID, cIdx, len(cl), maxClauseWidth)
 				}
 			}
 		}
 		if enforceBounds && totalLocators > MaxGraphLocators {
 			return nil, fmt.Errorf("%w: graph has %d locators > %d", ErrSupportBoundExceeded, totalLocators, MaxGraphLocators)
 		}
+		// L2-P6-09(b): deep-copy mutable slices so post-admission caller mutations cannot
+		// alter admitted clauses or erase provenance/fenced sessions.
 		cp := it
+		if len(it.ProvenanceSessions) > 0 {
+			cp.ProvenanceSessions = slices.Clone(it.ProvenanceSessions)
+		}
+		if len(it.Justifications) > 0 {
+			cp.Justifications = make([][]belief.Locator, len(it.Justifications))
+			for ci, cl := range it.Justifications {
+				if len(cl) > 0 {
+					cp.Justifications[ci] = slices.Clone(cl)
+				}
+			}
+		}
 		g.items[it.ID] = &cp
 		g.order = append(g.order, it.ID)
 	}
@@ -264,6 +285,9 @@ func NewEpistemicGraph(items []EpistemicItem, enforceBounds bool) (*EpistemicGra
 // CollectKeys gathers all referenced authoritative keys in deterministic sorted order for
 // single-snapshot acquisition (SnapshotWorld.AcquireSnapshot).
 func (g *EpistemicGraph) CollectKeys() SnapshotKeys {
+	if g == nil {
+		return SnapshotKeys{}
+	}
 	files := map[string]bool{}
 	checks := map[string]bool{}
 	obs := map[string]bool{}
@@ -316,30 +340,47 @@ func (g *EpistemicGraph) CollectKeys() SnapshotKeys {
 	}
 }
 
-// obsSessionID extracts the source session ID prefix from an Obs locator ref ("sid:seq" or "sid#seq").
-// Closes OPUS-ECA-05 so every Obs locator participates in conjunctive privacy propagation even if
-// the writer omitted that session from ProvenanceSessions.
+// obsSessionID extracts the source session ID prefix from an Obs locator ref ("sid:seq",
+// "sid#seq", or "sid#seq@ord[callID]").
+// L2-P6-01: Core session/provenance.go:108 allows ':' inside valid session IDs (e.g. "ws:s_secret"),
+// so we strip any optional "[callID]" and "@ordinal" suffix first and then split on the LAST ':' or '#'.
 func obsSessionID(ref string) string {
-	if i := strings.IndexAny(ref, ":#"); i > 0 {
-		return ref[:i]
+	s := ref
+	if b := strings.IndexByte(s, '['); b >= 0 {
+		s = s[:b]
+	}
+	if a := strings.LastIndexByte(s, '@'); a >= 0 {
+		s = s[:a]
+	}
+	if i := strings.LastIndexAny(s, ":#"); i > 0 {
+		return s[:i]
 	}
 	return ""
 }
 
-// EvalWithExposureGate executes the authoritative L2 protocol (Owner §6 / Astra P4-06 / P5-L2-08):
-//  1. Acquires one consistent EvidenceSnapshot at SnapshotRevision R.
-//  2. Evaluates DNF + asymmetric/fenced-invisible Well-Founded Alternating Fixed Point + conjunctive privacy.
-//  3. Re-validates at the exposure boundary that revision R (FenceEpoch, StoreEpoch, WorkspaceFingerprint)
-//     and effective sources did not move before returning any Usable=true verdict.
-//  4. On validation failure or context cancellation, fails closed on ALL verdicts (Usable=false,
+// EvalWithExposureGate executes the authoritative L2 protocol (Owner §6 / Astra P4-06 / P5-L2-08 / L2-P6-07/09):
+//  1. Rejects oversized graphs admitted via enforceBounds=false with ErrSupportBoundExceeded.
+//  2. Acquires one consistent EvidenceSnapshot at SnapshotRevision R.
+//  3. Evaluates DNF + asymmetric/clean-clause Well-Founded Alternating Fixed Point + conjunctive privacy.
+//  4. Unconditionally re-validates at the exposure boundary that revision R (FenceEpoch, StoreEpoch,
+//     WorkspaceFingerprint) and effective sources did not move and ctx was not canceled.
+//  5. On validation failure or context cancellation, fails closed on ALL verdicts (Usable=false,
 //     SnapshotConsistent=false, SnapshotVerified=false) and wraps both ErrSnapshotStale and the underlying error
 //     (preserving errors.Is(err, context.Canceled) / context.DeadlineExceeded).
 func EvalWithExposureGate(ctx context.Context, g *EpistemicGraph, sw SnapshotWorld) (map[string]EpistemicVerdict, SnapshotRevision, error) {
+	out, rev, _, err := evalWithExposureGate(ctx, g, sw)
+	return out, rev, err
+}
+
+func evalWithExposureGate(ctx context.Context, g *EpistemicGraph, sw SnapshotWorld) (map[string]EpistemicVerdict, SnapshotRevision, int, error) {
 	if g == nil || len(g.order) == 0 {
-		return map[string]EpistemicVerdict{}, SnapshotRevision{}, nil
+		return map[string]EpistemicVerdict{}, SnapshotRevision{}, 0, nil
+	}
+	if g.oversized {
+		return failClosedVerdicts(g, SnapshotRevision{}), SnapshotRevision{}, 0, ErrSupportBoundExceeded
 	}
 	if sw == nil {
-		return failClosedVerdicts(g, SnapshotRevision{}), SnapshotRevision{}, ErrSnapshotInconsistent
+		return failClosedVerdicts(g, SnapshotRevision{}), SnapshotRevision{}, 0, ErrSnapshotInconsistent
 	}
 	keys := g.CollectKeys()
 	snap, err := sw.AcquireSnapshot(ctx, keys)
@@ -351,19 +392,17 @@ func EvalWithExposureGate(ctx context.Context, g *EpistemicGraph, sw SnapshotWor
 		if snap != nil {
 			rev = snap.Revision
 		}
-		return failClosedVerdicts(g, rev), rev, err
+		return failClosedVerdicts(g, rev), rev, 0, err
 	}
-	out, _ := EvalSnapshot(g, snap)
+	out, evals := EvalSnapshot(g, snap)
 
 	var exposedSources []string
 	seen := map[string]bool{}
-	anyUsable := false
 	for _, id := range g.order {
 		v := out[id]
 		if !v.Usable {
 			continue
 		}
-		anyUsable = true
 		for _, sid := range v.EffectiveSources {
 			if !seen[sid] {
 				seen[sid] = true
@@ -371,26 +410,26 @@ func EvalWithExposureGate(ctx context.Context, g *EpistemicGraph, sw SnapshotWor
 			}
 		}
 	}
-	if anyUsable {
-		slices.Sort(exposedSources)
-		if err := sw.ValidateExposure(ctx, snap.Revision, exposedSources); err != nil {
-			for id, v := range out {
-				if v.Usable {
-					v.Logical = LogicUnknown
-					v.Privacy = PrivacyWithheld
-					v.Usable = false
-				}
-				v.SnapshotConsistent = false
-				v.SnapshotVerified = false
-				out[id] = v
+	slices.Sort(exposedSources)
+	// L2-P6-07: ALWAYS run ValidateExposure even when !anyUsable so mid-flight context.Canceled,
+	// FenceEpoch movement, and WorkspaceFingerprint drift are never swallowed with SnapshotVerified=true.
+	if err := sw.ValidateExposure(ctx, snap.Revision, exposedSources); err != nil {
+		for id, v := range out {
+			if v.Usable {
+				v.Logical = LogicUnknown
+				v.Privacy = PrivacyWithheld
+				v.Usable = false
 			}
-			if errors.Is(err, ErrSnapshotStale) {
-				return out, snap.Revision, err
-			}
-			return out, snap.Revision, fmt.Errorf("%w: %w", ErrSnapshotStale, err)
+			v.SnapshotConsistent = false
+			v.SnapshotVerified = false
+			out[id] = v
 		}
+		if errors.Is(err, ErrSnapshotStale) {
+			return out, snap.Revision, evals, err
+		}
+		return out, snap.Revision, evals, fmt.Errorf("%w: %w", ErrSnapshotStale, err)
 	}
-	return out, snap.Revision, nil
+	return out, snap.Revision, evals, nil
 }
 
 func failClosedVerdicts(g *EpistemicGraph, rev SnapshotRevision) map[string]EpistemicVerdict {
@@ -418,9 +457,12 @@ func EvalBoundedDNFWithPrivacy(g *EpistemicGraph, w EpistemicWorld) (out map[str
 	if g == nil || len(g.order) == 0 {
 		return map[string]EpistemicVerdict{}, 0
 	}
+	if w == nil {
+		return failClosedVerdicts(g, SnapshotRevision{}), 0
+	}
 	if sw, ok := w.(SnapshotWorld); ok {
-		res, _, _ := EvalWithExposureGate(context.Background(), g, sw)
-		return res, len(g.order)
+		res, _, ev, _ := evalWithExposureGate(context.Background(), g, sw)
+		return res, ev
 	}
 	snap := captureFromStaticWorld(g, w)
 	if !snap.Consistent {
@@ -670,9 +712,13 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		owner      int
 		baseStatus LogicalStatus // Applicable, Unknown, Stale, or Unsupported
 		itemDeps   []int         // unique valid item indices referenced by this clause
+		fencedObs  bool          // true iff any Obs locator in this clause references a fenced session
 	}
 
+	effectiveFenced := computeTransitiveFencedSessions(snap.FencedSessions, snap.SessionDerivedFrom)
+
 	withdrawn := make([]bool, n)
+	ownFenced := make([]bool, n)
 	oversized := make([]bool, n)
 	hasAnyJust := make([]bool, n)
 	var allClauses []compiledClause
@@ -737,6 +783,9 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		}
 		for _, sid := range it.ProvenanceSessions {
 			addSrc(sid)
+			if effectiveFenced[sid] {
+				ownFenced[i] = true
+			}
 		}
 		for _, cl := range it.Justifications {
 			for _, l := range cl {
@@ -754,7 +803,7 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 			continue
 		}
 
-		// Phase 6 (P5-L2-01/02/ORACLE-A): evaluate ALL clauses and ALL locators without runtime truncation.
+		// Phase 6/7 (P5-L2-01/02/ORACLE-A): evaluate ALL clauses and ALL locators without runtime truncation.
 		for _, cl := range it.Justifications {
 			if len(cl) == 0 {
 				ccIdx := len(allClauses)
@@ -763,10 +812,14 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 				continue
 			}
 			base := LogicApplicable
+			fencedObs := false
 			var seenDep map[int]bool
 			var deps []int
 			for _, l := range cl {
 				evals++
+				if l.Kind == belief.Obs && effectiveFenced[obsSessionID(l.Ref)] {
+					fencedObs = true
+				}
 				ls, depID := evalSnapshotLocator(snap, g, l)
 				if depID != "" {
 					depIdx := idToIdx[depID]
@@ -791,7 +844,7 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 				}
 			}
 			ccIdx := len(allClauses)
-			allClauses = append(allClauses, compiledClause{owner: i, baseStatus: base, itemDeps: deps})
+			allClauses = append(allClauses, compiledClause{owner: i, baseStatus: base, itemDeps: deps, fencedObs: fencedObs})
 			itemClauses[i] = append(itemClauses[i], ccIdx)
 			if base == LogicApplicable {
 				for _, d := range deps {
@@ -808,9 +861,7 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 
 	// Pass 1A (Orthogonal Strict Conjunctive Privacy Closure — INV-3 / OPUS-ECA-05 / DF-2):
 	// Computed first because privacy depends strictly on static provenance + dependency edges
-	// (never on logical conflict), and Owner §6 / P5-L2-04 require fenced items to be excluded
-	// from effective conflict checks.
-	effectiveFenced := computeTransitiveFencedSessions(snap.FencedSessions, snap.SessionDerivedFrom)
+	// (never on logical conflict).
 	priv := make([]PrivacyStatus, n)
 	privQueue := make([]int, 0, n)
 	for i := range n {
@@ -835,13 +886,18 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 	}
 
 	// Linear O(n+L) well-founded Horn grounding operator given blocked item set.
-	ground := func(blocked []bool) []bool {
+	// When cleanOnly is true (L2-P6-06), only clauses free of fenced Obs locators and items whose
+	// own write session is unfenced participate — so an opponent with 1 clean clause + 1 fenced
+	// corroborating clause still contests clean peers via its clean clause, while an opponent whose
+	// ONLY support path goes through a fenced session/item stays invisible.
+	groundMode := func(blocked []bool, cleanOnly bool) []bool {
 		grounded := make([]bool, n)
 		rem := make([]int, len(allClauses))
 		queue := make([]int, 0, n)
 		for ci, cc := range allClauses {
 			evals++
-			if cc.baseStatus != LogicApplicable || withdrawn[cc.owner] || (blocked != nil && blocked[cc.owner]) {
+			if cc.baseStatus != LogicApplicable || withdrawn[cc.owner] || (blocked != nil && blocked[cc.owner]) ||
+				(cleanOnly && (ownFenced[cc.owner] || cc.fencedObs)) {
 				rem[ci] = -1
 				continue
 			}
@@ -861,7 +917,8 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 				rem[ci]--
 				if rem[ci] == 0 {
 					owner := allClauses[ci].owner
-					if !grounded[owner] && !withdrawn[owner] && (blocked == nil || !blocked[owner]) {
+					if !grounded[owner] && !withdrawn[owner] && (blocked == nil || !blocked[owner]) &&
+						(!cleanOnly || !ownFenced[owner]) {
 						grounded[owner] = true
 						queue = append(queue, owner)
 					}
@@ -871,11 +928,14 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		return grounded
 	}
 
-	hasClauseIn := func(itemIdx int, valid []bool) bool {
+	hasClauseMode := func(itemIdx int, valid []bool, cleanOnly bool) bool {
+		if cleanOnly && ownFenced[itemIdx] {
+			return false
+		}
 		for _, ci := range itemClauses[itemIdx] {
 			evals++
 			cc := allClauses[ci]
-			if cc.baseStatus != LogicApplicable {
+			if cc.baseStatus != LogicApplicable || (cleanOnly && cc.fencedObs) {
 				continue
 			}
 			ok := true
@@ -893,20 +953,27 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		return false
 	}
 
-	// Group clean, non-withdrawn conflict-participating items by ClaimKey.
-	// Owner §6 / P5-L2-04: fenced items (priv[i] == PrivacyWithheld) are treated as non-existent
-	// in effective conflict checks.
+	// Group non-withdrawn, non-ownFenced conflict-participating items by ClaimKey.
+	// L2-P6-06: an item whose OWN write session is fenced (ownFenced[i]) is excluded from
+	// effective conflict checks; an item with clean write session + mixed clauses can still
+	// contest via its purely clean clauses while remaining PrivacyWithheld (Usable=false) itself.
 	cVal := make([]string, n)
 	cRank := make([]int, n)
+	cValidTime := make([]knowledge.ValidTime, n)
 	byKey := map[string][]int{}
+	keyHasBoundedTime := map[string]bool{}
 	for i, id := range g.order {
-		if withdrawn[i] || priv[i] == PrivacyWithheld {
+		if withdrawn[i] || ownFenced[i] {
 			continue
 		}
 		it := g.items[id]
 		if val, ok := itemClaimValue(it); ok {
 			cVal[i] = val
 			cRank[i] = it.EvidenceRank
+			cValidTime[i] = it.ValidTime
+			if !it.ValidTime.From.IsZero() || !it.ValidTime.Until.IsZero() {
+				keyHasBoundedTime[it.ClaimKey] = true
+			}
 			byKey[it.ClaimKey] = append(byKey[it.ClaimKey], i)
 		}
 	}
@@ -933,53 +1000,88 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 	}
 	slices.Sort(activeKeys)
 
-	// Anti-monotone item-level attack operator Phi(M):
-	// u ∈ Phi(M) iff supportedIn(u, M) AND exists non-fenced opposing party v on same ClaimKey
-	// with supportedIn(v, M) AND v.EvidenceRank >= u.EvidenceRank (Core AssessCognition rule).
-	// Runs in O(n) using exact top-1 / top-2 distinct-value rank tracking per ClaimKey.
-	phiFromGrounded := func(valid []bool) ([]bool, int) {
+	// Standard Van Gelder (1991) / Dung (1995) unilateral anti-monotone defeat operator Phi_std(M)
+	// (fixes L2-P6-05 unnecessary conservatism on OPUS-ECA-37 & 79.7% unique-model misses,
+	// L2-P6-10 math.MinInt sentinel bug, and L2-P6-02(b) ValidTime overlap parity):
+	// u ∈ Phi_std(M) iff exists a cleanly supported opposing party v on same ClaimKey with
+	// cVal[v] != cVal[u], cRank[v] >= cRank[u], and overlapping ValidTime.
+	// Binary stable models are 100% bijective with the previous bilateral operator while 3-valued
+	// alternating iteration is strictly simpler and tighter.
+	phiFromGrounded := func(validClean []bool) ([]bool, int) {
 		attacked := make([]bool, n)
 		count := 0
 		for _, k := range activeKeys {
 			idxs := byKey[k]
-			supported := make([]bool, len(idxs))
-			top1Rank := math.MinInt
-			top1Val := ""
-			top2Rank := math.MinInt
-			for pos, i := range idxs {
-				if !hasClauseIn(i, valid) {
+			if keyHasBoundedTime[k] {
+				// Exact pairwise check when any item on key k carries a bounded ValidTime window.
+				sup := make([]int, 0, len(idxs))
+				for _, v := range idxs {
+					if hasClauseMode(v, validClean, true) {
+						sup = append(sup, v)
+					}
+				}
+				if len(sup) == 0 {
 					continue
 				}
-				supported[pos] = true
+				for _, u := range idxs {
+					for _, v := range sup {
+						evals++
+						if cVal[v] != cVal[u] && cRank[v] >= cRank[u] && cValidTime[v].Overlaps(cValidTime[u]) {
+							attacked[u] = true
+							count++
+							break
+						}
+					}
+				}
+				continue
+			}
+
+			// Fast O(|idxs|) path when all items on key k have unbounded ValidTime.
+			hasTop1 := false
+			top1Rank := 0
+			top1Val := ""
+			hasTop2 := false
+			top2Rank := 0
+			for _, i := range idxs {
+				if !hasClauseMode(i, validClean, true) {
+					continue
+				}
 				r := cRank[i]
 				val := cVal[i]
-				if top1Val == "" || val == top1Val {
+				if !hasTop1 {
+					hasTop1 = true
+					top1Rank = r
+					top1Val = val
+				} else if val == top1Val {
 					if r > top1Rank {
 						top1Rank = r
-						top1Val = val
 					}
 				} else {
 					if r > top1Rank {
+						hasTop2 = true
 						top2Rank = top1Rank
 						top1Rank = r
 						top1Val = val
-					} else if r > top2Rank {
+					} else if !hasTop2 || r > top2Rank {
+						hasTop2 = true
 						top2Rank = r
 					}
 				}
 			}
-			if top2Rank == math.MinInt {
-				continue // only 0 or 1 distinct value supported on key k -> no conflict
+			if !hasTop1 {
+				continue
 			}
-			for pos, i := range idxs {
-				if !supported[pos] {
-					continue
-				}
-				oppRank := top1Rank
+			for _, i := range idxs {
+				var hasOpp bool
+				var oppRank int
 				if cVal[i] == top1Val {
+					hasOpp = hasTop2
 					oppRank = top2Rank
+				} else {
+					hasOpp = true
+					oppRank = top1Rank
 				}
-				if oppRank >= cRank[i] {
+				if hasOpp && oppRank >= cRank[i] {
 					attacked[i] = true
 					count++
 				}
@@ -988,48 +1090,49 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		return attacked, count
 	}
 
-	// Item-level Well-Founded Alternating Fixed Point (Van Gelder 1993):
-	//   L_0 = ∅, U_1 = Phi(G(∅))
-	//   L_t = Phi(G(U_t)), U_{t+1} = Phi(G(L_t))
-	g0 := ground(nil)
-	U, uCount := phiFromGrounded(g0)
+	// Standard 3-valued Well-Founded Alternating Fixed Point (Van Gelder 1991/1993):
+	//   L_0 = ∅, U_1 = Phi_std(G_clean(∅))
+	//   L_t = Phi_std(G_clean(U_t)), U_{t+1} = Phi_std(G_clean(L_t))
+	g0Clean := groundMode(nil, true)
+	U, uCount := phiFromGrounded(g0Clean)
 	L := make([]bool, n)
 	rounds := 0
-	var mustFinal []bool
 
-	if uCount == 0 {
-		mustFinal = g0
-	} else {
+	if uCount > 0 {
 		for {
 			rounds++
-			mustG := ground(U)
-			nextL, _ := phiFromGrounded(mustG)
-			mayG := ground(nextL)
-			nextU, _ := phiFromGrounded(mayG)
+			mustGClean := groundMode(U, true)
+			nextL, _ := phiFromGrounded(mustGClean)
+			mayGClean := groundMode(nextL, true)
+			nextU, _ := phiFromGrounded(mayGClean)
 			if slices.Equal(nextL, nextU) {
 				L, U = nextL, nextU
-				mustFinal = ground(U)
 				break
 			}
 			if slices.Equal(nextL, L) && slices.Equal(nextU, U) {
 				L, U = nextL, nextU
-				mustFinal = mustG
 				break
 			}
 			L, U = nextL, nextU
 		}
 	}
 
+	// Evaluate final logical applicability & optimistic support orthogonally to PrivacyStatus (Owner principle #7):
+	// PrivacyWithheld items still get Usable=false at verdict construction regardless of logical state.
+	mustFinal := groundMode(U, false)
+	mayFinal := groundMode(L, false)
+
 	undecidedCount := 0
 	for i := range n {
-		if U[i] && !L[i] {
+		if U[i] && !L[i] && hasClauseMode(i, mayFinal, false) {
 			undecidedCount++
 		}
 	}
 	graphHasUndecided := undecidedCount > 0
 
 	// Terminal logical classification at fixed point (L*, U*):
-	// U* = Phi(G(L*)), mustFinal = G(U*).
+	// An item is LogicConflicted iff defeated in U* AND optimistically supportable in mayFinal=G(L*).
+	// Unsupportable/stale items fall through to LogicUnknown -> Pass 2 LogicStale.
 	logic := make([]LogicalStatus, n)
 	for i := range n {
 		switch {
@@ -1037,7 +1140,7 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 			logic[i] = LogicWithdrawn
 		case !hasAnyJust[i]:
 			logic[i] = LogicUnsupported
-		case U[i]:
+		case U[i] && hasClauseMode(i, mayFinal, false):
 			logic[i] = LogicConflicted
 		case mustFinal[i]:
 			logic[i] = LogicApplicable
@@ -1096,54 +1199,103 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		}
 	}
 
-	// Pass 3 (Closed-world ContestedUnverified annotation — P5-L2-03):
-	// Annotate any Applicable item that has a non-fenced LogicUnknown opposing party of >= EvidenceRank.
+	// Pass 3 (Closed-world ContestedUnverified annotation — P5-L2-03 / L2-P6-10 / L2-P6-02(b)):
+	// Annotate any Applicable item that has a non-fenced LogicUnknown opposing party of >= EvidenceRank
+	// (with overlapping ValidTime and at least one non-fenced-obs non-stale clause).
+	hasCleanNonStaleClause := func(itemIdx int) bool {
+		if ownFenced[itemIdx] {
+			return false
+		}
+		for _, ci := range itemClauses[itemIdx] {
+			if !clauseStale[ci] && !allClauses[ci].fencedObs {
+				return true
+			}
+		}
+		return false
+	}
 	contestedUnverified := make([]bool, n)
 	for _, k := range activeKeys {
 		idxs := byKey[k]
-		unkTop1Rank := math.MinInt
+		if keyHasBoundedTime[k] {
+			var unk []int
+			for _, i := range idxs {
+				if logic[i] == LogicUnknown && hasCleanNonStaleClause(i) {
+					unk = append(unk, i)
+				}
+			}
+			if len(unk) == 0 {
+				continue
+			}
+			for _, i := range idxs {
+				if logic[i] != LogicApplicable {
+					continue
+				}
+				for _, u := range unk {
+					if cVal[u] != cVal[i] && cRank[u] >= cRank[i] && cValidTime[u].Overlaps(cValidTime[i]) {
+						contestedUnverified[i] = true
+						break
+					}
+				}
+			}
+			continue
+		}
+		hasTop1 := false
+		unkTop1Rank := 0
 		unkTop1Val := ""
-		unkTop2Rank := math.MinInt
+		hasTop2 := false
+		unkTop2Rank := 0
 		for _, i := range idxs {
-			if logic[i] != LogicUnknown {
+			if logic[i] != LogicUnknown || !hasCleanNonStaleClause(i) {
 				continue
 			}
 			r := cRank[i]
 			val := cVal[i]
-			if unkTop1Val == "" || val == unkTop1Val {
+			if !hasTop1 {
+				hasTop1 = true
+				unkTop1Rank = r
+				unkTop1Val = val
+			} else if val == unkTop1Val {
 				if r > unkTop1Rank {
 					unkTop1Rank = r
-					unkTop1Val = val
 				}
 			} else {
 				if r > unkTop1Rank {
+					hasTop2 = true
 					unkTop2Rank = unkTop1Rank
 					unkTop1Rank = r
 					unkTop1Val = val
-				} else if r > unkTop2Rank {
+				} else if !hasTop2 || r > unkTop2Rank {
+					hasTop2 = true
 					unkTop2Rank = r
 				}
 			}
 		}
-		if unkTop1Val == "" {
+		if !hasTop1 {
 			continue
 		}
 		for _, i := range idxs {
 			if logic[i] != LogicApplicable {
 				continue
 			}
-			oppRank := unkTop1Rank
+			var hasOpp bool
+			var oppRank int
 			if cVal[i] == unkTop1Val {
+				hasOpp = hasTop2
 				oppRank = unkTop2Rank
+			} else {
+				hasOpp = true
+				oppRank = unkTop1Rank
 			}
-			if oppRank != math.MinInt && oppRank >= cRank[i] {
+			if hasOpp && oppRank >= cRank[i] {
 				contestedUnverified[i] = true
 			}
 		}
 	}
 
-	// Pass 4 (Linear Tarjan SCC + Bitset Topological DP for EffectiveSources — fixes P5-L2-06 & ORACLE-B):
-	effectiveSourcesByItem, closureEvals := computeLinearEffectiveSources(n, directItemSrcs, allItemRefs, snap.SessionDerivedFrom)
+	// Pass 4 (Tarjan SCC + Bitset Topological DP for BOTH session & item graphs — L2-P6-04):
+	// Complexity is honestly O((S + E_S + n + E)*W + sum_i |EffectiveSources(i)|), where W = ceil(|S|/64).
+	// All bitset word ops and slice materializations are counted in evals.
+	effectiveSourcesByItem, closureEvals := computeEffectiveSources(n, directItemSrcs, allItemRefs, snap.SessionDerivedFrom)
 	evals += closureEvals
 
 	for i, id := range g.order {
@@ -1166,85 +1318,19 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 	return out, evals
 }
 
-// computeLinearEffectiveSources computes the exact sorted transitive session provenance closure
-// (including snap.SessionDerivedFrom ancestors) for every item in O((n+E)*W + (S+E_S)*W) time using
-// iterative Tarjan SCC condensation + topological bitset DP, counting all edge visits in evals.
-// Fixes Astra ORACLE-B (15.5x quadratic scaling on 4x chains) and Opus P5-L2-06.
-func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]int, derivedFrom map[string][]string) ([][]string, int) {
-	evals := 0
-	// 1. Collect all reachable session IDs across items and derivedFrom edges.
-	sessSet := map[string]bool{}
-	var sessQueue []string
-	for i := range n {
-		for _, sid := range directItemSrcs[i] {
-			if sid != "" && !sessSet[sid] {
-				sessSet[sid] = true
-				sessQueue = append(sessQueue, sid)
-			}
-		}
-	}
-	for head := 0; head < len(sessQueue); head++ {
-		for _, p := range derivedFrom[sessQueue[head]] {
-			evals++
-			if p != "" && !sessSet[p] {
-				sessSet[p] = true
-				sessQueue = append(sessQueue, p)
-			}
-		}
-	}
-	numSess := len(sessQueue)
-	if numSess == 0 {
-		// Fast path: zero provenance sessions in graph; still walk edges linearly? No sources exist,
-		// so every item has empty EffectiveSources in O(n) time and O(n) space!
-		res := make([][]string, n)
-		for i := range n {
-			res[i] = []string{}
-			evals++
-		}
-		return res, evals
-	}
-
-	slices.Sort(sessQueue)
-	sessToIdx := make(map[string]int, numSess)
-	for idx, sid := range sessQueue {
-		sessToIdx[sid] = idx
-	}
-	words := (numSess + 63) / 64
-
-	// Compute transitive ancestor bitset for each session via iterative BFS over SessionDerivedFrom.
-	sessClosure := make([][]uint64, numSess)
-	for si, sid := range sessQueue {
-		bits := make([]uint64, words)
-		bits[si/64] |= 1 << (uint(si) % 64)
-		q := []string{sid}
-		for head := 0; head < len(q); head++ {
-			for _, p := range derivedFrom[q[head]] {
-				evals++
-				if pIdx, ok := sessToIdx[p]; ok {
-					w, mask := pIdx/64, uint64(1)<<(uint(pIdx)%64)
-					if bits[w]&mask == 0 {
-						bits[w] |= mask
-						q = append(q, p)
-					}
-				}
-			}
-		}
-		sessClosure[si] = bits
-	}
-
-	// 2. Iterative Tarjan SCC condensation over (0..n-1, allItemRefs).
-	// Tarjan emits SCCs in exact dependency-first topological order (if u -> v in different SCCs,
-	// comp[v] is emitted BEFORE comp[u]), so SCC propagation needs only a single forward sweep!
+// tarjanSCC computes strongly connected components of a directed graph (0..n-1, adj) iteratively.
+// Components are emitted in dependency-first topological order: if u -> v across distinct SCCs,
+// comp[v] < comp[u], enabling a single forward DP sweep.
+func tarjanSCC(n int, adj [][]int) (comp []int, sccMembers [][]int, edgeVisits int) {
 	index := make([]int, n)
 	lowlink := make([]int, n)
 	onStack := make([]bool, n)
-	comp := make([]int, n)
+	comp = make([]int, n)
 	for i := range n {
 		index[i] = -1
 		comp[i] = -1
 	}
 	var tarjanStack []int
-	var sccMembers [][]int
 	nextIdx := 0
 
 	type frame struct {
@@ -1267,11 +1353,11 @@ func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs
 		for len(callStack) > 0 {
 			top := &callStack[len(callStack)-1]
 			u := top.u
-			edges := allItemRefs[u]
+			edges := adj[u]
 			if top.edgePos < len(edges) {
 				v := edges[top.edgePos]
 				top.edgePos++
-				evals++
+				edgeVisits++
 				if index[v] == -1 {
 					index[v] = nextIdx
 					lowlink[v] = nextIdx
@@ -1284,7 +1370,6 @@ func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs
 				}
 				continue
 			}
-			// Post-order for u:
 			if lowlink[u] == index[u] {
 				cid := len(sccMembers)
 				var members []int
@@ -1309,26 +1394,113 @@ func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs
 			}
 		}
 	}
+	return comp, sccMembers, edgeVisits
+}
 
-	// 3. Single topological forward sweep over SCCs using one contiguous bitset slab (zero per-SCC heap alloc).
+// computeEffectiveSources computes the exact sorted transitive session provenance closure
+// (including snap.SessionDerivedFrom ancestors) for every item using iterative Tarjan SCC
+// condensation + flat-slab bitset DP on BOTH the session graph and the item graph (fixing L2-P6-04).
+//
+// Performance contract (redefined honestly in 09-belief-revision.md Theorem 4):
+//   - Bitset closure time/space: O((S + E_S + n + E) * W) where W = ceil(|S|/64).
+//   - Materializing per-item EffectiveSources []string: O(sum_c |EffSrc(c)|) <= O(n * |S|)
+//     allocated in one contiguous arena (reusing identical child slices in O(1)).
+//   - Linear in n when |S| = O(1) (e.g., Core MaxRevokeSessions = 256 => W <= 4);
+//     explicitly output-sensitive O(n * |S|) when |S| = Theta(n).
+//   - All word loops and materialized string elements are counted honestly in evals.
+func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]int, derivedFrom map[string][]string) ([][]string, int) {
+	evals := 0
+	// 1. Collect all reachable session IDs across items and derivedFrom edges.
+	sessSet := map[string]bool{}
+	var sessQueue []string
+	for i := range n {
+		for _, sid := range directItemSrcs[i] {
+			if sid != "" && !sessSet[sid] {
+				sessSet[sid] = true
+				sessQueue = append(sessQueue, sid)
+			}
+		}
+	}
+	for head := 0; head < len(sessQueue); head++ {
+		for _, p := range derivedFrom[sessQueue[head]] {
+			evals++
+			if p != "" && !sessSet[p] {
+				sessSet[p] = true
+				sessQueue = append(sessQueue, p)
+			}
+		}
+	}
+	numSess := len(sessQueue)
+	if numSess == 0 {
+		res := make([][]string, n)
+		empty := []string{}
+		for i := range n {
+			res[i] = empty
+			evals++
+		}
+		return res, evals
+	}
+
+	slices.Sort(sessQueue)
+	sessToIdx := make(map[string]int, numSess)
+	for idx, sid := range sessQueue {
+		sessToIdx[sid] = idx
+	}
+	words := (numSess + 63) / 64
+
+	// 2. Tarjan SCC condensation + topological bitset DP over the session derivation graph
+	// (fixes L2-P6-04 O(S^2) per-session BFS on derived chains -> O((S + E_S) * W)).
+	sessAdj := make([][]int, numSess)
+	for si, sid := range sessQueue {
+		for _, p := range derivedFrom[sid] {
+			if pIdx, ok := sessToIdx[p]; ok {
+				sessAdj[si] = append(sessAdj[si], pIdx)
+			}
+		}
+	}
+	sessComp, sessSCCMembers, sessEdgeVisits := tarjanSCC(numSess, sessAdj)
+	evals += sessEdgeVisits
+	numSessSCC := len(sessSCCMembers)
+	sessSCCBits := make([]uint64, numSessSCC*words)
+	for cid := 0; cid < numSessSCC; cid++ {
+		b := sessSCCBits[cid*words : (cid+1)*words]
+		for _, si := range sessSCCMembers[cid] {
+			b[si/64] |= 1 << (uint(si) % 64)
+			for _, pIdx := range sessAdj[si] {
+				depC := sessComp[pIdx]
+				if depC == cid {
+					continue
+				}
+				depB := sessSCCBits[depC*words : (depC+1)*words]
+				for w := 0; w < words; w++ {
+					b[w] |= depB[w]
+				}
+				evals += words
+			}
+		}
+	}
+
+	// 3. Tarjan SCC condensation + topological bitset DP over the item dependency graph.
+	comp, sccMembers, itemEdgeVisits := tarjanSCC(n, allItemRefs)
+	evals += itemEdgeVisits
+
 	numSCC := len(sccMembers)
 	sccBitsFlat := make([]uint64, numSCC*words)
-	sccSlices := make([][]string, numSCC)
-	emptySlice := []string{}
+	sccReusedChild := make([]int, numSCC)
+	sccPopCount := make([]int, numSCC)
+	totalMaterialized := 0
 
 	for cid := 0; cid < numSCC; cid++ {
-		bits := sccBitsFlat[cid*words : (cid+1)*words]
-		anyBit := false
+		sccReusedChild[cid] = -1
+		b := sccBitsFlat[cid*words : (cid+1)*words]
 		for _, u := range sccMembers[cid] {
 			for _, sid := range directItemSrcs[u] {
 				if si, ok := sessToIdx[sid]; ok {
-					sc := sessClosure[si]
+					sc := sessSCCBits[sessComp[si]*words : (sessComp[si]+1)*words]
 					for w := 0; w < words; w++ {
-						if sc[w] != 0 {
-							bits[w] |= sc[w]
-							anyBit = true
-						}
+						b[w] |= sc[w]
 					}
+					evals += words
 				}
 			}
 		}
@@ -1340,7 +1512,6 @@ func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs
 				if depC == cid {
 					continue
 				}
-				evals++
 				if matchedChild == -1 {
 					matchedChild = depC
 				} else if matchedChild != depC {
@@ -1348,33 +1519,57 @@ func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs
 				}
 				depBits := sccBitsFlat[depC*words : (depC+1)*words]
 				for w := 0; w < words; w++ {
-					if depBits[w] != 0 {
-						bits[w] |= depBits[w]
-						anyBit = true
-					}
+					b[w] |= depBits[w]
 				}
+				evals += words
 			}
 		}
-		if !anyBit {
+		pop := 0
+		for w := 0; w < words; w++ {
+			pop += bits.OnesCount64(b[w])
+		}
+		sccPopCount[cid] = pop
+		if pop == 0 {
+			continue
+		}
+		if matchedChild != -1 && !multipleChildren && sccPopCount[matchedChild] == pop &&
+			slices.Equal(b, sccBitsFlat[matchedChild*words:(matchedChild+1)*words]) {
+			evals += words
+			sccReusedChild[cid] = matchedChild
+			continue
+		}
+		totalMaterialized += pop
+	}
+
+	// 4. Materialize all distinct non-reused SCC slices from a single contiguous arena
+	// (eliminates O(N log N) slice-doubling heap churn and counts exact output work in evals).
+	arena := make([]string, totalMaterialized)
+	arenaPos := 0
+	sccSlices := make([][]string, numSCC)
+	emptySlice := []string{}
+
+	for cid := 0; cid < numSCC; cid++ {
+		if sccPopCount[cid] == 0 {
 			sccSlices[cid] = emptySlice
 			continue
 		}
-		// Reuse immutable child slice directly when bitset is identical (O(1) space on deep chains!).
-		if matchedChild != -1 && !multipleChildren && slices.Equal(bits, sccBitsFlat[matchedChild*words:(matchedChild+1)*words]) {
-			sccSlices[cid] = sccSlices[matchedChild]
+		if child := sccReusedChild[cid]; child != -1 {
+			sccSlices[cid] = sccSlices[child]
 			continue
 		}
-		var list []string
+		start := arenaPos
+		b := sccBitsFlat[cid*words : (cid+1)*words]
 		for w := 0; w < words; w++ {
-			word := bits[w]
+			word := b[w]
 			for word != 0 {
-				bit := word & -word
-				tz := trailingZeros64(word)
-				list = append(list, sessQueue[w*64+tz])
-				word ^= bit
+				tz := bits.TrailingZeros64(word)
+				arena[arenaPos] = sessQueue[w*64+tz]
+				arenaPos++
+				word &= word - 1
 			}
 		}
-		sccSlices[cid] = list
+		sccSlices[cid] = arena[start:arenaPos:arenaPos]
+		evals += arenaPos - start
 	}
 
 	out := make([][]string, n)
@@ -1382,37 +1577,6 @@ func computeLinearEffectiveSources(n int, directItemSrcs [][]string, allItemRefs
 		out[i] = sccSlices[comp[i]]
 	}
 	return out, evals
-}
-
-func trailingZeros64(x uint64) int {
-	if x == 0 {
-		return 64
-	}
-	n := 0
-	if (x & 0x00000000FFFFFFFF) == 0 {
-		n += 32
-		x >>= 32
-	}
-	if (x & 0x000000000000FFFF) == 0 {
-		n += 16
-		x >>= 16
-	}
-	if (x & 0x00000000000000FF) == 0 {
-		n += 8
-		x >>= 8
-	}
-	if (x & 0x000000000000000F) == 0 {
-		n += 4
-		x >>= 4
-	}
-	if (x & 0x0000000000000003) == 0 {
-		n += 2
-		x >>= 2
-	}
-	if (x & 0x0000000000000001) == 0 {
-		n++
-	}
-	return n
 }
 
 // computeTransitiveFencedSessions marks any session S2 derived from a fenced session S1 as
