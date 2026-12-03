@@ -71,8 +71,14 @@ type subscriber struct {
 	useQueue bool
 	bufCap   int
 	buf      []queuedEvent
-	notify   chan struct{}
-	closed   bool
+	// Queue lifecycle (P2INC-OPUS-F01): notify is a wake-only token channel that is NEVER closed, so
+	// enqueue/pop may signal it at any time, including after close while queued events drain. done is
+	// closed exactly once, under mu, by the call that flips closed to true; a waiting pop observes it
+	// and returns once the queue is empty. Publishers, poppers, unsubscribe and bus close therefore
+	// never send on or close an already-closed channel.
+	notify chan struct{}
+	done   chan struct{}
+	closed bool
 
 	// nextDurOrd assigns a strictly increasing subscriber-local ordinal to every matching durable
 	// event (Cursor > 0). Two dropped durable events coalesce into one contiguous lostRange ONLY
@@ -225,12 +231,13 @@ func (s *subscriber) pop(ctx context.Context) (Event, []lostRange, bool) {
 			s.mu.Unlock()
 			return Event{}, nil, false
 		}
-		notify := s.notify
+		notify, done := s.notify, s.done
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return Event{}, nil, false
 		case <-notify:
+		case <-done:
 		}
 	}
 }
@@ -243,8 +250,9 @@ func (s *subscriber) closeSub() {
 	}
 	s.closed = true
 	if s.useQueue {
-		if s.notify != nil {
-			close(s.notify)
+		// Queued events stay deliverable (drain contract); only the lifecycle channel closes.
+		if s.done != nil {
+			close(s.done)
 		}
 	} else if s.ch != nil {
 		close(s.ch)
@@ -405,6 +413,7 @@ func (b *eventBus) subscribeLossQueue(buffer int, sessionID, filter string) (*su
 		bufCap:    buffer,
 		buf:       make([]queuedEvent, 0, buffer),
 		notify:    make(chan struct{}, 1),
+		done:      make(chan struct{}),
 	}
 	b.subs[id] = s
 	return s, func() {
