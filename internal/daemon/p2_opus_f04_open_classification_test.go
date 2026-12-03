@@ -17,17 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
-	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
 )
-
-func p2oRealEngine(e **p2oEnv) func(context.Context, string) (*runtime.Engine, error) {
-	return func(ctx context.Context, canonical string) (*runtime.Engine, error) {
-		return runtime.OpenContext(ctx, runtime.Options{Workspace: canonical, ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return (*e).qp, nil }})
-	}
-}
 
 func p2oGlobalReceiptEventually(t *testing.T, e *p2oEnv, tok, ns, id string, done func(hostapi.CommandReceipt) bool) hostapi.CommandReceipt {
 	t.Helper()

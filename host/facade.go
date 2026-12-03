@@ -77,6 +77,11 @@ type CallContext struct {
 	// daemon-issued command namespace in global_receipts.db and mints a fresh active namespace so
 	// workspace-only traffic never grows one active namespace without bound (WP-B1).
 	RetireDaemonNamespace func(ctx context.Context, namespace string) (newActiveNamespace string, rotated bool, err error)
+	// ReclaimDaemonNamespace, when set by the daemon transport, lets the namespace authority rotate
+	// one daemon-issued namespace of ANY principal that a workspace store selected as a store-wide
+	// reclaim victim (P2INC-OPUS-F05). The authority retires it first; the workspace mirror follows.
+	// It returns the owning principal and that principal's current active namespace.
+	ReclaimDaemonNamespace func(ctx context.Context, namespace string) (principalID, activeNamespace string, rotated bool, err error)
 	// ObservedGeneration, if non-nil, receives the grant generation captured at call admission so
 	// the IPC transport can bind the live connection before outbound delivery (P2-ENG-03).
 	ObservedGeneration func(gen uint64)

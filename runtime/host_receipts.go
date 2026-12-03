@@ -78,6 +78,18 @@ func (e *Engine) AcknowledgeRetiredHostReceiptOutcomeUnknown(ctx context.Context
 	return e.store.AcknowledgeRetiredHostReceiptOutcomeUnknown(ctx, namespace, commandID, principalID)
 }
 
+// AcknowledgeHostReceiptOutcomeUnknown records the owning principal's acknowledgement of a settled
+// outcome-unknown receipt in an active or retired namespace (P2INC-OPUS-F03).
+func (e *Engine) AcknowledgeHostReceiptOutcomeUnknown(ctx context.Context, namespace, commandID, principalID, workspaceID string) (session.HostReceiptAcknowledgement, error) {
+	return e.store.AcknowledgeHostReceiptOutcomeUnknown(ctx, namespace, commandID, principalID, workspaceID)
+}
+
+// HostReclaimCandidates lists active namespaces holding reclaimable clean receipts in victim order
+// (P2INC-OPUS-F05).
+func (e *Engine) HostReclaimCandidates(ctx context.Context) ([]session.HostCommandNamespace, error) {
+	return e.store.HostReclaimCandidates(ctx)
+}
+
 func (e *Engine) MaintainHostReceipts(ctx context.Context) (session.HostReceiptMaintenanceResult, error) {
 	return e.store.MaintainHostReceipts(ctx)
 }

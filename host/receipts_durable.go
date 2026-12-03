@@ -318,6 +318,9 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 		}
 		existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
 		if err != nil {
+			if errors.Is(err, session.ErrHostNamespaceSaturated) {
+				return nil, false, f.rotateSaturatedNamespace(ctx, cc, baseRec)
+			}
 			return nil, false, f.mapDurableReceiptError(ctx, cc, err)
 		}
 		return existing, created, nil
@@ -347,6 +350,7 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 	}
 
 	reconciledOnce := false
+	coordinatedReclaims := 0
 	for {
 		info, err := f.continuityInfo(ctx, baseRec.Namespace, baseRec.PrincipalID)
 		if err != nil {
@@ -372,14 +376,35 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 				errors.Is(rerr, session.ErrHostReceiptCapacityExceeded) {
 				cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
 			}
-			// SOL-P2-INC-02: if admission hit capacity while stale local mirrors of externally
-			// retired global namespaces are still marked active in workspace DB, reconcile verified
-			// retirements once and retry pre-effect admission without loosening hard caps or
-			// deleting unresolved rows.
-			if errors.Is(rerr, session.ErrHostReceiptCapacityExceeded) && !reconciledOnce {
-				reconciledOnce = true
-				if retired, recErr := f.reconcileRetiredDaemonNamespaces(ctx, cc); recErr == nil && retired > 0 {
-					continue
+			switch {
+			case errors.Is(rerr, session.ErrHostNamespaceSaturated):
+				// P2INC-OPUS-F02: whatever filled the namespace (startIntent, delete, outcome-unknown or
+				// encode-failure settlements), the next new command rotates it through the authority.
+				return nil, false, f.rotateSaturatedNamespace(ctx, cc, baseRec)
+			case errors.Is(rerr, session.ErrHostStoreCapacityExceeded):
+				// SOL-P2-INC-02: if stale local mirrors of externally retired global namespaces are still
+				// marked active in the workspace DB, reconcile verified retirements once and retry
+				// pre-effect admission without loosening hard caps or deleting unresolved rows.
+				if !reconciledOnce {
+					reconciledOnce = true
+					if retired, recErr := f.reconcileRetiredDaemonNamespaces(ctx, cc); recErr == nil && retired > 0 {
+						continue
+					}
+				}
+				// P2INC-OPUS-F05: the store reclaimed what it could itself; the remaining reclaimable
+				// history sits in daemon-issued namespaces, which only the authority may rotate.
+				if coordinatedReclaims < maxCoordinatedReclaims {
+					coordinatedReclaims++
+					progress, ownFresh, ownRotated, recErr := f.reclaimDaemonNamespace(ctx, cc, baseRec.Namespace)
+					if recErr != nil {
+						return nil, false, hostapi.NewError(hostapi.CodeUnavailable, "durable receipt reclaim could not be coordinated; retry the same command")
+					}
+					if ownRotated {
+						return nil, false, reconcile(ownFresh)
+					}
+					if progress {
+						continue
+					}
 				}
 			}
 			return nil, false, f.mapDurableReceiptError(ctx, cc, rerr)
@@ -394,8 +419,94 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 			// the business effect.
 			return nil, false, hostapi.NewError(hostapi.CodeOutcomeUnknown, "failed to confirm external receipt continuity before execution; reconcile via command.receipt")
 		}
+		// P2INC-OPUS-F02: rotate as soon as this reservation fills the namespace, so a handshake that
+		// follows already receives a usable namespace. The admitted command keeps its receipt in the
+		// retired namespace (settlement and replay address rows directly). Admission-time rotation
+		// above remains the guarantee when this best-effort step fails.
+		f.maybeRotateSaturatedDaemonNamespace(ctx, cc, baseRec.Namespace)
 		return nil, true, nil
 	}
+}
+
+// maxCoordinatedReclaims bounds how many daemon-namespace victims one admission may ask the authority
+// to rotate before refusing with the classified store-wide error.
+const maxCoordinatedReclaims = 4
+
+// rotateSaturatedNamespace answers a saturated-namespace refusal (P2INC-OPUS-F02). Daemon-issued
+// namespaces rotate through the global authority first (lockstep for every workspace of the
+// principal), then the workspace mirror is retired; workspace-local namespaces rotate in this store.
+// The command was not admitted: the reply is RECONCILIATION_REQUIRED naming the fresh namespace.
+// When the authority cannot rotate, the refusal fails closed and the same command may be retried.
+func (f *WorkspaceFacade) rotateSaturatedNamespace(ctx context.Context, cc *CallContext, rec session.HostCommandReceipt) error {
+	bg := context.WithoutCancel(ctx)
+	if strings.HasPrefix(rec.Namespace, "gns_") {
+		if cc == nil || cc.RetireDaemonNamespace == nil {
+			return DurableCapacityError(session.ErrHostNamespaceSaturated)
+		}
+		fresh, _, err := cc.RetireDaemonNamespace(bg, rec.Namespace)
+		if err != nil {
+			return DurableCapacityError(session.ErrHostNamespaceSaturated)
+		}
+		// A failed mirror update is recovered by the global fence (the old namespace is retired in
+		// the authority, so BeginReserve refuses it) and by SOL-P2-INC-02 reconciliation.
+		_ = f.engine.RetireHostNamespaceIfPresent(bg, rec.Namespace, rec.PrincipalID, f.workspaceID)
+		return reconcile(fresh)
+	}
+	fresh, err := f.engine.RotateHostNamespace(bg, rec.PrincipalID, f.workspaceID)
+	if err != nil {
+		return DurableCapacityError(session.ErrHostNamespaceSaturated)
+	}
+	return reconcile(fresh.Namespace)
+}
+
+// reclaimDaemonNamespace asks the namespace authority to rotate the heaviest daemon-issued namespace
+// holding reclaimable history in this workspace store, then mirrors the retirement locally (global
+// first, never the reverse, so a mirror can never be re-activated against a still-active authority).
+// ownRotated reports that the victim was the requester's own namespace (the command must be resent in
+// ownFresh).
+func (f *WorkspaceFacade) reclaimDaemonNamespace(ctx context.Context, cc *CallContext, ownNamespace string) (progress bool, ownFresh string, ownRotated bool, err error) {
+	if cc == nil || cc.ReclaimDaemonNamespace == nil {
+		return false, "", false, nil
+	}
+	bg := context.WithoutCancel(ctx)
+	cands, err := f.engine.HostReclaimCandidates(ctx)
+	if err != nil {
+		return false, "", false, err
+	}
+	for _, c := range cands {
+		if !strings.HasPrefix(c.Namespace, "gns_") || c.WorkspaceID != f.workspaceID {
+			continue
+		}
+		_, active, _, rerr := cc.ReclaimDaemonNamespace(bg, c.Namespace)
+		if rerr != nil {
+			return false, "", false, rerr
+		}
+		if _, rerr := f.engine.RetireHostNamespaces(bg, f.workspaceID, []string{c.Namespace}); rerr != nil {
+			return false, "", false, rerr
+		}
+		if c.Namespace == ownNamespace {
+			return true, active, true, nil
+		}
+		return true, "", false, nil
+	}
+	return false, "", false, nil
+}
+
+// DurableCapacityError maps a classified durable-receipt admission refusal to CAPACITY_EXCEEDED with
+// a machine-readable class in Details ("namespace", "unresolved" or "store"), so a client can tell
+// a saturated namespace from exhausted unresolved budget (recover by settling or acknowledging
+// outcome-unknown receipts) from a store-wide bound held by unreclaimable receipts.
+func DurableCapacityError(err error) *hostapi.Error {
+	class, msg := "store", "durable command receipt capacity exceeded; settle or reconcile pending commands before submitting new work"
+	switch {
+	case errors.Is(err, session.ErrHostNamespaceSaturated):
+		class, msg = "namespace", "the command namespace is full and could not be rotated now; retry the same command"
+	case errors.Is(err, session.ErrHostUnresolvedCapacityExceeded):
+		class, msg = "unresolved", "too many commands are in flight or have an unknown outcome; settle them or acknowledge reconciled outcome-unknown receipts before submitting new work"
+	case errors.Is(err, session.ErrHostStoreCapacityExceeded):
+		class = "store"
+	}
+	return hostapi.NewError(hostapi.CodeCapacityExceeded, msg).WithDetails(map[string]string{"capacity": class})
 }
 
 func (f *WorkspaceFacade) mapDurableReceiptError(ctx context.Context, cc *CallContext, err error) error {
@@ -410,7 +521,7 @@ func (f *WorkspaceFacade) mapDurableReceiptError(ctx context.Context, cc *CallCo
 	case errors.Is(err, session.ErrHostReceiptNotFound):
 		return hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received in this namespace")
 	case errors.Is(err, session.ErrHostReceiptCapacityExceeded):
-		return hostapi.NewError(hostapi.CodeCapacityExceeded, "durable command receipt capacity exceeded; settle or reconcile pending commands before submitting new work")
+		return DurableCapacityError(err)
 	default:
 		return f.mapError(err)
 	}

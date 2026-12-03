@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -388,13 +389,15 @@ func TestP2Final02AdmissionBoundsWorkspaceAndGlobal(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Now call session.create with a brand-new commandId over real IPC -> MUST fail with CAPACITY_EXCEEDED
-		// and execute ZERO business side effects (session count remains 1)!
+		// Now call session.create with a brand-new commandId over real IPC. P2INC-OPUS-F02 (deliberate
+		// semantic change, previously CAPACITY_EXCEEDED): the saturated namespace still has unresolved
+		// budget, so the authority rotates it and the command is answered RECONCILIATION_REQUIRED naming
+		// the fresh namespace - and still executes ZERO business side effects (session count remains 1)!
 		_, he, _ = callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
 			hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: wsID}, Goal: "must-not-exist"},
 			&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "create-overflow-3"})
-		if he == nil || he.Code != hostapi.CodeCapacityExceeded {
-			t.Fatalf("workspace IPC at capacity: got %v, want CAPACITY_EXCEEDED", he)
+		if he == nil || he.Code != hostapi.CodeReconciliationRequired || !strings.Contains(string(he.Details), "gns_") || strings.Contains(string(he.Details), ns) {
+			t.Fatalf("workspace IPC at namespace capacity: got %v, want RECONCILIATION_REQUIRED naming a fresh namespace", he)
 		}
 		sessions, err := eng.ListSessions(ctx, 20, 0)
 		if err != nil {

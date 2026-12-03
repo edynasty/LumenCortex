@@ -862,6 +862,7 @@ func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostComman
 	policy := g.RetentionPolicy()
 	var existing *session.HostCommandReceipt
 	var created bool
+	var semanticErr error
 	err := g.writeTx(ctx, func(conn *sql.Conn) error {
 		var nsPrincipal, nsWorkspace, nsStatus string
 		err := conn.QueryRowContext(ctx, `SELECT principal_id, workspace_id, status FROM host_command_namespaces WHERE namespace = ?`, rec.Namespace).
@@ -896,7 +897,12 @@ func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostComman
 		if nsStatus != session.HostNamespaceActive {
 			return session.ErrHostNamespaceUnknown
 		}
-		if err := session.CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneGlobalRetiredIn); err != nil {
+		if err := session.CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneGlobalRetiredIn, rotateGlobalNamespaceIn); err != nil {
+			if session.IsHostAdmissionRefusal(err) {
+				// No row written; keep the bounded reclaim (pruning / victim rotation) committed.
+				semanticErr = err
+				return nil
+			}
 			return err
 		}
 		at := time.Now().UTC().Format(time.RFC3339Nano)
@@ -910,7 +916,86 @@ func (g *GlobalReceiptStore) Reserve(ctx context.Context, rec session.HostComman
 		created = true
 		return nil
 	})
+	if err == nil && semanticErr != nil {
+		return nil, false, semanticErr
+	}
 	return existing, created, err
+}
+
+// rotateGlobalNamespaceIn is the global store's store-wide reclaim rotator (P2INC-OPUS-F05). The
+// global store is the authority for every gns_ namespace, so a victim is retired and its principal
+// receives a fresh active namespace in the same transaction (the same shape as saturation rotation
+// in maintainGlobalIn). Workspace mirrors learn the retirement through Verify/BeginReserve and
+// SOL-P2-INC-02 reconciliation.
+func rotateGlobalNamespaceIn(ctx context.Context, conn *sql.Conn, ns session.HostCommandNamespace) (bool, error) {
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+		WHERE namespace = ? AND status = 'active'`, at, ns.Namespace)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return false, err
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
+		VALUES(?, ?, ?, 'active', ?)`, "gns_"+hex.EncodeToString(b[:]), ns.PrincipalID, ns.WorkspaceID, at); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ReclaimNamespace rotates the daemon-issued namespace a workspace store selected as a store-wide
+// reclaim victim, whichever principal owns it (P2INC-OPUS-F05). The authority retires it first and
+// mints the owner's fresh active namespace in one BEGIN IMMEDIATE transaction; an already retired or
+// unknown namespace is reported without rotating again (idempotent under concurrent reclaim).
+// Unresolved receipts are untouched: they keep counting against their principal's bounds.
+func (g *GlobalReceiptStore) ReclaimNamespace(ctx context.Context, namespace string) (principalID, activeNS string, rotated bool, err error) {
+	policy := g.RetentionPolicy()
+	err = g.writeTx(ctx, func(conn *sql.Conn) error {
+		var ns session.HostCommandNamespace
+		qErr := conn.QueryRowContext(ctx, `SELECT namespace, principal_id, workspace_id, status FROM host_command_namespaces WHERE namespace = ?`, namespace).
+			Scan(&ns.Namespace, &ns.PrincipalID, &ns.WorkspaceID, &ns.Status)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return nil
+		}
+		if qErr != nil {
+			return qErr
+		}
+		principalID = ns.PrincipalID
+		if ns.Status == session.HostNamespaceActive {
+			ok, rerr := rotateGlobalNamespaceIn(ctx, conn, ns)
+			if rerr != nil {
+				return rerr
+			}
+			rotated = ok
+			if _, _, perr := pruneGlobalRetiredIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); perr != nil {
+				return perr
+			}
+		}
+		_ = conn.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
+			ORDER BY created_at DESC LIMIT 1`, ns.PrincipalID, GlobalControlWorkspace).Scan(&activeNS)
+		return nil
+	})
+	return principalID, activeNS, rotated, err
+}
+
+// AcknowledgeOutcomeUnknown records principalID's acknowledgement of a settled outcome-unknown global
+// receipt in an active or retired namespace (P2INC-OPUS-F03). See
+// session.AcknowledgeHostReceiptOutcomeUnknownIn for the exact semantics. It reserves nothing and
+// ignores admission bounds, so it stays reachable when the principal's new-command budget is spent.
+func (g *GlobalReceiptStore) AcknowledgeOutcomeUnknown(ctx context.Context, namespace, commandID, principalID string) (session.HostReceiptAcknowledgement, error) {
+	var out session.HostReceiptAcknowledgement
+	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+		var aerr error
+		out, aerr = session.AcknowledgeHostReceiptOutcomeUnknownIn(ctx, conn, namespace, commandID, principalID, GlobalControlWorkspace, time.Now().UTC().Format(time.RFC3339Nano))
+		return aerr
+	})
+	return out, err
 }
 
 // AcknowledgeRetiredOutcomeUnknown explicitly acknowledges a reconciled settled/outcome_unknown

@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -191,8 +192,48 @@ func TestP2Inc02PostRotationCapacityPreservesHistoryBoundsActiveAndProtectsUnres
 		_, he, _ = callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
 			hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: wsID}, Goal: "must-block"},
 			&hostapi.IPCCommandMeta{CommandNamespace: ns1, CommandID: "ns1-overflow-2"})
+		// P2INC-OPUS-F02 (deliberate semantic change, previously CAPACITY_EXCEEDED): a saturated namespace
+		// whose principal still has unresolved budget is rotated by the authority and the command is
+		// answered RECONCILIATION_REQUIRED naming the fresh namespace (no row written, no side effect).
+		if he == nil || he.Code != hostapi.CodeReconciliationRequired {
+			t.Fatalf("saturated ns1 with unresolved budget left: got %v, want RECONCILIATION_REQUIRED", he)
+		}
+		var det struct {
+			CommandNamespace string `json:"commandNamespace"`
+		}
+		_ = json.Unmarshal(he.Details, &det)
+		ns2 := det.CommandNamespace
+		if ns2 == "" || ns2 == ns1 {
+			t.Fatalf("rotation named %q (ns1 %s)", ns2, ns1)
+		}
+		// The REAL in-flight bound is not bypassed by the rotation: ns1-inflight-1 still counts, so one
+		// more in-flight reservation fills MaxUnresolvedPerPrincipal=2 and the next command is refused
+		// with CAPACITY_EXCEEDED (class unresolved) in the fresh namespace.
+		if err := eng.SyncHostNamespace(ctx, ns2, client.ClientID, wsID, session.HostNamespaceActive); err != nil {
+			t.Fatal(err)
+		}
+		curSeq2, err := eng.HostReceiptContinuitySeq(ctx, ns2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.GlobalReceipts().BeginReserve(ctx, continuityInfoForTest(eng, ns2, client.ClientID, wsID, curSeq2)); err != nil {
+			t.Fatal(err)
+		}
+		_, created, newSeq2, err := eng.ReserveHostReceiptWithContinuity(ctx, session.HostCommandReceipt{
+			Namespace: ns2, CommandID: "ns2-inflight-1", PrincipalID: client.ClientID, WorkspaceID: wsID,
+			Method: hostapi.MethodCreateSession, IntentDigest: "sha256:ns2-inflight-1",
+		}, curSeq2+1)
+		if err != nil || !created {
+			t.Fatalf("seed ns2 in-flight: created=%v err=%v", created, err)
+		}
+		if err := d.GlobalReceipts().ConfirmReserve(ctx, continuityInfoForTest(eng, ns2, client.ClientID, wsID, newSeq2), newSeq2); err != nil {
+			t.Fatal(err)
+		}
+		_, he, _ = callDaemonRPC[hostapi.SessionView](t, cli, tok, hostapi.MethodCreateSession,
+			hostapi.CreateSessionRequest{Scope: hostapi.Scope{WorkspaceID: wsID}, Goal: "must-block"},
+			&hostapi.IPCCommandMeta{CommandNamespace: ns2, CommandID: "ns2-overflow"})
 		if he == nil || he.Code != hostapi.CodeCapacityExceeded {
-			t.Fatalf("real active reservation capacity limit failed: got %v, want CAPACITY_EXCEEDED", he)
+			t.Fatalf("real in-flight capacity limit failed: got %v, want CAPACITY_EXCEEDED", he)
 		}
 	})
 

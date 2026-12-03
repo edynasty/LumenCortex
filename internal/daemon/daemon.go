@@ -166,6 +166,9 @@ func Start(cfg Config) (*Daemon, error) {
 		RetireNamespace: func(ctx context.Context, clientID, namespace string) (string, bool, error) {
 			return d.globalReceipts.RetireAndRotateIfActive(ctx, clientID, namespace)
 		},
+		ReclaimNamespace: func(ctx context.Context, namespace string) (string, string, bool, error) {
+			return d.globalReceipts.ReclaimNamespace(ctx, namespace)
+		},
 		GlobalReceiptLookup: d.handleGlobalCommandReceipt,
 		DaemonHandlers: map[string]DaemonMethodHandler{
 			hostapi.MethodWorkspaceOpen:        d.handleWorkspaceOpen,
@@ -317,7 +320,7 @@ func (d *Daemon) mapGlobalReceiptError(ctx context.Context, principalID string, 
 	case errors.Is(err, session.ErrHostReceiptNotFound):
 		return hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received in this namespace")
 	case errors.Is(err, session.ErrHostReceiptCapacityExceeded):
-		return hostapi.NewError(hostapi.CodeCapacityExceeded, "durable command receipt capacity exceeded; settle or reconcile pending commands before submitting new work")
+		return host.DurableCapacityError(err)
 	default:
 		return hostapi.NewError(hostapi.CodeInternal, "durable receipt store error")
 	}
@@ -488,6 +491,17 @@ func (d *Daemon) RunGlobalDurable(
 	}
 	existing, created, err := d.globalReceipts.Reserve(ctx, baseRec)
 	if err != nil {
+		if errors.Is(err, session.ErrHostNamespaceSaturated) {
+			// P2INC-OPUS-F02: the global namespace authority rotates the saturated namespace; the
+			// command was not admitted and must be resent in the fresh namespace.
+			active, _, rerr := d.globalReceipts.RetireAndRotateIfActive(context.WithoutCancel(ctx), client.ClientID, ns)
+			if rerr != nil {
+				return nil, nil, host.DurableCapacityError(err)
+			}
+			return nil, nil, hostapi.NewError(hostapi.CodeReconciliationRequired,
+				"the command namespace is full and was rotated; resend new commands in the namespace named in details").
+				WithDetails(map[string]string{"commandNamespace": active})
+		}
 		return nil, nil, d.mapGlobalReceiptError(ctx, client.ClientID, err)
 	}
 	if !created && existing != nil {

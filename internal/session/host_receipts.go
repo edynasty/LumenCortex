@@ -133,7 +133,47 @@ var (
 	ErrHostReceiptForbidden        = errors.New("host command receipt belongs to another principal")
 	ErrHostReceiptNotFound         = errors.New("host command receipt not found")
 	ErrHostReceiptCapacityExceeded = errors.New("host command receipt admission capacity exceeded")
+
+	// Classified admission refusals (P2INC-OPUS-F02/F05). Each wraps ErrHostReceiptCapacityExceeded
+	// so existing errors.Is checks keep matching; callers pick the remedy from the class.
+	//
+	// ErrHostNamespaceSaturated: the requester's active namespace holds MaxActiveReceiptsPerNamespace
+	// rows while the unresolved bounds still allow new work. The remedy is rotating to a fresh
+	// namespace through the namespace authority (unresolved bounds count across all namespaces of a
+	// principal, so rotation never bypasses them).
+	ErrHostNamespaceSaturated = fmt.Errorf("%w: the active command namespace is saturated", ErrHostReceiptCapacityExceeded)
+	// ErrHostUnresolvedCapacityExceeded: in-flight or outcome-unknown/cleanup-pending receipts reached
+	// the per-principal or store-wide unresolved bound. Rotation cannot help; settle, finish cleanup,
+	// or acknowledge outcome-unknown receipts.
+	ErrHostUnresolvedCapacityExceeded = fmt.Errorf("%w: unresolved receipt bound reached", ErrHostReceiptCapacityExceeded)
+	// ErrHostStoreCapacityExceeded: the store-wide row bound is reached and this store could not
+	// reclaim enough clean history by itself (only unreclaimable rows remain, or the remaining
+	// candidates are daemon-issued namespaces whose rotation the daemon authority must coordinate).
+	ErrHostStoreCapacityExceeded = fmt.Errorf("%w: store-wide receipt bound reached", ErrHostReceiptCapacityExceeded)
+	// ErrHostNamespaceRotatedByReclaim: store-wide reclaim retired the requester's own active
+	// namespace; the command was not admitted and must be resent in the fresh namespace.
+	ErrHostNamespaceRotatedByReclaim = fmt.Errorf("%w: rotated by store-wide reclaim", ErrHostNamespaceUnknown)
+
+	// ErrHostReceiptNotAcknowledgeable: the receipt is not a settled outcome-unknown receipt (still in
+	// flight, rejected, or settled with a known outcome and no reconciliation duty).
+	ErrHostReceiptNotAcknowledgeable = errors.New("host command receipt has no outcome-unknown reconciliation to acknowledge")
+	// ErrHostReceiptCleanupPending: the receipt carries a cleanup obligation that only Core can
+	// discharge after verifying the cleanup; acknowledgement never releases it.
+	ErrHostReceiptCleanupPending = errors.New("host command receipt has a pending cleanup obligation")
 )
+
+// IsHostAdmissionRefusal reports whether err is a classified admission refusal that wrote no receipt
+// row. The admission transaction may still have committed bounded maintenance (pruning, victim
+// rotation) that must be kept.
+func IsHostAdmissionRefusal(err error) bool {
+	return errors.Is(err, ErrHostReceiptCapacityExceeded) || errors.Is(err, ErrHostNamespaceRotatedByReclaim)
+}
+
+// HostNamespaceRotator retires (and, when this store is the namespace authority, replaces) one
+// active namespace chosen as a store-wide reclaim victim, inside the admission transaction. It
+// returns handled=false, writing nothing, when the store is not the authority for the namespace
+// (daemon-issued namespaces mirrored in a workspace store): the daemon must coordinate that rotation.
+type HostNamespaceRotator func(ctx context.Context, conn *sql.Conn, ns HostCommandNamespace) (handled bool, err error)
 
 // HostCommandNamespace is one durable namespace owned by (PrincipalID, WorkspaceID).
 type HostCommandNamespace struct {
@@ -550,6 +590,7 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 	var existing *HostCommandReceipt
 	var created bool
 	var newSeq int64
+	var semanticErr error
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		nsRow, foundNS, err := getHostNamespace(ctx, conn, rec.Namespace)
 		if err != nil {
@@ -582,7 +623,13 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 		if nsRow.Status != HostNamespaceActive {
 			return ErrHostNamespaceUnknown
 		}
-		if err := CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneRetiredHostReceiptsIn); err != nil {
+		if err := CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneRetiredHostReceiptsIn, rotateLocalHostNamespaceIn); err != nil {
+			if IsHostAdmissionRefusal(err) {
+				// No row was written for this command; keep the bounded maintenance the admission
+				// check performed (pruning / victim rotation) and report the classified refusal.
+				semanticErr = err
+				return nil
+			}
 			return err
 		}
 		at := now()
@@ -602,29 +649,36 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 		created = true
 		return nil
 	})
+	if err == nil && semanticErr != nil {
+		return nil, false, 0, semanticErr
+	}
 	return existing, created, newSeq, err
 }
 
-// CheckHostReceiptAdmissionIn atomically enforces per-active-namespace, per-principal unresolved
-// (across active + retired namespaces), store-wide unresolved, and total-row bounds inside an open
-// BEGIN IMMEDIATE transaction before admitting a genuinely NEW receipt (P2-FINAL-02).
-// Existing command lookups/replays bypass this check so authorized reconciliation is never blocked.
+// CheckHostReceiptAdmissionIn atomically enforces the admission bounds inside an open BEGIN IMMEDIATE
+// transaction before admitting a genuinely NEW receipt (P2-FINAL-02), and classifies every refusal
+// (P2INC-OPUS-F02/F05). Existing command lookups/replays bypass this check so authorized
+// reconciliation is never blocked. Order matters:
+//
+//  1. Unresolved bounds (per principal across ALL its namespaces, then store-wide) first: when they
+//     are reached nothing else can help, so the refusal is ErrHostUnresolvedCapacityExceeded.
+//  2. Namespace saturation: ErrHostNamespaceSaturated. The remedy (rotation) belongs to the namespace
+//     authority, never to this check, so a saturated namespace is never silently replaced here.
+//  3. Store-wide row bound: clean history is reclaimed in a bounded, deterministic way (see
+//     reclaimStoreCapacityIn). Only when only unreclaimable rows remain (or the remaining candidates
+//     need another authority) is the refusal ErrHostStoreCapacityExceeded. If reclaim retired the
+//     requester's own namespace, the refusal is ErrHostNamespaceRotatedByReclaim.
+//
+// Unresolved rows (reserved, admitted, outcome_unknown, cleanup_pending) are never deleted.
 func CheckHostReceiptAdmissionIn(
 	ctx context.Context,
 	conn *sql.Conn,
 	policy HostReceiptRetentionPolicy,
 	namespace, principalID string,
 	pruneRetired func(ctx context.Context, conn *sql.Conn, maxRetiredReceipts, maxRetiredNamespaces int) (int, int, error),
+	rotate HostNamespaceRotator,
 ) error {
 	policy = NormalizeHostReceiptRetentionPolicy(policy)
-
-	var nsCount int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts WHERE namespace = ?`, namespace).Scan(&nsCount); err != nil {
-		return err
-	}
-	if nsCount >= policy.MaxActiveReceiptsPerNamespace {
-		return ErrHostReceiptCapacityExceeded
-	}
 
 	var principalUnresolved int
 	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts
@@ -633,7 +687,7 @@ func CheckHostReceiptAdmissionIn(
 		return err
 	}
 	if principalUnresolved >= policy.MaxUnresolvedPerPrincipal {
-		return ErrHostReceiptCapacityExceeded
+		return ErrHostUnresolvedCapacityExceeded
 	}
 
 	var totalUnresolved int
@@ -642,36 +696,308 @@ func CheckHostReceiptAdmissionIn(
 		return err
 	}
 	if totalUnresolved >= policy.MaxUnresolvedTotal {
-		return ErrHostReceiptCapacityExceeded
+		return ErrHostUnresolvedCapacityExceeded
+	}
+
+	var nsCount int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts WHERE namespace = ?`, namespace).Scan(&nsCount); err != nil {
+		return err
+	}
+	if nsCount >= policy.MaxActiveReceiptsPerNamespace {
+		return ErrHostNamespaceSaturated
 	}
 
 	var totalRows int
 	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts`).Scan(&totalRows); err != nil {
 		return err
 	}
-	if totalRows >= policy.MaxTotalReceipts {
-		// Reclaim clean retired receipts first (NEVER touching active, reserved, admitted,
-		// outcome_unknown, or cleanup_pending rows), then re-check the total ceiling.
-		if pruneRetired != nil {
-			if _, _, err := pruneRetired(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); err != nil {
-				return err
-			}
-			if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts`).Scan(&totalRows); err != nil {
-				return err
-			}
+	if totalRows < policy.MaxTotalReceipts {
+		return nil
+	}
+	if err := reclaimStoreCapacityIn(ctx, conn, policy, pruneRetired, rotate); err != nil {
+		return err
+	}
+	var status string
+	if err := conn.QueryRowContext(ctx, `SELECT status FROM host_command_namespaces WHERE namespace = ?`, namespace).Scan(&status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrHostNamespaceRotatedByReclaim
 		}
-		if totalRows >= policy.MaxTotalReceipts {
-			return ErrHostReceiptCapacityExceeded
-		}
+		return err
+	}
+	if status != HostNamespaceActive {
+		return ErrHostNamespaceRotatedByReclaim
 	}
 	return nil
 }
 
-// AcknowledgeRetiredOutcomeUnknownIn explicitly reconciles and acknowledges a settled
-// 'outcome_unknown' receipt in a RETIRED namespace by transitioning it to a payload-free tombstone
-// with outcome='outcome_unknown' and disposition=” inside BEGIN IMMEDIATE (P2-FINAL-02).
-// It NEVER touches active namespaces, in-flight ('reserved'/'admitted') rows, or 'cleanup_pending'
-// rows, and NEVER fabricates 'succeeded' or 'failed'.
+// cleanReceiptPredicate selects terminal receipts with no unresolved duty: the only rows reclaim may
+// ever delete (and only once their namespace is retired).
+const cleanReceiptPredicate = `phase IN ('settled', 'rejected', 'tombstone') AND disposition NOT IN ('outcome_unknown', 'cleanup_pending')`
+
+// reclaimStoreCapacityIn frees exactly enough rows for one admission when the store-wide bound is
+// reached. It never deletes an unresolved row or a row of an active namespace:
+//
+//  1. Prune retired history to the retention policy.
+//  2. If still full, delete only the oldest clean rows of RETIRED namespaces that are needed (retired
+//     history beyond what the hard bound allows; lookups of a pruned command fail closed with
+//     RECONCILIATION_REQUIRED, never NOT_FOUND, so it is never re-executed).
+//  3. If retired history cannot cover the need, rotate ONE active namespace with reclaimable clean
+//     rows - the one with the most clean rows, then the oldest, then by name - so the heaviest
+//     history is reclaimed first and a principal is not penalized again until it is the heaviest
+//     again. Its rows become retired history and step 2 runs again.
+//
+// The loop is bounded by the number of active namespaces; candidates the rotator cannot handle
+// (another authority) are skipped. Returns ErrHostStoreCapacityExceeded when nothing reclaimable is
+// left.
+func reclaimStoreCapacityIn(
+	ctx context.Context,
+	conn *sql.Conn,
+	policy HostReceiptRetentionPolicy,
+	pruneRetired func(ctx context.Context, conn *sql.Conn, maxRetiredReceipts, maxRetiredNamespaces int) (int, int, error),
+	rotate HostNamespaceRotator,
+) error {
+	if pruneRetired != nil {
+		if _, _, err := pruneRetired(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); err != nil {
+			return err
+		}
+	}
+	skipped := map[string]bool{}
+	for {
+		var total int
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts`).Scan(&total); err != nil {
+			return err
+		}
+		if total < policy.MaxTotalReceipts {
+			return nil
+		}
+		need := total - policy.MaxTotalReceipts + 1
+		res, err := conn.ExecContext(ctx, `DELETE FROM host_command_receipts WHERE rowid IN (
+			SELECT r.rowid FROM host_command_receipts r
+			JOIN host_command_namespaces n ON n.namespace = r.namespace
+			WHERE n.status = 'retired' AND r.`+cleanReceiptPredicate+`
+			ORDER BY r.updated_at ASC, r.rowid ASC
+			LIMIT ?)`, need)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); int(n) >= need {
+			return nil
+		}
+		victims, err := hostReclaimCandidatesIn(ctx, conn)
+		if err != nil {
+			return err
+		}
+		rotated := false
+		for _, v := range victims {
+			if skipped[v.Namespace] || rotate == nil {
+				continue
+			}
+			handled, err := rotate(ctx, conn, v)
+			if err != nil {
+				return err
+			}
+			if !handled {
+				skipped[v.Namespace] = true
+				continue
+			}
+			rotated = true
+			break
+		}
+		if !rotated {
+			return ErrHostStoreCapacityExceeded
+		}
+	}
+}
+
+// hostReclaimCandidatesIn lists active namespaces holding clean (reclaimable) rows, heaviest first,
+// then oldest, then by name (deterministic victim order).
+func hostReclaimCandidatesIn(ctx context.Context, conn rowsQuerier) ([]HostCommandNamespace, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT n.namespace, n.principal_id, n.workspace_id, n.status, n.created_at, COALESCE(n.retired_at, ''), COUNT(r.rowid) AS clean
+		FROM host_command_namespaces n
+		JOIN host_command_receipts r ON r.namespace = n.namespace
+		WHERE n.status = 'active' AND r.`+cleanReceiptPredicate+`
+		GROUP BY n.namespace
+		ORDER BY clean DESC, n.created_at ASC, n.namespace ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HostCommandNamespace
+	for rows.Next() {
+		var ns HostCommandNamespace
+		var clean int
+		if err := rows.Scan(&ns.Namespace, &ns.PrincipalID, &ns.WorkspaceID, &ns.Status, &ns.CreatedAt, &ns.RetiredAt, &clean); err != nil {
+			return nil, err
+		}
+		out = append(out, ns)
+	}
+	return out, rows.Err()
+}
+
+type rowsQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// HostReclaimCandidates lists active namespaces of this store holding reclaimable clean rows in
+// victim order. The daemon uses it to coordinate rotation of daemon-issued namespaces that a
+// workspace store cannot rotate itself (P2INC-OPUS-F05).
+func (s *Store) HostReclaimCandidates(ctx context.Context) ([]HostCommandNamespace, error) {
+	return hostReclaimCandidatesIn(ctx, s.db)
+}
+
+// rotateLocalHostNamespaceIn is the workspace store's reclaim rotator: workspace-local namespaces
+// are rotated in place (retire + fresh active for the same principal and workspace); daemon-issued
+// gns_ mirrors are left to the daemon authority (handled=false, nothing written).
+func rotateLocalHostNamespaceIn(ctx context.Context, conn *sql.Conn, ns HostCommandNamespace) (bool, error) {
+	if strings.HasPrefix(ns.Namespace, "gns_") {
+		return false, nil
+	}
+	at := now()
+	res, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+		WHERE namespace = ? AND status = 'active'`, at, ns.Namespace)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	fresh, err := newHostNamespaceID()
+	if err != nil {
+		return false, err
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO host_command_namespaces(namespace, principal_id, workspace_id, status, created_at)
+		VALUES(?, ?, ?, 'active', ?)`, fresh, ns.PrincipalID, ns.WorkspaceID, at); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// HostReceiptAcknowledgement reports the result of acknowledging an outcome-unknown receipt.
+type HostReceiptAcknowledgement struct {
+	// Acknowledged is true when this call recorded the acknowledgement.
+	Acknowledged bool
+	// AlreadyAcknowledged is true when an earlier call had recorded it (idempotent replay).
+	AlreadyAcknowledged bool
+	// Receipt is the receipt after the call.
+	Receipt HostCommandReceipt
+}
+
+// IsAcknowledgedOutcomeUnknown reports the durable shape of an acknowledged outcome-unknown receipt:
+// a payload-preserving tombstone whose disposition no longer carries the reconciliation duty and
+// whose outcome is still the original truth ('outcome_unknown', or 'succeeded' when the effect was
+// known to commit but its reply was lost). Compaction never produces a tombstone with outcome
+// 'outcome_unknown', so that combination identifies an acknowledgement.
+func IsAcknowledgedOutcomeUnknown(rec HostCommandReceipt) bool {
+	return rec.Phase == HostReceiptTombstone && rec.Outcome == "outcome_unknown" && rec.Disposition == HostDispositionNone
+}
+
+// AcknowledgeHostReceiptOutcomeUnknownIn records, inside an open BEGIN IMMEDIATE transaction, that the
+// owning principal has reconciled a settled outcome_unknown receipt in an active OR retired namespace
+// (P2INC-OPUS-F03, extending the P2-FINAL-02 retired-only primitive). Semantics:
+//
+//   - Authorization binds principal, workspace (when given), namespace, command id and the actual
+//     receipt row; another principal gets ErrHostReceiptForbidden, another workspace
+//     ErrHostNamespaceUnknown.
+//   - Only phase='settled' with disposition='outcome_unknown' is acknowledgeable. In-flight rows
+//     (reserved/admitted), rejected rows and clean settled rows return ErrHostReceiptNotAcknowledgeable;
+//     cleanup_pending returns ErrHostReceiptCleanupPending and is never released here.
+//   - Acknowledging confirms the unknown result, NOT the original execution: the stored outcome is
+//     kept ('succeeded' stays, anything else becomes/stays 'outcome_unknown'; never 'failed' or a
+//     fabricated success). The row keeps its identity, method, intent digest, session/run binding and
+//     sanitized payload, so replay of the command id still returns the fenced receipt and is never
+//     executed again.
+//   - The row becomes a tombstone without disposition: it no longer counts against the unresolved
+//     bounds, and like any clean row it is reclaimable once its namespace is retired. No extra row or
+//     audit table is written; updated_at and the tombstone shape are the durable audit record.
+//   - Idempotent: a repeated call returns AlreadyAcknowledged.
+func AcknowledgeHostReceiptOutcomeUnknownIn(ctx context.Context, conn *sql.Conn, namespace, commandID, principalID, workspaceID, at string) (HostReceiptAcknowledgement, error) {
+	var out HostReceiptAcknowledgement
+	if err := checkHostID("namespace", namespace); err != nil {
+		return out, err
+	}
+	if err := checkHostID("commandId", commandID); err != nil {
+		return out, err
+	}
+	if err := checkHostID("principalId", principalID); err != nil {
+		return out, err
+	}
+	nsRow, foundNS, err := getHostNamespace(ctx, conn, namespace)
+	if err != nil {
+		return out, err
+	}
+	if !foundNS {
+		return out, ErrHostNamespaceUnknown
+	}
+	if nsRow.PrincipalID != principalID {
+		return out, ErrHostReceiptForbidden
+	}
+	if workspaceID != "" && nsRow.WorkspaceID != workspaceID {
+		return out, ErrHostNamespaceUnknown
+	}
+	rec, found, err := getHostReceiptRow(ctx, conn, namespace, commandID)
+	if err != nil {
+		return out, err
+	}
+	if !found {
+		if nsRow.Status == HostNamespaceRetired {
+			return out, ErrHostNamespaceUnknown
+		}
+		return out, ErrHostReceiptNotFound
+	}
+	if rec.PrincipalID != principalID {
+		return out, ErrHostReceiptForbidden
+	}
+	if workspaceID != "" && rec.WorkspaceID != workspaceID {
+		return out, ErrHostNamespaceUnknown
+	}
+	if rec.Phase == HostReceiptTombstone && rec.Disposition == HostDispositionNone && (rec.Outcome == "outcome_unknown" || rec.Outcome == "succeeded") {
+		// Already acknowledged (an acknowledged reply-lost success has the same durable shape as a
+		// compacted success): no reconciliation duty is left, so the call is an idempotent no-op.
+		out.AlreadyAcknowledged = true
+		out.Receipt = rec
+		return out, nil
+	}
+	if rec.Disposition == HostDispositionCleanupPending {
+		return out, ErrHostReceiptCleanupPending
+	}
+	if rec.Phase != HostReceiptSettled || rec.Disposition != HostDispositionOutcomeUnknown {
+		return out, ErrHostReceiptNotAcknowledgeable
+	}
+	outcome := rec.Outcome
+	if outcome != "succeeded" {
+		outcome = "outcome_unknown"
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
+		SET phase = 'tombstone', outcome = ?, disposition = '', updated_at = ?
+		WHERE namespace = ? AND command_id = ? AND phase = 'settled' AND disposition = 'outcome_unknown'`,
+		outcome, at, namespace, commandID); err != nil {
+		return out, err
+	}
+	rec, _, err = getHostReceiptRow(ctx, conn, namespace, commandID)
+	if err != nil {
+		return out, err
+	}
+	out.Acknowledged = true
+	out.Receipt = rec
+	return out, nil
+}
+
+// AcknowledgeHostReceiptOutcomeUnknown is AcknowledgeHostReceiptOutcomeUnknownIn in its own
+// BEGIN IMMEDIATE transaction. It never reserves a receipt or consults admission bounds, so it stays
+// reachable when every new-command budget is exhausted.
+func (s *Store) AcknowledgeHostReceiptOutcomeUnknown(ctx context.Context, namespace, commandID, principalID, workspaceID string) (HostReceiptAcknowledgement, error) {
+	var out HostReceiptAcknowledgement
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		var aerr error
+		out, aerr = AcknowledgeHostReceiptOutcomeUnknownIn(ctx, conn, namespace, commandID, principalID, workspaceID, now())
+		return aerr
+	})
+	return out, err
+}
+
+// AcknowledgeRetiredOutcomeUnknownIn is the P2-FINAL-02 retired-namespace-only form, kept for its
+// existing callers: it refuses active namespaces with ErrHostReceiptConflict and otherwise delegates
+// to AcknowledgeHostReceiptOutcomeUnknownIn.
 func AcknowledgeRetiredOutcomeUnknownIn(ctx context.Context, conn *sql.Conn, namespace, commandID, principalID string, at string) (bool, error) {
 	if err := checkHostID("namespace", namespace); err != nil {
 		return false, err
@@ -692,28 +1018,17 @@ func AcknowledgeRetiredOutcomeUnknownIn(ctx context.Context, conn *sql.Conn, nam
 	if nsRow.Status != HostNamespaceRetired {
 		return false, ErrHostReceiptConflict
 	}
-	rec, found, err := getHostReceiptRow(ctx, conn, namespace, commandID)
+	if principalID == "" {
+		principalID = nsRow.PrincipalID
+	}
+	res, err := AcknowledgeHostReceiptOutcomeUnknownIn(ctx, conn, namespace, commandID, principalID, "", at)
+	if errors.Is(err, ErrHostReceiptNotAcknowledgeable) || errors.Is(err, ErrHostReceiptCleanupPending) {
+		return false, ErrHostReceiptConflict
+	}
 	if err != nil {
 		return false, err
 	}
-	if !found {
-		return false, ErrHostReceiptNotFound
-	}
-	if principalID != "" && rec.PrincipalID != principalID {
-		return false, ErrHostReceiptForbidden
-	}
-	if rec.Phase == HostReceiptTombstone && rec.Outcome == "outcome_unknown" && rec.Disposition == "" {
-		return false, nil
-	}
-	if rec.Phase != HostReceiptSettled || rec.Disposition != HostDispositionOutcomeUnknown {
-		return false, ErrHostReceiptConflict
-	}
-	if _, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
-		SET phase = 'tombstone', outcome = 'outcome_unknown', result_json = NULL, error_json = NULL, disposition = '', updated_at = ?
-		WHERE namespace = ? AND command_id = ?`, at, namespace, commandID); err != nil {
-		return false, err
-	}
-	return true, nil
+	return res.Acknowledged, nil
 }
 
 // AcknowledgeRetiredHostReceiptOutcomeUnknown explicitly acknowledges a reconciled outcome_unknown

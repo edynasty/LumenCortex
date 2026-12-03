@@ -61,6 +61,9 @@ type IPCServerConfig struct {
 	// RetireNamespace atomically retires a saturated daemon-issued namespace in global_receipts.db
 	// and mints a fresh active namespace so workspace traffic stays bounded (WP-B1).
 	RetireNamespace func(ctx context.Context, clientID, namespace string) (newActiveNamespace string, rotated bool, err error)
+	// ReclaimNamespace lets the namespace authority rotate a daemon-issued namespace of any principal
+	// that a workspace store selected as a store-wide reclaim victim (P2INC-OPUS-F05).
+	ReclaimNamespace func(ctx context.Context, namespace string) (principalID, activeNamespace string, rotated bool, err error)
 	// GlobalReceiptLookup resolves command.receipt calls whose scope.workspaceId is empty against
 	// the daemon's Global Control Receipt Domain (<stateDir>/global_receipts.db).
 	GlobalReceiptLookup func(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error)
@@ -361,6 +364,12 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 				return "", false, nil
 			}
 			return s.cfg.RetireNamespace(ctx, client.ClientID, namespace)
+		},
+		ReclaimDaemonNamespace: func(ctx context.Context, namespace string) (string, string, bool, error) {
+			if s.cfg.ReclaimNamespace == nil {
+				return "", "", false, errors.New("daemon namespace reclaim is not configured")
+			}
+			return s.cfg.ReclaimNamespace(ctx, namespace)
 		},
 		ObservedGeneration: func(gen uint64) {
 			capturedGen = gen

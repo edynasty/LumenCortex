@@ -192,3 +192,9 @@ func p2oCode(he *hostapi.Error) hostapi.Code {
 	}
 	return he.Code
 }
+
+func p2oRealEngine(e **p2oEnv) func(context.Context, string) (*runtime.Engine, error) {
+	return func(ctx context.Context, canonical string) (*runtime.Engine, error) {
+		return runtime.OpenContext(ctx, runtime.Options{Workspace: canonical, ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return (*e).qp, nil }})
+	}
+}
