@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/attention"
@@ -36,21 +37,19 @@ const (
 )
 
 var (
-	reECAContract = regexp.MustCompile(`(?i)(invalid tool arguments|exceeds 512|must be 1-512|must be <= 512|note text|citation|cite|not a bounded workspace file|old_string|oldText|old_text|found \d+ times|not found in file|must be unique|edit rejected|unknown tool|not allowed in the current working set|denied by a lifecycle hook|output token limit)`)
-	// reECARuntimeContract holds only runtime refusals any tool may return; note/edit argument
-	// phrases in reECAContract are restricted to contract/edit tools (OPUS-ECA-07; absorbed from
-	// review/cognitive-eca-opus-76845f9@d13d0e9c).
+	reECAContract        = regexp.MustCompile(`(?i)(invalid tool arguments|exceeds 512|must be 1-512|must be <= 512|note text|citation|cite|not a bounded workspace file|old_string|oldText|old_text|found \d+ times|not found in file|must be unique|edit rejected|unknown tool|not allowed in the current working set|denied by a lifecycle hook|output token limit)`)
 	reECARuntimeContract = regexp.MustCompile(`(?i)(invalid tool arguments|not a bounded workspace file|unknown tool|not allowed in the current working set|denied by a lifecycle hook|output token limit)`)
 	reECAProbeCmd        = regexp.MustCompile(`^\s*(?:cmd:\s*|command:\s*)?(?:ls|stat|file|find|which|command\s+-v|type|grep|rg|cat|head|tail|test\s+-[efdr])\b`)
 	reECAProbeErr        = regexp.MustCompile(`(?i)(no such file or directory|cannot access|not found)$`)
 	reECAEntity          = regexp.MustCompile(`(?:[\w.~-]*/)+[\w.@+-]+|\b[\w-]+\.(?:go|py|rs|ts|tsx|js|c|cc|cpp|h|hpp|java|sh|toml|yaml|yml|json|sql|md|lean|v)\b|\b[A-Za-z_][A-Za-z0-9_]{3,}\b`)
 	reECAMutate          = regexp.MustCompile(`(?i)(?:\b(?:rm|mv|cp|mkdir|sed\s+-i|perl\s+-i|patch|git\s+(?:apply|checkout|reset|commit)|pip\s+install|apt-get\s+install|npm\s+install|cargo\s+build|make|gcc|g\+\+|rustc)\b|>\s*\S+|>>\s*\S+|tee\s+\S+|cat\s*<<)`)
 	reECABlocker         = regexp.MustCompile(`(?i)\b(blocked|blocker|unable to complete|could not complete|cannot complete|timed out|failed to resolve|remains broken|unfinished)\b`)
+	reECABlockerNegated  = regexp.MustCompile(`(?i)\b(?:nothing|no|none|not|never|zero|without|resolved|fixed|previously|earlier|no\s+longer)\b(?:\s+\w+){0,4}\s*$`)
+	reECABlockerResolved = regexp.MustCompile(`(?i)\b(?:now\s+(?:fixed|resolved|passing|verified|working|complete)|was\s+resolved|has\s+been\s+fixed)\b`)
 	reECASuccess         = regexp.MustCompile(`(?i)\b(completed|fixed|resolved|verified|all tests pass|successfully|implemented|done|passed)\b`)
-	// reECAVerifyExec matches only when a test runner is actually invoked as a command (anchored to
-	// command start or shell separator, excluding printing commands like echo/printf; Astra P4-07).
-	reECAVerifyExec = regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:cmd:\s*|command:\s*)?(?:pytest|go\s+test|cargo\s+test|npm\s+test|pnpm\s+test|unittest|ctest|make\s+(?:test|check)|lake\s+build|coqc|lean|python3?\s+-m\s+(?:pytest|unittest))\b`)
-	rePrintEcho     = regexp.MustCompile(`(?i)^\s*(?:cmd:\s*|command:\s*)?(?:echo|printf|cat|head|tail)\b`)
+	reShellSegmentSplit  = regexp.MustCompile(`\s*(?:&&|\|\||;|\|)\s*`)
+	reReadOnlyShellSeg   = regexp.MustCompile(`(?i)^(?:cmd:\s*|command:\s*)?(?:cd|pwd|ls|ll|stat|file|find|which|command\s+-v|type|grep|rg|cat|head|tail|echo|printf|true|false|sleep|date|whoami|id|env|printenv|wc|sort|uniq|tr|cut|awk|less|more|git\s+(?:status|diff|log|show|branch|rev-parse|ls-files))\b`)
+	reShellRedirect      = regexp.MustCompile(`(?:>|>>|\btee\b|<<)`)
 )
 
 var contractTools = map[string]bool{
@@ -63,10 +62,60 @@ var readProbeTools = map[string]bool{
 	"read": true, "glob": true, "find": true, "grep": true,
 }
 
-// editTools are the tools whose own argument errors reECAContract names (OPUS-ECA-07).
 var editTools = map[string]bool{
 	"edit_file": true, "write_file": true, "edit": true, "write": true, "patch": true,
 	"apply_patch": true, "replace_in_file": true,
+}
+
+// isReadOnlyOrNoopShell returns true when a bash/shell command consists strictly of read-only,
+// navigation, printing, or noop commands (e.g. ls, git status, grep, true, sleep, cd && echo).
+// Fixes P5-L3-05 & Astra F3-5 so read-only shell calls never silently clear TrailingDomainFailure.
+func isReadOnlyOrNoopShell(args string) bool {
+	s := strings.TrimSpace(args)
+	if s == "" {
+		return true
+	}
+	if reShellRedirect.MatchString(s) || reECAMutate.MatchString(s) {
+		return false
+	}
+	segs := reShellSegmentSplit.Split(s, -1)
+	matchedAny := false
+	for _, seg := range segs {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		matchedAny = true
+		if !reReadOnlyShellSeg.MatchString(seg) {
+			return false
+		}
+	}
+	return matchedAny
+}
+
+// declaresUnresolvedBlocker distinguishes real unresolved blocker declarations from negated or
+// past-tense resolved statements (e.g. "Nothing is unfinished", "Previously timed out, now fixed").
+// Fixes P5-L3-11.
+func declaresUnresolvedBlocker(text string) bool {
+	if text == "" {
+		return false
+	}
+	clauses := regexp.MustCompile(`[.!?\n;]+`).Split(text, -1)
+	for _, clause := range clauses {
+		loc := reECABlocker.FindStringIndex(clause)
+		if loc == nil {
+			continue
+		}
+		prefix := clause[:loc[0]]
+		if reECABlockerNegated.MatchString(prefix) {
+			continue
+		}
+		if reECABlockerResolved.MatchString(clause) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // ClassifyEtiology deterministically classifies a failed tool call as a descriptive/stratification
@@ -95,9 +144,6 @@ func ClassifyEtiology(c monitor.Call) ErrorEtiology {
 }
 
 // ClassifyNoteWriteRefusal stratifies failed note_write calls (CE-17).
-// Note (Astra CE-17): "not a file in this workspace" is a historical generic message that does NOT
-// distinguish missing Git from missing/unhashable files; kept under NoteRefusalCiteGitOrEnv with
-// explicit documentation in EXP-011 rather than claiming pure missing-Git causation.
 func ClassifyNoteWriteRefusal(c monitor.Call) NoteRefusalReason {
 	txt := strings.ToLower(strings.Join(monitor.Output(c.Result), "\n"))
 	switch {
@@ -170,9 +216,8 @@ const (
 	ArmErrorPullPrompt          ControlArm = "error_pull_prompt"
 	ArmFirstFailPush            ControlArm = "first_fail_push"
 	ArmRepeatFailPush           ControlArm = "repeat_fail_push"
-	ArmSpecificityThresholdGate ControlArm = "specificity_threshold_gate" // honest rename of nevi_proxy_gate (OPUS-ECA-09 / DF-4)
-	// ArmNEVIProxyGate is kept as a deprecated alias pointing to ArmSpecificityThresholdGate so
-	// existing callers compile while reports use the honest non-misleading name.
+	ArmSpecificityThresholdGate ControlArm = "specificity_threshold_gate"
+	// Deprecated compatibility alias retained strictly for historical cmd/eca-exp compilation (P5-L3-12).
 	ArmNEVIProxyGate ControlArm = ArmSpecificityThresholdGate
 )
 
@@ -186,22 +231,31 @@ var AllControlArms = []ControlArm{
 	ArmSpecificityThresholdGate,
 }
 
+// SpecificityThresholdFirst & SpecificityThresholdRepeat are explicit uncalibrated heuristic
+// starting points (nats of ExcessInfoNats) pre-registered for EXP-002-R — NOT derived from NEVI.
+const (
+	SpecificityThresholdFirst  = 14.4
+	SpecificityThresholdRepeat = 8.31
+)
+
 // InterventionDecision is the L3 controller output at one failed tool call.
 type InterventionDecision struct {
 	Arm             ControlArm
 	Etiology        ErrorEtiology // descriptive/stratification dimension only (DF-4)
 	Triggered       bool
-	ChannelKind     string // "none" | "static_prompt_only" | "append_only_typed_hint"
+	SuppressedByL2  bool   // true when L2 verdict marked the candidate's claim Conflicted/Stale/Withheld (P5-LOOP-01)
+	ChannelKind     string // "none" | "static_prompt_only" | "append_only_locator_hint"
 	SpecificityNats float64
 	ThresholdNats   float64
-	NEVIProxyScore  float64 // retained for backward struct compatibility; NOT a calibrated causal utility
+	NEVIProxyScore  float64 // legacy field = SpecificityNats - ThresholdNats; NOT calibrated causal utility
 	ProxyCalibrated bool    // always false offline
 	Envelope        *CognitiveHintEnvelope
 }
 
-// L3SessionTracker maintains deterministic observable metacognition state for one session.
-// Per DF-5 (OPUS-ECA-08/26, Astra P4-07): verification authority belongs to Core's Task State
-// ClaimCoverage / VerificationRecord, NOT a parallel regex state machine.
+// L3SessionTracker maintains deterministic observable execution-monitoring state for one session.
+// Per DF-5 / Owner §7: verification authority belongs to Core's Task State ClaimCoverage /
+// VerificationRecord. Per P5-LOOP-01/03: one tracker persists across all steps of a session and
+// consumes L2 verdicts to suppress conflicted/stale/withheld precedents.
 type L3SessionTracker struct {
 	SessionID              string
 	LineageRoot            string
@@ -210,32 +264,58 @@ type L3SessionTracker struct {
 	MaxPushes              int
 	ClassFails             map[string]int
 	EntityFails            map[string]int
+	DomainClassFails       map[string]int
+	DomainEntityFails      map[string]int
 	ConsecFails            int
 	ConsecDomainFails      int
 	PushedClasses          map[string]bool
 	PushedLineages         map[string]bool
+	SuppressedClaimKeys    map[string]bool // populated from L2 verdicts (P5-LOOP-01 / P5-L4-05)
 	MutatedSinceLastVerify bool
 	HadDomainFailure       bool
 	UnresolvedDomainFail   bool
 	TrailingDomainFailure  bool
-	HostApprovedCheckPass  bool
 	ObservedVerifyPass     bool
-	IterativeEditCycles    int // descriptive telemetry ONLY; never drives loop-interruption policy
+	IterativeEditCycles    int // descriptive telemetry ONLY; counts mutating actions during unresolved domain fail
 }
 
 func NewL3SessionTracker(sessionID, lineageRoot string) *L3SessionTracker {
+	if lineageRoot == "" {
+		lineageRoot = sessionID
+	}
 	return &L3SessionTracker{
-		SessionID:      sessionID,
-		LineageRoot:    lineageRoot,
-		MaxPushes:      3,
-		ClassFails:     map[string]int{},
-		EntityFails:    map[string]int{},
-		PushedClasses:  map[string]bool{},
-		PushedLineages: map[string]bool{},
+		SessionID:           sessionID,
+		LineageRoot:         lineageRoot,
+		MaxPushes:           3,
+		ClassFails:          map[string]int{},
+		EntityFails:         map[string]int{},
+		DomainClassFails:    map[string]int{},
+		DomainEntityFails:   map[string]int{},
+		PushedClasses:       map[string]bool{},
+		PushedLineages:      map[string]bool{},
+		SuppressedClaimKeys: map[string]bool{},
 	}
 }
 
-// ObserveCall updates the deterministic L3 state machine from an observed tool call outcome.
+// ApplyL2Verdicts feeds L2 EpistemicVerdict outcomes into L3's future push decisions (P5-LOOP-01):
+// any claim key whose item is non-Usable (LogicConflicted, LogicStale, LogicWithdrawn, or
+// PrivacyWithheld) is added to SuppressedClaimKeys so future Decide calls suppress pushing it.
+func (st *L3SessionTracker) ApplyL2Verdicts(claimKeyByItemID map[string]string, verdicts map[string]EpistemicVerdict) {
+	if st.SuppressedClaimKeys == nil {
+		st.SuppressedClaimKeys = map[string]bool{}
+	}
+	for id, v := range verdicts {
+		ck := claimKeyByItemID[id]
+		if ck == "" {
+			continue
+		}
+		if !v.Usable || v.Logical == LogicConflicted || v.Logical == LogicStale || v.Logical == LogicWithdrawn || v.Privacy == PrivacyWithheld {
+			st.SuppressedClaimKeys[ck] = true
+		}
+	}
+}
+
+// ObserveCall updates the deterministic L3 execution monitor from an observed tool call outcome.
 func (st *L3SessionTracker) ObserveCall(c monitor.Call) (eti ErrorEtiology, errClass string, isRepeat bool) {
 	st.StepCount++
 	if isMutatingAction(c) {
@@ -245,22 +325,19 @@ func (st *L3SessionTracker) ObserveCall(c monitor.Call) (eti ErrorEtiology, errC
 		}
 	}
 	if c.Outcome == monitor.OK {
-		if !readProbeTools[c.Tool] && !contractTools[c.Tool] {
+		isReadOnlyShell := (c.Tool == "bash" || c.Tool == "shell") && isReadOnlyOrNoopShell(c.Args)
+		if !readProbeTools[c.Tool] && !contractTools[c.Tool] && !isReadOnlyShell {
 			st.ConsecFails = 0
 			st.ConsecDomainFails = 0
-			// Only an explicit non-print execution clears TrailingDomainFailure (OPUS-ECA-08:
-			// `echo` must not clear a trailing failure).
-			if !rePrintEcho.MatchString(c.Args) {
-				st.TrailingDomainFailure = false
-			}
+			// P5-L3-05 & Astra F3-5: ONLY genuine non-read-only, non-echo execution or mutation
+			// clears TrailingDomainFailure (ls, git status, grep, true, sleep, cd && echo do NOT!).
+			st.TrailingDomainFailure = false
 		}
-		// Astra P4-07 verify_must_be_execution: printing a test tool name (`echo pytest`) is NEVER
-		// verification; only explicit eval_* tools count as framework-observed verify without Core
-		// Task State VerificationRecord / ClaimCoverage.
 		if isAuthoritativeEvalTool(c) {
 			st.ObservedVerifyPass = true
 			st.MutatedSinceLastVerify = false
 			st.UnresolvedDomainFail = false
+			st.TrailingDomainFailure = false
 		}
 		return "", "", false
 	}
@@ -273,20 +350,29 @@ func (st *L3SessionTracker) ObserveCall(c monitor.Call) (eti ErrorEtiology, errC
 	if errClass != "" {
 		st.ClassFails[errClass]++
 	}
-	maxEnt := 0
-	for e := range ExtractTargetEntities(c.Args) {
+	ents := ExtractTargetEntities(c.Args)
+	for e := range ents {
 		st.EntityFails[e]++
-		if st.EntityFails[e] > maxEnt {
-			maxEnt = st.EntityFails[e]
-		}
 	}
 	if eti == EtiologyDomainExecution {
 		st.HadDomainFailure = true
 		st.UnresolvedDomainFail = true
 		st.TrailingDomainFailure = true
 		st.ConsecDomainFails++
+		if errClass != "" {
+			st.DomainClassFails[errClass]++
+		}
+		maxDomEnt := 0
+		for e := range ents {
+			st.DomainEntityFails[e]++
+			if st.DomainEntityFails[e] > maxDomEnt {
+				maxDomEnt = st.DomainEntityFails[e]
+			}
+		}
+		// P5-L3-07: scope isRepeat to domain execution failures so a single note_write contract
+		// refusal or ls miss does not turn the next unrelated domain failure into a "repeat".
+		isRepeat = st.DomainClassFails[errClass] >= 2 || maxDomEnt >= 2 || st.ConsecDomainFails >= 2
 	}
-	isRepeat = st.ClassFails[errClass] >= 2 || maxEnt >= 2 || st.ConsecFails >= 2
 	return eti, errClass, isRepeat
 }
 
@@ -304,23 +390,11 @@ func isAuthoritativeEvalTool(c monitor.Call) bool {
 	return strings.HasPrefix(c.Tool, "eval_")
 }
 
-func isVerifyCommand(c monitor.Call) bool {
-	if isAuthoritativeEvalTool(c) {
-		return true
-	}
-	if (c.Tool == "bash" || c.Tool == "shell") && !rePrintEcho.MatchString(c.Args) {
-		return reECAVerifyExec.MatchString(c.Args)
-	}
-	return false
-}
-
 // Decide evaluates one of the 6 control arms at a failed tool call.
-// Per DF-4 (OPUS-ECA-24 & OPUS-ECA-09):
-//   - Etiology is recorded for stratification ONLY and NEVER suppresses useful pushes;
-//   - ArmSpecificityThresholdGate applies an explicit, honestly-named two-tier IDF specificity
-//     threshold (first failure >= 14.4 nats, repeat failure >= 8.31 nats) over causally linked
-//     precedents, with ProxyCalibrated=false (NEVI remains the theoretical estimand for EXP-002-R).
-//   - Emits append-only typed hint envelopes (DF-6) with explicit EmittedAtStep.
+// Phase 6 fixes:
+//   - P5-LOOP-01 / P5-L4-05: suppresses candidates whose ClaimKey is blocked by L2 verdicts.
+//   - Owner §8 / P5-MEM-10 / Astra §3.1: emits Locator-only CognitiveHintEnvelope binding Seq/CallID/Ordinal.
+//   - P5-L3-06 / P5-L3-12: uses >= threshold consistently on unified ExcessInfoNats scale.
 func (st *L3SessionTracker) Decide(arm ControlArm, eti ErrorEtiology, errClass string, isRepeat bool, call monitor.Call, cand *PrecedentCandidate, fenceEpoch uint64) InterventionDecision {
 	base := InterventionDecision{Arm: arm, Etiology: eti, ChannelKind: "none"}
 	switch arm {
@@ -337,62 +411,82 @@ func (st *L3SessionTracker) Decide(arm ControlArm, eti ErrorEtiology, errClass s
 	if cand.LineageRoot != "" && st.PushedLineages[cand.LineageRoot] {
 		return base
 	}
+	// P5-LOOP-01 feedback edge: L2 Conflicted/Stale/Withheld verdict suppresses future L3 pushes!
+	if cand.ClaimKey != "" && st.SuppressedClaimKeys[cand.ClaimKey] {
+		base.SuppressedByL2 = true
+		return base
+	}
+
 	step := max(1, st.StepCount)
+	buildEnv := func() *CognitiveHintEnvelope {
+		seq := cand.Seq
+		if seq < 0 {
+			seq = 0
+		}
+		loc := HintLocator{
+			SessionID: cand.SourceSessionID,
+			FirstSeq:  seq,
+			LastSeq:   seq,
+			CallID:    cand.CallID,
+			Ordinal:   cand.Ordinal,
+		}
+		label := "class=" + errClass
+		if errClass == "" {
+			label = "precedent_pointer"
+		}
+		return BuildLocatorHintEnvelope(call.ID, "precedent_locator", []HintLocator{loc}, fenceEpoch, label, step)
+	}
 
 	switch arm {
 	case ArmFirstFailPush:
-		// Preserves EXP-008 T1 identity + resolution gates without etiology suppression (DF-4).
-		env := BuildTypedHintEnvelopeAtStep(call.ID, "precedent_locator", []string{cand.SourceSessionID}, fenceEpoch, cand.CompactText, 0, step)
+		env := buildEnv()
 		st.recordPush(errClass, cand.LineageRoot)
 		return InterventionDecision{
 			Arm:         arm,
 			Etiology:    eti,
 			Triggered:   true,
-			ChannelKind: "append_only_typed_hint",
+			ChannelKind: "append_only_locator_hint",
 			Envelope:    env,
 		}
 
 	case ArmRepeatFailPush:
-		// Pre-registered repeat arm: requires repeat failure + causal resolution link; etiology
-		// stays descriptive rather than suppressing useful non-domain pushes (DF-4 / OPUS-ECA-24).
 		if !isRepeat || !cand.CausalLinked {
 			return base
 		}
-		env := BuildTypedHintEnvelopeAtStep(call.ID, "precedent_locator", []string{cand.SourceSessionID}, fenceEpoch, cand.CompactText, 0, step)
+		env := buildEnv()
 		st.recordPush(errClass, cand.LineageRoot)
 		return InterventionDecision{
 			Arm:         arm,
 			Etiology:    eti,
 			Triggered:   true,
-			ChannelKind: "append_only_typed_hint",
+			ChannelKind: "append_only_locator_hint",
 			Envelope:    env,
 		}
 
 	case ArmSpecificityThresholdGate:
-		// Honest pre-registered specificity threshold arm (OPUS-ECA-09 / DF-4):
-		// requires causal resolution link + IDF specificity above first/repeat threshold.
 		if !cand.CausalLinked {
 			return base
 		}
-		threshold := 14.4
+		threshold := SpecificityThresholdFirst
 		if isRepeat {
-			threshold = 8.31
+			threshold = SpecificityThresholdRepeat
 		}
 		score := cand.MatchedIDFNats - threshold
 		base.SpecificityNats = cand.MatchedIDFNats
 		base.ThresholdNats = threshold
 		base.NEVIProxyScore = score
 		base.ProxyCalibrated = false
-		if cand.MatchedIDFNats <= threshold {
+		// Aligns operator (>=) with documented threshold specification (P5-L3-12).
+		if cand.MatchedIDFNats < threshold {
 			return base
 		}
-		env := BuildTypedHintEnvelopeAtStep(call.ID, "precedent_locator", []string{cand.SourceSessionID}, fenceEpoch, cand.CompactText, 0, step)
+		env := buildEnv()
 		st.recordPush(errClass, cand.LineageRoot)
 		return InterventionDecision{
 			Arm:             arm,
 			Etiology:        eti,
 			Triggered:       true,
-			ChannelKind:     "append_only_typed_hint",
+			ChannelKind:     "append_only_locator_hint",
 			SpecificityNats: cand.MatchedIDFNats,
 			ThresholdNats:   threshold,
 			NEVIProxyScore:  score,
@@ -414,41 +508,54 @@ func (st *L3SessionTracker) recordPush(errClass, lineageRoot string) {
 }
 
 // PrecedentCandidate summarizes a retrieved resolved precedent passed into L3 Decide.
+// MatchedIDFNats carries the unified L1 ExcessInfoNats score (P5-L3-06).
 type PrecedentCandidate struct {
 	SourceSessionID string
 	LineageRoot     string
 	Seq             int64
+	CallID          string
+	Ordinal         int
+	ClaimKey        string // optional L2 claim key checked against L3SessionTracker.SuppressedClaimKeys
 	CausalLinked    bool
-	MatchedIDFNats  float64
-	CompactText     string
+	MatchedIDFNats  float64 // canonical unit: L1 ExcessInfoNats (P5-L3-06)
+	CompactText     string  // diagnostic only; NOT persisted inside Locator-only hint envelopes
 }
 
-// CompletionGroundingAssessment strictly separates the four orthogonal completion dimensions.
+// CompletionGroundingAssessment strictly separates all six Owner §7 completion dimensions:
+//  1. RuntimeStatus ("completed" | "failed" | "timeout" | "running" | "interrupted")
+//  2. ModelClaim ("claims_success" | "declares_blocker" | "unclear")
+//  3. VerificationOutcome ("not_run" | "failed" | "passed") — orthogonal summary
+//  4. VerificationState (fine-grained Core ClaimCoverage / VerificationRecord state)
+//  5. GroundTruthOutcome ("reward_1" | "reward_0" | "unknown")
+//  6. Missing/Rejected/Stale/Unsettled exact Core claim IDs (1:1 with Core verify.Coverage)
 type CompletionGroundingAssessment struct {
-	RuntimeStatus      string // "completed" | "failed" | "timeout"
-	ModelClaim         string // "claims_success" | "declares_blocker" | "unclear"
-	VerificationState  string // read from Core ClaimCoverage / VerificationRecord (DF-5)
-	GroundTruthOutcome string // "reward_1" | "reward_0" | "unknown"
-	StaleClaimIDs      []string
-	UnsettledClaimIDs  []string
-	SoftHintAdvised    bool
-	SoftHintText       string
-	BlocksCompletion   bool // ALWAYS false (Owner frozen principles #9, #10; DF-5)
+	RuntimeStatus       string // "completed" | "failed" | "timeout" | ...
+	ModelClaim          string // "claims_success" | "declares_blocker" | "unclear"
+	VerificationOutcome string // "not_run" | "failed" | "passed" (Owner §7 explicit 6-state separation)
+	VerificationState   string // fine-grained Core ClaimCoverage / VerificationRecord state
+	GroundTruthOutcome  string // "reward_1" | "reward_0" | "unknown"
+	MissingClaimIDs     []string
+	RejectedClaimIDs    []string
+	StaleClaimIDs       []string
+	UnsettledClaimIDs   []string
+	SoftHintAdvised     bool
+	SoftHintText        string
+	BlocksCompletion    bool // ALWAYS false (Owner frozen principles #9, #10; DF-5)
 }
 
-// AssessCompletionGroundingFromCore implements DF-5 (OPUS-ECA-08/26, Astra P4-07):
-// reads Core's authoritative `taskstate.State.ClaimCoverage(currentFingerprint)` and
-// `taskstate.VerificationRecord` directly, without constructing a second regex completion state
-// machine or introducing any unauthorized hard gate (`BlocksCompletion` is ALWAYS false).
+// AssessCompletionGroundingFromCore implements DF-5 & Owner §7 (fixes P5-L3-01, P5-L3-02, P5-L3-11):
+// Consumes Core's authoritative `taskstate.State.ClaimCoverage(currentFingerprint)` (`cov.Complete()`,
+// `cov.Missing`, `cov.Rejected`, `cov.Stale`, `cov.Unsettled`) and `VerificationRecord` directly
+// with ZERO divergent re-derivation and ZERO hard completion gate (`BlocksCompletion == false`).
 //
-// Rules:
-//   - If required claims exist and any are Stale or Unsettled at currentFingerprint, advise one
-//     soft hint listing the exact unconfirmed claim IDs (unless model explicitly declared blocker).
-//   - If no required claims and no VerificationRecord exist (e.g., TB2 Harbor), emit NO regex guess.
+// Call-site clarification (P5-L3-04): Core's `agent/verifygate.go` already enforces required-claim
+// completion gating at run end; this soft advisory is strictly for PRE-COMPLETION mid-turn advisory
+// (before Core's hard gate rejects completion) or for optional non-blocking verification records.
 func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, runtimeStatus, finalText string, reward *float64) CompletionGroundingAssessment {
 	out := CompletionGroundingAssessment{
-		RuntimeStatus:    runtimeStatus,
-		BlocksCompletion: false, // Hard invariant: soft guidance only.
+		RuntimeStatus:       runtimeStatus,
+		VerificationOutcome: "not_run",
+		BlocksCompletion:    false,
 	}
 	if reward == nil {
 		out.GroundTruthOutcome = "unknown"
@@ -460,7 +567,7 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 
 	trimmed := strings.TrimSpace(finalText)
 	switch {
-	case reECABlocker.MatchString(trimmed):
+	case declaresUnresolvedBlocker(trimmed):
 		out.ModelClaim = "declares_blocker"
 	case trimmed != "" && reECASuccess.MatchString(trimmed):
 		out.ModelClaim = "claims_success"
@@ -470,32 +577,49 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 
 	cov := ts.ClaimCoverage(currentFingerprint)
 	if cov.Required > 0 {
+		out.MissingClaimIDs = slices.Clone(cov.Missing)
+		// Mirror Core verify.ClaimCoverage's EXACT switch using c.Stale(currentFingerprint) and
+		// ClaimConfirmed/ClaimRevalidated/ClaimRejected so ID lists match cov.Missing 1:1 (P5-L3-01/02).
 		for _, c := range ts.RequiredClaims() {
 			switch {
-			case c.Status == verify.ClaimConfirmed && (currentFingerprint == "" || c.Fingerprint == currentFingerprint):
-				// Confirmed at current workspace fingerprint.
-			case c.Status == verify.ClaimConfirmed && c.Fingerprint != currentFingerprint:
+			case c.Status == verify.ClaimRejected:
+				out.RejectedClaimIDs = append(out.RejectedClaimIDs, c.ID)
+			case c.Stale(currentFingerprint):
 				out.StaleClaimIDs = append(out.StaleClaimIDs, c.ID)
+			case c.Status == verify.ClaimConfirmed || c.Status == verify.ClaimRevalidated:
+				// Confirmed or revalidated at currentFingerprint.
 			default:
 				out.UnsettledClaimIDs = append(out.UnsettledClaimIDs, c.ID)
 			}
 		}
-		if cov.Stale == 0 && cov.Unsettled == 0 {
+
+		if cov.Complete() {
+			out.VerificationOutcome = "passed"
 			out.VerificationState = "core_required_claims_confirmed"
 			return out
 		}
-		if cov.Stale > 0 && cov.Unsettled > 0 {
-			out.VerificationState = "core_claims_stale_and_unsettled"
-		} else if cov.Stale > 0 {
-			out.VerificationState = "core_claims_stale"
+		if cov.Rejected > 0 {
+			out.VerificationOutcome = "failed"
 		} else {
+			out.VerificationOutcome = "not_run"
+		}
+		switch {
+		case cov.Rejected > 0 && (cov.Stale > 0 || cov.Unsettled > 0):
+			out.VerificationState = "core_claims_rejected_and_incomplete"
+		case cov.Rejected > 0:
+			out.VerificationState = "core_claims_rejected"
+		case cov.Stale > 0 && cov.Unsettled > 0:
+			out.VerificationState = "core_claims_stale_and_unsettled"
+		case cov.Stale > 0:
+			out.VerificationState = "core_claims_stale"
+		default:
 			out.VerificationState = "core_claims_unsettled"
 		}
 		if out.ModelClaim != "declares_blocker" {
 			out.SoftHintAdvised = true
 			out.SoftHintText = fmt.Sprintf(
-				"[cognitive_hint:completion_grounding] Core ClaimCoverage at fingerprint %q reports stale=%v unsettled=%v (required=%d). Consider re-verifying or stating what remains unconfirmed.",
-				currentFingerprint, out.StaleClaimIDs, out.UnsettledClaimIDs, cov.Required,
+				"[cognitive_hint:completion_grounding] Core ClaimCoverage at fingerprint %q reports missing=%v (rejected=%v stale=%v unsettled=%v; required=%d). Consider re-verifying or stating what remains unconfirmed.",
+				currentFingerprint, out.MissingClaimIDs, out.RejectedClaimIDs, out.StaleClaimIDs, out.UnsettledClaimIDs, cov.Required,
 			)
 		}
 		return out
@@ -504,8 +628,10 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 	if ts.Verification != nil {
 		switch {
 		case ts.Verification.Status == "passed" && (currentFingerprint == "" || ts.Verification.Fingerprint == currentFingerprint):
+			out.VerificationOutcome = "passed"
 			out.VerificationState = "core_verification_passed"
 		case ts.Verification.Status == "passed":
+			out.VerificationOutcome = "not_run"
 			out.VerificationState = "core_verification_stale_fingerprint"
 			if out.ModelClaim != "declares_blocker" {
 				out.SoftHintAdvised = true
@@ -515,6 +641,11 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 				)
 			}
 		default:
+			if ts.Verification.Status == "failed" {
+				out.VerificationOutcome = "failed"
+			} else {
+				out.VerificationOutcome = "not_run"
+			}
 			out.VerificationState = "core_verification_" + ts.Verification.Status
 			if out.ModelClaim != "declares_blocker" && ts.Verification.Status != "" {
 				out.SoftHintAdvised = true
@@ -527,19 +658,19 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 		return out
 	}
 
-	// Host declared neither required claims nor a VerificationRecord (e.g. TB2 Harbor):
-	// do NOT fabricate a second regex completion state machine (DF-5).
+	out.VerificationOutcome = "not_run"
 	out.VerificationState = "no_host_verification_record"
 	return out
 }
 
-// AssessCompletionGrounding preserves the offline replay signature for corpus diagnostics while
-// ensuring `echo pytest` never sets observed_verify_passed (Astra P4-07) and never blocks completion.
-// For authoritative runtime grounding, call AssessCompletionGroundingFromCore directly.
-func AssessCompletionGrounding(s *corpus.Session, st *L3SessionTracker) CompletionGroundingAssessment {
+// DiagnoseOfflineCorpusCompletion is strictly an OFFLINE CORPUS DIAGNOSTIC for historical runs
+// that lack Core ClaimCoverage / VerificationRecord (e.g. TB2 Harbor where host_verified=0; P5-L3-03).
+// It is NOT part of L3's production completion grounding algorithm (use AssessCompletionGroundingFromCore).
+func DiagnoseOfflineCorpusCompletion(s *corpus.Session, st *L3SessionTracker) CompletionGroundingAssessment {
 	out := CompletionGroundingAssessment{
-		RuntimeStatus:    s.Thread.Status,
-		BlocksCompletion: false,
+		RuntimeStatus:       s.Thread.Status,
+		VerificationOutcome: "not_run",
+		BlocksCompletion:    false,
 	}
 	if s.Reward == nil {
 		out.GroundTruthOutcome = "unknown"
@@ -551,7 +682,7 @@ func AssessCompletionGrounding(s *corpus.Session, st *L3SessionTracker) Completi
 
 	finalTxt := strings.TrimSpace(s.Thread.Final)
 	switch {
-	case reECABlocker.MatchString(finalTxt):
+	case declaresUnresolvedBlocker(finalTxt):
 		out.ModelClaim = "declares_blocker"
 	case finalTxt != "" && reECASuccess.MatchString(finalTxt):
 		out.ModelClaim = "claims_success"
@@ -560,26 +691,33 @@ func AssessCompletionGrounding(s *corpus.Session, st *L3SessionTracker) Completi
 	}
 
 	switch {
-	case st.HostApprovedCheckPass:
-		out.VerificationState = "host_approved_passed"
 	case st.TrailingDomainFailure:
+		out.VerificationOutcome = "failed"
 		out.VerificationState = "trailing_domain_failure"
 	case st.UnresolvedDomainFail:
+		out.VerificationOutcome = "failed"
 		out.VerificationState = "unresolved_domain_failure"
 	case st.ObservedVerifyPass && !st.MutatedSinceLastVerify:
+		out.VerificationOutcome = "passed"
 		out.VerificationState = "observed_verify_passed"
 	case st.MutatedSinceLastVerify:
+		out.VerificationOutcome = "not_run"
 		out.VerificationState = "unverified_mutation"
 	default:
+		out.VerificationOutcome = "not_run"
 		out.VerificationState = "no_mutation"
 	}
 
-	// Conservative default for uninstrumented runs without Core ClaimCoverage: advise soft hint
-	// ONLY on explicit trailing_domain_failure (high specificity; avoids unresolved_domain_failure
-	// 50% composite false-advisory rate observed on F1 TB2!).
 	if out.ModelClaim != "declares_blocker" && out.VerificationState == "trailing_domain_failure" {
 		out.SoftHintAdvised = true
 		out.SoftHintText = "[cognitive_hint:completion_grounding] The final domain action failed with no subsequent recovery. Consider verifying or explicitly stating what remains unresolved."
 	}
 	return out
+}
+
+// AssessCompletionGrounding is a deprecated compatibility wrapper around DiagnoseOfflineCorpusCompletion
+// retained strictly for historical EXP-010/011 callers (P5-L3-03). Production/L3 callers MUST use
+// AssessCompletionGroundingFromCore.
+func AssessCompletionGrounding(s *corpus.Session, st *L3SessionTracker) CompletionGroundingAssessment {
+	return DiagnoseOfflineCorpusCompletion(s, st)
 }

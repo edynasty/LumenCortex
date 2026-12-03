@@ -391,12 +391,14 @@ func TestPhase5DF3MinimalClosedLoopAndDF7TwoTaskPromotion(t *testing.T) {
 	}
 	nav := NewNavIndex(NavConfig{CenteredWindow: true, TopK: 5}, []*corpus.Session{priorSession}, nil, nil, 3)
 
-	// Active session encounters matching failure, resolves it, and also observes a counterexample on an older claim.
+	// Active session encounters matching failure, resolves it, and observes a genuine FAILED verification
+	// counterexample (seq 16, Outcome: monitor.Failed) on an older claim (fixing P5-LOOP-02).
 	activeSession := &corpus.Session{ID: "active_sess_2", Task: "task_beta"}
 	activeCalls := []monitor.Call{
 		{ID: "a1", Seq: 10, Batch: 1, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "ModuleNotFoundError: No module named 'scipy_custom_solver_v9'", Outcome: monitor.Failed},
 		{ID: "a2", Seq: 12, Batch: 2, Tool: "edit_file", Args: "path: pyproject.toml", Result: "ok", Outcome: monitor.OK, Mutating: true},
 		{ID: "a3", Seq: 14, Batch: 3, Tool: "bash", Args: "pytest tests/test_solver.py", Result: "4 passed", Outcome: monitor.OK},
+		{ID: "a4", Seq: 16, Batch: 4, Tool: "bash", Args: "pytest tests/test_wheel_airgap.py", Result: "FAILED: wheel offline mirror missing", Outcome: monitor.Failed},
 	}
 	priorClaim := EpistemicItem{
 		ID:                 "claim_wheel_always_works",
@@ -418,7 +420,7 @@ func TestPhase5DF3MinimalClosedLoopAndDF7TwoTaskPromotion(t *testing.T) {
 		0,
 		func(string) bool { return true },
 		priorClaim,
-		14,
+		16,
 	)
 	if err != nil {
 		t.Fatalf("RunMinimalClosedLoopStep failed: %v", err)
