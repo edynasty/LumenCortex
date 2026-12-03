@@ -85,7 +85,8 @@ type worktreeInspectionRecord struct {
 	inspection lcx.WorktreeInspection
 	// issued is the inspection sequence the token was issued at. reread reports that a Core
 	// inspection started after issued observed the same target; a read that observed a different
-	// target removes the record instead (bindWorktreeInspection, OPUS-R5-D01).
+	// target removes the record instead (bindWorktreeInspection, OPUS-R5-D01). A Delete that accepts
+	// the confirmation clears reread, so every Delete needs a read of its own (consumeRereadConfirmation).
 	issued uint64
 	reread bool
 }
@@ -744,7 +745,7 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 		}
 		// Looked up again after the Host read, so a re-read that observed a change in the meantime
 		// is honored.
-		if err := rereadConfirmation(r.lookupWorktreeInspection(cleanup.InspectionToken)); err != nil {
+		if err := r.consumeRereadConfirmation(cleanup.InspectionToken); err != nil {
 			refusal, _ := staleTargetRefusal(err)
 			return DeleteSessionOutcome{Refusal: refusal}, nil
 		}
@@ -776,15 +777,22 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 	}}, nil
 }
 
-// rereadConfirmation accepts a Delete confirmation only while its record still exists and a Core
-// inspection started after it was issued observed the same target (OPUS-R5-D01).
-func rereadConfirmation(rec worktreeInspectionRecord, ok bool) error {
+// consumeRereadConfirmation accepts a Delete confirmation only while its record still exists and a
+// Core inspection started after it was issued observed the same target (OPUS-R5-D01). Accepting it
+// uses that read up: another Delete with the same confirmation, after a Host refusal for example,
+// needs a read of its own. The read is not a lock; a change after it is judged by Core (DT04-CR-19).
+func (r *Runtime) consumeRereadConfirmation(token string) error {
+	r.inspectionMu.Lock()
+	defer r.inspectionMu.Unlock()
+	rec, ok := r.worktreeInspections[token]
 	switch {
 	case !ok:
 		return fmt.Errorf("%w: the target changed after the confirmed inspection, or the confirmation was invalidated", ErrDeleteTargetStale)
 	case !rec.reread:
 		return fmt.Errorf("%w: the confirmed inspection was not read again before the delete", ErrDeleteTargetStale)
 	}
+	rec.reread = false
+	r.worktreeInspections[token] = rec
 	return nil
 }
 

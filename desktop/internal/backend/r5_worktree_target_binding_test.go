@@ -300,6 +300,8 @@ func TestR5RefusesOperationMismatchBeforeDispatch(t *testing.T) {
 	if err != nil || insp.Role != lcx.WorktreeOwner {
 		t.Fatalf("inspection = %+v, %v", insp, err)
 	}
+	// Even a confirmation verified by the dialog's re-read names one operation (OPUS-R5-D01).
+	rereadForDelete(t, r, session.ID)
 	dispatched := newDispatchCounter(r)
 
 	{

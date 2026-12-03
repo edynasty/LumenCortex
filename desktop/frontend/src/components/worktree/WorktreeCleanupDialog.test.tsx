@@ -140,4 +140,34 @@ describe("WorktreeCleanupDialog", () => {
     expect(reread).toBeLessThan(mocks.deleteSession.mock.invocationCallOrder[0]);
     expect(mocks.inspectSessionWorktree).toHaveBeenLastCalledWith("s1");
   });
+
+  // OPUS-R5-D01: the re-read saw an ignored .env the user was never shown, so the backend refused the
+  // KeepBranch confirmation as stale. The dialog shows Core's current state and waits for a new
+  // choice: nothing is sent again by itself, and the next Delete carries the newly shown state.
+  it("after a stale refusal of a delete, shows the newly read files and requires a new confirmation", async () => {
+    const user = userEvent.setup();
+    const clean: WorktreeInspection = { ...dirty, dirtyFiles: [], unappliedCommits: ["c0ffee0000aa"], inspectionToken: "tok-1" };
+    const withEnv: WorktreeInspection = { ...clean, statusDigest: "digest-2", ignoredFiles: [".env"], inspectionToken: "tok-3" };
+    // Opening, the re-read before the delete, the read after the stale refusal, the next re-read.
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(clean).mockResolvedValueOnce(withEnv).mockResolvedValue(withEnv);
+    mocks.deleteSession
+      .mockResolvedValueOnce({ refusal: { code: "stale", message: "delete/remove target no longer matches" } })
+      .mockResolvedValueOnce({ result: { sessionId: "s1", worktree: { action: "removed", branchKept: true }, deletedChildren: [] } });
+    const onCompleted = vi.fn();
+    render(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
+
+    expect(await screen.findByText("c0ffee0000")).toBeInTheDocument();
+    expect(screen.queryByText(".env")).toBeNull();
+    await user.click(screen.getByRole("button", { name: labels.deleteSessionKeepBranch }));
+    expect(mocks.deleteSession).toHaveBeenLastCalledWith("s1", expect.objectContaining({ keepBranch: true, inspectionToken: "tok-1", expectedStatusDigest: "digest-1" }));
+    expect(await screen.findByText(labels.worktreeRefusalChanged)).toBeInTheDocument();
+    expect(await screen.findByText(".env")).toBeInTheDocument();
+    expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
+    expect(onCompleted).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: labels.deleteSessionKeepBranch }));
+    expect(mocks.deleteSession).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteSession).toHaveBeenLastCalledWith("s1", expect.objectContaining({ keepBranch: true, inspectionToken: "tok-3", expectedStatusDigest: "digest-2" }));
+    expect(onCompleted).toHaveBeenCalledWith(["s1"]);
+  });
 });

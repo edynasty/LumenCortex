@@ -120,6 +120,9 @@ func TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID(t *testing.T) {
 	if err != nil || gotB.Goal != "workspace-B-precious" {
 		t.Fatalf("workspace B does not hold sharedID=%s: got=%+v err=%v", sharedID, gotB, err)
 	}
+	// The dialog's re-read now runs in B: a read under another owner neither validates nor revives A's
+	// confirmation (OPUS-R5-D01).
+	rereadForDelete(t, r, sharedID)
 
 	// Instrument dispatch hook to prove ZERO mutating calls ever reach B's Host or Engine.
 	var dispatched atomic.Int32
@@ -185,6 +188,8 @@ func TestR4DeleteRemoveRejectsABAGenerationMismatch(t *testing.T) {
 	if state3.Workspace != state1.Workspace || state3.WorkspaceGeneration <= state1.WorkspaceGeneration {
 		t.Fatalf("expected same workspace with newer generation: gen1=%+v gen3=%+v", state1, state3)
 	}
+	// A read under the gen-3 owner does not validate the gen-1 confirmation (OPUS-R5-D01).
+	rereadForDelete(t, r, sess.ID)
 
 	var dispatched atomic.Int32
 	r.deleteDispatchHook = func(string, string, uint64, string) { dispatched.Add(1) }
