@@ -124,6 +124,9 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 		ExpectedOperation:           "delete",
 		InspectionToken:             inspB.InspectionToken,
 	}
+	if _, err := app.InspectSessionWorktree(sessA.ID); err != nil { // the dialog's re-read (OPUS-R5-D01)
+		t.Fatal(err)
+	}
 	out, err := app.DeleteSession(sessA.ID, validDelete)
 	if err != nil || out.Result == nil {
 		t.Fatalf("valid bound App.DeleteSession on B failed: outcome=%+v err=%v", out, err)

@@ -67,7 +67,8 @@ describe("WorktreeCleanupDialog", () => {
   it("after the Host's generic refusal of a deletion, reads Core's state again and binds the next choice to it", async () => {
     const user = userEvent.setup();
     const fresh: WorktreeInspection = { ...dirty, statusDigest: "digest-2", dirtyFiles: ["draft.txt", "newer.txt"] };
-    mocks.inspectSessionWorktree.mockResolvedValueOnce(dirty).mockResolvedValueOnce(fresh);
+    // Opening, the re-read before the delete (OPUS-R5-D01), the read after the refusal, the next re-read.
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(dirty).mockResolvedValueOnce(dirty).mockResolvedValue(fresh);
     mocks.deleteSession
       .mockResolvedValueOnce({ refusal: { code: "refused", message: "PRECONDITION_FAILED" } })
       .mockResolvedValueOnce({ result: { sessionId: "s1", worktree: { action: "removed", discarded: true }, deletedChildren: ["child-1"] } });
@@ -77,7 +78,7 @@ describe("WorktreeCleanupDialog", () => {
     await user.click(await screen.findByRole("button", { name: labels.deleteSessionDiscard }));
     expect(await screen.findByText(labels.worktreeRefusalRefused)).toBeInTheDocument();
     expect(await screen.findByText("newer.txt")).toBeInTheDocument();
-    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(3);
     expect(onCompleted).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: labels.deleteSessionDiscard }));
@@ -95,8 +96,10 @@ describe("WorktreeCleanupDialog", () => {
     const inspectB = Promise.withResolvers<WorktreeInspection>();
     mocks.inspectSessionWorktree
       .mockResolvedValueOnce(dirty)
+      .mockResolvedValueOnce(dirty)
       .mockReturnValueOnce(reinspectA.promise)
-      .mockReturnValueOnce(inspectB.promise);
+      .mockReturnValueOnce(inspectB.promise)
+      .mockResolvedValueOnce(b);
     mocks.deleteSession
       .mockResolvedValueOnce({ refusal: { code: "refused", message: "PRECONDITION_FAILED" } })
       .mockResolvedValueOnce({ result: { sessionId: "s2", worktree: { action: "removed", discarded: true }, deletedChildren: [] } });
@@ -104,7 +107,7 @@ describe("WorktreeCleanupDialog", () => {
     const view = render(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
     await user.click(await screen.findByRole("button", { name: labels.deleteSessionDiscard }));
     expect(await screen.findByText(labels.worktreeRefusalRefused)).toBeInTheDocument();
-    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(3);
 
     view.rerender(<WorktreeCleanupDialog target={null} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
     view.rerender(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s2" }} labels={labels} onClose={vi.fn()} onCompleted={onCompleted} />);
@@ -117,5 +120,24 @@ describe("WorktreeCleanupDialog", () => {
     await user.click(screen.getByRole("button", { name: labels.deleteSessionDiscard }));
     expect(mocks.deleteSession).toHaveBeenLastCalledWith("s2", { discard: { expectHead: "head-b", expectStatusDigest: "digest-b" } });
     expect(onCompleted).toHaveBeenCalledWith(["s2"]);
+  });
+
+  // OPUS-R5-D01: Core's inspection is read again immediately before every Delete; the backend accepts
+  // the confirmation only when that read found the confirmed target unchanged.
+  it("reads Core's inspection again before a delete, and deletes nothing when that read fails", async () => {
+    const user = userEvent.setup();
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(dirty).mockRejectedValueOnce(new Error("inspection failed"));
+    render(<WorktreeCleanupDialog target={{ mode: "delete", sessionId: "s1" }} labels={labels} onClose={vi.fn()} onCompleted={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+
+    mocks.inspectSessionWorktree.mockResolvedValueOnce(dirty);
+    mocks.deleteSession.mockResolvedValueOnce({ result: { sessionId: "s1", worktree: { action: "removed", discarded: true }, deletedChildren: [] } });
+    await user.click(screen.getByRole("button", { name: labels.deleteSessionDiscard }));
+    expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
+    const reread = mocks.inspectSessionWorktree.mock.invocationCallOrder[2];
+    expect(reread).toBeLessThan(mocks.deleteSession.mock.invocationCallOrder[0]);
+    expect(mocks.inspectSessionWorktree).toHaveBeenLastCalledWith("s1");
   });
 });

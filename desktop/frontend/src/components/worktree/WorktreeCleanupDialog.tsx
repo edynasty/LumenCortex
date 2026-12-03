@@ -203,6 +203,18 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     setRefusal(null);
     try {
       if (opMode === "delete") {
+        // OPUS-R5-D01: read Core's inspection again immediately before the delete. The backend
+        // compares this read with the inspection the user confirmed and accepts the confirmation only
+        // when the target is unchanged; a changed target comes back as a stale refusal, and the dialog
+        // shows Core's current state for a new choice. What is sent is always the user's confirmation,
+        // never this read. A failed read is an error, and nothing is deleted.
+        await bridge.inspectSessionWorktree(targetSessionId);
+        if (!current()) return;
+        if (activeGenRef.current !== opGeneration ||
+            (opWorkspace && activeWorkspaceRef.current && activeWorkspaceRef.current !== opWorkspace)) {
+          closeRef.current();
+          return;
+        }
         const outcome = await bridge.deleteSession(targetSessionId, boundCleanup);
         if (outcome.refusal) {
           if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);

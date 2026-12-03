@@ -83,22 +83,57 @@ type worktreeInspectionRecord struct {
 	// inspection is Core's answer at issue time, kept whole so a destructive dispatch can compare the
 	// target it was confirmed against with the target observed immediately before the mutation.
 	inspection lcx.WorktreeInspection
+	// issued is the inspection sequence the token was issued at. reread reports that a Core
+	// inspection started after issued observed the same target; a read that observed a different
+	// target removes the record instead (bindWorktreeInspection, OPUS-R5-D01).
+	issued uint64
+	reread bool
 }
 
 const maxWorktreeInspections = 256
 
-func (r *Runtime) bindWorktreeInspection(pin workspacePin, sessionID string, inspection lcx.WorktreeInspection) WorktreeInspection {
+// worktreeObservationMark returns the inspection sequence before a Core read of a worktree starts.
+// Every record issued at or before the mark existed when the read began, so the read saw the target no
+// earlier than that record's own inspection did.
+func (r *Runtime) worktreeObservationMark() uint64 {
+	r.inspectionMu.Lock()
+	defer r.inspectionMu.Unlock()
+	return r.inspectionSeq
+}
+
+// bindWorktreeInspection stamps Core's inspection with the owner and issues its delete and remove
+// tokens. observedAfter is the worktreeObservationMark taken before Core produced the inspection.
+//
+// The inspection is also compared with each earlier record of the same session and owner that was
+// issued before the read started (OPUS-R5-D01). A target that differs from the confirmed one removes
+// that record, so the confirmation can no longer reach a destructive call; an unchanged target marks
+// it reread. A record issued after the read started is left alone: the read may predate it. Records of
+// another owner keep the R3-SOL-07 rule: a different checkout path invalidates them.
+func (r *Runtime) bindWorktreeInspection(pin workspacePin, sessionID string, inspection lcx.WorktreeInspection, observedAfter uint64) WorktreeInspection {
 	r.inspectionMu.Lock()
 	defer r.inspectionMu.Unlock()
 	if r.worktreeInspections == nil {
 		r.worktreeInspections = make(map[string]worktreeInspectionRecord)
 	}
-	// Any earlier inspection token for the same session whose checkout path no longer matches the
-	// newly observed path is stale and invalidated immediately (R3-SOL-07).
 	for key, existing := range r.worktreeInspections {
-		if existing.sessionID == sessionID && existing.inspection.Path != inspection.Path {
-			delete(r.worktreeInspections, key)
+		if existing.sessionID != sessionID {
+			continue
 		}
+		if existing.workspace != pin.workspace || existing.generation != pin.generation || existing.host != pin.host || existing.engine != pin.engine {
+			if existing.inspection.Path != inspection.Path {
+				delete(r.worktreeInspections, key)
+			}
+			continue
+		}
+		if existing.issued > observedAfter {
+			continue
+		}
+		if worktreeIdentityDrift(existing.inspection, inspection) != nil {
+			delete(r.worktreeInspections, key)
+			continue
+		}
+		existing.reread = true
+		r.worktreeInspections[key] = existing
 	}
 	if len(r.worktreeInspections) > maxWorktreeInspections-2 {
 		clear(r.worktreeInspections)
@@ -108,7 +143,7 @@ func (r *Runtime) bindWorktreeInspection(pin workspacePin, sessionID string, ins
 		token := fmt.Sprintf("wtinsp-%d-%d", pin.generation, r.inspectionSeq)
 		r.worktreeInspections[token] = worktreeInspectionRecord{
 			workspace: pin.workspace, generation: pin.generation, host: pin.host, engine: pin.engine,
-			sessionID: sessionID, operation: operation, inspection: inspection,
+			sessionID: sessionID, operation: operation, inspection: inspection, issued: r.inspectionSeq,
 		}
 		return token
 	}
@@ -343,7 +378,8 @@ func staleTargetRefusal(outcomeErr error) (*WorktreeRefusal, bool) {
 // worktreeRefusal classifies err when it is a refusal the user can act on; other
 // errors stay errors. Any embedded Core fresh inspection is stamped with the active workspace
 // owner binding and a fresh inspection token so a subsequent retry remains bound (R3-SOL-07).
-func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error) *WorktreeRefusal {
+// observedAfter is the worktreeObservationMark taken before the Core call that produced err.
+func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error, observedAfter uint64) *WorktreeRefusal {
 	out := &WorktreeRefusal{Message: err.Error()}
 	var refusal *lcx.WorktreeRefusal
 	var dependents *lcx.DependentsError
@@ -352,7 +388,7 @@ func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error)
 		out.Code, out.Dependents = WorktreeRefusalDependents, dependents.Dependents
 		return out
 	case errors.As(err, &refusal):
-		wrapped := r.bindWorktreeInspection(pin, sessionID, refusal.Inspection)
+		wrapped := r.bindWorktreeInspection(pin, sessionID, refusal.Inspection, observedAfter)
 		out.Inspection = &wrapped
 	}
 	codes := []struct {
@@ -567,12 +603,16 @@ func (r *Runtime) deleteTargetRuntimeDrift(ctx context.Context, h *hostAdapter, 
 }
 
 // InspectSessionWorktree is Core's read of what a cleanup of the session's worktree
-// would affect; the UI shows it before offering KeepBranch or Discard.
+// would affect; the UI shows it before offering KeepBranch or Discard. Each read is also compared with
+// the confirmations issued before it started (bindWorktreeInspection): the cleanup dialog reads again
+// immediately before a Delete, and the Host-only Delete accepts only a confirmation such a read found
+// unchanged (OPUS-R5-D01).
 func (r *Runtime) InspectSessionWorktree(ctx context.Context, sessionID string) (WorktreeInspection, error) {
 	pin, err := r.pinWorkspace()
 	if err != nil {
 		return WorktreeInspection{}, err
 	}
+	observedAfter := r.worktreeObservationMark()
 	raw, err := pin.engine.InspectSessionWorktree(ctx, sessionID)
 	if err != nil {
 		return WorktreeInspection{}, err
@@ -582,7 +622,7 @@ func (r *Runtime) InspectSessionWorktree(ctx context.Context, sessionID string) 
 	if r.engine == nil || r.host == nil || r.generation != pin.generation || r.engine != pin.engine || r.host != pin.host {
 		return WorktreeInspection{}, ErrWorkspaceChanged
 	}
-	return r.bindWorktreeInspection(pin, sessionID, raw), nil
+	return r.bindWorktreeInspection(pin, sessionID, raw, observedAfter), nil
 }
 
 // RemoveSessionWorktree unbinds the session from its worktree under Core's cleanup
@@ -635,9 +675,10 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 	if r.deleteDispatchHook != nil {
 		r.deleteDispatchHook("remove", pin.workspace, pin.generation, sessionID)
 	}
+	observedAfter := r.worktreeObservationMark()
 	result, err := pin.engine.RemoveSessionWorktree(ctx, sessionID, cleanup.toCore())
 	if err != nil {
-		if refusal := r.worktreeRefusal(pin, sessionID, err); refusal != nil {
+		if refusal := r.worktreeRefusal(pin, sessionID, err, observedAfter); refusal != nil {
 			return WorktreeCleanupOutcome{Refusal: refusal}, nil
 		}
 		return WorktreeCleanupOutcome{}, err
@@ -655,9 +696,13 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 // present the session as deleted.
 //
 // When the call carries an inspection token, the session's runtime kind is re-read through the Host
-// row before dispatch. It is the one drift the Host-only binding can observe without an Engine call:
-// a local target that became a worktree (or the reverse). A target that is already known to differ is
-// refused with zero Host mutations; the delete itself never falls back to the Engine.
+// row before dispatch: a local target that became a worktree (or the reverse) is refused. The Host
+// row does not carry the checkout's HEAD or status digest, and this binding makes no Engine call, so
+// the delete also requires that Core's inspection was read again after the confirmed one was issued
+// and observed the same target (bindWorktreeInspection, OPUS-R5-D01). A read that observed a change
+// already removed the confirmation. Either way a target that is known to differ is refused with zero
+// Host mutations, and the delete itself never falls back to the Engine. These are Desktop's
+// non-atomic stops: a change after the last read is judged by Core alone (DT04-CR-19).
 func (r *Runtime) DeleteSession(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (DeleteSessionOutcome, error) {
 	return r.deleteSession(ctx, sessionID, cleanup, false)
 }
@@ -697,6 +742,12 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 			}
 			return DeleteSessionOutcome{}, err
 		}
+		// Looked up again after the Host read, so a re-read that observed a change in the meantime
+		// is honored.
+		if err := rereadConfirmation(r.lookupWorktreeInspection(cleanup.InspectionToken)); err != nil {
+			refusal, _ := staleTargetRefusal(err)
+			return DeleteSessionOutcome{Refusal: refusal}, nil
+		}
 	}
 	if r.deleteDispatchHook != nil {
 		r.deleteDispatchHook("delete", pin.workspace, pin.generation, sessionID)
@@ -723,6 +774,18 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 			BranchKept: result.BranchKept, BranchDeleted: result.BranchDeleted, Discarded: result.Discarded,
 		},
 	}}, nil
+}
+
+// rereadConfirmation accepts a Delete confirmation only while its record still exists and a Core
+// inspection started after it was issued observed the same target (OPUS-R5-D01).
+func rereadConfirmation(rec worktreeInspectionRecord, ok bool) error {
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: the target changed after the confirmed inspection, or the confirmation was invalidated", ErrDeleteTargetStale)
+	case !rec.reread:
+		return fmt.Errorf("%w: the confirmed inspection was not read again before the delete", ErrDeleteTargetStale)
+	}
+	return nil
 }
 
 // hostDeleteRefusal classifies the Host refusals the cleanup dialog can act on. Anything else

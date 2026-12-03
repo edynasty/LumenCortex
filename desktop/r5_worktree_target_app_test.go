@@ -87,6 +87,9 @@ func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
 	valid := base
 	valid.ExpectedHead = insp.Head
 	valid.ExpectedStatusDigest = insp.StatusDigest
+	if _, err := app.InspectSessionWorktree(session.ID); err != nil { // the dialog's re-read (OPUS-R5-D01)
+		t.Fatal(err)
+	}
 	out, err := app.DeleteSession(session.ID, valid)
 	if err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved {
 		t.Fatalf("valid bound delete = %+v, %v", out, err)

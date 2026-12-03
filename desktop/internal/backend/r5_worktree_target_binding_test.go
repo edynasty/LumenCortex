@@ -24,6 +24,15 @@ func newDispatchCounter(r *Runtime) *atomic.Int32 {
 	return &dispatched
 }
 
+// rereadForDelete is the inspection WorktreeCleanupDialog reads again immediately before a Delete
+// (OPUS-R5-D01); the Host-only Delete accepts a confirmation only after such a read.
+func rereadForDelete(t *testing.T, r *Runtime, sessionID string) {
+	t.Helper()
+	if _, err := r.InspectSessionWorktree(context.Background(), sessionID); err != nil {
+		t.Fatalf("re-read before delete: %v", err)
+	}
+}
+
 // A local session that becomes a worktree after the user inspected it must not be deleted through the
 // old confirmation. The saved Sol Round 4 probe (probes/delete-round4.review.go.txt) is this scenario.
 func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
@@ -67,6 +76,7 @@ func TestR5DeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
 	if err != nil || fresh.Path != identity.Path {
 		t.Fatalf("read after refusal: inspection=%+v err=%v", fresh, err)
 	}
+	rereadForDelete(t, r, session.ID)
 	before := dispatched.Load()
 	if out, err := r.DeleteSessionBound(ctx, session.ID, boundCleanupFromInspection(fresh, "delete")); hostCode(err) != hostapi.CodePermissionDenied || out.Result != nil || out.Refusal != nil || dispatched.Load() != before+1 {
 		t.Fatalf("current target reaches the granted boundary once: outcome=%+v err=%v dispatch=%d", out, err, dispatched.Load()-before)
@@ -178,6 +188,7 @@ func TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval(t *testing.T) {
 	valid := unboundIdentity
 	valid.ExpectedHead = insp.Head
 	valid.ExpectedStatusDigest = insp.StatusDigest
+	rereadForDelete(t, r, session.ID)
 	if out, err := r.DeleteSession(ctx, session.ID, valid); err != nil || out.Result == nil || !out.Result.Worktree.DirectoryRemoved {
 		t.Fatalf("valid bound Delete = %+v, %v", out, err)
 	}
@@ -393,7 +404,7 @@ func TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch(t *testing.
 		StatusDigest:     insp.StatusDigest,
 		UnappliedCommits: insp.UnappliedCommits,
 	}
-	token := r.bindWorktreeInspection(pin, session.ID, otherBranch).InspectionToken
+	token := r.bindWorktreeInspection(pin, session.ID, otherBranch, r.worktreeObservationMark()).InspectionToken
 	cleanup := boundCleanupFromInspection(insp, "delete")
 	cleanup.InspectionToken = token
 	dispatched := newDispatchCounter(r)

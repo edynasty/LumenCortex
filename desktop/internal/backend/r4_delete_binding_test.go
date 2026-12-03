@@ -209,6 +209,7 @@ func TestR4DeleteRemoveRejectsABAGenerationMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect gen3: %v", err)
 	}
+	rereadForDelete(t, r, sess.ID)
 	out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp3, "delete"))
 	if err != nil || out.Result == nil {
 		t.Fatalf("fresh gen3 DeleteSession failed: outcome=%+v err=%v", out, err)
@@ -281,6 +282,7 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 	if freshInsp.Path != "" || strings.EqualFold(freshInsp.InspectionToken, insp.InspectionToken) {
 		t.Fatalf("expected fresh empty-checkout inspection token, got %+v vs old %+v", freshInsp, insp)
 	}
+	rereadForDelete(t, r, sess.ID)
 	delOut, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(freshInsp, "delete"))
 	if err != nil || delOut.Result == nil {
 		t.Fatalf("fresh DeleteSession after re-inspection failed: outcome=%+v err=%v", delOut, err)

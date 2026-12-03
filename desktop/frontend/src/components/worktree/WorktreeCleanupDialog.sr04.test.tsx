@@ -153,7 +153,8 @@ describe("SR-04: WorktreeCleanupDialog operation identity and post-close committ
     });
 
     expect(onCompleted).not.toHaveBeenCalled();
-    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(1);
+    // Opening and the re-read before the delete (OPUS-R5-D01); nothing after the late refusal.
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
   });
 
   // SR-04 (d): switching workspace while deleteSession for workspace A is in flight must NOT fire
