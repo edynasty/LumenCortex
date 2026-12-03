@@ -99,5 +99,21 @@ Changes after seeing results are allowed only as labelled revisions (R1, R2, …
    - 在线因果评估采用同任务状态快照出发的**配对三分支分叉（`inject_hint` / `silent_control` / `placebo_hint`）**，消除任务异质性方差；
    - 符号检验功效表必须采用精确**双侧 $\alpha=0.05$**（修正 Opus 报告文字写双侧、脚本算单侧的隐蔽不一致）；
    - 预算配置强制由单一权威 `BudgetConfig.Validate()` 校验精确乘积 `MaxRequests == ForkCount * BranchesPerFork * MaxStepsPerBranch`（消除 `720 vs 1080` 冲突）。
-6. **独立验证与自验严格区分（Owner §4）**：Carbon 本轮实现的全部修复与自测仅可标注为 **`CANDIDATE_FIXED_PENDING_INDEPENDENT_REVERIFICATION`**，在 Opus 5.5 xhigh 与 Astra 6.1 独立复验前严禁标记为独立关闭。
+6. **独立验证与自验严格区分（Owner §4）**：本轮实现的全部修复与自测仅可标注为 **`CANDIDATE_FIXED_PENDING_INDEPENDENT_AUDIT`**，在双模型独立复验前严禁自闭。
+
+---
+
+## 10. Phase 6 实验有效性防线增补（响应 `P5-MEM-09`、`P5-L3-08/09`、`P5-L4-02`、`P5-LOOP-07/08/12`、`ADM-01..21`、`ORACLE-D`）
+
+1. **历史冻结工件只读保护（`LD-29` / `ADM-20`）**：`EXP-010/results/`、`EXP-011/results/` 与 Phase 5 `EXP-002-R/offline-dry-run.json` 永不覆盖；Phase 6 修订测量写入独立路径 [`EXP-012/results/exp012-results.json`](experiments/EXP-012/results/exp012-results.json) 与 [`EXP-002-R/offline-dry-run-phase6.json`](experiments/EXP-002-R/offline-dry-run-phase6.json)（支持 `-fixed-timestamp` 字节级可复现）。
+2. **禁止自证与空转验证（`ADM-15/16/17` / `P5-L4-02` / `F1-3`）**：
+   - V1 必须使用行为级外部 Verifier 且同时测试正确补丁、**带答案字面量的错误补丁**、过期补丁与盲改补丁；
+   - V2 必须构建真实前序会话并包含**未跟踪文件与 Git 历史双正对照**（检出 `DIRTY`）；
+   - 授权检查必须包含真实拒绝用例（`auth=false → 0` 泄漏）；
+   - L4 消歧评测严禁对单一模板循环复制，须使用异构多因套件并报告跨样例碰撞率；
+   - 禁止在报告结构体中硬编码安全布尔字面量（如 `sharedSub2ApiKeyTouched: false`），所有计数必须来自运行期探针。
+3. **无条件功效与对齐估计量（`P5-LOOP-08` / `P5-L3-08/09` / `ORACLE-D`）**：
+   - 配对分叉样本量必须按随机分歧对数 $D \sim \text{Binomial}(N, r_{\text{disc}})$ 报告**无条件双侧精确功效**（`N=20` 仅 `9.9%` 工程试点，`N=120` 主对比 `83.34% >= 80%`）；
+   - TB2 群体分析必须披露全部无奖会话（`72` 条）、动态测量 `host_verified`（`N/A`）并同时报告会话加权、任务均衡与任务内配对 `R0−R1` 差值；
+   - 随机图测试必须将图生成 RNG 与顺序置换洗牌 RNG 分离（`ORACLE-D`），仿真对照必须使用同序列配对 RNG 并报告多种子分位区间（`F4-4`）。
 

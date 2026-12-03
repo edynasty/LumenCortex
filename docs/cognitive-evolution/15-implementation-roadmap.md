@@ -72,9 +72,12 @@ Result in [EXP-008](experiments/EXP-008-error-triggered-push.md) §8.2 and [06](
 
 Documents 06–12 are written when their first experiment has a result, not before; this keeps them from being speculative designs.
 
-## 4. EXP-002 protocol
+## 4. EXP-002-R protocol (supersedes earlier EXP-002 drafts; fixes `P5-LOOP-09`)
 
-The protocol for Owner approval is [EXP-002](experiments/EXP-002-memory-in-the-loop.md). It replaces the draft that stood here, which had 18 pilot and 144 full trials and a single push arm. Pilot: 24 trials (A1, A2, A3l, A3t on 6 tasks), ≤ 720 requests, estimated ≤ $6.3 at the peak direct rate. Full run (180 trials) only after a pilot report and a separate go-ahead.
+> **Phase 6 Single Budget Authority Update (2026-12-03):** The legacy Phase 3/4 `EXP-002` draft (24 trials, `≤ 720` requests, `$6.3`) and Phase 5 branch-only numbers (`900` / `4,500`) are **SUPERSEDED**. The sole authoritative protocol and unified budget live in [`EXP-002-R-cognitive-control-and-learning.md`](experiments/EXP-002-R-cognitive-control-and-learning.md) and [`BudgetConfig.Validate()`](../../internal/cogevo/cmd/exp002r-runner/main.go):
+> - **Stage 1 Engineering Pilot (feasibility only, NOT powered for significance):** `20` forks + `5` forkless (`250` prefork) + `20×3×15` (`900` branch) + `5×2×15` (`150` bounded upstream recovery reserve) = **`1,300` MaxRequests** (`MaxConcurrency <= 2`, `TrialTimeoutSec = 900`, `AllowPaidNetwork = false`).
+> - **Stage 2 Powered Full Study (`N = 120` forks, `83.34%` unconditional two-sided $\alpha=0.05$ power):** `120` forks + `30` forkless (`1,500` prefork) + `120×3×15` (`5,400` branch) + `20×2×15` (`600` recovery reserve) = **`7,500` MaxRequests**.
+> - **Current Status:** Strictly **`NOT_READY`** (G1–G4 open; zero paid model calls authorized).
 
 ## 5. Milestones
 
@@ -116,7 +119,15 @@ The protocol for Owner approval is [EXP-002](experiments/EXP-002-memory-in-the-l
 | **M4-Freeze（本次交付）** | 冻结 `research/cognitive-eca` 候选分支与完整离线证据包，提交 **Opus 5.5 xhigh** 与 **Astra 6.1** 独立双审 | 全部设计文档 11 要素齐全、`go test -race ./internal/cogevo/...` 全绿、`EXP-010` 可复现、`merge-tree` 零冲突、零付费调用 | 不合并、不推送、不启用生产 |
 | **M5-PreFlight（双审通过后，离线）** | 按双审意见修订；实现 `EXP-002-R` 离线任务种子、脚本化 Dry-Run 与本地代理硬请求上限自测（证明第 721 次请求被拒且零 Key 修改）；预注册并运行 `EXP-009`（零付费完成接地校准） | 离线 V1–V3 全过、本地代理硬闸门回环测试通过、`EXP-009` 报告归档 | 零付费调用；`EXP-002-R` 仍处于 `NOT_READY` 直到预检全绿 |
 | **M5-Online（Owner 明确审批后）** | 依次执行 `EXP-002-R` M1（单会话六臂控制与缓存实测）→ 试点报告 → Owner 放行 M2（跨会话 L4 学习与反例对照） | 真实请求级计量账本、Sub2API 实际计费对账、因果任务胜率与缓存命中率报告 | **必须 Owner 逐阶段明确授权**；严禁触碰正式 TB2 |
-| **M6-Core2.0（仅对实证获胜机制）** | 仅将 `EXP-002-R` 证明正净收益的最小能力经 `ID-01/02/08/09/10/11/12/13/14` 分步合入 Core 2.0 | FROZEN 决策包 + Core 2.0 负责人联合评审 | 零 Host Contract v1 破坏、零未经批准的 Schema 迁移 |
+| **M6-Core2.0（仅对实证获胜机制）** | 仅将 `EXP-002-R` 证明正净收益的最小能力经 `ID-01..ID-15` 与 `IDEP-P5-1..6` 分步合入 Core 2.0 | FROZEN 决策包 + Core 2.0 负责人联合评审 | 零 Host Contract v1 破坏、零未经批准的 Schema 迁移 |
+
+---
+
+## 7. Phase 6 双审缺陷修复与收敛里程碑（2026-12-03，Neon 实施）
+
+- **统一台账**：[`21-phase6-unified-finding-register.md`](21-phase6-unified-finding-register.md)（全量接收 Opus 67 项 + Astra 95 项矩阵 + `ORACLE-A..D` / `F1/F3/F4` / `ADM-01..21`，按 10 根因簇分批红→绿修复，绝不自闭）。
+- **离线修订验证**：[`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md)（保留 `EXP-010/results/` 与 `EXP-011/results/` 不变）与 [`EXP-002-R/offline-dry-run-phase6.json`](experiments/EXP-002-R/offline-dry-run-phase6.json)（保留 Phase 5 `offline-dry-run.json` 不变）。
+- **下阶段唯一门禁**：交付冻结交接包 [`22-phase6-neon-freeze-handoff.md`](22-phase6-neon-freeze-handoff.md) 给 **Gemini Carbon** 与 **Astra 6.1** 并行独立审核；审核通过且 G1–G4 满足后，方由 Owner 决定是否批准 `EXP-002-R` Stage 1 试点（`1,300` 硬上限）。
 
 ---
 

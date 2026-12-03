@@ -80,7 +80,7 @@ Phase 4 全部新增代码与文档均严格限制在 `internal/cogevo/` 与 `do
 | ID | 拟议生产变更（当前未实施） | 触及的共享权威模块 | 准入前提（必须先满足） | 与 Core 2.0 的协调要点 |
 |---|---|---|---|---|
 | **ID-11** `ReceiptNotes` 防护与原始工具行只读性 | 禁止任何认知 Hook 修改 `ToolResult.Content`；保持 `internal/agent/receipt_notes.go` 严格 JSON 解码不受污染，同时修正 `note_write` 拒绝路径不会意外触发前缀缓存雪崩 | `internal/agent/loop.go`, `internal/agent/receipt_notes.go` | `EXP-010` Part 4 已离线证明 `legacy_hook_append` 破坏 `ReceiptNotes`（200 轮成本 +3,911×）；随 `ID-12` 落地前，继续禁止内容推送进入生产 | 与 `ID-09` 互补：`ID-09` 修复 Workflow 观察点，`ID-11/12` 从根源消除工具行文本拼接污染 |
-| **ID-12** 类型化无缓存尾部认知提示通道 | 引入 `OriginCognitiveHint` 投影通道（优先无缓存动态尾部槽，不支持尾槽的 Provider 自动降级为不可变独立 `OriginCognitiveHint` 侧栏消息），原生绑定 `ID-10` 原子 `derived_edges` 写入，并在 L1 检索与上下文压缩器中跳过该 `Origin` | `internal/agent/loop.go`, `internal/agent/provenance.go`, 请求窗口投影层（复用现有 `session_messages.origin` 列，**无需数据库迁移**） | 决策 `D-09` 获批 + `EXP-002-R` M1 证明推送臂显著优于 `error_pull_prompt` + 实测网关 `cached_tokens` 零前缀击穿 | 取代旧的 `ID-06` 模糊构想；严格兼容 ADR-0025 Recovery（按 `EmittedAtStep + TTLSteps` 确定性重建尾槽），不改 Host API v1 |
+| **ID-12** 类型化 Locator-only 认知提示通道（Phase 6 修订） | 引入 Append-only **Locator-only `OriginCognitiveHint`** 通道（`immutable_typed_side_notice`，零历史正文落盘；正文仅在运行期经 `Store → Fence → derived_origins` 读取；Phase 4 `uncached_tail_typed_hint` 已降级为非默认实验对照，修复 `P5-MEM-16`），并在 L1 检索与上下文压缩器中跳过该 `Origin` | `internal/agent/loop.go`, `internal/agent/provenance.go`, `internal/session/purge.go`（`copyFilter`）, 请求窗口投影层（复用现有 `session_messages.origin` 列，**无需数据库迁移**） | 决策 `D-P5-4` + `IDEP-P5-2`（`ID-10` 生产接线与 `copyFilter` 闭环）+ `EXP-002-R` 证明定位符推送优于 `silent_control` | 取代旧 `ID-06` 与 Phase 4 尾槽默认表述；严格兼容 ADR-0025 Recovery，不改 Host API v1 |
 | **ID-13** 读时有界 `RecheckDNF` 与正交隐私格求值 | 在读时依赖检查与记忆展示路径引入 `EvalBoundedDNFWithPrivacy`（$m\le 8, |C_k|\le 6$ + `ObsExists` 存在性校验 + 独立合取 `PrivacyWithheld` 传播）与 `ID-08(a)` 纯 Go Git Blob 哈希 | `internal/repository/blobs.go`, `internal/knowledge/`, 读时依赖求值路径（**无需迁移或写路径变更**） | 决策 `D-08` 获批 + `ID-08` 实施触发条件满足（`EXP-002-R` 验证带引注笔记确实改善任务表现） | 严格遵循 `G9`（隐私传播高于逻辑冗余）；读时计算，零持久化写入开销 |
 | **ID-14** `DiagnosticRepairSchema` 投影复用 `Experience` | 在现有 `knowledge.ExperienceProposal` 与 `Assertion` 管线上支持对比片段提炼、只读消歧探针编排及反例 `AvoidWhen` 修订（**不建第二张学习表**） | `runtime/experience_execution.go`, `internal/knowledge/experience.go`（放宽探索含失败对比片段的只读提炼路径；保留高危操作 `RequiresHostGate`） | 决策 `D-10` 获批 + **`EXP-002-R` M2 跨会话在线实验**证明 Schema 迁移带来正向净收益且反例不退化 | 100% 复用现有 Experience 存储与 `SafeExperienceText` 校验（`EXP-010` Part 5 契约兼容率 100%）；高危动作仍完全交由 Host Approval / Workflow 裁决 |
 
@@ -101,4 +101,24 @@ Phase 4 全部新增代码与文档均严格限制在 `internal/cogevo/` 与 `do
 | **`ID-13`（升级为 P0 MVCC 快照 + `DF-2` Well-Founded LFP）** | `CANDIDATE`（生产阻断） | 生产接入强制经 `SnapshotWorld.AcquireSnapshot`（SQLite WAL 只读事务读取 `source_fences` 与 `derived_origins`）+ 暴露前 `ValidateExposure` 复检，禁止裸 `EpistemicWorld` 直连生产；`GitBlobSHA1` 明确限定为 `--no-filters` SHA-1 离线回退，不替代 `internal/repository.FileBlobs`（`URC-21`）。 |
 | **`ID-15`（新增，对应 `DF-5`）** | `CANDIDATE`（生产阻断） | 软完成接地直接消费 Core 既有 `internal/taskstate.State.ClaimCoverage(currentFingerprint)` 与 `VerificationRecord`（`AssessCompletionGroundingFromCore`，`BlocksCompletion=false`），绝不在 Core 中引入第二套正则完成状态机。 |
 | **Core 既有缺陷独立移交（`COG-EXPERIENCE-STEP-DEADLOCK`）** | **已独立归档，不在本分支修改生产代码** | `MaxExperienceSteps=16` 与 `apply_experience <= 8` 及 `matchExperienceActions` 精确 `ArgsDigest` 冲突的完整生产调用链、修复选项 A1/A2 与红绿测试规范见 [`19-core-defect-cog-experience-step-deadlock.md`](19-core-defect-cog-experience-step-deadlock.md)。 |
+
+---
+
+## 9. Phase 6 收敛更新：集成依赖台账（`IDEP-P5-1..6`）与双 Core 2.0 分支兼容性核验（2026-12-03）
+
+- **生产集成总状态**：**`BLOCKED`（相对 `ae33f58` 零共享 Core 生产文件改动；全部生产依赖登记于下表，由 Core 2.0 主线统筹排期）**。
+- **双分支 `git merge-tree` 实测（2026-12-03，修复 Astra `CORE20_COMPATIBILITY.md` 单分支遗漏）**：
+  1. 对 **`feat/core-host-contract-v1`**（`9ccc2007`）：`git merge-tree --write-tree feat/core-host-contract-v1 HEAD` → **零冲突**（合成树 `fd6898101831829d2d9dae7ccad11ca2dac7064b`，最终冻结提交后再复验一次）；
+  2. 对 **`feat/core-2.0-final-completion`**（`7240e8ee`）：`git merge-tree --write-tree feat/core-2.0-final-completion HEAD` → 仅在 `ae33f58` 之前继承的 3 个 `ID-09` 历史文件存在冲突（`internal/agent/callback.go`、`internal/agent/loop.go`、`runtime/hook_feedback_probe_test.go`），`internal/cogevo/` 与 `docs/cognitive-evolution/` **零冲突**。**明确集成解决路径（`IDEP-P5-6`）**：合入 Core 2.0 时对该 3 个文件一律**取 `feat/core-2.0-final-completion` 侧版本**（Core 2.0 已自带完整 `ID-09` 演进），绝不覆盖 Core 2.0 的 `agent`/`runtime` 代码。
+
+### 9.1 Phase 6 Core 2.0 集成依赖总表（`IDEP-P5-1..6`）
+
+| 依赖 ID | 涉及能力 | 需协调的 Core 2.0 共享权威边界 | 对应文档/源码证据 | 当前状态 |
+|---|---|---|---|---|
+| **`IDEP-P5-1`** | L1 交付期权威读取 API | 暴露只读、按 `(sessionID, seq, callID, ordinal)` 的 `Session Store` 权威读接口，供 `NavIndex.SourceReader` 替代内存副本读（含伙伴调用头实时脱敏） | [`05-memory-architecture.md`](05-memory-architecture.md), `l1_navigator.go`, `l1_phase6_test.go` | `REGISTERED_FOR_CORE_2_0_COORDINATION` |
+| **`IDEP-P5-2`** | Hint `ID-10` 生产接线与 `copyFilter` | (1) `internal/agent/loop.go` & `provenance.go` 在投递/解析 `OriginCognitiveHint` 时原子写 `derived_origins` 与校验 `FenceEpoch`；(2) `internal/session/purge.go:502-510` `copyFilter` 增补 `cognitive_hint` 行清理与遗留旧行迁移策略；(3) 研究态显式隔离开关 | [`08-typed-cognitive-hint-channel.md`](08-typed-cognitive-hint-channel.md), `hint_resolver.go`, `hint_phase6_test.go` | **`PRODUCTION_BLOCKER_OPEN`**（原型 `EngineID10Wired=false`） |
+| **`IDEP-P5-3`** | L2 WAL 快照事务与 `AssessCognition` 桥接 | Core `Session Store` 暴露单一只读事务接口读取 `source_fences.epoch`、`source_fences`、`derived_origins` 与当前 `WorkspaceFingerprint`，并与 `internal/knowledge/semantics.go` `AssessCognition` 共享 `EvidenceLevel`/`ValueDigest` 契约 | [`09-belief-revision.md`](09-belief-revision.md), `l2_sqlite_snapshot.go`, `l2_core_bridge.go` | `REGISTERED_FOR_CORE_2_0_COORDINATION` |
+| **`IDEP-P5-4`** | 每会话 L3 状态与 `NavIndex` 生命周期归属 | `runtime.Engine` 按 workspace 持有可丢弃 `NavIndex`（受 HP-P3 内存上限与 `Revoke`/`Purge` 失效控制）；`L3SessionTracker` 归属单次 `RunOwner` 瞬态态（崩溃时由已持久化消息/提示行确定性重建）；DF-5 软提醒避开与 `verifygate` 重复触发 | [`04-target-architecture.md`](04-target-architecture.md) §5, `loop_min.go`, `l3_metacog.go` | `REGISTERED_FOR_CORE_2_0_COORDINATION` |
+| **`IDEP-P5-5`** | 独立 Core 缺陷 `COG-EXPERIENCE-STEP-DEADLOCK` | Core 主线独立修复分支在方案 A1（同步放宽 `toolset/cognitive.go:21 maxItems:8`、`runtime/experience_execution.go:167`、`session/cognitive_completion.go:47` 至 `knowledge.MaxExperienceSteps=16` 并拆分 `ChecksTruncated`）与方案 A2（提取可重放上限收紧至 8）中二选一 | [`19-core-defect-cog-experience-step-deadlock.md`](19-core-defect-cog-experience-step-deadlock.md), `experience_deadlock_spec_test.go` | `REGISTERED_FOR_CORE_2_0_COORDINATION` |
+| **`IDEP-P5-6`** | `feat/core-2.0-final-completion` 3 处 `ID-09` 历史冲突 | 集成至 Core 2.0 最终分支时，对 `internal/agent/callback.go`、`internal/agent/loop.go`、`runtime/hook_feedback_probe_test.go` 一律采用 Core 2.0 侧版本 | 本节 `merge-tree` 实测与 Astra `CORE20_COMPATIBILITY.md` | `REGISTERED_FOR_CORE_2_0_COORDINATION` |
 

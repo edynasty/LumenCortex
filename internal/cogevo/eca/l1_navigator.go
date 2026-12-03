@@ -298,6 +298,13 @@ const (
 //   - Rank 2: long identifying arguments (>128 B)
 //   - Rank 3: short other arguments (<=128 B, including nested timeout/mode)
 //   - Rank 4: long other arguments (>128 B)
+//
+// RenderCallHeadBounded renders a bounded partner tool-call head preserving top-level execution
+// context keys (timeout_sec/mode/cwd) and target paths within limit bytes (OPUS-ECA-39/40, P5-MEM-07).
+func RenderCallHeadBounded(tool string, args json.RawMessage, limit int) (string, bool) {
+	return callHeadTextBounded(tool, args, limit)
+}
+
 func callHeadText(tool string, args json.RawMessage) (head string, ok bool) {
 	return callHeadTextBounded(tool, args, PartnerReadBytes)
 }
