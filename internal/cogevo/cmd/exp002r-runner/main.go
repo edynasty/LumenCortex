@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
+	"github.com/edynasty/LumenCortex/internal/cogevo/exp002r"
 )
 
 // FixedModelID enforces single-model cohort comparability (Owner 2026-11-03 rule).
@@ -53,6 +54,7 @@ const MaxRequestBodyBytes = 2 << 20
 const (
 	FrozenPhase5DryRunBasename = "offline-dry-run.json"
 	FrozenPhase6DryRunBasename = "offline-dry-run-phase6.json"
+	FrozenPhase7DryRunBasename = "offline-dry-run-phase7.json"
 )
 
 // BudgetConfig is the SINGLE unified budget authority for EXP-002-R (fixing P5-LOOP-08/09 and
@@ -1801,29 +1803,47 @@ func main() {
 		mode           string
 		outFile        string
 		fixedTimestamp string
+		corpusDir      string
+		seed           int64
 	)
-	flag.StringVar(&mode, "mode", "dry-run", "execution mode (only dry-run is authorized while EXP-002-R is NOT_READY)")
-	flag.StringVar(&outFile, "out", "", "path to write offline dry-run JSON artifact (refuses overwriting frozen Phase 5 offline-dry-run.json)")
-	flag.StringVar(&fixedTimestamp, "fixed-timestamp", "", "optional RFC3339 timestamp for byte-identical reproducible dry-run output (ADM-20)")
+	flag.StringVar(&mode, "mode", "dry-run", "execution mode: dry-run or mock-e2e (live is strictly blocked while EXP-002-R is NOT_READY)")
+	flag.StringVar(&outFile, "out", "", "path to write JSON artifact (refuses overwriting frozen Phase 5/6/7 dry-run artifacts)")
+	flag.StringVar(&fixedTimestamp, "fixed-timestamp", "", "optional RFC3339 timestamp for deterministic reproducible output (ADM-20)")
+	flag.StringVar(&corpusDir, "corpus", "docs/cognitive-evolution/experiments/EXP-002-R/stage1-corpus", "path to frozen Stage 1 20-task corpus for -mode=mock-e2e")
+	flag.Int64Var(&seed, "seed", 20261203, "deterministic random seed for arm permutation in -mode=mock-e2e")
 	flag.Parse()
 
-	if mode != "dry-run" {
-		log.Fatalf("mode %q blocked: EXP-002-R is NOT_READY; only -mode=dry-run is permitted", mode)
+	if mode != "dry-run" && mode != "mock-e2e" {
+		log.Fatalf("mode %q blocked: EXP-002-R is NOT_READY (AllowPaidNetwork=false); only -mode=dry-run or -mode=mock-e2e is permitted", mode)
 	}
-	if outFile != "" && (filepath.Base(outFile) == FrozenPhase5DryRunBasename || filepath.Base(outFile) == FrozenPhase6DryRunBasename) {
-		log.Fatalf("refusing to overwrite frozen artifact %q (ADM-20); write to a separate path such as offline-dry-run-phase7.json", outFile)
+	if outFile != "" {
+		base := filepath.Base(outFile)
+		if base == FrozenPhase5DryRunBasename || base == FrozenPhase6DryRunBasename || base == FrozenPhase7DryRunBasename {
+			log.Fatalf("refusing to overwrite frozen artifact %q (ADM-20); write to a separate path", outFile)
+		}
 	}
-	rep, err := buildDryRunReport(fixedTimestamp)
-	if err != nil {
-		log.Fatalf("dry-run failed: %v", err)
+
+	var raw []byte
+	var err error
+	if mode == "mock-e2e" {
+		raw, err = runMockE2EDrill(corpusDir, fixedTimestamp, seed)
+		if err != nil {
+			log.Fatalf("mock-e2e drill failed: %v", err)
+		}
+	} else {
+		rep, derr := buildDryRunReport(fixedTimestamp)
+		if derr != nil {
+			log.Fatalf("dry-run failed: %v", derr)
+		}
+		if !rep.AllOfflineGatesPass {
+			log.Fatalf("dry-run failed offline verification gates: %+v", rep)
+		}
+		raw, err = json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
-	if !rep.AllOfflineGatesPass {
-		log.Fatalf("dry-run failed offline verification gates: %+v", rep)
-	}
-	raw, err := json.MarshalIndent(rep, "", "  ")
-	if err != nil {
-		log.Fatal(err)
-	}
+
 	if outFile != "" {
 		if err := os.MkdirAll(filepath.Dir(outFile), 0o755); err != nil {
 			log.Fatal(err)
@@ -1831,8 +1851,67 @@ func main() {
 		if err := os.WriteFile(outFile, append(raw, '\n'), 0o644); err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("Wrote EXP-002-R Phase 7 offline preflight report (%d bytes) to %s", len(raw), outFile)
+		log.Printf("Wrote EXP-002-R %s report (%d bytes) to %s", mode, len(raw), outFile)
 	} else {
 		fmt.Println(string(raw))
 	}
+}
+
+func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, error) {
+	corpusAbs, err := filepath.Abs(corpusDir)
+	if err != nil {
+		return nil, err
+	}
+	mockProv, err := exp002r.NewMockProvider(corpusAbs)
+	if err != nil {
+		return nil, err
+	}
+	mockSrv := httptest.NewServer(mockProv)
+	defer mockSrv.Close()
+
+	workTmp, err := os.MkdirTemp("", "exp002r-mock-e2e-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(workTmp)
+
+	budget := exp002r.DefaultStage1BudgetSpec()
+	proxy, err := exp002r.NewAdmissionProxy(mockSrv.URL, filepath.Join(workTmp, "proxy_state.json"), exp002r.ProxyConfig{
+		Stage:                   budget.Stage,
+		MaxRequests:             budget.MaxRequests,
+		MaxRequestsPerTask:      budget.MaxRequestsPerTask,
+		RecoveryReserveRequests: budget.RecoveryReserveRequests,
+		MaxStepsPerBranch:       budget.MaxStepsPerBranch,
+		PreforkMaxSteps:         budget.PreforkMaxSteps,
+		MaxRecoveryRetries:      budget.MaxRecoveryRetries,
+		MaxTokens:               budget.MaxTokens,
+		MaxTokensPerBranch:      budget.MaxTokensPerBranch,
+		MaxConcurrency:          budget.MaxConcurrency,
+		RequestTimeout:          time.Duration(budget.RequestTimeoutSeconds) * time.Second,
+		AllowedModel:            exp002r.FixedModelID,
+		RejectLocalGatewayPort:  true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	proxySrv := httptest.NewServer(proxy)
+	defer proxySrv.Close()
+
+	report, err := exp002r.RunStage1PairedFork(context.Background(), exp002r.ExecutorConfig{
+		CorpusRoot:     corpusAbs,
+		ProxyBaseURL:   proxySrv.URL,
+		Proxy:          proxy,
+		WorkRootDir:    filepath.Join(workTmp, "tasks"),
+		Budget:         budget,
+		RandomSeed:     seed,
+		FixedTimestamp: fixedTimestamp,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || !report.AllHiddenReasoningExcl {
+		return nil, fmt.Errorf("mock-e2e invariants failed: isolated=%v placeboEq=%v noHidden=%v",
+			report.AllCrossArmIsolated, report.AllPlaceboEqualBytes, report.AllHiddenReasoningExcl)
+	}
+	return json.MarshalIndent(report, "", "  ")
 }
