@@ -89,6 +89,24 @@ func (r *Runtime) createdRow(ctx context.Context, id, goal string) Session {
 	return Session{ID: id, Kind: "thread", Goal: goal}
 }
 
+// createdRowPinned reads a newly created session's row ONLY through the pinned Host generation
+// that persisted it (R3 E): if the workspace switched after creation, it never queries the new
+// workspace's Host and returns the persisted identity instead.
+func (r *Runtime) createdRowPinned(ctx context.Context, pin workspacePin, id, goal string) Session {
+	r.mu.RLock()
+	same := r.generation == pin.generation && r.host == pin.host && r.host != nil
+	if !same {
+		r.mu.RUnlock()
+		return Session{ID: id, Kind: "thread", Goal: goal}
+	}
+	row, err := pin.host.sessionRow(ctx, id)
+	r.mu.RUnlock()
+	if err == nil {
+		return row
+	}
+	return Session{ID: id, Kind: "thread", Goal: goal}
+}
+
 // composerFits refuses, before anything is written, a goal and first message Core could not carry
 // through the Host (HB-D11): a create whose encoded text exceeds the Host's request bound would leave a
 // session whose row no page can hold. createEnvelopeBytes leaves room for the request's other fields.
@@ -106,12 +124,23 @@ func composerFits(goal, input string) error {
 const createEnvelopeBytes = 64 << 10
 
 func (r *Runtime) createSessionWithContext(ctx context.Context, goal string, paths []string) (string, error) {
+	pin, err := r.pinWorkspace()
+	if err != nil {
+		return "", err
+	}
+	return r.createSessionWithContextPinned(ctx, pin, goal, paths)
+}
+
+func (r *Runtime) createSessionWithContextPinned(ctx context.Context, pin workspacePin, goal string, paths []string) (string, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
 		return "", ErrNoWorkspace
 	}
-	normalized, err := normalizeContextPaths(r.workspace, paths)
+	if r.generation != pin.generation || r.engine != pin.engine {
+		return "", ErrWorkspaceChanged
+	}
+	normalized, err := normalizeContextPaths(pin.workspace, paths)
 	if err != nil {
 		return "", err
 	}
@@ -137,7 +166,7 @@ func (r *Runtime) createSessionWithContext(ctx context.Context, goal string, pat
 	if err := composerFits(goal, input); err != nil {
 		return "", err
 	}
-	handle, err := r.engine.NewSession(ctx, lcx.SessionOptions{Goal: goal, Input: input, Metadata: metadata})
+	handle, err := pin.engine.NewSession(ctx, lcx.SessionOptions{Goal: goal, Input: input, Metadata: metadata})
 	if err != nil {
 		return "", err
 	}

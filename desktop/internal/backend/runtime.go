@@ -17,6 +17,9 @@ import (
 
 var (
 	ErrNoWorkspace = errors.New("no workspace is open")
+	// ErrWorkspaceChanged reports that the open workspace switched or closed while a multi-step
+	// operation (such as worktree preflight -> session create -> worktree attach) was in flight (R3 E).
+	ErrWorkspaceChanged = errors.New("workspace changed during operation")
 	// ErrRunHeld means another Engine (this process or another) owns the session's
 	// run. Start wrote nothing; the UI shows "running elsewhere".
 	ErrRunHeld       = lcx.ErrRunHeld
@@ -81,6 +84,9 @@ type Runtime struct {
 	// attachWorktreeHook, when set by a test, replaces engine.AttachWorktree in CreateSessionWithRuntime
 	// to exercise post-write worktree provisioning failure (SR-06). Nil in production.
 	attachWorktreeHook func(ctx context.Context, sessionID, base string) error
+	// worktreeCreateStageHook, when set by a test, runs at named boundaries ("after_preflight",
+	// "after_create") inside CreateSessionWithRuntime to verify workspace-switch isolation (R3 E). Nil in production.
+	worktreeCreateStageHook func(stage string)
 }
 
 type Health = lcx.Health
@@ -182,6 +188,29 @@ func (r *Runtime) credentialResolver() credentialResolver {
 type WorkspaceOwner struct {
 	Generation uint64
 	Workspace  string
+}
+
+// workspacePin captures one consistent Runtime generation, canonical workspace, Engine, and Host
+// under a single r.mu.RLock() so multi-step operations never split across a workspace switch (R3 E).
+type workspacePin struct {
+	generation uint64
+	workspace  string
+	engine     *lcx.Engine
+	host       *hostAdapter
+}
+
+func (r *Runtime) pinWorkspace() (workspacePin, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.engine == nil || r.host == nil {
+		return workspacePin{}, ErrNoWorkspace
+	}
+	return workspacePin{
+		generation: r.generation,
+		workspace:  r.workspace,
+		engine:     r.engine,
+		host:       r.host,
+	}, nil
 }
 
 // Owner returns the active workspace generation and canonical root atomically.

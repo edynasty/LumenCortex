@@ -29,8 +29,10 @@ const (
 )
 
 // preflightWorktree verifies deterministic Git prerequisites before writing any session row to Core
-// (SR-06): a non-Git workspace, an empty Git repo with no commits (no HEAD), or an unresolvable base
-// ref is refused with zero persistent side effects.
+// (SR-06, R3 E): a non-Git workspace, an empty Git repo with no commits (no HEAD), or an unresolvable
+// base ref is refused with zero persistent side effects. Supports both working-tree and bare Git
+// repositories (`git rev-parse --git-dir`) and Git's "-" previous-branch shorthand (`@{-1}`), while
+// refusing option flags like "--detach" or "-f".
 func preflightWorktree(ctx context.Context, workspace, base string) error {
 	if strings.TrimSpace(workspace) == "" {
 		return ErrNoWorkspace
@@ -39,19 +41,22 @@ func preflightWorktree(ctx context.Context, workspace, base string) error {
 	if base == "" {
 		base = "HEAD"
 	}
-	if strings.HasPrefix(base, "-") {
+	verifySpec := base + "^{commit}"
+	if base == "-" {
+		verifySpec = "@{-1}^{commit}"
+	} else if strings.HasPrefix(base, "-") {
 		return fmt.Errorf("invalid worktree base ref %q", base)
 	}
-	inside := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--is-inside-work-tree")
-	out, err := inside.CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "true" {
+	gitDir := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--git-dir")
+	out, err := gitDir.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" && err != nil {
 			msg = err.Error()
 		}
 		return fmt.Errorf("worktree requires a git repository: %s", msg)
 	}
-	rev := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--verify", "--quiet", base+"^{commit}")
+	rev := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--verify", "--quiet", verifySpec)
 	if revOut, err := rev.CombinedOutput(); err != nil {
 		msg := strings.TrimSpace(string(revOut))
 		if msg == "" {
@@ -71,43 +76,57 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 		return Session{}, errors.New("invalid session runtime")
 	}
 
+	// Capture one consistent workspace owner identity (generation + canonical root + Engine + Host)
+	// for the entire user intent (R3 E): preflight, session write, worktree attach, and row readback
+	// can never split across a workspace switch onto a different project.
+	pin, err := r.pinWorkspace()
+	if err != nil {
+		return Session{}, err
+	}
+
 	if runtimeKind == RuntimeWorktree {
-		r.mu.RLock()
-		workspace := r.workspace
-		hasEngine := r.engine != nil
-		r.mu.RUnlock()
-		if !hasEngine {
-			return Session{}, ErrNoWorkspace
-		}
-		if err := preflightWorktree(ctx, workspace, base); err != nil {
+		if err := preflightWorktree(ctx, pin.workspace, base); err != nil {
 			return Session{}, err
+		}
+		if r.worktreeCreateStageHook != nil {
+			r.worktreeCreateStageHook("after_preflight")
 		}
 	}
 
-	created, err := r.createSessionWithContext(ctx, goal, paths)
+	created, err := r.createSessionWithContextPinned(ctx, pin, goal, paths)
 	if err != nil {
 		return Session{}, err
 	}
 	if runtimeKind == RuntimeLocal {
-		return r.createdRow(ctx, created, goal), nil
+		return r.createdRowPinned(ctx, pin, created, goal), nil
+	}
+	if r.worktreeCreateStageHook != nil {
+		r.worktreeCreateStageHook("after_create")
 	}
 
 	r.mu.RLock()
-	engine := r.engine
-	hook := r.attachWorktreeHook
-	r.mu.RUnlock()
-	if engine == nil {
-		// Session was already persisted before workspace closed; never hide its identity.
-		row := Session{ID: created, Kind: "thread", Goal: goal, WorktreeError: ErrNoWorkspace.Error()}
-		return row, nil
+	if r.engine == nil || r.generation != pin.generation || r.engine != pin.engine {
+		reason := ErrWorkspaceChanged.Error()
+		if r.engine == nil {
+			reason = ErrNoWorkspace.Error()
+		}
+		r.mu.RUnlock()
+		// Session was already persisted on workspace A before switching/closing: preserve its real
+		// ID and explicit WorktreeError without touching workspace B or retrying creation (R3 E).
+		return Session{ID: created, Kind: "thread", Goal: goal, WorktreeError: reason}, nil
 	}
+	hook := r.attachWorktreeHook
 	var attachErr error
 	if hook != nil {
 		attachErr = hook(ctx, created, base)
 	} else {
-		_, attachErr = engine.AttachWorktree(ctx, created, base)
+		_, attachErr = pin.engine.AttachWorktree(ctx, created, base)
 	}
-	row := r.createdRow(ctx, created, goal)
+	row, rowErr := pin.host.sessionRow(ctx, created)
+	r.mu.RUnlock()
+	if rowErr != nil {
+		row = Session{ID: created, Kind: "thread", Goal: goal}
+	}
 	if attachErr != nil {
 		// SR-06: Core already persisted `created`, so never return an empty Session with an error
 		// (which Wails drops over the bridge and leads callers to create duplicate sessions). Return
