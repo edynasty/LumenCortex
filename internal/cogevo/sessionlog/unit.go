@@ -257,15 +257,23 @@ func valueText(v any, skip string) string {
 // not a single valid JSON value. Absorbed from review/cognitive-eca-opus-76845f9@ee085ad5 & 848a86aa
 // (OPUS-ECA-39/40).
 func ArgsLines(raw json.RawMessage, emit func(key, line string)) bool {
+	return ArgsLinesWithDepth(raw, func(key, line string, _ bool) {
+		emit(key, line)
+	})
+}
+
+// ArgsLinesWithDepth is like ArgsLines and additionally reports whether each scalar sits directly at
+// the top level of the JSON arguments object (depth == 1, P5-MEM-07).
+func ArgsLinesWithDepth(raw json.RawMessage, emit func(key, line string, topLevel bool)) bool {
 	var v any
 	if err := decodeJSONLossless(raw, &v); err != nil {
 		return false
 	}
 	var b strings.Builder
-	walkScalars(v, "", func(key string, x any) {
+	walkScalarsDepth(v, "", func(key string, x any, topLevel bool) {
 		b.Reset()
 		writeScalar(&b, key, x)
-		emit(key, b.String())
+		emit(key, b.String(), topLevel)
 	})
 	return true
 }
@@ -273,31 +281,37 @@ func ArgsLines(raw json.RawMessage, emit func(key, line string)) bool {
 // walkScalars calls emit with every scalar of decoded JSON v and its key, object members in key
 // order and array elements in order; a top-level member named skip is left out.
 func walkScalars(v any, skip string, emit func(key string, x any)) {
-	var walk func(key string, v any, top bool)
-	walk = func(key string, v any, top bool) {
+	walkScalarsDepth(v, skip, func(key string, x any, _ bool) {
+		emit(key, x)
+	})
+}
+
+func walkScalarsDepth(v any, skip string, emit func(key string, x any, topLevel bool)) {
+	var walk func(key string, v any, depth int)
+	walk = func(key string, v any, depth int) {
 		switch x := v.(type) {
 		case map[string]any:
 			keys := make([]string, 0, len(x))
 			for k := range x {
-				if top && skip != "" && k == skip {
+				if depth == 0 && skip != "" && k == skip {
 					continue
 				}
 				keys = append(keys, k)
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				walk(k, x[k], false)
+				walk(k, x[k], depth+1)
 			}
 		case []any:
 			for _, e := range x {
-				walk(key, e, false)
+				walk(key, e, depth+1)
 			}
 		case nil:
 		default:
-			emit(key, x)
+			emit(key, x, depth == 1)
 		}
 	}
-	walk("", v, true)
+	walk("", v, 0)
 }
 
 // writeScalar writes one rendered scalar: its key and ": " unless the key is empty, then the value.

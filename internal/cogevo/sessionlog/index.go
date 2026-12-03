@@ -117,6 +117,24 @@ func (ix *Index) EachTerm(f func(term string, df int)) {
 // Search ranks units by BM25 against query and returns the best k (all positive scores when k <= 0).
 // Ties break by unit order, so results are deterministic.
 func (ix *Index) Search(query string, k int) []UnitHit {
+	return ix.search(query, k, false)
+}
+
+// SearchDamped ranks units in ONE single unified IDF space (ix.Units) using standard BM25 for
+// units up to avgLen and monotonic log-damped length normalization above avgLen:
+//
+//	dl <= avgLen: norm = 1 - b + b * (dl / avgLen)                    (identical to Search)
+//	dl >  avgLen: norm = 1 + b * 0.20 * ln(dl / avgLen)               (continuous, monotonic)
+//
+// Fixes P5-MEM-01 / OPUS-ECA-20 without creating a second incompatible passage IDF space:
+// short units preserve exact standard BM25 scores and still beat verbose logs on identical terms,
+// while long tool logs (20-64 KiB) matching rare + common terms across arbitrary distances are no
+// longer buried by a 15-40x linear length penalty.
+func (ix *Index) SearchDamped(query string, k int) []UnitHit {
+	return ix.search(query, k, true)
+}
+
+func (ix *Index) search(query string, k int, logDampLong bool) []UnitHit {
 	terms := ix.QueryTerms(query)
 	if len(terms) == 0 || len(ix.Units) == 0 {
 		return nil
@@ -135,7 +153,13 @@ func (ix *Index) Search(query string, k int) []UnitHit {
 		totalIDF += idf
 		for _, p := range ps {
 			tf := float64(p.tf)
-			norm := 1 - ix.params.B + ix.params.B*float64(ix.lens[p.unit])/ix.avgLen
+			dl := float64(ix.lens[p.unit])
+			var norm float64
+			if logDampLong && ix.avgLen > 0 && dl > ix.avgLen {
+				norm = 1.0 + ix.params.B*0.20*math.Log(dl/ix.avgLen)
+			} else {
+				norm = 1 - ix.params.B + ix.params.B*dl/ix.avgLen
+			}
 			scores[p.unit] += idf * tf * (ix.params.K1 + 1) / (tf + ix.params.K1*norm)
 			matched[p.unit] = append(matched[p.unit], term)
 		}

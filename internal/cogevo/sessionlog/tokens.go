@@ -62,7 +62,8 @@ func StreamSpans(s string, t Tokenizer, emit func(tok string, start, end int)) {
 			lower := strings.ToLower(string(word))
 			add(lower, wStart, end)
 			if len(lower) >= 4 && strings.HasSuffix(lower, "s") && !strings.HasSuffix(lower, "ss") {
-				add(lower[:len(lower)-1], wStart, end)
+				// P5-MEM-04: singular token span excludes the trailing 's'/'S' rune byte(s).
+				add(lower[:len(lower)-1], wStart, wordAt[len(word)-1])
 			}
 			if parts := camelParts(word); len(parts) > 1 {
 				wordAt = append(wordAt, end)

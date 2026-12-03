@@ -109,12 +109,10 @@ type indexGeneration struct {
 	degradedReason string
 	estimatedBytes int64
 	rawIndex       *sessionlog.Index
-	passageIndex   *sessionlog.Index
-	passageParent  []int
 	// partner[i] is the index in rawIndex.Units of unit i's partner (call <-> result), -1 if none.
-	partner []int32
-	// callHead holds the ranked partner head of call units longer than PartnerReadBytes.
-	callHead        map[int32]string
+	// Partner heads are computed dynamically from authoritative current reads at delivery time
+	// (P5-MEM-02), never served from a build-time text cache.
+	partner         []int32
 	backingSessions map[string]*corpus.Session
 	threads         []threadctx.Thread
 	cues            []DiagnosticCueEntry
@@ -152,7 +150,6 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 	}
 	backing := make(map[string]*corpus.Session, len(sessions))
 	var units []sessionlog.Unit
-	callHead := map[int32]string{}
 	var threads []threadctx.Thread
 	var estBytes int64
 	var newest time.Time
@@ -177,9 +174,8 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 			if estBytes > n.cfg.MaxMemoryBytes {
 				degraded = true
 				degradedReason = fmt.Sprintf("estimated index bytes %d exceed MaxMemoryBytes %d", estBytes, n.cfg.MaxMemoryBytes)
-				units, callHead = nil, nil
+				units = nil
 			} else {
-				addCallHeads(callHead, len(units), u, s.Msgs)
 				units = append(units, u...)
 			}
 		}
@@ -202,13 +198,10 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 	}
 
 	var rawIdx *sessionlog.Index
-	var passageIdx *sessionlog.Index
-	var passageParent []int
 	var partner []int32
 	if !degraded {
 		rawIdx = sessionlog.Build(units, sessionlog.TokensCode, sessionlog.DefaultBM25)
 		partner = pairExchanges(units)
-		passageIdx, passageParent = buildPassageIndex(units)
 	}
 	if newest.IsZero() {
 		newest = time.Now().UTC()
@@ -219,10 +212,7 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 		degradedReason:  degradedReason,
 		estimatedBytes:  estBytes,
 		rawIndex:        rawIdx,
-		passageIndex:    passageIdx,
-		passageParent:   passageParent,
 		partner:         partner,
-		callHead:        callHead,
 		backingSessions: backing,
 		threads:         threads,
 		cues:            filteredCues,
@@ -238,43 +228,6 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 			return
 		}
 	}
-}
-
-// buildPassageIndex creates a unified passage-level BM25 space: short units (<= PassageChunkBytes)
-// enter as a single passage and long units are split into overlapping PassageChunkBytes chunks
-// (stride PassageStrideBytes). Scoring both in one IDF space prevents whole-document length
-// normalization from burying long tool logs containing all query terms (DF-1 / OPUS-ECA-20).
-func buildPassageIndex(units []sessionlog.Unit) (*sessionlog.Index, []int) {
-	if len(units) == 0 {
-		return nil, nil
-	}
-	var passages []sessionlog.Unit
-	var parent []int
-	for i, u := range units {
-		if len(u.Text) <= PassageChunkBytes {
-			passages = append(passages, u)
-			parent = append(parent, i)
-			continue
-		}
-		for start := 0; start < len(u.Text); start += PassageStrideBytes {
-			end := min(len(u.Text), start+PassageChunkBytes)
-			chunk := cutUTF8Span(u.Text, start, end)
-			if strings.TrimSpace(chunk) == "" {
-				continue
-			}
-			p := u
-			p.Text = chunk
-			passages = append(passages, p)
-			parent = append(parent, i)
-			if end >= len(u.Text) {
-				break
-			}
-		}
-	}
-	if len(passages) == 0 {
-		return nil, nil
-	}
-	return sessionlog.Build(passages, sessionlog.TokensCode, sessionlog.DefaultBM25), parent
 }
 
 // pairExchanges links every call unit to its result unit and back within one session.
@@ -333,40 +286,26 @@ var executionContextArgs = map[string]bool{
 const (
 	shortArgBytes       = PartnerReadBytes / 4 // 128 B
 	shortExecContextCap = 64                   // max bytes for a single execution-context line
+	maxRank1ExecKeys    = 3                    // cap top-level Rank-1 exec context lines (P5-MEM-07)
 )
 
-func addCallHeads(heads map[int32]string, base int, units []sessionlog.Unit, msgs []protocol.Message) {
-	j := 0
-	for _, m := range msgs {
-		if m.Origin == OriginCognitiveHint || m.Role != "assistant" {
-			continue
-		}
-		for _, c := range m.ToolCalls {
-			for j < len(units) && units[j].Kind != sessionlog.KindCall {
-				j++
-			}
-			if j >= len(units) {
-				return
-			}
-			if len(units[j].Text) > PartnerReadBytes {
-				if h, ok := callHeadText(c.Name, c.Arguments); ok {
-					heads[int32(base+j)] = h
-				}
-			}
-			j++
-		}
-	}
-}
-
-// callHeadText renders the bounded partner head of a tool call at any JSON nesting depth.
-// Absorbs OPUS-ECA-35/39/40 and hardens the OPUS-ECA-40 tradeoff (Phase 5 §5):
+// callHeadText renders the bounded partner head of a tool call.
+// Absorbs OPUS-ECA-35/39/40 and fixes P5-MEM-07:
 //   - Rank 0: short identifying arguments (path, file, cmd, command <= 128 B)
-//   - Rank 1: short execution-context arguments (timeout_sec, mode, cwd <= 64 B) — guarantees long
-//     bash commands (>512 B) never push out timeout_sec or mode: background
-//   - Rank 2: long identifying arguments (>128 B) — still strictly ahead of non-identifying maps (env)
-//   - Rank 3: short other arguments (<=128 B)
+//   - Rank 1: top-level short execution-context arguments (timeout_sec, mode, cwd <= 64 B,
+//     capped at maxRank1ExecKeys distinct keys) — guarantees top-level timeout_sec/mode survive
+//     while preventing nested arrays of timeout/mode from crowding out Rank-2 cmd.
+//   - Rank 2: long identifying arguments (>128 B)
+//   - Rank 3: short other arguments (<=128 B, including nested timeout/mode)
 //   - Rank 4: long other arguments (>128 B)
 func callHeadText(tool string, args json.RawMessage) (head string, ok bool) {
+	return callHeadTextBounded(tool, args, PartnerReadBytes)
+}
+
+func callHeadTextBounded(tool string, args json.RawMessage, limit int) (head string, ok bool) {
+	if limit <= 0 {
+		return "", false
+	}
 	if t := bytes.TrimSpace(args); len(t) == 0 || t[0] != '{' {
 		return "", false
 	}
@@ -375,7 +314,9 @@ func callHeadText(tool string, args json.RawMessage) (head string, ok bool) {
 		text string
 	}
 	var pieces []piece
-	if !sessionlog.ArgsLines(args, func(key, line string) {
+	rank1Count := 0
+	seenRank1Key := map[string]bool{}
+	if !sessionlog.ArgsLinesWithDepth(args, func(key, line string, topLevel bool) {
 		if line == "" {
 			return
 		}
@@ -383,8 +324,10 @@ func callHeadText(tool string, args json.RawMessage) (head string, ok bool) {
 		switch {
 		case identifyingArgs[key] && len(line) <= shortArgBytes:
 			rank = 0
-		case executionContextArgs[key] && len(line) <= shortExecContextCap:
+		case topLevel && executionContextArgs[key] && len(line) <= shortExecContextCap && !seenRank1Key[key] && rank1Count < maxRank1ExecKeys:
 			rank = 1
+			seenRank1Key[key] = true
+			rank1Count++
 		case identifyingArgs[key]:
 			rank = 2
 		case len(line) <= shortArgBytes:
@@ -401,7 +344,7 @@ func callHeadText(tool string, args json.RawMessage) (head string, ok bool) {
 	b.WriteString(tool)
 	b.WriteByte(' ')
 	for i, p := range pieces {
-		if b.Len() >= PartnerReadBytes {
+		if b.Len() >= limit {
 			break
 		}
 		if i > 0 {
@@ -409,7 +352,7 @@ func callHeadText(tool string, args json.RawMessage) (head string, ok bool) {
 		}
 		b.WriteString(p.text)
 	}
-	return cutUTF8Head(b.String(), PartnerReadBytes), true
+	return cutUTF8Head(b.String(), limit), true
 }
 
 // Epoch returns the currently published monotonic fence epoch.
@@ -526,27 +469,31 @@ func cutUTF8Span(s string, start, end int) string {
 	return s[start:end]
 }
 
-// ProjectBoundedRead projects text into at most maxBytes of valid UTF-8:
-//   - centered=false: exact UTF-8 head truncation with exact omitted = len(text) - len(shown) (P4-02).
-//   - centered=true: anchors on the rarest matched terms using index-tokenizer spans (OPUS-ECA-01/28/33,
-//     mapping "#h:" hex prefixes directly to their source byte span) with rune-mapped case-fold
-//     fallback (OPUS-ECA-02 / P4-02). When multiple matched terms are separated by more than maxBytes,
-//     projects up to 3 bounded fragments joined by "\n...\n" within maxBytes (DF-1).
+// ProjectBoundedRead projects text into at most maxBytes of valid UTF-8.
+// Delegates to ProjectBoundedReadDetailed so byte accounting excludes separator bytes (P5-MEM-05).
 func ProjectBoundedRead(text string, matchedTerms []string, maxBytes int, centered bool) (shown string, truncated bool, omitted int, startOffset int) {
+	shown, truncated, omitted, startOffset, _ = ProjectBoundedReadDetailed(text, matchedTerms, maxBytes, centered)
+	return shown, truncated, omitted, startOffset
+}
+
+// ProjectBoundedReadDetailed projects text into at most maxBytes of valid UTF-8 and returns exact
+// source byte accounting (omitted = len(text) - shownSourceBytes, excluding "\n...\n" separator bytes)
+// and exact structural fragCount (immune to literal "\n...\n" in source text; fixes P5-MEM-05).
+func ProjectBoundedReadDetailed(text string, matchedTerms []string, maxBytes int, centered bool) (shown string, truncated bool, omitted int, startOffset int, fragCount int) {
 	if maxBytes <= 0 {
-		return "", len(text) > 0, len(text), 0
+		return "", len(text) > 0, len(text), 0, 0
 	}
 	if len(text) <= maxBytes {
-		return text, false, 0, 0
+		return text, false, 0, 0, 1
 	}
 	if !centered || len(matchedTerms) == 0 {
 		head := cutUTF8Head(text, maxBytes)
-		return head, true, len(text) - len(head), 0
+		return head, true, len(text) - len(head), 0, 1
 	}
 	anchors := locateTermAnchors(text, matchedTerms)
 	if len(anchors) == 0 {
 		head := cutUTF8Head(text, maxBytes)
-		return head, true, len(text) - len(head), 0
+		return head, true, len(text) - len(head), 0, 1
 	}
 
 	// Select up to 3 well-separated anchors (preserving rarest-first priority order).
@@ -584,18 +531,19 @@ func ProjectBoundedRead(text string, matchedTerms []string, maxBytes int, center
 			start = max(0, len(text)-maxBytes)
 		}
 		slice := cutUTF8Span(text, start, min(len(text), start+maxBytes))
-		return slice, true, len(text) - len(slice), start
+		return slice, true, len(text) - len(slice), start, 1
 	}
 
-	// Multi-fragment projection (DF-1): sort chosen anchors in document order and allocate equal
-	// slices summing strictly <= maxBytes (including separators).
+	// Multi-fragment projection (DF-1 / P5-MEM-05): build non-overlapping spans in document order,
+	// merge contiguous spans (so separator never claims a non-existent omission), enforce strict
+	// <= maxBytes total output, and count exact source bytes excluding separators.
 	slices.Sort(chosen)
 	avail := maxBytes - len(sep)*(len(chosen)-1)
 	perFrag := avail / len(chosen)
-	var b strings.Builder
-	firstStart := 0
+	type span struct{ s, e int }
+	var spans []span
 	prevEnd := 0
-	for idx, pos := range chosen {
+	for _, pos := range chosen {
 		s := pos - perFrag/3
 		if s < prevEnd {
 			s = prevEnd
@@ -604,20 +552,62 @@ func ProjectBoundedRead(text string, matchedTerms []string, maxBytes int, center
 		if e-s < perFrag && s > prevEnd {
 			s = max(prevEnd, e-perFrag)
 		}
-		frag := cutUTF8Span(text, s, e)
-		if idx == 0 {
-			firstStart = s
+		// Align boundaries to valid UTF-8 runes.
+		for s < e && !utf8.RuneStart(text[s]) {
+			s++
+		}
+		for e > s && e < len(text) && !utf8.RuneStart(text[e]) {
+			e--
+		}
+		if s >= e {
+			continue
+		}
+		if len(spans) > 0 && s <= spans[len(spans)-1].e {
+			if e > spans[len(spans)-1].e {
+				spans[len(spans)-1].e = e
+			}
 		} else {
+			spans = append(spans, span{s: s, e: e})
+		}
+		prevEnd = e
+	}
+	if len(spans) == 0 {
+		head := cutUTF8Head(text, maxBytes)
+		return head, true, len(text) - len(head), 0, 1
+	}
+
+	var b strings.Builder
+	shownSrcBytes := 0
+	emitted := 0
+	for _, sp := range spans {
+		frag := text[sp.s:sp.e]
+		needSep := emitted > 0
+		extra := len(frag)
+		if needSep {
+			extra += len(sep)
+		}
+		if b.Len()+extra > maxBytes {
+			rem := maxBytes - b.Len()
+			if needSep {
+				rem -= len(sep)
+			}
+			if rem <= 0 {
+				break
+			}
+			frag = cutUTF8Head(frag, rem)
+			if len(frag) == 0 {
+				break
+			}
+		}
+		if needSep {
 			b.WriteString(sep)
 		}
 		b.WriteString(frag)
-		prevEnd = e
+		shownSrcBytes += len(frag)
+		emitted++
 	}
 	out := b.String()
-	if len(out) > maxBytes {
-		out = cutUTF8Head(out, maxBytes)
-	}
-	return out, true, len(text) - len(out), firstStart
+	return out, true, len(text) - shownSrcBytes, spans[0].s, emitted
 }
 
 // rarestFirst orders a hit's matched terms by document frequency in the raw index, rarest first
@@ -730,6 +720,13 @@ func (n *NavIndex) readAuthoritativeText(g *indexGeneration, u sessionlog.Unit) 
 			}
 		case sessionlog.KindCall:
 			if m.Role == "assistant" {
+				// P5-MEM-03: honor Ordinal first to disambiguate duplicate CallIDs on one row.
+				if u.Ordinal > 0 && u.Ordinal <= len(m.ToolCalls) {
+					tc := m.ToolCalls[u.Ordinal-1]
+					if u.CallID == "" || tc.ID == u.CallID {
+						return tc.Name + " " + sessionlog.ArgsText(tc.Arguments), true
+					}
+				}
 				for _, tc := range m.ToolCalls {
 					if tc.ID == u.CallID {
 						return tc.Name + " " + sessionlog.ArgsText(tc.Arguments), true
@@ -743,6 +740,65 @@ func (n *NavIndex) readAuthoritativeText(g *indexGeneration, u sessionlog.Unit) 
 		}
 	}
 	return u.Text, true
+}
+
+// readAuthoritativePartnerText resolves the partner's bounded head strictly from the live
+// authoritative source (P5-MEM-02): NEVER serves build-time cached text or stale unit text when
+// SourceReader refuses/redacts the partner, and applies ranked callHeadText dynamically when
+// reading live backing tool calls.
+func (n *NavIndex) readAuthoritativePartnerText(g *indexGeneration, pu sessionlog.Unit, maxPartner int) (string, bool) {
+	if maxPartner <= 0 {
+		return "", false
+	}
+	if n.cfg.SourceReader != nil {
+		pAuth, ok := n.cfg.SourceReader(pu.SessionID, pu.FirstSeq, pu.CallID, pu.Kind)
+		if !ok {
+			return "", false
+		}
+		return cutUTF8Head(pAuth, maxPartner), true
+	}
+	if pu.Kind == sessionlog.KindCall {
+		if sess := g.backingSessions[pu.SessionID]; sess != nil {
+			for i, seq := range sess.Seqs {
+				if seq != pu.FirstSeq || i >= len(sess.Msgs) {
+					continue
+				}
+				m := sess.Msgs[i]
+				if m.Origin == OriginCognitiveHint || m.Role != "assistant" {
+					return "", false
+				}
+				var tc *protocol.ToolCall
+				if pu.Ordinal > 0 && pu.Ordinal <= len(m.ToolCalls) {
+					cand := m.ToolCalls[pu.Ordinal-1]
+					if pu.CallID == "" || cand.ID == pu.CallID {
+						tc = &cand
+					}
+				}
+				if tc == nil {
+					for idx := range m.ToolCalls {
+						if m.ToolCalls[idx].ID == pu.CallID {
+							tc = &m.ToolCalls[idx]
+							break
+						}
+					}
+				}
+				if tc != nil {
+					full := tc.Name + " " + sessionlog.ArgsText(tc.Arguments)
+					if len(full) > maxPartner {
+						if h, ok := callHeadTextBounded(tc.Name, tc.Arguments, maxPartner); ok {
+							return h, true
+						}
+					}
+					return cutUTF8Head(full, maxPartner), true
+				}
+			}
+		}
+	}
+	pAuth, ok := n.readAuthoritativeText(g, pu)
+	if !ok {
+		return "", false
+	}
+	return cutUTF8Head(pAuth, maxPartner), true
 }
 
 // Navigate executes the L1 pipeline: Query -> Locate -> Authorize -> Authoritative Read -> Bounded Project.
@@ -843,8 +899,10 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 		res.TotalShownBytes += len(shown)
 	}
 
-	// Lane 2: Raw Evidence with passage-scored ranking (DF-1 / OPUS-ECA-20), authoritative read
-	// (Astra P4-03), multi-fragment bounded projection, and partner call head (OPUS-ECA-23/34/35/39/40).
+	// Lane 2: Raw Evidence in ONE single unified IDF space (SearchDamped, fixing P5-MEM-01 /
+	// OPUS-ECA-20), authoritative delivery read for BOTH primary unit and partner (P5-MEM-02/03),
+	// exact multi-fragment byte & count accounting (P5-MEM-05), and unconditional per-item budget
+	// reservation including partner (P5-MEM-06).
 	if !g.degraded && g.rawIndex != nil {
 		terms, df, _ := g.rawIndex.TermIDF(query)
 		dfOf := make(map[string]int, len(terms))
@@ -855,38 +913,7 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 			}
 		}
 
-		// Merge whole-unit BM25 hits with passage-level BM25 hits (max score per unit).
-		merged := map[int]sessionlog.UnitHit{}
-		for _, uh := range g.rawIndex.Search(query, n.cfg.TopK*4) {
-			merged[uh.Unit] = uh
-		}
-		if g.passageIndex != nil {
-			for _, ph := range g.passageIndex.Search(query, n.cfg.TopK*4) {
-				parentIdx := g.passageParent[ph.Unit]
-				cur, exists := merged[parentIdx]
-				if !exists || ph.Score > cur.Score {
-					cur.Unit = parentIdx
-					cur.Score = ph.Score
-					cur.Coverage = max(cur.Coverage, ph.Coverage)
-					for _, m := range ph.Matched {
-						if !slices.Contains(cur.Matched, m) {
-							cur.Matched = append(cur.Matched, m)
-						}
-					}
-					merged[parentIdx] = cur
-				}
-			}
-		}
-		candidates := make([]sessionlog.UnitHit, 0, len(merged))
-		for _, uh := range merged {
-			candidates = append(candidates, uh)
-		}
-		slices.SortFunc(candidates, func(a, b sessionlog.UnitHit) int {
-			if c := cmp.Compare(b.Score, a.Score); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.Unit, b.Unit)
-		})
+		candidates := g.rawIndex.SearchDamped(query, n.cfg.TopK*4)
 
 		seenLoc := map[string]bool{}
 		for _, uh := range candidates {
@@ -905,26 +932,23 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 			}
 			info, covAll, _ := ExcessInfo(g.rawIndex, query, uh, n.cfg.UbiquityCap)
 
-			// Reserve partner budget inside total per-item PageReadLimitBytes when partner exists (DF-1).
+			// Reserve partner budget unconditionally inside PageReadLimitBytes (P5-MEM-06) and read
+			// partner strictly from the authoritative store (P5-MEM-02).
+			maxPartner := min(PartnerReadBytes, n.cfg.PageReadLimitBytes/3)
+			if n.cfg.PageReadLimitBytes < 64 {
+				maxPartner = 0
+			}
 			var partnerLoc, partnerTxt string
 			if p := g.partner[uh.Unit]; p >= 0 {
 				pu := g.rawIndex.Units[p]
-				partnerLoc = pu.ExactLocator()
-				if h, ok := g.callHead[p]; ok {
-					partnerTxt = h
-				} else if pAuth, ok := n.readAuthoritativeText(g, pu); ok {
-					partnerTxt = cutUTF8Head(pAuth, PartnerReadBytes)
-				} else {
-					partnerTxt = cutUTF8Head(pu.Text, PartnerReadBytes)
+				if pTxt, ok := n.readAuthoritativePartnerText(g, pu, maxPartner); ok {
+					partnerLoc = pu.ExactLocator()
+					partnerTxt = pTxt
 				}
 			}
-			bodyBudget := n.cfg.PageReadLimitBytes
-			if len(partnerTxt) > 0 && bodyBudget > PartnerReadBytes {
-				bodyBudget -= len(partnerTxt)
-			}
+			bodyBudget := max(0, n.cfg.PageReadLimitBytes-len(partnerTxt))
 
-			shown, trunc, omit, off := ProjectBoundedRead(authText, rarestFirst(uh.Matched, dfOf), bodyBudget, n.cfg.CenteredWindow)
-			fragCount := 1 + strings.Count(shown, "\n...\n")
+			shown, trunc, omit, off, fragCount := ProjectBoundedReadDetailed(authText, rarestFirst(uh.Matched, dfOf), bodyBudget, n.cfg.CenteredWindow)
 			ev := LocatedEvidence{
 				Tier:             "raw",
 				SessionID:        u.SessionID,

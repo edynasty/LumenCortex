@@ -33,9 +33,10 @@ func TestPhase5L1ByteAccountingCaseFoldAndMultiFragment(t *testing.T) {
 	multi := strings.Repeat("alpha filler line\n", 100) + "RARE_TOKEN_FIRST_7711\n" +
 		strings.Repeat("middle filler line\n", 500) + "RARE_TOKEN_SECOND_8822\n" +
 		strings.Repeat("tail filler line\n", 100)
-	mf, mfTrunc, mfOmit, _ := ProjectBoundedRead(multi, []string{"rare_token_first_7711", "rare_token_second_8822"}, DefaultBoundedReadBytes, true)
-	if !mfTrunc || len(mf) > DefaultBoundedReadBytes || len(mf)+mfOmit != len(multi) {
-		t.Fatalf("multi-fragment bounds failed: len=%d omit=%d total=%d", len(mf), mfOmit, len(multi))
+	mf, mfTrunc, mfOmit, _, mfFrags := ProjectBoundedReadDetailed(multi, []string{"rare_token_first_7711", "rare_token_second_8822"}, DefaultBoundedReadBytes, true)
+	sepBytes := len("\n...\n") * max(0, mfFrags-1)
+	if !mfTrunc || len(mf) > DefaultBoundedReadBytes || (len(mf)-sepBytes)+mfOmit != len(multi) {
+		t.Fatalf("multi-fragment bounds failed: len=%d sep=%d frags=%d omit=%d total=%d", len(mf), sepBytes, mfFrags, mfOmit, len(multi))
 	}
 	if !strings.Contains(mf, "RARE_TOKEN_FIRST_7711") || !strings.Contains(mf, "RARE_TOKEN_SECOND_8822") {
 		t.Fatalf("DF-1 multi-fragment missed one of two distant anchors")
