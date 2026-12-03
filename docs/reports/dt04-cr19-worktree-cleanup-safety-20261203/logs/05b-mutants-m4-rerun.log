@@ -1,0 +1,27 @@
+m0-unmutated-baseline SURVIVED []
+m4-move-over-existing-destination KILLED ['--- FAIL: TestCR19RecreatedPathIsNeverOverwritten (1.36s)', 'FAIL']
+[
+  {
+    "mutant": "m0-unmutated-baseline",
+    "file": "runtime/worktree_safety.go",
+    "tests": "TestCR19|TestWorktreeDigest|TestIgnoredFilesStopTheSafeDefault",
+    "exit": 0,
+    "verdict": "SURVIVED",
+    "evidence": []
+  },
+  {
+    "mutant": "m4-move-over-existing-destination",
+    "file": "internal/repository/worktree.go",
+    "tests": "TestCR19RecreatedPath|TestWorktreeDigestSurvivesTheQuarantine",
+    "exit": 1,
+    "verdict": "KILLED",
+    "evidence": [
+      "--- FAIL: TestCR19RecreatedPathIsNeverOverwritten (1.36s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/runtime\t2.011s",
+      "--- FAIL: TestWorktreeDigestSurvivesTheQuarantineAndSeesNestedIgnoredEdits (0.26s)",
+      "FAIL",
+      "FAIL\tgithub.com/edynasty/LumenCortex/internal/repository\t0.746s"
+    ]
+  }
+]

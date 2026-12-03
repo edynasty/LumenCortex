@@ -1,0 +1,4 @@
+$ go vet ./...
+# github.com/edynasty/LumenCortex/docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes
+# [github.com/edynasty/LumenCortex/docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes]
+vet: docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:15:35: undefined: Engine

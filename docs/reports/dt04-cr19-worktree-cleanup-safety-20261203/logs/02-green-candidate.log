@@ -1,0 +1,65 @@
+=== RUN   TestCR19ProbeBareKeepBranchAfterTheCheck
+--- PASS: TestCR19ProbeBareKeepBranchAfterTheCheck (0.57s)
+=== RUN   TestCR19ProbeDiscardAfterNestedIgnoredFile
+--- PASS: TestCR19ProbeDiscardAfterNestedIgnoredFile (0.54s)
+=== RUN   TestCR19ProbeDiscardAfterSameSizeRewrite
+--- PASS: TestCR19ProbeDiscardAfterSameSizeRewrite (0.52s)
+=== RUN   TestCR19ProbeDiscardAfterCheckoutReplaced
+--- PASS: TestCR19ProbeDiscardAfterCheckoutReplaced (0.52s)
+=== RUN   TestCR19BareKeepBranchNeverDeletesIgnoredEntries
+=== RUN   TestCR19BareKeepBranchNeverDeletesIgnoredEntries/remove
+=== RUN   TestCR19BareKeepBranchNeverDeletesIgnoredEntries/delete
+--- PASS: TestCR19BareKeepBranchNeverDeletesIgnoredEntries (1.15s)
+    --- PASS: TestCR19BareKeepBranchNeverDeletesIgnoredEntries/remove (0.57s)
+    --- PASS: TestCR19BareKeepBranchNeverDeletesIgnoredEntries/delete (0.58s)
+=== RUN   TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout
+=== RUN   TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/remove
+=== RUN   TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/delete
+--- PASS: TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout (1.57s)
+    --- PASS: TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/remove (0.71s)
+    --- PASS: TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/delete (0.87s)
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_ignored_file
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_file_inside_an_ignored_directory
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/same-size_rewrite_inside_an_ignored_directory_with_the_mtime_restored
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/HEAD_moves
+--- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (2.84s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_ignored_file (0.68s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_file_inside_an_ignored_directory (0.67s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/same-size_rewrite_inside_an_ignored_directory_with_the_mtime_restored (0.77s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/HEAD_moves (0.73s)
+=== RUN   TestCR19LinkAtTheBoundPathIsNotTheCheckout
+--- PASS: TestCR19LinkAtTheBoundPathIsNotTheCheckout (0.44s)
+=== RUN   TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation
+--- PASS: TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation (0.55s)
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/default
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/keep_branch
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/confirmed_keep_branch
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/discard
+--- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine (2.93s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/default (0.72s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/keep_branch (0.76s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/confirmed_keep_branch (0.72s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/discard (0.73s)
+=== RUN   TestCR19RecreatedPathIsNeverOverwritten
+=== RUN   TestCR19RecreatedPathIsNeverOverwritten/checkout_unchanged
+=== RUN   TestCR19RecreatedPathIsNeverOverwritten/checkout_changed
+--- PASS: TestCR19RecreatedPathIsNeverOverwritten (1.25s)
+    --- PASS: TestCR19RecreatedPathIsNeverOverwritten/checkout_unchanged (0.67s)
+    --- PASS: TestCR19RecreatedPathIsNeverOverwritten/checkout_changed (0.58s)
+=== RUN   TestCR19InterruptedQuarantineIsRecovered
+--- PASS: TestCR19InterruptedQuarantineIsRecovered (0.42s)
+=== RUN   TestCR19BranchDeletionIsBoundToTheInspectedTip
+--- PASS: TestCR19BranchDeletionIsBoundToTheInspectedTip (0.51s)
+=== RUN   TestCR19IncompleteInspectionRefusesConfirmations
+--- PASS: TestCR19IncompleteInspectionRefusesConfirmations (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	14.356s
+=== RUN   TestCR19HostKeepBranchCannotDeleteIgnoredEntries
+--- PASS: TestCR19HostKeepBranchCannotDeleteIgnoredEntries (0.99s)
+PASS
+ok  	github.com/edynasty/LumenCortex/host	1.329s
+testing: warning: no tests to run
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/repository	0.230s [no tests to run]

@@ -1,0 +1,133 @@
+{
+  "requirement": "DT04-CR-19",
+  "implementer": "Claude Opus 5.5 (local-anthropic/combo/claude-opus-5-5)",
+  "independentPass": "NOT_CLAIMED",
+  "baseline": {
+    "commit": "9ccc20075de0f07d472e2d250348a4cb66df616c",
+    "tree": "e593758203bd14fa50c567178dd4fd956f8f8f9b"
+  },
+  "candidate": {
+    "branch": "fix/core-dt04-cr19-worktree-cleanup-safety-20261203",
+    "codeCommit": "3a31c69fa9abf394793a34aff9ad53cad9dac6d8",
+    "codeTree": "10326f103cd786bde27515763d7e3431409df045"
+  },
+  "host": {
+    "os": "darwin/arm64",
+    "go": "go version go1.26.5 darwin/arm64",
+    "git": "git version 2.54.0 (Apple Git-157)"
+  },
+  "red": {
+    "log": "logs/01-red-base-9ccc2007.log",
+    "base": "9ccc2007",
+    "failingTests": 5
+  },
+  "green": {
+    "log": "logs/02-green-candidate-final.log",
+    "passingTopLevel": 20,
+    "failing": 0
+  },
+  "desktopConsumer": {
+    "desktop": "3170af81d405e6759393d28a1433185f511e779c",
+    "residualWindowProbe": {
+      "log": "logs/03-desktop-residual-window-probe-final.log",
+      "passed": 1
+    },
+    "backendDeleteWorktree": {
+      "log": "logs/04-desktop-backend-delete-worktree-final.log",
+      "ok": 1
+    },
+    "note": "isolated copy with go.mod replace to the candidate; not Desktop Gate A sign-off"
+  },
+  "mutation": {
+    "log": "logs/06-mutants-final.log",
+    "verdicts": {
+      "m0-unmutated-baseline": "SURVIVED",
+      "m1-bare-keepbranch-deletes-ignored": "KILLED",
+      "m2-no-tree-witness": "KILLED",
+      "m3-quarantine-not-verified": "KILLED",
+      "m4-move-over-existing-destination": "KILLED",
+      "m5-no-quarantine-recovery": "KILLED",
+      "m6-branch-deleted-under-another-checkout": "KILLED",
+      "m7-branch-delete-without-cas": "KILLED",
+      "m8-unbindable-inspection-honoured": "KILLED",
+      "m9-expect-mismatch-ignored": "KILLED",
+      "m10-witness-limit-ignored": "KILLED",
+      "m11-host-mapping-dropped": "KILLED",
+      "m12-confirmation-applied-to-uncertain-binding": "KILLED",
+      "m13-confirmation-applied-without-a-worktree": "KILLED"
+    },
+    "history": [
+      "logs/05-mutants.log (pre-final code, m4 equivalent)",
+      "logs/05b-mutants-m4-rerun.log",
+      "logs/05c-mutants-ac05.log"
+    ]
+  },
+  "gates": {
+    "g01-gofmt-changed": {
+      "exit": 0,
+      "log": "logs/gates/g01-gofmt-changed.log",
+      "note": "gofmt -l on every Go file changed since 9ccc2007"
+    },
+    "g02-mod-verify": {
+      "exit": 0,
+      "log": "logs/gates/g02-mod-verify.log"
+    },
+    "g03-build": {
+      "exit": 0,
+      "log": "logs/gates/g03-build.log",
+      "note": "go build ./..."
+    },
+    "g04-vet": {
+      "exit": 0,
+      "log": "logs/gates/g04-vet.log",
+      "note": "go vet ./... (darwin/arm64)"
+    },
+    "g05-linux-build": {
+      "exit": 0,
+      "log": "logs/gates/g05-linux-build.log",
+      "note": "GOOS=linux GOARCH=amd64 go build ./..."
+    },
+    "g06-linux-vet": {
+      "exit": 1,
+      "log": "logs/gates/g06-linux-vet.log",
+      "note": "fails only in internal/migrate, internal/session test files (cgo-only sqlite3 symbols, CGO_ENABLED=0 cross); identical on base 9ccc2007: g06b-g08b; all other packages: g06c-g08c"
+    },
+    "g07-windows-build": {
+      "exit": 0,
+      "log": "logs/gates/g07-windows-build.log",
+      "note": "GOOS=windows GOARCH=amd64 go build ./..."
+    },
+    "g08-windows-vet": {
+      "exit": 1,
+      "log": "logs/gates/g08-windows-vet.log",
+      "note": "same pre-existing cause as g06"
+    },
+    "g09-test-full": {
+      "exit": 0,
+      "log": "logs/gates/g09-test-full.log",
+      "note": "go test -count=1 -timeout 45m ./... (first attempt with the default 10m timeout: g09a, runtime package timed out at 600s; runtime needs 870-1320s, as in earlier HP-P2 wide runs)"
+    },
+    "g10-race-full": {
+      "exit": 0,
+      "log": "logs/gates/g10-race-full.log",
+      "note": "go test -race -count=1 -timeout 60m ./..."
+    },
+    "g11-release-check-local": {
+      "exit": 0,
+      "log": "logs/gates/g11-release-check-local.log",
+      "note": "scripts/release-check.sh --mode local --allow-dirty --skip-tests on 3a31c69f; untracked files are this evidence directory only; tests covered by g09/g10"
+    }
+  },
+  "notRun": [
+    "native linux test run (build tag darwin||linux code compiled and vetted for linux only)",
+    "native windows test run",
+    "hosted CI",
+    "scripts/release-check.sh --mode release (needs a release tag; not authorised)",
+    "process-kill fault injection inside the quarantine step",
+    "HP-P2 integrated build (separate branch; integration requirements registered)"
+  ],
+  "supersededLogs": [
+    "logs/gates-superseded-probe-placement/ (a probe stored as *_test.go under docs/ broke vet; renamed to .go.txt)",
+    "logs/02-green-candidate.log, 03-\u2026, 04-\u2026 (before the AC05 guard)"
+  ]
+}

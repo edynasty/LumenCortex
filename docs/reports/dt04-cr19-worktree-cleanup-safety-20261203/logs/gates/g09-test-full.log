@@ -1,0 +1,54 @@
+$ go test -count=1 -timeout 45m ./...
+?   	github.com/edynasty/LumenCortex/cmd/lcx-experience-demo	[no test files]
+ok  	github.com/edynasty/LumenCortex/cmd/lcx-go	38.739s
+ok  	github.com/edynasty/LumenCortex/config	2.681s
+?   	github.com/edynasty/LumenCortex/docs	[no test files]
+ok  	github.com/edynasty/LumenCortex/evalapi	0.383s
+ok  	github.com/edynasty/LumenCortex/evalruntime	127.661s
+ok  	github.com/edynasty/LumenCortex/host	26.505s
+ok  	github.com/edynasty/LumenCortex/hostapi	0.447s
+ok  	github.com/edynasty/LumenCortex/hostclient	0.426s
+ok  	github.com/edynasty/LumenCortex/internal/agent	38.831s
+?   	github.com/edynasty/LumenCortex/internal/cgroupv2	[no test files]
+ok  	github.com/edynasty/LumenCortex/internal/cognition	0.368s
+ok  	github.com/edynasty/LumenCortex/internal/debugger	8.920s
+ok  	github.com/edynasty/LumenCortex/internal/debugger/dap	0.399s
+?   	github.com/edynasty/LumenCortex/internal/debugger/dapfake	[no test files]
+ok  	github.com/edynasty/LumenCortex/internal/diag	2.185s
+ok  	github.com/edynasty/LumenCortex/internal/editing	12.483s
+ok  	github.com/edynasty/LumenCortex/internal/editing/goedit	5.220s
+ok  	github.com/edynasty/LumenCortex/internal/evaluator	24.392s
+ok  	github.com/edynasty/LumenCortex/internal/instructions	0.397s
+ok  	github.com/edynasty/LumenCortex/internal/ipynb	0.397s
+ok  	github.com/edynasty/LumenCortex/internal/jobs	43.928s
+ok  	github.com/edynasty/LumenCortex/internal/knowledge	0.480s
+ok  	github.com/edynasty/LumenCortex/internal/lsp	11.093s
+ok  	github.com/edynasty/LumenCortex/internal/mcp	7.208s
+ok  	github.com/edynasty/LumenCortex/internal/mcptemplates	0.428s
+ok  	github.com/edynasty/LumenCortex/internal/migrate	29.688s
+ok  	github.com/edynasty/LumenCortex/internal/notebook	0.410s
+ok  	github.com/edynasty/LumenCortex/internal/ompsession	0.706s
+ok  	github.com/edynasty/LumenCortex/internal/procrt	0.701s
+ok  	github.com/edynasty/LumenCortex/internal/repository	16.518s
+ok  	github.com/edynasty/LumenCortex/internal/resource	0.491s
+ok  	github.com/edynasty/LumenCortex/internal/runlock	0.454s
+ok  	github.com/edynasty/LumenCortex/internal/safefs	0.694s
+ok  	github.com/edynasty/LumenCortex/internal/schedule	8.121s
+ok  	github.com/edynasty/LumenCortex/internal/session	72.156s
+ok  	github.com/edynasty/LumenCortex/internal/shell	4.718s
+ok  	github.com/edynasty/LumenCortex/internal/skills	1.597s
+ok  	github.com/edynasty/LumenCortex/internal/streambuf	0.411s
+ok  	github.com/edynasty/LumenCortex/internal/taskstate	0.495s
+ok  	github.com/edynasty/LumenCortex/internal/threadctx	0.395s
+ok  	github.com/edynasty/LumenCortex/internal/toolset	54.924s
+ok  	github.com/edynasty/LumenCortex/internal/verify	0.531s
+ok  	github.com/edynasty/LumenCortex/internal/window	2.177s
+ok  	github.com/edynasty/LumenCortex/internal/workflow	0.419s
+?   	github.com/edynasty/LumenCortex/pluginapi	[no test files]
+ok  	github.com/edynasty/LumenCortex/protocol	0.397s
+ok  	github.com/edynasty/LumenCortex/provider	0.463s
+ok  	github.com/edynasty/LumenCortex/provider/anthropic	4.774s
+?   	github.com/edynasty/LumenCortex/provider/internal/retryafter	[no test files]
+ok  	github.com/edynasty/LumenCortex/provider/internal/wireusage	0.408s
+ok  	github.com/edynasty/LumenCortex/provider/openai	1.324s
+ok  	github.com/edynasty/LumenCortex/runtime	952.084s

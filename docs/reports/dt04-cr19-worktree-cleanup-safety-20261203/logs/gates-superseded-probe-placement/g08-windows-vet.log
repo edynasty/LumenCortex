@@ -1,0 +1,10 @@
+$ env GOOS=windows GOARCH=amd64 go vet ./...
+# github.com/edynasty/LumenCortex/docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes
+# [github.com/edynasty/LumenCortex/docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes]
+vet: docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:15:35: undefined: Engine
+# github.com/edynasty/LumenCortex/internal/migrate
+# [github.com/edynasty/LumenCortex/internal/migrate]
+vet: internal/migrate/worktree_confirmation_crash_test.go:176:27: undefined: sqlite3.Error
+# github.com/edynasty/LumenCortex/internal/session
+# [github.com/edynasty/LumenCortex/internal/session]
+vet: internal/session/checkpoint_write_lock_test.go:124:22: undefined: sqlite3.SQLITE_TRANSACTION

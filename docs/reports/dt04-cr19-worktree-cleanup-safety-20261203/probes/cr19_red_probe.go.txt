@@ -1,0 +1,86 @@
+package runtime
+
+// DT04-CR-19 RED probe: uses only the pre-fix API, so it compiles on 9ccc2007 and on the candidate.
+// Copy into runtime/ of a checkout (it relies on worktree_safety_test.go helpers) and run -run TestCR19Probe.
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func probeIgnored(t *testing.T) (*Engine, string, *SessionHandle, SessionRuntime) {
+	return ignoredWorktree(t)
+}
+
+// Reproducer of the Desktop residual window: no ignored entry at the user's check, .env written after, KeepBranch.
+func TestCR19ProbeBareKeepBranchAfterTheCheck(t *testing.T) {
+	engine, root := worktreeEngine(t)
+	commitIn(t, root, ".gitignore", ".env\n")
+	handle, identity := attachedSession(t, engine, "probe")
+	in, err := engine.InspectSessionWorktree(context.Background(), handle.ID)
+	if err != nil || len(in.IgnoredFiles) != 0 {
+		t.Fatalf("%+v %v", in, err)
+	}
+	env := filepath.Join(identity.Path, ".env")
+	if err := os.WriteFile(env, []byte("TOKEN=after\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := engine.DeleteSession(context.Background(), handle.ID, WorktreeCleanup{KeepBranch: true})
+	if _, statErr := os.Stat(env); statErr != nil {
+		t.Fatalf("LOSS: .env deleted by KeepBranch (err=%v result=%+v)", err, res.Worktree)
+	}
+}
+
+func probeDiscardAfter(t *testing.T, change func(t *testing.T, dir string)) {
+	engine, _, handle, identity := probeIgnored(t)
+	in, err := engine.InspectSessionWorktree(context.Background(), handle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(t, identity.Path)
+	_, err = engine.RemoveSessionWorktree(context.Background(), handle.ID, WorktreeCleanup{Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}})
+	if _, statErr := os.Stat(filepath.Join(identity.Path, ".env")); statErr != nil {
+		t.Fatalf("LOSS: a discard confirmed before the change destroyed the checkout (err=%v)", err)
+	}
+}
+
+func TestCR19ProbeDiscardAfterNestedIgnoredFile(t *testing.T) {
+	probeDiscardAfter(t, func(t *testing.T, dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "node_modules", "pkg", "late.js"), []byte("late\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestCR19ProbeDiscardAfterSameSizeRewrite(t *testing.T) {
+	probeDiscardAfter(t, func(t *testing.T, dir string) {
+		p := filepath.Join(dir, "node_modules", "pkg", "index.js")
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+		if err := os.WriteFile(p, []byte("y\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestCR19ProbeDiscardAfterCheckoutReplaced(t *testing.T) {
+	probeDiscardAfter(t, func(t *testing.T, dir string) {
+		orig := filepath.Join(filepath.Dir(dir), "moved-original")
+		if err := os.Rename(dir, orig); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("cp", "-Rp", orig, dir).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	})
+}

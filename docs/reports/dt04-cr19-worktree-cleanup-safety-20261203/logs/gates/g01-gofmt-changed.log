@@ -1,0 +1,2 @@
+$ bash -c out=$(gofmt -l cmd/lcx-go/main.go host/errors.go internal/repository/inspection_other.go internal/repository/inspection_unix.go internal/repository/worktree.go runtime/worktree_safety.go runtime/worktree_safety_test.go host/dt04_cr19_delete_test.go internal/repository/worktree_tree_witness.go internal/repository/worktree_tree_witness_test.go runtime/dt04_cr19_worktree_cleanup_test.go); echo "$out"; test -z "$out"
+

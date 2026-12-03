@@ -1,0 +1,90 @@
+$ go test -count=1 -v -run TestCR19|TestWorktreeDigest|TestIgnoredFilesStopTheSafeDefault ./runtime ./host ./internal/repository  (RED probe copied in)
+=== RUN   TestCR19ProbeBareKeepBranchAfterTheCheck
+--- PASS: TestCR19ProbeBareKeepBranchAfterTheCheck (0.69s)
+=== RUN   TestCR19ProbeDiscardAfterNestedIgnoredFile
+--- PASS: TestCR19ProbeDiscardAfterNestedIgnoredFile (0.51s)
+=== RUN   TestCR19ProbeDiscardAfterSameSizeRewrite
+--- PASS: TestCR19ProbeDiscardAfterSameSizeRewrite (0.54s)
+=== RUN   TestCR19ProbeDiscardAfterCheckoutReplaced
+--- PASS: TestCR19ProbeDiscardAfterCheckoutReplaced (0.55s)
+=== RUN   TestCR19BareKeepBranchNeverDeletesIgnoredEntries
+=== RUN   TestCR19BareKeepBranchNeverDeletesIgnoredEntries/remove
+=== RUN   TestCR19BareKeepBranchNeverDeletesIgnoredEntries/delete
+--- PASS: TestCR19BareKeepBranchNeverDeletesIgnoredEntries (1.19s)
+    --- PASS: TestCR19BareKeepBranchNeverDeletesIgnoredEntries/remove (0.60s)
+    --- PASS: TestCR19BareKeepBranchNeverDeletesIgnoredEntries/delete (0.59s)
+=== RUN   TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout
+=== RUN   TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/remove
+=== RUN   TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/delete
+--- PASS: TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout (1.54s)
+    --- PASS: TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/remove (0.70s)
+    --- PASS: TestCR19ConfirmedKeepBranchRemovesTheConfirmedCheckout/delete (0.84s)
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_ignored_file
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_file_inside_an_ignored_directory
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/same-size_rewrite_inside_an_ignored_directory_with_the_mtime_restored
+=== RUN   TestCR19ConfirmationsGoStaleOnEveryProtectedChange/HEAD_moves
+--- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange (2.73s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_ignored_file (0.68s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/new_file_inside_an_ignored_directory (0.67s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/same-size_rewrite_inside_an_ignored_directory_with_the_mtime_restored (0.68s)
+    --- PASS: TestCR19ConfirmationsGoStaleOnEveryProtectedChange/HEAD_moves (0.71s)
+=== RUN   TestCR19LinkAtTheBoundPathIsNotTheCheckout
+--- PASS: TestCR19LinkAtTheBoundPathIsNotTheCheckout (0.41s)
+=== RUN   TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation
+--- PASS: TestCR19ReplacedCheckoutDoesNotInheritTheConfirmation (0.55s)
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/default
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/keep_branch
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/confirmed_keep_branch
+=== RUN   TestCR19WriteBeforeRemovalIsCaughtInQuarantine/discard
+--- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine (3.09s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/default (0.76s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/keep_branch (0.74s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/confirmed_keep_branch (0.84s)
+    --- PASS: TestCR19WriteBeforeRemovalIsCaughtInQuarantine/discard (0.74s)
+=== RUN   TestCR19RecreatedPathIsNeverOverwritten
+=== RUN   TestCR19RecreatedPathIsNeverOverwritten/checkout_unchanged
+=== RUN   TestCR19RecreatedPathIsNeverOverwritten/checkout_changed
+--- PASS: TestCR19RecreatedPathIsNeverOverwritten (1.27s)
+    --- PASS: TestCR19RecreatedPathIsNeverOverwritten/checkout_unchanged (0.68s)
+    --- PASS: TestCR19RecreatedPathIsNeverOverwritten/checkout_changed (0.60s)
+=== RUN   TestCR19InterruptedQuarantineIsRecovered
+--- PASS: TestCR19InterruptedQuarantineIsRecovered (0.42s)
+=== RUN   TestCR19BranchDeletionIsBoundToTheInspectedTip
+--- PASS: TestCR19BranchDeletionIsBoundToTheInspectedTip (0.52s)
+=== RUN   TestCR19IncompleteInspectionRefusesConfirmations
+--- PASS: TestCR19IncompleteInspectionRefusesConfirmations (0.00s)
+=== RUN   TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges
+=== RUN   TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/remove/keep-branch
+=== RUN   TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/remove/discard
+=== RUN   TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/delete/keep-branch
+=== RUN   TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/delete/discard
+--- PASS: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges (2.86s)
+    --- PASS: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/remove/keep-branch (0.68s)
+    --- PASS: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/remove/discard (0.68s)
+    --- PASS: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/delete/keep-branch (0.83s)
+    --- PASS: TestCR19OwnerConfirmationIsRefusedAfterTheRoleChanges/delete/discard (0.67s)
+=== RUN   TestCR19ConfirmationNeedsTheOwnerBinding
+--- PASS: TestCR19ConfirmationNeedsTheOwnerBinding (0.00s)
+=== RUN   TestIgnoredFilesStopTheSafeDefault
+=== RUN   TestIgnoredFilesStopTheSafeDefault/default_refuses_and_lists_them
+=== RUN   TestIgnoredFilesStopTheSafeDefault/keep_branch_removes_them_only_as_confirmed
+=== RUN   TestIgnoredFilesStopTheSafeDefault/discard_is_stale_after_an_ignored_file_changes
+--- PASS: TestIgnoredFilesStopTheSafeDefault (2.59s)
+    --- PASS: TestIgnoredFilesStopTheSafeDefault/default_refuses_and_lists_them (0.59s)
+    --- PASS: TestIgnoredFilesStopTheSafeDefault/keep_branch_removes_them_only_as_confirmed (0.92s)
+    --- PASS: TestIgnoredFilesStopTheSafeDefault/discard_is_stale_after_an_ignored_file_changes (1.08s)
+PASS
+ok  	github.com/edynasty/LumenCortex/runtime	20.393s
+=== RUN   TestCR19HostKeepBranchCannotDeleteIgnoredEntries
+--- PASS: TestCR19HostKeepBranchCannotDeleteIgnoredEntries (1.16s)
+PASS
+ok  	github.com/edynasty/LumenCortex/host	2.031s
+=== RUN   TestWorktreeDigestSurvivesTheQuarantineAndSeesNestedIgnoredEdits
+--- PASS: TestWorktreeDigestSurvivesTheQuarantineAndSeesNestedIgnoredEdits (0.25s)
+=== RUN   TestWorktreeDigestPastTheBoundIsUnverifiable
+--- PASS: TestWorktreeDigestPastTheBoundIsUnverifiable (0.17s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/repository	1.178s
+exit=0

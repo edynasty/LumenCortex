@@ -1,0 +1,14 @@
+$ go test -count=1 ./...
+# github.com/edynasty/LumenCortex/docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes [github.com/edynasty/LumenCortex/docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes.test]
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:15:35: undefined: Engine
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:15:52: undefined: SessionHandle
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:15:67: undefined: SessionRuntime
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:16:9: undefined: ignoredWorktree
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:21:18: undefined: worktreeEngine
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:22:2: undefined: commitIn
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:23:22: undefined: attachedSession
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:32:68: undefined: WorktreeCleanup
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:45:73: undefined: WorktreeCleanup
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:45:99: undefined: WorktreeDiscard
+docs/reports/dt04-cr19-worktree-cleanup-safety-20261203/probes/cr19_red_probe_test.go:45:99: too many errors
+?   	github.com/edynasty/LumenCortex/cmd/lcx-experience-demo	[no test files]

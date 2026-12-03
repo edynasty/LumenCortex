@@ -1,0 +1,2 @@
+$ GOOS=linux GOARCH=amd64 go vet <all packages except internal/migrate internal/session>
+exit=0
