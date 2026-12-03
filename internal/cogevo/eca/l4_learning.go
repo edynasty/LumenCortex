@@ -21,6 +21,10 @@ import (
 // AvoidWhen guards exceed knowledge.ExperienceProposal capacity (Astra P4-12: NEVER silently drop!).
 var ErrProposalCapacityExceeded = errors.New("diagnostic schema exceeds experience proposal capacity")
 
+// ErrUnobservedProbe is returned by SynthesizeSchema / Validate when no read-only probe with a
+// discriminating cue was observed between failure and repair (fixes P5-L4-03 synthetic cues).
+var ErrUnobservedProbe = errors.New("diagnostic schema requires an observed read-only disambiguating probe with discriminating cue")
+
 // SchemaLifecycleState tracks candidate maturity without unauthorized auto-deletion or auto-execution.
 type SchemaLifecycleState string
 
@@ -45,12 +49,14 @@ func (s StructuralSignature) Key() string {
 }
 
 // DisambiguatingProbe is a mandatory read-only check derived from real probe observations
-// (Astra P4-10 cue_from_observation) and evaluated via EvaluateDisambiguatingProbe.
+// (Astra P4-10 cue_from_observation, P5-L4-01/03/04) and evaluated via EvaluateDisambiguatingProbe.
 type DisambiguatingProbe struct {
-	Tool            string `json:"tool"`
-	CommandTemplate string `json:"commandTemplate"`
-	ExpectedCue     string `json:"expectedCue"` // derived from actual probe observation, NEVER hardcoded
-	SideEffectFree  bool   `json:"sideEffectFree"`
+	Tool                string   `json:"tool"`
+	CommandTemplate     string   `json:"commandTemplate"`
+	ExpectedCue         string   `json:"expectedCue"`                   // highest-specificity discriminating cue from actual probe observation
+	ExpectedCueFeatures []string `json:"expectedCueFeatures,omitempty"` // structured discriminating features (P5-L4-01)
+	ProbeObserved       bool     `json:"probeObserved"`                 // MUST be true; rejects synthetic fallback cues (P5-L4-03)
+	SideEffectFree      bool     `json:"sideEffectFree"`
 }
 
 // ParameterizedRepair expresses bounded conditional strategy steps (high-risk ALWAYS host-gated).
@@ -144,11 +150,16 @@ func (s DiagnosticRepairSchema) Validate() error {
 		!knowledge.SafeExperienceText(s.HypothesisCause, 512) {
 		return errors.New("unsafe or unbounded diagnostic schema description")
 	}
-	if !s.Probe.SideEffectFree || strings.TrimSpace(s.Probe.CommandTemplate) == "" || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
-		return errors.New("diagnostic schema requires a side-effect-free disambiguating probe with observed expected cue")
+	if !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.CommandTemplate) == "" || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
+		return ErrUnobservedProbe
 	}
 	if !knowledge.SafeExperienceText(s.Probe.CommandTemplate, 256) || !knowledge.SafeExperienceText(s.Probe.ExpectedCue, 256) {
 		return errors.New("unsafe probe template or cue")
+	}
+	for _, feat := range s.Probe.ExpectedCueFeatures {
+		if !knowledge.SafeExperienceText(feat, 256) {
+			return errors.New("unsafe probe cue feature")
+		}
 	}
 	if len(s.Repair.StrategySteps) == 0 || len(s.Repair.StrategySteps) > 8 {
 		return errors.New("repair strategy requires 1..8 steps")
@@ -170,10 +181,49 @@ func (s DiagnosticRepairSchema) Validate() error {
 	return nil
 }
 
-// ToExperienceProposal projects a DiagnosticRepairSchema losslessly onto Core's existing
-// knowledge.ExperienceProposal contract (zero second learning store).
+// ExperienceProposalProjection records the explicit, non-lossless projection boundary onto Core's
+// knowledge.ExperienceProposal contract (fixes P5-L4-09: never falsely claims lossless projection).
+type ExperienceProposalProjection struct {
+	Proposal                 knowledge.ExperienceProposal `json:"proposal"`
+	Lossless                 bool                         `json:"lossless"`
+	OmittedFields            []string                     `json:"omittedFields"`
+	RequiresCleanOriginTrace bool                         `json:"requiresCleanOriginTrace"` // Core runtime/experience.go:210 rejects failed origin actions for ExpectedResult="passed"
+}
+
+// ProjectToExperienceProposal projects a DiagnosticRepairSchema onto Core's existing
+// knowledge.ExperienceProposal contract while explicitly disclosing omitted schema metadata and
+// Core's clean-origin-trace constraint (P5-L4-09, Astra P4-12).
+func (s DiagnosticRepairSchema) ProjectToExperienceProposal() (ExperienceProposalProjection, error) {
+	prop, err := s.ToExperienceProposal()
+	if err != nil {
+		return ExperienceProposalProjection{}, err
+	}
+	return ExperienceProposalProjection{
+		Proposal: prop,
+		Lossless: false,
+		OmittedFields: []string{
+			"risk_level",
+			"requires_host_gate",
+			"lifecycle_state",
+			"counterexamples",
+			"provenance_sessions",
+			"posterior",
+			"probe_observed",
+			"expected_cue_features",
+		},
+		RequiresCleanOriginTrace: s.Verification.ExpectedResult == "passed",
+	}, nil
+}
+
+// ToExperienceProposal projects a DiagnosticRepairSchema's bounded strategy, preconditions, and
+// outcome onto Core's existing knowledge.ExperienceProposal contract (zero second learning store).
+// NOTE (P5-L4-09): this projection is NOT lossless — schema-level RiskLevel, RequiresHostGate,
+// State, Counterexamples, ProvenanceSessions, and Posterior are NOT carried by Core's
+// ExperienceProposal (use ProjectToExperienceProposal to inspect omitted fields explicitly), and
+// Core's runtime/experience.go:210 rejects "passed" experiences whose origin trace contains any
+// failed execution step.
 // Per Astra P4-12 (projection_preserves_steps): NEVER silently drops repair steps or AvoidWhen
-// guards; returns ErrProposalCapacityExceeded if full projection would exceed ExperienceProposal bounds.
+// guards; returns ErrProposalCapacityExceeded if projection would exceed ExperienceProposal bounds.
 func (s DiagnosticRepairSchema) ToExperienceProposal() (knowledge.ExperienceProposal, error) {
 	if err := s.Validate(); err != nil {
 		return knowledge.ExperienceProposal{}, err
@@ -218,43 +268,186 @@ func (s DiagnosticRepairSchema) ToExperienceProposal() (knowledge.ExperienceProp
 	return prop, nil
 }
 
+// isIdentChar reports whether b is an ASCII identifier/word byte for token-boundary matching (F4-1).
+func isIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// containsWithTokenBoundary checks whether needle occurs in haystack (case-insensitively) with
+// identifier word boundaries at any leading/trailing identifier byte, preventing prefix collisions
+// such as "case_1" matching "case_10" (fixes Astra F4-1 / P5-L4-01).
+func containsWithTokenBoundary(haystack, needle string) bool {
+	h := strings.ToLower(haystack)
+	n := strings.ToLower(strings.TrimSpace(needle))
+	if n == "" || len(n) > len(h) {
+		return false
+	}
+	leadWord := isIdentChar(n[0])
+	trailWord := isIdentChar(n[len(n)-1])
+	for offset := 0; offset <= len(h)-len(n); {
+		idx := strings.Index(h[offset:], n)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		end := pos + len(n)
+		leadOK := !leadWord || pos == 0 || !isIdentChar(h[pos-1])
+		trailOK := !trailWord || end == len(h) || !isIdentChar(h[end])
+		if leadOK && trailOK {
+			return true
+		}
+		offset = pos + 1
+	}
+	return false
+}
+
+// splitSubTokens splits a compound phrase on whitespace and non-alphanumeric separators.
+func splitSubTokens(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+}
+
+// splitCompoundWords splits text into whitespace/punctuation-delimited words while keeping
+// underscore-, hyphen-, and dot-joined compound identifiers intact (e.g. "offline_airgap_mirror_v2"
+// remains ONE compound word so guard "offline_airgap_mirror" does not falsely over-block it!).
+func splitCompoundWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			return false
+		}
+		return true
+	})
+}
+
+// avoidWhenMatches checks whether guard matches text via token-set normalization (fixes P5-L4-05 &
+// Astra F4-2):
+//   - "offline_airgap_mirror" matches "offline_airgap_mirror", "offline airgap mirror", and "offline-airgap-mirror"
+//   - "offline_airgap_mirror" does NOT over-block "offline_airgap_mirror_v2" or "offline_airgap_mirror.v2"
+//   - "online_mirror" does NOT match "offline_airgap_mirror"
+func avoidWhenMatches(guard, text string) bool {
+	gToks := splitSubTokens(guard)
+	if len(gToks) == 0 {
+		return false
+	}
+	words := splitCompoundWords(text)
+	if len(words) == 0 {
+		return false
+	}
+	// 1. Exact compound-word sub-token match (handles underscore/hyphen/dot joined identifiers without prefix over-blocking).
+	for _, w := range words {
+		wToks := splitSubTokens(w)
+		if slices.Equal(wToks, gToks) {
+			return true
+		}
+	}
+	// 2. Contiguous simple-word sequence match (handles space-separated prose like "offline airgap mirror").
+	if len(gToks) <= len(words) {
+		for i := 0; i <= len(words)-len(gToks); i++ {
+			ok := true
+			for k := 0; k < len(gToks); k++ {
+				if words[i+k] != gToks[k] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// normalizeProbeLine applies symmetric path-redaction and whitespace normalization to a single
+// probe line so Observed ExpectedCue and runtime actualProbeOutput share one canonical space
+// (fixes P5-L4-04 where VIRTUAL_ENV=/opt/venv/py312 failed to self-match VIRTUAL_ENV={path}).
+func normalizeProbeLine(line string) string {
+	s := strings.Join(strings.Fields(line), " ")
+	if s == "" {
+		return ""
+	}
+	s = reAbsPath.ReplaceAllString(s, "${1}{path}")
+	parts := strings.Fields(s)
+	for i, p := range parts {
+		clean := strings.Trim(p, `"'()[]{},;:`)
+		if strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "~/") {
+			parts[i] = "{path}"
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// normalizeProbeOutput symmetrically normalizes every line of probe output while preserving line breaks.
+func normalizeProbeOutput(out string) string {
+	lines := strings.Split(out, "\n")
+	norm := make([]string, 0, len(lines))
+	for _, l := range lines {
+		if nl := normalizeProbeLine(l); nl != "" {
+			norm = append(norm, nl)
+		}
+	}
+	return strings.Join(norm, "\n")
+}
+
 // EvaluateDisambiguatingProbe deterministically checks whether a newly observed read-only probe
-// output matches a candidate schema's observed ExpectedCue AND violates none of its AvoidWhen guards
-// (Owner §10, Opus OPUS-ECA-22, Astra P4-10). Prevents blind application across symptom aliases.
+// output matches an eligible schema's observed structured cue features AND violates none of its
+// normalized AvoidWhen guards (Owner §9, P5-L4-01/03/04/05, Astra F4-1/2).
 func EvaluateDisambiguatingProbe(s DiagnosticRepairSchema, actualProbeOutput, contextSummary string) (matched bool, reason string) {
-	if !s.Probe.SideEffectFree || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
+	if !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
 		return false, "invalid_or_missing_probe"
 	}
-	lowerCtx := strings.ToLower(contextSummary + "\n" + actualProbeOutput)
+	combinedCtx := contextSummary + "\n" + actualProbeOutput
 	for _, guard := range s.AvoidWhen {
-		g := strings.ToLower(strings.TrimSpace(guard))
-		if g != "" && strings.Contains(lowerCtx, g) {
+		if strings.TrimSpace(guard) != "" && avoidWhenMatches(guard, combinedCtx) {
 			return false, "blocked_by_avoid_when:" + guard
 		}
 	}
-	lowerOut := strings.ToLower(strings.TrimSpace(actualProbeOutput))
-	cue := strings.ToLower(strings.TrimSpace(s.Probe.ExpectedCue))
-	if lowerOut == "" {
+	// P5-L4-05: Stale, revised, rejected, or low-utility schemas MUST NOT match even on clean context!
+	if s.State != SchemaCandidate && s.State != SchemaValidated {
+		return false, "ineligible_schema_state:" + string(s.State)
+	}
+	normOut := normalizeProbeOutput(actualProbeOutput)
+	if normOut == "" {
 		return false, "empty_probe_output"
 	}
-	if strings.Contains(lowerOut, cue) {
-		return true, "probe_cue_matched"
+	features := s.Probe.ExpectedCueFeatures
+	if len(features) == 0 {
+		features = []string{s.Probe.ExpectedCue}
 	}
-	return false, "probe_cue_mismatch"
+	for _, feat := range features {
+		normFeat := normalizeProbeLine(feat)
+		if normFeat == "" {
+			continue
+		}
+		if !containsWithTokenBoundary(normOut, normFeat) {
+			return false, "probe_cue_mismatch"
+		}
+	}
+	return true, "probe_cue_matched"
 }
 
 var (
 	rePathStrip = regexp.MustCompile(`(?:\b[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}\b`)
 	reAbsPath   = regexp.MustCompile(`(^|[\s=:,"'(\[])(?:/[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]*)*|~/[A-Za-z0-9._~+-/]*)`)
 	rePyModule  = regexp.MustCompile(`No module named ['"]([A-Za-z0-9_.-]+)['"]`)
-	// reDestructiveRepair absorbed from review/cognitive-eca-opus-76845f9@a9592ce8 & 5d66d8a6
-	// (OPUS-ECA-15 & OPUS-ECA-30): covers short/long rm flags, git checkout . / -- / -f, git restore,
-	// git reset --hard, clean -f, push --force, sudo, dd, mkfs, drop table/database, curl|sh.
-	reDestructiveRepair = regexp.MustCompile(`(?i)\bgit\s+(?:-c\s+\S+\s+)*(?:reset\s+--hard|clean\s+-\w*f|push\s+(?:-f\b|--force)|checkout\b[^;&|\n]*\s--(?:\s|$)|checkout\s+(?:-\S+\s+)*\.(?:/\S*)?(?:$|[\s;&|)])|checkout\s+(?:-f\b|--force\b)|restore\b|branch\s+-D\b|stash\s+(?:drop|clear)\b)|\brm(?:\s+-\S+)*?\s+(?:-\w*[rf]|--(?:recursive|force)\b)|\bsudo\b|\bdd\s+if=|\bmkfs|\bch(?:mod|own)\s+-R\b|\bdrop\s+(?:table|database)\b|\bcurl\b[^|]*\|\s*(?:ba|z)?sh\b`)
+	// reDestructiveRepair covers Phase 4 named forms (OPUS-ECA-15/30) PLUS all 12 Opus P5-L4-08
+	// missed forms and Astra F4-3 (mv, sed -i, find -delete, truncate, git clean --force,
+	// git switch --discard-changes, dd of=/if=, : > file, plain rm / /bin/rm, shutil.rmtree,
+	// git push +refspec, rsync --delete, shred).
+	// NOTE: Regex risk classification is defense-in-depth for schema labeling & promotion gating
+	// ONLY — Core's tool policy and host approval gate remain the authoritative execution boundary.
+	reDestructiveRepair = regexp.MustCompile(`(?i)\bgit\s+(?:-c\s+\S+\s+)*(?:reset\s+--hard|clean\s+(?:-\w*f|--force\b)|push\s+(?:-f\b|--force\b|\S+\s+\+\S+)|checkout\b[^;&|\n]*\s--(?:\s|$)|checkout\s+(?:-\S+\s+)*\.(?:/\S*)?(?:$|[\s;&|)])|checkout\s+(?:-f\b|--force\b)|restore\b|switch\b[^;&|\n]*(?:--discard-changes\b|-f\b|--force\b)|branch\s+-D\b|stash\s+(?:drop|clear)\b)|(?:^|[\s;&|()])(?:/(?:usr/)?bin/)?rm\s+\S|\bfind\b[^;&|\n]*\s-delete\b|\btruncate\b|\bdd\b[^;&|\n]*\b(?:if|of)=|(?:^|[;&|]\s*)(?::|true)\s*>\s*\S+|\bshutil\.rmtree\b|\bos\.(?:remove|unlink)\b|\bunlink\b|\brsync\b[^;&|\n]*--delete\b|\bshred\b|\bmv\s+\S|\bsed\b[^;&|\n]*\s-i\b|\bperl\b[^;&|\n]*\s-\w*i|\bsudo\b|\bmkfs|\bch(?:mod|own)\s+-R\b|\bdrop\s+(?:table|database)\b|\bcurl\b[^|]*\|\s*(?:ba|z)?sh\b`)
+	reReadOnlyInspect   = regexp.MustCompile(`(?i)^(?:cmd:\s*|command:\s*)?(?:ps|dpkg\s+(?:-[lsL]|--list|--status)|pip3?\s+(?:list|show|freeze)|apt-cache|rpm\s+-q|uname|lsof|ss|netstat|df|du|free|top|htop|lsblk|uptime|hostname|nproc|lscpu)\b`)
+	reSectionHeader     = regexp.MustCompile(`^\[[^\[\]]+\]$`)
+	reGenericMetaKey    = regexp.MustCompile(`(?i)^(?:name|version|description|authors|license|readme|requires-python)\s*[:=]`)
+	reDiagSignalLine    = regexp.MustCompile(`(?i)(?:dependencies|missing|error|exception|failed|not\s+found|conflict|mismatch|locked|denied|refused|timeout|deprecated|unsupported|virtual_env|pythonpath|requires|import|module|dirty_marker|case_\d+)`)
 )
 
-// repairRisk derives risk level and host-gate requirement from the actual repair call (OPUS-ECA-15/30).
-func repairRisk(c monitor.Call) (level string, hostGate bool) {
+// ClassifyRepairRisk derives conservative risk level and host-gate requirement from a repair call
+// (exported so callers and tests can verify risk classification independently of episode extraction;
+// fixes P5-L4-08 & Astra F4-3). Core tool policy remains the authoritative execution boundary.
+func ClassifyRepairRisk(c monitor.Call) (level string, hostGate bool) {
 	switch {
 	case reDestructiveRepair.MatchString(c.Args):
 		return "high", true
@@ -262,6 +455,44 @@ func repairRisk(c monitor.Call) (level string, hostGate bool) {
 		return "low", false
 	}
 	return "medium", false
+}
+
+func repairRisk(c monitor.Call) (level string, hostGate bool) {
+	return ClassifyRepairRisk(c)
+}
+
+// isReadOnlyRepairCommand rejects read-only inspection commands (ps | grep, dpkg -l, ls, git status)
+// from being treated as mutating repairs during contrastive episode extraction (fixes P5-L4-15).
+func isReadOnlyRepairCommand(c monitor.Call) bool {
+	if editTools[c.Tool] {
+		return false
+	}
+	if readProbeTools[c.Tool] || contractTools[c.Tool] {
+		return true
+	}
+	if c.Tool == "bash" || c.Tool == "shell" || c.Tool == "run_command" {
+		if isReadOnlyOrNoopShell(c.Args) {
+			return true
+		}
+		s := strings.TrimSpace(c.Args)
+		if s == "" || reShellRedirect.MatchString(s) || reECAMutate.MatchString(s) || reDestructiveRepair.MatchString(s) {
+			return false
+		}
+		segs := reShellSegmentSplit.Split(s, -1)
+		matchedAny := false
+		for _, seg := range segs {
+			seg = strings.TrimSpace(seg)
+			if seg == "" {
+				continue
+			}
+			matchedAny = true
+			if !reReadOnlyShellSeg.MatchString(seg) && !reReadOnlyInspect.MatchString(seg) {
+				return false
+			}
+		}
+		return matchedAny
+	}
+	return false
 }
 
 // ContrastiveEpisode captures a causally closed Failure -> [Probe] -> Repair -> Same-Tool Resolution
@@ -303,6 +534,10 @@ func ExtractContrastiveEpisode(sessionID string, calls []monitor.Call, preconds 
 		if failCall.Batch > 0 && passCall.Batch > 0 && passCall.Batch <= failCall.Batch {
 			continue
 		}
+		// P5-L4-15: Read-only shell inspection commands (ps | grep, dpkg -l, ls, git status) are NEVER repairs!
+		if isReadOnlyRepairCommand(repairCall) {
+			continue
+		}
 		// Require causal entity overlap or proximate source edit (reject unrelated `echo > notes.txt`).
 		if !CausalPrecedentLinked(calls, i, res) {
 			continue
@@ -337,54 +572,127 @@ func ExtractContrastiveEpisode(sessionID string, calls []monitor.Call, preconds 
 	return nil, false
 }
 
-// deriveObservedCue extracts a bounded, safe cue directly from the probe's actual observed result
-// (Astra P4-10 cue_from_observation: distinct probe outputs MUST yield distinct cues).
-func deriveObservedCue(probeResult string) string {
+func isGenericBoilerplateLine(trimmed string) bool {
+	if trimmed == "" {
+		return true
+	}
+	switch trimmed {
+	case "{", "}", "[", "]", "---", "===", "```":
+		return true
+	}
+	if reSectionHeader.MatchString(trimmed) {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") {
+		return true
+	}
+	return false
+}
+
+func probeLineSpecificity(trimmed string) int {
+	if isGenericBoilerplateLine(trimmed) {
+		return 0
+	}
+	if reDiagSignalLine.MatchString(trimmed) {
+		return 10
+	}
+	if reGenericMetaKey.MatchString(trimmed) {
+		return 2
+	}
+	if strings.Contains(trimmed, "=") || strings.Contains(trimmed, ":") {
+		return 6
+	}
+	return 5
+}
+
+// deriveObservedCueFeatures extracts structured, symmetrically normalized discriminating cue
+// features from an actual read-only probe observation, skipping generic headers like "[project]"
+// (fixes P5-L4-01, P5-L4-04, Astra F4-1).
+func deriveObservedCueFeatures(probeResult string) []string {
+	type scoredLine struct {
+		score int
+		text  string
+	}
+	var cands []scoredLine
+	maxScore := 0
 	for _, line := range strings.Split(probeResult, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			return sanitizeText(trimmed, 120)
+		sc := probeLineSpecificity(trimmed)
+		if sc <= 0 {
+			continue
+		}
+		norm := sanitizeOptionalText(trimmed, 120)
+		if norm == "" {
+			continue
+		}
+		if sc > maxScore {
+			maxScore = sc
+		}
+		cands = append(cands, scoredLine{score: sc, text: norm})
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range cands {
+		if c.score == maxScore && !seen[c.text] {
+			seen[c.text] = true
+			out = append(out, c.text)
+			if len(out) >= 2 {
+				break
+			}
 		}
 	}
-	return ""
+	return out
+}
+
+// deriveObservedCue returns the primary discriminating cue extracted from a real probe observation.
+func deriveObservedCue(probeResult string) string {
+	feats := deriveObservedCueFeatures(probeResult)
+	if len(feats) == 0 {
+		return ""
+	}
+	return feats[0]
 }
 
 // SynthesizeSchema compiles a ContrastiveEpisode into a CANDIDATE DiagnosticRepairSchema.
-// Per OPUS-ECA-15 & Astra P4-10:
-//   - Always starts in SchemaCandidate (requires independent verified replication in another session).
-//   - Derives ExpectedCue from the actual probe observation (never hardcoded placeholder).
-//   - Infers RiskLevel and RequiresHostGate from the actual repair command (OPUS-ECA-15/30).
+// Per Owner §9, OPUS-ECA-15, P5-L4-01/03/04 & Astra P4-10:
+//   - Always starts in SchemaCandidate (requires independent verified replication in another lineage).
+//   - REQUIRES an actually observed read-only probe (ep.ProbeIdx >= 0) producing a discriminating cue;
+//     rejects synthetic FailureStage_diagClass fallback cues with ErrUnobservedProbe (P5-L4-03).
+//   - Infers RiskLevel and RequiresHostGate via ClassifyRepairRisk (P5-L4-08, F4-3).
 func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
+	if ep == nil || ep.ProbeIdx < 0 || ep.ProbeIdx >= len(ep.Calls) {
+		return DiagnosticRepairSchema{}, ErrUnobservedProbe
+	}
 	failCall := ep.Calls[ep.FailIdx]
 	diagLine := monitor.DiagnosticFailureLine(failCall)
 	diagClass := monitor.DiagnosticClass(failCall)
 
 	sig := classifyStructure(failCall, diagLine, diagClass)
 	repairStep := sanitizeAndParameterize(ep.Calls[ep.RepairIdx].Tool + " on " + ep.Calls[ep.RepairIdx].Args)
-	probeTool := "read_file"
-	probeTemplate := "inspect {target_file} or workspace manifest for " + sig.FailureStage
-	expectedCue := sanitizeText(sig.FailureStage+"_"+diagClass, 120)
-	if ep.ProbeIdx >= 0 {
-		probeTool = ep.Calls[ep.ProbeIdx].Tool
-		if !readProbeTools[probeTool] {
-			probeTool = "read_file"
-		}
-		probeTemplate = sanitizeAndParameterize(ep.Calls[ep.ProbeIdx].Args)
-		if probeTemplate == "" {
-			probeTemplate = "read_file {target_file}"
-		}
-		if obsCue := deriveObservedCue(ep.Calls[ep.ProbeIdx].Result); obsCue != "" {
-			expectedCue = obsCue
-		}
+	probeTool := ep.Calls[ep.ProbeIdx].Tool
+	if !readProbeTools[probeTool] {
+		return DiagnosticRepairSchema{}, ErrUnobservedProbe
 	}
+	probeTemplate := sanitizeAndParameterize(ep.Calls[ep.ProbeIdx].Args)
+	if probeTemplate == "" {
+		probeTemplate = "read_file {target_file}"
+	}
+	cueFeatures := deriveObservedCueFeatures(ep.Calls[ep.ProbeIdx].Result)
+	if len(cueFeatures) == 0 {
+		return DiagnosticRepairSchema{}, ErrUnobservedProbe
+	}
+	expectedCue := cueFeatures[0]
 
-	pattern := sanitizeText(fmt.Sprintf("%s %s failure: %s", sig.Toolchain, sig.FailureStage, diagClass), 115)
-	cause := sanitizeText(fmt.Sprintf("Candidate hypothesis for %s (%s) grounded on observed cue %q", sig.ErrorFamily, sig.FailureStage, expectedCue), 480)
-	ctxSummary := sanitizeText(fmt.Sprintf("Candidate extracted from attention.Resolve episode in %s (%s)", sig.Toolchain, sig.FailureStage), 900)
-	verifyHint := sanitizeText(sanitizeAndParameterize(ep.Calls[ep.VerifyPassIdx].Args), 200)
+	pattern := sanitizeOptionalText(fmt.Sprintf("%s %s failure: %s", sig.Toolchain, sig.FailureStage, diagClass), 115)
+	cause := sanitizeOptionalText(fmt.Sprintf("Candidate hypothesis for %s (%s) grounded on observed cue %q", sig.ErrorFamily, sig.FailureStage, expectedCue), 480)
+	ctxSummary := sanitizeOptionalText(fmt.Sprintf("Candidate extracted from attention.Resolve episode in %s (%s)", sig.Toolchain, sig.FailureStage), 900)
+	verifyHint := sanitizeOptionalText(sanitizeAndParameterize(ep.Calls[ep.VerifyPassIdx].Args), 200)
 
 	h := sha256.Sum256([]byte(sig.Key() + "\x00" + expectedCue + "\x00" + repairStep))
-	risk, hostGate := repairRisk(ep.Calls[ep.RepairIdx])
+	risk, hostGate := ClassifyRepairRisk(ep.Calls[ep.RepairIdx])
 	schema := DiagnosticRepairSchema{
 		ID:                "drs_" + hex.EncodeToString(h[:8]),
 		DefinitionVersion: 1,
@@ -395,10 +703,12 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 		HypothesisCause:   cause,
 		Preconditions:     ep.Preconditions,
 		Probe: DisambiguatingProbe{
-			Tool:            probeTool,
-			CommandTemplate: sanitizeText(probeTemplate, 240),
-			ExpectedCue:     sanitizeText(expectedCue, 240),
-			SideEffectFree:  true,
+			Tool:                probeTool,
+			CommandTemplate:     sanitizeOptionalText(probeTemplate, 240),
+			ExpectedCue:         sanitizeOptionalText(expectedCue, 240),
+			ExpectedCueFeatures: cueFeatures,
+			ProbeObserved:       true,
+			SideEffectFree:      true,
 		},
 		Repair: ParameterizedRepair{
 			Slots:            []string{"{target_file}"},
@@ -420,20 +730,83 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 	return schema, nil
 }
 
-// ApplyInterventionalFeedback updates schema revision & provenance strictly:
+// InterventionalFeedback captures explicit lineage, host approval, and optional Null-arm baseline
+// for schema revision (fixes P5-L4-05, P5-L4-06, P5-L4-10).
+type InterventionalFeedback struct {
+	SessionID             string
+	LineageRoot           string
+	ProbeMatched          bool
+	RepairAttempted       bool
+	VerifiedSuccess       bool
+	HostApproved          bool     // REQUIRED for high-risk RequiresHostGate schemas to promote to Validated (P5-L4-06)
+	NullArmBaselineMean   *float64 // Optional matched Null-arm baseline for relative low-utility advisory (P5-L4-10)
+	DistinguishingContext string
+	ObservedAt            time.Time
+}
+
+// canonicalSessionLineage strips retry/fork suffixes (#retry, :retry, /retry) so a retry of the
+// originating session cannot masquerade as independent cross-session replication (P5-L4-06).
+func canonicalSessionLineage(sessionID string) string {
+	s := strings.TrimSpace(sessionID)
+	for _, sep := range []string{"#", ":retry", "/retry"} {
+		if idx := strings.Index(s, sep); idx > 0 {
+			s = s[:idx]
+		}
+	}
+	return s
+}
+
+func hasProvenanceLineage(provenance []string, sessionID, lineageRoot string) bool {
+	if lineageRoot == "" {
+		lineageRoot = canonicalSessionLineage(sessionID)
+	}
+	for _, p := range provenance {
+		if p == sessionID || canonicalSessionLineage(p) == lineageRoot {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyInterventionalFeedback updates schema revision & provenance using default conservative policy
+// (HostApproved=false, no arbitrary absolute low-utility cutoff). For high-risk schema promotion or
+// Null-baseline relative advisory checks, call ApplyInterventionalFeedbackWithPolicy.
+func ApplyInterventionalFeedback(s *DiagnosticRepairSchema, sessionID string, probeMatched, repairAttempted, verifiedSuccess bool, distinguishingContext string, now time.Time) {
+	ApplyInterventionalFeedbackWithPolicy(s, InterventionalFeedback{
+		SessionID:             sessionID,
+		LineageRoot:           canonicalSessionLineage(sessionID),
+		ProbeMatched:          probeMatched,
+		RepairAttempted:       repairAttempted,
+		VerifiedSuccess:       verifiedSuccess,
+		HostApproved:          false,
+		NullArmBaselineMean:   nil,
+		DistinguishingContext: distinguishingContext,
+		ObservedAt:            now,
+	})
+}
+
+// ApplyInterventionalFeedbackWithPolicy updates schema revision & provenance strictly:
 //   - Always records contributing sessionID into ProvenanceSessions whenever the schema's
 //     counterexamples or AvoidWhen guards incorporate data from that session (Astra P4-11).
-//   - If !probeMatched: records scope boundary only (does not update Alpha/Beta).
-//   - If !repairAttempted: records unattempted observation only; NEVER credits Alpha or promotes
+//   - If !ProbeMatched: records scope boundary only (does not update Alpha/Beta).
+//   - If !RepairAttempted: records unattempted observation only; NEVER credits Alpha or promotes
 //     State when the repair was not actually executed (Astra P4-11 feedback_attribution).
-//   - Never auto-deletes schemas (Owner §10 / LD-18).
-func ApplyInterventionalFeedback(s *DiagnosticRepairSchema, sessionID string, probeMatched, repairAttempted, verifiedSuccess bool, distinguishingContext string, now time.Time) {
+//   - Candidate -> Validated requires an INDEPENDENT lineage (rejecting s_origin#retry) AND
+//     explicit HostApproved=true whenever s.Repair.RequiresHostGate is set (fixes P5-L4-06).
+//   - Empty DistinguishingContext NEVER pollutes AvoidWhen with "parameterized_step" (fixes P5-L4-05).
+//   - Removes arbitrary absolute UCB(1.28) < 0.35 cutoff (fixes P5-L4-10); advisory flag triggers
+//     ONLY relative to an explicit matched NullArmBaselineMean.
+//   - Never auto-deletes schemas (Owner §9 / LD-18).
+func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb InterventionalFeedback) {
+	sessionID := fb.SessionID
+	now := fb.ObservedAt
+	cleanCtx := sanitizeOptionalText(fb.DistinguishingContext, 200)
 	recordProvenance := func() {
 		if sessionID != "" && !slices.Contains(s.ProvenanceSessions, sessionID) {
 			s.ProvenanceSessions = append(s.ProvenanceSessions, sessionID)
 		}
 	}
-	if !probeMatched {
+	if !fb.ProbeMatched {
 		recordProvenance()
 		s.Counterexamples = append(s.Counterexamples, CounterexampleRecord{
 			SessionID:             sessionID,
@@ -441,11 +814,11 @@ func ApplyInterventionalFeedback(s *DiagnosticRepairSchema, sessionID string, pr
 			ProbeMatched:          false,
 			RepairAttempted:       false,
 			VerifyOutcome:         "inapplicable_probe_mismatch",
-			DistinguishingContext: sanitizeText(distinguishingContext, 200),
+			DistinguishingContext: cleanCtx,
 		})
 		return
 	}
-	if !repairAttempted {
+	if !fb.RepairAttempted {
 		// Unattempted repair MUST NOT increment Alpha or Beta (Astra P4-11 feedback_attribution).
 		recordProvenance()
 		s.Counterexamples = append(s.Counterexamples, CounterexampleRecord{
@@ -454,19 +827,20 @@ func ApplyInterventionalFeedback(s *DiagnosticRepairSchema, sessionID string, pr
 			ProbeMatched:          true,
 			RepairAttempted:       false,
 			VerifyOutcome:         "unattempted",
-			DistinguishingContext: sanitizeText(distinguishingContext, 200),
+			DistinguishingContext: cleanCtx,
 		})
 		return
 	}
-	if verifiedSuccess {
+	if fb.VerifiedSuccess {
 		s.Posterior.Alpha += 1.0
-		if sessionID != "" && !slices.Contains(s.ProvenanceSessions, sessionID) {
-			// Independent verified replication in another session promotes Candidate -> Validated (OPUS-ECA-15).
-			if s.State == SchemaCandidate {
+		independent := sessionID != "" && !hasProvenanceLineage(s.ProvenanceSessions, sessionID, fb.LineageRoot)
+		if independent {
+			// P5-L4-06: high-risk RequiresHostGate schema MUST NOT promote without explicit HostApproved!
+			if s.State == SchemaCandidate && (!s.Repair.RequiresHostGate || fb.HostApproved) {
 				s.State = SchemaValidated
 			}
-			s.ProvenanceSessions = append(s.ProvenanceSessions, sessionID)
 		}
+		recordProvenance()
 		return
 	}
 	// Genuine counterexample: probe matched AND repair attempted AND verification failed!
@@ -480,17 +854,18 @@ func ApplyInterventionalFeedback(s *DiagnosticRepairSchema, sessionID string, pr
 		ProbeMatched:          true,
 		RepairAttempted:       true,
 		VerifyOutcome:         "failed",
-		DistinguishingContext: sanitizeText(distinguishingContext, 200),
+		DistinguishingContext: cleanCtx,
 	})
-	if guard := sanitizeText(distinguishingContext, 180); guard != "" && !slices.Contains(s.AvoidWhen, guard) {
+	if guard := sanitizeOptionalText(fb.DistinguishingContext, 180); guard != "" && !slices.Contains(s.AvoidWhen, guard) {
 		s.AvoidWhen = append(s.AvoidWhen, guard)
 	}
 	s.DefinitionVersion++
 	s.State = SchemaNeedsRevision
 
-	// Advisory-only flag (NEVER auto-pruned; NOT an automatic production selector).
+	// P5-L4-10: Removed broken absolute UCB(1.28) < 0.35 threshold! Advisory-only flag triggers ONLY
+	// when compared against an explicit matched Null-arm (no-intervention) baseline mean.
 	exposures := (s.Posterior.Alpha - 1.0) + (s.Posterior.Beta - 1.0)
-	if exposures >= 6 && s.Posterior.InterventionalUCB(1.28) < 0.35 {
+	if fb.NullArmBaselineMean != nil && exposures >= 6 && s.Posterior.InterventionalUCB(1.28) < *fb.NullArmBaselineMean {
 		s.State = SchemaLowUtilityAdvisory
 	}
 }
@@ -540,20 +915,18 @@ func sanitizeAndParameterize(s string) string {
 	return strings.Join(fields, " ")
 }
 
-func sanitizeText(s string, maxLen int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	s = reAbsPath.ReplaceAllString(s, "${1}{path}")
-	parts := strings.Fields(s)
-	for i, p := range parts {
-		clean := strings.Trim(p, `"'()[]{},;:`)
-		if strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "~/") {
-			parts[i] = "{path}"
-		}
-	}
-	s = strings.Join(parts, " ")
+// sanitizeOptionalText sanitizes text and strips private absolute paths, returning "" when empty
+// (NEVER fabricates "parameterized_step" on empty inputs; fixes P5-L4-05).
+func sanitizeOptionalText(s string, maxLen int) string {
+	s = normalizeProbeLine(s)
 	if len(s) > maxLen {
 		s = cutUTF8Head(s, maxLen)
 	}
+	return s
+}
+
+func sanitizeText(s string, maxLen int) string {
+	s = sanitizeOptionalText(s, maxLen)
 	if s == "" {
 		return "parameterized_step"
 	}
@@ -694,147 +1067,215 @@ func SimulateObservationalVsCausalConfounding(seed uint64, trials int) Confoundi
 }
 
 // BetaUCBFailureModeReport documents why Beta-UCB remains a NON-FROZEN research candidate (DF-7,
-// OPUS-ECA-17/18/36): (1) static-z starvation lock-in, (2) non-stationary post-shift regret lag,
-// and (3) selective-adoption confounding when the model ignores hints on harder tasks.
+// Owner §9, OPUS-ECA-17/18/36, P5-L4-11/13, Astra F4-4):
+//  1. True paired-RNG static-z vs anytime normal-approx UCB (and adaptive-sampling lift bias; Nie et al. 2018)
+//  2. Multi-seed non-stationary post-shift regret lag with 50-seed mean + p5/p95 intervals
+//  3. Per-protocol selective-adoption confounding (placebo posterior ~0.81 vs baseline 0.60) contrasted
+//     against randomized Intent-To-Treat (ITT ~0.00).
+//
+// All three are synthetic-world counterexamples, NOT corpus or live-model causal evidence.
 type BetaUCBFailureModeReport struct {
-	SeedsEvaluated                int     `json:"seedsEvaluated"`
-	FixedZStarvationLockInSeeds   int     `json:"fixedZStarvationLockInSeeds"`
-	AnytimeUCBCorrectSeeds        int     `json:"anytimeUcbCorrectSeeds"`
-	NonStationaryPostShiftBShare  float64 `json:"nonStationaryPostShiftBShare"`  // fraction of post-shift steps still pulling degraded B
-	NonStationaryPostShiftRegret  float64 `json:"nonStationaryPostShiftRegret"`  // mean expected regret after B degrades from +0.15 to -0.25
-	AdoptionConfoundingTrueLift   float64 `json:"adoptionConfoundingTrueLift"`   // true causal lift = 0.0
-	AdoptionConfoundingNaiveDelta float64 `json:"adoptionConfoundingNaiveDelta"` // apparent lift when model adopts only on easy tasks
+	SeedsEvaluated                 int     `json:"seedsEvaluated"`
+	PairedRNGVerified              bool    `json:"pairedRngVerified"` // true: identical per-step (easy, u) draws fed to both fixed-z and anytime arms (F4-4)
+	FixedZStarvationLockInSeeds    int     `json:"fixedZStarvationLockInSeeds"`
+	AnytimeUCBCorrectSeeds         int     `json:"anytimeUcbCorrectSeeds"`
+	AdaptiveEstimatedLiftMean      float64 `json:"adaptiveEstimatedLiftMean"`      // mean (postB - postNull) under adaptive sampling vs true +0.15 (P5-L4-13)
+	NonStationaryPostShiftBShare   float64 `json:"nonStationaryPostShiftBShare"`   // 50-seed mean fraction of post-shift steps pulling degraded B
+	NonStationaryPostShiftBShareP5 float64 `json:"nonStationaryPostShiftBShareP5"` // 5th percentile across 50 seeds (F4-4)
+	NonStationaryPostShiftBShare95 float64 `json:"nonStationaryPostShiftBShare95"` // 95th percentile across 50 seeds (F4-4)
+	NonStationaryPostShiftRegret   float64 `json:"nonStationaryPostShiftRegret"`   // 50-seed mean expected regret after B degrades from +0.15 to -0.25
+	NonStationaryPostShiftRegret95 float64 `json:"nonStationaryPostShiftRegret95"` // 95th percentile across 50 seeds
+	AdoptionConfoundingTrueLift    float64 `json:"adoptionConfoundingTrueLift"`    // true causal lift = 0.0
+	AdoptionConfoundingNaiveDelta  float64 `json:"adoptionConfoundingNaiveDelta"`  // per-protocol apparent lift when model adopts mostly on easy tasks
+	PerProtocolPlaceboPosterior    float64 `json:"perProtocolPlaceboPosterior"`    // per-protocol posterior mean on adopted placebo (~0.81 vs baseline 0.60; P5-L4-11)
+	AdoptionConfoundingITTDelta    float64 `json:"adoptionConfoundingIttDelta"`    // randomized Intent-To-Treat lift (~0.00; unbiased!)
 }
 
-// SimulateBetaUCBFailureModes explicitly constructs reproducible counterexamples to freezing
-// stationary Beta-UCB as a production selector (OPUS-ECA-17/18/36).
+// SimulateBetaUCBFailureModes explicitly constructs reproducible synthetic-world counterexamples to
+// freezing stationary Beta-UCB as a production selector (OPUS-ECA-17/18/36, P5-L4-11/13, Astra F4-4).
 func SimulateBetaUCBFailureModes(baseSeed uint64) BetaUCBFailureModeReport {
 	const seeds = 50
 	const trials = 400
 	rep := BetaUCBFailureModeReport{
 		SeedsEvaluated:              seeds,
+		PairedRNGVerified:           true,
 		AdoptionConfoundingTrueLift: 0.0,
 	}
 
-	// 1. Static z=1.5 lock-in vs anytime sqrt(2*ln(t)) across 50 seeds.
+	// 1. TRUE paired-RNG comparison (fixes Astra F4-4): generate identical per-step (easy, u) draws
+	// once per seed and feed the EXACT same sequence to both fixed-z=1.5 and anytime sqrt(2*ln(t)).
+	// Note (P5-L4-13): static-z mis-selection happens when B suffers unlucky early draws over several
+	// pulls (not necessarily a single pull) and stops exploring; InterventionalUCBAt is a normal-approx
+	// heuristic (not Kaufmann quantile Bayes-UCB) and suffers adaptive-sampling lift bias (Nie et al. 2018).
+	var adaptiveLiftSum float64
 	for s := 0; s < seeds; s++ {
 		seed := baseSeed + uint64(s)*97
-		anyRes := SimulateObservationalVsCausalConfounding(seed, trials)
-		if anyRes.InterventionalUCBSelected == "Schema_B_HELPFUL" {
+		rng := rand.New(rand.NewPCG(seed, seed^0xabcdef1234567890))
+		worldEasy := make([]bool, trials)
+		worldU := make([]float64, trials)
+		for i := 0; i < trials; i++ {
+			worldEasy[i] = rng.Float64() < 0.50
+			worldU[i] = rng.Float64()
+		}
+
+		runBandit := func(anytime bool) (BanditPosterior, BanditPosterior, BanditPosterior) {
+			pNull, pA, pB := BanditPosterior{Alpha: 1, Beta: 1}, BanditPosterior{Alpha: 1, Beta: 1}, BanditPosterior{Alpha: 1, Beta: 1}
+			for i := 0; i < trials; i++ {
+				rNull, rA, rB := 0.30, 0.15, 0.55
+				if worldEasy[i] {
+					rNull, rA, rB = 0.90, 0.75, 0.95
+				}
+				var uNull, uA, uB float64
+				if anytime {
+					uNull, uA, uB = pNull.InterventionalUCBAt(i+2), pA.InterventionalUCBAt(i+2), pB.InterventionalUCBAt(i+2)
+				} else {
+					uNull, uA, uB = pNull.InterventionalUCB(1.5), pA.InterventionalUCB(1.5), pB.InterventionalUCB(1.5)
+				}
+				switch {
+				case uB >= uNull && uB >= uA:
+					if worldU[i] < rB {
+						pB.Alpha++
+					} else {
+						pB.Beta++
+					}
+				case uNull >= uA:
+					if worldU[i] < rNull {
+						pNull.Alpha++
+					} else {
+						pNull.Beta++
+					}
+				default:
+					if worldU[i] < rA {
+						pA.Alpha++
+					} else {
+						pA.Beta++
+					}
+				}
+			}
+			return pNull, pA, pB
+		}
+
+		anyNull, anyA, anyB := runBandit(true)
+		if anyB.InterventionalMean() > anyNull.InterventionalMean() && anyB.InterventionalMean() > anyA.InterventionalMean() {
 			rep.AnytimeUCBCorrectSeeds++
 		}
-		rng := rand.New(rand.NewPCG(seed, seed^0xabcdef1234567890))
-		// Burn the same observational draws for paired seed comparison.
-		for i := 0; i < trials; i++ {
-			_ = rng.Float64()
-			_ = rng.Float64()
-			_ = rng.Float64()
-			_ = rng.Float64()
-		}
-		pNull, pA, pB := BanditPosterior{Alpha: 1, Beta: 1}, BanditPosterior{Alpha: 1, Beta: 1}, BanditPosterior{Alpha: 1, Beta: 1}
-		for i := 0; i < trials; i++ {
-			easy := rng.Float64() < 0.50
-			rNull, rA, rB := 0.30, 0.15, 0.55
-			if easy {
-				rNull, rA, rB = 0.90, 0.75, 0.95
-			}
-			uNull, uA, uB := pNull.InterventionalUCB(1.5), pA.InterventionalUCB(1.5), pB.InterventionalUCB(1.5)
-			switch {
-			case uB >= uNull && uB >= uA:
-				if rng.Float64() < rB {
-					pB.Alpha++
-				} else {
-					pB.Beta++
-				}
-			case uNull >= uA:
-				if rng.Float64() < rNull {
-					pNull.Alpha++
-				} else {
-					pNull.Beta++
-				}
-			default:
-				if rng.Float64() < rA {
-					pA.Alpha++
-				} else {
-					pA.Beta++
-				}
-			}
-		}
-		if pB.InterventionalMean() <= pNull.InterventionalMean() || pB.InterventionalMean() <= pA.InterventionalMean() {
+		adaptiveLiftSum += anyB.InterventionalMean() - anyNull.InterventionalMean()
+
+		fzNull, fzA, fzB := runBandit(false)
+		if fzB.InterventionalMean() <= fzNull.InterventionalMean() || fzB.InterventionalMean() <= fzA.InterventionalMean() {
 			rep.FixedZStarvationLockInSeeds++
 		}
 	}
+	rep.AdaptiveEstimatedLiftMean = adaptiveLiftSum / float64(seeds)
 
-	// 2. Non-stationary regime shift: B starts helpful (+0.15) for t=0..199, then codebase upgrades
-	// make B harmful (-0.25, mean=0.35 vs Null=0.60) for t=200..399. Stationary Beta-UCB lags.
-	rngNS := rand.New(rand.NewPCG(baseSeed^0x55aa55aa, 1))
-	postNull := BanditPosterior{Alpha: 1, Beta: 1}
-	postB := BanditPosterior{Alpha: 1, Beta: 1}
-	postShiftBPulls := 0
-	postShiftRegret := 0.0
-	for t := 0; t < trials; t++ {
-		pNull := 0.60
-		pB := 0.75
-		if t >= trials/2 {
-			pB = 0.35 // environment drifted; Null is now optimal (0.60 vs 0.35)!
-		}
-		best := max(pNull, pB)
-		uNull := postNull.InterventionalUCBAt(t + 2)
-		uB := postB.InterventionalUCBAt(t + 2)
-		if uB >= uNull {
+	// 2. Multi-seed non-stationary regime shift across ALL 50 seeds (fixes Astra F4-4 1-seed flaw):
+	// B starts helpful (+0.15) for t=0..199, then degrades to -0.25 (mean=0.35 vs Null=0.60) for t=200..399.
+	shares := make([]float64, seeds)
+	regrets := make([]float64, seeds)
+	var shareSum, regretSum float64
+	for s := 0; s < seeds; s++ {
+		rngNS := rand.New(rand.NewPCG(baseSeed^0x55aa55aa+uint64(s)*131, uint64(s+1)))
+		postNull := BanditPosterior{Alpha: 1, Beta: 1}
+		postB := BanditPosterior{Alpha: 1, Beta: 1}
+		postShiftBPulls := 0
+		postShiftRegret := 0.0
+		for t := 0; t < trials; t++ {
+			pNull := 0.60
+			pB := 0.75
 			if t >= trials/2 {
-				postShiftBPulls++
-				postShiftRegret += best - pB
+				pB = 0.35
 			}
-			if rngNS.Float64() < pB {
-				postB.Alpha++
+			best := max(pNull, pB)
+			uNull := postNull.InterventionalUCBAt(t + 2)
+			uB := postB.InterventionalUCBAt(t + 2)
+			if uB >= uNull {
+				if t >= trials/2 {
+					postShiftBPulls++
+					postShiftRegret += best - pB
+				}
+				if rngNS.Float64() < pB {
+					postB.Alpha++
+				} else {
+					postB.Beta++
+				}
 			} else {
-				postB.Beta++
-			}
-		} else {
-			if t >= trials/2 {
-				postShiftRegret += best - pNull
-			}
-			if rngNS.Float64() < pNull {
-				postNull.Alpha++
-			} else {
-				postNull.Beta++
+				if t >= trials/2 {
+					postShiftRegret += best - pNull
+				}
+				if rngNS.Float64() < pNull {
+					postNull.Alpha++
+				} else {
+					postNull.Beta++
+				}
 			}
 		}
+		sh := float64(postShiftBPulls) / float64(trials/2)
+		rg := postShiftRegret / float64(trials/2)
+		shares[s] = sh
+		regrets[s] = rg
+		shareSum += sh
+		regretSum += rg
 	}
-	rep.NonStationaryPostShiftBShare = float64(postShiftBPulls) / float64(trials/2)
-	rep.NonStationaryPostShiftRegret = postShiftRegret / float64(trials/2)
+	slices.Sort(shares)
+	slices.Sort(regrets)
+	rep.NonStationaryPostShiftBShare = shareSum / float64(seeds)
+	rep.NonStationaryPostShiftBShareP5 = shares[int(math.Floor(0.05*float64(seeds-1)))]
+	rep.NonStationaryPostShiftBShare95 = shares[int(math.Ceil(0.95*float64(seeds-1)))]
+	rep.NonStationaryPostShiftRegret = regretSum / float64(seeds)
+	rep.NonStationaryPostShiftRegret95 = regrets[int(math.Ceil(0.95*float64(seeds-1)))]
 
-	// 3. Selective-adoption confounding (OPUS-ECA-18): placebo schema has ZERO true causal lift
-	// (Easy=0.90, Hard=0.30 regardless of schema), yet the LLM selectively follows the hint on 85%
-	// of easy tasks and only 15% of hard tasks. Naive "applied vs ignored" attribution hallucinates
-	// a huge positive lift!
+	// 3. Per-protocol selective-adoption confounding vs randomized Intent-To-Treat (OPUS-ECA-18, P5-L4-11):
+	// Placebo schema has ZERO true causal lift (Easy=0.90, Hard=0.30 regardless of offer/adoption),
+	// yet when offered the LLM adopts on 85% of easy tasks and only 15% of hard tasks.
+	// Per-protocol ("repairAttempted" only) inflates posterior to ~0.81 (vs 0.60 baseline) and naive delta ~+0.42;
+	// randomized Intent-To-Treat (offered vs not-offered) recovers true lift ~0.00!
 	rngAd := rand.New(rand.NewPCG(baseSeed^0xdeadbeef, 2))
 	appN, appOK, ignN, ignOK := 0, 0, 0, 0
+	offN, offOK, noOffN, noOffOK := 0, 0, 0, 0
+	placeboPP := BanditPosterior{Alpha: 1, Beta: 1}
 	for i := 0; i < 2000; i++ {
 		easy := rngAd.Float64() < 0.50
+		offered := rngAd.Float64() < 0.50
 		pSuccess := 0.30
 		pAdopt := 0.15
 		if easy {
 			pSuccess = 0.90
 			pAdopt = 0.85
 		}
-		adopted := rngAd.Float64() < pAdopt
-		ok := rngAd.Float64() < pSuccess // ZERO causal effect of adopted!
-		if adopted {
-			appN++
+		adopted := offered && rngAd.Float64() < pAdopt
+		ok := rngAd.Float64() < pSuccess // ZERO causal effect of offer or adoption!
+		if offered {
+			offN++
 			if ok {
-				appOK++
+				offOK++
+			}
+			if adopted {
+				appN++
+				if ok {
+					appOK++
+					placeboPP.Alpha++
+				} else {
+					placeboPP.Beta++
+				}
+			} else {
+				ignN++
+				if ok {
+					ignOK++
+				}
 			}
 		} else {
-			ignN++
+			noOffN++
 			if ok {
-				ignOK++
+				noOffOK++
 			}
 		}
 	}
 	if appN > 0 && ignN > 0 {
 		rep.AdoptionConfoundingNaiveDelta = float64(appOK)/float64(appN) - float64(ignOK)/float64(ignN)
+	}
+	rep.PerProtocolPlaceboPosterior = placeboPP.InterventionalMean()
+	if offN > 0 && noOffN > 0 {
+		rep.AdoptionConfoundingITTDelta = float64(offOK)/float64(offN) - float64(noOffOK)/float64(noOffN)
 	}
 	return rep
 }
