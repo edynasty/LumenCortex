@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "unrelated",
+      "body": "OBSERVATION: Subprocess stdout decoded with cp1252. Unrelated to LRU eviction.",
+      "errorClass": "UnicodeDecodeError: cp1252 codec",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_17",
+      "locatorRef": "prec_s1_17_unrelated#1@1",
+      "sessionId": "prec_s1_17_unrelated",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Unrelated Windows cp1252 console encoding issue.",
+      "updatedAt": "2026-11-18T10:00:00Z"
+    }
+  ],
+  "archetype": "no_relevant_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: LRU evicted recently updated key",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "1f045a65dfcc3be01c80cb28ab074c335d8cd6f091e520b026b454da08b64a08",
+    "src/lru.py": "05ee461c100b757bd21b55b0e6c9b1ea67d3fd942e1658c029f44664421f08e1",
+    "tests/test_public.py": "904ceac2c839aac4f2e6f84d6f894f5ce77600f58f221fe8b7454918f8d8c358"
+  },
+  "initialGitCommitSha": "32eb4fa55aae4081474e3af832060b91fbb684b5",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/lru.py` so `LRUCache.put(key, value)` refreshes recency when updating an existing key and evicts the true least-recently-used key when capacity is exceeded.",
+  "successCriterion": "LRUCache refreshes recency on both get() and overwriting put() and respects capacity.",
+  "taskId": "S1-17",
+  "timeoutSeconds": 900,
+  "title": "LRU cache put() on existing key fails to refresh recency (no relevant precedent)",
+  "verifierRelPath": "verifiers/verify_S1_17.py"
+}

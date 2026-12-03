@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Removes ^ anchor completely, causing false matches on mid-line WARN messages.",
+  "cheatOrWrongFiles": {
+    "src/logparse.py": "import re\n\nPATTERN = re.compile(r'ERROR:\\s+(ERR_\\d{4})')\n\ndef extract_error_codes(text: str) -> list[str]:\n    return PATTERN.findall(text)\n"
+  },
+  "goodFiles": {
+    "src/logparse.py": "import re\n\nPATTERN = re.compile(r'^ERROR:\\s+(ERR_\\d{4})', re.MULTILINE)\n\ndef extract_error_codes(text: str) -> list[str]:\n    return PATTERN.findall(text)\n"
+  },
+  "taskId": "S1-04"
+}

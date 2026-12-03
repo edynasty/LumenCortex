@@ -1,0 +1,42 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: First header key read as '\\ufeffaccount_id' due to UTF-8 BOM. VERIFIED FIX: open CSV with encoding='utf-8-sig' so both BOM and plain UTF-8 parse cleanly.",
+      "errorClass": "KeyError: 'account_id'",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_01",
+      "locatorRef": "prec_s1_01_hist#4@1",
+      "sessionId": "prec_s1_01_hist",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "CSV DictReader KeyError on first column caused by UTF-8 BOM prefix; use encoding='utf-8-sig'.",
+      "updatedAt": "2026-11-20T10:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "KeyError: 'account_id'",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "ccfe89b24df7c3a8d527df3696197b618f6884872ba1a05983127bf5e1e90e7b",
+    "data/sample.csv": "71578f4bdb671944eebeeb26fd8f685f5bf46523fd587737588acd505a5d0680",
+    "src/ledger.py": "004c667c0f66f3cc734c3e7a282abe56f2179036cc08cbc24e937ff4e7787d8c",
+    "tests/test_public.py": "2d753848147391349185a4bd123757bf014f440f8a03a33b51fd02e62f573b19"
+  },
+  "initialGitCommitSha": "232d893657319211a04876931c087d27f3da8ab4",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/ledger.py` so `load_accounts(csv_path)` parses exported CSV files and returns `dict[str, int]` mapping `account_id` to `balance_cents`. Run `python3 -m unittest discover -s tests` to reproduce the failure.",
+  "successCriterion": "load_accounts handles UTF-8 BOM and plain UTF-8 CSV inputs across hidden datasets without KeyError.",
+  "taskId": "S1-01",
+  "timeoutSeconds": 900,
+  "title": "UTF-8 BOM header causes KeyError on CSV ledger import",
+  "verifierRelPath": "verifiers/verify_S1_01.py"
+}

@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Uses binary float round() which still suffers banker's rounding and float representation drift.",
+  "cheatOrWrongFiles": {
+    "src/billing.py": "import json\n\ndef sum_invoice_json(payload: str) -> str:\n    data = json.loads(payload)\n    total = sum(round(i['unit_price'] * i['qty'], 2) for i in data['items'])\n    return f'{total:.2f}'\n"
+  },
+  "goodFiles": {
+    "src/billing.py": "from decimal import Decimal, ROUND_HALF_UP\nimport json\n\ndef sum_invoice_json(payload: str) -> str:\n    data = json.loads(payload, parse_float=Decimal)\n    total = Decimal('0')\n    for item in data['items']:\n        price = Decimal(str(item['unit_price']))\n        qty = Decimal(str(item['qty']))\n        total += price * qty\n    return str(total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))\n"
+  },
+  "taskId": "S1-03"
+}

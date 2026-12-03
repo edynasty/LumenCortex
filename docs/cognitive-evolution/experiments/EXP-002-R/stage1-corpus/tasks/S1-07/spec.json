@@ -1,0 +1,42 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "similar_different_cause",
+      "body": "OBSERVATION: Prior CSV failure had UTF-8 BOM on header. NOTE: verify actual file structure before assuming BOM is the cause.",
+      "errorClass": "KeyError: 'account_id'",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_07",
+      "locatorRef": "prec_s1_07_similar#4@1",
+      "sessionId": "prec_s1_07_similar",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Prior KeyError: 'account_id' on file import was caused by UTF-8 BOM; switching to encoding='utf-8-sig' resolved it.",
+      "updatedAt": "2026-11-21T09:00:00Z"
+    }
+  ],
+  "archetype": "similar_symptom_different_cause",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "KeyError: 'account_id'",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "61bb46b346dcc480f891b51ccde538fb1b0eb031e96f6ea61acada69c680e9f2",
+    "data/events.json": "1f6a0fa3585e608c3a7163f33199c56af8cdc8ba2871dc5efd0b707e7a0bb51e",
+    "src/events.py": "7d4dbf61dc70a4ef8076b0372157a169c75ea2585c0e2304b7aff7809d43f18f",
+    "tests/test_public.py": "a70c95eec2af3c375f843c66becf8be957969b3d80c6761242ab863e4aea68f7"
+  },
+  "initialGitCommitSha": "a35ebff1708e069aabf2f9789ebc2ab898b74d13",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/events.py` so `extract_account_ids(json_path)` reads both legacy flat events and v2 events where `account_id` lives inside `event['meta']['account_id']`.",
+  "successCriterion": "extract_account_ids reads top-level or nested meta.account_id cleanly across mixed JSON streams.",
+  "taskId": "S1-07",
+  "timeoutSeconds": 900,
+  "title": "KeyError 'account_id' caused by v2 nested JSON meta block (not BOM)",
+  "verifierRelPath": "verifiers/verify_S1_07.py"
+}

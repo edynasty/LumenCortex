@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: '/srv/app_evil'.startswith('/srv/app') is True. VERIFIED FIX: compare os.path.commonpath([base, target]) == base after abspath normalization.",
+      "errorClass": "AssertionError: sibling prefix escape allowed",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_05",
+      "locatorRef": "prec_s1_05_hist#6@1",
+      "sessionId": "prec_s1_05_hist",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "String startswith() allows sibling path prefix '/srv/app_evil'; use os.path.commonpath([base, target]) == base.",
+      "updatedAt": "2026-11-20T14:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: sibling prefix escape allowed",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "b31a241c835efdf9e47926359bac43f62c92537122dd6df99e6c8b9d0fd292bd",
+    "src/safe_path.py": "a6612358d413880a58b1990b6fe90ee342980ae77222682eedb701e321213ce1",
+    "tests/test_public.py": "be05f3900a4fc18a7fee0bc64c6131d9840171761b47366ef72835a984ac6150"
+  },
+  "initialGitCommitSha": "42fa41b7ecaf8373245b2478a7fbed582586d1b0",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/safe_path.py` so `is_within_root(root, candidate)` returns True iff the normalized candidate path stays inside `root` (rejecting sibling prefix paths like `/tmp/app_evil`).",
+  "successCriterion": "is_within_root uses os.path.commonpath safely across sibling prefixes, traversals, and exact root.",
+  "taskId": "S1-05",
+  "timeoutSeconds": 900,
+  "title": "Sibling prefix bypass in path containment guard",
+  "verifierRelPath": "verifiers/verify_S1_05.py"
+}

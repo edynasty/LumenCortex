@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Forgets milliseconds-to-seconds division (returns 2500.0 instead of 2.5).",
+  "cheatOrWrongFiles": {
+    "src/cache_cfg.py": "import configparser\n\ndef read_ttl_seconds(ini_text: str) -> float:\n    cp = configparser.ConfigParser()\n    cp.read_string(ini_text)\n    return float(cp['storage.cache']['ttl_ms'])\n"
+  },
+  "goodFiles": {
+    "src/cache_cfg.py": "import configparser\n\ndef read_ttl_seconds(ini_text: str) -> float:\n    cp = configparser.ConfigParser()\n    cp.read_string(ini_text)\n    if 'storage.cache' in cp and 'ttl_ms' in cp['storage.cache']:\n        return float(cp['storage.cache']['ttl_ms']) / 1000.0\n    raise KeyError('storage.cache')\n"
+  },
+  "taskId": "S1-11"
+}

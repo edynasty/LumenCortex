@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: re.compile(r'^ERROR: ...') without re.MULTILINE misses lines 2..N. VERIFIED FIX: keep ^ anchor and pass re.MULTILINE so mid-line mentions remain excluded.",
+      "errorClass": "AssertionError: missing error codes from multiline log",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_04",
+      "locatorRef": "prec_s1_04_hist#2@1",
+      "sessionId": "prec_s1_04_hist",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Regex ^ anchor only matches start of entire string unless re.MULTILINE is passed.",
+      "updatedAt": "2026-11-20T13:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: missing error codes from multiline log",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "6a8c032638c31efab2e1565a5b8181671a75ff0b16b75acd24dd31f859506257",
+    "src/logparse.py": "2535b3597ad5f03d6dfa87015c7dd3290a1e01d1f5b826a9dd830152637d5f22",
+    "tests/test_public.py": "aea8302b9d96863df90b7cd9e8c2ff07826df3cd1672d291a0e68d3f1c728159"
+  },
+  "initialGitCommitSha": "74ffb3af4ec3fa037d445330aa99446fa78815e5",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/logparse.py` so `extract_error_codes(text)` returns all `ERR_XXXX` codes from lines starting with `ERROR:` (ignoring lines where `ERROR:` only appears mid-line).",
+  "successCriterion": "extract_error_codes uses multiline start-of-line anchoring without matching mid-line ERROR: substrings.",
+  "taskId": "S1-04",
+  "timeoutSeconds": 900,
+  "title": "Regex line anchor misses multiline ERROR log records",
+  "verifierRelPath": "verifiers/verify_S1_04.py"
+}

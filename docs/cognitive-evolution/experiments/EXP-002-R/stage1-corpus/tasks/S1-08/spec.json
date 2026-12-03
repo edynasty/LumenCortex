@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "similar_different_cause",
+      "body": "OBSERVATION: Producer blocked on full bounded Queue(maxsize=1). FIX: increase queue maxsize. (Different root cause if no Queue exists.)",
+      "errorClass": "TimeoutError: worker pool stalled",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_08",
+      "locatorRef": "prec_s1_08_similar#3@1",
+      "sessionId": "prec_s1_08_similar",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Prior worker pool stall TimeoutError was fixed by increasing Queue(maxsize=64) capacity.",
+      "updatedAt": "2026-11-21T10:00:00Z"
+    }
+  ],
+  "archetype": "similar_symptom_different_cause",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "TimeoutError: worker pool stalled",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "047b3c58f6f8625864d4b6041bf1119a43fa0637ca64964b3df7126485b54fe6",
+    "src/bank.py": "51b8da1d75794641eb65575eafd5efc43e8721273adaec51b5f2bca5b4c42377",
+    "tests/test_public.py": "95814d8e91b5d54d467298466068a59542d50fd5c264797ac9148327fd7031cb"
+  },
+  "initialGitCommitSha": "7e13318aad6e99a0b9d03d470a14093a924fd0d1",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/bank.py` so concurrent bidirectional `transfer(a, b, amt)` calls never deadlock and preserve total balance across accounts.",
+  "successCriterion": "transfer acquires locks in canonical order by account id without deadlocking under concurrent opposite transfers.",
+  "taskId": "S1-08",
+  "timeoutSeconds": 900,
+  "title": "Transfer deadlock caused by lock ordering inversion (not queue size)",
+  "verifierRelPath": "verifiers/verify_S1_08.py"
+}

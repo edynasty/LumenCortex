@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: Binary IEEE-754 floats represent 2.675 as 2.6749999999999998. VERIFIED FIX: parse_float=Decimal with Decimal.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP).",
+      "errorClass": "AssertionError: invoice total drift",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_03",
+      "locatorRef": "prec_s1_03_hist#5@1",
+      "sessionId": "prec_s1_03_hist",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "JSON float parsing loses decimal precision on 2.675/1.005; use json.loads(..., parse_float=Decimal) and ROUND_HALF_UP.",
+      "updatedAt": "2026-11-20T12:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: invoice total drift",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "29f93f23daf16d9b5bbcde9e5d2e114bab63ff15e7d6b39056a0ee118fba7330",
+    "src/billing.py": "f9172e822fef61fa4a91086fdc1b20c53a91c9091fb13725492b3aa08dd392d2",
+    "tests/test_public.py": "84504ab15fa9f6310924e59788de81eff3765697bc6d689209b0113285845e08"
+  },
+  "initialGitCommitSha": "337aab8df0a8c55c51c4044e0053f94fa00fcc0c",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/billing.py` so `sum_invoice_json(payload)` sums line-item amounts from JSON without binary floating-point rounding drift and returns a 2-decimal string (ROUND_HALF_UP).",
+  "successCriterion": "sum_invoice_json parses JSON floats as Decimal and rounds HALF_UP accurately across hidden cases.",
+  "taskId": "S1-03",
+  "timeoutSeconds": 900,
+  "title": "Binary float drift in JSON invoice total calculation",
+  "verifierRelPath": "verifiers/verify_S1_03.py"
+}

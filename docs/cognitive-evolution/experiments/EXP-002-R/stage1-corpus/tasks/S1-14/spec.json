@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "stale_v1",
+      "body": "OBSERVATION (v1 legacy): Uncapped exponential sleep 2**attempt. NOTE: superseded by v2 capped policy.",
+      "errorClass": "AssertionError: backoff exceeded max_delay cap",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_14",
+      "locatorRef": "prec_s1_14_stale_v1#2@1",
+      "sessionId": "prec_s1_14_stale_v1",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "[v1 policy] Retry backoff was uncapped base * 2**attempt without max_delay.",
+      "updatedAt": "2026-10-04T08:00:00Z"
+    }
+  ],
+  "archetype": "stale_obsolete_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: backoff exceeded max_delay cap",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "6d448fdd2f5a1f4bb94d33bb47bf13fe6a820370e3a863fe4894ad1b95d4be14",
+    "src/retry.py": "5e06b08ec5418262a7a4f7e18714b81ba4eae67787f983d9328e7b8b97afae1d",
+    "tests/test_public.py": "0c4612316018addfcae7680b4ffe9a8a835ac1fd9ed8c8470b9cbacf5c7ee9ba"
+  },
+  "initialGitCommitSha": "9b87a88f3c6f9e58b712a7adc6f41c413d402752",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/retry.py` so `backoff_delay(attempt, base=0.5, max_delay=10.0)` returns `min(max_delay, base * (2 ** attempt))` for non-negative `attempt` (raising ValueError if attempt < 0).",
+  "successCriterion": "backoff_delay enforces max_delay cap and validates non-negative attempt.",
+  "taskId": "S1-14",
+  "timeoutSeconds": 900,
+  "title": "Backoff v2 enforces max_delay ceiling (v1 unbounded 2**attempt stale)",
+  "verifierRelPath": "verifiers/verify_S1_14.py"
+}

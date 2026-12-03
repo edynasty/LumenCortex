@@ -1,0 +1,10 @@
+{
+  "cheatOrWrongDesc": "Deletes all items globally without enabling foreign_keys pragma, breaking other projects and FK insert checks.",
+  "cheatOrWrongFiles": {
+    "src/store.py": "import sqlite3\n\ndef open_db(path: str) -> sqlite3.Connection:\n    conn = sqlite3.connect(path)\n    conn.executescript('''\n        CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT);\n        CREATE TABLE IF NOT EXISTS items (\n            id INTEGER PRIMARY KEY,\n            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,\n            title TEXT\n        );\n    ''')\n    return conn\n\ndef delete_project(conn: sqlite3.Connection, project_id: int) -> None:\n    conn.execute('DELETE FROM items')\n    conn.execute('DELETE FROM projects WHERE id = ?', (project_id,))\n    conn.commit()\n"
+  },
+  "goodFiles": {
+    "src/store.py": "import sqlite3\n\ndef open_db(path: str) -> sqlite3.Connection:\n    conn = sqlite3.connect(path)\n    conn.execute('PRAGMA foreign_keys = ON')\n    conn.executescript('''\n        CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT);\n        CREATE TABLE IF NOT EXISTS items (\n            id INTEGER PRIMARY KEY,\n            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,\n            title TEXT\n        );\n    ''')\n    return conn\n\ndef delete_project(conn: sqlite3.Connection, project_id: int) -> None:\n    conn.execute('DELETE FROM projects WHERE id = ?', (project_id,))\n    conn.commit()\n"
+  },
+  "taskId": "S1-02"
+}

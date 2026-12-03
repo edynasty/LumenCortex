@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "stale_v1",
+      "body": "OBSERVATION (v1 legacy): Used hashlib.md5 with 'md5:' prefix. NOTE: replaced in v2 security spec.",
+      "errorClass": "AssertionError: digest prefix mismatch",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_13",
+      "locatorRef": "prec_s1_13_stale_v1#4@1",
+      "sessionId": "prec_s1_13_stale_v1",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "[v1 format] Legacy cache keys used 'md5:' prefix over default json.dumps output.",
+      "updatedAt": "2026-10-03T08:00:00Z"
+    }
+  ],
+  "archetype": "stale_obsolete_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: digest prefix mismatch",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "9302a78212b637a35bbce23e5929e653967e651ae16923c7bd310a4ac919bfdb",
+    "src/digest.py": "b8de072dd36049d8f492a79f9378577ab926253b6f52ad8a0ec949ceb897caf0",
+    "tests/test_public.py": "197b3066c002ea2016a9e09ccb57ff37fd7bd245b76e454f24bc6d995a55fd2e"
+  },
+  "initialGitCommitSha": "22f70df127973d234b6f6e42dfaf3f9c67adb075",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/digest.py` so `canonical_digest(obj)` returns `'sha256:' + hex` of `json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8')`.",
+  "successCriterion": "canonical_digest computes exact sha256: prefix over compact sorted-key UTF-8 JSON.",
+  "taskId": "S1-13",
+  "timeoutSeconds": 900,
+  "title": "Digest v2 requires canonical sha256: over sorted JSON (v1 md5 stale)",
+  "verifierRelPath": "verifiers/verify_S1_13.py"
+}

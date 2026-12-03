@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "unrelated",
+      "body": "OBSERVATION: Redis service was stopped on port 6379. Unrelated to version sorting.",
+      "errorClass": "ConnectionRefusedError: redis port 6379",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_15",
+      "locatorRef": "prec_s1_15_unrelated#1@1",
+      "sessionId": "prec_s1_15_unrelated",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "Unrelated Redis socket connection refused troubleshooting note.",
+      "updatedAt": "2026-11-18T08:00:00Z"
+    }
+  ],
+  "archetype": "no_relevant_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "AssertionError: semver prerelease must precede release",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "d73829a32d200db9968433d9a76c6372f8091f800290407395cfb8f2335281e0",
+    "src/semver.py": "37115a13102b12e53760c17cb1aae0870edfd4d8b3e3739fbe5837c764e46c41",
+    "tests/test_public.py": "c4197a8ddb1319b89c8d9502d4d60ed15ce8fbb0004854a3a5ade219e6e7e64f"
+  },
+  "initialGitCommitSha": "b8067e586a05b25e2b20f3c1f0cca391295b4af0",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/semver.py` so `sort_versions(versions)` sorts SemVer strings `MAJOR.MINOR.PATCH[-PRERELEASE]` correctly with prerelease versions preceding their corresponding release (e.g. `1.0.0-alpha < 1.0.0-beta < 1.0.0`).",
+  "successCriterion": "sort_versions handles numeric major/minor/patch and prerelease-before-release ordering.",
+  "taskId": "S1-15",
+  "timeoutSeconds": 900,
+  "title": "SemVer prerelease ordering bug (no relevant precedent)",
+  "verifierRelPath": "verifiers/verify_S1_15.py"
+}

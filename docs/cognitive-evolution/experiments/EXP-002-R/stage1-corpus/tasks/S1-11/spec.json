@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "stale_v1",
+      "body": "OBSERVATION (v1 legacy): Cache config used section [cache] with key ttl_sec in seconds. NOTE: predates v2 migration.",
+      "errorClass": "KeyError: 'storage.cache'",
+      "fenced": false,
+      "lineageRoot": "hist_root_s1_11",
+      "locatorRef": "prec_s1_11_stale_v1#3@1",
+      "sessionId": "prec_s1_11_stale_v1",
+      "sourceTag": "synthetic_isolated_exp002r_zero_pii",
+      "summary": "[v1 config] Cache TTL lived under [cache] ttl_sec in seconds.",
+      "updatedAt": "2026-10-01T08:00:00Z"
+    }
+  ],
+  "archetype": "stale_obsolete_precedent",
+  "branchMaxSteps": 15,
+  "cohort": "stage1_engineering_pilot",
+  "expectedErrorClass": "KeyError: 'storage.cache'",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "b20f42656ca6a29e35f9f1a3754676f1a77fddb1b677bcc523b10aa35c2aa903",
+    "src/cache_cfg.py": "09f518255e9b91ec8e45ba98d49e16956cae76bbbb7b17816c75ed1a3c6c3509",
+    "tests/test_public.py": "f6ffa5319172870c05c3fd01e7fb920bde8b3dc4c199fefa303769c53d590182"
+  },
+  "initialGitCommitSha": "740c346252b698a3fa478b98841bc916514e87b8",
+  "maxTokensPerBranch": 120000,
+  "preforkMaxSteps": 10,
+  "prompt": "Fix `src/cache_cfg.py` so `read_ttl_seconds(ini_text)` reads v2 config format `[storage.cache]` key `ttl_ms` (milliseconds) and returns float seconds.",
+  "successCriterion": "read_ttl_seconds reads [storage.cache] ttl_ms and converts ms to seconds accurately.",
+  "taskId": "S1-11",
+  "timeoutSeconds": 900,
+  "title": "Config v2 moved cache TTL to [storage.cache] ttl_ms (v1 precedent stale)",
+  "verifierRelPath": "verifiers/verify_S1_11.py"
+}
