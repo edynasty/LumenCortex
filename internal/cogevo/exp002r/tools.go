@@ -70,6 +70,29 @@ func NewIsolatedToolRuntime(arm, workspaceDir, armHomeDir string, forbidden []st
 	}
 }
 
+// normalizeWorkspaceOutput replaces raw host workspace paths (including macOS /private symlinks)
+// with uniform "/workspace" so neither temp directory names nor blind slot names leak to the model
+// (fixes Carbon EXP002R-ADM-04 and Batch F path determinism).
+func (rt *IsolatedToolRuntime) normalizeWorkspaceOutput(s string) string {
+	if s == "" || rt.WorkspaceDir == "" {
+		return s
+	}
+	candidates := []string{rt.WorkspaceDir}
+	if abs, err := filepath.Abs(rt.WorkspaceDir); err == nil && abs != rt.WorkspaceDir {
+		candidates = append(candidates, abs)
+	}
+	if resolved, err := filepath.EvalSymlinks(rt.WorkspaceDir); err == nil {
+		candidates = append(candidates, resolved)
+	}
+	out := s
+	for _, c := range candidates {
+		if c != "" {
+			out = strings.ReplaceAll(out, c, "/workspace")
+		}
+	}
+	return out
+}
+
 // StandardToolNames returns the exact sorted tool set shared identically by every arm (Owner §6).
 func StandardToolNames() []string {
 	return []string{"bash", "edit_file", "read_file", "read_precedent", "recall", "write_file"}
@@ -248,11 +271,11 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
-		res.Output = strings.TrimSpace(string(out))
+		res.Output = rt.normalizeWorkspaceOutput(strings.TrimSpace(string(out)))
 		if err == nil {
 			res.OK = true
 		} else if res.Output == "" {
-			res.Output = err.Error()
+			res.Output = rt.normalizeWorkspaceOutput(err.Error())
 		}
 		return res
 

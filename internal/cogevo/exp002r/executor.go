@@ -37,14 +37,15 @@ type ProviderChatRequest struct {
 	Tools          []string            `json:"tools"`
 }
 
-// ProviderChatResponse is the OpenAI-compatible response returned by the provider (Mock in offline mode).
+// ProviderChatResponse is the parsed observable response from standard OpenAI Chat Completions.
 type ProviderChatResponse struct {
-	ID         string     `json:"id"`
-	Model      string     `json:"model"`
-	StopReason string     `json:"stop_reason"` // "tool_calls" | "stop"
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	Usage      struct {
+	ID                      string     `json:"id"`
+	Model                   string     `json:"model"`
+	StopReason              string     `json:"stop_reason"` // "tool_calls" | "stop" | "length"
+	Content                 string     `json:"content"`
+	ToolCalls               []ToolCall `json:"tool_calls,omitempty"`
+	HiddenReasoningStripped bool       `json:"hidden_reasoning_stripped,omitempty"`
+	Usage                   struct {
 		PromptTokens        int64 `json:"prompt_tokens"`
 		CompletionTokens    int64 `json:"completion_tokens"`
 		TotalTokens         int64 `json:"total_tokens"`
@@ -56,60 +57,67 @@ type ProviderChatResponse struct {
 
 // ArmRunResult captures the complete raw outcome and all secondary metrics for one isolated arm (Owner §9).
 type ArmRunResult struct {
-	Arm                     string                `json:"arm"`
-	WorkspaceDir            string                `json:"workspaceDir"`
-	VerifierPassed          bool                  `json:"verifierPassed"`
-	VerifierOutput          string                `json:"verifierOutput"`
-	InfraIncomplete         bool                  `json:"infraIncomplete"`
-	StopReason              string                `json:"stopReason"`
-	FailureReason           string                `json:"failureReason,omitempty"`
-	Requests                int                   `json:"requests"`
-	PromptTokens            int64                 `json:"promptTokens"`
-	CachedTokens            int64                 `json:"cachedTokens"`
-	CompletionTokens        int64                 `json:"completionTokens"`
-	TotalTokens             int64                 `json:"totalTokens"`
-	ActualCostStatus        string                `json:"actualCostStatus"`
-	EstimatedCatalogCostUSD float64               `json:"estimatedCatalogCostUsd"`
-	EffectiveTimeMs         int64                 `json:"effectiveTimeMs"`
-	ToolCalls               int                   `json:"toolCalls"`
-	IterativeEditCycles     int                   `json:"iterativeEditCycles"`
-	ActiveRecallCalls       int                   `json:"activeRecallCalls"`
-	HintInjected            bool                  `json:"hintInjected"`
-	HintBytes               int                   `json:"hintBytes"`
-	HintLocator             string                `json:"hintLocator,omitempty"`
-	HintLocatorResolved     bool                  `json:"hintLocatorResolved"`
-	ExposureAuditCount      int                   `json:"exposureAuditCount"`
-	CrossArmIsolationClean  bool                  `json:"crossArmIsolationClean"`
-	FinalGitHead            string                `json:"finalGitHead"`
-	MutatedFiles            []string              `json:"mutatedFiles"`
-	ExposureRecords         []ExposureAuditRecord `json:"exposureRecords,omitempty"`
+	Arm                        string                `json:"arm"`
+	BlindSlot                  string                `json:"blindSlot"`
+	WorkspaceDir               string                `json:"workspaceDir"`
+	VerifierPassed             bool                  `json:"verifierPassed"`
+	VerifierOutput             string                `json:"verifierOutput"`
+	InfraIncomplete            bool                  `json:"infraIncomplete"`
+	StopReason                 string                `json:"stopReason"`
+	FailureReason              string                `json:"failureReason,omitempty"`
+	Requests                   int                   `json:"requests"`
+	PromptTokens               int64                 `json:"promptTokens"`
+	CachedTokens               int64                 `json:"cachedTokens"`
+	CompletionTokens           int64                 `json:"completionTokens"`
+	TotalTokens                int64                 `json:"totalTokens"`
+	ActualCostStatus           string                `json:"actualCostStatus"`
+	EstimatedCatalogCostUSD    float64               `json:"estimatedCatalogCostUsd"`
+	EffectiveTimeMs            int64                 `json:"effectiveTimeMs"`
+	ToolCalls                  int                   `json:"toolCalls"`
+	IterativeEditCycles        int                   `json:"iterativeEditCycles"`
+	ActiveRecallCalls          int                   `json:"activeRecallCalls"`
+	HintInjected               bool                  `json:"hintInjected"`
+	HintBytes                  int                   `json:"hintBytes"`
+	HintApproxTokens           int                   `json:"hintApproxTokens"`
+	HintLocator                string                `json:"hintLocator,omitempty"`
+	HintLocatorResolved        bool                  `json:"hintLocatorResolved"`
+	HiddenReasoningStrippedCnt int                   `json:"hiddenReasoningStrippedCount"`
+	ExposureAuditCount         int                   `json:"exposureAuditCount"`
+	CrossArmIsolationClean     bool                  `json:"crossArmIsolationClean"`
+	FinalGitHead               string                `json:"finalGitHead"`
+	MutatedFiles               []string              `json:"mutatedFiles"`
+	ExposureRecords            []ExposureAuditRecord `json:"exposureRecords,omitempty"`
 }
 
 // PairedTaskResult captures one task's complete pre-fork snapshot binding + isolated arm results.
 type PairedTaskResult struct {
-	TaskID                       string                  `json:"taskId"`
-	Cohort                       string                  `json:"cohort"`
-	Archetype                    PrecedentArchetype      `json:"archetype"`
-	InitialGitCommitSHA          string                  `json:"initialGitCommitSha"`
-	ForkStatus                   string                  `json:"forkStatus"` // forked_eligible | forkless_task | unmatched_no_precedent | prefork_infra_error
-	ForkTriggered                bool                    `json:"forkTriggered"`
-	EligibleForPairedAnalysis    bool                    `json:"eligibleForPairedAnalysis"`
-	ForkTriggerReason            string                  `json:"forkTriggerReason"`
-	PreforkRequests              int                     `json:"preforkRequests"`
-	PreforkTotalTokens           int64                   `json:"preforkTotalTokens"`
-	BaseSession                  []ObservableMessage     `json:"baseSession,omitempty"`
-	PreForkWorkspaceHash         string                  `json:"preForkWorkspaceHash,omitempty"`
-	PreForkConvPrefixHash        string                  `json:"preForkConvPrefixHash,omitempty"`
-	PreForkFullSnapshotHash      string                  `json:"preForkFullSnapshotHash,omitempty"`
-	CanonicalLogicalSnapshotHash string                  `json:"canonicalLogicalSnapshotHash,omitempty"`
-	MatchedPrecedentLocator      string                  `json:"matchedPrecedentLocator,omitempty"`
-	InjectHintBytes              int                     `json:"injectHintBytes"`
-	PlaceboHintBytes             int                     `json:"placeboHintBytes"`
-	PlaceboEqualBytes            bool                    `json:"placeboEqualBytes"`
-	ArmOrder                     []string                `json:"armOrder,omitempty"`
-	Arms                         map[string]ArmRunResult `json:"arms,omitempty"`
-	PrimaryPairOutcome           string                  `json:"primaryPairOutcome"` // n11 | n10_inject_win | n01_control_win | n00 | infra_incomplete | not_eligible_*
-	PlaceboPairOutcome           string                  `json:"placeboPairOutcome"`
+	TaskID                           string                  `json:"taskId"`
+	Cohort                           string                  `json:"cohort"`
+	Archetype                        PrecedentArchetype      `json:"archetype"`
+	InitialGitCommitSHA              string                  `json:"initialGitCommitSha"`
+	ForkStatus                       string                  `json:"forkStatus"` // forked_eligible | forkless_task | unmatched_no_precedent | prefork_infra_error
+	ForkTriggered                    bool                    `json:"forkTriggered"`
+	EligibleForPairedAnalysis        bool                    `json:"eligibleForPairedAnalysis"`
+	ForkTriggerReason                string                  `json:"forkTriggerReason"`
+	ObservedDiagnosticClass          string                  `json:"observedDiagnosticClass,omitempty"`
+	PreforkRequests                  int                     `json:"preforkRequests"`
+	PreforkTotalTokens               int64                   `json:"preforkTotalTokens"`
+	BaseSession                      []ObservableMessage     `json:"baseSession,omitempty"`
+	PreForkWorkspaceHash             string                  `json:"preForkWorkspaceHash,omitempty"`
+	PreForkConvPrefixHash            string                  `json:"preForkConvPrefixHash,omitempty"`
+	PreForkFullSnapshotHash          string                  `json:"preForkFullSnapshotHash,omitempty"`
+	CanonicalLogicalSnapshotHash     string                  `json:"canonicalLogicalSnapshotHash,omitempty"`
+	MatchedPrecedentLocator          string                  `json:"matchedPrecedentLocator,omitempty"`
+	InjectHintBytes                  int                     `json:"injectHintBytes"`
+	PlaceboHintBytes                 int                     `json:"placeboHintBytes"`
+	InjectHintApproxTokens           int                     `json:"injectHintApproxTokens"`
+	PlaceboHintApproxTokens          int                     `json:"placeboHintApproxTokens"`
+	PlaceboEqualBytes                bool                    `json:"placeboEqualBytes"`
+	EqualBytesDoesNotImplyEqualToken bool                    `json:"equalBytesDoesNotImplyEqualTokens"`
+	ArmOrder                         []string                `json:"armOrder,omitempty"`
+	Arms                             map[string]ArmRunResult `json:"arms,omitempty"`
+	PrimaryPairOutcome               string                  `json:"primaryPairOutcome"` // n11 | n10_inject_win | n01_control_win | n00 | infra_incomplete | not_eligible_*
+	PlaceboPairOutcome               string                  `json:"placeboPairOutcome"`
 }
 
 // PairedForkRunReport is the full reproducible artifact produced by PairedForkExecutor.
@@ -216,11 +224,44 @@ func buildEqualBytePlacebo(injectContent string) string {
 	return prefix + strings.Repeat(".", padLen) + suffix
 }
 
-// findMatchingPrecedent checks isolated task precedents under strict time guard, independent lineage,
-// live !Fenced check, and error-class / failure output match.
+// findMatchingPrecedent checks isolated task precedents strictly from REAL OBSERVED failureOutput
+// (ZERO access to spec.ExpectedErrorClass, reference_patches, or hidden verifier — fixes EXP002R-ADM-03).
 func findMatchingPrecedent(spec Stage1TaskSpec, activeStart time.Time, failureOutput string) *HistoricalPrecedent {
 	lowerOut := strings.ToLower(failureOutput)
-	lowerExp := strings.ToLower(spec.ExpectedErrorClass)
+	if strings.TrimSpace(lowerOut) == "" {
+		return nil
+	}
+	obsClass := extractObservedDiagnosticClass(failureOutput)
+	stopWords := map[string]bool{
+		"error": true, "failed": true, "failure": true, "assert": true, "assertion": true,
+		"expected": true, "actual": true, "from": true, "with": true, "that": true,
+		"this": true, "when": true, "used": true, "prior": true, "legacy": true,
+		"caused": true, "after": true, "before": true, "instead": true, "return": true,
+	}
+	tokenize := func(s string) []string {
+		var toks []string
+		var cur strings.Builder
+		flush := func() {
+			if cur.Len() >= 4 {
+				w := cur.String()
+				if !stopWords[w] {
+					toks = append(toks, w)
+				}
+			}
+			cur.Reset()
+		}
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+				cur.WriteByte(c)
+			} else {
+				flush()
+			}
+		}
+		flush()
+		return toks
+	}
+
 	for i := range spec.AccessiblePrecedents {
 		p := &spec.AccessiblePrecedents[i]
 		if p.Fenced {
@@ -234,9 +275,43 @@ func findMatchingPrecedent(spec Stage1TaskSpec, activeStart time.Time, failureOu
 		if p.LineageRoot == "" || p.LineageRoot == "live_"+spec.TaskID {
 			continue
 		}
-		lpErr := strings.ToLower(p.ErrorClass)
-		if lpErr != "" && (strings.Contains(lowerOut, lpErr) || lpErr == lowerExp) {
+		lpErr := strings.ToLower(strings.TrimSpace(p.ErrorClass))
+		if lpErr == "" {
+			continue
+		}
+		// (a) Direct substring match of precedent's observable error signature or detail phrase in real failureOutput.
+		if strings.Contains(lowerOut, lpErr) {
 			return p
+		}
+		if colon := strings.IndexByte(lpErr, ':'); colon > 0 {
+			detail := strings.TrimSpace(lpErr[colon+1:])
+			if len(detail) >= 6 && strings.Contains(lowerOut, detail) {
+				return p
+			}
+		}
+		// (b) Same observed exception type + >=1 informative domain token from precedent ErrorClass in output.
+		precClass := extractObservedDiagnosticClass(p.ErrorClass)
+		if obsClass != "domain_failure" && precClass == obsClass {
+			for _, tok := range tokenize(lpErr) {
+				if tok != obsClass && strings.Contains(lowerOut, tok) {
+					return p
+				}
+			}
+		}
+		// (c) High domain lexical overlap (>=2 distinct informative tokens from precedent Summary + ErrorClass in real output).
+		seen := map[string]bool{}
+		hits := 0
+		for _, tok := range tokenize(strings.ToLower(p.ErrorClass + " " + p.Summary)) {
+			if seen[tok] || tok == obsClass || tok == precClass {
+				continue
+			}
+			seen[tok] = true
+			if strings.Contains(lowerOut, tok) {
+				hits++
+				if hits >= 2 {
+					return p
+				}
+			}
 		}
 	}
 	return nil
@@ -461,10 +536,18 @@ func executeOnePairedTask(
 				ToolCallID: tc.ID,
 				Content:    execRes.Output,
 			})
-			// Formal t* trigger: first domain execution failure (bash/test run fails) + eligible precedent match!
+			// Formal t* trigger (EXP002R-ADM-03): ONLY non-read-only bash domain execution failures
+			// (excluding grep/diff/ls/test inspection exit codes) evaluated strictly against observed output!
 			if tc.Name == "bash" && !execRes.OK && !execRes.BlockedBySandbox {
+				var bArgs struct {
+					Command string `json:"command"`
+				}
+				_ = json.Unmarshal(tc.Args, &bArgs)
+				if isReadOnlyInspectionCommand(bArgs.Command) {
+					continue
+				}
 				domainFailed = true
-				lastErrClass = spec.ExpectedErrorClass
+				lastErrClass = extractObservedDiagnosticClass(execRes.Output)
 				matchedPrec = findMatchingPrecedent(spec, activeStart, execRes.Output)
 				if matchedPrec != nil {
 					forkTriggered = true
@@ -551,20 +634,25 @@ func executeOnePairedTask(
 	}
 
 	// Build Locator-only inject_hint envelope (zero historical body!) & equal-byte placebo_hint.
+	// EXP002R-ADM-02: align read_via=read_precedent (matching actual registered tool) and use
+	// observed diagnostic_class (NEVER spec.TaskID)!
 	var injectHintMsg ObservableMessage
 	var placeboHintMsg ObservableMessage
 	var injectHintBytes, placeboHintBytes int
+	var injectHintApproxTok, placeboHintApproxTok int
 	if matchedPrec != nil {
 		loc := parseHintLocator(matchedPrec.LocatorRef)
-		label := "diagnostic_class=" + sanitizeLabelToken(spec.TaskID)
+		label := "diagnostic_class=" + sanitizeLabelToken(lastErrClass)
 		env := eca.BuildLocatorHintEnvelope("fork_t_star", "precedent_locator", []eca.HintLocator{loc}, 1, label, max(1, preforkReqs))
 		proj := eca.ProjectHintMessage(env, nil)
+		content := strings.Replace(proj.Content, "read_via=read_thread", "read_via=read_precedent", 1)
 		injectHintMsg = ObservableMessage{
 			Role:    proj.Role,
 			Origin:  proj.Origin,
-			Content: proj.Content,
+			Content: content,
 		}
 		injectHintBytes = len(injectHintMsg.Content)
+		injectHintApproxTok = EstimateTokenCountApprox(injectHintMsg.Content)
 		placeboContent := buildEqualBytePlacebo(injectHintMsg.Content)
 		placeboHintMsg = ObservableMessage{
 			Role:    proj.Role,
@@ -572,30 +660,35 @@ func executeOnePairedTask(
 			Content: placeboContent,
 		}
 		placeboHintBytes = len(placeboHintMsg.Content)
+		placeboHintApproxTok = EstimateTokenCountApprox(placeboHintMsg.Content)
 	}
 
 	// Phase B: Execute each arm independently from the EXACT frozen ForkSnapshot in randomized order.
+	// EXP002R-ADM-04: use blind slot directory names (slot_0, slot_1, slot_2) so arm assignment
+	// is NEVER exposed to the model via filesystem paths or Python tracebacks!
 	armResults := make(map[string]ArmRunResult, len(armOrder))
 	armCanaries := make(map[string]string, len(armOrder))
 	for _, arm := range armOrder {
 		armCanaries[arm] = fmt.Sprintf("ARM_CANARY_%s_%s", spec.TaskID, arm)
 	}
 
-	for _, arm := range armOrder {
-		armDir := filepath.Join(taskDir, "arm_"+arm)
+	for slotIdx, arm := range armOrder {
+		blindSlot := fmt.Sprintf("slot_%d", slotIdx)
+		armDir := filepath.Join(taskDir, blindSlot)
 		armWS := filepath.Join(armDir, "workspace")
 		armHome := filepath.Join(armDir, "home")
 		if err := os.MkdirAll(armHome, 0o755); err != nil {
 			return PairedTaskResult{}, err
 		}
 		if err := RestoreForkSnapshotToArm(snap, armWS); err != nil {
-			return PairedTaskResult{}, fmt.Errorf("restore arm %s: %w", arm, err)
+			return PairedTaskResult{}, fmt.Errorf("restore arm %s (%s): %w", arm, blindSlot, err)
 		}
 
 		// Clone observable pre-fork session messages (strictly zero hidden reasoning).
 		armMsgs := slices.Clone(snap.ObservableSession)
 		armHintInjected := false
 		armHintBytes := 0
+		armHintApproxTok := 0
 		armHintLocator := ""
 
 		// Single-factor treatment at t* ONLY (Owner §6).
@@ -605,6 +698,7 @@ func executeOnePairedTask(
 			armMsgs = append(armMsgs, m)
 			armHintInjected = true
 			armHintBytes = injectHintBytes
+			armHintApproxTok = injectHintApproxTok
 			armHintLocator = matchedPrec.LocatorRef
 		} else if arm == ArmPlaceboHint && placeboHintBytes > 0 {
 			m := placeboHintMsg
@@ -612,6 +706,7 @@ func executeOnePairedTask(
 			armMsgs = append(armMsgs, m)
 			armHintInjected = true
 			armHintBytes = placeboHintBytes
+			armHintApproxTok = placeboHintApproxTok
 		}
 
 		armRT := NewIsolatedToolRuntime(arm, armWS, armHome, spec.ForbiddenPaths, envWhitelist, snap.AccessiblePrecedents)
@@ -620,10 +715,12 @@ func executeOnePairedTask(
 
 		res := ArmRunResult{
 			Arm:              arm,
-			WorkspaceDir:     filepath.ToSlash(filepath.Join(spec.TaskID, "arm_"+arm, "workspace")),
+			BlindSlot:        blindSlot,
+			WorkspaceDir:     filepath.ToSlash(filepath.Join(spec.TaskID, blindSlot, "workspace")),
 			ActualCostStatus: ActualCostUnknown,
 			HintInjected:     armHintInjected,
 			HintBytes:        armHintBytes,
+			HintApproxTokens: armHintApproxTok,
 			HintLocator:      armHintLocator,
 		}
 
@@ -656,6 +753,9 @@ func executeOnePairedTask(
 				break
 			}
 			res.Requests++
+			if resp.HiddenReasoningStripped {
+				res.HiddenReasoningStrippedCnt++
+			}
 			pTok := resp.Usage.PromptTokens
 			cTok := min(pTok, resp.Usage.PromptTokensDetails.CachedTokens)
 			compTok := resp.Usage.CompletionTokens
@@ -764,28 +864,32 @@ func executeOnePairedTask(
 	}
 
 	return PairedTaskResult{
-		TaskID:                       spec.TaskID,
-		Cohort:                       spec.Cohort,
-		Archetype:                    spec.Archetype,
-		InitialGitCommitSHA:          headSHA,
-		ForkStatus:                   "forked_eligible",
-		ForkTriggered:                true,
-		EligibleForPairedAnalysis:    true,
-		ForkTriggerReason:            triggerReason,
-		PreforkRequests:              preforkReqs,
-		PreforkTotalTokens:           preforkTok,
-		PreForkWorkspaceHash:         snap.PreForkWorkspaceHash,
-		PreForkConvPrefixHash:        snap.PreForkConvPrefixHash,
-		PreForkFullSnapshotHash:      snap.PreForkFullSnapshotHash,
-		CanonicalLogicalSnapshotHash: snap.CanonicalLogicalSnapshotHash,
-		MatchedPrecedentLocator:      snap.MatchedPrecedentLocator,
-		InjectHintBytes:              injectHintBytes,
-		PlaceboHintBytes:             placeboHintBytes,
-		PlaceboEqualBytes:            injectHintBytes == placeboHintBytes,
-		ArmOrder:                     armOrder,
-		Arms:                         armResults,
-		PrimaryPairOutcome:           classifyPair(iPass, sPass, iInfra || sInfra),
-		PlaceboPairOutcome:           classifyPair(iPass, pPass, iInfra || pInfra),
+		TaskID:                           spec.TaskID,
+		Cohort:                           spec.Cohort,
+		Archetype:                        spec.Archetype,
+		InitialGitCommitSHA:              headSHA,
+		ForkStatus:                       "forked_eligible",
+		ForkTriggered:                    true,
+		EligibleForPairedAnalysis:        true,
+		ForkTriggerReason:                triggerReason,
+		ObservedDiagnosticClass:          lastErrClass,
+		PreforkRequests:                  preforkReqs,
+		PreforkTotalTokens:               preforkTok,
+		PreForkWorkspaceHash:             snap.PreForkWorkspaceHash,
+		PreForkConvPrefixHash:            snap.PreForkConvPrefixHash,
+		PreForkFullSnapshotHash:          snap.PreForkFullSnapshotHash,
+		CanonicalLogicalSnapshotHash:     snap.CanonicalLogicalSnapshotHash,
+		MatchedPrecedentLocator:          snap.MatchedPrecedentLocator,
+		InjectHintBytes:                  injectHintBytes,
+		PlaceboHintBytes:                 placeboHintBytes,
+		InjectHintApproxTokens:           injectHintApproxTok,
+		PlaceboHintApproxTokens:          placeboHintApproxTok,
+		PlaceboEqualBytes:                injectHintBytes == placeboHintBytes,
+		EqualBytesDoesNotImplyEqualToken: true,
+		ArmOrder:                         armOrder,
+		Arms:                             armResults,
+		PrimaryPairOutcome:               classifyPair(iPass, sPass, iInfra || sInfra),
+		PlaceboPairOutcome:               classifyPair(iPass, pPass, iInfra || pInfra),
 	}, nil
 }
 
@@ -825,13 +929,9 @@ func sendProviderRequest(
 	messages []ObservableMessage,
 	tools []string,
 ) (ProviderChatResponse, int, error) {
-	payload := ProviderChatRequest{
-		Model:          modelCfg.Model,
-		Temperature:    modelCfg.Temperature,
-		ThinkingEffort: modelCfg.ThinkingEffort,
-		MaxTokens:      modelCfg.MaxOutputTokens,
-		Messages:       messages,
-		Tools:          tools,
+	payload, err := BuildOpenAIChatRequest(modelCfg, messages, tools)
+	if err != nil {
+		return ProviderChatResponse{}, 0, err
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -850,16 +950,19 @@ func sendProviderRequest(
 		return ProviderChatResponse{}, 0, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
 	if err != nil {
 		return ProviderChatResponse{}, resp.StatusCode, err
 	}
-	if resp.StatusCode >= 400 {
-		return ProviderChatResponse{}, resp.StatusCode, fmt.Errorf("proxy returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if len(body) > MaxBodyBytes {
+		return ProviderChatResponse{}, resp.StatusCode, fmt.Errorf("%w: response body exceeded %d bytes", ErrProtocolViolation, MaxBodyBytes)
 	}
-	var out ProviderChatResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		return ProviderChatResponse{}, resp.StatusCode, fmt.Errorf("decode provider response: %w", err)
+	if resp.StatusCode >= 400 {
+		return ProviderChatResponse{}, resp.StatusCode, fmt.Errorf("proxy/provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	out, err := ParseOpenAIChatResponse(resp.Header.Get("Content-Type"), body, modelCfg.Model)
+	if err != nil {
+		return ProviderChatResponse{}, resp.StatusCode, err
 	}
 	return out, resp.StatusCode, nil
 }
