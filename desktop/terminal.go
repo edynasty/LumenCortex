@@ -48,9 +48,11 @@ type TerminalExit struct {
 }
 
 type terminalSession struct {
-	id   string
-	cmd  *exec.Cmd
-	file *os.File
+	id             string
+	ownerGen       uint64
+	ownerWorkspace string
+	cmd            *exec.Cmd
+	file           *os.File
 
 	closeOnce sync.Once
 	mu        sync.Mutex
@@ -58,11 +60,12 @@ type terminalSession struct {
 }
 
 type terminalManager struct {
-	mu       sync.Mutex
-	sessions map[string]*terminalSession
-	seq      int
-	max      int
-	emit     func(event string, payload any)
+	mu          sync.Mutex
+	sessions    map[string]*terminalSession
+	seq         int
+	max         int
+	minOwnerGen uint64
+	emit        func(event string, payload any)
 
 	// shell and shellArgs are the user's login shell; tests replace them with a known binary.
 	shell     string
@@ -81,6 +84,13 @@ func newTerminalManager(emit func(string, any)) *terminalManager {
 // Start opens one shell in cwd and returns its id. cwd must already be confined to the workspace
 // by the caller; the manager only checks that it is a directory.
 func (m *terminalManager) Start(cwd string, cols, rows int) (string, error) {
+	return m.StartOwned(0, "", cwd, cols, rows)
+}
+
+// StartOwned opens one shell bound to a specific workspace generation owner (R2-SOL-01 / R3 A1).
+// If workspace cleanup has already advanced past ownerGen while the PTY was spawning, the spawned
+// shell is closed immediately and never registered under the new workspace.
+func (m *terminalManager) StartOwned(ownerGen uint64, ownerWorkspace, cwd string, cols, rows int) (string, error) {
 	info, err := os.Stat(cwd)
 	if err != nil {
 		return "", err
@@ -90,6 +100,10 @@ func (m *terminalManager) Start(cwd string, cols, rows int) (string, error) {
 	}
 
 	m.mu.Lock()
+	if ownerGen > 0 && ownerGen < m.minOwnerGen {
+		m.mu.Unlock()
+		return "", errors.New("workspace changed before terminal could start")
+	}
 	if len(m.sessions) >= m.max {
 		m.mu.Unlock()
 		return "", fmt.Errorf("too many terminals (limit %d)", m.max)
@@ -106,9 +120,14 @@ func (m *terminalManager) Start(cwd string, cols, rows int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	session := &terminalSession{id: id, cmd: cmd, file: file}
+	session := &terminalSession{id: id, ownerGen: ownerGen, ownerWorkspace: ownerWorkspace, cmd: cmd, file: file}
 
 	m.mu.Lock()
+	if ownerGen > 0 && ownerGen < m.minOwnerGen {
+		m.mu.Unlock()
+		session.stop()
+		return "", errors.New("workspace changed while terminal was starting")
+	}
 	m.sessions[id] = session
 	m.mu.Unlock()
 
@@ -158,7 +177,28 @@ func (m *terminalManager) Close(id string) error {
 	return nil
 }
 
-// CloseAll stops every shell; the app calls it on shutdown and when the workspace changes.
+// CloseOwnedBefore stops only shells owned by workspace generations strictly earlier than newGen
+// (R2-SOL-01 / R3 A1), preserving terminals already registered on the newly published workspace
+// while closing every terminal of the departing workspace so none outlives a project switch.
+func (m *terminalManager) CloseOwnedBefore(newGen uint64) {
+	m.mu.Lock()
+	if newGen > m.minOwnerGen {
+		m.minOwnerGen = newGen
+	}
+	var closing []*terminalSession
+	for id, session := range m.sessions {
+		if session.ownerGen < newGen {
+			closing = append(closing, session)
+			delete(m.sessions, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, session := range closing {
+		session.stop()
+	}
+}
+
+// CloseAll stops every shell; the app calls it on shutdown.
 func (m *terminalManager) CloseAll() {
 	m.mu.Lock()
 	sessions := make([]*terminalSession, 0, len(m.sessions))

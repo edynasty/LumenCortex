@@ -251,18 +251,26 @@ type HubEventNotice struct {
 // committed in between is lost. A stream that ends any other way delivers one last notice marked Closed;
 // a stream its caller stops delivers nothing once the stop function returns (it waits for the stream).
 func (r *Runtime) SubscribeHubEvents(ctx context.Context, root, after string, buffer int, deliver func(HubEventNotice)) (func(), error) {
+	stop, _, err := r.SubscribeHubEventsOwned(ctx, root, after, buffer, deliver)
+	return stop, err
+}
+
+// SubscribeHubEventsOwned opens a Hub event stream and returns the exact Runtime generation that
+// owns the subscribed Host adapter, captured atomically under r.mu.RLock() (R3 A1/A5).
+func (r *Runtime) SubscribeHubEventsOwned(ctx context.Context, root, after string, buffer int, deliver func(HubEventNotice)) (func(), uint64, error) {
 	if root == "" {
-		return nil, errors.New("hub events need a session")
+		return nil, 0, errors.New("hub events need a session")
 	}
 	if deliver == nil {
-		return nil, errors.New("hub events need a delivery function")
+		return nil, 0, errors.New("hub events need a delivery function")
 	}
 	r.mu.RLock()
 	h, err := r.hostLocked()
 	known := r.eventKnown
+	gen := r.generation
 	r.mu.RUnlock()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if known == nil {
 		known = desktopKnowsEvent
@@ -275,13 +283,13 @@ func (r *Runtime) SubscribeHubEvents(ctx context.Context, root, after string, bu
 	sub, err := h.client.SubscribeEventsScoped(streamCtx, hostapi.SubscribeEventsScopedRequest{Scope: scope, Buffer: buffer})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, 0, err
 	}
 	open, err := sub.Open(streamCtx)
 	if err != nil {
 		_ = sub.Close()
 		cancel()
-		return nil, err
+		return nil, 0, err
 	}
 	feed := &hubFeed{ctx: streamCtx, client: h.client, scope: scope, sub: sub, tracker: hostclient.NewTracker(known), deliver: deliver}
 	done := make(chan struct{})
@@ -300,7 +308,7 @@ func (r *Runtime) SubscribeHubEvents(ctx context.Context, root, after string, bu
 		}
 		<-done
 	}
-	return stop, nil
+	return stop, gen, nil
 }
 
 // hubFeed is one Hub stream: one subscription and one tracker, processed serially.

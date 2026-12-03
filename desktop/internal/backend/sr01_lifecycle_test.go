@@ -274,4 +274,3 @@ func TestSR01_ConcurrentOpenStartCloseStress(t *testing.T) {
 		t.Fatalf("final Close: %v", err)
 	}
 }
-

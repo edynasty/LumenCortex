@@ -42,18 +42,21 @@ func (a *App) SessionRevealInFinder(sessionID, path string) error {
 // TerminalStart opens a shell in the workspace (or in cwd, a workspace-relative directory) and
 // returns its id. Output and exit arrive as terminal:output / terminal:exit events.
 func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
-	root := a.backend.WorkspacePath()
-	if root == "" {
+	if a.isClosed() {
+		return "", errAppClosing
+	}
+	owner := a.backend.Owner()
+	if owner.Workspace == "" {
 		return "", backend.ErrNoWorkspace
 	}
-	target := root
+	target := owner.Workspace
 	if trimmed := strings.TrimSpace(cwd); trimmed != "" {
 		target = trimmed
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(root, filepath.FromSlash(target))
+			target = filepath.Join(owner.Workspace, filepath.FromSlash(target))
 		}
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := filepath.EvalSymlinks(owner.Workspace)
 	if err != nil {
 		return "", err
 	}
@@ -65,15 +68,14 @@ func (a *App) TerminalStart(cwd string, cols, rows int) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", errors.New("terminal directory is outside the workspace")
 	}
-	gen := a.backend.Generation()
-	if a.isClosed() {
+	if a.isClosed() || a.backend.Generation() != owner.Generation {
 		return "", errAppClosing
 	}
-	id, err := a.terminals.Start(real, cols, rows)
+	id, err := a.terminals.StartOwned(owner.Generation, owner.Workspace, real, cols, rows)
 	if err != nil {
 		return "", err
 	}
-	if a.isClosed() || a.backend.Generation() != gen {
+	if a.isClosed() || a.backend.Generation() != owner.Generation {
 		_ = a.terminals.Close(id)
 		return "", errAppClosing
 	}
@@ -87,20 +89,26 @@ func (a *App) SessionTerminalStart(sessionID string, cols, rows int) (string, er
 	if a.isClosed() {
 		return "", errAppClosing
 	}
-	gen := a.backend.Generation()
+	owner := a.backend.Owner()
+	if owner.Workspace == "" {
+		return "", backend.ErrNoWorkspace
+	}
 	root, err := a.backend.SessionCheckoutRoot(context.Background(), sessionID)
 	if err != nil {
 		return "", err
+	}
+	if a.isClosed() || a.backend.Generation() != owner.Generation {
+		return "", errAppClosing
 	}
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return "", err
 	}
-	id, err := a.terminals.Start(real, cols, rows)
+	id, err := a.terminals.StartOwned(owner.Generation, owner.Workspace, real, cols, rows)
 	if err != nil {
 		return "", err
 	}
-	if a.isClosed() || a.backend.Generation() != gen {
+	if a.isClosed() || a.backend.Generation() != owner.Generation {
 		_ = a.terminals.Close(id)
 		return "", errAppClosing
 	}

@@ -145,6 +145,27 @@ func (r *Runtime) ControlHub(ctx context.Context, command HubCommand) (HubComman
 		r.mu.RUnlock()
 		return hubControlOutcome(command, result, err)
 	}
+	if command.Verb == lcx.HubVerbHandoff {
+		// Track in-flight handoffs so a same-project debug rebuild cannot close the supervisor in the
+		// window after the source run stops (ActiveRuns == 0) and before the target run is admitted
+		// (R3 A4). We do NOT hold r.mu.RLock() across the 20s stop wait so cross-project switches and
+		// app shutdown still acquire r.mu.Lock() and cancel the supervisor immediately.
+		r.mu.Lock()
+		sup := r.supervisor
+		if sup == nil {
+			r.mu.Unlock()
+			return HubCommandOutcome{}, ErrNoWorkspace
+		}
+		r.activeHandoffs++
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			r.activeHandoffs--
+			r.mu.Unlock()
+		}()
+		result, err := sup.Command(context.WithoutCancel(ctx), command)
+		return hubControlOutcome(command, result, err)
+	}
 	if hubVerbStartsRun(command.Verb) {
 		ctx = context.WithoutCancel(ctx)
 	}

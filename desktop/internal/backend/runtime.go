@@ -46,6 +46,11 @@ type Runtime struct {
 	// generation counts the engines this Runtime installed; an open that kept the running project does
 	// not change it (Generation).
 	generation uint64
+	// activeHandoffs counts in-flight Hub handoff commands on the current supervisor (R3 A4). While a
+	// handoff is active, the source run may have stopped before the target run is admitted (ActiveRuns == 0);
+	// a same-project debug rebuild must treat activeHandoffs > 0 as busy so it never closes the supervisor
+	// mid-handoff. Cross-project switches and Close still proceed immediately under r.mu.Lock().
+	activeHandoffs int
 	// host serves the Stable Host Contract over engine and supervisor (DT-04b); it is opened and
 	// closed with them and never owns a runtime of its own.
 	host *hostAdapter
@@ -171,6 +176,24 @@ func (r *Runtime) credentialResolver() credentialResolver {
 	return credentialResolver{store: r.credentials}
 }
 
+// WorkspaceOwner identifies the single installed Runtime generation and its canonical workspace root,
+// read atomically under r.mu.RLock() so callers bind resources (Hub streams, PTYs, forwarders, worktree
+// operations) to one consistent owner identity instead of splitting WorkspacePath and Generation reads.
+type WorkspaceOwner struct {
+	Generation uint64
+	Workspace  string
+}
+
+// Owner returns the active workspace generation and canonical root atomically.
+func (r *Runtime) Owner() WorkspaceOwner {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.host == nil {
+		return WorkspaceOwner{}
+	}
+	return WorkspaceOwner{Generation: r.generation, Workspace: r.workspace}
+}
+
 // Generation counts the workspace engines this Runtime installed. An OpenWorkspace that kept the open
 // project (the same directory under any spelling) leaves it unchanged, so the app keeps that project's
 // event forwarder, Hub stream and terminals; a change means the engine was replaced.
@@ -178,6 +201,12 @@ func (r *Runtime) Generation() uint64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.generation
+}
+
+func (r *Runtime) hasActiveHandoffs() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.activeHandoffs > 0
 }
 
 // sameDirectory reports whether a and b name one directory: os.SameFile after following symlinks, so an
@@ -211,12 +240,26 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	if path == "" {
 		return WorkspaceState{}, errors.New("workspace path is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return WorkspaceState{}, err
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return WorkspaceState{}, err
 	}
+	// Pre-validate that path is an existing directory before opening any candidate Engine (R3 A3).
+	info, err := os.Stat(abs)
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	if !info.IsDir() {
+		return WorkspaceState{}, errors.New("workspace path is not a directory")
+	}
 	r.lifecycle.Lock()
 	defer r.lifecycle.Unlock()
+	if err := ctx.Err(); err != nil {
+		return WorkspaceState{}, err
+	}
 	r.mu.RLock()
 	current, open := r.workspace, r.host != nil
 	discover, openedDebugSource := r.debugDiscover, r.debugSource
@@ -230,13 +273,94 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 		state, err := r.State(ctx)
 		// The debugger is built when a project opens (module-4-debug §3.1), so a changed setting is what
 		// reopening the same project still applies: Core is rebuilt, as before WS-01, but only while no run
-		// is active. A run keeps the engine it runs in and the setting waits for the next open.
-		if err != nil || debugSource == openedDebugSource || len(state.ActiveRuns) > 0 {
+		// or Hub handoff is active. A run or handoff keeps the engine it runs in and the setting waits for
+		// the next open.
+		if err != nil || debugSource == openedDebugSource || len(state.ActiveRuns) > 0 || r.hasActiveHandoffs() {
 			return state, err
 		}
+		execution, err := EvalOptions()
+		if err != nil {
+			return WorkspaceState{}, err
+		}
+		if r.debugRebuildHook != nil {
+			r.debugRebuildHook()
+		}
+		if err := ctx.Err(); err != nil {
+			return WorkspaceState{}, err
+		}
+		// Linearize same-project debug rebuild under r.mu.Lock() BEFORE opening any candidate Engine
+		// (SR-01 + R3 A3/A4): if a run or handoff entered before r.mu.Lock(), abort immediately with
+		// zero candidate Engine/Scheduler ever created; if idle, hold r.mu.Lock() so no Start/Handoff
+		// can slip in during rebuild, then swap atomically.
+		r.mu.Lock()
+		if r.host != nil {
+			if r.activeHandoffs > 0 {
+				r.mu.Unlock()
+				return r.State(ctx)
+			}
+			observed, activeErr := r.host.client.ActiveRuns(ctx)
+			if activeErr != nil {
+				r.mu.Unlock()
+				return WorkspaceState{}, activeErr
+			}
+			if len(observed.Runs) > 0 || observed.Truncated {
+				r.mu.Unlock()
+				return r.State(ctx)
+			}
+		}
+		next, err := lcx.Open(lcx.Options{Workspace: abs, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug})
+		if err != nil {
+			r.mu.Unlock()
+			return WorkspaceState{}, err
+		}
+		nextSupervisor, err := lcx.NewRunSupervisor(next)
+		if err != nil {
+			r.mu.Unlock()
+			_ = next.Close()
+			return WorkspaceState{}, err
+		}
+		release := func(h *hostAdapter) {
+			h.close()
+			nextSupervisor.Close()
+			_ = next.Close()
+		}
+		nextHost, err := openHostAdapter(ctx, next, nextSupervisor)
+		if err != nil {
+			r.mu.Unlock()
+			release(nil)
+			return WorkspaceState{}, err
+		}
+		rebuiltState, err := nextHost.state(ctx)
+		if err != nil {
+			r.mu.Unlock()
+			release(nextHost)
+			return WorkspaceState{}, err
+		}
+		previous := r.engine
+		previousSupervisor := r.supervisor
+		previousHost := r.host
+		r.engine = next
+		r.supervisor = nextSupervisor
+		r.host = nextHost
+		r.workspace = rebuiltState.Workspace
+		r.debugSource = debugSource
+		r.generation++
+		r.mu.Unlock()
+
+		previousHost.close()
+		if previousSupervisor != nil {
+			previousSupervisor.Close()
+		}
+		if previous != nil {
+			_ = previous.Close()
+		}
+		return rebuiltState, nil
 	}
 	execution, err := EvalOptions()
 	if err != nil {
+		return WorkspaceState{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return WorkspaceState{}, err
 	}
 	next, err := lcx.Open(lcx.Options{Workspace: abs, ProviderFactory: r.providerFactory, Eval: execution, Debug: debug})
@@ -264,28 +388,7 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 		return WorkspaceState{}, err
 	}
 
-	if sameProject && r.debugRebuildHook != nil {
-		r.debugRebuildHook()
-	}
-
 	r.mu.Lock()
-	if sameProject && r.host != nil {
-		// Re-check active runs atomically under r.mu.Lock() before swapping (SR-01). Run admissions hold
-		// r.mu.RLock() across admission, so holding r.mu.Lock() linearizes this check with every Start:
-		// any run admitted after the initial idle check is seen here and aborts the rebuild, while any
-		// Start blocked on r.mu.RLock() will see the newly installed Host after unlock.
-		observed, activeErr := r.host.client.ActiveRuns(ctx)
-		if activeErr != nil {
-			r.mu.Unlock()
-			release(nextHost)
-			return WorkspaceState{}, activeErr
-		}
-		if len(observed.Runs) > 0 || observed.Truncated {
-			r.mu.Unlock()
-			release(nextHost)
-			return r.State(ctx)
-		}
-	}
 	previous := r.engine
 	previousSupervisor := r.supervisor
 	previousHost := r.host
@@ -588,13 +691,20 @@ func validEffort(effort string) bool {
 }
 
 func (r *Runtime) Events(buffer int) (<-chan Event, func(), bool) {
+	ch, stop, _, ok := r.EventsOwned(buffer)
+	return ch, stop, ok
+}
+
+// EventsOwned subscribes to the active Engine's event bus and returns the exact Runtime generation
+// that owns that Engine, read atomically under r.mu.RLock() (R3 A1).
+func (r *Runtime) EventsOwned(buffer int) (<-chan Event, func(), uint64, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.engine == nil {
-		return nil, func() {}, false
+		return nil, func() {}, 0, false
 	}
 	ch, stop := r.engine.Events(buffer)
-	return ch, stop, true
+	return ch, stop, r.generation, true
 }
 
 func normalizedPolicy(policy string) string {

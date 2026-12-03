@@ -70,14 +70,14 @@ func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 	}
 	a.hubStreams++
 	stream := a.hubStreams
+	stopEpoch := a.hubStopEpoch
 	a.hubMu.Unlock()
-	gen := a.backend.Generation()
 	ready := make(chan struct{})
 	cancelled := make(chan struct{})
 	var cancelOnce sync.Once
 	cancelGate := func() { cancelOnce.Do(func() { close(cancelled) }) }
 
-	stop, err := a.backend.SubscribeHubEvents(ctx, sessionID, after, 0, func(notice backend.HubEventNotice) {
+	stop, ownerGen, err := a.backend.SubscribeHubEventsOwned(ctx, sessionID, after, 0, func(notice backend.HubEventNotice) {
 		select {
 		case <-ready:
 		case <-cancelled:
@@ -94,18 +94,22 @@ func (a *App) StartHubEvents(sessionID string, after string) (int64, error) {
 		cancelGate()
 		stop()
 	}
+	if a.afterHubSubscribeHook != nil {
+		a.afterHubSubscribeHook(stream)
+	}
 	a.hubMu.Lock()
-	if a.hubClosed || a.backend.Generation() != gen || a.hubStreams != stream {
+	if a.hubClosed || a.hubStopEpoch != stopEpoch || a.hubStreams != stream || ownerGen < a.hubMinOwnerGen || a.backend.Generation() != ownerGen {
 		a.hubMu.Unlock()
 		wrappedStop()
 		if a.isClosed() {
 			return 0, errAppClosing
 		}
-		return 0, errors.New("Hub event stream was superseded before it could install")
+		return 0, errors.New("Hub event stream was superseded or stopped before it could install")
 	}
 	previous := a.stopHubEvents
 	a.stopHubEvents = wrappedStop
 	a.hubActiveStream = stream
+	a.hubOwnerGen = ownerGen
 	a.hubMu.Unlock()
 	if previous != nil {
 		previous()
@@ -133,47 +137,70 @@ func (a *App) emitHubNotice(notice backend.HubEventNotice) {
 	}
 	ctx := a.ctx
 	if ctx == nil || ctx.Err() != nil {
-		go a.stopHubStream()
+		go a.stopHubStreamIfActive(notice.Stream)
 		return
 	}
 	a.emitHubEvent(ctx, notice)
 }
 
 func (a *App) StopHubEvents() {
-	a.setHubStream(nil)
-}
-
-// setHubStream installs stop as the window's only Hub stream, closing the previous one.
-func (a *App) setHubStream(stop func()) {
 	a.hubMu.Lock()
+	a.hubStopEpoch++
 	previous := a.stopHubEvents
-	a.stopHubEvents = stop
-	if stop == nil {
-		a.hubActiveStream = 0
-	}
+	a.stopHubEvents = nil
+	a.hubActiveStream = 0
+	a.hubOwnerGen = 0
 	a.hubMu.Unlock()
 	if previous != nil {
 		previous()
 	}
 }
 
-func (a *App) stopHubStreamForShutdown() {
+func (a *App) stopHubStreamIfActive(stream int64) {
 	a.hubMu.Lock()
-	a.hubClosed = true
+	if stream != 0 && a.hubActiveStream != stream {
+		a.hubMu.Unlock()
+		return
+	}
 	stop := a.stopHubEvents
 	a.stopHubEvents = nil
 	a.hubActiveStream = 0
+	a.hubOwnerGen = 0
 	a.hubMu.Unlock()
 	if stop != nil {
 		stop()
 	}
 }
 
-func (a *App) stopHubStream() {
+// stopHubStreamBefore stops only a Hub stream owned by a workspace generation strictly older than
+// newGen (R2-SOL-01 / R3 A1), and raises hubMinOwnerGen so any late in-flight subscribe for an older
+// generation is closed without disturbing the new workspace's stream (R3 A5).
+func (a *App) stopHubStreamBefore(newGen uint64) {
 	a.hubMu.Lock()
+	if newGen > a.hubMinOwnerGen {
+		a.hubMinOwnerGen = newGen
+	}
+	var stop func()
+	if a.stopHubEvents != nil && a.hubOwnerGen < newGen {
+		stop = a.stopHubEvents
+		a.stopHubEvents = nil
+		a.hubActiveStream = 0
+		a.hubOwnerGen = 0
+	}
+	a.hubMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+func (a *App) stopHubStreamForShutdown() {
+	a.hubMu.Lock()
+	a.hubClosed = true
+	a.hubStopEpoch++
 	stop := a.stopHubEvents
 	a.stopHubEvents = nil
 	a.hubActiveStream = 0
+	a.hubOwnerGen = 0
 	a.hubMu.Unlock()
 	if stop != nil {
 		stop()

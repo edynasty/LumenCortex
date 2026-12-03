@@ -21,16 +21,22 @@ type App struct {
 	closedMu    sync.RWMutex
 	closed      bool
 
-	eventMu    sync.Mutex
-	stopEvents func()
+	eventMu       sync.Mutex
+	stopEvents    func()
+	eventOwnerGen uint64
 
-	// hubMu guards the window's one Hub event stream (app_hub.go). The inspector shows one root at a
-	// time, so a new subscription replaces the previous one.
+	// hubMu guards the window's one Hub event stream (app_hub.go). Each stream is bound to the
+	// Runtime workspace generation that owns it (hubOwnerGen), and hubMinOwnerGen / hubStopEpoch
+	// prevent old workspace cleanup or late in-flight subscribes from disturbing a newer owner
+	// (R2-SOL-01, R3 A1/A5).
 	hubMu           sync.Mutex
 	stopHubEvents   func()
 	// hubStreams numbers StartHubEvents calls; each stream's notices carry its number.
 	hubStreams      int64
 	hubActiveStream int64
+	hubOwnerGen     uint64
+	hubMinOwnerGen  uint64
+	hubStopEpoch    uint64
 	hubClosed       bool
 
 	// terminals owns every pty of this window (terminal.go); shutdown and a workspace change
@@ -53,6 +59,10 @@ type App struct {
 	// afterBackendOpenHook, when set by a test, runs in OpenWorkspace immediately after backend.OpenWorkspace
 	// succeeds (SR-01). Nil in production.
 	afterBackendOpenHook func(path string)
+
+	// afterHubSubscribeHook, when set by a test, runs in StartHubEvents immediately after
+	// backend.SubscribeHubEventsOwned returns and before installing the stream (R3 A5). Nil in production.
+	afterHubSubscribeHook func(stream int64)
 }
 
 func NewApp() *App {
@@ -98,22 +108,37 @@ func (a *App) shutdown(context.Context) {
 
 func (a *App) stopEventForwarder() {
 	a.eventMu.Lock()
-	defer a.eventMu.Unlock()
-	if a.stopEvents != nil {
-		a.stopEvents()
-		a.stopEvents = nil
+	stop := a.stopEvents
+	a.stopEvents = nil
+	a.eventOwnerGen = 0
+	a.eventMu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }
 
-func (a *App) startEventForwarder() {
-	a.stopEventForwarder()
-	events, stop, ok := a.backend.Events(256)
+func (a *App) startEventForwarderFor(minGen uint64) {
+	events, stop, ownerGen, ok := a.backend.EventsOwned(256)
 	if !ok {
 		return
 	}
+	if a.isClosed() || ownerGen < minGen {
+		stop()
+		return
+	}
 	a.eventMu.Lock()
+	if a.isClosed() || a.eventOwnerGen >= ownerGen {
+		a.eventMu.Unlock()
+		stop()
+		return
+	}
+	previous := a.stopEvents
 	a.stopEvents = stop
+	a.eventOwnerGen = ownerGen
 	a.eventMu.Unlock()
+	if previous != nil {
+		previous()
+	}
 
 	ctx := a.ctx
 	emit := a.emitRuntimeEvent
@@ -146,8 +171,7 @@ func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 	if a.isClosed() {
 		return backend.WorkspaceState{}, errAppClosing
 	}
-	previous := a.backend.WorkspacePath()
-	generation := a.backend.Generation()
+	prevOwner := a.backend.Owner()
 	state, err := a.backend.OpenWorkspace(context.Background(), path)
 	if err != nil {
 		// Nothing was switched (HB-D10): the open project, its streams and its terminals stay as they were.
@@ -156,21 +180,20 @@ func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 	if a.afterBackendOpenHook != nil {
 		a.afterBackendOpenHook(path)
 	}
+	newOwner := a.backend.Owner()
 	// The open project again, under any spelling (WS-01, HB-D01): Core kept its engine, so its runs, the
 	// event forwarder, the Hub stream and the terminals all stay.
-	if a.backend.Generation() == generation {
+	if newOwner.Generation == prevOwner.Generation {
 		return state, nil
 	}
-	// The Hub stream was subscribed on the engine this open replaced, so it is stopped here instead of
-	// being left to end whenever that engine's channel closes (HB-06): until it ended, the panel took
-	// deliveries from a workspace that was no longer open and could not tell why they stopped.
-	a.stopHubStream()
-	// A shell started in the old project must not outlive the switch: its cwd no longer belongs
-	// to the workspace the inspector shows. Both paths are Core's canonical ones.
-	if state.Workspace != previous && a.terminals != nil {
-		a.terminals.CloseAll()
+	// Stop ONLY resources owned by generations older than newOwner.Generation (R2-SOL-01 / R3 A1):
+	// a Hub stream or PTY already registered on the newly published workspace B MUST survive, while
+	// every Hub stream and PTY owned by the departing workspace A is closed cleanly.
+	a.stopHubStreamBefore(newOwner.Generation)
+	if state.Workspace != prevOwner.Workspace && a.terminals != nil {
+		a.terminals.CloseOwnedBefore(newOwner.Generation)
 	}
-	a.startEventForwarder()
+	a.startEventForwarderFor(newOwner.Generation)
 	return state, nil
 }
 
