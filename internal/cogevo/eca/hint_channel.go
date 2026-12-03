@@ -25,30 +25,132 @@ const WithdrawnHintPlaceholder = "[cognitive_hint: withdrawn due to source revoc
 // MaxHintBodyBytes bounds each typed cognitive hint (locator-first compact budget).
 const MaxHintBodyBytes = 320
 
-// CognitiveHintEnvelope is the typed, provenance-bearing cognitive hint contract (DF-6 / ID-10).
-// Every cross-session hint MUST carry non-empty SourceSessionIDs, FenceEpoch, and positive
-// EmittedAtStep; HintID binds all identity fields (Astra P4-08, OPUS-ECA-10).
-type CognitiveHintEnvelope struct {
-	HintID           string   `json:"hintId"`
-	Origin           string   `json:"origin"`
-	Kind             string   `json:"kind"` // "precedent_locator" | "diagnostic_schema" | "completion_grounding"
-	TargetCallID     string   `json:"targetCallId,omitempty"`
-	SourceSessionIDs []string `json:"sourceSessionIds"`
-	FenceEpoch       uint64   `json:"fenceEpoch"`
-	LineageComplete  bool     `json:"lineageComplete"`
-	Body             string   `json:"body"`
-	TTLSteps         int      `json:"ttlSteps"`      // 0 = append-only (DF-6 default)
-	EmittedAtStep    int      `json:"emittedAtStep"` // positive step index when emitted
+// ValidHintKinds allowlists the three recognized typed cognitive hint kinds (P5-MEM-13).
+var ValidHintKinds = map[string]bool{
+	"precedent_locator":    true,
+	"diagnostic_schema":    true,
+	"completion_grounding": true,
 }
 
-// BuildTypedHintEnvelope constructs a bounded CognitiveHintEnvelope (defaulting EmittedAtStep=1
-// for callers that do not pass an explicit step; prefer BuildTypedHintEnvelopeAtStep).
+// HintLocator is an authoritative pointer to historical evidence without copying any historical
+// source prose into the persisted hint row (Owner §8 / P5-MEM-10 / Astra §3.1).
+type HintLocator struct {
+	SessionID string `json:"sessionId"`
+	FirstSeq  int64  `json:"firstSeq"`
+	LastSeq   int64  `json:"lastSeq"`
+	CallID    string `json:"callId,omitempty"`
+	Ordinal   int    `json:"ordinal,omitempty"`
+}
+
+// Canonical renders the deterministic locator token (e.g. "sess#12@2[call_1]").
+func (l HintLocator) Canonical() string {
+	base := l.SessionID + "#" + strconv.FormatInt(l.FirstSeq, 10)
+	if l.LastSeq > l.FirstSeq {
+		base += "-" + strconv.FormatInt(l.LastSeq, 10)
+	}
+	if l.Ordinal > 0 {
+		base += "@" + strconv.Itoa(l.Ordinal)
+	}
+	if l.CallID != "" {
+		base += "[" + l.CallID + "]"
+	}
+	return base
+}
+
+// Valid reports whether l names an authoritative session and non-negative message sequence
+// (matching Core session_messages's 0-based seq column).
+func (l HintLocator) Valid() bool {
+	if l.SessionID == "" || l.FirstSeq < 0 {
+		return false
+	}
+	if l.LastSeq < 0 || (l.LastSeq > 0 && l.LastSeq < l.FirstSeq) {
+		return false
+	}
+	return true
+}
+
+// CognitiveHintEnvelope is the typed, provenance-bearing cognitive hint contract (Owner §8 / DF-6 / ID-10).
+// Per Owner §8 binding ruling: cross-session hints MUST carry ONLY Locators (LocatorOnly=true),
+// NEVER persisting historical source text inside the append-only hint row.
+type CognitiveHintEnvelope struct {
+	HintID           string        `json:"hintId"`
+	Origin           string        `json:"origin"`
+	Kind             string        `json:"kind"` // must be in ValidHintKinds
+	TargetCallID     string        `json:"targetCallId,omitempty"`
+	SourceSessionIDs []string      `json:"sourceSessionIds"`
+	Locators         []HintLocator `json:"locators,omitempty"`
+	LocatorOnly      bool          `json:"locatorOnly"` // Owner §8: true => zero historical source text persisted
+	FenceEpoch       uint64        `json:"fenceEpoch"`
+	LineageComplete  bool          `json:"lineageComplete"`
+	Body             string        `json:"body"`          // for LocatorOnly: static non-source structural label only
+	TTLSteps         int           `json:"ttlSteps"`      // 0 = append-only (DF-6 default)
+	EmittedAtStep    int           `json:"emittedAtStep"` // positive step index when emitted
+}
+
+// BuildLocatorHintEnvelope is the Owner §8 canonical constructor: builds a Locator-only hint
+// carrying authoritative HintLocators (binding SessionID, FirstSeq/LastSeq, CallID, Ordinal) and a
+// static non-source structural label (e.g. "diagnostic_class=import_error"), NEVER copying historical
+// source text onto disk (closes P5-MEM-10 & Astra §3.1 Seq binding).
+func BuildLocatorHintEnvelope(targetCallID, kind string, locators []HintLocator, fenceEpoch uint64, structuralLabel string, emittedAtStep int) *CognitiveHintEnvelope {
+	cleanLabel := sanitizeStructuralLabel(structuralLabel)
+	complete := len(locators) > 0
+	dedupSrc := make([]string, 0, len(locators))
+	cleanLocs := make([]HintLocator, 0, len(locators))
+	for _, loc := range locators {
+		if !loc.Valid() {
+			complete = false
+			continue
+		}
+		if loc.LastSeq == 0 {
+			loc.LastSeq = loc.FirstSeq
+		}
+		cleanLocs = append(cleanLocs, loc)
+		if !slices.Contains(dedupSrc, loc.SessionID) {
+			dedupSrc = append(dedupSrc, loc.SessionID)
+		}
+	}
+	slices.Sort(dedupSrc)
+	slices.SortFunc(cleanLocs, func(a, b HintLocator) int {
+		return strings.Compare(a.Canonical(), b.Canonical())
+	})
+	if emittedAtStep < 0 {
+		emittedAtStep = 0
+	}
+	hintID := computeHintID(kind, targetCallID, dedupSrc, cleanLocs, fenceEpoch, emittedAtStep, cleanLabel, true)
+	return &CognitiveHintEnvelope{
+		HintID:           hintID,
+		Origin:           OriginCognitiveHint,
+		Kind:             kind,
+		TargetCallID:     targetCallID,
+		SourceSessionIDs: dedupSrc,
+		Locators:         cleanLocs,
+		LocatorOnly:      true,
+		FenceEpoch:       fenceEpoch,
+		LineageComplete:  complete && len(dedupSrc) > 0,
+		Body:             cleanLabel,
+		TTLSteps:         0,
+		EmittedAtStep:    emittedAtStep,
+	}
+}
+
+func sanitizeStructuralLabel(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 120 {
+		s = cutUTF8Head(s, 120)
+	}
+	return s
+}
+
+// BuildTypedHintEnvelope constructs a legacy non-locator CognitiveHintEnvelope (defaulting
+// EmittedAtStep=1). Retained only for backward test compatibility; prefer BuildLocatorHintEnvelope
+// per Owner §8 so no historical source prose is ever persisted in append-only rows.
 func BuildTypedHintEnvelope(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps int) *CognitiveHintEnvelope {
 	return BuildTypedHintEnvelopeAtStep(targetCallID, kind, sources, fenceEpoch, body, ttlSteps, 1)
 }
 
-// BuildTypedHintEnvelopeAtStep constructs a bounded CognitiveHintEnvelope with explicit emission
-// step, strict LineageComplete semantics (OPUS-ECA-10), and source/epoch/step-bound HintID (Astra P4-08).
+// BuildTypedHintEnvelopeAtStep constructs a legacy non-locator CognitiveHintEnvelope with explicit
+// step and strict LineageComplete semantics. Because LocatorOnly is false, AuditChannelInvariants
+// honestly marks PurgeRemovesAllCopies=false on append-only storage (P5-MEM-10).
 func BuildTypedHintEnvelopeAtStep(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps, emittedAtStep int) *CognitiveHintEnvelope {
 	cleanBody := strings.TrimSpace(body)
 	if len(cleanBody) > MaxHintBodyBytes {
@@ -67,27 +169,14 @@ func BuildTypedHintEnvelopeAtStep(targetCallID, kind string, sources []string, f
 	if emittedAtStep < 0 {
 		emittedAtStep = 0
 	}
-	// Hash ALL identity dimensions so distinct sources, epochs, or steps never collide (Astra P4-08).
-	var keyBuf strings.Builder
-	keyBuf.WriteString(kind)
-	keyBuf.WriteByte(0)
-	keyBuf.WriteString(targetCallID)
-	keyBuf.WriteByte(0)
-	keyBuf.WriteString(strings.Join(dedup, ","))
-	keyBuf.WriteByte(0)
-	keyBuf.WriteString(strconv.FormatUint(fenceEpoch, 10))
-	keyBuf.WriteByte(0)
-	keyBuf.WriteString(strconv.Itoa(emittedAtStep))
-	keyBuf.WriteByte(0)
-	keyBuf.WriteString(cleanBody)
-	sum := sha256.Sum256([]byte(keyBuf.String()))
-
+	hintID := computeHintID(kind, targetCallID, dedup, nil, fenceEpoch, emittedAtStep, cleanBody, false)
 	return &CognitiveHintEnvelope{
-		HintID:           "hint_" + hex.EncodeToString(sum[:8]),
+		HintID:           hintID,
 		Origin:           OriginCognitiveHint,
 		Kind:             kind,
 		TargetCallID:     targetCallID,
 		SourceSessionIDs: dedup,
+		LocatorOnly:      false,
 		FenceEpoch:       fenceEpoch,
 		LineageComplete:  complete,
 		Body:             cleanBody,
@@ -96,10 +185,48 @@ func BuildTypedHintEnvelopeAtStep(targetCallID, kind string, sources []string, f
 	}
 }
 
-// ProjectHintMessage projects a stored CognitiveHintEnvelope for a model request at currentStep,
-// substituting WithdrawnHintPlaceholder whenever any source is fenced (DF-6).
+func computeHintID(kind, targetCallID string, sources []string, locs []HintLocator, fenceEpoch uint64, emittedAtStep int, body string, locatorOnly bool) string {
+	var keyBuf strings.Builder
+	keyBuf.WriteString(kind)
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(targetCallID)
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(strings.Join(sources, ","))
+	keyBuf.WriteByte(0)
+	for i, loc := range locs {
+		if i > 0 {
+			keyBuf.WriteByte(',')
+		}
+		keyBuf.WriteString(loc.Canonical())
+	}
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(strconv.FormatUint(fenceEpoch, 10))
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(strconv.Itoa(emittedAtStep))
+	keyBuf.WriteByte(0)
+	if locatorOnly {
+		keyBuf.WriteString("locator_only")
+	} else {
+		keyBuf.WriteString("legacy_body")
+	}
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(body)
+	sum := sha256.Sum256([]byte(keyBuf.String()))
+	// 128-bit prefix (32 hex chars) resists birthday collisions across arbitrary run scales.
+	return "hint_" + hex.EncodeToString(sum[:16])
+}
+
+// ProjectHintMessage projects a stored CognitiveHintEnvelope for a model request:
+//   - Refuses nil, LineageComplete==false (P5-MEM-12), or unknown Kind (P5-MEM-13), returning zero Message.
+//   - Substitutes WithdrawnHintPlaceholder whenever ANY source in SourceSessionIDs is fenced.
+//   - For LocatorOnly envelopes (Owner §8), renders ONLY locator references + read_thread directive
+//     (ZERO historical source prose persisted or projected).
+//
+// Role boundary note (P5-MEM-14 / IDEP-P5-2): in Core's current protocol.Message schema, runtime
+// side notices use Role="user" with Origin distinguishing framework advisory from user prompts;
+// Locator-only payloads eliminate cross-session raw-prose prompt injection through this boundary.
 func ProjectHintMessage(env *CognitiveHintEnvelope, fenced map[string]bool) protocol.Message {
-	if env == nil {
+	if env == nil || !env.LineageComplete || !ValidHintKinds[env.Kind] {
 		return protocol.Message{}
 	}
 	for _, sid := range env.SourceSessionIDs {
@@ -111,32 +238,45 @@ func ProjectHintMessage(env *CognitiveHintEnvelope, fenced map[string]bool) prot
 			}
 		}
 	}
+	if env.LocatorOnly {
+		locStrs := make([]string, 0, len(env.Locators))
+		for _, loc := range env.Locators {
+			locStrs = append(locStrs, loc.Canonical())
+		}
+		content := fmt.Sprintf("[cognitive_hint:%s hint_id=%s locators=%s read_via=read_thread]",
+			env.Kind, env.HintID, strings.Join(locStrs, ","))
+		if env.Body != "" {
+			content += " " + env.Body
+		}
+		return protocol.Message{
+			Role:    "user",
+			Origin:  OriginCognitiveHint,
+			Content: content,
+		}
+	}
 	return protocol.Message{
-		Role:    "user",
-		Origin:  OriginCognitiveHint,
-		Content: fmt.Sprintf("[cognitive_hint:%s sources=%s] %s", env.Kind, strings.Join(env.SourceSessionIDs, ","), env.Body),
+		Role:   "user",
+		Origin: OriginCognitiveHint,
+		Content: fmt.Sprintf("[cognitive_hint:%s hint_id=%s sources=%s] %s",
+			env.Kind, env.HintID, strings.Join(env.SourceSessionIDs, ","), env.Body),
 	}
 }
 
-// HintDeliveryChannel enumerates the 4 delivery channels evaluated in DF-6 & EXP-011.
-// Default Phase 5 recommendation (DF-6): ChannelImmutableSideNotice (append-only typed message
-// with OriginCognitiveHint and withdrawn placeholder projection).
+// HintDeliveryChannel enumerates the 4 delivery channels evaluated in DF-6 & EXP-011/012.
 type HintDeliveryChannel string
 
 const (
 	ChannelLegacyHookAppend      HintDeliveryChannel = "legacy_hook_append"
 	ChannelMidPrefixEphemeralTTL HintDeliveryChannel = "mid_prefix_ephemeral_ttl"
-	// ChannelImmutableSideNotice is the DF-6 recommended default: append-only typed message with
-	// OriginCognitiveHint, deterministic Compaction/Recovery traceability, 0 prefix invalidations,
-	// and withdrawn placeholder projection on source revocation.
-	ChannelImmutableSideNotice HintDeliveryChannel = "immutable_typed_side_notice"
-	// ChannelUncachedTailTypedHint is retained strictly as an experimental non-default arm; requires
-	// provider tail-breakpoint verification and loses post-TTL provenance in context projections.
+	// ChannelImmutableSideNotice is the DF-6 / Owner §8 recommended default: append-only locator-only
+	// typed message with OriginCognitiveHint, deterministic Compaction/Recovery traceability,
+	// 0 prefix invalidations, and withdrawn placeholder projection on source revocation.
+	ChannelImmutableSideNotice   HintDeliveryChannel = "immutable_typed_side_notice"
 	ChannelUncachedTailTypedHint HintDeliveryChannel = "uncached_tail_typed_hint"
 )
 
-// ChannelInvariantReport audits channel invariants and EXPLICITLY distinguishes channels
-// (OPUS-ECA-16) and separates prototype verification from production Engine ID-10 wiring (CE-11).
+// ChannelInvariantReport audits channel invariants dynamically per envelope (P5-MEM-10/12/13,
+// Astra §3.3) and separates prototype verification from production Engine ID-10 wiring (CE-11).
 type ChannelInvariantReport struct {
 	Channel                        HintDeliveryChannel `json:"channel"`
 	RawToolResultJSONIntact        bool                `json:"rawToolResultJsonIntact"`
@@ -145,11 +285,12 @@ type ChannelInvariantReport struct {
 	ID10RevokePropagates           bool                `json:"id10RevokePropagates"`
 	PurgeRemovesAllCopies          bool                `json:"purgeRemovesAllCopies"`
 	NonReindexedAsRawFact          bool                `json:"nonReindexedAsRawFact"`
-	RecoveryAndCompactionTraceable bool                `json:"recoveryAndCompactionTraceable"` // distinguishes append-only vs TTL (OPUS-ECA-16 / DF-6)
-	PrefixCachePreserved           bool                `json:"prefixCachePreserved"`           // distinguishes mid-prefix TTL vs append-only/tail
-	EngineID10Wired                bool                `json:"engineId10Wired"`                // ALWAYS false in research prototype (CE-11 stays PRODUCTION_BLOCKED!)
-	AllInvariantsPass              bool                `json:"allInvariantsPass"`              // 6 core §8 prototype invariants
-	AllDF6InvariantsPass           bool                `json:"allDf6InvariantsPass"`           // full DF-6 prototype invariants (ONLY append-only typed passes!)
+	RecoveryAndCompactionTraceable bool                `json:"recoveryAndCompactionTraceable"`
+	PrefixCachePreserved           bool                `json:"prefixCachePreserved"`
+	LocatorOnlyNoPersistedProse    bool                `json:"locatorOnlyNoPersistedProse"`
+	EngineID10Wired                bool                `json:"engineId10Wired"` // ALWAYS false in research prototype (CE-11 stays PRODUCTION_BLOCKER_OPEN!)
+	AllInvariantsPass              bool                `json:"allInvariantsPass"`
+	AllDF6InvariantsPass           bool                `json:"allDf6InvariantsPass"`
 }
 
 // ChannelCostReport strictly separates serialized bytes, tokens, cache hits, segment mismatches,
@@ -167,24 +308,27 @@ type ChannelCostReport struct {
 	UncachedInputTokens         int64               `json:"uncachedInputTokens"`
 	CacheHitRatio               float64             `json:"cacheHitRatio"`
 	CacheInvalidations          int                 `json:"cacheInvalidations"`
-	AllSegmentMismatches        int                 `json:"allSegmentMismatches"` // honest raw mismatch count incl. tail segment (Astra P4-09)
+	AllSegmentMismatches        int                 `json:"allSegmentMismatches"`
 	BaselineNoHintInputCostUSD  float64             `json:"baselineNoHintInputCostUsd"`
 	EstimatedInputCostUSD       float64             `json:"estimatedInputCostUsd"`
 	DeltaCostVsNoHintUSD        float64             `json:"deltaCostVsNoHintUsd"`
 	TotalInputCostRatioVsNoHint float64             `json:"totalInputCostRatioVsNoHint"`
 }
 
-// AuditChannelInvariants tests all §8 + DF-6 invariants without test-side origin pre-filtering
-// (proving real sessionlog.Extract skips OriginCognitiveHint; Astra P4-08) and genuinely
-// discriminating between append-only and TTL channels (OPUS-ECA-16).
+// AuditChannelInvariants dynamically evaluates every DF-6 & Owner §8 invariant against env
+// (fixes P5-MEM-10, P5-MEM-12, P5-MEM-13, Astra §3.3 — ZERO hardcoded channel pass constants).
 func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) ChannelInvariantReport {
 	rep := ChannelInvariantReport{
 		Channel:         ch,
-		EngineID10Wired: false, // Explicit honesty: real Engine wiring remains PRODUCTION_BLOCKED (CE-11).
+		EngineID10Wired: false, // Explicit honesty: real Engine wiring remains PRODUCTION_BLOCKER_OPEN (CE-11).
 	}
 	if env == nil {
 		return rep
 	}
+	validKind := ValidHintKinds[env.Kind]
+	validStep := env.EmittedAtStep > 0
+	rep.LocatorOnlyNoPersistedProse = env.LocatorOnly && len(env.Locators) > 0
+
 	origToolJSON := `{"error":"note text must be 1-512 bytes"}`
 	origMsg := protocol.Message{Role: "tool", Name: "note_write", ToolCallID: "call_nw", Content: origToolJSON}
 
@@ -198,10 +342,15 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 		storedMsgs = []protocol.Message{mutated}
 	case ChannelMidPrefixEphemeralTTL, ChannelImmutableSideNotice, ChannelUncachedTailTypedHint:
 		hintMsg := ProjectHintMessage(env, nil)
-		storedMsgs = []protocol.Message{origMsg, hintMsg}
-		if env.LineageComplete {
+		storedMsgs = []protocol.Message{origMsg}
+		if hintMsg.Content != "" {
+			storedMsgs = append(storedMsgs, hintMsg)
+		}
+		if env.LineageComplete && validKind && validStep {
 			recordedEdges = append(recordedEdges, env.SourceSessionIDs...)
 		}
+	default:
+		return rep
 	}
 
 	// 1. Raw ToolResult JSON intact?
@@ -215,28 +364,39 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 	dec.DisallowUnknownFields()
 	rep.ReceiptNotesIntact = json.Valid([]byte(storedMsgs[0].Content)) && dec.Decode(&nw) == nil && nw.Error != nil
 
-	// 3. Workflow observes clean pre-hint tool result (ID-09 protects workflow on legacy).
-	rep.WorkflowUnmodified = rep.RawToolResultJSONIntact || ch == ChannelLegacyHookAppend
+	// 3. Workflow observes unmodified tool result (no hardcoded legacy pass — Astra §3.3).
+	rep.WorkflowUnmodified = rep.RawToolResultJSONIntact
 
-	// 4. ID-10 prototype provenance check: REQUIRES non-empty complete lineage (OPUS-ECA-10 / P4-08)!
-	revokedSource := ""
-	if len(env.SourceSessionIDs) > 0 {
-		revokedSource = env.SourceSessionIDs[0]
+	// 4. ID-10 prototype provenance check: tests EVERY source in SourceSessionIDs (Astra §3.3)!
+	allSourcesRevocable := env.LineageComplete && validKind && validStep && len(env.SourceSessionIDs) > 0
+	for _, sid := range env.SourceSessionIDs {
+		if !slices.Contains(recordedEdges, sid) {
+			allSourcesRevocable = false
+			break
+		}
+		withdrawnProj := ProjectHintMessage(env, map[string]bool{sid: true})
+		if withdrawnProj.Content != WithdrawnHintPlaceholder {
+			allSourcesRevocable = false
+			break
+		}
 	}
-	rep.ID10RevokePropagates = env.LineageComplete && revokedSource != "" && slices.Contains(recordedEdges, revokedSource)
+	rep.ID10RevokePropagates = allSourcesRevocable
 
-	// 5. Purge: typed channel replaces/removes via recorded edges + projection placeholder;
-	// legacy hook fails whenever body omits literal source ID.
+	// 5. Purge (P5-MEM-10 / Owner §8):
+	//    - Legacy hook: fails unless body carries literal source ID (and still mutates tool JSON).
+	//    - Append-only typed channel: PurgeRemovesAllCopies is true ONLY when LocatorOnlyNoPersistedProse
+	//      is true (zero historical source text persisted in the append-only row!) AND every source
+	//      withdraws cleanly to WithdrawnHintPlaceholder. Legacy copied-prose append-only rows honestly
+	//      report PurgeRemovesAllCopies=false because the persisted row survives source purge!
 	if ch == ChannelLegacyHookAppend {
-		rep.PurgeRemovesAllCopies = revokedSource != "" && strings.Contains(env.Body, revokedSource)
+		rep.PurgeRemovesAllCopies = false
 	} else {
-		withdrawnProj := ProjectHintMessage(env, map[string]bool{revokedSource: true})
-		rep.PurgeRemovesAllCopies = rep.ID10RevokePropagates &&
-			withdrawnProj.Content == WithdrawnHintPlaceholder &&
-			!strings.Contains(withdrawnProj.Content, env.Body)
+		rep.PurgeRemovesAllCopies = rep.ID10RevokePropagates && rep.LocatorOnlyNoPersistedProse
 	}
 
-	// 6. Non-reindexing via REAL sessionlog.Extract WITHOUT any caller pre-filtering (Astra P4-08)!
+	// 6. Non-reindexing via REAL sessionlog.Extract WITHOUT caller pre-filtering.
+	//    Check strictly whether Extract emitted any unit from the hint row (seq 2) or containing
+	//    "[cognitive_hint:" or "[hook]" (fixes P5-MEM-13 false fail on short body "b").
 	seqs := make([]int64, len(storedMsgs))
 	for i := range storedMsgs {
 		seqs[i] = int64(i + 1)
@@ -244,31 +404,32 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 	units := sessionlog.Extract("consumer", storedMsgs, seqs, sessionlog.GranularityMessage)
 	leakedIntoIndex := false
 	for _, u := range units {
-		if strings.Contains(u.Text, env.Body) || strings.Contains(u.Text, "[cognitive_hint:") {
+		if u.FirstSeq == 2 || strings.Contains(u.Text, "[cognitive_hint:") || strings.Contains(u.Text, "[hook]") {
 			leakedIntoIndex = true
 		}
 	}
 	rep.NonReindexedAsRawFact = !leakedIntoIndex
 
-	// 7. DF-6 discriminating properties (OPUS-ECA-16):
-	// Ephemeral TTL channels lose projected source visibility after TTLSteps while derived claims
-	// persist in later turns, and rely on transient turn counters across Recovery/Compaction.
+	// 7. DF-6 discriminating properties computed dynamically per envelope (P5-MEM-13):
 	switch ch {
 	case ChannelImmutableSideNotice:
-		rep.RecoveryAndCompactionTraceable = true
-		rep.PrefixCachePreserved = true
+		// Append-only channel requires TTLSteps == 0, positive EmittedAtStep, and valid Kind!
+		rep.RecoveryAndCompactionTraceable = env.TTLSteps == 0 && validKind && validStep && env.LineageComplete
+		rep.PrefixCachePreserved = env.TTLSteps == 0
 	case ChannelUncachedTailTypedHint:
-		rep.RecoveryAndCompactionTraceable = env.TTLSteps <= 0
+		rep.RecoveryAndCompactionTraceable = env.TTLSteps == 0 && validKind && validStep && env.LineageComplete
 		rep.PrefixCachePreserved = true
 	case ChannelMidPrefixEphemeralTTL:
-		rep.RecoveryAndCompactionTraceable = env.TTLSteps <= 0
+		rep.RecoveryAndCompactionTraceable = env.TTLSteps == 0 && validKind && validStep && env.LineageComplete
 		rep.PrefixCachePreserved = false
 	case ChannelLegacyHookAppend:
 		rep.RecoveryAndCompactionTraceable = false
 		rep.PrefixCachePreserved = false
 	}
 
-	rep.AllInvariantsPass = rep.RawToolResultJSONIntact &&
+	rep.AllInvariantsPass = validKind &&
+		validStep &&
+		rep.RawToolResultJSONIntact &&
 		rep.ReceiptNotesIntact &&
 		rep.WorkflowUnmodified &&
 		rep.ID10RevokePropagates &&
@@ -276,6 +437,7 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 		rep.NonReindexedAsRawFact
 
 	rep.AllDF6InvariantsPass = rep.AllInvariantsPass &&
+		rep.LocatorOnlyNoPersistedProse &&
 		rep.RecoveryAndCompactionTraceable &&
 		rep.PrefixCachePreserved
 	return rep
@@ -297,6 +459,10 @@ var DefaultCachePricing = PricingModel{
 
 // SimulateChannelEconomics models an N-turn trajectory under exact LCP prefix matching, reporting
 // BOTH marginal delta USD AND total simulated input USD plus raw AllSegmentMismatches (Astra P4-09).
+// Note (P5-MEM-15): append-only immutable side notice is chosen for provenance/recovery/compaction
+// auditability, NOT as a universal cost winner (past ~91 remaining turns an appended hint costs
+// slightly more cached-input USD than a mid-prefix TTL hint, though all typed channels stay within
+// ~0.2% of no-hint baseline).
 func SimulateChannelEconomics(
 	ch HintDeliveryChannel,
 	totalTurns int,

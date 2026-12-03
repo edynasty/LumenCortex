@@ -1,72 +1,55 @@
-# 08 — 类型化认知提示通道（Typed Cognitive Hint Channel — DF-6 Append-Only Default）
+# 08 — 类型化认知提示通道（Phase 6 Locator-Only 架构与 ID-10 真实 Store 边界验证）
 
-- **状态**：`PHASE5_CONVERGED_CANDIDATE`（`DF-6` 实施范围；原则 #7/#8/#9/#10 已冻结；真实 Core Engine `ID-10` 接线仍为 **`PRODUCTION_BLOCKER_OPEN`**）
-- **原型代码**：[`internal/cogevo/eca/hint_channel.go`](../../internal/cogevo/eca/hint_channel.go)、[`internal/cogevo/sessionlog/unit.go`](../../internal/cogevo/sessionlog/unit.go)
-- **核心集成依赖**：[`ID-09`、`ID-10`、`ID-11`、`ID-12`](14-core-2.0-integration.md)（在 `ID-10` 生产边界合入并独立验证前，跨会话提示通道严禁启用）
-- **对应实验**：[`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) Part 4（渠道区分审计 + 等条件/含扰动双重缓存经济学仿真）
-
----
-
-## 1. Phase 5 关键决策变更（`DF-6`：从尾槽 TTL 转向追加式不可变类型化提示）
-
-Phase 4 曾将 `uncached_tail_typed_hint`（瞬态 TTL 尾槽）列为唯一推荐。Opus（`OPUS-ECA-11/16`）与 Astra（`P4-08/09`）独立指出了两项关键现实：
-1. **恢复/压缩可追溯性缺陷（`OPUS-ECA-16`）**：任何带 `TTLSteps > 0` 的瞬态隐藏通道在 TTL 到期后从上下文投影消失，若模型已在后续轮次依据该提示作出决定，压缩（Compaction）与崩溃恢复（Recovery）均难以审计其来源链，且强依赖各上游 Provider 是否真的尊重动态尾槽断点；
-2. **等条件成本差异微乎其微（`OPUS-ECA-11` / `P4-09`）**：Phase 4 报告的 `3,911×` 是“含 `ReceiptNotes` 破坏与 600B 正文的边际差额比”，而非等条件总输入成本比！在 `EXP-011` Part 4 等条件（同 280B 正文、无合成扰动）下：
-   - 40 轮 TB2 规模：`immutable_typed_side_notice` 总输入成本 `$0.036154`（相对无提示 `1.0071×`）vs `uncached_tail_typed_hint` `$0.036043`（`1.0040×`，且产生 6 次尾部段失配）；
-   - 200 轮 OMP 规模：`immutable_typed_side_notice` `$0.558972`（`1.0019×`）vs `uncached_tail_typed_hint` `$0.558072`（`1.0003×`）——**总成本差距不到 `0.16%`**！
-
-因此，按 **`DF-6`** 裁决：
-- **默认生产候选通道正式定为 `ChannelImmutableSideNotice`（`immutable_typed_side_notice`）**：追加式、不可变、带独立 `Origin = "cognitive_hint"` 的类型化侧栏消息；**0 次前缀缓存失效、0 次段失配、跨 Provider 无假设、Compaction/Recovery 全程可审计**；
-- **撤销投影占位符（`WithdrawnHintPlaceholder`）**：当 `SourceSessionIDs` 中任一源会话被围栏或物理清除（`PurgeSession`）时，`ProjectHintMessage` 确定性替换为 `"[cognitive_hint: withdrawn due to source revocation]"`，既保持追加式历史可审计，又彻底不泄露撤销内容；
-- **`uncached_tail_typed_hint` 降级为实验性非默认对照臂**（仅可在 `EXP-002-R` 实测上游 `cached_tokens` 时作为可选对照，不作为默认架构依赖）。
+- **状态**：研究层原型 `CANDIDATE_FIXED_PENDING_INDEPENDENT_AUDIT`；**真实 Core Engine 生产 `ID-10` 接线保持 `PRODUCTION_BLOCKER_OPEN`**（严禁在 Core 2.0 `IDEP-P5-2` 完成前宣称生产隐私闭环）
+- **Owner §8 强制裁决（Phase 6 架构收敛）**：
+  > **Hint 只传 Locator，不持久化历史正文。**
+  > **读取时必须严格执行：`Locator → 权威来源 → 权限检查 → 来源暴露登记 → 返回原文`。**
+- **原型代码与验证测试**：
+  - [`internal/cogevo/eca/hint_channel.go`](../../internal/cogevo/eca/hint_channel.go)（`HintLocator`、`BuildLocatorHintEnvelope`、`ProjectHintMessage`、逐信封动态 `AuditChannelInvariants`）
+  - [`internal/cogevo/eca/hint_resolver.go`](../../internal/cogevo/eca/hint_resolver.go)（基于真实 Core SQLite `session.Store` 的五步读取与 `derived_origins` 原子登记 `ResolveHintLocator`）
+  - [`internal/cogevo/eca/hint_phase6_test.go`](../../internal/cogevo/eca/hint_phase6_test.go)（红→绿复现 `P5-MEM-10/12/13` + 真实临时 SQLite `session.Store` 撤销/删除/洗白传播端到端测试）
 
 ---
 
-## 2. 形式化契约与 Phase 5 缺陷修复
+## 1. Phase 5 双审发现与 Phase 6 根因修复
 
-### 2.1 `CognitiveHintEnvelope`（修复 `OPUS-ECA-10` 与 Astra `P4-08`）
-$$\mathcal{H} = \langle \text{HintID},\; \text{Origin}=\texttt{"cognitive\_hint"},\; \text{Kind},\; \text{TargetCallID},\; \mathcal{P}_{\text{src}},\; \text{FenceEpoch},\; \text{LineageComplete},\; \text{Body}_{\le 320\text{ B}},\; \text{TTLSteps},\; \text{EmittedAtStep} \rangle$$
-- **`HintID` 完整身份绑定（`P4-08`）**：哈希覆盖 `Kind | TargetCallID | sorted(SourceSessionIDs) | FenceEpoch | EmittedAtStep | Body`，杜绝不同源、代际或步数碰撞；
-- **血缘完备性硬校验（`OPUS-ECA-10`）**：若 `SourceSessionIDs` 为空或含空字符串，置 `LineageComplete = false`，审计与投影均拒绝作为有效跨会话提示；
-- **原生索引跳过（`P4-08`）**：[`sessionlog.Extract`](../../internal/cogevo/sessionlog/unit.go) 原生跳过 `m.Origin == OriginCognitiveHint`，`AuditChannelInvariants` 直接调用真实 `sessionlog.Extract`（零测试侧预过滤！）验证不重索引不变量。
-
-### 2.2 四通道全量区分审计（`EXP-011` Part 4）
-
-| 通道 | RawJSON & ReceiptNotes | ID-10 原型血缘 & Purge | 原生 `Extract` 跳过 | Recovery/Compaction 可追溯 | 前缀缓存无失效 | **`AllDF6InvariantsPass`** | **`EngineID10Wired`** |
-|---|---|---|---|---|---|---|---|
-| `legacy_hook_append` | FAIL | FAIL | FAIL | FAIL | FAIL | **FAIL** | `false` |
-| `mid_prefix_ephemeral_ttl` (TTL=2) | PASS | PASS | PASS | **FAIL** | **FAIL** | **FAIL** | `false` |
-| **`immutable_typed_side_notice` (DF-6 默认)** | **PASS** | **PASS** | **PASS** | **PASS** | **PASS** | **PASS** | **`false`（`CE-11` 未合入）** |
-| `uncached_tail_typed_hint` (TTL=2, 非默认) | PASS | PASS | PASS | **FAIL** | PASS | **FAIL** | `false` |
+| Finding ID | 原问题 | Phase 6 根因修复 |
+|---|---|---|
+| `P5-MEM-10` (**P1**), Owner §8 | 只追加 `OriginCognitiveHint` 行将源历史正文原文持久化落盘，`PurgeSession` 后正文仍留在消费者会话；且 `internal/session/purge.go:502-510` `copyFilter` 不包含 `'cognitive_hint'` | 架构级收口为 **Locator-Only Hint**（`BuildLocatorHintEnvelope`，`LocatorOnly=true`）：只持久化 `HintLocator{SessionID, FirstSeq, LastSeq, CallID, Ordinal}` 与非源正文的结构化标签，**0 字节历史正文落盘**；若旧调用方仍构造非 Locator 拷贝信封，`AuditChannelInvariants` 如实将 `PurgeRemovesAllCopies` 标为 `false` |
+| `P5-MEM-11` | 模型复述提示正文后被当作消费者会话原始证据洗白回 L1，源撤销后仍暴露 | 双重防线：(1) Hint 本身不再携带历史正文，大幅压缩被动洗白面；(2) 读取原文必须走 `ResolveHintLocator`，在返回首字节前于 Core `AdmitExecution` + `SettleExecution` 单事务内将 `(consumer -> source)` 原子写入 `derived_origins`，源撤销后 L2 `SQLiteSnapshotWorld` 自动传递抑制消费者侧复述证据（`TestPhase6Hint_Owner8_RealSQLiteStoreLocatorResolveAndID10Provenance`） |
+| `P5-MEM-12` | `ProjectHintMessage` 未拒绝 `LineageComplete=false` 信封，渲染出永远无法撤销的孤立正文 | `ProjectHintMessage` 入口强检 `env == nil || !env.LineageComplete || !ValidHintKinds[env.Kind]`，直接返回空 `protocol.Message{}` |
+| `P5-MEM-13`, Astra §3.3 | `AuditChannelInvariants` 将 `RecoveryAndCompactionTraceable`、`WorkflowUnmodified` 硬编码为通道常量，接受 `TTLSteps=1000` / 未知 `Kind` / `EmittedAtStep=0`，只测首个源且短正文 `"b"` 误触发工具 JSON 子串泄漏 | 重写为逐信封动态审计：强制校验 `ValidHintKinds`、`EmittedAtStep > 0`、`TTLSteps == 0`（对不可变追加通道）；逐个测试 `SourceSessionIDs` 全部源撤销；删除 `legacy` 硬编码 `WorkflowUnmodified`；改按 `FirstSeq == 2` 与标记检测 `Extract` 泄漏 |
+| Astra §3.1 (`HintID` 缺 `Seq`) | `Seq=10` 与 `Seq=99` 产生相同 `HintID` 且仅截断 64-bit | `computeHintID` 绑定全部 `HintLocator.Canonical()`（含 `FirstSeq`/`LastSeq`/`CallID`/`Ordinal`）并扩展至 128-bit（32 hex chars） |
+| `P5-MEM-14` | 以 `role="user"` 递送正文存在跨会话提示注入风险 | Locator-only 通道不再在 `role="user"` 槽位注入跨会话原始文本；同时在 `IDEP-P5-2` 明确 Core 2.0 需区分非用户角色或严格框架前缀边界 |
+| `P5-MEM-15` | 缓存仿真显示剩余 >91 轮后追加式略贵于 mid-TTL（200 轮 `$0.558972` vs `$0.558655`），不能以成本最优论证追加式默认 | **修正决策理由**：`ChannelImmutableSideNotice`（`TTLSteps=0`）作为默认通道的唯一理由是**血缘可追溯性、Recovery/Compaction 确定性与跨 Provider 零缓存断点假设**，而非全轮次绝对成本最低（所有类型化通道总输入均在基线 `0.2%` 内；撤回占位符替换本身会触发一次前缀失效，已诚实记录于边界） |
 
 ---
 
-## 3. 缓存经济学：等条件 vs. 含旧通道 `ReceiptNotes` 扰动（`OPUS-ECA-11` / `P4-09`）
+## 2. 形式化契约与五步读取链路（Owner §8）
 
-完整数据见 [`exp011-results.json`](experiments/EXP-011/results/exp011-results.json) Part 4（输入侧 LCP 模拟，未计输出 token 与 64-token 块对齐，实测留待 `EXP-002-R`）：
+### 2.1 持久化信封（零历史正文落盘）
+$$\mathcal{H}_{\text{loc}} = \langle \text{HintID}_{128\text{b}},\; \text{Origin}=\texttt{"cognitive\_hint"},\; \text{Kind} \in \mathcal{K}_{\text{valid}},\; \text{Locators}=[\langle \text{sid}, \text{seq}_1, \text{seq}_2, \text{callId}, \text{ord}\rangle],\;\text{LocatorOnly}=\top,\; \text{FenceEpoch},\; \text{TTLSteps}=0,\; \text{EmittedAtStep}>0 \rangle$$
 
-### 3.1 等条件对比（均 `280 B` 正文，关闭合成 `task_state` 扰动）
+- **正常投影**：`[cognitive_hint:<kind> hint_id=<id> locators=<sid#seq...> read_via=read_thread] <structural_label>`（**不含任何源消息正文**）；
+- **撤销投影**：当 `SourceSessionIDs` 中任一源命中 `source_fences` 时，确定性投影为 `WithdrawnHintPlaceholder`；
+- **索引隔离**：`sessionlog.Extract` 原生跳过 `Origin == OriginCognitiveHint`（注意：若上游丢失 `Origin` 字段将失去该隔离，故生产写路径必须持久化保存 `Origin`）。
 
-| 通道 | 40 轮总输入 USD | 40 轮总比值 | 40 轮缓存失效 / 全段失配 | 200 轮总输入 USD | 200 轮总比值 | 200 轮缓存失效 / 全段失配 |
-|---|---:|---:|---:|---:|---:|---:|
-| 无提示基线 | `$0.035899` | `1.0000×` | `0 / 0` | `$0.557928` | `1.0000×` | `0 / 0` |
-| `legacy_hook_append` (无扰动) | `$0.036154` | `1.0071×` | `0 / 0` | `$0.558972` | `1.0019×` | `0 / 0` |
-| `mid_prefix_ephemeral_ttl` | `$0.036627` | `1.0203×` | `3 / 3` | `$0.558655` | `1.0013×` | `3 / 3` |
-| **`immutable_typed_side_notice` (DF-6 默认)** | **`$0.036154`** | **`1.0071×`** | **`0 / 0`** | **`$0.558972`** | **`1.0019×`** | **`0 / 0`** |
-| `uncached_tail_typed_hint` | `$0.036043` | `1.0040×` | `0 / 6` | `$0.558072` | `1.0003×` | `0 / 6` |
-
-### 3.2 含旧通道 `ReceiptNotes` 破坏（`legacy` `600 B` + 每 8 轮前缀重建）
-当 `legacy_hook_append` 破坏 `note_write` 严格 JSON 并使 `ReceiptNotes` 失效时：40 轮总输入成本升至 **`$0.062583`（`1.7433×` 总输入，5 次前缀失效）**，200 轮总输入成本升至 **`$1.121052`（`2.0093×` 总输入，24 次前缀失效）**；同期 `immutable_typed_side_notice` 维持 `1.0071×` / `1.0019×`（`0 / 0` 失效）。*(边际 ΔUSD 仅作辅助说明，不再脱离总输入成本单独引用倍数。)*
+### 2.2 按需读取五步管线（[`hint_resolver.go`](../../internal/cogevo/eca/hint_resolver.go)）
+当模型决定采纳 Locator 提示读取原始历史证据时，必须经由 `ResolveHintLocator`（生产中对接既有 `read_thread` 工具链路）：
+1. **Locator 校验**：要求 `SessionID != ""` 且 `FirstSeq > 0`；
+2. **权威源读取**：直接从 Core `session.Store.EachMessageFrom` 读取 `(SessionID, FirstSeq..LastSeq, CallID, Ordinal)`，跳过 `OriginCognitiveHint` 行；
+3. **实时权限检查**：查询实时 `Store.SessionFenced` 与 `Store.SessionWithdrawn`，命中即 fail-closed 返回 `ErrHintSourceFenced`；
+4. **原子暴露登记**：在返回任何字节前，调用 Core `Store.AdmitExecution` + `Store.SettleExecution` 于单个 SQLite `writeTx` 中执行 `commitFenced`（含传递围栏检查）并持久化 `derived_origins(consumer -> source, lineage_complete=1)`；
+5. **返回有界原文**：以 `cutUTF8Head` 返回合法 UTF-8 有界原文（$\le 4\text{ KiB}$）。
 
 ---
 
-## 4. `ID-10` 生产最小暴露边界与显式阻断声明（`CE-11` / Owner §9）
+## 3. 真实 Engine `ID-10` 生产边界诚实声明（`PRODUCTION_BLOCKER_OPEN`）
 
 > [!CAUTION]
-> **生产阻断状态保持开启（`PRODUCTION_BLOCKER_OPEN`）**：`internal/cogevo/eca/hint_channel.go` 仅验证原型语义与通道不变量（`EngineID10Wired: false`），**绝未修改生产 Core 的 `internal/agent/loop.go` 或 `internal/agent/provenance.go`**。
-
-未来若经 Owner 批准进入 Core 生产集成，最小暴露边界（`ID-10` + `ID-12`）仅需四处受控改动：
-1. 在 `protocol.Message.Origin` 登记只读常量 `OriginCognitiveHint = "cognitive_hint"`（复用既有字符串列，零 schema 迁移）；
-2. 在引擎消息追加点写入独立 `OriginCognitiveHint` 消息（原始 `ToolResult.Content` 字节级零修改）；
-3. 在同一存储事务内，于 `internal/agent/provenance.go` 将 `CognitiveHintEnvelope.SourceSessionIDs` 原子写入 `derived_origins` 边并校验 `FenceEpoch`（若 `LineageComplete == false` 或 `FenceEpoch` 推进则 fail-closed 拒绝暴露）；
-4. 在模型请求投影层读取当前 `source_fences`，将命中已围栏源的 `OriginCognitiveHint` 消息确定性投影为 `WithdrawnHintPlaceholder`，并在 `sessionlog.Extract` / Compaction 中隔离。
+> **原型与临时 `session.Store` 验证通过 $\neq$ 生产 `ID-10` 关闭！**
+> `AuditChannelInvariants.EngineID10Wired` 严格维持 **`false`**。以下四项必须由 Core 2.0 协调落地（登记于 [`14-core-2.0-integration.md`](14-core-2.0-integration.md) `IDEP-P5-2`）并经真实 `runtime.Engine` 端到端撤销/删除/恢复/压缩实测后，方可关闭生产 `ID-10`：
+> 1. **`internal/session/purge.go:502-510` (`copyFilter`)**：当前仅覆盖 `('task_result','knowledge','runtime_notice')` 且按字面 `session_id` 匹配，未纳入 `'cognitive_hint'` 与基于 `derived_origins` 边的清除；
+> 2. **Engine 消息写入与 `Origin` 持久化**：`protocol.Message` 新增/登记 `OriginCognitiveHint` 并在 `internal/agent/loop.go` / `provenance.go` 接通发射与投影；
+> 3. **Recovery / Compaction 投影重演**：确认 `runtime.ResetContext` 与 `repairStateMachine` 在重置、压缩与崩溃重启后仍完整保留撤销占位符与 `derived_origins` 边界；
+> 4. **双 Epoch 对齐**：生产中将提示发射的 `FenceEpoch` 统一绑定至 Core `SELECT COALESCE(MAX(epoch),0) FROM source_fences`（消除当前原型 `NavIndex.Epoch()` 与 SQLite `source_fences.epoch` 两条独立代际源的漂移风险）。

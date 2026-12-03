@@ -173,10 +173,12 @@ func TestPhase5HintChannelDF6InvariantsAndCacheEconomics(t *testing.T) {
 		t.Fatalf("OPUS-ECA-10: empty lineage must fail ID10/Purge invariants, got %+v", emptyRep)
 	}
 
-	// 3. DF-6 & OPUS-ECA-16: channel discrimination + real sessionlog.Extract exclusion + EngineID10Wired=false.
-	appendRep := AuditChannelInvariants(ChannelImmutableSideNotice, e1)
+	// 3. DF-6 / Owner §8 / OPUS-ECA-16: Locator-only append-only channel passes ALL DF-6 invariants;
+	// TTL channels fail RecoveryAndCompactionTraceable; EngineID10Wired stays false.
+	loc1 := BuildLocatorHintEnvelope("call_1", "precedent_locator", []HintLocator{{SessionID: "s_a", FirstSeq: 5, LastSeq: 5}}, 4, "class=import_error", 3)
+	appendRep := AuditChannelInvariants(ChannelImmutableSideNotice, loc1)
 	if !appendRep.AllDF6InvariantsPass || !appendRep.NonReindexedAsRawFact || appendRep.EngineID10Wired {
-		t.Fatalf("DF-6 append-only channel audit failed: %+v", appendRep)
+		t.Fatalf("DF-6 append-only locator channel audit failed: %+v", appendRep)
 	}
 	tailTTL := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 2, 3)
 	tailRep := AuditChannelInvariants(ChannelUncachedTailTypedHint, tailTTL)
@@ -189,18 +191,18 @@ func TestPhase5HintChannelDF6InvariantsAndCacheEconomics(t *testing.T) {
 	}
 
 	// Direct verification that real sessionlog.Extract drops OriginCognitiveHint natively.
-	proj := ProjectHintMessage(e1, nil)
+	proj := ProjectHintMessage(loc1, nil)
 	units := sessionlog.Extract("s_test", []protocol.Message{
 		{Role: "user", Content: "real prompt"},
 		proj,
 	}, []int64{1, 2}, sessionlog.GranularityMessage)
-	if len(units) != 1 || strings.Contains(units[0].Text, "same body") {
+	if len(units) != 1 || strings.Contains(units[0].Text, "cognitive_hint") {
 		t.Fatalf("P4-08: real sessionlog.Extract leaked cognitive hint: %+v", units)
 	}
 
 	// DF-6 withdrawn placeholder on revocation.
-	withdrawn := ProjectHintMessage(e1, map[string]bool{"s_a": true})
-	if withdrawn.Content != WithdrawnHintPlaceholder || strings.Contains(withdrawn.Content, e1.Body) {
+	withdrawn := ProjectHintMessage(loc1, map[string]bool{"s_a": true})
+	if withdrawn.Content != WithdrawnHintPlaceholder || strings.Contains(withdrawn.Content, "s_a#5") {
 		t.Fatalf("DF-6 withdrawn placeholder failed: %+v", withdrawn)
 	}
 

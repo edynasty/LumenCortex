@@ -182,16 +182,16 @@ func TestL2PrivacyVsLogicalSupportSeparationAndCE09(t *testing.T) {
 }
 
 func TestHintChannelInvariantsAndKVCacheCostParadox(t *testing.T) {
-	// Excerpt intentionally omits literal source session ID to test ID-10 Purge propagation!
-	env := BuildTypedHintEnvelope("call_nw", "precedent_locator", []string{"secret_src_sess"}, 4, "Previous run resolved timeout by raising idle limit.", 2)
+	// Owner §8 / P5-MEM-10: Locator-only hint carries zero historical source prose on disk!
+	locEnv := BuildLocatorHintEnvelope("call_nw", "precedent_locator", []HintLocator{{SessionID: "secret_src_sess", FirstSeq: 4, LastSeq: 4}}, 4, "class=timeout", 2)
 
-	legacy := AuditChannelInvariants(ChannelLegacyHookAppend, env)
+	legacy := AuditChannelInvariants(ChannelLegacyHookAppend, locEnv)
 	if legacy.ReceiptNotesIntact || legacy.ID10RevokePropagates || legacy.PurgeRemovesAllCopies || legacy.NonReindexedAsRawFact {
 		t.Fatalf("expected legacy hook append to fail ReceiptNotes/ID-10/Purge/NonReindex invariants, got %+v", legacy)
 	}
-	tail := AuditChannelInvariants(ChannelUncachedTailTypedHint, env)
-	if !tail.AllInvariantsPass {
-		t.Fatalf("expected UncachedTailTypedHint to pass ALL 6 §8 invariants, got %+v", tail)
+	imm := AuditChannelInvariants(ChannelImmutableSideNotice, locEnv)
+	if !imm.AllDF6InvariantsPass || !imm.LocatorOnlyNoPersistedProse {
+		t.Fatalf("expected Locator-only ImmutableSideNotice to pass ALL DF-6 invariants, got %+v", imm)
 	}
 
 	// Verify KV-cache paradox: deleting a mid-prefix TTL hint invalidates the cached prefix and
