@@ -74,6 +74,9 @@ it("accepts only post-delete live and fetched projections when both old reads co
     result.current.ctrl.setState(current => ({ ...current, sessions: [kept] }));
   });
   await waitFor(() => expect(result.current.page.status).toBe("ready"));
-  await act(async () => { oldPage.resolve({ sessions: [deleted, kept] }); oldState.resolve(a); expect(await stale).toBe(false); });
+  // OPUS-R5-A01: the late snapshot is installed, with the deletion committed after it was issued
+  // applied again on top; neither projection shows the deleted row.
+  await act(async () => { oldPage.resolve({ sessions: [deleted, kept] }); oldState.resolve(a); expect(await stale).toBe(true); });
+  expect(result.current.ctrl.state.sessions.map(session => session.id)).toEqual([kept.id]);
   expect(result.current.page.sessions.map(session => session.id)).toEqual([kept.id]);
 });

@@ -63,18 +63,71 @@ function sameOwner(a: WorkspaceState, b: WorkspaceState): boolean {
   return a.workspace === b.workspace && (a.workspaceGeneration ?? 0) === (b.workspaceGeneration ?? 0);
 }
 
+/** A local patch committed after a snapshot read was issued, which that snapshot may not reflect. */
+type RetainedPatch = { stamp: number; apply: (state: WorkspaceState) => WorkspaceState };
+const MAX_RETAINED_PATCHES = 64;
+
+/**
+ * next is a patch applied to base. A row the patch replaced keeps base's row when Core's version
+ * (updatedAt; NaN when unknown) shows base's row is newer: completion order of two reads is not
+ * Core's order (OPUS-R5-A01).
+ */
+function keepNewerRows(base: WorkspaceState, next: WorkspaceState): WorkspaceState {
+  if (next.sessions === base.sessions) return next;
+  const known = new Map(base.sessions.map((row) => [row.id, row]));
+  let kept = false;
+  const sessions = next.sessions.map((row) => {
+    const was = known.get(row.id);
+    if (!was || was === row || !(Date.parse(was.updatedAt) > Date.parse(row.updatedAt))) return row;
+    kept = true;
+    return was;
+  });
+  return kept ? { ...next, sessions } : next;
+}
+
 export function useWorkspaceController({ setError }: Options) {
   const [state, publish] = useState<WorkspaceState>({ workspace: "", sessions: [], activeRuns: [] });
   const current = useRef(state);
   const clock = useRef(0);
+  // Full snapshots and local patches keep separate commit boundaries (OPUS-R5-A01). A snapshot is
+  // superseded only by a newer snapshot; a patch only by any later commit. A snapshot that arrives
+  // after a newer patch is installed with every patch it may not reflect applied again on top, so a
+  // one-row patch neither discards the snapshot's other domains (activeRuns) nor is lost to it, and
+  // a confirmed deletion stays applied.
   const accepted = useRef(0);
-  const install = useCallback((next: WorkspaceState, seq: number, open: boolean, owner = current.current) => {
+  const snapshotSeq = useRef(0);
+  const snapshotFloor = useRef(0);
+  const patches = useRef<RetainedPatch[]>([]);
+  const install = useCallback((snapshot: WorkspaceState, seq: number, open: boolean, owner = current.current) => {
     const before = current.current;
+    let next = snapshot;
     if (open) {
       if ((next.workspaceGeneration ?? 0) < (before.workspaceGeneration ?? 0)) return false;
       if ((next.workspaceGeneration ?? 0) === (before.workspaceGeneration ?? 0) && seq < accepted.current) return false;
-    } else if (seq < accepted.current || !sameOwner(owner, before) || !sameOwner(next, before)) {
+      if (!sameOwner(next, before)) patches.current = [];
+    } else if (seq < snapshotSeq.current || seq < snapshotFloor.current || !sameOwner(owner, before) || !sameOwner(next, before)) {
       return false;
+    } else {
+      for (const patch of patches.current) {
+        if (patch.stamp >= seq) next = keepNewerRows(next, patch.apply(next));
+      }
+    }
+    snapshotSeq.current = Math.max(snapshotSeq.current, seq);
+    patches.current = patches.current.filter((patch) => patch.stamp >= snapshotSeq.current);
+    accepted.current = Math.max(accepted.current, seq);
+    current.current = next;
+    publish(next);
+    return true;
+  }, []);
+  const patch = useCallback((apply: RetainedPatch["apply"], seq: number, owner: WorkspaceState) => {
+    const before = current.current;
+    if (seq < accepted.current || !sameOwner(owner, before)) return false;
+    const next = keepNewerRows(before, apply(before));
+    if (!sameOwner(next, before)) return false;
+    patches.current.push({ stamp: clock.current, apply });
+    if (patches.current.length > MAX_RETAINED_PATCHES) {
+      // A snapshot issued before the forgotten patch committed can no longer be reconciled with it.
+      snapshotFloor.current = Math.max(snapshotFloor.current, patches.current.shift()!.stamp + 1);
     }
     accepted.current = Math.max(accepted.current, seq);
     current.current = next;
@@ -84,11 +137,10 @@ export function useWorkspaceController({ setError }: Options) {
   const capture = useCallback(() => {
     const owner = current.current;
     const seq = ++clock.current;
-    return (update: Update) => {
-      if (seq < accepted.current || !sameOwner(current.current, owner)) return false;
-      return install(typeof update === "function" ? update(current.current) : update, seq, false, owner);
-    };
-  }, [install]);
+    return (update: Update) => typeof update === "function"
+      ? patch(update, seq, owner)
+      : install(update, seq, false, owner);
+  }, [install, patch]);
   const setState = useCallback<Setter>((update) => { capture()(update); }, [capture]);
   boundaries.set(setState, capture);
   ownerGenerations.set(setState, () => current.current.workspaceGeneration);
