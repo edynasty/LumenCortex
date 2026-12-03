@@ -367,31 +367,68 @@ func (r *PluginRegistry) StopAll(ctx context.Context) error {
 // SetEnabled records the plugin's enablement in the global state file and applies it now: an
 // enabled plugin is started (a start failure is returned and the plugin stays enabled but failed,
 // so the next Open retries it), a disabled one is stopped.
+// Opus F05: coordinates writes via the same advisory file lock used by SavePluginStateCAS, reading
+// current disk state under the lock and applying only this plugin's delta so concurrent CLI/Daemon
+// writers never suffer lost updates.
 func (r *PluginRegistry) SetEnabled(ctx context.Context, id string, enabled bool) error {
 	r.lifecycleMu.Lock()
 	defer r.lifecycleMu.Unlock()
-	r.mu.Lock()
+	r.mu.RLock()
 	entry := r.plugins[id]
 	if entry == nil {
-		r.mu.Unlock()
+		r.mu.RUnlock()
 		return fmt.Errorf("%w: %s", ErrPluginNotFound, id)
 	}
 	if r.stateErr != nil {
-		r.mu.Unlock()
-		return fmt.Errorf("%w: %v", ErrPluginStateInvalid, r.stateErr)
+		stateErr := r.stateErr
+		r.mu.RUnlock()
+		return fmt.Errorf("%w: %v", ErrPluginStateInvalid, stateErr)
 	}
-	disabled := make(map[string]bool, len(r.disabled)+1)
-	for k, v := range r.disabled {
-		disabled[k] = v
+	statePath := r.statePath
+	r.mu.RUnlock()
+
+	var disabled map[string]bool
+	if statePath != "" {
+		abs, err := filepath.Abs(statePath)
+		if err != nil {
+			return err
+		}
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = resolved
+		}
+		unlock, err := lockPluginStateFile(abs)
+		if err != nil {
+			return err
+		}
+		diskDisabled, rerr := readPluginState(abs)
+		if rerr != nil {
+			unlock()
+			return rerr
+		}
+		if enabled {
+			delete(diskDisabled, id)
+		} else {
+			diskDisabled[id] = true
+		}
+		_, werr := writePluginStateAtomic(abs, diskDisabled)
+		unlock()
+		if werr != nil {
+			return werr
+		}
+		disabled = diskDisabled
 	}
-	if enabled {
-		delete(disabled, id)
-	} else {
-		disabled[id] = true
-	}
-	if err := writePluginState(r.statePath, disabled); err != nil {
-		r.mu.Unlock()
-		return err
+
+	r.mu.Lock()
+	if disabled == nil {
+		disabled = make(map[string]bool, len(r.disabled)+1)
+		for k, v := range r.disabled {
+			disabled[k] = v
+		}
+		if enabled {
+			delete(disabled, id)
+		} else {
+			disabled[id] = true
+		}
 	}
 	r.disabled = disabled
 	state := entry.state
@@ -572,7 +609,21 @@ func (r *PluginRegistry) call(pluginID string, fn func() error) error {
 
 // callBounded runs one context-bound plugin call (such as ListSessions/LoadSession) under the
 // registry's per-call timeout, marking the plugin failed on panic or deadline timeout (PLUGIN-003).
+// Opus O06: fails fast without spawning additional goroutines once a plugin has transitioned to
+// PluginFailed (bounding uncooperative in-process goroutines to <= 1 per hung plugin until HP-P4
+// out-of-process isolation; Go cannot forcibly kill an uncooperative in-process goroutine).
 func (r *PluginRegistry) callBounded(ctx context.Context, pluginID, op string, fn func(context.Context) error) error {
+	r.mu.RLock()
+	entry := r.plugins[pluginID]
+	failed := entry != nil && entry.state == PluginFailed
+	lastErr := ""
+	if entry != nil {
+		lastErr = entry.lastErr
+	}
+	r.mu.RUnlock()
+	if failed {
+		return fmt.Errorf("plugin %s %s refused: plugin is already failed (%s)", pluginID, op, lastErr)
+	}
 	err, panicked, timedOut := r.runBounded(ctx, op, fn)
 	if panicked || timedOut {
 		r.fail(pluginID, err)

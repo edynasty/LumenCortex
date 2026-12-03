@@ -356,16 +356,16 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			if !handoff {
 				s.engine.releaseHeldLeases(sessionID)
 			}
-			// The Engine's run record ends here too, before the run leaves the supervisor: that closes the
-			// run's DebugControl, which clears a durable pause, so a host that sees the run stopped never
-			// reads interrupted(paused) for a run that was cancelled while paused.
+			// The Engine's run record and run lock end BEFORE the run leaves s.runs (matching the
+			// cleanup contract above, Opus O07), so any host observing ActiveHere==false can
+			// immediately approve a workflow gate or Start a successor without spurious RUN_HELD.
 			done()
+			_ = lock.Release()
 			s.mu.Lock()
 			if current, ok := s.runs[sessionID]; ok && current == run {
 				delete(s.runs, sessionID)
 			}
 			s.mu.Unlock()
-			_ = lock.Release()
 			if receipt != nil && receipt.settled != nil {
 				receipt.settled(settled)
 			}

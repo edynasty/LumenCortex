@@ -158,7 +158,23 @@ func (df *durableFlight) acquire(ctx context.Context, key string) (release func(
 	}
 }
 
-func canonicalIntentDigest(method string, raw json.RawMessage) string {
+func canonicalCommandRequiredCaps(meta *hostapi.IPCCommandMeta) ([]string, error) {
+	if meta == nil || len(meta.RequiredCapabilities) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(meta.RequiredCapabilities))
+	for _, c := range meta.RequiredCapabilities {
+		trimmed := strings.TrimSpace(c)
+		if trimmed == "" || len(trimmed) > maxCommandID || trimmed != c {
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command.requiredCapabilities entries must be non-empty 1-128 byte capability names")
+		}
+		out = append(out, trimmed)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func canonicalIntentDigest(method string, raw json.RawMessage, requiredCaps []string) string {
 	var body []byte
 	var obj map[string]any
 	if len(raw) > 0 && json.Unmarshal(raw, &obj) == nil && obj != nil {
@@ -172,6 +188,10 @@ func canonicalIntentDigest(method string, raw json.RawMessage) string {
 	h.Write([]byte(method))
 	h.Write([]byte{'\n'})
 	h.Write(body)
+	if len(requiredCaps) > 0 {
+		h.Write([]byte("\nrequired:"))
+		h.Write([]byte(strings.Join(requiredCaps, ",")))
+	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
@@ -477,6 +497,26 @@ func (h *callEnv) durableStartHost(
 	opts runtime.AgentOptions,
 	limits *runtime.HostIntentLimits,
 ) (hostapi.CommandReceipt, error) {
+	metaCaps, err := canonicalCommandRequiredCaps(h.cc.CommandMeta)
+	if err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	if len(metaCaps) > 0 {
+		if len(required) > 0 {
+			paramCaps := slices.Clone(required)
+			slices.Sort(paramCaps)
+			paramCaps = slices.Compact(paramCaps)
+			if !slices.Equal(metaCaps, paramCaps) {
+				return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "command.requiredCapabilities conflicts with params.requiredCapabilities")
+			}
+		} else {
+			required = metaCaps
+		}
+		// Bind command.requiredCapabilities into digest so replaying startIntent with a changed
+		// requiredCapabilities list returns IDEMPOTENCY_CONFLICT (Opus O05).
+		sum := sha256.Sum256([]byte(digest + "\nrequired:" + strings.Join(metaCaps, ",")))
+		digest = "sha256:" + hex.EncodeToString(sum[:])
+	}
 	guard, err := h.mutationGuard(ctx, capability, scope, true, required...)
 	if err != nil {
 		return hostapi.CommandReceipt{}, err
@@ -659,13 +699,14 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 	env *callEnv,
 	request json.RawMessage,
 	grant uint64,
+	reqCaps []string,
 	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
 ) error {
 	var req hostapi.DeleteSessionRequest
 	if err := decode(request, &req); err != nil {
 		return err
 	}
-	guard, err := env.mutationGuard(ctx, hostapi.CapSessionsDelete, req.Scope, true)
+	guard, err := env.mutationGuard(ctx, hostapi.CapSessionsDelete, req.Scope, true, reqCaps...)
 	if err != nil {
 		return err
 	}
@@ -684,7 +725,7 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 	if principalID == "" {
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
 	}
-	digest := canonicalIntentDigest(hostapi.MethodDeleteSession, request)
+	digest := canonicalIntentDigest(hostapi.MethodDeleteSession, request, reqCaps)
 
 	releaseFlight, err := f.flight.acquire(ctx, ns+"\x00"+cid)
 	if err != nil {
@@ -706,7 +747,7 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 		return err
 	}
 	if !created && existing != nil {
-		return f.deliverReplayedMutation(ctx, env, hostapi.CapSessionsDelete, grant, *existing, write)
+		return f.deliverReplayedMutation(ctx, env, hostapi.CapSessionsDelete, grant, reqCaps, *existing, write)
 	}
 
 	tombRec := baseRec
@@ -724,7 +765,7 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 			switch latest.Phase {
 			case session.HostReceiptAdmitted, session.HostReceiptTombstone:
 				aerr := f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), ns, cid, session.HostDispositionCleanupPending)
-				if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+				if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 					return authErr
 				}
 				if aerr != nil {
@@ -734,14 +775,14 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 				pub := durableToPublicReceipt(latest)
 				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but post-delete cleanup reported an error; reconcile via command.receipt").WithDetails(pub)
 			case session.HostReceiptSettled:
-				if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+				if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 					return authErr
 				}
 				pub := durableToPublicReceipt(latest)
 				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion began irreversible side effects before failing; reconcile via command.receipt").WithDetails(pub)
 			}
 		} else if !isProvablyPreEffectError(ctx, delErr) {
-			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 				return authErr
 			}
 			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion outcome could not be verified; reconcile via command.receipt")
@@ -751,7 +792,7 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 		rejRec.ErrorJSON = encodeSanitizedError(he)
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
 		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return he
@@ -772,7 +813,7 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 		// outcome_unknown disposition and NEVER overwrite to rejected or leak to a revoked client.
 		tombRec.Disposition = session.HostDispositionOutcomeUnknown
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec)
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but response encoding failed; reconcile via command.receipt")
@@ -783,14 +824,14 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 		// P2-FINAL-03 / Opus O02: deletion already committed, but final tombstone receipt commit
 		// failed. Never ignore the write error or fabricate a settled receipt; prioritize revocation
 		// (PERMISSION_DENIED, zero disclosure) and otherwise return honest OUTCOME_UNKNOWN.
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but durable receipt settlement failed; reconcile via command.receipt")
 	}
 	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(tombRec)
-	return f.deliverGuardedResponse(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, out, &pubReceipt, write)
+	return f.deliverGuardedResponse(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, reqCaps, out, &pubReceipt, write)
 }
 
 // callDurableWorkspaceMutation wraps all non-start, non-delete workspace IPC mutations with durable
@@ -802,6 +843,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	request json.RawMessage,
 	hfn handler,
 	grant uint64,
+	reqCaps []string,
 	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
 ) error {
 	ns, cid, err := f.commandMetaOf(env.cc)
@@ -812,7 +854,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 	if principalID == "" {
 		return hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
 	}
-	digest := canonicalIntentDigest(m.Name, request)
+	digest := canonicalIntentDigest(m.Name, request, reqCaps)
 	reqSessionID := extractRequestSessionID(request)
 
 	releaseFlight, err := f.flight.acquire(ctx, ns+"\x00"+cid)
@@ -835,7 +877,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return err
 	}
 	if !created && existing != nil {
-		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, *existing, write)
+		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, reqCaps, *existing, write)
 	}
 
 	env.effect = &mutationEffect{}
@@ -861,7 +903,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 				unkRec.SessionID = env.effect.sessionID
 			}
 			cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unkRec)
-			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
 				return authErr
 			}
 			if cerr != nil {
@@ -876,7 +918,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		rejRec.ErrorJSON = encodeSanitizedError(he)
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
 		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return he
@@ -896,7 +938,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			unknownRec.SessionID = env.effect.sessionID
 		}
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unknownRec)
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but response encoding failed; reconcile via command.receipt")
@@ -916,14 +958,14 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		// failed. Keep the durable 'reserved' row & replay fence intact, never return INTERNAL or
 		// attach unpersisted settled receipt details, and return PERMISSION_DENIED (zero disclosure)
 		// if the client's authorization was revoked concurrently.
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but durable receipt settlement failed; reconcile via command.receipt")
 	}
 	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(settledRec)
-	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, out, &pubReceipt, write)
+	return f.deliverGuardedResponse(ctx, env.cc.Gate, m.Capability, grant, reqCaps, out, &pubReceipt, write)
 }
 
 func (f *WorkspaceFacade) deliverReplayedMutation(
@@ -931,18 +973,19 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 	env *callEnv,
 	capability string,
 	grant uint64,
+	reqCaps []string,
 	rec session.HostCommandReceipt,
 	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
 ) error {
 	switch rec.Phase {
 	case session.HostReceiptRejected:
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		return decodeSanitizedError(rec.ErrorJSON)
 	case session.HostReceiptSettled, session.HostReceiptTombstone:
 		if rec.Disposition != "" || strings.TrimSpace(rec.ResultJSON) == "" {
-			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant); authErr != nil {
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
 				return authErr
 			}
 			pub := durableToPublicReceipt(rec)
@@ -950,9 +993,9 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 				WithDetails(pub)
 		}
 		pub := durableToPublicReceipt(rec)
-		return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, json.RawMessage(rec.ResultJSON), &pub, write)
+		return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, reqCaps, json.RawMessage(rec.ResultJSON), &pub, write)
 	default:
-		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant); authErr != nil {
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant, reqCaps...); authErr != nil {
 			return authErr
 		}
 		pub := durableToPublicReceipt(rec)
@@ -961,11 +1004,11 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 	}
 }
 
-func (f *WorkspaceFacade) checkOutboundGrant(ctx context.Context, gate *GrantGate, capability string, grant uint64) error {
+func (f *WorkspaceFacade) checkOutboundGrant(ctx context.Context, gate *GrantGate, capability string, grant uint64, required ...string) error {
 	if gate == nil {
 		return nil
 	}
-	unlock, err := gate.HoldGeneration(context.WithoutCancel(ctx), capability, grant)
+	unlock, err := gate.HoldGeneration(context.WithoutCancel(ctx), capability, grant, required...)
 	if err != nil {
 		return f.mapError(err)
 	}
@@ -978,11 +1021,12 @@ func (f *WorkspaceFacade) deliverGuardedResponse(
 	gate *GrantGate,
 	capability string,
 	grant uint64,
+	required []string,
 	out json.RawMessage,
 	receipt *hostapi.CommandReceipt,
 	write func(out json.RawMessage, receipt *hostapi.CommandReceipt) error,
 ) error {
-	unlock, err := gate.HoldGeneration(ctx, capability, grant)
+	unlock, err := gate.HoldGeneration(ctx, capability, grant, required...)
 	if err != nil {
 		return f.mapError(err)
 	}

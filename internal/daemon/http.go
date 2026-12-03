@@ -246,9 +246,12 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		envReq.Params = json.RawMessage(`{}`)
 	}
 
-	// Enforce P2-ENG-01 / P2-ENG-02 business command identity on IPC mutations.
-	if spec, ok := hostapi.LookupIPCMethod(m.Name); ok && spec.RequiresCommandID {
-		if err := validateIPCCommandMeta(m.Name, envReq); err != nil {
+	// Enforce P2-ENG-01 / P2-ENG-02 business command identity on IPC mutations and Opus O05
+	// IPCCommandMeta.RequiredCapabilities on all RPCs carrying requiredCapabilities.
+	spec, hasSpec := hostapi.LookupIPCMethod(m.Name)
+	requireCmdID := hasSpec && spec.RequiresCommandID
+	if requireCmdID || (envReq.Command != nil && len(envReq.Command.RequiredCapabilities) > 0) {
+		if err := validateIPCCommandMeta(m.Name, envReq, client, requireCmdID); err != nil {
 			writeHostError(w, err)
 			return
 		}
@@ -397,6 +400,19 @@ func (s *IPCServer) serveDaemonHandler(
 		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, fmt.Sprintf("capability %s is not granted", m.Capability)))
 		return
 	}
+	var reqCaps []string
+	if envReq.Command != nil && len(envReq.Command.RequiredCapabilities) > 0 {
+		var rerr error
+		reqCaps, rerr = canonicalRequiredCapabilities(envReq.Command.RequiredCapabilities)
+		if rerr != nil {
+			writeHostError(w, rerr)
+			return
+		}
+		if verr := verifyDaemonRequiredCapabilities(client, reqCaps); verr != nil {
+			writeHostError(w, verr)
+			return
+		}
+	}
 	gen, err := client.Gate.Capture(m.Capability)
 	if err != nil {
 		writeHostError(w, err)
@@ -411,10 +427,10 @@ func (s *IPCServer) serveDaemonHandler(
 
 	resp, receipt, err := dh(r.Context(), client, envReq)
 	if err != nil {
-		// P2-FINAL-03: verify grant generation before returning error/reconciliation details so a
-		// client revoked concurrently during post-effect settlement receives PERMISSION_DENIED with
-		// zero disclosure rather than committed or reconciliation receipt metadata.
-		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen)
+		// P2-FINAL-03 / Opus O05: verify grant generation and requiredCapabilities before returning
+		// error/reconciliation details so a client revoked or downgraded concurrently receives
+		// PERMISSION_DENIED with zero disclosure.
+		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen, reqCaps...)
 		if herr != nil {
 			writeHostError(w, herr)
 			return
@@ -432,7 +448,7 @@ func (s *IPCServer) serveDaemonHandler(
 		writeHostError(w, hostapi.NewError(hostapi.CodePayloadTooLarge, "encoded response exceeds Host API limit"))
 		return
 	}
-	unlock, err := client.Gate.HoldGeneration(r.Context(), m.Capability, gen)
+	unlock, err := client.Gate.HoldGeneration(r.Context(), m.Capability, gen, reqCaps...)
 	if err != nil {
 		writeHostError(w, err)
 		return
@@ -691,6 +707,20 @@ func (s *IPCServer) defaultHandshake(_ context.Context, client *AuthenticatedCli
 			return isV13AddedCap(c.Name)
 		})
 	}
+	if minor < 3 {
+		// Opus F04: frozen v1.0, v1.1, and v1.2 contracts advertise HP-P2 capabilities as
+		// unsupported with frozen reasons, matching hostapi/contract_test.go and Embedded.
+		for i := range caps {
+			switch caps[i].Name {
+			case hostapi.CapReceiptsDurable:
+				caps[i] = hostapi.CapabilityStatus{Name: hostapi.CapReceiptsDurable, Reason: "HP-P2: durable admission receipts"}
+			case hostapi.CapDaemonDetach:
+				caps[i] = hostapi.CapabilityStatus{Name: hostapi.CapDaemonDetach, Reason: "HP-P2: local daemon host"}
+			case hostapi.CapConfiguration:
+				caps[i] = hostapi.CapabilityStatus{Name: hostapi.CapConfiguration, Reason: "not in Host API v1"}
+			}
+		}
+	}
 	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
 	for _, c := range caps {
 		byName[c.Name] = c
@@ -770,16 +800,85 @@ func isV13AddedCap(name string) bool {
 	}
 }
 
-func validateIPCCommandMeta(method string, req hostapi.IPCRequest) error {
+func canonicalRequiredCapabilities(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, c := range raw {
+		trimmed := strings.TrimSpace(c)
+		if trimmed == "" || len(trimmed) > 128 || trimmed != c {
+			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command.requiredCapabilities entries must be non-empty 1-128 byte capability names")
+		}
+		out = append(out, trimmed)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func verifyDaemonRequiredCapabilities(client *AuthenticatedClient, reqCaps []string) error {
+	if len(reqCaps) == 0 {
+		return nil
+	}
+	caps := daemonHandshakeCapabilities(client.Gate)
+	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
+	for _, c := range caps {
+		byName[c.Name] = c
+	}
+	var unsupported, denied []string
+	for _, name := range reqCaps {
+		c, ok := byName[name]
+		switch {
+		case !ok || !c.Supported || !c.Available:
+			unsupported = append(unsupported, name)
+		case !c.Permitted:
+			denied = append(denied, name)
+		}
+	}
+	if len(unsupported) > 0 {
+		return hostapi.NewError(hostapi.CodeNotSupported, "required capabilities are not supported").
+			WithDetails(map[string][]string{"capabilities": unsupported})
+	}
+	if len(denied) > 0 {
+		return hostapi.NewError(hostapi.CodePermissionDenied, "required capabilities are not granted").
+			WithDetails(map[string][]string{"capabilities": denied})
+	}
+	return nil
+}
+
+func validateIPCCommandMeta(method string, req hostapi.IPCRequest, client *AuthenticatedClient, requireCommandID bool) error {
 	meta := req.Command
 	// Allow startIntent / legacy command DTOs that carry commandId directly in params if Command
 	// matches or fills it, but reject mismatches and require non-empty commandId on all IPC mutations.
 	var embedded struct {
-		CommandNamespace string `json:"commandNamespace"`
-		CommandID        string `json:"commandId"`
+		CommandNamespace     string   `json:"commandNamespace"`
+		CommandID            string   `json:"commandId"`
+		RequiredCapabilities []string `json:"requiredCapabilities"`
 	}
 	_ = json.Unmarshal(req.Params, &embedded)
 
+	if meta != nil && len(meta.RequiredCapabilities) > 0 {
+		metaCaps, err := canonicalRequiredCapabilities(meta.RequiredCapabilities)
+		if err != nil {
+			return err
+		}
+		if len(embedded.RequiredCapabilities) > 0 {
+			embCaps, err := canonicalRequiredCapabilities(embedded.RequiredCapabilities)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(metaCaps, embCaps) {
+				return hostapi.NewError(hostapi.CodeInvalidArgument, "command.requiredCapabilities conflicts with params.requiredCapabilities")
+			}
+		}
+		if err := verifyDaemonRequiredCapabilities(client, metaCaps); err != nil {
+			return err
+		}
+	}
+
+	if !requireCommandID {
+		return nil
+	}
 	if meta == nil {
 		if embedded.CommandID != "" && embedded.CommandNamespace != "" {
 			return nil

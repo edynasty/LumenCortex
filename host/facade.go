@@ -251,6 +251,17 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		cc.ObservedGeneration(grant)
 	}
 	ctx = context.WithValue(ctx, callGrantKey{}, grant)
+	// Opus O05: enforce IPCCommandMeta.RequiredCapabilities on ALL workspace IPC RPCs (including
+	// replays and outbound grant-generation delivery).
+	reqCaps, err := canonicalCommandRequiredCaps(cc.CommandMeta)
+	if err != nil {
+		return err
+	}
+	for _, name := range reqCaps {
+		if err := env.requireCapabilityStatus(name); err != nil {
+			return err
+		}
+	}
 	hfn, ok := handlers[m.Name]
 	if !ok {
 		return hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q is not implemented on this facade", method))
@@ -261,7 +272,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		if spec, ok := hostapi.LookupIPCMethod(m.Name); ok && spec.RequiresCommandID {
 			switch m.Name {
 			case hostapi.MethodDeleteSession:
-				return f.callDurableDeleteSession(ctx, env, request, grant, write)
+				return f.callDurableDeleteSession(ctx, env, request, grant, reqCaps, write)
 			case hostapi.MethodStartIntent, hostapi.MethodStartExecution:
 				resp, herr := hfn(ctx, env, request)
 				if herr != nil {
@@ -276,9 +287,9 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 					}
 					return hostapi.NewError(hostapi.CodeOutcomeUnknown, "execution started in Core, but response encoding failed; reconcile via command.receipt")
 				}
-				return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, out, &rec, write)
+				return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, &rec, write)
 			default:
-				return f.callDurableWorkspaceMutation(ctx, env, m, request, hfn, grant, write)
+				return f.callDurableWorkspaceMutation(ctx, env, m, request, hfn, grant, reqCaps, write)
 			}
 		}
 	}
@@ -300,7 +311,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		}
 		return nil
 	}
-	return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, out, nil, write)
+	return f.deliverGuardedResponse(ctx, cc.Gate, m.Capability, grant, reqCaps, out, nil, write)
 }
 
 // OpenStream opens one Host API event stream bound to cc's GrantGate and workspace scope.

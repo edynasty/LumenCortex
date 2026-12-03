@@ -649,7 +649,7 @@ func (g *GlobalReceiptStore) RetireAndRotateIfActive(ctx context.Context, princi
 }
 
 // RetireActiveForPrincipal retires any active namespace owned by principalID WITHOUT creating a
-// replacement (used on permanent client revocation) and runs bounded GC (WP-B1).
+// replacement (used on permanent client revocation) and runs bounded GC (WP-B1 / Opus O05).
 func (g *GlobalReceiptStore) RetireActiveForPrincipal(ctx context.Context, principalID string) error {
 	policy := g.RetentionPolicy()
 	return g.writeTx(ctx, func(conn *sql.Conn) error {
@@ -663,15 +663,67 @@ func (g *GlobalReceiptStore) RetireActiveForPrincipal(ctx context.Context, princ
 	})
 }
 
+// RetireActiveForRevokedOrUnknownPrincipals retires every active namespace in global_receipts.db
+// whose principal_id is NOT in activeClientIDs (reconciling offline CLI revocations and removed
+// clients on daemon startup, Opus O05).
+func (g *GlobalReceiptStore) RetireActiveForRevokedOrUnknownPrincipals(ctx context.Context, activeClientIDs []string) (int, error) {
+	activeSet := make(map[string]bool, len(activeClientIDs))
+	for _, id := range activeClientIDs {
+		activeSet[id] = true
+	}
+	policy := g.RetentionPolicy()
+	retiredCount := 0
+	err := g.writeTx(ctx, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx, `SELECT namespace, principal_id FROM host_command_namespaces
+			WHERE workspace_id = ? AND status = 'active'`, GlobalControlWorkspace)
+		if err != nil {
+			return err
+		}
+		var staleNS []string
+		for rows.Next() {
+			var ns, pid string
+			if err := rows.Scan(&ns, &pid); err != nil {
+				rows.Close()
+				return err
+			}
+			if !activeSet[pid] {
+				staleNS = append(staleNS, ns)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		for _, ns := range staleNS {
+			res, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+				WHERE namespace = ? AND status = 'active'`, at, ns)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				retiredCount += int(n)
+			}
+		}
+		if retiredCount > 0 {
+			_, _, err := pruneGlobalRetiredIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces)
+			return err
+		}
+		return nil
+	})
+	return retiredCount, err
+}
+
 // LookupNamespace checks whether namespace belongs to principalID and returns its status
-// ("active" or "retired") alongside principalID's current active namespace.
+// ("active" or "retired") alongside principalID's current active namespace (without minting a new
+// active namespace for revoked principals, Opus O05).
 func (g *GlobalReceiptStore) LookupNamespace(ctx context.Context, namespace, principalID string) (status string, activeNS string, err error) {
 	var owner string
 	qErr := g.db.QueryRowContext(ctx, `SELECT principal_id, status FROM host_command_namespaces WHERE namespace = ?`, namespace).Scan(&owner, &status)
 	if errors.Is(qErr, sql.ErrNoRows) {
-		if active, aerr := g.EnsureActiveNamespace(ctx, principalID); aerr == nil {
-			activeNS = active.Namespace
-		}
+		_ = g.db.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
+			ORDER BY created_at DESC LIMIT 1`, principalID, GlobalControlWorkspace).Scan(&activeNS)
 		return "", activeNS, session.ErrHostNamespaceUnknown
 	}
 	if qErr != nil {
@@ -681,9 +733,9 @@ func (g *GlobalReceiptStore) LookupNamespace(ctx context.Context, namespace, pri
 		return "", "", session.ErrHostReceiptForbidden
 	}
 	if status != session.HostNamespaceActive {
-		if active, aerr := g.EnsureActiveNamespace(ctx, principalID); aerr == nil {
-			activeNS = active.Namespace
-		}
+		_ = g.db.QueryRowContext(ctx, `SELECT namespace FROM host_command_namespaces
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'
+			ORDER BY created_at DESC LIMIT 1`, principalID, GlobalControlWorkspace).Scan(&activeNS)
 	} else {
 		activeNS = namespace
 	}

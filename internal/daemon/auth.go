@@ -207,11 +207,13 @@ func (s *ClientStore) SyncFromDisk() error {
 	}
 
 	type gateAction struct {
-		gate   *host.GrantGate
-		revoke bool
-		grants []string
+		clientID string
+		gate     *host.GrantGate
+		revoke   bool
+		grants   []string
 	}
 	var actions []gateAction
+	var revokedIDs []string
 
 	s.mu.Lock()
 	next := make(map[string]ClientRecord, len(payload.Clients))
@@ -225,25 +227,33 @@ func (s *ClientStore) SyncFromDisk() error {
 		if gate == nil {
 			gate = s.newGateLocked(rec.ClientID, rec.Grants, rec.Revoked)
 			s.gates[rec.ClientID] = gate
+			if rec.Revoked {
+				revokedIDs = append(revokedIDs, rec.ClientID)
+			}
 			continue
 		}
 		if rec.Revoked {
 			if !gate.Closed() {
-				actions = append(actions, gateAction{gate: gate, revoke: true})
+				actions = append(actions, gateAction{clientID: rec.ClientID, gate: gate, revoke: true})
+			}
+			if !existed || !prev.Revoked {
+				revokedIDs = append(revokedIDs, rec.ClientID)
 			}
 		} else if !existed || prev.GrantGeneration != rec.GrantGeneration || !slices.Equal(prev.Grants, rec.Grants) {
-			actions = append(actions, gateAction{gate: gate, grants: slices.Clone(rec.Grants)})
+			actions = append(actions, gateAction{clientID: rec.ClientID, gate: gate, grants: slices.Clone(rec.Grants)})
 		}
 	}
-	// Any client removed from file is closed immediately.
+	// Any client removed from file is closed immediately and its namespaces retired (Opus O05).
 	for id, gate := range s.gates {
 		if _, ok := next[id]; !ok {
 			if !gate.Closed() {
-				actions = append(actions, gateAction{gate: gate, revoke: true})
+				actions = append(actions, gateAction{clientID: id, gate: gate, revoke: true})
 			}
+			revokedIDs = append(revokedIDs, id)
 			delete(s.gates, id)
 		}
 	}
+	onRevoke := s.onRevoke
 	s.records = next
 	s.lastStat = fpNow
 	s.mu.Unlock()
@@ -255,7 +265,35 @@ func (s *ClientStore) SyncFromDisk() error {
 			act.gate.SetGrants(act.grants)
 		}
 	}
+	if onRevoke != nil {
+		for _, id := range revokedIDs {
+			onRevoke(id)
+		}
+	}
 	return nil
+}
+
+// IsActive reports whether clientID currently exists in the client store and has not been revoked.
+func (s *ClientStore) IsActive(clientID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.records[clientID]
+	return ok && !rec.Revoked
+}
+
+// ActiveClientIDs returns all non-revoked registered client IDs (used on startup to reconcile and
+// retire any stale active namespaces left by offline/cross-process revocations, Opus O05).
+func (s *ClientStore) ActiveClientIDs() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := make([]string, 0, len(s.records))
+	for id, rec := range s.records {
+		if !rec.Revoked {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // Register creates a new local daemon client with explicit, non-nil Grants, persists it atomically

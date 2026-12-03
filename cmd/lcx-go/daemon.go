@@ -293,6 +293,13 @@ func runDaemonClient(args []string) error {
 		if err := store.Revoke(fs.Arg(0)); err != nil {
 			return err
 		}
+		// Opus O05: also retire the revoked principal's active command namespace directly in
+		// global_receipts.db so offline/cross-process revocations persist immediately even when
+		// the daemon is stopped.
+		if gstore, gerr := daemon.OpenGlobalReceiptStore(context.Background(), paths.StateDir); gerr == nil {
+			_ = gstore.RetireActiveForPrincipal(context.Background(), fs.Arg(0))
+			_ = gstore.Close()
+		}
 		return printJSON(map[string]any{"revoked": fs.Arg(0)})
 
 	case "grants":

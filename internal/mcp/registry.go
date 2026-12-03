@@ -276,10 +276,50 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 	}
 
 	r.mu.Lock()
-	target, path, err := r.scopeLocked(scope)
+	_, path, err := r.scopeLocked(scope)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	// Opus F05: take the shared advisory file lock OUTSIDE r.mu, read fresh disk state, apply
+	// only this server's delta, and write atomically via CreateTemp+Sync+Rename so concurrent
+	// CLI/Embedded writers and Daemon SaveConfigFileCAS never suffer lost updates or deadlocks.
+	var diskConfigs map[string]Config
+	if path != "" {
+		diskConfigs, err = mutateConfigFileLocked(path, func(disk map[string]Config) error {
+			if _, exists := disk[cfg.ID]; !exists && len(disk) >= MaxServers {
+				return errors.New("mcp server configuration limit exceeded")
+			}
+			disk[cfg.ID] = cfg
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	r.mu.Lock()
+	target, _, err := r.scopeLocked(scope)
 	if err != nil {
 		r.mu.Unlock()
 		return err
+	}
+	if diskConfigs != nil {
+		previous, existed := target[cfg.ID]
+		for k := range target {
+			delete(target, k)
+		}
+		for k, v := range diskConfigs {
+			target[k] = v
+		}
+		if existed {
+			r.rerecordCatalogs(previous, cfg, scope)
+		}
+		stopped := r.reconfigureLocked(cfg.ID)
+		r.mu.Unlock()
+		closeReleases(stopped)
+		return nil
 	}
 	if _, exists := target[cfg.ID]; !exists && len(target) >= MaxServers {
 		r.mu.Unlock()
@@ -293,12 +333,11 @@ func (r *Registry) UpsertScope(scope string, cfg Config) error {
 		r.rerecordCatalogs(previous, cfg, scope)
 	}
 	stopped := r.reconfigureLocked(cfg.ID)
-	saveErr := saveConfigFile(path, target)
 	r.mu.Unlock()
 	// A process the old entry started is closed outside the registry lock, after the sessions it opened:
 	// waiting for a server to exit must not block every other registry operation.
 	closeReleases(stopped)
-	return saveErr
+	return nil
 }
 
 func (r *Registry) Delete(id string) error {
@@ -308,23 +347,49 @@ func (r *Registry) Delete(id string) error {
 func (r *Registry) DeleteScope(scope, id string) error {
 	id = strings.TrimSpace(id)
 	r.mu.Lock()
-	target, path, err := r.scopeLocked(scope)
+	_, path, err := r.scopeLocked(scope)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	var diskConfigs map[string]Config
+	if path != "" {
+		diskConfigs, err = mutateConfigFileLocked(path, func(disk map[string]Config) error {
+			delete(disk, id)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	r.mu.Lock()
+	target, _, err := r.scopeLocked(scope)
 	if err != nil {
 		r.mu.Unlock()
 		return err
 	}
 	prev, existed := target[id]
-	delete(target, id)
+	if diskConfigs != nil {
+		for k := range target {
+			delete(target, k)
+		}
+		for k, v := range diskConfigs {
+			target[k] = v
+		}
+	} else {
+		delete(target, id)
+	}
 	stopped := r.stopServersLocked(id)
 	// Remove only the catalogs fingerprinted for this deleted entry so a shadowed server in the
 	// other scope keeps its own catalog intact (MCP-002).
 	if existed {
 		r.forgetCatalogsFor(prev, scope)
 	}
-	saveErr := saveConfigFile(path, target)
 	r.mu.Unlock()
 	closeReleases(stopped)
-	return saveErr
+	return nil
 }
 
 // ReloadScope replaces the in-memory configs for scope ("global" or "project") after an external
@@ -1089,11 +1154,63 @@ func saveConfigFile(path string, configs map[string]Config) error {
 	if len(raw) > MaxConfigBytes {
 		return errors.New("mcp configuration exceeds runtime limit")
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".mcp.json.tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// mutateConfigFileLocked holds the shared advisory file lock across read-current -> apply-delta ->
+// atomic write so legacy UpsertScope/DeleteScope coordinate cleanly with Daemon SaveConfigFileCAS (Opus F05).
+func mutateConfigFileLocked(path string, mutate func(disk map[string]Config) error) (map[string]Config, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	unlock, err := lockMCPConfigFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	disk, err := loadConfigFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	if err := mutate(disk); err != nil {
+		return nil, err
+	}
+	if err := saveConfigFile(abs, disk); err != nil {
+		return nil, err
+	}
+	return disk, nil
 }
 
 func listingConfigs(configs map[string]Config, scope string, blocked bool) []Config {

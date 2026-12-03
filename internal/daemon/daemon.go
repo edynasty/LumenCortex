@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -123,6 +124,13 @@ func Start(cfg Config) (*Daemon, error) {
 	clients.SetOnRevoke(func(clientID string) {
 		_ = d.globalReceipts.RetireActiveForPrincipal(context.Background(), clientID)
 	})
+	// Opus O05: reconcile offline/cross-process revocations on startup so no revoked or removed
+	// client retains an active namespace in global_receipts.db.
+	if _, err := d.globalReceipts.RetireActiveForRevokedOrUnknownPrincipals(context.Background(), clients.ActiveClientIDs()); err != nil {
+		_ = globalReceipts.Close()
+		_ = inst.Close()
+		return nil, fmt.Errorf("daemon: reconcile revoked client namespaces: %w", err)
+	}
 
 	d.ipc = NewIPCServer(IPCServerConfig{
 		ServerInstanceID: inst.Endpoint.ServerInstanceID,
@@ -132,6 +140,9 @@ func Start(cfg Config) (*Daemon, error) {
 		Workspaces:       wsMgr,
 		PeerVerifier:     cfg.PeerVerifier,
 		NamespaceForClient: func(clientID, _ string) string {
+			if !d.clients.IsActive(clientID) {
+				return ""
+			}
 			ns, err := d.globalReceipts.EnsureActiveNamespace(context.Background(), clientID)
 			if err != nil {
 				return ""
@@ -139,6 +150,9 @@ func Start(cfg Config) (*Daemon, error) {
 			return ns.Namespace
 		},
 		HandshakeNamespaceForClient: func(clientID string) string {
+			if !d.clients.IsActive(clientID) {
+				return ""
+			}
 			ns, err := d.globalReceipts.EnsureActiveNamespaceForHandshake(context.Background(), clientID)
 			if err != nil {
 				return ""
@@ -288,8 +302,10 @@ func (d *Daemon) mapGlobalReceiptError(ctx context.Context, principalID string, 
 	switch {
 	case errors.Is(err, session.ErrHostNamespaceUnknown):
 		active := ""
-		if ns, aerr := d.globalReceipts.EnsureActiveNamespace(ctx, principalID); aerr == nil {
-			active = ns.Namespace
+		if d.clients != nil && d.clients.IsActive(principalID) {
+			if ns, aerr := d.globalReceipts.EnsureActiveNamespace(ctx, principalID); aerr == nil {
+				active = ns.Namespace
+			}
 		}
 		return hostapi.NewError(hostapi.CodeReconciliationRequired,
 			"the command namespace is not active on this daemon; reconcile and use the namespace of a new handshake").
@@ -429,6 +445,18 @@ func (d *Daemon) RunGlobalDurable(
 ) (any, *hostapi.CommandReceipt, error) {
 	if req.Command == nil || strings.TrimSpace(req.Command.CommandNamespace) == "" || strings.TrimSpace(req.Command.CommandID) == "" {
 		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "command metadata (commandNamespace and commandId) is required")
+	}
+	if len(req.Command.RequiredCapabilities) > 0 {
+		reqCaps, err := canonicalRequiredCapabilities(req.Command.RequiredCapabilities)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := verifyDaemonRequiredCapabilities(client, reqCaps); err != nil {
+			return nil, nil, err
+		}
+		// Opus O05: bind canonical requiredCapabilities into intentDigest so reusing the same
+		// commandId with a different requiredCapabilities set returns IDEMPOTENCY_CONFLICT.
+		intentDigest = PlainIntentDigest(method+"#reqcaps", client.ClientID, []byte(intentDigest+"\x00"+strings.Join(reqCaps, ",")))
 	}
 	ns := strings.TrimSpace(req.Command.CommandNamespace)
 	cid := strings.TrimSpace(req.Command.CommandID)
