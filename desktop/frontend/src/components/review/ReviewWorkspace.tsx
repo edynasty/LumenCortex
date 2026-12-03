@@ -37,10 +37,28 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
   const splitDiffAvailable = useSplitDiffAvailable();
   const [revertOpen, setRevertOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
-  const [instruction, setInstruction] = useState("");
+  // R3-SOL-O1: Keep review drafts isolated per sessionId so switching threads never carries over or
+  // overwrites another thread's draft, and a late send receipt only affects its originating session.
+  const draftsRef = useRef<Map<string, string>>(new Map());
+  const activeSessionRef = useRef(sessionId);
+  activeSessionRef.current = sessionId;
+  const [instruction, setInstructionState] = useState(() => draftsRef.current.get(sessionId) ?? "");
   const [instructionNotice, setInstructionNotice] = useState("");
   const instructionBox = useRef<HTMLTextAreaElement>(null);
+  const setInstruction = (next: string | ((prev: string) => string)) => {
+    setInstructionState((prev) => {
+      const value = typeof next === "function" ? next(prev) : next;
+      if (value) draftsRef.current.set(activeSessionRef.current, value);
+      else draftsRef.current.delete(activeSessionRef.current);
+      if (draftsRef.current.size > 64) {
+        const oldest = draftsRef.current.keys().next().value;
+        if (oldest !== undefined) draftsRef.current.delete(oldest);
+      }
+      return value;
+    });
+  };
   useEffect(() => {
+    setInstructionState(draftsRef.current.get(sessionId) ?? "");
     setInstructionNotice("");
   }, [sessionId]);
   const lines = useMemo(() => parseUnifiedDiff(review.diff.content), [review.diff.content]);
@@ -225,13 +243,17 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               onClick={async () => {
                 const value = instruction.trim();
                 if (!value) return;
+                const submittedSession = sessionId;
                 const outcome = await onSendInstruction(review.selectedPath, value);
-                // R3-D3: Clear the draft ONLY when Core accepted the instruction; preserve draft and
-                // surface the refusal/failure reason when blocked (e.g. child session guard) or failed.
+                // R3-D3 + R3-SOL-O1: Clear ONLY the originating session's draft when Core accepted it;
+                // never clear a different thread's draft if the user switched threads while in flight.
                 if (outcome?.status === "sent") {
-                  setInstruction("");
-                  setInstructionNotice("");
-                } else if (outcome?.reason) {
+                  draftsRef.current.delete(submittedSession);
+                  if (activeSessionRef.current === submittedSession) {
+                    setInstructionState("");
+                    setInstructionNotice("");
+                  }
+                } else if (outcome?.reason && activeSessionRef.current === submittedSession) {
                   setInstructionNotice(outcome.reason);
                 }
               }}

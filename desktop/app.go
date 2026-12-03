@@ -144,7 +144,7 @@ func (a *App) startEventForwarderFor(minGen uint64) {
 	emit := a.emitRuntimeEvent
 	go func() {
 		for event := range events {
-			if ctx == nil {
+			if ctx == nil || a.isClosed() || a.backend.Generation() != ownerGen {
 				continue
 			}
 			emit(ctx, event)

@@ -36,9 +36,16 @@ export function useGateApprovals(
   entries: readonly SessionEntry[],
   config: (session: Session) => AgentConfig,
   onReconcileState?: (sessionId: string) => Promise<void> | void,
+  workspace = "",
+  workspaceGeneration = 0,
 ): GateApprovals {
   const gated = entries.filter((entry) => entry.phase === "gate");
-  const key = gated.map((entry) => `${entry.session.id}@${entry.session.updatedAt}`).join("|");
+  const ownerKey = `${workspace}\0${workspaceGeneration}`;
+  const key = `${ownerKey}||${gated.map((entry) => `${entry.session.id}@${entry.session.updatedAt}`).join("|")}`;
+  const ownerRef = useRef({ workspace, workspaceGeneration, epoch: 1 });
+  if (ownerRef.current.workspace !== workspace || ownerRef.current.workspaceGeneration !== workspaceGeneration) {
+    ownerRef.current = { workspace, workspaceGeneration, epoch: ownerRef.current.epoch + 1 };
+  }
   const sessions = useRef(new Map<string, Session>());
   sessions.current = new Map(gated.map((entry) => [entry.session.id, entry.session]));
   const configRef = useRef(config);
@@ -50,29 +57,34 @@ export function useGateApprovals(
   const [reads, setReads] = useState<ReadonlyMap<string, WorkflowSummary | null>>(new Map());
   const [actions, setActions] = useState<ReadonlyMap<string, Action>>(new Map());
   const inFlight = useRef(new Set<string>());
+  const lastOwnerKeyRef = useRef(ownerKey);
 
   useEffect(() => {
+    const workspaceChanged = lastOwnerKeyRef.current !== ownerKey;
+    lastOwnerKeyRef.current = ownerKey;
+    const reqEpoch = ownerRef.current.epoch;
     const ids = [...sessions.current.keys()];
-    const keep = <T,>(map: ReadonlyMap<string, T>) => new Map([...map].filter(([id]) => ids.includes(id)));
-    setReads(keep);
-    setActions(keep);
+    if (workspaceChanged) {
+      inFlight.current.clear();
+      setReads(new Map());
+      setActions(new Map());
+    } else {
+      const keep = <T,>(map: ReadonlyMap<string, T>) => new Map([...map].filter(([id]) => ids.includes(id)));
+      setReads(keep);
+      setActions(keep);
+    }
     let cancelled = false;
     for (const id of ids) {
       // A failed read leaves no gate to approve: the row then only opens the session (DESIGN §5).
       bridge.workflowSummary(id)
         .catch(() => null)
         .then((summary) => {
-          // A read begun before an approval in progress would bring the approved gate back.
-          if (cancelled || inFlight.current.has(id)) return;
+          // A read begun before an approval in progress or from another workspace generation must be ignored.
+          if (cancelled || ownerRef.current.epoch !== reqEpoch || inFlight.current.has(id)) return;
           const gates = pendingHumanGates(summary);
           setReads((current) => new Map(current).set(id, summary));
           setActions((current) => {
             const action = current.get(id);
-            // The row's last action was about another gate: an approval that started a run which then
-            // stopped at a new one, or a failure of an attempt on a gate Core no longer lists. The row
-            // is not on its way out and must not keep showing what happened to that gate: it is a
-            // fresh decision (DESIGN §5). A read that repeats the action's own gate is a read taken
-            // before the approval landed, and leaves it alone.
             if (!action || action.state === "approving" || action.gate?.id === gates[0]?.id) return current;
             const next = new Map(current);
             next.delete(id);
@@ -83,7 +95,7 @@ export function useGateApprovals(
     return () => {
       cancelled = true;
     };
-  }, [key]);
+  }, [key, ownerKey]);
 
   const setAction = (id: string, action: Action) => setActions((current) => new Map(current).set(id, action));
 
@@ -92,25 +104,27 @@ export function useGateApprovals(
     const shown = reads.get(sessionId);
     const gate = pendingHumanGates(shown)[0];
     if (!session || !shown || !gate || inFlight.current.has(sessionId)) return;
+    const reqEpoch = ownerRef.current.epoch;
+    const stillOwner = () => ownerRef.current.epoch === reqEpoch && sessions.current.has(sessionId);
     inFlight.current.add(sessionId);
     // The row keeps naming this gate while Core is asked and while it fades out.
     setAction(sessionId, { state: "approving", gate });
     let approved: WorkflowSummary | null = null;
     approveGateAndContinue(sessionId, shown, gate.id, () => configRef.current(session), (summary) => {
       approved = summary;
-      if (!sessions.current.has(sessionId)) return;
+      if (!stillOwner()) return;
       // Another human gate: the row stays and names it.
       if (pendingHumanGates(summary).length > 0) setReads((current) => new Map(current).set(sessionId, summary));
     })
       .then(({ started }) => {
-        if (!sessions.current.has(sessionId)) return;
+        if (!stillOwner()) return;
         setAction(sessionId, started ? { state: "done", gate } : { state: "idle" });
       })
       .catch((err: unknown) => {
         const left = err instanceof GateStartError ? err.summary : approved;
         const message = err instanceof GateStartError ? String(err.cause) : String(err);
         const unknown = err instanceof GateStartError ? err.unknown : (left !== null && isStartOutcomeUnknown(message));
-        if (!sessions.current.has(sessionId)) return;
+        if (!stillOwner()) return;
         if (unknown && left) {
           // Approved, and the Start's outcome is unknown: the run may have started. Reconcile BOTH
           // Core's workflow summary AND authoritative workspace/session/run state (SR-05) without
@@ -118,7 +132,7 @@ export function useGateApprovals(
           setReads((current) => new Map(current).set(sessionId, left));
           void bridge.workflowSummary(sessionId)
             .then((summary) => {
-              if (sessions.current.has(sessionId)) setReads((current) => new Map(current).set(sessionId, summary));
+              if (stillOwner()) setReads((current) => new Map(current).set(sessionId, summary));
             })
             .catch(() => undefined);
           if (reconcileRef.current) {
@@ -135,7 +149,7 @@ export function useGateApprovals(
           // the current one.
           void bridge.workflowSummary(sessionId)
             .then((summary) => {
-              if (sessions.current.has(sessionId)) setReads((current) => new Map(current).set(sessionId, summary));
+              if (stillOwner()) setReads((current) => new Map(current).set(sessionId, summary));
             })
             .catch(() => undefined);
         }
@@ -143,7 +157,9 @@ export function useGateApprovals(
         // row is still about it (keep the message) or has moved on to another one (drop it).
         setAction(sessionId, { state: "idle", gate, failure: { approved: left !== null, message, unknown } });
       })
-      .finally(() => inFlight.current.delete(sessionId));
+      .finally(() => {
+        if (ownerRef.current.epoch === reqEpoch) inFlight.current.delete(sessionId);
+      });
   }, [reads]);
 
   const row = useCallback((sessionId: string): GateRow | undefined => {

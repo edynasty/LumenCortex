@@ -29,6 +29,7 @@ type Options = {
   /** Where a new conversation's unsent text is kept; a thread's is kept under its id. */
   newDraftKey: string;
   workspace: string;
+  workspaceGeneration?: number;
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
   config: ConfigState;
@@ -56,7 +57,7 @@ type Options = {
 };
 
 export function useConversation(options: Options) {
-  const { sessionId, workspace, sessions, config, catalog, labels, busy, setBusy, setWorkspaceState, setError } = options;
+  const { sessionId, workspace, workspaceGeneration = 0, sessions, config, catalog, labels, busy, setBusy, setWorkspaceState, setError } = options;
   const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
   const running = sessionId ? options.activeRunIds.has(sessionId) : false;
   const resolvedRuntime = useResolvedRuntime(session);
@@ -75,7 +76,13 @@ export function useConversation(options: Options) {
     () => quoteTargetOf({ workspace, session, runtime: session ? runtime : undefined, runtimeKind, draftKey }, labels),
     [workspace, session, runtime, runtimeKind, draftKey, labels],
   );
-  const data = useSessionRuntimeState({ selectedSessionId: sessionId, setWorkspaceState, setError });
+  const data = useSessionRuntimeState({
+    selectedSessionId: sessionId,
+    workspace,
+    workspaceGeneration,
+    setWorkspaceState,
+    setError,
+  });
   const { agent, modelRef, selectModel, resetModelChoice, agentModelRef } = useComposerAgents({
     catalog, config, session, sessionId, preferred: options.preferredModel,
   });
@@ -87,6 +94,7 @@ export function useConversation(options: Options) {
     running,
     busy,
     workspace,
+    workspaceGeneration,
     goal,
     contextPaths: attachments.paths,
     contextLabel: labels.followUpContext,

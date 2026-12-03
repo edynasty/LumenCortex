@@ -31,6 +31,7 @@ type Options = {
   running: boolean;
   busy: boolean;
   workspace: string;
+  workspaceGeneration?: number;
   goal: string;
   contextPaths: string[];
   // i18n header for the context-path block appended to a follow-up turn.
@@ -76,6 +77,7 @@ export function useAgentActions({
   running,
   busy,
   workspace,
+  workspaceGeneration = 0,
   goal,
   contextPaths,
   contextLabel,
@@ -102,26 +104,34 @@ export function useAgentActions({
   worktreeProvisionFailed,
   childRestartHint,
 }: Options) {
-  const activeOwnerRef = useRef({ workspace, sessionId: selectedSessionId, epoch: 0 });
-  if (activeOwnerRef.current.workspace !== workspace || activeOwnerRef.current.sessionId !== selectedSessionId) {
+  const activeOwnerRef = useRef({ workspace, workspaceGeneration, sessionId: selectedSessionId, epoch: 0 });
+  if (
+    activeOwnerRef.current.workspace !== workspace ||
+    activeOwnerRef.current.workspaceGeneration !== workspaceGeneration ||
+    activeOwnerRef.current.sessionId !== selectedSessionId
+  ) {
     activeOwnerRef.current = {
       workspace,
+      workspaceGeneration,
       sessionId: selectedSessionId,
       epoch: activeOwnerRef.current.epoch + 1,
     };
   }
 
   function captureOwner(targetSessionId = selectedSessionId): OwnerSnapshot {
-    const { workspace: ws, epoch } = activeOwnerRef.current;
+    const { workspace: ws, workspaceGeneration: wsGen, epoch } = activeOwnerRef.current;
     return {
       workspace: ws,
       sessionId: targetSessionId,
       epoch,
       isSameSelection: () =>
         activeOwnerRef.current.workspace === ws &&
+        activeOwnerRef.current.workspaceGeneration === wsGen &&
         activeOwnerRef.current.sessionId === targetSessionId &&
         activeOwnerRef.current.epoch === epoch,
-      isSameWorkspace: () => activeOwnerRef.current.workspace === ws,
+      isSameWorkspace: () =>
+        activeOwnerRef.current.workspace === ws &&
+        activeOwnerRef.current.workspaceGeneration === wsGen,
     };
   }
 
