@@ -367,6 +367,19 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 
 **边界**：Desktop 预检查不是 Core 锁。`DeleteSession` 继续走 `MIGRATED_HOST`，`RemoveSessionWorktree` 保留已登记的 Embedded 路径。Core 对清理实施自身 run lock、worktree lease 和 discard 比较；这些不能替代对 Desktop 确认目标的原子比较。Wails 仍为 193 个方法。
 
+### 4.25 HB-S08 Round 5 定向整改（`OPUS-R5-D01`、`OPUS-R5-A01`，候选 `975a1a51` 之后）
+
+承接 Opus Round 5 独立审核 `02f1d28d` 登记的两项 Desktop 缺陷（Core `9ccc200` 不变）。**全部为实现者自验，不自签独立 PASS，须交独立复验**。证据见 `bench/evidence/desktop-hb-s08-targeted-closure-opus-20261203/`。
+
+| 覆盖项 | 缺陷 | Desktop 修复 | 回归 |
+|---|---|---|---|
+| `OPUS-R5-D01`（P1）Host-only `Delete` 的目标漂移 | 用户按检查 I 确认 KeepBranch 后，owner checkout 出现被忽略文件（如 `.env`）；Host 行只有运行时种类与 branch，看不到 head/digest，确认原样到达 Core，Core 矩阵接受带 ignored 的 KeepBranch 并删除目录 | 对话框在 Delete 前经已登记的 `InspectSessionWorktree` 重读 Core 检查；`bindWorktreeInspection` 把每次重读与**重读开始前**已签发的同 owner 记录比较（`worktreeIdentityDrift`）：目标不同即删除该记录，相同则标记已重读。`DeleteSession` 只接受「存在且已被确认后启动的读取验证未变」的凭证，否则 `stale`、0 次派发。发送的始终是用户确认的凭证，不是重读结果；重读失败即报错、不删除；`DeleteSession` 仍不直连 Engine | `TestR5DeleteRefusesIgnoredFileSeenByRereadBeforeDispatch`、`TestR5DeleteKeepBranchAfterUnchangedRereadRemovesCheckoutAndKeepsBranch`、`TestR5DeleteRefusesConfirmationWithoutReread`、`TestR5DeleteRereadMustStartAfterTheConfirmationWasIssued`、`WorktreeCleanupDialog.test.tsx` |
+| `OPUS-R5-A01`（P2）完整快照被单行补丁作废 | 所有 `WorkspaceState` 写入共用一个序号：Stop 后先完成的单行补丁（`interrupted`）使更早发出的权威 State 快照被丢弃，`activeRuns` 停在旧值，线程显示仍在运行 | 完整快照（值）与局部补丁（函数）分开提交边界：快照只被更新的快照取代；补丁按原规则被任何更晚提交取代。迟到快照安装时，把其发出后才提交的补丁按序重新叠加（删除剪除、新建行、行补丁均保留）；行冲突以 Core `updatedAt` 取较新者，不以请求完成顺序代替数据版本。最多保留 64 个补丁，超限时抬高快照下限，更早的快照被拒绝而不是缺补丁安装。Owner 切换清空补丁 | `useWorkspaceController.a01.test.ts`、`useWorkspaceProjection.r5.test.ts` |
+
+**协议变化**：`DeleteSession` 的检查凭证必须在其后一次 `InspectSessionWorktree` 验证后才可使用；只检查一次即删除的调用返回 `stale`。Round 4 原样探针 `delete-round4.review.go.txt` 第 37 行（单次检查后直接删除应到达授权边界）因此不再成立，同一场景加上重读后仍恰好一次到达边界（`TestR5DeleteRefusesChangedCheckoutBeforeDispatch`）。
+
+**边界**：重读与派发之间仍有窗口，Desktop 重读不是 Core 锁；该窗口及普通清理的原子目标前提仍归 `DT04-CR-19`（`PARTIAL_BLOCKED_BY_CORE_DT04_CR19`）。Wails 仍为 193 个方法。
+
 ### 4.8 尚未完成
 
 - `EMBEDDED_TRANSITION`：生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）；`ResumeRuntimeEvents`（仅时间线搜索，`DT04-CR-13`）；`GetHealth`（`DT04-CR-14`）。
