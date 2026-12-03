@@ -367,6 +367,73 @@ func (s *Store) RetireHostNamespaceIfPresent(ctx context.Context, namespace, pri
 	})
 }
 
+// ActiveSyncedHostNamespaces lists all locally-active daemon-synced ('gns_*') command namespaces
+// mirrored in this workspace DB for workspaceID (SOL-P2-INC-02).
+func (s *Store) ActiveSyncedHostNamespaces(ctx context.Context, workspaceID string) ([]string, error) {
+	if err := checkHostID("workspaceId", workspaceID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT namespace FROM host_command_namespaces
+		WHERE workspace_id = ? AND status = 'active' AND namespace LIKE 'gns_%'`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ns string
+		if err := rows.Scan(&ns); err != nil {
+			return nil, err
+		}
+		out = append(out, ns)
+	}
+	return out, rows.Err()
+}
+
+// RetireHostNamespaces marks verified externally-retired daemon namespaces in workspaceID as
+// 'retired' inside one BEGIN IMMEDIATE transaction and runs bounded retired-receipt GC without
+// deleting active or unresolved/protected rows (SOL-P2-INC-02).
+func (s *Store) RetireHostNamespaces(ctx context.Context, workspaceID string, namespaces []string) (int, error) {
+	if err := checkHostID("workspaceId", workspaceID); err != nil {
+		return 0, err
+	}
+	if len(namespaces) == 0 {
+		return 0, nil
+	}
+	policy := s.HostReceiptRetentionPolicy()
+	retired := 0
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		at := now()
+		seen := make(map[string]struct{}, len(namespaces))
+		for _, ns := range namespaces {
+			ns = strings.TrimSpace(ns)
+			if ns == "" || !strings.HasPrefix(ns, "gns_") {
+				continue
+			}
+			if _, dup := seen[ns]; dup {
+				continue
+			}
+			seen[ns] = struct{}{}
+			res, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces
+				SET status = 'retired', retired_at = ?
+				WHERE workspace_id = ? AND namespace = ? AND status = 'active'`, at, workspaceID, ns)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				retired += int(n)
+			}
+		}
+		if retired > 0 {
+			if _, _, err := pruneRetiredHostReceiptsIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return retired, err
+}
+
 // SyncHostNamespace registers or retires a daemon-issued command namespace in this workspace's
 // SQLite database so a single client handshake namespace works across global and workspace domains
 // while keeping workspace receipts durable inside lumencortex.db. It refuses principal hijacking.

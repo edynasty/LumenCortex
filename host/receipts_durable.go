@@ -284,6 +284,24 @@ func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallC
 	return nil
 }
 
+// reconcileRetiredDaemonNamespaces synchronizes verified globally-retired (or fenced/pruned)
+// daemon namespaces into this workspace DB's local mirror table and triggers bounded retired-row GC
+// without deleting unresolved/protected receipts or loosening hard storage caps (SOL-P2-INC-02).
+func (f *WorkspaceFacade) reconcileRetiredDaemonNamespaces(ctx context.Context, cc *CallContext) (int, error) {
+	if cc == nil || cc.WorkspaceContinuity == nil {
+		return 0, nil
+	}
+	activeGns, err := f.engine.ActiveSyncedHostNamespaces(ctx, f.workspaceID)
+	if err != nil || len(activeGns) == 0 {
+		return 0, err
+	}
+	retiredNS, err := cc.WorkspaceContinuity.FilterRetiredNamespaces(ctx, f.workspaceID, activeGns)
+	if err != nil || len(retiredNS) == 0 {
+		return 0, err
+	}
+	return f.engine.RetireHostNamespaces(context.WithoutCancel(ctx), f.workspaceID, retiredNS)
+}
+
 // reserveWithContinuity performs pre-effect durable command reservation coupled to the external
 // Global Control Receipt Domain continuity protocol (P2-FINAL-01):
 //  1. Verify external continuity (fails closed with RECONCILIATION_REQUIRED on restore/rebuild/crash).
@@ -291,6 +309,7 @@ func (f *WorkspaceFacade) syncNamespaceFromDaemon(ctx context.Context, cc *CallC
 //  3. For genuinely new commands:
 //     a) BeginReserve durably bumps pending_seq in global_receipts.db BEFORE workspace reserve.
 //     b) ReserveHostReceiptWithContinuity atomically inserts 'reserved' + bumps workspace seq.
+//     On capacity rejection, reconcile verified globally-retired local mirrors once (SOL-P2-INC-02).
 //     c) ConfirmReserve durably bumps committed_seq in global_receipts.db BEFORE any side effect.
 func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallContext, baseRec session.HostCommandReceipt) (*session.HostCommandReceipt, bool, error) {
 	if cc == nil || cc.WorkspaceContinuity == nil {
@@ -327,43 +346,56 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 		return nil, false, f.mapDurableReceiptError(ctx, cc, gerr)
 	}
 
-	info, err := f.continuityInfo(ctx, baseRec.Namespace, baseRec.PrincipalID)
-	if err != nil {
-		return nil, false, f.mapError(err)
-	}
-	expectedSeq, err := cc.WorkspaceContinuity.BeginReserve(ctx, info)
-	if err != nil {
-		if errors.Is(err, session.ErrHostNamespaceUnknown) {
-			_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), baseRec.Namespace, baseRec.PrincipalID, f.workspaceID)
-			return nil, false, reconcile("")
+	reconciledOnce := false
+	for {
+		info, err := f.continuityInfo(ctx, baseRec.Namespace, baseRec.PrincipalID)
+		if err != nil {
+			return nil, false, f.mapError(err)
 		}
-		return nil, false, f.mapDurableReceiptError(ctx, cc, err)
-	}
+		expectedSeq, err := cc.WorkspaceContinuity.BeginReserve(ctx, info)
+		if err != nil {
+			if errors.Is(err, session.ErrHostNamespaceUnknown) {
+				_ = f.engine.RetireHostNamespaceIfPresent(context.WithoutCancel(ctx), baseRec.Namespace, baseRec.PrincipalID, f.workspaceID)
+				return nil, false, reconcile("")
+			}
+			return nil, false, f.mapDurableReceiptError(ctx, cc, err)
+		}
 
-	existing, created, newSeq, rerr := f.engine.ReserveHostReceiptWithContinuity(ctx, baseRec, expectedSeq)
-	if rerr != nil {
-		// Only roll back external pending_seq when workspace reservation provably refused admission
-		// without writing a row (e.g. capacity limit, conflict, retired/unknown namespace). On any
-		// ambiguous I/O or cancellation error, leave pending_seq advanced so recovery fails closed.
-		if errors.Is(rerr, session.ErrHostReceiptConflict) ||
-			errors.Is(rerr, session.ErrHostNamespaceUnknown) ||
-			errors.Is(rerr, session.ErrHostReceiptForbidden) ||
-			errors.Is(rerr, session.ErrHostReceiptCapacityExceeded) {
-			cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
+		existing, created, newSeq, rerr := f.engine.ReserveHostReceiptWithContinuity(ctx, baseRec, expectedSeq)
+		if rerr != nil {
+			// Only roll back external pending_seq when workspace reservation provably refused admission
+			// without writing a row (e.g. capacity limit, conflict, retired/unknown namespace). On any
+			// ambiguous I/O or cancellation error, leave pending_seq advanced so recovery fails closed.
+			if errors.Is(rerr, session.ErrHostReceiptConflict) ||
+				errors.Is(rerr, session.ErrHostNamespaceUnknown) ||
+				errors.Is(rerr, session.ErrHostReceiptForbidden) ||
+				errors.Is(rerr, session.ErrHostReceiptCapacityExceeded) {
+				cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
+			}
+			// SOL-P2-INC-02: if admission hit capacity while stale local mirrors of externally
+			// retired global namespaces are still marked active in workspace DB, reconcile verified
+			// retirements once and retry pre-effect admission without loosening hard caps or
+			// deleting unresolved rows.
+			if errors.Is(rerr, session.ErrHostReceiptCapacityExceeded) && !reconciledOnce {
+				reconciledOnce = true
+				if retired, recErr := f.reconcileRetiredDaemonNamespaces(ctx, cc); recErr == nil && retired > 0 {
+					continue
+				}
+			}
+			return nil, false, f.mapDurableReceiptError(ctx, cc, rerr)
 		}
-		return nil, false, f.mapDurableReceiptError(ctx, cc, rerr)
+		if !created && existing != nil {
+			cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
+			return existing, false, nil
+		}
+		if cerr := cc.WorkspaceContinuity.ConfirmReserve(context.WithoutCancel(ctx), info, newSeq); cerr != nil {
+			// Workspace reservation committed AND external pending_seq is durably recorded, but
+			// ConfirmReserve failed before any business side effect began: fail closed without running
+			// the business effect.
+			return nil, false, hostapi.NewError(hostapi.CodeOutcomeUnknown, "failed to confirm external receipt continuity before execution; reconcile via command.receipt")
+		}
+		return nil, true, nil
 	}
-	if !created && existing != nil {
-		cc.WorkspaceContinuity.AbortReserve(context.WithoutCancel(ctx), info, expectedSeq)
-		return existing, false, nil
-	}
-	if cerr := cc.WorkspaceContinuity.ConfirmReserve(context.WithoutCancel(ctx), info, newSeq); cerr != nil {
-		// Workspace reservation committed AND external pending_seq is durably recorded, but
-		// ConfirmReserve failed before any business side effect began: fail closed without running
-		// the business effect.
-		return nil, false, hostapi.NewError(hostapi.CodeOutcomeUnknown, "failed to confirm external receipt continuity before execution; reconcile via command.receipt")
-	}
-	return nil, true, nil
 }
 
 func (f *WorkspaceFacade) mapDurableReceiptError(ctx context.Context, cc *CallContext, err error) error {

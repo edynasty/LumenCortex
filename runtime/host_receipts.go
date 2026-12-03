@@ -26,6 +26,14 @@ func (e *Engine) RetireHostNamespaceIfPresent(ctx context.Context, namespace, pr
 	return e.store.RetireHostNamespaceIfPresent(ctx, namespace, principalID, workspaceID)
 }
 
+func (e *Engine) ActiveSyncedHostNamespaces(ctx context.Context, workspaceID string) ([]string, error) {
+	return e.store.ActiveSyncedHostNamespaces(ctx, workspaceID)
+}
+
+func (e *Engine) RetireHostNamespaces(ctx context.Context, workspaceID string, namespaces []string) (int, error) {
+	return e.store.RetireHostNamespaces(ctx, workspaceID, namespaces)
+}
+
 func (e *Engine) HostReceiptStoreID() string {
 	return e.store.HostReceiptStoreID()
 }

@@ -496,6 +496,53 @@ func (g *GlobalReceiptStore) AbortReserve(ctx context.Context, info host.Workspa
 	})
 }
 
+// FilterRetiredNamespaces implements host.WorkspaceContinuityCoordinator: returns the subset of
+// namespaces whose authoritative state in global_receipts.db is retired, unknown/pruned, or fenced
+// for workspaceID so workspace receipt admission can reconcile stale local active mirrors before
+// enforcing hard storage bounds (SOL-P2-INC-02).
+func (g *GlobalReceiptStore) FilterRetiredNamespaces(ctx context.Context, workspaceID string, namespaces []string) ([]string, error) {
+	if len(namespaces) == 0 {
+		return nil, nil
+	}
+	var retired []string
+	seen := make(map[string]struct{}, len(namespaces))
+	for _, ns := range namespaces {
+		ns = strings.TrimSpace(ns)
+		if ns == "" {
+			continue
+		}
+		if _, dup := seen[ns]; dup {
+			continue
+		}
+		seen[ns] = struct{}{}
+		var nsStatus string
+		err := g.db.QueryRowContext(ctx, `SELECT status FROM host_command_namespaces WHERE namespace = ?`, ns).Scan(&nsStatus)
+		if errors.Is(err, sql.ErrNoRows) {
+			retired = append(retired, ns)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if nsStatus != session.HostNamespaceActive {
+			retired = append(retired, ns)
+			continue
+		}
+		if workspaceID != "" {
+			var cStatus string
+			cerr := g.db.QueryRowContext(ctx, `SELECT status FROM workspace_receipt_continuity WHERE namespace = ? AND workspace_id = ?`, ns, workspaceID).Scan(&cStatus)
+			if cerr == nil && cStatus == "fenced" {
+				retired = append(retired, ns)
+				continue
+			}
+			if cerr != nil && !errors.Is(cerr, sql.ErrNoRows) {
+				return nil, cerr
+			}
+		}
+	}
+	return retired, nil
+}
+
 // ReconcileWorkspaceOnOpen checks all recorded namespace continuity bindings for workspaceID when
 // the daemon opens or reopens a workspace engine. Any restored/rebuilt workspace database immediately
 // fences all affected namespaces in global_receipts.db AND retires stale local mirrors (P2-FINAL-01).

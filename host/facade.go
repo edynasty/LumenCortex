@@ -47,6 +47,7 @@ type WorkspaceContinuityCoordinator interface {
 	BeginReserve(ctx context.Context, info WorkspaceContinuityInfo) (expectedSeq int64, err error)
 	ConfirmReserve(ctx context.Context, info WorkspaceContinuityInfo, newSeq int64) error
 	AbortReserve(ctx context.Context, info WorkspaceContinuityInfo, expectedSeq int64)
+	FilterRetiredNamespaces(ctx context.Context, workspaceID string, namespaces []string) ([]string, error)
 }
 
 // CallContext binds one authenticated caller's identity, grant gate, transport mode and optional
