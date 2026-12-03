@@ -1,0 +1,28 @@
+=== RUN   TestRV01_RestoreForkSnapshotContract
+=== RUN   TestRV01_RestoreForkSnapshotContract/01_valid_snapshot_restores
+=== RUN   TestRV01_RestoreForkSnapshotContract/02_all_zero_env_fingerprint
+    rv01_closure_test.go:143: RV-01 02_all_zero_env_fingerprint: RestoreForkSnapshotToArm MUST reject invalid snapshot, got nil
+=== RUN   TestRV01_RestoreForkSnapshotContract/03_empty_env_fingerprint
+    rv01_closure_test.go:143: RV-01 03_empty_env_fingerprint: RestoreForkSnapshotToArm MUST reject invalid snapshot, got nil
+=== RUN   TestRV01_RestoreForkSnapshotContract/04_different_env_fingerprint
+    rv01_closure_test.go:143: RV-01 04_different_env_fingerprint: RestoreForkSnapshotToArm MUST reject invalid snapshot, got nil
+=== RUN   TestRV01_RestoreForkSnapshotContract/05_incomplete_tool_call_turn
+    rv01_closure_test.go:143: RV-01 05_incomplete_tool_call_turn: RestoreForkSnapshotToArm MUST reject invalid snapshot, got nil
+=== RUN   TestRV01_RestoreForkSnapshotContract/06_missing_tool_result
+    rv01_closure_test.go:143: RV-01 06_missing_tool_result: RestoreForkSnapshotToArm MUST reject invalid snapshot, got nil
+=== RUN   TestRV01_RestoreForkSnapshotContract/07_duplicate_tool_call_id
+    rv01_closure_test.go:143: RV-01 07_duplicate_tool_call_id: RestoreForkSnapshotToArm MUST reject invalid snapshot, got nil
+=== RUN   TestRV01_RestoreForkSnapshotContract/08_tampered_snapshot_content
+    rv01_closure_test.go:147: RV-01 08_tampered_snapshot_content: rejected restore left filesystem side effect at /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestRV01_RestoreForkSnapshotContract08_tampered_snapshot_conten2855524188/001/must_not_be_created (stat=<nil>)
+--- FAIL: TestRV01_RestoreForkSnapshotContract (6.67s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/01_valid_snapshot_restores (0.52s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/02_all_zero_env_fingerprint (0.57s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/03_empty_env_fingerprint (0.58s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/04_different_env_fingerprint (0.47s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/05_incomplete_tool_call_turn (0.42s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/06_missing_tool_result (0.50s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/07_duplicate_tool_call_id (0.59s)
+    --- FAIL: TestRV01_RestoreForkSnapshotContract/08_tampered_snapshot_content (0.10s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	7.379s
+FAIL

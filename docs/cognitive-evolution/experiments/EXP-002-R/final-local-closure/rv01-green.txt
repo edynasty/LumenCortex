@@ -1,0 +1,26 @@
+=== RUN   TestAstraDirectoryContentsAndEmptyStateSurviveFork
+--- PASS: TestAstraDirectoryContentsAndEmptyStateSurviveFork (1.61s)
+=== RUN   TestAstraSnapshotBindsReturnedFileText
+--- PASS: TestAstraSnapshotBindsReturnedFileText (0.62s)
+=== RUN   TestBatchA_S1F07_SnapshotRejectsLinksAndBindsAllExecutionInputs
+--- PASS: TestBatchA_S1F07_SnapshotRejectsLinksAndBindsAllExecutionInputs (1.24s)
+=== RUN   TestRV01_RestoreForkSnapshotContract
+=== RUN   TestRV01_RestoreForkSnapshotContract/01_valid_snapshot_restores
+=== RUN   TestRV01_RestoreForkSnapshotContract/02_all_zero_env_fingerprint
+=== RUN   TestRV01_RestoreForkSnapshotContract/03_empty_env_fingerprint
+=== RUN   TestRV01_RestoreForkSnapshotContract/04_different_env_fingerprint
+=== RUN   TestRV01_RestoreForkSnapshotContract/05_incomplete_tool_call_turn
+=== RUN   TestRV01_RestoreForkSnapshotContract/06_missing_tool_result
+=== RUN   TestRV01_RestoreForkSnapshotContract/07_duplicate_tool_call_id
+=== RUN   TestRV01_RestoreForkSnapshotContract/08_tampered_snapshot_content
+--- PASS: TestRV01_RestoreForkSnapshotContract (0.66s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/01_valid_snapshot_restores (0.15s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/02_all_zero_env_fingerprint (0.00s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/03_empty_env_fingerprint (0.00s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/04_different_env_fingerprint (0.00s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/05_incomplete_tool_call_turn (0.00s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/06_missing_tool_result (0.00s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/07_duplicate_tool_call_id (0.00s)
+    --- PASS: TestRV01_RestoreForkSnapshotContract/08_tampered_snapshot_content (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	5.641s

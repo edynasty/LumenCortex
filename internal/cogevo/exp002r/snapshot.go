@@ -121,6 +121,7 @@ type ForkSnapshot struct {
 	Model                        ModelConfig            `json:"model"`
 	SystemPrompt                 string                 `json:"systemPrompt"`
 	SystemPromptSHA256           string                 `json:"systemPromptSha256"`
+	ToolSchemasSHA256            string                 `json:"toolSchemasSha256"`
 	AccessiblePrecedents         []HistoricalPrecedent  `json:"accessiblePrecedents"`
 	BranchBudget                 BranchBudgetAllocation `json:"branchBudget"`
 	EnvWhitelist                 map[string]string      `json:"envWhitelist"`
@@ -277,6 +278,11 @@ func CaptureForkSnapshot(
 	sysSum := sha256.Sum256([]byte(systemPrompt))
 	sysHash := hex.EncodeToString(sysSum[:])
 
+	toolSchemaHash, err := computeToolSchemasSHA256(tools.EnabledTools)
+	if err != nil {
+		return ForkSnapshot{}, err
+	}
+
 	envCopy := make(map[string]string, len(envWhitelist))
 	for k, v := range envWhitelist {
 		envCopy[k] = v
@@ -318,6 +324,7 @@ func CaptureForkSnapshot(
 		Model:                model,
 		SystemPrompt:         systemPrompt,
 		SystemPromptSHA256:   sysHash,
+		ToolSchemasSHA256:    toolSchemaHash,
 		AccessiblePrecedents: precCopy,
 		BranchBudget:         branchBudget,
 		EnvWhitelist:         envCopy,
@@ -344,44 +351,138 @@ func CaptureForkSnapshot(
 		snap.MatchedPrecedentErrorCls = matchedPrec.ErrorClass
 	}
 
-	// The workspace and transcript digests cover exact bytes, not guessed metadata in text.
-	// Do not serialize file bodies a second time merely to construct the snapshot identity.
-	fullPayload, err := json.Marshal(struct {
-		TaskID, Workspace, Conversation, SystemPrompt, Environment string
-		Trigger, Locator, Session, Diagnostic                      string
-		Git                                                        FrozenGitState
-		Task                                                       TaskRuntimeState
-		Tools                                                      ToolConfig
-		Model                                                      ModelConfig
-		Precedents                                                 []HistoricalPrecedent
-		Budget                                                     BranchBudgetAllocation
-		Env                                                        map[string]string
-		Seed                                                       int64
-		Arms                                                       []string
-		External                                                   ExternalStatePolicy
-	}{taskID, wsHash, convHash, sysHash, environment.Fingerprint,
-		triggerReason, snap.MatchedPrecedentLocator, snap.MatchedPrecedentSession, snap.MatchedPrecedentErrorCls,
-		snap.Git, tsCopy, toolsCopy, model, precCopy, branchBudget, envCopy, seed, armCopy, snap.ExternalState})
+	fullHash, logicalHash, err := computeSnapshotHashes(snap)
 	if err != nil {
 		return ForkSnapshot{}, err
 	}
-	fullSum := sha256.Sum256(fullPayload)
-	snap.PreForkFullSnapshotHash = hex.EncodeToString(fullSum[:])
-
-	// v2 normalizes no model-visible bytes. Host-only measured durations are recorded in
-	// the run ledger, never projected into this identity. Domain-separate the two contracts.
-	logicalSum := sha256.Sum256(append([]byte("exp002r.logical.v2\x00"), fullSum[:]...))
-	snap.CanonicalLogicalSnapshotHash = hex.EncodeToString(logicalSum[:])
+	snap.PreForkFullSnapshotHash = fullHash
+	snap.CanonicalLogicalSnapshotHash = logicalHash
 
 	return snap, nil
 }
 
-// RestoreForkSnapshotToArm materializes an isolated physical copy of snap into armWorkspaceDir,
-// preserving exact file contents, POSIX permission bits, and Git history/index, and verifies
-// restored workspace hash == snap.PreForkWorkspaceHash.
-func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
+func computeToolSchemasSHA256(enabledTools []string) (string, error) {
+	raw, err := json.Marshal(StandardOpenAITools(enabledTools))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// computeSnapshotHashes computes both raw PreForkFullSnapshotHash and domain-separated
+// CanonicalLogicalSnapshotHash over all execution-affecting inputs (including model-visible
+// tool descriptions via ToolSchemasSHA256 and trusted EnvironmentFingerprint).
+func computeSnapshotHashes(snap ForkSnapshot) (fullHash, logicalHash string, err error) {
+	fullPayload, err := json.Marshal(struct {
+		TaskID, Workspace, Conversation, SystemPrompt, ToolSchemas, Environment string
+		Trigger, Locator, Session, Diagnostic                                   string
+		Git                                                                     FrozenGitState
+		Task                                                                    TaskRuntimeState
+		Tools                                                                   ToolConfig
+		Model                                                                   ModelConfig
+		Precedents                                                              []HistoricalPrecedent
+		Budget                                                                  BranchBudgetAllocation
+		Env                                                                     map[string]string
+		Seed                                                                    int64
+		Arms                                                                    []string
+		External                                                                ExternalStatePolicy
+	}{
+		snap.TaskID, snap.PreForkWorkspaceHash, snap.PreForkConvPrefixHash, snap.SystemPromptSHA256,
+		snap.ToolSchemasSHA256, snap.EnvironmentFingerprint,
+		snap.ForkTriggerReason, snap.MatchedPrecedentLocator, snap.MatchedPrecedentSession, snap.MatchedPrecedentErrorCls,
+		snap.Git, snap.TaskState, snap.Tools, snap.Model, snap.AccessiblePrecedents,
+		snap.BranchBudget, snap.EnvWhitelist, snap.RandomSeed, snap.ArmOrder, snap.ExternalState,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	fullSum := sha256.Sum256(fullPayload)
+	logicalSum := sha256.Sum256(append([]byte("exp002r.logical.v3\x00"), fullSum[:]...))
+	return hex.EncodeToString(fullSum[:]), hex.EncodeToString(logicalSum[:]), nil
+}
+
+// validateSnapshotForRestore enforces the RV-01 pre-restore contract BEFORE any directory creation,
+// file write, or filesystem side effect:
+//   - Trusted current runtime environment fingerprint match (never caller/snapshot supplied);
+//   - Complete, valid observable tool-call turn history;
+//   - Exact cryptographic binding between snapshot contents (files, dirs, conversation, system prompt,
+//     model-visible tool schemas) and all frozen hashes.
+func validateSnapshotForRestore(snap ForkSnapshot) error {
 	if snap.sourceGitDir == "" {
 		return errors.New("snapshot missing sourceGitDir backup")
+	}
+	currentEnv, err := frozenStageEnvironment()
+	if err != nil {
+		return fmt.Errorf("verify trusted runtime environment: %w", err)
+	}
+	if strings.TrimSpace(snap.EnvironmentFingerprint) == "" {
+		return errors.New("snapshot missing environmentFingerprint; refusing restore")
+	}
+	if snap.EnvironmentFingerprint != currentEnv.Fingerprint {
+		return fmt.Errorf("snapshot environmentFingerprint %s != current runtime %s; refusing restore",
+			snap.EnvironmentFingerprint, currentEnv.Fingerprint)
+	}
+	if err := ValidateCompleteObservableHistory(snap.ObservableSession, snap.Tools.EnabledTools); err != nil {
+		return fmt.Errorf("invalid observable history in snapshot: %w", err)
+	}
+	for _, d := range snap.Directories {
+		if d.RelPath == "" || !filepath.IsLocal(filepath.FromSlash(d.RelPath)) {
+			return fmt.Errorf("invalid snapshot directory path %q", d.RelPath)
+		}
+	}
+	sortedFiles := slices.Clone(snap.Files)
+	slices.SortFunc(sortedFiles, func(a, b FrozenFile) int { return strings.Compare(a.RelPath, b.RelPath) })
+	for _, f := range sortedFiles {
+		if f.RelPath == "" || !filepath.IsLocal(filepath.FromSlash(f.RelPath)) {
+			return fmt.Errorf("invalid snapshot file path %q", f.RelPath)
+		}
+		sum := sha256.Sum256(f.Content)
+		if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
+			return fmt.Errorf("snapshot file %s content hash mismatch: got %s want %s", f.RelPath, got, f.SHA256)
+		}
+	}
+	if gotWS := workspaceIdentity(sortedFiles, snap.Directories); gotWS != snap.PreForkWorkspaceHash {
+		return fmt.Errorf("snapshot workspace hash mismatch: got %s want %s", gotWS, snap.PreForkWorkspaceHash)
+	}
+	convJSON, err := json.Marshal(snap.ObservableSession)
+	if err != nil {
+		return fmt.Errorf("marshal snapshot conversation: %w", err)
+	}
+	convSum := sha256.Sum256(convJSON)
+	if gotConv := hex.EncodeToString(convSum[:]); gotConv != snap.PreForkConvPrefixHash {
+		return fmt.Errorf("snapshot conversation hash mismatch: got %s want %s", gotConv, snap.PreForkConvPrefixHash)
+	}
+	sysSum := sha256.Sum256([]byte(snap.SystemPrompt))
+	if gotSys := hex.EncodeToString(sysSum[:]); gotSys != snap.SystemPromptSHA256 {
+		return fmt.Errorf("snapshot systemPrompt hash mismatch: got %s want %s", gotSys, snap.SystemPromptSHA256)
+	}
+	toolSchemaHash, err := computeToolSchemasSHA256(snap.Tools.EnabledTools)
+	if err != nil {
+		return err
+	}
+	if snap.ToolSchemasSHA256 == "" || snap.ToolSchemasSHA256 != toolSchemaHash {
+		return fmt.Errorf("snapshot toolSchemas hash mismatch: got %s want %s", snap.ToolSchemasSHA256, toolSchemaHash)
+	}
+	wantFull, wantLogical, err := computeSnapshotHashes(snap)
+	if err != nil {
+		return err
+	}
+	if snap.PreForkFullSnapshotHash == "" || snap.PreForkFullSnapshotHash != wantFull {
+		return fmt.Errorf("snapshot full hash mismatch: got %s want %s", snap.PreForkFullSnapshotHash, wantFull)
+	}
+	if snap.CanonicalLogicalSnapshotHash == "" || snap.CanonicalLogicalSnapshotHash != wantLogical {
+		return fmt.Errorf("snapshot canonical logical hash mismatch: got %s want %s", snap.CanonicalLogicalSnapshotHash, wantLogical)
+	}
+	return nil
+}
+
+// RestoreForkSnapshotToArm validates the full RV-01 restore contract BEFORE creating any directory
+// or writing any file, then materializes an isolated physical copy of snap into armWorkspaceDir
+// and verifies restored workspace hash & Git HEAD/index tree.
+func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
+	if err := validateSnapshotForRestore(snap); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(armWorkspaceDir, 0o755); err != nil {
 		return err
