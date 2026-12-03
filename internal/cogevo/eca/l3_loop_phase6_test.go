@@ -154,7 +154,7 @@ func TestPhase6Loop_P5Loop02_P5Loop04_Edge4PassingCallAndLineageRoot(t *testing.
 	priorClaim := EpistemicItem{
 		ID: "claim_1", Version: "v1", ClaimKey: "k_test", Polarity: +1,
 	}
-	tr, err := RunMinimalClosedLoopStep(
+	tr, err := DeprecatedStatelessClosedLoopStep(
 		context.Background(), nav,
 		map[string][]monitor.Call{"sess_parent": priorCalls},
 		lineageMap, active, activeCalls, ArmFirstFailPush, 0, nil,

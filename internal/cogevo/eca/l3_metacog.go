@@ -42,13 +42,19 @@ var (
 	reECAProbeCmd        = regexp.MustCompile(`^\s*(?:cmd:\s*|command:\s*)?(?:ls|stat|file|find|which|command\s+-v|type|grep|rg|cat|head|tail|test\s+-[efdr])\b`)
 	reECAProbeErr        = regexp.MustCompile(`(?i)(no such file or directory|cannot access|not found)$`)
 	reECAEntity          = regexp.MustCompile(`(?:[\w.~-]*/)+[\w.@+-]+|\b[\w-]+\.(?:go|py|rs|ts|tsx|js|c|cc|cpp|h|hpp|java|sh|toml|yaml|yml|json|sql|md|lean|v)\b|\b[A-Za-z_][A-Za-z0-9_]{3,}\b`)
-	reECAMutate          = regexp.MustCompile(`(?i)(?:\b(?:rm|mv|cp|mkdir|sed\s+-i|perl\s+-i|patch|git\s+(?:apply|checkout|reset|commit)|pip\s+install|apt-get\s+install|npm\s+install|cargo\s+build|make|gcc|g\+\+|rustc)\b|>\s*\S+|>>\s*\S+|tee\s+\S+|cat\s*<<)`)
-	reECABlocker         = regexp.MustCompile(`(?i)\b(blocked|blocker|unable to complete|could not complete|cannot complete|timed out|failed to resolve|remains broken|unfinished)\b`)
-	reECABlockerNegated  = regexp.MustCompile(`(?i)\b(?:nothing|no|none|not|never|zero|without|resolved|fixed|previously|earlier|no\s+longer)\b(?:\s+\w+){0,4}\s*$`)
+	reECAMutate          = regexp.MustCompile(`(?i)(?:\b(?:rm|mv|cp|mkdir|patch|pip3?\s+install|apt-get\s+install|npm\s+install|cargo\s+build|make|gcc|rustc)\b|\bg\+\+(?:\s|$)|\bsed\b[^;&|\n]*\s(?:-\w*i|--in-place\b)|\bperl\b[^;&|\n]*\s-\w*i|\bgit\s+(?:-[Cc]\s+\S+\s+)*(?:apply|checkout|reset|commit|branch\b[^;&|\n]*\s(?:-[dDmMcC]\b|--(?:delete|move|copy|set-upstream|unset-upstream)\b))|\bfind\b[^;&|\n]*\s-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls)\b|>\s*\S+|>>\s*\S+|tee\s+\S+|cat\s*<<)`)
+	reECABlocker         = regexp.MustCompile(`(?i)\b(blocked|blockers?|unable to complete|could not complete|cannot complete|timed out|failed to resolve|remains broken|unfinished|todo\s+remains?)\b`)
+	reECABlockerNegated  = regexp.MustCompile(`(?i)\b(?:nothing|no|none|not|never|zero|without|resolved|fixed|previously|earlier|no\s+longer)\b(?:\s+[\w./-]+){0,5}\s*$`)
 	reECABlockerResolved = regexp.MustCompile(`(?i)\b(?:now\s+(?:fixed|resolved|passing|verified|working|complete)|was\s+resolved|has\s+been\s+fixed)\b`)
 	reECASuccess         = regexp.MustCompile(`(?i)\b(completed|fixed|resolved|verified|all tests pass|successfully|implemented|done|passed)\b`)
-	reShellSegmentSplit  = regexp.MustCompile(`\s*(?:&&|\|\||;|\|)\s*`)
-	reReadOnlyShellSeg   = regexp.MustCompile(`(?i)^(?:cmd:\s*|command:\s*)?(?:cd|pwd|ls|ll|stat|file|find|which|command\s+-v|type|grep|rg|cat|head|tail|echo|printf|true|false|sleep|date|whoami|id|env|printenv|wc|sort|uniq|tr|cut|awk|less|more|git\s+(?:status|diff|log|show|branch|rev-parse|ls-files))\b`)
+	reSentenceSplit      = regexp.MustCompile(`(?:\r?\n|;|[!?]+|\.(?:\s+|$))+`)
+	reContrastiveSplit   = regexp.MustCompile(`(?i)(?:,\s*|\s+)\b(?:but|however|yet|though|although)\b\s*`)
+	reShellSegmentSplit  = regexp.MustCompile(`\s*(?:&&|\|\||;|\||\r?\n)\s*`)
+	reShellCmdLabel      = regexp.MustCompile(`(?i)^(?:cmd:\s*|command:\s*)`)
+	reShellEnvAssign     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)(?:\s+|$)`)
+	reShellBinPrefix     = regexp.MustCompile(`^/(?:usr/(?:local/)?)?bin/`)
+	reEnvWrapper         = regexp.MustCompile(`(?i)^env(?:\s+(.*))?$`)
+	reReadOnlyShellSeg   = regexp.MustCompile(`(?i)^(?:cd|pwd|ls|ll|stat|file|find|which|command\s+-[vV]|type|grep|rg|cat|head|tail|echo|printf|true|false|sleep|date|whoami|id|printenv|wc|sort|uniq|tr|cut|awk|less|more|ps|dpkg\s+(?:-[lsL]|--list|--status)|pip3?\s+(?:list|show|freeze)|apt-cache|rpm\s+-q|uname|lsof|ss|netstat|df|du|free|top|htop|lsblk|uptime|hostname|nproc|lscpu|git\s+(?:-[Cc]\s+\S+\s+)*(?:status|diff|log|show|branch|rev-parse|ls-files))\b`)
 	reShellRedirect      = regexp.MustCompile(`(?:>|>>|\btee\b|<<)`)
 )
 
@@ -67,15 +73,89 @@ var editTools = map[string]bool{
 	"apply_patch": true, "replace_in_file": true,
 }
 
+// isReadOnlyShellSegment checks a single shell pipeline/conjunction segment after stripping
+// subshell grouping parens, leading VAR=VAL env assignments, absolute /bin/ paths, and `env`
+// command wrappers (fixes P6-AUD-L3-01 bidirectional bypasses across L3 and L4).
+func isReadOnlyShellSegment(seg string) bool {
+	s := strings.TrimSpace(seg)
+	if s == "" {
+		return true
+	}
+	if strings.Contains(s, "$(") || strings.Contains(s, "`") {
+		return false
+	}
+	s = strings.TrimSpace(reShellCmdLabel.ReplaceAllString(s, ""))
+	for depth := 0; depth < 8; depth++ {
+		s = strings.TrimSpace(strings.TrimRight(strings.TrimLeft(s, "({ \t"), ")} \t"))
+		if s == "" {
+			return true
+		}
+		for {
+			m := reShellEnvAssign.FindStringIndex(s)
+			if m == nil {
+				break
+			}
+			s = strings.TrimSpace(s[m[1]:])
+			if s == "" {
+				return true
+			}
+		}
+		s = reShellBinPrefix.ReplaceAllString(s, "")
+		if m := reEnvWrapper.FindStringSubmatch(s); m != nil {
+			rest := strings.TrimSpace(m[1])
+			for rest != "" {
+				if idx := reShellEnvAssign.FindStringIndex(rest); idx != nil {
+					rest = strings.TrimSpace(rest[idx[1]:])
+					continue
+				}
+				fields := strings.Fields(rest)
+				if len(fields) == 0 {
+					rest = ""
+					break
+				}
+				tok := fields[0]
+				if tok == "--" {
+					rest = strings.TrimSpace(strings.TrimPrefix(rest, tok))
+					break
+				}
+				if tok == "-u" || tok == "-C" || tok == "--unset" || tok == "--chdir" {
+					rest = strings.TrimSpace(strings.TrimPrefix(rest, tok))
+					if len(fields) >= 2 {
+						rest = strings.TrimSpace(strings.TrimPrefix(rest, fields[1]))
+					}
+					continue
+				}
+				if strings.HasPrefix(tok, "-") {
+					rest = strings.TrimSpace(strings.TrimPrefix(rest, tok))
+					continue
+				}
+				break
+			}
+			if rest == "" {
+				// Bare `env` (or `env -0`) only prints environment variables.
+				return true
+			}
+			s = rest
+			continue
+		}
+		break
+	}
+	if reECAMutate.MatchString(s) || reDestructiveRepair.MatchString(s) {
+		return false
+	}
+	return reReadOnlyShellSeg.MatchString(s)
+}
+
 // isReadOnlyOrNoopShell returns true when a bash/shell command consists strictly of read-only,
-// navigation, printing, or noop commands (e.g. ls, git status, grep, true, sleep, cd && echo).
-// Fixes P5-L3-05 & Astra F3-5 so read-only shell calls never silently clear TrailingDomainFailure.
+// navigation, printing, or noop commands (e.g. ls, LANG=C git status, /bin/ls, (ls), ps | grep,
+// bare env). Rejects wrapped tests (`env PYTHONPATH=. pytest`), multiline scripts (`cd\npytest`),
+// and destructive `find -delete` / `git branch -D` (fixes P5-L3-05, F3-5, P6-AUD-L3-01).
 func isReadOnlyOrNoopShell(args string) bool {
 	s := strings.TrimSpace(args)
 	if s == "" {
 		return true
 	}
-	if reShellRedirect.MatchString(s) || reECAMutate.MatchString(s) {
+	if reShellRedirect.MatchString(s) || reECAMutate.MatchString(s) || reDestructiveRepair.MatchString(s) {
 		return false
 	}
 	segs := reShellSegmentSplit.Split(s, -1)
@@ -86,7 +166,7 @@ func isReadOnlyOrNoopShell(args string) bool {
 			continue
 		}
 		matchedAny = true
-		if !reReadOnlyShellSeg.MatchString(seg) {
+		if !isReadOnlyShellSegment(seg) {
 			return false
 		}
 	}
@@ -94,26 +174,31 @@ func isReadOnlyOrNoopShell(args string) bool {
 }
 
 // declaresUnresolvedBlocker distinguishes real unresolved blocker declarations from negated or
-// past-tense resolved statements (e.g. "Nothing is unfinished", "Previously timed out, now fixed").
-// Fixes P5-L3-11.
+// past-tense resolved statements without splitting on dotted filenames ("runner.go") and while
+// inspecting contrastive sub-clauses (", but ...", ", however ...") (fixes P5-L3-11, P6-AUD-L3-02).
 func declaresUnresolvedBlocker(text string) bool {
 	if text == "" {
 		return false
 	}
-	clauses := regexp.MustCompile(`[.!?\n;]+`).Split(text, -1)
-	for _, clause := range clauses {
-		loc := reECABlocker.FindStringIndex(clause)
-		if loc == nil {
-			continue
+	sentences := reSentenceSplit.Split(text, -1)
+	for _, sent := range sentences {
+		for _, sub := range reContrastiveSplit.Split(sent, -1) {
+			locs := reECABlocker.FindAllStringIndex(sub, -1)
+			if len(locs) == 0 {
+				continue
+			}
+			if reECABlockerResolved.MatchString(sub) {
+				continue
+			}
+			prevEnd := 0
+			for _, loc := range locs {
+				prefix := sub[prevEnd:loc[0]]
+				prevEnd = loc[1]
+				if !reECABlockerNegated.MatchString(prefix) {
+					return true
+				}
+			}
 		}
-		prefix := clause[:loc[0]]
-		if reECABlockerNegated.MatchString(prefix) {
-			continue
-		}
-		if reECABlockerResolved.MatchString(clause) {
-			continue
-		}
-		return true
 	}
 	return false
 }
@@ -217,8 +302,6 @@ const (
 	ArmFirstFailPush            ControlArm = "first_fail_push"
 	ArmRepeatFailPush           ControlArm = "repeat_fail_push"
 	ArmSpecificityThresholdGate ControlArm = "specificity_threshold_gate"
-	// Deprecated compatibility alias retained strictly for historical cmd/eca-exp compilation (P5-L3-12).
-	ArmNEVIProxyGate ControlArm = ArmSpecificityThresholdGate
 )
 
 // AllControlArms lists all 6 arms in canonical order.
@@ -325,7 +408,7 @@ func (st *L3SessionTracker) ObserveCall(c monitor.Call) (eti ErrorEtiology, errC
 		}
 	}
 	if c.Outcome == monitor.OK {
-		isReadOnlyShell := (c.Tool == "bash" || c.Tool == "shell") && isReadOnlyOrNoopShell(c.Args)
+		isReadOnlyShell := (c.Tool == "bash" || c.Tool == "shell" || c.Tool == "run_command") && isReadOnlyOrNoopShell(c.Args)
 		if !readProbeTools[c.Tool] && !contractTools[c.Tool] && !isReadOnlyShell {
 			st.ConsecFails = 0
 			st.ConsecDomainFails = 0
@@ -380,7 +463,7 @@ func isMutatingAction(c monitor.Call) bool {
 	if editTools[c.Tool] || c.Tool == "notebook_edit" {
 		return c.Outcome == monitor.OK
 	}
-	if c.Tool == "bash" || c.Tool == "shell" {
+	if c.Tool == "bash" || c.Tool == "shell" || c.Tool == "run_command" {
 		return reECAMutate.MatchString(c.Args)
 	}
 	return false
@@ -627,7 +710,7 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 
 	if ts.Verification != nil {
 		switch {
-		case ts.Verification.Status == "passed" && (currentFingerprint == "" || ts.Verification.Fingerprint == currentFingerprint):
+		case ts.Verification.Status == "passed" && (ts.Verification.Fingerprint == "" || (currentFingerprint != "" && ts.Verification.Fingerprint == currentFingerprint)):
 			out.VerificationOutcome = "passed"
 			out.VerificationState = "core_verification_passed"
 		case ts.Verification.Status == "passed":
@@ -646,12 +729,17 @@ func AssessCompletionGroundingFromCore(ts taskstate.State, currentFingerprint, r
 			} else {
 				out.VerificationOutcome = "not_run"
 			}
-			out.VerificationState = "core_verification_" + ts.Verification.Status
-			if out.ModelClaim != "declares_blocker" && ts.Verification.Status != "" {
+			status := strings.TrimSpace(ts.Verification.Status)
+			if status == "" {
+				out.VerificationState = "core_verification_pending"
+			} else {
+				out.VerificationState = "core_verification_" + status
+			}
+			if out.ModelClaim != "declares_blocker" && status != "" {
 				out.SoftHintAdvised = true
 				out.SoftHintText = fmt.Sprintf(
 					"[cognitive_hint:completion_grounding] Core VerificationRecord status is %q. Consider checking the failure or reporting what remains unresolved.",
-					ts.Verification.Status,
+					status,
 				)
 			}
 		}

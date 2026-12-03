@@ -510,7 +510,7 @@ func runPart3(tb2 []*corpus.Session) Part3Report {
 				var isRepeat bool
 				for _, arm := range eca.AllControlArms {
 					e, cl, repFlag := trackers[arm].ObserveCall(c)
-					if arm == eca.ArmNEVIProxyGate {
+					if arm == eca.ArmSpecificityThresholdGate {
 						eti, errClass, isRepeat = e, cl, repFlag
 					}
 				}

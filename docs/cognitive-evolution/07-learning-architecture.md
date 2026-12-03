@@ -1,8 +1,8 @@
 # 07 — L4：证据接地自适应学习与诊断-修复研究原型（Learning Architecture — DF-7 & DF-3）
 
-- **状态**：`PHASE6_RESEARCH_PROTOTYPE_NOT_FROZEN`（**`DiagnosticRepairSchema` 内容与 `Beta-UCB` 均明确不冻结**，Owner §9 / `D-P5-5`；跨会话在线因果迁移严格保持 `UNPROVEN_OFFLINE_REQUIRES_EXP002R`）
+- **状态**：`PHASE7_RESEARCH_PROTOTYPE_NOT_FROZEN`（**`DiagnosticRepairSchema` 内容与 `Beta-UCB` 均明确不冻结**，Owner §9 / `D-P5-5`；跨会话在线因果迁移严格保持 `UNPROVEN_OFFLINE_REQUIRES_EXP002R`）
 - **原型代码**：[`internal/cogevo/eca/l4_learning.go`](../../internal/cogevo/eca/l4_learning.go)、[`internal/cogevo/eca/loop_min.go`](../../internal/cogevo/eca/loop_min.go)
-- **Phase 6 回归测试**：[`internal/cogevo/eca/l4_phase6_test.go`](../../internal/cogevo/eca/l4_phase6_test.go)、[`internal/cogevo/eca/experience_deadlock_spec_test.go`](../../internal/cogevo/eca/experience_deadlock_spec_test.go)
+- **回归测试**：[`internal/cogevo/eca/l4_phase6_test.go`](../../internal/cogevo/eca/l4_phase6_test.go)、[`internal/cogevo/eca/l3_l4_phase7_test.go`](../../internal/cogevo/eca/l3_l4_phase7_test.go)、[`internal/cogevo/eca/experience_deadlock_spec_test.go`](../../internal/cogevo/eca/experience_deadlock_spec_test.go)
 - **Core 既有缺陷移交**：生产精确动作宏 9–16 步死结与失败步 origin 拒收已独立成文移交，零修改共享 Core 生产文件，见 [`19-core-defect-cog-experience-step-deadlock.md`](19-core-defect-cog-experience-step-deadlock.md)（`IDEP-P5-5`）
 - **对应实验**：[`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md) Part 5（取代 Phase 5 单模板硬编码 20 场景循环；冻结历史 [`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) 保持只读不改）
 
@@ -52,8 +52,15 @@ Phase 5 双审（`P5-L4-01..15`、`F4-1..4`）与 Owner §9 强制要求：**必
    - 删除 `ToExperienceProposal` 文档中失实的“无损（losslessly）”宣称，新增 `ProjectToExperienceProposal()` 显式返回 `Lossless: false`、`OmittedFields`（`risk_level`, `requires_host_gate`, `lifecycle_state`, `counterexamples`, `provenance_sessions`, `posterior`, `probe_observed`, `expected_cue_features`）以及 `RequiresCleanOriginTrace: true`（对应 Core `runtime/experience.go:210`）。
 9. **删除失灵的绝对阈值 `UCB(1.28) < 0.35`（`P5-L4-10`）**：
    - 彻底移除绝对 `0.35` 阈值（避免错伤难题高提升策略、漏报易题有害策略）；`SchemaLowUtilityAdvisory` 仅在显式提供同难度层 `NullArmBaselineMean` 且 `exposures >= 6` 且 `UCB(1.28) < *NullArmBaselineMean` 时触发，并继续保持零自动删除。
-10. **Tier-4 跨任务晋升防伪造（`P5-L4-07`）**：
-    - `PromoteCrossTaskStrategy` 拒绝同会话挂双任务、同 `TaskFingerprint` 别名、泛化错误类（`exit status #`、`command not found`）及非领域契约错误（`note text must be`）。
+10. **Tier-4 跨任务晋升防伪造（`P5-L4-07`, `P6-AUD-L4-04`）**：
+    - `PromoteCrossTaskStrategy` 拒绝同会话挂双任务、同 `TaskFingerprint` 别名、泛化错误类（`exit status #`、`command not found`）及非领域契约错误（`note text must be`）；Phase 7 新增 `canonicalTaskFingerprint` 在 `TaskFingerprint == ""` 时剥离 `@trial`/`#retry`/`-trial`/`-retry` 等试验后缀，阻止 `"fix-scipy"` 与 `"fix-scipy@trial2"` 伪造跨任务晋升。
+11. **Phase 7 Astra 审计根因修复（`P6-AUD-L4-01..07`，`l3_l4_phase7_test.go`）**：
+    - **`P6-AUD-L4-01`（P1 真实 `CORPUS-F1` 自匹配修复）**：`deriveObservedCueFeatures` 改用 `cutUTF8TokenBoundary` 按 UTF-8 与 ASCII 标识符词边界截断（不再把 `"Allen"` 截成 `"Alle"` 导致 `containsWithTokenBoundary` 拒收），真实 `CORPUS-F1` 唯一探针 Schema 自匹配由 `0/1` 恢复至 `1/1 (100%)`；
+    - **`P6-AUD-L4-02`**：`classifyStructure` 将裸切片 `ef[:48]` 替换为 `cutUTF8Head(ef, 48)`，消除跨第 48 字节多字节 UTF-8 rune 损坏；
+    - **`P6-AUD-L4-03`**：`ContrastiveEpisode` 新增 `LineageRoot`、`DiagnosticRepairSchema` 新增 `OriginLineageRoots`、`canonicalSessionLineage` 增加 `-retry`/`_retry` 剥离，阻止同 `LineageRoot` 兄弟子代理与 `-retry2` 绕过独立性检查；
+    - **`P6-AUD-L4-05`**：`Validate()` 与 `EvaluateDisambiguatingProbe` 强制校验 `readProbeTools[s.Probe.Tool]`（拒收 `Tool:"bash"`）；`ToExperienceProposal`/`ProjectToExperienceProposal` 拒收 `SchemaRejected`/`SchemaNeedsRevision`/`SchemaLowUtilityAdvisory`/空状态（返回 `ErrIneligibleSchemaState`）并在投影结构体显式暴露 `LifecycleState`/`RiskLevel`/`RequiresHostGate`/`EligibleForDirectApplication`；新增执行期选择器 `SelectApplicableSchemaForExecution` 严格要求 `SchemaValidated` 与高危 `hostApproved=true`；
+    - **`P6-AUD-L4-06`**：`reDestructiveRepair` 补齐 9 种漏检 CLI 变体（`git push <remote> --force/-f/--force-with-lease`、`git clean -d -f`、`sed -Ei/--in-place`、`chmod --recursive`、`find ... \| xargs rm`、`wget ... \| sh`）；
+    - **`P6-AUD-L4-07`**：最高分特征行上限由 `2` 扩至 `4` 以区分第 3 行差异配置；`VerifiedSuccess == true` 路径不再跳过 `exposures >= 6` 相对 `NullArmBaselineMean` 审查。明确记录已知局限：对称绝对路径脱敏（`{path}`）会在同键名不同绝对路径之间折叠，仍属未冻结研究边界。
 
 ---
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -215,7 +216,9 @@ func BuildPrecedentFromNavAtTime(
 		if lin == currentLineage {
 			continue
 		}
-		// P5-LOOP-06: temporal causal guard prevents retrieving future/unfinished sessions!
+		// P5-LOOP-06 & P6-AUD-LOOP-01: temporal causal guard prevents retrieving future or
+		// still-running unfinished sessions! Only fall back to bs.Thread.UpdatedAt when
+		// bs.Thread.Status is an explicit terminal state (never "running"/"created"/"").
 		if !activeStart.IsZero() {
 			var ended time.Time
 			if sessionEndTime != nil {
@@ -223,7 +226,7 @@ func BuildPrecedentFromNavAtTime(
 			}
 			if ended.IsZero() {
 				if g := nav.gen.Load(); g != nil {
-					if bs := g.backingSessions[ev.SessionID]; bs != nil {
+					if bs := g.backingSessions[ev.SessionID]; bs != nil && isTerminalSessionStatus(bs.Thread.Status) {
 						ended = bs.Thread.UpdatedAt
 					}
 				}
@@ -318,17 +321,17 @@ func BuildPrecedentFromNavAtTime(
 // Phase 6 (P5-LOOP-05 / P5-L4-07): records Etiology, distinguishes model-authored vs fallback
 // template explanation via AuthoredByModel, and supports HintID attribution via CloseEpisodeNoteWithMeta.
 func CloseEpisodeNote(taskID, sessionID string, calls []monitor.Call, modelExplanation string) (*PrecedentEpisodeNote, bool) {
-	return CloseEpisodeNoteWithMeta(taskID, taskID, sessionID, sessionID, "", calls, modelExplanation)
+	return CloseEpisodeNoteWithMeta(taskID, canonicalTaskFingerprint(taskID), sessionID, sessionID, "", calls, modelExplanation)
 }
 
 // CloseEpisodeNoteWithMeta closes an episode note with explicit TaskFingerprint, LineageRoot,
-// and TriggeredHintID attribution (P5-LOOP-05, P5-L4-07).
+// and TriggeredHintID attribution (P5-LOOP-05, P5-L4-07, P6-AUD-L4-04).
 func CloseEpisodeNoteWithMeta(taskID, taskFingerprint, sessionID, lineageRoot, triggeredHintID string, calls []monitor.Call, modelExplanation string) (*PrecedentEpisodeNote, bool) {
 	if lineageRoot == "" {
 		lineageRoot = sessionID
 	}
 	if taskFingerprint == "" {
-		taskFingerprint = taskID
+		taskFingerprint = canonicalTaskFingerprint(taskID)
 	}
 	for i, c := range calls {
 		if c.Outcome != monitor.Failed {
@@ -366,6 +369,33 @@ func CloseEpisodeNoteWithMeta(taskID, taskFingerprint, sessionID, lineageRoot, t
 		}, true
 	}
 	return nil, false
+}
+
+var reTaskTrialSuffix = regexp.MustCompile(`(?i)(?:[@#].*|(?::|/|-|_)(?:trial|retry|attempt|run|fork)[a-z0-9_-]*)$`)
+
+// isTerminalSessionStatus returns true ONLY for finished session lifecycle states (P6-AUD-LOOP-01).
+func isTerminalSessionStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "failed", "closed", "interrupted", "canceled", "cancelled", "done":
+		return true
+	default:
+		return false
+	}
+}
+
+// canonicalTaskFingerprint normalizes empty-fingerprint task IDs by stripping trial/retry/fork
+// suffixes (e.g. "fix-scipy@trial2" -> "fix-scipy") so same-task retries cannot masquerade as
+// distinct tasks in PromoteCrossTaskStrategy (fixes P6-AUD-L4-04).
+func canonicalTaskFingerprint(taskID string) string {
+	s := strings.TrimSpace(taskID)
+	for {
+		next := reTaskTrialSuffix.ReplaceAllString(s, "")
+		if next == s || next == "" {
+			break
+		}
+		s = next
+	}
+	return s
 }
 
 // isGenericNonSpecificErrorClass rejects uninformative shell/exit-code error classes from Tier-4
@@ -418,13 +448,15 @@ func PromoteCrossTaskStrategy(errorClass string, notes []PrecedentEpisodeNote) C
 				srcs = append(srcs, s)
 			}
 		}
-		fp := n.TaskFingerprint
+		fp := strings.TrimSpace(n.TaskFingerprint)
 		if fp == "" {
-			fp = n.TaskID
+			fp = canonicalTaskFingerprint(n.TaskID)
 		}
-		lin := n.LineageRoot
+		lin := strings.TrimSpace(n.LineageRoot)
 		if lin == "" {
-			lin = n.SessionID
+			lin = canonicalSessionLineage(n.SessionID)
+		} else {
+			lin = canonicalSessionLineage(lin)
 		}
 		if n.TaskID == "" || fp == "" || n.SessionID == "" {
 			continue
@@ -539,7 +571,7 @@ func RunClosedLoopStep(
 	if tr.Edge2Decision.Triggered && tr.Edge2Decision.Envelope != nil {
 		hintID = tr.Edge2Decision.Envelope.HintID
 	}
-	if note, ok := CloseEpisodeNoteWithMeta(activeSession.Task, activeSession.Task, activeSession.ID, curLineage, hintID, activeCalls, modelExplanation); ok {
+	if note, ok := CloseEpisodeNoteWithMeta(activeSession.Task, canonicalTaskFingerprint(activeSession.Task), activeSession.ID, curLineage, hintID, activeCalls, modelExplanation); ok {
 		tr.Edge3EpisodeNote = note
 		if coord != nil {
 			coord.StoredNotes = append(coord.StoredNotes, *note)
@@ -572,10 +604,11 @@ func RunClosedLoopStep(
 	return tr, nil
 }
 
-// RunMinimalClosedLoopStep retains backward compatibility while enforcing Phase 6 safety invariants:
-//   - Excludes by LineageRoot (P5-LOOP-04) instead of raw SessionID
-//   - Verifies that counterexampleObsSeq refers to an actual FAILED call in activeCalls (P5-LOOP-02 / P5-L4-12)
-func RunMinimalClosedLoopStep(
+// DeprecatedStatelessClosedLoopStep is a legacy stateless DF-3 smoke helper retained ONLY for
+// backward-compatible historical tests and cmd/eca-exp11 (renamed from RunMinimalClosedLoopStep
+// per P6-AUD-LOOP-01). It lacks a persistent MinimalLoopCoordinator and temporal causal guard;
+// new callers MUST use RunClosedLoopStep with a persistent coordinator and explicit activeStart.
+func DeprecatedStatelessClosedLoopStep(
 	ctx context.Context,
 	nav *NavIndex,
 	historyBySession map[string][]monitor.Call,

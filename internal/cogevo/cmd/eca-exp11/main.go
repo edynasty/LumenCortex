@@ -1493,7 +1493,7 @@ func runPart5() Part5L4Report {
 		{ID: "a3", Seq: 14, Batch: 3, Tool: "bash", Args: "pytest tests/s.py", Result: "1 passed", Outcome: monitor.OK},
 	}
 	navLoop := eca.NewNavIndex(eca.NavConfig{CenteredWindow: true, TopK: 5}, []*corpus.Session{priorSess}, nil, nil, 1)
-	tr, err := eca.RunMinimalClosedLoopStep(
+	tr, err := eca.DeprecatedStatelessClosedLoopStep(
 		context.Background(), navLoop,
 		map[string][]monitor.Call{"hist_1": priorCalls},
 		map[string]string{"hist_1": "lin_1"},

@@ -340,6 +340,7 @@ func TestPhase5L4ContrastiveProbeDisambiguationAndFailureModes(t *testing.T) {
 
 	// 7. Astra P4-12: oversized strategy returns ErrProposalCapacityExceeded instead of silent truncation.
 	scBig := scA
+	scBig.State = SchemaValidated
 	scBig.Repair.StrategySteps = []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"}
 	if _, err := scBig.ToExperienceProposal(); !errors.Is(err, ErrProposalCapacityExceeded) {
 		t.Fatalf("P4-12: expected ErrProposalCapacityExceeded for 8 repair steps + probe + verify, got %v", err)
@@ -409,7 +410,7 @@ func TestPhase5DF3MinimalClosedLoopAndDF7TwoTaskPromotion(t *testing.T) {
 		Justifications:     [][]belief.Locator{{{Kind: belief.Obs, Ref: "hist_sess_1:6"}}},
 	}
 
-	tr, err := RunMinimalClosedLoopStep(
+	tr, err := DeprecatedStatelessClosedLoopStep(
 		context.Background(),
 		nav,
 		map[string][]monitor.Call{"hist_sess_1": priorCalls},
@@ -423,7 +424,7 @@ func TestPhase5DF3MinimalClosedLoopAndDF7TwoTaskPromotion(t *testing.T) {
 		16,
 	)
 	if err != nil {
-		t.Fatalf("RunMinimalClosedLoopStep failed: %v", err)
+		t.Fatalf("DeprecatedStatelessClosedLoopStep failed: %v", err)
 	}
 	if tr.Edge1NavHits == 0 || tr.Edge1Candidate == nil || tr.Edge1Candidate.SourceSessionID != "hist_sess_1" {
 		t.Fatalf("DF-3 Edge 1 (L1->L3) failed: %+v", tr)

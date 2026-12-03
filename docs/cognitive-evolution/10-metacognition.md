@@ -3,7 +3,7 @@
 - **状态**：`CANDIDATE_FIXED_PENDING_INDEPENDENT_AUDIT`（`DF-5` + Owner §7；软提示原则已冻结，禁止未经授权升级为完成硬门；待 Carbon & Astra 独立审核）
 - **核心代码与测试**：
   - [`internal/cogevo/eca/l3_metacog.go`](../../internal/cogevo/eca/l3_metacog.go)（`AssessCompletionGroundingFromCore`、`DiagnoseOfflineCorpusCompletion`、`declaresUnresolvedBlocker`）
-  - [`internal/cogevo/eca/l3_loop_phase6_test.go`](../../internal/cogevo/eca/l3_loop_phase6_test.go)
+  - [`internal/cogevo/eca/l3_loop_phase6_test.go`](../../internal/cogevo/eca/l3_loop_phase6_test.go)、[`internal/cogevo/eca/l3_l4_phase7_test.go`](../../internal/cogevo/eca/l3_l4_phase7_test.go)
 
 ---
 
@@ -31,7 +31,8 @@ L3 完成接地严禁混淆运行时终止状态、模型自述、宿主验证�
 | `P5-L3-03` (**P1**) | 正则完成状态机仍留在核心且产生全部 `EXP-011` Part 3 数值，`FromCore` 未在真实数据运行 | 将离线正则诊断重命名为 **`DiagnoseOfflineCorpusCompletion`** 并明确降格为“仅用于无宿主验证记录的历史语料回顾诊断”（`AssessCompletionGrounding` 仅保留弃用薄包装）；明确声明 `FromCore` 在 TB2 语料上的实证等级为 **`UNMEASURED`（`host_verified = N/A`，0 条记录）** |
 | `P5-L3-04` | DF-5 必选主张提醒与 Core `agent/verifygate.go:208-213` 硬拒绝反馈重复且未定义调用点 | 明确调用点分工：Core `verifygate` 负责终态强门控，ECA `AssessCompletionGroundingFromCore` 仅作为**终态前（pre-completion）非阻塞软提示**或无必选主张的 `VerificationRecord` 软提醒；`BlocksCompletion` 恒为 `false` |
 | `P5-L3-08`, `P5-L3-09`, `P5-L3-10`, Astra `F3-1/2/3/6` | `EXP-011` Part 3 混并任务产生辛普森悖论、未披露 72 无奖会话、`host_verified=0` 系硬编码常量、跨阶段 `IterativeEditCycles` 漂移、离线软提示 3/93 vs 3/93 灵敏度塌缩 | **撤回 `10:39-40` “R0 比 R1 更多迭代”与“R0 早早超时”无依据解释**（任务内分层对比：`completed_status` R0−R1 = `+1.90` 95% CI 跨零，`all_rewarded` R0−R1 = `−2.86` CI 不含零）；在 `EXP-012` 动态统计 `host_verified`（标注 `N/A`）、完整披露 72 无奖会话、对齐任务簇估计量、并同步报告离线软提示的灵敏度与 3/93 R1 潜在误报（禁止升级硬门） |
-| `P5-L3-11` | `reECABlocker` 将 `"Nothing is unfinished"` / `"Previously timed out, now fixed"` 误判为阻塞声明而静默提示 | 新增 `declaresUnresolvedBlocker` 按子句过滤否定前缀与已修复短语（`TestPhase6L3_P5L311_NegatedBlockerNotMisclassified`） |
+| `P5-L3-11`, **`P6-AUD-L3-02`** | 简单否定句已修，但 `, but`/`, however` 复合转折句吞掉后半句真实阻塞，按 `.` 切句又将 `"Nothing in runner.go remains broken."` 误判为阻塞并静默提示，且漏复数 `blockers` / `TODO remains` | Phase 7 改用 `reSentenceSplit`（不在文件扩展名 `.go`/`.py` 处断句）+ `reContrastiveSplit`（按 `, but`/`, however`/`yet`/`though` 切分转折子句）+ `FindAllStringIndex` 全量检查，并补入 `blockers?` 与 `todo remains?`（`TestPhase7L3_P6AUDL302_DeclaresUnresolvedBlockerAdversarial`） |
+| **`P6-AUD-L3-03`** | 无必选主张落入 `VerificationRecord` 时，`Fingerprint:"fp1"` 在 `currentFingerprint==""` 下仍判 `passed`（与 `Claim.Stale("")==true` 不对称）；空 `Status` 拼出 `"core_verification_"` | 统一与 `Claim.Stale` 对称：`Fingerprint != "" && currentFingerprint == ""` 判为 `core_verification_stale_fingerprint` + `not_run` + 软提示；空 `Status` 归一为 `"core_verification_pending"`（`TestPhase7L3_P6AUDL303_VerificationFingerprintSymmetryAndPendingStatus`） |
 
 ---
 

@@ -25,6 +25,10 @@ var ErrProposalCapacityExceeded = errors.New("diagnostic schema exceeds experien
 // discriminating cue was observed between failure and repair (fixes P5-L4-03 synthetic cues).
 var ErrUnobservedProbe = errors.New("diagnostic schema requires an observed read-only disambiguating probe with discriminating cue")
 
+// ErrIneligibleSchemaState is returned when projecting or applying a rejected, stale, or
+// low-utility schema (fixes P6-AUD-L4-05).
+var ErrIneligibleSchemaState = errors.New("diagnostic schema state ineligible for experience projection or direct application")
+
 // SchemaLifecycleState tracks candidate maturity without unauthorized auto-deletion or auto-execution.
 type SchemaLifecycleState string
 
@@ -138,7 +142,8 @@ type DiagnosticRepairSchema struct {
 	Probe              DisambiguatingProbe    `json:"probe"`
 	Repair             ParameterizedRepair    `json:"repair"`
 	Verification       VerificationObligation `json:"verification"`
-	ProvenanceSessions []string               `json:"provenanceSessions"` // strict conjunctive privacy lineage (incl. counterexample sessions! Astra P4-11)
+	ProvenanceSessions []string               `json:"provenanceSessions"`           // strict conjunctive privacy lineage (incl. counterexample sessions! Astra P4-11)
+	OriginLineageRoots []string               `json:"originLineageRoots,omitempty"` // canonical lineage roots preventing sibling subagent self-promotion (P6-AUD-L4-03)
 	Counterexamples    []CounterexampleRecord `json:"counterexamples,omitempty"`
 	Posterior          BanditPosterior        `json:"posterior"`
 	CompetingBranchIDs []string               `json:"competingBranchIds,omitempty"`
@@ -150,7 +155,7 @@ func (s DiagnosticRepairSchema) Validate() error {
 		!knowledge.SafeExperienceText(s.HypothesisCause, 512) {
 		return errors.New("unsafe or unbounded diagnostic schema description")
 	}
-	if !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.CommandTemplate) == "" || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
+	if !readProbeTools[s.Probe.Tool] || !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.CommandTemplate) == "" || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
 		return ErrUnobservedProbe
 	}
 	if !knowledge.SafeExperienceText(s.Probe.CommandTemplate, 256) || !knowledge.SafeExperienceText(s.Probe.ExpectedCue, 256) {
@@ -184,15 +189,19 @@ func (s DiagnosticRepairSchema) Validate() error {
 // ExperienceProposalProjection records the explicit, non-lossless projection boundary onto Core's
 // knowledge.ExperienceProposal contract (fixes P5-L4-09: never falsely claims lossless projection).
 type ExperienceProposalProjection struct {
-	Proposal                 knowledge.ExperienceProposal `json:"proposal"`
-	Lossless                 bool                         `json:"lossless"`
-	OmittedFields            []string                     `json:"omittedFields"`
-	RequiresCleanOriginTrace bool                         `json:"requiresCleanOriginTrace"` // Core runtime/experience.go:210 rejects failed origin actions for ExpectedResult="passed"
+	Proposal                     knowledge.ExperienceProposal `json:"proposal"`
+	Lossless                     bool                         `json:"lossless"`
+	OmittedFields                []string                     `json:"omittedFields"`
+	RequiresCleanOriginTrace     bool                         `json:"requiresCleanOriginTrace"` // Core runtime/experience.go:210 rejects failed origin actions for ExpectedResult="passed"
+	LifecycleState               SchemaLifecycleState         `json:"lifecycleState"`
+	RiskLevel                    string                       `json:"riskLevel"`
+	RequiresHostGate             bool                         `json:"requiresHostGate"`
+	EligibleForDirectApplication bool                         `json:"eligibleForDirectApplication"`
 }
 
 // ProjectToExperienceProposal projects a DiagnosticRepairSchema onto Core's existing
-// knowledge.ExperienceProposal contract while explicitly disclosing omitted schema metadata and
-// Core's clean-origin-trace constraint (P5-L4-09, Astra P4-12).
+// knowledge.ExperienceProposal contract while explicitly disclosing omitted schema metadata,
+// lifecycle/risk state, and Core's clean-origin-trace constraint (P5-L4-09, P6-AUD-L4-05, Astra P4-12).
 func (s DiagnosticRepairSchema) ProjectToExperienceProposal() (ExperienceProposalProjection, error) {
 	prop, err := s.ToExperienceProposal()
 	if err != nil {
@@ -211,20 +220,24 @@ func (s DiagnosticRepairSchema) ProjectToExperienceProposal() (ExperienceProposa
 			"probe_observed",
 			"expected_cue_features",
 		},
-		RequiresCleanOriginTrace: s.Verification.ExpectedResult == "passed",
+		RequiresCleanOriginTrace:     s.Verification.ExpectedResult == "passed",
+		LifecycleState:               s.State,
+		RiskLevel:                    s.Repair.RiskLevel,
+		RequiresHostGate:             s.Repair.RequiresHostGate,
+		EligibleForDirectApplication: s.State == SchemaValidated && !s.Repair.RequiresHostGate,
 	}, nil
 }
 
-// ToExperienceProposal projects a DiagnosticRepairSchema's bounded strategy, preconditions, and
-// outcome onto Core's existing knowledge.ExperienceProposal contract (zero second learning store).
-// NOTE (P5-L4-09): this projection is NOT lossless — schema-level RiskLevel, RequiresHostGate,
-// State, Counterexamples, ProvenanceSessions, and Posterior are NOT carried by Core's
-// ExperienceProposal (use ProjectToExperienceProposal to inspect omitted fields explicitly), and
-// Core's runtime/experience.go:210 rejects "passed" experiences whose origin trace contains any
-// failed execution step.
-// Per Astra P4-12 (projection_preserves_steps): NEVER silently drops repair steps or AvoidWhen
-// guards; returns ErrProposalCapacityExceeded if projection would exceed ExperienceProposal bounds.
+// ToExperienceProposal projects an eligible (SchemaCandidate or SchemaValidated) DiagnosticRepairSchema
+// onto Core's existing knowledge.ExperienceProposal contract (zero second learning store).
+// Rejects SchemaRejected, SchemaNeedsRevision, SchemaLowUtilityAdvisory, and empty states with
+// ErrIneligibleSchemaState (P6-AUD-L4-05). NOTE (P5-L4-09): this projection is NOT lossless — use
+// ProjectToExperienceProposal to inspect omitted fields explicitly, and SelectApplicableSchemaForExecution
+// before directly applying a schema (which strictly requires SchemaValidated + host gate).
 func (s DiagnosticRepairSchema) ToExperienceProposal() (knowledge.ExperienceProposal, error) {
+	if s.State != SchemaCandidate && s.State != SchemaValidated {
+		return knowledge.ExperienceProposal{}, fmt.Errorf("%w: state=%q", ErrIneligibleSchemaState, s.State)
+	}
 	if err := s.Validate(); err != nil {
 		return knowledge.ExperienceProposal{}, err
 	}
@@ -394,7 +407,7 @@ func normalizeProbeOutput(out string) string {
 // output matches an eligible schema's observed structured cue features AND violates none of its
 // normalized AvoidWhen guards (Owner §9, P5-L4-01/03/04/05, Astra F4-1/2).
 func EvaluateDisambiguatingProbe(s DiagnosticRepairSchema, actualProbeOutput, contextSummary string) (matched bool, reason string) {
-	if !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
+	if !readProbeTools[s.Probe.Tool] || !s.Probe.SideEffectFree || !s.Probe.ProbeObserved || strings.TrimSpace(s.Probe.ExpectedCue) == "" {
 		return false, "invalid_or_missing_probe"
 	}
 	combinedCtx := contextSummary + "\n" + actualProbeOutput
@@ -427,26 +440,42 @@ func EvaluateDisambiguatingProbe(s DiagnosticRepairSchema, actualProbeOutput, co
 	return true, "probe_cue_matched"
 }
 
+// SelectApplicableSchemaForExecution is the strict execution-time selector (P6-AUD-L4-05):
+// unlike EvaluateDisambiguatingProbe (which also permits SchemaCandidate for independent replication
+// trials), direct execution selection REQUIRES SchemaValidated, a valid schema (read-only probe tool),
+// explicit host approval whenever RequiresHostGate is true, and a passing disambiguating probe.
+func SelectApplicableSchemaForExecution(s DiagnosticRepairSchema, actualProbeOutput, contextSummary string, hostApproved bool) (selected bool, reason string) {
+	if s.State != SchemaValidated {
+		return false, "ineligible_for_direct_execution:" + string(s.State)
+	}
+	if err := s.Validate(); err != nil {
+		return false, "invalid_schema:" + err.Error()
+	}
+	if s.Repair.RequiresHostGate && !hostApproved {
+		return false, "requires_host_approval_gate"
+	}
+	return EvaluateDisambiguatingProbe(s, actualProbeOutput, contextSummary)
+}
+
 var (
 	rePathStrip = regexp.MustCompile(`(?:\b[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}\b`)
 	reAbsPath   = regexp.MustCompile(`(^|[\s=:,"'(\[])(?:/[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]*)*|~/[A-Za-z0-9._~+-/]*)`)
 	rePyModule  = regexp.MustCompile(`No module named ['"]([A-Za-z0-9_.-]+)['"]`)
-	// reDestructiveRepair covers Phase 4 named forms (OPUS-ECA-15/30) PLUS all 12 Opus P5-L4-08
-	// missed forms and Astra F4-3 (mv, sed -i, find -delete, truncate, git clean --force,
-	// git switch --discard-changes, dd of=/if=, : > file, plain rm / /bin/rm, shutil.rmtree,
-	// git push +refspec, rsync --delete, shred).
+	// reDestructiveRepair covers Phase 4 named forms (OPUS-ECA-15/30), Opus P5-L4-08, Astra F4-3,
+	// AND all 9 Astra Phase 6 P6-AUD-L4-06 CLI variants (git push <remote> --force/-f/--force-with-lease,
+	// git clean -d -f, sed -Ei/--in-place, chmod --recursive, find|xargs rm, wget|sh).
 	// NOTE: Regex risk classification is defense-in-depth for schema labeling & promotion gating
 	// ONLY — Core's tool policy and host approval gate remain the authoritative execution boundary.
-	reDestructiveRepair = regexp.MustCompile(`(?i)\bgit\s+(?:-c\s+\S+\s+)*(?:reset\s+--hard|clean\s+(?:-\w*f|--force\b)|push\s+(?:-f\b|--force\b|\S+\s+\+\S+)|checkout\b[^;&|\n]*\s--(?:\s|$)|checkout\s+(?:-\S+\s+)*\.(?:/\S*)?(?:$|[\s;&|)])|checkout\s+(?:-f\b|--force\b)|restore\b|switch\b[^;&|\n]*(?:--discard-changes\b|-f\b|--force\b)|branch\s+-D\b|stash\s+(?:drop|clear)\b)|(?:^|[\s;&|()])(?:/(?:usr/)?bin/)?rm\s+\S|\bfind\b[^;&|\n]*\s-delete\b|\btruncate\b|\bdd\b[^;&|\n]*\b(?:if|of)=|(?:^|[;&|]\s*)(?::|true)\s*>\s*\S+|\bshutil\.rmtree\b|\bos\.(?:remove|unlink)\b|\bunlink\b|\brsync\b[^;&|\n]*--delete\b|\bshred\b|\bmv\s+\S|\bsed\b[^;&|\n]*\s-i\b|\bperl\b[^;&|\n]*\s-\w*i|\bsudo\b|\bmkfs|\bch(?:mod|own)\s+-R\b|\bdrop\s+(?:table|database)\b|\bcurl\b[^|]*\|\s*(?:ba|z)?sh\b`)
-	reReadOnlyInspect   = regexp.MustCompile(`(?i)^(?:cmd:\s*|command:\s*)?(?:ps|dpkg\s+(?:-[lsL]|--list|--status)|pip3?\s+(?:list|show|freeze)|apt-cache|rpm\s+-q|uname|lsof|ss|netstat|df|du|free|top|htop|lsblk|uptime|hostname|nproc|lscpu)\b`)
+	reDestructiveRepair = regexp.MustCompile(`(?i)\bgit\s+(?:-c\s+\S+\s+)*(?:reset\s+--hard|clean\b[^;&|\n]*\s(?:-\w*f\w*\b|--force\b)|push\b[^;&|\n]*(?:\s(?:-f\b|--force(?:-[a-z-]+)?\b)|\s\+\S+)|checkout\b[^;&|\n]*\s--(?:\s|$)|checkout\s+(?:-\S+\s+)*\.(?:/\S*)?(?:$|[\s;&|)])|checkout\s+(?:-f\b|--force\b)|restore\b|switch\b[^;&|\n]*(?:--discard-changes\b|-f\b|--force\b)|branch\s+-D\b|stash\s+(?:drop|clear)\b)|(?:^|[\s;&|()])(?:/(?:usr/)?bin/)?rm\s+\S|\bxargs\b[^;&|\n]*\b(?:/(?:usr/)?bin/)?rm\b|\bfind\b[^;&|\n]*\s-delete\b|\btruncate\b|\bdd\b[^;&|\n]*\b(?:if|of)=|(?:^|[;&|]\s*)(?::|true)\s*>\s*\S+|\bshutil\.rmtree\b|\bos\.(?:remove|unlink)\b|\bunlink\b|\brsync\b[^;&|\n]*--delete\b|\bshred\b|\bmv\s+\S|\bsed\b[^;&|\n]*\s(?:-\w*i(?:\S*)?|--in-place(?:=\S*)?)\b|\bperl\b[^;&|\n]*\s-\w*i|\bsudo\b|\bmkfs|\bch(?:mod|own)\b[^;&|\n]*\s(?:-R\b|--recursive\b)|\bdrop\s+(?:table|database)\b|\b(?:curl|wget)\b[^|]*\|\s*(?:ba|z)?sh\b`)
 	reSectionHeader     = regexp.MustCompile(`^\[[^\[\]]+\]$`)
 	reGenericMetaKey    = regexp.MustCompile(`(?i)^(?:name|version|description|authors|license|readme|requires-python)\s*[:=]`)
 	reDiagSignalLine    = regexp.MustCompile(`(?i)(?:dependencies|missing|error|exception|failed|not\s+found|conflict|mismatch|locked|denied|refused|timeout|deprecated|unsupported|virtual_env|pythonpath|requires|import|module|dirty_marker|case_\d+)`)
+	reRetryLineageTail  = regexp.MustCompile(`(?i)(?:#.*|(?:[:/_-])retry(?:[0-9_-].*)?)$`)
 )
 
 // ClassifyRepairRisk derives conservative risk level and host-gate requirement from a repair call
 // (exported so callers and tests can verify risk classification independently of episode extraction;
-// fixes P5-L4-08 & Astra F4-3). Core tool policy remains the authoritative execution boundary.
+// fixes P5-L4-08, Astra F4-3, P6-AUD-L4-06). Core tool policy remains the authoritative execution boundary.
 func ClassifyRepairRisk(c monitor.Call) (level string, hostGate bool) {
 	switch {
 	case reDestructiveRepair.MatchString(c.Args):
@@ -461,8 +490,9 @@ func repairRisk(c monitor.Call) (level string, hostGate bool) {
 	return ClassifyRepairRisk(c)
 }
 
-// isReadOnlyRepairCommand rejects read-only inspection commands (ps | grep, dpkg -l, ls, git status)
-// from being treated as mutating repairs during contrastive episode extraction (fixes P5-L4-15).
+// isReadOnlyRepairCommand rejects read-only inspection commands (ps | grep, dpkg -l, LANG=C ls,
+// /bin/ls, (ls), git status) from being treated as mutating repairs during contrastive episode
+// extraction (fixes P5-L4-15 & P6-AUD-L3-01 L4 parity via unified isReadOnlyOrNoopShell).
 func isReadOnlyRepairCommand(c monitor.Call) bool {
 	if editTools[c.Tool] {
 		return false
@@ -471,26 +501,7 @@ func isReadOnlyRepairCommand(c monitor.Call) bool {
 		return true
 	}
 	if c.Tool == "bash" || c.Tool == "shell" || c.Tool == "run_command" {
-		if isReadOnlyOrNoopShell(c.Args) {
-			return true
-		}
-		s := strings.TrimSpace(c.Args)
-		if s == "" || reShellRedirect.MatchString(s) || reECAMutate.MatchString(s) || reDestructiveRepair.MatchString(s) {
-			return false
-		}
-		segs := reShellSegmentSplit.Split(s, -1)
-		matchedAny := false
-		for _, seg := range segs {
-			seg = strings.TrimSpace(seg)
-			if seg == "" {
-				continue
-			}
-			matchedAny = true
-			if !reReadOnlyShellSeg.MatchString(seg) && !reReadOnlyInspect.MatchString(seg) {
-				return false
-			}
-		}
-		return matchedAny
+		return isReadOnlyOrNoopShell(c.Args)
 	}
 	return false
 }
@@ -499,6 +510,7 @@ func isReadOnlyRepairCommand(c monitor.Call) bool {
 // triple with strictly increasing Batch order (OPUS-ECA-14, Astra P4-10 episode_order).
 type ContrastiveEpisode struct {
 	SessionID       string
+	LineageRoot     string // optional canonical lineage root (falls back to canonicalSessionLineage(SessionID); P6-AUD-L4-03)
 	Calls           []monitor.Call
 	FailIdx         int
 	ProbeIdx        int // -1 if none observed
@@ -605,9 +617,31 @@ func probeLineSpecificity(trimmed string) int {
 	return 5
 }
 
+// cutUTF8TokenBoundary truncates s to at most maxBytes on a valid UTF-8 boundary AND avoids
+// splitting an ASCII identifier mid-word so containsWithTokenBoundary can always self-match the
+// original untruncated probe line (fixes P6-AUD-L4-01 where byte 120 split "Allen" -> "Alle").
+func cutUTF8TokenBoundary(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	head := cutUTF8Head(s, maxBytes)
+	cut := len(head)
+	if cut > 0 && cut < len(s) && isIdentChar(s[cut-1]) && isIdentChar(s[cut]) {
+		i := cut
+		for i > 0 && isIdentChar(s[i-1]) {
+			i--
+		}
+		if trimmed := strings.TrimRight(s[:i], " \t"); trimmed != "" {
+			return trimmed
+		}
+	}
+	return strings.TrimRight(head, " \t")
+}
+
 // deriveObservedCueFeatures extracts structured, symmetrically normalized discriminating cue
-// features from an actual read-only probe observation, skipping generic headers like "[project]"
-// (fixes P5-L4-01, P5-L4-04, Astra F4-1).
+// features from an actual read-only probe observation, skipping generic headers like "[project]",
+// cutting on token boundaries (fixes P6-AUD-L4-01), and retaining up to 4 max-score lines
+// (fixes P6-AUD-L4-07; P5-L4-01, P5-L4-04, Astra F4-1).
 func deriveObservedCueFeatures(probeResult string) []string {
 	type scoredLine struct {
 		score int
@@ -621,7 +655,18 @@ func deriveObservedCueFeatures(probeResult string) []string {
 		if sc <= 0 {
 			continue
 		}
-		norm := sanitizeOptionalText(trimmed, 120)
+		norm := normalizeProbeLine(trimmed)
+		if norm == "" {
+			continue
+		}
+		if len(norm) > 120 {
+			cut := cutUTF8TokenBoundary(norm, 120)
+			if len(cut) == 120 && isIdentChar(norm[119]) && isIdentChar(norm[120]) {
+				// Single >120B unbroken identifier token: allow up to 240B to preserve word boundary.
+				cut = cutUTF8TokenBoundary(norm, 240)
+			}
+			norm = cut
+		}
 		if norm == "" {
 			continue
 		}
@@ -639,7 +684,7 @@ func deriveObservedCueFeatures(probeResult string) []string {
 		if c.score == maxScore && !seen[c.text] {
 			seen[c.text] = true
 			out = append(out, c.text)
-			if len(out) >= 2 {
+			if len(out) >= 4 {
 				break
 			}
 		}
@@ -693,6 +738,14 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 
 	h := sha256.Sum256([]byte(sig.Key() + "\x00" + expectedCue + "\x00" + repairStep))
 	risk, hostGate := ClassifyRepairRisk(ep.Calls[ep.RepairIdx])
+	origLin := strings.TrimSpace(ep.LineageRoot)
+	if origLin == "" {
+		origLin = canonicalSessionLineage(ep.SessionID)
+	}
+	var origLineages []string
+	if origLin != "" {
+		origLineages = []string{origLin}
+	}
 	schema := DiagnosticRepairSchema{
 		ID:                "drs_" + hex.EncodeToString(h[:8]),
 		DefinitionVersion: 1,
@@ -722,6 +775,7 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 			CommandHint:    verifyHint,
 		},
 		ProvenanceSessions: []string{ep.SessionID},
+		OriginLineageRoots: origLineages,
 		Posterior:          BanditPosterior{Alpha: 1.0, Beta: 1.0},
 	}
 	if err := schema.Validate(); err != nil {
@@ -744,28 +798,54 @@ type InterventionalFeedback struct {
 	ObservedAt            time.Time
 }
 
-// canonicalSessionLineage strips retry/fork suffixes (#retry, :retry, /retry) so a retry of the
-// originating session cannot masquerade as independent cross-session replication (P5-L4-06).
+// canonicalSessionLineage strips retry/fork suffixes (#retry, :retry, /retry, -retry2, _retry)
+// so retries of the originating session cannot masquerade as independent replication (P5-L4-06, P6-AUD-L4-03).
 func canonicalSessionLineage(sessionID string) string {
 	s := strings.TrimSpace(sessionID)
-	for _, sep := range []string{"#", ":retry", "/retry"} {
-		if idx := strings.Index(s, sep); idx > 0 {
-			s = s[:idx]
+	for {
+		next := reRetryLineageTail.ReplaceAllString(s, "")
+		if next == s || next == "" {
+			break
 		}
+		s = next
 	}
 	return s
 }
 
-func hasProvenanceLineage(provenance []string, sessionID, lineageRoot string) bool {
-	if lineageRoot == "" {
-		lineageRoot = canonicalSessionLineage(sessionID)
+func hasProvenanceLineage(provenance, originLineages []string, sessionID, lineageRoot string) bool {
+	candSess := canonicalSessionLineage(sessionID)
+	candLin := strings.TrimSpace(lineageRoot)
+	if candLin == "" {
+		candLin = candSess
+	} else {
+		candLin = canonicalSessionLineage(candLin)
 	}
 	for _, p := range provenance {
-		if p == sessionID || canonicalSessionLineage(p) == lineageRoot {
+		cp := canonicalSessionLineage(p)
+		if p == sessionID || cp == candLin || (candSess != "" && cp == candSess) {
+			return true
+		}
+	}
+	for _, lr := range originLineages {
+		clr := canonicalSessionLineage(lr)
+		if clr == "" {
+			continue
+		}
+		if clr == candLin || (candSess != "" && clr == candSess) || lr == sessionID {
 			return true
 		}
 	}
 	return false
+}
+
+func applyNullArmLowUtilityAdvisory(s *DiagnosticRepairSchema, nullBaseline *float64) {
+	if nullBaseline == nil {
+		return
+	}
+	exposures := (s.Posterior.Alpha - 1.0) + (s.Posterior.Beta - 1.0)
+	if exposures >= 6 && s.Posterior.InterventionalUCB(1.28) < *nullBaseline {
+		s.State = SchemaLowUtilityAdvisory
+	}
 }
 
 // ApplyInterventionalFeedback updates schema revision & provenance using default conservative policy
@@ -805,6 +885,13 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 		if sessionID != "" && !slices.Contains(s.ProvenanceSessions, sessionID) {
 			s.ProvenanceSessions = append(s.ProvenanceSessions, sessionID)
 		}
+		lin := strings.TrimSpace(fb.LineageRoot)
+		if lin == "" {
+			lin = canonicalSessionLineage(sessionID)
+		}
+		if lin != "" && !slices.Contains(s.OriginLineageRoots, lin) {
+			s.OriginLineageRoots = append(s.OriginLineageRoots, lin)
+		}
 	}
 	if !fb.ProbeMatched {
 		recordProvenance()
@@ -833,14 +920,17 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 	}
 	if fb.VerifiedSuccess {
 		s.Posterior.Alpha += 1.0
-		independent := sessionID != "" && !hasProvenanceLineage(s.ProvenanceSessions, sessionID, fb.LineageRoot)
+		independent := sessionID != "" && !hasProvenanceLineage(s.ProvenanceSessions, s.OriginLineageRoots, sessionID, fb.LineageRoot)
 		if independent {
-			// P5-L4-06: high-risk RequiresHostGate schema MUST NOT promote without explicit HostApproved!
+			// P5-L4-06 / P6-AUD-L4-03: high-risk RequiresHostGate schema MUST NOT promote without explicit HostApproved,
+			// and same-LineageRoot sibling subagents / -retry suffixes are blocked!
 			if s.State == SchemaCandidate && (!s.Repair.RequiresHostGate || fb.HostApproved) {
 				s.State = SchemaValidated
 			}
 		}
 		recordProvenance()
+		// P6-AUD-L4-07: also evaluate relative NullArmBaselineMean when >=6th exposure lands on VerifiedSuccess!
+		applyNullArmLowUtilityAdvisory(s, fb.NullArmBaselineMean)
 		return
 	}
 	// Genuine counterexample: probe matched AND repair attempted AND verification failed!
@@ -864,10 +954,7 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 
 	// P5-L4-10: Removed broken absolute UCB(1.28) < 0.35 threshold! Advisory-only flag triggers ONLY
 	// when compared against an explicit matched Null-arm (no-intervention) baseline mean.
-	exposures := (s.Posterior.Alpha - 1.0) + (s.Posterior.Beta - 1.0)
-	if fb.NullArmBaselineMean != nil && exposures >= 6 && s.Posterior.InterventionalUCB(1.28) < *fb.NullArmBaselineMean {
-		s.State = SchemaLowUtilityAdvisory
-	}
+	applyNullArmLowUtilityAdvisory(s, fb.NullArmBaselineMean)
 }
 
 func classifyStructure(c monitor.Call, diagLine, diagClass string) StructuralSignature {
@@ -896,7 +983,7 @@ func classifyStructure(c monitor.Call, diagLine, diagClass string) StructuralSig
 	}
 	ef := diagClass
 	if len(ef) > 48 {
-		ef = ef[:48]
+		ef = cutUTF8Head(ef, 48)
 	}
 	if ef == "" {
 		ef = "domain_error"
