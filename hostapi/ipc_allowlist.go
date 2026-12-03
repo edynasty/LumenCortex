@@ -26,6 +26,10 @@ const (
 	MutationGlobalControl MutationClass = "global_control"
 	// MutationLifecycle is a daemon/workspace lifecycle or attachment command.
 	MutationLifecycle MutationClass = "lifecycle"
+	// MutationReceiptAcknowledge records the owner's acknowledgement of an outcome-unknown durable
+	// receipt. Its command identity is the target receipt identity, so it is idempotent by that
+	// identity and writes no receipt of its own (P2INC-OPUS-F03).
+	MutationReceiptAcknowledge MutationClass = "receipt_acknowledge"
 )
 
 // IPCMethodSpec is the explicit A3 classification for one catalog method.
@@ -117,6 +121,9 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodMCPConfigGet:         {MethodMCPConfigGet, ExposureIPC, MutationNone, false, "MCP server config + CAS digest"},
 	MethodMCPConfigUpdate:      {MethodMCPConfigUpdate, ExposureIPC, MutationGlobalControl, true, "single-writer CAS MCP config write + global receipt"},
 	MethodPluginsDesiredUpdate: {MethodPluginsDesiredUpdate, ExposureIPC, MutationGlobalControl, true, "single-writer plugins.json CAS + multi-Engine reconcile"},
+
+	// ---- v1.3 HP-P2 durable receipt acknowledgement (1, IPC allowed; P2INC-OPUS-F03) ----
+	MethodAcknowledgeReceipt: {MethodAcknowledgeReceipt, ExposureIPC, MutationReceiptAcknowledge, true, "owner acknowledgement of a settled outcome-unknown receipt; command identity = target receipt"},
 }
 
 // LookupIPCMethod returns the explicit A3 classification for method.
@@ -159,7 +166,8 @@ func IsDaemonOnlyCapability(name string) bool {
 	switch name {
 	case CapDaemonDetach, CapReceiptsDurable, CapDaemonAdmin,
 		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
-		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite:
+		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
+		CapReceiptsAcknowledge:
 		return true
 	default:
 		return false

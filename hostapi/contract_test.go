@@ -105,6 +105,7 @@ func init() {
 		hostapi.CredentialsSetRequest{}, hostapi.CredentialsDeleteRequest{}, hostapi.CredentialsMutationResult{},
 		hostapi.MCPConfigGetRequest{}, hostapi.MCPConfigUpdateRequest{}, hostapi.MCPConfigView{},
 		hostapi.PluginsDesiredUpdateRequest{}, hostapi.PluginsDesiredUpdateResult{},
+		hostapi.AcknowledgeReceiptRequest{}, hostapi.AcknowledgeReceiptResult{},
 	)
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))

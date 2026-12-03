@@ -133,7 +133,8 @@ func buildCatalog() []Method {
 	methods = append(methods, V11ToolPolicyCatalog()...)
 	methods = append(methods, consumerCatalog...)
 	methods = append(methods, v13DaemonCatalog...)
-	return append(methods, v13ConfigCatalog...)
+	methods = append(methods, v13ConfigCatalog...)
+	return append(methods, v13ReceiptCatalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.

@@ -1,0 +1,49 @@
+{
+  "receipt": {
+    "commandNamespace": "string-2",
+    "commandId": "string-2",
+    "phase": "rejected",
+    "outcome": "succeeded",
+    "dispositionRef": "string-2",
+    "sessionId": "string-2",
+    "runId": "string-2",
+    "durability": "string-2",
+    "error": {
+      "code": "INVALID_ARGUMENT",
+      "message": "string-4",
+      "retry": "never",
+      "diagnosticId": "string-4",
+      "details": {
+        "k": 1
+      }
+    },
+    "sessionEpoch": "string-2",
+    "settlementKind": "string-2",
+    "effectiveIntent": {
+      "mode": "string-4",
+      "policy": "read-only",
+      "delegation": "string-4",
+      "agentId": "string-4",
+      "modelRef": "string-4",
+      "requestedEffort": "string-4",
+      "effort": "string-4",
+      "limits": {
+        "maxSteps": 7,
+        "maxTokens": 7,
+        "maxToolCallsPerStep": 7,
+        "maxToolCalls": 7,
+        "maxModelRequests": 7,
+        "tokenBudget": 7,
+        "costLimit": 7
+      },
+      "deniedToolIds": [
+        "string-5"
+      ],
+      "reductions": [
+        "string-5"
+      ]
+    }
+  },
+  "acknowledged": true,
+  "alreadyAcknowledged": true
+}

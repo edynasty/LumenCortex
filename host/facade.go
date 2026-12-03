@@ -274,7 +274,9 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	}
 
 	// Daemon IPC mutations require durable receipts (P2-ENG-02) with V12-04 post-commit encode safety.
-	if cc.TransportKind == hostapi.TransportDaemon {
+	// An acknowledgement is the exception: its command identity is the target receipt and it writes no
+	// receipt of its own (P2INC-OPUS-F03), so it takes the plain guarded path below.
+	if cc.TransportKind == hostapi.TransportDaemon && m.Name != hostapi.MethodAcknowledgeReceipt {
 		if spec, ok := hostapi.LookupIPCMethod(m.Name); ok && spec.RequiresCommandID {
 			switch m.Name {
 			case hostapi.MethodDeleteSession:

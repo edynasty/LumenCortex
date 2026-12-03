@@ -71,3 +71,14 @@ func (c *Client) DaemonDrain(ctx context.Context, req hostapi.DaemonDrainRequest
 	}
 	return callAs[hostapi.DaemonDrainResult](ctx, c, hostapi.MethodDaemonDrain, req)
 }
+
+// AcknowledgeReceipt acknowledges one of the caller's settled outcome-unknown durable receipts after
+// the caller reconciled it (Host API 1.3, CapReceiptsAcknowledge). It never claims the original
+// execution succeeded; the receipt keeps its outcome and its command id stays fenced. An empty
+// scope.workspaceId targets the daemon's global control receipt domain.
+func (c *Client) AcknowledgeReceipt(ctx context.Context, req hostapi.AcknowledgeReceiptRequest) (hostapi.AcknowledgeReceiptResult, error) {
+	if err := c.requireV13(hostapi.CapReceiptsAcknowledge); err != nil {
+		return hostapi.AcknowledgeReceiptResult{}, err
+	}
+	return callAs[hostapi.AcknowledgeReceiptResult](ctx, c, hostapi.MethodAcknowledgeReceipt, req)
+}

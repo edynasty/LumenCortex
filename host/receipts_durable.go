@@ -591,6 +591,9 @@ func durableToPublicReceipt(rec session.HostCommandReceipt) hostapi.CommandRecei
 		if rec.Outcome == "" {
 			out.Outcome = hostapi.OutcomeSucceeded
 		}
+		if session.IsAcknowledgedOutcomeUnknown(rec) {
+			out.DispositionRef = hostapi.ReceiptDispositionOutcomeUnknownAcknowledged
+		}
 		if out.DispositionRef == "" {
 			out.DispositionRef = "tombstone"
 		}

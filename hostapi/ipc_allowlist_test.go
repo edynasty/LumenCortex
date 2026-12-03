@@ -11,8 +11,8 @@ import (
 // No daemon IPC router may auto-expose methods from Catalog().
 func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
-	if len(cat) != 62 {
-		t.Fatalf("catalog size=%d, want 62 (46 existing + 16 v1.3)", len(cat))
+	if len(cat) != 63 {
+		t.Fatalf("catalog size=%d, want 63 (46 existing + 17 v1.3)", len(cat))
 	}
 
 	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC int
@@ -51,8 +51,8 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	if existingTotal != 46 || existingIPC != 39 || existingExcluded != 7 {
 		t.Fatalf("existing method split=%d total (%d IPC, %d excluded), want 46 (39 IPC, 7 excluded)", existingTotal, existingIPC, existingExcluded)
 	}
-	if v13Total != 16 || v13IPC != 16 {
-		t.Fatalf("v1.3 method split=%d total (%d IPC), want 16/16", v13Total, v13IPC)
+	if v13Total != 17 || v13IPC != 17 {
+		t.Fatalf("v1.3 method split=%d total (%d IPC), want 17/17", v13Total, v13IPC)
 	}
 
 	wantExcluded := []string{
@@ -77,10 +77,10 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 		t.Fatalf("embedded-only excluded methods=%v, want %v", gotExcluded, wantExcluded)
 	}
 
-	// Verify IPCAllowlist() matches exactly 55 methods (39 existing + 16 v1.3) and excludes the 7 legacy ones.
+	// Verify IPCAllowlist() matches exactly 56 methods (39 existing + 17 v1.3) and excludes the 7 legacy ones.
 	allowed := hostapi.IPCAllowlist()
-	if len(allowed) != 55 {
-		t.Fatalf("IPCAllowlist len=%d, want 55", len(allowed))
+	if len(allowed) != 56 {
+		t.Fatalf("IPCAllowlist len=%d, want 56", len(allowed))
 	}
 	for _, m := range allowed {
 		if !hostapi.IPCMethodAllowed(m.Name) || !seen[m.Name] {

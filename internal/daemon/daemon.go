@@ -169,7 +169,8 @@ func Start(cfg Config) (*Daemon, error) {
 		ReclaimNamespace: func(ctx context.Context, namespace string) (string, string, bool, error) {
 			return d.globalReceipts.ReclaimNamespace(ctx, namespace)
 		},
-		GlobalReceiptLookup: d.handleGlobalCommandReceipt,
+		GlobalReceiptLookup:      d.handleGlobalCommandReceipt,
+		GlobalReceiptAcknowledge: d.handleGlobalReceiptAcknowledge,
 		DaemonHandlers: map[string]DaemonMethodHandler{
 			hostapi.MethodWorkspaceOpen:        d.handleWorkspaceOpen,
 			hostapi.MethodWorkspaceRelease:     d.handleWorkspaceRelease,
@@ -355,6 +356,9 @@ func globalReceiptToPublic(rec session.HostCommandReceipt) hostapi.CommandReceip
 		out.Phase = hostapi.PhaseSettled
 		if rec.Outcome == "" {
 			out.Outcome = hostapi.OutcomeSucceeded
+		}
+		if session.IsAcknowledgedOutcomeUnknown(rec) {
+			out.DispositionRef = hostapi.ReceiptDispositionOutcomeUnknownAcknowledged
 		}
 		if out.DispositionRef == "" {
 			out.DispositionRef = "tombstone"
@@ -611,6 +615,30 @@ func (d *Daemon) handleGlobalCommandReceipt(ctx context.Context, client *Authent
 		return hostapi.CommandReceipt{}, d.mapGlobalReceiptError(ctx, client.ClientID, err)
 	}
 	return globalReceiptToPublic(rec), nil
+}
+
+// handleGlobalReceiptAcknowledge serves execution.receipt.acknowledge for the global control receipt
+// domain (scope.workspaceId empty; P2INC-OPUS-F03). The authenticated client may acknowledge only its
+// own settled outcome-unknown receipts; nothing is reserved, so it works when the principal's
+// new-command budget is exhausted.
+func (d *Daemon) handleGlobalReceiptAcknowledge(ctx context.Context, client *AuthenticatedClient, cmd *hostapi.IPCCommandMeta, req hostapi.AcknowledgeReceiptRequest) (hostapi.AcknowledgeReceiptResult, error) {
+	if err := host.ValidateAcknowledgeTarget(req, cmd); err != nil {
+		return hostapi.AcknowledgeReceiptResult{}, err
+	}
+	release, err := d.acquireGlobalFlight(ctx, req.CommandNamespace+"\x00"+req.CommandID)
+	if err != nil {
+		return hostapi.AcknowledgeReceiptResult{}, err
+	}
+	release()
+	res, err := d.globalReceipts.AcknowledgeOutcomeUnknown(ctx, req.CommandNamespace, req.CommandID, client.ClientID)
+	if err != nil {
+		return hostapi.AcknowledgeReceiptResult{}, host.AcknowledgeReceiptError(err)
+	}
+	return hostapi.AcknowledgeReceiptResult{
+		Receipt:             globalReceiptToPublic(res.Receipt),
+		Acknowledged:        res.Acknowledged,
+		AlreadyAcknowledged: res.AlreadyAcknowledged,
+	}, nil
 }
 
 func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {

@@ -67,6 +67,9 @@ type IPCServerConfig struct {
 	// GlobalReceiptLookup resolves command.receipt calls whose scope.workspaceId is empty against
 	// the daemon's Global Control Receipt Domain (<stateDir>/global_receipts.db).
 	GlobalReceiptLookup func(ctx context.Context, client *AuthenticatedClient, req hostapi.ReceiptRequest) (hostapi.CommandReceipt, error)
+	// GlobalReceiptAcknowledge resolves execution.receipt.acknowledge calls whose scope.workspaceId is
+	// empty against the Global Control Receipt Domain (P2INC-OPUS-F03).
+	GlobalReceiptAcknowledge func(ctx context.Context, client *AuthenticatedClient, cmd *hostapi.IPCCommandMeta, req hostapi.AcknowledgeReceiptRequest) (hostapi.AcknowledgeReceiptResult, error)
 	// UnaryWriteTimeout overrides DefaultUnaryWriteTimeout when positive.
 	UnaryWriteTimeout time.Duration
 	// StreamWriteTimeout overrides DefaultStreamWriteTimeout when positive.
@@ -304,6 +307,17 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 				}
 				rec, err := s.cfg.GlobalReceiptLookup(ctx, cli, rr)
 				return rec, nil, err
+			})
+			return
+		}
+		if m.Name == hostapi.MethodAcknowledgeReceipt && s.cfg.GlobalReceiptAcknowledge != nil {
+			s.serveDaemonHandler(w, r, tc, client, m, envReq, func(ctx context.Context, cli *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+				var ar hostapi.AcknowledgeReceiptRequest
+				if err := host.DecodeStrict(req.Params, &ar); err != nil {
+					return nil, nil, err
+				}
+				res, err := s.cfg.GlobalReceiptAcknowledge(ctx, cli, req.Command, ar)
+				return res, nil, err
 			})
 			return
 		}

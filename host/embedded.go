@@ -173,6 +173,7 @@ var handlers = map[string]handler{
 	hostapi.MethodCancelExecution:      handleCancelExecution,
 	hostapi.MethodGetExecution:         handleGetExecution,
 	hostapi.MethodCommandReceipt:       handleCommandReceipt,
+	hostapi.MethodAcknowledgeReceipt:   handleAcknowledgeReceipt,
 	hostapi.MethodStopRun:              handleStopRun,
 	hostapi.MethodPreviewStopSubtree:   handlePreviewStopSubtree,
 	hostapi.MethodStopSubtree:          handleStopSubtree,
