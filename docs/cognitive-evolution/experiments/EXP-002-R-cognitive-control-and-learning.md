@@ -1,21 +1,26 @@
-# EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与离线预检包（Phase 7 加固版）
+# EXP-002-R：DF-8 配对分叉（Paired-Fork）在线因果验证协议与工程准入包（Research Convergence 版）
 
-- **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；本阶段仅批准离线协议、离线预检执行器、唯一预算权威与本地回环代理验证！）**
-- **修订日期**：2026-12-03（Phase 6 吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21`；Phase 7 补齐 Astra `P6-EXP002R-01..06`）
-- **可执行离线预检器与代理**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（测试：[`runner_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_test.go)、[`runner_phase6_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_phase6_test.go)、[`runner_phase7_test.go`](../../../internal/cogevo/cmd/exp002r-runner/runner_phase7_test.go)）
-  - **诚实范围声明（`ADM-06` / `P5-LOOP-12`）**：本二进制的当前实现范围为 **`offline_preflight_and_admission_proxy_only_no_live_agent_executor`**（离线预算/功效/V1–V3 预检 + fail-closed 本地回环准入代理）；真实多轮 Core Agent 分叉执行与状态恢复编排须在 G1–G4 获批后于研究隔离开关下另行接入，不将离线预检全绿夸大为在线执行器就绪。
-- **Phase 7 字节级可复现离线预检工件**：[`EXP-002-R/offline-dry-run-phase7.json`](EXP-002-R/offline-dry-run-phase7.json)（`-fixed-timestamp=2026-12-03T00:00:00Z`，双次重跑 SHA-256 逐字节一致：**`bb9577e6b95aaf6b03dd1faba63d66e0b0e50a9f22e7839b2aa5644cd2250e7a`**，`allOfflineGatesPass: true`，`externalNetworkDialAttempts: 0`）
-- **历史冻结工件（只读保留，执行器硬拒绝原地覆盖，`ADM-20`）**：
+- **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；须经 Astra & Carbon 双独立审核通过并获 Owner 书面批准 [`STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md) 后，方可解锁 Stage 1 工程试点！）**
+- **修订日期**：2026-12-03（Phase 6 吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21`；Phase 7 补齐 `P6-EXP002R-01..06`；**Research Convergence 补齐 `ADM-06` 真实研究态配对分叉执行器 `internal/cogevo/exp002r/`、20 题隔离 Stage 1 任务仓与外部 Verifier、14 项请求/Token/故障硬门禁、20 题 Mock E2E 演练与 G4 Owner 授权申请**）
+- **可执行组件**：
+  - **真实研究态配对分叉执行器（`ADM-06` / G2）**：[`internal/cogevo/exp002r/`](../../../internal/cogevo/exp002r/)（`executor.go`, `snapshot.go`, `tools.go`, `proxy.go`, `corpus.go`, `stats.go`, `mock_provider.go`）
+  - **CLI 入口**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（`-mode=dry-run` 保持 Phase 7 预检逐字节兼容；`-mode=mock-e2e` 运行 20 题全链路配对分叉 Mock 演练；`-mode=live` 硬拒绝非零退出）
+- **Research Convergence 新增 G2/G3/G4 冻结工件**：
+  - **G3 20 题隔离任务仓与外部 Verifier**：[`EXP-002-R/stage1-corpus/`](EXP-002-R/stage1-corpus/)（`MANIFEST.sha256` SHA-256 = **`c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804`**，`123` 文件，20/20 零模型红/绿/作弊对照通过）
+  - **G2 20 题 Mock Provider + 本地工具端到端演练产物**：[`EXP-002-R/stage1-mock-e2e-drill.json`](EXP-002-R/stage1-mock-e2e-drill.json)（SHA-256 = **`0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`**，`20/20` 分叉、`282` 请求、`253,733` Total Tokens、`100%` 跨臂隔离与等字节通道；仅证工程链路，不代表真实模型收益）
+  - **G4 Stage 1 Owner 书面授权申请**：[`EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md)（完整覆盖 Owner §11 全部 16 项）
+- **历史冻结工件（100% 只读保留，执行器硬拒绝原地覆盖，`ADM-20`）**：
+  - Phase 7：[`EXP-002-R/offline-dry-run-phase7.json`](EXP-002-R/offline-dry-run-phase7.json)（SHA-256 `bb9577e6b95aaf6b03dd1faba63d66e0b0e50a9f22e7839b2aa5644cd2250e7a`）
   - Phase 6：[`EXP-002-R/offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)（SHA-256 `a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e`）
   - Phase 5：[`EXP-002-R/offline-dry-run.json`](EXP-002-R/offline-dry-run.json)（SHA-256 `9bc30c51e087927ac4c1a4f8da0bcd21804392c7ec70ab874e5e5941f5c6e1cc`）
 - **模型与密钥硬规则（Owner 2026-11-02 / 2026-11-03）**：固定单模型 **`deepseek-v4.1-flash`**（DeepSeek V4.1 Flash 1017），**复用现有授权 Sub2API Key 与既有路由，严禁创建/轮换/更改任何现有 Key 的配额、过期时间或权限**；不使用 Claude；严禁触碰正式 TB2 数据集、运行器、Docker 配置或历史账本。
 
 > [!CAUTION]
 > **保持 `NOT_READY` 的四项硬准入门（G1–G4 全部留证并获 Owner 书面授权前，绝不解锁 `AllowPaidNetwork`）**：
-> - **G1（双独立审核通过）**：Gemini Carbon 与 Astra 6.1 独立复验 Phase 6 分支并确认协议与代理无 `OPEN` 阻塞项；
-> - **G2（研究态隔离开关 + `ID-10` 生产接线就绪）**：仅在研究配置下启用 Locator-only `OriginCognitiveHint`（`IDEP-P5-2`）与 `derived_origins` 边追踪，不污染默认 CLI/Desktop 路径，并为在线传输层配置安全认证透传（`ForwardAuthHeader`）与合理长超时；
-> - **G3（冻结独立隔离任务仓清单）**：将当前 4 类行为级离线 V1–V3 合成骨架扩充至 20 个（试点）/ 120 个（正式）独立隔离 Git 任务仓及配套外部确定性行为 Verifier，冻结 `MANIFEST.sha256`；
-> - **G4（Owner 逐阶段书面批准）**：先批工程试点（`1,300` 总请求硬上限），试点报告审结后再另批正式研究（`7,500` 总请求硬上限）。
+> - **G1（双独立审核通过）**：Astra（工程与科学有效性）与 Carbon（实验理论有效性）独立审核本分支并确认无未决阻塞；
+> - **G2（研究态配对分叉执行器与隔离边界）**：已完成 `internal/cogevo/exp002r/` 真实隔离执行器、14 项请求/Token/故障硬门禁与 20 题 Mock E2E 演练（待 Astra/Carbon 独立审核）；明确使用零 PII 合成隔离先例库，绝不绕过生产 `ID-10`（`IDEP-P5-2` 保持 `PRODUCTION_BLOCKER_OPEN`）；
+> - **G3（冻结独立隔离任务仓清单）**：已完成 Stage 1 20 题隔离任务仓、20 个外部确定性行为 Verifier 与 `MANIFEST.sha256`（待独立审核；Stage 2 `N=120` 须另建独立不相交留出集）；
+> - **G4（Owner 逐阶段书面批准）**：已起草 [`STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md)，待双审后由 Owner 书面批准 Stage 1（`1,300` 请求 / `12M` Token 工程护栏），试点审结后再另批 Stage 2（`7,500` 请求 / `72M` Token 工程护栏）。
 
 ---
 
@@ -88,18 +93,32 @@
 | `40` | `27` | `0.0385` | `70.3%` | `89.7%` | `98.1%` | `99.9%` |
 | `50` | `33` | `0.0328` | `78.2%` | `94.5%` | `99.4%` | `99.98%` |
 
+### 2.3 `N=120 / 83.34%` 无条件功效结论的适用前提核实（Owner §9）
+
+`N=120` 对应 `83.34%` 无条件功效并非无条件保证，成立须**同时满足**以下五项前提：
+1. **严格任务独立性**：120 个分叉须来自 **120 个彼此独立的新留出任务**，**严禁**将同一任务的多次重复执行或不同随机种子误计为独立样本（也不得把 Stage 1 的 20 个工程试点任务重复计入 Stage 2 留出集）；
+2. **分歧率假设（$r_{\text{disc}} = 0.30$）**：若真实任务集上两臂分歧率低于 `0.30`（例如 `0.20`），实际无条件功效会显著低于 `80%`；
+3. **条件胜率假设（$p_{\text{win}} = 0.75$）**：对应真效应下分歧对中 `inject_hint` 胜出比例 `75%`（绝对差 $\Delta \approx +15\%$）；更小效应需更高样本量；
+4. **单对比检验水平（$\alpha = 0.05$ 双侧）**：仅针对主要对比 `inject_hint vs silent_control` 达 `83.34%`；若要求与次要对比 `inject_hint vs placebo_hint` 同时经 Holm-Bonferroni（$\alpha=0.025$）达 $\ge 80\%$ 功效，须采用 `N=150` 档（`86.11%`）；
+5. **严格 ITT 纪律**：零删除失败样本、模型失败零自动补跑、不事后改动主终点或显著性规则；Stage 1（`N=20`，功效 `9.90%`）仅用于工程可执行性、安全隔离与计量正确性验证，**绝不承担证明真实收益的责任**。
+
 ---
 
-## 3. 唯一统一预算权威（修复 `P5-LOOP-09`、`ADM-05/07/11`）
+## 3. 唯一统一预算权威（请求、Token 与真实账单严格分离 — Owner §8）
 
-由 [`BudgetConfig.Validate()`](../../../internal/cogevo/cmd/exp002r-runner/main.go) 单一代码结构强制校验精确分解等式，彻底废除所有历史冲突数字（`720` / `900` / `1,080` / `4,500`）：
+由 [`StageBudgetSpec.Validate()`](../../../internal/cogevo/exp002r/proxy.go) 与 [`BudgetConfig.Validate()`](../../../internal/cogevo/cmd/exp002r-runner/main.go) 单一代码结构强制校验精确分解等式，彻底废除所有历史冲突数字（`720` / `900` / `1,080` / `4,500`），且**将请求预算、Token 预算与供应商实际美元账单三者严格分离记录**：
 
 $$\text{MaxRequests} = \underbrace{(N_{\text{fork}} + N_{\text{forkless}})\cdot S_{\text{prefork}}}_{\text{PreforkMaxRequests}} + \underbrace{N_{\text{fork}} \cdot 3 \cdot S_{\text{branch}}}_{\text{BranchMaxRequests}} + \underbrace{N_{\text{rec\_tasks}} \cdot R_{\max} \cdot S_{\text{branch}}}_{\text{RecoveryReserveRequests}}$$
 
-| 阶段 | 分叉数 $N_{\text{fork}}$ | 无分叉冗余 $N_{\text{forkless}}$ | 预分叉预算（10 步） | 三分支预算（15 步） | 独立上游恢复冗余（$\le 2$ 次/题） | **唯一权威总硬上限 `MaxRequests`** | 并发硬界 | 单分支超时 | `AllowPaidNetwork` |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **Stage 1：工程试点** | `20` | `5` | `250` | `900` | `150`（`5×2×15`） | **`1,300`** | `<= 2`（硬校验） | `900 s`（硬校验） | **`false`（锁定）** |
-| **Stage 2：正式研究** | `120` | `30` | `1,500` | `5,400` | `600`（`20×2×15`） | **`7,500`** | `<= 2`（硬校验） | `900 s`（硬校验） | **`false`（锁定）** |
+| 阶段 | 分叉数 $N_{\text{fork}}$ | 预分叉/三分支/恢复分解 | **唯一权威请求硬上限 `MaxRequests`** | **独立 Token 硬上限 `MaxTokens`（单分支）** | 并发 / 单分支超时 | `AllowPaidNetwork` |
+|---|---:|---|---:|---:|---|---|
+| **Stage 1：工程试点** | `20` | `250 + 900 + 150` | **`1,300`**（单题 `<= 85`） | **`12,000,000`**（`120,000` / 分支） | `<= 2` / `900 s` | **`false`（锁定）** |
+| **Stage 2：正式研究** | `120` | `1,500 + 5,400 + 600` | **`7,500`**（单题 `<= 85`） | **`72,000,000`**（`120,000` / 分支） | `<= 2` / `900 s` | **`false`（锁定）** |
+
+- **三项预算分离硬原则**：
+  1. **请求数 != Token 数**：`AdmissionProxy` 分别持久化 `TotalForwarded`/`MaxRequests` 与 `TotalTokens`/`MaxTokens`（含 `BranchTokens`/`MaxTokensPerBranch`），`TotalTokens = PromptTokens + CompletionTokens`，`CachedTokens` 单列绝不双计；
+  2. **本地代理计数 != 供应商实际账单**：`ProxyState.ActualCostStatus` 恒标 `UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`；实际 `ACTUAL COST USD` 仅来自运行后授权 Sub2API/上游账单记录；
+  3. **不确定状态 fail-closed**：启动时检测到空/损坏状态文件、孤立 `.tmp` 文件或异常退出遗留的未决 `"in_flight"` 账本条目，立即拒绝启动（`ErrBudgetStateUncertain`）；上述上限为防失控工程护栏，**不是已批准消费额度**。
 
 - **独立恢复计量（`ADM-05`）**：上游故障恢复请求使用专用分支标签 `exp002r/<stage>/recovery/<fork>/s<step>` 与 `X-Recovery-Attempt: 1|2`，由 `AdmissionProxy` 记入独立计数器 `RecoveryForwardedCount <= RecoveryReserveRequests` 与 `TaskRecoveryRetries[fork] <= 2`，**不侵占**正常分叉分支的 15 步限额；
 - **逐分支步数防失控（`ADM-10`）**：`AdmissionProxy` 解析五段标签并按 `BranchSteps[stage/branch/fork]` 强制单分支 $\le 15$ 步（预分叉 $\le 10$ 步），杜绝单一失控分支耗尽全局预算；
