@@ -83,4 +83,4 @@ Phase 5 双审（`P5-L4-01..15`、`F4-1..4`）与 Owner §9 强制要求：**必
 ## 4. 安全不变量与近期简化边界
 
 - **近期简化原则**：在 [`EXP-002-R`](experiments/EXP-002-R-cognitive-control-and-learning.md) 证明“推送先例定位符”带来真实任务净收益之前，暂停继续扩展复杂 Schema 生命周期或自动 Bandit 选择器；聚焦验证最小闭环（先例定位符 + `attention.Resolve` 闭合笔记 + L2 冲突反馈抑制）。
-- **安全不变量**：(1) 零第二套学习存储；(2) 高危修复强制 `RequiresHostGate=true` 且无 `HostApproved=true` 永不转正（Core 工具策略为权威执行门）；(3) 零自动删除/剪枝；(4) 反例会话完整纳入合取隐私血缘；(5) 容量超限时显式返回 `ErrProposalCapacityExceeded`，绝不静默截断。
+- **安全不变量**：(1) 零第二套学习存储；(2) 高危修复强制 `RequiresHostGate=true` 且无 `HostApproved=true` 永不转正（Core 工具策略为权威执行门）；(3) 零自动删除/剪枝；(4) 反例会话完整纳入合取隐私血缘；(5) 容量超限时显式返回 `ErrProposalCapacityExceeded`，绝不静默截断；(6) **血缘缺失 fail-closed 晋升边界（`P6-AUD-L4-03`）**：当 `SynthesizeSchema` 缺少显式来源 `LineageRoot`（`HasExplicitOriginLineage == false`）或 `ApplyInterventionalFeedbackWithPolicy` 省略 `fb.LineageRoot` 时，自动晋升 `SchemaCandidate -> SchemaValidated` 一律 fail-closed 拒绝，防止未知血缘兄弟会话误自证。

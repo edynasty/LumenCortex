@@ -130,23 +130,24 @@ func (b BanditPosterior) InterventionalUCBAt(step int) float64 {
 // DiagnosticRepairSchema is a candidate L4 learning structure (NOT frozen as final learning
 // content per Owner §3 / DF-7; distinguishes parameterization from real task transfer).
 type DiagnosticRepairSchema struct {
-	ID                 string                 `json:"id"`
-	DefinitionVersion  int64                  `json:"definitionVersion"`
-	State              SchemaLifecycleState   `json:"state"`
-	Signature          StructuralSignature    `json:"signature"`
-	ProblemPattern     string                 `json:"problemPattern"`
-	ContextSummary     string                 `json:"contextSummary"`
-	HypothesisCause    string                 `json:"hypothesisCause"`
-	Preconditions      []knowledge.Assertion  `json:"preconditions"`
-	AvoidWhen          []string               `json:"avoidWhen,omitempty"`
-	Probe              DisambiguatingProbe    `json:"probe"`
-	Repair             ParameterizedRepair    `json:"repair"`
-	Verification       VerificationObligation `json:"verification"`
-	ProvenanceSessions []string               `json:"provenanceSessions"`           // strict conjunctive privacy lineage (incl. counterexample sessions! Astra P4-11)
-	OriginLineageRoots []string               `json:"originLineageRoots,omitempty"` // canonical lineage roots preventing sibling subagent self-promotion (P6-AUD-L4-03)
-	Counterexamples    []CounterexampleRecord `json:"counterexamples,omitempty"`
-	Posterior          BanditPosterior        `json:"posterior"`
-	CompetingBranchIDs []string               `json:"competingBranchIds,omitempty"`
+	ID                       string                 `json:"id"`
+	DefinitionVersion        int64                  `json:"definitionVersion"`
+	State                    SchemaLifecycleState   `json:"state"`
+	Signature                StructuralSignature    `json:"signature"`
+	ProblemPattern           string                 `json:"problemPattern"`
+	ContextSummary           string                 `json:"contextSummary"`
+	HypothesisCause          string                 `json:"hypothesisCause"`
+	Preconditions            []knowledge.Assertion  `json:"preconditions"`
+	AvoidWhen                []string               `json:"avoidWhen,omitempty"`
+	Probe                    DisambiguatingProbe    `json:"probe"`
+	Repair                   ParameterizedRepair    `json:"repair"`
+	Verification             VerificationObligation `json:"verification"`
+	ProvenanceSessions       []string               `json:"provenanceSessions"`                 // strict conjunctive privacy lineage (incl. counterexample sessions! Astra P4-11)
+	OriginLineageRoots       []string               `json:"originLineageRoots,omitempty"`       // canonical lineage roots preventing sibling subagent self-promotion (P6-AUD-L4-03)
+	HasExplicitOriginLineage bool                   `json:"hasExplicitOriginLineage,omitempty"` // true iff SynthesizeSchema received an explicit non-empty ep.LineageRoot (fail-closed promotion boundary)
+	Counterexamples          []CounterexampleRecord `json:"counterexamples,omitempty"`
+	Posterior                BanditPosterior        `json:"posterior"`
+	CompetingBranchIDs       []string               `json:"competingBranchIds,omitempty"`
 }
 
 func (s DiagnosticRepairSchema) Validate() error {
@@ -738,6 +739,7 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 
 	h := sha256.Sum256([]byte(sig.Key() + "\x00" + expectedCue + "\x00" + repairStep))
 	risk, hostGate := ClassifyRepairRisk(ep.Calls[ep.RepairIdx])
+	explicitOriginLineage := strings.TrimSpace(ep.LineageRoot) != ""
 	origLin := strings.TrimSpace(ep.LineageRoot)
 	if origLin == "" {
 		origLin = canonicalSessionLineage(ep.SessionID)
@@ -774,9 +776,10 @@ func SynthesizeSchema(ep *ContrastiveEpisode) (DiagnosticRepairSchema, error) {
 			ExpectedResult: "passed",
 			CommandHint:    verifyHint,
 		},
-		ProvenanceSessions: []string{ep.SessionID},
-		OriginLineageRoots: origLineages,
-		Posterior:          BanditPosterior{Alpha: 1.0, Beta: 1.0},
+		ProvenanceSessions:       []string{ep.SessionID},
+		OriginLineageRoots:       origLineages,
+		HasExplicitOriginLineage: explicitOriginLineage,
+		Posterior:                BanditPosterior{Alpha: 1.0, Beta: 1.0},
 	}
 	if err := schema.Validate(); err != nil {
 		return DiagnosticRepairSchema{}, err
@@ -920,7 +923,13 @@ func ApplyInterventionalFeedbackWithPolicy(s *DiagnosticRepairSchema, fb Interve
 	}
 	if fb.VerifiedSuccess {
 		s.Posterior.Alpha += 1.0
-		independent := sessionID != "" && !hasProvenanceLineage(s.ProvenanceSessions, s.OriginLineageRoots, sessionID, fb.LineageRoot)
+		// P6-AUD-L4-03 fail-closed promotion boundary: when lineage is missing on EITHER the origin
+		// schema (!s.HasExplicitOriginLineage) OR the incoming feedback (strings.TrimSpace(fb.LineageRoot)==""),
+		// we cannot rule out sibling subagent/fork self-promotion and MUST refuse automatic promotion
+		// from SchemaCandidate -> SchemaValidated.
+		explicitFeedbackLineage := strings.TrimSpace(fb.LineageRoot) != ""
+		independent := sessionID != "" && s.HasExplicitOriginLineage && explicitFeedbackLineage &&
+			!hasProvenanceLineage(s.ProvenanceSessions, s.OriginLineageRoots, sessionID, fb.LineageRoot)
 		if independent {
 			// P5-L4-06 / P6-AUD-L4-03: high-risk RequiresHostGate schema MUST NOT promote without explicit HostApproved,
 			// and same-LineageRoot sibling subagents / -retry suffixes are blocked!

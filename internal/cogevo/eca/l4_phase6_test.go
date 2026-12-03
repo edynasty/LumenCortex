@@ -299,6 +299,7 @@ func TestPhase6L4_P5L403_P5L406_P5L407_P5L409_P5L410_ExtendedPolicies(t *testing
 	if !ok {
 		t.Fatalf("expected valid episode")
 	}
+	ep.LineageRoot = "root_s_ext"
 	sc, err := SynthesizeSchema(ep)
 	if err != nil {
 		t.Fatalf("SynthesizeSchema: %v", err)
@@ -312,6 +313,7 @@ func TestPhase6L4_P5L403_P5L406_P5L407_P5L409_P5L410_ExtendedPolicies(t *testing
 	// 2. P5-L4-06: High-risk schema stays Candidate without HostApproved, promotes ONLY with HostApproved=true + independent lineage.
 	ApplyInterventionalFeedbackWithPolicy(&sc, InterventionalFeedback{
 		SessionID:       "s_ext_indep_no_gate",
+		LineageRoot:     "root_ext_indep_no_gate",
 		ProbeMatched:    true,
 		RepairAttempted: true,
 		VerifiedSuccess: true,
@@ -323,6 +325,7 @@ func TestPhase6L4_P5L403_P5L406_P5L407_P5L409_P5L410_ExtendedPolicies(t *testing
 	}
 	ApplyInterventionalFeedbackWithPolicy(&sc, InterventionalFeedback{
 		SessionID:       "s_ext_indep_approved",
+		LineageRoot:     "root_ext_indep_approved",
 		ProbeMatched:    true,
 		RepairAttempted: true,
 		VerifiedSuccess: true,

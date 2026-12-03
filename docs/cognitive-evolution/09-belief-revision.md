@@ -90,7 +90,7 @@ $$\Phi_{\text{std}}(D) = \Big\{ u \in V_{\text{non-own-fenced}} \;\Big|\; \exist
 ## 4. 核心定理、算法选型对比与诚实性能保证
 
 1. **定理 1（唯一性与 100% 顺序无关性）**：因无运行期截断、`NewEpistemicGraph` 深拷贝切片防止准入后篡改（`L2-P6-09`）、且 $\Phi_{\text{std}}$ 仅依赖集合语义，$(L^*, U^*)$ 与节点顺序、子句顺序、定位符顺序、键遍历顺序 100% 无关（消除 `P5-L2-02`、`ORACLE-A`）。
-2. **定理 2（对独立稳定击败模型 Oracle 的可靠性）**：称 $S \subseteq V$ 为**稳定击败模型**当且仅当 $S = \Phi_{\text{std}}(S)$（与 Phase 6 双边算子的二值稳定模型集合严格一一双射）。由反单调性归纳得 $L^* \subseteq S \subseteq U^*$，故对所有存在至少一个稳定模型的图，L2 标为 `LogicApplicable` 的条目在**每一个**稳定模型中均成立（**0 例不安全假可用**）。
+2. **定理 2（对独立稳定击败模型 Oracle 的可靠性 — 修正 `L2-P6-05` 措辞）**：称 $S \subseteq V$ 为**稳定击败模型**当且仅当 $S = \Phi_{\text{std}}(S)$。由反单调性归纳得 $L^* \subseteq S \subseteq U^*$，故对所有存在至少一个稳定模型的图，L2 标为 `LogicApplicable` 的条目在**每一个**稳定模型中均成立（**0 例不安全假可用**）。*语义边界注记*：仅在无围栏/无混合子句图上，$\Phi_{\text{std}}$ 的稳定击败模型集合与 Phase 6 旧双边算子一一对应；在启用 `L2-P6-06` 混合洁净/围栏子句新参与语义的图上（Astra 独立实测 `44/4,000` 图），两者模型计数相等但 `AlwaysApp` 真原子集合可能按新参与语义不同，因此不宣称跨两代参与语义的无条件字面双射。
 3. **定理 3（多项式精确认证与 `ORACLE-C` 零模型语义）**：令未决计数为 $|\{u \mid u \in U^* \setminus L^* \land \text{Sup}(u, M_*^+)\}|$。当未决计数为 `0`（`GraphHasUndecidedCycle == false`）时，必有 $M_*^- = M_*^+$ 且存在唯一稳定模型、0 保守漏判；任何无稳定模型（奇环）或多稳定模型（偶环）图必触发 `GraphHasUndecidedCycle == true`。`GraphHasUndecidedCycle` 为**全图全局证书**（供高严格调用方选择全局拒收），奇环在局部逻辑状态上仅局域化于环及其下游，不污染无关连通分量。
 4. **定理 4（重新定义的诚实性能保证 — 修正 `L2-P6-04`，废除无条件线性声明）**：
    设节点数 $n$、总定位符数 $L$、跨节点引用边数 $E$、可达会话数 $|S|$、会话派生边数 $E_S$、位图字宽 $W = \lceil |S|/64 \rceil$：
@@ -101,7 +101,8 @@ $$\Phi_{\text{std}}(D) = \Big\{ u \in V_{\text{non-own-fenced}} \;\Big|\; \exist
      - **逐节点 `EffectiveSources []string` 输出物化**：$O\!\left(\sum_{i=1}^n |\text{EffSrc}(i)|\right) \subseteq O(n \cdot |S|)$；
      - **诚实分域保证**：
        - 在 Core 常规有界会话域（$|S| = O(1)$，如 Core `MaxRevokeSessions = 256` 对应 $W \le 4$）下，端到端时间与空间对 $n$ 为**线性 $O(n + E)$**；
-       - 在对抗性无界不同会话深链（$|S| = \Theta(n)$）下，逐节点物化 `[]string` 存在信息论下界 $\Omega(n^2)$，此时时间与堆分配均为 **$\Theta(n \cdot |S|)$**，且**所有内层位图字循环与切片元素物化均如实计入 `evals`**（不再虚报假线性 `4.00×`）。
+       - 在对抗性无界不同会话深链（$|S| = \Theta(n)$）下，逐节点物化 `[]string` 存在信息论下界 $\Omega(n^2)$，此时时间与堆分配均为 **$\Theta(n \cdot |S|)$**，且**所有内层位图字循环与切片元素物化均如实计入 `evals`**（不再虚报假线性 `4.00×`）；
+       - **显式输入规模、资源上限与 Fail-Closed 保护（Research Convergence 收敛）**：权威暴露入口 `EvalWithExposureGate` 对所有图（含 `enforceBounds=false` 诊断模式构造的越界图，`L2-P6-09`）强制执行显式上限并 fail-closed 拒收：`MaxGraphItems = 16,384`、`MaxGraphLocators = 131,072`、`MaxGraphDistinctSessions = 1,024`（4× Core `MaxRevokeSessions`）及单次评估 `EffectiveSources` 物化条目上界 `MaxSourceClosureEntries = 262,144`（超限即在堆分配前返回 `ErrResourceLimitExceeded`，全部条目强制 `Usable=false, SnapshotConsistent=false, SnapshotVerified=false`）。不再对无边界对抗深链继续投入性能优化。
 
 ### 4.1 算法方案对比（Core 现有判断 vs 朴素 BFS vs 双 Tarjan SCC + 位图 DP）
 

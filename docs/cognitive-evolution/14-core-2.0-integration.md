@@ -131,7 +131,7 @@ Phase 4 全部新增代码与文档均严格限制在 `internal/cogevo/` 与 `do
 
 | Core 2.0 目标分支 | 目标 Commit SHA | `merge-tree` 退出码 | `b26aebcf` 合成 Tree SHA | 冲突范围与处置路径 |
 |---|---|---:|---|---|
-| **`feat/core-host-contract-v1`** | `9ccc20075de0f07d472e2d250348a4cb66df16c` | **`0`** | `62fffcc8f4cb0a17462bb0cec4435a589a14a819` | **0 冲突**（仅适用此早期锚点，严禁外推至后续演进分支） |
+| **`feat/core-host-contract-v1`** | `9ccc20075de0f07d472e2d250348a4cb66df616c` | **`0`** | `62fffcc8f4cb0a17462bb0cec4435a589a14a819` | **0 冲突**（仅适用此早期锚点，严禁外推至后续演进分支；`P7-DOC-01` 已修正 40 位完整 SHA） |
 | **`feat/core-2.0-final-completion`** | `7240e8eefcc2398cc026793c2d520365f0d54d3e` | **`1`** | `84a67c2875001d35f572e0f7c27a66a391b5920a` *(含冲突树)* | 仅 `ae33f58` 继承的 3 个 `ID-09` 文件冲突（`internal/agent/callback.go`、`internal/agent/loop.go`、`runtime/hook_feedback_probe_test.go`）；`internal/cogevo/` 与 `docs/cognitive-evolution/` **0 冲突**；按 **`IDEP-P5-6` 一律取 Core 2.0 侧** |
 | **`fix/core-p2-joint-remediation-20261202`** | `c127ad8d3cf6d4747b346535d2b56a5c395972c8` | **`1`** | `2bc43e92f40c1de4af4baad0807996711b592615` *(含冲突树)* | **完全相同的 3 处 `ID-09` 冲突**（0 新增冲突）；按 **`IDEP-P5-6` 一律取 Core 2.0 侧** |
 

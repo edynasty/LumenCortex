@@ -272,6 +272,8 @@ func TestPhase5L4ContrastiveProbeDisambiguationAndFailureModes(t *testing.T) {
 	if !okA || !okB {
 		t.Fatalf("expected valid episodes, got okA=%v okB=%v", okA, okB)
 	}
+	epA.LineageRoot = "root_a"
+	epB.LineageRoot = "root_b"
 	scA, err := SynthesizeSchema(epA)
 	if err != nil {
 		t.Fatalf("SynthesizeSchema A: %v", err)

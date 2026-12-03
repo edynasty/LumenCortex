@@ -628,6 +628,10 @@ func (p *AdmissionProxy) StateSnapshot() ProxyDurableState {
 	for k, v := range p.state.TaskRecoveryRetries {
 		cp.TaskRecoveryRetries[k] = v
 	}
+	cp.RecoveryAttemptSteps = make(map[string]int, len(p.state.RecoveryAttemptSteps))
+	for k, v := range p.state.RecoveryAttemptSteps {
+		cp.RecoveryAttemptSteps[k] = v
+	}
 	return cp
 }
 

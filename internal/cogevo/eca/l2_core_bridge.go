@@ -49,6 +49,38 @@ func ExtendCoreAssessment(inputs []CoreNodeAssessmentInput, fencedSessions map[s
 	withdrawn := make(map[string]bool)
 	maxWidth := MaxDNFClauseWidth
 
+	// P7-L2-01: compute multi-hop weakest-premise EvidenceLevel along Dependencies so a Current (3)
+	// node depending on CandidateOnly (1) or Unknown (2) cannot outrank an independent Current (3)
+	// peer or project to Current/Usable=true.
+	effLevel := make(map[string]int, len(inputs))
+	nodeVersions := make(map[string]int64, len(inputs))
+	for _, in := range inputs {
+		effLevel[in.Node.ID] = knowledge.EvidenceLevel(in.BaseApplicability)
+		nodeVersions[in.Node.ID] = in.Node.Version
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, in := range inputs {
+			cur := effLevel[in.Node.ID]
+			for _, dep := range in.Node.Dependencies {
+				depLvl, ok := effLevel[dep.ID]
+				if !ok {
+					continue
+				}
+				if dep.Version != 0 && nodeVersions[dep.ID] != dep.Version {
+					continue
+				}
+				if depLvl < cur {
+					cur = depLvl
+				}
+			}
+			if cur < effLevel[in.Node.ID] {
+				effLevel[in.Node.ID] = cur
+				changed = true
+			}
+		}
+	}
+
 	for _, in := range inputs {
 		n := in.Node
 		if len(n.Dependencies) > CoreMaxNodeDependencies {
@@ -69,8 +101,11 @@ func ExtendCoreAssessment(inputs []CoreNodeAssessmentInput, fencedSessions map[s
 		verStr := strconv.FormatInt(n.Version, 10)
 		versions[n.ID] = verStr
 
-		level := knowledge.EvidenceLevel(in.BaseApplicability)
-		isLifecycleInactive := n.Status != "" && n.Status != "active" && n.Status != knowledge.StatusQualified
+		level := effLevel[n.ID]
+		// P7-L2-01: align with Core runtime/cognitive_assessment.go:144 (only Status=="active" is active;
+		// StatusQualified is NOT exempted as active). Empty Status is permitted only for callers that
+		// already resolved lifecycle into BaseApplicability.
+		isLifecycleInactive := n.Status != "" && n.Status != "active"
 		// L2-P6-02(e): any Core BaseApplicability==Withdrawn (whether session-fenced or scope_denied)
 		// MUST withdraw the node from contesting peers and project back as knowledge.Withdrawn.
 		isWithdrawn := isLifecycleInactive || in.BaseApplicability == knowledge.Withdrawn
@@ -78,7 +113,7 @@ func ExtendCoreAssessment(inputs []CoreNodeAssessmentInput, fencedSessions map[s
 			withdrawn[n.ID] = true
 		}
 
-		// Collect provenance sessions from Core Node metadata.
+		// Collect provenance sessions from Core Node metadata (incl. Experience origin/validation/uses — P7-L2-01).
 		var srcs []string
 		addSrc := func(s string) {
 			if s != "" && !slices.Contains(srcs, s) {
@@ -91,6 +126,26 @@ func ExtendCoreAssessment(inputs []CoreNodeAssessmentInput, fencedSessions map[s
 		}
 		for _, ev := range n.Evidence {
 			addSrc(ev.Source.SessionID)
+		}
+		if n.Experience != nil {
+			addSrc(n.Experience.Origin.Source.SessionID)
+			for _, cond := range n.Experience.Validation.Conditions {
+				addSrc(cond.Evidence.Source.SessionID)
+			}
+			if n.Experience.Validation.Outcome != nil {
+				addSrc(n.Experience.Validation.Outcome.Evidence.Source.SessionID)
+			}
+			for _, use := range n.Experience.Uses {
+				for _, cond := range use.Conditions {
+					addSrc(cond.Evidence.Source.SessionID)
+				}
+				if use.Feedback != nil {
+					addSrc(use.Feedback.Source.SessionID)
+					if use.Feedback.Observation != nil {
+						addSrc(use.Feedback.Observation.Evidence.Source.SessionID)
+					}
+				}
+			}
 		}
 
 		// Map Core BaseApplicability -> synthetic base check locator + Core Dependencies.
@@ -176,11 +231,12 @@ func ExtendCoreAssessment(inputs []CoreNodeAssessmentInput, fencedSessions map[s
 	verdicts, _ := EvalSnapshot(g, snap)
 
 	// Project L2 verdicts back onto Core's knowledge.Applicability vocabulary (sole authority)
-	// and clamp unverified CandidateOnly/Unknown items to Usable=false (L2-P6-02(d/e)).
+	// and clamp unverified CandidateOnly/Unknown items (including multi-hop weakest-premise chains,
+	// P7-L2-01) to Usable=false (L2-P6-02(d/e)).
 	projected := make(map[string]knowledge.Applicability, len(inputs))
 	for _, in := range inputs {
 		v := verdicts[in.Node.ID]
-		isLifecycleInactive := in.Node.Status != "" && in.Node.Status != "active" && in.Node.Status != knowledge.StatusQualified
+		isLifecycleInactive := in.Node.Status != "" && in.Node.Status != "active"
 		switch {
 		case v.Privacy == PrivacyWithheld:
 			projected[in.Node.ID] = knowledge.Withdrawn
@@ -205,13 +261,13 @@ func ExtendCoreAssessment(inputs []CoreNodeAssessmentInput, fencedSessions map[s
 			v.Usable = false
 			verdicts[in.Node.ID] = v
 		case v.Logical == LogicApplicable:
-			switch in.BaseApplicability {
-			case knowledge.CandidateOnly:
+			switch {
+			case in.BaseApplicability == knowledge.CandidateOnly || effLevel[in.Node.ID] <= 1:
 				projected[in.Node.ID] = knowledge.CandidateOnly
 				v.Logical = LogicUnknown
 				v.Usable = false
 				verdicts[in.Node.ID] = v
-			case knowledge.Unknown:
+			case in.BaseApplicability == knowledge.Unknown || effLevel[in.Node.ID] == 2:
 				projected[in.Node.ID] = knowledge.Unknown
 				v.Logical = LogicUnknown
 				v.Usable = false

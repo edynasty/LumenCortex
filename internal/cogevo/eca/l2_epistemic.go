@@ -19,17 +19,20 @@ import (
 // truncates clauses or clause width at runtime, eliminating anti-conservative opponent drops
 // and clause-order verdict flips.
 const (
-	MaxDNFClauses     = 8
-	MaxDNFClauseWidth = 6
-	MaxGraphItems     = 16384
-	MaxGraphLocators  = 131072
+	MaxDNFClauses            = 8
+	MaxDNFClauseWidth        = 6
+	MaxGraphItems            = 16384
+	MaxGraphLocators         = 131072
+	MaxGraphDistinctSessions = 1024   // Production EvalWithExposureGate distinct-session cap (4x Core MaxRevokeSessions=256)
+	MaxSourceClosureEntries  = 262144 // Production EvalWithExposureGate materialized EffectiveSources cap (bounds deep-chain memory fail-closed)
 )
 
 var (
-	ErrDuplicateEpistemicID = errors.New("duplicate epistemic item id")
-	ErrSupportBoundExceeded = errors.New("epistemic justification bound exceeded")
-	ErrSnapshotInconsistent = errors.New("epistemic evidence snapshot inconsistent or unavailable")
-	ErrSnapshotStale        = errors.New("epistemic snapshot revision advanced before exposure")
+	ErrDuplicateEpistemicID  = errors.New("duplicate epistemic item id")
+	ErrSupportBoundExceeded  = errors.New("epistemic justification bound exceeded")
+	ErrResourceLimitExceeded = errors.New("epistemic evaluation resource limit exceeded")
+	ErrSnapshotInconsistent  = errors.New("epistemic evidence snapshot inconsistent or unavailable")
+	ErrSnapshotStale         = errors.New("epistemic snapshot revision advanced before exposure")
 )
 
 // LogicalStatus is the epistemic validity of a derived item's supporting evidence chain.
@@ -94,7 +97,12 @@ type SnapshotRevision struct {
 	CapturedAt           time.Time `json:"capturedAt,omitempty"`
 }
 
-// SnapshotKeys names all authoritative keys required to capture a consistent EvidenceSnapshot.
+// SnapshotKeys names all directly referenced authoritative keys required to capture a consistent
+// EvidenceSnapshot.
+//
+// Contract (L2-P6-08): keys.Sessions lists direct graph sessions only. Any SnapshotWorld implementation
+// that filters by keys.Sessions MUST expand transitive DerivedSessionWorld ancestors (e.g. via
+// ExpandSessionKeys or full-table SQLite read) before constructing FencedSessions & SessionDerivedFrom.
 type SnapshotKeys struct {
 	Files    []string
 	Checks   []string
@@ -235,6 +243,7 @@ func newEpistemicGraphWithMaxWidth(items []EpistemicItem, maxClauseWidth int, en
 		items:          make(map[string]*EpistemicItem, len(items)),
 		order:          make([]string, 0, len(items)),
 		oversizedItems: make(map[string]bool),
+		oversized:      len(items) > MaxGraphItems,
 	}
 	totalLocators := 0
 	for i := range items {
@@ -259,8 +268,11 @@ func newEpistemicGraphWithMaxWidth(items []EpistemicItem, maxClauseWidth int, en
 				}
 			}
 		}
-		if enforceBounds && totalLocators > MaxGraphLocators {
-			return nil, fmt.Errorf("%w: graph has %d locators > %d", ErrSupportBoundExceeded, totalLocators, MaxGraphLocators)
+		if totalLocators > MaxGraphLocators {
+			g.oversized = true
+			if enforceBounds {
+				return nil, fmt.Errorf("%w: graph has %d locators > %d", ErrSupportBoundExceeded, totalLocators, MaxGraphLocators)
+			}
 		}
 		// L2-P6-09(b): deep-copy mutable slices so post-admission caller mutations cannot
 		// alter admitted clauses or erase provenance/fenced sessions.
@@ -340,6 +352,32 @@ func (g *EpistemicGraph) CollectKeys() SnapshotKeys {
 	}
 }
 
+// ExpandSessionKeys computes the sorted transitive closure of base session IDs over a
+// DerivedSessionWorld (cycle-safe) so key-filtering SnapshotWorld adapters can deterministically
+// acquire all ancestor fence/derivation edges (L2-P6-08).
+func ExpandSessionKeys(base []string, w DerivedSessionWorld) []string {
+	seen := make(map[string]bool, len(base))
+	queue := make([]string, 0, len(base))
+	for _, s := range base {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			queue = append(queue, s)
+		}
+	}
+	if w != nil {
+		for head := 0; head < len(queue); head++ {
+			for _, parent := range w.SessionDerivedFrom(queue[head]) {
+				if parent != "" && !seen[parent] {
+					seen[parent] = true
+					queue = append(queue, parent)
+				}
+			}
+		}
+	}
+	slices.Sort(queue)
+	return queue
+}
+
 // obsSessionID extracts the source session ID prefix from an Obs locator ref ("sid:seq",
 // "sid#seq", or "sid#seq@ord[callID]").
 // L2-P6-01: Core session/provenance.go:108 allows ':' inside valid session IDs (e.g. "ws:s_secret"),
@@ -394,7 +432,10 @@ func evalWithExposureGate(ctx context.Context, g *EpistemicGraph, sw SnapshotWor
 		}
 		return failClosedVerdicts(g, rev), rev, 0, err
 	}
-	out, evals := EvalSnapshot(g, snap)
+	out, evals, rerr := evalSnapshotCoreWithBounds(g, snap, true, MaxGraphDistinctSessions, MaxSourceClosureEntries)
+	if rerr != nil {
+		return failClosedVerdicts(g, snap.Revision), snap.Revision, evals, rerr
+	}
 
 	var exposedSources []string
 	seen := map[string]bool{}
@@ -647,11 +688,11 @@ func evalSnapshotLocator(snap *EvidenceSnapshot, g *EpistemicGraph, l belief.Loc
 		}
 		return LogicApplicable, ""
 	case belief.Obs:
-		if !snap.ObsExists[l.Ref] {
-			return LogicUnknown, ""
-		}
 		if snap.Revoked[l.Key()] {
 			return LogicStale, ""
+		}
+		if !snap.ObsExists[l.Ref] {
+			return LogicUnknown, ""
 		}
 		return LogicApplicable, ""
 	case belief.Item:
@@ -701,6 +742,11 @@ func itemClaimValue(it *EpistemicItem) (string, bool) {
 //  4. Pass 2 linear O(n+L) reverse-edge worklist Stale vs Unknown classification (P5-L2-06).
 //  5. Closed-world ContestedUnverified annotation (P5-L2-03) and WFS undecided-cycle diagnostics (ORACLE-C).
 func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerified bool) (out map[string]EpistemicVerdict, evals int) {
+	out, evals, _ = evalSnapshotCoreWithBounds(g, snap, snapshotVerified, 0, 0)
+	return out, evals
+}
+
+func evalSnapshotCoreWithBounds(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerified bool, maxSessions, maxClosureEntries int) (out map[string]EpistemicVerdict, evals int, rerr error) {
 	n := len(g.order)
 	out = make(map[string]EpistemicVerdict, n)
 	idToIdx := make(map[string]int, n)
@@ -1199,15 +1245,25 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 		}
 	}
 
-	// Pass 3 (Closed-world ContestedUnverified annotation — P5-L2-03 / L2-P6-10 / L2-P6-02(b)):
+	// Pass 3 (Closed-world ContestedUnverified annotation — P5-L2-03 / L2-P6-10 / L2-P6-02(b) / P7-L2-02):
 	// Annotate any Applicable item that has a non-fenced LogicUnknown opposing party of >= EvidenceRank
-	// (with overlapping ValidTime and at least one non-fenced-obs non-stale clause).
+	// (with overlapping ValidTime and at least one non-fenced-obs, non-withheld-dep, non-stale clause).
 	hasCleanNonStaleClause := func(itemIdx int) bool {
 		if ownFenced[itemIdx] {
 			return false
 		}
 		for _, ci := range itemClauses[itemIdx] {
-			if !clauseStale[ci] && !allClauses[ci].fencedObs {
+			if clauseStale[ci] || allClauses[ci].fencedObs {
+				continue
+			}
+			depWithheld := false
+			for _, d := range allClauses[ci].itemDeps {
+				if priv[d] == PrivacyWithheld {
+					depWithheld = true
+					break
+				}
+			}
+			if !depWithheld {
 				return true
 			}
 		}
@@ -1295,8 +1351,13 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 	// Pass 4 (Tarjan SCC + Bitset Topological DP for BOTH session & item graphs — L2-P6-04):
 	// Complexity is honestly O((S + E_S + n + E)*W + sum_i |EffectiveSources(i)|), where W = ceil(|S|/64).
 	// All bitset word ops and slice materializations are counted in evals.
-	effectiveSourcesByItem, closureEvals := computeEffectiveSources(n, directItemSrcs, allItemRefs, snap.SessionDerivedFrom)
+	// When maxSessions > 0 or maxClosureEntries > 0 (production EvalWithExposureGate), fail closed
+	// with ErrResourceLimitExceeded BEFORE allocating unbounded arena memory.
+	effectiveSourcesByItem, closureEvals, cerr := computeEffectiveSourcesBounded(n, directItemSrcs, allItemRefs, snap.SessionDerivedFrom, maxSessions, maxClosureEntries)
 	evals += closureEvals
+	if cerr != nil {
+		return nil, evals, cerr
+	}
 
 	for i, id := range g.order {
 		out[id] = EpistemicVerdict{
@@ -1315,7 +1376,7 @@ func evalSnapshotCore(g *EpistemicGraph, snap *EvidenceSnapshot, snapshotVerifie
 			Rounds:                 rounds,
 		}
 	}
-	return out, evals
+	return out, evals, nil
 }
 
 // tarjanSCC computes strongly connected components of a directed graph (0..n-1, adj) iteratively.
@@ -1408,7 +1469,7 @@ func tarjanSCC(n int, adj [][]int) (comp []int, sccMembers [][]int, edgeVisits i
 //   - Linear in n when |S| = O(1) (e.g., Core MaxRevokeSessions = 256 => W <= 4);
 //     explicitly output-sensitive O(n * |S|) when |S| = Theta(n).
 //   - All word loops and materialized string elements are counted honestly in evals.
-func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]int, derivedFrom map[string][]string) ([][]string, int) {
+func computeEffectiveSourcesBounded(n int, directItemSrcs [][]string, allItemRefs [][]int, derivedFrom map[string][]string, maxSessions, maxClosureEntries int) ([][]string, int, error) {
 	evals := 0
 	// 1. Collect all reachable session IDs across items and derivedFrom edges.
 	sessSet := map[string]bool{}
@@ -1418,6 +1479,9 @@ func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]i
 			if sid != "" && !sessSet[sid] {
 				sessSet[sid] = true
 				sessQueue = append(sessQueue, sid)
+				if maxSessions > 0 && len(sessQueue) > maxSessions {
+					return nil, evals, fmt.Errorf("%w: reachable sessions > %d", ErrResourceLimitExceeded, maxSessions)
+				}
 			}
 		}
 	}
@@ -1427,6 +1491,9 @@ func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]i
 			if p != "" && !sessSet[p] {
 				sessSet[p] = true
 				sessQueue = append(sessQueue, p)
+				if maxSessions > 0 && len(sessQueue) > maxSessions {
+					return nil, evals, fmt.Errorf("%w: reachable sessions > %d", ErrResourceLimitExceeded, maxSessions)
+				}
 			}
 		}
 	}
@@ -1438,7 +1505,7 @@ func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]i
 			res[i] = empty
 			evals++
 		}
-		return res, evals
+		return res, evals, nil
 	}
 
 	slices.Sort(sessQueue)
@@ -1539,6 +1606,9 @@ func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]i
 			continue
 		}
 		totalMaterialized += pop
+		if maxClosureEntries > 0 && totalMaterialized > maxClosureEntries {
+			return nil, evals, fmt.Errorf("%w: effective source closure entries %d > %d", ErrResourceLimitExceeded, totalMaterialized, maxClosureEntries)
+		}
 	}
 
 	// 4. Materialize all distinct non-reused SCC slices from a single contiguous arena
@@ -1576,7 +1646,7 @@ func computeEffectiveSources(n int, directItemSrcs [][]string, allItemRefs [][]i
 	for i := range n {
 		out[i] = sccSlices[comp[i]]
 	}
-	return out, evals
+	return out, evals, nil
 }
 
 // computeTransitiveFencedSessions marks any session S2 derived from a fenced session S1 as
