@@ -1,0 +1,134 @@
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/missing_choices
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/model_mismatch
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/sse_stream_rejected
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/malformed_tool_args
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/reasoning_only_no_observable_output
+--- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol (0.01s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/missing_choices (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/model_mismatch (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/sse_stream_rejected (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/malformed_tool_args (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/reasoning_only_no_observable_output (0.00s)
+=== RUN   TestAstraResponseProjection
+=== RUN   TestAstraResponseProjection/successful_turn_and_followup
+=== RUN   TestAstraResponseProjection/nested_pollution_in_usage_is_not_metered
+=== RUN   TestAstraResponseProjection/2xx_error_envelope
+=== RUN   TestAstraResponseProjection/4xx_error_envelope
+=== RUN   TestAstraResponseProjection/429_error_envelope
+=== RUN   TestAstraResponseProjection/5xx_error_envelope
+=== RUN   TestAstraResponseProjection/sse
+=== RUN   TestAstraResponseProjection/mislabeled_sse
+=== RUN   TestAstraResponseProjection/malformed_response
+=== RUN   TestAstraResponseProjection/nested_429_in_arm_reports_and_sessions
+--- PASS: TestAstraResponseProjection (1.74s)
+    --- PASS: TestAstraResponseProjection/successful_turn_and_followup (0.31s)
+    --- PASS: TestAstraResponseProjection/nested_pollution_in_usage_is_not_metered (0.24s)
+    --- PASS: TestAstraResponseProjection/2xx_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/4xx_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/429_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/5xx_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/sse (0.00s)
+    --- PASS: TestAstraResponseProjection/mislabeled_sse (0.00s)
+    --- PASS: TestAstraResponseProjection/malformed_response (0.00s)
+    --- PASS: TestAstraResponseProjection/nested_429_in_arm_reports_and_sessions (1.19s)
+=== RUN   TestAstraStrictObservableResponses
+=== RUN   TestAstraStrictObservableResponses/hidden_with_public_content
+=== RUN   TestAstraStrictObservableResponses/reasoning_alias_with_public_content
+=== RUN   TestAstraStrictObservableResponses/missing_model
+=== RUN   TestAstraStrictObservableResponses/wrong_model
+=== RUN   TestAstraStrictObservableResponses/missing_index
+=== RUN   TestAstraStrictObservableResponses/untyped_index
+=== RUN   TestAstraStrictObservableResponses/wrong_index
+=== RUN   TestAstraStrictObservableResponses/multiple_choices
+=== RUN   TestAstraStrictObservableResponses/wrong_role
+=== RUN   TestAstraStrictObservableResponses/missing_role
+=== RUN   TestAstraStrictObservableResponses/typed_content_required
+=== RUN   TestAstraStrictObservableResponses/reasoning_content_only
+=== RUN   TestAstraStrictObservableResponses/reasoning_alias_only
+=== RUN   TestAstraStrictObservableResponses/thinking_alias_only
+=== RUN   TestAstraStrictObservableResponses/empty_public_action
+=== RUN   TestAstraStrictObservableResponses/stop_with_tool_calls
+=== RUN   TestAstraStrictObservableResponses/tool_finish_without_calls
+=== RUN   TestAstraStrictObservableResponses/unsupported_finish
+=== RUN   TestAstraStrictObservableResponses/legacy_finish
+=== RUN   TestAstraStrictObservableResponses/legacy_call_with_stop
+=== RUN   TestAstraStrictObservableResponses/length_with_visible_text
+=== RUN   TestAstraStrictObservableResponses/non_function_call
+=== RUN   TestAstraStrictObservableResponses/non_object_arguments
+=== RUN   TestAstraStrictObservableResponses/null_arguments
+=== RUN   TestAstraStrictObservableResponses/missing_argument
+=== RUN   TestAstraStrictObservableResponses/duplicate_argument
+=== RUN   TestAstraStrictObservableResponses/nested_unexpected_argument
+=== RUN   TestAstraStrictObservableResponses/nested_wrong_argument_type
+--- PASS: TestAstraStrictObservableResponses (6.73s)
+    --- PASS: TestAstraStrictObservableResponses/hidden_with_public_content (0.26s)
+    --- PASS: TestAstraStrictObservableResponses/reasoning_alias_with_public_content (0.26s)
+    --- PASS: TestAstraStrictObservableResponses/missing_model (0.29s)
+    --- PASS: TestAstraStrictObservableResponses/wrong_model (0.25s)
+    --- PASS: TestAstraStrictObservableResponses/missing_index (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/untyped_index (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/wrong_index (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/multiple_choices (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/wrong_role (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/missing_role (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/typed_content_required (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/reasoning_content_only (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/reasoning_alias_only (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/thinking_alias_only (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/empty_public_action (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/stop_with_tool_calls (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/tool_finish_without_calls (0.26s)
+    --- PASS: TestAstraStrictObservableResponses/unsupported_finish (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/legacy_finish (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/legacy_call_with_stop (0.24s)
+    --- PASS: TestAstraStrictObservableResponses/length_with_visible_text (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/non_function_call (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/non_object_arguments (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/null_arguments (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/missing_argument (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/duplicate_argument (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/nested_unexpected_argument (0.23s)
+    --- PASS: TestAstraStrictObservableResponses/nested_wrong_argument_type (0.24s)
+=== RUN   TestAstraOutgoingFullHistoryValidation
+=== RUN   TestAstraOutgoingFullHistoryValidation/incomplete
+=== RUN   TestAstraOutgoingFullHistoryValidation/orphan
+=== RUN   TestAstraOutgoingFullHistoryValidation/duplicate_result
+=== RUN   TestAstraOutgoingFullHistoryValidation/nonconsecutive_result
+=== RUN   TestAstraOutgoingFullHistoryValidation/duplicate_call_id_across_batches
+=== RUN   TestAstraOutgoingFullHistoryValidation/disabled_tool
+=== RUN   TestAstraOutgoingFullHistoryValidation/bad_result_name
+=== RUN   TestAstraOutgoingFullHistoryValidation/unsafe_role
+=== RUN   TestAstraOutgoingFullHistoryValidation/unsafe_origin
+=== RUN   TestAstraOutgoingFullHistoryValidation/hidden_nested_arg
+--- PASS: TestAstraOutgoingFullHistoryValidation (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/incomplete (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/orphan (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/duplicate_result (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/nonconsecutive_result (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/duplicate_call_id_across_batches (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/disabled_tool (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/bad_result_name (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/unsafe_role (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/unsafe_origin (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/hidden_nested_arg (0.00s)
+=== RUN   TestAstraPublicToolTurns
+=== RUN   TestAstraPublicToolTurns/normal_two
+=== RUN   TestAstraPublicToolTurns/first_triggers
+=== RUN   TestAstraPublicToolTurns/second_triggers
+=== RUN   TestAstraPublicToolTurns/first_failure
+=== RUN   TestAstraPublicToolTurns/second_failure
+=== RUN   TestAstraPublicToolTurns/partial_cancellation
+=== RUN   TestAstraPublicToolTurns/duplicate_id
+=== RUN   TestAstraPublicToolTurns/successive_rounds
+--- PASS: TestAstraPublicToolTurns (5.42s)
+    --- PASS: TestAstraPublicToolTurns/normal_two (0.27s)
+    --- PASS: TestAstraPublicToolTurns/first_triggers (1.30s)
+    --- PASS: TestAstraPublicToolTurns/second_triggers (1.35s)
+    --- PASS: TestAstraPublicToolTurns/first_failure (0.31s)
+    --- PASS: TestAstraPublicToolTurns/second_failure (0.32s)
+    --- PASS: TestAstraPublicToolTurns/partial_cancellation (1.01s)
+    --- PASS: TestAstraPublicToolTurns/duplicate_id (0.46s)
+    --- PASS: TestAstraPublicToolTurns/successive_rounds (0.41s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	14.411s

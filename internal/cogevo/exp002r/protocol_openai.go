@@ -1,19 +1,23 @@
 package exp002r
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/internal/cogevo/eca"
 )
 
 var (
 	ErrProtocolViolation                 = errors.New("provider response violated OpenAI Chat Completions protocol")
 	ErrModelMismatch                     = errors.New("provider response model did not match locked model")
 	ErrStreamingNotSupported             = errors.New("unexpected streaming text/event-stream response in non-streaming Stage 1 mode")
-	ErrHiddenReasoningProtocolDependency = errors.New("provider returned only hidden reasoning_content with zero observable output")
+	ErrHiddenReasoningProtocolDependency = errors.New("provider returned only hidden reasoning with no observable action")
+	errProviderErrorEnvelope             = errors.New("provider returned an error envelope")
 )
 
 // OpenAIFunctionDef is the standard OpenAI function tool schema.
@@ -45,7 +49,7 @@ type OpenAIToolCall struct {
 // OpenAIMessage is one observable turn in OpenAI Chat Completions format (ZERO hidden reasoning fields).
 type OpenAIMessage struct {
 	Role       string           `json:"role"`
-	Content    string           `json:"content,omitempty"`
+	Content    string           `json:"content"`
 	ToolCalls  []OpenAIToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	Name       string           `json:"name,omitempty"`
@@ -62,35 +66,53 @@ type OpenAIChatRequest struct {
 	Tools           []OpenAIToolDefinition `json:"tools,omitempty"`
 }
 
-// OpenAIChatResponse is the standard OpenAI Chat Completions response envelope.
-type OpenAIChatResponse struct {
-	ID      string `json:"id"`
-	Object  string `json:"object,omitempty"`
+// Only fields used by the public protocol are decoded. Unknown metadata at
+// every response level is ignored, and an error envelope is never decoded.
+type openAIResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Index        int    `json:"index"`
-		FinishReason string `json:"finish_reason"`
-		Message      struct {
-			Role             string           `json:"role"`
-			Content          string           `json:"content"`
-			ReasoningContent string           `json:"reasoning_content,omitempty"` // stripped immediately; NEVER persisted!
-			ToolCalls        []OpenAIToolCall `json:"tool_calls,omitempty"`
-		} `json:"message"`
+		Index        *int                  `json:"index"`
+		FinishReason string                `json:"finish_reason"`
+		Message      openAIResponseMessage `json:"message"`
 	} `json:"choices"`
 	Usage *struct {
 		PromptTokens        int64 `json:"prompt_tokens"`
 		CompletionTokens    int64 `json:"completion_tokens"`
-		TotalTokens         int64 `json:"total_tokens"`
 		CachedTokens        int64 `json:"cached_tokens,omitempty"`
 		PromptTokensDetails *struct {
 			CachedTokens int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details,omitempty"`
 	} `json:"usage,omitempty"`
-	Error *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-		Code    any    `json:"code"`
-	} `json:"error,omitempty"`
+	Error opaqueField `json:"error,omitempty"`
+}
+
+// opaqueField records non-null presence only; it does not decode or retain the value.
+type opaqueField bool
+
+func (f *opaqueField) UnmarshalJSON(raw []byte) error {
+	*f = opaqueField(!bytes.Equal(raw, []byte("null")))
+	return nil
+}
+
+type openAIResponseMessage struct {
+	Role             string           `json:"role"`
+	Content          string           `json:"content"`
+	ToolCalls        []OpenAIToolCall `json:"tool_calls"`
+	LegacyCall       opaqueField      `json:"function_call"`
+	ReasoningContent opaqueField      `json:"reasoning_content"`
+	Reasoning        opaqueField      `json:"reasoning"`
+	ReasoningDetails opaqueField      `json:"reasoning_details"`
+	Thinking         opaqueField      `json:"thinking"`
+	RedactedThinking opaqueField      `json:"redacted_thinking"`
+	ChainOfThought   opaqueField      `json:"chain_of_thought"`
+	Analysis         opaqueField      `json:"analysis"`
+	Scratchpad       opaqueField      `json:"scratchpad"`
+	InternalNotes    opaqueField      `json:"internal_notes"`
+}
+
+func (m openAIResponseMessage) hasHiddenFields() bool {
+	return bool(m.ReasoningContent || m.Reasoning || m.ReasoningDetails || m.Thinking ||
+		m.RedactedThinking || m.ChainOfThought || m.Analysis || m.Scratchpad || m.InternalNotes)
 }
 
 // StandardOpenAITools returns full OpenAI Function JSON Schemas for all 6 identical arm tools.
@@ -204,47 +226,115 @@ func StandardOpenAITools(enabled []string) []OpenAIToolDefinition {
 	return out
 }
 
-// BuildOpenAIChatRequest builds and validates a standard OpenAI Chat Completions request.
-// Rejects hidden reasoning roles and orphan tool messages lacking a prior assistant.tool_calls[].id.
-func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, enabledTools []string) (OpenAIChatRequest, error) {
-	wireMsgs := make([]OpenAIMessage, 0, len(messages))
-	declaredCallIDs := map[string]bool{}
+var toolCallIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
+func openAIToolSchemas(defs []OpenAIToolDefinition) map[string]map[string]any {
+	schemas := make(map[string]map[string]any, len(defs))
+	for _, def := range defs {
+		schemas[def.Function.Name] = def.Function.Parameters
+	}
+	return schemas
+}
+
+func validateOpenAIToolCall(tc ToolCall, schema map[string]any) error {
+	if !toolCallIDPattern.MatchString(tc.ID) || schema == nil {
+		return fmt.Errorf("%w: invalid tool call ID or disabled tool", ErrProtocolViolation)
+	}
+	// All enabled Stage 1 functions take a closed object of scalar strings.
+	// Validate property names exactly (including duplicates), reject nested values,
+	// and retain the original bytes of legitimate arguments, including file text.
+	properties := schema["properties"].(map[string]any)
+	dec := json.NewDecoder(bytes.NewReader(tc.Args))
+	first, err := dec.Token()
+	if err != nil || first != json.Delim('{') || !json.Valid(tc.Args) {
+		return fmt.Errorf("%w: tool arguments must be a JSON object", ErrProtocolViolation)
+	}
+	seen := make(map[string]bool, len(properties))
+	for dec.More() {
+		key, err := dec.Token()
+		name, _ := key.(string)
+		if err != nil || properties[name] == nil || seen[name] {
+			return fmt.Errorf("%w: unexpected or repeated tool argument", ErrProtocolViolation)
+		}
+		value, err := dec.Token()
+		if _, ok := value.(string); err != nil || !ok {
+			return fmt.Errorf("%w: tool argument must be a string", ErrProtocolViolation)
+		}
+		seen[name] = true
+	}
+	for _, name := range schema["required"].([]string) {
+		if !seen[name] {
+			return fmt.Errorf("%w: required tool argument missing", ErrProtocolViolation)
+		}
+	}
+	return nil
+}
+
+// ValidateCompleteObservableHistory verifies that each assistant tool batch is
+// followed immediately by exactly one matching result per ID. An interrupted
+// trace may be retained as evidence, but must not be sent or snapshotted.
+func ValidateCompleteObservableHistory(messages []ObservableMessage, enabledTools []string) error {
+	return validateCompleteObservableHistory(messages, openAIToolSchemas(StandardOpenAITools(enabledTools)))
+}
+
+func validateCompleteObservableHistory(messages []ObservableMessage, schemas map[string]map[string]any) error {
+	seenIDs := make(map[string]bool)
+	pending := make(map[string]string)
 	for _, m := range messages {
-		role := strings.ToLower(strings.TrimSpace(m.Role))
-		if role == "reasoning" || role == "thought" || strings.Contains(role, "hidden") {
-			return OpenAIChatRequest{}, fmt.Errorf("%w: forbidden hidden reasoning role %q", ErrProtocolViolation, m.Role)
+		if len(pending) > 0 && m.Role != "tool" {
+			return fmt.Errorf("%w: interrupted tool result batch", ErrProtocolViolation)
 		}
-		om := OpenAIMessage{
-			Role:    m.Role,
-			Content: m.Content,
+		if m.Origin != "" && (m.Role != "user" || m.Origin != eca.OriginCognitiveHint) {
+			return fmt.Errorf("%w: unexpected message origin", ErrProtocolViolation)
 		}
-		if role == "assistant" && len(m.ToolCalls) > 0 {
-			om.ToolCalls = make([]OpenAIToolCall, 0, len(m.ToolCalls))
+		if (m.Role != "assistant" && len(m.ToolCalls) > 0) || (m.Role != "tool" && (m.ToolCallID != "" || m.ToolName != "")) {
+			return fmt.Errorf("%w: unexpected tool metadata", ErrProtocolViolation)
+		}
+		switch m.Role {
+		case "system", "user":
+		case "assistant":
+			if len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) == "" {
+				return fmt.Errorf("%w: assistant message has no observable action", ErrProtocolViolation)
+			}
 			for _, tc := range m.ToolCalls {
-				if strings.TrimSpace(tc.ID) == "" || strings.TrimSpace(tc.Name) == "" {
-					return OpenAIChatRequest{}, fmt.Errorf("%w: assistant tool call missing id or name", ErrProtocolViolation)
+				if err := validateOpenAIToolCall(tc, schemas[tc.Name]); err != nil {
+					return err
 				}
-				argsStr := strings.TrimSpace(string(tc.Args))
-				if argsStr == "" {
-					argsStr = "{}"
+				if seenIDs[tc.ID] {
+					return fmt.Errorf("%w: repeated tool call ID", ErrProtocolViolation)
 				}
-				declaredCallIDs[tc.ID] = true
-				om.ToolCalls = append(om.ToolCalls, OpenAIToolCall{
-					ID:   tc.ID,
-					Type: "function",
-					Function: OpenAIFunctionCall{
-						Name:      tc.Name,
-						Arguments: argsStr,
-					},
-				})
+				seenIDs[tc.ID] = true
+				pending[tc.ID] = tc.Name
 			}
+		case "tool":
+			if name, ok := pending[m.ToolCallID]; !ok || name != m.ToolName {
+				return fmt.Errorf("%w: unexpected or mismatched tool result", ErrProtocolViolation)
+			}
+			delete(pending, m.ToolCallID)
+		default:
+			return fmt.Errorf("%w: unexpected observable role", ErrProtocolViolation)
 		}
-		if role == "tool" {
-			if strings.TrimSpace(m.ToolCallID) == "" || !declaredCallIDs[m.ToolCallID] {
-				return OpenAIChatRequest{}, fmt.Errorf("%w: orphan tool message without prior assistant.tool_calls id %q", ErrProtocolViolation, m.ToolCallID)
-			}
-			om.ToolCallID = m.ToolCallID
-			om.Name = m.ToolName
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("%w: incomplete tool result batch", ErrProtocolViolation)
+	}
+	return nil
+}
+
+// BuildOpenAIChatRequest projects only valid complete observable history onto the non-streaming wire.
+func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, enabledTools []string) (OpenAIChatRequest, error) {
+	tools := StandardOpenAITools(enabledTools)
+	if err := validateCompleteObservableHistory(messages, openAIToolSchemas(tools)); err != nil {
+		return OpenAIChatRequest{}, err
+	}
+	wireMsgs := make([]OpenAIMessage, 0, len(messages))
+	for _, m := range messages {
+		om := OpenAIMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID, Name: m.ToolName}
+		for _, tc := range m.ToolCalls {
+			om.ToolCalls = append(om.ToolCalls, OpenAIToolCall{
+				ID: tc.ID, Type: "function",
+				Function: OpenAIFunctionCall{Name: tc.Name, Arguments: string(tc.Args)},
+			})
 		}
 		wireMsgs = append(wireMsgs, om)
 	}
@@ -259,74 +349,73 @@ func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, 
 		ReasoningEffort: modelCfg.ThinkingEffort,
 		Stream:          false,
 		Messages:        wireMsgs,
-		Tools:           StandardOpenAITools(enabledTools),
+		Tools:           tools,
 	}, nil
 }
 
-// ParseOpenAIChatResponse strictly parses a standard OpenAI Chat Completions JSON response.
-// Enforces non-streaming JSON, non-empty choices[0].message, locked model match, valid tool_call JSON,
-// and strips any reasoning_content (failing closed if response contains ONLY hidden reasoning).
-func ParseOpenAIChatResponse(contentType string, raw []byte, expectedModel string) (ProviderChatResponse, error) {
+// ParseOpenAIChatResponse projects a non-streaming response onto typed observable
+// actions for the locked model. Stage 1 uses exactly one choice (index zero).
+func ParseOpenAIChatResponse(contentType string, raw []byte, expectedModel string, tools []OpenAIToolDefinition) (ProviderChatResponse, error) {
 	if strings.Contains(strings.ToLower(contentType), "text/event-stream") ||
-		strings.HasPrefix(strings.TrimSpace(string(raw)), "data:") {
+		bytes.HasPrefix(bytes.TrimSpace(raw), []byte("data:")) {
 		return ProviderChatResponse{}, ErrStreamingNotSupported
 	}
-	var wire OpenAIChatResponse
+	var wire openAIResponse
 	if err := json.Unmarshal(raw, &wire); err != nil {
-		return ProviderChatResponse{}, fmt.Errorf("%w: invalid JSON: %v", ErrProtocolViolation, err)
+		return ProviderChatResponse{}, fmt.Errorf("%w: malformed response JSON", ErrProtocolViolation)
 	}
-	if wire.Error != nil && wire.Error.Message != "" {
-		return ProviderChatResponse{}, fmt.Errorf("%w: provider error (%s): %s", ErrProtocolViolation, wire.Error.Type, wire.Error.Message)
+	if wire.Error {
+		return ProviderChatResponse{}, errProviderErrorEnvelope
 	}
-	if expectedModel != "" && wire.Model != "" && wire.Model != expectedModel {
-		return ProviderChatResponse{}, fmt.Errorf("%w: got %q want %q", ErrModelMismatch, wire.Model, expectedModel)
+	if wire.Model == "" || wire.Model != expectedModel {
+		return ProviderChatResponse{}, ErrModelMismatch
 	}
-	if len(wire.Choices) == 0 {
-		return ProviderChatResponse{}, fmt.Errorf("%w: missing choices[0]", ErrProtocolViolation)
+	if len(wire.Choices) != 1 || wire.Choices[0].Index == nil || *wire.Choices[0].Index != 0 {
+		return ProviderChatResponse{}, fmt.Errorf("%w: expected one indexed choice", ErrProtocolViolation)
 	}
 	ch := wire.Choices[0]
-	if ch.Message.Role != "" && ch.Message.Role != "assistant" {
-		return ProviderChatResponse{}, fmt.Errorf("%w: unexpected message role %q", ErrProtocolViolation, ch.Message.Role)
+	if ch.Message.Role != "assistant" || ch.Message.LegacyCall {
+		return ProviderChatResponse{}, fmt.Errorf("%w: expected an assistant message without legacy function_call", ErrProtocolViolation)
 	}
 	switch ch.FinishReason {
-	case "stop", "tool_calls", "length", "function_call":
+	case "stop", "length":
+		if len(ch.Message.ToolCalls) != 0 {
+			return ProviderChatResponse{}, fmt.Errorf("%w: terminal response declared tool calls", ErrProtocolViolation)
+		}
+	case "tool_calls":
+		if len(ch.Message.ToolCalls) == 0 {
+			return ProviderChatResponse{}, fmt.Errorf("%w: tool_calls response has no calls", ErrProtocolViolation)
+		}
 	default:
-		return ProviderChatResponse{}, fmt.Errorf("%w: unsupported or missing finish_reason %q", ErrProtocolViolation, ch.FinishReason)
+		return ProviderChatResponse{}, fmt.Errorf("%w: unsupported response finish reason", ErrProtocolViolation)
 	}
-
-	hiddenStripped := strings.TrimSpace(ch.Message.ReasoningContent) != ""
-	var parsedCalls []ToolCall
-	for _, tc := range ch.Message.ToolCalls {
-		if strings.TrimSpace(tc.ID) == "" || strings.TrimSpace(tc.Function.Name) == "" {
-			return ProviderChatResponse{}, fmt.Errorf("%w: tool_call missing id or function.name", ErrProtocolViolation)
+	if strings.TrimSpace(ch.Message.Content) == "" && len(ch.Message.ToolCalls) == 0 {
+		if ch.Message.hasHiddenFields() {
+			return ProviderChatResponse{}, ErrHiddenReasoningProtocolDependency
 		}
-		argBytes := []byte(strings.TrimSpace(tc.Function.Arguments))
-		if len(argBytes) == 0 {
-			argBytes = []byte("{}")
-		}
-		if !json.Valid(argBytes) {
-			return ProviderChatResponse{}, fmt.Errorf("%w: invalid JSON arguments in tool_call %s", ErrProtocolViolation, tc.ID)
-		}
-		parsedCalls = append(parsedCalls, ToolCall{
-			ID:   tc.ID,
-			Name: tc.Function.Name,
-			Args: json.RawMessage(argBytes),
-		})
+		return ProviderChatResponse{}, fmt.Errorf("%w: response has no observable action", ErrProtocolViolation)
 	}
-
-	// If provider emitted ONLY hidden reasoning_content with zero observable content and zero tool_calls,
-	// register explicit protocol dependency failure (Owner §5)!
-	if hiddenStripped && strings.TrimSpace(ch.Message.Content) == "" && len(parsedCalls) == 0 {
-		return ProviderChatResponse{}, ErrHiddenReasoningProtocolDependency
-	}
-
 	out := ProviderChatResponse{
-		ID:                      wire.ID,
-		Model:                   wire.Model,
+		Model:                   expectedModel,
 		StopReason:              ch.FinishReason,
 		Content:                 ch.Message.Content,
-		ToolCalls:               parsedCalls,
-		HiddenReasoningStripped: hiddenStripped,
+		HiddenReasoningStripped: ch.Message.hasHiddenFields(),
+	}
+	if len(ch.Message.ToolCalls) > 0 {
+		schemas := openAIToolSchemas(tools)
+		seen := make(map[string]bool, len(ch.Message.ToolCalls))
+		out.ToolCalls = make([]ToolCall, 0, len(ch.Message.ToolCalls))
+		for _, tc := range ch.Message.ToolCalls {
+			if tc.Type != "function" || seen[tc.ID] {
+				return ProviderChatResponse{}, fmt.Errorf("%w: invalid tool call type or repeated ID", ErrProtocolViolation)
+			}
+			call := ToolCall{ID: tc.ID, Name: tc.Function.Name, Args: json.RawMessage(tc.Function.Arguments)}
+			if err := validateOpenAIToolCall(call, schemas[call.Name]); err != nil {
+				return ProviderChatResponse{}, err
+			}
+			seen[call.ID] = true
+			out.ToolCalls = append(out.ToolCalls, call)
+		}
 	}
 	if wire.Usage != nil {
 		out.Usage.PromptTokens = max(0, wire.Usage.PromptTokens)

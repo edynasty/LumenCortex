@@ -242,7 +242,7 @@ func (m *MockProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Post-fork step D: run public tests via bash.
 	if !sawVerifyPass {
 		emit("tool_calls", "", []OpenAIToolCall{{
-			ID:   "call_verify",
+			ID:   fmt.Sprintf("call_verify_%d", len(req.Messages)),
 			Type: "function",
 			Function: OpenAIFunctionCall{
 				Name:      "bash",

@@ -1,0 +1,16 @@
+=== RUN   TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests
+--- PASS: TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests (0.24s)
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/missing_choices
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/model_mismatch
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/sse_stream_rejected
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/malformed_tool_args
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/reasoning_only_no_observable_output
+--- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/missing_choices (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/model_mismatch (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/sse_stream_rejected (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/malformed_tool_args (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/reasoning_only_no_observable_output (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	0.663s

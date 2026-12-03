@@ -1,0 +1,36 @@
+=== RUN   TestAstraFinalWire
+=== RUN   TestAstraFinalWire/finish
+    zz_astra_final_wire_test.go:141: mode=finish status=forkless_task fork=false arms=0 forwarded=1 branch_requests=0 next_call_ids=[] next_result_ids=[] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+=== RUN   TestAstraFinalWire/two_reads
+    zz_astra_final_wire_test.go:141: mode=two_reads status=forkless_task fork=false arms=0 forwarded=2 branch_requests=0 next_call_ids=[id-first id-second] next_result_ids=[id-first id-second] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+=== RUN   TestAstraFinalWire/first_call_triggers
+    zz_astra_final_wire_test.go:141: mode=first_call_triggers status=forked_eligible fork=true arms=3 forwarded=4 branch_requests=3 next_call_ids=[id-first id-second] next_result_ids=[id-first] hidden_marker_present=false retained_in_paired_report=false stored_sessions=3
+    zz_astra_final_wire_test.go:153: ADMISSION FAIL: branched with incomplete public tool results
+=== RUN   TestAstraFinalWire/wrong_model
+    zz_astra_final_wire_test.go:141: mode=wrong_model status=prefork_infra_error fork=false arms=0 forwarded=1 branch_requests=0 next_call_ids=[] next_result_ids=[] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+=== RUN   TestAstraFinalWire/missing_model
+    zz_astra_final_wire_test.go:141: mode=missing_model status=forkless_task fork=false arms=0 forwarded=1 branch_requests=0 next_call_ids=[] next_result_ids=[] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+    zz_astra_final_wire_test.go:157: ADMISSION FAIL: missing_model accepted as ordinary completion
+=== RUN   TestAstraFinalWire/reasoning_only_alias
+    zz_astra_final_wire_test.go:141: mode=reasoning_only_alias status=forkless_task fork=false arms=0 forwarded=1 branch_requests=0 next_call_ids=[] next_result_ids=[] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+    zz_astra_final_wire_test.go:157: ADMISSION FAIL: reasoning_only_alias accepted as ordinary completion
+=== RUN   TestAstraFinalWire/reasoning_content_only
+    zz_astra_final_wire_test.go:141: mode=reasoning_content_only status=prefork_infra_error fork=false arms=0 forwarded=1 branch_requests=0 next_call_ids=[] next_result_ids=[] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+=== RUN   TestAstraFinalWire/sse
+    zz_astra_final_wire_test.go:141: mode=sse status=prefork_infra_error fork=false arms=0 forwarded=1 branch_requests=0 next_call_ids=[] next_result_ids=[] hidden_marker_present=false retained_in_paired_report=false stored_sessions=0
+=== RUN   TestAstraFinalWire/branch_http_error
+    zz_astra_final_wire_test.go:139: synthetic hidden marker retained
+    zz_astra_final_wire_test.go:141: mode=branch_http_error status=forked_eligible fork=true arms=3 forwarded=4 branch_requests=3 next_call_ids=[id-first] next_result_ids=[id-first] hidden_marker_present=true retained_in_paired_report=true stored_sessions=3
+--- FAIL: TestAstraFinalWire (3.94s)
+    --- PASS: TestAstraFinalWire/finish (0.23s)
+    --- PASS: TestAstraFinalWire/two_reads (0.23s)
+    --- FAIL: TestAstraFinalWire/first_call_triggers (1.24s)
+    --- PASS: TestAstraFinalWire/wrong_model (0.22s)
+    --- FAIL: TestAstraFinalWire/missing_model (0.23s)
+    --- FAIL: TestAstraFinalWire/reasoning_only_alias (0.22s)
+    --- PASS: TestAstraFinalWire/reasoning_content_only (0.23s)
+    --- PASS: TestAstraFinalWire/sse (0.22s)
+    --- FAIL: TestAstraFinalWire/branch_http_error (1.10s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	4.397s
+FAIL

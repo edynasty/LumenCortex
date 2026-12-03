@@ -42,7 +42,7 @@ func TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests(t *testing.T) {
 	defer up.Close()
 
 	budget := DefaultStage1BudgetSpec()
-	proxy, err := NewAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "state.json"), ProxyConfig{
+	proxy, err := NewLoopbackMockAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "state.json"), ProxyConfig{
 		Stage:                   budget.Stage,
 		MaxRequests:             20,
 		MaxRequestsPerTask:      20,
@@ -86,6 +86,10 @@ func TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests(t *testing.T) {
 	}
 	if res.ForkTriggered {
 		t.Fatalf("S1-F01: expected ForkTriggered=false on normal stop")
+	}
+	if res.ForkStatus != "forkless_task" || res.EligibleForPairedAnalysis || len(res.BaseSession) != 3 ||
+		res.BaseSession[2].Content != "Finished inspecting workspace without failure." {
+		t.Fatalf("normal completion did not retain a forkless public trace: status=%s, paired=%t, messages=%d", res.ForkStatus, res.EligibleForPairedAnalysis, len(res.BaseSession))
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("S1-F01 RED REPRODUCED: fork=false sent %d total requests (expected strictly 1 prefork + 0 branch!)", hits.Load())
