@@ -128,10 +128,15 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
-		effect.MarkInProgress()
 		newDigest, saveErr := config.Save(targetPath, parsed, p.ExpectedDigest)
 		if saveErr != nil {
 			d.coordMu.Unlock()
+			// Opus O03: errors strictly before atomic rename publish (ErrSaveUnpublished) leave the
+			// target file untouched and settle as rejected; rename/publish ambiguity marks in-progress
+			// so RunGlobalDurable settles honestly as outcome_unknown.
+			if !errors.Is(saveErr, config.ErrSaveUnpublished) {
+				effect.MarkInProgress()
+			}
 			return nil, mapConfigError(saveErr)
 		}
 		gen := d.BumpConfigGeneration()
@@ -179,10 +184,12 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 			d.coordMu.Unlock()
 			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path cannot be trusted")
 		}
-		effect.MarkInProgress()
 		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
 		if serr != nil {
 			d.coordMu.Unlock()
+			if !errors.Is(serr, config.ErrSaveUnpublished) {
+				effect.MarkInProgress()
+			}
 			return nil, mapConfigError(serr)
 		}
 		gen := d.BumpConfigGeneration()

@@ -528,11 +528,16 @@ func (h *callEnv) durableStartHost(
 	commitRec.Phase = session.HostReceiptAdmitted
 	admitted, runErr := h.supervisor.StartHostRunWithReceipt(ctx, scope.SessionID, opts, limits, &commitRec, guard, nil)
 	if runErr != nil && admitted.RunID == "" {
-		// WP-B2: verify SQLite did not already commit phase='admitted'/'settled' before recording rejected.
-		if latest, gerr := h.engine.GetHostReceipt(context.WithoutCancel(ctx), namespace, commandID, principalID, h.workspaceID); gerr == nil &&
-			(latest.Phase == session.HostReceiptAdmitted || latest.Phase == session.HostReceiptSettled || latest.Phase == session.HostReceiptTombstone) {
+		// WP-B2 / P2-FINAL-03: verify SQLite did not already commit phase='admitted'/'settled'
+		// before recording rejected. If GetHostReceipt itself fails on a non-pre-effect error,
+		// fail closed with OUTCOME_UNKNOWN rather than overwriting the reserved fence to rejected.
+		latest, gerr := h.engine.GetHostReceipt(context.WithoutCancel(ctx), namespace, commandID, principalID, h.workspaceID)
+		if gerr == nil && (latest.Phase == session.HostReceiptAdmitted || latest.Phase == session.HostReceiptSettled || latest.Phase == session.HostReceiptTombstone) {
 			pub := durableToPublicReceipt(latest)
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "execution may have been admitted in Core; reconcile via command.receipt").WithDetails(pub)
+		}
+		if gerr != nil && !isProvablyPreEffectError(ctx, runErr) {
+			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "execution admission outcome could not be verified; reconcile via command.receipt")
 		}
 		he := h.mapError(runErr)
 		var refusal hostapi.StartRefusalReason
@@ -710,26 +715,45 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 	res, delErr := f.engine.DeleteHostSessionWithReceipt(ctx, req.Scope.SessionID, opts, guard, &tombRec)
 	if delErr != nil {
 		he := f.mapError(delErr)
-		// WP-B2: Check whether SQLite already committed the privacy fence (admitted/tombstone) or
-		// a post-job-cancel/worktree-cleanup outcome_unknown receipt before a later step failed;
-		// if so, NEVER downgrade the receipt to rejected.
-		if latest, gerr := f.engine.GetHostReceipt(context.WithoutCancel(ctx), ns, cid, principalID, f.workspaceID); gerr == nil {
+		// WP-B2 / P2-FINAL-03: Check whether SQLite already committed the privacy fence
+		// (admitted/tombstone) or a post-job-cancel/worktree-cleanup outcome_unknown receipt before
+		// a later step failed; if so, NEVER downgrade the receipt to rejected, never fabricate
+		// unpersisted receipt fields, and prioritize revocation (PERMISSION_DENIED, zero disclosure).
+		latest, gerr := f.engine.GetHostReceipt(context.WithoutCancel(ctx), ns, cid, principalID, f.workspaceID)
+		if gerr == nil {
 			switch latest.Phase {
 			case session.HostReceiptAdmitted, session.HostReceiptTombstone:
-				_ = f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), ns, cid, session.HostDispositionCleanupPending)
+				aerr := f.engine.AttachHostReceiptDisposition(context.WithoutCancel(ctx), ns, cid, session.HostDispositionCleanupPending)
+				if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+					return authErr
+				}
+				if aerr != nil {
+					return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, and durable receipt disposition update failed; reconcile via command.receipt")
+				}
 				latest.Disposition = session.HostDispositionCleanupPending
 				pub := durableToPublicReceipt(latest)
 				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but post-delete cleanup reported an error; reconcile via command.receipt").WithDetails(pub)
 			case session.HostReceiptSettled:
+				if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+					return authErr
+				}
 				pub := durableToPublicReceipt(latest)
 				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion began irreversible side effects before failing; reconcile via command.receipt").WithDetails(pub)
 			}
+		} else if !isProvablyPreEffectError(ctx, delErr) {
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+				return authErr
+			}
+			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion outcome could not be verified; reconcile via command.receipt")
 		}
 		rejRec := baseRec
 		rejRec.Phase = session.HostReceiptRejected
 		rejRec.ErrorJSON = encodeSanitizedError(he)
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
 		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+			return authErr
+		}
 		return he
 	}
 
@@ -744,15 +768,26 @@ func (f *WorkspaceFacade) callDurableDeleteSession(
 	}
 	out, encErr := f.encodeChecked(hostapi.MethodDeleteSession, delView)
 	if encErr != nil {
-		// V12-04: deletion already committed and purged; persist tombstone with outcome_unknown
-		// disposition and NEVER overwrite to rejected.
+		// V12-04 / P2-FINAL-03: deletion already committed and purged; persist tombstone with
+		// outcome_unknown disposition and NEVER overwrite to rejected or leak to a revoked client.
 		tombRec.Disposition = session.HostDispositionOutcomeUnknown
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec)
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+			return authErr
+		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but response encoding failed; reconcile via command.receipt")
 	}
 
 	tombRec.ResultJSON = string(out)
-	_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec)
+	if cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), tombRec); cerr != nil {
+		// P2-FINAL-03 / Opus O02: deletion already committed, but final tombstone receipt commit
+		// failed. Never ignore the write error or fabricate a settled receipt; prioritize revocation
+		// (PERMISSION_DENIED, zero disclosure) and otherwise return honest OUTCOME_UNKNOWN.
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant); authErr != nil {
+			return authErr
+		}
+		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "session deletion committed, but durable receipt settlement failed; reconcile via command.receipt")
+	}
 	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(tombRec)
 	return f.deliverGuardedResponse(ctx, env.cc.Gate, hostapi.CapSessionsDelete, grant, out, &pubReceipt, write)
@@ -825,7 +860,13 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			if env.effect.sessionID != "" {
 				unkRec.SessionID = env.effect.sessionID
 			}
-			_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unkRec)
+			cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unkRec)
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+				return authErr
+			}
+			if cerr != nil {
+				return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command side effect may have committed, and durable receipt settlement failed; reconcile via command.receipt")
+			}
 			pub := durableToPublicReceipt(unkRec)
 			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command side effect may have committed before an error occurred; reconcile via command.receipt").WithDetails(pub)
 		}
@@ -835,13 +876,16 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		rejRec.ErrorJSON = encodeSanitizedError(he)
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), rejRec)
 		f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+			return authErr
+		}
 		return he
 	}
 
 	out, encErr := f.encodeChecked(m.Name, resp)
 	if encErr != nil {
-		// V12-04: Core mutation ALREADY committed; preserve settled truth with outcome_unknown
-		// disposition and NEVER overwrite to rejected.
+		// V12-04 / P2-FINAL-03: Core mutation ALREADY committed; preserve settled truth with
+		// outcome_unknown disposition and NEVER overwrite to rejected or disclose to revoked client.
 		unknownRec := baseRec
 		unknownRec.Phase = session.HostReceiptSettled
 		unknownRec.Outcome = "succeeded"
@@ -852,6 +896,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 			unknownRec.SessionID = env.effect.sessionID
 		}
 		_ = f.engine.CommitHostReceipt(context.WithoutCancel(ctx), unknownRec)
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+			return authErr
+		}
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but response encoding failed; reconcile via command.receipt")
 	}
 
@@ -865,7 +912,14 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		settledRec.SessionID = env.effect.sessionID
 	}
 	if cerr := f.engine.CommitHostReceipt(context.WithoutCancel(ctx), settledRec); cerr != nil {
-		return f.mapError(cerr)
+		// P2-FINAL-03 (SOL-P2-F03): Core side effect ALREADY committed, but durable receipt write
+		// failed. Keep the durable 'reserved' row & replay fence intact, never return INTERNAL or
+		// attach unpersisted settled receipt details, and return PERMISSION_DENIED (zero disclosure)
+		// if the client's authorization was revoked concurrently.
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, m.Capability, grant); authErr != nil {
+			return authErr
+		}
+		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command committed in Core, but durable receipt settlement failed; reconcile via command.receipt")
 	}
 	f.maybeRotateSaturatedDaemonNamespace(ctx, env.cc, ns)
 	pubReceipt := durableToPublicReceipt(settledRec)
@@ -882,9 +936,15 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 ) error {
 	switch rec.Phase {
 	case session.HostReceiptRejected:
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant); authErr != nil {
+			return authErr
+		}
 		return decodeSanitizedError(rec.ErrorJSON)
 	case session.HostReceiptSettled, session.HostReceiptTombstone:
 		if rec.Disposition != "" || strings.TrimSpace(rec.ResultJSON) == "" {
+			if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant); authErr != nil {
+				return authErr
+			}
 			pub := durableToPublicReceipt(rec)
 			return hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation").
 				WithDetails(pub)
@@ -892,10 +952,25 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 		pub := durableToPublicReceipt(rec)
 		return f.deliverGuardedResponse(ctx, env.cc.Gate, capability, grant, json.RawMessage(rec.ResultJSON), &pub, write)
 	default:
+		if authErr := f.checkOutboundGrant(ctx, env.cc.Gate, capability, grant); authErr != nil {
+			return authErr
+		}
 		pub := durableToPublicReceipt(rec)
 		return hostapi.NewError(hostapi.CodeOutcomeUnknown, "command is not yet settled; read its receipt again").
 			WithDetails(pub)
 	}
+}
+
+func (f *WorkspaceFacade) checkOutboundGrant(ctx context.Context, gate *GrantGate, capability string, grant uint64) error {
+	if gate == nil {
+		return nil
+	}
+	unlock, err := gate.HoldGeneration(context.WithoutCancel(ctx), capability, grant)
+	if err != nil {
+		return f.mapError(err)
+	}
+	unlock()
+	return nil
 }
 
 func (f *WorkspaceFacade) deliverGuardedResponse(

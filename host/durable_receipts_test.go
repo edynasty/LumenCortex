@@ -4,10 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/runtime"
 )
 
 // TestV12_04_PostCommitEncodeFailurePreservesDurableTruth verifies V12-04 & M-P2-05:
@@ -224,4 +232,288 @@ func TestWPB2PostSideEffectErrorsNeverSettleAsRejectedAcrossWorkspaceMutations(t
 		}
 	}
 	f.h.facade.testPostEffectHook = nil
+}
+
+type blockingRunProvider struct {
+	started chan struct{}
+}
+
+func (p *blockingRunProvider) Model() string { return "test/m0" }
+
+func (p *blockingRunProvider) Complete(ctx context.Context, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	select {
+	case p.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return protocol.ProviderResponse{}, ctx.Err()
+}
+
+// TestP2Final03RemainingWorkspaceMutationsPostEffectAndRevocation closes ALL 6 remaining workspace
+// post-effect coverage gaps from Opus's HP_P2_COMMAND_RECEIPT_COVERAGE.json (jobs.cancel,
+// execution.stopRun, execution.stopSubtree, checks.approveCurrent, checks.acceptResult,
+// workflow.approveGate) and verifies workspace revocation during post-effect failure returns
+// PERMISSION_DENIED with zero disclosure.
+func TestP2Final03RemainingWorkspaceMutationsPostEffectAndRevocation(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
+	for _, name := range []string{"LCX_MODEL", "LCX_ENDPOINT", "LCX_BASE_URL", "LCX_API_KEY", "LCX_REASONING_FORMAT"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	ws := filepath.Join(home, "ws-rem")
+	for _, dir := range []string{filepath.Join(home, "xdg", "lumencortex"), ws} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Initialize git repository + trusted config + checks spec so checks/jobs/workflow all operate.
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "test@example.com"},
+		{"config", "user.name", "Test"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("rem\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "README.md"}, {"commit", "-q", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	globalCfg := `{"model":"test/m0","trustedWorkspaces":["` + filepath.ToSlash(ws) + `"],"providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"m0":{"modelID":"m0"}}}}}`
+	if err := os.WriteFile(filepath.Join(home, "xdg", "lumencortex", config.FileName), []byte(globalCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := `{"checks":{"gate":{"kind":"test","command":"exit 1"}}}`
+	if err := os.WriteFile(filepath.Join(ws, config.FileName), []byte(wsCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bp := &blockingRunProvider{started: make(chan struct{}, 4)}
+	engine, err := runtime.Open(runtime.Options{
+		Workspace:       ws,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return bp, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	sup, err := runtime.NewRunSupervisor(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Close()
+	h, err := NewEmbedded(Config{Engine: engine, Supervisor: sup, Principal: Principal{Name: "f03-rem"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+
+	ns, err := engine.EnsureActiveHostNamespace(ctx, "cli-f03-rem", h.WorkspaceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := NewGrantGate(hostapi.SupportedCapabilities(), nil)
+	mkCC := func(cmdID string) *CallContext {
+		return &CallContext{
+			ClientID:            "cli-f03-rem",
+			Principal:           Principal{Name: "f03-rem"},
+			IntentAuthority:     IntentAuthority{Policy: hostapi.PolicyWorkspace, Delegation: "none"},
+			Gate:                gate,
+			AllowEmbeddedLegacy: false,
+			TransportKind:       hostapi.TransportDaemon,
+			WireProtocol:        hostapi.WireProtocolVersion,
+			ServerInstanceID:    "daemon-f03-rem",
+			StrictGrantErrors:   true,
+			CommandMeta:         &hostapi.IPCCommandMeta{CommandNamespace: ns.Namespace, CommandID: cmdID},
+			HandshakeNamespace:  ns.Namespace,
+		}
+	}
+	wsScope := hostapi.Scope{WorkspaceID: h.WorkspaceID()}
+	sess, err := engine.NewSession(ctx, runtime.SessionOptions{Goal: "rem-matrix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessScope := hostapi.Scope{WorkspaceID: h.WorkspaceID(), SessionID: sess.ID}
+
+	// 1. checks.approveCurrent + 2. checks.acceptResult post-effect errors -> settled/outcome_unknown.
+	setRaw, err := h.facade.Call(ctx, mkCC("q-check-set"), hostapi.MethodCheckApproval, mustJSON(t, hostapi.CheckApprovalRequest{Scope: wsScope}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var setView hostapi.CheckApprovalView
+	if err := json.Unmarshal(setRaw, &setView); err != nil {
+		t.Fatal(err)
+	}
+	h.facade.testPostEffectHook = func(method string) error {
+		return errors.New("injected post-effect on " + method)
+	}
+	_, err = h.facade.Call(ctx, mkCC("cmd-checks-approve"), hostapi.MethodApproveCurrentChecks, mustJSON(t, hostapi.ApproveCurrentChecksRequest{
+		Scope: wsScope, SetDigest: setView.SetDigest, ExpectedEpoch: setView.ApprovalRevision, ExpectedState: "",
+	}))
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("checks.approveCurrent post-effect: got %v, want OUTCOME_UNKNOWN", err)
+	}
+	h.facade.testPostEffectHook = nil
+	cvRaw, err := h.facade.Call(ctx, mkCC("q-check-sess"), hostapi.MethodSessionChecks, mustJSON(t, hostapi.SessionChecksRequest{Scope: sessScope}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cv hostapi.SessionChecksView
+	if err := json.Unmarshal(cvRaw, &cv); err != nil || len(cv.Checks) == 0 || cv.Checks[0].Acceptance == nil {
+		t.Fatalf("checks session view after committed approval: cv=%+v err=%v", cv, err)
+	}
+	target := cv.Checks[0].Acceptance
+	h.facade.testPostEffectHook = func(method string) error {
+		return errors.New("injected post-effect on " + method)
+	}
+	_, err = h.facade.Call(ctx, mkCC("cmd-checks-accept"), hostapi.MethodAcceptCheckResult, mustJSON(t, hostapi.AcceptCheckResultRequest{
+		Scope:                 sessScope,
+		CheckID:               cv.Checks[0].ID,
+		ExpectedSpecDigest:    target.SpecDigest,
+		ExpectedApprovalEpoch: target.ApprovalEpoch,
+		ExpectedFingerprint:   target.Fingerprint,
+		DecisionRef:           "dec-f03",
+	}))
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("checks.acceptResult post-effect: got %v, want OUTCOME_UNKNOWN", err)
+	}
+
+	// 3. workflow.approveGate post-effect error -> settled/outcome_unknown.
+	h.facade.testPostEffectHook = nil
+	const wfJSON = `{"id":"approval","facts":{"ready":true},"actions":{"done":{"terminal":true,"completeWhen":{"fact":"ready","equals":true},"gates":[{"id":"ship","type":"human","fact":"approved","equals":true}]}}}`
+	wfSess, err := engine.NewSession(ctx, runtime.SessionOptions{Goal: "wf-gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sup.Start(ctx, wfSess.ID, runtime.AgentOptions{Workflow: json.RawMessage(wfJSON), MaxSteps: 2}); err != nil {
+		t.Fatalf("start workflow run: %v", err)
+	}
+	var wfSummary hostapi.WorkflowView
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, rerr := h.facade.Call(ctx, mkCC("q-wf"), hostapi.MethodWorkflowSummary, mustJSON(t, hostapi.WorkflowSummaryRequest{Scope: hostapi.Scope{WorkspaceID: h.WorkspaceID(), SessionID: wfSess.ID}}))
+		if rerr == nil && json.Unmarshal(raw, &wfSummary) == nil && len(wfSummary.PendingGates) == 1 {
+			execRaw, _ := h.facade.Call(ctx, mkCC("q-ex"), hostapi.MethodGetExecution, mustJSON(t, hostapi.GetExecutionRequest{Scope: hostapi.Scope{WorkspaceID: h.WorkspaceID(), SessionID: wfSess.ID}}))
+			var ex hostapi.RunView
+			if json.Unmarshal(execRaw, &ex) == nil && !ex.ActiveHere {
+				time.Sleep(25 * time.Millisecond)
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(wfSummary.PendingGates) != 1 {
+		t.Fatalf("expected 1 pending workflow gate, got %+v", wfSummary)
+	}
+	h.facade.testPostEffectHook = func(method string) error {
+		return errors.New("injected post-effect on " + method)
+	}
+	_, err = h.facade.Call(ctx, mkCC("cmd-wf-approve"), hostapi.MethodApproveWorkflowGate, mustJSON(t, hostapi.ApproveWorkflowGateRequest{
+		Scope:            hostapi.Scope{WorkspaceID: h.WorkspaceID(), SessionID: wfSess.ID},
+		WorkflowID:       wfSummary.WorkflowID,
+		ActionID:         wfSummary.CurrentAction,
+		GateID:           wfSummary.PendingGates[0].ID,
+		ExpectedRevision: wfSummary.Revision,
+		ExpectedRunID:    wfSummary.RunID,
+		ExpectedRunEpoch: wfSummary.RunEpoch,
+	}))
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("workflow.approveGate post-effect: got %v, want OUTCOME_UNKNOWN", err)
+	}
+
+	// 4. execution.stopRun post-effect error -> settled/outcome_unknown (on a live blocking run!).
+	h.facade.testPostEffectHook = nil
+	runSess, err := engine.NewSession(ctx, runtime.SessionOptions{Goal: "block-stop-run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitted, err := sup.StartHostRun(ctx, runSess.ID, runtime.AgentOptions{}, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("StartHostRun: %v", err)
+	}
+	select {
+	case <-bp.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocking run did not enter provider")
+	}
+	h.facade.testPostEffectHook = func(method string) error {
+		return errors.New("injected post-effect on " + method)
+	}
+	_, err = h.facade.Call(ctx, mkCC("cmd-stop-run"), hostapi.MethodStopRun, mustJSON(t, hostapi.StopRunRequest{
+		Scope:        hostapi.Scope{WorkspaceID: h.WorkspaceID(), SessionID: runSess.ID},
+		RunID:        admitted.RunID,
+		SessionEpoch: strconv.FormatInt(admitted.Epoch, 10),
+	}))
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("execution.stopRun post-effect: got %v, want OUTCOME_UNKNOWN", err)
+	}
+
+	// 5. execution.stopSubtree post-effect error -> settled/outcome_unknown.
+	_, err = h.facade.Call(ctx, mkCC("cmd-stop-subtree"), hostapi.MethodStopSubtree, mustJSON(t, hostapi.StopSubtreeRequest{
+		Scope: sessScope,
+		Targets: []hostapi.StopTarget{{
+			SessionID:    sess.ID,
+			RunID:        "run-fake-ended",
+			SessionEpoch: "1",
+		}},
+	}))
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("execution.stopSubtree post-effect: got %v, want OUTCOME_UNKNOWN", err)
+	}
+
+	// 6. jobs.cancel post-effect error -> settled/outcome_unknown.
+	h.facade.testPostEffectHook = nil
+	job, err := engine.SubmitJob(ctx, runtime.JobRequest{SessionID: sess.ID, Command: "sleep 30", TimeoutSeconds: 30})
+	if err != nil {
+		t.Fatalf("SubmitJob: %v", err)
+	}
+	h.facade.testPostEffectHook = func(method string) error {
+		return errors.New("injected post-effect on " + method)
+	}
+	_, err = h.facade.Call(ctx, mkCC("cmd-job-cancel"), hostapi.MethodCancelJob, mustJSON(t, hostapi.JobRequest{
+		Scope: sessScope, JobID: job.ID,
+	}))
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("jobs.cancel post-effect: got %v, want OUTCOME_UNKNOWN", err)
+	}
+
+	// 7. Workspace revocation during post-effect failure returns PERMISSION_DENIED with zero details!
+	h.facade.testPostEffectHook = func(method string) error {
+		gate.SetGrants(nil)
+		return errors.New("post-effect failure concurrent with workspace revocation")
+	}
+	_, revErr := h.facade.Call(ctx, mkCC("cmd-rev-ws"), hostapi.MethodCreateSession, mustJSON(t, hostapi.CreateSessionRequest{
+		Scope: wsScope, Goal: "revoked-ws-session",
+	}))
+	h.facade.testPostEffectHook = nil
+	heRev, ok := hostapi.AsError(revErr)
+	if !ok || heRev.Code != hostapi.CodePermissionDenied {
+		t.Fatalf("workspace revocation during post-effect error: got %v, want PERMISSION_DENIED", revErr)
+	}
+	if len(heRev.Details) != 0 {
+		t.Fatalf("workspace revoked response leaked details: %s", string(heRev.Details))
+	}
+
+	for _, cid := range []string{"cmd-checks-approve", "cmd-checks-accept", "cmd-wf-approve", "cmd-stop-run", "cmd-stop-subtree", "cmd-job-cancel"} {
+		r, rerr := engine.GetHostReceipt(ctx, ns.Namespace, cid, "cli-f03-rem", h.WorkspaceID())
+		if rerr != nil || r.Phase != session.HostReceiptSettled || r.Disposition != session.HostDispositionOutcomeUnknown {
+			t.Fatalf("receipt %s = %+v err=%v, want settled/outcome_unknown", cid, r, rerr)
+		}
+	}
 }

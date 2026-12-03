@@ -411,6 +411,15 @@ func (s *IPCServer) serveDaemonHandler(
 
 	resp, receipt, err := dh(r.Context(), client, envReq)
 	if err != nil {
+		// P2-FINAL-03: verify grant generation before returning error/reconciliation details so a
+		// client revoked concurrently during post-effect settlement receives PERMISSION_DENIED with
+		// zero disclosure rather than committed or reconciliation receipt metadata.
+		unlockErr, herr := client.Gate.HoldGeneration(context.WithoutCancel(r.Context()), m.Capability, gen)
+		if herr != nil {
+			writeHostError(w, herr)
+			return
+		}
+		defer unlockErr()
 		writeHostError(w, err)
 		return
 	}

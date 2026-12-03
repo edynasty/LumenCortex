@@ -916,13 +916,23 @@ func (s *Store) ReconcileOrphanedHostReceipts(ctx context.Context) (int, error) 
 			}
 		}
 
-		// 3. Reconcile 'admitted' delete receipts with cleanup_pending whose privacy fence is now cleaned.
+		// 3. Reconcile 'admitted' delete receipts with cleanup_pending ONLY when a cleaned privacy
+		// fence exists for session_id, no uncleaned privacy fence remains, and the session row is
+		// purged (Opus F03 / P2-FINAL-03). Transition to tombstone/succeeded with cleared disposition
+		// so command.receipt accurately reports completed deletion without vacuous promotion.
 		resDel, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
-			SET phase = 'settled', disposition = '', updated_at = ?
+			SET phase = 'tombstone', outcome = 'succeeded', disposition = '', updated_at = ?
 			WHERE phase = 'admitted' AND disposition = 'cleanup_pending' AND session_id IS NOT NULL
+			  AND EXISTS (
+				SELECT 1 FROM source_fences f
+				WHERE f.scope_kind = 'privacy' AND f.scope_ref = host_command_receipts.session_id AND f.state = 'cleaned'
+			  )
 			  AND NOT EXISTS (
 				SELECT 1 FROM source_fences f
 				WHERE f.scope_kind = 'privacy' AND f.scope_ref = host_command_receipts.session_id AND f.state <> 'cleaned'
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM sessions s WHERE s.id = host_command_receipts.session_id
 			  )`, at)
 		if err != nil {
 			return err

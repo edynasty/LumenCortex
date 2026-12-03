@@ -486,7 +486,9 @@ func (d *Daemon) RunGlobalDurable(
 			unkRec.Phase = session.HostReceiptSettled
 			unkRec.Outcome = outcome
 			unkRec.Disposition = disp
-			_ = d.globalReceipts.Commit(context.WithoutCancel(ctx), unkRec)
+			if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), unkRec); cerr != nil {
+				return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command side effect may have committed, and durable receipt settlement failed; reconcile via command.receipt")
+			}
 			pub := globalReceiptToPublic(unkRec)
 			return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command side effect may have committed before an error occurred; reconcile via command.receipt").WithDetails(pub)
 		}
@@ -526,7 +528,11 @@ func (d *Daemon) RunGlobalDurable(
 	settledRec.Disposition = effect.disposition
 	settledRec.ResultJSON = string(rawOut)
 	if cerr := d.globalReceipts.Commit(context.WithoutCancel(ctx), settledRec); cerr != nil {
-		return nil, nil, d.mapGlobalReceiptError(ctx, client.ClientID, cerr)
+		// P2-FINAL-03 (SOL-P2-F03): global side effect ALREADY committed, but durable receipt
+		// settlement write failed. Never return INTERNAL or fabricate unpersisted settled receipt
+		// details; preserve the 'reserved' row & replay fence and return honest OUTCOME_UNKNOWN
+		// (outbound revocation in serveDaemonHandler still converts to PERMISSION_DENIED with zero disclosure).
+		return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "global command committed, but durable receipt settlement failed; reconcile via command.receipt")
 	}
 	pub := globalReceiptToPublic(settledRec)
 	return json.RawMessage(rawOut), &pub, nil
@@ -555,6 +561,7 @@ func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedC
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceOpen, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceOpen, req, digest, func(effect *GlobalEffect) (any, error) {
+		effect.MarkInProgress()
 		view, err := d.workspaces.Open(ctx, client, p.Path, p.KeepOpen)
 		if err != nil {
 			return nil, err
@@ -574,6 +581,7 @@ func (d *Daemon) handleWorkspaceRelease(ctx context.Context, client *Authenticat
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceRelease, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceRelease, req, digest, func(effect *GlobalEffect) (any, error) {
+		effect.MarkInProgress()
 		res, err := d.workspaces.Release(client, p.Scope.WorkspaceID, p.AttachmentID)
 		if err != nil {
 			return nil, err
@@ -593,6 +601,7 @@ func (d *Daemon) handleWorkspaceClose(ctx context.Context, client *Authenticated
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceClose, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceClose, req, digest, func(effect *GlobalEffect) (any, error) {
+		effect.MarkInProgress()
 		res, err := d.workspaces.Close(ctx, client, p.Scope.WorkspaceID, p.Confirm)
 		if err != nil {
 			return nil, err
