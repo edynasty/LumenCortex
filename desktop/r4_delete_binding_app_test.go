@@ -1,12 +1,20 @@
 package main
 
 import (
-	"errors"
 	"os/exec"
 	"testing"
 
 	"github.com/edynasty/LumenCortex-Desktop/internal/backend"
 )
+
+// wantStale asserts the Wails boundary's pre-dispatch stale stop: no result, no error, and the typed
+// refusal the cleanup dialog acts on (backend.WorktreeRefusalStale).
+func wantStale(t *testing.T, what string, refusal *backend.WorktreeRefusal, hasResult bool, err error) {
+	t.Helper()
+	if err != nil || refusal == nil || refusal.Code != backend.WorktreeRefusalStale || hasResult {
+		t.Fatalf("%s = refusal %+v hasResult=%v err=%v; want a stale refusal, no result, no error", what, refusal, hasResult, err)
+	}
+}
 
 // R3-SOL-07: Wails App boundary MUST enforce mandatory owner binding on DeleteSession and
 // RemoveSessionWorktree (fail-closed on unbound calls AND stale workspace/generation/token calls,
@@ -35,11 +43,13 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 	}
 
 	// 2. Unbound DeleteSession / RemoveSessionWorktree at the Wails App boundary MUST fail closed!
-	if out, err := app.DeleteSession(sessA.ID, backend.WorktreeCleanup{}); !errors.Is(err, backend.ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("unbound App.DeleteSession = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := app.DeleteSession(sessA.ID, backend.WorktreeCleanup{})
+		wantStale(t, "unbound App.DeleteSession", out.Refusal, out.Result != nil, err)
 	}
-	if out, err := app.RemoveSessionWorktree(sessA.ID, backend.WorktreeCleanup{}); !errors.Is(err, backend.ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("unbound App.RemoveSessionWorktree = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := app.RemoveSessionWorktree(sessA.ID, backend.WorktreeCleanup{})
+		wantStale(t, "unbound App.RemoveSessionWorktree", out.Refusal, out.Result != nil, err)
 	}
 
 	// 3. Seed B with the EXACT SAME sessionId.
@@ -85,13 +95,15 @@ func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
 		ExpectedOperation:           "delete",
 		InspectionToken:             inspA.InspectionToken,
 	}
-	if out, err := app.DeleteSession(sessA.ID, staleDelete); !errors.Is(err, backend.ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("stale A App.DeleteSession on B = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := app.DeleteSession(sessA.ID, staleDelete)
+		wantStale(t, "stale A App.DeleteSession on B", out.Refusal, out.Result != nil, err)
 	}
 	staleRemove := staleDelete
 	staleRemove.ExpectedOperation = "remove"
-	if out, err := app.RemoveSessionWorktree(sessA.ID, staleRemove); !errors.Is(err, backend.ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("stale A App.RemoveSessionWorktree on B = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := app.RemoveSessionWorktree(sessA.ID, staleRemove)
+		wantStale(t, "stale A App.RemoveSessionWorktree on B", out.Refusal, out.Result != nil, err)
 	}
 
 	// B's session is still completely intact!

@@ -19,6 +19,11 @@ export type InspectedWorktreeOwner = {
   sessionId: string;
   checkoutPath: string;
   inspectionToken: string;
+  /** Core's role for the inspected target ("" for a session without a worktree). */
+  role?: WorktreeInspection["role"];
+  /** The inspected HEAD and status digest, when Core reported them (an owner checkout). */
+  head?: string;
+  statusDigest?: string;
 };
 
 export type WorktreeCleanupChoice = {
@@ -61,6 +66,10 @@ export const cleanupDependentReason: Record<SessionDependent["reason"], keyof Ap
  * Attaches Desktop's immutable target-owner binding (workspace, generation, checkoutPath,
  * operation, inspectionToken) to a WorktreeCleanup payload whenever owner metadata is present
  * (always true for real Core InspectSessionWorktree and workspace-scoped dialogs, R3-SOL-07).
+ *
+ * It also carries the inspected HEAD and status digest. For an owner checkout that still exists the
+ * backend requires both: they are Desktop's own confirmation of the target (Core 9ccc200 only compares
+ * them for a discard), so a removal of a target that was not shown is refused before dispatch.
  */
 export function buildBoundWorktreeCleanup(
   base: WorktreeCleanup,
@@ -86,7 +95,14 @@ export function buildBoundWorktreeCleanup(
     expectedCheckoutPath: inspected.checkoutPath,
     expectedOperation: mode,
     ...(inspected.inspectionToken ? { inspectionToken: inspected.inspectionToken } : {}),
+    ...(inspected.head ? { expectedHead: inspected.head } : {}),
+    ...(inspected.statusDigest ? { expectedStatusDigest: inspected.statusDigest } : {}),
   };
+}
+
+/** A discard destroys uncommitted work and is only honorable for an owner checkout. */
+export function discardAllowedForRole(role: WorktreeInspection["role"] | undefined): boolean {
+  return (role || "") === "owner";
 }
 
 // The choices worth offering for what Core inspected, safest first. Core enforces the
@@ -106,7 +122,7 @@ export function worktreeCleanupChoices(inspection: WorktreeInspection, mode: Wor
 
   const choices: WorktreeCleanupChoice[] = [];
   if (!dirty) choices.push({ kind: "keepBranch", cleanup: { keepBranch: true } });
-  if (inspection.head) {
+  if (inspection.head && discardAllowedForRole(role)) {
     choices.push({
       kind: "discard",
       cleanup: { discard: { expectHead: inspection.head, expectStatusDigest: inspection.statusDigest ?? "" } },

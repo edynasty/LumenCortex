@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentHub } from "./useAgentHub";
 import { MAX_AUTO_RECONNECT_ATTEMPTS } from "./useHubStream";
+import { HostEventsHistoryError } from "../../lib/host-events-history-error";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HubEventNotice, WorkerMessage } from "../../lib/hub-types";
 import type { HostEvent } from "../../types";
@@ -199,7 +200,7 @@ describe("R3 Workpack B — Bounded Reconnect, Idempotency, Fail-Closed History,
     await act(async () => { await result.current.steer(root, "pending steer"); });
     expect(result.current.steers.map((s) => s.status)).toEqual(["queued"]);
 
-    mocks.eventsHistory.mockRejectedValueOnce(new Error("event type unsupported by this Desktop: future.required"));
+    mocks.eventsHistory.mockRejectedValueOnce(new HostEventsHistoryError({ code: "NOT_SUPPORTED", retry: "never", message: "future.required" }));
     await tick(30_000);
 
     expect(result.current.eventsLost).toBe(true);

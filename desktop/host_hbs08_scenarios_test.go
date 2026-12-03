@@ -300,7 +300,7 @@ func TestHBS08_SES04_FirstProcess(t *testing.T) {
 	app := NewApp()
 	app.ctx = context.Background()
 	app.emitHubEvent = func(context.Context, backend.HubEventNotice) {}
-	app.emitRuntimeEvent = func(context.Context, backend.Event) {}
+	app.emitRuntimeEvent = func(context.Context, backend.Event, uint64) {}
 	if _, err := app.OpenWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}

@@ -22,14 +22,23 @@ type WorktreeApplyResult = lcx.WorktreeApplyResult
 // and RemoveSessionWorktree calls fail closed if the active workspace or checkout drifted (R3-SOL-07).
 type WorktreeInspection struct {
 	lcx.WorktreeInspection
-	Workspace           string `json:"workspace,omitempty"`
-	WorkspaceGeneration uint64 `json:"workspaceGeneration,omitempty"`
-	InspectionToken     string `json:"inspectionToken,omitempty"`
+	Workspace             string `json:"workspace,omitempty"`
+	WorkspaceGeneration   uint64 `json:"workspaceGeneration,omitempty"`
+	InspectionToken       string `json:"inspectionToken,omitempty"`
+	RemoveInspectionToken string `json:"removeInspectionToken,omitempty"`
 }
 
 // WorktreeCleanup carries Core's cleanup choice plus Desktop's immutable target-owner binding
-// (R3-SOL-07): expected workspace, generation, checkout path, operation ("delete"/"remove"), and
-// inspection token. Verified atomically under Runtime.mu.RLock() before any Host/Engine mutation.
+// (R3-SOL-07): expected workspace, generation, checkout path, operation ("delete"/"remove"),
+// inspection token, and — for a removal that could touch an owner's checkout — the inspected HEAD and
+// status digest. Verified under Runtime.mu.RLock() before any Host/Engine mutation.
+//
+// ExpectedHead/ExpectedStatusDigest are Desktop's own identity CAS, not a Core contract field: Core
+// 9ccc200 only compares head/digest when Discard is set, and silently ignores a Discard for a local
+// session (planCleanup returns Action "none" before it looks at Discard). Desktop therefore refuses
+// before dispatch when the confirmed identity differs from the inspection it issued, when a discard
+// names anything but an owner checkout, and when a discard is requested for a target Core would not
+// honor it for. See the contract gap DT04-CR-19.
 type WorktreeCleanup struct {
 	KeepBranch                  bool             `json:"keepBranch,omitempty"`
 	Discard                     *WorktreeDiscard `json:"discard,omitempty"`
@@ -38,6 +47,8 @@ type WorktreeCleanup struct {
 	ExpectedCheckoutPath        string           `json:"expectedCheckoutPath,omitempty"`
 	ExpectedOperation           string           `json:"expectedOperation,omitempty"`
 	InspectionToken             string           `json:"inspectionToken,omitempty"`
+	ExpectedHead                string           `json:"expectedHead,omitempty"`
+	ExpectedStatusDigest        string           `json:"expectedStatusDigest,omitempty"`
 }
 
 func (c WorktreeCleanup) toCore() lcx.WorktreeCleanup {
@@ -49,7 +60,9 @@ func (c WorktreeCleanup) hasAnyBinding() bool {
 		c.ExpectedWorkspaceGeneration != 0 ||
 		c.ExpectedCheckoutPath != "" ||
 		c.ExpectedOperation != "" ||
-		c.InspectionToken != ""
+		c.InspectionToken != "" ||
+		c.ExpectedHead != "" ||
+		c.ExpectedStatusDigest != ""
 }
 
 // HasRequiredBinding reports whether all mandatory target-owner binding fields are populated.
@@ -61,18 +74,20 @@ func (c WorktreeCleanup) HasRequiredBinding() bool {
 }
 
 type worktreeInspectionRecord struct {
-	workspace    string
-	generation   uint64
-	host         *hostAdapter
-	engine       *lcx.Engine
-	sessionID    string
-	checkoutPath string
-	role         string
+	workspace  string
+	generation uint64
+	host       *hostAdapter
+	engine     *lcx.Engine
+	sessionID  string
+	operation  string
+	// inspection is Core's answer at issue time, kept whole so a destructive dispatch can compare the
+	// target it was confirmed against with the target observed immediately before the mutation.
+	inspection lcx.WorktreeInspection
 }
 
 const maxWorktreeInspections = 256
 
-func (r *Runtime) recordWorktreeInspection(pin workspacePin, sessionID, checkoutPath, role string) string {
+func (r *Runtime) bindWorktreeInspection(pin workspacePin, sessionID string, inspection lcx.WorktreeInspection) WorktreeInspection {
 	r.inspectionMu.Lock()
 	defer r.inspectionMu.Unlock()
 	if r.worktreeInspections == nil {
@@ -81,25 +96,26 @@ func (r *Runtime) recordWorktreeInspection(pin workspacePin, sessionID, checkout
 	// Any earlier inspection token for the same session whose checkout path no longer matches the
 	// newly observed path is stale and invalidated immediately (R3-SOL-07).
 	for key, existing := range r.worktreeInspections {
-		if existing.sessionID == sessionID && existing.checkoutPath != checkoutPath {
+		if existing.sessionID == sessionID && existing.inspection.Path != inspection.Path {
 			delete(r.worktreeInspections, key)
 		}
 	}
-	if len(r.worktreeInspections) >= maxWorktreeInspections {
+	if len(r.worktreeInspections) > maxWorktreeInspections-2 {
 		clear(r.worktreeInspections)
 	}
-	r.inspectionSeq++
-	token := fmt.Sprintf("wtinsp-%d-%d", pin.generation, r.inspectionSeq)
-	r.worktreeInspections[token] = worktreeInspectionRecord{
-		workspace:    pin.workspace,
-		generation:   pin.generation,
-		host:         pin.host,
-		engine:       pin.engine,
-		sessionID:    sessionID,
-		checkoutPath: checkoutPath,
-		role:         role,
+	issue := func(operation string) string {
+		r.inspectionSeq++
+		token := fmt.Sprintf("wtinsp-%d-%d", pin.generation, r.inspectionSeq)
+		r.worktreeInspections[token] = worktreeInspectionRecord{
+			workspace: pin.workspace, generation: pin.generation, host: pin.host, engine: pin.engine,
+			sessionID: sessionID, operation: operation, inspection: inspection,
+		}
+		return token
 	}
-	return token
+	return WorktreeInspection{
+		WorktreeInspection: inspection, Workspace: pin.workspace, WorkspaceGeneration: pin.generation,
+		InspectionToken: issue("delete"), RemoveInspectionToken: issue("remove"),
+	}
 }
 
 func (r *Runtime) invalidateWorktreeInspectionsForSession(sessionIDs ...string) {
@@ -312,6 +328,18 @@ type DeleteSessionOutcome struct {
 	Refusal *WorktreeRefusal     `json:"refusal,omitempty"`
 }
 
+// staleTargetRefusal turns Desktop's own pre-dispatch stop into the typed refusal the cleanup dialog
+// already acts on: nothing was written, and the user must review the current state and choose again.
+// A stale stop is not a failure (no mutation was attempted and none is pending), so it is reported as
+// a refusal with the WorktreeRefusalStale code instead of an opaque error the page could only print.
+// Every other error stays an error.
+func staleTargetRefusal(outcomeErr error) (*WorktreeRefusal, bool) {
+	if !errors.Is(outcomeErr, ErrDeleteTargetStale) {
+		return nil, false
+	}
+	return &WorktreeRefusal{Code: WorktreeRefusalStale, Message: outcomeErr.Error()}, true
+}
+
 // worktreeRefusal classifies err when it is a refusal the user can act on; other
 // errors stay errors. Any embedded Core fresh inspection is stamped with the active workspace
 // owner binding and a fresh inspection token so a subsequent retry remains bound (R3-SOL-07).
@@ -324,14 +352,7 @@ func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error)
 		out.Code, out.Dependents = WorktreeRefusalDependents, dependents.Dependents
 		return out
 	case errors.As(err, &refusal):
-		raw := refusal.Inspection
-		token := r.recordWorktreeInspection(pin, sessionID, raw.Path, raw.Role)
-		wrapped := WorktreeInspection{
-			WorktreeInspection:  raw,
-			Workspace:           pin.workspace,
-			WorkspaceGeneration: pin.generation,
-			InspectionToken:     token,
-		}
+		wrapped := r.bindWorktreeInspection(pin, sessionID, refusal.Inspection)
 		out.Inspection = &wrapped
 	}
 	codes := []struct {
@@ -358,43 +379,191 @@ func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error)
 
 // validateWorktreeTargetLocked verifies Desktop's end-to-end Delete/Remove owner binding while
 // holding r.mu.RLock() so no workspace switch or Host swap can intervene before mutation (R3-SOL-07).
-// Purely in-memory against the pinned owner and immutable inspection table so MIGRATED_HOST
-// DeleteSession never introduces direct Engine calls outside the allowlist.
+// Purely in-memory against the pinned owner and the immutable inspection table: the MIGRATED_HOST
+// DeleteSession binding stays free of direct Engine calls.
+//
+// It also applies Desktop's own, non-atomic identity CAS (DT04-CR-19). Core 9ccc200 only compares the
+// head/status digest a caller sends when Discard is set, and its planCleanup returns Action "none"
+// for a local session before it reads Discard, so a discard naming a local or borrowed target would
+// be accepted and silently ignored. A cleanup whose confirmed identity is not provably the inspected
+// owner checkout is refused here, before any Host/Engine mutation. This does not make Desktop's lock
+// a Core lock: Core's run lock, worktree lease and (for a discard) its own head/digest comparison
+// remain the authoritative preconditions, and a change Core makes after this check is judged by
+// Core's cleanup matrix, not by Desktop.
+//
+// The returned record is the inspection the caller was bound to (present when a token was supplied);
+// callers use it to compare the target observed immediately before dispatch.
 func (r *Runtime) validateWorktreeTargetLocked(
 	pin workspacePin,
 	sessionID string,
 	operation string,
 	cleanup WorktreeCleanup,
 	requireBinding bool,
-) error {
+) (worktreeInspectionRecord, bool, error) {
 	if requireBinding && !cleanup.HasRequiredBinding() {
-		return fmt.Errorf("%w: missing required workspace, generation, operation, or inspection token binding", ErrDeleteTargetStale)
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: missing required workspace, generation, operation, or inspection token binding", ErrDeleteTargetStale)
 	}
 	if !cleanup.hasAnyBinding() {
-		return nil
+		return worktreeInspectionRecord{}, false, nil
 	}
 	if cleanup.ExpectedOperation != "" && cleanup.ExpectedOperation != operation {
-		return fmt.Errorf("%w: operation %q does not match %q", ErrDeleteTargetStale, cleanup.ExpectedOperation, operation)
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: operation %q does not match %q", ErrDeleteTargetStale, cleanup.ExpectedOperation, operation)
 	}
 	if cleanup.ExpectedWorkspace != "" && cleanup.ExpectedWorkspace != pin.workspace {
-		return fmt.Errorf("%w: workspace %q does not match active %q", ErrDeleteTargetStale, cleanup.ExpectedWorkspace, pin.workspace)
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: workspace %q does not match active %q", ErrDeleteTargetStale, cleanup.ExpectedWorkspace, pin.workspace)
 	}
 	if cleanup.ExpectedWorkspaceGeneration != 0 && cleanup.ExpectedWorkspaceGeneration != pin.generation {
-		return fmt.Errorf("%w: workspace generation %d does not match active %d", ErrDeleteTargetStale, cleanup.ExpectedWorkspaceGeneration, pin.generation)
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: workspace generation %d does not match active %d", ErrDeleteTargetStale, cleanup.ExpectedWorkspaceGeneration, pin.generation)
 	}
-	if cleanup.InspectionToken != "" {
-		rec, ok := r.lookupWorktreeInspection(cleanup.InspectionToken)
-		if !ok {
-			return fmt.Errorf("%w: inspection token %q is unknown or invalidated", ErrDeleteTargetStale, cleanup.InspectionToken)
+	if cleanup.KeepBranch && cleanup.Discard != nil {
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: keepBranch and discard are mutually exclusive", ErrDeleteTargetStale)
+	}
+	if cleanup.InspectionToken == "" {
+		return worktreeInspectionRecord{}, false, nil
+	}
+	rec, ok := r.lookupWorktreeInspection(cleanup.InspectionToken)
+	if !ok {
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: inspection token %q is unknown or invalidated", ErrDeleteTargetStale, cleanup.InspectionToken)
+	}
+	if rec.workspace != pin.workspace || rec.generation != pin.generation || rec.host != pin.host || rec.engine != pin.engine || rec.sessionID != sessionID {
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: inspection token %q does not belong to active workspace/session/host owner", ErrDeleteTargetStale, cleanup.InspectionToken)
+	}
+	if rec.operation != operation {
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: inspection is for %q, not %q", ErrDeleteTargetStale, rec.operation, operation)
+	}
+	if cleanup.ExpectedCheckoutPath != "" && rec.inspection.Path != cleanup.ExpectedCheckoutPath {
+		return worktreeInspectionRecord{}, false, fmt.Errorf("%w: expected checkout %q does not match inspected %q", ErrDeleteTargetStale, cleanup.ExpectedCheckoutPath, rec.inspection.Path)
+	}
+	if err := validateInspectedCleanup(rec.inspection, cleanup); err != nil {
+		return worktreeInspectionRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+// validateInspectedCleanup refuses a cleanup whose declared destructive intent cannot be honored for
+// the target Desktop inspected. It is a compare against the identity Desktop issued, not against
+// Core's current state; the pre-dispatch observation is separate (and also non-atomic).
+func validateInspectedCleanup(inspected lcx.WorktreeInspection, cleanup WorktreeCleanup) error {
+	owner := inspected.Role == lcx.WorktreeOwner
+	if cleanup.Discard != nil {
+		// A discard destroys uncommitted work. Only an owner checkout can be discarded, and only
+		// against the exact head and status digest the user was shown.
+		if !owner {
+			return fmt.Errorf("%w: discard requires an inspected owner checkout, not %q", ErrDeleteTargetStale, inspected.Role)
 		}
-		if rec.workspace != pin.workspace || rec.generation != pin.generation || rec.host != pin.host || rec.engine != pin.engine || rec.sessionID != sessionID {
-			return fmt.Errorf("%w: inspection token %q does not belong to active workspace/session/host owner", ErrDeleteTargetStale, cleanup.InspectionToken)
+		if inspected.Head == "" || inspected.StatusDigest == "" {
+			return fmt.Errorf("%w: discard cannot be bound to an inspection without a head and status digest", ErrDeleteTargetStale)
 		}
-		if cleanup.ExpectedCheckoutPath != "" && rec.checkoutPath != cleanup.ExpectedCheckoutPath {
-			return fmt.Errorf("%w: expected checkout %q does not match inspected %q", ErrDeleteTargetStale, cleanup.ExpectedCheckoutPath, rec.checkoutPath)
+		if cleanup.Discard.ExpectHead != inspected.Head || cleanup.Discard.ExpectStatusDigest != inspected.StatusDigest {
+			return fmt.Errorf("%w: discard names a head or status digest that differs from the inspected target", ErrDeleteTargetStale)
 		}
+		return nil
+	}
+	if owner && inspected.Exists {
+		// Removing a checkout that still exists is destructive even without a discard: the directory
+		// goes and its branch may go with it. The confirmation must name the inspected HEAD and status
+		// digest, so a dialog that showed another state (or another session's inspection) is refused.
+		if cleanup.ExpectedHead == "" || cleanup.ExpectedStatusDigest == "" {
+			return fmt.Errorf("%w: removing an existing owner checkout requires the inspected head and status digest", ErrDeleteTargetStale)
+		}
+		if cleanup.ExpectedHead != inspected.Head || cleanup.ExpectedStatusDigest != inspected.StatusDigest {
+			return fmt.Errorf("%w: confirmed head or status digest differs from the inspected target", ErrDeleteTargetStale)
+		}
+		return nil
+	}
+	if cleanup.ExpectedHead != "" && cleanup.ExpectedHead != inspected.Head {
+		return fmt.Errorf("%w: confirmed head %q differs from inspected %q", ErrDeleteTargetStale, cleanup.ExpectedHead, inspected.Head)
+	}
+	if cleanup.ExpectedStatusDigest != "" && cleanup.ExpectedStatusDigest != inspected.StatusDigest {
+		return fmt.Errorf("%w: confirmed status digest differs from the inspected target", ErrDeleteTargetStale)
 	}
 	return nil
+}
+
+// worktreeIdentityDrift compares the target Core reported at inspection time with the target observed
+// immediately before a destructive dispatch. Any difference is a target that is already known to have
+// changed, so the caller stops before the mutation. Fields Core derives from the main checkout
+// (TargetHead, UnappliedCommits) are context, not the target's identity: a commit on the main checkout
+// does not make the worktree a different target, and Core re-evaluates it under its own lease.
+func worktreeIdentityDrift(recorded, current lcx.WorktreeInspection) error {
+	switch {
+	case recorded.Role != current.Role:
+		return fmt.Errorf("%w: role changed from %q to %q", ErrDeleteTargetStale, recorded.Role, current.Role)
+	case recorded.Owner != current.Owner:
+		return fmt.Errorf("%w: worktree owner changed", ErrDeleteTargetStale)
+	case recorded.Path != current.Path:
+		return fmt.Errorf("%w: checkout changed from %q to %q", ErrDeleteTargetStale, recorded.Path, current.Path)
+	case recorded.Branch != current.Branch:
+		return fmt.Errorf("%w: branch changed from %q to %q", ErrDeleteTargetStale, recorded.Branch, current.Branch)
+	case recorded.Exists != current.Exists:
+		return fmt.Errorf("%w: checkout presence changed", ErrDeleteTargetStale)
+	case recorded.Registered != current.Registered:
+		return fmt.Errorf("%w: checkout registration changed", ErrDeleteTargetStale)
+	case recorded.BranchExists != current.BranchExists:
+		return fmt.Errorf("%w: branch presence changed", ErrDeleteTargetStale)
+	case recorded.Head != current.Head:
+		return fmt.Errorf("%w: checkout head changed from %q to %q", ErrDeleteTargetStale, recorded.Head, current.Head)
+	case recorded.StatusDigest != current.StatusDigest:
+		return fmt.Errorf("%w: checkout status changed after inspection", ErrDeleteTargetStale)
+	case recorded.Uncertain != current.Uncertain:
+		return fmt.Errorf("%w: checkout certainty changed after inspection", ErrDeleteTargetStale)
+	}
+	return nil
+}
+
+// deleteRuntimeDrift compares the runtime binding the Host records for a session with the target the
+// inspection named. It is the target identity the Host-only Delete binding can observe without
+// reaching the Engine: the recorded runtime kind and, for a worktree, the recorded branch.
+//
+// The branch is part of the confirmed target: a session re-bound to another worktree branch is a
+// different checkout even when the runtime kind did not change. A known difference always refuses. A
+// branch that cannot be read (the Host projection omits it) is unprovable; removing an owner checkout
+// is destructive, so that case fails closed. A borrower or an uncertain binding touches no disk, so
+// an unprovable branch does not block the session delete there.
+//
+// A worktree inspection is identified by the path or branch Core reported, not by Role: a
+// provisioning binding is a worktree whose Role is not established yet.
+func deleteRuntimeDrift(inspected lcx.WorktreeInspection, runtime *SessionRuntimeRecord) error {
+	if runtime == nil {
+		return fmt.Errorf("%w: the session's runtime is not provable", ErrDeleteTargetStale)
+	}
+	inspectedWorktree := inspected.Path != "" || inspected.Branch != ""
+	switch runtime.Kind {
+	case lcx.RuntimeLocal:
+		if inspectedWorktree {
+			return fmt.Errorf("%w: the session became local after it was inspected as a worktree", ErrDeleteTargetStale)
+		}
+	case lcx.RuntimeWorktree:
+		if !inspectedWorktree {
+			return fmt.Errorf("%w: the session became a worktree after it was inspected as local", ErrDeleteTargetStale)
+		}
+		if inspected.Branch != "" && runtime.Branch != "" && inspected.Branch != runtime.Branch {
+			return fmt.Errorf("%w: worktree branch changed from %q to %q", ErrDeleteTargetStale, inspected.Branch, runtime.Branch)
+		}
+		if inspected.Role == lcx.WorktreeOwner && (inspected.Branch == "" || runtime.Branch == "") {
+			return fmt.Errorf("%w: the owner checkout's branch is not provable", ErrDeleteTargetStale)
+		}
+	default:
+		return fmt.Errorf("%w: the session's runtime kind %q is unknown", ErrDeleteTargetStale, runtime.Kind)
+	}
+	return nil
+}
+
+// deleteTargetRuntimeDrift reads the Host's session row (sessions.read) and applies deleteRuntimeDrift
+// before a Host-only Delete is dispatched.
+//
+// A row Core does not know is left to the Host's own delete: a deletion left cleanup_pending must be
+// resumable, and an unknown session is the Host's NOT_FOUND. Any other read failure stops the delete
+// before dispatch: without the row Desktop cannot prove the target, so it does not act.
+func (r *Runtime) deleteTargetRuntimeDrift(ctx context.Context, h *hostAdapter, sessionID string, rec worktreeInspectionRecord) error {
+	row, err := h.sessionRow(ctx, sessionID)
+	if err != nil {
+		if isHostCode(err, hostapi.CodeNotFound) {
+			return nil
+		}
+		return err
+	}
+	return deleteRuntimeDrift(rec.inspection, row.Runtime)
 }
 
 // InspectSessionWorktree is Core's read of what a cleanup of the session's worktree
@@ -413,19 +582,15 @@ func (r *Runtime) InspectSessionWorktree(ctx context.Context, sessionID string) 
 	if r.engine == nil || r.host == nil || r.generation != pin.generation || r.engine != pin.engine || r.host != pin.host {
 		return WorktreeInspection{}, ErrWorkspaceChanged
 	}
-	token := r.recordWorktreeInspection(pin, sessionID, raw.Path, raw.Role)
-	return WorktreeInspection{
-		WorktreeInspection:  raw,
-		Workspace:           pin.workspace,
-		WorkspaceGeneration: pin.generation,
-		InspectionToken:     token,
-	}, nil
+	return r.bindWorktreeInspection(pin, sessionID, raw), nil
 }
 
 // RemoveSessionWorktree unbinds the session from its worktree under Core's cleanup
 // matrix; the session stays. A Discard is re-validated by Core against the HEAD and
 // status digest it carries. Any target-owner binding supplied in cleanup is verified
-// atomically under Runtime.mu.RLock() before touching Engine.
+// under Runtime.mu.RLock() before touching Engine, and the target is inspected again
+// immediately before dispatch so a checkout that is already known to have changed is
+// refused rather than re-planned by Core against a different state (DT04-CR-19).
 func (r *Runtime) RemoveSessionWorktree(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (WorktreeCleanupOutcome, error) {
 	return r.removeSessionWorktree(ctx, sessionID, cleanup, false)
 }
@@ -447,8 +612,25 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 		engine:     r.engine,
 		host:       r.host,
 	}
-	if err := r.validateWorktreeTargetLocked(pin, sessionID, "remove", cleanup, requireBinding); err != nil {
+	rec, hasRecord, err := r.validateWorktreeTargetLocked(pin, sessionID, "remove", cleanup, requireBinding)
+	if err != nil {
+		if refusal, ok := staleTargetRefusal(err); ok {
+			return WorktreeCleanupOutcome{Refusal: refusal}, nil
+		}
 		return WorktreeCleanupOutcome{}, err
+	}
+	if hasRecord {
+		// Known-stale stop: compare the target the user confirmed with the target Core reports now.
+		// This is read-only and best-effort; Core re-inspects under its exclusive lease and its own
+		// matrix remains authoritative.
+		current, err := pin.engine.InspectSessionWorktree(ctx, sessionID)
+		if err != nil {
+			return WorktreeCleanupOutcome{}, err
+		}
+		if err := worktreeIdentityDrift(rec.inspection, current); err != nil {
+			refusal, _ := staleTargetRefusal(err)
+			return WorktreeCleanupOutcome{Refusal: refusal}, nil
+		}
 	}
 	if r.deleteDispatchHook != nil {
 		r.deleteDispatchHook("remove", pin.workspace, pin.generation, sessionID)
@@ -471,6 +653,11 @@ func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, c
 // through the Engine. A failure after Core committed the deletion as cleanup_pending is an error: Core
 // owns finishing it (the next deletion of the session or the next Open), and the page does not
 // present the session as deleted.
+//
+// When the call carries an inspection token, the session's runtime kind is re-read through the Host
+// row before dispatch. It is the one drift the Host-only binding can observe without an Engine call:
+// a local target that became a worktree (or the reverse). A target that is already known to differ is
+// refused with zero Host mutations; the delete itself never falls back to the Engine.
 func (r *Runtime) DeleteSession(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (DeleteSessionOutcome, error) {
 	return r.deleteSession(ctx, sessionID, cleanup, false)
 }
@@ -496,8 +683,20 @@ func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup W
 		engine:     r.engine,
 		host:       h,
 	}
-	if err := r.validateWorktreeTargetLocked(pin, sessionID, "delete", cleanup, requireBinding); err != nil {
+	rec, hasRecord, err := r.validateWorktreeTargetLocked(pin, sessionID, "delete", cleanup, requireBinding)
+	if err != nil {
+		if refusal, ok := staleTargetRefusal(err); ok {
+			return DeleteSessionOutcome{Refusal: refusal}, nil
+		}
 		return DeleteSessionOutcome{}, err
+	}
+	if hasRecord {
+		if err := r.deleteTargetRuntimeDrift(ctx, h, sessionID, rec); err != nil {
+			if refusal, ok := staleTargetRefusal(err); ok {
+				return DeleteSessionOutcome{Refusal: refusal}, nil
+			}
+			return DeleteSessionOutcome{}, err
+		}
 	}
 	if r.deleteDispatchHook != nil {
 		r.deleteDispatchHook("delete", pin.workspace, pin.generation, sessionID)

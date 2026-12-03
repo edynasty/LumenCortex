@@ -39,12 +39,59 @@ type Options = {
   setError: Dispatch<SetStateAction<string>>;
 };
 
+type Update = SetStateAction<WorkspaceState>;
+type Setter = Dispatch<Update>;
+const boundaries = new WeakMap<Setter, () => (update: Update) => boolean>();
+const ownerGenerations = new WeakMap<Setter, () => number | undefined>();
+
+/** The controller's owner switches before React re-renders its event listeners. */
+export function currentWorkspaceGeneration(set: Setter): number | undefined {
+  return ownerGenerations.get(set)?.();
+}
+
+/** Capture the window projection boundary before an asynchronous read or mutation. */
+export function beginWorkspaceUpdate(set: Setter): (update: Update) => boolean {
+  return boundaries.get(set)?.() ?? ((update) => { set(update); return true; });
+}
+
+export function readWorkspace(set: Setter, project: (state: WorkspaceState) => WorkspaceState = (state) => state) {
+  const commit = beginWorkspaceUpdate(set);
+  return bridge.state().then((state) => commit(project(state)));
+}
+
+function sameOwner(a: WorkspaceState, b: WorkspaceState): boolean {
+  return a.workspace === b.workspace && (a.workspaceGeneration ?? 0) === (b.workspaceGeneration ?? 0);
+}
+
 export function useWorkspaceController({ setError }: Options) {
-  const [state, setState] = useState<WorkspaceState>({
-    workspace: "",
-    sessions: [],
-    activeRuns: [],
-  });
+  const [state, publish] = useState<WorkspaceState>({ workspace: "", sessions: [], activeRuns: [] });
+  const current = useRef(state);
+  const clock = useRef(0);
+  const accepted = useRef(0);
+  const install = useCallback((next: WorkspaceState, seq: number, open: boolean, owner = current.current) => {
+    const before = current.current;
+    if (open) {
+      if ((next.workspaceGeneration ?? 0) < (before.workspaceGeneration ?? 0)) return false;
+      if ((next.workspaceGeneration ?? 0) === (before.workspaceGeneration ?? 0) && seq < accepted.current) return false;
+    } else if (seq < accepted.current || !sameOwner(owner, before) || !sameOwner(next, before)) {
+      return false;
+    }
+    accepted.current = Math.max(accepted.current, seq);
+    current.current = next;
+    publish(next);
+    return true;
+  }, []);
+  const capture = useCallback(() => {
+    const owner = current.current;
+    const seq = ++clock.current;
+    return (update: Update) => {
+      if (seq < accepted.current || !sameOwner(current.current, owner)) return false;
+      return install(typeof update === "function" ? update(current.current) : update, seq, false, owner);
+    };
+  }, [install]);
+  const setState = useCallback<Setter>((update) => { capture()(update); }, [capture]);
+  boundaries.set(setState, capture);
+  ownerGenerations.set(setState, () => current.current.workspaceGeneration);
   const [recentProjects, setRecentProjects] = useState<string[]>(initialRecentProjects);
   const [config, setConfig] = useState<ConfigState>(emptyConfig);
   const [opening, setOpening] = useState(false);
@@ -55,15 +102,16 @@ export function useWorkspaceController({ setError }: Options) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const seq = ++clock.current;
       const current = await bridge.state();
-      if (cancelled) return;
-      setState(current);
+      if (cancelled || !install(current, seq, true)) return;
       const last = initialRecentProjects()[0];
       if (current.workspace || !last) return;
       setOpening(true);
       try {
+        const seq = ++clock.current;
         const opened = await bridge.openWorkspace(last);
-        if (!cancelled) setState(opened);
+        if (!cancelled) install(opened, seq, true);
       } catch {
         // Stay on the welcome screen.
       } finally {
@@ -73,8 +121,7 @@ export function useWorkspaceController({ setError }: Options) {
     return () => {
       cancelled = true;
     };
-  }, []);
-
+  }, [install]);
   useEffect(() => {
     if (!state.workspace) return;
     setRecentProjects((current) => {
@@ -147,36 +194,36 @@ export function useWorkspaceController({ setError }: Options) {
   // Both answer with the project open afterwards (Core's canonical path, "" when none), or null when the
   // open failed and nothing was switched (HB-D10). A cancelled picker answers with the project still open.
   const pickWorkspace = useCallback(async (): Promise<string | null> => {
+    const seq = ++clock.current;
     setError("");
     setOpening(true);
     try {
       const opened = await bridge.pickWorkspace();
-      setState(opened);
-      return opened.workspace;
+      return install(opened, seq, true) ? opened.workspace : null;
     } catch (err) {
       setError(String(err));
       return null;
     } finally {
       setOpening(false);
     }
-  }, [setError]);
+  }, [install, setError]);
 
   // Opening a project can migrate its database and wait for another process to release it, so
   // the UI shows it as busy until Core answers.
   const openWorkspace = useCallback(async (path: string): Promise<string | null> => {
+    const seq = ++clock.current;
     setError("");
     setOpening(true);
     try {
       const opened = await bridge.openWorkspace(path);
-      setState(opened);
-      return opened.workspace;
+      return install(opened, seq, true) ? opened.workspace : null;
     } catch (err) {
       setError(String(err));
       return null;
     } finally {
       setOpening(false);
     }
-  }, [setError]);
+  }, [install, setError]);
 
   // A changed global file is a conflict: Core wrote nothing, so reload and let the user decide again.
   const trustWorkspace = useCallback(async (): Promise<void> => {
@@ -209,6 +256,7 @@ export function useWorkspaceController({ setError }: Options) {
 
   return {
     state,
+    liveRevision: accepted.current,
     setState,
     recentProjects,
     missingProjects,
@@ -226,7 +274,7 @@ export function useWorkspaceController({ setError }: Options) {
 
 type OmpImportSheetOptions = {
   workspace: string;
-  setWorkspaceState: (state: WorkspaceState) => void;
+  setWorkspaceState: Setter;
   setError: (message: string) => void;
   resetSessionRuntime: () => void;
   setRoute: (route: WorkspaceRoute) => void;
@@ -268,8 +316,11 @@ export function useOmpImportSheet({ workspace, setWorkspaceState, setError, rese
     resetSessionRuntime();
     try {
       // The session list commits before the route: a tab for a thread must never render without it.
+      let accepted = false;
+      const commit = beginWorkspaceUpdate(setWorkspaceState);
       const next = await bridge.state();
-      flushSync(() => setWorkspaceState(next));
+      flushSync(() => { accepted = commit(next); });
+      if (!accepted) return;
     } catch (err) {
       setError(String(err));
     }

@@ -69,7 +69,7 @@ export function TimelineView({ rootSessionId, workspace = "", workspaceGeneratio
   const [search, setSearch] = useState("");
   const [overlay, setOverlay] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const events = useTimelineEvents(agentId, search);
+  const events = useTimelineEvents(agentId, search, workspace ? workspaceGeneration : undefined);
 
   const rows = useMemo(() => timelineRows(events.events), [events.events]);
   const shown = useMemo(() => rows.filter((row) => matchesFilter(row, filter)), [rows, filter]);

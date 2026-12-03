@@ -352,10 +352,26 @@ V12-01（Core 接受裁定要求的消费者证据）：`TestV12PresentationPatc
 | F | `R3-SOL-07`（P2，按 P1 数据风险处理，含 `R2-SOL-04` / `SR-04` / `HB-D04`） | 端到端贯通 `WorkspaceState.workspaceGeneration`、桌面侧 `WorktreeInspection`（附加 `workspace`/`workspaceGeneration`/`inspectionToken`）与 `WorktreeCleanup`（附加 `expectedWorkspace`/`expectedWorkspaceGeneration`/`expectedCheckoutPath`/`expectedOperation`/`inspectionToken`）；`App.DeleteSession` / `App.RemoveSessionWorktree` 在 Wails 边界 fail-closed 强制要求绑定，并在 `Runtime.mu.RLock()` 内原子校验全部归属字段（不向 `MIGRATED_HOST` 引入直连 Core 调用，`directAllowlist` 与 193 项绑定基线通过），跨工作区同 `sessionId` 切换 A→B、A→B→A 代际变更、operation/checkout 漂移均以 `ErrDeleteTargetStale` 拒绝且对新工作区 B 发出 0 个变更请求；`WorkspaceOverlays`/`WorktreeCleanupDialog`/`TimelineView`/`useNeedsYou`/`App` 全链透传 `workspaceGeneration` | `r4_delete_binding_test.go`、`r4_delete_binding_app_test.go`（`-race`）、`r4_delete_binding.test.tsx` |
 | G | `R3-SOL-03`（P1 门禁，**`BLOCKED_BY_CORE_DT04_CR18`**） | 维持不改 Core 边界；已在 `CORE_REQUIREMENTS_REGISTER.md` 将 `DT04-CR-18` 升级为 P1 Core Blocker；Sol `scheduler-failed-open.review.go.txt` 保持如实复现与记录，待 Core 提供 `DeferScheduler` / 显式 `StartScheduler` 后再解除 HB-S08 门禁 | `10b-core-blocked-r3-sol-03.log`（预期 Core 阻塞） |
 
+### 4.24 HB-S08 第五轮整改（工作包 D：破坏性目标身份，候选 `21904818` 之后）
+
+承接 Round 4 冻结候选 `21904818`（Core `9ccc200`）与 DT-04 消费者不变量第 4 条。**全部为实现者自验，不自签独立 PASS，须交独立复验**。证据与契约缺口见 `bench/evidence/desktop-hb-s08-remediation-round5-20261203/`。
+
+| 覆盖项 | 事实（Core `9ccc200`） | Desktop 修复 | 回归 |
+|---|---|---|---|
+| 删除/移除的已知过期目标 | `runtime/worktree_safety.go` `planCleanup`：`opts.Discard` 的 head/digest 比较只在 owner 分支且 `Discard != nil` 时发生；`Role == ""`（local 会话）在比较 digest **之前**直接返回 `Action "none"`；`DeleteSessionRequest` 只有可选 `head`/`digest`（`WorktreeDiscard`），没有会话/checkout 身份 CAS | `WorktreeCleanup` 增加 Desktop 自有 `expectedHead`/`expectedStatusDigest`；`validateInspectedCleanup` 在派发前要求：discard 仅限 `owner` 且 head/digest 必须等于 Desktop 签发检查；移除仍存在的 owner checkout 必须携带检查得到的 head/digest；discard 与 keepBranch 互斥 | `TestR5DeleteRefusesDiscardForNonOwnerBeforeDispatch`、`TestR5DeleteRefusesDiscardDigestNotFromInspectionBeforeDispatch`、`TestR5DeleteRequiresInspectedHeadAndDigestForOwnerRemoval`、`TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity`、`TestR5AppRefusesDiscardForLocalSession` |
+| 派发前已知变化的检查 | 同上：Core 只在自身租约内重新检查，Desktop 无身份 CAS | Embedded `Remove` 缝在派发前重新 `InspectSessionWorktree` 并比较 `role`/`owner`/`path`/`branch`/`exists`/`registered`/`branchExists`/`head`/`statusDigest`/`uncertain`，任一差异即 `ErrDeleteTargetStale` 且 0 次派发 | `TestR5RemoveRefusesChangedHeadBeforeDispatch`、`TestR5RemoveRefusesLocalToWorktreeDriftBeforeDispatch` |
+| Host-only `Delete` 可观察的漂移 | `session.delete` 请求不含运行时种类或 checkout 身份；`SessionRow.Runtime`（`kind` + 受约束的 `branch`）是 Host 唯一可读的权威运行时身份 | 带 `inspectionToken` 时派发前读 `sessions.read`（`GetSessionRow`），`deleteRuntimeDrift` 比较运行时种类与 **worktree branch**：已知不同即拒绝；owner 目标的 branch 读不到时 fail-closed（borrower/uncertain 不触盘故放行）；`NOT_FOUND` 交由 Host 自身删除（`cleanup_pending` 必须可续），其他读失败即停止；不引入 Engine 直连 | `TestR5DeleteRefusesChangedCheckoutBeforeDispatch`（Round 4 保存探针 `delete-round4.review.go.txt` 场景）、`TestR5DeleteRefusesWorktreeToLocalDriftBeforeDispatch`、`TestR5DeleteRuntimeDriftComparesHostBranch`、`TestR5DeleteRefusesHostBranchNotNamedByInspectionBeforeDispatch` |
+| 前端确认面 | — | `InspectedWorktreeOwner` 携带 `role`/`head`/`statusDigest`；`buildBoundWorktreeCleanup` 附带 `expectedHead`/`expectedStatusDigest`；`discardAllowedForRole` 使非 owner 目标既不展示 discard 也不发送 discard | `worktree-cleanup.test.ts`、`WorktreeCleanupDialog.test.tsx` |
+| 预派发停止的对外处置 | — | `staleTargetRefusal` 把 Desktop 自己的 `ErrDeleteTargetStale` 转成既有 `WorktreeRefusalStale` outcome（其余错误保持为错误）：陈旧停止没有尝试任何变更，对话框据既有回退文案提示「没有删除任何内容」并重新 inspect，用户无需关闭重开。`App.DeleteSession`/`App.RemoveSessionWorktree` 签名不变，Wails 绑定数不变 | `TestR5DeleteRefusesChangedCheckoutBeforeDispatch`、`r4_delete_binding_test.go`/`r4_delete_binding_app_test.go` 的 `wantStale` 断言 |
+| 契约缺口（**未关闭**） | 普通清理不在 mutation 锁内比较确认时的 checkout 身份；local 分支可忽略 `Discard` | Desktop 的 Delete / Remove 分别签发检查凭证；已知漂移返回 `stale`。仍须由 Core 提供原子目标前提；`PARTIAL_BLOCKED_BY_CORE_DT04_CR19` | `TestR5RefusesOperationMismatchBeforeDispatch`；`CORE_REQUIREMENTS_REGISTER.md` |
+
+**边界**：Desktop 预检查不是 Core 锁。`DeleteSession` 继续走 `MIGRATED_HOST`，`RemoveSessionWorktree` 保留已登记的 Embedded 路径。Core 对清理实施自身 run lock、worktree lease 和 discard 比较；这些不能替代对 Desktop 确认目标的原子比较。Wails 仍为 193 个方法。
+
 ### 4.8 尚未完成
 
 - `EMBEDDED_TRANSITION`：生命周期 owner（`OpenWorkspace`、`PickWorkspace`，HP-P2 Daemon 客户端退役）；`ResumeRuntimeEvents`（仅时间线搜索，`DT04-CR-13`）；`GetHealth`（`DT04-CR-14`）。
 - 登记的预派发：带 `delegation` 的 `UpdateSessionUI`（Core V12-01 P2）、带 Debug 的 `StartAgent` / `ContinueAgent`（HP-P4 `agent_debug`）。
 - **HB-S08 Core 阻塞门禁**：`DT04-CR-18`（`R3-SOL-03`，`BLOCKED_BY_CORE_DT04_CR18` — Core `9ccc2007` `lcx.Open` 返回前无条件启动 Scheduler 并执行 `applyMissed`）。
+- **HB-S08 Gate A 剩余部分阻塞**：`DT04-CR-19`（`PARTIAL_BLOCKED_BY_CORE_DT04_CR19`，Core 缺少清理目标身份的原子比较）。
 - 其他待 Core 处置：`DT04-CR-03` / `04` / `05` / `07` / `10` / `11`（丰富删除对话框）/ `12` / `13`（搜索）/ `14` / `15`（未发布类型的类别）/ `16`（steer 精确关联）/ `17`（忠实 Hub Retry）。
 - 独立审核：§4.12、§4.13、§4.21、§4.22 已有独立审核记录；§4.23（`bff7f82..` Round 4 候选）全部为实现者自验，待 GPT-6.2 Sol 独立复验。HB-S08 的接受与 HP-P2 准入由 Owner / 规划者裁定，Desktop 不自签。

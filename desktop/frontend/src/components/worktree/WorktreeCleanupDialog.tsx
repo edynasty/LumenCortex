@@ -7,9 +7,11 @@ import {
   cleanupChoiceLabel,
   cleanupDependentReason,
   cleanupRefusalLabel,
+  discardAllowedForRole,
   worktreeCleanupChoices,
   type InspectedWorktreeOwner,
   type WorktreeCleanupChoice,
+  type WorktreeCleanupMode,
   type WorktreeCleanupTarget,
 } from "../../lib/worktree-cleanup";
 import type { WorktreeInspection, WorktreeRefusal } from "../../types";
@@ -82,6 +84,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     expectedWorkspace: string,
     expectedGen: number | undefined,
     expectedCheckout: string | undefined,
+    operation: WorktreeCleanupMode,
   ): boolean => {
     if (value.sessionId && value.sessionId !== expectedSessionId) return false;
     const ownerWorkspace = value.workspace || expectedWorkspace;
@@ -97,7 +100,10 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       workspaceGen: ownerGen,
       sessionId: expectedSessionId,
       checkoutPath: inspectedPath,
-      inspectionToken: value.inspectionToken ?? "",
+      inspectionToken: (operation === "remove" ? value.removeInspectionToken : value.inspectionToken) ?? "",
+      role: value.role ?? "",
+      head: value.head ?? "",
+      statusDigest: value.statusDigest ?? "",
     };
     setInspection(value);
     return true;
@@ -124,7 +130,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
         if (instance.current !== mine || inspectSeq.current !== reqId) return;
         if (workspace && activeWorkspaceRef.current && activeWorkspaceRef.current !== workspace) return;
         if (workspaceGeneration !== undefined && activeGenRef.current !== undefined && activeGenRef.current !== workspaceGeneration) return;
-        if (!acceptInspection(value, sessionId, reqWorkspace, reqGen, targetCheckout)) {
+        if (!acceptInspection(value, sessionId, reqWorkspace, reqGen, targetCheckout, targetMode)) {
           closeRef.current();
         }
       },
@@ -152,6 +158,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     const targetSessionId = target.sessionId;
     const opMode = target.mode;
     const opWorkspace = target.workspace || activeWorkspaceRef.current;
+    const opGeneration = activeGenRef.current;
     // Final active-owner verification before issuing any mutating Host Delete / Remove call (R2-SOL-04, R3-SOL-07).
     if (target.workspace && activeWorkspaceRef.current && target.workspace !== activeWorkspaceRef.current) {
       closeRef.current();
@@ -175,6 +182,12 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       closeRef.current();
       return;
     }
+    // A discard destroys uncommitted work and Core 9ccc200 only honors it for an owner checkout; for
+    // a local or borrowed target planCleanup would ignore it silently. Never issue that call.
+    if (choice.cleanup.discard && !discardAllowedForRole(inspected.role)) {
+      setError(labels.worktreeRefusalChanged);
+      return;
+    }
     const boundCleanup = buildBoundWorktreeCleanup(
       choice.cleanup,
       opMode,
@@ -192,7 +205,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       if (opMode === "delete") {
         const outcome = await bridge.deleteSession(targetSessionId, boundCleanup);
         if (outcome.refusal) {
-          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath);
+          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);
           return;
         }
         // SR-04 + R3 C3: deletion committed on Core. Close the dialog only if still showing this operation.
@@ -200,7 +213,9 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
         // departed workspace's tombstones update without mutating the newly active workspace.
         const deletedIds = [targetSessionId, ...(outcome.result?.deletedChildren ?? [])];
         if (current()) closeRef.current();
-        if (!opWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === opWorkspace) {
+        const sameOwner = activeGenRef.current === opGeneration &&
+          (!opWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === opWorkspace);
+        if (sameOwner) {
           onCompletedRef.current(deletedIds);
         } else {
           onCrossWorkspaceDeletedRef.current?.(deletedIds, opWorkspace);
@@ -208,11 +223,12 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
       } else {
         const outcome = await bridge.removeSessionWorktree(targetSessionId, boundCleanup);
         if (outcome.refusal) {
-          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath);
+          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace, inspected.workspaceGen, target.checkoutPath, opMode);
           return;
         }
         if (current()) closeRef.current();
-        if (!opWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === opWorkspace) {
+        if (activeGenRef.current === opGeneration &&
+            (!opWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === opWorkspace)) {
           onCompletedRef.current([]);
         }
       }
@@ -231,10 +247,11 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     expectedWorkspace: string,
     expectedGen: number | undefined,
     expectedCheckout: string | undefined,
+    operation: WorktreeCleanupMode,
   ) {
     setRefusal(value);
     if (value.inspection) {
-      if (!acceptInspection(value.inspection, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout)) {
+      if (!acceptInspection(value.inspection, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout, operation)) {
         closeRef.current();
       }
       return;
@@ -245,7 +262,7 @@ export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, tar
     bridge.inspectSessionWorktree(expectedSessionId).then(
       (next) => {
         if (instance.current !== mine || inspectSeq.current !== reqId) return;
-        if (!acceptInspection(next, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout)) {
+        if (!acceptInspection(next, expectedSessionId, expectedWorkspace, expectedGen, expectedCheckout, operation)) {
           closeRef.current();
         }
       },

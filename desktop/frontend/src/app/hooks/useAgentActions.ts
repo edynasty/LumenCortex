@@ -10,6 +10,7 @@ import { approveGateAndContinue, GateStartError } from "../../lib/workflow-gate"
 import { isChildSession } from "../../lib/session-ui";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
+import { beginWorkspaceUpdate, readWorkspace } from "./useWorkspaceController";
 
 export type ReviewInstructionOutcome = {
   status: "sent" | "refused" | "not_sent" | "unknown";
@@ -145,9 +146,7 @@ export function useAgentActions({
   async function reconcileAuthoritative(sessionId: string, owner: OwnerSnapshot): Promise<unknown> {
     if (!owner.isSameWorkspace()) return undefined;
     const [stateResult, threadResult] = await Promise.allSettled([
-      bridge.state().then((nextState) => {
-        if (owner.isSameWorkspace()) setWorkspaceState(nextState);
-      }),
+      readWorkspace(setWorkspaceState),
       refreshCurrent(sessionId),
     ]);
     if (stateResult.status === "rejected") return stateResult.reason;
@@ -174,8 +173,7 @@ export function useAgentActions({
     setError("");
     try {
       const outcome = await startAgentRun(sessionId, getAgentConfig());
-      const nextState = await bridge.state();
-      if (owner.isSameWorkspace()) setWorkspaceState(withStartedRow(nextState, outcome));
+      if (owner.isSameWorkspace()) await readWorkspace(setWorkspaceState, (state) => withStartedRow(state, outcome));
     } catch (err) {
       await startFailed(sessionId, err, owner);
     } finally {
@@ -225,6 +223,7 @@ export function useAgentActions({
     }
 
     const owner = captureOwner("");
+    const commitCreated = beginWorkspaceUpdate(setWorkspaceState);
     setBusy(true);
     setError("");
     try {
@@ -245,7 +244,7 @@ export function useAgentActions({
       if (!owner.isSameWorkspace()) return;
       // The session list commits before the conversation moves to it: a tab for a thread must never
       // render without it.
-      flushSync(() => setWorkspaceState((current) => ({
+      flushSync(() => commitCreated((current) => ({
         ...current,
         sessions: [session, ...current.sessions.filter((item) => item.id !== session.id)],
       })));
@@ -269,8 +268,7 @@ export function useAgentActions({
 
       try {
         const outcome = await startAgentRun(session.id, getAgentConfig());
-        const nextState = await bridge.state();
-        if (owner.isSameWorkspace()) setWorkspaceState(withStartedRow(nextState, outcome));
+        if (owner.isSameWorkspace()) await readWorkspace(setWorkspaceState, (state) => withStartedRow(state, outcome));
       } catch (err) {
         await startFailed(session.id, err, owner);
       }

@@ -122,6 +122,15 @@ describe("useTimelineEvents: history through the Host", () => {
     expect(ids(result.current.events)).toEqual(["e1"]);
   });
 
+  it("rejects queued live events from a previous workspace with the same session ID", async () => {
+    mocks.eventsHistory.mockResolvedValue(history([hev(1)], "c1.1"));
+    const { result } = renderHook(() => useTimelineEvents("s1", "", 3));
+    await elapse();
+    act(() => { live(liveOnly(7, { workspaceGeneration: 1 })); live(liveOnly(8, { workspaceGeneration: 3 })); });
+    await elapse(150);
+    expect(ids(result.current.events)).toEqual(["e1", "e8"]);
+  });
+
   it("leaves out Core's live relay of a sub-agent's events to its parent", async () => {
     // subagent.event is never stored (runtime durableEvent): it would be a row that disappears on reload,
     // and every child output chunk would push the root's stored events out of the window.

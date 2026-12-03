@@ -106,6 +106,7 @@ export function WorkspaceRouteContent({
   if (route.kind === "thread" && current && view === "changes") {
     return (
       <WorkspaceReviewRoute
+        key={`${workspace}\0${workspaceGeneration ?? 0}`}
         session={current}
         runtime={conversation.runtime}
         busy={conversation.busy}

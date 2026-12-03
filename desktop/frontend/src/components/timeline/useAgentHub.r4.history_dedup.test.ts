@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentHub, MAX_HISTORY_TRANSIENT_RETRIES, MAX_SEEN_STEER_EVENTS } from "./useAgentHub";
+import { HostEventsHistoryError } from "../../lib/host-events-history-error";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HubEventNotice } from "../../lib/hub-types";
 import type { HostEvent } from "../../types";
@@ -138,14 +139,14 @@ describe("R4 Workpack C (R3-SOL-04) — History cursor preservation & transient 
   it("still fails closed on terminal history contract refusals (schema/type/cursor/permission) without retrying or skipping", async () => {
     vi.useFakeTimers();
     const terminalErrors = [
-      "event type unsupported by this Desktop: future.required",
-      "event schema newer than this Desktop supports: schema 2",
-      "event cursor schema newer than this Desktop supports: cursor schema 9",
-      "PERMISSION_DENIED: session forbidden",
+      ["NOT_SUPPORTED", "event type unsupported by this Desktop: future.required"],
+      ["SCHEMA_TOO_NEW", "event schema newer than this Desktop supports: schema 2"],
+      ["SCHEMA_TOO_NEW", "event cursor schema newer than this Desktop supports: cursor schema 9"],
+      ["PERMISSION_DENIED", "session forbidden"],
     ];
-    for (const msg of terminalErrors) {
+    for (const [code, msg] of terminalErrors) {
       mocks.eventsHistory.mockReset();
-      mocks.eventsHistory.mockRejectedValueOnce(new Error(msg));
+      mocks.eventsHistory.mockRejectedValueOnce(new HostEventsHistoryError({ code, retry: "never", message: msg }));
       const { result, unmount } = renderHook(() => useAgentHub(root, copy.en, "/ws-a", 1));
       await tick(0);
       deliver(1, { opened: true, cursor: "c1" });

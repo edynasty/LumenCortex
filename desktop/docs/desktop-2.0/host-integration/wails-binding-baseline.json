@@ -955,7 +955,7 @@
         "int"
       ],
       "results": [
-        "desktop/backend.HostEventsPage",
+        "desktop/main.HostEventsHistoryResult",
         "error"
       ],
       "domain": "events",
@@ -5982,7 +5982,9 @@
         "expectedWorkspaceGeneration uint64 ,omitempty",
         "expectedCheckoutPath string ,omitempty",
         "expectedOperation string ,omitempty",
-        "inspectionToken string ,omitempty"
+        "inspectionToken string ,omitempty",
+        "expectedHead string ,omitempty",
+        "expectedStatusDigest string ,omitempty"
       ]
     },
     "desktop/backend.WorktreeCleanupOutcome": {
@@ -5998,7 +6000,8 @@
         "(embedded) core/runtime.WorktreeInspection",
         "workspace string ,omitempty",
         "workspaceGeneration uint64 ,omitempty",
-        "inspectionToken string ,omitempty"
+        "inspectionToken string ,omitempty",
+        "removeInspectionToken string ,omitempty"
       ]
     },
     "desktop/backend.WorktreeRefusal": {
@@ -6008,6 +6011,22 @@
         "message string",
         "inspection *desktop/backend.WorktreeInspection ,omitempty",
         "dependents []core/runtime.SessionDependent ,omitempty"
+      ]
+    },
+    "desktop/main.HostEventsHistoryRefusal": {
+      "kind": "struct",
+      "fields": [
+        "code string",
+        "retry string",
+        "message string",
+        "details encoding/json.RawMessage ,omitempty"
+      ]
+    },
+    "desktop/main.HostEventsHistoryResult": {
+      "kind": "struct",
+      "fields": [
+        "(embedded) desktop/backend.HostEventsPage",
+        "refusal *desktop/main.HostEventsHistoryRefusal ,omitempty"
       ]
     },
     "desktop/main.TerminalExit": {

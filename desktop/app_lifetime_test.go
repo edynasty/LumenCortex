@@ -61,7 +61,7 @@ func isolatedApp(t *testing.T, catalog string, env map[string]string) *App {
 	// Wails' EventsEmit needs the lifecycle context, which a test does not have: events are recorded
 	// instead of emitted.
 	app.emitHubEvent = func(context.Context, backend.HubEventNotice) {}
-	app.emitRuntimeEvent = func(context.Context, backend.Event) {}
+	app.emitRuntimeEvent = func(context.Context, backend.Event, uint64) {}
 	t.Cleanup(func() { _ = app.backend.Close() })
 	if _, err := app.backend.OpenWorkspace(context.Background(), t.TempDir()); err != nil {
 		t.Fatal(err)

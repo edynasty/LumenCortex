@@ -335,8 +335,9 @@ describe("TimelineView: Hub", () => {
   it("falls back to the view when the stream ends and reconnects from its cursor", async () => {
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);
+    const beforeEvent = mocks.hubView.mock.calls.length;
     emit({ sessionId: "s1", cursor: "c1.40", events: [hubEvent(40, "tool.end")] });
-    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(beforeEvent));
     const before = mocks.hubView.mock.calls.length;
     emit({ sessionId: "s1", cursor: "c1.40", events: [], closed: true, error: "the runtime closed the event stream" });
     await waitFor(() => expect(mocks.startHubEvents).toHaveBeenLastCalledWith("s1", "c1.40"));
@@ -349,7 +350,9 @@ describe("TimelineView: Hub", () => {
     mocks.startHubEvents.mockImplementationOnce(() => { streamId += 1; seq = 0; return Promise.resolve(streamId); }).mockRejectedValue(new Error("no workspace is open"));
     await timeline();
     await within(agentsColumn()).findByText(labels.hubLive);
+    const before = mocks.hubView.mock.calls.length;
     emit({ sessionId: "s1", cursor: "c1.40", events: [hubEvent(40, "tool.end")] });
+    await waitFor(() => expect(mocks.hubView.mock.calls.length).toBeGreaterThan(before));
     emit({ sessionId: "s1", cursor: "c1.40", events: [], closed: true, error: "the runtime closed the event stream" });
     // Generous waits: the reconnect runs through real timers, and a loaded full run (1 of 2 on
     // 2026-11-28) took longer than Testing Library's default second.

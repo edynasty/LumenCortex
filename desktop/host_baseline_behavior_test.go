@@ -113,7 +113,7 @@ type pageEvents struct {
 	events []backend.Event
 }
 
-func (p *pageEvents) emit(_ context.Context, event backend.Event) {
+func (p *pageEvents) emit(_ context.Context, event backend.Event, _ uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.events = append(p.events, event)

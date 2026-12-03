@@ -2,13 +2,23 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+// wantStale asserts Desktop's pre-dispatch stale stop: no result, no error, and the typed refusal the
+// cleanup dialog acts on (WorktreeRefusalStale). Nothing was attempted, so the Runtime reports the stop
+// as a refusal instead of an opaque error the page could only print: the dialog then re-inspects and
+// shows the current state before the user chooses again.
+func wantStale(t *testing.T, what string, refusal *WorktreeRefusal, hasResult bool, err error) {
+	t.Helper()
+	if err != nil || refusal == nil || refusal.Code != WorktreeRefusalStale || hasResult {
+		t.Fatalf("%s = refusal %+v hasResult=%v err=%v; want a stale refusal, no result, no error", what, refusal, hasResult, err)
+	}
+}
 
 func seedIdenticalSessionIDInDB(t *testing.T, dbPath, oldID, newID string) {
 	t.Helper()
@@ -27,6 +37,11 @@ func boundCleanupFromInspection(in WorktreeInspection, op string) WorktreeCleanu
 		ExpectedCheckoutPath:        in.Path,
 		ExpectedOperation:           op,
 		InspectionToken:             in.InspectionToken,
+		ExpectedHead:                in.Head,
+		ExpectedStatusDigest:        in.StatusDigest,
+	}
+	if op == "remove" {
+		out.InspectionToken = in.RemoveInspectionToken
 	}
 	if in.Head != "" {
 		out.Discard = &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}
@@ -36,7 +51,7 @@ func boundCleanupFromInspection(in WorktreeInspection, op string) WorktreeCleanu
 
 // R3-SOL-07: Workspace A and Workspace B contain the EXACT SAME sessionId S.
 // Inspect S on A, then switch Runtime from A -> B before UI sees the switch.
-// Submitting A's DeleteSession / RemoveSessionWorktree MUST fail closed with ErrDeleteTargetStale,
+// Submitting A's DeleteSession / RemoveSessionWorktree MUST fail closed with a stale refusal,
 // dispatch 0 Host/Engine mutations to B, and leave B's session S completely intact.
 func TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID(t *testing.T) {
 	ctx := context.Background()
@@ -114,12 +129,14 @@ func TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID(t *testing.T) {
 
 	// 5. Submit A's DeleteSession and RemoveSessionWorktree bindings while B is active -> MUST refuse!
 	delCleanupA := boundCleanupFromInspection(inspA, "delete")
-	if out, err := r.DeleteSession(ctx, sharedID, delCleanupA); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("DeleteSession with A binding on B = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.DeleteSession(ctx, sharedID, delCleanupA)
+		wantStale(t, "DeleteSession with A binding on B", out.Refusal, out.Result != nil, err)
 	}
 	remCleanupA := boundCleanupFromInspection(inspA, "remove")
-	if out, err := r.RemoveSessionWorktree(ctx, sharedID, remCleanupA); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("RemoveSessionWorktree with A binding on B = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.RemoveSessionWorktree(ctx, sharedID, remCleanupA)
+		wantStale(t, "RemoveSessionWorktree with A binding on B", out.Refusal, out.Result != nil, err)
 	}
 	if got := dispatched.Load(); got != 0 {
 		t.Fatalf("dispatched %d mutating calls to workspace B, want 0", got)
@@ -172,11 +189,13 @@ func TestR4DeleteRemoveRejectsABAGenerationMismatch(t *testing.T) {
 	var dispatched atomic.Int32
 	r.deleteDispatchHook = func(string, string, uint64, string) { dispatched.Add(1) }
 
-	if out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp1, "delete")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("stale gen1 DeleteSession = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp1, "delete"))
+		wantStale(t, "stale gen1 DeleteSession", out.Refusal, out.Result != nil, err)
 	}
-	if out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp1, "remove")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("stale gen1 RemoveSessionWorktree = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp1, "remove"))
+		wantStale(t, "stale gen1 RemoveSessionWorktree", out.Refusal, out.Result != nil, err)
 	}
 	if dispatched.Load() != 0 {
 		t.Fatalf("dispatched %d stale gen1 mutations, want 0", dispatched.Load())
@@ -197,7 +216,7 @@ func TestR4DeleteRemoveRejectsABAGenerationMismatch(t *testing.T) {
 }
 
 // R3-SOL-07: On the same workspace & generation, operation mismatch ("remove" vs "delete"),
-// checkout path mismatch, and post-remove checkout drift all fail closed with ErrDeleteTargetStale.
+// checkout path mismatch, and post-remove checkout drift all fail closed with a stale refusal.
 func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 	ctx := context.Background()
 	useConfigDir(t)
@@ -222,18 +241,21 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 	}
 
 	// 1. Operation mismatch: DeleteSession given expectedOperation="remove" and vice versa.
-	if out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp, "remove")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("DeleteSession with op=remove = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp, "remove"))
+		wantStale(t, "DeleteSession with op=remove", out.Refusal, out.Result != nil, err)
 	}
-	if out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "delete")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("RemoveSessionWorktree with op=delete = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "delete"))
+		wantStale(t, "RemoveSessionWorktree with op=delete", out.Refusal, out.Result != nil, err)
 	}
 
 	// 2. Checkout path mismatch against inspection token.
 	wrongPath := boundCleanupFromInspection(insp, "delete")
 	wrongPath.ExpectedCheckoutPath = filepath.Join(filepath.Dir(insp.Path), "other-checkout")
-	if out, err := r.DeleteSession(ctx, sess.ID, wrongPath); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("DeleteSession with wrong checkoutPath = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.DeleteSession(ctx, sess.ID, wrongPath)
+		wantStale(t, "DeleteSession with wrong checkoutPath", out.Refusal, out.Result != nil, err)
 	}
 
 	// 3. Remove the worktree legitimately -> earlier worktree inspection token is invalidated (checkout drifted!).
@@ -243,8 +265,9 @@ func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
 	}
 
 	// Attempting DeleteSession with the pre-remove inspection token (bound to old worktree checkout) MUST refuse!
-	if out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp, "delete")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
-		t.Fatalf("DeleteSession after worktree removal using stale token = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	{
+		out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp, "delete"))
+		wantStale(t, "DeleteSession after worktree removal using stale token", out.Refusal, out.Result != nil, err)
 	}
 
 	// Session itself is still intact and can be deleted only after fresh re-inspection.

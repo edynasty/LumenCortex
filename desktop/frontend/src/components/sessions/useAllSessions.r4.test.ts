@@ -69,8 +69,8 @@ describe("R4 Workpack E (R3-SOL-06) — Safe tombstone reconciliation and bounde
     // All TOMBSTONE_MAX + 1 rows are present in stale live!
     const hugeStaleLive = Array.from({ length: TOMBSTONE_MAX + 1 }, (_, i) => makeSession(`live-del-${i}`));
     const { result, rerender } = renderHook(
-      ({ live }) => useAllSessions({ enabled: true, workspace: "/ws-a", live }),
-      { initialProps: { live: hugeStaleLive } },
+      ({ live, liveRevision }) => useAllSessions({ enabled: true, workspace: "/ws-a", live, liveRevision }),
+      { initialProps: { live: hugeStaleLive, liveRevision: 1 } },
     );
     await waitFor(() => expect(result.current.status).toBe("ready"));
     expect(result.current.sessions.length).toBe(TOMBSTONE_MAX + 1);
@@ -86,7 +86,7 @@ describe("R4 Workpack E (R3-SOL-06) — Safe tombstone reconciliation and bounde
 
     // Once a genuinely new live snapshot arrives without the deleted rows, new live rows render normally.
     const freshLive = [makeSession("brand-new")];
-    rerender({ live: freshLive });
+    rerender({ live: freshLive, liveRevision: 2 });
     expect(result.current.sessions.map((s) => s.id)).toEqual(["brand-new"]);
   });
 

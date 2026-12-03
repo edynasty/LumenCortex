@@ -54,7 +54,7 @@ type App struct {
 	// emitHubEvent delivers one Hub notice to the page, emitRuntimeEvent one runtime event. They are
 	// fields because Wails' EventsEmit needs the lifecycle context, which a test does not have.
 	emitHubEvent     func(ctx context.Context, notice backend.HubEventNotice)
-	emitRuntimeEvent func(ctx context.Context, event backend.Event)
+	emitRuntimeEvent func(ctx context.Context, event backend.Event, generation uint64)
 
 	// afterBackendOpenHook, when set by a test, runs in OpenWorkspace immediately after backend.OpenWorkspace
 	// succeeds (SR-01). Nil in production.
@@ -74,8 +74,11 @@ func NewApp() *App {
 	app.emitHubEvent = func(ctx context.Context, notice backend.HubEventNotice) {
 		wailsruntime.EventsEmit(ctx, hubEventName, notice)
 	}
-	app.emitRuntimeEvent = func(ctx context.Context, event backend.Event) {
-		wailsruntime.EventsEmit(ctx, "runtime:event", event)
+	app.emitRuntimeEvent = func(ctx context.Context, event backend.Event, generation uint64) {
+		wailsruntime.EventsEmit(ctx, "runtime:event", struct {
+			backend.Event
+			WorkspaceGeneration uint64 `json:"workspaceGeneration"`
+		}{event, generation})
 	}
 	return app
 }
@@ -147,7 +150,7 @@ func (a *App) startEventForwarderFor(minGen uint64) {
 			if ctx == nil || a.isClosed() || a.backend.Generation() != ownerGen {
 				continue
 			}
-			emit(ctx, event)
+			emit(ctx, event, ownerGen)
 		}
 	}()
 }
@@ -234,18 +237,27 @@ func (a *App) GetSessionRuntime(sessionID string) (backend.SessionRuntime, error
 	return a.backend.SessionRuntime(context.Background(), sessionID)
 }
 
+// InspectSessionWorktree reads what a cleanup of the session's worktree would affect and stamps
+// Desktop's immutable owner identity (workspace, generation, inspection token) plus the inspected
+// HEAD and status digest. The dialog confirms that identity; DeleteSession and RemoveSessionWorktree
+// refuse a target that is not provably the one inspected (DT04-CR-19).
 func (a *App) InspectSessionWorktree(sessionID string) (backend.WorktreeInspection, error) {
 	return a.backend.InspectSessionWorktree(context.Background(), sessionID)
 }
 
 // RemoveSessionWorktree unbinds the session from its worktree; the session stays.
-// Requires an immutable workspace/generation/operation/inspection target binding (R3-SOL-07).
+// Requires an immutable workspace/generation/operation/inspection target binding (R3-SOL-07), and for
+// an owner checkout that still exists the inspected head and status digest (DT04-CR-19). A target that
+// is already known to have changed is refused before dispatch.
 func (a *App) RemoveSessionWorktree(sessionID string, cleanup backend.WorktreeCleanup) (backend.WorktreeCleanupOutcome, error) {
 	return a.backend.RemoveSessionWorktreeBound(context.Background(), sessionID, cleanup)
 }
 
 // DeleteSession deletes the session and, under the same cleanup rules, its worktree.
-// Requires an immutable workspace/generation/operation/inspection target binding (R3-SOL-07).
+// Requires an immutable workspace/generation/operation/inspection target binding (R3-SOL-07), and for
+// an owner checkout that still exists the inspected head and status digest (DT04-CR-19). The session's
+// recorded runtime kind is re-read through the Host before dispatch; a known difference is refused with
+// zero mutations.
 func (a *App) DeleteSession(sessionID string, cleanup backend.WorktreeCleanup) (backend.DeleteSessionOutcome, error) {
 	return a.backend.DeleteSessionBound(context.Background(), sessionID, cleanup)
 }

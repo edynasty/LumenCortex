@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { HostEventsHistoryError } from "../../lib/host-events-history-error";
 import type {
   HubCommandArgs,
   HubCommandOutcome,
@@ -42,29 +43,6 @@ export const MAX_SEEN_STEER_EVENTS = 4096;
 const READ_RETRY_MS = 3000;
 const READ_RETRY_MAX_MS = 30000;
 
-const TERMINAL_HISTORY_ERROR_PATTERNS = [
-  "event schema newer",
-  "event cursor schema newer",
-  "event type unsupported",
-  "unsupported event",
-  "unsupported schema",
-  "unsupported cursor",
-  "unsupported capability",
-  "unimplemented",
-  "cursor_expired",
-  "cursor expired",
-  "cursor_scope_mismatch",
-  "cursor scope mismatch",
-  "permission_denied",
-  "permission denied",
-  "invalid_argument",
-  "invalid argument",
-  "session not found",
-  "instance_changed",
-  "filter_changed",
-  "schema_changed",
-] as const;
-
 /** When a poll that failed `failures` times in a row reads again. */
 export function readRetryAt(now: number, failures: number): number {
   return now + Math.min(READ_RETRY_MS * 2 ** Math.max(0, failures - 1), READ_RETRY_MAX_MS);
@@ -73,15 +51,6 @@ export function readRetryAt(now: number, failures: number): number {
 /** When a transient events.history failure retries from its preserved applied cursor (R3-SOL-04). */
 export function historyRetryAt(now: number, failures: number): number {
   return now + Math.min(HISTORY_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), HISTORY_RETRY_MAX_MS);
-}
-
-/**
- * Distinguishes terminal history contract refusals (fail closed via reset, never retry or skip)
- * from transient transport/service failures (preserve cursor and retry with bounded backoff).
- */
-export function isTerminalHistoryError(cause: unknown): boolean {
-  const text = String(cause).toLowerCase();
-  return TERMINAL_HISTORY_ERROR_PATTERNS.some(pattern => text.includes(pattern));
 }
 
 function durableEventKey(scope: string, event: HostEvent): string | null {
@@ -100,11 +69,7 @@ function isUnidentifiedSteerApplied(event: HostEvent): boolean {
 }
 
 function rememberDurableEvent(seen: Set<string>, key: string): boolean {
-  if (seen.has(key)) return false;
-  if (seen.size >= MAX_SEEN_DURABLE_EVENTS) {
-    const oldest = seen.values().next().value;
-    if (oldest !== undefined) seen.delete(oldest);
-  }
+  if (seen.has(key) || seen.size >= MAX_SEEN_DURABLE_EVENTS) return false;
   seen.add(key);
   return true;
 }
@@ -147,8 +112,7 @@ export type SteerRow = { commandId: string; sessionId: string; text: string; sta
 
 // The event families whose live hints change what the view shows: a run's lifecycle and tools, the agent
 // tree, its tasks, leases, jobs, debug sessions and kernels, and the commands and messages that act on
-// them. Output and model deltas only extend the output channel. A durable event the stream applied is
-// always followed by a re-read (applyNotice), whatever its family.
+// them. Durable events have already passed the Go allowlist, unlike live hints.
 const VIEW_EVENTS = ["agent.", "hub.command.", "run.", "session.", "tool.", "subagent.", "task.", "task_state.",
   "worker.", "job.", "debug.", "eval."];
 
@@ -194,6 +158,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   const [gap, setGap] = useState<HubEventGap>();
   const [resumed, setResumed] = useState(false);
   const [output, setOutput] = useState<HostEvent[]>([]);
+  // The committed output window, so a replayed delivery is recognised without reading state.
+  const outputRef = useRef<HostEvent[]>([]);
   const [steers, setSteers] = useState<SteerRow[]>([]);
   const [messages, setMessages] = useState<WorkerMessage[]>([]);
   // Stream-only events (steer states, output) were lost and not replayed: the panel says so (HB-D02).
@@ -210,7 +176,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   // SR-03: track per-session unidentified agent.steer.applied arrivals and stream loss epochs so a
   // steer whose ControlHub answer resolves AFTER an unidentified applied or reset enters as "unknown",
   // never falsely as "queued" (and without guessing identity from order, timing, or text).
-  const unidentifiedAppliedEpoch = useRef(new Map<string, number>());
+  const pendingSteers = useRef(new Map<string, { sessionId: string; uncertain: boolean }>());
   const lostEpoch = useRef(0);
   // R2-SOL-03 / R3-B2: bounded durable event deduplication for general events, isolated from
   // unidentified agent.steer.applied so high-volume filler events never evict steer dedup entries.
@@ -223,6 +189,13 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   // R3-B4 & R3-SOL-04: bounded history catch-up continuation and transient-error retry state.
   // Stored in refs so normal view refreshes do not lose preserved cursors or backoff deadlines.
   const historyPendingMore = useRef(false);
+  // The next history page to read. A page that failed keeps its own cursor here (opaque, only ever
+  // handed back) until that page completes, so a newer live cursor can never make the reader skip it
+  // (R5-B3): view coverage and event progress advance separately.
+  const historyPageCursor = useRef("");
+  // Where this page chain last left the applied cursor. A completed page advances event progress only
+  // while that position is still the applied one: a view read that covered more in the meantime wins.
+  const historyChainApplied = useRef("");
   const historyContinueAtRef = useRef(0);
   const historyTransientFailures = useRef(0);
   const historyRetryAtRef = useRef(0);
@@ -244,15 +217,19 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     }, REFRESH_DELAY_MS);
   }, []);
 
-  const applyNotice = useCallback((next: HubEventNotice) => {
+  // Applies one notice and reports how many of its events it newly applied (R5-B3): the stream renews
+  // its reconnect budget only on that count, never on the receipt of events it discarded as replays.
+  const applyNotice = useCallback((next: HubEventNotice): number => {
     if (next.gap) {
       setGap(next.gap);
       setResumed(Boolean(next.repaired));
     }
     // The opening notice and an event the stream handled by re-reading both ask for Core's view.
     let refresh = Boolean(next.opened || next.refresh);
+    let applied = 0;
     const activeScope = scopeRef.current;
     for (const event of next.events) {
+      let credit = true;
       const key = durableEventKey(activeScope, event);
       if (key !== null) {
         if (isUnidentifiedSteerApplied(event)) {
@@ -268,12 +245,17 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
             steerDedupSaturated.current = true;
             lostEpoch.current += 1;
             setEventsLost(true);
+            setSteers(rows => rows.map(row => row.status === "queued" ? { ...row, status: "unknown" } : row));
+            continue;
           }
-        } else if (!rememberDurableEvent(seenDurableEvents.current, key)) {
-          // R2-SOL-03 / R3-B2: identical durable event already applied across History/Live/Replay.
-          continue;
+        } else {
+          if (seenDurableEvents.current.has(key)) continue;
+          // Continue consuming supported events after saturation, but cannot prove a new identity.
+          credit = rememberDurableEvent(seenDurableEvents.current, key);
         }
       }
+      // Only independently consumed effects or an exact reviewed event that invalidates the view
+      // demonstrate progress; output that was already displayed does not count.
       if (event.type === "agent.steer.queued" || event.type === "agent.steer.applied") {
         const commandId = typeof event.data?.commandId === "string" ? event.data.commandId : "";
         const status: SteerRow["status"] = event.type === "agent.steer.applied" ? "applied" : "queued";
@@ -283,7 +265,9 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
           // rows stop claiming to wait; the correlation is a Core requirement (DT04-CR-16), never a guess
           // from order or timing.
           const session = event.sessionId ?? "";
-          unidentifiedAppliedEpoch.current.set(session, (unidentifiedAppliedEpoch.current.get(session) ?? 0) + 1);
+          for (const pending of pendingSteers.current.values()) {
+            if (pending.sessionId === session) pending.uncertain = true;
+          }
           setSteers(rows => rows.map(row => row.status === "queued" && row.sessionId === session ? { ...row, status: "unknown" } : row));
         } else if (commandId) {
           const sent = steerTexts.current.get(commandId);
@@ -295,17 +279,25 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
           });
         }
         refresh = true;
+        if (credit && (commandId || status === "applied")) applied += 1;
         continue;
       }
       if (isOutputEvent(event.type)) {
-        setOutput(rows => rows.some(row => row.id === event.id) ? rows : [...rows, event].slice(-MAX_OUTPUT));
+        // Output rows are the page's own bounded window: an event already in it changes nothing, so a
+        // replayed delivery is not new progress (the ref mirrors the rows the page commits).
+        if (!outputRef.current.some(row => row.id === event.id)) {
+          outputRef.current = [...outputRef.current, event].slice(-MAX_OUTPUT);
+          setOutput(outputRef.current);
+          if (credit && key !== null) applied += 1;
+        }
         continue;
       }
       // The backend passes on a durable event only because this panel re-reads Core's view for it
       // (desktopKnowsEvent, exact reviewed types): including ones the panel has no handling of its own for.
-      if (event.reliability !== "live" || changesView(event.type)) refresh = true;
+      if (key !== null || changesView(event.type)) { refresh = true; if (credit && key !== null) applied += 1; }
     }
     if (refresh) scheduleRefresh();
+    return applied;
   }, [scheduleRefresh]);
 
   // Live stream through the Host: applied events in history order, live output, and the gap it reports
@@ -330,7 +322,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     workspace,
     workspaceGeneration,
   );
-  const { live: streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset } = stream;
+  const { live: streamLive, beginRead, viewRead, getAppliedCursor, isCurrentRead, advanceReconciledCursor, handleHistoryReset } = stream;
 
   // SR-02 B3 & R3-B5: track committed worker-message cursor and rows per root session so a mid-pagination
   // failure never drops committed pages or jumps past unapplied data, and unacked messages refresh in place.
@@ -343,12 +335,14 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     rootRef.current = rootSessionId;
     scopeRef.current = `${workspace}\0${workspaceGeneration}\0${rootSessionId}`;
     workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
-    unidentifiedAppliedEpoch.current.clear();
+    pendingSteers.current.clear();
     seenDurableEvents.current.clear();
     seenUnidentifiedSteerApplied.current.clear();
     steerDedupSaturated.current = false;
     historyPendingMore.current = false;
     historyContinueAtRef.current = 0;
+    historyPageCursor.current = "";
+    historyChainApplied.current = "";
     historyTransientFailures.current = 0;
     historyRetryAtRef.current = 0;
     historyRetryExhausted.current = false;
@@ -357,10 +351,15 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     steerTexts.current.clear();
     setMessages([]);
     setSteers([]);
+    outputRef.current = [];
     setOutput([]);
     setGap(undefined);
     setResumed(false);
     setEventsLost(false);
+    setBusy(false);
+    setView(undefined);
+    setNotice("");
+    setStopNotice(null);
     setActionError("");
     setViewError("");
     setMessagesError("");
@@ -375,7 +374,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     let retryAt = 0;
     let continueTimer: number | undefined;
     const armContinue = () => {
-      if (disposed || !streamLive || historyRetryExhausted.current || !historyPendingMore.current || continueTimer !== undefined) {
+      if (disposed || historyRetryExhausted.current || !historyPendingMore.current || continueTimer !== undefined) {
         return;
       }
       const targetAt = historyRetryAtRef.current > 0 ? historyRetryAtRef.current : historyContinueAtRef.current;
@@ -394,16 +393,22 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
         armContinue();
         return;
       }
-      let after = getAppliedCursor();
+      // A failed or in-flight page owns the checkpoint until the whole chain is consumed.
+      let after = historyPageCursor.current || getAppliedCursor();
       if (!after) {
         historyPendingMore.current = false;
         historyContinueAtRef.current = 0;
+        historyPageCursor.current = "";
         return;
       }
+      historyPageCursor.current = after;
+      historyPendingMore.current = true;
+      const valid = () => !disposed && isCurrentRead(token);
+      if (!historyChainApplied.current) historyChainApplied.current = after;
       try {
         for (let pageIndex = 0; pageIndex < MAX_HISTORY_RECONCILE_PAGES; pageIndex++) {
           const page = await bridge.eventsHistory(rootSessionId, after, HISTORY_RECONCILE_LIMIT);
-          if (disposed || rootRef.current !== rootSessionId) return;
+          if (!valid()) return;
           // Any successful history page clears prior transient history error/backoff state.
           historyTransientFailures.current = 0;
           historyRetryAtRef.current = 0;
@@ -412,6 +417,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
           if (page.reset) {
             historyPendingMore.current = false;
             historyContinueAtRef.current = 0;
+            historyPageCursor.current = "";
+            historyChainApplied.current = "";
             handleHistoryReset(token);
             return;
           }
@@ -429,20 +436,30 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
             if (page.hasMore && page.nextCursor === after) {
               historyPendingMore.current = false;
               historyContinueAtRef.current = 0;
+              historyPageCursor.current = "";
+              historyChainApplied.current = "";
               handleHistoryReset(token);
               return;
             }
             after = page.nextCursor;
-            advanceReconciledCursor(token, page.nextCursor);
+            // The pinned cursor moves with the page chain even when event progress may not (a view read
+            // covered more meanwhile): the next page continues from here either way.
+            historyPageCursor.current = after;
+            advanceReconciledCursor(token, page.nextCursor, historyChainApplied.current);
+            historyChainApplied.current = after;
           }
           if (!page.hasMore) {
             historyPendingMore.current = false;
             historyContinueAtRef.current = 0;
+            historyPageCursor.current = "";
+            historyChainApplied.current = "";
             return;
           }
           if (!page.nextCursor) {
             historyPendingMore.current = false;
             historyContinueAtRef.current = 0;
+            historyPageCursor.current = "";
+            historyChainApplied.current = "";
             handleHistoryReset(token);
             return;
           }
@@ -453,12 +470,14 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
         historyContinueAtRef.current = Date.now() + HISTORY_CONTINUE_DELAY_MS;
         armContinue();
       } catch (cause) {
-        if (disposed || rootRef.current !== rootSessionId) return;
-        if (isTerminalHistoryError(cause)) {
+        if (!valid()) return;
+        if (cause instanceof HostEventsHistoryError && cause.retry === "never") {
           // R3-B3 / R3-SOL-04: fail closed on terminal contract refusals (unknown required event,
           // newer schema/cursor schema, permission/cursor reset) without retrying or skipping.
           historyPendingMore.current = false;
           historyContinueAtRef.current = 0;
+          historyPageCursor.current = "";
+          historyChainApplied.current = "";
           historyTransientFailures.current = 0;
           historyRetryAtRef.current = 0;
           historyRetryExhausted.current = false;
@@ -492,13 +511,19 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
       const token = beginRead();
       try {
         const next = await bridge.hubView(rootSessionId);
-        if (!disposed) {
+        if (!disposed && scopeRef.current === scopeKey) {
           failures = 0;
           retryAt = 0;
           setView(next);
           setViewError("");
-          viewRead(token);
-          if (reconcileTrailing && streamLive) {
+          // HubView does not recover durable stream-only state. Once a catch-up is due, pin its
+          // starting checkpoint before a newer view read can advance the stream's resume position.
+          const after = getAppliedCursor();
+          if (reconcileTrailing && after && !historyRetryExhausted.current && !historyPageCursor.current) {
+            historyPageCursor.current = after;
+          }
+          viewRead(historyPageCursor.current ? undefined : token);
+          if (reconcileTrailing && (streamLive || historyPendingMore.current)) {
             await reconcileTrailingHistory(token);
           }
         }
@@ -513,24 +538,22 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
     const shouldReconcileNow = forceReconcileRef.current;
     forceReconcileRef.current = false;
     void read(shouldReconcileNow);
-    if (streamLive && historyPendingMore.current && !historyRetryExhausted.current) armContinue();
+    if (historyPendingMore.current && !historyRetryExhausted.current) armContinue();
     // Events drive the refresh while the stream is up; without it the view polls. A live stream is still
     // reconciled now and then: a Wails delivery has no acknowledgement, and the last notice of a quiet
     // stream that never arrived leaves no later number to show the hole.
     let ticks = 0;
     const timer = window.setInterval(() => {
       ticks += 1;
-      if (!streamLive) void read(false);
-      else if (!historyRetryExhausted.current && (historyPendingMore.current || ticks % LIVE_RECONCILE_TICKS === 0)) {
-        if (historyRetryAtRef.current <= Date.now()) void read(true);
-      }
+      const reconcile = !historyRetryExhausted.current && (historyPendingMore.current || (streamLive && ticks % LIVE_RECONCILE_TICKS === 0));
+      if (!streamLive || (reconcile && historyRetryAtRef.current <= Date.now())) void read(reconcile);
     }, 3000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
       if (continueTimer !== undefined) window.clearTimeout(continueTimer);
     };
-  }, [rootSessionId, workspace, workspaceGeneration, revision, streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable, labels.hubStreamUnavailable]);
+  }, [rootSessionId, scopeKey, revision, streamLive, beginRead, viewRead, getAppliedCursor, isCurrentRead, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable, labels.hubStreamUnavailable]);
 
   useEffect(() => {
     let disposed = false;
@@ -614,36 +637,39 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   const command = useCallback(async (agentId: string, verb: HubVerb, args?: HubCommandArgs, commandId = crypto.randomUUID()): Promise<HubCommandOutcome | undefined> => {
     const agent = view?.agents.find(row => row.sessionId === agentId);
     if (!agent || busy) return undefined;
+    const owner = scopeKey;
+    const current = () => mounted.current && scopeRef.current === owner;
     setBusy(true);
     try {
       const outcome = await bridge.controlHub({ sessionId: agent.sessionId, runId: agent.runId, commandId, expectedRevision: agent.revision, verb, args });
-      if (mounted.current) {
+      if (current()) {
         setActionError("");
         applyOutcome(outcome);
       }
-      return outcome;
+      return current() ? outcome : undefined;
     } catch (cause) {
-      if (mounted.current) setActionError(String(cause));
+      if (current()) setActionError(String(cause));
       return undefined;
     } finally {
-      if (mounted.current) setBusy(false);
+      if (current()) setBusy(false);
     }
-  }, [view, busy, applyOutcome]);
+  }, [view, busy, applyOutcome, scopeKey]);
 
   /** A steer; true when Core took it (queued, duplicate, or ran without a recorded outcome). */
   const steer = useCallback(async (agentId: string, text: string): Promise<boolean> => {
     const commandId = crypto.randomUUID();
-    const requestRoot = rootSessionId;
-    const appliedBefore = unidentifiedAppliedEpoch.current.get(agentId) ?? 0;
+    const requestScope = scopeKey;
     const lostBefore = lostEpoch.current;
+    const pending = { sessionId: agentId, uncertain: false };
+    if (pendingSteers.current.size >= MAX_STEERS) return false;
+    pendingSteers.current.set(commandId, pending);
     steerTexts.current.set(commandId, { text, sessionId: agentId });
     const outcome = await command(agentId, "steer", { text }, commandId);
+    pendingSteers.current.delete(commandId);
+    steerTexts.current.delete(commandId);
     if (!outcome || outcome.status === "rejected") return false;
-    if (mounted.current && rootRef.current === requestRoot) {
-      const uncertain =
-        steerDedupSaturated.current ||
-        (unidentifiedAppliedEpoch.current.get(agentId) ?? 0) > appliedBefore ||
-        lostEpoch.current > lostBefore;
+    if (mounted.current && scopeRef.current === requestScope) {
+      const uncertain = steerDedupSaturated.current || pending.uncertain || lostEpoch.current > lostBefore;
       const initialStatus: SteerRow["status"] = uncertain ? "unknown" : "queued";
       setSteers(rows =>
         rows.some(row => row.commandId === commandId)
@@ -652,7 +678,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
       );
     }
     return true;
-  }, [command, rootSessionId]);
+  }, [command, scopeKey]);
 
   const handoff = useCallback(async (agentId: string, args: { target?: string; agent?: string; note?: string }): Promise<boolean> => {
     const outcome = await command(agentId, "handoff", args);
@@ -665,18 +691,20 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy, workspace = 
   // cancel) changes the projection without an outcome to apply: read the view again.
   const act = useCallback(async (operation: () => Promise<unknown>): Promise<boolean> => {
     if (busy) return false;
+    const current = () => mounted.current && scopeRef.current === scopeKey;
     setBusy(true);
     try {
       await operation();
-      if (mounted.current) { setActionError(""); setNotice(""); setStopNotice(null); scheduleRefresh(); }
+      if (!current()) return false;
+      setActionError(""); setNotice(""); setStopNotice(null); scheduleRefresh();
       return true;
     } catch (cause) {
-      if (mounted.current) setActionError(String(cause));
+      if (current()) setActionError(String(cause));
       return false;
     } finally {
-      if (mounted.current) setBusy(false);
+      if (current()) setBusy(false);
     }
-  }, [busy, scheduleRefresh]);
+  }, [busy, scheduleRefresh, scopeKey]);
 
   return {
     view, error, notice, stopNotice, busy, gap, resumed, output, steers, messages, eventsLost,

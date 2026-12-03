@@ -224,7 +224,7 @@
       "method": "DeleteSession",
       "domain": "session",
       "target": "host",
-      "coreTypes": 6,
+      "coreTypes": 5,
       "callers": [
         "components/worktree/WorktreeCleanupDialog.tsx"
       ]
@@ -496,7 +496,9 @@
       "target": "host",
       "coreTypes": 0,
       "callers": [
-        "components/timeline/useTimelineEvents.ts"
+        "components/timeline/useAgentHub.ts",
+        "components/timeline/useTimelineEvents.ts",
+        "lib/host-events-history-error.ts"
       ]
     },
     {
@@ -726,9 +728,9 @@
       "callers": [
         "App.tsx",
         "app/hooks/useAgentActions.ts",
-        "app/hooks/useRuntimeEvents.ts",
         "app/hooks/useSessionMaintenanceActions.ts",
-        "app/hooks/useWorkspaceController.ts"
+        "app/hooks/useWorkspaceController.ts",
+        "components/sessions/useGateApprovals.ts"
       ]
     },
     {
@@ -1131,7 +1133,7 @@
       "method": "RemoveSessionWorktree",
       "domain": "workspace",
       "target": "host",
-      "coreTypes": 5,
+      "coreTypes": 4,
       "callers": [
         "components/worktree/WorktreeCleanupDialog.tsx"
       ]

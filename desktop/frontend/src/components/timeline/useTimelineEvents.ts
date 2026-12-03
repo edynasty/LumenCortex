@@ -65,7 +65,7 @@ export function historyEvent(event: HostEvent, order: number): RuntimeEvent {
  * back on shows the current window.
  * A failed read keeps the window and stops until `retry`.
  */
-export function useTimelineEvents(sessionId: string, search: string) {
+export function useTimelineEvents(sessionId: string, search: string, workspaceGeneration?: number) {
   const [events, setEvents] = useState<RuntimeEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -175,7 +175,8 @@ export function useTimelineEvents(sessionId: string, search: string) {
 
     let pending: RuntimeEvent[] = [];
     const unsubscribe = search ? () => undefined : onRuntimeEvent((event) => {
-      if (event.sessionId !== sessionId || !isTimelineEvent(event.type)) return;
+      if ((workspaceGeneration !== undefined && event.workspaceGeneration !== workspaceGeneration) ||
+          event.sessionId !== sessionId || !isTimelineEvent(event.type)) return;
       if (event.cursor) {
         // A durable event: the history read brings it, in Core's order.
         if (caughtUp) void read();
@@ -197,7 +198,7 @@ export function useTimelineEvents(sessionId: string, search: string) {
     const poll = window.setInterval(() => { if (caughtUp) void read(); }, POLL_MS);
     void read();
     return () => { disposed = true; unsubscribe(); window.clearInterval(flush); window.clearInterval(poll); };
-  }, [sessionId, search, revision]);
+  }, [sessionId, search, workspaceGeneration, revision]);
 
   return {
     events, loading, error, trimmed, pruned, live, setLive,

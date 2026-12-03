@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorktreeInspection } from "../types";
-import { worktreeCleanupChoices } from "./worktree-cleanup";
+import { buildBoundWorktreeCleanup, discardAllowedForRole, worktreeCleanupChoices } from "./worktree-cleanup";
 
 const owner: WorktreeInspection = {
   sessionId: "s1",
@@ -51,5 +51,57 @@ describe("worktreeCleanupChoices", () => {
     const local: WorktreeInspection = { sessionId: "s2", exists: false, registered: false, branchExists: false };
     expect(kinds(local, "delete")).toEqual(["default"]);
     expect(kinds(local, "remove")).toEqual([]);
+  });
+});
+
+describe("buildBoundWorktreeCleanup", () => {
+  const inspected = {
+    workspace: "/ws-a",
+    workspaceGen: 7,
+    sessionId: "s1",
+    checkoutPath: "/repo/.lumencortex-worktrees/s1",
+    inspectionToken: "wtinsp-7-1",
+    role: "owner" as const,
+    head: "abc123",
+    statusDigest: "sha256:d1",
+  };
+
+  it("carries the inspected HEAD and status digest so the backend can refuse a target that was not shown", () => {
+    expect(buildBoundWorktreeCleanup({}, "remove", { mode: "remove", sessionId: "s1" }, inspected, "/ws-a", 7)).toEqual({
+      expectedWorkspace: "/ws-a",
+      expectedWorkspaceGeneration: 7,
+      expectedCheckoutPath: "/repo/.lumencortex-worktrees/s1",
+      expectedOperation: "remove",
+      inspectionToken: "wtinsp-7-1",
+      expectedHead: "abc123",
+      expectedStatusDigest: "sha256:d1",
+    });
+  });
+
+  it("adds no HEAD or digest for a local session, whose inspection has neither", () => {
+    const local = { ...inspected, checkoutPath: "", role: "" as const, head: "", statusDigest: "" };
+    const bound = buildBoundWorktreeCleanup({}, "delete", { mode: "delete", sessionId: "s1" }, local, "/ws-a", 7);
+    expect(bound.expectedHead).toBeUndefined();
+    expect(bound.expectedStatusDigest).toBeUndefined();
+    expect(bound.expectedOperation).toBe("delete");
+  });
+});
+
+describe("discardAllowedForRole", () => {
+  it("allows a discard only for an owner checkout", () => {
+    expect(discardAllowedForRole("owner")).toBe(true);
+    expect(discardAllowedForRole("borrower")).toBe(false);
+    expect(discardAllowedForRole("uncertain")).toBe(false);
+    expect(discardAllowedForRole("")).toBe(false);
+    expect(discardAllowedForRole(undefined)).toBe(false);
+  });
+});
+
+describe("worktreeCleanupChoices role gating", () => {
+  it("never offers a discard for a non-owner target even when Core reports a head", () => {
+    const borrower = { ...owner, role: "borrower" as const, unappliedCommits: ["c1"] };
+    expect(worktreeCleanupChoices(borrower, "remove").map((c) => c.kind)).toEqual(["default"]);
+    const uncertain = { ...owner, role: "uncertain" as const, unappliedCommits: ["c1"] };
+    expect(worktreeCleanupChoices(uncertain, "remove").map((c) => c.kind)).toEqual(["keepBranch"]);
   });
 });

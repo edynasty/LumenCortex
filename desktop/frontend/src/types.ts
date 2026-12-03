@@ -275,11 +275,15 @@ export type WorktreeInspection = {
   workspace?: string;
   workspaceGeneration?: number;
   inspectionToken?: string;
+  removeInspectionToken?: string;
 };
 
 // The default cleanup is {}. keepBranch and discard widen it; Core re-validates a
 // discard against the head and digest the user reviewed. Expected* fields bind the
 // destructive action to the inspected workspace, generation, checkout, operation, and token (R3-SOL-07).
+// expectedHead/expectedStatusDigest are Desktop's own confirmation of the inspected owner checkout
+// (Core 9ccc200 only compares them for a discard): a removal of an existing owner checkout that does
+// not name them is refused before dispatch.
 export type WorktreeCleanup = {
   keepBranch?: boolean;
   discard?: { expectHead: string; expectStatusDigest: string };
@@ -288,6 +292,8 @@ export type WorktreeCleanup = {
   expectedCheckoutPath?: string;
   expectedOperation?: "delete" | "remove";
   inspectionToken?: string;
+  expectedHead?: string;
+  expectedStatusDigest?: string;
 };
 
 export type WorktreeCleanupResult = {
@@ -553,6 +559,8 @@ export type WorkspaceState = {
 };
 
 export type RuntimeEvent = {
+  /** Runtime owner stamped before the Desktop event enters the Wails queue. */
+  workspaceGeneration?: number;
   id?: string;
   schemaVersion?: number;
   runId?: string;

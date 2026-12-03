@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
+import { beginWorkspaceUpdate } from "./useWorkspaceController";
 import type {
   Message,
   RuntimeEvent,
@@ -270,6 +271,7 @@ export function useSessionRuntimeState({
     const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
     const targetsActiveThread = reqOwner.sessionId === sessionId;
     const seq = ++opSeqRef.current;
+    const commitWorkspace = beginWorkspaceUpdate(setWorkspaceState);
     // R3-D2 + R3-SOL-02: Read each authoritative domain independently and commit ONLY fulfilled
     // slices whose owner still matches `(workspace, workspaceGeneration, sessionId, selectionEpoch)`.
     const [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes] = await Promise.allSettled([
@@ -294,7 +296,7 @@ export function useSessionRuntimeState({
     }
     if (sessionRes.status === "fulfilled" && sameWorkspaceOwner(activeOwnerRef.current, reqOwner)) {
       const session = sessionRes.value;
-      setWorkspaceState((current) => ({
+      commitWorkspace((current) => ({
         ...current,
         sessions: current.sessions.map((item) => item.id === session.id ? session : item),
       }));

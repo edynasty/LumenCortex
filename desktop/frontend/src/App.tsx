@@ -48,6 +48,7 @@ export default function App() {
 
   const {
     state,
+    liveRevision,
     setState,
     recentProjects, missingProjects, removeRecentProject,
     config,
@@ -181,6 +182,7 @@ export default function App() {
   }, [agentsEvent, panelEvent, subjectEvent]);
   const { events, clearEvents } = useRuntimeEvents({
     selectedSessionId: selected,
+    workspaceGeneration: state.workspaceGeneration ?? 0,
     setWorkspaceState: setState,
     refreshLSPStatus,
     handleSessionRuntimeEvent,
@@ -219,6 +221,7 @@ export default function App() {
     reconcileWorkspaceState,
   } = useSessionMaintenanceActions({
     workspace: state.workspace,
+    workspaceGeneration: state.workspaceGeneration,
     selectedSessionId: selected,
     busy,
     command,
@@ -259,6 +262,7 @@ export default function App() {
       workspace={state.workspace} workspaceGeneration={state.workspaceGeneration ?? 0}
       sessions={state.sessions}
       sessionsMore={state.sessionsMore}
+      liveRevision={liveRevision}
       activeRunIds={activeRunIds}
       groups={sessionGroups}
       recentProjects={recentProjects}

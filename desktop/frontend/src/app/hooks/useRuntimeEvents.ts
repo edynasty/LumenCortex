@@ -1,11 +1,13 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { bridge, onRuntimeEvent } from "../../lib/bridge";
+import { onRuntimeEvent } from "../../lib/bridge";
 import type { RuntimeEvent, WorkspaceState } from "../../types";
+import { currentWorkspaceGeneration, readWorkspace } from "./useWorkspaceController";
 
 const MAX_VISIBLE_EVENTS = 180;
 
 type Options = {
   selectedSessionId: string;
+  workspaceGeneration?: number;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
   refreshLSPStatus: () => Promise<void>;
   handleSessionRuntimeEvent: (event: RuntimeEvent) => void;
@@ -18,14 +20,20 @@ export function eventsOf(events: RuntimeEvent[], sessionId: string) {
 
 export function useRuntimeEvents({
   selectedSessionId,
+  workspaceGeneration,
   setWorkspaceState,
   refreshLSPStatus,
   handleSessionRuntimeEvent,
 }: Options) {
-  const [events, setEvents] = useState<RuntimeEvent[]>([]);
+  const [buffer, setBuffer] = useState<{ generation?: number; events: RuntimeEvent[] }>({ events: [] });
 
   useEffect(() => onRuntimeEvent((event) => {
-    setEvents((current) => [...current, event].slice(-MAX_VISIBLE_EVENTS));
+    const currentGeneration = workspaceGeneration === undefined ? undefined : currentWorkspaceGeneration(setWorkspaceState) ?? workspaceGeneration;
+    if (currentGeneration !== undefined && (event.workspaceGeneration !== currentGeneration || workspaceGeneration !== currentGeneration)) return;
+    setBuffer((current) => ({
+      generation: workspaceGeneration,
+      events: [...(current.generation === workspaceGeneration ? current.events : []), event].slice(-MAX_VISIBLE_EVENTS),
+    }));
 
     if (
       event.type === "run.started" ||
@@ -35,7 +43,7 @@ export function useRuntimeEvents({
       event.type === "workflow.gate_waiting" ||
       event.type === "workflow.approved"
     ) {
-      bridge.state().then(setWorkspaceState).catch(() => undefined);
+      void readWorkspace(setWorkspaceState).catch(() => undefined);
     }
 
     // Core reports each server's lifecycle (started, ready, idle_stop, crashed, evicted, unavailable,
@@ -53,10 +61,11 @@ export function useRuntimeEvents({
     refreshLSPStatus,
     selectedSessionId,
     setWorkspaceState,
+    workspaceGeneration,
   ]);
 
   return {
-    events,
-    clearEvents: () => setEvents([]),
+    events: buffer.generation === workspaceGeneration ? buffer.events : [],
+    clearEvents: () => setBuffer({ generation: workspaceGeneration, events: [] }),
   };
 }

@@ -37,30 +37,29 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
   const splitDiffAvailable = useSplitDiffAvailable();
   const [revertOpen, setRevertOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
-  // R3-SOL-O1: Keep review drafts isolated per sessionId so switching threads never carries over or
-  // overwrites another thread's draft, and a late send receipt only affects its originating session.
-  const draftsRef = useRef<Map<string, string>>(new Map());
+  // The route scopes this component to the Go workspace owner. Store each draft as a unique
+  // revision; equal text edited again is still a different revision from the submitted one.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, { text: string }>>(() => new Map());
+  const draft = drafts.get(sessionId);
+  const instruction = draft?.text ?? "";
   const activeSessionRef = useRef(sessionId);
   activeSessionRef.current = sessionId;
-  const [instruction, setInstructionState] = useState(() => draftsRef.current.get(sessionId) ?? "");
-  const [instructionNotice, setInstructionNotice] = useState("");
+  const [feedback, setFeedback] = useState<{ session: string; message: string }>();
+  const instructionNotice = feedback?.session === sessionId ? feedback?.message : "";
   const instructionBox = useRef<HTMLTextAreaElement>(null);
   const setInstruction = (next: string | ((prev: string) => string)) => {
-    setInstructionState((prev) => {
-      const value = typeof next === "function" ? next(prev) : next;
-      if (value) draftsRef.current.set(activeSessionRef.current, value);
-      else draftsRef.current.delete(activeSessionRef.current);
-      if (draftsRef.current.size > 64) {
-        const oldest = draftsRef.current.keys().next().value;
-        if (oldest !== undefined) draftsRef.current.delete(oldest);
+    setDrafts((current) => {
+      const value = typeof next === "function" ? next(current.get(sessionId)?.text ?? "") : next;
+      const updated = new Map(current);
+      updated.delete(sessionId);
+      if (value) updated.set(sessionId, { text: value });
+      if (updated.size > 64) {
+        const oldest = updated.keys().next().value;
+        if (oldest !== undefined) updated.delete(oldest);
       }
-      return value;
+      return updated;
     });
   };
-  useEffect(() => {
-    setInstructionState(draftsRef.current.get(sessionId) ?? "");
-    setInstructionNotice("");
-  }, [sessionId]);
   const lines = useMemo(() => parseUnifiedDiff(review.diff.content), [review.diff.content]);
   const rows = useMemo(() => splitDiffRows(lines), [lines]);
   const stats = useMemo(() => diffStats(lines), [lines]);
@@ -232,10 +231,10 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               value={instruction}
               onChange={(event) => {
                 setInstruction(event.target.value);
-                if (instructionNotice) setInstructionNotice("");
+                if (instructionNotice) setFeedback(undefined);
               }}
               placeholder={labels.reviewInstructionPlaceholder}
-              disabled={agentBusy || agentRunning || !review.selectedPath}
+              disabled={!review.selectedPath}
             />
             <Button
               variant="primary"
@@ -243,18 +242,17 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               onClick={async () => {
                 const value = instruction.trim();
                 if (!value) return;
-                const submittedSession = sessionId;
+                const submitted = draft;
                 const outcome = await onSendInstruction(review.selectedPath, value);
-                // R3-D3 + R3-SOL-O1: Clear ONLY the originating session's draft when Core accepted it;
-                // never clear a different thread's draft if the user switched threads while in flight.
                 if (outcome?.status === "sent") {
-                  draftsRef.current.delete(submittedSession);
-                  if (activeSessionRef.current === submittedSession) {
-                    setInstructionState("");
-                    setInstructionNotice("");
-                  }
-                } else if (outcome?.reason && activeSessionRef.current === submittedSession) {
-                  setInstructionNotice(outcome.reason);
+                  setDrafts((current) => {
+                    if (current.get(sessionId) !== submitted) return current;
+                    const updated = new Map(current);
+                    updated.delete(sessionId);
+                    return updated;
+                  });
+                } else if (outcome?.reason && activeSessionRef.current === sessionId) {
+                  setFeedback({ session: sessionId, message: outcome.reason });
                 }
               }}
             >

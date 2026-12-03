@@ -109,10 +109,31 @@ var ErrEventCursorSchemaUnsupported = errors.New("event cursor schema newer than
 // hostclient.Tracker, R3-B3).
 var ErrEventTypeUnsupported = errors.New("event type unsupported by this Desktop")
 
+// hostRefusal is a history refusal that is both the stable sentinel above (errors.Is) and a Host error
+// with the contract's code and retry class (hostapi.AsError). The page decides from that code — the
+// message is only for a person — so a refusal carries the same structural classification as a refusal
+// the Host itself returns, and no consumer has to match its prose (R5-B4).
+type hostRefusal struct {
+	sentinel error
+	host     *hostapi.Error
+}
+
+func (e *hostRefusal) Error() string { return e.host.Error() }
+
+// Unwrap exposes both the sentinel and the Host error to errors.Is / errors.As.
+func (e *hostRefusal) Unwrap() []error { return []error{e.sentinel, e.host} }
+
+// refuse builds a refusal of code (whose retry class hostapi owns: RetryNever for these) naming sentinel.
+func refuse(sentinel error, code hostapi.Code, format string, args ...any) error {
+	detail := sentinel.Error() + ": " + fmt.Sprintf(format, args...)
+	return &hostRefusal{sentinel: sentinel, host: hostapi.NewError(code, detail)}
+}
+
 func knownEventSchemas(events []hostapi.EventEnvelope) error {
 	for _, e := range events {
 		if e.SchemaVersion > hostapi.SupportedEventSchema {
-			return fmt.Errorf("%w: event %s has schema %d, this Desktop reads up to %d", ErrEventSchemaUnsupported, e.ID, e.SchemaVersion, hostapi.SupportedEventSchema)
+			return refuse(ErrEventSchemaUnsupported, hostapi.CodeSchemaTooNew,
+				"event %s has schema %d, this Desktop reads up to %d", e.ID, e.SchemaVersion, hostapi.SupportedEventSchema)
 		}
 	}
 	return nil
@@ -122,7 +143,8 @@ func knownEventSchemas(events []hostapi.EventEnvelope) error {
 // events.history page: cursor schema, envelope schema, and required/unpublished unknown event types.
 func validateHistoryPage(page hostapi.EventsHistoryPage, known func(string) bool) error {
 	if page.CursorSchema > hostapi.CursorSchemaV11 {
-		return fmt.Errorf("%w: cursor schema %d, this Desktop reads up to %d", ErrEventCursorSchemaUnsupported, page.CursorSchema, hostapi.CursorSchemaV11)
+		return refuse(ErrEventCursorSchemaUnsupported, hostapi.CodeSchemaTooNew,
+			"cursor schema %d, this Desktop reads up to %d", page.CursorSchema, hostapi.CursorSchemaV11)
 	}
 	if err := knownEventSchemas(page.Events); err != nil {
 		return err
@@ -141,7 +163,8 @@ func validateHistoryPage(page hostapi.EventsHistoryPage, known func(string) bool
 		case hostapi.EventClassOptional, hostapi.EventClassHint:
 			continue
 		default:
-			return fmt.Errorf("%w: event %s has required/unpublished type %q", ErrEventTypeUnsupported, e.ID, e.Type)
+			return refuse(ErrEventTypeUnsupported, hostapi.CodeNotSupported,
+				"event %s has required/unpublished type %q", e.ID, e.Type)
 		}
 	}
 	return nil

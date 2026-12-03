@@ -94,6 +94,11 @@ import type {
   DeleteSessionOutcome
 } from "../types";
 
+import { HostEventsHistoryError } from "./host-events-history-error";
+import type { HostEventsHistoryResult } from "./host-events-history-error";
+export type { HostEventsHistoryRefusal, HostEventsHistoryResult } from "./host-events-history-error";
+export { HostEventsHistoryError, isHostEventsHistoryError, isTerminalHostEventsHistoryError } from "./host-events-history-error";
+
 export type AppAPI = {
   ConfigureHub(id: string, specs: HubTaskSpec[]): Promise<void>;
   GetHubView(id: string): Promise<HubView>;
@@ -104,7 +109,7 @@ export type AppAPI = {
   GetWorkerMessages(root: string, after: number): Promise<WorkerMessagePage>;
   QueryRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
   ResumeRuntimeEvents(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
-  GetEventsHistory(sessionId: string, after: string, limit: number): Promise<HostEventsPage>;
+  GetEventsHistory(sessionId: string, after: string, limit: number): Promise<HostEventsHistoryResult>;
   GetExecutionTimeline(query: RuntimeEventQuery): Promise<RuntimeEventPage>;
   GetRunSnapshot(sessionId: string): Promise<RunSnapshot>;
   GetWorkerTree(sessionId: string): Promise<WorkerTree>;
@@ -320,8 +325,18 @@ export const bridge = {
   workerMessages: (root: string, after = 0) => api().GetWorkerMessages(root, after),
   queryRuntimeEvents: (query: RuntimeEventQuery) => api().QueryRuntimeEvents(query),
   resumeRuntimeEvents: (query: RuntimeEventQuery) => api().ResumeRuntimeEvents(query),
-  /** One page of durable history through the Host (events.history); the timeline's search goes to `resumeRuntimeEvents` instead. */
-  eventsHistory: (sessionId: string, after: string, limit: number) => api().GetEventsHistory(sessionId, after, limit),
+  /**
+   * One page of durable history through the Host (events.history); the timeline's search goes to
+   * `resumeRuntimeEvents` instead. A refused read arrives in the result's `refusal` and is thrown as
+   * `HostEventsHistoryError` (stable `code`, `retry`, readable message) — classify it with
+   * `isTerminalHostEventsHistoryError`, never by its text. A cursor the Host cannot resume is not a
+   * refusal: the page still resolves, with `reset` naming the reason.
+   */
+  eventsHistory: async (sessionId: string, after: string, limit: number): Promise<HostEventsPage> => {
+    const result = await api().GetEventsHistory(sessionId, after, limit);
+    if (result.refusal) throw new HostEventsHistoryError(result.refusal);
+    return result;
+  },
   executionTimeline: (query: RuntimeEventQuery) => api().GetExecutionTimeline(query),
   runSnapshot: (sessionId: string) => api().GetRunSnapshot(sessionId),
   workerTree: (sessionId: string) => api().GetWorkerTree(sessionId),
