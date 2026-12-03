@@ -46,8 +46,23 @@ type GlobalReceiptStore struct {
 }
 
 // OpenGlobalReceiptStore opens or creates <stateDir>/global_receipts.db (0600 inside 0700 stateDir)
-// and loads/creates the server-private 32-byte HMAC key (<stateDir>/receipt_hmac.key, 0600).
+// under exclusive daemon startup ownership, loading/creating the server-private 32-byte HMAC key
+// (<stateDir>/receipt_hmac.key, 0600) and reconciling any crash-orphaned 'reserved' receipts.
+// Non-exclusive cross-process administrative tools MUST use OpenGlobalReceiptStoreForAdmin instead
+// so they never run full-store orphan recovery against another live principal's in-flight work
+// (SOL-P2-INC-03).
 func OpenGlobalReceiptStore(ctx context.Context, stateDir string) (*GlobalReceiptStore, error) {
+	return openGlobalReceiptStore(ctx, stateDir, true)
+}
+
+// OpenGlobalReceiptStoreForAdmin opens or creates <stateDir>/global_receipts.db for non-exclusive
+// principal-scoped administrative operations (such as CLI `daemon client revoke`) WITHOUT running
+// full-store orphan crash recovery or cross-principal maintenance (SOL-P2-INC-03).
+func OpenGlobalReceiptStoreForAdmin(ctx context.Context, stateDir string) (*GlobalReceiptStore, error) {
+	return openGlobalReceiptStore(ctx, stateDir, false)
+}
+
+func openGlobalReceiptStore(ctx context.Context, stateDir string, exclusiveStartup bool) (*GlobalReceiptStore, error) {
 	if strings.TrimSpace(stateDir) == "" {
 		return nil, errors.New("daemon: global receipt stateDir is required")
 	}
@@ -86,13 +101,15 @@ func OpenGlobalReceiptStore(ctx context.Context, stateDir string) (*GlobalReceip
 		hmacKey: hmacKey,
 		policy:  session.DefaultHostReceiptRetentionPolicy(),
 	}
-	if _, err := g.ReconcileOrphaned(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if _, err := g.Maintain(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
+	if exclusiveStartup {
+		if _, err := g.ReconcileOrphaned(ctx); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if _, err := g.Maintain(ctx); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	return g, nil
 }
@@ -731,17 +748,14 @@ func (g *GlobalReceiptStore) RetireAndRotateIfActive(ctx context.Context, princi
 	return activeNS, rotated, err
 }
 
-// RetireActiveForPrincipal retires any active namespace owned by principalID WITHOUT creating a
-// replacement (used on permanent client revocation) and runs bounded GC (WP-B1 / Opus O05).
+// RetireActiveForPrincipal retires any active namespace owned strictly by principalID WITHOUT
+// creating a replacement and WITHOUT touching any other principal's namespaces or receipts
+// (used on permanent client revocation, WP-B1 / Opus O05 / SOL-P2-INC-03).
 func (g *GlobalReceiptStore) RetireActiveForPrincipal(ctx context.Context, principalID string) error {
-	policy := g.RetentionPolicy()
 	return g.writeTx(ctx, func(conn *sql.Conn) error {
 		at := time.Now().UTC().Format(time.RFC3339Nano)
-		if _, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
-			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'`, at, principalID, GlobalControlWorkspace); err != nil {
-			return err
-		}
-		_, _, err := pruneGlobalRetiredIn(ctx, conn, policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces)
+		_, err := conn.ExecContext(ctx, `UPDATE host_command_namespaces SET status = 'retired', retired_at = ?
+			WHERE principal_id = ? AND workspace_id = ? AND status = 'active'`, at, principalID, GlobalControlWorkspace)
 		return err
 	})
 }
