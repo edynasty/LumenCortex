@@ -1,4 +1,4 @@
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { useRef, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { composeFollowUpInput } from "../agent-config";
 import { composeQuotedInput, quotesSendable, type EditorSelectionQuote, type QuoteCopy, type QuoteTarget } from "./useEditorSelectionQuotes";
 import { bridge } from "../../lib/bridge";
@@ -10,6 +10,19 @@ import { approveGateAndContinue, GateStartError } from "../../lib/workflow-gate"
 import { isChildSession } from "../../lib/session-ui";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
+
+export type ReviewInstructionOutcome = {
+  status: "sent" | "refused" | "not_sent" | "unknown";
+  reason?: string;
+};
+
+type OwnerSnapshot = {
+  workspace: string;
+  sessionId: string;
+  epoch: number;
+  isSameSelection: () => boolean;
+  isSameWorkspace: () => boolean;
+};
 
 type Options = {
   selectedSessionId: string;
@@ -89,20 +102,55 @@ export function useAgentActions({
   worktreeProvisionFailed,
   childRestartHint,
 }: Options) {
+  const activeOwnerRef = useRef({ workspace, sessionId: selectedSessionId, epoch: 0 });
+  if (activeOwnerRef.current.workspace !== workspace || activeOwnerRef.current.sessionId !== selectedSessionId) {
+    activeOwnerRef.current = {
+      workspace,
+      sessionId: selectedSessionId,
+      epoch: activeOwnerRef.current.epoch + 1,
+    };
+  }
+
+  function captureOwner(targetSessionId = selectedSessionId): OwnerSnapshot {
+    const { workspace: ws, epoch } = activeOwnerRef.current;
+    return {
+      workspace: ws,
+      sessionId: targetSessionId,
+      epoch,
+      isSameSelection: () =>
+        activeOwnerRef.current.workspace === ws &&
+        activeOwnerRef.current.sessionId === targetSessionId &&
+        activeOwnerRef.current.epoch === epoch,
+      isSameWorkspace: () => activeOwnerRef.current.workspace === ws,
+    };
+  }
+
   const childGuardMessage = childRestartHint
     || "A child runs only with its parent's authority and limits: start it again from the parent session's task.";
   const isBlockedChild = (targetSession?: Session) => Boolean(targetSession && isChildSession(targetSession));
+
+  // R3-D2: Reconcile workspace state and per-thread authoritative state independently so a failure in
+  // bridge.state() never prevents refreshCurrent/workflowSummary from running (and vice versa), while
+  // guarding writes against workspace switches (R3-D1).
+  async function reconcileAuthoritative(sessionId: string, owner: OwnerSnapshot): Promise<unknown> {
+    if (!owner.isSameWorkspace()) return undefined;
+    const [stateResult, threadResult] = await Promise.allSettled([
+      bridge.state().then((nextState) => {
+        if (owner.isSameWorkspace()) setWorkspaceState(nextState);
+      }),
+      refreshCurrent(sessionId),
+    ]);
+    if (stateResult.status === "rejected") return stateResult.reason;
+    if (threadResult.status === "rejected") return threadResult.reason;
+    return undefined;
+  }
+
   // A failed Start is reported. When its effect is unknown (the answer and the receipt were both lost),
   // the run may have started: Core's state is read again rather than the Start sent again.
-  async function startFailed(sessionId: string, err: unknown) {
-    setError(String(err));
+  async function startFailed(sessionId: string, err: unknown, owner = captureOwner(sessionId)) {
+    if (owner.isSameSelection()) setError(String(err));
     if (!isStartOutcomeUnknown(String(err))) return;
-    try {
-      setWorkspaceState(await bridge.state());
-      await refreshCurrent(sessionId);
-    } catch {
-      // The message already says the state is uncertain; a failed re-read leaves the last one shown.
-    }
+    await reconcileAuthoritative(sessionId, owner);
   }
 
   async function startAgent(sessionId = selectedSessionId) {
@@ -111,13 +159,15 @@ export function useAgentActions({
       setError(childGuardMessage);
       return;
     }
+    const owner = captureOwner(sessionId);
     setBusy(true);
     setError("");
     try {
       const outcome = await startAgentRun(sessionId, getAgentConfig());
-      setWorkspaceState(withStartedRow(await bridge.state(), outcome));
+      const nextState = await bridge.state();
+      if (owner.isSameWorkspace()) setWorkspaceState(withStartedRow(nextState, outcome));
     } catch (err) {
-      await startFailed(sessionId, err);
+      await startFailed(sessionId, err, owner);
     } finally {
       setBusy(false);
     }
@@ -141,29 +191,35 @@ export function useAgentActions({
         return;
       }
       if (running) return;
+      const targetSession = currentSession.id;
+      const owner = captureOwner(targetSession);
       setBusy(true);
       setError("");
       try {
         // Attachments ride in the message text: Core's continue input is plain text, and session
         // context paths exist only at creation. The chips show the user exactly what is appended.
-        await continueAgentRun(currentSession.id, composeFollowUpInput(task, contextPaths, contextLabel), getAgentConfig());
-        setGoal("");
-        clearContextPaths();
-        clearQuotes();
-        setWorkspaceState(await bridge.state());
-        await refreshCurrent(currentSession.id);
+        await continueAgentRun(targetSession, composeFollowUpInput(task, contextPaths, contextLabel), getAgentConfig());
+        if (owner.isSameSelection()) {
+          setGoal("");
+          clearContextPaths();
+          clearQuotes();
+        }
+        const readErr = await reconcileAuthoritative(targetSession, owner);
+        if (readErr && owner.isSameSelection()) setError(String(readErr));
       } catch (err) {
-        await startFailed(currentSession.id, err);
+        await startFailed(targetSession, err, owner);
       } finally {
         setBusy(false);
       }
       return;
     }
 
+    const owner = captureOwner("");
     setBusy(true);
     setError("");
     try {
       const created = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
+      if (!owner.isSameWorkspace()) return;
       // A new thread is named by its goal; quoted code would become its title, so it keeps what the
       // user typed as its title (the same UI title a rename sets).
       // The thread exists once Core created it: a failed title write keeps it, under Core's title.
@@ -176,6 +232,7 @@ export function useAgentActions({
           },
         )
         : created;
+      if (!owner.isSameWorkspace()) return;
       // The session list commits before the conversation moves to it: a tab for a thread must never
       // render without it.
       flushSync(() => setWorkspaceState((current) => ({
@@ -202,12 +259,13 @@ export function useAgentActions({
 
       try {
         const outcome = await startAgentRun(session.id, getAgentConfig());
-        setWorkspaceState(withStartedRow(await bridge.state(), outcome));
+        const nextState = await bridge.state();
+        if (owner.isSameWorkspace()) setWorkspaceState(withStartedRow(nextState, outcome));
       } catch (err) {
-        await startFailed(session.id, err);
+        await startFailed(session.id, err, owner);
       }
     } catch (err) {
-      setError(String(err));
+      if (owner.isSameSelection()) setError(String(err));
     } finally {
       setBusy(false);
     }
@@ -219,16 +277,20 @@ export function useAgentActions({
   // state read afterwards shows when runs end. What Core could not ask to stop is said, never dropped.
   async function cancelAgent() {
     if (!selectedSessionId || busy) return;
+    const targetSession = selectedSessionId;
+    const owner = captureOwner(targetSession);
     setBusy(true);
     setError("");
     try {
-      const notice = stopOutcomeNotice(stopCopy, await bridge.cancelSubtree(selectedSessionId));
-      if (notice?.tone === "danger") setError(notice.text);
-      else if (notice) onNotice({ text: notice.text });
-      setWorkspaceState(await bridge.state());
-      await refreshCurrent(selectedSessionId);
+      const notice = stopOutcomeNotice(stopCopy, await bridge.cancelSubtree(targetSession));
+      if (owner.isSameSelection()) {
+        if (notice?.tone === "danger") setError(notice.text);
+        else if (notice) onNotice({ text: notice.text });
+      }
+      const readErr = await reconcileAuthoritative(targetSession, owner);
+      if (readErr && owner.isSameSelection()) setError(String(readErr));
     } catch (err) {
-      setError(String(err));
+      if (owner.isSameSelection()) setError(String(err));
     } finally {
       setBusy(false);
     }
@@ -236,42 +298,40 @@ export function useAgentActions({
 
   async function approveGate(gateId: string) {
     if (!selectedSessionId || busy || !workflowSummary) return;
+    const targetSession = selectedSessionId;
+    const owner = captureOwner(targetSession);
     setBusy(true);
     setError("");
     try {
-      const outcome = await approveGateAndContinue(selectedSessionId, workflowSummary, gateId, getAgentConfig, async (summary) => {
-        replaceWorkflowSummary(summary);
-        await refreshCurrent(selectedSessionId);
+      const outcome = await approveGateAndContinue(targetSession, workflowSummary, gateId, getAgentConfig, async (summary) => {
+        // R3-D1: Never write thread A's workflow summary onto thread B after a switch (or A->B->A).
+        if (owner.isSameSelection()) replaceWorkflowSummary(summary);
+        if (owner.isSameWorkspace()) await refreshCurrent(targetSession);
       });
       // Approval committed (and Start succeeded when no human gate remained). Reconcile authoritative
-      // workspace and thread state independently so a read failure never masks the committed action (SR-05).
-      try {
-        setWorkspaceState(await bridge.state());
-        await refreshCurrent(selectedSessionId);
-        if (outcome.refreshError) setError(String(outcome.refreshError));
-      } catch (readErr) {
-        setError(String(readErr));
+      // workspace and thread state independently so a bridge.state() failure never blocks refreshCurrent
+      // and never masks the committed action (SR-05, R3-D2).
+      const readErr = await reconcileAuthoritative(targetSession, owner);
+      if (owner.isSameSelection()) {
+        const errToShow = readErr ?? outcome.refreshError;
+        if (errToShow) setError(String(errToShow));
       }
     } catch (err) {
       if (err instanceof GateStartError) {
         // Approval stood on Core; only the follow-up Start failed or its outcome is unknown (HB-D07, SR-05).
-        replaceWorkflowSummary(err.summary);
+        // Guard every thread-scoped state write with owner.isSameSelection() so A never pollutes B (R3-D1).
+        if (owner.isSameSelection()) replaceWorkflowSummary(err.summary);
         if (err.unknown) {
-          await startFailed(selectedSessionId, err.cause);
+          await startFailed(targetSession, err.cause, owner);
           return;
         }
-        setError(String(err.cause));
-        try {
-          setWorkspaceState(await bridge.state());
-          await refreshCurrent(selectedSessionId);
-        } catch {
-          // Keep the Start failure visible; never report a committed approval as approval rejected.
-        }
+        if (owner.isSameSelection()) setError(String(err.cause));
+        await reconcileAuthoritative(targetSession, owner);
         return;
       }
-      setError(String(err));
+      if (owner.isSameSelection()) setError(String(err));
       // A refused approval may have been made from a summary Core no longer holds: show the current one.
-      await refreshCurrent(selectedSessionId).catch(() => undefined);
+      if (owner.isSameWorkspace()) await refreshCurrent(targetSession).catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -283,29 +343,33 @@ export function useAgentActions({
       setError(childGuardMessage);
       return;
     }
+    const targetSession = currentSession.id;
+    const owner = captureOwner(targetSession);
     setBusy(true);
     setError("");
     try {
       await continueAgentRun(
-        currentSession.id,
+        targetSession,
         "Retry the previous incomplete attempt. Re-read the durable thread context, identify why the previous run stopped or failed, continue from the current workspace state, and verify the result.",
         getAgentConfig(),
       );
-      setWorkspaceState(await bridge.state());
-      await refreshCurrent(currentSession.id);
+      const readErr = await reconcileAuthoritative(targetSession, owner);
+      if (readErr && owner.isSameSelection()) setError(String(readErr));
     } catch (err) {
-      await startFailed(currentSession.id, err);
+      await startFailed(targetSession, err, owner);
     } finally {
       setBusy(false);
     }
   }
 
-  async function sendReviewInstruction(path: string, instruction: string) {
-    if (!currentSession || running || busy) return;
+  async function sendReviewInstruction(path: string, instruction: string): Promise<ReviewInstructionOutcome> {
+    if (!currentSession || running || busy) return { status: "not_sent" };
     if (isBlockedChild(currentSession)) {
       setError(childGuardMessage);
-      return;
+      return { status: "refused", reason: childGuardMessage };
     }
+    const targetSession = currentSession.id;
+    const owner = captureOwner(targetSession);
     setBusy(true);
     setError("");
     try {
@@ -315,12 +379,17 @@ export function useAgentActions({
         "",
         "Address this feedback in the current task, inspect the relevant code before editing, and verify the resulting change.",
       ].join("\n");
-      await continueAgentRun(currentSession.id, prompt, getAgentConfig());
-      setWorkspaceState(await bridge.state());
-      onReviewSent(currentSession.id);
-      await refreshCurrent(currentSession.id);
+      await continueAgentRun(targetSession, prompt, getAgentConfig());
+      const readErr = await reconcileAuthoritative(targetSession, owner);
+      if (owner.isSameSelection()) {
+        if (readErr) setError(String(readErr));
+        onReviewSent(targetSession);
+      }
+      return { status: "sent" };
     } catch (err) {
-      await startFailed(currentSession.id, err);
+      await startFailed(targetSession, err, owner);
+      const reason = String(err);
+      return { status: isStartOutcomeUnknown(reason) ? "unknown" : "not_sent", reason };
     } finally {
       setBusy(false);
     }

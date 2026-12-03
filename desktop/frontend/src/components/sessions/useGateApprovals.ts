@@ -98,23 +98,28 @@ export function useGateApprovals(
     let approved: WorkflowSummary | null = null;
     approveGateAndContinue(sessionId, shown, gate.id, () => configRef.current(session), (summary) => {
       approved = summary;
+      if (!sessions.current.has(sessionId)) return;
       // Another human gate: the row stays and names it.
       if (pendingHumanGates(summary).length > 0) setReads((current) => new Map(current).set(sessionId, summary));
     })
       .then(({ started }) => {
+        if (!sessions.current.has(sessionId)) return;
         setAction(sessionId, started ? { state: "done", gate } : { state: "idle" });
       })
       .catch((err: unknown) => {
         const left = err instanceof GateStartError ? err.summary : approved;
         const message = err instanceof GateStartError ? String(err.cause) : String(err);
         const unknown = err instanceof GateStartError ? err.unknown : (left !== null && isStartOutcomeUnknown(message));
+        if (!sessions.current.has(sessionId)) return;
         if (unknown && left) {
           // Approved, and the Start's outcome is unknown: the run may have started. Reconcile BOTH
           // Core's workflow summary AND authoritative workspace/session/run state (SR-05) without
           // re-sending either the approval or the Start.
           setReads((current) => new Map(current).set(sessionId, left));
           void bridge.workflowSummary(sessionId)
-            .then((summary) => setReads((current) => new Map(current).set(sessionId, summary)))
+            .then((summary) => {
+              if (sessions.current.has(sessionId)) setReads((current) => new Map(current).set(sessionId, summary));
+            })
             .catch(() => undefined);
           if (reconcileRef.current) {
             void Promise.resolve(reconcileRef.current(sessionId)).catch(() => undefined);
@@ -129,7 +134,9 @@ export function useGateApprovals(
           // Refused: the row may have shown a summary Core no longer holds, so the next attempt needs
           // the current one.
           void bridge.workflowSummary(sessionId)
-            .then((summary) => setReads((current) => new Map(current).set(sessionId, summary)))
+            .then((summary) => {
+              if (sessions.current.has(sessionId)) setReads((current) => new Map(current).set(sessionId, summary));
+            })
             .catch(() => undefined);
         }
         // The gate this attempt was about stays with the failure, so a later read can tell whether the

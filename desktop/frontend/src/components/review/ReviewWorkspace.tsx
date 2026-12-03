@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { ReviewInstructionOutcome } from "../../app/hooks/useAgentActions";
 import type { SessionRuntimeView } from "../../types";
 import { MessageSquareText, RotateCcw, Upload } from "lucide-react";
 import { languageFromPath } from "../../lib/code-language";
@@ -24,7 +25,7 @@ type Props = {
   runtime: SessionRuntimeView;
   agentBusy: boolean;
   agentRunning: boolean;
-  onSendInstruction: (path: string, instruction: string) => Promise<void> | void;
+  onSendInstruction: (path: string, instruction: string) => Promise<ReviewInstructionOutcome | void> | void;
   labels: AppCopy;
   /** Opens the selected file in the IDE, in this session's checkout (CP-F09); absent where nothing can. */
   onOpenInIde?: (path: string) => void;
@@ -37,7 +38,11 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
   const [revertOpen, setRevertOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
   const [instruction, setInstruction] = useState("");
+  const [instructionNotice, setInstructionNotice] = useState("");
   const instructionBox = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    setInstructionNotice("");
+  }, [sessionId]);
   const lines = useMemo(() => parseUnifiedDiff(review.diff.content), [review.diff.content]);
   const rows = useMemo(() => splitDiffRows(lines), [lines]);
   const stats = useMemo(() => diffStats(lines), [lines]);
@@ -207,7 +212,10 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               aria-label={labels.reviewInstruction}
               rows={instruction ? 3 : 1}
               value={instruction}
-              onChange={(event) => setInstruction(event.target.value)}
+              onChange={(event) => {
+                setInstruction(event.target.value);
+                if (instructionNotice) setInstructionNotice("");
+              }}
               placeholder={labels.reviewInstructionPlaceholder}
               disabled={agentBusy || agentRunning || !review.selectedPath}
             />
@@ -217,12 +225,22 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
               onClick={async () => {
                 const value = instruction.trim();
                 if (!value) return;
-                await onSendInstruction(review.selectedPath, value);
-                setInstruction("");
+                const outcome = await onSendInstruction(review.selectedPath, value);
+                // R3-D3: Clear the draft ONLY when Core accepted the instruction; preserve draft and
+                // surface the refusal/failure reason when blocked (e.g. child session guard) or failed.
+                if (outcome?.status === "sent") {
+                  setInstruction("");
+                  setInstructionNotice("");
+                } else if (outcome?.reason) {
+                  setInstructionNotice(outcome.reason);
+                }
               }}
             >
               {agentRunning ? labels.agentRunning : labels.sendToAgent}
             </Button>
+            {instructionNotice && (
+              <p className="review-feedback-label" role="alert">{instructionNotice}</p>
+            )}
           </section>
 
           <footer className="review-footer">

@@ -1,4 +1,5 @@
 import { ReviewWorkspace } from "../components/review/ReviewWorkspace";
+import type { ReviewInstructionOutcome } from "./hooks/useAgentActions";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { Session, SessionRuntimeView } from "../types";
 
@@ -8,7 +9,7 @@ type Props = {
   busy: boolean;
   running: boolean;
   labels: AppCopy;
-  onSendInstruction: (path: string, instruction: string) => Promise<void>;
+  onSendInstruction: (path: string, instruction: string) => Promise<ReviewInstructionOutcome>;
   onOpenInIde?: (path: string) => void;
 };
 

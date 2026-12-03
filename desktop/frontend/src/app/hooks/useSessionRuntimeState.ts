@@ -45,6 +45,8 @@ export function useSessionRuntimeState({
   // Async reads check the selection they were made for before writing: a tab switch may land first.
   const selectedRef = useRef(selectedSessionId);
   selectedRef.current = selectedSessionId;
+  const refreshSeqRef = useRef(0);
+  const appliedSeqRef = useRef({ messages: 0, workflow: 0, subagents: 0, checkpoints: 0 });
 
   useEffect(() => {
     // A request still in flight for the previous thread must not leave the new one looking busy.
@@ -95,7 +97,10 @@ export function useSessionRuntimeState({
 
   const refreshCurrent = useCallback(async (sessionId = selectedSessionId) => {
     if (!sessionId) return;
-    const [session, page, summary, nextSubagents, nextCheckpoints] = await Promise.all([
+    const seq = ++refreshSeqRef.current;
+    // R3-D2: Read each authoritative slice independently so a failure in messagePage/getSession
+    // never drops a fresh workflowSummary (and vice versa).
+    const [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes] = await Promise.allSettled([
       bridge.getSession(sessionId),
       bridge.messagePage(sessionId, -1, MESSAGE_PAGE_SIZE),
       bridge.workflowSummary(sessionId),
@@ -103,17 +108,41 @@ export function useSessionRuntimeState({
       bridge.sessionCheckpoints(sessionId, 20),
     ]);
     if (selectedRef.current === sessionId) {
-      setMessages(page.messages);
-      setAtLatest(true);
-      setWorkflowSummary(summary);
-      setSubagents(nextSubagents);
-      setCheckpoints(nextCheckpoints);
-      setDataSessionId(sessionId);
+      let appliedAny = false;
+      if (pageRes.status === "fulfilled" && seq >= appliedSeqRef.current.messages) {
+        appliedSeqRef.current.messages = seq;
+        setMessages(pageRes.value.messages);
+        setAtLatest(true);
+        appliedAny = true;
+      }
+      if (summaryRes.status === "fulfilled" && seq >= appliedSeqRef.current.workflow) {
+        appliedSeqRef.current.workflow = seq;
+        setWorkflowSummary(summaryRes.value);
+        appliedAny = true;
+      }
+      if (subagentsRes.status === "fulfilled" && seq >= appliedSeqRef.current.subagents) {
+        appliedSeqRef.current.subagents = seq;
+        setSubagents(subagentsRes.value);
+        appliedAny = true;
+      }
+      if (checkpointsRes.status === "fulfilled" && seq >= appliedSeqRef.current.checkpoints) {
+        appliedSeqRef.current.checkpoints = seq;
+        setCheckpoints(checkpointsRes.value);
+        appliedAny = true;
+      }
+      if (appliedAny) setDataSessionId(sessionId);
     }
-    setWorkspaceState((current) => ({
-      ...current,
-      sessions: current.sessions.map((item) => item.id === session.id ? session : item),
-    }));
+    if (sessionRes.status === "fulfilled") {
+      const session = sessionRes.value;
+      setWorkspaceState((current) => ({
+        ...current,
+        sessions: current.sessions.map((item) => item.id === session.id ? session : item),
+      }));
+    }
+    const firstFailure = [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes].find(
+      (res): res is PromiseRejectedResult => res.status === "rejected",
+    );
+    if (firstFailure) throw firstFailure.reason;
   }, [selectedSessionId, setWorkspaceState]);
 
   const loadOlder = useCallback(async () => {
@@ -162,15 +191,17 @@ export function useSessionRuntimeState({
     const stale = dataSessionId !== "" && dataSessionId !== selectedSessionId;
     if (!selectedSessionId || event.sessionId !== selectedSessionId || stale) return;
 
+    const eventSession = selectedSessionId;
     if (
       event.type === "subagent.spawned" ||
       event.type === "subagent.event" ||
       event.type === "subagent.stopped"
     ) {
       Promise.all([
-        bridge.subagentTree(selectedSessionId),
-        bridge.sessionCheckpoints(selectedSessionId, 20),
+        bridge.subagentTree(eventSession),
+        bridge.sessionCheckpoints(eventSession, 20),
       ]).then(([nextSubagents, nextCheckpoints]) => {
+        if (selectedRef.current !== eventSession) return;
         setSubagents(nextSubagents);
         setCheckpoints(nextCheckpoints);
       }).catch(() => undefined);
@@ -184,17 +215,20 @@ export function useSessionRuntimeState({
       event.type === "workflow.gate_waiting" ||
       event.type === "workflow.approved"
     ) {
-      Promise.all([
-        atLatest ? bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE) : Promise.resolve(null),
-        bridge.workflowSummary(selectedSessionId),
-      ]).then(([page, summary]) => {
-        if (page) {
+      Promise.allSettled([
+        atLatest ? bridge.messagePage(eventSession, -1, MESSAGE_PAGE_SIZE) : Promise.resolve(null),
+        bridge.workflowSummary(eventSession),
+      ]).then(([pageRes, summaryRes]) => {
+        if (selectedRef.current !== eventSession) return;
+        if (pageRes.status === "fulfilled" && pageRes.value) {
           setMessages((current) =>
-            mergeMessages(current, page.messages).slice(-MAX_LOADED_MESSAGES)
+            mergeMessages(current, pageRes.value!.messages).slice(-MAX_LOADED_MESSAGES)
           );
         }
-        setWorkflowSummary(summary);
-      }).catch(() => undefined);
+        if (summaryRes.status === "fulfilled") {
+          setWorkflowSummary(summaryRes.value);
+        }
+      });
     }
   }, [atLatest, dataSessionId, selectedSessionId]);
 
