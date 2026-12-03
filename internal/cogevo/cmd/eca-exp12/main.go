@@ -385,7 +385,7 @@ func runPart1(tb2 []*corpus.Session) Part1L1Report {
 		},
 		Seqs: []int64{1, 2, 3},
 	}
-	redReader := func(sid string, seq int64, callID string, kind sessionlog.Kind) (string, bool) {
+	redReader := func(sid string, seq int64, ordinal int, callID string, kind sessionlog.Kind) (string, bool) {
 		if kind == sessionlog.KindCall {
 			return "bash cmd: deploy --token [REDACTED]", true
 		}
@@ -877,7 +877,7 @@ func runPart4() Part4HintReport {
 	audLoc := eca.AuditChannelInvariants(eca.ChannelImmutableSideNotice, envLoc)
 	rep.LocatorOnlyImmutablePass = audLoc.AllDF6InvariantsPass && audLoc.LocatorOnlyNoPersistedProse && audLoc.PurgeRemovesAllCopies && !audLoc.EngineID10Wired
 
-	envLegacy := eca.BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_src"}, 3, "copied prose body", 0, 2)
+	envLegacy := eca.DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_src"}, 3, "copied prose body", 0, 2)
 	audLegacy := eca.AuditChannelInvariants(eca.ChannelImmutableSideNotice, envLegacy)
 	rep.LegacyCopiedProsePurgeFalse = !audLegacy.PurgeRemovesAllCopies && !audLegacy.AllDF6InvariantsPass
 	rep.EngineID10Wired = audLoc.EngineID10Wired

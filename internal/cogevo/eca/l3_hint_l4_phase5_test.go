@@ -155,16 +155,16 @@ func TestPhase5L3EtiologyDF4SpecificityAndDF5CoreGrounding(t *testing.T) {
 
 func TestPhase5HintChannelDF6InvariantsAndCacheEconomics(t *testing.T) {
 	// 1. Astra P4-08: HintID MUST bind sources, fenceEpoch, and emittedAtStep.
-	e1 := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 0, 3)
-	e2 := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_b"}, 4, "same body", 0, 3)
-	e3 := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 5, "same body", 0, 3)
-	e4 := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 0, 4)
+	e1 := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 0, 3)
+	e2 := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_b"}, 4, "same body", 0, 3)
+	e3 := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 5, "same body", 0, 3)
+	e4 := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 0, 4)
 	if e1.HintID == e2.HintID || e1.HintID == e3.HintID || e1.HintID == e4.HintID {
 		t.Fatalf("P4-08: HintID must distinguish sources/epoch/step, got %s %s %s %s", e1.HintID, e2.HintID, e3.HintID, e4.HintID)
 	}
 
 	// 2. OPUS-ECA-10 / P4-08: empty or blank source -> LineageComplete=false -> fails ID-10 & Purge!
-	emptyEnv := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", nil, 4, "hint without provenance", 0, 1)
+	emptyEnv := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", nil, 4, "hint without provenance", 0, 1)
 	if emptyEnv.LineageComplete {
 		t.Fatalf("OPUS-ECA-10: empty sources must set LineageComplete=false")
 	}
@@ -180,7 +180,7 @@ func TestPhase5HintChannelDF6InvariantsAndCacheEconomics(t *testing.T) {
 	if !appendRep.AllDF6InvariantsPass || !appendRep.NonReindexedAsRawFact || appendRep.EngineID10Wired {
 		t.Fatalf("DF-6 append-only locator channel audit failed: %+v", appendRep)
 	}
-	tailTTL := BuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 2, 3)
+	tailTTL := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_1", "precedent_locator", []string{"s_a"}, 4, "same body", 2, 3)
 	tailRep := AuditChannelInvariants(ChannelUncachedTailTypedHint, tailTTL)
 	if tailRep.RecoveryAndCompactionTraceable || tailRep.AllDF6InvariantsPass || tailRep.EngineID10Wired {
 		t.Fatalf("OPUS-ECA-16: TTL tail channel MUST fail RecoveryAndCompactionTraceable & AllDF6InvariantsPass, got %+v", tailRep)

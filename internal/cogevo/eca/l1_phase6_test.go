@@ -105,7 +105,7 @@ func TestPhase6L1_P5Mem02_PartnerHeadUsesAuthoritativeRead(t *testing.T) {
 			},
 			Seqs: []int64{1, 2, 3},
 		}
-		reader := func(sid string, seq int64, callID string, kind sessionlog.Kind) (string, bool) {
+		reader := func(sid string, seq int64, ordinal int, callID string, kind sessionlog.Kind) (string, bool) {
 			if kind == sessionlog.KindCall {
 				if tc.name == "long_call_cached_head" {
 					return "bash cmd: deploy --token [REDACTED]", true

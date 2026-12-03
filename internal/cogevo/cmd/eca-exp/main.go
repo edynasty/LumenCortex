@@ -34,28 +34,28 @@ import (
 )
 
 type EXP010Report struct {
-	GeneratedAt        string          `json:"generatedAt"`
-	ResearchBaseline   string          `json:"researchBaseline"`
-	ManifestSHA256     string          `json:"manifestSha256"`
-	RetrospectiveNote  string          `json:"retrospectiveNote"`
-	ElapsedSeconds     float64         `json:"elapsedSeconds"`
-	Part1L1BoundedRead Part1Report     `json:"part1L1BoundedRead"`
-	Part2L2Epistemic   Part2Report     `json:"part2L2Epistemic"`
-	Part3L3Control     Part3Report     `json:"part3L3Control"`
-	Part4HintChannel   Part4Report     `json:"part4HintChannel"`
-	Part5L4Learning    Part5Report     `json:"part5L4Learning"`
+	GeneratedAt        string      `json:"generatedAt"`
+	ResearchBaseline   string      `json:"researchBaseline"`
+	ManifestSHA256     string      `json:"manifestSha256"`
+	RetrospectiveNote  string      `json:"retrospectiveNote"`
+	ElapsedSeconds     float64     `json:"elapsedSeconds"`
+	Part1L1BoundedRead Part1Report `json:"part1L1BoundedRead"`
+	Part2L2Epistemic   Part2Report `json:"part2L2Epistemic"`
+	Part3L3Control     Part3Report `json:"part3L3Control"`
+	Part4HintChannel   Part4Report `json:"part4HintChannel"`
+	Part5L4Learning    Part5Report `json:"part5L4Learning"`
 }
 
 type Part1Report struct {
-	RealTB2LongUnitsTotal       int     `json:"realTb2LongUnitsOver4KiB"`
-	RealTB2Head4KiBNeedleRate   float64 `json:"realTb2Head4KiBNeedleRetentionRate"`
-	RealTB2Centered4KiBRate     float64 `json:"realTb2Centered4KiBNeedleRetentionRate"`
-	SynthLongCases              int     `json:"synthLongOutputCases"`
-	SynthIdeal64KiBLocatedRate  float64 `json:"synthIdeal64KiBLocatedRate"`
-	SynthHead4KiBShownRate      float64 `json:"synthHead4KiBShownRate"`
-	SynthCentered4KiBShownRate  float64 `json:"synthCentered4KiBShownRate"`
-	DegradedBudgetGracefulPass  bool    `json:"degradedBudgetGracefulPass"`
-	PureGoGitBlobParityPass     bool    `json:"pureGoGitBlobParityPass"`
+	RealTB2LongUnitsTotal      int     `json:"realTb2LongUnitsOver4KiB"`
+	RealTB2Head4KiBNeedleRate  float64 `json:"realTb2Head4KiBNeedleRetentionRate"`
+	RealTB2Centered4KiBRate    float64 `json:"realTb2Centered4KiBNeedleRetentionRate"`
+	SynthLongCases             int     `json:"synthLongOutputCases"`
+	SynthIdeal64KiBLocatedRate float64 `json:"synthIdeal64KiBLocatedRate"`
+	SynthHead4KiBShownRate     float64 `json:"synthHead4KiBShownRate"`
+	SynthCentered4KiBShownRate float64 `json:"synthCentered4KiBShownRate"`
+	DegradedBudgetGracefulPass bool    `json:"degradedBudgetGracefulPass"`
+	PureGoGitBlobParityPass    bool    `json:"pureGoGitBlobParityPass"`
 }
 
 type L2AlgoScore struct {
@@ -90,21 +90,21 @@ type L3ArmStats struct {
 }
 
 type Part3Report struct {
-	EvidenceLevel             string                   `json:"evidenceLevel"`
-	TB2Sessions               int                      `json:"tb2Sessions"`
-	NoteWriteTotal            int                      `json:"noteWriteTotal"`
-	NoteWriteFailed           int                      `json:"noteWriteFailed"`
-	NoteRefusalBreakdown      map[string]int           `json:"noteRefusalBreakdown"`
-	SixArmControlMatrix       []L3ArmStats             `json:"sixArmControlMatrix"`
-	CompletionCompletedR0     int                      `json:"completionCompletedReward0"`
-	CompletionCompletedR1     int                      `json:"completionCompletedReward1"`
-	SoftHintAdvisedR0         int                      `json:"softHintAdvisedReward0"`
-	SoftHintAdvisedR1         int                      `json:"softHintAdvisedReward1"`
-	TrailingFailR0            int                      `json:"trailingDomainFailReward0"`
-	TrailingFailR1            int                      `json:"trailingDomainFailReward1"`
-	MeanIterEditCyclesR0      float64                  `json:"meanIterativeEditCyclesReward0"`
-	MeanIterEditCyclesR1      float64                  `json:"meanIterativeEditCyclesReward1"`
-	HardBlocksInjected        int                      `json:"hardBlocksInjected"` // MUST BE 0 (§7!)
+	EvidenceLevel         string         `json:"evidenceLevel"`
+	TB2Sessions           int            `json:"tb2Sessions"`
+	NoteWriteTotal        int            `json:"noteWriteTotal"`
+	NoteWriteFailed       int            `json:"noteWriteFailed"`
+	NoteRefusalBreakdown  map[string]int `json:"noteRefusalBreakdown"`
+	SixArmControlMatrix   []L3ArmStats   `json:"sixArmControlMatrix"`
+	CompletionCompletedR0 int            `json:"completionCompletedReward0"`
+	CompletionCompletedR1 int            `json:"completionCompletedReward1"`
+	SoftHintAdvisedR0     int            `json:"softHintAdvisedReward0"`
+	SoftHintAdvisedR1     int            `json:"softHintAdvisedReward1"`
+	TrailingFailR0        int            `json:"trailingDomainFailReward0"`
+	TrailingFailR1        int            `json:"trailingDomainFailReward1"`
+	MeanIterEditCyclesR0  float64        `json:"meanIterativeEditCyclesReward0"`
+	MeanIterEditCyclesR1  float64        `json:"meanIterativeEditCyclesReward1"`
+	HardBlocksInjected    int            `json:"hardBlocksInjected"` // MUST BE 0 (§7!)
 }
 
 type Part4Report struct {
@@ -614,7 +614,7 @@ func runPart3(tb2 []*corpus.Session) Part3Report {
 
 func runPart4() Part4Report {
 	var rep Part4Report
-	env := eca.BuildTypedHintEnvelope("call_nw", "precedent_locator", []string{"src_session_xyz"}, 3, "Resolved earlier by fixing editable install dependency.", 2)
+	env := eca.DeprecatedLegacyBuildTypedHintEnvelope("call_nw", "precedent_locator", []string{"src_session_xyz"}, 3, "Resolved earlier by fixing editable install dependency.", 2)
 	channels := []eca.HintDeliveryChannel{
 		eca.ChannelLegacyHookAppend,
 		eca.ChannelMidPrefixEphemeralTTL,
@@ -734,10 +734,10 @@ func main() {
 	}
 
 	rep := EXP010Report{
-		GeneratedAt:       time.Now().UTC().Format(time.RFC3339),
-		ResearchBaseline:  "ae33f58ab989bd7b2dd4e3259d9bd65f4096c190",
-		ManifestSHA256:    mHash,
-		RetrospectiveNote: "TB2 metrics on CORPUS-F1 are retrospective diagnostics only; no thresholds were tuned on held-out test splits. Synthetic benchmarks verify algorithmic invariants and confounding counterexamples, not production efficacy.",
+		GeneratedAt:        time.Now().UTC().Format(time.RFC3339),
+		ResearchBaseline:   "ae33f58ab989bd7b2dd4e3259d9bd65f4096c190",
+		ManifestSHA256:     mHash,
+		RetrospectiveNote:  "TB2 metrics on CORPUS-F1 are retrospective diagnostics only; no thresholds were tuned on held-out test splits. Synthetic benchmarks verify algorithmic invariants and confounding counterexamples, not production efficacy.",
 		Part1L1BoundedRead: runPart1(tb2),
 		Part2L2Epistemic:   runPart2(),
 		Part3L3Control:     runPart3(tb2),

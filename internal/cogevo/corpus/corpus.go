@@ -52,6 +52,9 @@ type Session struct {
 	// Summary is every field current recall ranks, joined (goal, brief, note texts and cited paths,
 	// resolution state, final answer cut as recall cuts it).
 	Summary string
+	// ProvenanceSources lists real authoritative source session IDs from which a derived or
+	// episode-note session was produced (P6-ID10-01: prevents synthetic IDs from bypassing fences).
+	ProvenanceSources []string
 	// Raw is the whole visible transcript, as sessionlog message units render it.
 	Raw string
 	// TaskKey groups sessions of the same task (the goal text).

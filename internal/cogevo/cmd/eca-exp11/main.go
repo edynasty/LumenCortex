@@ -474,7 +474,7 @@ func runPart1(tb2 []*corpus.Session) Part1L1Report {
 	}
 	liveNav := eca.NewNavIndex(eca.NavConfig{
 		CenteredWindow: true,
-		SourceReader: func(sessionID string, seq int64, callID string, kind sessionlog.Kind) (string, bool) {
+		SourceReader: func(sessionID string, seq int64, ordinal int, callID string, kind sessionlog.Kind) (string, bool) {
 			return liveText, true
 		},
 	}, []*corpus.Session{sLive}, nil, nil, 10)
@@ -1322,9 +1322,9 @@ func runPart4() Part4HintReport {
 		DF6DefaultChannel:          string(eca.ChannelImmutableSideNotice),
 		EngineID10ProductionStatus: "PRODUCTION_BLOCKER_OPEN (CE-11: research prototype only; Core Engine wiring not yet implemented)",
 	}
-	envAppend := eca.BuildTypedHintEnvelopeAtStep("call_nw", "precedent_locator", []string{"src_session_xyz"}, 3, "Resolved earlier by fixing editable install dependency.", 0, 5)
-	envTTL := eca.BuildTypedHintEnvelopeAtStep("call_nw", "precedent_locator", []string{"src_session_xyz"}, 3, "Resolved earlier by fixing editable install dependency.", 2, 5)
-	emptyEnv := eca.BuildTypedHintEnvelopeAtStep("call_nw", "precedent_locator", nil, 3, "no source", 0, 5)
+	envAppend := eca.DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_nw", "precedent_locator", []string{"src_session_xyz"}, 3, "Resolved earlier by fixing editable install dependency.", 0, 5)
+	envTTL := eca.DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_nw", "precedent_locator", []string{"src_session_xyz"}, 3, "Resolved earlier by fixing editable install dependency.", 2, 5)
+	emptyEnv := eca.DeprecatedLegacyBuildTypedHintEnvelopeAtStep("call_nw", "precedent_locator", nil, 3, "no source", 0, 5)
 	rep.EmptyLineageRejectedPass = !emptyEnv.LineageComplete && !eca.AuditChannelInvariants(eca.ChannelImmutableSideNotice, emptyEnv).AllInvariantsPass
 
 	// Verify real sessionlog.Extract skips OriginCognitiveHint natively.

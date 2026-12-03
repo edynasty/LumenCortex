@@ -115,15 +115,34 @@ func (c *MinimalLoopCoordinator) RecordL2Feedback(claimKeyByItemID map[string]st
 
 // EpisodeNoteToCorpusSession converts a closed PrecedentEpisodeNote into an indexable session
 // entry so subsequent sessions can retrieve and act on learned notes via L1 NavIndex (P5-LOOP-01).
+// P6-ID10-01: preserves ALL real ProvenanceSources on the returned corpus.Session (failing closed if
+// provenance is empty) so synthetic "note_*" IDs can NEVER bypass SQLite source_fences or live auth.
 func EpisodeNoteToCorpusSession(note *PrecedentEpisodeNote, completedAt time.Time) (*corpus.Session, []monitor.Call) {
 	if note == nil {
 		return nil, nil
 	}
+	var prov []string
+	addProv := func(s string) {
+		if s != "" && !slices.Contains(prov, s) {
+			prov = append(prov, s)
+		}
+	}
+	for _, s := range note.ProvenanceSource {
+		addProv(s)
+	}
+	addProv(note.SessionID)
+	addProv(note.LineageRoot)
+	if len(prov) == 0 {
+		return nil, nil
+	}
+	slices.Sort(prov)
+
 	sid := "note_" + note.NoteID
 	argsJSON, _ := json.Marshal(map[string]string{"cmd": note.Explanation, "fail_locator": note.FailLocator})
 	sess := &corpus.Session{
-		ID:   sid,
-		Task: note.TaskID,
+		ID:                sid,
+		Task:              note.TaskID,
+		ProvenanceSources: prov,
 		Thread: threadctx.Thread{
 			ID:        sid,
 			Goal:      note.ErrorClass,
@@ -226,13 +245,63 @@ func BuildPrecedentFromNavAtTime(
 				continue
 			}
 			linked := CausalPrecedentLinked(hist, idx, res)
+			// P6-ID10-02(e): resolve exact 1-based Ordinal when a multi-call assistant row holds
+			// duplicate CallIDs so L1 -> L3 -> HintLocator disambiguates cleanly.
+			ord := 0
+			if g := nav.gen.Load(); g != nil {
+				if bs := g.backingSessions[ev.SessionID]; bs != nil {
+					for mi, seq := range bs.Seqs {
+						if seq == hc.Seq && mi < len(bs.Msgs) && bs.Msgs[mi].Role == "assistant" && len(bs.Msgs[mi].ToolCalls) > 1 {
+							tcs := bs.Msgs[mi].ToolCalls
+							// Match both CallID and normalized args when duplicate CallIDs exist on the row.
+							matchedOrd := 0
+							for ci, tc := range tcs {
+								if tc.ID != hc.ID {
+									continue
+								}
+								if matchedOrd == 0 {
+									matchedOrd = ci + 1
+								}
+								if hc.Args != "" && strings.Contains(string(tc.Arguments), hc.Args) {
+									matchedOrd = ci + 1
+									break
+								}
+							}
+							// Also count same-seq, same-ID predecessors in hist if args were summarized.
+							if matchedOrd > 0 {
+								sameBefore := 0
+								for k := 0; k < idx; k++ {
+									if hist[k].Seq == hc.Seq && hist[k].ID == hc.ID {
+										sameBefore++
+									}
+								}
+								if sameBefore > 0 {
+									seen := 0
+									for ci, tc := range tcs {
+										if tc.ID == hc.ID {
+											if seen == sameBefore {
+												matchedOrd = ci + 1
+												break
+											}
+											seen++
+										}
+									}
+								}
+							}
+							ord = matchedOrd
+							break
+						}
+					}
+				}
+			}
 			// CompactText is diagnostic-only metadata; L3 Decide emits a Locator-only HintEnvelope
-			// carrying (SourceSessionID, Seq, CallID) without persisting historical source prose (Owner §8).
+			// carrying (SourceSessionID, Seq, Ordinal, CallID) without persisting historical source prose (Owner §8).
 			text := fmt.Sprintf("locator=%s class=%s", ev.ExactLocator, targetClass)
 			return len(nr.Raw), &PrecedentCandidate{
 				SourceSessionID: ev.SessionID,
 				LineageRoot:     lin,
 				Seq:             hc.Seq,
+				Ordinal:         ord,
 				CallID:          hc.ID,
 				ClaimKey:        claimKey,
 				CausalLinked:    linked,

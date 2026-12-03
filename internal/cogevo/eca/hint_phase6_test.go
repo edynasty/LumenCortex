@@ -18,7 +18,7 @@ import (
 // Reproduces P5-MEM-12: ProjectHintMessage must REFUSE lineage-incomplete envelopes (never render body).
 func TestPhase6Hint_P5Mem12_ProjectRefusesLineageIncomplete(t *testing.T) {
 	for _, srcs := range [][]string{nil, {}, {""}, {"", "s1"}} {
-		e := BuildTypedHintEnvelopeAtStep("c1", "precedent_locator", srcs, 1, "zqorphan secret text", 0, 1)
+		e := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("c1", "precedent_locator", srcs, 1, "zqorphan secret text", 0, 1)
 		msg := ProjectHintMessage(e, map[string]bool{"other": true})
 		if strings.Contains(msg.Content, "zqorphan") || msg.Content != "" {
 			t.Errorf("P5-MEM-12 sources=%v: ProjectHintMessage rendered lineage-incomplete hint: %q", srcs, msg.Content)
@@ -29,7 +29,7 @@ func TestPhase6Hint_P5Mem12_ProjectRefusesLineageIncomplete(t *testing.T) {
 // Reproduces P5-MEM-10 (P1): append-only row retaining copied source prose cannot honestly report
 // PurgeRemovesAllCopies=true because the persisted row survives source purge.
 func TestPhase6Hint_P5Mem10_CopiedProseInAppendOnlyRowNotPurgeSafe(t *testing.T) {
-	env := BuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"src_purged"}, 1, "zqsecret copied prose from src", 0, 1)
+	env := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"src_purged"}, 1, "zqsecret copied prose from src", 0, 1)
 	stored := ProjectHintMessage(env, nil)
 	raw, _ := json.Marshal(stored)
 	rep := AuditChannelInvariants(ChannelImmutableSideNotice, env)
@@ -45,12 +45,12 @@ func TestPhase6Hint_P5Mem10_CopiedProseInAppendOnlyRowNotPurgeSafe(t *testing.T)
 //   - Short body ("b") must NOT falsely trigger NonReindexedAsRawFact leak against origToolJSON.
 //   - Legacy channel must NOT claim WorkflowUnmodified=true when raw JSON is corrupted.
 func TestPhase6Hint_P5Mem13_AuditDiscriminatorsAreDynamicPerEnvelope(t *testing.T) {
-	ttlEnv := BuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"s1"}, 1, "zqexpiring body", 1000, 1)
+	ttlEnv := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"s1"}, 1, "zqexpiring body", 1000, 1)
 	if rep := AuditChannelInvariants(ChannelImmutableSideNotice, ttlEnv); rep.AllDF6InvariantsPass || rep.RecoveryAndCompactionTraceable {
 		t.Errorf("P5-MEM-13: TTLSteps=1000 passed immutable DF-6 audit: %+v", rep)
 	}
 
-	unkKind := BuildTypedHintEnvelopeAtStep("c1", "totally_unknown_kind", []string{"s1"}, 1, "zqunknown kind body", 0, 1)
+	unkKind := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("c1", "totally_unknown_kind", []string{"s1"}, 1, "zqunknown kind body", 0, 1)
 	if rep := AuditChannelInvariants(ChannelImmutableSideNotice, unkKind); rep.AllDF6InvariantsPass || rep.AllInvariantsPass {
 		t.Errorf("P5-MEM-13: unknown hint kind passed audit: %+v", rep)
 	}
@@ -58,12 +58,12 @@ func TestPhase6Hint_P5Mem13_AuditDiscriminatorsAreDynamicPerEnvelope(t *testing.
 		t.Errorf("P5-MEM-13: unknown hint kind rendered by ProjectHintMessage: %q", msg.Content)
 	}
 
-	stepZero := BuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"s1"}, 0, "zqstep0", 0, 0)
+	stepZero := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"s1"}, 0, "zqstep0", 0, 0)
 	if rep := AuditChannelInvariants(ChannelImmutableSideNotice, stepZero); rep.AllDF6InvariantsPass {
 		t.Errorf("Astra §3.3: EmittedAtStep=0 passed DF-6 audit: %+v", rep)
 	}
 
-	shortBody := BuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"s1"}, 1, "b", 0, 1)
+	shortBody := DeprecatedLegacyBuildTypedHintEnvelopeAtStep("c1", "precedent_locator", []string{"s1"}, 1, "b", 0, 1)
 	if rep := AuditChannelInvariants(ChannelImmutableSideNotice, shortBody); !rep.NonReindexedAsRawFact {
 		t.Errorf("P5-MEM-13: short body 'b' falsely failed NonReindexedAsRawFact via substring match in tool JSON: %+v", rep)
 	}

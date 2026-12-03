@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +31,21 @@ var ValidHintKinds = map[string]bool{
 	"precedent_locator":    true,
 	"diagnostic_schema":    true,
 	"completion_grounding": true,
+}
+
+var (
+	// reValidStructuralLabel enforces strict single-line structured key/token syntax with ZERO
+	// whitespace, newlines, or free-form prose (fixes P6-ID10-03).
+	reValidStructuralLabel = regexp.MustCompile(`^[A-Za-z0-9_.:=,/-]{0,120}$`)
+	// reSafeLocatorID matches Core session/provenance.go:108 idRE (allowing ':' in valid session IDs)
+	// while forbidding whitespace, control characters, '#', '@', '[', ']'.
+	reSafeLocatorID = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
+)
+
+// ValidStructuralLabel reports whether s conforms to the strict single-line structured token
+// grammar permitted in Owner §8 Locator-only cognitive hint labels (P6-ID10-03).
+func ValidStructuralLabel(s string) bool {
+	return reValidStructuralLabel.MatchString(s)
 }
 
 // HintLocator is an authoritative pointer to historical evidence without copying any historical
@@ -58,12 +74,16 @@ func (l HintLocator) Canonical() string {
 }
 
 // Valid reports whether l names an authoritative session and non-negative message sequence
-// (matching Core session_messages's 0-based seq column).
+// (matching Core session_messages's 0-based seq column) with safe identifier characters and
+// non-negative Ordinal (fixes P6-ID10-04).
 func (l HintLocator) Valid() bool {
-	if l.SessionID == "" || l.FirstSeq < 0 {
+	if !reSafeLocatorID.MatchString(l.SessionID) || l.FirstSeq < 0 || l.Ordinal < 0 {
 		return false
 	}
 	if l.LastSeq < 0 || (l.LastSeq > 0 && l.LastSeq < l.FirstSeq) {
+		return false
+	}
+	if l.CallID != "" && !reSafeLocatorID.MatchString(l.CallID) {
 		return false
 	}
 	return true
@@ -113,6 +133,8 @@ func BuildLocatorHintEnvelope(targetCallID, kind string, locators []HintLocator,
 	slices.SortFunc(cleanLocs, func(a, b HintLocator) int {
 		return strings.Compare(a.Canonical(), b.Canonical())
 	})
+	// P6-ID10-04: deduplicate identical locators so duplicates cannot perturb HintID or rendering.
+	cleanLocs = slices.Compact(cleanLocs)
 	if emittedAtStep < 0 {
 		emittedAtStep = 0
 	}
@@ -135,23 +157,50 @@ func BuildLocatorHintEnvelope(targetCallID, kind string, locators []HintLocator,
 
 func sanitizeStructuralLabel(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) > 120 {
-		s = cutUTF8Head(s, 120)
+	if s == "" || !reValidStructuralLabel.MatchString(s) {
+		return ""
 	}
 	return s
 }
 
-// BuildTypedHintEnvelope constructs a legacy non-locator CognitiveHintEnvelope (defaulting
-// EmittedAtStep=1). Retained only for backward test compatibility; prefer BuildLocatorHintEnvelope
-// per Owner §8 so no historical source prose is ever persisted in append-only rows.
-func BuildTypedHintEnvelope(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps int) *CognitiveHintEnvelope {
-	return BuildTypedHintEnvelopeAtStep(targetCallID, kind, sources, fenceEpoch, body, ttlSteps, 1)
+// normalizeStructuralClassToken converts an error diagnostic class string into a strictly bounded
+// single-line token matching ValidStructuralLabel (no whitespace, newlines, or prompt prose).
+func normalizeStructuralClassToken(raw string) string {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	if raw == "" {
+		return "unknown"
+	}
+	var b strings.Builder
+	prevUnderscore := false
+	for i := 0; i < len(raw) && b.Len() < 48; i++ {
+		c := raw[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if isAlphaNum || c == '_' || c == '-' || c == '.' {
+			b.WriteByte(c)
+			prevUnderscore = false
+		} else if !prevUnderscore && b.Len() > 0 {
+			b.WriteByte('_')
+			prevUnderscore = true
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "unknown"
+	}
+	return out
 }
 
-// BuildTypedHintEnvelopeAtStep constructs a legacy non-locator CognitiveHintEnvelope with explicit
-// step and strict LineageComplete semantics. Because LocatorOnly is false, AuditChannelInvariants
-// honestly marks PurgeRemovesAllCopies=false on append-only storage (P5-MEM-10).
-func BuildTypedHintEnvelopeAtStep(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps, emittedAtStep int) *CognitiveHintEnvelope {
+// DeprecatedLegacyBuildTypedHintEnvelope constructs a legacy non-locator CognitiveHintEnvelope
+// (defaulting EmittedAtStep=1). Retained strictly for historical experiment/test comparison;
+// production and research emitters MUST use BuildLocatorHintEnvelope (Owner §8 / P6-ID10-05).
+func DeprecatedLegacyBuildTypedHintEnvelope(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps int) *CognitiveHintEnvelope {
+	return DeprecatedLegacyBuildTypedHintEnvelopeAtStep(targetCallID, kind, sources, fenceEpoch, body, ttlSteps, 1)
+}
+
+// DeprecatedLegacyBuildTypedHintEnvelopeAtStep constructs a legacy non-locator CognitiveHintEnvelope
+// with explicit step and strict LineageComplete semantics. Because LocatorOnly is false,
+// AuditChannelInvariants honestly marks PurgeRemovesAllCopies=false on append-only storage (P5-MEM-10 / P6-ID10-05).
+func DeprecatedLegacyBuildTypedHintEnvelopeAtStep(targetCallID, kind string, sources []string, fenceEpoch uint64, body string, ttlSteps, emittedAtStep int) *CognitiveHintEnvelope {
 	cleanBody := strings.TrimSpace(body)
 	if len(cleanBody) > MaxHintBodyBytes {
 		cleanBody = cutUTF8Head(cleanBody, MaxHintBodyBytes)
@@ -226,8 +275,18 @@ func computeHintID(kind, targetCallID string, sources []string, locs []HintLocat
 // side notices use Role="user" with Origin distinguishing framework advisory from user prompts;
 // Locator-only payloads eliminate cross-session raw-prose prompt injection through this boundary.
 func ProjectHintMessage(env *CognitiveHintEnvelope, fenced map[string]bool) protocol.Message {
-	if env == nil || !env.LineageComplete || !ValidHintKinds[env.Kind] {
+	if env == nil || !env.LineageComplete || !ValidHintKinds[env.Kind] || env.EmittedAtStep <= 0 || env.TTLSteps < 0 {
 		return protocol.Message{}
+	}
+	if env.LocatorOnly {
+		if env.TTLSteps != 0 || len(env.Locators) == 0 || !ValidStructuralLabel(env.Body) {
+			return protocol.Message{}
+		}
+		for _, loc := range env.Locators {
+			if !loc.Valid() {
+				return protocol.Message{}
+			}
+		}
 	}
 	for _, sid := range env.SourceSessionIDs {
 		if fenced[sid] {
@@ -327,7 +386,16 @@ func AuditChannelInvariants(ch HintDeliveryChannel, env *CognitiveHintEnvelope) 
 	}
 	validKind := ValidHintKinds[env.Kind]
 	validStep := env.EmittedAtStep > 0
-	rep.LocatorOnlyNoPersistedProse = env.LocatorOnly && len(env.Locators) > 0
+	allLocsValid := len(env.Locators) > 0
+	for _, loc := range env.Locators {
+		if !loc.Valid() {
+			allLocsValid = false
+			break
+		}
+	}
+	// P6-ID10-03: verify env.Body conforms to strict single-line structured label grammar so
+	// smuggled prose or forged multi-KB Body fails LocatorOnlyNoPersistedProse & PurgeRemovesAllCopies.
+	rep.LocatorOnlyNoPersistedProse = env.LocatorOnly && allLocsValid && ValidStructuralLabel(env.Body)
 
 	origToolJSON := `{"error":"note text must be 1-512 bytes"}`
 	origMsg := protocol.Message{Role: "tool", Name: "note_write", ToolCallID: "call_nw", Content: origToolJSON}

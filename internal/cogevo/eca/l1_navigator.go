@@ -73,8 +73,9 @@ type DiagnosticCueEntry struct {
 }
 
 // AuthoritativeUnitReader fetches the current authoritative text for a located unit from the
-// Session Store (or test backing store) at delivery time (Astra P4-03 source_revision).
-type AuthoritativeUnitReader func(sessionID string, seq int64, callID string, kind sessionlog.Kind) (text string, ok bool)
+// Session Store (or test backing store) at delivery time (Astra P4-03 source_revision, L1-AUD-02).
+// ordinal is 1-based for multi-call assistant rows (0 otherwise), disambiguating duplicate CallIDs.
+type AuthoritativeUnitReader func(sessionID string, seq int64, ordinal int, callID string, kind sessionlog.Kind) (text string, ok bool)
 
 // NavConfig bounds the on-demand in-memory L1 index and bounded read viewport.
 type NavConfig struct {
@@ -84,7 +85,8 @@ type NavConfig struct {
 	TopK                      int
 	UbiquityCap               float64 // rho_ceil for ExcessInfoScore (default 0.20)
 	SourceReader              AuthoritativeUnitReader
-	EnableDeprecatedTier1Cues bool // default false per DF-1 (two parallel lanes: Threads + Raw)
+	DerivedFrom               map[string][]string // P6-ID10-01: session-level derived_origins closure
+	EnableDeprecatedTier1Cues bool                // default false per DF-1 (two parallel lanes: Threads + Raw)
 }
 
 func (c NavConfig) normalized() NavConfig {
@@ -117,6 +119,7 @@ type indexGeneration struct {
 	threads         []threadctx.Thread
 	cues            []DiagnosticCueEntry
 	fenced          map[string]bool
+	ancestors       map[string][]string // session -> sorted unique transitive provenance sessions (incl. self)
 	now             time.Time
 }
 
@@ -139,15 +142,66 @@ func NewNavIndex(cfg NavConfig, sessions []*corpus.Session, cues []DiagnosticCue
 // (Astra P4-03 generation_monotone). A delayed rebuild carrying epoch <= current.epoch is rejected
 // via atomic CompareAndSwap so published generations can never regress.
 func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry, fenced map[string]bool, epoch uint64) {
+	n.RebuildWithDerived(sessions, cues, fenced, n.cfg.DerivedFrom, epoch)
+}
+
+// RebuildWithDerived builds and publishes a new immutable generation strictly monotonically by
+// fence epoch while enforcing transitive derived_origins + episode-note provenance fences (P6-ID10-01).
+func (n *NavIndex) RebuildWithDerived(sessions []*corpus.Session, cues []DiagnosticCueEntry, fenced map[string]bool, derivedFrom map[string][]string, epoch uint64) {
 	if cur := n.gen.Load(); cur != nil && epoch <= cur.epoch {
 		return
 	}
-	fencedCopy := make(map[string]bool, len(fenced))
-	for k, v := range fenced {
-		if v {
-			fencedCopy[k] = true
+	// Merge explicit derivedFrom, config DerivedFrom, and any corpus.Session.ProvenanceSources
+	// (e.g. from EpisodeNoteToCorpusSession so synthetic "note_*" IDs NEVER bypass fences!).
+	mergedDerived := make(map[string][]string, len(derivedFrom)+len(n.cfg.DerivedFrom)+len(sessions))
+	addEdge := func(child, parent string) {
+		if child == "" || parent == "" {
+			return
+		}
+		if !slices.Contains(mergedDerived[child], parent) {
+			mergedDerived[child] = append(mergedDerived[child], parent)
 		}
 	}
+	for child, parents := range n.cfg.DerivedFrom {
+		for _, p := range parents {
+			addEdge(child, p)
+		}
+	}
+	for child, parents := range derivedFrom {
+		for _, p := range parents {
+			addEdge(child, p)
+		}
+	}
+	for _, s := range sessions {
+		if s == nil {
+			continue
+		}
+		for _, src := range s.ProvenanceSources {
+			addEdge(s.ID, src)
+		}
+	}
+
+	// Compute transitive fenced session set (P6-ID10-01: fencing S_src transitively blocks S_cons and note_*!).
+	fencedCopy := computeTransitiveFencedSessions(fenced, mergedDerived)
+
+	// Precompute sorted transitive ancestor provenance set for every indexed session so liveAuthorized
+	// checks ALL ancestors at Navigate time (even for revocations occurring after Rebuild).
+	ancestors := make(map[string][]string, len(sessions))
+	computeAncestors := func(sid string) []string {
+		seen := map[string]bool{sid: true}
+		q := []string{sid}
+		for head := 0; head < len(q); head++ {
+			for _, p := range mergedDerived[q[head]] {
+				if p != "" && !seen[p] {
+					seen[p] = true
+					q = append(q, p)
+				}
+			}
+		}
+		slices.Sort(q)
+		return q
+	}
+
 	backing := make(map[string]*corpus.Session, len(sessions))
 	var units []sessionlog.Unit
 	var threads []threadctx.Thread
@@ -160,6 +214,18 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 		if s == nil || fencedCopy[s.ID] {
 			continue
 		}
+		anc := computeAncestors(s.ID)
+		blocked := false
+		for _, a := range anc {
+			if fencedCopy[a] {
+				blocked = true
+				break
+			}
+		}
+		if blocked {
+			continue
+		}
+		ancestors[s.ID] = anc
 		backing[s.ID] = s
 		threads = append(threads, s.Thread)
 		if s.Thread.UpdatedAt.After(newest) {
@@ -217,6 +283,7 @@ func (n *NavIndex) Rebuild(sessions []*corpus.Session, cues []DiagnosticCueEntry
 		threads:         threads,
 		cues:            filteredCues,
 		fenced:          fencedCopy,
+		ancestors:       ancestors,
 		now:             newest.Add(24 * time.Hour),
 	}
 	for {
@@ -537,6 +604,10 @@ func ProjectBoundedReadDetailed(text string, matchedTerms []string, maxBytes int
 		if start+maxBytes > len(text) {
 			start = max(0, len(text)-maxBytes)
 		}
+		// L1-AUD-03: align start to a valid UTF-8 rune start so CenteredAroundAt always matches ShownText[0].
+		for start < len(text) && !utf8.RuneStart(text[start]) {
+			start++
+		}
 		slice := cutUTF8Span(text, start, min(len(text), start+maxBytes))
 		return slice, true, len(text) - len(slice), start, 1
 	}
@@ -695,18 +766,91 @@ func foldIndex(text, lowerTerm string) int {
 	return origin[p]
 }
 
+// rankRenderedCallHeadBounded preserves ranked call-head ordering (OPUS-ECA-35/39/40, L1-AUD-02)
+// on SourceReader-returned tool calls, supporting both "<tool> <json>" and "<tool> key: val\n..." forms.
+func rankRenderedCallHeadBounded(pAuth string, limit int) string {
+	if limit <= 0 || len(pAuth) <= limit {
+		return cutUTF8Head(pAuth, limit)
+	}
+	sp := strings.IndexByte(pAuth, ' ')
+	if sp <= 0 || sp+1 >= len(pAuth) {
+		return cutUTF8Head(pAuth, limit)
+	}
+	tool := pAuth[:sp]
+	rest := strings.TrimSpace(pAuth[sp+1:])
+	if len(rest) > 0 && rest[0] == '{' {
+		if h, ok := callHeadTextBounded(tool, json.RawMessage(rest), limit); ok {
+			return h
+		}
+	}
+	// Pre-rendered key: value lines (from sessionlog.ArgsText): apply Rank 0..4 ordering.
+	lines := strings.Split(rest, "\n")
+	if len(lines) <= 1 {
+		return cutUTF8Head(pAuth, limit)
+	}
+	type piece struct {
+		rank int
+		text string
+	}
+	pieces := make([]piece, 0, len(lines))
+	rank1Count := 0
+	seenRank1 := map[string]bool{}
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		key := ""
+		if ci := strings.IndexByte(line, ':'); ci > 0 {
+			key = strings.TrimSpace(line[:ci])
+			if dot := strings.LastIndexByte(key, '.'); dot >= 0 {
+				key = key[dot+1:]
+			}
+		}
+		var rank int
+		switch {
+		case identifyingArgs[key] && len(line) <= shortArgBytes:
+			rank = 0
+		case executionContextArgs[key] && len(line) <= shortExecContextCap && !seenRank1[key] && rank1Count < maxRank1ExecKeys:
+			rank = 1
+			seenRank1[key] = true
+			rank1Count++
+		case identifyingArgs[key]:
+			rank = 2
+		case len(line) <= shortArgBytes:
+			rank = 3
+		default:
+			rank = 4
+		}
+		pieces = append(pieces, piece{rank, line})
+	}
+	slices.SortStableFunc(pieces, func(a, b piece) int { return cmp.Compare(a.rank, b.rank) })
+	var b strings.Builder
+	b.WriteString(tool)
+	b.WriteByte(' ')
+	for i, p := range pieces {
+		if b.Len() >= limit {
+			break
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(p.text)
+	}
+	return cutUTF8Head(b.String(), limit)
+}
+
 // readAuthoritativeText resolves a candidate unit's current authoritative text from the backing
-// store/session at delivery time rather than slicing cached index text (Astra P4-03 source_revision).
+// store/session at delivery time rather than slicing cached index text (Astra P4-03, L1-AUD-01/02).
 func (n *NavIndex) readAuthoritativeText(g *indexGeneration, u sessionlog.Unit) (string, bool) {
 	if n.cfg.SourceReader != nil {
-		if txt, ok := n.cfg.SourceReader(u.SessionID, u.FirstSeq, u.CallID, u.Kind); ok {
+		if txt, ok := n.cfg.SourceReader(u.SessionID, u.FirstSeq, u.Ordinal, u.CallID, u.Kind); ok {
 			return txt, true
 		}
 		return "", false
 	}
 	sess := g.backingSessions[u.SessionID]
 	if sess == nil {
-		return u.Text, true
+		return "", false
 	}
 	for i, seq := range sess.Seqs {
 		if seq != u.FirstSeq || i >= len(sess.Msgs) {
@@ -727,18 +871,23 @@ func (n *NavIndex) readAuthoritativeText(g *indexGeneration, u sessionlog.Unit) 
 			}
 		case sessionlog.KindCall:
 			if m.Role == "assistant" {
-				// P5-MEM-03: honor Ordinal first to disambiguate duplicate CallIDs on one row.
-				if u.Ordinal > 0 && u.Ordinal <= len(m.ToolCalls) {
-					tc := m.ToolCalls[u.Ordinal-1]
-					if u.CallID == "" || tc.ID == u.CallID {
-						return tc.Name + " " + sessionlog.ArgsText(tc.Arguments), true
+				// P5-MEM-03 & L1-AUD-01(b): when Ordinal > 0, strictly fail closed on OOB or CallID
+				// mismatch — NEVER fall through to a sibling call or build-time cache!
+				if u.Ordinal > 0 {
+					if u.Ordinal <= len(m.ToolCalls) {
+						tc := m.ToolCalls[u.Ordinal-1]
+						if u.CallID == "" || tc.ID == u.CallID {
+							return tc.Name + " " + sessionlog.ArgsText(tc.Arguments), true
+						}
 					}
+					return "", false
 				}
 				for _, tc := range m.ToolCalls {
 					if tc.ID == u.CallID {
 						return tc.Name + " " + sessionlog.ArgsText(tc.Arguments), true
 					}
 				}
+				return "", false
 			}
 		case sessionlog.KindResult:
 			if m.Role == "tool" && (u.CallID == "" || m.ToolCallID == u.CallID) {
@@ -746,60 +895,74 @@ func (n *NavIndex) readAuthoritativeText(g *indexGeneration, u sessionlog.Unit) 
 			}
 		}
 	}
-	return u.Text, true
+	// L1-AUD-01(a): row or call deleted after indexing -> fail closed, NEVER return cached u.Text!
+	return "", false
 }
 
 // readAuthoritativePartnerText resolves the partner's bounded head strictly from the live
-// authoritative source (P5-MEM-02): NEVER serves build-time cached text or stale unit text when
-// SourceReader refuses/redacts the partner, and applies ranked callHeadText dynamically when
-// reading live backing tool calls.
+// authoritative source (P5-MEM-02, L1-AUD-01/02): NEVER serves build-time cached text or stale unit
+// text when SourceReader refuses/redacts or when the backing row was deleted, and preserves ranked
+// callHeadText ordering on BOTH SourceReader and backingSessions paths.
 func (n *NavIndex) readAuthoritativePartnerText(g *indexGeneration, pu sessionlog.Unit, maxPartner int) (string, bool) {
 	if maxPartner <= 0 {
 		return "", false
 	}
 	if n.cfg.SourceReader != nil {
-		pAuth, ok := n.cfg.SourceReader(pu.SessionID, pu.FirstSeq, pu.CallID, pu.Kind)
+		pAuth, ok := n.cfg.SourceReader(pu.SessionID, pu.FirstSeq, pu.Ordinal, pu.CallID, pu.Kind)
 		if !ok {
 			return "", false
+		}
+		if pu.Kind == sessionlog.KindCall && len(pAuth) > maxPartner {
+			return rankRenderedCallHeadBounded(pAuth, maxPartner), true
 		}
 		return cutUTF8Head(pAuth, maxPartner), true
 	}
 	if pu.Kind == sessionlog.KindCall {
-		if sess := g.backingSessions[pu.SessionID]; sess != nil {
-			for i, seq := range sess.Seqs {
-				if seq != pu.FirstSeq || i >= len(sess.Msgs) {
-					continue
-				}
-				m := sess.Msgs[i]
-				if m.Origin == OriginCognitiveHint || m.Role != "assistant" {
-					return "", false
-				}
-				var tc *protocol.ToolCall
-				if pu.Ordinal > 0 && pu.Ordinal <= len(m.ToolCalls) {
+		sess := g.backingSessions[pu.SessionID]
+		if sess == nil {
+			return "", false
+		}
+		for i, seq := range sess.Seqs {
+			if seq != pu.FirstSeq || i >= len(sess.Msgs) {
+				continue
+			}
+			m := sess.Msgs[i]
+			if m.Origin == OriginCognitiveHint || m.Role != "assistant" {
+				return "", false
+			}
+			var tc *protocol.ToolCall
+			if pu.Ordinal > 0 {
+				// L1-AUD-01(b): strict Ordinal match, zero sibling fallthrough.
+				if pu.Ordinal <= len(m.ToolCalls) {
 					cand := m.ToolCalls[pu.Ordinal-1]
 					if pu.CallID == "" || cand.ID == pu.CallID {
 						tc = &cand
 					}
 				}
 				if tc == nil {
-					for idx := range m.ToolCalls {
-						if m.ToolCalls[idx].ID == pu.CallID {
-							tc = &m.ToolCalls[idx]
-							break
-						}
-					}
+					return "", false
 				}
-				if tc != nil {
-					full := tc.Name + " " + sessionlog.ArgsText(tc.Arguments)
-					if len(full) > maxPartner {
-						if h, ok := callHeadTextBounded(tc.Name, tc.Arguments, maxPartner); ok {
-							return h, true
-						}
+			} else {
+				for idx := range m.ToolCalls {
+					if m.ToolCalls[idx].ID == pu.CallID {
+						tc = &m.ToolCalls[idx]
+						break
 					}
-					return cutUTF8Head(full, maxPartner), true
 				}
 			}
+			if tc != nil {
+				full := tc.Name + " " + sessionlog.ArgsText(tc.Arguments)
+				if len(full) > maxPartner {
+					if h, ok := callHeadTextBounded(tc.Name, tc.Arguments, maxPartner); ok {
+						return h, true
+					}
+				}
+				return cutUTF8Head(full, maxPartner), true
+			}
+			return "", false
 		}
+		// L1-AUD-01(a): partner call row deleted -> fail closed, NEVER fall back to pu.Text!
+		return "", false
 	}
 	pAuth, ok := n.readAuthoritativeText(g, pu)
 	if !ok {
@@ -881,10 +1044,27 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 		}
 	}
 
+	// Helper checking ALL transitive provenance ancestors of sid against both generation fences
+	// and liveAuthorized (P6-ID10-01: blocks echo-laundering & synthetic episode-note bypasses!).
+	sessionAncestors := func(sid string) []string {
+		if anc := g.ancestors[sid]; len(anc) > 0 {
+			return anc
+		}
+		return []string{sid}
+	}
+	sessionAllowed := func(sid string) bool {
+		for _, anc := range sessionAncestors(sid) {
+			if g.fenced[anc] || (liveAuthorized != nil && !liveAuthorized(anc)) {
+				return false
+			}
+		}
+		return true
+	}
+
 	// Lane 1: Thread Overview (curated goal/notes/final via existing threadctx.Recall).
 	tHits := threadctx.Recall(query, g.threads, g.now, n.cfg.TopK)
 	for rank, th := range tHits {
-		if g.fenced[th.ID] || (liveAuthorized != nil && !liveAuthorized(th.ID)) {
+		if !sessionAllowed(th.ID) {
 			continue
 		}
 		body := th.Title + "\n" + th.Snippet
@@ -892,7 +1072,7 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 		res.Threads = append(res.Threads, LocatedEvidence{
 			Tier:             "thread",
 			SessionID:        th.ID,
-			SourceSessionIDs: []string{th.ID},
+			SourceSessionIDs: slices.Clone(sessionAncestors(th.ID)),
 			ExactLocator:     "thread:" + th.ID,
 			Score:            1.0 / float64(rank+1),
 			Authorized:       true,
@@ -925,7 +1105,7 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 		seenLoc := map[string]bool{}
 		for _, uh := range candidates {
 			u := g.rawIndex.Units[uh.Unit]
-			if g.fenced[u.SessionID] || (liveAuthorized != nil && !liveAuthorized(u.SessionID)) {
+			if !sessionAllowed(u.SessionID) {
 				continue
 			}
 			exLoc := u.ExactLocator()
@@ -959,7 +1139,7 @@ func (n *NavIndex) Navigate(ctx context.Context, query string, liveAuthorized fu
 			ev := LocatedEvidence{
 				Tier:             "raw",
 				SessionID:        u.SessionID,
-				SourceSessionIDs: []string{u.SessionID},
+				SourceSessionIDs: slices.Clone(sessionAncestors(u.SessionID)),
 				ExactLocator:     exLoc,
 				SeqRange:         u.Locator(),
 				Score:            uh.Score,

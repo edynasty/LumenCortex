@@ -25,7 +25,8 @@
 | `P5-MEM-05` | 多片段 `OmittedBytes` 错把 `"\n...\n"` 分隔符计为已展示源字节（少算 10 B）；`FragmentCount` 用 `strings.Count` 易被源文本自身 `"\n...\n"` 欺骗（误报 201/507）；相邻片段插无效省略符 | 新增 `ProjectBoundedReadDetailed`：先合并重叠/相邻区间，严格仅累计源切片字节 `shownSrcBytes`（`omitted = len(text) - shownSrcBytes`），直接返回结构化段数 `emitted`（`TestPhase6L1_P5Mem05_MultiFragmentExactBytesAndCount`） |
 | `P5-MEM-06` | `PageReadLimitBytes <= 512` 时未扣减伙伴头预算，总输出飙升至 `1024 B`/`812 B` | 伙伴上限无条件约束为 `min(PartnerReadBytes, PageReadLimitBytes/3)`（`<64 B` 时为 `0`），正文预算无条件取 `PageReadLimitBytes - len(partnerTxt)`（`TestPhase6L1_P5Mem06_SmallBudgetIncludesPartner`） |
 | `P5-MEM-07` | Rank-1 `executionContextArgs` 无嵌套深度与数量限制，40 个嵌套 `jobs[].timeout/mode` 挤出 `cmd` | `sessionlog.ArgsLinesWithDepth` 透传 `topLevel bool`；Rank-1 仅提升顶层键且去重限额 `maxRank1ExecKeys = 3`（`TestPhase6L1_P5Mem07_NestedExecKeysDoNotCrowdCommand`） |
-| `P5-MEM-08`, `P5-MEM-09`, `F1-1..4` | 指标口径与实验命名不严谨 | 修正如下诚实口径：(a) 按真实参数键，长 `bash` 顶层 `timeout_sec/mode/cwd` 保留率为 **`70/70 (100%)`**（旧 `70/76` 含 6 条脚本正文子串误计）；(b) `EXP-011` 预选 403 项中 41 个 `#h:` 十六进制前缀**全部首次出现于前 4 KiB 头部**，故全量头部保留率实为 **`41/403 (10.2%)`**（仅 362 字面项按构造为 `0/362`）；(c) 将 Part 1 明确界定为 **2 阶段已知项检索 + 局部视窗投影**，并在 `EXP-012` 加入真实 deny-case 授权断言与标准 BM25 对比基线；(d) 词法无答案负例明确限定为词法代理（非语义无答案金标） |
+| `P5-MEM-08`, `P5-MEM-09`, `F1-1..4`, `L1-AUD-08` | 指标口径与实验命名不严谨 | 修正如下诚实口径：(a) 按真实 JSON 顶层参数键，在 `len(u.Text) > 512` 口径下保留率为 **`70/70 (100%)`**（旧 `70/76` 中 6 条非键子串误计实为 **4 条 `bash.command` + 1 条 `write_file.content` + 1 条 `note_write.text`**），在原始未反转义 JSON `len(tc.Arguments) > 512` 口径下为 **`79/79 (100%)`**（多出 9 条因 JSON 转义膨胀跨过 512B）；(b) `EXP-011` 预选 403 项中 41 个 `#h:` 十六进制前缀**全部首次出现于前 4 KiB 头部**，故全量头部保留率实为 **`41/403 (10.2%)`**（仅 362 字面项按构造为 `0/362`）；(c) Part 1 明确界定为 **2 阶段已知项检索 + 局部视窗投影**，并同时汇报单会话精确 `ExactLocator` 与 258 会话全库 `ExactLocator` 召回及 deny-case 零泄漏；(d) 词法无答案负例明确限定为词法代理（非语义无答案金标） |
+| `L1-AUD-01..03`, `P6-ID10-01` (Phase 7) | `SourceReader==nil` 删行/缩减回退缓存或兄弟调用；`AuthoritativeUnitReader` 缺 `ordinal` 且跳过分级调用头；单窗口 `CenteredAroundAt` 未对齐 UTF-8；`NavIndex` 缺 `derived_origins` 传递围栏 | (1) `readAuthoritativeText` / `readAuthoritativePartnerText` 删行或 `Ordinal` 越界/失配严格 fail-closed 返回 `("", false)`；(2) `AuthoritativeUnitReader` 扩展签名为 `(sessionID, seq, ordinal, callID, kind)` 且 `SourceReader` 伙伴调用走 `rankRenderedCallHeadBounded` 保留 `edit_file` `path` / `patches[].path`；(3) 单窗口居中先对齐 `utf8.RuneStart`；(4) `NavIndex` 新增 `DerivedFrom` / `RebuildWithDerived` 与 `corpus.Session.ProvenanceSources` 传递围栏闭包 |
 
 ---
 
@@ -41,7 +42,11 @@
 
 ---
 
-## 4. 生产集成边界（已登记 `IDEP-P5-1`）
+## 4. 已接受边界与生产集成契约（`L1-AUD-04..06`, `IDEP-P5-1`）
 
-- 当前 `AuthoritativeUnitReader` 以 `(sessionID, seq, callID, kind)` 为回调签名；生产接线（`IDEP-P5-1`）需在 Core `session.Store` 侧暴露按 `(sessionID, seq, ordinal)` 精确读取当前权威消息内容并校验 `source_fences` 的单一读接口，与 `NavIndex` 内存派生视图配合使用。
-- 历史 `EXP-010/results/` 与 `EXP-011/results/` 保持冻结原样不回写；Phase 6 修订后的 F1 全量重测数值记录于 `EXP-012`。
+- **已接受研究边界**：
+  - `MaxUnitTextBytes = 64 KiB`（`L1-AUD-04`）：建索引时单单元上限 64 KiB 以防大日志撑爆内存索引，超过 64 KiB 处的独有词不进入倒排索引（`CORPUS-F1` 258 会话中 `>64 KiB` 工具结果为 0 条）；
+  - `Rank-0` / 小预算权衡（`L1-AUD-05`）：为保留 `apply_patch` 多文件 `patches[].path`，Rank-0 不设深度上限；在极小预算（如 `300 B`）或 40+ 嵌套短路径极端形态下可能占满伙伴头配额；
+  - `SearchDamped` 无邻近度项（`L1-AUD-06`）：在纯常见词查询且存在 $\ge 8$ 短单次命中干扰项时，30 KB 长日志需局部爆发 `burstTF >= 6` 方反超短干扰项，符合“排序参数不提前冻结”原则。
+- **生产集成依赖（`IDEP-P5-1`）**：当前 `AuthoritativeUnitReader` 签名为 `(sessionID string, seq int64, ordinal int, callID string, kind sessionlog.Kind)`；生产接线需在 Core `session.Store` 侧暴露按 `(sessionID, seq, ordinal, callID)` 精确读取当前权威消息并结合 `SessionWithdrawn` + `derived_origins` 校验的单一只读接口。
+- 历史 `EXP-010/results/`、`EXP-011/results/` 与 Phase 6 `EXP-012/results/exp012-results.json` 保持冻结原样不回写；Phase 7 修订重测数值记录于 `EXP-012/results/exp012-revised-phase7.json`。

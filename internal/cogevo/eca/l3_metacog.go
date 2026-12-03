@@ -430,7 +430,7 @@ func (st *L3SessionTracker) Decide(arm ControlArm, eti ErrorEtiology, errClass s
 			CallID:    cand.CallID,
 			Ordinal:   cand.Ordinal,
 		}
-		label := "class=" + errClass
+		label := "class=" + normalizeStructuralClassToken(errClass)
 		if errClass == "" {
 			label = "precedent_pointer"
 		}

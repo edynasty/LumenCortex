@@ -34,13 +34,18 @@ $$\mathcal{H}_{\text{loc}} = \langle \text{HintID}_{128\text{b}},\; \text{Origin
 - **撤销投影**：当 `SourceSessionIDs` 中任一源命中 `source_fences` 时，确定性投影为 `WithdrawnHintPlaceholder`；
 - **索引隔离**：`sessionlog.Extract` 原生跳过 `Origin == OriginCognitiveHint`（注意：若上游丢失 `Origin` 字段将失去该隔离，故生产写路径必须持久化保存 `Origin`）。
 
-### 2.2 按需读取五步管线（[`hint_resolver.go`](../../internal/cogevo/eca/hint_resolver.go)）
-当模型决定采纳 Locator 提示读取原始历史证据时，必须经由 `ResolveHintLocator`（生产中对接既有 `read_thread` 工具链路）：
-1. **Locator 校验**：要求 `SessionID != ""` 且 `FirstSeq > 0`；
-2. **权威源读取**：直接从 Core `session.Store.EachMessageFrom` 读取 `(SessionID, FirstSeq..LastSeq, CallID, Ordinal)`，跳过 `OriginCognitiveHint` 行；
-3. **实时权限检查**：查询实时 `Store.SessionFenced` 与 `Store.SessionWithdrawn`，命中即 fail-closed 返回 `ErrHintSourceFenced`；
-4. **原子暴露登记**：在返回任何字节前，调用 Core `Store.AdmitExecution` + `Store.SettleExecution` 于单个 SQLite `writeTx` 中执行 `commitFenced`（含传递围栏检查）并持久化 `derived_origins(consumer -> source, lineage_complete=1)`；
-5. **返回有界原文**：以 `cutUTF8Head` 返回合法 UTF-8 有界原文（$\le 4\text{ KiB}$）。
+### 2.2 按需读取六步安全管线（[`hint_resolver.go`](../../internal/cogevo/eca/hint_resolver.go)，Phase 7 修复 `P6-ID10-02/06/07/08/09`）
+当模型决定采纳 Locator 提示读取原始历史证据时，必须经由 `ResolveHintLocator` / `ResolveHintEnvelopeLocator` / `ResolveHintWithTargetRef`（生产中对接既有 `read_thread` 工具链路）：
+1. **Locator 与信封校验**：要求 `SessionID` 匹配安全标识符字符集、`FirstSeq >= 0`（匹配 Core 0-based `seq`；修正原 `FirstSeq > 0` 笔误，`P6-ID10-04`）、`Ordinal >= 0`、`CallID` 合法；`BuildLocatorHintEnvelope` 自动去重 `cleanLocs` 并要求结构化标签满足 `ValidStructuralLabel`（`^[A-Za-z0-9_.:=,/-]{0,120}$`，`P6-ID10-03`）；旧带正文构造函数显式更名为 `DeprecatedLegacyBuildTypedHintEnvelope[AtStep]`（`P6-ID10-05`）；
+2. **读前权限/围栏预检（先查后读，`P6-ID10-06`）**：在将任何源消息字节读入 Go 内存**之前**，对**全部共同来源 `SourceSessionIDs` 与消费者自身**检查 `SessionFenced` 与 `SessionWithdrawn`——已物理删除/撤销源立即返回 `ErrHintSourceFenced`（不误报 `NotFound`，零密文入堆）；
+3. **严格权威源读取（`P6-ID10-02`）**：从 Core `session.Store.EachMessageFrom` 读取，跳过 `OriginCognitiveHint`；当 `Ordinal > 0` 时严格校验 `1 <= Ordinal <= len(ToolCalls)` 与 `CallID` 匹配，越界或失配立即失败返回 `ErrHintSourceNotFound`（绝不回退兄弟调用或 `assistant` 正文）；`Ordinal == 0 && CallID == ""` 时支持纯工具调用 `assistant` 行；
+4. **多源暴露血缘登记（两阶段 Core Store 写事务，`P6-ID10-06/07/09`）**：调用 Core `Store.AdmitExecution` + `SettleExecution`（两段独立 `BEGIN IMMEDIATE` 写事务，非单事务；生产单事务合并至 `CommitToolResult + AdmitRequest` 已登记 `IDEP-P5-2`），在单次 `SettleExecution` 内执行 `commitFenced` 并为**全部非自身共同来源**写入 `derived_origins` 边；支持调用方传入 Core `projection.go:edgeRows` 识别的 `TargetRef`（`message:<cons>:<seq>` / `tool:<req>:<call>`）以实现行级 `Withheld` + `AcknowledgeProjection` 恢复而非永久 `unmapped_source` 隔离；
+5. **返回前 Window W2 TOCTOU 复检（`P6-ID10-06`）**：`SettleExecution` 提交后、返回任何原文前，二次复检消费者与全部源会话的 `SessionFenced` / `SessionWithdrawn`，若在窗口 W2 内被撤销则清零文本返回 `ErrHintSourceFenced`；
+6. **返回有界原文与可擦除工具载荷（`P6-ID10-08`）**：以 `cutUTF8Head` 返回合法 UTF-8 有界原文，并提供 `FormatPurgeSafeToolPayload()`（输出含 `"id"` 与 `"sourceSessionIds"` 的 `read_thread` 兼容 JSON，确保写入 `role='tool'` 行时经 Core `BeginPrivacyDeletion` + `PurgeStep` + `VACUUM` 物理擦除至 **0 字节明文残留**）。
+
+### 2.3 L1 跨层反洗白与合成笔记围栏（Phase 7 修复 `P6-ID10-01`）
+- `NavIndex` 通过 `NavConfig.DerivedFrom` / `RebuildWithDerived` 复用 `computeTransitiveFencedSessions` 展开 `derived_origins` 传递围栏，并在 `Navigate` 中对候选会话的全部传递祖先同步执行 `g.fenced` 与 `liveAuthorized`（生产接线须绑定 `SessionWithdrawn` 而非投影确认后会归 `false` 的 `SessionFenced`）；
+- `EpisodeNoteToCorpusSession` 在返回的 `corpus.Session.ProvenanceSources` 中强制保留真实 `ProvenanceSource` / `SessionID` / `LineageRoot`（无来源则 fail-closed 返回 `nil`），杜绝合成 `"note_*"` ID 绕过 SQLite `source_fences`。
 
 ---
 
@@ -48,8 +53,12 @@ $$\mathcal{H}_{\text{loc}} = \langle \text{HintID}_{128\text{b}},\; \text{Origin
 
 > [!CAUTION]
 > **原型与临时 `session.Store` 验证通过 $\neq$ 生产 `ID-10` 关闭！**
-> `AuditChannelInvariants.EngineID10Wired` 严格维持 **`false`**。以下四项必须由 Core 2.0 协调落地（登记于 [`14-core-2.0-integration.md`](14-core-2.0-integration.md) `IDEP-P5-2`）并经真实 `runtime.Engine` 端到端撤销/删除/恢复/压缩实测后，方可关闭生产 `ID-10`：
-> 1. **`internal/session/purge.go:502-510` (`copyFilter`)**：当前仅覆盖 `('task_result','knowledge','runtime_notice')` 且按字面 `session_id` 匹配，未纳入 `'cognitive_hint'` 与基于 `derived_origins` 边的清除；
-> 2. **Engine 消息写入与 `Origin` 持久化**：`protocol.Message` 新增/登记 `OriginCognitiveHint` 并在 `internal/agent/loop.go` / `provenance.go` 接通发射与投影；
-> 3. **Recovery / Compaction 投影重演**：确认 `runtime.ResetContext` 与 `repairStateMachine` 在重置、压缩与崩溃重启后仍完整保留撤销占位符与 `derived_origins` 边界；
-> 4. **双 Epoch 对齐**：生产中将提示发射的 `FenceEpoch` 统一绑定至 Core `SELECT COALESCE(MAX(epoch),0) FROM source_fences`（消除当前原型 `NavIndex.Epoch()` 与 SQLite `source_fences.epoch` 两条独立代际源的漂移风险）。
+> `AuditChannelInvariants.EngineID10Wired` 严格维持 **`false`**。以下五项必须由 Core 2.0 协调落地（登记于 [`14-core-2.0-integration.md`](14-core-2.0-integration.md) `IDEP-P5-2`）并经真实 `runtime.Engine` 端到端撤销/删除/恢复/压缩实测后，方可关闭生产 `ID-10`：
+> 1. **`internal/session/purge.go:485-510` (`copyFilter`，`P6-ID10-08`)**：当前仅覆盖 `('task_result','knowledge','runtime_notice')` 且按字面 `session_id` 子串匹配，未纳入 `'cognitive_hint'` 与基于 `derived_origins` `target_ref` 行的物理擦除；生产同时禁止裸写无源 ID 的解析文本；
+> 2. **Engine 消息写入、单事务门控与 `Origin` 持久化**：`protocol.Message` 登记 `OriginCognitiveHint`，在 `internal/agent/loop.go` / `provenance.go` 接通发射与投影，并将提示读取暴露登记收口至 `CommitToolResult` + `AdmitRequest` 单事务边界；
+> 3. **Recovery / Compaction 与并行工具组约束（`P6-ID10-09`）**：暴露边必须绑定 `tool:<req>:<call>` 或 `message:<sid>:<seq>` 避免 `unmapped_source`；提示行严禁插在未闭合并行工具组之间（避免 `window.ErrUnpaired`）；恢复加载需支持已落盘提示行的围栏遮蔽重投影；
+> 4. **推理 `Echo` 保留（`P6-ID10-09`）**：`internal/agent/transcript.go:556,611` 对 `OriginCognitiveHint` 豁免 `Role=="user"` 清空 `r.turn` 推理回显的副作用；
+> 5. **双 Epoch 对齐**：生产中将提示发射的 `FenceEpoch` 统一绑定至 Core `SELECT COALESCE(MAX(epoch),0) FROM source_fences`。
+
+### 独立复验要求（供 Carbon & Astra）
+- 重跑 `go test -race -count=1 -v -run "TestPhase7ID10|TestPhase7L1|TestPhase6Hint" ./internal/cogevo/eca`，独立核验六阶段（Locator 创建、严格 Ordinal 读取、读前围栏+Window W2 TOCTOU+多源登记、L1 `NavIndex` & `EpisodeNoteToCorpusSession` 传递反洗白、`FormatPurgeSafeToolPayload` 真 SQLite `PurgeStep`+`VACUUM` 磁盘 0 字节残余、`Store.Projection` 非 `unmapped_source` + `window.Groups` 闭组）及 `EngineID10Wired == false`。
