@@ -387,14 +387,19 @@ func TestPhase5L2PrivacyObsDerivedEdgesOversizedMonotoneAndWithdrawn(t *testing.
 		{ID: "AfterRetract", Version: "1", Justifications: [][]belief.Locator{{{Kind: belief.Item, Ref: "Retracted", Pin: "1"}}}},
 	}
 
-	g, err := NewEpistemicGraph(items, true)
-	if !errors.Is(err, ErrSupportBoundExceeded) || g == nil {
-		t.Fatalf("OPUS-ECA-19: expected non-nil graph + ErrSupportBoundExceeded, got g=%v err=%v", g != nil, err)
+	// Phase 6 (P5-L2-01/02): enforceBounds=true rejects oversized items at admission (nil graph).
+	if gStrict, err := NewEpistemicGraph(items, true); !errors.Is(err, ErrSupportBoundExceeded) || gStrict != nil {
+		t.Fatalf("P5-L2-01 strict admission: expected (nil, ErrSupportBoundExceeded), got g!=nil:%v err=%v", gStrict != nil, err)
+	}
+	// Diagnostic evaluation (enforceBounds=false) evaluates ALL clauses without runtime truncation.
+	g, err := NewEpistemicGraph(items, false)
+	if err != nil || g == nil {
+		t.Fatalf("NewEpistemicGraph(enforceBounds=false): %v", err)
 	}
 	out, _ := EvalSnapshot(g, snap)
 
-	if out["X9_clear"].Logical != LogicApplicable || !out["X9_clear"].Usable || !out["X9_clear"].Truncated {
-		t.Fatalf("OPUS-ECA-25 monotonicity failed: %+v", out["X9_clear"])
+	if out["X9_clear"].Logical != LogicApplicable || !out["X9_clear"].Usable || !out["X9_clear"].Oversized || out["X9_clear"].Truncated {
+		t.Fatalf("OPUS-ECA-25/P5-L2-01 monotonicity without truncation failed: %+v", out["X9_clear"])
 	}
 	if out["X9_fenced"].Privacy != PrivacyWithheld || out["X9_fenced"].Usable {
 		t.Fatalf("OPUS-ECA-19 privacy on 9th clause failed: %+v", out["X9_fenced"])

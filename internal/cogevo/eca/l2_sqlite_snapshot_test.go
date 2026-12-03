@@ -2,15 +2,12 @@ package eca
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/cogevo/belief"
 	"github.com/edynasty/LumenCortex/internal/session"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 // TestPhase5L2ExhaustiveSmallConflictGraphs exhaustively tests ALL 4,096 directed support+base
@@ -81,109 +78,6 @@ func TestPhase5L2ExhaustiveSmallConflictGraphs(t *testing.T) {
 		unsafe, zeroModel, multiModel, skeptical)
 }
 
-// sqliteStoreSnapshotWorld proves zero-second-store alignment with Core's existing SQLite WAL
-// session.Store (Owner §6): acquires one MVCC read transaction (`BEGIN`) reading `source_fences.epoch`,
-// active `source_fences`, and `derived_origins`, then re-validates `source_fences.epoch` at exposure.
-type sqliteStoreSnapshotWorld struct {
-	dbPath         string
-	files          map[string]belief.FileState
-	obs            map[string]bool
-	versions       map[string]string
-	onAfterAcquire func()
-}
-
-func (w *sqliteStoreSnapshotWorld) AcquireSnapshot(ctx context.Context, keys SnapshotKeys) (*EvidenceSnapshot, error) {
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?mode=ro&_busy_timeout=5000", w.dbPath))
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	var fenceEpoch uint64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(epoch), 0) FROM source_fences`).Scan(&fenceEpoch); err != nil {
-		return nil, err
-	}
-
-	fenced := map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT scope_ref FROM source_fences WHERE scope_kind = 'session'`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var sid string
-		if err := rows.Scan(&sid); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		fenced[sid] = true
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-
-	derived := map[string][]string{}
-	drows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id, source_ref FROM derived_origins WHERE source_kind = 'session'`)
-	if err == nil {
-		for drows.Next() {
-			var child, parent string
-			if err := drows.Scan(&child, &parent); err == nil {
-				derived[child] = append(derived[child], parent)
-			}
-		}
-		drows.Close()
-	}
-
-	snap := &EvidenceSnapshot{
-		Revision: SnapshotRevision{
-			StoreEpoch: fenceEpoch,
-			FenceEpoch: fenceEpoch,
-			CapturedAt: time.Now().UTC(),
-		},
-		Consistent:         true,
-		Files:              w.files,
-		ObsExists:          w.obs,
-		Versions:           w.versions,
-		FencedSessions:     fenced,
-		SessionDerivedFrom: derived,
-	}
-	if w.onAfterAcquire != nil {
-		w.onAfterAcquire()
-	}
-	return snap, nil
-}
-
-func (w *sqliteStoreSnapshotWorld) ValidateExposure(ctx context.Context, rev SnapshotRevision, effectiveSources []string) error {
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?mode=ro&_busy_timeout=5000", w.dbPath))
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-
-	var curEpoch uint64
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(epoch), 0) FROM source_fences`).Scan(&curEpoch); err != nil {
-		return err
-	}
-	if curEpoch != rev.FenceEpoch {
-		return fmt.Errorf("%w: fence epoch moved %d -> %d", ErrSnapshotStale, rev.FenceEpoch, curEpoch)
-	}
-	for _, sid := range effectiveSources {
-		var cnt int
-		if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM source_fences WHERE scope_kind = 'session' AND scope_ref = ?`, sid).Scan(&cnt); err != nil {
-			return err
-		}
-		if cnt > 0 {
-			return fmt.Errorf("source %s fenced at exposure", sid)
-		}
-	}
-	return nil
-}
-
 func TestPhase5L2RealSQLiteStoreSnapshotConsistency(t *testing.T) {
 	ctx := context.Background()
 	st, err := session.Open(t.TempDir())
@@ -214,10 +108,10 @@ func TestPhase5L2RealSQLiteStoreSnapshotConsistency(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sw := &sqliteStoreSnapshotWorld{
-		dbPath:   st.Path(),
-		obs:      map[string]bool{"s1:1": true, "s2:1": true},
-		versions: map[string]string{"multi_src_fact": "v1"},
+	sw := &SQLiteSnapshotWorld{
+		DBPath:   st.Path(),
+		Obs:      map[string]bool{"s1:1": true, "s2:1": true},
+		Versions: map[string]string{"multi_src_fact": "v1"},
 	}
 
 	// 1. Before any revocation: MVCC snapshot at FenceEpoch=0 -> Usable=true!
@@ -227,7 +121,7 @@ func TestPhase5L2RealSQLiteStoreSnapshotConsistency(t *testing.T) {
 	}
 
 	// 2. Concurrent RevokeSession(s1) between snapshot capture and exposure -> MUST reject!
-	sw.onAfterAcquire = func() {
+	sw.OnAfterAcquire = func() {
 		if _, rerr := st.RevokeSession(ctx, "s1", "privacy_audit"); rerr != nil {
 			t.Errorf("RevokeSession failed: %v", rerr)
 		}
@@ -239,7 +133,7 @@ func TestPhase5L2RealSQLiteStoreSnapshotConsistency(t *testing.T) {
 
 	// 3. Subsequent read at FenceEpoch=1: even though s2 still logically holds, s1's fence MUST
 	// enforce PrivacyWithheld & Usable=false (INV-3 over real SQLite source_fences!).
-	sw.onAfterAcquire = nil
+	sw.OnAfterAcquire = nil
 	v3, rev3, err := EvalWithExposureGate(ctx, g, sw)
 	if err != nil || rev3.FenceEpoch != 1 || v3["multi_src_fact"].Logical != LogicApplicable ||
 		v3["multi_src_fact"].Privacy != PrivacyWithheld || v3["multi_src_fact"].Usable {

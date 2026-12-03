@@ -1,126 +1,120 @@
-# 09 — L2：一致性快照模型、有界理由维护与 DF-2 唯一最小不动点冲突语义
+# 09 — L2：Core `AssessCognition` 扩展、一致性快照模型与非对称良基不动点语义（Phase 6 收敛版）
 
-- **状态**：`PROPOSED_PHASE5_CONVERGENCE`（Phase 5 正式设计先行版；响应 Owner §6 P0 最高优先级、Astra `P4-04/05/06` & `CE-09`、Opus `OPUS-ECA-04/05/06/19/25/29/31/32/37/38` 与 `DF-2`）
-- **核心架构冻结原则**：逻辑支持与隐私撤销严格正交隔离（Owner 原则 #7）；零第二套状态存储（复用既有 `session.Store` SQLite WAL MVCC 快照、`source_fences.epoch` 与 `derived_origins` 派生边）。
-- **算法冻结状态**：**待独立复验后方可冻结**——在形式化证明 + 独立参考 Oracle 穷举/2 万随机差分验证 + Astra & Opus 并行独立复验通过之前，不宣称本算法已获生产批准。
-- **原型代码**：`internal/cogevo/eca/l2_epistemic.go`、`internal/cogevo/eca/l2_oracle_test.go`、`internal/cogevo/belief/graph.go`
-
----
-
-## 1. 理论基础（Theoretical Foundation）
-
-L2 统一以下四项形式化基础，并彻底摒弃 Phase 4 局部规则级联补丁：
-
-1. **数据库快照隔离（MVCC Snapshot Isolation）与线性化权限边界**：任何合取条件 $A \land B$ 或多源隐私合取 $\neg\text{Fenced}(S_1) \land \neg\text{Fenced}(S_2)$ 仅在**同一权威一致性快照版本 $r$** 上求值才有意义；跨版本逐键点查即使无 Go 数据竞争（`-race` 通过），仍可产生从未在任意时刻同时成立的“幻觉可用（Phantom Usable）”判定（Astra `P4-06` P0）；
-2. **有界析取理由维护（Bounded DNF JTMS, Doyle 1979）与单调越界下近似（Opus `OPUS-ECA-19/25`）**：单条子句表达合取必要前提，多条子句表达独立充分印证；越界条目（$>8$ 子句）不废除整图，按前 $M=8$ 条子句做单调下近似（可判 `Applicable`，永不因未检查子句而误判 `Stale`，保守降为 `Unknown`）；
-3. **来源半环与隐私传播正交公理（Green et al. PODS 2007; ADR-0018/0023; Opus `OPUS-ECA-05` & DF-2）**：逻辑支持按析取-合取布尔半环传播，而隐私撤销义务按**严格合取**跨越以下四类来源全部传播并**绝对高于逻辑冗余**：
-   - (a) 条目显式声明的 `ProvenanceSessions`；
-   - (b) 条目所有子句（含越界未参与逻辑求值的子句）中出现的每一个 `Obs` 定位符的源会话；
-   - (c) 既有 Store 的**会话级派生边（`derived_origins`）作为下界**（若源会话 $S_1$ 的内容经模型流入 $S_2$，则 $S_2$ 产出的任何条目即使未写定位符也继承 $S_1$ 围栏）；
-   - (d) 条目所依赖的一切上游 `Item` 节点；
-4. **Knaster-Tarski 唯一最小不动点冲突语义（灵感源自 Dung 1995 Grounded 扩展与 Van Gelder–Ross–Schlipf 1991 良基语义，DF-2）**：Opus 经三轮局部修复（`04→29→31/32`）证明，在包含纠缠矛盾循环的图上存在**多个合法终态**（2 万随机图中 22 例）；规则级联必然在循环汇点出现隐式顺序或过收缩偏差（`OPUS-ECA-37/38`）。唯一严格与遍历/提交顺序无关且多项式有界的方案，是在单调格 $\mathcal{P}(K_0) \times \mathcal{P}(K_0)$ 上计算怀疑性最小不动点 $(C^*, R^*)$。
+- **状态**：`CANDIDATE_FIXED_PENDING_INDEPENDENT_AUDIT`（Phase 6 按 Owner §6 裁决与双审 `P5-L2-01..08`、`ORACLE-A..D`、`P4-04/05/06` 修订；待 Carbon & Astra 独立审核）
+- **Owner §6 冻结架构边界**：
+  1. **扩展 Core 的 `AssessCognition`，不建立第二套独立认知判断权威**：Core（`runtime/cognitive_assessment.go`、`internal/knowledge/knowledge.go`、`internal/knowledge/semantics.go`）维持节点生命周期、结构化 `Assertion{Kind, Target, Key, Value}`、`ClaimsConflict` 与 `EvidenceLevel` 的唯一权威；L2 仅通过 [`l2_core_bridge.go`](../../internal/cogevo/eca/l2_core_bridge.go) 将其扩展至多跳依赖与多源析取图；
+  2. **较弱证据不能覆盖较强证据**：完整继承 Core `runtime/cognitive_assessment.go:225` 的非对称规则（`v.EvidenceRank >= u.EvidenceRank` 才可攻击 `u`）；
+  3. **被 Fence 的来源在有效冲突判定中视为不存在**（`P5-L2-04` / `D-P5-3`）：消除围栏来源对洁净主张的侧信道与围栏-物理删除窗期翻转；
+  4. **逻辑支持与隐私撤销严格分离**（Owner 原则 #7）：逻辑印证永不解除 `PrivacyWithheld`；
+  5. **不一致快照不得返回可用结论**：任何获取失败、撕裂读、工作区指纹漂移或暴露复核失败均 fail-closed（`Usable=false, SnapshotConsistent=false, SnapshotVerified=false`）。
+- **核心代码与独立 Oracle**：
+  - [`internal/cogevo/eca/l2_epistemic.go`](../../internal/cogevo/eca/l2_epistemic.go)（求值器、双读稳定校验、Tarjan SCC 线性 `EffectiveSources`）
+  - [`internal/cogevo/eca/l2_sqlite_snapshot.go`](../../internal/cogevo/eca/l2_sqlite_snapshot.go)（非测试 SQLite WAL 快照适配器，含 `WorkspaceFingerprint` 校验与 `derived_origins` 失败即停）
+  - [`internal/cogevo/eca/l2_core_bridge.go`](../../internal/cogevo/eca/l2_core_bridge.go)（Core `AssessCognition` 扩展桥接）
+  - [`internal/cogevo/eca/l2_oracle_test.go`](../../internal/cogevo/eca/l2_oracle_test.go)、[`internal/cogevo/eca/l2_sqlite_snapshot_test.go`](../../internal/cogevo/eca/l2_sqlite_snapshot_test.go)、[`internal/cogevo/eca/l2_phase6_test.go`](../../internal/cogevo/eca/l2_phase6_test.go)
 
 ---
 
-## 2. 真实问题（Real Problem — 双审全部 P0/P1/P2 缺陷根因）
+## 1. Phase 5 双审根因与 Phase 6 修复摘要
 
-1. **P0 跨版本撕裂读漏洞（Astra `P4-06`）**：`TestCoherentPrivacySnapshot` 在 `gen=0` 围栏 `late`、在 `gen=1` 围栏 `early`——任一时刻皆有源被围栏——原逐键点查先在 `gen=0` 查 `early`（未围栏），切换后在 `gen=1` 查 `late`（未围栏），错误返回 `Usable=true`；同理 `snapshot_consistency` 使从未同时为真的文件合取返回 `Usable=true`；
-2. **冲突前提未阻断下游 & 规则级联失控（Astra `P4-05`、Opus `OPUS-ECA-04/29/31/32/37/38`）**：Phase 4 Pass 3 标 `Conflicted` 后不重算下游；Opus 规则 a/b/c 级联经三轮修补后仍存在 `37`（SCC 整体提交）与 `38`（冗余支持链退化二次 `2.457 s`）；
-3. **隐私来源缺口与越界非单调（Opus `OPUS-ECA-05/19/25`）**：漏查 `Obs` 定位符会话与会话派生边下界；7 源支持 `Applicable` 而 9 源越界反变为 `Unknown`；
-4. **验证实验非独立（Astra `P4-04`）**：`EXP-010` Part 2 实为 8 个固定模板循环 100 遍，非独立求解器，且 `EvalNaiveDNFWithoutPrivacy` 直接调用候选实现再剥除隐私字段。
+| Finding ID | 原问题 | Phase 6 根因修复 |
+|---|---|---|
+| `P5-L2-01`, `P5-L2-02`, `ORACLE-A` | 运行期 8 子句 / 宽 6 截断对反方属**反保守上近似**（65 例假 `Applicable`、972 例排列翻转） | **删除全部运行期截断**：在入口 `NewEpistemicGraph(..., enforceBounds=true)` 严格拒绝越界条目（返回 `nil, ErrSupportBoundExceeded`）及全局上限（`MaxGraphItems=16384`、`MaxGraphLocators=131072`）；非严格诊断模式求值**全部子句与全部定位符**，实现 0 假可用、0 子句序翻转 |
+| `P5-L2-03` | 未知反方（未执行检查/不可哈希文件/缺失观测）按闭世界视为未攻击且无显式提示 | 明确声明**闭世界冲突语义**（防止任意未验证声明否决已验证事实），并新增 `EpistemicVerdict.ContestedUnverified` 标注存在 `>= EvidenceRank` 的非围栏 `LogicUnknown` 反方 |
+| `P5-L2-04`, `D-P5-3` | 被 Fence 反方仍将洁净主张判为 `Conflicted`，物理删除后又翻回 `Usable` | 先行计算静态正交隐私闭包 `priv[]`，再将 `priv[v] == PrivacyWithheld` 节点彻底排除在有效冲突参与集之外，洁净主张在围栏与删除窗期保持完全不变 |
+| `P5-L2-05` | 裸 `EpistemicWorld` 仅读一次（违背文档双读校验描述），撕裂读仍返 `Usable=true` | `captureFromStaticWorld` 实现真实 **Capture + Re-Verify** 双读比对（任一键变动即 `Consistent=false` 全部 fail-closed），且保持 `SnapshotVerified=false`（诚实标注其非 MVCC，生产强制 `SnapshotWorld`） |
+| `P5-L2-06`, `ORACLE-B` | Pass 2 陈旧传播重扫与 `EffectiveSources` 逐节点 BFS 均呈 $O(n^2)$（4× 链耗时 15.5×）且漏计 `evals` | Pass 2 改为 $O(n+L)$ 反向边工作队列；`EffectiveSources` 改为**非递归 Tarjan SCC 缩点 + 连续扁平位图拓扑 DP**（$O((n+E)\cdot W)$）并全额计入 `evals`，8,000 链耗时从 `1,705 ms` 降至 `~4 ms` |
+| `P5-L2-07` | 旧 §4.3 终态公式要求 `Key(v) ∈ C*∪U*` 且 `v ∈ M*+` 字面互斥 | 重写为节点级交替不动点公式：直接以 $v \in U^* = \Phi(L^*)$ 判定 `LogicConflicted`，零字面矛盾 |
+| `P5-L2-08`, Astra WAL 取消缺陷 | SQLite 适配器仅在 `_test.go`、吞 `derived_origins` 错、未验 `WorkspaceFingerprint`、取消吞 `context.Canceled` 且 `SnapshotVerified=true` | 移出至非测试 [`l2_sqlite_snapshot.go`](../../internal/cogevo/eca/l2_sqlite_snapshot.go)，`derived_origins` 失败即停，校验 `WorkspaceFingerprint`，`EvalWithExposureGate` 以多 `%w` 同时保留 `ErrSnapshotStale` 与 `context.Canceled` 并将全部条目 `SnapshotVerified=false` |
+| `D-P5-2`, Owner §6 | 与 Core `AssessCognition` 的 `EvidenceLevel` 非对称性与多值 `Assertion` 不一致 | 新增 `EvidenceRank` 与 `ClaimValue` 字段，在每键 $O(\text{parties})$ 线性 `top1/top2` 追踪下同时支持二进制极性与 Core 多值非对称冲突，并提供 `ExtendCoreAssessment` 桥接 |
 
 ---
 
-## 3. 形式化一致性模型（P0 — 先定模型，再写算法）
-
-### 3.1 `EvidenceSnapshot` 与 `SnapshotRevision`（零第二套状态存储）
-对接 LumenCortex 既有 SQLite Store（`internal/session/cognitive_graph.go:57` `readCognition` 的单事务 `BEGIN ... ROLLBACK` MVCC 只读快照与 `internal/session/fences.go:98` 单调 `source_fences.epoch`）：
+## 2. 一致性快照模型（`EvidenceSnapshot` / `SnapshotRevision` / `ValidateExposure`）
 
 $$\mathcal{R} = \langle \text{StoreEpoch} \in \mathbb{N},\; \text{FenceEpoch} \in \mathbb{N},\; \text{WorkspaceFingerprint} \in \Sigma^* \rangle$$
 
-一个合法的 **`EvidenceSnapshot`** $\mathcal{S}^{(\mathcal{R})}$ 是一组在同一权威版本 $\mathcal{R}$ 下**原子捕获、创建后彻底不可变**的只读映射：
-$$\mathcal{S}^{(\mathcal{R})} = \langle \mathcal{R},\; \text{Files}_{\mathcal{R}},\; \text{Checks}_{\mathcal{R}},\; \text{Obs}_{\mathcal{R}},\; \text{Versions}_{\mathcal{R}},\; \text{Withdrawn}_{\mathcal{R}},\; \text{FencedSessions}_{\mathcal{R}},\; \text{SessionDerivedFrom}_{\mathcal{R}} \rangle$$
-
-- **生产最小实现路径（零新表、零第二状态库）**：
-  1. 在既有 `session.Store.readCognition` 单个 SQLite WAL 只读事务内一次性读取当前 `FenceEpoch`、相关 `source_fences`、`derived_origins`、观测存在性、条目版本及逻辑撤回标记；
-  2. 工作区文件指纹（`File` 定位符）在同一次 `WorkspaceFingerprint` 边界下读取，并记录捕获前后的 `FenceEpoch` / `WorkspaceFingerprint`；
-  3. 若无法建立一致快照（例如获取失败、事务中止或前后版本不一致），返回显式 `ErrSnapshotInconsistent`，**所有受影响条目强制返回 `Usable = false`**。
-
-### 3.2 完整状态格与严格可用性判定（Owner §6 全部 9 项）
-
-| 状态 / 概念 | 精确语义 | 是否允许 `Usable = true` |
-|---|---|---|
-| **逻辑状态 `LogicApplicable`** | 至少存在一条有限无环接地子句（前 8 条内）全部前提成立，且经 DF-2 最小不动点确认既非冲突也非未决，且未被逻辑撤回 | 仅当同时 `PrivacyClear` 且快照有效且暴露提交核验通过 |
-| **逻辑状态 `LogicConflicted`** | 属于在 DF-2 最小不动点中提交的正反接地冲突键 $C^*$，或停留在纠缠未决集 $U^*$ 的正反竞争方 | **绝不 (`false`)** |
-| **逻辑状态 `LogicUnknown`** | 缺失/未观测 `Obs`、不可哈希文件、无外部接地的纯自指循环、越界项无前 8 子句成立、依赖 `Conflicted`/`Unknown` 前提、或快照不一致 | **绝不 (`false`)** |
-| **逻辑状态 `LogicStale`** | 非越界、非空、非撤回项，且其**每一条**逻辑子句均含至少一个确定失效/变更/被撤回前提 | **绝不 (`false`)** |
-| **逻辑状态 `LogicUnsupported`** | 支撑集为空（$\mathcal{J}(v) = \emptyset$，`CE-09` 修复） | **绝不 (`false`)** |
-| **逻辑状态 `LogicWithdrawn`** | 条目已被显式逻辑撤回/作废（如用户纠正、被新版本取代或非隐私类撤回）——与隐私撤销正交区分 | **绝不 (`false`)** |
-| **隐私状态 `PrivacyWithheld`** | 条目直接或经 `Obs` / 会话派生边下界 / 任意上游 `Item` 依赖触及任一被围栏/撤回/物理删除源会话 | **绝不 (`false`)；绝对优先于任何逻辑状态** |
-| **可用性判定 `Usable(v)`** | $\text{Usable}(v) \iff (\sigma_L(v) = \text{LogicApplicable}) \land (\sigma_P(v) = \text{PrivacyClear}) \land \text{SnapshotConsistent}$ | 唯一合法条件 |
-| **暴露证据权限检查时机（Two-Point Boundary）** | **(1) 读快照点**：所有求值必须在一致 $\mathcal{S}^{(\mathcal{R})}$ 上进行；**(2) 暴露/提交边界点**：在将任何 `Usable` 证据实际注入模型请求或落盘前，在同一写事务（与 `BeginExperienceApplication` / 请求信封准入同构）重新核验 `currentFenceEpoch == snap.Revision.FenceEpoch` 且所依赖源均未新增围栏；若版本已推进则**立即拒绝暴露（`ErrSnapshotStale`）**并记录失败而非放行！ | 杜绝 TOCTOU 竞态 |
-
-> **未版本化测试接口（`EpistemicWorld`）的纵深防御**：针对仅实现旧接口 `EpistemicWorld` 的调用方，求值器执行**双读稳定校验（Capture + Re-Verify）**——首轮采集所有访问过的键快照，随即复读全部已访问文件/观测/版本/隐私状态；若任一键在求值窗口内发生翻转（如 Astra `TestCoherentPrivacySnapshot` 或 `snapshot_consistency`），立即判定撕裂读并 fail-closed（`Usable = false`）。**同时诚实声明**：双读校验无法从理论上根除无版本号接口上的 ABA 翻转（$0 \to 1 \to 0$），因此**生产规范强制要求基于 `EvidenceSnapshot` + `SnapshotRevision`（SQLite WAL 事务 + `FenceEpoch` 提交复核）**，绝不将裸 `EpistemicWorld` 直接接入生产判权！
+1. **生产级路径（`SnapshotWorld` + `EvalWithExposureGate`）**：
+   - `AcquireSnapshot` 在单个 SQLite WAL 只读事务（`BEGIN` ReadOnly）中读取 `MAX(source_fences.epoch)`、全部有效 `source_fences` 与全部 `derived_origins`（任何 SQL 错均 fail-closed），并同步捕获 `WorkspaceFingerprint`；
+   - `ValidateExposure` 在返回任意 `Usable=true` 判定前再次核验 `ctx.Err()`、`WorkspaceFingerprint`、`source_fences.epoch` 与全部 `EffectiveSources` 均未新增围栏；若任一项失配或取消，则将**全部**条目置 `Usable=false, SnapshotConsistent=false, SnapshotVerified=false` 并返回包装 `ErrSnapshotStale`（及原始 `context.Canceled`）的错误；
+   - **生产边界诚实声明（`IDEP-P5-3`）**：`EvalWithExposureGate` 保证了单次裁决前快照一致与暴露点复核，但“正文交付 + `derived_origins` 写提交”原子化需在 Core Engine 消费写路径一并完成（见 [`14-core-2.0-integration.md`](14-core-2.0-integration.md)）。
+2. **离线测试路径（裸 `EpistemicWorld`）**：
+   - `captureFromStaticWorld` 执行两遍完整键值读取（Capture + Re-Verify）并逐键比较相等性；任一键在读窗口内翻转即令 `Consistent=false` 全部 fail-closed；
+   - `SnapshotVerified` 恒保持 `false`，明确警示调用方双读无法防无版本号 ABA（$0 \to 1 \to 0$），禁止用于生产判权。
 
 ---
 
-## 4. DF-2 形式化冲突语义与唯一最小不动点证明
+## 3. 节点级非对称良基交替不动点形式化语义（扩展 Core `AssessCognition`）
 
-### 4.1 形式定义
-设非撤回、非空且经过越界截断处理的图 $G = (V, \mathcal{J})$（对 $|\mathcal{J}(v)| > 8$ 的条目，逻辑求值仅使用前 8 条宽度 $\le 6$ 的子句，并标记 `truncated[v] = true`；隐私闭包使用**全部**子句的 `Obs` 与 `Item` 引用）。
+### 3.1 静态正交隐私预闭包（先于冲突求解）
+设快照 $\mathcal{S}^{(\mathcal{R})}$ 给定被围栏会话集合 $F_0$ 与会话派生边 $\text{DerivedFrom}$。先计算传递被围栏会话集 $F^*$（若 $S_2$ 派生自 $S_1 \in F^*$，则 $S_2 \in F^*$）。对每个条目 $u \in V$：
+- 直接来源 $S_{\text{dir}}(u) = \text{ProvenanceSessions}(u) \cup \{ \text{sess}(l) \mid l \in \text{Obs}(\mathcal{J}(u)) \}$；
+- 经全子句 `Item` 引用边做线性反向 BFS，得严格合取隐私状态 $\sigma_P(u) = \text{PrivacyWithheld}$ 当且仅当 $u$ 可达任一 $s \in F^*$；
+- $\sigma_P$ 仅依赖静态图与快照围栏，**完全独立于逻辑冲突与 DNF 析取印证**（严格保持 INV-3）。
 
-定义**线性接地算子** $\mathrm{Ground}(B) \subseteq V$（其中 $B \subseteq V$ 为被阻断节点集）：
-- 所有属于 $B$ 或处于 `LogicWithdrawn` 的节点不可进入 $\mathrm{Ground}(B)$；
-- 采用反向依赖边工作队列（Kahn 风格，单次 $O(n+L)$）：基础定位符全为 `Applicable` 的子句触发节点入队，传播唤醒其下游依赖子句，直至队列为空；
-- **性质 1（反单调性）**：若 $B_1 \subseteq B_2$，则 $\mathrm{Ground}(B_2) \subseteq \mathrm{Ground}(B_1)$。
+### 3.2 有效攻击关系（对齐 Core `AssessCognition` 与 Owner §6）
+定义洁净非撤回冲突参与集 $V_{\text{clean}} = \{ u \in V \mid \neg\text{Withdrawn}(u) \land \sigma_P(u) = \text{PrivacyClear} \land \text{HasClaim}(u) \}$。
+对 $v, u \in V_{\text{clean}}$，定义**有效攻击关系** $\text{attacks}(v, u)$ 成立当且仅当：
+1. $\text{ClaimKey}(v) = \text{ClaimKey}(u) \neq \text{""}$；
+2. 声明值互斥：若启用多值 `ClaimValue` 则 $\text{ClaimValue}(v) \neq \text{ClaimValue}(u)$（对应 Core `knowledge.ClaimsConflict` 的 `ValueDigest` 不等），否则二进制极性 $\text{Polarity}(v) = -\text{Polarity}(u) \neq 0$；
+3. **证据强度非对称（Core `runtime/cognitive_assessment.go:225`）**：$\text{EvidenceRank}(v) \ge \text{EvidenceRank}(u)$（对应 Core `knowledge.EvidenceLevel`：`Current=3 > Unknown=2 > CandidateOnly=1 > 0`）。
 
-设初始可接地全集 $G_0 = \mathrm{Ground}(\emptyset)$。定义初始冲突键集合：
-$$K_0 = \{ k \neq \text{""} \mid \exists u, w \in G_0:\; \text{Key}(u)=\text{Key}(w)=k \land \text{Pol}(u)=+1 \land \text{Pol}(w)=-1 \}$$
-记 $\text{Parties}(S) = \{ v \in V \mid \text{Key}(v) \in S \land \text{Pol}(v) \neq 0 \}$。
+### 3.3 反单调攻击算子 $\Phi$ 与唯一良基不动点 $(L^*, U^*)$
+对任意阻断集 $B \subseteq V$，记 $\mathrm{Ground}(B) \subseteq V$ 为以线性 Kahn 队列计算的、在不允许 $B \cup \text{Withdrawn}$ 节点入队时从所有有效叶定位符（**无运行期子句截断**）可推出的 Horn 最小不动点。记 $\text{Sup}(u, M)$ 表示 $\neg\text{Withdrawn}(u)$ 且 $u$ 存在至少一条完整子句其全部 `Item` 前提均在 $M$ 中且全部叶前提为 `Applicable`。
 
-### 4.2 单调迭代算子 $\Phi$（完全取代规则 a/b/c 级联）
-维护一对单调递增集合 $(C_t, R_t) \in \mathcal{P}(K_0) \times \mathcal{P}(K_0)$，初始 $C_0 = \emptyset, R_0 = \emptyset$；每轮令未决键集 $U_t = K_0 \setminus (C_t \cup R_t)$：
+定义**节点级反单调算子** $\Phi : 2^V \to 2^V$：
+$$\Phi(D) = \Big\{ u \in V_{\text{clean}} \;\Big|\; \text{Sup}\big(u, \mathrm{Ground}(D)\big) \;\land\; \exists v \in V_{\text{clean}}:\; \text{attacks}(v, u) \land \text{Sup}\big(v, \mathrm{Ground}(D)\big) \Big\}$$
 
-1. 计算悲观下界（不借助任何未决或已提交冲突方即可接地的节点）：
-   $$M_t^- = \mathrm{Ground}\big(\text{Parties}(C_t \cup U_t)\big)$$
-   并检查每个键 $k \in U_t$ 的正反两侧是否各有至少一个节点 $v$ 存在一条合法子句 $c \in \mathcal{J}_{\le 8}(v)$，其全部前提均为基础 `Applicable` 或属于 $M_t^-$（即**无需依赖任何 $C_t \cup U_t$ 节点即可独立接地**）：
-   $$\Delta C_t = \{ k \in U_t \mid \text{HasIndependentSide}(k, +1, M_t^-) \land \text{HasIndependentSide}(k, -1, M_t^-) \}$$
-2. 计算乐观上界（假设仅已提交冲突 $C_t$ 被阻断、所有未决键仍允许提供支持）：
-   $$M_t^+ = \mathrm{Ground}\big(\text{Parties}(C_t)\big)$$
-   释放任一侧在乐观上界下已彻底失去支持的键：
-   $$\Delta R_t = \{ k \in U_t \mid \neg\text{HasSideIn}(k, +1, M_t^+) \lor \neg\text{HasSideIn}(k, -1, M_t^+) \}$$
-3. 更新：$C_{t+1} = C_t \cup \Delta C_t$，$R_{t+1} = R_t \cup \Delta R_t$。若 $\Delta C_t = \emptyset \land \Delta R_t = \emptyset$，迭代终止，得 $(C^*, R^*)$ 及残余未决集 $U^* = K_0 \setminus (C^* \cup R^*)$。
+- **反单调性证明**：若 $D_1 \subseteq D_2$，则 $\mathrm{Ground}(D_2) \subseteq \mathrm{Ground}(D_1)$；由于 Horn 子句为正单调，$\text{Sup}(\cdot, \mathrm{Ground}(D_2)) \subseteq \text{Sup}(\cdot, \mathrm{Ground}(D_1))$，故 $\Phi(D_2) \subseteq \Phi(D_1)$。
+- **Van Gelder (1993) 交替不动点迭代**：
+  - 初始 $L_0 = \emptyset$，$U_1 = \Phi(\emptyset)$；
+  - 第 $t \ge 1$ 轮：$L_t = \Phi(U_t)$，$U_{t+1} = \Phi(L_t)$；
+  - 由于 $\Phi^2$ 在有限格 $(2^V, \subseteq)$ 上严格单调递增，序列满足 $\emptyset = L_0 \subseteq L_1 \subseteq \dots \subseteq L^* \subseteq U^* \subseteq \dots \subseteq U_2 \subseteq U_1$，至多 $|U_1| + 1$ 轮必然收敛到唯一良基对 $(L^*, U^*)$（其中 $L^* = \Phi(U^*)$、$U^* = \Phi(L^*)$；若 $L_t = U_t$ 当轮即提前收束，如 `OPUS-ECA-38` $K=2000$ 在 **Round 1** 完成）。
 
-### 4.3 终态赋值与形式化性质证明
-终止后，计算最终乐观/悲观集合 $M_*^+ = \mathrm{Ground}(\text{Parties}(C^*))$ 与 $M_*^- = \mathrm{Ground}(\text{Parties}(C^* \cup U^*))$：
-- 对每个 $v \in V$：
-  - 若 `Withdrawn(v)`：$\sigma_L(v) = \text{LogicWithdrawn}$；
-  - 若 $\mathcal{J}(v) = \emptyset$：$\sigma_L(v) = \text{LogicUnsupported}$；
-  - 若 $\text{Key}(v) \in C^* \cup U^*$ 且 $v \in M_*^+$：$\sigma_L(v) = \text{LogicConflicted}$；
-  - 否则若 $v \in M_*^-$（含所有已释放键 $R^*$ 的幸存方与所有不依赖冲突的节点）：$\sigma_L(v) = \text{LogicApplicable}$；
-  - 否则：若 $\neg\text{truncated}[v]$ 且 $v$ 的每条子句均含确定 `Stale`/`Withdrawn` 前提（基于最终逻辑状态的 Pass 2 判定），$\sigma_L(v) = \text{LogicStale}$；否则 $\sigma_L(v) = \text{LogicUnknown}$。
+### 3.4 终态赋值（彻底修正 `P5-L2-07` 公式矛盾）
+设最终悲观接地集 $M_*^- = \mathrm{Ground}(U^*)$，对每个 $u \in V$ 赋予唯一逻辑状态：
+1. 若 $\text{Withdrawn}(u)$：$\sigma_L(u) = \text{LogicWithdrawn}$；
+2. 否则若 $\mathcal{J}(u) = \emptyset$：$\sigma_L(u) = \text{LogicUnsupported}$；
+3. 否则若 $u \in U^*$（即 $u \in \Phi(L^*)$，包含确定击败集 $L^*$ 与纠缠未决集 $U^* \setminus L^*$）：$\sigma_L(u) = \text{LogicConflicted}$；
+4. 否则若 $u \in M_*^-$：$\sigma_L(u) = \text{LogicApplicable}$；
+5. 否则：经线性 $O(n+L)$ Pass 2 反向工作队列判定——若 $u$ 的**每一条**子句均含确定 `Stale` 或 `Withdrawn` 前提，则 $\sigma_L(u) = \text{LogicStale}$，否则 $\sigma_L(u) = \text{LogicUnknown}$。
 
-**五条核心定理（全部经形式化证明并在独立参考 Oracle 上验证）**：
-1. **严格互斥与单调性**：因为 $C_t \subseteq C_t \cup U_t$，故 $M_t^- \subseteq M_t^+$；任何满足 $\Delta C_t$ 的键在 $M_t^+$ 中必同时具有正反两方，故 $\Delta C_t \cap \Delta R_t = \emptyset$。又因 $C_t \cup U_t = K_0 \setminus R_t$ 单调递减而 $C_t$ 单调递增，由反单调性得 $M_t^-$ 单调递增、$M_t^+$ 单调递减，故 $\Phi$ 在有限格 $\mathcal{P}(K_0)^2$ 上严格单调；
-2. **唯一最小不动点与 100% 顺序无关性**：由 Knaster-Tarski 定理，$(C^*, R^*)$ 存在且唯一，与节点输入顺序、子句顺序、键遍历顺序及单键/批量提交顺序完全无关；
-3. **必然终止与多项式复杂度**：每轮若未终止则至少有 1 个键永久离开 $U_t$，故至多 $|K_0| + 1$ 轮必然终止；每轮 2 次线性 `Ground` 传播耗时 $O(n + L)$，总时间上界 **$O((K+1)\cdot(n+L))$**（无纠缠或冗余链 `OPUS-ECA-38` 均在 **第 1 轮 $O(n+L)$** 完成），空间 **$O(n + L)$**，每次边与子句访问均如实计入 `evals`；
-4. **对全序参考 Oracle C 的安全性（Soundness）**：按轮次数学归纳可证——在全序 Oracle（以任意顺序逐个提交包含极小封闭冲突集）生成的**每一个合法终态 $S$** 中，恒有 $C^* \subseteq S_{\text{conf}}$ 且 $R^* \cap S_{\text{conf}} = \emptyset$，从而 $M_*^- \subseteq S_{\text{app}}$。因此，本求值器**绝不会**把全序 Oracle 判为不可用的条目误判为 `Applicable`（0 例不安全误差！）；
-5. **已声明的怀疑性代价（Skeptical Conservatism — 公开透明，绝不掩盖）**：当存在纠缠矛盾循环（如 `OPUS-ECA-37` 3 键闭环与 `OPUS-ECA-31` 环下游键 `k3`）时，因为不同合法提交顺序可能产生多个合法终态（Opus 在 2 万随机图中测得 22 例），纯最小不动点将 $U^*$ 中的纠缠循环及其未被释放的下游竞争方统一保守判为 `Conflicted`/`Unknown`。在 `EXP-011` 中我们将逐例公开该怀疑性差集；若未来业务证明完全无需多源 DNF 冲突解耦，则回退简化方案为**单跳扁平引注核验（暂缓跨条目传递冲突）**，宁简勿错。
+**闭世界标注（`P5-L2-03`）**：当 $\sigma_L(u) = \text{LogicApplicable}$ 且存在非围栏 $v \in V_{\text{clean}}$ 满足 $\sigma_L(v) = \text{LogicUnknown}$ 与 $\text{attacks}(v, u)$ 时，设置 `ContestedUnverified = true`（不阻塞已验证事实，同时向调用方显式暴露存在未验证潜在反方）。
 
 ---
 
-## 5. 状态、安全不变量、计算成本与实验边界（完整 §3 要素映射）
+## 4. 核心定理与复杂度证明
 
-- **状态与数据结构**：`SnapshotRevision`, `EvidenceSnapshot`, `SnapshotWorld`, `EpistemicItem`（新增 `Withdrawn bool`）, `EpistemicVerdict`（新增 `SnapshotRevision`, `SnapshotConsistent`, `Truncated`）, `EvalBoundedDNFWithPrivacy` + `EvalSnapshot`（`internal/cogevo/eca/l2_epistemic.go`）；
-- **安全不变量**：
-  1. 一致快照不变量：跨版本撕裂读永远返回 `Usable = false`；
-  2. 隐私绝对高于逻辑（INV-3）：覆盖显式 `ProvenanceSessions` + 全部子句 `Obs` 会话 + `SessionDerivedFrom` 会话派生边下界 + 传递 `Item` 依赖；
-  3. 越界单调性：多增加支持子句永不使原本 `Applicable` 的条目降级为 `Unknown`；
-  4. 顺序无关性与安全性：相对独立全序 Oracle C 零假可用、零排列敏感；
-- **独立验证计划（见 `l2_oracle_test.go` 与 `EXP-011` Part 2）**：
-  - 独立编写不共享任何业务代码的 **All-Order Reference Oracle C**；
-  - 覆盖：(1) 小图穷举（含全部 64 组 5-bit 菱形真值表 + 全极性/边小图穷举）；(2) 20,000 个固定种子随机稠密图差分（验证 0 例不安全假可用、0 例排列顺序漂移，公开统计怀疑性差集）；(3) `OPUS-ECA-38` $K=2000$ 链第 1 轮线性收敛；(4) `TestCoherentPrivacySnapshot`、`snapshot_consistency`、并发撤销、会话派生边隐私传递、逻辑撤回 `Withdrawn` 与越界单调性测试。
-- **已知限制与尚未解决的问题**：
-  1. 与生产 `session.Store` 的真实 SQLite `readCognition` 接线属于 `ID-13`，受 Phase 5 生产隔离边界限制暂未触碰共享代码；
-  2. 裸 `EpistemicWorld` 的双读校验防御撕裂读但不防 ABA，因此生产接线必须通过 `EvidenceSnapshot` + `SnapshotRevision` 事务校验；
-  3. 当纯最小不动点将环下游键保守置为 `Conflicted` 时，该怀疑性损失是否影响真实多跳知识图谱召回，须在真实有支撑引注语料出现后再评估（当前真实语料中多跳冲突链人口极稀少）。
+1. **定理 1（唯一性与 100% 顺序无关性）**：因无运行期截断且 $\Phi$ 仅依赖集合包含与键内最大秩 `top1/top2`，$(L^*, U^*)$ 与节点顺序、子句顺序、定位符顺序、键遍历顺序 100% 无关（彻底消除 `P5-L2-02` 与 `ORACLE-A`）。
+2. **定理 2（对独立稳定击败模型 Oracle 的可靠性）**：称集合 $S \subseteq V$ 为**稳定击败模型（Stable Defeat Model）**当且仅当 $S = \Phi(S)$。由数学归纳法，对任意满足 $S = \Phi(S)$ 的模型，恒有 $L^* \subseteq S \subseteq U^*$，因此 $\mathrm{Ground}(U^*) \subseteq \mathrm{Ground}(S)$。故对所有存在至少一个稳定模型的图，L2 标为 `LogicApplicable` 的条目在**每一个**稳定模型中均成立（**0 例不安全假可用**）。
+3. **定理 3（多项式精确认证与 `ORACLE-C` 零模型语义）**：若 $L^* = U^*$（`GraphHasUndecidedCycle == false`），则 $\Phi(L^*) = U^* = L^*$ 本身就是**唯一**稳定模型，且 L2 与暴力 $2^{|U_1|}$ Oracle 达到 **100% 精确重合（0 保守漏判）**。逆否命题：任何无稳定模型（奇环）或多稳定模型（偶环）图必满足 $U^* \setminus L^* \neq \emptyset$（`GraphHasUndecidedCycle == true`、`WFSUndecidedCount > 0`）。对于无稳定模型图，本求值器遵循标准三值良基语义（Van Gelder–Ross–Schlipf 1991）：将奇环本身局域化在 $U^* \setminus L^*$（判为 `LogicConflicted`，阻断依赖它的下游），而不引发无关子图全局爆炸，同时通过 `GraphHasUndecidedCycle` 字段允许高严格调用方选择全局拒收。
+4. **定理 4（端到端多项式复杂度 — 修正 `P5-L2-06` 与 `ORACLE-B`）**：
+   - 每轮冲突迭代：`Ground` 为 $O(n+L)$，`phiFromGrounded` 经每键 `top1/top2` 线性扫描为 $O(n+L)$，总冲突求解 $O((R+1)(n+L))$（$R \le |U_1| + 1$，无冲突或冗余链 $R \le 1$）；
+   - Pass 2 陈旧传播：反向边计数工作队列严格 $O(n+L)$；
+   - Pass 4 `EffectiveSources` 传递闭包：非递归 Tarjan SCC 缩点 + 连续扁平位图拓扑 DP，时间 $O((n+E)\cdot W + (S+E_S)\cdot W)$（$W = \lceil S/64 \rceil$），且当子 SCC 位图相同时零拷贝复用不可变切片，**所有边遍历与合并步骤均如实计入 `evals`**；
+   - 实测回归（`TestPhase6L2_P5L206_OracleB_LinearStaleAndEffectiveSourcesScaling`）：4,000 节点陈旧链 `evals` 倍增比从 `3.99x` 降至 `2.00x`；8,000 节点深链 `EffectiveSources` 从 `1,705 ms`（15.5× 二次）降至 `~4.1 ms`（`evalsRatio=4.00x` 线性）。
+
+---
+
+## 5. 对 Astra 1,516 项保守漏判的重新解释（实现缺陷 vs WFS 理论保守性）
+
+Astra 在 `T-10000-teststream` 上观测到 1,516 项“所有稳定模型中皆可用、但被 L2 标为非 `Applicable`”的保守漏判（其中 **1,448 / 1,516 = 95.5%** 出现在**唯一稳定模型图**上，仅 68 项出现在多稳定模型图上），并准确指出 Phase 5 文档 Theorem 5 将其泛称为“多终态纠缠”并不准确。现做精确理论与实现拆解：
+
+1. **区分实现缺陷 vs 理论保守性**：
+   - **已清除的实现缺陷（0 残余）**：运行期 8 子句 / 宽 6 截断导致的 461 例保守损失与 65 例假可用（`P5-L2-01/02`）、Pass 2 / `EffectiveSources` 二次退化（`P5-L2-06`/`ORACLE-B`）、裸世界单读漏检（`P5-L2-05`）均已在 Phase 6 彻底修复；
+   - **WFS 三值语义的固有理论保守性（`1,448 + 68 = 1,516` 项）**：即使图只有唯一稳定模型（如 `OPUS-ECA-37` 最小反例），当一个**奇冲突环**（在全局稳定模型中必须靠另一条偶环分支破坏以维持全局存在性）与偶冲突环耦合时，全局稳定模型语义（ASP / Stable Models）必须执行跨分支回溯（*proof by contradiction / case-splitting*）淘汰破坏奇环存在性的分支，该判定问题是 **co-NP-complete**（Marek & Truszczyński 1991）。多项式时间的三值良基语义（WFS）按数学定理仅计算所有稳定模型交集的可靠多项式下近似（$\text{WFS} \subseteq \bigcap \text{SM}$），因此拒绝通过指数级分支猜测来推出依赖耦合环的节点。
+2. **Owner §6 工程决策（不引入 NP-hard 通用逻辑求解器）**：
+   - 在真实软件工程工作区中，深度耦合奇偶自指冲突环几乎不出现；一旦出现，保守要求补充外部验证证据（`LogicConflicted`/`LogicUnknown`）远优于引入不可预测耗时或复杂 SAT/ASP 求解器；
+   - 当图无耦合未决环时（`GraphHasUndecidedCycle == false`，在 1,500 组含非对称秩与围栏的随机图中占 `1,421 / 1,500 = 94.7%`），定理 3 保证 L2 与暴力 $2^{|U_1|}$ 稳定模型 Oracle **零误差、零漏判**。
+
+---
+
+## 6. 独立验证记录与已知边界
+
+- **独立 Oracle 覆盖**：
+  - `T-4096`（OR 子句 2 键穷举）：`unsafe=0, zeroModel=256, multiModel=256, skeptical=448`；
+  - `T-10000-teststream`（历史对照流）：`unsafe=0, orderErrors=0, zeroModel=3171, uniqueModel=6587, multiModel=242`；
+  - **Phase 6 新增独立非对称 + 多值 + 围栏暴力 $2^{|U_1|}$ Oracle**（`l2_phase6_test.go`，独立重写零共享代码）：1,500 组随机图 **`unsafe=0, exactCertViolations=0, orderErrors=0`** + 1,000 组越界图（9–11 子句、宽 1–8）**`unsafe=0, clauseFlips=0`**；
+  - Core `AssessCognition` 桥接回归：`TestPhase6L2_Owner6_AsymmetricEvidenceRankAndCoreBridge` 覆盖弱压不动强、多值冲突、多跳传播、围栏不可见与禁止 `CandidateOnly → Current` 提升；
+  - 非测试 SQLite WAL 回归：`TestPhase5L2RealSQLiteStoreSnapshotConsistency` + `TestPhase6L2_P5L208_SQLiteNonTestAdapterFingerprintAndErrorFailClosed` + `TestPhase6L2_P5L208_ValidateExposureCancelSemantics`。
+- **仍留待生产集成（已登记 `IDEP-P5-3`）**：将 `SQLiteSnapshotWorld` 与 Core `runtime.Engine` 的实际写提交路径原子绑定（确保暴露交付与 `derived_origins` 写入同成败），并接入真实的 Core `AssessCognition` 调用点。
