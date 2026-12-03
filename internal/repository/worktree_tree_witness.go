@@ -1,9 +1,11 @@
 package repository
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
+	"io"
 	"io/fs"
 	"path/filepath"
 )
@@ -16,14 +18,60 @@ const worktreeTreeDepthLimit = 256
 
 var errTreeWitnessLimit = errors.New("tree witness limit")
 
+// WorktreeTreeWitness summarizes one bounded metadata walk of a checkout directory.
+type WorktreeTreeWitness struct {
+	Digest       string `json:"digest"`
+	RootIdentity string `json:"rootIdentity,omitempty"`
+	EntryCount   int    `json:"entryCount"`
+	TotalBytes   int64  `json:"totalBytes"`
+	Unverifiable string `json:"unverifiable,omitempty"`
+}
+
+// ComputeWorktreeTreeWitness walks root without following symlinks and returns a standalone witness digest,
+// opaque root identity, entry count, regular-file byte tally, and any unbindable reason.
+func ComputeWorktreeTreeWitness(root string) (WorktreeTreeWitness, error) {
+	h := sha256.New()
+	stats, reason, err := writeTreeWitnessStats(root, h)
+	if err != nil {
+		return WorktreeTreeWitness{}, err
+	}
+	return WorktreeTreeWitness{
+		Digest:       "sha256:" + hex.EncodeToString(h.Sum(nil)),
+		RootIdentity: opaqueRootIdentity(rootEntryIdentity(root)),
+		EntryCount:   stats.entries,
+		TotalBytes:   stats.bytes,
+		Unverifiable: reason,
+	}, nil
+}
+
+// opaqueRootIdentity hashes the platform device:inode string into an opaque checkout identity safe for
+// external Host API contracts (never leaking raw host device/inode numbers).
+func opaqueRootIdentity(raw string) string {
+	if raw == "" || raw == "unreadable" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("lc-wt-root\x00" + raw))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+type treeWitnessStats struct {
+	entries int
+	bytes   int64
+}
+
 // writeTreeWitness hashes the identity of the checkout directory and the metadata of every entry below it, without
 // following links: relative path, type and permission bits, size, mtime and, where the platform has them, device,
 // inode and ctime. The checkout's .git file and the root's own timestamps are left out, so the same checkout hashes
 // the same after a rename (the quarantine), while a nested edit, a replaced file or a replaced directory does not.
 // It returns a non-empty reason when the tree cannot be bound (too large or too deep).
-func writeTreeWitness(root string, h hash.Hash) (string, error) {
+func writeTreeWitness(root string, h io.Writer) (string, error) {
+	_, reason, err := writeTreeWitnessStats(root, h)
+	return reason, err
+}
+
+func writeTreeWitnessStats(root string, h io.Writer) (treeWitnessStats, string, error) {
 	fmt.Fprintf(h, "\x00tree\x00root=%s\x00", rootEntryIdentity(root))
-	count := 0
+	var stats treeWitnessStats
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -42,8 +90,8 @@ func writeTreeWitness(root string, h hash.Hash) (string, error) {
 			}
 			return nil
 		}
-		count++
-		if count > worktreeTreeEntryLimit {
+		stats.entries++
+		if stats.entries > worktreeTreeEntryLimit {
 			return errTreeWitnessLimit
 		}
 		if d.IsDir() && depthOf(rel) > worktreeTreeDepthLimit {
@@ -57,13 +105,16 @@ func writeTreeWitness(root string, h hash.Hash) (string, error) {
 		if err != nil {
 			return err
 		}
+		if info.Mode().IsRegular() && info.Size() > 0 {
+			stats.bytes += info.Size()
+		}
 		fmt.Fprintf(h, "%s\x00%o:%d:%d:%s\x00", rel, info.Mode(), info.Size(), info.ModTime().UnixNano(), entryIdentity(path))
 		return nil
 	})
 	if errors.Is(err, errTreeWitnessLimit) {
-		return fmt.Sprintf("the worktree holds more than %d entries or is deeper than %d levels", worktreeTreeEntryLimit, worktreeTreeDepthLimit), nil
+		return stats, fmt.Sprintf("the worktree holds more than %d entries or is deeper than %d levels", worktreeTreeEntryLimit, worktreeTreeDepthLimit), nil
 	}
-	return "", err
+	return stats, "", err
 }
 
 func depthOf(rel string) int {

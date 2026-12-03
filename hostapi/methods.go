@@ -179,7 +179,7 @@ func UnsupportedCapabilities() map[string]string {
 // SupportedCapabilities lists the capabilities the v1 catalog implements, sorted, including the
 // process-scoped receipts that no method is named after.
 func SupportedCapabilities() []string {
-	seen := map[string]bool{CapReceiptsProcess: true, CapStartRefusals: true}
+	seen := map[string]bool{CapReceiptsProcess: true, CapStartRefusals: true, CapSessionDeleteConfirm: true}
 	for _, m := range catalog {
 		seen[m.Capability] = true
 	}

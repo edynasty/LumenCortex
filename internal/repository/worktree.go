@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,13 @@ type WorktreeStatus struct {
 	IgnoredTruncated bool   `json:"ignoredTruncated,omitempty"`
 	Digest           string `json:"digest"`
 	Unverifiable     string `json:"unverifiable,omitempty"`
+	// RootIdentity is the opaque checkout directory identity (dev:ino hash on Unix; empty elsewhere).
+	RootIdentity string `json:"rootIdentity,omitempty"`
+	// TreeWitness is the standalone tree-witness digest (independent of git registration),
+	// used to verify vaulted checkouts after detachment from git.
+	TreeWitness string `json:"treeWitness,omitempty"`
+	EntryCount  int    `json:"entryCount,omitempty"`
+	TotalBytes  int64  `json:"totalBytes,omitempty"`
 }
 
 // GitWorktreeStatus reads the status of the service's working tree. A dirty listing
@@ -172,12 +180,17 @@ func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error)
 			hash.Write([]byte("absent"))
 		}
 	}
-	reason, err := writeTreeWitness(s.workspace, hash)
+	treeHash := sha256.New()
+	stats, reason, err := writeTreeWitnessStats(s.workspace, io.MultiWriter(hash, treeHash))
 	if err != nil {
 		return WorktreeStatus{}, err
 	}
 	out.Unverifiable = reason
 	out.Digest = "sha256:" + hex.EncodeToString(hash.Sum(nil))
+	out.TreeWitness = "sha256:" + hex.EncodeToString(treeHash.Sum(nil))
+	out.RootIdentity = opaqueRootIdentity(rootEntryIdentity(s.workspace))
+	out.EntryCount = stats.entries
+	out.TotalBytes = stats.bytes
 	return out, nil
 }
 
@@ -209,6 +222,12 @@ func (s *Service) GitDeleteBranchAt(ctx context.Context, branch, expected string
 // GitPruneWorktrees drops the registrations of worktrees whose directories are gone.
 func (s *Service) GitPruneWorktrees(ctx context.Context) error {
 	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "worktree", "prune")
+	return err
+}
+
+// GitPruneWorktreesNow drops missing worktree registrations immediately regardless of gc.worktreePruneExpire.
+func (s *Service) GitPruneWorktreesNow(ctx context.Context) error {
+	_, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "worktree", "prune", "--expire", "now")
 	return err
 }
 

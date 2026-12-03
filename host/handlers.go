@@ -33,10 +33,19 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	}
 	caps := h.capabilities()
 	version := hostapi.APIVersion
-	if minor < 2 {
+	switch {
+	case minor < 2:
 		// Before 1.2 the server reported 1.1 even to a 1.0 client. Preserve that answer.
 		version = "1.1"
-		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool { return c.Name == hostapi.CapStartRefusals })
+		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
+			return c.Name == hostapi.CapStartRefusals || isV13OnlyAddedCapability(c.Name)
+		})
+	case minor == 2:
+		// A 1.2 client must stay on 1.2 and never see 1.3-only capabilities.
+		version = "1.2"
+		caps = slices.DeleteFunc(caps, func(c hostapi.CapabilityStatus) bool {
+			return isV13OnlyAddedCapability(c.Name)
+		})
 	}
 	byName := make(map[string]hostapi.CapabilityStatus, len(caps))
 	for _, c := range caps {
@@ -90,6 +99,9 @@ func (h *Embedded) capabilities() []hostapi.CapabilityStatus {
 		c := hostapi.CapabilityStatus{Name: name, Supported: true, Available: available, Permitted: h.grantedLocked(name)}
 		if name == hostapi.CapStartRefusals {
 			c.Permitted = c.Permitted && h.grantedLocked(hostapi.CapExecutionIntent)
+		}
+		if name == hostapi.CapSessionDeleteConfirm {
+			c.Permitted = c.Permitted && h.grantedLocked(hostapi.CapSessionsDelete)
 		}
 		if !c.Available {
 			c.Reason = "the Core service is unavailable"
@@ -302,11 +314,32 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	guard, err := h.mutationGuard(ctx, hostapi.CapSessionsDelete, req.Scope, true)
+	wantConfirm := req.Expect != nil || slices.Contains(req.RequiredCapabilities, hostapi.CapSessionDeleteConfirm)
+	required := slices.Clone(req.RequiredCapabilities)
+	if req.Expect != nil && !slices.Contains(required, hostapi.CapSessionDeleteConfirm) {
+		required = append(required, hostapi.CapSessionDeleteConfirm)
+	}
+	guard, err := h.mutationGuard(ctx, hostapi.CapSessionsDelete, req.Scope, true, required...)
 	if err != nil {
 		return nil, err
 	}
+	for _, name := range required {
+		if err := h.requireUsable(name); err != nil {
+			return nil, err
+		}
+	}
 	opts := runtime.WorktreeCleanup{KeepBranch: req.KeepBranch}
+	if req.Expect != nil {
+		opts.Expect = &runtime.WorktreeExpectation{
+			RuntimeKind:      req.Expect.RuntimeKind,
+			Role:             req.Expect.Role,
+			Branch:           req.Expect.Branch,
+			CheckoutIdentity: req.Expect.CheckoutIdentity,
+			Head:             req.Expect.Head,
+			StatusDigest:     req.Expect.StatusDigest,
+			HasIgnored:       req.Expect.HasIgnored,
+		}
+	}
 	if req.Discard != nil {
 		if req.Discard.ExpectHead == "" || req.Discard.ExpectStatusDigest == "" {
 			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "discard needs expectHead and expectStatusDigest")
@@ -315,12 +348,27 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	}
 	res, err := h.engine.DeleteHostSession(ctx, req.Scope.SessionID, opts, guard)
 	if err != nil {
+		if wantConfirm {
+			mapped := h.mapError(err)
+			if details, ok := worktreeRefusalDetails(err, mapped.Code); ok {
+				generation, _ := ctx.Value(callGrantKey{}).(uint64)
+				release, gerr := h.holdGrantGeneration(ctx, hostapi.CapSessionsDelete, generation, hostapi.CapSessionDeleteConfirm)
+				if gerr != nil {
+					return nil, gerr
+				}
+				defer release()
+				detailed := *mapped
+				return nil, detailed.WithDetails(details)
+			}
+			return nil, mapped
+		}
 		return nil, err
 	}
 	return hostapi.DeleteSessionResult{
 		SessionID: res.SessionID, DeletedChildren: res.DeletedChildren, WorktreeAction: res.Worktree.Action,
 		DirectoryRemoved: res.Worktree.DirectoryRemoved, BranchKept: res.Worktree.BranchKept,
 		BranchDeleted: res.Worktree.BranchDeleted, Discarded: res.Worktree.Discarded,
+		IgnoredFiles: res.Worktree.IgnoredFiles, Quarantined: res.Worktree.Quarantined,
 	}, nil
 }
 
@@ -402,6 +450,22 @@ func (h *Embedded) usable(name string) bool {
 		}
 	}
 	return false
+}
+
+func (h *Embedded) requireUsable(name string) error {
+	for _, c := range h.capabilities() {
+		if c.Name != name {
+			continue
+		}
+		if !c.Supported || !c.Available {
+			return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not supported")
+		}
+		if !c.Permitted {
+			return hostapi.NewError(hostapi.CodePermissionDenied, "a required capability is not granted")
+		}
+		return nil
+	}
+	return hostapi.NewError(hostapi.CodeNotSupported, "a required capability is not supported")
 }
 
 func (h *Embedded) receipt(namespace, commandID string, e *receiptEntry) (hostapi.CommandReceipt, error) {

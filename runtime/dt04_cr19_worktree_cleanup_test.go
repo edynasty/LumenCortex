@@ -361,8 +361,18 @@ func TestCR19IncompleteInspectionRefusesConfirmations(t *testing.T) {
 		_, err := planCleanup(in, WorktreeCleanup{KeepBranch: true})
 		refusal(t, err, ErrWorktreeIgnored)
 	}
-	if _, err := planCleanup(base, WorktreeCleanup{Expect: &WorktreeExpectation{Head: "abc", StatusDigest: "d"}}); err == nil {
-		t.Fatal("Expect without KeepBranch must be rejected")
+	// Planner Ruling #4: Default + Expect is valid and still enforces safe-default guards
+	// (here base has an ignored file, so Default+Expect refuses ErrWorktreeIgnored rather than widening Default).
+	_, err := planCleanup(base, WorktreeCleanup{Expect: &WorktreeExpectation{Head: "abc", StatusDigest: "d"}})
+	refusal(t, err, ErrWorktreeIgnored)
+	if _, err := planCleanup(base, WorktreeCleanup{Expect: &WorktreeExpectation{}}); !errors.Is(err, ErrInvalidCleanupOptions) {
+		t.Fatalf("empty Expect must be rejected with ErrInvalidCleanupOptions, got %v", err)
+	}
+	if _, err := planCleanup(base, WorktreeCleanup{
+		Discard: &WorktreeDiscard{ExpectHead: "abc", ExpectStatusDigest: "d"},
+		Expect:  &WorktreeExpectation{Head: "other"},
+	}); !errors.Is(err, ErrInvalidCleanupOptions) {
+		t.Fatalf("conflicting Discard+Expect must be rejected with ErrInvalidCleanupOptions, got %v", err)
 	}
 }
 
@@ -422,4 +432,122 @@ func TestCR19ConfirmationNeedsTheOwnerBinding(t *testing.T) {
 			t.Fatalf("role %q without a confirmation: %+v %v", role, plan.result, err)
 		}
 	}
+}
+
+// Workpack A: unified confirmation preconditions across Default, KeepBranch, and Discard on both
+// DeleteSession and RemoveSessionWorktree.
+func TestCR19UnifiedExpectationPreconditionsAcrossModesAndEntries(t *testing.T) {
+	t.Run("default with matching Expect removes clean checkout and refuses drift", func(t *testing.T) {
+		for _, entry := range cleanupEntries {
+			t.Run(entry.name+"/match", func(t *testing.T) {
+				engine, root := worktreeEngine(t)
+				handle, identity := attachedSession(t, engine, "default expect match")
+				in := inspect(t, engine, handle.ID)
+				if in.RuntimeKind != string(RuntimeWorktree) || in.CheckoutIdentity == "" || in.TreeWitness == "" {
+					t.Fatalf("inspection missing runtimeKind/checkoutIdentity/treeWitness: %+v", in)
+				}
+				res, err := entry.run(engine, handle.ID, WorktreeCleanup{Expect: in.Expectation()})
+				if err != nil {
+					t.Fatalf("Default+Expect on clean matching checkout failed: %v", err)
+				}
+				if !res.DirectoryRemoved || !res.BranchDeleted || branchExists(root, identity.Branch) {
+					t.Fatalf("unexpected Default+Expect result: %+v", res)
+				}
+			})
+			t.Run(entry.name+"/refuses_ignored_without_widening_default", func(t *testing.T) {
+				engine, root, handle, identity := ignoredWorktree(t)
+				in := inspect(t, engine, handle.ID)
+				_, err := entry.run(engine, handle.ID, WorktreeCleanup{Expect: in.Expectation()})
+				refusal(t, err, ErrWorktreeIgnored)
+				if readFile(t, filepath.Join(identity.Path, ".env")) != "TOKEN=local\n" || !branchExists(root, identity.Branch) {
+					t.Fatal("Default+Expect must never widen Default to delete ignored files")
+				}
+			})
+			t.Run(entry.name+"/refuses_head_or_identity_or_branch_drift", func(t *testing.T) {
+				engine, _, handle, identity := ignoredWorktree(t)
+				in := inspect(t, engine, handle.ID)
+				// Wrong checkoutIdentity on KeepBranch
+				wrongID := *in.Expectation()
+				wrongID.CheckoutIdentity = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+				_, err := entry.run(engine, handle.ID, WorktreeCleanup{KeepBranch: true, Expect: &wrongID})
+				refusal(t, err, ErrWorktreeChanged)
+				// Wrong branch on Discard+Expect
+				wrongBranch := *in.Expectation()
+				wrongBranch.Branch = "other-branch"
+				_, err = entry.run(engine, handle.ID, WorktreeCleanup{
+					Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest},
+					Expect:  &wrongBranch,
+				})
+				refusal(t, err, ErrDiscardStale)
+				// Partial Expect without Head+StatusDigest cannot authorize ignored deletion under KeepBranch
+				_, err = entry.run(engine, handle.ID, WorktreeCleanup{
+					KeepBranch: true,
+					Expect:     &WorktreeExpectation{Branch: in.Branch, Role: WorktreeOwner},
+				})
+				refusal(t, err, ErrWorktreeIgnored)
+				// Valid Discard+Expect succeeds
+				res, err := entry.run(engine, handle.ID, WorktreeCleanup{
+					Discard: &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest},
+					Expect:  in.Expectation(),
+				})
+				if err != nil || !res.Discarded || !res.DirectoryRemoved || !res.BranchDeleted {
+					t.Fatalf("Discard+Expect failed: res=%+v err=%v", res, err)
+				}
+				if _, statErr := os.Lstat(identity.Path); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("checkout still exists after Discard+Expect: %v", statErr)
+				}
+			})
+		}
+	})
+
+	t.Run("local session Expect refuses worktree drift and allows unchanged local", func(t *testing.T) {
+		localIn := WorktreeInspection{RuntimeKind: string(RuntimeLocal)}
+		plan, err := planCleanup(localIn, WorktreeCleanup{Expect: localIn.Expectation()})
+		if err != nil || plan.result.Action != "none" {
+			t.Fatalf("unchanged local+Expect failed: plan=%+v err=%v", plan, err)
+		}
+		// If the session later acquired an owner worktree, the old local Expect must fail closed.
+		ownerIn := WorktreeInspection{RuntimeKind: string(RuntimeWorktree), Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: true, Registered: true, BranchExists: true, Head: "abc", StatusDigest: "d"}
+		_, err = planCleanup(ownerIn, WorktreeCleanup{Expect: localIn.Expectation()})
+		refusal(t, err, ErrWorktreeChanged)
+	})
+
+	t.Run("borrower Expect matches borrower and refuses owner drift", func(t *testing.T) {
+		borrowerIn := WorktreeInspection{RuntimeKind: string(RuntimeWorktree), Role: WorktreeBorrower, Path: "/w/s", Branch: "lc/s"}
+		plan, err := planCleanup(borrowerIn, WorktreeCleanup{Expect: borrowerIn.Expectation()})
+		if err != nil || plan.result.Action != "unbound" {
+			t.Fatalf("unchanged borrower+Expect failed: plan=%+v err=%v", plan, err)
+		}
+		ownerIn := borrowerIn
+		ownerIn.Role = WorktreeOwner
+		_, err = planCleanup(ownerIn, WorktreeCleanup{Expect: borrowerIn.Expectation()})
+		refusal(t, err, ErrWorktreeChanged)
+	})
+
+	t.Run("hasIgnored drift refused across Default KeepBranch and Discard", func(t *testing.T) {
+		clean := WorktreeInspection{RuntimeKind: string(RuntimeWorktree), Role: WorktreeOwner, Path: "/w/s", Branch: "lc/s", Exists: true, Registered: true, BranchExists: true, Head: "abc", StatusDigest: "d"}
+		hasTrue := true
+		hasFalse := false
+		_, err := planCleanup(clean, WorktreeCleanup{Expect: &WorktreeExpectation{HasIgnored: &hasTrue}})
+		refusal(t, err, ErrWorktreeChanged)
+		withIgnored := clean
+		withIgnored.IgnoredFiles = []string{".env"}
+		_, err = planCleanup(withIgnored, WorktreeCleanup{KeepBranch: true, Expect: &WorktreeExpectation{Head: "abc", StatusDigest: "d", HasIgnored: &hasFalse}})
+		refusal(t, err, ErrWorktreeChanged)
+		_, err = planCleanup(withIgnored, WorktreeCleanup{
+			Discard: &WorktreeDiscard{ExpectHead: "abc", ExpectStatusDigest: "d"},
+			Expect:  &WorktreeExpectation{HasIgnored: &hasFalse},
+		})
+		refusal(t, err, ErrDiscardStale)
+	})
+
+	t.Run("truncated ignored list with empty prefix still refuses Default and bare KeepBranch", func(t *testing.T) {
+		trunc := WorktreeInspection{RuntimeKind: string(RuntimeWorktree), Role: WorktreeOwner, Exists: true, Registered: true, BranchExists: true, Head: "abc", StatusDigest: "d", IgnoredTruncated: true}
+		_, err := planCleanup(trunc, WorktreeCleanup{})
+		refusal(t, err, ErrWorktreeIgnored)
+		_, err = planCleanup(trunc, WorktreeCleanup{KeepBranch: true})
+		refusal(t, err, ErrWorktreeIgnored)
+		_, err = planCleanup(trunc, WorktreeCleanup{KeepBranch: true, Expect: &WorktreeExpectation{Head: "abc", StatusDigest: "d"}})
+		refusal(t, err, ErrWorktreeUnbindable)
+	})
 }

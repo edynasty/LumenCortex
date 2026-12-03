@@ -148,6 +148,21 @@ func (c *Client) UpdateSessionUI(ctx context.Context, req hostapi.UpdateSessionU
 }
 
 func (c *Client) DeleteSession(ctx context.Context, req hostapi.DeleteSessionRequest) (hostapi.DeleteSessionResult, error) {
+	if req.Expect != nil || len(req.RequiredCapabilities) > 0 {
+		if _, minor, err := hostapi.ParseVersion(c.handshake.HostAPI); err != nil || minor < 3 {
+			return hostapi.DeleteSessionResult{}, hostapi.NewError(hostapi.CodeNotSupported, "delete confirmation requires Host API 1.3")
+		}
+		if req.Expect != nil {
+			if err := c.require(hostapi.CapSessionDeleteConfirm); err != nil {
+				return hostapi.DeleteSessionResult{}, err
+			}
+		}
+		for _, capability := range req.RequiredCapabilities {
+			if err := c.require(capability); err != nil {
+				return hostapi.DeleteSessionResult{}, err
+			}
+		}
+	}
 	return callAs[hostapi.DeleteSessionResult](ctx, c, hostapi.MethodDeleteSession, req)
 }
 

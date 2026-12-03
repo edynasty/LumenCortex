@@ -34,6 +34,12 @@ var (
 	// ErrWorktreeUnbindable: the inspection is incomplete (ignored listing truncated, or a tree past the witness
 	// bounds), so no confirmation can be bound to what a destructive cleanup would delete.
 	ErrWorktreeUnbindable = errors.New("session worktree state cannot be bound to a confirmation")
+	// ErrInvalidCleanupOptions: the caller passed contradictory, empty, or malformed WorktreeCleanup options.
+	ErrInvalidCleanupOptions = errors.New("invalid worktree cleanup options")
+	// ErrQuarantineVaultFull: the recoverable quarantine vault reached its hard capacity limit
+	// and has no expired, witness-verified entries safe to reclaim. Cleanup fails closed rather than
+	// dropping recoverability or evicting drifted checkouts.
+	ErrQuarantineVaultFull = errors.New("worktree quarantine vault capacity exceeded")
 )
 
 // Worktree roles of a bound session.
@@ -63,11 +69,16 @@ func (e *WorktreeMissingError) Unwrap() error { return ErrWorktreeMissing }
 // KeepBranch or Discard; a Discard repeats its Head and StatusDigest.
 type WorktreeInspection struct {
 	SessionID string `json:"sessionId"`
+	// RuntimeKind is "local" for a session without a worktree or "worktree" for a worktree binding.
+	RuntimeKind string `json:"runtimeKind,omitempty"`
 	// Role is "" for a session without a worktree.
 	Role   string `json:"role,omitempty"`
 	Owner  string `json:"owner,omitempty"`
 	Path   string `json:"path,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// CheckoutIdentity is an opaque digest of the checkout root directory's OS identity (dev:ino on Unix),
+	// safe to carry across Host API boundaries without exposing raw filesystem paths.
+	CheckoutIdentity string `json:"checkoutIdentity,omitempty"`
 	// Exists: the directory exists. Registered: git lists it (with the bound branch
 	// when it exists).
 	Exists       bool `json:"exists"`
@@ -86,6 +97,9 @@ type WorktreeInspection struct {
 	// StatusDigest covers the dirty and ignored listings and the size, mode and mtime
 	// of every listed path.
 	StatusDigest string `json:"statusDigest,omitempty"`
+	// TreeWitness is the standalone tree-witness digest of the checkout directory,
+	// independent of git registration (used to verify vaulted checkouts after detachment).
+	TreeWitness string `json:"treeWitness,omitempty"`
 	// Unverifiable says why StatusDigest cannot bind a destructive confirmation; such a
 	// checkout is refused rather than discarded on a partial witness.
 	Unverifiable     string   `json:"unverifiable,omitempty"`
@@ -94,17 +108,50 @@ type WorktreeInspection struct {
 	Uncertain string `json:"uncertain,omitempty"`
 }
 
+func (in WorktreeInspection) effectiveRuntimeKind() string {
+	if in.RuntimeKind != "" {
+		return in.RuntimeKind
+	}
+	if in.Role == "" && in.Path == "" && in.Branch == "" {
+		return string(RuntimeLocal)
+	}
+	return string(RuntimeWorktree)
+}
+
+// Expectation builds a WorktreeExpectation capturing the inspected session target so Default, KeepBranch,
+// and Discard cleanups can all require the target to remain unchanged since user confirmation (DT04-CR-19).
+func (in WorktreeInspection) Expectation() *WorktreeExpectation {
+	exp := &WorktreeExpectation{
+		RuntimeKind:      in.effectiveRuntimeKind(),
+		Role:             in.Role,
+		Path:             in.Path,
+		Branch:           in.Branch,
+		CheckoutIdentity: in.CheckoutIdentity,
+		Head:             in.Head,
+		StatusDigest:     in.StatusDigest,
+	}
+	if in.Role == WorktreeOwner && in.Exists {
+		hasIgnored := len(in.IgnoredFiles) > 0 || in.IgnoredTruncated
+		exp.HasIgnored = &hasIgnored
+	}
+	return exp
+}
+
 // WorktreeCleanup selects what a removal may do beyond the safe default.
 type WorktreeCleanup struct {
 	// KeepBranch removes the worktree directory when it has no uncommitted changes, and
 	// keeps its branch; for an uncertain binding it leaves the disk untouched. Ignored
-	// entries are deleted only under Expect, the confirmation of the inspected checkout
-	// (DT04-CR-19); without it ignored entries refuse the cleanup like the default.
-	KeepBranch bool                 `json:"keepBranch,omitempty"`
-	Expect     *WorktreeExpectation `json:"expect,omitempty"`
+	// entries are deleted only under a complete Expect confirmation (Head and StatusDigest)
+	// bound to the inspected checkout (DT04-CR-19); without it ignored entries refuse the
+	// cleanup like the default.
+	KeepBranch bool `json:"keepBranch,omitempty"`
+	// Expect binds Default, KeepBranch, or Discard cleanup to user-confirmed target
+	// preconditions from a prior inspection (DT04-CR-19). It never widens mode authority:
+	// Default+Expect still refuses dirty files, unapplied commits, and ignored files.
+	Expect *WorktreeExpectation `json:"expect,omitempty"`
 	// Discard authorizes destroying uncommitted changes, ignored files and unapplied
 	// commits. It is honoured only while the worktree still has the inspected HEAD and
-	// status digest.
+	// status digest (plus any non-conflicting Expect preconditions).
 	Discard *WorktreeDiscard `json:"discard,omitempty"`
 }
 
@@ -113,12 +160,19 @@ type WorktreeDiscard struct {
 	ExpectStatusDigest string `json:"expectStatusDigest"`
 }
 
-// WorktreeExpectation is the inspected checkout a KeepBranch cleanup is confirmed against: the same Head and
-// StatusDigest an inspection reported. The digest covers the checkout directory's identity and every entry below it,
-// so it also binds the path's checkout, not only its listing.
+// WorktreeExpectation carries user-confirmed target preconditions for Default, KeepBranch, or Discard cleanup.
+// Every non-empty field is checked against the current inspection under the exclusive worktree lease.
+// Deleting ignored entries under KeepBranch requires a complete checkout witness (Head and StatusDigest)
+// on a bindable inspection.
 type WorktreeExpectation struct {
-	Head         string `json:"head"`
-	StatusDigest string `json:"statusDigest"`
+	RuntimeKind      string `json:"runtimeKind,omitempty"`
+	Role             string `json:"role,omitempty"`
+	Path             string `json:"path,omitempty"`
+	Branch           string `json:"branch,omitempty"`
+	CheckoutIdentity string `json:"checkoutIdentity,omitempty"`
+	Head             string `json:"head,omitempty"`
+	StatusDigest     string `json:"statusDigest,omitempty"`
+	HasIgnored       *bool  `json:"hasIgnored,omitempty"`
 }
 
 // WorktreeCleanupResult reports what a cleanup did.
@@ -136,6 +190,10 @@ type WorktreeCleanupResult struct {
 	Commits []string `json:"commits,omitempty"`
 	// IgnoredFiles are the ignored entries deleted with the directory.
 	IgnoredFiles []string `json:"ignoredFiles,omitempty"`
+	// Quarantined reports that the detached checkout was retained in Core's recoverable
+	// quarantine vault rather than immediately unlinked (DT04-CR-19).
+	Quarantined  bool   `json:"quarantined,omitempty"`
+	QuarantineID string `json:"quarantineId,omitempty"`
 }
 
 // WorktreeRefusal is a cleanup the safe default refused. Err is one of the
@@ -162,6 +220,99 @@ func (r *WorktreeRefusal) Error() string {
 }
 
 func (r *WorktreeRefusal) Unwrap() error { return r.Err }
+
+// DeleteStage identifies the execution stage reached before a session delete or worktree
+// cleanup failed, allowing callers and durable receipt ledgers (HP-P2) to classify outcomes
+// strictly by actual stage and side effects rather than error type alone (DT04-CR-19).
+type DeleteStage string
+
+const (
+	DeleteStagePreflight      DeleteStage = "preflight"
+	DeleteStageJobDrain       DeleteStage = "job_drain"
+	DeleteStageReplan         DeleteStage = "replan"
+	DeleteStageExecuteCleanup DeleteStage = "execute_cleanup"
+	DeleteStagePrivacyFence   DeleteStage = "privacy_fence"
+	DeleteStagePurge          DeleteStage = "purge"
+)
+
+// CleanupEffectError wraps a cleanup or delete failure with the exact execution stage and
+// observable side effects reached before the failure. Unwrap preserves errors.Is / errors.As
+// matching against the underlying domain error.
+type CleanupEffectError struct {
+	Stage             DeleteStage
+	SideEffectStarted bool
+	DirectoryRemoved  bool
+	Quarantined       bool
+	QuarantineKept    bool
+	PrivacyFenced     bool
+	Err               error
+}
+
+func (e *CleanupEffectError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *CleanupEffectError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// CleanupErrorClassification summarizes the stage and side-effect facts of a failed cleanup
+// or session deletion. ProvablyPreEffect is true ONLY when Core proves no mutation occurred
+// (preflight or zero-side-effect replan), so durable receipt ledgers record `rejected`;
+// every other failure MUST be treated as `outcome_unknown` or `cleanup_pending`.
+type CleanupErrorClassification struct {
+	Stage             DeleteStage
+	SideEffectStarted bool
+	DirectoryRemoved  bool
+	Quarantined       bool
+	QuarantineKept    bool
+	PrivacyFenced     bool
+	ProvablyPreEffect bool
+}
+
+// ClassifyCleanupError classifies an error from DeleteSession, DeleteHostSession, or
+// RemoveSessionWorktree strictly by recorded execution stage and side effects. Unknown or
+// unwrapped errors fail closed (SideEffectStarted=true, ProvablyPreEffect=false).
+func ClassifyCleanupError(err error) CleanupErrorClassification {
+	if err == nil {
+		return CleanupErrorClassification{}
+	}
+	var ce *CleanupEffectError
+	if errors.As(err, &ce) && ce != nil {
+		pre := !ce.SideEffectStarted && !ce.DirectoryRemoved && !ce.Quarantined && !ce.QuarantineKept && !ce.PrivacyFenced &&
+			(ce.Stage == DeleteStagePreflight || ce.Stage == DeleteStageReplan)
+		return CleanupErrorClassification{
+			Stage:             ce.Stage,
+			SideEffectStarted: ce.SideEffectStarted,
+			DirectoryRemoved:  ce.DirectoryRemoved,
+			Quarantined:       ce.Quarantined,
+			QuarantineKept:    ce.QuarantineKept,
+			PrivacyFenced:     ce.PrivacyFenced,
+			ProvablyPreEffect: pre,
+		}
+	}
+	return CleanupErrorClassification{
+		SideEffectStarted: true,
+		ProvablyPreEffect: false,
+	}
+}
+
+func wrapPreflightError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *CleanupEffectError
+	if errors.As(err, &ce) {
+		return err
+	}
+	return &CleanupEffectError{Stage: DeleteStagePreflight, SideEffectStarted: false, Err: err}
+}
 
 // SessionDependent is a descendant that blocks deleting its ancestor.
 type SessionDependent struct {
@@ -240,10 +391,11 @@ func (e *Engine) InspectSessionWorktree(ctx context.Context, sessionID string) (
 }
 
 func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity SessionRuntime) (WorktreeInspection, error) {
-	out := WorktreeInspection{SessionID: sessionID}
+	out := WorktreeInspection{SessionID: sessionID, RuntimeKind: string(RuntimeLocal)}
 	if identity.Kind != RuntimeWorktree {
 		return out, nil
 	}
+	out.RuntimeKind = string(RuntimeWorktree)
 	out.Path, out.Branch = identity.Path, identity.Branch
 	if identity.Provisioning {
 		// A planned path and branch are not proof that they belong to this launch: nothing conventional may act on them.
@@ -308,6 +460,7 @@ func (e *Engine) inspectWorktree(ctx context.Context, sessionID string, identity
 			return out, err
 		}
 		out.DirtyFiles, out.StatusDigest = status.Files, status.Digest
+		out.CheckoutIdentity, out.TreeWitness = status.RootIdentity, status.TreeWitness
 		out.Unverifiable = status.Unverifiable
 		out.IgnoredFiles, out.IgnoredTruncated = status.Ignored, status.IgnoredTruncated
 	} else {
@@ -350,14 +503,177 @@ type cleanupPlan struct {
 
 func (p cleanupPlan) touchesDisk() bool { return p.remove || p.prune || p.deleteBranch }
 
+func validateCleanupOptions(opts WorktreeCleanup) error {
+	if opts.KeepBranch && opts.Discard != nil {
+		return fmt.Errorf("%w: KeepBranch and Discard are mutually exclusive", ErrInvalidCleanupOptions)
+	}
+	if opts.Expect == nil {
+		return nil
+	}
+	exp := opts.Expect
+	if exp.RuntimeKind == "" && exp.Role == "" && exp.Path == "" && exp.Branch == "" &&
+		exp.CheckoutIdentity == "" && exp.Head == "" && exp.StatusDigest == "" && exp.HasIgnored == nil {
+		return fmt.Errorf("%w: Expect must specify at least one target precondition", ErrInvalidCleanupOptions)
+	}
+	if exp.RuntimeKind != "" && exp.RuntimeKind != string(RuntimeLocal) && exp.RuntimeKind != string(RuntimeWorktree) {
+		return fmt.Errorf("%w: unsupported runtimeKind %q", ErrInvalidCleanupOptions, exp.RuntimeKind)
+	}
+	if exp.Role != "" && exp.Role != WorktreeOwner && exp.Role != WorktreeBorrower && exp.Role != WorktreeUncertain && exp.Role != "none" {
+		return fmt.Errorf("%w: unsupported role %q", ErrInvalidCleanupOptions, exp.Role)
+	}
+	if opts.Discard != nil {
+		if exp.Head != "" && exp.Head != opts.Discard.ExpectHead {
+			return fmt.Errorf("%w: Expect.Head conflicts with Discard.ExpectHead", ErrInvalidCleanupOptions)
+		}
+		if exp.StatusDigest != "" && exp.StatusDigest != opts.Discard.ExpectStatusDigest {
+			return fmt.Errorf("%w: Expect.StatusDigest conflicts with Discard.ExpectStatusDigest", ErrInvalidCleanupOptions)
+		}
+		if exp.RuntimeKind != "" && exp.RuntimeKind != string(RuntimeWorktree) {
+			return fmt.Errorf("%w: Discard requires worktree runtimeKind", ErrInvalidCleanupOptions)
+		}
+		if exp.Role != "" && exp.Role != WorktreeOwner {
+			return fmt.Errorf("%w: Discard requires owner role", ErrInvalidCleanupOptions)
+		}
+	}
+	return nil
+}
+
+func expectNeedsBindable(exp *WorktreeExpectation) bool {
+	if exp == nil {
+		return false
+	}
+	return exp.Head != "" || exp.StatusDigest != "" || exp.CheckoutIdentity != "" || exp.HasIgnored != nil
+}
+
+func expectHasCompleteCheckoutWitness(in WorktreeInspection, exp *WorktreeExpectation) bool {
+	if exp == nil {
+		return false
+	}
+	if !in.Exists {
+		return true
+	}
+	return exp.Head != "" && exp.StatusDigest != ""
+}
+
+func localExpectMatches(in WorktreeInspection, exp *WorktreeExpectation) bool {
+	if exp.RuntimeKind != "" && exp.RuntimeKind != string(RuntimeLocal) {
+		return false
+	}
+	if exp.Role != "" && exp.Role != "none" {
+		return false
+	}
+	if exp.Path != "" || exp.Branch != "" || exp.CheckoutIdentity != "" || exp.Head != "" || exp.StatusDigest != "" || exp.HasIgnored != nil {
+		return false
+	}
+	return exp.RuntimeKind == string(RuntimeLocal) || exp.Role == "none"
+}
+
+func borrowerExpectMatches(in WorktreeInspection, exp *WorktreeExpectation) bool {
+	if exp.Role != WorktreeBorrower {
+		return false
+	}
+	if exp.RuntimeKind != "" && exp.RuntimeKind != string(RuntimeWorktree) {
+		return false
+	}
+	if exp.Path != "" && (in.Path == "" || !sameDirectory(exp.Path, in.Path)) {
+		return false
+	}
+	if exp.Branch != "" && exp.Branch != in.Branch {
+		return false
+	}
+	if exp.CheckoutIdentity != "" || exp.Head != "" || exp.StatusDigest != "" || exp.HasIgnored != nil {
+		return false
+	}
+	return true
+}
+
+func uncertainExpectMatches(in WorktreeInspection, exp *WorktreeExpectation) bool {
+	if exp.Role != WorktreeUncertain {
+		return false
+	}
+	if exp.RuntimeKind != "" && exp.RuntimeKind != string(RuntimeWorktree) {
+		return false
+	}
+	if exp.Path != "" && (in.Path == "" || !sameDirectory(exp.Path, in.Path)) {
+		return false
+	}
+	if exp.Branch != "" && exp.Branch != in.Branch {
+		return false
+	}
+	if exp.CheckoutIdentity != "" && (in.CheckoutIdentity == "" || exp.CheckoutIdentity != in.CheckoutIdentity) {
+		return false
+	}
+	if exp.Head != "" && exp.Head != in.Head {
+		return false
+	}
+	if exp.StatusDigest != "" && exp.StatusDigest != in.StatusDigest {
+		return false
+	}
+	if exp.HasIgnored != nil {
+		if !in.Exists {
+			return false
+		}
+		if (len(in.IgnoredFiles) > 0 || in.IgnoredTruncated) != *exp.HasIgnored {
+			return false
+		}
+	}
+	return true
+}
+
+func ownerExpectMatches(in WorktreeInspection, exp *WorktreeExpectation) bool {
+	if exp.RuntimeKind != "" && exp.RuntimeKind != in.effectiveRuntimeKind() {
+		return false
+	}
+	if exp.Role != "" && exp.Role != WorktreeOwner {
+		return false
+	}
+	if exp.Path != "" && (in.Path == "" || !sameDirectory(exp.Path, in.Path)) {
+		return false
+	}
+	if exp.Branch != "" && exp.Branch != in.Branch {
+		return false
+	}
+	if exp.CheckoutIdentity != "" && (in.CheckoutIdentity == "" || exp.CheckoutIdentity != in.CheckoutIdentity) {
+		return false
+	}
+	if exp.Head != "" && exp.Head != in.Head {
+		return false
+	}
+	if exp.StatusDigest != "" && exp.StatusDigest != in.StatusDigest {
+		return false
+	}
+	if exp.HasIgnored != nil {
+		hasIgnored := len(in.IgnoredFiles) > 0 || in.IgnoredTruncated
+		if !in.Exists {
+			if *exp.HasIgnored {
+				return false
+			}
+		} else if hasIgnored != *exp.HasIgnored {
+			return false
+		}
+	}
+	return true
+}
+
+func inspectionDrifted(before, after WorktreeInspection) bool {
+	return before.effectiveRuntimeKind() != after.effectiveRuntimeKind() ||
+		before.Role != after.Role ||
+		before.Path != after.Path ||
+		before.Branch != after.Branch ||
+		before.Exists != after.Exists ||
+		before.BranchExists != after.BranchExists ||
+		before.CheckoutIdentity != after.CheckoutIdentity ||
+		before.Head != after.Head ||
+		before.StatusDigest != after.StatusDigest ||
+		before.Unverifiable != after.Unverifiable ||
+		before.IgnoredTruncated != after.IgnoredTruncated
+}
+
 // planCleanup applies the ADR-0005 §5 matrix to an inspection taken under the
 // exclusive lease.
 func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, error) {
-	if opts.KeepBranch && opts.Discard != nil {
-		return cleanupPlan{}, errors.New("KeepBranch and Discard are mutually exclusive")
-	}
-	if opts.Expect != nil && !opts.KeepBranch {
-		return cleanupPlan{}, errors.New("Expect confirms a KeepBranch cleanup; a Discard carries its own expectation")
+	if err := validateCleanupOptions(opts); err != nil {
+		return cleanupPlan{}, err
 	}
 	plan := cleanupPlan{inspected: in, result: WorktreeCleanupResult{Path: in.Path, Branch: in.Branch}}
 	refuse := func(err error) (cleanupPlan, error) {
@@ -365,8 +681,11 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 	}
 	switch in.Role {
 	case "":
-		if opts.Discard != nil || opts.Expect != nil {
+		if opts.Discard != nil {
 			// A confirmation was given for an owner checkout this session no longer has; it completes nothing.
+			return refuse(ErrWorktreeChanged)
+		}
+		if opts.Expect != nil && !localExpectMatches(in, opts.Expect) {
 			return refuse(ErrWorktreeChanged)
 		}
 		plan.result.Action = "none"
@@ -375,13 +694,13 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 		if opts.Discard != nil {
 			return refuse(ErrWorktreeBorrowed)
 		}
-		if opts.Expect != nil {
+		if opts.Expect != nil && !borrowerExpectMatches(in, opts.Expect) {
 			return refuse(ErrWorktreeChanged)
 		}
 		plan.result.Action = "unbound"
 		return plan, nil
 	case WorktreeUncertain:
-		if opts.Expect != nil {
+		if opts.Expect != nil && !uncertainExpectMatches(in, opts.Expect) {
 			return refuse(ErrWorktreeChanged)
 		}
 		if !opts.KeepBranch {
@@ -396,6 +715,7 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 	plan.remove, plan.prune = in.Exists, !in.Exists
 	// A confirmation binds a checkout only through a complete inspection of it.
 	bindable := !in.Exists || (in.Unverifiable == "" && !in.IgnoredTruncated)
+	hasIgnored := len(in.IgnoredFiles) > 0 || in.IgnoredTruncated
 	switch {
 	case opts.Discard != nil:
 		if !bindable {
@@ -404,27 +724,37 @@ func planCleanup(in WorktreeInspection, opts WorktreeCleanup) (cleanupPlan, erro
 		if opts.Discard.ExpectHead != in.Head || opts.Discard.ExpectStatusDigest != in.StatusDigest {
 			return refuse(ErrDiscardStale)
 		}
+		if opts.Expect != nil && !ownerExpectMatches(in, opts.Expect) {
+			return refuse(ErrDiscardStale)
+		}
 		plan.force = in.Exists
 		plan.deleteBranch = in.BranchExists
 		plan.result.Discarded = true
 		plan.result.Commits = in.UnappliedCommits
-	case opts.Expect != nil && !bindable:
-		return refuse(ErrWorktreeUnbindable)
-	case opts.Expect != nil && (opts.Expect.Head != in.Head || opts.Expect.StatusDigest != in.StatusDigest):
-		return refuse(ErrWorktreeChanged)
-	case len(in.DirtyFiles) > 0:
-		return refuse(ErrWorktreeDirty)
-	case len(in.UnappliedCommits) > 0 && !opts.KeepBranch:
-		return refuse(ErrWorktreeUnapplied)
-	case len(in.IgnoredFiles) > 0 && opts.Expect == nil:
-		// git worktree remove deletes ignored files although git reports the tree clean. Only a confirmation bound to
-		// the inspected entries deletes them: not the safe default, not a bare KeepBranch (DT04-CR-19).
-		return refuse(ErrWorktreeIgnored)
-	case opts.KeepBranch:
-		plan.result.BranchKept = in.BranchExists
-		plan.result.Commits = in.UnappliedCommits
 	default:
-		plan.deleteBranch = in.BranchExists
+		if opts.Expect != nil {
+			if in.Exists && expectNeedsBindable(opts.Expect) && !bindable {
+				return refuse(ErrWorktreeUnbindable)
+			}
+			if !ownerExpectMatches(in, opts.Expect) {
+				return refuse(ErrWorktreeChanged)
+			}
+		}
+		switch {
+		case len(in.DirtyFiles) > 0:
+			return refuse(ErrWorktreeDirty)
+		case len(in.UnappliedCommits) > 0 && !opts.KeepBranch:
+			return refuse(ErrWorktreeUnapplied)
+		case hasIgnored && (!opts.KeepBranch || !expectHasCompleteCheckoutWitness(in, opts.Expect)):
+			// git worktree remove deletes ignored files although git reports the tree clean. Only a confirmation bound
+			// to the inspected entries (KeepBranch with complete Expect, or Discard) deletes them (DT04-CR-19).
+			return refuse(ErrWorktreeIgnored)
+		case opts.KeepBranch:
+			plan.result.BranchKept = in.BranchExists
+			plan.result.Commits = in.UnappliedCommits
+		default:
+			plan.deleteBranch = in.BranchExists
+		}
 	}
 	if plan.deleteBranch {
 		// Only the inspected tip is deleted; a commit that lands later keeps the branch.
@@ -443,35 +773,76 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 		return nil
 	}
 	if err := e.validateManagedWorktreePath(plan.result.Path); err != nil {
-		return err
+		return wrapPreflightError(err)
 	}
 	path := e.worktreeResourcePath(plan.result.Path)
 	e.stopLSPWorkspace(ctx, path)
 	if e.mcpRegistry != nil {
 		e.mcpRegistry.StopWorkspace(ctx, path)
 	}
+	if e.testHookAfterStopServices != nil {
+		e.testHookAfterStopServices(path)
+	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return &CleanupEffectError{Stage: DeleteStageExecuteCleanup, SideEffectStarted: true, Err: err}
 	}
 	if plan.remove {
-		ignored, err := e.removeQuarantined(ctx, path, plan)
+		ignored, quarantineID, err := e.removeQuarantined(ctx, path, plan)
 		if err != nil {
-			return err
+			if quarantineID != "" {
+				plan.result.DirectoryRemoved = true
+				plan.result.IgnoredFiles = ignored
+				plan.result.Quarantined = true
+				plan.result.QuarantineID = quarantineID
+				return &CleanupEffectError{
+					Stage:             DeleteStageExecuteCleanup,
+					SideEffectStarted: true,
+					DirectoryRemoved:  true,
+					Quarantined:       true,
+					Err:               err,
+				}
+			}
+			return &CleanupEffectError{
+				Stage:             DeleteStageExecuteCleanup,
+				SideEffectStarted: true,
+				QuarantineKept:    errors.Is(err, ErrWorktreeOwnership),
+				Err:               err,
+			}
 		}
 		plan.result.DirectoryRemoved = true
 		plan.result.IgnoredFiles = ignored
+		plan.result.Quarantined = quarantineID != ""
+		plan.result.QuarantineID = quarantineID
 	}
 	if plan.prune {
-		if err := e.repo.GitPruneWorktrees(ctx); err != nil {
-			return err
+		if err := e.repo.GitPruneWorktreesNow(ctx); err != nil {
+			return &CleanupEffectError{
+				Stage:             DeleteStageExecuteCleanup,
+				SideEffectStarted: true,
+				DirectoryRemoved:  plan.result.DirectoryRemoved,
+				Quarantined:       plan.result.Quarantined,
+				Err:               err,
+			}
 		}
 	}
 	if plan.deleteBranch {
 		if err := e.checkBranchNotCheckedOut(ctx, plan.result.Branch); err != nil {
-			return err
+			return &CleanupEffectError{
+				Stage:             DeleteStageExecuteCleanup,
+				SideEffectStarted: true,
+				DirectoryRemoved:  plan.result.DirectoryRemoved,
+				Quarantined:       plan.result.Quarantined,
+				Err:               err,
+			}
 		}
 		if err := e.repo.GitDeleteBranchAt(ctx, plan.result.Branch, plan.expectBranchHead); err != nil {
-			return err
+			return &CleanupEffectError{
+				Stage:             DeleteStageExecuteCleanup,
+				SideEffectStarted: true,
+				DirectoryRemoved:  plan.result.DirectoryRemoved,
+				Quarantined:       plan.result.Quarantined,
+				Err:               err,
+			}
 		}
 		plan.result.BranchDeleted = true
 	}
@@ -534,23 +905,23 @@ func (e *Engine) leaseWorkspaceMode(ctx context.Context, sessionID string, exclu
 func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, apply func(func(context.Context) error) error, receipt *provisionReceipt) (cleanupPlan, *runlock.Lock, error) {
 	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil {
-		return cleanupPlan{}, nil, err
+		return cleanupPlan{}, nil, wrapPreflightError(err)
 	}
 	if receipt != nil {
 		identity, err = receipt.rollbackBinding(sessionID, identity)
 		if err != nil {
-			return cleanupPlan{}, nil, err
+			return cleanupPlan{}, nil, wrapPreflightError(err)
 		}
 	}
 	var lease *runlock.Lock
 	if identity.Kind == RuntimeWorktree {
 		role, _, _, err := e.worktreeRole(ctx, sessionID, identity)
 		if err != nil {
-			return cleanupPlan{}, nil, err
+			return cleanupPlan{}, nil, wrapPreflightError(err)
 		}
 		if role == WorktreeOwner {
 			if lease, err = e.acquireWorktreeLease(identity.Path, true); err != nil {
-				return cleanupPlan{}, nil, err
+				return cleanupPlan{}, nil, wrapPreflightError(err)
 			}
 		}
 	}
@@ -561,7 +932,12 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	if lease != nil {
 		// An interrupted cleanup can leave the checkout under its quarantine name; it goes back before inspection.
 		if err := e.recoverQuarantine(ctx, identity.Path); err != nil {
-			return fail(err)
+			return fail(&CleanupEffectError{
+				Stage:             DeleteStagePreflight,
+				SideEffectStarted: true,
+				QuarantineKept:    errors.Is(err, ErrWorktreeOwnership),
+				Err:               err,
+			})
 		}
 	}
 	// With a receipt, an inspection must still show the checkout this invocation created: the same registration, branch
@@ -585,28 +961,40 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	}
 	inspection, err := inspect(ctx)
 	if err != nil {
-		return fail(err)
+		return fail(wrapPreflightError(err))
 	}
 	plan, err := planCleanup(inspection, opts)
 	if err != nil {
-		return fail(err)
+		return fail(wrapPreflightError(err))
 	}
 	worktree := func(ctx context.Context) error {
 		if lease != nil && plan.touchesDisk() {
 			if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
-				return err
+				return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: false, Err: err}
 			}
 			if apply != nil {
 				// A job's last write can land during the drain. Replan under the same lease so a
-				// discard authorized against the old digest cannot destroy that write.
-				inspection, err := inspect(ctx)
+				// cleanup authorized against the old state cannot destroy that write.
+				reinspected, err := inspect(ctx)
 				if err != nil {
-					return err
+					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: false, Err: err}
 				}
-				plan, err = planCleanup(inspection, opts)
+				replan, err := planCleanup(reinspected, opts)
 				if err != nil {
-					return err
+					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: false, Err: err}
 				}
+				if inspectionDrifted(inspection, reinspected) {
+					stale := ErrWorktreeChanged
+					if opts.Discard != nil {
+						stale = ErrDiscardStale
+					}
+					return &CleanupEffectError{
+						Stage:             DeleteStageReplan,
+						SideEffectStarted: false,
+						Err:               &WorktreeRefusal{Err: stale, Inspection: reinspected},
+					}
+				}
+				plan = replan
 			}
 		}
 		if receipt != nil && receipt.attempted {
@@ -620,6 +1008,14 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 		err = worktree(ctx)
 	}
 	if err != nil {
+		var ce *CleanupEffectError
+		if errors.As(err, &ce) && ce != nil && ce.Stage == DeleteStagePrivacyFence {
+			if plan.touchesDisk() || plan.result.DirectoryRemoved || plan.result.BranchDeleted {
+				ce.SideEffectStarted = true
+				ce.DirectoryRemoved = ce.DirectoryRemoved || plan.result.DirectoryRemoved
+				ce.Quarantined = ce.Quarantined || plan.result.Quarantined
+			}
+		}
 		return fail(err)
 	}
 	return plan, lease, nil
@@ -646,12 +1042,12 @@ func (e *Engine) checkWorkspaceJobs(ctx context.Context, path string) error {
 func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup) (WorktreeCleanupResult, error) {
 	lock, err := e.acquireRun(ctx, sessionID)
 	if err != nil {
-		return WorktreeCleanupResult{}, err
+		return WorktreeCleanupResult{}, wrapPreflightError(err)
 	}
 	defer lock.Release()
 	// A pending reservation is not a worktree the caller can unbind: it is refused whatever the cleanup options say.
 	if _, err := e.SessionRuntime(ctx, sessionID); err != nil {
-		return WorktreeCleanupResult{}, err
+		return WorktreeCleanupResult{}, wrapPreflightError(err)
 	}
 	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, nil, nil)
 	if err != nil {
@@ -662,7 +1058,13 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 		return plan.result, nil
 	}
 	if err := e.store.RemoveCoreMetadataKey(ctx, sessionID, session.MetadataKeyRuntime); err != nil {
-		return plan.result, err
+		return plan.result, &CleanupEffectError{
+			Stage:             DeleteStageExecuteCleanup,
+			SideEffectStarted: plan.touchesDisk(),
+			DirectoryRemoved:  plan.result.DirectoryRemoved,
+			Quarantined:       plan.result.Quarantined,
+			Err:               err,
+		}
 	}
 	e.events.publish("worktree.removed", sessionID, cleanupEventData(plan.result))
 	_ = e.store.Journal(ctx, "worktree.removed", map[string]any{"sessionId": sessionID, "result": plan.result})
@@ -706,17 +1108,22 @@ func runDeleteEffect(ctx context.Context, guard func(context.Context, func() err
 
 func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts WorktreeCleanup, unstartedOnly bool, receipt *provisionReceipt, guard func(context.Context, func() error) error) (DeleteSessionResult, error) {
 	if receipt != nil && !unstartedOnly {
-		return DeleteSessionResult{}, ErrWorktreeOwnership
+		return DeleteSessionResult{}, wrapPreflightError(ErrWorktreeOwnership)
 	}
 	// A pending deletion is resumed first: its last batches remove the session rows, so the root may
 	// be gone while the file still owes its rebuild.
 	pending, err := e.store.PendingPrivacyDeletion(ctx, sessionID)
 	if err != nil {
-		return DeleteSessionResult{}, err
+		return DeleteSessionResult{}, wrapPreflightError(err)
 	}
 	if pending != nil {
 		if err := e.resumeDeletion(ctx, *pending, guard); err != nil {
-			return DeleteSessionResult{}, err
+			return DeleteSessionResult{}, &CleanupEffectError{
+				Stage:             DeleteStagePurge,
+				SideEffectStarted: true,
+				PrivacyFenced:     true,
+				Err:               err,
+			}
 		}
 		result := DeleteSessionResult{SessionID: sessionID, Worktree: WorktreeCleanupResult{Action: "none"}, DeletedChildren: pending.IDs[1:]}
 		_ = e.store.Journal(ctx, "session.delete", map[string]any{"sessionId": sessionID, "deletedChildren": result.DeletedChildren})
@@ -724,7 +1131,7 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	}
 	lock, err := e.acquireRun(ctx, sessionID)
 	if err != nil {
-		return DeleteSessionResult{}, err
+		return DeleteSessionResult{}, wrapPreflightError(err)
 	}
 	locks := []*runlock.Lock{lock}
 	releaseAll := func() error {
@@ -736,40 +1143,64 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	}
 	if unstartedOnly {
 		if err := e.store.CheckUnstartedSession(ctx, sessionID); err != nil {
-			return DeleteSessionResult{}, errors.Join(err, releaseAll())
+			return DeleteSessionResult{}, errors.Join(wrapPreflightError(err), releaseAll())
 		}
 	}
 	children, childLocks, dependents, err := e.temporaryDescendants(ctx, sessionID)
 	locks = append(locks, childLocks...)
 	if err != nil {
-		return DeleteSessionResult{}, errors.Join(err, releaseAll())
+		return DeleteSessionResult{}, errors.Join(wrapPreflightError(err), releaseAll())
 	}
 	if len(dependents) > 0 {
-		return DeleteSessionResult{}, errors.Join(&DependentsError{SessionID: sessionID, Dependents: dependents}, releaseAll())
+		return DeleteSessionResult{}, errors.Join(wrapPreflightError(&DependentsError{SessionID: sessionID, Dependents: dependents}), releaseAll())
 	}
 	ids := append([]string{sessionID}, children...)
 	var deletion session.PrivacyDeletion
 	plan, lease, err := e.cleanupOwnedWorktree(ctx, sessionID, opts, func(worktree func(context.Context) error) error {
-		return runDeleteEffect(ctx, guard, func(ctx context.Context) error {
+		effectEntered := false
+		err := runDeleteEffect(ctx, guard, func(ctx context.Context) error {
+			effectEntered = true
 			// The session's background jobs end before its worktree or content goes (ADR-0019 §3).
 			var stopErr error
+			cancelledJobs := 0
 			if e.jobs != nil {
 				for _, id := range ids {
-					if _, err := e.jobs.CancelSession(ctx, id); err != nil {
+					n, err := e.jobs.CancelSession(ctx, id)
+					cancelledJobs += n
+					if err != nil {
 						stopErr = errors.Join(stopErr, err)
 					}
 				}
 			}
 			if stopErr != nil {
-				return stopErr
+				return &CleanupEffectError{Stage: DeleteStageJobDrain, SideEffectStarted: true, Err: stopErr}
 			}
 			if err := worktree(ctx); err != nil {
+				if cancelledJobs > 0 {
+					var ce *CleanupEffectError
+					if errors.As(err, &ce) && ce != nil {
+						ce.SideEffectStarted = true
+						return err
+					}
+					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: true, Err: err}
+				}
 				return err
 			}
 			var err error
 			deletion, _, err = e.store.BeginPrivacyDeletion(ctx, ids)
-			return err
+			if err != nil {
+				return &CleanupEffectError{
+					Stage:             DeleteStagePrivacyFence,
+					SideEffectStarted: cancelledJobs > 0,
+					Err:               err,
+				}
+			}
+			return nil
 		})
+		if err != nil && !effectEntered {
+			return wrapPreflightError(err)
+		}
+		return err
 	}, receipt)
 	if err != nil {
 		return DeleteSessionResult{}, errors.Join(err, releaseAll())
@@ -777,6 +1208,16 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	// The committed cleanup_pending fence owns the rest. A cancellation or failure must leave it
 	// recoverable by Core Open regardless of the Host grant that originally admitted the delete.
 	err = e.purgeDeletion(ctx, deletion)
+	if err != nil {
+		err = &CleanupEffectError{
+			Stage:             DeleteStagePurge,
+			SideEffectStarted: true,
+			DirectoryRemoved:  plan.result.DirectoryRemoved,
+			Quarantined:       plan.result.Quarantined,
+			PrivacyFenced:     true,
+			Err:               err,
+		}
+	}
 	err = errors.Join(err, lease.Release(), releaseAll())
 	if err != nil {
 		return DeleteSessionResult{}, err
@@ -791,12 +1232,16 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	return result, nil
 }
 
-// Removal goes through a quarantine (DT04-CR-19). The checkout is renamed, in one step, to a fresh name beside it;
-// from then on a writer that resolves the bound path no longer reaches it. The quarantined checkout must still have
-// the HEAD and status digest the plan was decided on (the digest covers the directory's identity and every entry
-// below it); otherwise it is moved back and the cleanup is refused. Only a matching checkout is removed. What is
-// left open: a process already holding a descriptor or working directory inside the checkout can still write into it
-// between the last check and the removal; Core cannot revoke those handles and does not claim to.
+// Removal goes through a two-phase recoverable quarantine vault (DT04-CR-19).
+//  1. The checkout is moved to a fresh quarantine name beside it; from then on a writer resolving
+//     the bound path no longer reaches it.
+//  2. verifyQuarantine proves the checkout still matches the plan's HEAD, StatusDigest, and identity.
+//  3. Instead of unlinking immediately (which would destroy late writes from an external process
+//     already holding an open FD or cwd inside the checkout), the checkout is atomically renamed
+//     into the bounded recoverable quarantine vault (.lc-quarantine-vault) and its standalone tree
+//     witness is verified after the move. Any late write before commit rolls back to the bound path;
+//     any late write after detach lands intact in the vault, marks the entry drifted, and is never
+//     auto-deleted by safe GC.
 const quarantinePrefix = ".lc-quarantine-"
 
 // testHookQuarantined, when set, runs after the checkout moved to its quarantine and before it is verified.
@@ -820,19 +1265,23 @@ func isQuarantineOf(name, path string) bool {
 	return err == nil
 }
 
-// removeQuarantined removes the checkout at path as plan decided and returns the ignored entries it deleted.
-func (e *Engine) removeQuarantined(ctx context.Context, path string, plan *cleanupPlan) ([]string, error) {
+// removeQuarantined detaches the checkout at path into the recoverable quarantine vault as plan
+// decided and returns the ignored entries removed with the checkout plus the vault entry ID.
+func (e *Engine) removeQuarantined(ctx context.Context, path string, plan *cleanupPlan) ([]string, string, error) {
 	quarantine, err := quarantinePath(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := e.repo.GitMoveWorktree(ctx, path, quarantine); err != nil {
-		return nil, fmt.Errorf("quarantine the worktree before removal: %w", err)
+		return nil, "", fmt.Errorf("quarantine the worktree before removal: %w", err)
 	}
 	if testHookQuarantined != nil {
 		testHookQuarantined(path, quarantine)
 	}
 	restore := func(cause error) error {
+		if _, statErr := os.Lstat(quarantine); errors.Is(statErr, os.ErrNotExist) {
+			return cause
+		}
 		if err := e.moveBack(context.WithoutCancel(ctx), quarantine, path); err != nil {
 			return errors.Join(cause, err)
 		}
@@ -840,15 +1289,16 @@ func (e *Engine) removeQuarantined(ctx context.Context, path string, plan *clean
 	}
 	status, err := e.verifyQuarantine(ctx, quarantine, plan)
 	if err != nil {
-		return nil, restore(err)
+		return nil, "", restore(err)
 	}
-	if err := e.repo.GitRemoveWorktree(ctx, quarantine, plan.force); err != nil {
-		if _, statErr := os.Lstat(quarantine); statErr == nil {
-			return nil, restore(err)
-		}
-		return nil, err
+	entryID, err := e.stageAndCommitToVault(ctx, path, quarantine, plan, status)
+	if err != nil {
+		return nil, "", restore(err)
 	}
-	return status.Ignored, nil
+	if err := e.repo.GitPruneWorktreesNow(ctx); err != nil {
+		return status.Ignored, entryID, err
+	}
+	return status.Ignored, entryID, nil
 }
 
 // verifyQuarantine proves the quarantined checkout is the one the plan was decided on.
@@ -866,11 +1316,13 @@ func (e *Engine) verifyQuarantine(ctx context.Context, quarantine string, plan *
 		return status, err
 	}
 	in := plan.inspected
-	if head == in.Head && status.Digest == in.StatusDigest && status.Unverifiable == in.Unverifiable {
+	if head == in.Head && status.Digest == in.StatusDigest && status.Unverifiable == in.Unverifiable &&
+		status.IgnoredTruncated == in.IgnoredTruncated && status.RootIdentity == in.CheckoutIdentity {
 		return status, nil
 	}
 	changed := in
 	changed.Head, changed.StatusDigest, changed.Unverifiable = head, status.Digest, status.Unverifiable
+	changed.CheckoutIdentity, changed.TreeWitness = status.RootIdentity, status.TreeWitness
 	changed.DirtyFiles, changed.IgnoredFiles, changed.IgnoredTruncated = status.Files, status.Ignored, status.IgnoredTruncated
 	stale := ErrWorktreeChanged
 	if plan.result.Discarded {
@@ -893,6 +1345,9 @@ func (e *Engine) moveBack(ctx context.Context, quarantine, path string) error {
 // exclusive lease, so no cleanup of this checkout is in flight.
 func (e *Engine) recoverQuarantine(ctx context.Context, bound string) error {
 	path := e.worktreeResourcePath(bound)
+	if err := e.recoverStagedVaultEntries(ctx, path); err != nil {
+		return err
+	}
 	worktrees, err := e.repo.GitWorktrees(ctx)
 	if err != nil {
 		return err

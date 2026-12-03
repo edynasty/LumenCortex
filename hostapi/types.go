@@ -197,10 +197,14 @@ type UpdateSessionUIRequest struct {
 // DeleteSessionRequest deletes a session and its temporary descendants. Without Discard the worktree is
 // removed only when it holds nothing to lose. Discard authorizes destroying uncommitted work only while
 // the worktree still has the inspected head and status digest; Core re-checks both.
+// In Host API 1.3 (CapSessionDeleteConfirm), Expect binds Default, KeepBranch, or Discard to
+// user-confirmed target preconditions and opts into structured WorktreeRefusalDetails.
 type DeleteSessionRequest struct {
-	Scope      Scope            `json:"scope"`
-	KeepBranch bool             `json:"keepBranch,omitempty"`
-	Discard    *WorktreeDiscard `json:"discard,omitempty"`
+	Scope                Scope                `json:"scope"`
+	KeepBranch           bool                 `json:"keepBranch,omitempty"`
+	Expect               *WorktreeExpectation `json:"expect,omitempty"`
+	Discard              *WorktreeDiscard     `json:"discard,omitempty"`
+	RequiredCapabilities []string             `json:"requiredCapabilities,omitempty"`
 }
 
 // WorktreeDiscard is the inspected state a destructive cleanup is bound to.
@@ -212,6 +216,8 @@ type WorktreeDiscard struct {
 // DeleteSessionResult reports a deletion. WorktreeAction is "none" (no worktree), "unbound" (the
 // session only borrowed one), "retained" (the binding was uncertain and the disk was left untouched)
 // or "removed"; a client treats any other value as retained.
+// In Host API 1.3, IgnoredFiles reports the relative ignored entries removed with the checkout,
+// and Quarantined reports whether the removed checkout was retained in Core's recoverable quarantine vault.
 type DeleteSessionResult struct {
 	SessionID        string   `json:"sessionId"`
 	DeletedChildren  []string `json:"deletedChildren,omitempty"`
@@ -220,6 +226,8 @@ type DeleteSessionResult struct {
 	BranchKept       bool     `json:"branchKept,omitempty"`
 	BranchDeleted    bool     `json:"branchDeleted,omitempty"`
 	Discarded        bool     `json:"discarded,omitempty"`
+	IgnoredFiles     []string `json:"ignoredFiles,omitempty"`
+	Quarantined      bool     `json:"quarantined,omitempty"`
 }
 
 // ---- pages shared by several domains ----

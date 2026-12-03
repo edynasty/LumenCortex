@@ -41,3 +41,52 @@ func TestOldServerCannotSilentlyDropIntentLimits(t *testing.T) {
 		t.Fatalf("client sent more than the handshakes: %v", legacy.calls)
 	}
 }
+
+type v12Server struct{ calls []string }
+
+func (t *v12Server) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
+	t.calls = append(t.calls, method)
+	if method == hostapi.MethodHandshake {
+		return json.RawMessage(`{"hostApi":"1.2","commandNamespace":"v12","workspace":{"workspaceId":"ws1"},"capabilities":[{"name":"sessions.delete.v1","supported":true,"available":true,"permitted":true}]}`), nil
+	}
+	return json.RawMessage(`{"sessionId":"s1","worktreeAction":"none"}`), nil
+}
+
+func (*v12Server) Stream(context.Context, string, json.RawMessage) (hostapi.Stream, error) {
+	panic("unexpected stream")
+}
+
+func TestV12ServerCannotSilentlyDropDeleteExpect(t *testing.T) {
+	ctx := context.Background()
+	srv := &v12Server{}
+	if _, err := hostclient.Dial(ctx, srv, "fixture", "1", hostapi.CapSessionDeleteConfirm); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("1.2 server requiring CapSessionDeleteConfirm: %v, want NOT_SUPPORTED", err)
+	}
+	client, err := hostclient.Dial(ctx, srv, "fixture", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sending Expect or RequiredCapabilities against 1.2 must fail locally with NOT_SUPPORTED (never silently strip).
+	_, err = client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+		Scope:  client.Session("s1"),
+		Expect: &hostapi.WorktreeExpectation{Head: "abc", StatusDigest: "sha256:1"},
+	})
+	if hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("DeleteSession+Expect against 1.2 server: %v, want NOT_SUPPORTED", err)
+	}
+	_, err = client.DeleteSession(ctx, hostapi.DeleteSessionRequest{
+		Scope:                client.Session("s1"),
+		RequiredCapabilities: []string{hostapi.CapSessionDeleteConfirm},
+	})
+	if hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("DeleteSession+RequiredCapabilities against 1.2 server: %v, want NOT_SUPPORTED", err)
+	}
+	if len(srv.calls) != 2 {
+		t.Fatalf("client sent v1.3 delete fields to 1.2 server: calls=%v", srv.calls)
+	}
+	// Legacy plain DeleteSession still succeeds against a 1.2 server.
+	res, err := client.DeleteSession(ctx, hostapi.DeleteSessionRequest{Scope: client.Session("s1")})
+	if err != nil || res.SessionID != "s1" {
+		t.Fatalf("legacy DeleteSession against 1.2 server failed: %+v %v", res, err)
+	}
+}

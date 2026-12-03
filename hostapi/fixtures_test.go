@@ -18,14 +18,17 @@ import (
 // addFixtures writes the wire fixture of a contract type that has none. It never rewrites an existing
 // fixture: fixtures are the wire a released v1 client or server already speaks, so they are
 // append-only. A fixture that no longer decodes is a breaking change, not a fixture to regenerate.
-var addFixtures = flag.Bool("add-fixtures", false, "write missing Host API 1.2 fixtures (never overwrites)")
+var addFixtures = flag.Bool("add-fixtures", false, "write missing Host API 1.3 fixtures (never overwrites)")
 
 const fixtureDir = "testdata/v1"
 const fixtureV11Dir = "testdata/v1.1"
 const fixtureV12Dir = "testdata/v1.2"
+const fixtureV13Dir = "testdata/v1.3"
 
 func fixtureDirectory(name string) string {
 	switch {
+	case v13DTOs[name]:
+		return fixtureV13Dir
 	case v12DTOs[name]:
 		return fixtureV12Dir
 	case v11DTOs[name]:
@@ -54,7 +57,7 @@ func TestV1WireFixturesStillDecode(t *testing.T) {
 		dir := fixtureDirectory(name)
 		path := filepath.Join(dir, name+".json")
 		want, err := os.ReadFile(path)
-		if os.IsNotExist(err) && *addFixtures && dir == fixtureV12Dir {
+		if os.IsNotExist(err) && *addFixtures && dir == fixtureV13Dir {
 			v := reflect.New(typ)
 			fill(v.Elem(), 0)
 			raw, err := json.MarshalIndent(v.Interface(), "", "  ")
@@ -104,7 +107,7 @@ func TestV1WireFixturesStillDecode(t *testing.T) {
 			}
 		}
 	}
-	for _, dir := range []string{fixtureDir, fixtureV11Dir, fixtureV12Dir} {
+	for _, dir := range []string{fixtureDir, fixtureV11Dir, fixtureV12Dir, fixtureV13Dir} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)

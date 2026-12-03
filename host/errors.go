@@ -32,6 +32,7 @@ var errorCodes = []struct {
 	{runtime.ErrRunHeld, hostapi.CodeRunHeld},
 	{runtime.ErrAgentLimitExceeded, hostapi.CodeCapacityExceeded},
 	{runtime.ErrSubagentLimitExceeded, hostapi.CodeCapacityExceeded},
+	{runtime.ErrQuarantineVaultFull, hostapi.CodeCapacityExceeded},
 	{session.ErrJobQueueFull, hostapi.CodeCapacityExceeded},
 	{session.ErrJobRunLimit, hostapi.CodeCapacityExceeded},
 	{runtime.ErrWorktreeBusy, hostapi.CodeLeaseConflict},
@@ -53,6 +54,7 @@ var errorCodes = []struct {
 	{runtime.ErrWorktreeUnapplied, hostapi.CodePreconditionFailed},
 	{runtime.ErrWorktreeIgnored, hostapi.CodePreconditionFailed},
 	{runtime.ErrWorktreeOwnership, hostapi.CodePreconditionFailed},
+	{runtime.ErrWorktreeBorrowed, hostapi.CodePreconditionFailed},
 	{runtime.ErrWorktreeChanged, hostapi.CodePreconditionFailed},
 	{runtime.ErrWorktreeUnbindable, hostapi.CodePreconditionFailed},
 	{runtime.ErrSessionHasDependents, hostapi.CodePreconditionFailed},
@@ -78,6 +80,7 @@ var errorCodes = []struct {
 	{runtime.ErrUnknownAgent, hostapi.CodeInvalidArgument},
 	{runtime.ErrAgentNotForConversation, hostapi.CodeInvalidArgument},
 	{runtime.ErrAgentUseMismatch, hostapi.CodeInvalidArgument},
+	{runtime.ErrInvalidCleanupOptions, hostapi.CodeInvalidArgument},
 	{session.ErrInvalid, hostapi.CodeInvalidArgument},
 }
 

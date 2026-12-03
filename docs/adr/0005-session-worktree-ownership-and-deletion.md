@@ -1,6 +1,6 @@
 # ADR-0005: Session worktree ownership, leases and deletion
 
-- **Status:** Accepted (owner decisions D5 and Decision 3, 2026-10-15); implemented by W1, amended by the W1 follow-up (ignored files, discard digest, target lease for Apply) and by DT04-CR-19 (2026-12-03: confirmed KeepBranch, tree witness in the status digest, quarantined removal, branch deletion at the inspected tip)
+- **Status:** Accepted (owner decisions D5 and Decision 3, 2026-10-15); implemented by W1, amended by the W1 follow-up (ignored files, discard digest, target lease for Apply) and by DT04-CR-19 (2026-12-03: unified `Expect` preconditions across Default/KeepBranch/Discard, Host API 1.3 `sessions.delete.confirm.v1`, tree witness + opaque `CheckoutIdentity`, recoverable quarantine vault closing the open-FD/cwd residual write window, branch deletion at the inspected tip, and stage/side-effect `CleanupEffectError` classification)
 - **Date:** 2026-10-15
 - **Owners:** project owner
 - **Supersedes:** none. Amends design §4.2, §4.3, §7 and §8.2 (adds W1/W2 ahead of M3.1)
@@ -77,12 +77,12 @@ Runs in the main workspace (local runtime) do not take this lease. Apply's targe
 
 **Unapplied commits** are `git cherry <main checkout HEAD> <worktree HEAD>`: commits whose patch is not in the main checkout's current HEAD. This is deliberately conservative: work applied only to another branch counts as unapplied.
 
-**Options**: `WorktreeCleanup{KeepBranch bool; Expect *WorktreeExpectation{Head, StatusDigest}; Discard *WorktreeDiscard{ExpectHead, ExpectStatusDigest}}`.
+**Options**: `WorktreeCleanup{KeepBranch bool; Expect *WorktreeExpectation{RuntimeKind, Role, Path, Branch, CheckoutIdentity, Head, StatusDigest, HasIgnored}; Discard *WorktreeDiscard{ExpectHead, ExpectStatusDigest}}`.
 
-- `KeepBranch` and `Discard` are mutually exclusive. `Expect` is valid only with `KeepBranch`.
-- `Discard` is performed only if a fresh inspection under the exclusive lease returns the same HEAD and digest; otherwise → `ErrDiscardStale`. A confirmation therefore never destroys work the user was not shown.
-- `KeepBranch` deletes ignored entries only under `Expect`, checked the same way (`ErrWorktreeChanged` when stale). A bare `KeepBranch`, which is all a Host API 1.0–1.2 client can send, is refused with `ErrWorktreeIgnored` when the checkout has ignored entries (DT04-CR-19).
-- The status digest covers both Git listings, the listed paths, and a tree witness: the checkout directory's device and inode and, for every entry below it (ignored directories included, links not followed), its path, mode, size, mtime, inode and ctime. A truncated ignored listing, or a tree past the witness bound (2^19 entries, depth 256), cannot bind a confirmation: `Discard` and `Expect` are refused with `ErrWorktreeUnbindable`.
+- `KeepBranch` and `Discard` are mutually exclusive. `Expect` is accepted uniformly across `Default`, `KeepBranch`, and `Discard` (and on both `DeleteSession` and `RemoveSessionWorktree`), binding cleanup to user-confirmed target preconditions without widening mode authority (`Default+Expect` still refuses dirty files, unapplied commits, and ignored files). Empty `Expect` or conflicting `Discard+Expect` fails with `ErrInvalidCleanupOptions`.
+- `Discard` is performed only if a fresh inspection under the exclusive lease returns the same HEAD and digest (plus any accompanying `Expect` fields); otherwise → `ErrDiscardStale`. A confirmation therefore never destroys work the user was not shown.
+- `KeepBranch` deletes ignored entries only under a complete `Expect` witness (`Head` and `StatusDigest`, checked under the exclusive lease; `ErrWorktreeChanged` when stale). A bare `KeepBranch`, which is all a Host API 1.0–1.2 client can send, is refused with `ErrWorktreeIgnored` when the checkout has ignored entries or `IgnoredTruncated` (DT04-CR-19). Host API 1.3 (`sessions.delete.confirm.v1`) carries `Expect`, reports actual deleted `IgnoredFiles` and `Quarantined`, and delivers sanitized `WorktreeRefusalDetails` on opt-in without leaking raw host paths.
+- The status digest covers both Git listings, the listed paths, and a tree witness: the checkout directory's device and inode (exposed externally only as opaque `CheckoutIdentity`) and, for every entry below it (ignored directories included, links not followed), its path, mode, size, mtime, inode and ctime. A truncated ignored listing, or a tree past the witness bound (2^19 entries, depth 256), cannot bind a confirmation: `Discard` and checkout-bound `Expect` are refused with `ErrWorktreeUnbindable`.
 
 ### 5. Cleanup matrix
 
@@ -119,8 +119,9 @@ SQLite, Git and the filesystem cannot be updated atomically, and deletion does n
 2. **Preflight:** a fresh inspection, the descendant classification, the matrix and the discard check. Any refusal → typed error; nothing written.
 3. **Disk:**
    - stop the LSP and MCP processes for the path;
-   - quarantine: `git worktree move` of the checkout to a fresh `.lc-quarantine-<name>-<random>` beside it (one rename, same identity); the quarantined checkout must still have the planned HEAD and digest, otherwise it is moved back (never over or into a recreated path) and the cleanup is refused; then `git worktree remove` of the quarantine (`--force` only for a matching `Discard`), or `git worktree prune` when the directory is missing. A cleanup that died in quarantine is moved back before the next cleanup inspects;
-   - delete the branch when the plan says so, only at the inspected tip (`update-ref -d` with the old value) and never while another worktree has it checked out.
+   - two-phase recoverable quarantine vault: `git worktree move` of the checkout to a fresh `.lc-quarantine-<name>-<random>` beside it (one rename, same identity); `verifyQuarantine` proves the checkout still has the planned HEAD, digest, and identity, otherwise it is moved back (never over or into a recreated path) and the cleanup is refused; next the checkout is atomically renamed into the bounded recoverable vault `<worktreeRoot>/.lc-quarantine-vault/<entryID>/checkout` (hard defaults 32 entries / 256 MiB / 7d retention, failing closed with `ErrQuarantineVaultFull` when full with no reclaimable expired non-drifted entries), its standalone tree witness is re-verified post-move (rolling back on late open-FD/`cwd` writes before commit), and `git worktree prune --expire now` drops the detached registration. Any late open-FD or `cwd` write after detach lands intact in the vault, marks the entry `drifted`, is never auto-deleted by safe GC (`PruneQuarantinedWorktrees`), and can be recovered via `RestoreQuarantinedWorktree` or explicitly disposed via witness-CAS `PurgeQuarantinedWorktree`. A cleanup interrupted by `SIGKILL` in quarantine or `.staging-*` is moved back to its bound path before the next cleanup inspects without replaying the dead process's confirmation;
+   - delete the branch when the plan says so, only at the inspected tip (`update-ref -d` with the old value) and never while another worktree has it checked out;
+   - failures at every stage are wrapped in `CleanupEffectError` (`ClassifyCleanupError`) recording exact `DeleteStage` and side effects (`SideEffectStarted`, `DirectoryRemoved`, `Quarantined`, `QuarantineKept`, `PrivacyFenced`) so durable receipt ledgers classify `rejected` vs `outcome_unknown` vs `cleanup_pending` by execution stage rather than error sentinel alone.
 4. **Database:** one transaction that deletes the session and its temporary descendants (`DeleteSession`), or removes the `runtime` key (`RemoveSessionWorktree`).
 5. Journal entry; lock files removed (`DeleteSession`); locks released.
 
@@ -146,7 +147,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 
 - `git worktree remove` deletes **ignored** files without `--force`, although `git status` reports the tree clean. Core therefore lists them and refuses the default and a bare `KeepBranch`. A matching `Expect` or `Discard` removes them; the list is capped at `MaxStatusBytes` (`IgnoredTruncated`), and a truncated list binds no confirmation.
 - The tree witness uses metadata, not contents. On darwin and Linux an in-place rewrite changes the inode's ctime, which an unprivileged writer cannot set back; on other platforms only path, mode, size and mtime are covered.
-- The quarantine closes the window for writers that resolve the bound path. A process that already holds a descriptor or working directory inside the checkout can still write into it between the last check and the removal; Core cannot revoke those handles. A worktree with submodules or a locked worktree cannot be moved, so its removal is refused.
+- The two-phase quarantine vault closes both the path-resolution window and the external-process open-FD/`cwd` residual write window: Core never unlinks unverified files during cleanup, catches pre-commit mutations via post-move witness verification, preserves post-detach mutations intact in the vault, marks drifted entries immune to safe GC, and enforces hard vault capacity bounds (`ErrQuarantineVaultFull`). A worktree with submodules or a locked worktree cannot be moved, so its removal is refused.
 - A worktree is **not an operating-system sandbox**. The lease coordinates LumenCortex processes; it cannot stop an external process or a user editing the directory. Trusted commands such as `shell` and evaluator checks run with the user's filesystem and network access.
 - The "unapplied" test compares against the main checkout's current HEAD only.
 - flock on network filesystems is unreliable (design R2).
@@ -161,7 +162,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 ## Consequences
 
 - `RemoveSessionWorktree` and `DeleteSession` take `WorktreeCleanup` and return results. Desktop W2 is paired: a delete/remove dialog built on `InspectSessionWorktree`, and removal of Desktop's in-process guard.
-- New CLI commands: `lcx-go worktree inspect`, `worktree remove [--keep-branch [HEAD DIGEST] | --discard HEAD DIGEST]` and `session-delete` with the same flags.
+- New CLI commands: `lcx-go worktree inspect`, `worktree remove [--expect HEAD DIGEST | --keep-branch [HEAD DIGEST] | --discard HEAD DIGEST]`, `worktree quarantine <list|inspect|restore|purge|prune>`, and `session-delete` with the same cleanup flags.
 - No schema change. `owner` is a field inside the existing `runtime` core key, and older rows are classified by the rule in §1.
 
 ## Validation (W1)
