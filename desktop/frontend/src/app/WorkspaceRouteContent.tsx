@@ -23,6 +23,7 @@ type Props = {
   conversation: Conversation;
   labels: AppCopy;
   workspace: string;
+  workspaceGeneration?: number;
   config: ConfigState;
   trusting: boolean;
   policy: AgentPolicy;
@@ -56,6 +57,7 @@ export function WorkspaceRouteContent({
   conversation,
   labels,
   workspace,
+  workspaceGeneration,
   config,
   trusting,
   policy,
@@ -84,7 +86,16 @@ export function WorkspaceRouteContent({
   // The timeline and the notebook read Core by the route's session; until the conversation has loaded
   // that session (or when it is unavailable) the conversation view shows the loading or unavailable state.
   if (route.kind === "thread" && current?.id === route.sessionId && view === "timeline") {
-    return <TimelineView key={route.sessionId} rootSessionId={route.sessionId} labels={labels} onOpenSession={onOpenSession} />;
+    return (
+      <TimelineView
+        key={`${workspace}\0${workspaceGeneration ?? 0}\0${route.sessionId}`}
+        rootSessionId={route.sessionId}
+        workspace={workspace}
+        workspaceGeneration={workspaceGeneration}
+        labels={labels}
+        onOpenSession={onOpenSession}
+      />
+    );
   }
 
   // The Notebook view (module-2-agents DESIGN §15): only while Core's execution runtimes are on.

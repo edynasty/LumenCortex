@@ -14,6 +14,7 @@ import type { UpdateSessions } from "../components/sessions/useSessionsBatch";
 export type WorkspacePagesInput = {
   route: WorkspaceRoute;
   workspace: string;
+  workspaceGeneration?: number;
   sessions: Session[];
   /** Core has more sessions than the live window holds (WorkspaceState.sessionsMore). */
   sessionsMore?: boolean;
@@ -83,7 +84,7 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     onArchive: input.onArchiveSession,
     onUpdateSessions: input.onUpdateSessions,
     onNotice: input.onNotice,
-    onDelete: (sessionId) => input.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace }),
+    onDelete: (sessionId) => input.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace, workspaceGen: input.workspaceGeneration }),
   });
 
   const sourceControl = useSourceControlPage({
@@ -99,7 +100,7 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
       input.onSetRoute({ kind: "scm", checkout });
     },
     onOpenThread: openThread,
-    onCleanupWorktree: (target) => input.onWorktreeCleanupTargetChange({ ...target, workspace: target.workspace ?? workspace }),
+    onCleanupWorktree: (target) => input.onWorktreeCleanupTargetChange({ ...target, workspace: target.workspace ?? workspace, workspaceGen: target.workspaceGen ?? input.workspaceGeneration }),
   });
 
   const onSessionsDeleted = allSessions.forget;

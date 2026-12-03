@@ -58,6 +58,8 @@ export function WorkspaceView(props: Props) {
     props.policy,
     props.maxSteps,
     props.onReconcileWorkspaceState,
+    workspace,
+    props.workspaceGeneration,
   );
   // The inbox opens a session, or the "Needs you" folder, in the Agents workspace: theirs (DESIGN §5).
   const inAgents = (go: () => void) => {
@@ -83,6 +85,7 @@ export function WorkspaceView(props: Props) {
       locale={props.locale}
       themePreference={props.themePreference}
       workspace={workspace}
+      workspaceGeneration={props.workspaceGeneration}
       config={props.config}
       trusting={props.trusting}
       health={props.health}
@@ -227,8 +230,8 @@ export function WorkspaceView(props: Props) {
       onRenameSession={props.onRenameSession}
       onPinSession={props.onPinSession}
       onArchiveSession={props.onArchiveSession}
-      onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace })}
-      onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id, workspace })}
+      onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace, workspaceGen: props.workspaceGeneration })}
+      onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id, workspace, workspaceGen: props.workspaceGeneration, checkoutPath: c.runtime.kind === "worktree" ? c.runtime.path : undefined })}
       onCancelAgent={() => void c.cancel()}
       onStartAgent={() => void c.start()}
     >
@@ -249,6 +252,7 @@ export function WorkspaceView(props: Props) {
         conversation={c}
         labels={labels}
         workspace={workspace}
+        workspaceGeneration={props.workspaceGeneration}
         config={props.config}
         trusting={props.trusting}
         policy={props.policy}

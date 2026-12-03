@@ -42,6 +42,8 @@ function layoutFor(width: number): TimelineLayout {
 
 type Props = {
   rootSessionId: string;
+  workspace?: string;
+  workspaceGeneration?: number;
   labels: AppCopy;
   onOpenSession: (sessionId: string) => void;
 };
@@ -51,10 +53,10 @@ type Props = {
  * doing it. Events come from Core's durable history as one continuous window; the agents, tasks and
  * every control come from Core's Hub view of this session's tree.
  */
-export function TimelineView({ rootSessionId, labels, onOpenSession }: Props) {
+export function TimelineView({ rootSessionId, workspace = "", workspaceGeneration = 0, labels, onOpenSession }: Props) {
   const [ref, width] = useWidth();
   const layout = layoutFor(width);
-  const hub = useAgentHub(rootSessionId, labels);
+  const hub = useAgentHub(rootSessionId, labels, workspace, workspaceGeneration);
   const agents = hub.view?.agents ?? [];
   const tasks = hub.view?.tasks ?? [];
   const [chosen, setChosen] = useState(rootSessionId);

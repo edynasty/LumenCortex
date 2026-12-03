@@ -412,7 +412,7 @@
       "method": "DeleteSession",
       "params": [
         "string",
-        "core/runtime.WorktreeCleanup"
+        "desktop/backend.WorktreeCleanup"
       ],
       "results": [
         "desktop/backend.DeleteSessionOutcome",
@@ -423,7 +423,6 @@
       "coreTypes": [
         "core/runtime.DeleteSessionResult",
         "core/runtime.SessionDependent",
-        "core/runtime.WorktreeCleanup",
         "core/runtime.WorktreeCleanupResult",
         "core/runtime.WorktreeDiscard",
         "core/runtime.WorktreeInspection"
@@ -1705,7 +1704,7 @@
         "string"
       ],
       "results": [
-        "core/runtime.WorktreeInspection",
+        "desktop/backend.WorktreeInspection",
         "error"
       ],
       "domain": "workspace",
@@ -2068,7 +2067,7 @@
       "method": "RemoveSessionWorktree",
       "params": [
         "string",
-        "core/runtime.WorktreeCleanup"
+        "desktop/backend.WorktreeCleanup"
       ],
       "results": [
         "desktop/backend.WorktreeCleanupOutcome",
@@ -2078,7 +2077,6 @@
       "target": "host",
       "coreTypes": [
         "core/runtime.SessionDependent",
-        "core/runtime.WorktreeCleanup",
         "core/runtime.WorktreeCleanupResult",
         "core/runtime.WorktreeDiscard",
         "core/runtime.WorktreeInspection"
@@ -5206,13 +5204,6 @@
         "targetHead string"
       ]
     },
-    "core/runtime.WorktreeCleanup": {
-      "kind": "struct",
-      "fields": [
-        "keepBranch bool ,omitempty",
-        "discard *core/runtime.WorktreeDiscard ,omitempty"
-      ]
-    },
     "core/runtime.WorktreeCleanupResult": {
       "kind": "struct",
       "fields": [
@@ -5975,10 +5966,23 @@
       "kind": "struct",
       "fields": [
         "workspace string",
+        "workspaceGeneration uint64 ,omitempty",
         "sessions []desktop/backend.Session",
         "sessionsMore bool ,omitempty",
         "activeRuns []desktop/backend.ActiveRun",
         "activeRunsTruncated bool ,omitempty"
+      ]
+    },
+    "desktop/backend.WorktreeCleanup": {
+      "kind": "struct",
+      "fields": [
+        "keepBranch bool ,omitempty",
+        "discard *core/runtime.WorktreeDiscard ,omitempty",
+        "expectedWorkspace string ,omitempty",
+        "expectedWorkspaceGeneration uint64 ,omitempty",
+        "expectedCheckoutPath string ,omitempty",
+        "expectedOperation string ,omitempty",
+        "inspectionToken string ,omitempty"
       ]
     },
     "desktop/backend.WorktreeCleanupOutcome": {
@@ -5988,12 +5992,21 @@
         "refusal *desktop/backend.WorktreeRefusal ,omitempty"
       ]
     },
+    "desktop/backend.WorktreeInspection": {
+      "kind": "struct",
+      "fields": [
+        "(embedded) core/runtime.WorktreeInspection",
+        "workspace string ,omitempty",
+        "workspaceGeneration uint64 ,omitempty",
+        "inspectionToken string ,omitempty"
+      ]
+    },
     "desktop/backend.WorktreeRefusal": {
       "kind": "struct",
       "fields": [
         "code string",
         "message string",
-        "inspection *core/runtime.WorktreeInspection ,omitempty",
+        "inspection *desktop/backend.WorktreeInspection ,omitempty",
         "dependents []core/runtime.SessionDependent ,omitempty"
       ]
     },

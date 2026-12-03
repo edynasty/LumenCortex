@@ -16,8 +16,129 @@ type RuntimeOwner = lcx.RuntimeOwner
 type WorktreeConflict = lcx.WorktreeConflict
 type WorktreeHandoffPlan = lcx.WorktreeHandoffPlan
 type WorktreeApplyResult = lcx.WorktreeApplyResult
-type WorktreeInspection = lcx.WorktreeInspection
-type WorktreeCleanup = lcx.WorktreeCleanup
+
+// WorktreeInspection embeds Core's worktree inspection and stamps Desktop's immutable workspace
+// owner identity (canonical workspace, generation, inspection token) so subsequent DeleteSession
+// and RemoveSessionWorktree calls fail closed if the active workspace or checkout drifted (R3-SOL-07).
+type WorktreeInspection struct {
+	lcx.WorktreeInspection
+	Workspace           string `json:"workspace,omitempty"`
+	WorkspaceGeneration uint64 `json:"workspaceGeneration,omitempty"`
+	InspectionToken     string `json:"inspectionToken,omitempty"`
+}
+
+// WorktreeCleanup carries Core's cleanup choice plus Desktop's immutable target-owner binding
+// (R3-SOL-07): expected workspace, generation, checkout path, operation ("delete"/"remove"), and
+// inspection token. Verified atomically under Runtime.mu.RLock() before any Host/Engine mutation.
+type WorktreeCleanup struct {
+	KeepBranch                  bool             `json:"keepBranch,omitempty"`
+	Discard                     *WorktreeDiscard `json:"discard,omitempty"`
+	ExpectedWorkspace           string           `json:"expectedWorkspace,omitempty"`
+	ExpectedWorkspaceGeneration uint64           `json:"expectedWorkspaceGeneration,omitempty"`
+	ExpectedCheckoutPath        string           `json:"expectedCheckoutPath,omitempty"`
+	ExpectedOperation           string           `json:"expectedOperation,omitempty"`
+	InspectionToken             string           `json:"inspectionToken,omitempty"`
+}
+
+func (c WorktreeCleanup) toCore() lcx.WorktreeCleanup {
+	return lcx.WorktreeCleanup{KeepBranch: c.KeepBranch, Discard: c.Discard}
+}
+
+func (c WorktreeCleanup) hasAnyBinding() bool {
+	return c.ExpectedWorkspace != "" ||
+		c.ExpectedWorkspaceGeneration != 0 ||
+		c.ExpectedCheckoutPath != "" ||
+		c.ExpectedOperation != "" ||
+		c.InspectionToken != ""
+}
+
+// HasRequiredBinding reports whether all mandatory target-owner binding fields are populated.
+func (c WorktreeCleanup) HasRequiredBinding() bool {
+	return c.ExpectedWorkspace != "" &&
+		c.ExpectedWorkspaceGeneration != 0 &&
+		c.ExpectedOperation != "" &&
+		c.InspectionToken != ""
+}
+
+type worktreeInspectionRecord struct {
+	workspace    string
+	generation   uint64
+	host         *hostAdapter
+	engine       *lcx.Engine
+	sessionID    string
+	checkoutPath string
+	role         string
+}
+
+const maxWorktreeInspections = 256
+
+func (r *Runtime) recordWorktreeInspection(pin workspacePin, sessionID, checkoutPath, role string) string {
+	r.inspectionMu.Lock()
+	defer r.inspectionMu.Unlock()
+	if r.worktreeInspections == nil {
+		r.worktreeInspections = make(map[string]worktreeInspectionRecord)
+	}
+	// Any earlier inspection token for the same session whose checkout path no longer matches the
+	// newly observed path is stale and invalidated immediately (R3-SOL-07).
+	for key, existing := range r.worktreeInspections {
+		if existing.sessionID == sessionID && existing.checkoutPath != checkoutPath {
+			delete(r.worktreeInspections, key)
+		}
+	}
+	if len(r.worktreeInspections) >= maxWorktreeInspections {
+		clear(r.worktreeInspections)
+	}
+	r.inspectionSeq++
+	token := fmt.Sprintf("wtinsp-%d-%d", pin.generation, r.inspectionSeq)
+	r.worktreeInspections[token] = worktreeInspectionRecord{
+		workspace:    pin.workspace,
+		generation:   pin.generation,
+		host:         pin.host,
+		engine:       pin.engine,
+		sessionID:    sessionID,
+		checkoutPath: checkoutPath,
+		role:         role,
+	}
+	return token
+}
+
+func (r *Runtime) invalidateWorktreeInspectionsForSession(sessionIDs ...string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+	r.inspectionMu.Lock()
+	defer r.inspectionMu.Unlock()
+	if len(r.worktreeInspections) == 0 {
+		return
+	}
+	targets := make(map[string]struct{}, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id != "" {
+			targets[id] = struct{}{}
+		}
+	}
+	for key, existing := range r.worktreeInspections {
+		if _, match := targets[existing.sessionID]; match {
+			delete(r.worktreeInspections, key)
+		}
+	}
+}
+
+func (r *Runtime) lookupWorktreeInspection(token string) (worktreeInspectionRecord, bool) {
+	r.inspectionMu.Lock()
+	defer r.inspectionMu.Unlock()
+	rec, ok := r.worktreeInspections[token]
+	return rec, ok
+}
+
+func (r *Runtime) clearWorktreeInspections() {
+	r.inspectionMu.Lock()
+	defer r.inspectionMu.Unlock()
+	if r.worktreeInspections != nil {
+		clear(r.worktreeInspections)
+	}
+}
+
 type WorktreeDiscard = lcx.WorktreeDiscard
 type WorktreeCleanupResult = lcx.WorktreeCleanupResult
 type DeleteSessionResult = lcx.DeleteSessionResult
@@ -192,8 +313,9 @@ type DeleteSessionOutcome struct {
 }
 
 // worktreeRefusal classifies err when it is a refusal the user can act on; other
-// errors stay errors.
-func worktreeRefusal(err error) *WorktreeRefusal {
+// errors stay errors. Any embedded Core fresh inspection is stamped with the active workspace
+// owner binding and a fresh inspection token so a subsequent retry remains bound (R3-SOL-07).
+func (r *Runtime) worktreeRefusal(pin workspacePin, sessionID string, err error) *WorktreeRefusal {
 	out := &WorktreeRefusal{Message: err.Error()}
 	var refusal *lcx.WorktreeRefusal
 	var dependents *lcx.DependentsError
@@ -202,8 +324,15 @@ func worktreeRefusal(err error) *WorktreeRefusal {
 		out.Code, out.Dependents = WorktreeRefusalDependents, dependents.Dependents
 		return out
 	case errors.As(err, &refusal):
-		inspection := refusal.Inspection
-		out.Inspection = &inspection
+		raw := refusal.Inspection
+		token := r.recordWorktreeInspection(pin, sessionID, raw.Path, raw.Role)
+		wrapped := WorktreeInspection{
+			WorktreeInspection:  raw,
+			Workspace:           pin.workspace,
+			WorkspaceGeneration: pin.generation,
+			InspectionToken:     token,
+		}
+		out.Inspection = &wrapped
 	}
 	codes := []struct {
 		err  error
@@ -227,35 +356,111 @@ func worktreeRefusal(err error) *WorktreeRefusal {
 	return nil
 }
 
+// validateWorktreeTargetLocked verifies Desktop's end-to-end Delete/Remove owner binding while
+// holding r.mu.RLock() so no workspace switch or Host swap can intervene before mutation (R3-SOL-07).
+// Purely in-memory against the pinned owner and immutable inspection table so MIGRATED_HOST
+// DeleteSession never introduces direct Engine calls outside the allowlist.
+func (r *Runtime) validateWorktreeTargetLocked(
+	pin workspacePin,
+	sessionID string,
+	operation string,
+	cleanup WorktreeCleanup,
+	requireBinding bool,
+) error {
+	if requireBinding && !cleanup.HasRequiredBinding() {
+		return fmt.Errorf("%w: missing required workspace, generation, operation, or inspection token binding", ErrDeleteTargetStale)
+	}
+	if !cleanup.hasAnyBinding() {
+		return nil
+	}
+	if cleanup.ExpectedOperation != "" && cleanup.ExpectedOperation != operation {
+		return fmt.Errorf("%w: operation %q does not match %q", ErrDeleteTargetStale, cleanup.ExpectedOperation, operation)
+	}
+	if cleanup.ExpectedWorkspace != "" && cleanup.ExpectedWorkspace != pin.workspace {
+		return fmt.Errorf("%w: workspace %q does not match active %q", ErrDeleteTargetStale, cleanup.ExpectedWorkspace, pin.workspace)
+	}
+	if cleanup.ExpectedWorkspaceGeneration != 0 && cleanup.ExpectedWorkspaceGeneration != pin.generation {
+		return fmt.Errorf("%w: workspace generation %d does not match active %d", ErrDeleteTargetStale, cleanup.ExpectedWorkspaceGeneration, pin.generation)
+	}
+	if cleanup.InspectionToken != "" {
+		rec, ok := r.lookupWorktreeInspection(cleanup.InspectionToken)
+		if !ok {
+			return fmt.Errorf("%w: inspection token %q is unknown or invalidated", ErrDeleteTargetStale, cleanup.InspectionToken)
+		}
+		if rec.workspace != pin.workspace || rec.generation != pin.generation || rec.host != pin.host || rec.engine != pin.engine || rec.sessionID != sessionID {
+			return fmt.Errorf("%w: inspection token %q does not belong to active workspace/session/host owner", ErrDeleteTargetStale, cleanup.InspectionToken)
+		}
+		if cleanup.ExpectedCheckoutPath != "" && rec.checkoutPath != cleanup.ExpectedCheckoutPath {
+			return fmt.Errorf("%w: expected checkout %q does not match inspected %q", ErrDeleteTargetStale, cleanup.ExpectedCheckoutPath, rec.checkoutPath)
+		}
+	}
+	return nil
+}
+
 // InspectSessionWorktree is Core's read of what a cleanup of the session's worktree
 // would affect; the UI shows it before offering KeepBranch or Discard.
 func (r *Runtime) InspectSessionWorktree(ctx context.Context, sessionID string) (WorktreeInspection, error) {
-	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
-		return WorktreeInspection{}, ErrNoWorkspace
+	pin, err := r.pinWorkspace()
+	if err != nil {
+		return WorktreeInspection{}, err
 	}
-	return engine.InspectSessionWorktree(ctx, sessionID)
+	raw, err := pin.engine.InspectSessionWorktree(ctx, sessionID)
+	if err != nil {
+		return WorktreeInspection{}, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.engine == nil || r.host == nil || r.generation != pin.generation || r.engine != pin.engine || r.host != pin.host {
+		return WorktreeInspection{}, ErrWorkspaceChanged
+	}
+	token := r.recordWorktreeInspection(pin, sessionID, raw.Path, raw.Role)
+	return WorktreeInspection{
+		WorktreeInspection:  raw,
+		Workspace:           pin.workspace,
+		WorkspaceGeneration: pin.generation,
+		InspectionToken:     token,
+	}, nil
 }
 
 // RemoveSessionWorktree unbinds the session from its worktree under Core's cleanup
 // matrix; the session stays. A Discard is re-validated by Core against the HEAD and
-// status digest it carries.
+// status digest it carries. Any target-owner binding supplied in cleanup is verified
+// atomically under Runtime.mu.RLock() before touching Engine.
 func (r *Runtime) RemoveSessionWorktree(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (WorktreeCleanupOutcome, error) {
+	return r.removeSessionWorktree(ctx, sessionID, cleanup, false)
+}
+
+// RemoveSessionWorktreeBound enforces mandatory end-to-end target-owner binding at the Wails App boundary (R3-SOL-07).
+func (r *Runtime) RemoveSessionWorktreeBound(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (WorktreeCleanupOutcome, error) {
+	return r.removeSessionWorktree(ctx, sessionID, cleanup, true)
+}
+
+func (r *Runtime) removeSessionWorktree(ctx context.Context, sessionID string, cleanup WorktreeCleanup, requireBinding bool) (WorktreeCleanupOutcome, error) {
 	r.mu.RLock()
-	engine := r.engine
-	r.mu.RUnlock()
-	if engine == nil {
+	defer r.mu.RUnlock()
+	if r.engine == nil || r.host == nil {
 		return WorktreeCleanupOutcome{}, ErrNoWorkspace
 	}
-	result, err := engine.RemoveSessionWorktree(ctx, sessionID, cleanup)
+	pin := workspacePin{
+		generation: r.generation,
+		workspace:  r.workspace,
+		engine:     r.engine,
+		host:       r.host,
+	}
+	if err := r.validateWorktreeTargetLocked(pin, sessionID, "remove", cleanup, requireBinding); err != nil {
+		return WorktreeCleanupOutcome{}, err
+	}
+	if r.deleteDispatchHook != nil {
+		r.deleteDispatchHook("remove", pin.workspace, pin.generation, sessionID)
+	}
+	result, err := pin.engine.RemoveSessionWorktree(ctx, sessionID, cleanup.toCore())
 	if err != nil {
-		if refusal := worktreeRefusal(err); refusal != nil {
+		if refusal := r.worktreeRefusal(pin, sessionID, err); refusal != nil {
 			return WorktreeCleanupOutcome{Refusal: refusal}, nil
 		}
 		return WorktreeCleanupOutcome{}, err
 	}
+	r.invalidateWorktreeInspectionsForSession(sessionID)
 	return WorktreeCleanupOutcome{Result: &result}, nil
 }
 
@@ -267,14 +472,35 @@ func (r *Runtime) RemoveSessionWorktree(ctx context.Context, sessionID string, c
 // owns finishing it (the next deletion of the session or the next Open), and the page does not
 // present the session as deleted.
 func (r *Runtime) DeleteSession(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (DeleteSessionOutcome, error) {
+	return r.deleteSession(ctx, sessionID, cleanup, false)
+}
+
+// DeleteSessionBound enforces mandatory end-to-end target-owner binding at the Wails App boundary (R3-SOL-07).
+func (r *Runtime) DeleteSessionBound(ctx context.Context, sessionID string, cleanup WorktreeCleanup) (DeleteSessionOutcome, error) {
+	return r.deleteSession(ctx, sessionID, cleanup, true)
+}
+
+func (r *Runtime) deleteSession(ctx context.Context, sessionID string, cleanup WorktreeCleanup, requireBinding bool) (DeleteSessionOutcome, error) {
 	r.mu.RLock()
+	defer r.mu.RUnlock()
 	h, err := r.hostLocked()
-	r.mu.RUnlock()
 	if err != nil {
 		return DeleteSessionOutcome{}, err
 	}
 	if err := h.supported(hostapi.CapSessionsDelete); err != nil {
 		return DeleteSessionOutcome{}, err
+	}
+	pin := workspacePin{
+		generation: r.generation,
+		workspace:  r.workspace,
+		engine:     r.engine,
+		host:       h,
+	}
+	if err := r.validateWorktreeTargetLocked(pin, sessionID, "delete", cleanup, requireBinding); err != nil {
+		return DeleteSessionOutcome{}, err
+	}
+	if r.deleteDispatchHook != nil {
+		r.deleteDispatchHook("delete", pin.workspace, pin.generation, sessionID)
 	}
 	req := hostapi.DeleteSessionRequest{Scope: h.client.Session(sessionID), KeepBranch: cleanup.KeepBranch}
 	if cleanup.Discard != nil {
@@ -287,6 +513,7 @@ func (r *Runtime) DeleteSession(ctx context.Context, sessionID string, cleanup W
 		}
 		return DeleteSessionOutcome{}, err
 	}
+	r.invalidateWorktreeInspectionsForSession(append([]string{sessionID}, result.DeletedChildren...)...)
 	return DeleteSessionOutcome{Result: &DeleteSessionResult{
 		SessionID:       result.SessionID,
 		DeletedChildren: result.DeletedChildren,

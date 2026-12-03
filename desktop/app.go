@@ -239,13 +239,15 @@ func (a *App) InspectSessionWorktree(sessionID string) (backend.WorktreeInspecti
 }
 
 // RemoveSessionWorktree unbinds the session from its worktree; the session stays.
+// Requires an immutable workspace/generation/operation/inspection target binding (R3-SOL-07).
 func (a *App) RemoveSessionWorktree(sessionID string, cleanup backend.WorktreeCleanup) (backend.WorktreeCleanupOutcome, error) {
-	return a.backend.RemoveSessionWorktree(context.Background(), sessionID, cleanup)
+	return a.backend.RemoveSessionWorktreeBound(context.Background(), sessionID, cleanup)
 }
 
 // DeleteSession deletes the session and, under the same cleanup rules, its worktree.
+// Requires an immutable workspace/generation/operation/inspection target binding (R3-SOL-07).
 func (a *App) DeleteSession(sessionID string, cleanup backend.WorktreeCleanup) (backend.DeleteSessionOutcome, error) {
-	return a.backend.DeleteSession(context.Background(), sessionID, cleanup)
+	return a.backend.DeleteSessionBound(context.Background(), sessionID, cleanup)
 }
 
 func (a *App) WorktreeConflicts() ([]backend.WorktreeConflict, error) {

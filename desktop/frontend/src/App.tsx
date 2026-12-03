@@ -104,6 +104,7 @@ export default function App() {
   const activeRunIds = useMemo(() => new Set(state.activeRuns.map((run) => run.sessionId)), [state.activeRuns]);
   const shared = {
     workspace: state.workspace,
+    workspaceGeneration: state.workspaceGeneration ?? 0,
     sessions: state.sessions,
     activeRunIds,
     config,
@@ -255,7 +256,7 @@ export default function App() {
       locale={locale}
       labels={t}
       themePreference={themePreference}
-      workspace={state.workspace}
+      workspace={state.workspace} workspaceGeneration={state.workspaceGeneration ?? 0}
       sessions={state.sessions}
       sessionsMore={state.sessionsMore}
       activeRunIds={activeRunIds}

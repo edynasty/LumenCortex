@@ -1,0 +1,265 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func seedIdenticalSessionIDInDB(t *testing.T, dbPath, oldID, newID string) {
+	t.Helper()
+	sql := "PRAGMA foreign_keys = OFF; " +
+		"UPDATE sessions SET id = '" + newID + "' WHERE id = '" + oldID + "';"
+	cmd := exec.Command("sqlite3", dbPath, sql)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 rekey %s -> %s in %s: %v\n%s", oldID, newID, dbPath, err, string(out))
+	}
+}
+
+func boundCleanupFromInspection(in WorktreeInspection, op string) WorktreeCleanup {
+	out := WorktreeCleanup{
+		ExpectedWorkspace:           in.Workspace,
+		ExpectedWorkspaceGeneration: in.WorkspaceGeneration,
+		ExpectedCheckoutPath:        in.Path,
+		ExpectedOperation:           op,
+		InspectionToken:             in.InspectionToken,
+	}
+	if in.Head != "" {
+		out.Discard = &WorktreeDiscard{ExpectHead: in.Head, ExpectStatusDigest: in.StatusDigest}
+	}
+	return out
+}
+
+// R3-SOL-07: Workspace A and Workspace B contain the EXACT SAME sessionId S.
+// Inspect S on A, then switch Runtime from A -> B before UI sees the switch.
+// Submitting A's DeleteSession / RemoveSessionWorktree MUST fail closed with ErrDeleteTargetStale,
+// dispatch 0 Host/Engine mutations to B, and leave B's session S completely intact.
+func TestR4DeleteRemoveRejectsStaleWorkspaceSameSessionID(t *testing.T) {
+	ctx := context.Background()
+	useConfigDir(t)
+
+	wsA := setupGitWorkspace(t)
+	wsB := setupGitWorkspace(t)
+
+	r := New()
+	t.Cleanup(func() { _ = r.Close() })
+
+	// 1. Open workspace A and create session S (with a real worktree).
+	stateA, err := r.OpenWorkspace(ctx, wsA)
+	if err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	if stateA.WorkspaceGeneration == 0 {
+		t.Fatalf("stateA.WorkspaceGeneration = 0, want > 0")
+	}
+	sessA, err := r.CreateSessionWithRuntime(ctx, "workspace-A-target", nil, RuntimeWorktree, "HEAD")
+	if err != nil {
+		t.Fatalf("create session in A: %v", err)
+	}
+	sharedID := sessA.ID
+
+	// 2. Open workspace B, create a session, close B, and rekey B's SQLite row to the EXACT SAME sessionId.
+	if _, err := r.OpenWorkspace(ctx, wsB); err != nil {
+		t.Fatalf("open B (seed): %v", err)
+	}
+	sessB, err := r.CreateSessionWithRuntime(ctx, "workspace-B-precious", nil, RuntimeLocal, "")
+	if err != nil {
+		t.Fatalf("create session in B: %v", err)
+	}
+	healthB, err := r.Health()
+	if err != nil || healthB == nil || healthB.Database == "" {
+		t.Fatalf("health B: %+v, %v", healthB, err)
+	}
+	dbB := healthB.Database
+	if err := r.Close(); err != nil {
+		t.Fatalf("close B before rekey: %v", err)
+	}
+	seedIdenticalSessionIDInDB(t, dbB, sessB.ID, sharedID)
+
+	// 3. Reopen A -> Inspect sharedID on A -> capture A's immutable owner binding.
+	stateA2, err := r.OpenWorkspace(ctx, wsA)
+	if err != nil {
+		t.Fatalf("reopen A: %v", err)
+	}
+	inspA, err := r.InspectSessionWorktree(ctx, sharedID)
+	if err != nil {
+		t.Fatalf("inspect A: %v", err)
+	}
+	if inspA.Workspace != stateA2.Workspace || inspA.WorkspaceGeneration != stateA2.WorkspaceGeneration || inspA.InspectionToken == "" || inspA.Path == "" {
+		t.Fatalf("incomplete inspection binding on A: %+v (state=%+v)", inspA, stateA2)
+	}
+
+	// 4. Runtime switches A -> B before UI observes the switch. Verify B really has sharedID!
+	stateB, err := r.OpenWorkspace(ctx, wsB)
+	if err != nil {
+		t.Fatalf("switch to B: %v", err)
+	}
+	if stateB.WorkspaceGeneration <= stateA2.WorkspaceGeneration {
+		t.Fatalf("expected strictly increasing WorkspaceGeneration: A=%d B=%d", stateA2.WorkspaceGeneration, stateB.WorkspaceGeneration)
+	}
+	gotB, err := r.GetSession(ctx, sharedID)
+	if err != nil || gotB.Goal != "workspace-B-precious" {
+		t.Fatalf("workspace B does not hold sharedID=%s: got=%+v err=%v", sharedID, gotB, err)
+	}
+
+	// Instrument dispatch hook to prove ZERO mutating calls ever reach B's Host or Engine.
+	var dispatched atomic.Int32
+	r.deleteDispatchHook = func(op, workspace string, generation uint64, sessionID string) {
+		dispatched.Add(1)
+	}
+
+	// 5. Submit A's DeleteSession and RemoveSessionWorktree bindings while B is active -> MUST refuse!
+	delCleanupA := boundCleanupFromInspection(inspA, "delete")
+	if out, err := r.DeleteSession(ctx, sharedID, delCleanupA); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("DeleteSession with A binding on B = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+	remCleanupA := boundCleanupFromInspection(inspA, "remove")
+	if out, err := r.RemoveSessionWorktree(ctx, sharedID, remCleanupA); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("RemoveSessionWorktree with A binding on B = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+	if got := dispatched.Load(); got != 0 {
+		t.Fatalf("dispatched %d mutating calls to workspace B, want 0", got)
+	}
+
+	// 6. Verify B's session S is still completely intact!
+	stillB, err := r.GetSession(ctx, sharedID)
+	if err != nil || stillB.Goal != "workspace-B-precious" {
+		t.Fatalf("workspace B session was modified or lost: %+v, %v", stillB, err)
+	}
+}
+
+// R3-SOL-07: Switching A (gen 1) -> B (gen 2) -> A (gen 3) invalidates gen-1 Delete/Remove
+// bindings even though canonical workspace path A and sessionId S are identical.
+func TestR4DeleteRemoveRejectsABAGenerationMismatch(t *testing.T) {
+	ctx := context.Background()
+	useConfigDir(t)
+
+	wsA := setupGitWorkspace(t)
+	wsB := t.TempDir()
+
+	r := New()
+	t.Cleanup(func() { _ = r.Close() })
+
+	state1, err := r.OpenWorkspace(ctx, wsA)
+	if err != nil {
+		t.Fatalf("open A gen1: %v", err)
+	}
+	sess, err := r.CreateSessionWithRuntime(ctx, "aba-session", nil, RuntimeLocal, "")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	insp1, err := r.InspectSessionWorktree(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("inspect gen1: %v", err)
+	}
+
+	// Switch A -> B -> A (same canonical path A, strictly newer generation!).
+	if _, err := r.OpenWorkspace(ctx, wsB); err != nil {
+		t.Fatalf("switch to B: %v", err)
+	}
+	state3, err := r.OpenWorkspace(ctx, wsA)
+	if err != nil {
+		t.Fatalf("return to A: %v", err)
+	}
+	if state3.Workspace != state1.Workspace || state3.WorkspaceGeneration <= state1.WorkspaceGeneration {
+		t.Fatalf("expected same workspace with newer generation: gen1=%+v gen3=%+v", state1, state3)
+	}
+
+	var dispatched atomic.Int32
+	r.deleteDispatchHook = func(string, string, uint64, string) { dispatched.Add(1) }
+
+	if out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp1, "delete")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("stale gen1 DeleteSession = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+	if out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp1, "remove")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("stale gen1 RemoveSessionWorktree = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+	if dispatched.Load() != 0 {
+		t.Fatalf("dispatched %d stale gen1 mutations, want 0", dispatched.Load())
+	}
+
+	// Session still intact; re-inspecting on gen 3 produces a valid fresh binding that succeeds.
+	if _, err := r.GetSession(ctx, sess.ID); err != nil {
+		t.Fatalf("session disappeared after refused gen1 delete: %v", err)
+	}
+	insp3, err := r.InspectSessionWorktree(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("inspect gen3: %v", err)
+	}
+	out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp3, "delete"))
+	if err != nil || out.Result == nil {
+		t.Fatalf("fresh gen3 DeleteSession failed: outcome=%+v err=%v", out, err)
+	}
+}
+
+// R3-SOL-07: On the same workspace & generation, operation mismatch ("remove" vs "delete"),
+// checkout path mismatch, and post-remove checkout drift all fail closed with ErrDeleteTargetStale.
+func TestR4DeleteRemoveRejectsCheckoutDriftAndOperationMismatch(t *testing.T) {
+	ctx := context.Background()
+	useConfigDir(t)
+
+	wsA := setupGitWorkspace(t)
+	r := New()
+	t.Cleanup(func() { _ = r.Close() })
+
+	if _, err := r.OpenWorkspace(ctx, wsA); err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	sess, err := r.CreateSessionWithRuntime(ctx, "worktree-drift", nil, RuntimeWorktree, "HEAD")
+	if err != nil {
+		t.Fatalf("create worktree session: %v", err)
+	}
+	insp, err := r.InspectSessionWorktree(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	if insp.Path == "" {
+		t.Fatalf("expected non-empty worktree checkout path, got %+v", insp)
+	}
+
+	// 1. Operation mismatch: DeleteSession given expectedOperation="remove" and vice versa.
+	if out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp, "remove")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("DeleteSession with op=remove = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+	if out, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "delete")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("RemoveSessionWorktree with op=delete = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+
+	// 2. Checkout path mismatch against inspection token.
+	wrongPath := boundCleanupFromInspection(insp, "delete")
+	wrongPath.ExpectedCheckoutPath = filepath.Join(filepath.Dir(insp.Path), "other-checkout")
+	if out, err := r.DeleteSession(ctx, sess.ID, wrongPath); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("DeleteSession with wrong checkoutPath = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+
+	// 3. Remove the worktree legitimately -> earlier worktree inspection token is invalidated (checkout drifted!).
+	remOut, err := r.RemoveSessionWorktree(ctx, sess.ID, boundCleanupFromInspection(insp, "remove"))
+	if err != nil || remOut.Result == nil {
+		t.Fatalf("valid RemoveSessionWorktree failed: outcome=%+v err=%v", remOut, err)
+	}
+
+	// Attempting DeleteSession with the pre-remove inspection token (bound to old worktree checkout) MUST refuse!
+	if out, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(insp, "delete")); !errors.Is(err, ErrDeleteTargetStale) || out.Result != nil {
+		t.Fatalf("DeleteSession after worktree removal using stale token = (%+v, %v), want ErrDeleteTargetStale", out, err)
+	}
+
+	// Session itself is still intact and can be deleted only after fresh re-inspection.
+	if _, err := r.GetSession(ctx, sess.ID); err != nil {
+		t.Fatalf("session lost after refused drifted delete: %v", err)
+	}
+	freshInsp, err := r.InspectSessionWorktree(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("fresh inspect after remove: %v", err)
+	}
+	if freshInsp.Path != "" || strings.EqualFold(freshInsp.InspectionToken, insp.InspectionToken) {
+		t.Fatalf("expected fresh empty-checkout inspection token, got %+v vs old %+v", freshInsp, insp)
+	}
+	delOut, err := r.DeleteSession(ctx, sess.ID, boundCleanupFromInspection(freshInsp, "delete"))
+	if err != nil || delOut.Result == nil {
+		t.Fatalf("fresh DeleteSession after re-inspection failed: outcome=%+v err=%v", delOut, err)
+	}
+}

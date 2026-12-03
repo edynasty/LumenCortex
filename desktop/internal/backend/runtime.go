@@ -20,6 +20,10 @@ var (
 	// ErrWorkspaceChanged reports that the open workspace switched or closed while a multi-step
 	// operation (such as worktree preflight -> session create -> worktree attach) was in flight (R3 E).
 	ErrWorkspaceChanged = errors.New("workspace changed during operation")
+	// ErrDeleteTargetStale refuses a DeleteSession or RemoveSessionWorktree call whose bound
+	// workspace, generation, operation, inspection token, Host/Engine owner, or checkout path no
+	// longer matches the active workspace state (R3-SOL-07). Zero mutating Host calls are issued.
+	ErrDeleteTargetStale = errors.New("delete/remove target no longer matches active workspace or inspected checkout")
 	// ErrRunHeld means another Engine (this process or another) owns the session's
 	// run. Start wrote nothing; the UI shows "running elsewhere".
 	ErrRunHeld       = lcx.ErrRunHeld
@@ -87,6 +91,14 @@ type Runtime struct {
 	// worktreeCreateStageHook, when set by a test, runs at named boundaries ("after_preflight",
 	// "after_create") inside CreateSessionWithRuntime to verify workspace-switch isolation (R3 E). Nil in production.
 	worktreeCreateStageHook func(stage string)
+	// inspectionMu guards immutable InspectSessionWorktree owner bindings for the active workspace
+	// generation (R3-SOL-07). Lock order is always r.mu -> inspectionMu. Cleared on switch/rebuild/Close.
+	inspectionMu        sync.Mutex
+	inspectionSeq       uint64
+	worktreeInspections map[string]worktreeInspectionRecord
+	// deleteDispatchHook, when set by a test, fires immediately before h.client.DeleteSession or
+	// engine.RemoveSessionWorktree executes (after target-binding validation passes). Nil in production.
+	deleteDispatchHook func(op, workspace string, generation uint64, sessionID string)
 }
 
 type Health = lcx.Health
@@ -131,6 +143,7 @@ type AgentConfig struct {
 // storage health is not part of it: GetHealth reads it separately (the registered Embedded read, CR-14).
 type WorkspaceState struct {
 	Workspace           string      `json:"workspace"`
+	WorkspaceGeneration uint64      `json:"workspaceGeneration,omitempty"`
 	Sessions            []Session   `json:"sessions"`
 	SessionsMore        bool        `json:"sessionsMore,omitempty"`
 	ActiveRuns          []ActiveRun `json:"activeRuns"`
@@ -374,6 +387,8 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 		r.workspace = rebuiltState.Workspace
 		r.debugSource = debugSource
 		r.generation++
+		rebuiltState.WorkspaceGeneration = r.generation
+		r.clearWorktreeInspections()
 		r.mu.Unlock()
 
 		previousHost.close()
@@ -427,6 +442,8 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 	r.workspace = state.Workspace
 	r.debugSource = debugSource
 	r.generation++
+	state.WorkspaceGeneration = r.generation
+	r.clearWorktreeInspections()
 	r.mu.Unlock()
 
 	// The Host stops admitting first, so no Host call reaches a supervisor or Engine being closed.
@@ -452,6 +469,7 @@ func (r *Runtime) Close() error {
 	r.host = nil
 	r.workspace = ""
 	r.debugSource = ""
+	r.clearWorktreeInspections()
 	r.mu.Unlock()
 
 	closingHost.close()
@@ -470,7 +488,12 @@ func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 	if r.host == nil {
 		return WorkspaceState{Sessions: []Session{}, ActiveRuns: []ActiveRun{}}, nil
 	}
-	return r.host.state(ctx)
+	state, err := r.host.state(ctx)
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	state.WorkspaceGeneration = r.generation
+	return state, nil
 }
 
 // state reads the workspace view, the first page of session rows and the active runs, each through its

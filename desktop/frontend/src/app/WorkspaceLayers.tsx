@@ -58,6 +58,7 @@ type Props = {
   locale: Locale;
   themePreference: ThemePreference;
   workspace: string;
+  workspaceGeneration?: number;
   config: ConfigState;
   trusting: boolean;
   health?: Health;
@@ -196,6 +197,7 @@ export function WorkspaceLayers(props: Props) {
       <ProjectSwitchDialog confirm={props.projectSwitch} labels={labels} />
       <WorkspaceOverlays
         workspace={props.workspace}
+        workspaceGeneration={props.workspaceGeneration}
         worktreeCleanupTarget={props.worktreeCleanupTarget}
         error={presentError(labels, props.error)}
         notice={props.notice}

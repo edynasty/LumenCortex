@@ -1,13 +1,93 @@
-import type { WorktreeCleanup, WorktreeInspection } from "../types";
+import type { AppCopy } from "./i18n/app-copy";
+import type { SessionDependent, WorktreeCleanup, WorktreeInspection } from "../types";
 
 // "remove" unbinds the session from its worktree and keeps the session; "delete"
 // deletes the session and, under the same rules, its worktree.
 export type WorktreeCleanupMode = "remove" | "delete";
 
+export type WorktreeCleanupTarget = {
+  mode: WorktreeCleanupMode;
+  sessionId: string;
+  workspace?: string;
+  workspaceGen?: number;
+  checkoutPath?: string;
+};
+
+export type InspectedWorktreeOwner = {
+  workspace: string;
+  workspaceGen?: number;
+  sessionId: string;
+  checkoutPath: string;
+  inspectionToken: string;
+};
+
 export type WorktreeCleanupChoice = {
   kind: "default" | "keepBranch" | "discard";
   cleanup: WorktreeCleanup;
 };
+
+export const cleanupChoiceLabel: Record<WorktreeCleanupMode, Record<WorktreeCleanupChoice["kind"] | "detach" | "retain", keyof AppCopy>> = {
+  remove: {
+    default: "worktreeRemoveSafe",
+    detach: "worktreeDetach",
+    retain: "worktreeRetain",
+    keepBranch: "worktreeKeepBranch",
+    discard: "worktreeDiscard",
+  },
+  delete: {
+    default: "deleteSessionSafe",
+    detach: "deleteSessionSafe",
+    retain: "deleteSessionRetain",
+    keepBranch: "deleteSessionKeepBranch",
+    discard: "deleteSessionDiscard",
+  },
+};
+
+export const cleanupRefusalLabel: Record<string, keyof AppCopy> = {
+  busy: "errWorktreeBusy",
+  runHeld: "worktreeRefusalRunHeld",
+  dependents: "worktreeRefusalDependents",
+  refused: "worktreeRefusalRefused",
+};
+
+export const cleanupDependentReason: Record<SessionDependent["reason"], keyof AppCopy> = {
+  running: "dependentRunning",
+  owns_worktree: "dependentOwnsWorktree",
+  uncertain_worktree: "dependentUncertainWorktree",
+  independent: "dependentIndependent",
+};
+
+/**
+ * Attaches Desktop's immutable target-owner binding (workspace, generation, checkoutPath,
+ * operation, inspectionToken) to a WorktreeCleanup payload whenever owner metadata is present
+ * (always true for real Core InspectSessionWorktree and workspace-scoped dialogs, R3-SOL-07).
+ */
+export function buildBoundWorktreeCleanup(
+  base: WorktreeCleanup,
+  mode: WorktreeCleanupMode,
+  target: WorktreeCleanupTarget,
+  inspected: InspectedWorktreeOwner,
+  activeWorkspace: string,
+  activeGeneration?: number,
+): WorktreeCleanup {
+  const boundWorkspace = inspected.workspace || target.workspace || activeWorkspace;
+  const boundGen = inspected.workspaceGen ?? target.workspaceGen ?? activeGeneration;
+  const hasBinding = Boolean(
+    boundWorkspace ||
+    (boundGen !== undefined && boundGen !== 0) ||
+    inspected.inspectionToken ||
+    target.checkoutPath !== undefined,
+  );
+  if (!hasBinding) return base;
+  return {
+    ...base,
+    ...(boundWorkspace ? { expectedWorkspace: boundWorkspace } : {}),
+    ...(boundGen !== undefined ? { expectedWorkspaceGeneration: boundGen } : {}),
+    expectedCheckoutPath: inspected.checkoutPath,
+    expectedOperation: mode,
+    ...(inspected.inspectionToken ? { inspectionToken: inspected.inspectionToken } : {}),
+  };
+}
 
 // The choices worth offering for what Core inspected, safest first. Core enforces the
 // matrix again under its exclusive lease (ADR-0005); this only avoids offering a choice

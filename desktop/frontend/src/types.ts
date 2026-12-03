@@ -271,13 +271,23 @@ export type WorktreeInspection = {
   statusDigest?: string;
   unappliedCommits?: string[];
   uncertain?: string;
+  /** Desktop's canonical workspace root, generation, and immutable token stamped by InspectSessionWorktree (R3-SOL-07). */
+  workspace?: string;
+  workspaceGeneration?: number;
+  inspectionToken?: string;
 };
 
 // The default cleanup is {}. keepBranch and discard widen it; Core re-validates a
-// discard against the head and digest the user reviewed.
+// discard against the head and digest the user reviewed. Expected* fields bind the
+// destructive action to the inspected workspace, generation, checkout, operation, and token (R3-SOL-07).
 export type WorktreeCleanup = {
   keepBranch?: boolean;
   discard?: { expectHead: string; expectStatusDigest: string };
+  expectedWorkspace?: string;
+  expectedWorkspaceGeneration?: number;
+  expectedCheckoutPath?: string;
+  expectedOperation?: "delete" | "remove";
+  inspectionToken?: string;
 };
 
 export type WorktreeCleanupResult = {
@@ -535,6 +545,7 @@ export type WorkflowSummary = {
  */
 export type WorkspaceState = {
   workspace: string;
+  workspaceGeneration?: number;
   sessions: Session[];
   sessionsMore?: boolean;
   activeRuns: ActiveRun[];

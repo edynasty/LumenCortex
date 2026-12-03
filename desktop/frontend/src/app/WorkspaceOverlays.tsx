@@ -7,6 +7,7 @@ import { NoticeToast, type AppNotice } from "./NoticeToast";
 
 type Props = {
   workspace?: string;
+  workspaceGeneration?: number;
   worktreeCleanupTarget: WorktreeCleanupTarget | null;
   error: string;
   notice: AppNotice | null;
@@ -22,6 +23,7 @@ type Props = {
 
 export function WorkspaceOverlays({
   workspace,
+  workspaceGeneration,
   worktreeCleanupTarget,
   error,
   notice,
@@ -43,6 +45,7 @@ export function WorkspaceOverlays({
     <>
       <WorktreeCleanupDialog
         workspace={workspace}
+        workspaceGeneration={workspaceGeneration}
         target={worktreeCleanupTarget}
         labels={labels}
         onClose={onWorktreeCleanupClose}

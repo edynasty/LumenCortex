@@ -116,7 +116,11 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
                 className="menu-item"
                 onClick={() => {
                   setMenuOpen(false);
-                  onCleanupWorktree({ mode: "remove", sessionId: session.id });
+                  onCleanupWorktree({
+                    mode: "remove",
+                    sessionId: session.id,
+                    checkoutPath: runtime.kind === "worktree" ? runtime.path : undefined,
+                  });
                 }}
               >
                 <Icon name="worktree" size={15} />

@@ -18,6 +18,8 @@ export function useNeedsYou(
   policy: AgentPolicy,
   maxSteps: number,
   onReconcileState?: (sessionId: string) => Promise<void> | void,
+  workspace = "",
+  workspaceGeneration = 0,
 ) {
   const { entries, titles } = useMemo(() => {
     const all = sessionEntries(sessions, activeRunIds);
@@ -27,6 +29,6 @@ export function useNeedsYou(
     (session: Session) => buildAgentConfig(undefined, policy, maxSteps, sessionUI(session).delegation),
     [policy, maxSteps],
   );
-  const gates = useGateApprovals(entries, config, onReconcileState);
+  const gates = useGateApprovals(entries, config, onReconcileState, workspace, workspaceGeneration);
   return { entries, titles, gates };
 }
