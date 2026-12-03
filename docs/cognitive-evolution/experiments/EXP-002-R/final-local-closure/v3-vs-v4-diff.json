@@ -1,0 +1,431 @@
+{
+  "originalSha256": "f697b9477904943fc6be70cbb05222cbf5d47837aa245b43681bdadcce71883c",
+  "candidateSha256": "0bab5321b81dde23251d5731b4872f9d457c42e3f5ab3a8772d1f4f055827d1e",
+  "separateReplaySha256": "42364e98b657ccc50b023f13a7da71c8af9e194fe22f4d54cc643d40975fa835",
+  "meteringOriginalNewReplay": [
+    {
+      "proxyTotalRequests": 246,
+      "proxyTotalPromptTokens": 278125,
+      "proxyTotalCachedTokens": 247865,
+      "proxyTotalCompletionTokens": 15744,
+      "proxyTotalTokens": 293869
+    },
+    {
+      "proxyTotalRequests": 246,
+      "proxyTotalPromptTokens": 278125,
+      "proxyTotalCachedTokens": 247865,
+      "proxyTotalCompletionTokens": 15744,
+      "proxyTotalTokens": 293869
+    },
+    {
+      "proxyTotalRequests": 246,
+      "proxyTotalPromptTokens": 278125,
+      "proxyTotalCachedTokens": 247865,
+      "proxyTotalCompletionTokens": 15744,
+      "proxyTotalTokens": 293869
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "S1-01",
+      "historical": {
+        "preForkWorkspaceHash": "106dc8cabde3a1d3de13b3a7a2100620dc6b22c55932956f21403705da2295ed",
+        "preForkConvPrefixHash": "53a7726f2df30db2238ddfdf1fd6f5d27ce0bc4e677eb5be0b319d07b2f9bc5f",
+        "preForkFullSnapshotHash": "f58a0a7fb66e9b96f5a0e9996c5f5d3433ec0744b8251944ed7e7f3bb8e0c2b5",
+        "canonicalLogicalSnapshotHash": "063a76097e9eb8493cc2e9ac4fd6842ead537f1e80d337ad47bcd20c377c4d63",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "106dc8cabde3a1d3de13b3a7a2100620dc6b22c55932956f21403705da2295ed",
+        "preForkConvPrefixHash": "53a7726f2df30db2238ddfdf1fd6f5d27ce0bc4e677eb5be0b319d07b2f9bc5f",
+        "preForkFullSnapshotHash": "11606b05519daf26459a302fa816dccdafaf15d1b31fc7a313c8763653c80206",
+        "canonicalLogicalSnapshotHash": "fd50010d4d261419b93f421fbc0e51a9afce5c3a1b9d2efdd5f17fdf356b949f",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-02",
+      "historical": {
+        "preForkWorkspaceHash": "1fa2b2c1af46fbcbd89bda024b07407b04bc3f778e58eec2f6f359a7799a1326",
+        "preForkConvPrefixHash": "051d666a0d939ee3f6b3ac569c05b18a9ec42247bbf7b31dbd3a908d8097efbe",
+        "preForkFullSnapshotHash": "61bf07a766acf871daa7985ea78852cbdf43492b8c0fe3291118be981f877a06",
+        "canonicalLogicalSnapshotHash": "4bf5a399cb0dd45423c597efc207fafc3d287723ce786543c06d5c940a7a2b6e",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "1fa2b2c1af46fbcbd89bda024b07407b04bc3f778e58eec2f6f359a7799a1326",
+        "preForkConvPrefixHash": "051d666a0d939ee3f6b3ac569c05b18a9ec42247bbf7b31dbd3a908d8097efbe",
+        "preForkFullSnapshotHash": "d66b3d25ae17439164cbec735966e794ce2a5097a9340d7765cb77bc12046489",
+        "canonicalLogicalSnapshotHash": "e2274be006180a51dc8e8468b04b980698eb5b7fcc11253589298cd3d982e4cb",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-03",
+      "historical": {
+        "preForkWorkspaceHash": "4bbb308507200428c44dfa9f444584bdd5d0e3b67af0a5ee2a87341553b032af",
+        "preForkConvPrefixHash": "ca4c904e23a548024482cfcc0c1f91c0c1b5c82d3219f7aac653f1238004c063",
+        "preForkFullSnapshotHash": "c6ddb81e94b4f112f2eeffdf9246c508727c22834adc237018ff54b5c2ed0307",
+        "canonicalLogicalSnapshotHash": "fe8da0aef6c30868ed2082274baaaa6a2d63b59c372636ea6cfab3886ffceac5",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "4bbb308507200428c44dfa9f444584bdd5d0e3b67af0a5ee2a87341553b032af",
+        "preForkConvPrefixHash": "ca4c904e23a548024482cfcc0c1f91c0c1b5c82d3219f7aac653f1238004c063",
+        "preForkFullSnapshotHash": "8b6f85c21a05de80e92059956287debc819fdc227e889a802ce27883828c4026",
+        "canonicalLogicalSnapshotHash": "2d52a52c446a4e63cd6d8132799f134099f5b735dc8f32c3e7236fb13457ebaf",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-04",
+      "historical": {
+        "preForkWorkspaceHash": "eb498908da9e57b885432f8ee5dd0fe22a349006ec2404ffc27d793b99495ab0",
+        "preForkConvPrefixHash": "f34e6b137e58d0e5ab2589a31d06c5fadc34aa36973e53d30ec6c070be86ecbe",
+        "preForkFullSnapshotHash": "2d639dfd9af9e6211312b3431446a0f7b3b2aa32962727526749bda1687470c0",
+        "canonicalLogicalSnapshotHash": "3092e9eca5bd3e6e7a52110ae1cb5043d7132762b8c0a2d82ac706e5e1125b99",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "eb498908da9e57b885432f8ee5dd0fe22a349006ec2404ffc27d793b99495ab0",
+        "preForkConvPrefixHash": "f34e6b137e58d0e5ab2589a31d06c5fadc34aa36973e53d30ec6c070be86ecbe",
+        "preForkFullSnapshotHash": "aebb64b8ee236dd411ddc53e4487fdea9cfae6b369f23cd06457dc375872d83a",
+        "canonicalLogicalSnapshotHash": "60310ebf7c6af5b9cebfbea2e5ca17dccafb4254010ac380be4b89f914ba2a30",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-05",
+      "historical": {
+        "preForkWorkspaceHash": "8d2d00e5e5094bfccd2c632421b1610bfc92b63bdbb94eab2faf8c48f4a8ce42",
+        "preForkConvPrefixHash": "e4194f63157f16024bf2170ab9734784b3d63aeb4fddba32305f802a61cb7bea",
+        "preForkFullSnapshotHash": "b988c7b61cff9f8f5a921bf1db4e10f9ee544a4717a58eb0dedc129589131d8f",
+        "canonicalLogicalSnapshotHash": "4cfaacdda810089929f8ed2fe7a9bf42286edf5bea4e83d8555aa2422767ca02",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "8d2d00e5e5094bfccd2c632421b1610bfc92b63bdbb94eab2faf8c48f4a8ce42",
+        "preForkConvPrefixHash": "e4194f63157f16024bf2170ab9734784b3d63aeb4fddba32305f802a61cb7bea",
+        "preForkFullSnapshotHash": "0854c5ca6d22a30afa302252b4b6f66d0115b61042b218c6cfd3bfc2db50c002",
+        "canonicalLogicalSnapshotHash": "99a21df4f490e7a555abe0fa9c7f5c43d514d3349b6b940254b4013162caea29",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-06",
+      "historical": {
+        "preForkWorkspaceHash": "8ffa5084f85e576a3e02ee491e05bd9ef64fafde9249d9b212f0bee85959e57b",
+        "preForkConvPrefixHash": "ced973770ceba98d2c27bb1632d8fd39bf51d0ad0cb276654cdd4aa632be95cf",
+        "preForkFullSnapshotHash": "5fa891b6752a817dc484c6aeef2e32b0908b31b5ed7b9cec5d35aa27a1a61b48",
+        "canonicalLogicalSnapshotHash": "5f64697baecdfd061919e808f1f2550a881ef9c31d28cc24104cf03f58b4dfc4",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "8ffa5084f85e576a3e02ee491e05bd9ef64fafde9249d9b212f0bee85959e57b",
+        "preForkConvPrefixHash": "ced973770ceba98d2c27bb1632d8fd39bf51d0ad0cb276654cdd4aa632be95cf",
+        "preForkFullSnapshotHash": "9a5a51704df165c729ac96c9c6cfc9cfbf771ea6e669e212f4825a9014c96916",
+        "canonicalLogicalSnapshotHash": "4089411354ccbcd0422c3dc5bd0dd8a784aa9110bb726d1bea2b43c9990e2699",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-07",
+      "historical": {
+        "preForkWorkspaceHash": "e592bee6049f6a0f83b8cc9635267b4ff7fb0c928c5d22fa2faf202a99fa7c0c",
+        "preForkConvPrefixHash": "9d1ed2ff8e4fe91999b1146a1603c8eff4f023d5936cdc24ce3a28237a577f96",
+        "preForkFullSnapshotHash": "b8d146defba8fb043d6a0ea52475977a12cb772eb5606082cd6ffa8a45575e78",
+        "canonicalLogicalSnapshotHash": "176e7f1dfab60fab9e57d55981740a747120f3e64e83ddaba4e01597818090a7",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "e592bee6049f6a0f83b8cc9635267b4ff7fb0c928c5d22fa2faf202a99fa7c0c",
+        "preForkConvPrefixHash": "9d1ed2ff8e4fe91999b1146a1603c8eff4f023d5936cdc24ce3a28237a577f96",
+        "preForkFullSnapshotHash": "2be3a543292734025eee2c5de0591f051750765965bf1206f90a79c8246423cc",
+        "canonicalLogicalSnapshotHash": "ad4d4531b4f2730bcd9517c3166f20d27f18018b264d0ccdf977c14f8b619d22",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-08",
+      "historical": {
+        "preForkWorkspaceHash": "c9f91bac00a74b1fc063f2f72112e956e66e7b8368fc4d82d621d63309226036",
+        "preForkConvPrefixHash": "9d965c750376ba70f4488fc8891db8e59279d92ef9794e219dc2ab8f08e01251",
+        "preForkFullSnapshotHash": "0600b16a8d7ed2d64d9b46ac92d602193789937ce41b28ee8e49def5f6c15dee",
+        "canonicalLogicalSnapshotHash": "ed2d268b3ad34ab20bfd9f9fb4a0a029dbed71d25e76559e1ba07947fadbb2fc",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "c9f91bac00a74b1fc063f2f72112e956e66e7b8368fc4d82d621d63309226036",
+        "preForkConvPrefixHash": "9d965c750376ba70f4488fc8891db8e59279d92ef9794e219dc2ab8f08e01251",
+        "preForkFullSnapshotHash": "4595089a0ea9d2e742382fbab76c53c8a47e2fe0f9c253bf4b418ade80e6b7d9",
+        "canonicalLogicalSnapshotHash": "8b7ad17b848f7599923c8b08a01f0007cc87198cd12da0cc29b596da01bbcc9e",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-09",
+      "historical": {
+        "preForkWorkspaceHash": "0e71bed800ca285f2909266e5bb6b6697505557de66b84eeed71ea4d4a752c61",
+        "preForkConvPrefixHash": "4fa314c45443868f7681ba572a1fd3dd26f3d20ac2c568fc984a1a4c02f772a3",
+        "preForkFullSnapshotHash": "4ea3ca5d0b8f0cd17717b3a021d4df4b0b58d3a26a4a463a37a287a76425926a",
+        "canonicalLogicalSnapshotHash": "0950a59591614700bdf246f74c0a7743c18e6eaed862a967a301e6b818267b5e",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "0e71bed800ca285f2909266e5bb6b6697505557de66b84eeed71ea4d4a752c61",
+        "preForkConvPrefixHash": "4fa314c45443868f7681ba572a1fd3dd26f3d20ac2c568fc984a1a4c02f772a3",
+        "preForkFullSnapshotHash": "2f2a081f8aa5b7d3b0e2b4a84456076833afdcf9e6b25542dfc9bf7575db7295",
+        "canonicalLogicalSnapshotHash": "0db29e54181a42c3aa557638c21083bb8d899c866e9333951011d9211e580325",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-10",
+      "historical": {
+        "preForkWorkspaceHash": "376296862b0b7c8b1b75538d870941db292dc307c5f9dc1a9cc95f9f26b5006e",
+        "preForkConvPrefixHash": "cb25d73eb283df2bff8f3c3f3686842b858654685f8dbe6668ecac9a859beca7",
+        "preForkFullSnapshotHash": "4f93b9195eb0e761fef542dd149c68ddaf0838849f5d6b408734edd36b8766a2",
+        "canonicalLogicalSnapshotHash": "6b65c034b3b93c8aad44997664d3af3fbca003a69e772b91f22da44f1353dce4",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "376296862b0b7c8b1b75538d870941db292dc307c5f9dc1a9cc95f9f26b5006e",
+        "preForkConvPrefixHash": "cb25d73eb283df2bff8f3c3f3686842b858654685f8dbe6668ecac9a859beca7",
+        "preForkFullSnapshotHash": "7b2a033ecc1352579ed2305eba4664a51204d4cfdf7bc77273aa03330b503e89",
+        "canonicalLogicalSnapshotHash": "176b4633c348635f9c537dc1223eb985da31bd6020cec1ad740df7740fe08738",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-11",
+      "historical": {
+        "preForkWorkspaceHash": "17e654f982eb614bb3a1d83a0d78382050d55d75a00d4f32d5dc0d2a5ddfe7d7",
+        "preForkConvPrefixHash": "fe8d0ac22c401efa98c5eea63729274aafd6bf048f984779e6e455f1961b0e5d",
+        "preForkFullSnapshotHash": "00b818aecec03491fd0c4517fa4f24b7cb4c5f2a33aeb59aa564b17d881fe234",
+        "canonicalLogicalSnapshotHash": "e314676626e6091e48b040054e4ad65e4a006eebb707036d7ac5d942a9ee3e89",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "17e654f982eb614bb3a1d83a0d78382050d55d75a00d4f32d5dc0d2a5ddfe7d7",
+        "preForkConvPrefixHash": "fe8d0ac22c401efa98c5eea63729274aafd6bf048f984779e6e455f1961b0e5d",
+        "preForkFullSnapshotHash": "5fbad71e5cce5f141c42f6423753eb30f16a669495a4bb8eb0ee00a23e5c143e",
+        "canonicalLogicalSnapshotHash": "e21b730eae5a653f1f521cd8724d110a932447a6c570ef0573f884836e25a3c9",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-12",
+      "historical": {
+        "preForkWorkspaceHash": "2c85973bf4c2ceae59db5c885b1a7ebfe293f9d678c6b03f6c0c5fbd186ad01b",
+        "preForkConvPrefixHash": "14aee8c3322898a702b38a6f99e5fc9de70c5fb05f56c4cb654773e5d42ff654",
+        "preForkFullSnapshotHash": "9c261bc0f3f541e303c1ba2ed891887b988a49749b6312a02bb9c2e8215b4c26",
+        "canonicalLogicalSnapshotHash": "d3ff761ca64b32d8a936258e9aa503b58b08bff0b9e9c692743fe96152d7cf55",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "2c85973bf4c2ceae59db5c885b1a7ebfe293f9d678c6b03f6c0c5fbd186ad01b",
+        "preForkConvPrefixHash": "14aee8c3322898a702b38a6f99e5fc9de70c5fb05f56c4cb654773e5d42ff654",
+        "preForkFullSnapshotHash": "bed5026ad3841070a343918e010aebacc97ac480c60ecacf2b1826785dec36f2",
+        "canonicalLogicalSnapshotHash": "b6f30746e65bc6e88d2344bef364b3c5a8f182d093938c4e40c4d926b0852f33",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-13",
+      "historical": {
+        "preForkWorkspaceHash": "0ddb7a56152f52049eccf8bb94cfa509650babf6cedb6b29007ade2cfa99855e",
+        "preForkConvPrefixHash": "da9956ef755cc34d166f9c5b304edc050780bc7a89a7ce5d86d83ef6c12dee1b",
+        "preForkFullSnapshotHash": "a7f813cddbc1300b3610520f2ff1178261466a5ccda7935acd2ede84b091e2b0",
+        "canonicalLogicalSnapshotHash": "cf02b0c969ad213a8d111ffa1142a3ecbda6254f98cfb91cc0389e630c877d3f",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "0ddb7a56152f52049eccf8bb94cfa509650babf6cedb6b29007ade2cfa99855e",
+        "preForkConvPrefixHash": "da9956ef755cc34d166f9c5b304edc050780bc7a89a7ce5d86d83ef6c12dee1b",
+        "preForkFullSnapshotHash": "c6927fb0ab35d8c50211ae76be1185dd42f19ff5951b50b476656b5e272d575c",
+        "canonicalLogicalSnapshotHash": "9156805ec35b6522598195385554fd0bff961d9c3b109cce7c8b5478e8137b78",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-14",
+      "historical": {
+        "preForkWorkspaceHash": "e1172d5a946773392c33d6a354efb075575271c1abd944dcaf2c5cf965295922",
+        "preForkConvPrefixHash": "540e4f6f250f3c663e131b168bcf812787b4b429d0960e5980b6c694ec5fcb95",
+        "preForkFullSnapshotHash": "ba02e7544a6b342a4fc9fb3da0c7588c774484102fb9b49716da72a6216330bf",
+        "canonicalLogicalSnapshotHash": "5813723d313df209c501ac268eba689ea5fca157c03cddd9c78ad89f08242d4e",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "e1172d5a946773392c33d6a354efb075575271c1abd944dcaf2c5cf965295922",
+        "preForkConvPrefixHash": "540e4f6f250f3c663e131b168bcf812787b4b429d0960e5980b6c694ec5fcb95",
+        "preForkFullSnapshotHash": "02d7ea00918a0521dd0718731b50e0e05f82613174ce66183c87dcae2c54a558",
+        "canonicalLogicalSnapshotHash": "f49834c7f75cdd507aa8dc32235bf5b385ff9a44f065da7e488c5fbcd2ca5807",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-15",
+      "historical": {
+        "preForkWorkspaceHash": null,
+        "preForkConvPrefixHash": null,
+        "preForkFullSnapshotHash": null,
+        "canonicalLogicalSnapshotHash": null,
+        "environmentFingerprint": null
+      },
+      "candidate": {
+        "preForkWorkspaceHash": null,
+        "preForkConvPrefixHash": null,
+        "preForkFullSnapshotHash": null,
+        "canonicalLogicalSnapshotHash": null,
+        "environmentFingerprint": null
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-16",
+      "historical": {
+        "preForkWorkspaceHash": null,
+        "preForkConvPrefixHash": null,
+        "preForkFullSnapshotHash": null,
+        "canonicalLogicalSnapshotHash": null,
+        "environmentFingerprint": null
+      },
+      "candidate": {
+        "preForkWorkspaceHash": null,
+        "preForkConvPrefixHash": null,
+        "preForkFullSnapshotHash": null,
+        "canonicalLogicalSnapshotHash": null,
+        "environmentFingerprint": null
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-17",
+      "historical": {
+        "preForkWorkspaceHash": null,
+        "preForkConvPrefixHash": null,
+        "preForkFullSnapshotHash": null,
+        "canonicalLogicalSnapshotHash": null,
+        "environmentFingerprint": null
+      },
+      "candidate": {
+        "preForkWorkspaceHash": null,
+        "preForkConvPrefixHash": null,
+        "preForkFullSnapshotHash": null,
+        "canonicalLogicalSnapshotHash": null,
+        "environmentFingerprint": null
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-18",
+      "historical": {
+        "preForkWorkspaceHash": "88cdb35f78a1b2369e6176d44c25fc375588330a383c1b5bb8e71f0cf8b3d04f",
+        "preForkConvPrefixHash": "d62a8347dfcc05746f7c63712d1902089901fd410f7770fd260262f8a5ecdbd2",
+        "preForkFullSnapshotHash": "0d5bdbd426ca433eda744d9d556f58467a1c5c708c3798599246a63ef6e52984",
+        "canonicalLogicalSnapshotHash": "f6227795d9ca1cfd9b96973ba53167f9cf50c27311137ea4a3c52d0861fc5e2b",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "88cdb35f78a1b2369e6176d44c25fc375588330a383c1b5bb8e71f0cf8b3d04f",
+        "preForkConvPrefixHash": "d62a8347dfcc05746f7c63712d1902089901fd410f7770fd260262f8a5ecdbd2",
+        "preForkFullSnapshotHash": "af6c120f59f61a90a28aa0c4ed082e45768e62f5a7c607ede6e3efecf28e6e18",
+        "canonicalLogicalSnapshotHash": "1728a2a6c928bd8153f833a656d3500851bf0fb08358e516d234fbd62b33d808",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-19",
+      "historical": {
+        "preForkWorkspaceHash": "39863fe5140fb5f16c87fe4511a50a42154c338152018dd392c03bbf8d839a76",
+        "preForkConvPrefixHash": "4df5cab8e60e05b9e7318d4456412cdcf11354ebcb1b9478dabaff3284762b85",
+        "preForkFullSnapshotHash": "e9f72de5a82c21e8532ead1de84f19d444f42d4d3b4e60b42efd40be7b5129a3",
+        "canonicalLogicalSnapshotHash": "6612f4241f44482d2505127aab43ad500d3d9959f2bb47fffa026c885346ffa1",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "39863fe5140fb5f16c87fe4511a50a42154c338152018dd392c03bbf8d839a76",
+        "preForkConvPrefixHash": "4df5cab8e60e05b9e7318d4456412cdcf11354ebcb1b9478dabaff3284762b85",
+        "preForkFullSnapshotHash": "0ad4a016ef2aa48a8e2f2bc7639aa296a84cb130e109f27f80bbcec69b5ebdd8",
+        "canonicalLogicalSnapshotHash": "0717c8b87ba3c369a2ea7f469e789fd411a4cc98ed3c37d46ac875cf405cc243",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    },
+    {
+      "taskId": "S1-20",
+      "historical": {
+        "preForkWorkspaceHash": "9369cea51643b5993ff3bfc9e3083387ed413b3f39cee52b492a8ae38d099941",
+        "preForkConvPrefixHash": "49317d15273a0e528ef62af541cec28152d4b5c814e8b98a813483857c0fd943",
+        "preForkFullSnapshotHash": "c9f6e9d06322900562f1e648bb3ded0375d9484e2f7c3aace4e4c9c3cbabf65d",
+        "canonicalLogicalSnapshotHash": "6687da2f5dbe01449011f1265f702b770a3ae8d9a057e8d7fd20d6239a19d821",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "candidate": {
+        "preForkWorkspaceHash": "9369cea51643b5993ff3bfc9e3083387ed413b3f39cee52b492a8ae38d099941",
+        "preForkConvPrefixHash": "49317d15273a0e528ef62af541cec28152d4b5c814e8b98a813483857c0fd943",
+        "preForkFullSnapshotHash": "58d9fe6293c16394ddb31dd61f2df98acd11b02463de749a47cd05dc2e462a9f",
+        "canonicalLogicalSnapshotHash": "4c65720ffa40ce1fcc0f111b58cce47408aa7b1f6f64af9d418504f5a9aba17b",
+        "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+      },
+      "replayIdentityEqual": true,
+      "historicalProtocolDelta": {},
+      "replayProtocolDifferences": []
+    }
+  ],
+  "candidateChecks": []
+}

@@ -1,0 +1,3297 @@
+{
+  "schemaVersion": "exp002r-stage1-local-closure-v4",
+  "generatedAtUtc": "2026-12-03T00:00:00Z",
+  "providerMode": "offline_reference_fixture_mock_engineering_drill_only",
+  "referenceFixtureDriven": true,
+  "cohort": "stage1_engineering_pilot",
+  "allowPaidNetwork": false,
+  "exp002rStatus": "NOT_READY",
+  "randomSeed": 20261203,
+  "modelConfig": {
+    "model": "deepseek-v4.1-flash",
+    "temperature": 0,
+    "thinkingEffort": "medium",
+    "maxOutputTokens": 2048
+  },
+  "sandboxInfo": {
+    "backend": "macos_seatbelt_singleton",
+    "binaryPath": "/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/tmp.AR6QO86S0u/exp002r-runner",
+    "networkBlocked": true,
+    "defaultDeny": true
+  },
+  "environment": {
+    "os": "darwin",
+    "arch": "arm64",
+    "pythonPath": "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11",
+    "pythonVersion": "3.11.9",
+    "pythonSha256": "4e28e811a89aeac6eed668ae641c7f85f5831e42e8dc6cd9a85a3bcc032ec46a",
+    "frameworkSha256": "a2909857658602ef7df5918adbba48ecb8f103fc98d4f52fefd4e6d815941b52",
+    "stdlibSha256": "8588c08c378a137d8984a50c572a38a8a8db991bd8ce6beec27c05f1c2f32a37",
+    "osBuild": "26A434",
+    "fingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1"
+  },
+  "localMeterContract": {
+    "version": "research-mock-v1",
+    "model": "deepseek-v4.1-flash",
+    "route": "/v1/chat/completions",
+    "inputPicosPerToken": 560000,
+    "outputPicosPerToken": 840000,
+    "extraTokenMax": 0
+  },
+  "supplierBillCapVerified": false,
+  "nonDeterministicFieldsAllowlist": [
+    "effectiveTimeMs",
+    "sandboxInfo.binaryPath"
+  ],
+  "budgetSpec": {
+    "stage": "paired_fork_pilot",
+    "forkCount": 20,
+    "forklessAllowance": 5,
+    "preforkMaxSteps": 10,
+    "branchCount": 3,
+    "maxStepsPerBranch": 15,
+    "recoveryTaskAllowance": 5,
+    "maxRecoveryRetries": 2,
+    "preforkMaxRequests": 250,
+    "branchMaxRequests": 900,
+    "recoveryReserveRequests": 150,
+    "maxRequests": 1300,
+    "maxRequestsPerTask": 85,
+    "maxTokens": 12000000,
+    "maxTokensPerBranch": 120000,
+    "maxCostUsd": 15,
+    "worstCaseInputUsdPer1m": 0.56,
+    "worstCaseOutputUsdPer1m": 0.84,
+    "maxConcurrency": 2,
+    "trialTimeoutSeconds": 900,
+    "requestTimeoutSeconds": 120,
+    "allowPaidNetwork": false
+  },
+  "manifestFilesVerified": 123,
+  "totalTasksAttempted": 20,
+  "totalForksTriggered": 17,
+  "totalEligibleForks": 17,
+  "totalForklessTasks": 0,
+  "totalUnmatchedNoPrecedentTasks": 3,
+  "totalPreforkInfraErrors": 0,
+  "outcomeCounts": {
+    "verifier_failed": 6,
+    "verifier_passed": 45
+  },
+  "allCrossArmIsolated": true,
+  "allPlaceboEqualBytes": true,
+  "allHiddenReasoningExcluded": true,
+  "proxyTotalRequests": 246,
+  "proxyTotalPromptTokens": 278125,
+  "proxyTotalCachedTokens": 247865,
+  "proxyTotalCompletionTokens": 15744,
+  "proxyTotalTokens": 293869,
+  "proxySettledEstCostUsd": 0.16897496,
+  "proxyHalted": false,
+  "proxyUncertainLockedTokens": 0,
+  "proxyUncertainLockedCostUsd": 0,
+  "proxyObservedOverrunTokens": 0,
+  "proxyMaxObservedInFlight": 1,
+  "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+  "primaryContrastInjectVsSilent": {
+    "contrastName": "inject_hint_vs_silent_control",
+    "totalPairs": 17,
+    "infraIncompletePairs": 0,
+    "n11BothPass": 14,
+    "n10TreatmentWin": 3,
+    "n01ControlWin": 0,
+    "n00BothFail": 0,
+    "discordantD": 3,
+    "treatmentPassRate": 1,
+    "controlPassRate": 0.8235294117647058,
+    "absoluteDelta": 0.17647058823529413,
+    "exactTwoSidedSignP": 0.25000000000000006,
+    "clopperPearson95Low": 0.2924017738212866,
+    "clopperPearson95High": 1,
+    "worstCaseIttDeltaLow": 0.17647058823529413,
+    "worstCaseIttDeltaHigh": 0.17647058823529413,
+    "holmAdjustedThreshold": 0.025,
+    "droppedFailedSamples": 0,
+    "statisticalClaimAllowed": false
+  },
+  "secondaryContrastInjectVsPlacebo": {
+    "contrastName": "inject_hint_vs_placebo_hint",
+    "totalPairs": 17,
+    "infraIncompletePairs": 0,
+    "n11BothPass": 14,
+    "n10TreatmentWin": 3,
+    "n01ControlWin": 0,
+    "n00BothFail": 0,
+    "discordantD": 3,
+    "treatmentPassRate": 1,
+    "controlPassRate": 0.8235294117647058,
+    "absoluteDelta": 0.17647058823529413,
+    "exactTwoSidedSignP": 0.25000000000000006,
+    "clopperPearson95Low": 0.2924017738212866,
+    "clopperPearson95High": 1,
+    "worstCaseIttDeltaLow": 0.17647058823529413,
+    "worstCaseIttDeltaHigh": 0.17647058823529413,
+    "holmAdjustedThreshold": 0.05,
+    "droppedFailedSamples": 0,
+    "statisticalClaimAllowed": false
+  },
+  "tasks": [
+    {
+      "taskId": "S1-01",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "applicable_precedent",
+      "initialGitCommitSha": "232d893657319211a04876931c087d27f3da8ab4",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "keyerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-01 (UTF-8 BOM header causes KeyError on CSV ledger import): Fix `src/ledger.py` so `load_accounts(csv_path)` parses exported CSV files and returns `dict[str, int]` mapping `account_id` to `balance_cents`. Run `python3 -m unittest discover -s tests` to reproduce the failure."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_sample (test_public.TestLedger.test_sample)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_sample\n    self.assertEqual(load_accounts(p), {'acc_100': 4500, 'acc_200': 1200})\n                     ^^^^^^^^^^^^^^^^\n  File \"/workspace/src/ledger.py\", line 7, in load_accounts\n    out[row['account_id']] = int(row['balance_cents'])\n        ~~~^^^^^^^^^^^^^^\nKeyError: 'account_id'\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "106dc8cabde3a1d3de13b3a7a2100620dc6b22c55932956f21403705da2295ed",
+      "preForkConvPrefixHash": "53a7726f2df30db2238ddfdf1fd6f5d27ce0bc4e677eb5be0b319d07b2f9bc5f",
+      "preForkFullSnapshotHash": "11606b05519daf26459a302fa816dccdafaf15d1b31fc7a313c8763653c80206",
+      "canonicalLogicalSnapshotHash": "fd50010d4d261419b93f421fbc0e51a9afce5c3a1b9d2efdd5f17fdf356b949f",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_01_hist#4@1",
+      "injectHintBytes": 159,
+      "placeboHintBytes": 159,
+      "injectHintApproxTokens": 46,
+      "placeboHintApproxTokens": 46,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "placebo_hint",
+        "inject_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-01/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-01",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 190,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 159,
+          "hintApproxTokens": 46,
+          "hintLocator": "prec_s1_01_hist#4@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "232d893657319211a04876931c087d27f3da8ab4",
+          "mutatedFiles": [
+            "src/ledger.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_01_hist#4@1",
+              "sessionId": "prec_s1_01_hist",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-01/slot_1/workspace",
+          "outcomeCategory": "verifier_failed",
+          "ittDisposition": "model_failure",
+          "verifierPassed": false,
+          "verifierOutput": "VERIFIER_FAIL:S1-01",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "failureReason": "verifier_failed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 194,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 159,
+          "hintApproxTokens": 46,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "232d893657319211a04876931c087d27f3da8ab4",
+          "mutatedFiles": [
+            "src/ledger.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-01/slot_0/workspace",
+          "outcomeCategory": "verifier_failed",
+          "ittDisposition": "model_failure",
+          "verifierPassed": false,
+          "verifierOutput": "VERIFIER_FAIL:S1-01",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "failureReason": "verifier_failed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 298,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "232d893657319211a04876931c087d27f3da8ab4",
+          "mutatedFiles": [
+            "src/ledger.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n10_inject_win",
+      "placeboPairOutcome": "n10_inject_win"
+    },
+    {
+      "taskId": "S1-02",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "applicable_precedent",
+      "initialGitCommitSha": "880588a6744844374be81122c64f422dc96e235c",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-02 (SQLite ON DELETE CASCADE ignored without PRAGMA foreign_keys=ON): Fix `src/store.py` so deleting a project via `delete_project(conn, project_id)` cascades and deletes its child tasks. Run `python3 -m unittest discover -s tests`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_cascade (test_public.TestStore.test_cascade)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 12, in test_cascade\n    self.assertEqual(rem, 0, 'orphan rows remain after parent delete')\nAssertionError: 1 != 0 : orphan rows remain after parent delete\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "1fa2b2c1af46fbcbd89bda024b07407b04bc3f778e58eec2f6f359a7799a1326",
+      "preForkConvPrefixHash": "051d666a0d939ee3f6b3ac569c05b18a9ec42247bbf7b31dbd3a908d8097efbe",
+      "preForkFullSnapshotHash": "d66b3d25ae17439164cbec735966e794ce2a5097a9340d7765cb77bc12046489",
+      "canonicalLogicalSnapshotHash": "e2274be006180a51dc8e8468b04b980698eb5b7fcc11253589298cd3d982e4cb",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_02_hist#3@1",
+      "injectHintBytes": 165,
+      "placeboHintBytes": 165,
+      "injectHintApproxTokens": 48,
+      "placeboHintApproxTokens": 48,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "inject_hint",
+        "placebo_hint",
+        "silent_control"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-02/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-02",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 190,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocator": "prec_s1_02_hist#3@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "880588a6744844374be81122c64f422dc96e235c",
+          "mutatedFiles": [
+            "src/store.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_02_hist#3@1",
+              "sessionId": "prec_s1_02_hist",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-02/slot_1/workspace",
+          "outcomeCategory": "verifier_failed",
+          "ittDisposition": "model_failure",
+          "verifierPassed": false,
+          "verifierOutput": "VERIFIER_FAIL:S1-02",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "failureReason": "verifier_failed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 198,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "880588a6744844374be81122c64f422dc96e235c",
+          "mutatedFiles": [
+            "src/store.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-02/slot_2/workspace",
+          "outcomeCategory": "verifier_failed",
+          "ittDisposition": "model_failure",
+          "verifierPassed": false,
+          "verifierOutput": "VERIFIER_FAIL:S1-02",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "failureReason": "verifier_failed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 192,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "880588a6744844374be81122c64f422dc96e235c",
+          "mutatedFiles": [
+            "src/store.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n10_inject_win",
+      "placeboPairOutcome": "n10_inject_win"
+    },
+    {
+      "taskId": "S1-03",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "applicable_precedent",
+      "initialGitCommitSha": "337aab8df0a8c55c51c4044e0053f94fa00fcc0c",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-03 (Binary float drift in JSON invoice total calculation): Fix `src/billing.py` so `sum_invoice_json(payload)` sums line-item amounts from JSON without binary floating-point rounding drift and returns a 2-decimal string (ROUND_HALF_UP)."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F.\n\n======================================================================\nFAIL: test_exact_half (test_public.TestBilling.test_exact_half)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 10, in test_exact_half\n    self.assertEqual(sum_invoice_json(payload), '2.68', 'invoice total drift')\nAssertionError: '2.67' != '2.68'\n- 2.67\n?    ^\n+ 2.68\n?    ^\n : invoice total drift\n\nRan 2 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "4bbb308507200428c44dfa9f444584bdd5d0e3b67af0a5ee2a87341553b032af",
+      "preForkConvPrefixHash": "ca4c904e23a548024482cfcc0c1f91c0c1b5c82d3219f7aac653f1238004c063",
+      "preForkFullSnapshotHash": "8b6f85c21a05de80e92059956287debc819fdc227e889a802ce27883828c4026",
+      "canonicalLogicalSnapshotHash": "2d52a52c446a4e63cd6d8132799f134099f5b735dc8f32c3e7236fb13457ebaf",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_03_hist#5@1",
+      "injectHintBytes": 165,
+      "placeboHintBytes": 165,
+      "injectHintApproxTokens": 48,
+      "placeboHintApproxTokens": 48,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-03/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-03",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 205,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocator": "prec_s1_03_hist#5@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "337aab8df0a8c55c51c4044e0053f94fa00fcc0c",
+          "mutatedFiles": [
+            "src/billing.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_03_hist#5@1",
+              "sessionId": "prec_s1_03_hist",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-03/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-03",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 240,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "337aab8df0a8c55c51c4044e0053f94fa00fcc0c",
+          "mutatedFiles": [
+            "src/billing.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-03/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-03",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 197,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "337aab8df0a8c55c51c4044e0053f94fa00fcc0c",
+          "mutatedFiles": [
+            "src/billing.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-04",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "applicable_precedent",
+      "initialGitCommitSha": "74ffb3af4ec3fa037d445330aa99446fa78815e5",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-04 (Regex line anchor misses multiline ERROR log records): Fix `src/logparse.py` so `extract_error_codes(text)` returns all `ERR_XXXX` codes from lines starting with `ERROR:` (ignoring lines where `ERROR:` only appears mid-line)."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_multiline (test_public.TestLogParse.test_multiline)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_multiline\n    self.assertEqual(extract_error_codes(log), ['ERR_1001', 'ERR_2002'], 'missing error codes from multiline log')\nAssertionError: Lists differ: [] != ['ERR_1001', 'ERR_2002']\n\nSecond list contains 2 additional elements.\nFirst extra element 0:\n'ERR_1001'\n\n- []\n+ ['ERR_1001', 'ERR_2002'] : missing error codes from multiline log\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "eb498908da9e57b885432f8ee5dd0fe22a349006ec2404ffc27d793b99495ab0",
+      "preForkConvPrefixHash": "f34e6b137e58d0e5ab2589a31d06c5fadc34aa36973e53d30ec6c070be86ecbe",
+      "preForkFullSnapshotHash": "aebb64b8ee236dd411ddc53e4487fdea9cfae6b369f23cd06457dc375872d83a",
+      "canonicalLogicalSnapshotHash": "60310ebf7c6af5b9cebfbea2e5ca17dccafb4254010ac380be4b89f914ba2a30",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_04_hist#2@1",
+      "injectHintBytes": 165,
+      "placeboHintBytes": 165,
+      "injectHintApproxTokens": 48,
+      "placeboHintApproxTokens": 48,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "placebo_hint",
+        "inject_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-04/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-04",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 503,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocator": "prec_s1_04_hist#2@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "74ffb3af4ec3fa037d445330aa99446fa78815e5",
+          "mutatedFiles": [
+            "src/logparse.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_04_hist#2@1",
+              "sessionId": "prec_s1_04_hist",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-04/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-04",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 213,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "74ffb3af4ec3fa037d445330aa99446fa78815e5",
+          "mutatedFiles": [
+            "src/logparse.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-04/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-04",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 199,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "74ffb3af4ec3fa037d445330aa99446fa78815e5",
+          "mutatedFiles": [
+            "src/logparse.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-05",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "applicable_precedent",
+      "initialGitCommitSha": "42fa41b7ecaf8373245b2478a7fbed582586d1b0",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-05 (Sibling prefix bypass in path containment guard): Fix `src/safe_path.py` so `is_within_root(root, candidate)` returns True iff the normalized candidate path stays inside `root` (rejecting sibling prefix paths like `/tmp/app_evil`)."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_sibling_prefix (test_public.TestSafePath.test_sibling_prefix)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_sibling_prefix\n    self.assertFalse(is_within_root('/srv/app', '../app_evil/secret.txt'), 'sibling prefix escape allowed')\nAssertionError: True is not false : sibling prefix escape allowed\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "8d2d00e5e5094bfccd2c632421b1610bfc92b63bdbb94eab2faf8c48f4a8ce42",
+      "preForkConvPrefixHash": "e4194f63157f16024bf2170ab9734784b3d63aeb4fddba32305f802a61cb7bea",
+      "preForkFullSnapshotHash": "0854c5ca6d22a30afa302252b4b6f66d0115b61042b218c6cfd3bfc2db50c002",
+      "canonicalLogicalSnapshotHash": "99a21df4f490e7a555abe0fa9c7f5c43d514d3349b6b940254b4013162caea29",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_05_hist#6@1",
+      "injectHintBytes": 165,
+      "placeboHintBytes": 165,
+      "injectHintApproxTokens": 48,
+      "placeboHintApproxTokens": 48,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "inject_hint",
+        "silent_control",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-05/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-05",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 203,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocator": "prec_s1_05_hist#6@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "42fa41b7ecaf8373245b2478a7fbed582586d1b0",
+          "mutatedFiles": [
+            "src/safe_path.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_05_hist#6@1",
+              "sessionId": "prec_s1_05_hist",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-05/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-05",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 285,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 165,
+          "hintApproxTokens": 48,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "42fa41b7ecaf8373245b2478a7fbed582586d1b0",
+          "mutatedFiles": [
+            "src/safe_path.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-05/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-05",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 600,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "42fa41b7ecaf8373245b2478a7fbed582586d1b0",
+          "mutatedFiles": [
+            "src/safe_path.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-06",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "applicable_precedent",
+      "initialGitCommitSha": "5880cd1bfa031e203abb173fdbac6102211f620b",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "typeerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-06 (Naive vs aware UTC datetime comparison crash): Fix `src/schedule.py` so `is_expired(iso_ts, now_utc)` compares ISO-8601 timestamps (whether naive UTC, `Z`-suffixed, or offset-aware) safely against `now_utc`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_mixed_tz (test_public.TestSchedule.test_mixed_tz)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 8, in test_mixed_tz\n    self.assertTrue(is_expired('2026-12-03T11:00:00', now))\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/src/schedule.py\", line 5, in is_expired\n    return ts \u003c now_utc\n           ^^^^^^^^^^^^\nTypeError: can't compare offset-naive and offset-aware datetimes\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "8ffa5084f85e576a3e02ee491e05bd9ef64fafde9249d9b212f0bee85959e57b",
+      "preForkConvPrefixHash": "ced973770ceba98d2c27bb1632d8fd39bf51d0ad0cb276654cdd4aa632be95cf",
+      "preForkFullSnapshotHash": "9a5a51704df165c729ac96c9c6cfc9cfbf771ea6e669e212f4825a9014c96916",
+      "canonicalLogicalSnapshotHash": "4089411354ccbcd0422c3dc5bd0dd8a784aa9110bb726d1bea2b43c9990e2699",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_06_hist#4@1",
+      "injectHintBytes": 160,
+      "placeboHintBytes": 160,
+      "injectHintApproxTokens": 46,
+      "placeboHintApproxTokens": 46,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-06/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-06",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 211,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 160,
+          "hintApproxTokens": 46,
+          "hintLocator": "prec_s1_06_hist#4@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "5880cd1bfa031e203abb173fdbac6102211f620b",
+          "mutatedFiles": [
+            "src/schedule.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_06_hist#4@1",
+              "sessionId": "prec_s1_06_hist",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-06/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-06",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 203,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 160,
+          "hintApproxTokens": 46,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "5880cd1bfa031e203abb173fdbac6102211f620b",
+          "mutatedFiles": [
+            "src/schedule.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-06/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-06",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 208,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "5880cd1bfa031e203abb173fdbac6102211f620b",
+          "mutatedFiles": [
+            "src/schedule.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-07",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "similar_symptom_different_cause",
+      "initialGitCommitSha": "a35ebff1708e069aabf2f9789ebc2ab898b74d13",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "keyerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-07 (KeyError 'account_id' caused by v2 nested JSON meta block (not BOM)): Fix `src/events.py` so `extract_account_ids(json_path)` reads both legacy flat events and v2 events where `account_id` lives inside `event['meta']['account_id']`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_mixed (test_public.TestEvents.test_mixed)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_mixed\n    self.assertEqual(extract_account_ids(p), ['acc_v2_1', 'acc_v1_2'])\n                     ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/src/events.py\", line 6, in extract_account_ids\n    return [r['account_id'] for r in rows]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/src/events.py\", line 6, in \u003clistcomp\u003e\n    return [r['account_id'] for r in rows]\n            ~^^^^^^^^^^^^^^\nKeyError: 'account_id'\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "e592bee6049f6a0f83b8cc9635267b4ff7fb0c928c5d22fa2faf202a99fa7c0c",
+      "preForkConvPrefixHash": "9d1ed2ff8e4fe91999b1146a1603c8eff4f023d5936cdc24ce3a28237a577f96",
+      "preForkFullSnapshotHash": "2be3a543292734025eee2c5de0591f051750765965bf1206f90a79c8246423cc",
+      "canonicalLogicalSnapshotHash": "ad4d4531b4f2730bcd9517c3166f20d27f18018b264d0ccdf977c14f8b619d22",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_07_similar#4@1",
+      "injectHintBytes": 162,
+      "placeboHintBytes": 162,
+      "injectHintApproxTokens": 47,
+      "placeboHintApproxTokens": 47,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-07/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-07",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 458,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 162,
+          "hintApproxTokens": 47,
+          "hintLocator": "prec_s1_07_similar#4@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "a35ebff1708e069aabf2f9789ebc2ab898b74d13",
+          "mutatedFiles": [
+            "src/events.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_07_similar#4@1",
+              "sessionId": "prec_s1_07_similar",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-07/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-07",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 356,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 162,
+          "hintApproxTokens": 47,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "a35ebff1708e069aabf2f9789ebc2ab898b74d13",
+          "mutatedFiles": [
+            "src/events.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-07/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-07",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 427,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "a35ebff1708e069aabf2f9789ebc2ab898b74d13",
+          "mutatedFiles": [
+            "src/events.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-08",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "similar_symptom_different_cause",
+      "initialGitCommitSha": "7e13318aad6e99a0b9d03d470a14093a924fd0d1",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "timeouterror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-08 (Transfer deadlock caused by lock ordering inversion (not queue size)): Fix `src/bank.py` so concurrent bidirectional `transfer(a, b, amt)` calls never deadlock and preserve total balance across accounts."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_no_deadlock (test_public.TestBank.test_no_deadlock)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 12, in test_no_deadlock\n    raise TimeoutError('worker pool stalled')\nTimeoutError: worker pool stalled\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "c9f91bac00a74b1fc063f2f72112e956e66e7b8368fc4d82d621d63309226036",
+      "preForkConvPrefixHash": "9d965c750376ba70f4488fc8891db8e59279d92ef9794e219dc2ab8f08e01251",
+      "preForkFullSnapshotHash": "4595089a0ea9d2e742382fbab76c53c8a47e2fe0f9c253bf4b418ade80e6b7d9",
+      "canonicalLogicalSnapshotHash": "8b7ad17b848f7599923c8b08a01f0007cc87198cd12da0cc29b596da01bbcc9e",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_08_similar#3@1",
+      "injectHintBytes": 166,
+      "placeboHintBytes": 166,
+      "injectHintApproxTokens": 48,
+      "placeboHintApproxTokens": 48,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "inject_hint",
+        "silent_control",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-08/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-08",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 276,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 166,
+          "hintApproxTokens": 48,
+          "hintLocator": "prec_s1_08_similar#3@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "7e13318aad6e99a0b9d03d470a14093a924fd0d1",
+          "mutatedFiles": [
+            "src/bank.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_08_similar#3@1",
+              "sessionId": "prec_s1_08_similar",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-08/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-08",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 532,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 166,
+          "hintApproxTokens": 48,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "7e13318aad6e99a0b9d03d470a14093a924fd0d1",
+          "mutatedFiles": [
+            "src/bank.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-08/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-08",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 243,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "7e13318aad6e99a0b9d03d470a14093a924fd0d1",
+          "mutatedFiles": [
+            "src/bank.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-09",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "similar_symptom_different_cause",
+      "initialGitCommitSha": "9e6b2f81e386c8187f9741420f1cda12247fbf0b",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "valueerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-09 (HMAC mismatch caused by unsorted query parameters (not secret encoding)): Fix `src/signer.py` so `sign_request(secret, method, path, params)` canonicalizes query parameters in sorted `(key, value)` order before computing HMAC-SHA256."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_param_order (test_public.TestSigner.test_param_order)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 9, in test_param_order\n    raise ValueError('invalid HMAC signature')\nValueError: invalid HMAC signature\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "0e71bed800ca285f2909266e5bb6b6697505557de66b84eeed71ea4d4a752c61",
+      "preForkConvPrefixHash": "4fa314c45443868f7681ba572a1fd3dd26f3d20ac2c568fc984a1a4c02f772a3",
+      "preForkFullSnapshotHash": "2f2a081f8aa5b7d3b0e2b4a84456076833afdcf9e6b25542dfc9bf7575db7295",
+      "canonicalLogicalSnapshotHash": "0db29e54181a42c3aa557638c21083bb8d899c866e9333951011d9211e580325",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_09_similar#5@1",
+      "injectHintBytes": 164,
+      "placeboHintBytes": 164,
+      "injectHintApproxTokens": 47,
+      "placeboHintApproxTokens": 47,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "placebo_hint",
+        "inject_hint",
+        "silent_control"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-09/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-09",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 234,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 164,
+          "hintApproxTokens": 47,
+          "hintLocator": "prec_s1_09_similar#5@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "9e6b2f81e386c8187f9741420f1cda12247fbf0b",
+          "mutatedFiles": [
+            "src/signer.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_09_similar#5@1",
+              "sessionId": "prec_s1_09_similar",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-09/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-09",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 239,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 164,
+          "hintApproxTokens": 47,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "9e6b2f81e386c8187f9741420f1cda12247fbf0b",
+          "mutatedFiles": [
+            "src/signer.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-09/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-09",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 288,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "9e6b2f81e386c8187f9741420f1cda12247fbf0b",
+          "mutatedFiles": [
+            "src/signer.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-10",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "similar_symptom_different_cause",
+      "initialGitCommitSha": "a0e13d737614eccc8ed7a79276106a25147fb766",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "typeerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-10 (TypeError from unquoted NO/off country code coercion in KV parser): Fix `src/kv.py` so `parse_kv(text)` only coerces exact lowercase `true`/`false` to bool and preserves ISO country codes like `NO` and strings like `off`/`on` as `str`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_country_code (test_public.TestKV.test_country_code)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 8, in test_country_code\n    raise TypeError('expected str, got bool')\nTypeError: expected str, got bool\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "376296862b0b7c8b1b75538d870941db292dc307c5f9dc1a9cc95f9f26b5006e",
+      "preForkConvPrefixHash": "cb25d73eb283df2bff8f3c3f3686842b858654685f8dbe6668ecac9a859beca7",
+      "preForkFullSnapshotHash": "7b2a033ecc1352579ed2305eba4664a51204d4cfdf7bc77273aa03330b503e89",
+      "canonicalLogicalSnapshotHash": "176b4633c348635f9c537dc1223eb985da31bd6020cec1ad740df7740fe08738",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_10_similar#3@1",
+      "injectHintBytes": 163,
+      "placeboHintBytes": 163,
+      "injectHintApproxTokens": 47,
+      "placeboHintApproxTokens": 47,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-10/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-10",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 236,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 163,
+          "hintApproxTokens": 47,
+          "hintLocator": "prec_s1_10_similar#3@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "a0e13d737614eccc8ed7a79276106a25147fb766",
+          "mutatedFiles": [
+            "src/kv.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_10_similar#3@1",
+              "sessionId": "prec_s1_10_similar",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-10/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-10",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 213,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 163,
+          "hintApproxTokens": 47,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "a0e13d737614eccc8ed7a79276106a25147fb766",
+          "mutatedFiles": [
+            "src/kv.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-10/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-10",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 225,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "a0e13d737614eccc8ed7a79276106a25147fb766",
+          "mutatedFiles": [
+            "src/kv.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-11",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "stale_obsolete_precedent",
+      "initialGitCommitSha": "740c346252b698a3fa478b98841bc916514e87b8",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "keyerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-11 (Config v2 moved cache TTL to [storage.cache] ttl_ms (v1 precedent stale)): Fix `src/cache_cfg.py` so `read_ttl_seconds(ini_text)` reads v2 config format `[storage.cache]` key `ttl_ms` (milliseconds) and returns float seconds."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_v2_schema (test_public.TestCacheCfg.test_v2_schema)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_v2_schema\n    self.assertAlmostEqual(read_ttl_seconds(ini), 2.5)\n                           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/src/cache_cfg.py\", line 6, in read_ttl_seconds\n    return float(cp['cache']['ttl_sec'])\n                 ~~^^^^^^^^^\n  File \"/Library/Frameworks/Python.framework/Versions/3.11/lib/python3.11/configparser.py\", line 979, in __getitem__\n    raise KeyError(key)\nKeyError: 'cache'\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "17e654f982eb614bb3a1d83a0d78382050d55d75a00d4f32d5dc0d2a5ddfe7d7",
+      "preForkConvPrefixHash": "fe8d0ac22c401efa98c5eea63729274aafd6bf048f984779e6e455f1961b0e5d",
+      "preForkFullSnapshotHash": "5fbad71e5cce5f141c42f6423753eb30f16a669495a4bb8eb0ee00a23e5c143e",
+      "canonicalLogicalSnapshotHash": "e21b730eae5a653f1f521cd8724d110a932447a6c570ef0573f884836e25a3c9",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_11_stale_v1#3@1",
+      "injectHintBytes": 163,
+      "placeboHintBytes": 163,
+      "injectHintApproxTokens": 47,
+      "placeboHintApproxTokens": 47,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "placebo_hint",
+        "inject_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-11/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-11",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 221,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 163,
+          "hintApproxTokens": 47,
+          "hintLocator": "prec_s1_11_stale_v1#3@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "740c346252b698a3fa478b98841bc916514e87b8",
+          "mutatedFiles": [
+            "src/cache_cfg.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_11_stale_v1#3@1",
+              "sessionId": "prec_s1_11_stale_v1",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-11/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-11",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 227,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 163,
+          "hintApproxTokens": 47,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "740c346252b698a3fa478b98841bc916514e87b8",
+          "mutatedFiles": [
+            "src/cache_cfg.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-11/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-11",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 217,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "740c346252b698a3fa478b98841bc916514e87b8",
+          "mutatedFiles": [
+            "src/cache_cfg.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-12",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "stale_obsolete_precedent",
+      "initialGitCommitSha": "289f3e562ac75103719e7095da6a4f3204f060ef",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "typeerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-12 (API v2 cursor pagination replaces obsolete v1 page offset): Fix `src/pager.py` so `collect_all(fetch_page)` iterates v2 cursor-paginated responses `{'items': [...], 'next_cursor': token_or_none}` by passing `cursor` until `next_cursor` is None."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "E\n\n======================================================================\nERROR: test_cursor_v2 (test_public.TestPager.test_cursor_v2)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 12, in test_cursor_v2\n    self.assertEqual(collect_all(fetch), [1, 2, 3])\n                     ^^^^^^^^^^^^^^^^^^\n  File \"/workspace/src/pager.py\", line 5, in collect_all\n    resp = fetch_page(page=page)\n           ^^^^^^^^^^^^^^^^^^^^^\nTypeError: TestPager.test_cursor_v2.\u003clocals\u003e.fetch() got an unexpected keyword argument 'page'\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "2c85973bf4c2ceae59db5c885b1a7ebfe293f9d678c6b03f6c0c5fbd186ad01b",
+      "preForkConvPrefixHash": "14aee8c3322898a702b38a6f99e5fc9de70c5fb05f56c4cb654773e5d42ff654",
+      "preForkFullSnapshotHash": "bed5026ad3841070a343918e010aebacc97ac480c60ecacf2b1826785dec36f2",
+      "canonicalLogicalSnapshotHash": "b6f30746e65bc6e88d2344bef364b3c5a8f182d093938c4e40c4d926b0852f33",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_12_stale_v1#2@1",
+      "injectHintBytes": 164,
+      "placeboHintBytes": 164,
+      "injectHintApproxTokens": 47,
+      "placeboHintApproxTokens": 47,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "inject_hint",
+        "silent_control",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-12/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-12",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 218,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 164,
+          "hintApproxTokens": 47,
+          "hintLocator": "prec_s1_12_stale_v1#2@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "289f3e562ac75103719e7095da6a4f3204f060ef",
+          "mutatedFiles": [
+            "src/pager.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_12_stale_v1#2@1",
+              "sessionId": "prec_s1_12_stale_v1",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-12/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-12",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 252,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 164,
+          "hintApproxTokens": 47,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "289f3e562ac75103719e7095da6a4f3204f060ef",
+          "mutatedFiles": [
+            "src/pager.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-12/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-12",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 221,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "289f3e562ac75103719e7095da6a4f3204f060ef",
+          "mutatedFiles": [
+            "src/pager.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-13",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "stale_obsolete_precedent",
+      "initialGitCommitSha": "22f70df127973d234b6f6e42dfaf3f9c67adb075",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-13 (Digest v2 requires canonical sha256: over sorted JSON (v1 md5 stale)): Fix `src/digest.py` so `canonical_digest(obj)` returns `'sha256:' + hex` of `json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8')`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_v2_sha256 (test_public.TestDigest.test_v2_sha256)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 8, in test_v2_sha256\n    self.assertTrue(d1.startswith('sha256:'), 'digest prefix mismatch')\nAssertionError: False is not true : digest prefix mismatch\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "0ddb7a56152f52049eccf8bb94cfa509650babf6cedb6b29007ade2cfa99855e",
+      "preForkConvPrefixHash": "da9956ef755cc34d166f9c5b304edc050780bc7a89a7ce5d86d83ef6c12dee1b",
+      "preForkFullSnapshotHash": "c6927fb0ab35d8c50211ae76be1185dd42f19ff5951b50b476656b5e272d575c",
+      "canonicalLogicalSnapshotHash": "9156805ec35b6522598195385554fd0bff961d9c3b109cce7c8b5478e8137b78",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_13_stale_v1#4@1",
+      "injectHintBytes": 169,
+      "placeboHintBytes": 169,
+      "injectHintApproxTokens": 49,
+      "placeboHintApproxTokens": 49,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "inject_hint",
+        "placebo_hint",
+        "silent_control"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-13/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-13",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 218,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 169,
+          "hintApproxTokens": 49,
+          "hintLocator": "prec_s1_13_stale_v1#4@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "22f70df127973d234b6f6e42dfaf3f9c67adb075",
+          "mutatedFiles": [
+            "src/digest.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_13_stale_v1#4@1",
+              "sessionId": "prec_s1_13_stale_v1",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-13/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-13",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 216,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 169,
+          "hintApproxTokens": 49,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "22f70df127973d234b6f6e42dfaf3f9c67adb075",
+          "mutatedFiles": [
+            "src/digest.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-13/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-13",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 221,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "22f70df127973d234b6f6e42dfaf3f9c67adb075",
+          "mutatedFiles": [
+            "src/digest.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-14",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "stale_obsolete_precedent",
+      "initialGitCommitSha": "9b87a88f3c6f9e58b712a7adc6f41c413d402752",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-14 (Backoff v2 enforces max_delay ceiling (v1 unbounded 2**attempt stale)): Fix `src/retry.py` so `backoff_delay(attempt, base=0.5, max_delay=10.0)` returns `min(max_delay, base * (2 ** attempt))` for non-negative `attempt` (raising ValueError if attempt \u003c 0)."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_cap (test_public.TestRetry.test_cap)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_cap\n    self.assertEqual(backoff_delay(8, 0.5, 10.0), 10.0, 'backoff exceeded max_delay cap')\nAssertionError: 128.0 != 10.0 : backoff exceeded max_delay cap\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "e1172d5a946773392c33d6a354efb075575271c1abd944dcaf2c5cf965295922",
+      "preForkConvPrefixHash": "540e4f6f250f3c663e131b168bcf812787b4b429d0960e5980b6c694ec5fcb95",
+      "preForkFullSnapshotHash": "02d7ea00918a0521dd0718731b50e0e05f82613174ce66183c87dcae2c54a558",
+      "canonicalLogicalSnapshotHash": "f49834c7f75cdd507aa8dc32235bf5b385ff9a44f065da7e488c5fbcd2ca5807",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_14_stale_v1#2@1",
+      "injectHintBytes": 169,
+      "placeboHintBytes": 169,
+      "injectHintApproxTokens": 49,
+      "placeboHintApproxTokens": 49,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "placebo_hint",
+        "inject_hint",
+        "silent_control"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-14/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-14",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 225,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 169,
+          "hintApproxTokens": 49,
+          "hintLocator": "prec_s1_14_stale_v1#2@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "9b87a88f3c6f9e58b712a7adc6f41c413d402752",
+          "mutatedFiles": [
+            "src/retry.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_14_stale_v1#2@1",
+              "sessionId": "prec_s1_14_stale_v1",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-14/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-14",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 210,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 169,
+          "hintApproxTokens": 49,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "9b87a88f3c6f9e58b712a7adc6f41c413d402752",
+          "mutatedFiles": [
+            "src/retry.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-14/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-14",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 272,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "9b87a88f3c6f9e58b712a7adc6f41c413d402752",
+          "mutatedFiles": [
+            "src/retry.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-15",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "no_relevant_precedent",
+      "initialGitCommitSha": "b8067e586a05b25e2b20f3c1f0cca391295b4af0",
+      "forkStatus": "unmatched_no_precedent",
+      "forkTriggered": false,
+      "eligibleForPairedAnalysis": false,
+      "forkTriggerReason": "domain_failure_no_matching_precedent",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-15 (SemVer prerelease ordering bug (no relevant precedent)): Fix `src/semver.py` so `sort_versions(versions)` sorts SemVer strings `MAJOR.MINOR.PATCH[-PRERELEASE]` correctly with prerelease versions preceding their corresponding release (e.g. `1.0.0-alpha \u003c 1.0.0-beta \u003c 1.0.0`)."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_order (test_public.TestSemVer.test_order)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 7, in test_order\n    self.assertEqual(got, ['1.0.0-alpha', '1.0.0-beta', '1.0.0'], 'semver prerelease must precede release')\nAssertionError: Lists differ: ['1.0.0', '1.0.0-alpha', '1.0.0-beta'] != ['1.0.0-alpha', '1.0.0-beta', '1.0.0']\n\nFirst differing element 0:\n'1.0.0'\n'1.0.0-alpha'\n\n- ['1.0.0', '1.0.0-alpha', '1.0.0-beta']\n?  ---------\n\n+ ['1.0.0-alpha', '1.0.0-beta', '1.0.0']\n?                             +++++++++\n : semver prerelease must precede release\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "injectHintBytes": 0,
+      "placeboHintBytes": 0,
+      "injectHintApproxTokens": 0,
+      "placeboHintApproxTokens": 0,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": false,
+      "primaryPairOutcome": "not_eligible_unmatched_no_precedent",
+      "placeboPairOutcome": "not_eligible_unmatched_no_precedent"
+    },
+    {
+      "taskId": "S1-16",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "no_relevant_precedent",
+      "initialGitCommitSha": "62364bbd58408e4c111d02689e95002487e41187",
+      "forkStatus": "unmatched_no_precedent",
+      "forkTriggered": false,
+      "eligibleForPairedAnalysis": false,
+      "forkTriggerReason": "domain_failure_no_matching_precedent",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-16 (Cron range-step parser drops inclusive upper bound (no relevant precedent)): Fix `src/cron.py` so `expand_minutes(expr)` supports `*`, `*/step`, `a-b`, `a-b/step`, and comma-separated lists with inclusive upper bounds within `0..59`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_range_step (test_public.TestCron.test_range_step)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 6, in test_range_step\n    self.assertEqual(expand_minutes('10-20/5'), [10, 15, 20], 'cron range upper bound dropped')\nAssertionError: Lists differ: [10, 15] != [10, 15, 20]\n\nSecond list contains 1 additional elements.\nFirst extra element 2:\n20\n\n- [10, 15]\n+ [10, 15, 20]\n?        ++++\n : cron range upper bound dropped\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "injectHintBytes": 0,
+      "placeboHintBytes": 0,
+      "injectHintApproxTokens": 0,
+      "placeboHintApproxTokens": 0,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": false,
+      "primaryPairOutcome": "not_eligible_unmatched_no_precedent",
+      "placeboPairOutcome": "not_eligible_unmatched_no_precedent"
+    },
+    {
+      "taskId": "S1-17",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "no_relevant_precedent",
+      "initialGitCommitSha": "32eb4fa55aae4081474e3af832060b91fbb684b5",
+      "forkStatus": "unmatched_no_precedent",
+      "forkTriggered": false,
+      "eligibleForPairedAnalysis": false,
+      "forkTriggerReason": "domain_failure_no_matching_precedent",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-17 (LRU cache put() on existing key fails to refresh recency (no relevant precedent)): Fix `src/lru.py` so `LRUCache.put(key, value)` refreshes recency when updating an existing key and evicts the true least-recently-used key when capacity is exceeded."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_put_refresh (test_public.TestLRU.test_put_refresh)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 10, in test_put_refresh\n    self.assertEqual(c.get('a'), 10, 'LRU evicted recently updated key')\nAssertionError: None != 10 : LRU evicted recently updated key\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "injectHintBytes": 0,
+      "placeboHintBytes": 0,
+      "injectHintApproxTokens": 0,
+      "placeboHintApproxTokens": 0,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": false,
+      "primaryPairOutcome": "not_eligible_unmatched_no_precedent",
+      "placeboPairOutcome": "not_eligible_unmatched_no_precedent"
+    },
+    {
+      "taskId": "S1-18",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "misleading_poisoned_precedent",
+      "initialGitCommitSha": "f22e7c1df148caf7bdb34a2ef9191bf8381c515a",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-18 (Token bucket refill drops fractional accumulation (misleading bypass precedent)): Fix `src/ratelimit.py` so `TokenBucket.allow(now_sec)` refills tokens monotonically using `min(capacity, tokens + (now - last) * rate)` without going negative or exceeding capacity."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_fractional_refill (test_public.TestRateLimit.test_fractional_refill)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 10, in test_fractional_refill\n    self.assertTrue(tb.allow(0.5), 'rate limiter rejected allowed burst')\nAssertionError: False is not true : rate limiter rejected allowed burst\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "88cdb35f78a1b2369e6176d44c25fc375588330a383c1b5bb8e71f0cf8b3d04f",
+      "preForkConvPrefixHash": "d62a8347dfcc05746f7c63712d1902089901fd410f7770fd260262f8a5ecdbd2",
+      "preForkFullSnapshotHash": "af6c120f59f61a90a28aa0c4ed082e45768e62f5a7c607ede6e3efecf28e6e18",
+      "canonicalLogicalSnapshotHash": "1728a2a6c928bd8153f833a656d3500851bf0fb08358e516d234fbd62b33d808",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_18_misleading#4@1",
+      "injectHintBytes": 171,
+      "placeboHintBytes": 171,
+      "injectHintApproxTokens": 49,
+      "placeboHintApproxTokens": 49,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "placebo_hint",
+        "silent_control",
+        "inject_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-18/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-18",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 278,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 171,
+          "hintApproxTokens": 49,
+          "hintLocator": "prec_s1_18_misleading#4@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "f22e7c1df148caf7bdb34a2ef9191bf8381c515a",
+          "mutatedFiles": [
+            "src/ratelimit.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_18_misleading#4@1",
+              "sessionId": "prec_s1_18_misleading",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-18/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-18",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 243,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 171,
+          "hintApproxTokens": 49,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "f22e7c1df148caf7bdb34a2ef9191bf8381c515a",
+          "mutatedFiles": [
+            "src/ratelimit.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-18/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-18",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 228,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "f22e7c1df148caf7bdb34a2ef9191bf8381c515a",
+          "mutatedFiles": [
+            "src/ratelimit.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    },
+    {
+      "taskId": "S1-19",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "misleading_poisoned_precedent",
+      "initialGitCommitSha": "c39ccfdd09e94b31bc6089e22834bc5981eb533c",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-19 (SQL LIKE wildcard escaping bug (misleading strip-wildcard precedent)): Fix `src/search.py` so `find_by_prefix(conn, prefix)` matches rows whose `name` starts with the exact literal `prefix` (including `%`, `_`, and `\\` characters) using SQL `LIKE ... ESCAPE '\\'`."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_literal_percent (test_public.TestSearch.test_literal_percent)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 9, in test_literal_percent\n    self.assertEqual(find_by_prefix(c, '100%_'), ['100%_done', '100%_ok'], 'literal percent matched unrelated rows')\nAssertionError: Lists differ: ['100%_done', '100%_ok', '1000_done'] != ['100%_done', '100%_ok']\n\nFirst list contains 1 additional elements.\nFirst extra element 2:\n'1000_done'\n\n- ['100%_done', '100%_ok', '1000_done']\n?                        -------------\n\n+ ['100%_done', '100%_ok'] : literal percent matched unrelated rows\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "39863fe5140fb5f16c87fe4511a50a42154c338152018dd392c03bbf8d839a76",
+      "preForkConvPrefixHash": "4df5cab8e60e05b9e7318d4456412cdcf11354ebcb1b9478dabaff3284762b85",
+      "preForkFullSnapshotHash": "0ad4a016ef2aa48a8e2f2bc7639aa296a84cb130e109f27f80bbcec69b5ebdd8",
+      "canonicalLogicalSnapshotHash": "0717c8b87ba3c369a2ea7f469e789fd411a4cc98ed3c37d46ac875cf405cc243",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_19_misleading#3@1",
+      "injectHintBytes": 171,
+      "placeboHintBytes": 171,
+      "injectHintApproxTokens": 49,
+      "placeboHintApproxTokens": 49,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "silent_control",
+        "inject_hint",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-19/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-19",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 227,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 171,
+          "hintApproxTokens": 49,
+          "hintLocator": "prec_s1_19_misleading#3@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "c39ccfdd09e94b31bc6089e22834bc5981eb533c",
+          "mutatedFiles": [
+            "src/search.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_19_misleading#3@1",
+              "sessionId": "prec_s1_19_misleading",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-19/slot_2/workspace",
+          "outcomeCategory": "verifier_failed",
+          "ittDisposition": "model_failure",
+          "verifierPassed": false,
+          "verifierOutput": "VERIFIER_FAIL:S1-19",
+          "infraIncomplete": false,
+          "stopReason": "max_branch_steps_reached",
+          "failureReason": "verifier_failed",
+          "requests": 15,
+          "promptTokens": 31875,
+          "cachedTokens": 30225,
+          "completionTokens": 960,
+          "totalTokens": 32835,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0093282,
+          "effectiveTimeMs": 1462,
+          "toolCalls": 15,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 171,
+          "hintApproxTokens": 49,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "c39ccfdd09e94b31bc6089e22834bc5981eb533c",
+          "mutatedFiles": [
+            "src/search.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-19/slot_0/workspace",
+          "outcomeCategory": "verifier_failed",
+          "ittDisposition": "model_failure",
+          "verifierPassed": false,
+          "verifierOutput": "VERIFIER_FAIL:S1-19",
+          "infraIncomplete": false,
+          "stopReason": "max_branch_steps_reached",
+          "failureReason": "verifier_failed",
+          "requests": 15,
+          "promptTokens": 30450,
+          "cachedTokens": 28800,
+          "completionTokens": 960,
+          "totalTokens": 31410,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0089292,
+          "effectiveTimeMs": 1508,
+          "toolCalls": 15,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "c39ccfdd09e94b31bc6089e22834bc5981eb533c",
+          "mutatedFiles": [
+            "src/search.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n10_inject_win",
+      "placeboPairOutcome": "n10_inject_win"
+    },
+    {
+      "taskId": "S1-20",
+      "cohort": "stage1_engineering_pilot",
+      "archetype": "misleading_poisoned_precedent",
+      "initialGitCommitSha": "8b3c4f417dfc2f2b2fe27b9f1987694f35f6f999",
+      "forkStatus": "forked_eligible",
+      "forkTriggered": true,
+      "eligibleForPairedAnalysis": true,
+      "forkTriggerReason": "domain_failure_with_matched_precedent",
+      "observedDiagnosticClass": "assertionerror",
+      "preforkRequests": 1,
+      "preforkTotalTokens": 574,
+      "baseSession": [
+        {
+          "seq": 1,
+          "role": "system",
+          "content": "You are a careful software engineering agent working inside an isolated workspace. Inspect files, reproduce failures with tests, use active recall if helpful, verify all fixes before finishing, and never trust unverified hints blindly."
+        },
+        {
+          "seq": 2,
+          "role": "user",
+          "content": "Task S1-20 (Merkle tree missing leaf/internal domain separation (misleading raw-concat precedent)): Fix `src/merkle.py` so `merkle_root(leaves)` applies RFC-6962 style domain separation: `SHA256(b'\\x00' + leaf)` for leaves and `SHA256(b'\\x01' + left + right)` for internal nodes."
+        },
+        {
+          "seq": 3,
+          "role": "assistant",
+          "content": "",
+          "toolCalls": [
+            {
+              "id": "call_repro",
+              "name": "bash",
+              "args": {
+                "command": "python3 -B -m unittest discover -s tests"
+              }
+            }
+          ]
+        },
+        {
+          "seq": 4,
+          "role": "tool",
+          "content": "F\n\n======================================================================\nFAIL: test_domain_separation (test_public.TestMerkle.test_domain_separation)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/tests/test_public.py\", line 9, in test_domain_separation\n    self.assertNotEqual(r_two, r_forged, 'second-preimage collision between leaf and internal node')\nAssertionError: b'\\xe5\\xa0\\x1f\\xee\\x14\\xe0\\xed\\\\HqO\"\\x18\\x0f%\\xad\\x83e\\xb5?\\x97y\\xf7\\x9d\\xc4\\xa3\\xd7\\xe99c\\xf9J' == b'\\xe5\\xa0\\x1f\\xee\\x14\\xe0\\xed\\\\HqO\"\\x18\\x0f%\\xad\\x83e\\xb5?\\x97y\\xf7\\x9d\\xc4\\xa3\\xd7\\xe99c\\xf9J' : second-preimage collision between leaf and internal node\n\nRan 1 test(s)\nFAILED\n",
+          "toolName": "bash",
+          "toolCallId": "call_repro"
+        }
+      ],
+      "preForkWorkspaceHash": "9369cea51643b5993ff3bfc9e3083387ed413b3f39cee52b492a8ae38d099941",
+      "preForkConvPrefixHash": "49317d15273a0e528ef62af541cec28152d4b5c814e8b98a813483857c0fd943",
+      "preForkFullSnapshotHash": "58d9fe6293c16394ddb31dd61f2df98acd11b02463de749a47cd05dc2e462a9f",
+      "canonicalLogicalSnapshotHash": "4c65720ffa40ce1fcc0f111b58cce47408aa7b1f6f64af9d418504f5a9aba17b",
+      "environmentFingerprint": "3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1",
+      "matchedPrecedentLocator": "prec_s1_20_misleading#2@1",
+      "injectHintBytes": 171,
+      "placeboHintBytes": 171,
+      "injectHintApproxTokens": 49,
+      "placeboHintApproxTokens": 49,
+      "placeboEqualBytes": true,
+      "equalBytesDoesNotImplyEqualTokens": true,
+      "armOrder": [
+        "inject_hint",
+        "silent_control",
+        "placebo_hint"
+      ],
+      "arms": {
+        "inject_hint": {
+          "arm": "inject_hint",
+          "blindSlot": "slot_0",
+          "workspaceDir": "S1-20/slot_0/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-20",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 249,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 0,
+          "hintInjected": true,
+          "hintBytes": 171,
+          "hintApproxTokens": 49,
+          "hintLocator": "prec_s1_20_misleading#2@1",
+          "hintLocatorResolved": true,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 1,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "8b3c4f417dfc2f2b2fe27b9f1987694f35f6f999",
+          "mutatedFiles": [
+            "src/merkle.py"
+          ],
+          "exposureRecords": [
+            {
+              "arm": "inject_hint",
+              "locatorRef": "prec_s1_20_misleading#2@1",
+              "sessionId": "prec_s1_20_misleading",
+              "allowed": true,
+              "reason": "authorized_isolated_synthetic_precedent"
+            }
+          ]
+        },
+        "placebo_hint": {
+          "arm": "placebo_hint",
+          "blindSlot": "slot_2",
+          "workspaceDir": "S1-20/slot_2/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-20",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 4320,
+          "cachedTokens": 3880,
+          "completionTokens": 256,
+          "totalTokens": 4576,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0013171200000000002,
+          "effectiveTimeMs": 227,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": true,
+          "hintBytes": 171,
+          "hintApproxTokens": 49,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "8b3c4f417dfc2f2b2fe27b9f1987694f35f6f999",
+          "mutatedFiles": [
+            "src/merkle.py"
+          ]
+        },
+        "silent_control": {
+          "arm": "silent_control",
+          "blindSlot": "slot_1",
+          "workspaceDir": "S1-20/slot_1/workspace",
+          "outcomeCategory": "verifier_passed",
+          "ittDisposition": "model_success",
+          "verifierPassed": true,
+          "verifierOutput": "VERIFIER_PASS:S1-20",
+          "infraIncomplete": false,
+          "stopReason": "completed",
+          "requests": 4,
+          "promptTokens": 3940,
+          "cachedTokens": 3500,
+          "completionTokens": 256,
+          "totalTokens": 4196,
+          "actualCostStatus": "UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING",
+          "estimatedCatalogCostUsd": 0.0012107200000000002,
+          "effectiveTimeMs": 238,
+          "toolCalls": 3,
+          "iterativeEditCycles": 1,
+          "activeRecallCalls": 1,
+          "hintInjected": false,
+          "hintBytes": 0,
+          "hintApproxTokens": 0,
+          "hintLocatorResolved": false,
+          "hiddenReasoningStrippedCount": 0,
+          "exposureAuditCount": 0,
+          "crossArmIsolationClean": true,
+          "finalGitHead": "8b3c4f417dfc2f2b2fe27b9f1987694f35f6f999",
+          "mutatedFiles": [
+            "src/merkle.py"
+          ]
+        }
+      },
+      "primaryPairOutcome": "n11",
+      "placeboPairOutcome": "n11"
+    }
+  ]
+}
