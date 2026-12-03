@@ -5,6 +5,12 @@ import type { HubEventNotice } from "../../lib/hub-types";
 /** A stream that ended without delivering anything is restarted after this delay, doubled each time. */
 const RECONNECT_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
+/**
+ * Maximum consecutive failed subscribe / immediate-close attempts before automatic reconnect stops
+ * and the panel enters explicit degraded-polling mode (R2-SOL-02 / R3-B1). A healthy stream that
+ * opens or delivers events resets this counter; manual `reconnect()` resets it and retries.
+ */
+export const MAX_AUTO_RECONNECT_ATTEMPTS = 5;
 /** Notices held while the stream that sends them is not yet known; past it they count as missed. */
 const MAX_HELD_NOTICES = 256;
 /** Resyncs after a hole within this window; past it the events of a hole are reported lost instead. */
@@ -49,24 +55,17 @@ export type HubReadToken = { session: string; epoch: number; cursor: string };
  * and whenever the stream ends with a reset, the events in between are reported lost (`onLost`) rather
  * than silently treated as caught up, and the stream carries on.
  *
- * Streams. Every start returns the stream's number and every notice carries it: notices of a stream
- * this panel replaced (or of a previous mount) are ignored, and notices that arrive before the start
- * answers are held until it does. A stream numbers its notices from 1; a hole means a notice never
- * arrived.
- *
- * The first view read starts the stream at the end of the history (`viewRead`); its opening notice makes
- * the panel read the view once more, so nothing between the two is missed. A stream that ended for a
- * resync or a refused cursor is not resumed from any cursor: the panel re-reads Core's view and the next
- * stream starts at the end. A stream that ended without opening is restarted only after a delay that
- * doubles each time, so a stream the Host keeps refusing cannot become a reconnect loop. Restarts happen
- * on a view read, which the panel's poll keeps doing while the stream is down.
+ * Bounded reconnect (R2-SOL-02 / R3-B1). A single owner drives `bridge.startHubEvents` directly with
+ * exponential backoff up to `MAX_AUTO_RECONNECT_ATTEMPTS` consecutive failures. Once exhausted, auto
+ * retries stop (`exhausted = true`), HubView polling continues uninterrupted, and explicit `reconnect()`
+ * resets the budget and attempts recovery from the preserved applied cursor.
  */
-export function useHubStream(sessionId: string, fallbackEnd: string, handlers: Handlers) {
+export function useHubStream(sessionId: string, fallbackEnd: string, handlers: Handlers, degradedEnd?: string) {
   const [live, setLive] = useState(false);
   // Why the last stream ended, while the panel polls instead.
   const [end, setEnd] = useState("");
-  // The stream to run: the cursor it resumes after. A new value replaces the window's stream.
-  const [connection, setConnection] = useState<{ after: string; attempt: number }>();
+  // True once automatic subscribe retries exhausted their finite budget; user can still call `reconnect()`.
+  const [exhausted, setExhausted] = useState(false);
   const started = useRef(false);
   const applied = useRef("");
   const taken = useRef("");
@@ -75,7 +74,14 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
   const epoch = useRef(0);
   const delivered = useRef(false);
   const failures = useRef(0);
-  const reconnect = useRef<{ at: number }>();
+  const exhaustedRef = useRef(false);
+  const reconnectAt = useRef<{ at: number }>();
+  // Single-owner subscription guard: at most one startHubEvents call in flight per session.
+  const disposedRef = useRef(false);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const connectSeq = useRef(0);
+  const connecting = useRef(false);
   // The stream this panel runs (undefined while its start has not answered), the newest stream number
   // it has started, the notices held until the start answers, and the last notice number taken.
   const stream = useRef<number>();
@@ -86,8 +92,75 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
   // The running stream had a hole: nothing more of it is taken; it is being replaced (resync).
   const broken = useRef(false);
   const resyncs = useRef<number[]>([]);
-  const current = useRef({ handlers, fallbackEnd });
-  current.current = { handlers, fallbackEnd };
+  const current = useRef({ handlers, fallbackEnd, degradedEnd });
+  current.current = { handlers, fallbackEnd, degradedEnd };
+
+  const takeRef = useRef<(next: HubEventNotice) => void>(() => {});
+  const holeRef = useRef<() => boolean>(() => false);
+
+  const connect = useCallback((after: string) => {
+    if (disposedRef.current) return;
+    const seq = ++connectSeq.current;
+    const targetSession = sessionIdRef.current;
+    connecting.current = true;
+    reconnectAt.current = undefined;
+    delivered.current = false;
+    stream.current = undefined;
+    held.current = [];
+    heldOverflow.current = false;
+    lastSeq.current = 0;
+    broken.current = false;
+    bridge.startHubEvents(targetSession, after)
+      .then(id => {
+        if (disposedRef.current || connectSeq.current !== seq || sessionIdRef.current !== targetSession) return;
+        connecting.current = false;
+        if (!id) {
+          // No stream was started (a host without one): the panel polls.
+          held.current = [];
+          heldOverflow.current = false;
+          setLive(false);
+          return;
+        }
+        reconnectAt.current = undefined;
+        exhaustedRef.current = false;
+        setExhausted(false);
+        floor.current = Math.max(floor.current, id - 1);
+        stream.current = id;
+        const mine = held.current.filter(next => next.stream === id);
+        const overflow = heldOverflow.current;
+        held.current = [];
+        heldOverflow.current = false;
+        setLive(true);
+        setEnd("");
+        current.current.handlers.onConnected?.();
+        for (const next of mine) {
+          if (stream.current !== id) break;
+          takeRef.current(next);
+        }
+        // Held notices were dropped: a hole in this stream.
+        if (overflow && stream.current === id && !broken.current) holeRef.current();
+      })
+      .catch(cause => {
+        if (disposedRef.current || connectSeq.current !== seq || sessionIdRef.current !== targetSession) return;
+        connecting.current = false;
+        held.current = [];
+        heldOverflow.current = false;
+        stream.current = undefined;
+        broken.current = false;
+        setLive(false);
+        failures.current += 1;
+        if (failures.current >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+          exhaustedRef.current = true;
+          setExhausted(true);
+          reconnectAt.current = undefined;
+          setEnd(current.current.degradedEnd || current.current.fallbackEnd);
+        } else {
+          const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** (failures.current - 1));
+          reconnectAt.current = { at: Date.now() + delay };
+        }
+        current.current.handlers.onError(cause);
+      });
+  }, []);
 
   // A notice of the running stream was not received or not applied. A later view read does not cover
   // the events only the stream carries, so the stream is replaced by one replaying history after the
@@ -107,9 +180,10 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     broken.current = true;
     taken.current = after;
     stream.current = undefined;
-    setConnection(previous => ({ after, attempt: (previous?.attempt ?? 0) + 1 }));
+    connect(after);
     return true;
-  }, []);
+  }, [connect]);
+  holeRef.current = hole;
 
   const take = useCallback((next: HubEventNotice) => {
     const { handlers } = current.current;
@@ -119,8 +193,16 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     if (next.closed) {
       if (missing) handlers.onMissed();
       failures.current = delivered.current ? 0 : failures.current + 1;
-      const delay = failures.current ? Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** (failures.current - 1)) : 0;
-      reconnect.current = { at: Date.now() + delay };
+      if (failures.current >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+        exhaustedRef.current = true;
+        setExhausted(true);
+        reconnectAt.current = undefined;
+        setEnd(next.error || current.current.degradedEnd || current.current.fallbackEnd);
+      } else {
+        const delay = failures.current ? Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** (failures.current - 1)) : 0;
+        reconnectAt.current = { at: Date.now() + delay };
+        setEnd(next.error || current.current.fallbackEnd);
+      }
       // The closing cursor is the backend's processed position: it is never adopted. A reset also drops
       // the page's own positions, so the next stream starts at the end and what happened in between is
       // not replayed.
@@ -132,7 +214,6 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
       }
       stream.current = undefined;
       setLive(false);
-      setEnd(next.error || current.current.fallbackEnd);
       handlers.onEnd();
       return;
     }
@@ -140,6 +221,10 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     if (next.opened || next.events.length) {
       delivered.current = true;
       failures.current = 0;
+      if (exhaustedRef.current) {
+        exhaustedRef.current = false;
+        setExhausted(false);
+      }
     }
     try {
       handlers.onNotice(next);
@@ -150,27 +235,34 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     }
     if (next.cursor) taken.current = next.cursor;
   }, [hole]);
+  takeRef.current = take;
 
   // The listener lives as long as the panel's session and stops the window's stream when it goes. A
   // cursor belongs to its session, so another session starts over.
   useEffect(() => {
-    let disposed = false;
+    disposedRef.current = false;
+    sessionIdRef.current = sessionId;
+    connectSeq.current += 1;
+    connecting.current = false;
     started.current = false;
     applied.current = "";
     taken.current = "";
     epoch.current += 1;
     delivered.current = false;
     failures.current = 0;
-    reconnect.current = undefined;
+    exhaustedRef.current = false;
+    reconnectAt.current = undefined;
     stream.current = undefined;
     held.current = [];
+    heldOverflow.current = false;
+    lastSeq.current = 0;
     broken.current = false;
     resyncs.current = [];
     setLive(false);
     setEnd("");
-    setConnection(undefined);
+    setExhausted(false);
     const off = onHubEvent(next => {
-      if (disposed || next.sessionId !== sessionId || next.stream <= floor.current) return;
+      if (disposedRef.current || next.sessionId !== sessionId || next.stream <= floor.current) return;
       if (stream.current === undefined) {
         if (held.current.length < MAX_HELD_NOTICES) held.current.push(next);
         else heldOverflow.current = true;
@@ -178,81 +270,47 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
       }
       if (next.stream === stream.current) take(next);
     });
-    return () => { disposed = true; off(); void bridge.stopHubEvents().catch(() => undefined); };
+    return () => {
+      disposedRef.current = true;
+      connectSeq.current += 1;
+      connecting.current = false;
+      off();
+      void bridge.stopHubEvents().catch(() => undefined);
+    };
   }, [sessionId, take]);
-
-  // Each connection replaces the window's stream with one resuming after the applied cursor.
-  useEffect(() => {
-    if (!connection) return;
-    let disposed = false;
-    delivered.current = false;
-    stream.current = undefined;
-    held.current = [];
-    heldOverflow.current = false;
-    lastSeq.current = 0;
-    broken.current = false;
-    bridge.startHubEvents(sessionId, connection.after)
-      .then(id => {
-        if (disposed) return;
-        if (!id) {
-          // No stream was started (a host without one): the panel polls.
-          held.current = [];
-          heldOverflow.current = false;
-          setLive(false);
-          return;
-        }
-        reconnect.current = undefined;
-        floor.current = Math.max(floor.current, id - 1);
-        stream.current = id;
-        const mine = held.current.filter(next => next.stream === id);
-        const overflow = heldOverflow.current;
-        held.current = [];
-        heldOverflow.current = false;
-        setLive(true);
-        setEnd("");
-        current.current.handlers.onConnected?.();
-        for (const next of mine) {
-          if (stream.current !== id) break;
-          take(next);
-        }
-        // Held notices were dropped: a hole in this stream.
-        if (overflow && stream.current === id && !broken.current) hole();
-      })
-      .catch(cause => {
-        if (disposed) return;
-        // SR-02 B1: a failed StartHubEvents must clear stream state and schedule bounded exponential
-        // backoff reconnect instead of leaving started=true with no retry timer forever.
-        held.current = [];
-        heldOverflow.current = false;
-        stream.current = undefined;
-        broken.current = false;
-        setLive(false);
-        failures.current += 1;
-        const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** (failures.current - 1));
-        reconnect.current = { at: Date.now() + delay };
-        current.current.handlers.onError(cause);
-      });
-    return () => { disposed = true; };
-  }, [sessionId, connection, take, hole]);
 
   /** Called as a read of Core's view begins: the token names what a successful read will cover. */
   const beginRead = useCallback((): HubReadToken => ({ session: sessionId, epoch: epoch.current, cursor: taken.current }), [sessionId]);
 
   /**
    * The panel read its view. A token from `beginRead` promotes what that read covered to the applied
-   * cursor. The first read starts the stream; a later one restarts an ended stream once its delay has passed.
+   * cursor. The first read starts the stream; a later one restarts an ended stream once its delay has
+   * passed, unless automatic reconnect has exhausted its finite retry budget.
    */
   const viewRead = useCallback((token?: HubReadToken) => {
     if (token && token.session === sessionId && token.epoch === epoch.current && token.cursor) applied.current = token.cursor;
-    const pending = reconnect.current;
+    if (exhaustedRef.current || connecting.current) return;
+    const pending = reconnectAt.current;
     if (!started.current) {
       started.current = true;
-      setConnection({ after: applied.current, attempt: 0 });
+      connect(applied.current);
     } else if (pending && Date.now() >= pending.at) {
-      reconnect.current = undefined;
-      setConnection(previous => ({ after: applied.current, attempt: (previous?.attempt ?? 0) + 1 }));
+      reconnectAt.current = undefined;
+      connect(applied.current);
     }
-  }, [sessionId]);
+  }, [sessionId, connect]);
+
+  /** Explicit user recovery from degraded polling: resets retry budget and reconnects from applied cursor. */
+  const manualReconnect = useCallback(() => {
+    if (disposedRef.current) return;
+    failures.current = 0;
+    exhaustedRef.current = false;
+    setExhausted(false);
+    setEnd("");
+    reconnectAt.current = undefined;
+    started.current = true;
+    connect(applied.current);
+  }, [connect]);
 
   const getAppliedCursor = useCallback(() => applied.current, []);
 
@@ -270,5 +328,15 @@ export function useHubStream(sessionId: string, fallbackEnd: string, handlers: H
     current.current.handlers.onLost();
   }, [sessionId]);
 
-  return { live, end, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset };
+  return {
+    live,
+    end,
+    exhausted,
+    reconnect: manualReconnect,
+    beginRead,
+    viewRead,
+    getAppliedCursor,
+    advanceReconciledCursor,
+    handleHistoryReset,
+  };
 }

@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { HubAgent, HubTask } from "../../lib/hub-types";
+import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { LumenIndicator } from "../primitives/LumenIndicator";
@@ -95,16 +96,18 @@ type Props = {
   task: string;
   streamLive: boolean;
   streamEnd: string;
+  streamExhausted?: boolean;
   error: string;
   labels: AppCopy;
   onSelectAgent: (sessionId: string) => void;
   onSelectTask: (taskId: string) => void;
   onPlan: () => void;
   onRefresh: () => void;
+  onReconnect?: () => void;
 };
 
 /** The wide layout's left column (DESIGN §14.8): the Hub's agent tree, then its tasks. */
-export function TimelineAgents({ agents, tasks, agent, task, streamLive, streamEnd, error, labels, onSelectAgent, onSelectTask, onPlan, onRefresh }: Props) {
+export function TimelineAgents({ agents, tasks, agent, task, streamLive, streamEnd, streamExhausted, error, labels, onSelectAgent, onSelectTask, onPlan, onRefresh, onReconnect }: Props) {
   return (
     <nav className="tl-side" aria-label={labels.hubAgents}>
       <div className="tl-side-head">
@@ -112,7 +115,14 @@ export function TimelineAgents({ agents, tasks, agent, task, streamLive, streamE
         <span className={`tl-stream${streamLive ? " is-live" : ""}`}>{streamLive ? labels.hubLive : labels.tlPolling}</span>
         <IconButton size="sm" label={labels.runtimeRefresh} icon={<Icon name="refresh" size={13} />} onClick={onRefresh} />
       </div>
-      {!streamLive && streamEnd && <p className="tl-side-note">{streamEnd}</p>}
+      {!streamLive && streamEnd && (
+        <div className="tl-side-note">
+          <span>{streamEnd}</span>
+          {streamExhausted && onReconnect && (
+            <Button size="sm" variant="ghost" onClick={onReconnect}>{labels.hubStreamReconnect}</Button>
+          )}
+        </div>
+      )}
       {error && <p className="tl-side-note is-bad" role="alert">{error}</p>}
       <div className="tl-side-scroll">
         {agents.length === 0 && !error && <p className="tl-side-note">{labels.hubNoAgents}</p>}

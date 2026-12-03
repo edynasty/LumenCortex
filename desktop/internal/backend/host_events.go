@@ -74,9 +74,13 @@ type HostEventsPage struct {
 func (r *Runtime) EventsHistory(ctx context.Context, sessionID, after string, limit int) (HostEventsPage, error) {
 	r.mu.RLock()
 	h, err := r.hostLocked()
+	known := r.eventKnown
 	r.mu.RUnlock()
 	if err != nil {
 		return HostEventsPage{}, err
+	}
+	if known == nil {
+		known = desktopKnowsEvent
 	}
 	page, err := h.client.EventsHistory(ctx, hostapi.EventsHistoryRequest{Scope: h.client.Session(sessionID), After: after, Limit: limit})
 	if reset, ok := cursorReset(err); ok {
@@ -85,7 +89,7 @@ func (r *Runtime) EventsHistory(ctx context.Context, sessionID, after string, li
 	if err != nil {
 		return HostEventsPage{}, err
 	}
-	if err := knownEventSchemas(page.Events); err != nil {
+	if err := validateHistoryPage(page, known); err != nil {
 		return HostEventsPage{}, err
 	}
 	return HostEventsPage{Events: hostEvents(page.Events), NextCursor: page.NextCursor, PrunedThrough: page.PrunedThrough, HasMore: page.HasMore}, nil
@@ -96,10 +100,48 @@ func (r *Runtime) EventsHistory(ctx context.Context, sessionID, after string, li
 // applying the page without it would show an incomplete history as complete, so none of it is applied.
 var ErrEventSchemaUnsupported = errors.New("event schema newer than this Desktop supports")
 
+// ErrEventCursorSchemaUnsupported refuses a history page whose cursor schema is newer than
+// hostapi.CursorSchemaV11 (same fail-closed rule as hostclient.Tracker, R3-B3).
+var ErrEventCursorSchemaUnsupported = errors.New("event cursor schema newer than this Desktop supports")
+
+// ErrEventTypeUnsupported refuses a history page holding a durable event whose type this Desktop
+// does not know and whose Host class is neither optional nor hint (same fail-closed rule as
+// hostclient.Tracker, R3-B3).
+var ErrEventTypeUnsupported = errors.New("event type unsupported by this Desktop")
+
 func knownEventSchemas(events []hostapi.EventEnvelope) error {
 	for _, e := range events {
 		if e.SchemaVersion > hostapi.SupportedEventSchema {
 			return fmt.Errorf("%w: event %s has schema %d, this Desktop reads up to %d", ErrEventSchemaUnsupported, e.ID, e.SchemaVersion, hostapi.SupportedEventSchema)
+		}
+	}
+	return nil
+}
+
+// validateHistoryPage applies the exact fail-closed validation rules of hostclient.Tracker to an
+// events.history page: cursor schema, envelope schema, and required/unpublished unknown event types.
+func validateHistoryPage(page hostapi.EventsHistoryPage, known func(string) bool) error {
+	if page.CursorSchema > hostapi.CursorSchemaV11 {
+		return fmt.Errorf("%w: cursor schema %d, this Desktop reads up to %d", ErrEventCursorSchemaUnsupported, page.CursorSchema, hostapi.CursorSchemaV11)
+	}
+	if err := knownEventSchemas(page.Events); err != nil {
+		return err
+	}
+	if known == nil {
+		known = desktopKnowsEvent
+	}
+	for _, e := range page.Events {
+		if e.Reliability == hostapi.ReliabilityLive {
+			continue
+		}
+		if known(e.Type) {
+			continue
+		}
+		switch hostapi.EventClassOf(e.Type) {
+		case hostapi.EventClassOptional, hostapi.EventClassHint:
+			continue
+		default:
+			return fmt.Errorf("%w: event %s has required/unpublished type %q", ErrEventTypeUnsupported, e.ID, e.Type)
 		}
 	}
 	return nil

@@ -182,15 +182,23 @@ export function TimelineView({ rootSessionId, labels, onOpenSession }: Props) {
             task={selection.kind === "task" ? selection.id : selection.kind === "plan" ? "plan" : ""}
             streamLive={hub.streamLive}
             streamEnd={hub.streamEnd}
+            streamExhausted={hub.streamExhausted}
             error={hub.error}
             labels={labels}
             onSelectAgent={chooseAgent}
             onSelectTask={(id) => setSelection({ kind: "task", id })}
             onPlan={() => setSelection({ kind: "plan" })}
             onRefresh={hub.refresh}
+            onReconnect={hub.reconnectStream}
           />
         )}
         <div className="tl-events">
+          {hub.streamExhausted && !hub.streamLive && (
+            <div className="tl-banner" role="status">
+              <span>{labels.hubStreamDegraded}</span>
+              <Button size="sm" variant="ghost" onClick={hub.reconnectStream}>{labels.hubStreamReconnect}</Button>
+            </div>
+          )}
           {hub.gap && <p className="tl-banner">{fill(labels.hubStreamGap, { lost: hub.gap.lost })}{hub.resumed ? ` ${labels.hubStreamResumed}` : ""}</p>}
           {hub.eventsLost && <p className="tl-banner" role="status">{labels.hubEventsLost}</p>}
           {events.error && (

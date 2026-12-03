@@ -25,6 +25,10 @@ const LIVE_RECONCILE_TICKS = 10;
 /** Bounded history reconciliation per live reconcile tick for silently dropped trailing notices (SR-02 B4). */
 const HISTORY_RECONCILE_LIMIT = 200;
 const MAX_HISTORY_RECONCILE_PAGES = 5;
+/** Bounded pause before continuing remaining history pages when a reconcile tick hit the 5-page cap (R3-B4). */
+const HISTORY_CONTINUE_DELAY_MS = 1000;
+/** Bounded durable-event dedup window per root session across History/Live/Replay (R2-SOL-03 / R3-B2). */
+const MAX_SEEN_DURABLE_EVENTS = 4096;
 /**
  * After a failed read the poll waits before reading again, doubling up to the cap, instead of stopping
  * for good (HBS08-NEON-F06): a transient failure while the stream is down recovers on its own.
@@ -35,6 +39,55 @@ const READ_RETRY_MAX_MS = 30000;
 /** When a poll that failed `failures` times in a row reads again. */
 export function readRetryAt(now: number, failures: number): number {
   return now + Math.min(READ_RETRY_MS * 2 ** Math.max(0, failures - 1), READ_RETRY_MAX_MS);
+}
+
+function durableEventKey(root: string, event: HostEvent): string | null {
+  if (event.reliability === "live") return null;
+  const schema = event.schemaVersion ?? 1;
+  const session = event.sessionId ?? "";
+  if (event.id) return `${root}\0${schema}\0id:${event.id}`;
+  if (event.cursor) return `${root}\0${schema}\0${session}\0${event.type}\0c:${event.cursor}`;
+  return null;
+}
+
+function rememberDurableEvent(seen: Set<string>, key: string): boolean {
+  if (seen.has(key)) return false;
+  if (seen.size >= MAX_SEEN_DURABLE_EVENTS) {
+    const oldest = seen.values().next().value;
+    if (oldest !== undefined) seen.delete(oldest);
+  }
+  seen.add(key);
+  return true;
+}
+
+function isUnackedWorkerMessage(m: WorkerMessage): boolean {
+  return Boolean(m.delivery) && m.delivery !== "acked" && !m.withdrawn;
+}
+
+function mergeWorkerMessages(existing: WorkerMessage[], incoming: WorkerMessage[]): WorkerMessage[] {
+  if (incoming.length === 0) return existing;
+  const byKey = new Map<string, WorkerMessage>();
+  for (const m of existing) byKey.set(`${m.seq}:${m.id}`, m);
+  let changed = false;
+  for (const m of incoming) {
+    const key = `${m.seq}:${m.id}`;
+    const prev = byKey.get(key);
+    if (
+      !prev ||
+      prev.delivery !== m.delivery ||
+      prev.ackedAt !== m.ackedAt ||
+      prev.receivedAt !== m.receivedAt ||
+      prev.deliveredAt !== m.deliveredAt ||
+      prev.attempts !== m.attempts ||
+      prev.withdrawn !== m.withdrawn ||
+      prev.body !== m.body
+    ) {
+      byKey.set(key, m);
+      changed = true;
+    }
+  }
+  if (!changed) return existing;
+  return [...byKey.values()].sort((a, b) => a.seq - b.seq).slice(-MAX_MESSAGES);
 }
 
 /**
@@ -106,6 +159,12 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   // never falsely as "queued" (and without guessing identity from order, timing, or text).
   const unidentifiedAppliedEpoch = useRef(new Map<string, number>());
   const lostEpoch = useRef(0);
+  // R2-SOL-03 / R3-B2: bounded durable event deduplication keyed by (root, schema, id/cursor),
+  // shared across History and Live and preserved across resets/reconnects (cleared only on root change).
+  const seenDurableEvents = useRef(new Set<string>());
+  // R3-B4: when history catch-up pauses at MAX_HISTORY_RECONCILE_PAGES with a valid nextCursor,
+  // continue from the preserved cursor on the next bounded tick without losing events or needing Live traffic.
+  const historyPendingMore = useRef(false);
   const refreshTimer = useRef<number>();
   const refreshPending = useRef(false);
   useEffect(() => {
@@ -129,7 +188,14 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     }
     // The opening notice and an event the stream handled by re-reading both ask for Core's view.
     let refresh = Boolean(next.opened || next.refresh);
+    const activeRoot = rootRef.current;
     for (const event of next.events) {
+      const key = durableEventKey(activeRoot, event);
+      if (key !== null && !rememberDurableEvent(seenDurableEvents.current, key)) {
+        // R2-SOL-03 / R3-B2: identical durable event already applied (across History, Live, gap
+        // replay, or post-reset replay). Skip idempotently so it never mutates newer steers or epochs.
+        continue;
+      }
       if (event.type === "agent.steer.queued" || event.type === "agent.steer.applied") {
         const commandId = typeof event.data?.commandId === "string" ? event.data.commandId : "";
         const status: SteerRow["status"] = event.type === "agent.steer.applied" ? "applied" : "queued";
@@ -167,22 +233,27 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
   // Live stream through the Host: applied events in history order, live output, and the gap it reports
   // when deliveries were lost. The backend already read the history a gap missed; the view only reports
   // that it happened.
-  const stream = useHubStream(rootSessionId, labels.hubStreamOff, {
-    onNotice: applyNotice,
-    onMissed: scheduleRefresh,
-    onLost: () => {
-      lostEpoch.current += 1;
-      setEventsLost(true);
-      setSteers(rows => rows.map(row => row.status === "queued" ? { ...row, status: "unknown" } : row));
+  const stream = useHubStream(
+    rootSessionId,
+    labels.hubStreamOff,
+    {
+      onNotice: applyNotice,
+      onMissed: scheduleRefresh,
+      onLost: () => {
+        lostEpoch.current += 1;
+        setEventsLost(true);
+        setSteers(rows => rows.map(row => row.status === "queued" ? { ...row, status: "unknown" } : row));
+      },
+      onEnd: scheduleRefresh,
+      onConnected: () => setStreamError(""),
+      onError: cause => setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
     },
-    onEnd: scheduleRefresh,
-    onConnected: () => setStreamError(""),
-    onError: cause => setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`),
-  });
+    labels.hubStreamDegraded,
+  );
   const { live: streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset } = stream;
 
-  // SR-02 B3: track committed worker-message cursor and rows per root session so a mid-pagination failure
-  // never drops committed pages or jumps past unapplied data, and subsequent incremental polls keep history.
+  // SR-02 B3 & R3-B5: track committed worker-message cursor and rows per root session so a mid-pagination
+  // failure never drops committed pages or jumps past unapplied data, and unacked messages refresh in place.
   const workerStateRef = useRef<{ root: string; cursor: number; messages: WorkerMessage[] }>({
     root: rootSessionId,
     cursor: 0,
@@ -192,6 +263,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     rootRef.current = rootSessionId;
     workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
     unidentifiedAppliedEpoch.current.clear();
+    seenDurableEvents.current.clear();
+    historyPendingMore.current = false;
     lostEpoch.current += 1;
     steerTexts.current.clear();
     setMessages([]);
@@ -211,38 +284,71 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     let reading = false;
     let failures = 0;
     let retryAt = 0;
+    let continueTimer: number | undefined;
+    const armContinue = () => {
+      if (disposed || !historyPendingMore.current || continueTimer !== undefined) return;
+      continueTimer = window.setTimeout(() => {
+        continueTimer = undefined;
+        if (!disposed && historyPendingMore.current) void read(true);
+      }, HISTORY_CONTINUE_DELAY_MS);
+    };
     const reconcileTrailingHistory = async (token: HubReadToken) => {
       if (typeof bridge.eventsHistory !== "function") return;
       let after = getAppliedCursor();
-      if (!after) return;
-      for (let pageIndex = 0; pageIndex < MAX_HISTORY_RECONCILE_PAGES; pageIndex++) {
-        const page = await bridge.eventsHistory(rootSessionId, after, HISTORY_RECONCILE_LIMIT);
-        if (disposed) return;
-        if (page.reset) {
-          handleHistoryReset(token);
-          return;
-        }
-        if (page.events.length > 0) {
-          applyNotice({
-            sessionId: rootSessionId,
-            stream: 0,
-            seq: 0,
-            events: page.events,
-            cursor: page.nextCursor,
-            repaired: true,
-          });
-        }
-        if (page.nextCursor) {
-          after = page.nextCursor;
-          advanceReconciledCursor(token, page.nextCursor);
-        }
-        if (!page.hasMore) return;
-        if (!page.nextCursor) {
-          handleHistoryReset(token);
-          return;
-        }
+      if (!after) {
+        historyPendingMore.current = false;
+        return;
       }
-      handleHistoryReset(token);
+      try {
+        for (let pageIndex = 0; pageIndex < MAX_HISTORY_RECONCILE_PAGES; pageIndex++) {
+          const page = await bridge.eventsHistory(rootSessionId, after, HISTORY_RECONCILE_LIMIT);
+          if (disposed || rootRef.current !== rootSessionId) return;
+          if (page.reset) {
+            historyPendingMore.current = false;
+            handleHistoryReset(token);
+            return;
+          }
+          if (page.events.length > 0) {
+            applyNotice({
+              sessionId: rootSessionId,
+              stream: 0,
+              seq: 0,
+              events: page.events,
+              cursor: page.nextCursor,
+              repaired: true,
+            });
+          }
+          if (page.nextCursor) {
+            if (page.hasMore && page.nextCursor === after) {
+              historyPendingMore.current = false;
+              handleHistoryReset(token);
+              return;
+            }
+            after = page.nextCursor;
+            advanceReconciledCursor(token, page.nextCursor);
+          }
+          if (!page.hasMore) {
+            historyPendingMore.current = false;
+            return;
+          }
+          if (!page.nextCursor) {
+            historyPendingMore.current = false;
+            handleHistoryReset(token);
+            return;
+          }
+        }
+        // R3-B4: preserve page 5's valid nextCursor instead of resetting/reporting eventsLost, and
+        // continue remaining pages on a bounded continuation timer even without new Live traffic.
+        historyPendingMore.current = true;
+        armContinue();
+      } catch (cause) {
+        if (disposed || rootRef.current !== rootSessionId) return;
+        // R3-B3: fail closed on rejected history pages (e.g. unknown required event or newer schema)
+        // without advancing cursor past the refused page.
+        historyPendingMore.current = false;
+        setStreamError(`${labels.hubStreamUnavailable}: ${String(cause)}`);
+        handleHistoryReset(token);
+      }
     };
     const read = async (reconcileTrailing = false) => {
       if (reading || Date.now() < retryAt) return;
@@ -270,6 +376,7 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
       }
     };
     void read(false);
+    if (streamLive && historyPendingMore.current) armContinue();
     // Events drive the refresh while the stream is up; without it the view polls. A live stream is still
     // reconciled now and then: a Wails delivery has no acknowledgement, and the last notice of a quiet
     // stream that never arrived leaves no later number to show the hole.
@@ -277,10 +384,14 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
     const timer = window.setInterval(() => {
       ticks += 1;
       if (!streamLive) void read(false);
-      else if (ticks % LIVE_RECONCILE_TICKS === 0) void read(true);
+      else if (historyPendingMore.current || ticks % LIVE_RECONCILE_TICKS === 0) void read(true);
     }, 3000);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, [rootSessionId, revision, streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable]);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      if (continueTimer !== undefined) window.clearTimeout(continueTimer);
+    };
+  }, [rootSessionId, revision, streamLive, beginRead, viewRead, getAppliedCursor, advanceReconciledCursor, handleHistoryReset, applyNotice, labels.runtimeUnavailable, labels.hubStreamUnavailable]);
 
   useEffect(() => {
     let disposed = false;
@@ -294,8 +405,18 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
         if (workerStateRef.current.root !== rootSessionId) {
           workerStateRef.current = { root: rootSessionId, cursor: 0, messages: [] };
         }
-        let nextCursor = workerStateRef.current.cursor;
         let committed = workerStateRef.current.messages;
+        let committedCursor = workerStateRef.current.cursor;
+        // R3-B5: Core updates WorkerMessage delivery ("queued" -> "delivered" -> "acked") in place
+        // without changing seq. Re-query from oldest unacked seq - 1 while any retained message is
+        // unacked, then resume incremental polling from committedCursor once all are acked.
+        let oldestUnackedSeq = 0;
+        for (const m of committed) {
+          if (isUnackedWorkerMessage(m) && (oldestUnackedSeq === 0 || m.seq < oldestUnackedSeq)) {
+            oldestUnackedSeq = m.seq;
+          }
+        }
+        let nextCursor = oldestUnackedSeq > 0 ? Math.max(0, oldestUnackedSeq - 1) : committedCursor;
         for (;;) {
           const page = await bridge.workerMessages(rootSessionId, nextCursor);
           if (disposed || workerStateRef.current.root !== rootSessionId) return;
@@ -303,17 +424,14 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
             throw new Error(labels.runtimeUnavailable);
           }
           if (page.messages.length > 0) {
-            const seen = new Set(committed.map(m => `${m.seq}:${m.id}`));
-            const fresh = page.messages.filter(m => !seen.has(`${m.seq}:${m.id}`));
-            if (fresh.length > 0) {
-              committed = [...committed, ...fresh].slice(-MAX_MESSAGES);
-            }
+            committed = mergeWorkerMessages(committed, page.messages);
           }
-          const advanced = page.cursor > nextCursor ? page.cursor : nextCursor;
+          const pageCursor = page.cursor > nextCursor ? page.cursor : nextCursor;
+          committedCursor = Math.max(committedCursor, pageCursor);
           // Commit each completed page atomically: messages and cursor advance together (SR-02 B3).
-          workerStateRef.current = { root: rootSessionId, cursor: advanced, messages: committed };
+          workerStateRef.current = { root: rootSessionId, cursor: committedCursor, messages: committed };
           setMessages(committed);
-          nextCursor = advanced;
+          nextCursor = pageCursor;
           if (!page.hasMore) break;
         }
         failures = 0;
@@ -422,7 +540,8 @@ export function useAgentHub(rootSessionId: string, labels: AppCopy) {
 
   return {
     view, error, notice, stopNotice, busy, gap, resumed, output, steers, messages, eventsLost,
-    streamLive, streamEnd: stream.end,
+    streamLive, streamEnd: stream.end, streamExhausted: stream.exhausted,
+    reconnectStream: stream.reconnect,
     refresh: () => setRevision(value => value + 1),
     command,
     steer,
