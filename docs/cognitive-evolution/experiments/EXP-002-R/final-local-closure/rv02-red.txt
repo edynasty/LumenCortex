@@ -1,0 +1,14 @@
+# github.com/edynasty/LumenCortex/internal/cogevo/exp002r [github.com/edynasty/LumenCortex/internal/cogevo/exp002r.test]
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:241:13: report.ProxyHalted undefined (type PairedForkRunReport has no field or method ProxyHalted)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:244:12: report.ProxyHaltReason undefined (type PairedForkRunReport has no field or method ProxyHaltReason)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:245:104: report.ProxyHaltReason undefined (type PairedForkRunReport has no field or method ProxyHaltReason)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:250:12: report.ProxyUncertainLockedTokens undefined (type PairedForkRunReport has no field or method ProxyUncertainLockedTokens)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:251:75: report.ProxyUncertainLockedTokens undefined (type PairedForkRunReport has no field or method ProxyUncertainLockedTokens)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:253:12: report.ProxyUncertainLockedCostUSD undefined (type PairedForkRunReport has no field or method ProxyUncertainLockedCostUSD)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:254:78: report.ProxyUncertainLockedCostUSD undefined (type PairedForkRunReport has no field or method ProxyUncertainLockedCostUSD)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:256:12: report.ProxyObservedOverrunTokens undefined (type PairedForkRunReport has no field or method ProxyObservedOverrunTokens)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:257:76: report.ProxyObservedOverrunTokens undefined (type PairedForkRunReport has no field or method ProxyObservedOverrunTokens)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:262:93: report.ProxyUncertainLockedTokens undefined (type PairedForkRunReport has no field or method ProxyUncertainLockedTokens)
+internal/cogevo/exp002r/rv01_rv02_closure_test.go:262:93: too many errors
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r [build failed]
+FAIL

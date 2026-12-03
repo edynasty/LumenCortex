@@ -1,0 +1,10 @@
+=== RUN   TestQuotaCanonicalParallelReservations
+=== RUN   TestQuotaCanonicalParallelReservations/237
+=== RUN   TestQuotaCanonicalParallelReservations/600
+--- PASS: TestQuotaCanonicalParallelReservations (0.27s)
+    --- PASS: TestQuotaCanonicalParallelReservations/237 (0.17s)
+    --- PASS: TestQuotaCanonicalParallelReservations/600 (0.10s)
+=== RUN   TestRV02_PairedReportOverrunAccountingConsistency
+--- PASS: TestRV02_PairedReportOverrunAccountingConsistency (1.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	2.768s

@@ -154,7 +154,13 @@ type PairedForkRunReport struct {
 	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
 	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
 	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
-	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"`
+	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
+	ProxySettledEstCostUSD          float64                 `json:"proxySettledEstCostUsd"`
+	ProxyHalted                     bool                    `json:"proxyHalted"`
+	ProxyHaltReason                 string                  `json:"proxyHaltReason,omitempty"`
+	ProxyUncertainLockedTokens      int64                   `json:"proxyUncertainLockedTokens"`
+	ProxyUncertainLockedCostUSD     float64                 `json:"proxyUncertainLockedCostUsd"`
+	ProxyObservedOverrunTokens      int64                   `json:"proxyObservedOverrunTokens"` // provider-reported overrun tokens strictly separate from settled & locked reservations (never double-counted)
 	ProxyMaxInFlight                int64                   `json:"proxyMaxObservedInFlight"`
 	ActualCostStatus                string                  `json:"actualCostStatus"`
 	PrimaryContrast                 PairedContrastStats     `json:"primaryContrastInjectVsSilent"`
@@ -391,7 +397,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	httpClient := &http.Client{Timeout: time.Duration(cfg.Budget.RequestTimeoutSeconds) * time.Second}
 
 	report := PairedForkRunReport{
-		SchemaVersion:                   "exp002r-astra-stage1-v3",
+		SchemaVersion:                   "exp002r-stage1-local-closure-v4",
 		GeneratedAtUTC:                  genTS,
 		ProviderMode:                    cfg.ProviderMode,
 		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
@@ -476,11 +482,23 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.SecondaryContrast = secondaryStats
 
 	snap := cfg.Proxy.StateSnapshot()
+	var observedOverrunTokens int64
+	for _, entry := range snap.Ledger {
+		if entry.Status == ledgerOverrun && entry.ObservedUsage != nil {
+			observedOverrunTokens += entry.ObservedUsage.Total
+		}
+	}
 	report.ProxyTotalRequests = snap.TotalForwarded
 	report.ProxyTotalPromptTokens = snap.TotalPromptTokens
 	report.ProxyTotalCachedTokens = snap.TotalCachedTokens
 	report.ProxyTotalCompletionTok = snap.TotalCompletionTokens
 	report.ProxyTotalTokens = snap.TotalTokens
+	report.ProxySettledEstCostUSD = snap.SettledEstCostUSD
+	report.ProxyHalted = snap.Halted
+	report.ProxyHaltReason = snap.HaltReason
+	report.ProxyUncertainLockedTokens = snap.UncertainLockedTokens
+	report.ProxyUncertainLockedCostUSD = snap.UncertainLockedCostUSD
+	report.ProxyObservedOverrunTokens = observedOverrunTokens
 	report.ProxyMaxInFlight = cfg.Proxy.MaxObservedInFlight()
 	return report, nil
 }
