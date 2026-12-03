@@ -87,54 +87,62 @@ type ArmRunResult struct {
 
 // PairedTaskResult captures one task's complete pre-fork snapshot binding + isolated arm results.
 type PairedTaskResult struct {
-	TaskID                  string                  `json:"taskId"`
-	Cohort                  string                  `json:"cohort"`
-	Archetype               PrecedentArchetype      `json:"archetype"`
-	InitialGitCommitSHA     string                  `json:"initialGitCommitSha"`
-	ForkTriggered           bool                    `json:"forkTriggered"`
-	ForkTriggerReason       string                  `json:"forkTriggerReason"`
-	PreforkRequests         int                     `json:"preforkRequests"`
-	PreforkTotalTokens      int64                   `json:"preforkTotalTokens"`
-	PreForkWorkspaceHash    string                  `json:"preForkWorkspaceHash"`
-	PreForkConvPrefixHash   string                  `json:"preForkConvPrefixHash"`
-	PreForkFullSnapshotHash string                  `json:"preForkFullSnapshotHash"`
-	MatchedPrecedentLocator string                  `json:"matchedPrecedentLocator,omitempty"`
-	InjectHintBytes         int                     `json:"injectHintBytes"`
-	PlaceboHintBytes        int                     `json:"placeboHintBytes"`
-	PlaceboEqualBytes       bool                    `json:"placeboEqualBytes"`
-	ArmOrder                []string                `json:"armOrder"`
-	Arms                    map[string]ArmRunResult `json:"arms"`
-	PrimaryPairOutcome      string                  `json:"primaryPairOutcome"` // n11 | n10_inject_win | n01_control_win | n00 | infra_incomplete
-	PlaceboPairOutcome      string                  `json:"placeboPairOutcome"`
+	TaskID                       string                  `json:"taskId"`
+	Cohort                       string                  `json:"cohort"`
+	Archetype                    PrecedentArchetype      `json:"archetype"`
+	InitialGitCommitSHA          string                  `json:"initialGitCommitSha"`
+	ForkStatus                   string                  `json:"forkStatus"` // forked_eligible | forkless_task | unmatched_no_precedent | prefork_infra_error
+	ForkTriggered                bool                    `json:"forkTriggered"`
+	EligibleForPairedAnalysis    bool                    `json:"eligibleForPairedAnalysis"`
+	ForkTriggerReason            string                  `json:"forkTriggerReason"`
+	PreforkRequests              int                     `json:"preforkRequests"`
+	PreforkTotalTokens           int64                   `json:"preforkTotalTokens"`
+	BaseSession                  []ObservableMessage     `json:"baseSession,omitempty"`
+	PreForkWorkspaceHash         string                  `json:"preForkWorkspaceHash,omitempty"`
+	PreForkConvPrefixHash        string                  `json:"preForkConvPrefixHash,omitempty"`
+	PreForkFullSnapshotHash      string                  `json:"preForkFullSnapshotHash,omitempty"`
+	CanonicalLogicalSnapshotHash string                  `json:"canonicalLogicalSnapshotHash,omitempty"`
+	MatchedPrecedentLocator      string                  `json:"matchedPrecedentLocator,omitempty"`
+	InjectHintBytes              int                     `json:"injectHintBytes"`
+	PlaceboHintBytes             int                     `json:"placeboHintBytes"`
+	PlaceboEqualBytes            bool                    `json:"placeboEqualBytes"`
+	ArmOrder                     []string                `json:"armOrder,omitempty"`
+	Arms                         map[string]ArmRunResult `json:"arms,omitempty"`
+	PrimaryPairOutcome           string                  `json:"primaryPairOutcome"` // n11 | n10_inject_win | n01_control_win | n00 | infra_incomplete | not_eligible_*
+	PlaceboPairOutcome           string                  `json:"placeboPairOutcome"`
 }
 
 // PairedForkRunReport is the full reproducible artifact produced by PairedForkExecutor.
 type PairedForkRunReport struct {
-	SchemaVersion           string              `json:"schemaVersion"`
-	GeneratedAtUTC          string              `json:"generatedAtUtc"`
-	ProviderMode            string              `json:"providerMode"` // "offline_mock_provider_engineering_drill_only"
-	Cohort                  string              `json:"cohort"`
-	AllowPaidNetwork        bool                `json:"allowPaidNetwork"`
-	EXP002RStatus           string              `json:"exp002rStatus"` // "NOT_READY"
-	RandomSeed              int64               `json:"randomSeed"`
-	ModelConfig             ModelConfig         `json:"modelConfig"`
-	BudgetSpec              StageBudgetSpec     `json:"budgetSpec"`
-	ManifestFilesVerified   int                 `json:"manifestFilesVerified"`
-	TotalTasksAttempted     int                 `json:"totalTasksAttempted"`
-	TotalForksTriggered     int                 `json:"totalForksTriggered"`
-	AllCrossArmIsolated     bool                `json:"allCrossArmIsolated"`
-	AllPlaceboEqualBytes    bool                `json:"allPlaceboEqualBytes"`
-	AllHiddenReasoningExcl  bool                `json:"allHiddenReasoningExcluded"`
-	ProxyTotalRequests      int                 `json:"proxyTotalRequests"`
-	ProxyTotalPromptTokens  int64               `json:"proxyTotalPromptTokens"`
-	ProxyTotalCachedTokens  int64               `json:"proxyTotalCachedTokens"`
-	ProxyTotalCompletionTok int64               `json:"proxyTotalCompletionTokens"`
-	ProxyTotalTokens        int64               `json:"proxyTotalTokens"`
-	ProxyMaxInFlight        int64               `json:"proxyMaxObservedInFlight"`
-	ActualCostStatus        string              `json:"actualCostStatus"`
-	PrimaryContrast         PairedContrastStats `json:"primaryContrastInjectVsSilent"`
-	SecondaryContrast       PairedContrastStats `json:"secondaryContrastInjectVsPlacebo"`
-	Tasks                   []PairedTaskResult  `json:"tasks"`
+	SchemaVersion                  string              `json:"schemaVersion"`
+	GeneratedAtUTC                 string              `json:"generatedAtUtc"`
+	ProviderMode                   string              `json:"providerMode"` // "offline_mock_provider_engineering_drill_only"
+	Cohort                         string              `json:"cohort"`
+	AllowPaidNetwork               bool                `json:"allowPaidNetwork"`
+	EXP002RStatus                  string              `json:"exp002rStatus"` // "NOT_READY"
+	RandomSeed                     int64               `json:"randomSeed"`
+	ModelConfig                    ModelConfig         `json:"modelConfig"`
+	BudgetSpec                     StageBudgetSpec     `json:"budgetSpec"`
+	ManifestFilesVerified          int                 `json:"manifestFilesVerified"`
+	TotalTasksAttempted            int                 `json:"totalTasksAttempted"`
+	TotalForksTriggered            int                 `json:"totalForksTriggered"`
+	TotalEligibleForks             int                 `json:"totalEligibleForks"`
+	TotalForklessTasks             int                 `json:"totalForklessTasks"`
+	TotalUnmatchedNoPrecedentTasks int                 `json:"totalUnmatchedNoPrecedentTasks"`
+	TotalPreforkInfraErrors        int                 `json:"totalPreforkInfraErrors"`
+	AllCrossArmIsolated            bool                `json:"allCrossArmIsolated"`
+	AllPlaceboEqualBytes           bool                `json:"allPlaceboEqualBytes"`
+	AllHiddenReasoningExcl         bool                `json:"allHiddenReasoningExcluded"`
+	ProxyTotalRequests             int                 `json:"proxyTotalRequests"`
+	ProxyTotalPromptTokens         int64               `json:"proxyTotalPromptTokens"`
+	ProxyTotalCachedTokens         int64               `json:"proxyTotalCachedTokens"`
+	ProxyTotalCompletionTok        int64               `json:"proxyTotalCompletionTokens"`
+	ProxyTotalTokens               int64               `json:"proxyTotalTokens"`
+	ProxyMaxInFlight               int64               `json:"proxyMaxObservedInFlight"`
+	ActualCostStatus               string              `json:"actualCostStatus"`
+	PrimaryContrast                PairedContrastStats `json:"primaryContrastInjectVsSilent"`
+	SecondaryContrast              PairedContrastStats `json:"secondaryContrastInjectVsPlacebo"`
+	Tasks                          []PairedTaskResult  `json:"tasks"`
 }
 
 // ExecutorConfig controls the research-mode paired-fork runner (ADM-06).
@@ -318,10 +326,18 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 			return report, fmt.Errorf("task %s failed: %w", spec.TaskID, err)
 		}
 		report.TotalTasksAttempted++
-		if taskRes.ForkTriggered {
+		switch taskRes.ForkStatus {
+		case "forked_eligible":
 			report.TotalForksTriggered++
+			report.TotalEligibleForks++
+		case "forkless_task":
+			report.TotalForklessTasks++
+		case "unmatched_no_precedent":
+			report.TotalUnmatchedNoPrecedentTasks++
+		case "prefork_infra_error":
+			report.TotalPreforkInfraErrors++
 		}
-		if !taskRes.PlaceboEqualBytes {
+		if taskRes.EligibleForPairedAnalysis && !taskRes.PlaceboEqualBytes {
 			report.AllPlaceboEqualBytes = false
 		}
 		for _, armRes := range taskRes.Arms {
@@ -330,17 +346,20 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 			}
 		}
 
-		sArm := taskRes.Arms[ArmSilentControl]
-		iArm := taskRes.Arms[ArmInjectHint]
-		pArm := taskRes.Arms[ArmPlaceboHint]
+		// S1-F01: ONLY tasks meeting the frozen pre-registered t* fork condition enter paired analysis!
+		if taskRes.EligibleForPairedAnalysis {
+			sArm := taskRes.Arms[ArmSilentControl]
+			iArm := taskRes.Arms[ArmInjectHint]
+			pArm := taskRes.Arms[ArmPlaceboHint]
 
-		primaryTreat = append(primaryTreat, iArm.VerifierPassed)
-		primaryCtrl = append(primaryCtrl, sArm.VerifierPassed)
-		primaryInfra = append(primaryInfra, iArm.InfraIncomplete || sArm.InfraIncomplete)
+			primaryTreat = append(primaryTreat, iArm.VerifierPassed)
+			primaryCtrl = append(primaryCtrl, sArm.VerifierPassed)
+			primaryInfra = append(primaryInfra, iArm.InfraIncomplete || sArm.InfraIncomplete)
 
-		placeboTreat = append(placeboTreat, iArm.VerifierPassed)
-		placeboCtrl = append(placeboCtrl, pArm.VerifierPassed)
-		placeboInfra = append(placeboInfra, iArm.InfraIncomplete || pArm.InfraIncomplete)
+			placeboTreat = append(placeboTreat, iArm.VerifierPassed)
+			placeboCtrl = append(placeboCtrl, pArm.VerifierPassed)
+			placeboInfra = append(placeboInfra, iArm.InfraIncomplete || pArm.InfraIncomplete)
+		}
 
 		report.Tasks = append(report.Tasks, taskRes)
 	}
@@ -393,7 +412,9 @@ func executeOnePairedTask(
 
 	var preforkReqs int
 	var preforkTok int64
+	var domainFailed bool
 	var forkTriggered bool
+	var preforkInfraErr bool
 	var triggerReason string
 	var lastErrClass string
 	var matchedPrec *HistoricalPrecedent
@@ -401,22 +422,34 @@ func executeOnePairedTask(
 	// Phase A: Pre-fork execution up to formal fork point t* (max PreforkMaxSteps).
 	for step := 1; step <= spec.PreforkMaxSteps; step++ {
 		if ctx.Err() != nil || cfg.Proxy.IsStopped() {
+			preforkInfraErr = true
+			triggerReason = "prefork_interrupted_or_stopped"
 			break
 		}
 		reqID := fmt.Sprintf("%s-prefork-s%d", spec.TaskID, step)
 		expTag := fmt.Sprintf("exp002r/%s/prefork/%s/s%d", cfg.Budget.Stage, spec.TaskID, step)
 		resp, statusCode, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
 		if callErr != nil || statusCode >= 400 {
+			preforkInfraErr = true
 			triggerReason = fmt.Sprintf("prefork_proxy_error_%d", statusCode)
 			break
 		}
 		preforkReqs++
 		preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 
-		if resp.Content != "" {
-			messages = append(messages, ObservableMessage{Seq: len(messages) + 1, Role: "assistant", Content: resp.Content})
+		// Preserve full observable assistant turn including ToolCalls (ID, name, args), zero hidden reasoning!
+		if resp.Content != "" || len(resp.ToolCalls) > 0 {
+			messages = append(messages, ObservableMessage{
+				Seq:       len(messages) + 1,
+				Role:      "assistant",
+				Content:   resp.Content,
+				ToolCalls: slices.Clone(resp.ToolCalls),
+			})
 		}
 		if len(resp.ToolCalls) == 0 || resp.StopReason == "stop" {
+			if triggerReason == "" {
+				triggerReason = "completed_before_fork_trigger"
+			}
 			break
 		}
 		for _, tc := range resp.ToolCalls {
@@ -428,22 +461,55 @@ func executeOnePairedTask(
 				ToolCallID: tc.ID,
 				Content:    execRes.Output,
 			})
-			// Formal t* trigger: first domain execution failure (bash/test run fails).
+			// Formal t* trigger: first domain execution failure (bash/test run fails) + eligible precedent match!
 			if tc.Name == "bash" && !execRes.OK && !execRes.BlockedBySandbox {
-				forkTriggered = true
+				domainFailed = true
 				lastErrClass = spec.ExpectedErrorClass
 				matchedPrec = findMatchingPrecedent(spec, activeStart, execRes.Output)
 				if matchedPrec != nil {
+					forkTriggered = true
 					triggerReason = "domain_failure_with_matched_precedent"
 				} else {
+					forkTriggered = false
 					triggerReason = "domain_failure_no_matching_precedent"
 				}
 				break
 			}
 		}
-		if forkTriggered {
+		if domainFailed {
 			break
 		}
+	}
+
+	// S1-F01: If pre-registered t* fork condition was NOT met (normal stop, no matching precedent,
+	// or prefork infrastructure error), DO NOT create any arm, DO NOT send any branch request, and
+	// DO NOT include in paired analysis denominator! Preserve complete base trace & trigger reason.
+	if !forkTriggered || matchedPrec == nil {
+		status := "forkless_task"
+		if preforkInfraErr {
+			status = "prefork_infra_error"
+		} else if domainFailed && matchedPrec == nil {
+			status = "unmatched_no_precedent"
+		}
+		if triggerReason == "" {
+			triggerReason = status
+		}
+		return PairedTaskResult{
+			TaskID:                    spec.TaskID,
+			Cohort:                    spec.Cohort,
+			Archetype:                 spec.Archetype,
+			InitialGitCommitSHA:       headSHA,
+			ForkStatus:                status,
+			ForkTriggered:             false,
+			EligibleForPairedAnalysis: false,
+			ForkTriggerReason:         triggerReason,
+			PreforkRequests:           preforkReqs,
+			PreforkTotalTokens:        preforkTok,
+			BaseSession:               slices.Clone(messages),
+			PlaceboEqualBytes:         true,
+			PrimaryPairOutcome:        "not_eligible_" + status,
+			PlaceboPairOutcome:        "not_eligible_" + status,
+		}, nil
 	}
 
 	mutated := make([]string, 0, len(rt.MutatedFiles))
@@ -598,8 +664,13 @@ func executeOnePairedTask(
 			res.CompletionTokens += compTok
 			res.TotalTokens += pTok + compTok
 
-			if resp.Content != "" {
-				armMsgs = append(armMsgs, ObservableMessage{Seq: len(armMsgs) + 1, Role: "assistant", Content: resp.Content})
+			if resp.Content != "" || len(resp.ToolCalls) > 0 {
+				armMsgs = append(armMsgs, ObservableMessage{
+					Seq:       len(armMsgs) + 1,
+					Role:      "assistant",
+					Content:   resp.Content,
+					ToolCalls: slices.Clone(resp.ToolCalls),
+				})
 			}
 			if len(resp.ToolCalls) == 0 || resp.StopReason == "stop" {
 				res.StopReason = "completed"
@@ -661,7 +732,9 @@ func executeOnePairedTask(
 		slices.Sort(res.MutatedFiles)
 		res.ExposureAuditCount = len(armRT.ExposureLog)
 		res.ExposureRecords = armRT.ExposureLog
-		res.FinalGitHead = snap.Git.HeadCommitSHA
+		if finalHead, _, headErr := queryGitHeadAndTree(armWS); headErr == nil {
+			res.FinalGitHead = finalHead
+		}
 		res.CrossArmIsolationClean = verifyNoCrossArmLeak(armWS, arm, armOrder, armCanaries)
 
 		armResults[arm] = res
@@ -691,25 +764,28 @@ func executeOnePairedTask(
 	}
 
 	return PairedTaskResult{
-		TaskID:                  spec.TaskID,
-		Cohort:                  spec.Cohort,
-		Archetype:               spec.Archetype,
-		InitialGitCommitSHA:     headSHA,
-		ForkTriggered:           forkTriggered,
-		ForkTriggerReason:       triggerReason,
-		PreforkRequests:         preforkReqs,
-		PreforkTotalTokens:      preforkTok,
-		PreForkWorkspaceHash:    snap.PreForkWorkspaceHash,
-		PreForkConvPrefixHash:   snap.PreForkConvPrefixHash,
-		PreForkFullSnapshotHash: snap.PreForkFullSnapshotHash,
-		MatchedPrecedentLocator: snap.MatchedPrecedentLocator,
-		InjectHintBytes:         injectHintBytes,
-		PlaceboHintBytes:        placeboHintBytes,
-		PlaceboEqualBytes:       injectHintBytes == placeboHintBytes,
-		ArmOrder:                armOrder,
-		Arms:                    armResults,
-		PrimaryPairOutcome:      classifyPair(iPass, sPass, iInfra || sInfra),
-		PlaceboPairOutcome:      classifyPair(iPass, pPass, iInfra || pInfra),
+		TaskID:                       spec.TaskID,
+		Cohort:                       spec.Cohort,
+		Archetype:                    spec.Archetype,
+		InitialGitCommitSHA:          headSHA,
+		ForkStatus:                   "forked_eligible",
+		ForkTriggered:                true,
+		EligibleForPairedAnalysis:    true,
+		ForkTriggerReason:            triggerReason,
+		PreforkRequests:              preforkReqs,
+		PreforkTotalTokens:           preforkTok,
+		PreForkWorkspaceHash:         snap.PreForkWorkspaceHash,
+		PreForkConvPrefixHash:        snap.PreForkConvPrefixHash,
+		PreForkFullSnapshotHash:      snap.PreForkFullSnapshotHash,
+		CanonicalLogicalSnapshotHash: snap.CanonicalLogicalSnapshotHash,
+		MatchedPrecedentLocator:      snap.MatchedPrecedentLocator,
+		InjectHintBytes:              injectHintBytes,
+		PlaceboHintBytes:             placeboHintBytes,
+		PlaceboEqualBytes:            injectHintBytes == placeboHintBytes,
+		ArmOrder:                     armOrder,
+		Arms:                         armResults,
+		PrimaryPairOutcome:           classifyPair(iPass, sPass, iInfra || sInfra),
+		PlaceboPairOutcome:           classifyPair(iPass, pPass, iInfra || pInfra),
 	}, nil
 }
 

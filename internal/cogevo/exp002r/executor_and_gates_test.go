@@ -393,8 +393,9 @@ func TestStage1MockE2E_All20TasksPairedForkDrill(t *testing.T) {
 		t.Fatalf("RunStage1PairedFork: %v", err)
 	}
 
-	if report.TotalTasksAttempted != 20 || report.TotalForksTriggered != 20 {
-		t.Fatalf("expected 20/20 tasks forked, got attempted=%d forked=%d", report.TotalTasksAttempted, report.TotalForksTriggered)
+	if report.TotalTasksAttempted != 20 || report.TotalEligibleForks != 17 || report.TotalUnmatchedNoPrecedentTasks != 3 {
+		t.Fatalf("expected 20 attempted / 17 eligible forks / 3 unmatched abstentions, got attempted=%d eligible=%d unmatched=%d",
+			report.TotalTasksAttempted, report.TotalEligibleForks, report.TotalUnmatchedNoPrecedentTasks)
 	}
 	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || !report.AllHiddenReasoningExcl {
 		t.Fatalf("isolation/channel invariant failed: isolated=%v placeboEq=%v noHidden=%v",
@@ -409,25 +410,29 @@ func TestStage1MockE2E_All20TasksPairedForkDrill(t *testing.T) {
 	if report.ProxyTotalRequests > budget.MaxRequests || report.ProxyTotalTokens > budget.MaxTokens {
 		t.Fatalf("budget exceeded: req=%d/%d tok=%d/%d", report.ProxyTotalRequests, budget.MaxRequests, report.ProxyTotalTokens, budget.MaxTokens)
 	}
-	if report.PrimaryContrast.TotalPairs != 20 || report.PrimaryContrast.DroppedFailedSamples != 0 || report.PrimaryContrast.StatisticalClaimAllowed {
+	if report.PrimaryContrast.TotalPairs != 17 || report.PrimaryContrast.DroppedFailedSamples != 0 || report.PrimaryContrast.StatisticalClaimAllowed {
 		t.Fatalf("unexpected primary contrast ITT bounds: %+v", report.PrimaryContrast)
 	}
-	// Verify no_relevant_precedent tasks S1-15..S1-17 received 0 spurious hints, while matched tasks received Locator-only hints!
+	// Verify no_relevant_precedent tasks S1-15..S1-17 abstained cleanly (0 arms, 0 branch requests, not in paired N)!
 	for _, tr := range report.Tasks {
 		if tr.Archetype == ArchetypeNoRelevant {
-			if tr.InjectHintBytes != 0 || tr.PlaceboHintBytes != 0 {
-				t.Errorf("no_relevant_precedent task %s injected spurious hint (%d/%d bytes)", tr.TaskID, tr.InjectHintBytes, tr.PlaceboHintBytes)
+			if tr.EligibleForPairedAnalysis || tr.ForkTriggered || len(tr.Arms) != 0 || tr.InjectHintBytes != 0 || tr.PlaceboHintBytes != 0 {
+				t.Errorf("S1-F01: no_relevant_precedent task %s must abstain with 0 arms: eligible=%v arms=%d hints=%d/%d",
+					tr.TaskID, tr.EligibleForPairedAnalysis, len(tr.Arms), tr.InjectHintBytes, tr.PlaceboHintBytes)
 			}
 		} else {
+			if !tr.EligibleForPairedAnalysis || len(tr.Arms) != 3 {
+				t.Errorf("matched task %s expected 3 eligible arms, got eligible=%v arms=%d", tr.TaskID, tr.EligibleForPairedAnalysis, len(tr.Arms))
+			}
 			if tr.InjectHintBytes == 0 || tr.InjectHintBytes != tr.PlaceboHintBytes {
 				t.Errorf("matched task %s expected equal-byte hint > 0, got inject=%d placebo=%d", tr.TaskID, tr.InjectHintBytes, tr.PlaceboHintBytes)
 			}
 			if !tr.Arms[ArmInjectHint].HintLocatorResolved {
 				t.Errorf("matched task %s inject_hint did not exercise read_precedent locator resolution", tr.TaskID)
 			}
-		}
-		if tr.Arms[ArmSilentControl].ActiveRecallCalls == 0 {
-			t.Errorf("task %s silent_control did not exercise active Recall tool", tr.TaskID)
+			if tr.Arms[ArmSilentControl].ActiveRecallCalls == 0 {
+				t.Errorf("task %s silent_control did not exercise active Recall tool", tr.TaskID)
+			}
 		}
 	}
 }

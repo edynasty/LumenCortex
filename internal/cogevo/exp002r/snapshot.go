@@ -12,17 +12,24 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
+// ErrUnsupportedSnapshotObject is returned fail-closed when a workspace contains symlinks,
+// hardlinks (nlink > 1), FIFOs, sockets, or device nodes that cannot be faithfully cloned across arms.
+var ErrUnsupportedSnapshotObject = errors.New("unsupported filesystem object in fork snapshot")
+
 // ObservableMessage represents one strictly observable conversation turn frozen at fork point t*.
-// HARD INVARIANT (Owner §5): NEVER contains hidden model reasoning / chain-of-thought / private scratchpads.
+// HARD INVARIANT (Owner §4/§5): records public assistant.tool_calls (ID, name, args) and tool results,
+// and NEVER contains hidden model reasoning / chain-of-thought / private scratchpads.
 type ObservableMessage struct {
-	Seq        int    `json:"seq"`
-	Role       string `json:"role"`             // system | user | assistant | tool
-	Origin     string `json:"origin,omitempty"` // "" | "cognitive_hint"
-	Content    string `json:"content"`
-	ToolName   string `json:"toolName,omitempty"`
-	ToolCallID string `json:"toolCallId,omitempty"`
+	Seq        int        `json:"seq"`
+	Role       string     `json:"role"`             // system | user | assistant | tool
+	Origin     string     `json:"origin,omitempty"` // "" | "cognitive_hint"
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"toolCalls,omitempty"`
+	ToolName   string     `json:"toolName,omitempty"`
+	ToolCallID string     `json:"toolCallId,omitempty"`
 }
 
 // FrozenFile captures exact file bytes, POSIX permission bits, and SHA-256 for snapshot binding (ADM-18).
@@ -83,28 +90,29 @@ type ExternalStatePolicy struct {
 // ForkSnapshot is the complete frozen observable state captured at fork point t* and cloned into
 // physically isolated arm workspaces (Owner §5 / ADM-06 / ADM-18).
 type ForkSnapshot struct {
-	TaskID                   string                 `json:"taskId"`
-	ForkTriggerReason        string                 `json:"forkTriggerReason"`
-	MatchedPrecedentLocator  string                 `json:"matchedPrecedentLocator,omitempty"`
-	MatchedPrecedentSession  string                 `json:"matchedPrecedentSession,omitempty"`
-	MatchedPrecedentErrorCls string                 `json:"matchedPrecedentErrorClass,omitempty"`
-	Files                    []FrozenFile           `json:"files"`
-	Git                      FrozenGitState         `json:"git"`
-	ObservableSession        []ObservableMessage    `json:"observableSession"`
-	TaskState                TaskRuntimeState       `json:"taskState"`
-	Tools                    ToolConfig             `json:"tools"`
-	Model                    ModelConfig            `json:"model"`
-	SystemPrompt             string                 `json:"systemPrompt"`
-	SystemPromptSHA256       string                 `json:"systemPromptSha256"`
-	AccessiblePrecedents     []HistoricalPrecedent  `json:"accessiblePrecedents"`
-	BranchBudget             BranchBudgetAllocation `json:"branchBudget"`
-	EnvWhitelist             map[string]string      `json:"envWhitelist"`
-	RandomSeed               int64                  `json:"randomSeed"`
-	ArmOrder                 []string               `json:"armOrder"`
-	ExternalState            ExternalStatePolicy    `json:"externalState"`
-	PreForkWorkspaceHash     string                 `json:"preForkWorkspaceHash"`
-	PreForkConvPrefixHash    string                 `json:"preForkConvPrefixHash"`
-	PreForkFullSnapshotHash  string                 `json:"preForkFullSnapshotHash"`
+	TaskID                       string                 `json:"taskId"`
+	ForkTriggerReason            string                 `json:"forkTriggerReason"`
+	MatchedPrecedentLocator      string                 `json:"matchedPrecedentLocator,omitempty"`
+	MatchedPrecedentSession      string                 `json:"matchedPrecedentSession,omitempty"`
+	MatchedPrecedentErrorCls     string                 `json:"matchedPrecedentErrorClass,omitempty"`
+	Files                        []FrozenFile           `json:"files"`
+	Git                          FrozenGitState         `json:"git"`
+	ObservableSession            []ObservableMessage    `json:"observableSession"`
+	TaskState                    TaskRuntimeState       `json:"taskState"`
+	Tools                        ToolConfig             `json:"tools"`
+	Model                        ModelConfig            `json:"model"`
+	SystemPrompt                 string                 `json:"systemPrompt"`
+	SystemPromptSHA256           string                 `json:"systemPromptSha256"`
+	AccessiblePrecedents         []HistoricalPrecedent  `json:"accessiblePrecedents"`
+	BranchBudget                 BranchBudgetAllocation `json:"branchBudget"`
+	EnvWhitelist                 map[string]string      `json:"envWhitelist"`
+	RandomSeed                   int64                  `json:"randomSeed"`
+	ArmOrder                     []string               `json:"armOrder"`
+	ExternalState                ExternalStatePolicy    `json:"externalState"`
+	PreForkWorkspaceHash         string                 `json:"preForkWorkspaceHash"`
+	PreForkConvPrefixHash        string                 `json:"preForkConvPrefixHash"`
+	PreForkFullSnapshotHash      string                 `json:"preForkFullSnapshotHash"`
+	CanonicalLogicalSnapshotHash string                 `json:"canonicalLogicalSnapshotHash"`
 
 	// sourceGitDir keeps an immutable copy of the .git directory at fork time so restored arms
 	// inherit exact git history & index without sharing mutable objects.
@@ -131,13 +139,16 @@ func CaptureForkSnapshot(
 ) (ForkSnapshot, error) {
 	// Validate zero hidden reasoning contamination in observable session messages.
 	for _, m := range messages {
-		lower := strings.ToLower(m.Role)
-		if lower == "reasoning" || lower == "thought" || strings.Contains(lower, "hidden") {
-			return ForkSnapshot{}, fmt.Errorf("forbidden hidden reasoning role %q in ForkSnapshot", m.Role)
+		lowerRole := strings.ToLower(m.Role)
+		lowerOrig := strings.ToLower(m.Origin)
+		if lowerRole == "reasoning" || lowerRole == "thought" || strings.Contains(lowerRole, "hidden") ||
+			strings.Contains(lowerOrig, "reasoning") || strings.Contains(lowerOrig, "hidden") {
+			return ForkSnapshot{}, fmt.Errorf("forbidden hidden reasoning role/origin %q/%q in ForkSnapshot", m.Role, m.Origin)
 		}
 	}
 
 	// Capture every non-.git file with exact POSIX permissions and bytes.
+	// S1-F07: reject symlinks, hardlinks (nlink > 1), FIFOs, sockets, and devices fail-closed!
 	var files []FrozenFile
 	err := filepath.WalkDir(workspaceDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -153,9 +164,18 @@ func CaptureForkSnapshot(
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: symlink %s", ErrUnsupportedSnapshotObject, filepath.ToSlash(rel))
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: non-regular file %s (mode %s)", ErrUnsupportedSnapshotObject, filepath.ToSlash(rel), info.Mode())
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+			return fmt.Errorf("%w: hardlink %s (nlink=%d > 1)", ErrUnsupportedSnapshotObject, filepath.ToSlash(rel), st.Nlink)
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -236,7 +256,14 @@ func CaptureForkSnapshot(
 		envCopy[k] = v
 	}
 	precCopy := slices.Clone(precedents)
-	msgCopy := slices.Clone(messages)
+	// Deep-copy observable messages including ToolCalls slices.
+	msgCopy := make([]ObservableMessage, len(messages))
+	for i, m := range messages {
+		msgCopy[i] = m
+		if len(m.ToolCalls) > 0 {
+			msgCopy[i].ToolCalls = slices.Clone(m.ToolCalls)
+		}
+	}
 	armCopy := slices.Clone(armOrder)
 	toolsCopy := ToolConfig{
 		EnabledTools:   slices.Clone(tools.EnabledTools),
@@ -286,10 +313,44 @@ func CaptureForkSnapshot(
 		snap.MatchedPrecedentErrorCls = matchedPrec.ErrorClass
 	}
 
-	fullHasher := sha256.New()
-	fmt.Fprintf(fullHasher, "ws=%s\ngit=%s|%s|%s\nconv=%s\nsys=%s\nmodel=%s|%s\nseed=%d\n",
-		wsHash, headSHA, treeSHA, statusOut, convHash, sysHash, model.Model, model.ThinkingEffort, seed)
-	snap.PreForkFullSnapshotHash = hex.EncodeToString(fullHasher.Sum(nil))
+	// S1-F07: bind EVERY execution-affecting input into PreForkFullSnapshotHash (workspace, git,
+	// observable session incl. tool_calls, task state, tools, model, system prompt, precedents,
+	// branch budget, env whitelist, seed, arm order).
+	fullPayload, err := json.Marshal(struct {
+		TaskID               string                 `json:"taskId"`
+		WorkspaceHash        string                 `json:"workspaceHash"`
+		Git                  FrozenGitState         `json:"git"`
+		ConvPrefixHash       string                 `json:"convPrefixHash"`
+		TaskState            TaskRuntimeState       `json:"taskState"`
+		Tools                ToolConfig             `json:"tools"`
+		Model                ModelConfig            `json:"model"`
+		SystemPromptSHA256   string                 `json:"systemPromptSha256"`
+		AccessiblePrecedents []HistoricalPrecedent  `json:"accessiblePrecedents"`
+		BranchBudget         BranchBudgetAllocation `json:"branchBudget"`
+		EnvWhitelist         map[string]string      `json:"envWhitelist"`
+		RandomSeed           int64                  `json:"randomSeed"`
+		ArmOrder             []string               `json:"armOrder"`
+	}{
+		TaskID:               taskID,
+		WorkspaceHash:        wsHash,
+		Git:                  snap.Git,
+		ConvPrefixHash:       convHash,
+		TaskState:            tsCopy,
+		Tools:                toolsCopy,
+		Model:                model,
+		SystemPromptSHA256:   sysHash,
+		AccessiblePrecedents: precCopy,
+		BranchBudget:         branchBudget,
+		EnvWhitelist:         envCopy,
+		RandomSeed:           seed,
+		ArmOrder:             armCopy,
+	})
+	if err != nil {
+		return ForkSnapshot{}, err
+	}
+	fullSum := sha256.Sum256(fullPayload)
+	snap.PreForkFullSnapshotHash = hex.EncodeToString(fullSum[:])
+	snap.CanonicalLogicalSnapshotHash = snap.PreForkFullSnapshotHash
 
 	return snap, nil
 }
@@ -364,7 +425,46 @@ func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
 	if gotHash != snap.PreForkWorkspaceHash {
 		return fmt.Errorf("restored arm workspace hash %s != frozen %s", gotHash, snap.PreForkWorkspaceHash)
 	}
+	// Verify restored Git HEAD and index tree SHA match frozen snapshot!
+	gotHead, gotTree, err := queryGitHeadAndTree(armWorkspaceDir)
+	if err != nil {
+		return fmt.Errorf("verify restored git state: %w", err)
+	}
+	if gotHead != snap.Git.HeadCommitSHA {
+		return fmt.Errorf("restored git HEAD %s != frozen %s", gotHead, snap.Git.HeadCommitSHA)
+	}
+	if gotTree != snap.Git.IndexTreeSHA {
+		return fmt.Errorf("restored git index tree %s != frozen %s", gotTree, snap.Git.IndexTreeSHA)
+	}
 	return nil
+}
+
+func queryGitHeadAndTree(dir string) (headSHA, treeSHA string, err error) {
+	tmpHome, err := os.MkdirTemp("", "exp002r-gitq-*")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tmpHome)
+	env := FixedGitEnv(tmpHome)
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	headSHA, err = run("rev-parse", "HEAD")
+	if err != nil {
+		return "", "", err
+	}
+	treeSHA, err = run("write-tree")
+	if err != nil {
+		return "", "", err
+	}
+	return headSHA, treeSHA, nil
 }
 
 func copyDirRecursive(src, dst string) error {
