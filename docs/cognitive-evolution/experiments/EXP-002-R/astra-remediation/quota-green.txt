@@ -1,0 +1,88 @@
+=== RUN   TestQuotaCanonicalParallelReservations
+=== RUN   TestQuotaCanonicalParallelReservations/237
+=== RUN   TestQuotaCanonicalParallelReservations/600
+--- PASS: TestQuotaCanonicalParallelReservations (0.14s)
+    --- PASS: TestQuotaCanonicalParallelReservations/237 (0.09s)
+    --- PASS: TestQuotaCanonicalParallelReservations/600 (0.05s)
+=== RUN   TestQuotaAstraSettlementPaths
+=== RUN   TestQuotaAstraSettlementPaths/4xx_with_usage
+=== RUN   TestQuotaAstraSettlementPaths/5xx_with_usage
+=== RUN   TestQuotaAstraSettlementPaths/4xx_unknown
+=== RUN   TestQuotaAstraSettlementPaths/429_no_usage
+=== RUN   TestQuotaAstraSettlementPaths/5xx_unknown
+=== RUN   TestQuotaAstraSettlementPaths/inconsistent_total
+=== RUN   TestQuotaAstraSettlementPaths/extra_usage
+=== RUN   TestQuotaAstraSettlementPaths/missing_usage
+=== RUN   TestQuotaAstraSettlementPaths/duplicate_usage_keys
+=== RUN   TestQuotaAstraSettlementPaths/cache_exceeds_prompt
+=== RUN   TestQuotaAstraSettlementPaths/cache_disagreement
+=== RUN   TestQuotaAstraSettlementPaths/invalid_cache
+=== RUN   TestQuotaAstraSettlementPaths/total_negative_zero
+=== RUN   TestQuotaAstraSettlementPaths/token_overflow
+=== RUN   TestQuotaAstraSettlementPaths/trailing_response_json
+=== RUN   TestQuotaAstraSettlementPaths/truncated_json
+=== RUN   TestQuotaAstraSettlementPaths/sse_reply
+--- PASS: TestQuotaAstraSettlementPaths (1.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/4xx_with_usage (0.09s)
+    --- PASS: TestQuotaAstraSettlementPaths/5xx_with_usage (0.10s)
+    --- PASS: TestQuotaAstraSettlementPaths/4xx_unknown (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/429_no_usage (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/5xx_unknown (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/inconsistent_total (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/extra_usage (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/missing_usage (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/duplicate_usage_keys (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/cache_exceeds_prompt (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/cache_disagreement (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/invalid_cache (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/total_negative_zero (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/token_overflow (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/trailing_response_json (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/truncated_json (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/sse_reply (0.05s)
+=== RUN   TestQuotaRefusalAndLocalDollars
+=== RUN   TestQuotaRefusalAndLocalDollars/sse_request
+=== RUN   TestQuotaRefusalAndLocalDollars/recovery_without_origin
+=== RUN   TestQuotaRefusalAndLocalDollars/unbound_route
+=== RUN   TestQuotaRefusalAndLocalDollars/ambiguous_limit
+=== RUN   TestQuotaRefusalAndLocalDollars/multiple_completions
+=== RUN   TestQuotaRefusalAndLocalDollars/local_$15
+--- PASS: TestQuotaRefusalAndLocalDollars (0.01s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/sse_request (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/recovery_without_origin (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/unbound_route (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/ambiguous_limit (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/multiple_completions (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/local_$15 (0.00s)
+=== RUN   TestQuotaRealMockMinimumAndFrozenContract
+--- PASS: TestQuotaRealMockMinimumAndFrozenContract (0.05s)
+=== RUN   TestQuotaDurabilityFaultPaths
+=== RUN   TestQuotaDurabilityFaultPaths/response_lost
+=== RUN   TestQuotaDurabilityFaultPaths/read_timeout
+=== RUN   TestQuotaDurabilityFaultPaths/interrupted_body
+=== RUN   TestQuotaDurabilityFaultPaths/admission_fsync
+=== RUN   TestQuotaDurabilityFaultPaths/commit_fsync
+=== RUN   TestQuotaDurabilityFaultPaths/owner_stop
+=== RUN   TestQuotaDurabilityFaultPaths/owner_stop_fsync
+--- PASS: TestQuotaDurabilityFaultPaths (1.29s)
+    --- PASS: TestQuotaDurabilityFaultPaths/response_lost (0.05s)
+    --- PASS: TestQuotaDurabilityFaultPaths/read_timeout (1.04s)
+    --- PASS: TestQuotaDurabilityFaultPaths/interrupted_body (0.06s)
+    --- PASS: TestQuotaDurabilityFaultPaths/admission_fsync (0.03s)
+    --- PASS: TestQuotaDurabilityFaultPaths/commit_fsync (0.05s)
+    --- PASS: TestQuotaDurabilityFaultPaths/owner_stop (0.04s)
+    --- PASS: TestQuotaDurabilityFaultPaths/owner_stop_fsync (0.03s)
+=== RUN   TestQuotaIndependentBoundsAndNoFallback
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/output_only_overrun
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/extra_only_overrun
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/valid_extra_and_subsets
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/reported_bill_overflows_local_cost
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/no_redirect_or_fallback
+--- PASS: TestQuotaIndependentBoundsAndNoFallback (0.30s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/output_only_overrun (0.06s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/extra_only_overrun (0.06s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/valid_extra_and_subsets (0.06s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/reported_bill_overflows_local_cost (0.07s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/no_redirect_or_fallback (0.05s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	4.359s

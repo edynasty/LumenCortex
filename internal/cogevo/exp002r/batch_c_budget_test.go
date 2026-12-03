@@ -47,9 +47,9 @@ func TestBatchC_S1F04_ConcurrentTokenAndCostReservation(t *testing.T) {
 		AllowedModel:            FixedModelID,
 		RejectLocalGatewayPort:  true,
 	}
-	p, err := NewAdmissionProxy(up.URL, statePath, cfg)
+	p, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 	if err != nil {
-		t.Fatalf("NewAdmissionProxy: %v", err)
+		t.Fatalf("NewLoopbackMockAdmissionProxy: %v", err)
 	}
 	srv := httptest.NewServer(p)
 	defer srv.Close()
@@ -104,7 +104,7 @@ func TestBatchC_S1F04_ConcurrentTokenAndCostReservation(t *testing.T) {
 	costCfg.MaxTokens = 10_000_000
 	costCfg.MaxTokensPerBranch = 10_000_000
 	costCfg.MaxCostUSD = 0.0001 // $0.0001 -> 500 output tokens at $0.84/1M = $0.00042 > $0.0001!
-	pCost, err := NewAdmissionProxy(up.URL, costPath, costCfg)
+	pCost, err := NewLoopbackMockAdmissionProxy(up.URL, costPath, costCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 				MaxCostUSD: 5.0, WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
 				MaxConcurrency: 2, RequestTimeout: 3 * time.Second, AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
 			}
-			p, err := NewAdmissionProxy(up.URL, statePath, cfg)
+			p, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,17 +176,15 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 			}
 			// Restart MUST preserve halted state (NEVER auto-clear)!
 			srv.Close()
-			p2, err := NewAdmissionProxy(up.URL, statePath, cfg)
-			if err == nil {
-				if !p2.IsStopped() {
-					t.Fatalf("%s: restart cleared persistent halt!", name)
-				}
-				srv2 := httptest.NewServer(p2)
-				defer srv2.Close()
-				resp3, _ := doProxyReq(t, srv2.URL, "u-3", "exp002r/paired_fork_pilot/prefork/S1-03/s1", "", reqBody)
-				if resp3.StatusCode != http.StatusServiceUnavailable || hits.Load() != 1 {
-					t.Fatalf("%s: post-restart request bypassed persistent halt: code=%d hits=%d", name, resp3.StatusCode, hits.Load())
-				}
+			p2, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
+			if err != nil || !p2.IsStopped() {
+				t.Fatalf("%s: restart did not load persisted halt: %v", name, err)
+			}
+			srv2 := httptest.NewServer(p2)
+			defer srv2.Close()
+			resp3, _ := doProxyReq(t, srv2.URL, "u-3", "exp002r/paired_fork_pilot/prefork/S1-03/s1", "", reqBody)
+			if resp3.StatusCode != http.StatusServiceUnavailable || hits.Load() != 1 {
+				t.Fatalf("%s: post-restart request bypassed persistent halt: code=%d hits=%d", name, resp3.StatusCode, hits.Load())
 			}
 		})
 	}
@@ -205,7 +203,7 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 			MaxCostUSD: 5.0, WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
 			MaxConcurrency: 2, RequestTimeout: 3 * time.Second, AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
 		}
-		p, err := NewAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "s.json"), cfg)
+		p, err := NewLoopbackMockAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "s.json"), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +234,7 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 			MaxCostUSD: 5.0, WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
 			MaxConcurrency: 2, RequestTimeout: 80 * time.Millisecond, AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
 		}
-		p, err := NewAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "s.json"), cfg)
+		p, err := NewLoopbackMockAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "s.json"), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +269,7 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 				return f.Sync()
 			},
 		}
-		p, err := NewAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "s.json"), cfg)
+		p, err := NewLoopbackMockAdmissionProxy(up.URL, filepath.Join(t.TempDir(), "s.json"), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,13 +294,13 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 			MaxCostUSD: 5.0, WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
 			MaxConcurrency: 2, RequestTimeout: 3 * time.Second, AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
 		}
-		p, err := NewAdmissionProxy(up.URL, statePath, cfg)
+		p, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		p.Stop("owner_manual_halt")
 		// Reload MUST remain stopped!
-		p2, err := NewAdmissionProxy(up.URL, statePath, cfg)
+		p2, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 		if err != nil {
 			t.Fatalf("reload owner-stopped proxy: %v", err)
 		}
@@ -318,7 +316,7 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 		st.HaltReason = ""
 		tampered, _ := json.MarshalIndent(st, "", "  ")
 		_ = os.WriteFile(statePath, tampered, 0o600)
-		if _, err := NewAdmissionProxy(up.URL, statePath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
+		if _, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
 			t.Fatalf("tampered state file MUST fail closed with ErrBudgetStateUncertain, got %v", err)
 		}
 	})
@@ -329,7 +327,7 @@ func TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop(t *testin
 //   - Missing max_tokens & stream=true rejected 400 before dialing;
 //   - Lowered caps on restart ARE honored (while raised caps fail closed);
 //   - Unresolved in_flight ledger entry and orphan .tmp file fail closed on restart;
-//   - Pre-forward fsync failure rolls back cleanly without leaving zero-value map keys.
+//   - Pre-forward fsync failure, covered in the quota fault matrix, durably stops.
 func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 	var hits atomic.Int64
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +338,6 @@ func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 	defer up.Close()
 
 	statePath := filepath.Join(t.TempDir(), "share.json")
-	var failNextSync atomic.Bool
 	cfg := ProxyConfig{
 		Stage:                   "paired_fork_pilot",
 		MaxRequests:             10,
@@ -358,14 +355,8 @@ func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 		RequestTimeout:          3 * time.Second,
 		AllowedModel:            FixedModelID,
 		RejectLocalGatewayPort:  true,
-		SyncHook: func(f *os.File) error {
-			if failNextSync.Load() {
-				return errors.New("injected pre-forward EIO")
-			}
-			return f.Sync()
-		},
 	}
-	p, err := NewAdmissionProxy(up.URL, statePath, cfg)
+	p, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,21 +373,6 @@ func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 	resp, body = doProxyReq(t, srv.URL, "bad-stream", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", `{"model":"deepseek-v4.1-flash","max_tokens":50,"stream":true}`)
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "STREAMING_REQUEST_BLOCKED") {
 		t.Fatalf("stream=true: got %d %s", resp.StatusCode, body)
-	}
-
-	// Pre-forward fsync failure -> clean rollback with zero map keys left behind!
-	failNextSync.Store(true)
-	resp, _ = doProxyReq(t, srv.URL, "rb-1", "exp002r/paired_fork_pilot/prefork/S1-99/s1", "", validBody)
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("pre-forward sync fail expected 503, got %d", resp.StatusCode)
-	}
-	failNextSync.Store(false)
-	snap := p.StateSnapshot()
-	if _, exists := snap.TaskRequests["S1-99"]; exists {
-		t.Fatalf("rollback leaked zero-value TaskRequests key for S1-99")
-	}
-	if len(snap.BranchSteps) != 0 || len(snap.InFlightBranchTokens) != 0 {
-		t.Fatalf("rollback leaked map keys: branchSteps=%v inFlight=%v", snap.BranchSteps, snap.InFlightBranchTokens)
 	}
 
 	// Prefork share cap = 1, Branch share cap = 1.
@@ -422,13 +398,13 @@ func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 	raisedCfg := cfg
 	raisedCfg.SyncHook = nil
 	raisedCfg.MaxRequests = 20
-	if _, err := NewAdmissionProxy(up.URL, statePath, raisedCfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, raisedCfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("raised cap on restart MUST fail closed, got %v", err)
 	}
 	loweredCfg := cfg
 	loweredCfg.SyncHook = nil
 	loweredCfg.MaxRequests = 2 // already 2 forwarded!
-	pLow, err := NewAdmissionProxy(up.URL, statePath, loweredCfg)
+	pLow, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, loweredCfg)
 	if err != nil {
 		t.Fatalf("lowered cap on restart should load cleanly, got %v", err)
 	}
@@ -441,7 +417,7 @@ func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 	if err := os.WriteFile(tmpPath, []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewAdmissionProxy(up.URL, statePath, loweredCfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, loweredCfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("orphan .tmp MUST fail closed, got %v", err)
 	}
 	_ = os.Remove(tmpPath)
@@ -454,7 +430,7 @@ func TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery(t *testing.T) {
 	st.StateChecksumSHA256, _ = computeStateChecksum(st)
 	b, _ := json.MarshalIndent(st, "", "  ")
 	_ = os.WriteFile(statePath, b, 0o600)
-	if _, err := NewAdmissionProxy(up.URL, statePath, loweredCfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, loweredCfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("unresolved in_flight entry MUST fail closed, got %v", err)
 	}
 }

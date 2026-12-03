@@ -1,0 +1,26 @@
+=== RUN   TestBatchC_S1F04_ConcurrentTokenAndCostReservation
+--- PASS: TestBatchC_S1F04_ConcurrentTokenAndCostReservation (0.12s)
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_missing_usage
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_null_usage
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_total_only
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_partial
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_negative
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/oversized_response_halts
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/timeout_billing_unconfirmed_halts
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/finalize_fsync_failure_returns_503_and_halts
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/owner_stop_persists_and_tamper_rejected
+--- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop (0.73s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_missing_usage (0.06s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_null_usage (0.05s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_total_only (0.06s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_partial (0.06s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_negative (0.07s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/oversized_response_halts (0.07s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/timeout_billing_unconfirmed_halts (0.29s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/finalize_fsync_failure_returns_503_and_halts (0.04s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/owner_stop_persists_and_tamper_rejected (0.03s)
+=== RUN   TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery
+--- PASS: TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery (0.10s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	2.473s

@@ -1868,8 +1868,6 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	mockSrv := httptest.NewServer(mockProv)
-	defer mockSrv.Close()
 
 	workTmp, err := os.MkdirTemp("", "exp002r-mock-e2e-*")
 	if err != nil {
@@ -1878,7 +1876,7 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, erro
 	defer os.RemoveAll(workTmp)
 
 	budget := exp002r.DefaultStage1BudgetSpec()
-	proxy, err := exp002r.NewAdmissionProxy(mockSrv.URL, filepath.Join(workTmp, "proxy_state.json"), exp002r.ProxyConfig{
+	proxy, err := exp002r.NewInProcessMockAdmissionProxy(mockProv, filepath.Join(workTmp, "proxy_state.json"), exp002r.ProxyConfig{
 		Stage:                   budget.Stage,
 		MaxRequests:             budget.MaxRequests,
 		PreforkMaxRequests:      budget.PreforkMaxRequests,

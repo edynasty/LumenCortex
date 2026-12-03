@@ -65,7 +65,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 		"http://localhost:018080/v1",
 		"http://10.0.0.1:8080/v1",
 	} {
-		if _, err := NewAdmissionProxy(blockedURL, filepath.Join(t.TempDir(), "s.json"), ProxyConfig{
+		if _, err := NewLoopbackMockAdmissionProxy(blockedURL, filepath.Join(t.TempDir(), "s.json"), ProxyConfig{
 			Stage: "paired_fork_pilot", MaxRequests: 10, MaxConcurrency: 2, RejectLocalGatewayPort: true,
 		}); err == nil {
 			t.Fatalf("Gate 12: expected blocked upstream URL %q to be rejected", blockedURL)
@@ -84,7 +84,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 		upHits.Add(1)
 		pt := tokPerReq.Load()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"id":"ok","usage":{"prompt_tokens":%d,"completion_tokens":20,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":40}}}`, pt, pt+20)
+		_, _ = fmt.Fprintf(w, `{"id":"ok","model":"deepseek-v4.1-flash","usage":{"prompt_tokens":%d,"completion_tokens":20,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":40}}}`, pt, pt+20)
 	}))
 	defer up.Close()
 
@@ -93,7 +93,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	var failFsync atomic.Bool
 	cfg := ProxyConfig{
 		Stage:                   "paired_fork_pilot",
-		MaxRequests:             8, // 5 normal + 3 recovery
+		MaxRequests:             9, // six ordinary admissions + three inaccessible recovery slots
 		MaxRequestsPerTask:      4,
 		RecoveryReserveRequests: 3,
 		MaxStepsPerBranch:       2,
@@ -115,14 +115,14 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 			return f.Sync()
 		},
 	}
-	proxy, err := NewAdmissionProxy(up.URL, statePath, cfg)
+	proxy, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 	if err != nil {
 		t.Fatalf("NewAdmissionProxy: %v", err)
 	}
 	srv := httptest.NewServer(proxy)
 	defer srv.Close()
 
-	validBody := fmt.Sprintf(`{"model":%q,"max_tokens":100}`, FixedModelID)
+	validBody := fmt.Sprintf(`{"model":%q,"max_tokens":100,"messages":[{"role":"user","content":"inspect the offline fixture"}]}`, FixedModelID)
 
 	// Gate 11: Model lock (wrong model 403, duplicate/case-folded key 400, 0 upstream hits).
 	resp, _ := doProxyReq(t, srv.URL, "m-bad-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", `{"model":"gpt-4o"}`)
@@ -137,7 +137,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 		t.Fatalf("Gate 11 leaked upstream hits: %d", upHits.Load())
 	}
 
-	// Gate 8: fsync failure -> 503 + 0 upstream hits + complete rollback -> retry same ID succeeds!
+	// A failed durable admission must never be turned into a retry on this run.
 	failFsync.Store(true)
 	resp, body := doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", validBody)
 	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "PERSISTENCE_FAILED_CLOSED") {
@@ -148,9 +148,16 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	}
 	failFsync.Store(false)
 	resp, _ = doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", validBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("Gate 8 recovery retry with rolled-back ID expected 200, got %d", resp.StatusCode)
-	}
+	if resp.StatusCode != http.StatusServiceUnavailable || upHits.Load() != 0 { t.Fatal("failed persistence was not fail-closed") }
+	if reopened, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg); err == nil && !reopened.IsStopped() { t.Fatal("failed persistence resumed") }
+	srv.Close()
+	statePath = filepath.Join(t.TempDir(), "clean.json")
+	proxy, err = NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
+	if err != nil { t.Fatal(err) }
+	srv = httptest.NewServer(proxy)
+	defer srv.Close()
+	resp, _ = doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", validBody)
+	if resp.StatusCode != http.StatusOK { t.Fatalf("clean admission returned %d", resp.StatusCode) }
 
 	// Gate 6: Duplicate Request ID -> 409, 0 extra upstream hits.
 	resp, _ = doProxyReq(t, srv.URL, "fsync-req-1", "exp002r/paired_fork_pilot/prefork/S1-01/s2", "", validBody)
@@ -173,40 +180,36 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 		t.Fatalf("Gate 3 branch step cap expected 429, got %d", resp.StatusCode)
 	}
 
-	// Gate 4: Single recovery attempt capped at MaxStepsPerBranch (2) across restart!
+	// Stage 1 recovery has no admissible identity; it is disabled on both sides of restart.
 	resp, _ = doProxyReq(t, srv.URL, "rec-1", "exp002r/paired_fork_pilot/recovery/S1-01/s1", "1", validBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("rec-1 expected 200, got %d", resp.StatusCode)
-	}
+	if resp.StatusCode != http.StatusForbidden { t.Fatalf("unbound recovery: got %d", resp.StatusCode) }
 	// Gate 5: Restart proxy from persisted state; verify cap raise is rejected!
 	raisedCfg := cfg
 	raisedCfg.MaxRequests = 99
-	if _, err := NewAdmissionProxy(up.URL, statePath, raisedCfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, raisedCfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("Gate 5: raising MaxRequests across restart MUST fail closed, got %v", err)
 	}
 	raisedTok := cfg
 	raisedTok.MaxTokens = 999999
-	if _, err := NewAdmissionProxy(up.URL, statePath, raisedTok); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, raisedTok); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("Gate 5: raising MaxTokens across restart MUST fail closed, got %v", err)
 	}
 	srv.Close()
-	proxy2, err := NewAdmissionProxy(up.URL, statePath, cfg)
+	proxy2, err := NewLoopbackMockAdmissionProxy(up.URL, statePath, cfg)
 	if err != nil {
 		t.Fatalf("Gate 5 valid restart failed: %v", err)
 	}
 	srv2 := httptest.NewServer(proxy2)
 	defer srv2.Close()
 
-	// Complete 2nd step of recovery attempt 1 (persisted count 1 -> 2), then 3rd step MUST 429!
 	resp, _ = doProxyReq(t, srv2.URL, "rec-2", "exp002r/paired_fork_pilot/recovery/S1-01/s2", "1", validBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("rec-2 expected 200, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden { t.Fatalf("recovery enabled by restart: %d", resp.StatusCode) }
+	for _, arm := range []string{ArmSilentControl, ArmInjectHint} {
+		resp, _ = doProxyReq(t, srv2.URL, "normal-"+arm, "exp002r/paired_fork_pilot/"+arm+"/S1-01/s1", "", validBody)
+		if resp.StatusCode != http.StatusOK { t.Fatalf("ordinary %s: %d", arm, resp.StatusCode) }
 	}
-	// S1-01 now has 4 requests (MaxRequestsPerTask == 4) -> 5th request on S1-01 hits TASK_REQUEST_CAP_REACHED!
-	resp, body = doProxyReq(t, srv2.URL, "rec-3", "exp002r/paired_fork_pilot/recovery/S1-01/s2", "1", validBody)
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("Gate 3/4 task/recovery cap expected 429, got %d %s", resp.StatusCode, body)
-	}
+	resp, _ = doProxyReq(t, srv2.URL, "task-over", "exp002r/paired_fork_pilot/placebo_hint/S1-01/s1", "", validBody)
+	if resp.StatusCode != http.StatusTooManyRequests { t.Fatalf("task request cap: %d", resp.StatusCode) }
 
 	// Gate 7: Verify durable metering separates Tokens from Requests and does NOT double-count cached tokens!
 	snap := proxy2.StateSnapshot()
@@ -251,7 +254,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 
 	// Gate 13: Timeout on dedicated proxy -> 504 + persistent halt!
 	toState := filepath.Join(t.TempDir(), "timeout_state.json")
-	pTimeout, err := NewAdmissionProxy(up.URL, toState, cfg)
+	pTimeout, err := NewLoopbackMockAdmissionProxy(up.URL, toState, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +270,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	// Gate 7b: Token hard budget exhaustion (independent of Request cap!).
 	tokState := filepath.Join(t.TempDir(), "tok_state.json")
 	tokPerReq.Store(500) // 500 prompt + 20 completion = 520 tokens/req
-	pTok, err := NewAdmissionProxy(up.URL, tokState, ProxyConfig{
+	pTok, err := NewLoopbackMockAdmissionProxy(up.URL, tokState, ProxyConfig{
 		Stage: "paired_fork_pilot", MaxRequests: 100, MaxTokens: 690, MaxTokensPerBranch: 1000,
 		MaxCostUSD: 10.0, WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
 		MaxConcurrency: 2, AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
@@ -277,11 +280,12 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	}
 	srvTok := httptest.NewServer(pTok)
 	defer srvTok.Close()
-	resp, _ = doProxyReq(t, srvTok.URL, "tok-1", "exp002r/paired_fork_pilot/inject_hint/S1-01/s1", "", validBody)
+	tokBody := fmt.Sprintf(`{"model":%q,"max_tokens":100,"messages":[{"role":"user","content":%q}]}`, FixedModelID, strings.Repeat("a", 420))
+	resp, _ = doProxyReq(t, srvTok.URL, "tok-1", "exp002r/paired_fork_pilot/inject_hint/S1-01/s1", "", tokBody)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("tok-1 expected 200, got %d", resp.StatusCode)
 	}
-	resp, body = doProxyReq(t, srvTok.URL, "tok-2", "exp002r/paired_fork_pilot/inject_hint/S1-01/s2", "", validBody)
+	resp, body = doProxyReq(t, srvTok.URL, "tok-2", "exp002r/paired_fork_pilot/inject_hint/S1-01/s2", "", tokBody)
 	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, "TOKEN_BUDGET_EXHAUSTED") {
 		t.Fatalf("Gate 7b token exhaustion expected 429 TOKEN_BUDGET_EXHAUSTED, got %d %s", resp.StatusCode, body)
 	}
@@ -289,12 +293,12 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	// Gate 9: Abnormal proxy exit / uncertain state recovery (corrupt JSON, orphaned .tmp, unresolved in_flight).
 	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
 	_ = os.WriteFile(corruptPath, []byte("{truncated"), 0o600)
-	if _, err := NewAdmissionProxy(up.URL, corruptPath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, corruptPath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("Gate 9a corrupt JSON must fail closed, got %v", err)
 	}
 	tmpOrphanPath := filepath.Join(t.TempDir(), "orphan.json")
 	_ = os.WriteFile(tmpOrphanPath+".tmp", []byte("{}"), 0o600)
-	if _, err := NewAdmissionProxy(up.URL, tmpOrphanPath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, tmpOrphanPath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("Gate 9b orphaned .tmp must fail closed, got %v", err)
 	}
 	inFlightPath := filepath.Join(t.TempDir(), "inflight.json")
@@ -306,7 +310,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	}
 	rawCrash, _ := json.Marshal(stCrash)
 	_ = os.WriteFile(inFlightPath, rawCrash, 0o600)
-	if _, err := NewAdmissionProxy(up.URL, inFlightPath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
+	if _, err := NewLoopbackMockAdmissionProxy(up.URL, inFlightPath, cfg); !errors.Is(err, ErrBudgetStateUncertain) {
 		t.Fatalf("Gate 9c unresolved in_flight crash must fail closed, got %v", err)
 	}
 }
@@ -365,12 +369,10 @@ func TestStage1MockE2E_All20TasksPairedForkDrill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewMockProvider: %v", err)
 	}
-	mockSrv := httptest.NewServer(mockProv)
-	defer mockSrv.Close()
 
 	budget := DefaultStage1BudgetSpec()
 	statePath := filepath.Join(t.TempDir(), "proxy_state.json")
-	proxy, err := NewAdmissionProxy(mockSrv.URL, statePath, ProxyConfig{
+	proxy, err := NewInProcessMockAdmissionProxy(mockProv, statePath, ProxyConfig{
 		Stage:                   budget.Stage,
 		MaxRequests:             budget.MaxRequests,
 		MaxRequestsPerTask:      budget.MaxRequestsPerTask,

@@ -1,0 +1,72 @@
+=== RUN   TestAstraFinalReservations
+=== RUN   TestAstraFinalReservations/true
+    current_reservation_test.go:82: bounded_input=true token_cap=1000 per_request_reserve=600 concurrent_reserve=600 upstream_hits=1 http=[200 429] settled=600 halted=false
+=== RUN   TestAstraFinalReservations/false
+    current_reservation_test.go:82: bounded_input=false token_cap=1000 per_request_reserve=237 concurrent_reserve=474 upstream_hits=2 http=[200 200] settled=1200 halted=true
+    current_reservation_test.go:87: ADMISSION FAIL: when provider input exceeds assumed bound, actual settlement exceeds cap before halt
+--- FAIL: TestAstraFinalReservations (0.08s)
+    --- PASS: TestAstraFinalReservations/true (0.04s)
+    --- FAIL: TestAstraFinalReservations/false (0.04s)
+=== RUN   TestAstraFinalSettlement
+=== RUN   TestAstraFinalSettlement/4xx_with_usage
+    current_reservation_test.go:150: mode=4xx_with_usage first=429 settled=0 retained=0 status=upstream_error halted=false restart_err=<nil> next=429 total_upstream_hits=2
+    current_reservation_test.go:154: ADMISSION FAIL: incomplete/contradictory settlement did not stop next request
+=== RUN   TestAstraFinalSettlement/4xx_unknown
+    current_reservation_test.go:150: mode=4xx_unknown first=400 settled=0 retained=0 status=upstream_error halted=false restart_err=<nil> next=400 total_upstream_hits=2
+    current_reservation_test.go:154: ADMISSION FAIL: incomplete/contradictory settlement did not stop next request
+=== RUN   TestAstraFinalSettlement/inconsistent_total
+    current_reservation_test.go:150: mode=inconsistent_total first=200 settled=16 retained=0 status=completed halted=false restart_err=<nil> next=200 total_upstream_hits=2
+    current_reservation_test.go:154: ADMISSION FAIL: incomplete/contradictory settlement did not stop next request
+=== RUN   TestAstraFinalSettlement/extra_usage
+    current_reservation_test.go:150: mode=extra_usage first=200 settled=16 retained=0 status=completed halted=false restart_err=<nil> next=200 total_upstream_hits=2
+    current_reservation_test.go:154: ADMISSION FAIL: incomplete/contradictory settlement did not stop next request
+=== RUN   TestAstraFinalSettlement/missing_usage
+    current_reservation_test.go:150: mode=missing_usage first=502 settled=0 retained=237 status=uncertain_usage_halted halted=true restart_err=<nil> next=503 total_upstream_hits=1
+=== RUN   TestAstraFinalSettlement/sse_request
+    current_reservation_test.go:150: mode=sse_request first=400 settled=0 retained=0 status=none halted=false restart_err=<nil> next=200 total_upstream_hits=1
+=== RUN   TestAstraFinalSettlement/sse_reply
+    current_reservation_test.go:150: mode=sse_reply first=502 settled=0 retained=237 status=uncertain_usage_halted halted=true restart_err=<nil> next=503 total_upstream_hits=1
+=== RUN   TestAstraFinalSettlement/recovery_without_origin
+    current_reservation_test.go:150: mode=recovery_without_origin first=200 settled=18 retained=0 status=completed halted=false restart_err=<nil> next=200 total_upstream_hits=2
+    current_reservation_test.go:158: ADMISSION FAIL: recovery admitted without any original attempt, arm or snapshot
+--- FAIL: TestAstraFinalSettlement (0.23s)
+    --- FAIL: TestAstraFinalSettlement/4xx_with_usage (0.03s)
+    --- FAIL: TestAstraFinalSettlement/4xx_unknown (0.03s)
+    --- FAIL: TestAstraFinalSettlement/inconsistent_total (0.03s)
+    --- FAIL: TestAstraFinalSettlement/extra_usage (0.03s)
+    --- PASS: TestAstraFinalSettlement/missing_usage (0.02s)
+    --- PASS: TestAstraFinalSettlement/sse_request (0.02s)
+    --- PASS: TestAstraFinalSettlement/sse_reply (0.02s)
+    --- FAIL: TestAstraFinalSettlement/recovery_without_origin (0.03s)
+=== RUN   TestAstraFinalDurability
+=== RUN   TestAstraFinalDurability/response_lost
+    durability_test.go:127: response_lost: first=502 halted=true unknown_locked=292 restart_refused=false next_http=503 downstream_hits=1
+=== RUN   TestAstraFinalDurability/read_timeout
+    durability_test.go:127: read_timeout: first=504 halted=true unknown_locked=292 restart_refused=false next_http=503 downstream_hits=1
+=== RUN   TestAstraFinalDurability/interrupted_json
+    durability_test.go:127: interrupted_json: first=502 halted=true unknown_locked=292 restart_refused=false next_http=503 downstream_hits=1
+=== RUN   TestAstraFinalDurability/commit_fsync
+    durability_test.go:127: commit_fsync: first=503 halted=true unknown_locked=0 restart_refused=true next_http=0 downstream_hits=1
+=== RUN   TestAstraFinalDurability/owner_stop
+    durability_test.go:127: owner_stop: first=503 halted=true unknown_locked=0 restart_refused=false next_http=503 downstream_hits=0
+=== RUN   TestAstraFinalDurability/pending_crash
+    durability_test.go:90: pending durable record: restart_refused=true first_response=200 upstream=1
+=== RUN   TestAstraFinalDurability/duplicate
+    durability_test.go:127: duplicate: first=200 halted=false unknown_locked=0 restart_refused=false next_http=409 downstream_hits=1
+=== RUN   TestAstraFinalDurability/dollar_gate
+    durability_test.go:99: local calibrated $15 gate: scaled sample reserve >15; HTTP=429 upstream_hits=0
+=== RUN   TestAstraFinalDurability/thinking_allowance
+    durability_test.go:108: canonical wire bytes=105 framing=32 max_output=100 configured_extra=55 reserved=292 want=292
+--- PASS: TestAstraFinalDurability (0.87s)
+    --- PASS: TestAstraFinalDurability/response_lost (0.02s)
+    --- PASS: TestAstraFinalDurability/read_timeout (0.71s)
+    --- PASS: TestAstraFinalDurability/interrupted_json (0.02s)
+    --- PASS: TestAstraFinalDurability/commit_fsync (0.02s)
+    --- PASS: TestAstraFinalDurability/owner_stop (0.01s)
+    --- PASS: TestAstraFinalDurability/pending_crash (0.03s)
+    --- PASS: TestAstraFinalDurability/duplicate (0.03s)
+    --- PASS: TestAstraFinalDurability/dollar_gate (0.01s)
+    --- PASS: TestAstraFinalDurability/thinking_allowance (0.02s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/docs/reviews/cognitive-evolution/exp002r-final-astra/probes/original_budget	1.640s
+FAIL
