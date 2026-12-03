@@ -1,0 +1,16 @@
+--- FAIL: TestAstraSnapshotBindsReturnedFileText (0.49s)
+    astra_identity_verdict_test.go:32: distinct public file contents must have different raw and logical identities in the same workspace
+--- FAIL: TestAstraVerifierRequiresCompletedVerdict (0.23s)
+    --- FAIL: TestAstraVerifierRequiresCompletedVerdict/crash (0.04s)
+        astra_identity_verdict_test.go:54: outcome=verifier_failed passed=false want verifier_crash
+    --- FAIL: TestAstraVerifierRequiresCompletedVerdict/signal (0.03s)
+        astra_identity_verdict_test.go:54: outcome=verifier_failed passed=false want verifier_signal_termination
+    --- FAIL: TestAstraVerifierRequiresCompletedVerdict/zero_without_verdict (0.04s)
+        astra_identity_verdict_test.go:54: outcome=verifier_passed passed=true want unknown_outcome
+    --- FAIL: TestAstraVerifierRequiresCompletedVerdict/wrong_task (0.03s)
+        astra_identity_verdict_test.go:54: outcome=verifier_passed passed=true want unknown_outcome
+    --- FAIL: TestAstraVerifierRequiresCompletedVerdict/ordinary_exit_one (0.03s)
+        astra_identity_verdict_test.go:54: outcome=verifier_failed passed=false want unknown_outcome
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	1.194s
+FAIL

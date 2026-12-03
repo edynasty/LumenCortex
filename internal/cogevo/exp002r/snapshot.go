@@ -10,31 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 )
-
-var reUnittestElapsed = regexp.MustCompile(`Ran (\d+) tests? in [0-9]+\.[0-9]+s`)
-
-// canonicalizeMessagesForLogicalHash normalizes ONLY explicitly allowlisted non-deterministic
-// runtime metadata (Python unittest wall-clock elapsed line) so CanonicalLogicalSnapshotHash
-// is 100% reproducible across independent runs while RawSnapshotHash retains raw bytes (Owner §9).
-func canonicalizeMessagesForLogicalHash(msgs []ObservableMessage) []ObservableMessage {
-	out := make([]ObservableMessage, len(msgs))
-	for i, m := range msgs {
-		cp := m
-		if len(m.ToolCalls) > 0 {
-			cp.ToolCalls = slices.Clone(m.ToolCalls)
-		}
-		if cp.Role == "tool" && cp.Content != "" {
-			cp.Content = reUnittestElapsed.ReplaceAllString(cp.Content, "Ran $1 tests in <ELAPSED>")
-		}
-		out[i] = cp
-	}
-	return out
-}
 
 // ErrUnsupportedSnapshotObject is returned fail-closed when a workspace contains symlinks,
 // hardlinks (nlink > 1), FIFOs, sockets, or device nodes that cannot be faithfully cloned across arms.
@@ -59,6 +38,23 @@ type FrozenFile struct {
 	Mode    os.FileMode `json:"mode"`
 	SHA256  string      `json:"sha256"`
 	Content []byte      `json:"content"`
+}
+
+type FrozenDirectory struct {
+	RelPath string      `json:"relPath"`
+	Mode    os.FileMode `json:"mode"`
+}
+
+func workspaceIdentity(files []FrozenFile, dirs []FrozenDirectory) string {
+	h := sha256.New()
+	// Each path is byte-length-delimited; legal newlines and separators retain their identity.
+	for _, d := range dirs {
+		fmt.Fprintf(h, "d%d:%s:%04o;", len(d.RelPath), d.RelPath, d.Mode)
+	}
+	for _, f := range files {
+		fmt.Fprintf(h, "f%d:%s:%04o:%s;", len(f.RelPath), f.RelPath, f.Mode, f.SHA256)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // FrozenGitState binds HEAD commit, index tree, working tree status, and git repo snapshot.
@@ -117,6 +113,7 @@ type ForkSnapshot struct {
 	MatchedPrecedentSession      string                 `json:"matchedPrecedentSession,omitempty"`
 	MatchedPrecedentErrorCls     string                 `json:"matchedPrecedentErrorClass,omitempty"`
 	Files                        []FrozenFile           `json:"files"`
+	Directories                  []FrozenDirectory      `json:"directories"`
 	Git                          FrozenGitState         `json:"git"`
 	ObservableSession            []ObservableMessage    `json:"observableSession"`
 	TaskState                    TaskRuntimeState       `json:"taskState"`
@@ -134,6 +131,7 @@ type ForkSnapshot struct {
 	PreForkConvPrefixHash        string                 `json:"preForkConvPrefixHash"`
 	PreForkFullSnapshotHash      string                 `json:"preForkFullSnapshotHash"`
 	CanonicalLogicalSnapshotHash string                 `json:"canonicalLogicalSnapshotHash"`
+	EnvironmentFingerprint       string                 `json:"environmentFingerprint"`
 
 	// sourceGitDir keeps an immutable copy of the .git directory at fork time so restored arms
 	// inherit exact git history & index without sharing mutable objects.
@@ -158,27 +156,38 @@ func CaptureForkSnapshot(
 	triggerReason string,
 	matchedPrec *HistoricalPrecedent,
 ) (ForkSnapshot, error) {
-	// Validate zero hidden reasoning contamination in observable session messages.
-	for _, m := range messages {
-		lowerRole := strings.ToLower(m.Role)
-		lowerOrig := strings.ToLower(m.Origin)
-		if lowerRole == "reasoning" || lowerRole == "thought" || strings.Contains(lowerRole, "hidden") ||
-			strings.Contains(lowerOrig, "reasoning") || strings.Contains(lowerOrig, "hidden") {
-			return ForkSnapshot{}, fmt.Errorf("forbidden hidden reasoning role/origin %q/%q in ForkSnapshot", m.Role, m.Origin)
-		}
+	if err := ValidateCompleteObservableHistory(messages, tools.EnabledTools); err != nil {
+		return ForkSnapshot{}, err
+	}
+	environment, err := frozenStageEnvironment()
+	if err != nil {
+		return ForkSnapshot{}, err
 	}
 
 	// Capture every non-.git file with exact POSIX permissions and bytes.
 	// S1-F07: reject symlinks, hardlinks (nlink > 1), FIFOs, sockets, and devices fail-closed!
 	var files []FrozenFile
-	err := filepath.WalkDir(workspaceDir, func(path string, d fs.DirEntry, walkErr error) error {
+	var dirs []FrozenDirectory
+	err = filepath.WalkDir(workspaceDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "__pycache__" {
+			if path == filepath.Join(workspaceDir, ".git") {
 				return filepath.SkipDir
 			}
+			if path == workspaceDir {
+				return nil
+			}
+			rel, err := filepath.Rel(workspaceDir, path)
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			dirs = append(dirs, FrozenDirectory{filepath.ToSlash(rel), info.Mode().Perm()})
 			return nil
 		}
 		rel, err := filepath.Rel(workspaceDir, path)
@@ -256,11 +265,7 @@ func CaptureForkSnapshot(
 	}
 
 	// Compute deterministic cryptographic hashes binding files+modes, git, and conversation prefix.
-	wsHasher := sha256.New()
-	for _, f := range files {
-		fmt.Fprintf(wsHasher, "%s|%04o|%s\n", f.RelPath, f.Mode, f.SHA256)
-	}
-	wsHash := hex.EncodeToString(wsHasher.Sum(nil))
+	wsHash := workspaceIdentity(files, dirs)
 
 	convJSON, err := json.Marshal(messages)
 	if err != nil {
@@ -283,6 +288,9 @@ func CaptureForkSnapshot(
 		msgCopy[i] = m
 		if len(m.ToolCalls) > 0 {
 			msgCopy[i].ToolCalls = slices.Clone(m.ToolCalls)
+			for j := range msgCopy[i].ToolCalls {
+				msgCopy[i].ToolCalls[j].Args = slices.Clone(m.ToolCalls[j].Args)
+			}
 		}
 	}
 	armCopy := slices.Clone(armOrder)
@@ -297,6 +305,7 @@ func CaptureForkSnapshot(
 		TaskID:            taskID,
 		ForkTriggerReason: triggerReason,
 		Files:             files,
+		Directories:       dirs,
 		Git: FrozenGitState{
 			HeadCommitSHA: headSHA,
 			IndexTreeSHA:  treeSHA,
@@ -324,9 +333,10 @@ func CaptureForkSnapshot(
 				"OS wall-clock scheduling latency varies across runs; functional correctness relies solely on deterministic external Verifiers.",
 			},
 		},
-		PreForkWorkspaceHash:  wsHash,
-		PreForkConvPrefixHash: convHash,
-		sourceGitDir:          gitSnapshotBackupDir,
+		PreForkWorkspaceHash:   wsHash,
+		PreForkConvPrefixHash:  convHash,
+		EnvironmentFingerprint: environment.Fingerprint,
+		sourceGitDir:           gitSnapshotBackupDir,
 	}
 	if matchedPrec != nil {
 		snap.MatchedPrecedentLocator = matchedPrec.LocatorRef
@@ -334,86 +344,33 @@ func CaptureForkSnapshot(
 		snap.MatchedPrecedentErrorCls = matchedPrec.ErrorClass
 	}
 
-	// S1-F07: bind EVERY execution-affecting input into PreForkFullSnapshotHash (workspace, git,
-	// observable session incl. tool_calls, task state, tools, model, system prompt, precedents,
-	// branch budget, env whitelist, seed, arm order).
+	// The workspace and transcript digests cover exact bytes, not guessed metadata in text.
+	// Do not serialize file bodies a second time merely to construct the snapshot identity.
 	fullPayload, err := json.Marshal(struct {
-		TaskID               string                 `json:"taskId"`
-		WorkspaceHash        string                 `json:"workspaceHash"`
-		Git                  FrozenGitState         `json:"git"`
-		ConvPrefixHash       string                 `json:"convPrefixHash"`
-		TaskState            TaskRuntimeState       `json:"taskState"`
-		Tools                ToolConfig             `json:"tools"`
-		Model                ModelConfig            `json:"model"`
-		SystemPromptSHA256   string                 `json:"systemPromptSha256"`
-		AccessiblePrecedents []HistoricalPrecedent  `json:"accessiblePrecedents"`
-		BranchBudget         BranchBudgetAllocation `json:"branchBudget"`
-		EnvWhitelist         map[string]string      `json:"envWhitelist"`
-		RandomSeed           int64                  `json:"randomSeed"`
-		ArmOrder             []string               `json:"armOrder"`
-	}{
-		TaskID:               taskID,
-		WorkspaceHash:        wsHash,
-		Git:                  snap.Git,
-		ConvPrefixHash:       convHash,
-		TaskState:            tsCopy,
-		Tools:                toolsCopy,
-		Model:                model,
-		SystemPromptSHA256:   sysHash,
-		AccessiblePrecedents: precCopy,
-		BranchBudget:         branchBudget,
-		EnvWhitelist:         envCopy,
-		RandomSeed:           seed,
-		ArmOrder:             armCopy,
-	})
+		TaskID, Workspace, Conversation, SystemPrompt, Environment string
+		Trigger, Locator, Session, Diagnostic                      string
+		Git                                                        FrozenGitState
+		Task                                                       TaskRuntimeState
+		Tools                                                      ToolConfig
+		Model                                                      ModelConfig
+		Precedents                                                 []HistoricalPrecedent
+		Budget                                                     BranchBudgetAllocation
+		Env                                                        map[string]string
+		Seed                                                       int64
+		Arms                                                       []string
+		External                                                   ExternalStatePolicy
+	}{taskID, wsHash, convHash, sysHash, environment.Fingerprint,
+		triggerReason, snap.MatchedPrecedentLocator, snap.MatchedPrecedentSession, snap.MatchedPrecedentErrorCls,
+		snap.Git, tsCopy, toolsCopy, model, precCopy, branchBudget, envCopy, seed, armCopy, snap.ExternalState})
 	if err != nil {
 		return ForkSnapshot{}, err
 	}
 	fullSum := sha256.Sum256(fullPayload)
 	snap.PreForkFullSnapshotHash = hex.EncodeToString(fullSum[:])
 
-	// CanonicalLogicalSnapshotHash binds the exact same execution-affecting inputs with ONLY
-	// the explicitly allowlisted unittest wall-clock elapsed line normalized (Owner §9, S1-F07).
-	canonMsgs := canonicalizeMessagesForLogicalHash(msgCopy)
-	canonConvJSON, err := json.Marshal(canonMsgs)
-	if err != nil {
-		return ForkSnapshot{}, err
-	}
-	canonConvSum := sha256.Sum256(canonConvJSON)
-	canonConvHash := hex.EncodeToString(canonConvSum[:])
-	logicalPayload, err := json.Marshal(struct {
-		TaskID               string                 `json:"taskId"`
-		WorkspaceHash        string                 `json:"workspaceHash"`
-		Git                  FrozenGitState         `json:"git"`
-		ConvPrefixHash       string                 `json:"convPrefixHash"`
-		TaskState            TaskRuntimeState       `json:"taskState"`
-		Tools                ToolConfig             `json:"tools"`
-		Model                ModelConfig            `json:"model"`
-		SystemPromptSHA256   string                 `json:"systemPromptSha256"`
-		AccessiblePrecedents []HistoricalPrecedent  `json:"accessiblePrecedents"`
-		BranchBudget         BranchBudgetAllocation `json:"branchBudget"`
-		EnvWhitelist         map[string]string      `json:"envWhitelist"`
-		RandomSeed           int64                  `json:"randomSeed"`
-		ArmOrder             []string               `json:"armOrder"`
-	}{
-		TaskID:               taskID,
-		WorkspaceHash:        wsHash,
-		Git:                  snap.Git,
-		ConvPrefixHash:       canonConvHash,
-		TaskState:            tsCopy,
-		Tools:                toolsCopy,
-		Model:                model,
-		SystemPromptSHA256:   sysHash,
-		AccessiblePrecedents: precCopy,
-		BranchBudget:         branchBudget,
-		EnvWhitelist:         envCopy,
-		RandomSeed:           seed,
-		ArmOrder:             armCopy,
-	})
-	if err != nil {
-		return ForkSnapshot{}, err
-	}
-	logicalSum := sha256.Sum256(logicalPayload)
+	// v2 normalizes no model-visible bytes. Host-only measured durations are recorded in
+	// the run ledger, never projected into this identity. Domain-separate the two contracts.
+	logicalSum := sha256.Sum256(append([]byte("exp002r.logical.v2\x00"), fullSum[:]...))
 	snap.CanonicalLogicalSnapshotHash = hex.EncodeToString(logicalSum[:])
 
 	return snap, nil
@@ -432,6 +389,11 @@ func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
 	if err := copyDirRecursive(snap.sourceGitDir, filepath.Join(armWorkspaceDir, ".git")); err != nil {
 		return fmt.Errorf("restore .git: %w", err)
 	}
+	for _, d := range snap.Directories {
+		if err := os.MkdirAll(filepath.Join(armWorkspaceDir, filepath.FromSlash(d.RelPath)), 0o755); err != nil {
+			return err
+		}
+	}
 	for _, f := range snap.Files {
 		dst := filepath.Join(armWorkspaceDir, filepath.FromSlash(f.RelPath))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -444,18 +406,37 @@ func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
 			return err
 		}
 	}
+	// Apply restrictive directory modes after writing all children.
+	for i := len(snap.Directories) - 1; i >= 0; i-- {
+		d := snap.Directories[i]
+		if err := os.Chmod(filepath.Join(armWorkspaceDir, filepath.FromSlash(d.RelPath)), d.Mode); err != nil {
+			return err
+		}
+	}
 
 	// Verify restored workspace hash matches frozen PreForkWorkspaceHash identically!
-	wsHasher := sha256.New()
+	var restoredDirs []FrozenDirectory
 	var restored []FrozenFile
 	err := filepath.WalkDir(armWorkspaceDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "__pycache__" {
+			if path == filepath.Join(armWorkspaceDir, ".git") {
 				return filepath.SkipDir
 			}
+			if path == armWorkspaceDir {
+				return nil
+			}
+			rel, err := filepath.Rel(armWorkspaceDir, path)
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			restoredDirs = append(restoredDirs, FrozenDirectory{filepath.ToSlash(rel), info.Mode().Perm()})
 			return nil
 		}
 		rel, err := filepath.Rel(armWorkspaceDir, path)
@@ -482,10 +463,7 @@ func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
 		return err
 	}
 	slices.SortFunc(restored, func(a, b FrozenFile) int { return strings.Compare(a.RelPath, b.RelPath) })
-	for _, f := range restored {
-		fmt.Fprintf(wsHasher, "%s|%04o|%s\n", f.RelPath, f.Mode, f.SHA256)
-	}
-	gotHash := hex.EncodeToString(wsHasher.Sum(nil))
+	gotHash := workspaceIdentity(restored, restoredDirs)
 	if gotHash != snap.PreForkWorkspaceHash {
 		return fmt.Errorf("restored arm workspace hash %s != frozen %s", gotHash, snap.PreForkWorkspaceHash)
 	}

@@ -1850,8 +1850,19 @@ func main() {
 		if err := os.MkdirAll(filepath.Dir(outFile), 0o755); err != nil {
 			log.Fatal(err)
 		}
-		if err := os.WriteFile(outFile, append(raw, '\n'), 0o644); err != nil {
+		f, err := os.OpenFile(outFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
 			log.Fatal(err)
+		}
+		if _, err = f.Write(append(raw, '\n')); err == nil {
+			err = f.Sync()
+		}
+		closeErr := f.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if closeErr != nil {
+			log.Fatal(closeErr)
 		}
 		log.Printf("Wrote EXP-002-R %s report (%d bytes) to %s", mode, len(raw), outFile)
 	} else {

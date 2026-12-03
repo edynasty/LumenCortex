@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -14,8 +13,7 @@ import (
 // TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility proves Owner §9 & Astra S1-F07:
 //   - RawWorkspaceHash, RawSnapshotHash (PreForkFullSnapshotHash), and CanonicalLogicalSnapshotHash
 //     are cleanly separated;
-//   - Only the explicitly allowlisted unittest wall-clock elapsed line is normalized in
-//     CanonicalLogicalSnapshotHash while RawSnapshotHash preserves raw bytes;
+//   - All model-visible text affects both raw and logical identities, even when it looks like timing;
 //   - Two independent paired-fork runs in distinct temp directories produce 100% IDENTICAL
 //     CanonicalLogicalSnapshotHash, PreForkWorkspaceHash, ArmOrder, outcomes, and exact metering!
 func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
@@ -25,8 +23,7 @@ func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Part 1: Direct unit proof that unittest elapsed drift affects RawSnapshotHash ONLY,
-	// while CanonicalLogicalSnapshotHash stays 100% invariant (and semantic changes alter BOTH!).
+	// Ordinary command output is part of the model's input, not runner-owned metadata.
 	wsA := filepath.Join(t.TempDir(), "ws_a")
 	wsB := filepath.Join(t.TempDir(), "ws_b")
 	if _, err := MaterializeTaskWorkspace(corpusRoot, specs[0], wsA); err != nil {
@@ -42,18 +39,17 @@ func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
 	ts := TaskRuntimeState{TaskID: specs[0].TaskID, PreforkSteps: 1, LastErrorClass: "KeyError", TrailingFailure: true}
 	order := PermuteArms(20261203, specs[0].TaskID)
 
-	msgs1 := []ObservableMessage{
-		{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
-		{Seq: 2, Role: "tool", ToolName: "bash", ToolCallID: "c1", Content: "FAIL: test_x\nRan 3 tests in 0.001s\nFAILED (failures=1)"},
+	transcript := func(text string) []ObservableMessage {
+		return []ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "Inspect the test report"},
+			{Seq: 3, Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Name: "bash", Args: []byte(`{"command":"cat report.txt"}`)}}},
+			{Seq: 4, Role: "tool", ToolName: "bash", ToolCallID: "c1", Content: text},
+		}
 	}
-	msgs2 := []ObservableMessage{
-		{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
-		{Seq: 2, Role: "tool", ToolName: "bash", ToolCallID: "c1", Content: "FAIL: test_x\nRan 3 tests in 0.017s\nFAILED (failures=1)"},
-	}
-	msgsDifferentError := []ObservableMessage{
-		{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
-		{Seq: 2, Role: "tool", ToolName: "bash", ToolCallID: "c1", Content: "FAIL: test_y\nRan 3 tests in 0.001s\nFAILED (failures=1)"},
-	}
+	msgs1 := transcript("FAIL: test_x\nRan 3 tests in 0.001s\nFAILED (failures=1)")
+	msgs2 := transcript("FAIL: test_x\nRan 3 tests in 0.017s\nFAILED (failures=1)")
+	msgsDifferentError := transcript("FAIL: test_y\nRan 3 tests in 0.001s\nFAILED (failures=1)")
 
 	s1, err := CaptureForkSnapshot(specs[0].TaskID, wsA, filepath.Join(t.TempDir(), "g1"), msgs1, ts, toolsCfg, modelCfg, DefaultSystemPrompt, specs[0].AccessiblePrecedents, bb, envWL, 20261203, order, "domain_failure", &specs[0].AccessiblePrecedents[0])
 	if err != nil {
@@ -74,8 +70,8 @@ func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
 	if s1.PreForkFullSnapshotHash == s2.PreForkFullSnapshotHash {
 		t.Fatalf("RawSnapshotHash should preserve raw unittest elapsed timing difference")
 	}
-	if s1.CanonicalLogicalSnapshotHash != s2.CanonicalLogicalSnapshotHash {
-		t.Fatalf("CanonicalLogicalSnapshotHash drifted on allowlisted unittest elapsed timing: %s vs %s", s1.CanonicalLogicalSnapshotHash, s2.CanonicalLogicalSnapshotHash)
+	if s1.CanonicalLogicalSnapshotHash == s2.CanonicalLogicalSnapshotHash {
+		t.Fatal("logical hash collapsed distinct public output")
 	}
 	if s1.CanonicalLogicalSnapshotHash == s3.CanonicalLogicalSnapshotHash {
 		t.Fatalf("CanonicalLogicalSnapshotHash failed to change on semantic test failure difference!")
@@ -90,12 +86,10 @@ func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
 		if merr != nil {
 			t.Fatal(merr)
 		}
-		mockSrv := httptest.NewServer(mockProv)
-		defer mockSrv.Close()
 
 		workTmp := t.TempDir()
 		budget := DefaultStage1BudgetSpec()
-		proxy, perr := NewAdmissionProxy(mockSrv.URL, filepath.Join(workTmp, "proxy.json"), ProxyConfig{
+		proxy, perr := NewInProcessMockAdmissionProxy(mockProv, filepath.Join(workTmp, "proxy.json"), ProxyConfig{
 			Stage: budget.Stage, MaxRequests: budget.MaxRequests, PreforkMaxRequests: budget.PreforkMaxRequests,
 			BranchMaxRequests: budget.BranchMaxRequests, MaxRequestsPerTask: budget.MaxRequestsPerTask,
 			RecoveryReserveRequests: budget.RecoveryReserveRequests, MaxStepsPerBranch: budget.MaxStepsPerBranch,
@@ -152,5 +146,4 @@ func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
 			t.Fatalf("task %s drifted across independent runs:\nrun1=%+v\nrun2=%+v", a.TaskID, a, b)
 		}
 	}
-	_ = os.DevNull
 }

@@ -39,7 +39,6 @@ type ProviderChatRequest struct {
 
 // ProviderChatResponse is the parsed observable response from standard OpenAI Chat Completions.
 type ProviderChatResponse struct {
-	ID                      string     `json:"id"`
 	Model                   string     `json:"model"`
 	StopReason              string     `json:"stop_reason"` // "tool_calls" | "stop" | "length"
 	Content                 string     `json:"content"`
@@ -61,6 +60,7 @@ type ArmRunResult struct {
 	BlindSlot                  string                `json:"blindSlot"`
 	WorkspaceDir               string                `json:"workspaceDir"`
 	OutcomeCategory            OutcomeCategory       `json:"outcomeCategory"`
+	ITTDisposition             string                `json:"ittDisposition"`
 	VerifierPassed             bool                  `json:"verifierPassed"`
 	VerifierOutput             string                `json:"verifierOutput"`
 	InfraIncomplete            bool                  `json:"infraIncomplete"`
@@ -108,6 +108,7 @@ type PairedTaskResult struct {
 	PreForkConvPrefixHash            string                  `json:"preForkConvPrefixHash,omitempty"`
 	PreForkFullSnapshotHash          string                  `json:"preForkFullSnapshotHash,omitempty"`
 	CanonicalLogicalSnapshotHash     string                  `json:"canonicalLogicalSnapshotHash,omitempty"`
+	EnvironmentFingerprint           string                  `json:"environmentFingerprint,omitempty"`
 	MatchedPrecedentLocator          string                  `json:"matchedPrecedentLocator,omitempty"`
 	InjectHintBytes                  int                     `json:"injectHintBytes"`
 	PlaceboHintBytes                 int                     `json:"placeboHintBytes"`
@@ -133,6 +134,9 @@ type PairedForkRunReport struct {
 	RandomSeed                      int64                   `json:"randomSeed"`
 	ModelConfig                     ModelConfig             `json:"modelConfig"`
 	SandboxInfo                     SandboxInfo             `json:"sandboxInfo"`
+	Environment                     StageEnvironment        `json:"environment"`
+	MeterContract                   MeterContract           `json:"localMeterContract"`
+	SupplierBillCapVerified         bool                    `json:"supplierBillCapVerified"`
 	NonDeterministicFieldsAllowlist []string                `json:"nonDeterministicFieldsAllowlist"`
 	BudgetSpec                      StageBudgetSpec         `json:"budgetSpec"`
 	ManifestFilesVerified           int                     `json:"manifestFilesVerified"`
@@ -349,6 +353,10 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if err != nil {
 		return PairedForkRunReport{}, fmt.Errorf("OS kernel sandbox unavailable: %w", err)
 	}
+	environment, err := frozenStageEnvironment()
+	if err != nil {
+		return PairedForkRunReport{}, err
+	}
 	manifestCount, err := VerifyCorpusManifest(cfg.CorpusRoot)
 	if err != nil {
 		return PairedForkRunReport{}, fmt.Errorf("corpus manifest verification failed: %w", err)
@@ -383,7 +391,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	httpClient := &http.Client{Timeout: time.Duration(cfg.Budget.RequestTimeoutSeconds) * time.Second}
 
 	report := PairedForkRunReport{
-		SchemaVersion:                   "exp002r-adm06-paired-fork-v2",
+		SchemaVersion:                   "exp002r-astra-stage1-v3",
 		GeneratedAtUTC:                  genTS,
 		ProviderMode:                    cfg.ProviderMode,
 		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
@@ -393,7 +401,10 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		RandomSeed:                      cfg.RandomSeed,
 		ModelConfig:                     modelCfg,
 		SandboxInfo:                     sandboxInfo,
-		NonDeterministicFieldsAllowlist: []string{"effectiveTimeMs", "rawUnittestElapsedLine", "preForkConvPrefixHash", "preForkFullSnapshotHash"},
+		Environment:                     environment,
+		MeterContract:                   cfg.Proxy.StateSnapshot().Meter,
+		SupplierBillCapVerified:         false,
+		NonDeterministicFieldsAllowlist: []string{"effectiveTimeMs", "sandboxInfo.binaryPath"},
 		BudgetSpec:                      cfg.Budget,
 		ManifestFilesVerified:           manifestCount,
 		AllCrossArmIsolated:             true,
@@ -521,70 +532,68 @@ func executeOnePairedTask(
 		}
 		reqID := fmt.Sprintf("%s-prefork-s%d", spec.TaskID, step)
 		expTag := fmt.Sprintf("exp002r/%s/prefork/%s/s%d", cfg.Budget.Stage, spec.TaskID, step)
-		resp, statusCode, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
-		if callErr != nil || statusCode >= 400 {
+		resp, _, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
+		if callErr != nil {
 			preforkInfraErr = true
-			triggerReason = fmt.Sprintf("prefork_proxy_error_%d", statusCode)
+			triggerReason = callErr.Error()
 			break
 		}
 		preforkReqs++
 		preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 
-		// Preserve full observable assistant turn including ToolCalls (ID, name, args), zero hidden reasoning!
-		if resp.Content != "" || len(resp.ToolCalls) > 0 {
-			messages = append(messages, ObservableMessage{
-				Seq:       len(messages) + 1,
-				Role:      "assistant",
-				Content:   resp.Content,
-				ToolCalls: slices.Clone(resp.ToolCalls),
-			})
-		}
-		if len(resp.ToolCalls) == 0 || resp.StopReason == "stop" {
-			if triggerReason == "" {
-				triggerReason = "completed_before_fork_trigger"
+		// t* is a boundary between public turns, not between calls. Record the
+		// first qualifying failure but let every remaining call run in order.
+		toolInfraFailure := false
+		complete := executeObservableTurn(ctx, rt, &messages, resp, func(tc ToolCall, result ToolExecutionResult) {
+			toolInfraFailure = toolInfraFailure || result.Infrastructure || result.Canceled
+			if domainFailed || tc.Name != "bash" || result.ExitCode == nil || *result.ExitCode == 0 ||
+				result.BlockedBySandbox || result.Infrastructure || result.TimedOut || result.Canceled || result.OutputTruncated {
+				return
 			}
+			var args struct {
+				Command string `json:"command"`
+			}
+			_ = json.Unmarshal(tc.Args, &args)
+			if isReadOnlyInspectionCommand(args.Command) {
+				return
+			}
+			domainFailed = true
+			lastErrClass = extractObservedDiagnosticClass(result.Output)
+			matchedPrec = findMatchingPrecedent(spec, activeStart, result.Output)
+		})
+		if !complete || ctx.Err() != nil || cfg.Proxy.IsStopped() {
+			preforkInfraErr = true
+			triggerReason = "prefork_interrupted_or_stopped"
 			break
 		}
-		for _, tc := range resp.ToolCalls {
-			execRes := rt.Execute(ctx, tc)
-			messages = append(messages, ObservableMessage{
-				Seq:        len(messages) + 1,
-				Role:       "tool",
-				ToolName:   tc.Name,
-				ToolCallID: tc.ID,
-				Content:    execRes.Output,
-			})
-			// Formal t* trigger (EXP002R-ADM-03): ONLY non-read-only bash domain execution failures
-			// (excluding grep/diff/ls/test inspection exit codes) evaluated strictly against observed output!
-			if tc.Name == "bash" && !execRes.OK && !execRes.BlockedBySandbox {
-				var bArgs struct {
-					Command string `json:"command"`
-				}
-				_ = json.Unmarshal(tc.Args, &bArgs)
-				if isReadOnlyInspectionCommand(bArgs.Command) {
-					continue
-				}
-				domainFailed = true
-				lastErrClass = extractObservedDiagnosticClass(execRes.Output)
-				matchedPrec = findMatchingPrecedent(spec, activeStart, execRes.Output)
-				if matchedPrec != nil {
-					forkTriggered = true
-					triggerReason = "domain_failure_with_matched_precedent"
-				} else {
-					forkTriggered = false
-					triggerReason = "domain_failure_no_matching_precedent"
-				}
-				break
-			}
+		if toolInfraFailure {
+			preforkInfraErr = true
+			triggerReason = "prefork_tool_infrastructure_failure"
+			break
+		}
+		if len(resp.ToolCalls) == 0 {
+			triggerReason = "completed_before_fork_trigger"
+			break
 		}
 		if domainFailed {
+			forkTriggered = matchedPrec != nil
+			if forkTriggered {
+				triggerReason = "domain_failure_with_matched_precedent"
+			} else {
+				triggerReason = "domain_failure_no_matching_precedent"
+			}
 			break
 		}
+	}
+	if forkTriggered && (ctx.Err() != nil || cfg.Proxy.IsStopped()) {
+		forkTriggered = false
+		preforkInfraErr = true
+		triggerReason = "prefork_interrupted_or_stopped"
 	}
 
 	// S1-F01: If pre-registered t* fork condition was NOT met (normal stop, no matching precedent,
 	// or prefork infrastructure error), DO NOT create any arm, DO NOT send any branch request, and
-	// DO NOT include in paired analysis denominator! Preserve complete base trace & trigger reason.
+	// DO NOT include in paired analysis. Preserve the honest base trace, including a partial turn.
 	if !forkTriggered || matchedPrec == nil {
 		status := "forkless_task"
 		if preforkInfraErr {
@@ -780,9 +789,9 @@ func executeOnePairedTask(
 			}
 			reqID := fmt.Sprintf("%s-%s-s%d", spec.TaskID, arm, step)
 			expTag := fmt.Sprintf("exp002r/%s/%s/%s/s%d", cfg.Budget.Stage, arm, spec.TaskID, step)
-			resp, statusCode, callErr := sendProviderRequest(armCtx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, armMsgs, toolsCfg.EnabledTools)
-			if callErr != nil || statusCode >= 400 {
-				if ctx.Err() != nil || cfg.Proxy.IsStopped() {
+			resp, _, callErr := sendProviderRequest(armCtx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, armMsgs, toolsCfg.EnabledTools)
+			if callErr != nil {
+				if ctx.Err() != nil {
 					res.StopReason = "experiment_interrupted"
 					res.OutcomeCategory = OutcomeExperimentInterrupted
 					res.InfraIncomplete = true
@@ -794,16 +803,12 @@ func executeOnePairedTask(
 					res.InfraIncomplete = false // ITT failure — stays in paired denominator!
 					armTimedOut = true
 				} else {
-					res.StopReason = fmt.Sprintf("proxy_http_%d", statusCode)
+					res.StopReason = "provider_failure"
 					res.OutcomeCategory = OutcomeProviderFailure
 					res.InfraIncomplete = true
 					armProviderFailed = true
 				}
-				if callErr != nil {
-					res.FailureReason = callErr.Error()
-				} else {
-					res.FailureReason = fmt.Sprintf("http_status_%d", statusCode)
-				}
+				res.FailureReason = callErr.Error()
 				break
 			}
 			res.Requests++
@@ -818,56 +823,47 @@ func executeOnePairedTask(
 			res.CompletionTokens += compTok
 			res.TotalTokens += pTok + compTok
 
-			if resp.Content != "" || len(resp.ToolCalls) > 0 {
-				armMsgs = append(armMsgs, ObservableMessage{
-					Seq:       len(armMsgs) + 1,
-					Role:      "assistant",
-					Content:   resp.Content,
-					ToolCalls: slices.Clone(resp.ToolCalls),
-				})
-			}
-			if len(resp.ToolCalls) == 0 || resp.StopReason == "stop" {
-				res.StopReason = "completed"
-				break
-			}
-			for _, tc := range resp.ToolCalls {
+			toolInfraFailure := false
+			complete := executeObservableTurn(armCtx, armRT, &armMsgs, resp, func(tc ToolCall, execRes ToolExecutionResult) {
+				toolInfraFailure = toolInfraFailure || execRes.Infrastructure || execRes.Canceled
 				res.ToolCalls++
 				if tc.Name == "recall" {
 					res.ActiveRecallCalls++
 				}
-				execRes := armRT.Execute(armCtx, tc)
 				if execRes.MutatedFile != "" {
 					res.IterativeEditCycles++
 				}
 				if execRes.ResolvedLocator != "" && execRes.ResolvedLocator == armHintLocator {
 					res.HintLocatorResolved = true
 				}
-				armMsgs = append(armMsgs, ObservableMessage{
-					Seq:        len(armMsgs) + 1,
-					Role:       "tool",
-					ToolName:   tc.Name,
-					ToolCallID: tc.ID,
-					Content:    execRes.Output,
-				})
-				if ctx.Err() != nil {
-					res.StopReason = "experiment_interrupted"
-					res.FailureReason = ctx.Err().Error()
-					res.OutcomeCategory = OutcomeExperimentInterrupted
-					res.InfraIncomplete = true
-					armInterrupted = true
-					break
-				}
-				if armCtx.Err() == context.DeadlineExceeded {
-					res.StopReason = "agent_arm_timeout"
-					res.FailureReason = armCtx.Err().Error()
-					res.OutcomeCategory = OutcomeAgentArmTimeout
-					res.VerifierPassed = false
-					res.InfraIncomplete = false
-					armTimedOut = true
-					break
-				}
+			})
+			if ctx.Err() != nil {
+				res.StopReason = "experiment_interrupted"
+				res.FailureReason = ctx.Err().Error()
+				res.OutcomeCategory = OutcomeExperimentInterrupted
+				res.InfraIncomplete = true
+				armInterrupted = true
+				break
 			}
-			if armInterrupted || armTimedOut {
+			if !complete || armCtx.Err() != nil {
+				res.StopReason = "agent_arm_timeout"
+				res.FailureReason = context.DeadlineExceeded.Error()
+				res.OutcomeCategory = OutcomeAgentArmTimeout
+				res.VerifierPassed = false
+				res.InfraIncomplete = false
+				armTimedOut = true
+				break
+			}
+			if toolInfraFailure {
+				res.StopReason = "tool_infrastructure_failure"
+				res.FailureReason = "tool_infrastructure_failure"
+				res.OutcomeCategory = OutcomeInfrastructureFailure
+				res.InfraIncomplete = true
+				armInterrupted = true
+				break
+			}
+			if len(resp.ToolCalls) == 0 {
+				res.StopReason = "completed"
 				break
 			}
 			if step == spec.BranchMaxSteps && res.StopReason == "" {
@@ -895,22 +891,11 @@ func executeOnePairedTask(
 			res.OutcomeCategory = vRes.Outcome
 			res.VerifierPassed = vRes.Passed
 			res.VerifierOutput = vRes.Output
-			switch vRes.Outcome {
-			case OutcomeVerifierPassed:
-				res.InfraIncomplete = false
-			case OutcomeVerifierFailed:
-				res.InfraIncomplete = false
-				if res.FailureReason == "" {
-					res.FailureReason = "verifier_failed"
-				}
-			case OutcomeVerifierTimeout, OutcomeVerifierInfraError, OutcomeExperimentInterrupted:
-				// S1-F05: verifier timeout / infra error is NEVER misclassified as model wrong answer!
-				res.InfraIncomplete = true
-				if res.FailureReason == "" {
-					res.FailureReason = string(vRes.Outcome)
-				}
+			if vRes.Outcome != OutcomeVerifierPassed && res.FailureReason == "" {
+				res.FailureReason = string(vRes.Outcome)
 			}
 		}
+		res.ITTDisposition, res.InfraIncomplete = ittDisposition(res.OutcomeCategory)
 
 		// Collect mutated files, exposure log, and verify zero cross-arm path/file leakage.
 		for f := range armRT.MutatedFiles {
@@ -962,6 +947,8 @@ func executeOnePairedTask(
 		ObservedDiagnosticClass:          lastErrClass,
 		PreforkRequests:                  preforkReqs,
 		PreforkTotalTokens:               preforkTok,
+		BaseSession:                      snap.ObservableSession,
+		EnvironmentFingerprint:           snap.EnvironmentFingerprint,
 		PreForkWorkspaceHash:             snap.PreForkWorkspaceHash,
 		PreForkConvPrefixHash:            snap.PreForkConvPrefixHash,
 		PreForkFullSnapshotHash:          snap.PreForkFullSnapshotHash,
@@ -1008,6 +995,81 @@ func verifyNoCrossArmLeak(armWS, selfArm string, allArms []string, canaries map[
 	return clean
 }
 
+// executeObservableTurn preserves the assistant's declared action and only
+// appends results for calls actually run, even when cancellation interrupts it.
+func executeObservableTurn(ctx context.Context, rt *IsolatedToolRuntime, messages *[]ObservableMessage, resp ProviderChatResponse, observe func(ToolCall, ToolExecutionResult)) bool {
+	*messages = append(*messages, ObservableMessage{
+		Seq:       len(*messages) + 1,
+		Role:      "assistant",
+		Content:   resp.Content,
+		ToolCalls: resp.ToolCalls,
+	})
+	for _, tc := range resp.ToolCalls {
+		if ctx.Err() != nil {
+			return false
+		}
+		result := rt.Execute(ctx, tc)
+		*messages = append(*messages, ObservableMessage{
+			Seq:        len(*messages) + 1,
+			Role:       "tool",
+			ToolName:   result.Name,
+			ToolCallID: result.CallID,
+			Content:    result.Output,
+		})
+		observe(tc, result)
+	}
+	return true
+}
+
+// providerRequestError is the only error returned by sendProviderRequest. The
+// persisted projection contains only a locally selected category and a status;
+// the optional cause is an allowlisted local sentinel, never the raw error.
+type providerRequestError struct {
+	category string
+	status   int
+	cause    error
+}
+
+func (e providerRequestError) Error() string {
+	if e.status >= 100 && e.status <= 599 {
+		return fmt.Sprintf("provider_%s_http_%d", e.category, e.status)
+	}
+	return "provider_" + e.category
+}
+
+func (e providerRequestError) Unwrap() error { return e.cause }
+
+func projectProviderError(status int, err error) error {
+	public := providerRequestError{status: status}
+	switch {
+	case errors.Is(err, context.Canceled):
+		public.category, public.cause = "canceled", context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		public.category, public.cause = "timeout", context.DeadlineExceeded
+	case status == http.StatusTooManyRequests:
+		public.category = "rate_limited"
+	case status >= 500:
+		public.category = "server_error"
+	case status >= 400:
+		public.category = "client_error"
+	case (status > 0 && status < 200) || status >= 300:
+		public.category = "unexpected_status"
+	case errors.Is(err, ErrModelMismatch):
+		public.category, public.cause = "model_mismatch", ErrModelMismatch
+	case errors.Is(err, ErrStreamingNotSupported):
+		public.category, public.cause = "streaming_unsupported", ErrStreamingNotSupported
+	case errors.Is(err, ErrHiddenReasoningProtocolDependency):
+		public.category, public.cause = "no_observable_action", ErrHiddenReasoningProtocolDependency
+	case errors.Is(err, errProviderErrorEnvelope):
+		public.category, public.cause = "error_envelope", errProviderErrorEnvelope
+	case errors.Is(err, ErrProtocolViolation):
+		public.category, public.cause = "protocol_error", ErrProtocolViolation
+	default:
+		public.category = "transport_error"
+	}
+	return public
+}
+
 func sendProviderRequest(
 	ctx context.Context,
 	client *http.Client,
@@ -1018,15 +1080,15 @@ func sendProviderRequest(
 ) (ProviderChatResponse, int, error) {
 	payload, err := BuildOpenAIChatRequest(modelCfg, messages, tools)
 	if err != nil {
-		return ProviderChatResponse{}, 0, err
+		return ProviderChatResponse{}, 0, projectProviderError(0, err)
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return ProviderChatResponse{}, 0, err
+		return ProviderChatResponse{}, 0, projectProviderError(0, ErrProtocolViolation)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(proxyBaseURL, "/")+"/v1/chat/completions", bytes.NewReader(raw))
 	if err != nil {
-		return ProviderChatResponse{}, 0, err
+		return ProviderChatResponse{}, 0, projectProviderError(0, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-ID", reqID)
@@ -1034,24 +1096,38 @@ func sendProviderRequest(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return ProviderChatResponse{}, 0, err
+		return ProviderChatResponse{}, 0, projectProviderError(0, err)
 	}
 	defer resp.Body.Close()
+	status := resp.StatusCode
+	if status < 200 || status >= 300 {
+		return ProviderChatResponse{}, status, projectProviderError(status, nil)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
 	if err != nil {
-		return ProviderChatResponse{}, resp.StatusCode, err
+		return ProviderChatResponse{}, status, projectProviderError(status, err)
 	}
 	if len(body) > MaxBodyBytes {
-		return ProviderChatResponse{}, resp.StatusCode, fmt.Errorf("%w: response body exceeded %d bytes", ErrProtocolViolation, MaxBodyBytes)
+		return ProviderChatResponse{}, status, projectProviderError(status, ErrProtocolViolation)
 	}
-	if resp.StatusCode >= 400 {
-		return ProviderChatResponse{}, resp.StatusCode, fmt.Errorf("proxy/provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	out, err := ParseOpenAIChatResponse(resp.Header.Get("Content-Type"), body, modelCfg.Model)
+	out, err := ParseOpenAIChatResponse(resp.Header.Get("Content-Type"), body, modelCfg.Model, payload.Tools)
 	if err != nil {
-		return ProviderChatResponse{}, resp.StatusCode, err
+		return ProviderChatResponse{}, status, projectProviderError(status, err)
 	}
-	return out, resp.StatusCode, nil
+	if len(out.ToolCalls) > 0 {
+		newIDs := make(map[string]bool, len(out.ToolCalls))
+		for _, call := range out.ToolCalls {
+			newIDs[call.ID] = true
+		}
+		for _, m := range messages {
+			for _, prior := range m.ToolCalls {
+				if newIDs[prior.ID] {
+					return ProviderChatResponse{}, status, projectProviderError(status, ErrProtocolViolation)
+				}
+			}
+		}
+	}
+	return out, status, nil
 }
 
 func sanitizeLabelToken(s string) string {
