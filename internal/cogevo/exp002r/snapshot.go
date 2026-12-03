@@ -10,10 +10,31 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 )
+
+var reUnittestElapsed = regexp.MustCompile(`Ran (\d+) tests? in [0-9]+\.[0-9]+s`)
+
+// canonicalizeMessagesForLogicalHash normalizes ONLY explicitly allowlisted non-deterministic
+// runtime metadata (Python unittest wall-clock elapsed line) so CanonicalLogicalSnapshotHash
+// is 100% reproducible across independent runs while RawSnapshotHash retains raw bytes (Owner §9).
+func canonicalizeMessagesForLogicalHash(msgs []ObservableMessage) []ObservableMessage {
+	out := make([]ObservableMessage, len(msgs))
+	for i, m := range msgs {
+		cp := m
+		if len(m.ToolCalls) > 0 {
+			cp.ToolCalls = slices.Clone(m.ToolCalls)
+		}
+		if cp.Role == "tool" && cp.Content != "" {
+			cp.Content = reUnittestElapsed.ReplaceAllString(cp.Content, "Ran $1 tests in <ELAPSED>")
+		}
+		out[i] = cp
+	}
+	return out
+}
 
 // ErrUnsupportedSnapshotObject is returned fail-closed when a workspace contains symlinks,
 // hardlinks (nlink > 1), FIFOs, sockets, or device nodes that cannot be faithfully cloned across arms.
@@ -350,7 +371,50 @@ func CaptureForkSnapshot(
 	}
 	fullSum := sha256.Sum256(fullPayload)
 	snap.PreForkFullSnapshotHash = hex.EncodeToString(fullSum[:])
-	snap.CanonicalLogicalSnapshotHash = snap.PreForkFullSnapshotHash
+
+	// CanonicalLogicalSnapshotHash binds the exact same execution-affecting inputs with ONLY
+	// the explicitly allowlisted unittest wall-clock elapsed line normalized (Owner §9, S1-F07).
+	canonMsgs := canonicalizeMessagesForLogicalHash(msgCopy)
+	canonConvJSON, err := json.Marshal(canonMsgs)
+	if err != nil {
+		return ForkSnapshot{}, err
+	}
+	canonConvSum := sha256.Sum256(canonConvJSON)
+	canonConvHash := hex.EncodeToString(canonConvSum[:])
+	logicalPayload, err := json.Marshal(struct {
+		TaskID               string                 `json:"taskId"`
+		WorkspaceHash        string                 `json:"workspaceHash"`
+		Git                  FrozenGitState         `json:"git"`
+		ConvPrefixHash       string                 `json:"convPrefixHash"`
+		TaskState            TaskRuntimeState       `json:"taskState"`
+		Tools                ToolConfig             `json:"tools"`
+		Model                ModelConfig            `json:"model"`
+		SystemPromptSHA256   string                 `json:"systemPromptSha256"`
+		AccessiblePrecedents []HistoricalPrecedent  `json:"accessiblePrecedents"`
+		BranchBudget         BranchBudgetAllocation `json:"branchBudget"`
+		EnvWhitelist         map[string]string      `json:"envWhitelist"`
+		RandomSeed           int64                  `json:"randomSeed"`
+		ArmOrder             []string               `json:"armOrder"`
+	}{
+		TaskID:               taskID,
+		WorkspaceHash:        wsHash,
+		Git:                  snap.Git,
+		ConvPrefixHash:       canonConvHash,
+		TaskState:            tsCopy,
+		Tools:                toolsCopy,
+		Model:                model,
+		SystemPromptSHA256:   sysHash,
+		AccessiblePrecedents: precCopy,
+		BranchBudget:         branchBudget,
+		EnvWhitelist:         envCopy,
+		RandomSeed:           seed,
+		ArmOrder:             armCopy,
+	})
+	if err != nil {
+		return ForkSnapshot{}, err
+	}
+	logicalSum := sha256.Sum256(logicalPayload)
+	snap.CanonicalLogicalSnapshotHash = hex.EncodeToString(logicalSum[:])
 
 	return snap, nil
 }

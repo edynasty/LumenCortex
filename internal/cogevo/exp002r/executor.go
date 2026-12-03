@@ -123,36 +123,39 @@ type PairedTaskResult struct {
 
 // PairedForkRunReport is the full reproducible artifact produced by PairedForkExecutor.
 type PairedForkRunReport struct {
-	SchemaVersion                  string                  `json:"schemaVersion"`
-	GeneratedAtUTC                 string                  `json:"generatedAtUtc"`
-	ProviderMode                   string                  `json:"providerMode"` // "offline_mock_provider_engineering_drill_only"
-	Cohort                         string                  `json:"cohort"`
-	AllowPaidNetwork               bool                    `json:"allowPaidNetwork"`
-	EXP002RStatus                  string                  `json:"exp002rStatus"` // "NOT_READY"
-	RandomSeed                     int64                   `json:"randomSeed"`
-	ModelConfig                    ModelConfig             `json:"modelConfig"`
-	BudgetSpec                     StageBudgetSpec         `json:"budgetSpec"`
-	ManifestFilesVerified          int                     `json:"manifestFilesVerified"`
-	TotalTasksAttempted            int                     `json:"totalTasksAttempted"`
-	TotalForksTriggered            int                     `json:"totalForksTriggered"`
-	TotalEligibleForks             int                     `json:"totalEligibleForks"`
-	TotalForklessTasks             int                     `json:"totalForklessTasks"`
-	TotalUnmatchedNoPrecedentTasks int                     `json:"totalUnmatchedNoPrecedentTasks"`
-	TotalPreforkInfraErrors        int                     `json:"totalPreforkInfraErrors"`
-	OutcomeCounts                  map[OutcomeCategory]int `json:"outcomeCounts"`
-	AllCrossArmIsolated            bool                    `json:"allCrossArmIsolated"`
-	AllPlaceboEqualBytes           bool                    `json:"allPlaceboEqualBytes"`
-	AllHiddenReasoningExcl         bool                    `json:"allHiddenReasoningExcluded"`
-	ProxyTotalRequests             int                     `json:"proxyTotalRequests"`
-	ProxyTotalPromptTokens         int64                   `json:"proxyTotalPromptTokens"`
-	ProxyTotalCachedTokens         int64                   `json:"proxyTotalCachedTokens"`
-	ProxyTotalCompletionTok        int64                   `json:"proxyTotalCompletionTokens"`
-	ProxyTotalTokens               int64                   `json:"proxyTotalTokens"`
-	ProxyMaxInFlight               int64                   `json:"proxyMaxObservedInFlight"`
-	ActualCostStatus               string                  `json:"actualCostStatus"`
-	PrimaryContrast                PairedContrastStats     `json:"primaryContrastInjectVsSilent"`
-	SecondaryContrast              PairedContrastStats     `json:"secondaryContrastInjectVsPlacebo"`
-	Tasks                          []PairedTaskResult      `json:"tasks"`
+	SchemaVersion                   string                  `json:"schemaVersion"`
+	GeneratedAtUTC                  string                  `json:"generatedAtUtc"`
+	ProviderMode                    string                  `json:"providerMode"` // "offline_reference_fixture_mock_engineering_drill_only"
+	ReferenceFixtureDriven          bool                    `json:"referenceFixtureDriven"`
+	Cohort                          string                  `json:"cohort"`
+	AllowPaidNetwork                bool                    `json:"allowPaidNetwork"`
+	EXP002RStatus                   string                  `json:"exp002rStatus"` // "NOT_READY"
+	RandomSeed                      int64                   `json:"randomSeed"`
+	ModelConfig                     ModelConfig             `json:"modelConfig"`
+	SandboxInfo                     SandboxInfo             `json:"sandboxInfo"`
+	NonDeterministicFieldsAllowlist []string                `json:"nonDeterministicFieldsAllowlist"`
+	BudgetSpec                      StageBudgetSpec         `json:"budgetSpec"`
+	ManifestFilesVerified           int                     `json:"manifestFilesVerified"`
+	TotalTasksAttempted             int                     `json:"totalTasksAttempted"`
+	TotalForksTriggered             int                     `json:"totalForksTriggered"`
+	TotalEligibleForks              int                     `json:"totalEligibleForks"`
+	TotalForklessTasks              int                     `json:"totalForklessTasks"`
+	TotalUnmatchedNoPrecedentTasks  int                     `json:"totalUnmatchedNoPrecedentTasks"`
+	TotalPreforkInfraErrors         int                     `json:"totalPreforkInfraErrors"`
+	OutcomeCounts                   map[OutcomeCategory]int `json:"outcomeCounts"`
+	AllCrossArmIsolated             bool                    `json:"allCrossArmIsolated"`
+	AllPlaceboEqualBytes            bool                    `json:"allPlaceboEqualBytes"`
+	AllHiddenReasoningExcl          bool                    `json:"allHiddenReasoningExcluded"`
+	ProxyTotalRequests              int                     `json:"proxyTotalRequests"`
+	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
+	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
+	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
+	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"`
+	ProxyMaxInFlight                int64                   `json:"proxyMaxObservedInFlight"`
+	ActualCostStatus                string                  `json:"actualCostStatus"`
+	PrimaryContrast                 PairedContrastStats     `json:"primaryContrastInjectVsSilent"`
+	SecondaryContrast               PairedContrastStats     `json:"secondaryContrastInjectVsPlacebo"`
+	Tasks                           []PairedTaskResult      `json:"tasks"`
 }
 
 // ExecutorConfig controls the research-mode paired-fork runner (ADM-06).
@@ -333,7 +336,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		cfg.SystemPrompt = DefaultSystemPrompt
 	}
 	if cfg.ProviderMode == "" {
-		cfg.ProviderMode = "offline_mock_provider_engineering_drill_only"
+		cfg.ProviderMode = "offline_reference_fixture_mock_engineering_drill_only"
 	}
 	if cfg.RefInputUSDPer1M <= 0 {
 		cfg.RefInputUSDPer1M = 0.28 // reference catalog estimate only; NEVER actual provider spend
@@ -342,6 +345,10 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		cfg.RefOutputUSDPer1M = 0.42
 	}
 
+	sandboxInfo, err := CurrentSandboxInfo()
+	if err != nil {
+		return PairedForkRunReport{}, fmt.Errorf("OS kernel sandbox unavailable: %w", err)
+	}
 	manifestCount, err := VerifyCorpusManifest(cfg.CorpusRoot)
 	if err != nil {
 		return PairedForkRunReport{}, fmt.Errorf("corpus manifest verification failed: %w", err)
@@ -376,22 +383,25 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	httpClient := &http.Client{Timeout: time.Duration(cfg.Budget.RequestTimeoutSeconds) * time.Second}
 
 	report := PairedForkRunReport{
-		SchemaVersion:          "exp002r-adm06-paired-fork-v1",
-		GeneratedAtUTC:         genTS,
-		ProviderMode:           cfg.ProviderMode,
-		Cohort:                 idx.Cohort,
-		AllowPaidNetwork:       false,
-		EXP002RStatus:          "NOT_READY",
-		RandomSeed:             cfg.RandomSeed,
-		ModelConfig:            modelCfg,
-		BudgetSpec:             cfg.Budget,
-		ManifestFilesVerified:  manifestCount,
-		AllCrossArmIsolated:    true,
-		AllPlaceboEqualBytes:   true,
-		AllHiddenReasoningExcl: true,
-		ActualCostStatus:       ActualCostUnknown,
-		OutcomeCounts:          map[OutcomeCategory]int{},
-		Tasks:                  make([]PairedTaskResult, 0, len(specs)),
+		SchemaVersion:                   "exp002r-adm06-paired-fork-v2",
+		GeneratedAtUTC:                  genTS,
+		ProviderMode:                    cfg.ProviderMode,
+		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
+		Cohort:                          idx.Cohort,
+		AllowPaidNetwork:                false,
+		EXP002RStatus:                   "NOT_READY",
+		RandomSeed:                      cfg.RandomSeed,
+		ModelConfig:                     modelCfg,
+		SandboxInfo:                     sandboxInfo,
+		NonDeterministicFieldsAllowlist: []string{"effectiveTimeMs", "rawUnittestElapsedLine", "preForkConvPrefixHash", "preForkFullSnapshotHash"},
+		BudgetSpec:                      cfg.Budget,
+		ManifestFilesVerified:           manifestCount,
+		AllCrossArmIsolated:             true,
+		AllPlaceboEqualBytes:            true,
+		AllHiddenReasoningExcl:          true,
+		ActualCostStatus:                ActualCostUnknown,
+		OutcomeCounts:                   map[OutcomeCategory]int{},
+		Tasks:                           make([]PairedTaskResult, 0, len(specs)),
 	}
 
 	var primaryTreat, primaryCtrl, primaryInfra []bool
