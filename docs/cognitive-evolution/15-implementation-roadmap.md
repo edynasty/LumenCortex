@@ -123,32 +123,31 @@ Documents 06–12 are written when their first experiment has a result, not befo
 
 ---
 
-## 7. Phase 6 双审缺陷修复与收敛里程碑（2026-12-03，Neon 实施）
-
-- **统一台账**：[`21-phase6-unified-finding-register.md`](21-phase6-unified-finding-register.md)（全量接收 Opus 67 项 + Astra 95 项矩阵 + `ORACLE-A..D` / `F1/F3/F4` / `ADM-01..21`，按 10 根因簇分批红→绿修复，绝不自闭）。
-- **离线修订验证**：[`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md)（保留 `EXP-010/results/` 与 `EXP-011/results/` 不变）与 [`EXP-002-R/offline-dry-run-phase6.json`](experiments/EXP-002-R/offline-dry-run-phase6.json)（保留 Phase 5 `offline-dry-run.json` 不变）。
-- **下阶段唯一门禁**：交付冻结交接包 [`22-phase6-neon-freeze-handoff.md`](22-phase6-neon-freeze-handoff.md) 给 **Gemini Carbon** 与 **Astra 6.1** 并行独立审核；审核通过且 G1–G4 满足后，方由 Owner 决定是否批准 `EXP-002-R` Stage 1 试点（`1,300` 硬上限）。
-
----
-
-## 7. Phase 5 设计收敛结果与下一阶段演进门禁（2026-12-02）
+## 7. Phase 5 设计收敛结果与下一阶段演进门禁（2026-12-02，历史快照；预算与门禁已被 §8 与 `EXP-002-R` Phase 6 替代）
 
 ### 7.1 Phase 5 新增与修订工件
 
 | 工件 | 类型 | 摘要 | 当前状态 |
 |---|---|---|---|
-| [`17-phase5-unified-finding-register.md`](17-phase5-unified-finding-register.md) | 统一缺陷台账 | 归并 Astra `CE-01..18` + `P4-01..15` + Opus `OPUS-ECA-01..40` + `DF-1..DF-8` 为 22 项去重根因 `URC-01..22` | `CANDIDATE_FIXED_PENDING_INDEPENDENT_REVERIFICATION`（`CE-01` `UNVERIFIABLE`；`CE-11`/`ID-10` `PRODUCTION_BLOCKER_OPEN`） |
-| [`18-opus-patch-absorption-ledger.md`](18-opus-patch-absorption-ledger.md) | 补丁吸收台账 | 精确记录 Opus 审查分支已验证修复的逐提交吸收、拒绝项及 `OPUS-ECA-40` `timeout_sec`/`mode` 补强 | 完成，待双审复验 |
-| [`19-core-defect-cog-experience-step-deadlock.md`](19-core-defect-cog-experience-step-deadlock.md) | Core 独立缺陷移交 | 源码级复核生产 `MaxExperienceSteps=16` vs `apply<=8` 与 `ArgsDigest` 死锁及修复选项 A1/A2 | 已独立移交，未改动生产 Core |
-| [`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) + [`exp011-results.json`](experiments/EXP-011/results/exp011-results.json) | Phase 5 收敛实验套件 | 全母体 7 阶段 L1、L2 4,096 穷举 + 10,000 随机独立 Stable Oracle + 真 SQLite WAL MVCC、L3 四群体聚类 Bootstrap、DF-6 等条件/扰动双表、L4 九阶段与 Beta-UCB 三大失效模式 | 完成（0 付费调用；`EXP-010` 冻结快照原样保留） |
-| `internal/cogevo/cmd/exp002r-runner/` + [`offline-dry-run.json`](experiments/EXP-002-R/offline-dry-run.json) | `DF-8` 离线配对分叉执行器 | 单一统一预算权威（`900` 试点 / `4,500` 正式）、精确双侧 $\alpha=0.05$ 符号检验功效表、本地 HTTP 回环硬上限代理含重启持久化自测（`CE-12`）、V1–V3 工作区/Git 隔离预检 | 离线预检全绿；**`EXP-002-R` 保持 `NOT_READY`** |
+| [`17-phase5-unified-finding-register.md`](17-phase5-unified-finding-register.md) | 统一缺陷台账 | 归并 Astra `CE-01..18` + `P4-01..15` + Opus `OPUS-ECA-01..40` + `DF-1..DF-8` 为 22 项去重根因 `URC-01..22` | 历史快照（由 [`21`](21-phase6-unified-finding-register.md) 接续） |
+| [`18-opus-patch-absorption-ledger.md`](18-opus-patch-absorption-ledger.md) | 补丁吸收台账 | 精确记录 Opus 审查分支已验证修复的逐提交吸收、拒绝项及 `OPUS-ECA-40` `timeout_sec`/`mode` 补强 | 历史快照 |
+| [`19-core-defect-cog-experience-step-deadlock.md`](19-core-defect-cog-experience-step-deadlock.md) | Core 独立缺陷移交 | 源码级复核生产 `MaxExperienceSteps=16` vs `apply<=8` 与 `ArgsDigest` 死锁及修复选项 A1/A2（Phase 6 已补全三处源码位点与真实 Store 规范测试） | 独立移交 Core（`IDEP-P5-5`），未改动生产 Core |
+| [`EXP-011`](experiments/EXP-011-phase5-convergence-validation.md) + [`exp011-results.json`](experiments/EXP-011/results/exp011-results.json) | Phase 5 收敛实验套件 | 全母体 7 阶段 L1、L2 4,096 穷举 + 10,000 随机独立 Stable Oracle + 真 SQLite WAL MVCC、L3 四群体聚类 Bootstrap、DF-6 等条件/扰动双表、L4 九阶段与 Beta-UCB 三大失效模式 | 历史冻结未改（由 [`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md) 修订复验） |
+| `internal/cogevo/cmd/exp002r-runner/` + [`offline-dry-run.json`](experiments/EXP-002-R/offline-dry-run.json) | `DF-8` 离线配对分叉执行器（Phase 5 快照） | 历史分支预算快照（`900`/`4,500`，**已被 Phase 6 唯一预算权威 `1,300`/`7,500` 及 `offline-dry-run-phase6.json` 取代**） | 历史冻结未改；**`EXP-002-R` 保持 `NOT_READY`** |
 
-### 7.2 Phase 5 → Phase 6 严格门禁
+### 7.2 Phase 5 → Phase 6 历史门禁记录（已由 Phase 5 双审触发进入 Phase 6）
 
 | 阶段 | 目标 | 准出证据 | 硬门禁 |
 |---|---|---|---|
-| **M5-Freeze（本轮交付）** | 冻结 Phase 5 收敛候选 Commit & Tree，提交 **Opus 5.5 xhigh** 与 **Astra 6.1** 并行独立复验 | `go vet` & `go test -race -count=1 ./internal/cogevo/...` 全绿、`EXP-011` 与 `exp002r-runner` 离线全绿、`merge-tree` 零冲突、零共享生产文件改动、零付费调用 | 不合并、不推送、不发布、不标独立关闭 |
-| **M5.5-DualReverify（独立复验）** | Opus 5.5 xhigh 与 Astra 6.1 并行重跑 `l2_oracle_test`、`l2_sqlite_snapshot_test`、`exp002r-runner` 与 `EXP-011`，逐项更新 `URC-01..22` 独立关闭状态 | 双独立审核出具 `PASS` 或剩余缺陷清单 | Carbon 自验不可替代独立复验 |
-| **M6-OnlinePilot（需 Owner 书面批准）** | 仅在双审清零阻塞且 Owner 明确放行后，启动 `EXP-002-R` 配对分叉试点（`20 forks × 3 branches × 15 steps = 900 max requests`，`deepseek-v4.1-flash`，复用现有 Sub2API Key 零改配额） | 真实请求级计量账本、`cached_tokens` 实测、精确双侧符号检验结果与三主效率指标 | 绝不触碰正式 TB2；严禁对生产用户启用随机 Holdout |
-| **M7-Core2.0（仅限实证获胜机制）** | 仅对经 `EXP-002-R` 证实正向净因果收益的组件，经 `ID-09/10/11/12/13/14/15` 及 Core 2.0 协同评审分步落地 | `FROZEN` 决策包 + 独立安全与回归评审 | 当前 **`BLOCKED`** |
+| **M5-Freeze（历史）** | 冻结 Phase 5 收敛候选 Commit & Tree（`53eb5a08`），提交 Opus 5.5 xhigh 与 Astra 6.1 并行独立复验 | 已完成双审并产出 Opus 67 项 + Astra 95 项矩阵 | 未合并、未推送 |
+| **M5.5-DualReverify（历史）** | 双审形成缺陷清单，转入 Phase 6 由 Neon 统一实施修复 | 见 [`21-phase6-unified-finding-register.md`](21-phase6-unified-finding-register.md) | 见 §8 |
+
+---
+
+## 8. Phase 6 双审缺陷修复与收敛里程碑（2026-12-03，Neon 实施，当前唯一活跃权威）
+
+- **统一台账**：[`21-phase6-unified-finding-register.md`](21-phase6-unified-finding-register.md)（全量接收 Opus 67 项 + Astra 95 项矩阵 + `ORACLE-A..D` / `F1/F3/F4` / `ADM-01..21`，按 10 根因簇分批红→绿修复，绝不自闭）。
+- **离线修订验证**：[`EXP-012`](experiments/EXP-012-phase6-remediation-validation.md)（保留 `EXP-010/results/` 与 `EXP-011/results/` 不变）与 [`EXP-002-R/offline-dry-run-phase6.json`](experiments/EXP-002-R/offline-dry-run-phase6.json)（保留 Phase 5 `offline-dry-run.json` 不变）。
+- **唯一活跃预算权威**：`EXP-002-R` Stage 1 工程试点 **`1,300`**（`250` pre-fork + `900` branch + `150` recovery reserve），Stage 2 正式实验（`N=120` forks，无条件功效 `83.34% >= 80%`）**`7,500`**（`1,500` pre-fork + `5,400` branch + `600` recovery reserve），由 [`BudgetConfig.Validate()`](../../internal/cogevo/cmd/exp002r-runner/main.go) 唯一校验。
+- **下阶段唯一门禁**：交付冻结交接包 [`22-phase6-neon-freeze-handoff.md`](22-phase6-neon-freeze-handoff.md) 给 **Gemini Carbon** 与 **Astra 6.1** 并行独立审核；审核通过且 G1–G4 满足后，方由 Owner 决定是否批准 `EXP-002-R` Stage 1 试点（`1,300` 硬上限）；`M7-Core2.0` 仅限实证获胜机制且当前严格 **`BLOCKED`**。
 
