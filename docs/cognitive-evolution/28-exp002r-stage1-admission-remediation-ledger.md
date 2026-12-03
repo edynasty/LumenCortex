@@ -36,15 +36,16 @@
 
 ---
 
-## 2. 逐批原子提交与 RED→GREEN 追踪（实施完成后回填）
+## 2. 逐批原子提交与 RED→GREEN 追踪（全部已实测验证并回填）
 
-| 批次 | 目标范围 | Commit SHA | 核心 RED→GREEN 证据 |
+| 批次 | 目标范围 | Commit SHA | 核心 RED→GREEN 验证证据（全部 `-race -count=1` PASS） |
 |---|---|---|---|
-| **Batch 0** | 统一准入修复台账（本文档） | *(本提交)* | 文档建立 |
-| **Batch A** | 分叉执行器 `fork=false` 零分支请求 + 完整可观察快照（含 `assistant.tool_calls`、拒绝链接、全输入绑定、实测 `FinalGitHead`） | *(待回填)* | 独立故障夹具复现旧版 4 请求→新版 0 分支请求 |
-| **Batch B** | 标准 OpenAI Chat Completions 协议适配 + `read_via=read_precedent` + 真实异常 `diagnostic_class` + 删除 `lpErr==lowerExp` + 排除只读命令误触发 + 盲法槽位目录 `/workspace` + 等字节/Token 双报 | *(待回填)* | 本地 OpenAI 协议严格桩全矩阵测试 |
-| **Batch C** | 请求前原子 Token/费用/份额保守预留 + 未知 Usage/超时/中断/fsync 失败持久停机 + 崩溃重启恢复 + 5 层账务分离 | *(待回填)* | 复现 Astra `1000->1200` 并发超额→新版严格 `<=1000` + 全崩溃故障注入 |
-| **Batch D** | Verifier 独立进程组超时回收 + 7 类结果分类 + `EXP002R-STAT-03` ITT 冻结 + 20 题全矩阵（含超时/后代清理） | *(待回填)* | 20/20 Verifier 超时归 `verifier_timeout` + 0 存活孙进程 |
-| **Batch E** | macOS `sandbox-exec` 内核级默认拒绝沙箱（Agent 臂与 Verifier 双隔离域 + 禁外网 + 禁读 Verifier/参考补丁/兄弟臂/宿主敏感文件） | *(待回填)* | 真实内核级逃逸/越权/直连外网拒绝测试 |
-| **Batch F** | 原始/规范化逻辑快照身份分离 + 冻结非确定性字段边界 + `/workspace` 脱敏因果一致性 | *(待回填)* | 双次独立重跑 100% 逻辑快照哈希与计量一致 |
-| **Batch G** | 20 题 + 14 项故障场景 Mock E2E 新修订工件 + 修订 G4 Owner 授权申请 + 双独立定向复验交接包 | *(待回填)* | 新工件 `stage1-mock-e2e-drill-remediated.json`（保留旧冻结件） |
+| **Batch 0** | 统一准入修复台账（本文档） | `57ca15ae` | 完整映射 Astra `S1-F01..S1-F07` + Carbon `EXP002R-ADM-01..04`, `STAT-01..03`, `CORPUS-01` |
+| **Batch A** | 分叉执行器 `fork=false` 零分支请求 + 完整可观察快照（含 `assistant.tool_calls`、拒绝链接、全输入绑定、实测 `FinalGitHead`） | `d50bc079` | RED 复现旧版 `fork=false` 发 4 请求且接受符号链接；GREEN `TestBatchA_S1F01_*`、`TestBatchA_S1F07_*` 严格 `0` 分支请求与全输入绑定 |
+| **Batch B** | 标准 OpenAI Chat Completions 协议适配 + `read_via=read_precedent` + 真实异常 `diagnostic_class` + 删除 `lpErr==lowerExp` + 排除只读命令误触发 + 盲法槽位目录 `/workspace` + 等字节/Token 双报 | `5cf39496` | `TestBatchB_OpenAIChatCompletionsStrictProtocol` + `TestBatchB_ADM02_ADM03_ADM04_InterventionSemantics` 全过；20 题纯可观察触发 `17` 合格分叉 / `3` 干净弃权 |
+| **Batch C** | 请求前原子 Token/费用/份额保守预留 + 未知 Usage/超时/中断/fsync 失败持久停机 + 崩溃重启恢复 + 校验和与 5 层账务分离 | `bbd9c5ed` | `TestBatchC_S1F04_ConcurrentTokenAndCostReservation`（彻底消除 `1000->1200` 并发超支）、`TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop`、`TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery`、`TestBudgetGates_All14OwnerSection8Invariants` 全过 |
+| **Batch D** | Verifier 独立进程组超时回收 + 7 类结果分类 + `EXP002R-STAT-03` ITT 冻结 + 20 题全矩阵（含超时/后代清理） | `d22464ad` | `TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites`（0 存活孙进程、0 超时后写入）、`TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop`、`TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix`（20/20 全矩阵）全过 |
+| **Batch E** | macOS `sandbox-exec` 内核级默认拒绝沙箱（Agent 臂与 Verifier 双隔离域 + 禁外网 + 禁读 Verifier/参考补丁/兄弟臂/宿主敏感文件） | `baa26479` | `TestBatchE_S1F02_OSKernelSandboxBlocksAllEscapeAndNetworkVectors`（全部混淆路径读取/列表/写越权与回环直连 TCP 均被内核 `EPERM` 拒绝，0 连接，且 20 题真实 Verifier/`python3`/`git` 全通） |
+| **Batch F** | 原始/规范化逻辑快照身份分离 + 冻结非确定性字段边界 + `/workspace` 脱敏因果一致性 | `6361dbcf` | `TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility`（跨独立临时目录双次全量运行 `0` 逻辑快照哈希与计量漂移） |
+| **Batch G1** | 14 项故障场景完整矩阵测试 + 新修订 20 题 Mock E2E 工件（保留旧冻结件） | `ed98e95c`（Tree `55d323d5`） | `TestBatchG_All14OwnerSection10FaultScenarios`（14/14 PASS）+ `stage1-mock-e2e-drill-remediated.json`（SHA-256 `41b88575…`，双次独立重跑 20 题 `0` 逻辑漂移） |
+| **Batch G2** | 修订 G4 Owner 授权申请 + 台账回填 + 双独立定向复验交接包（`29`）+ 索引更新 | *(本提交)* | 仅文档收口，相对 `ed98e95c` 零代码与零语料改动 |

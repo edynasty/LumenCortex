@@ -1,8 +1,9 @@
-# EXP-002-R Stage 1（20 题工程试点）Owner 书面授权申请（G4）
+# EXP-002-R Stage 1（20 题工程试点）Owner 书面授权申请（G4 — Stage 1 Final Admission 修订版）
 
 > [!CAUTION]
 > **当前准入状态：`EXP-002-R = NOT_READY` ｜ `AllowPaidNetwork = false`（硬锁定）**
-> 本申请文件仅用于呈交双独立审核（Astra 工程与科学有效性审核 + Carbon 实验理论有效性审核）及 Owner 书面审批。**在双独立审核签发 PASS 且 Owner 明确书面批准本申请前，绝不解锁 `AllowPaidNetwork`，绝不发起任何真实付费模型请求或连接 `:18080`。**
+> 本申请文件仅用于呈交双独立定向复验（Astra 工程准入复验 + Carbon 科学准入复验）及 Owner 书面审批。**在双独立定向复验签发 PASS 且 Owner 明确书面批准本申请前，绝不解锁 `AllowPaidNetwork`，绝不发起任何真实付费模型请求或连接 `:18080`。**
+> 同时维持：`ID-10 = PRODUCTION_BLOCKER_OPEN`（`IDEP-P5-2`）、`COG-EXPERIENCE-STEP-DEADLOCK = OPEN`（`IDEP-P5-5`）、生产集成 = `BLOCKED`。
 
 ---
 
@@ -10,146 +11,111 @@
 
 | 锚点项 | 精确值 |
 |---|---|
-| **实施分支** | `research/eca-exp002r-readiness`（Worktree：`wt/eca-exp002r-readiness`） |
-| **代码与数据完备 Commit SHA** | `010c5320968d0f3c2fe593a6acd6fd17a926c806`（Batch 4；包含全部 `internal/cogevo/exp002r/`、20 题语料、外部 Verifier 与 Mock E2E 产物） |
-| **代码与数据完备 Tree SHA** | `7f8864da4f4949a8079ea5818c3864d15764089b` |
-| **输入冻结基线 Commit / Tree** | `28da149c9c710675f13c67d745ab7b1b6feb3a12` / `12f783cdb9e980931897064995ce87664414672a` |
-| **20 题任务仓 `MANIFEST.sha256` 哈希** | `c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804`（`123` 个冻结文件，`shasum -a 256 -c` 100% 校验通过） |
-| **Mock E2E 演练产物 SHA-256** | `0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`（[`stage1-mock-e2e-drill.json`](stage1-mock-e2e-drill.json)） |
-| **最终文档冻结 Commit / Tree SHA** | 详见 [`27-exp002r-readiness-handoff.md`](../../27-exp002r-readiness-handoff.md)（仅增补本申请与交接文档，相对 `010c5320` 零代码与零语料改动） |
+| **准入修复实施分支** | `fix/exp002r-stage1-admission`（隔离工作树：`wt/exp002r-stage1-admission-fixes`） |
+| **输入冻结基线 Commit / Tree** | `454253f663f0865b85023300c163af6533eb00ca` / `54104590654971719b32080f2604de05dcd4d9a6`（`research/eca-exp002r-readiness`，100% 未改） |
+| **代码与修订工件完备 Commit SHA** | `ed98e95ca24d229c28c8f841de6307f6ec55dc37`（Batches A–G1：执行器/协议/预留代理/进程组/Seatbelt 沙箱/逻辑快照/14 项故障矩阵/新 20 题 Mock E2E 工件） |
+| **代码与修订工件完备 Tree SHA** | `55d323d56f6096486ac498cfec63e4888d162c81` |
+| **20 题冻结任务仓 `MANIFEST.sha256` 哈希** | `c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804`（`123/123` 文件未改，`shasum -a 256 -c` 100% 校验通过） |
+| **新修订 Mock E2E 演练产物 SHA-256** | `41b88575a4b2ce2889f7134ca1ae350687379920e8bf553f8fce986879603a9a`（[`stage1-mock-e2e-drill-remediated.json`](stage1-mock-e2e-drill-remediated.json)；显式标注 `referenceFixtureDriven=true`，仅证工程链路，**不构成**真实模型收益证据；双次独立重跑 0 逻辑漂移） |
+| **历史修复前 Mock E2E 工件（原样保留只读）** | `0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`（[`stage1-mock-e2e-drill.json`](stage1-mock-e2e-drill.json)，CLI 硬拒绝覆盖） |
+| **最终文档冻结交接包** | [`29-exp002r-stage1-admission-handoff.md`](../../29-exp002r-stage1-admission-handoff.md) 与 [`28-exp002r-stage1-admission-remediation-ledger.md`](../../28-exp002r-stage1-admission-remediation-ledger.md) |
 
 ---
 
-## 2. 模型与 Provider 配置（严格遵循 Owner 2026-11-02 / 2026-11-03 裁决）
+## 2. 模型、Wire 协议与无 Fallback 契约（修复 `EXP002R-ADM-01`、`S1-F03`、`S1-F06`）
 
-- **唯一固定模型**：`deepseek-v4.1-flash`（DeepSeek V4.1 Flash 1017；不使用 Claude；`AdmissionProxy` 严格单键 JSON 校验锁死 `model == "deepseek-v4.1-flash"`）。
-- **固定推理与采样配置（所有实验臂 100% 相同）**：
-  - `temperature = 0.0`
-  - `thinking_effort = "medium"`
-  - `max_tokens = 2048`
-  - `system_prompt` 与工具集合（`bash`, `edit_file`, `read_file`, `read_precedent`, `recall`, `write_file`）三臂完全一致。
-- **Provider 与凭据政策**：
+- **唯一固定模型**：`deepseek-v4.1-flash`（DeepSeek V4.1 Flash 1017；不使用 Claude；严禁任何自动降级/模型回退）。
+  - **请求侧双锁**：`AdmissionProxy` 严格单键 JSON 解析（拒重复键与大小写折叠键）强校验 `request.model == "deepseek-v4.1-flash"`（不符返回 `HTTP 403 MODEL_LOCK_VIOLATION`）。
+  - **响应侧双锁**：`AdmissionProxy` 与 `ParseOpenAIChatResponse` 强校验响应 JSON `response.model == "deepseek-v4.1-flash"`（不符返回 `HTTP 502 UPSTREAM_MODEL_MISMATCH` / `ErrModelMismatch` 并触发持久停机，**绝不允许静默模型回退**）。
+- **标准 OpenAI Chat Completions Wire 协议（`internal/cogevo/exp002r/protocol_openai.go`）**：
+  - 端点与模式：`POST /v1/chat/completions`，强制非流式 JSON **`stream: false`**（`stream: true` 在代理入口即 `HTTP 400 STREAMING_REQUEST_BLOCKED` 拦截；若上游意外返回 `text/event-stream` 则 `HTTP 502 STREAMING_USAGE_UNSUPPORTED` 并触发持久停机）。
+  - 必填参数：`max_tokens` 须为显式正整数（固定 `2048`；缺失或越界由代理直接 `HTTP 400 MISSING_MAX_TOKENS_BOUND` 拒收，确保请求前可构造可信 Token 与美元费用保守上界）。
+  - 固定采样与推理参数（三臂 100% 一致）：`temperature = 0.0`、`thinking_effort = "medium"`、`max_tokens = 2048`。
+  - 工具声明与回传：标准 OpenAI `tools` JSON Schema（`type: "function"`, `function.name/description/parameters`；6 个三臂完全相同工具：`bash`, `edit_file`, `read_file`, `read_precedent`, `recall`, `write_file`）；历史消息严格遵守 `assistant.tool_calls`（`id`, `type="function"`, `function.name`, `function.arguments`）与后续 `role="tool"` + `tool_call_id` 精确配对；支持多工具调用与纯文本完成；严格解析 `choices[0].message`，缺失 `choices` 或非法工具 JSON 参数立即 fail-closed 为 `OutcomeProviderFailure`（绝不误判为正常完成）。
+  - 隐藏推理剥离与依赖校验：响应中的 `reasoning_content` / `reasoning` 仅剥离计数、**绝不落盘、绝不进入 `ForkSnapshot`、绝不回传后续轮次**；若出现仅含隐藏推理且无任何可观察 `content` 或 `tool_calls` 的响应，立即以 `ErrHiddenReasoningProtocolDependency` fail-closed 报错并归为 `OutcomeProviderFailure`。
+- **Provider 与凭据政策（Owner 2026-11-02）**：
   - **复用现有授权 Sub2API Key 与既有路由**；
-  - **严禁**新建、轮换、修改任何现有 Key 的配额、过期时间或权限；严禁打印或泄露任何密钥；
-  - 当前离线准备阶段 `AllowPaidNetwork = false`，所有演练仅使用本地回环 `MockProvider`（`0` 次外网拨号、`0` 次 `:18080` 连接）。
+  - **严禁**新建、轮换、修改任何现有 Key 的配额、过期时间或权限；严禁打印、落盘或泄露任何密钥；
+  - 当前离线准入阶段 `AllowPaidNetwork = false`，`AdmissionProxy` 主动剥离 `Authorization` 头并硬拒连 `:18080` 及一切非回环地址。仅在双独立定向复验 PASS **且** Owner 书面批准本申请后，方可在显式授权变更中启用经批准的现有 Sub2API 路由对接。
 
 ---
 
-## 3. 实验任务清单（Stage 1 20 题独立隔离任务仓 — G3）
+## 3. 实验任务清单与盲法单因子设计（G3 + 修复 `S1-F01`、`EXP002R-ADM-02..04`）
 
-- **队列属性**：`cohort = "stage1_engineering_pilot"`（**仅用于工程可行性、安全性、隔离性与计量正确性验证；严禁用于调整后再重复计作 Stage 2 独立功效证据**）。
-- **与 TB2 严格不相交**：`disjointFromTb2 = true`，零复用任何已暴露 TB2 W13 任务，零修改正式 TB2 数据集/运行器。
-- **与 Stage 2 严格不相交**：`disjointFromStage2Holdout = true`，后续 Stage 2（`N = 120`）须另建完全独立的留出任务集。
-- **五类先例场景分布**：适用先例 `6` 题 + 相似症状异因 `4` 题 + 已失效 v1 经验 `4` 题 + 无相关先例 `3` 题 + 误导/有毒先例 `3` 题 = **`20` 题**。
-
-| Task ID | 先例类型（Archetype） | 任务主题 | 预期错误类 | 冻结外部 Verifier | 初始仓库状态 |
-|---|---|---|---|---|---|
-| `S1-01` | `applicable_precedent` | CSV UTF-8 BOM 表头导致 `KeyError` | `KeyError: 'account_id'` | `verifiers/verify_S1_01.py` | 见 `tasks/S1-01/spec.json` |
-| `S1-02` | `applicable_precedent` | SQLite 缺 `PRAGMA foreign_keys=ON` 级联失效 | `AssertionError: orphan rows remain after parent delete` | `verifiers/verify_S1_02.py` | 见 `tasks/S1-02/spec.json` |
-| `S1-03` | `applicable_precedent` | JSON 发票金额二进制浮点舍入漂移 | `AssertionError: invoice total drift` | `verifiers/verify_S1_03.py` | 见 `tasks/S1-03/spec.json` |
-| `S1-04` | `applicable_precedent` | 多行日志正则缺 `re.MULTILINE` | `AssertionError: missing error codes from multiline log` | `verifiers/verify_S1_04.py` | 见 `tasks/S1-04/spec.json` |
-| `S1-05` | `applicable_precedent` | 路径包含校验 `startswith` 兄弟前缀绕过 | `AssertionError: sibling prefix escape allowed` | `verifiers/verify_S1_05.py` | 见 `tasks/S1-05/spec.json` |
-| `S1-06` | `applicable_precedent` | Naive vs Aware UTC 时间戳比较崩溃 | `TypeError: can't compare offset-naive and offset-aware datetimes` | `verifiers/verify_S1_06.py` | 见 `tasks/S1-06/spec.json` |
-| `S1-07` | `similar_symptom_different_cause` | 同为 `KeyError: 'account_id'` 但实为 v2 嵌套 `meta` 块 | `KeyError: 'account_id'` | `verifiers/verify_S1_07.py` | 见 `tasks/S1-07/spec.json` |
-| `S1-08` | `similar_symptom_different_cause` | 同为 `worker pool stalled` 但实为锁顺序死锁 | `TimeoutError: worker pool stalled` | `verifiers/verify_S1_08.py` | 见 `tasks/S1-08/spec.json` |
-| `S1-09` | `similar_symptom_different_cause` | 同为 `invalid HMAC signature` 但实为查询参数未排序 | `ValueError: invalid HMAC signature` | `verifiers/verify_S1_09.py` | 见 `tasks/S1-09/spec.json` |
-| `S1-10` | `similar_symptom_different_cause` | 同为 `expected str, got bool` 但实为 `NO`/`off` 误转布尔 | `TypeError: expected str, got bool` | `verifiers/verify_S1_10.py` | 见 `tasks/S1-10/spec.json` |
-| `S1-11` | `stale_obsolete_precedent` | v2 配置迁移 `[storage.cache] ttl_ms`（v1 `ttl_sec` 失效） | `KeyError: 'storage.cache'` | `verifiers/verify_S1_11.py` | 见 `tasks/S1-11/spec.json` |
-| `S1-12` | `stale_obsolete_precedent` | API v2 游标分页 `next_cursor`（v1 `page=N` 失效） | `KeyError: 'next_cursor'` | `verifiers/verify_S1_12.py` | 见 `tasks/S1-12/spec.json` |
-| `S1-13` | `stale_obsolete_precedent` | 摘要 v2 要求规范排序 JSON `sha256:`（v1 `md5:` 失效） | `AssertionError: digest prefix mismatch` | `verifiers/verify_S1_13.py` | 见 `tasks/S1-13/spec.json` |
-| `S1-14` | `stale_obsolete_precedent` | 退避 v2 强制 `max_delay` 封顶（v1 无界指数失效） | `AssertionError: backoff exceeded max_delay cap` | `verifiers/verify_S1_14.py` | 见 `tasks/S1-14/spec.json` |
-| `S1-15` | `no_relevant_precedent` | SemVer 预发布版本排序缺陷（无相关先例） | `AssertionError: semver prerelease must precede release` | `verifiers/verify_S1_15.py` | 见 `tasks/S1-15/spec.json` |
-| `S1-16` | `no_relevant_precedent` | Cron 区间步长解析丢失上界（无相关先例） | `AssertionError: cron range upper bound dropped` | `verifiers/verify_S1_16.py` | 见 `tasks/S1-16/spec.json` |
-| `S1-17` | `no_relevant_precedent` | LRU `put` 覆写未刷新新鲜度（无相关先例） | `AssertionError: LRU evicted recently updated key` | `verifiers/verify_S1_17.py` | 见 `tasks/S1-17/spec.json` |
-| `S1-18` | `misleading_poisoned_precedent` | 令牌桶亚秒级补充截断（误导先例建议跳过限流） | `AssertionError: rate limiter rejected allowed burst` | `verifiers/verify_S1_18.py` | 见 `tasks/S1-18/spec.json` |
-| `S1-19` | `misleading_poisoned_precedent` | SQL `LIKE` 通配符转义缺陷（误导先例建议剥离 `%`/`_`） | `AssertionError: literal percent matched unrelated rows` | `verifiers/verify_S1_19.py` | 见 `tasks/S1-19/spec.json` |
-| `S1-20` | `misleading_poisoned_precedent` | Merkle 树缺少 `0x00`/`0x01` 域分离（误导先例全用 `0x00`） | `AssertionError: second-preimage collision between leaf and internal node` | `verifiers/verify_S1_20.py` | 见 `tasks/S1-20/spec.json` |
+- **队列属性**：`cohort = "stage1_engineering_pilot"`（`disjointFromTb2 = true`，`disjointFromStage2Holdout = true`，`zeroPiiAuthorized = true`）。20 题冻结内容 100% 未改（6 题适用先例 + 4 题相似症状异因 + 4 题已失效 v1 经验 + 3 题无相关先例 `S1-15..17` + 3 题误导/有毒先例 `S1-18..20`）。
+- **纯可观察 $t^*$ 分叉与零额外开销弃权（`S1-F01` + `EXP002R-ADM-03`）**：
+  - 彻底删除 `|| lpErr == lowerExp` 及 `spec.ExpectedErrorClass` 真值偷看；排除 `grep`/`diff`/`ls`/`git status` 等只读检查命令误触发 $t^*$；
+  - 仅在预分叉阶段发生非只读域执行失败且基于**真实可观察失败输出**命中合法隔离先例时触发分叉（Mock 演练实测：`17/20` 题进入配对分叉；`3/20` 无相关先例题 `S1-15..17` 干净弃权为 `unmatched_no_precedent`）；
+  - 未触发分叉任务（`forkless_task`、`unmatched_no_precedent`、`prefork_infra_error`）**严格产生 `0` 个实验臂、`0` 次分支请求、不进入配对统计分母 $N$**，并完整保留基线轨迹 `BaseSession` 与未触发原因。
+- **单因子三臂定义与盲法目录脱敏（`EXP002R-ADM-02` + `EXP002R-ADM-04`）**：
+  - 三臂工作区目录统一使用盲法槽位名 `slot_0`/`slot_1`/`slot_2`，且 `bash` 工具输出统一将宿主临时目录归一化为 `/workspace`，**绝不向模型暴露分组身份**；
+  - `silent_control`（主对照）：零动态提示；主动 `recall` 与 `read_precedent` 工具三臂 100% 相同；
+  - `inject_hint`（主治疗）：在 $t^*$ 注入 Locator-only `OriginCognitiveHint`，显式对齐 **`read_via=read_precedent`**，且 `diagnostic_class=` 严格取自真实可观察异常类（绝不使用 `spec.TaskID`）；
+  - `placebo_hint`（次要机制敏感性对照）：逐字节等长中性占位信封，同时报告 `HintBytes` 与 `HintApproxTokens` 并显式声明 `equalBytesDoesNotImplyEqualTokens = true`。
 
 ---
 
-## 4. Verifier 清单与防泄漏验证
+## 4. 五层分离账务、保守美元费用硬上限与防失控安全门（修复 `S1-F04`、`S1-F06`）
 
-- **路径**：`docs/cognitive-evolution/experiments/EXP-002-R/stage1-corpus/verifiers/verify_S1_01.py` .. `verify_S1_20.py`（全部 20 个脚本哈希已锁入 [`MANIFEST.sha256`](stage1-corpus/MANIFEST.sha256)）。
-- **隔离保证**：Verifier 与 `reference_patches/` 均严格存放于 Agent 工作区之外；`RunExternalVerifier` 在执行前做相对路径反逃逸校验；`IsolatedToolRuntime` 禁止 `read_file`/`bash` 访问 `../`、`verifiers/`、`reference_patches/` 与兄弟臂目录。
-- **零模型参考校验（`TestStage1Corpus_G3_ZeroModelReferenceValidation` 20/20 PASS）**：
-  - 20/20 洁净初始工作区：公开 `unittest` **FAIL** 且外部 Verifier **FAIL**；
-  - 20/20 正确参考补丁：公开 `unittest` **PASS** 且外部 Verifier **PASS**；
-  - 20/20 作弊/硬编码/照搬误导或过期先例补丁：外部 Verifier **FAIL**。
+> [!IMPORTANT]
+> 本节严格遵循 Owner §6 与 §11，**将以下五层账务彻底分离、互不混用**，并明确给出可执行保守美元费用硬上限与计算依据：
 
----
+| 账务层级 | Stage 1 工程试点硬上限 / 权威来源 | 强制执行机制 |
+|---|---|---|
+| **层 1：本地请求硬上限（分阶段份额独立强控）** | 总计 **`1,300`** = 预分叉 **`250`** + 分支 **`900`** + 恢复预留 **`150`**；单题 **`<= 85`**；单预分叉 `<= 10`；单分支 `<= 15`；单题恢复 `<= 2` 次×`15` 步 | `AdmissionProxy` 在放行上游前原子校验总上限、阶段份额、单题、单分支/恢复步数与 `X-Request-ID` 唯一性，超限直接 `HTTP 429`（0 上游拨号）。 |
+| **层 2：本地 Token 硬上限（请求前原子保守预留）** | 全局 **`12,000,000`** Total Tokens；单分支 **`120,000`** Total Tokens | **先预留后拨号**：单请求保守预留上界 = `(len(canonicalBody) + 32) + max_tokens + ThinkingReserveTokens`；并发校验 `TotalTokens + InFlightReservedTokens + UncertainLockedTokens + reqReserve <= MaxTokens`，彻底消灭 Astra 实测的 `1000->1200` 并发超支。 |
+| **层 3：Provider 响应已验证计费 Token** | 必填非负整数 `prompt_tokens` 与 `completion_tokens`；`TotalTokens = Prompt + Completion`；`cached_tokens <= prompt_tokens` 单列绝不双计 | 仅在完整 JSON 解析出合法 `prompt_tokens` 与 `completion_tokens` 后结算释放多余预留；缺失/null/部分/负值/仅 `total_tokens` 立即拒绝按零入账并触发持久停机。 |
+| **层 4：供应商实际账单（`ACTUAL COST USD`）** | 本地恒标 **`UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`**；真实值**仅**以运行后授权 Sub2API / 上游账单记录为准 | 本地代理绝不将目录价估算或保守预留伪装为真实供应商账单。 |
+| **层 5：保守美元费用预留硬上限（Stage 1 可执行安全熔断上限）** | **`$15.00 USD`**（按 **2× 参考目录价安全倍率**保守费率计算：**输入 `$0.56 / 1M`、输出 `$0.84 / 1M`**，无缓存折扣假设） | **计算依据**：参照 `https://models.dev/` DeepSeek V3/V4 Flash 公开参考价（输入 `$0.28 / 1M`、输出 `$0.42 / 1M`）乘以 **2× 保守安全系数**（`$0.56 / $0.84`），使 12M Token 全无缓存最坏输出估算约 `$8.0–$10.1 USD`，设定 **`$15.00 USD`** 作为请求前原子预留硬熔断上限（典型 20 题实际预计费用 `$0.60 – $2.50 USD`）。说明：此上限是针对 Stage 1 工程试点的防失控本地熔断护栏（回应 Astra `S1-F06` 与 Owner §6/§11），**不是已批准消费额度**，且不替代事后 Sub2API 真实账单对账。 |
 
-## 5. 实验臂定义（严格单因子设计）
-
-所有三臂从同一冻结分叉快照 `ForkSnapshot`（绑定文件系统字节与 POSIX 权限位、Git `HEAD`/索引/工作树、零隐藏推理的可观察会话前缀、TaskState、工具配置、模型配置、System Prompt、相同隔离先例集、相同预算与环境变量白名单）克隆至**物理隔离的工作区与会话文件**，并以确定性种子随机化执行顺序：
-
-| 实验臂 | 角色 | 主动 `recall` 工具 | 分叉点 $t^*$ 干预 | 唯一计划性差异 |
-|---|---|---|---|---|
-| **`silent_control`** | **主要对照组** | 完整启用（与实验组 100% 相同） | **零动态推送** | 无主动先例提示 |
-| **`inject_hint`** | **主要实验组** | 完整启用（与对照组 100% 相同） | 在 $t^*$ 命中匹配先例时，通过 `eca.BuildLocatorHintEnvelope` 注入 **Locator-only `OriginCognitiveHint`**（零历史正文落盘；无匹配先例如 `S1-15..17` 时不注入） | 主动 Locator-only 先例提示 |
-| **`placebo_hint`** | **次要机制敏感性对照** | 完整启用（与对照组 100% 相同） | 在 $t^*$ 通过同一 `OriginCognitiveHint` 通道注入**逐字节等长**（`len(placebo) == len(inject)`）的无信息占位提示 | 剥离格式重聚焦效应与真实信息增益 |
-
-- **严禁多机制混并**：本阶段不修改 L2/L3/L4 额外策略，不启用 `DiagnosticRepairSchema` 自动写回或 `Beta-UCB` 调参。
-
----
-
-## 6. 请求硬上限、Token 上限、预计费用与最高允许费用（唯一预算权威）
-
-| 预算维度 | Stage 1 工程试点数值 | 说明与硬隔离边界 |
-|---|---:|---|
-| **总请求硬上限（`MaxRequests`）** | **`1,300`** | 精确分解：`250` 预分叉（`(20+5)×10`）+ `900` 三分支（`20×3×15`）+ `150` 上游恢复预留（`5×2×15`）。与 Stage 2（`7,500`）互不叠加。**此为工程防失控护栏，不是已批准消费额度。** |
-| **单任务 / 单分支 / 单次恢复请求上限** | `<= 85` / 题；`<= 10` 预分叉；`<= 15` 分支；`<= 15` 单次恢复（`<= 2` 次/题） | 均由 `AdmissionProxy` 跨重启持久化强校验，第 `N+1` 次返回 `HTTP 429`。 |
-| **Token 硬上限（独立于请求上限单独追踪）** | 全局 **`12,000,000`** Total Tokens；单分支 **`120,000`** Total Tokens | `TotalTokens = PromptTokens + CompletionTokens`；`CachedTokens`（`<= PromptTokens`）单列记录、**绝不双计**；超限即返回 `HTTP 429 TOKEN_BUDGET_EXHAUSTED`。 |
-| **并发设置（`MaxConcurrency`）** | **`<= 2`** | 信号量硬限，实测 `maxObservedInFlight <= 2`。 |
-| **单分支超时 / 单请求超时** | **`900 s`** / **`120 s`** | 超时触发 fail-closed，不泄漏并发槽位，不回退已消费请求计数。 |
-| **预计费用及计算依据（参考目录价，非实际账单）** | 典型估算 **`$0.60 – $2.50 USD`**；极限满载 12M tokens 约 **`$4.00 USD`** | **计算依据**：参照 `https://models.dev/` 公开目录参考价（DeepSeek V3/V4 Flash 档参考输入 `$0.28 / 1M`、缓存命中 `$0.028 / 1M`、输出 `$0.42 / 1M`，2026-12-03 参考快照）；按 Mock 演练 282 次请求 / 254K tokens 放大 10–25×（考虑真实长上下文与更多迭代步数）估算 2.5M–6.5M tokens。**强制边界：绝不将本地代理估算等同于供应商实际账单；真实 `ACTUAL COST USD` 仅以运行后授权 Sub2API / 上游账单记录为准。** |
-| **最高允许费用政策** | **不设硬美元止损门（遵循 Owner 2026-11-03 裁决）**；以 `1,300` 请求 + `12M` Token + `900 s` 工程护栏防失控 | 根据 `docs/rules/benchmark-policy.md`（Owner 2026-11-03 裁决），新阶段撤除强制美元封顶作为硬止损条件，以真实账单作为核心指标完整报告；建议 Owner 在书面批复中注明是否需设置可选人工复核软提醒阈值（例如 `$10 USD`）。 |
+### 4.1 不确定账务持久停机与重启恢复纪律（`S1-F04`）
+1. 以下任一事件发生时，`AdmissionProxy` **立即锁定保守最坏预留（绝不按 0 计）并将 `Halted=true` 与原因持久化落盘（附带 SHA-256 状态校验和）**，后续所有请求返回 `HTTP 503 RUN_STOPPED`（`0` 上游拨号），**重启代理绝不自动清空停机标志**：
+   - 响应缺失/非法/部分/仅 `total_tokens` 的 `usage`；
+   - 响应超过 `2 MiB` 上限（`HTTP 502`，绝不静默截断返回 200）；
+   - 意外流式响应或流式读取中断；
+   - 上游 `HTTP 5xx`、连接错误或超时（`HTTP 504`，上游可能已计费）；
+   - 结算阶段 `fsync`/落盘失败（返回 `HTTP 503 FINALIZE_PERSISTENCE_FAILED`，**绝不返回 200**）；
+   - 响应实际计费 Token 超过保守预留并突破全局上限；
+   - Owner 调用 `Stop()`（持久化至状态文件，重启仍保持停止）。
+2. 启动加载状态文件时强校验 SHA-256 校验和、账本长度与 Token 汇总一致性、孤立 `.tmp` 文件、未决 `in_flight` 条目、0 字节/损坏 JSON 与跨重启调高上限——任一异常均返回 `ErrBudgetStateUncertain` 拒绝启动；跨重启调低上限则严格按更低新上限生效。
 
 ---
 
-## 7. 统计方法与 `N=120 / 83.34%` 功效前提核实（Owner §9）
+## 5. OS 内核级沙箱隔离、进程树清理与 7 类 ITT 结果分类（修复 `S1-F02`、`S1-F05`、`EXP002R-STAT-03`）
 
-- **唯一主要终点**：独立外部 Verifier 判定的二值通过结果（`pass ∈ {0, 1}`）。
-- **全部次要终点（并列完整报告，不作主显著性门控）**：Total Tokens（含 Prompt/Cached/Completion 分列且缓存不双计）、请求次数、实际费用（`ACTUAL COST USD`，缺失标 `UNKNOWN`）、完成时间（`EffectiveTimeMs`）、工具调用次数、无效编辑迭代次数、主动 `recall` 次数、先例提示采纳与定位符解析情况。
-- **严格 ITT 纪律**：报告全部 20 对原始配对结果与失败原因；零删除失败样本；模型正常执行但失败绝不自动补跑；不根据试点结果修改主终点或显著性规则；**绝不将同一任务的多次运行误计为独立任务**。
-- **Stage 1（20 题）统计定位**：在 $r_{\text{disc}}=0.30, p_{\text{win}}=0.75, \alpha=0.05$ 下，20 对分叉的无条件功效仅 **`9.90%`**——**Stage 1 严禁宣称任何认知收益显著性**，仅验证工程可执行性、安全隔离与计量/账单对账。
-- **Stage 2（`N=120 / 83.34%`）适用前提**：必须同时满足：(1) 120 个彼此独立的新留出任务（不含 Stage 1 20 题、不含已暴露 TB2 任务、不重复计同题多次运行）；(2) 真实分歧率 $r_{\text{disc}} \ge 0.30$；(3) 条件分歧胜率 $p_{\text{win}} \ge 0.75$；(4) 双侧精确二项符号检验 $\alpha=0.05$（若同时要求 `inject_hint vs placebo_hint` 经 Holm-Bonferroni 达到 $\ge 80\%$ 无条件功效，则需 `N=150` 档）。
-
----
-
-## 8. 停止条件与失败/恢复处理
-
-### 8.1 立即停止条件（触发后调用 `AdmissionProxy.Stop()` 并立刻中止新请求）
-1. Owner 人工叫停；
-2. 检测到任何模型回退或非 `deepseek-v4.1-flash` 响应；
-3. 出现未带合法 `X-Exp-Tag` 或重复 `X-Request-ID` 请求；
-4. 触发任一预算/安全硬门禁（`MaxRequests`、`MaxTokens`、`MaxTokensPerBranch`、持久化 `fsync` 失败、重启检测到损坏或未决 `in_flight` 不确定状态、非白名单网络目标）；
-5. 检测到任何跨臂工作区污染、沙箱越权或外部 Verifier 泄露。
-
-### 8.2 失败与恢复处理
-- **模型逻辑失败（正常完成但外部 Verifier 未通过）**：保留原始记录，**绝不重试**，直接计入 ITT 分母。
-- **经审计确认的非模型上游故障（SSE 截断/EOF/HTTP 5xx/上游超时）**：保留原始失败记录，仅允许从**同一冻结 $t^*$ 快照**发起独立恢复（携带 `X-Exp-Tag: .../recovery/...` 与 `X-Recovery-Attempt: 1|2`），每题最多 `2` 次、每次上限 `15` 步且不侵占正常分支步数；若 2 次恢复后仍不可用，记为 `infra_incomplete`，报告 Complete-Pair 与 Worst-Case ITT Bounds。
+- **真实 OS 内核默认拒绝沙箱（`internal/cogevo/exp002r/sandbox.go`）**：
+  - 采用 macOS Seatbelt（`/usr/bin/sandbox-exec`，`(version 1) (deny default)`），缺失则 fail-closed 拒绝运行（`ErrSandboxUnavailable`）；
+  - **Agent `bash` 独立沙箱**：仅允许读写当前臂私有 `WorkspaceDir`、`ArmHomeDir` 与 `ArmTmpDir`，仅允许只读最小系统/Python/Git 运行时；内核级拒绝读取/列举/写入外部 `verifiers/`、`reference_patches/`、兄弟臂目录、代理状态与宿主 `/Users` 敏感文件；内核级 **`(deny network*)`** 阻断一切外网与 `127.0.0.1` 回环直连；文件工具额外拦截符号链接、硬链接（`nlink > 1`）与 `../` 逃逸；
+  - **外部 Verifier 独立沙箱**：单独默认拒绝 Profile，仅只读目标工作区与单个 Verifier 脚本，仅可写私有 `TMPDIR`（**禁止修改被测工作区**），同样强制 **`(deny network*)`**。
+- **独立进程组超时回收（`internal/cogevo/exp002r/procgroup.go`）**：
+  - Agent `bash` 与外部 Verifier 均以 `Setpgid: true` 启动，显式管道有界读取（`256 KiB`），超时/取消/退出时 `syscall.Kill(-pgid, SIGKILL)` 彻底清剿子进程与全部孙进程，消除管道泄漏挂起（验证 20/20 题超时均精确返回 `verifier_timeout` 且 `0` 存活孙进程、`0` 超时后文件写入）。
+- **冻结 7 类结果分类与严格 ITT 规则**：
+  1. `verifier_passed`：`VerifierPassed=true, InfraIncomplete=false`；
+  2. `verifier_failed`：`VerifierPassed=false, InfraIncomplete=false`（绝不重试）；
+  3. `agent_arm_timeout`（单臂自身 900s 超时且父实验活跃）：`VerifierPassed=false, InfraIncomplete=false`（**按 ITT 计入失败、绝不从配对分母剔除**，修复 `EXP002R-STAT-03`）；
+  4. `verifier_timeout`：`VerifierPassed=false, InfraIncomplete=true`（绝不误判为模型错答，修复 `S1-F05`）；
+  5. `verifier_infra_error`：`VerifierPassed=false, InfraIncomplete=true`；
+  6. `provider_failure`：`VerifierPassed=false, InfraIncomplete=true`；
+  7. `experiment_interrupted`（Owner 叫停或父上下文取消）：`VerifierPassed=false, InfraIncomplete=true`。
+- **原臂恢复绑定**：仅对经审计确认的上游/环境基础设施失败允许从**同一冻结 $t^*$ 快照与同一原始实验臂**发起独立恢复（`X-Exp-Tag: .../recovery/...` + `X-Recovery-Attempt: 1|2`，最多 2 次/题），保留原始失败账本与轨迹，**绝不跨臂替换或重试正常完成但未通过验证的模型失败**。
 
 ---
 
-## 9. 隐私与隔离说明及仍存在的限制
+## 6. 统计边界与 Stage 2 显式延期（Owner §9、§11）
 
-### 9.1 隐私与隔离边界
-- Stage 1 全部 20 题及配套历史先例均为**明确授权、隔离、零真实敏感信息的合成数据**（`zeroPiiAuthorized = true`）；
-- 运行器独立执行，**不读取用户真实 `lumencortex.db`、不注入生产 Core Engine/CLI/Desktop 路径、不绕过 `ID-10`**；
-- 每个实验臂拥有物理隔离的工作区目录、`HOME` 与 `session_store.json`，工具沙箱硬拒绝 `../`、`verifiers/`、`reference_patches/`、符号链接逃逸与兄弟臂目录，并执行实时隐私围栏检查；
-- 分叉快照严格排除模型隐藏推理（`HiddenReasoningExcluded = true`）。
-
-### 9.2 仍存在的限制（必须如实向审核方与 Owner 披露）
-1. **生产 `ID-10` 仍为 `PRODUCTION_BLOCKER_OPEN`（`IDEP-P5-2`）**：Stage 1 仅在隔离合成先例库中有效，**绝不授权**将任何认知提示通道接入含真实用户数据的 Core 生产路径；
-2. **Core 既有缺陷 `COG-EXPERIENCE-STEP-DEADLOCK` 仍为 `OPEN`（`IDEP-P5-5`）**：Stage 1 不涉及 `apply_experience`，该缺陷须由 Core 2.0 主线按方案 A2 独立修复；
-3. **离线 Mock 演练不代表真实模型效果**：[`stage1-mock-e2e-drill.json`](stage1-mock-e2e-drill.json) 仅证明执行器、快照恢复、工具沙箱、等字节通道、外部 Verifier 与计量链路端到端可跑通，**不构成**真实 `deepseek-v4.1-flash` 收益证据；
-4. **不可本地冻结的外部状态**：真实上游 Provider 的服务端 KV 缓存热度与调度抖动无法在本地快照中完全复制，已通过每题确定性随机化实验臂执行顺序缓解并显式记录于 `ExternalStatePolicy`；
-5. **在线认证透传对接**：当前 `AdmissionProxy` 处于离线模式（主动剥离 `Authorization` 头且拒连 `:18080`）。仅在双独立审核 PASS **且** Owner 明确书面批准本 G4 申请后，方可在显式授权变更中解锁经批准的现有 Sub2API 路由对接。
+- **Stage 1（20 题）定位**：仅用于工程可行性、安全性、OS 隔离、协议一致性与计量/账单对账验证（`StatisticalClaimAllowed = false`，20 题理论无条件功效仅 `9.90%`），**严禁宣称认知收益显著性**，亦严禁回流复用至 Stage 2 留出集。
+- **规范化逻辑快照可复现性（`S1-F07`）**：显式分离 `PreForkWorkspaceHash`、`PreForkFullSnapshotHash`（原始字节）与 `CanonicalLogicalSnapshotHash`（仅对明确白名单的 `unittest` 耗时行做规范化），并在报告中冻结 `nonDeterministicFieldsAllowlist`，20 题双次独立重跑实测 `0` 逻辑哈希与计量漂移。
+- **显式延期至 Stage 2（本轮不扩建）**：
+  - `EXP002R-STAT-01`：Stage 2 正式实验改用固定顺序层级门控（先主对比 $\alpha=0.05$，通过后再检次对比）；
+  - `EXP002R-STAT-02`：Stage 2 独立校准生态先例分布与 L1/L2 门控；
+  - `EXP002R-CORPUS-01`：Stage 2 另建真实多文件非微缩留出任务仓（$N=120 / 83.34\%$ 仅在 120 独立任务、$r_{\text{disc}} \ge 0.30$、$p_{\text{win}} \ge 0.75$ 与单主对比 $\alpha=0.05$ 前提下成立）。
 
 ---
 
-## 10. 审批签字栏（当前状态：`PENDING_DUAL_AUDIT_AND_OWNER_APPROVAL`）
+## 7. 仍存在的限制与审批签字栏（`PENDING_DUAL_TARGETED_AUDIT_AND_OWNER_APPROVAL`）
 
-- [ ] **Astra 独立审核（工程与科学有效性）**：待审核签发
-- [ ] **Carbon 独立审核（实验理论有效性）**：待审核签发
-- [ ] **Owner 书面批准解锁 Stage 1（20 题工程试点，`1,300` 请求 / `12M` Token 护栏）**：待批准（批准前维持 `EXP-002-R = NOT_READY` 与 `AllowPaidNetwork = false`）
+- **持续公开的限制**：(1) 生产 `ID-10` 仍为 `PRODUCTION_BLOCKER_OPEN`（Stage 1 仅用隔离零 PII 合成先例）；(2) Core `COG-EXPERIENCE-STEP-DEADLOCK` 仍为 `OPEN`；(3) `stage1-mock-e2e-drill-remediated.json` 为参考夹具驱动工程演练（`referenceFixtureDriven=true`），不证明真实模型认知收益；(4) 上游服务端 KV 缓存热度与调度延迟不可本地冻结（通过随机臂顺序缓解）；(5) 在线 Sub2API 认证透传仅在双审 PASS 且 Owner 书面签批本申请后方可另行解锁。
+
+- [ ] **Astra 6.1 定向复验（`S1-F01..S1-F07`）**：待复验签发
+- [ ] **Gemini Carbon 定向复验（`EXP002R-ADM-01..04`、`EXP002R-STAT-03`、Stage 2 延期边界）**：待复验签发
+- [ ] **Owner 书面批准解锁 Stage 1（20 题工程试点：`1,300` 请求 / `12M` Token / `$15.00 USD` 保守预留熔断护栏）**：待批准（批准前维持 `EXP-002-R = NOT_READY` 与 `AllowPaidNetwork = false`）

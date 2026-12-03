@@ -3,12 +3,13 @@
 - **当前准入状态**：**`NOT_READY`（严禁发起任何付费模型调用；`AllowPaidNetwork = false` 硬锁定；须经 Astra & Carbon 双独立审核通过并获 Owner 书面批准 [`STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md) 后，方可解锁 Stage 1 工程试点！）**
 - **修订日期**：2026-12-03（Phase 6 吸收 Opus `P5-LOOP-07..12` 与 Astra `ADM-01..21`；Phase 7 补齐 `P6-EXP002R-01..06`；**Research Convergence 补齐 `ADM-06` 真实研究态配对分叉执行器 `internal/cogevo/exp002r/`、20 题隔离 Stage 1 任务仓与外部 Verifier、14 项请求/Token/故障硬门禁、20 题 Mock E2E 演练与 G4 Owner 授权申请**）
 - **可执行组件**：
-  - **真实研究态配对分叉执行器（`ADM-06` / G2）**：[`internal/cogevo/exp002r/`](../../../internal/cogevo/exp002r/)（`executor.go`, `snapshot.go`, `tools.go`, `proxy.go`, `corpus.go`, `stats.go`, `mock_provider.go`）
-  - **CLI 入口**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（`-mode=dry-run` 保持 Phase 7 预检逐字节兼容；`-mode=mock-e2e` 运行 20 题全链路配对分叉 Mock 演练；`-mode=live` 硬拒绝非零退出）
-- **Research Convergence 新增 G2/G3/G4 冻结工件**：
-  - **G3 20 题隔离任务仓与外部 Verifier**：[`EXP-002-R/stage1-corpus/`](EXP-002-R/stage1-corpus/)（`MANIFEST.sha256` SHA-256 = **`c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804`**，`123` 文件，20/20 零模型红/绿/作弊对照通过）
-  - **G2 20 题 Mock Provider + 本地工具端到端演练产物**：[`EXP-002-R/stage1-mock-e2e-drill.json`](EXP-002-R/stage1-mock-e2e-drill.json)（SHA-256 = **`0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`**，`20/20` 分叉、`282` 请求、`253,733` Total Tokens、`100%` 跨臂隔离与等字节通道；仅证工程链路，不代表真实模型收益）
-  - **G4 Stage 1 Owner 书面授权申请**：[`EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md)（完整覆盖 Owner §11 全部 16 项）
+  - **真实研究态配对分叉执行器（`ADM-06` / G2 + Stage 1 Final Admission 加固）**：[`internal/cogevo/exp002r/`](../../../internal/cogevo/exp002r/)（`executor.go`, `snapshot.go`, `protocol_openai.go`, `tools.go`, `proxy.go`, `procgroup.go`, `sandbox.go`, `corpus.go`, `stats.go`, `mock_provider.go`）
+  - **CLI 入口**：[`internal/cogevo/cmd/exp002r-runner/main.go`](../../../internal/cogevo/cmd/exp002r-runner/main.go)（`-mode=dry-run` 保持 Phase 7 预检逐字节兼容；`-mode=mock-e2e` 运行 20 题全链路配对分叉 Mock 演练且拒绝覆盖旧冻结件；`-mode=live` 硬拒绝非零退出）
+- **Stage 1 Final Admission 修订工件（详见 [`28-exp002r-stage1-admission-remediation-ledger.md`](../28-exp002r-stage1-admission-remediation-ledger.md) 与 [`29-exp002r-stage1-admission-handoff.md`](../29-exp002r-stage1-admission-handoff.md)）**：
+  - **G3 20 题隔离任务仓与外部 Verifier（只读未改）**：[`EXP-002-R/stage1-corpus/`](EXP-002-R/stage1-corpus/)（`MANIFEST.sha256` SHA-256 = **`c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804`**，`123` 文件，20/20 初始/正确/作弊/超时全矩阵通过）
+  - **G2 新修订 20 题 Mock E2E 演练产物**：[`EXP-002-R/stage1-mock-e2e-drill-remediated.json`](EXP-002-R/stage1-mock-e2e-drill-remediated.json)（SHA-256 = **`41b88575a4b2ce2889f7134ca1ae350687379920e8bf553f8fce986879603a9a`**，`20` 尝试 / `17` 合格分叉 / `3` 纯可观察弃权、`246` 请求、`293,869` Total Tokens、macOS Seatbelt 内核沙箱、双次重跑 `0` 逻辑漂移；`referenceFixtureDriven=true`，仅证工程链路，不代表真实模型收益）
+  - **历史修复前 Mock E2E 工件（原样只读保留）**：[`EXP-002-R/stage1-mock-e2e-drill.json`](EXP-002-R/stage1-mock-e2e-drill.json)（SHA-256 = **`0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7`**）
+  - **G4 修订版 Stage 1 Owner 书面授权申请**：[`EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md)（明确 `$15.00 USD` 保守预留熔断上限、五层分离账务、OpenAI wire 协议与无 fallback 契约、Seatbelt OS 沙箱、进程组清理与 7 类 ITT 分类）
 - **历史冻结工件（100% 只读保留，执行器硬拒绝原地覆盖，`ADM-20`）**：
   - Phase 7：[`EXP-002-R/offline-dry-run-phase7.json`](EXP-002-R/offline-dry-run-phase7.json)（SHA-256 `bb9577e6b95aaf6b03dd1faba63d66e0b0e50a9f22e7839b2aa5644cd2250e7a`）
   - Phase 6：[`EXP-002-R/offline-dry-run-phase6.json`](EXP-002-R/offline-dry-run-phase6.json)（SHA-256 `a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e`）
