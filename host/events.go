@@ -359,11 +359,18 @@ func (s *eventStream) encode(e runtime.Event) ([]byte, error) {
 
 func (s *eventStream) gap(data json.RawMessage) *hostapi.StreamGapInfo {
 	var g struct {
-		From uint64 `json:"from"`
-		To   uint64 `json:"to"`
-		Lost int    `json:"lost"`
+		From  uint64 `json:"from"`
+		To    uint64 `json:"to"`
+		Lost  int    `json:"lost"`
+		Reset bool   `json:"reset"`
 	}
 	_ = json.Unmarshal(data, &g)
+	if g.Reset {
+		// Explicit cursor-reset mode (P2-FINAL-04): bounded gap metadata exceeded exact-range cap;
+		// emit StreamGap with empty cursors and Lost=0 so clients rebuild from durable history
+		// without trusting a fabricated exact span or lost count.
+		return &hostapi.StreamGapInfo{Lost: 0}
+	}
 	return &hostapi.StreamGapInfo{FromCursor: s.h.encodeCursor(s.binding, s.sessionID, g.From), ToCursor: s.h.encodeCursor(s.binding, s.sessionID, g.To), Lost: g.Lost}
 }
 
