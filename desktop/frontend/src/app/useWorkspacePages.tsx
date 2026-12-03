@@ -38,7 +38,7 @@ type Pages = {
   sidebar?: ReactNode;
   content?: ReactNode;
   /** Sessions the delete dialog removed: All Sessions drops them from the pages it read. */
-  onSessionsDeleted: (sessionIds: readonly string[]) => void;
+  onSessionsDeleted: (sessionIds: readonly string[], targetWorkspace?: string) => void;
 };
 
 /**

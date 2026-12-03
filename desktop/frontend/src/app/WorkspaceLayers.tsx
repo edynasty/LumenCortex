@@ -85,6 +85,7 @@ type Props = {
   onOpenThread: (sessionId: string) => void;
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onWorktreeCleanupCompleted: (deletedSessionIds: string[]) => void;
+  onCrossWorkspaceDeleted?: (deletedSessionIds: string[], targetWorkspace: string) => void;
   onClearError: () => void;
   onDismissNotice: () => void;
 };
@@ -201,6 +202,7 @@ export function WorkspaceLayers(props: Props) {
         labels={labels}
         onWorktreeCleanupClose={() => props.onWorktreeCleanupTargetChange(null)}
         onWorktreeCleanupCompleted={props.onWorktreeCleanupCompleted}
+        onCrossWorkspaceDeleted={props.onCrossWorkspaceDeleted}
         errorActionLabel={props.recovery?.label}
         onErrorAction={props.recovery?.run}
         onClearError={props.onClearError}

@@ -7,6 +7,9 @@ import { mergeSessions } from "./sessions-model";
 export const SESSIONS_PAGE = 200;
 /** The most All Sessions reads; the page says so when a project has more. */
 export const SESSIONS_MAX = 5000;
+/** Hard upper bound on un-reconciled tombstones kept per workspace (R3 C3). */
+export const TOMBSTONE_MAX = 2000;
+const MAX_TOMBSTONE_WORKSPACES = 16;
 
 export type AllSessionsStatus = "loading" | "ready" | "error";
 
@@ -33,11 +36,69 @@ export type AllSessions = {
   stale: boolean;
   reload: () => void;
   /**
-   * Drops sessions Core deleted. The live window cannot report one older than its oldest entry
-   * (mergeSessions), so the delete dialog's result is applied here instead of re-reading every page.
+   * Drops sessions Core deleted from BOTH fetched pages and stale live projections (R2-SOL-05 / R3 C3).
+   * Optional targetWorkspace lets a late delete receipt arriving after switching away from A update
+   * A's tombstones without mutating the currently active workspace B.
    */
-  forget: (sessionIds: readonly string[]) => void;
+  forget: (sessionIds: readonly string[], targetWorkspace?: string) => void;
 };
+
+type TombstoneEntry = {
+  /** Generation stamp when forget() was recorded. */
+  gen: number;
+  /** Live update sequence active when forget() was recorded; eviction requires a strictly newer live snapshot without the ID. */
+  recordedLiveSeq: number;
+  absentFromLive: boolean;
+  absentFromFullLoad: boolean;
+};
+
+type WorkspaceTombstoneBucket = {
+  gen: number;
+  liveSeq: number;
+  inFlightLoads: Map<number, number>; // loadId -> startedGen
+  entries: Map<string, TombstoneEntry>;
+};
+
+function getOrCreateBucket(
+  store: Map<string, WorkspaceTombstoneBucket>,
+  ws: string,
+): WorkspaceTombstoneBucket {
+  let bucket = store.get(ws);
+  if (bucket) {
+    // Refresh LRU order.
+    store.delete(ws);
+    store.set(ws, bucket);
+    return bucket;
+  }
+  bucket = { gen: 0, liveSeq: 0, inFlightLoads: new Map(), entries: new Map() };
+  store.set(ws, bucket);
+  while (store.size > MAX_TOMBSTONE_WORKSPACES) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey === undefined || oldestKey === ws) break;
+    store.delete(oldestKey);
+  }
+  return bucket;
+}
+
+function hasOlderInFlightLoad(bucket: WorkspaceTombstoneBucket, gen: number): boolean {
+  for (const startedGen of bucket.inFlightLoads.values()) {
+    if (startedGen < gen) return true;
+  }
+  return false;
+}
+
+function pruneReconciledTombstones(bucket: WorkspaceTombstoneBucket) {
+  for (const [id, entry] of bucket.entries) {
+    if (entry.absentFromLive && entry.absentFromFullLoad && !hasOlderInFlightLoad(bucket, entry.gen)) {
+      bucket.entries.delete(id);
+    }
+  }
+  while (bucket.entries.size > TOMBSTONE_MAX) {
+    const oldest = bucket.entries.keys().next().value;
+    if (oldest === undefined) break;
+    bucket.entries.delete(oldest);
+  }
+}
 
 /**
  * Every session of the project (module-2-agents DESIGN §3.3): Core's pages read to the end each time
@@ -51,22 +112,23 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
   // Every id the live window has held for this project: one that leaves it early was deleted (sessions-model mergeSessions).
   const seenLive = useRef<{ workspace: string; ids: Set<string> }>({ workspace: "", ids: new Set() });
   if (seenLive.current.workspace !== workspace) seenLive.current = { workspace, ids: new Set() };
-  // SR-07: per-workspace deletion tombstones stamped by generation so an in-flight multi-page listing
-  // started before `forget(ids)` can never resurrect deleted rows when its later pages resolve.
-  const tombstones = useRef<{ workspace: string; gen: number; deletedAt: Map<string, number> }>({
-    workspace: "",
-    gen: 0,
-    deletedAt: new Map(),
-  });
-  if (tombstones.current.workspace !== workspace) {
-    tombstones.current = { workspace, gen: 0, deletedAt: new Map() };
-  }
+  // R2-SOL-05 / R3 C3: per-workspace deletion tombstones protect BOTH fetched pages and stale live
+  // projections, survive A -> B -> A switches, and evict only once both a post-delete live snapshot
+  // and a post-delete complete pagination confirm absence with no older in-flight loads remaining.
+  const tombstonesByWorkspace = useRef<Map<string, WorkspaceTombstoneBucket>>(new Map());
+  const loadSeqRef = useRef(0);
+  const activeWorkspaceRef = useRef(workspace);
+  activeWorkspaceRef.current = workspace;
+  const [tombstoneVersion, setTombstoneVersion] = useState(0);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled || !workspace) return;
     let cancelled = false;
-    const startedGen = tombstones.current.gen;
+    const bucket = getOrCreateBucket(tombstonesByWorkspace.current, workspace);
+    const loadId = ++loadSeqRef.current;
+    const startedGen = bucket.gen;
+    bucket.inFlightLoads.set(loadId, startedGen);
     setFailed("");
     void (async () => {
       const sessions: Session[] = [];
@@ -81,10 +143,21 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
           token = page.nextPageToken ?? "";
           more = token !== "";
         }
-        // Filter any session forgotten while this listing was in flight (SR-07).
-        const visible = tombstones.current.workspace === workspace
-          ? sessions.filter((session) => (tombstones.current.deletedAt.get(session.id) ?? 0) <= startedGen)
-          : sessions;
+        const currentBucket = getOrCreateBucket(tombstonesByWorkspace.current, workspace);
+        currentBucket.inFlightLoads.delete(loadId);
+        // Filter any session forgotten while this listing was in flight (SR-07) or still tombstoned.
+        const visible = sessions.filter((session) => !currentBucket.entries.has(session.id));
+        // Only a complete listing (started at or after a tombstone's gen, not truncated) proves Core's
+        // durable pages no longer contain the deleted session (R3 C3 provable eviction boundary).
+        if (!more && sessions.length < SESSIONS_MAX) {
+          const fetchedIds = new Set(sessions.map((session) => session.id));
+          for (const [id, entry] of currentBucket.entries) {
+            if (startedGen >= entry.gen && !fetchedIds.has(id)) {
+              entry.absentFromFullLoad = true;
+            }
+          }
+          pruneReconciledTombstones(currentBucket);
+        }
         // Capped when a row was dropped or Core has more: a last page that crosses the bound is cut
         // without a next token (HB-D15).
         setFetched({
@@ -93,39 +166,82 @@ export function useAllSessions({ enabled, workspace, live, liveMore = false }: I
           capped: more || visible.length > SESSIONS_MAX,
         });
       } catch {
+        const currentBucket = tombstonesByWorkspace.current.get(workspace);
+        currentBucket?.inFlightLoads.delete(loadId);
         if (!cancelled) setFailed(workspace);
       }
     })();
     return () => {
       cancelled = true;
+      tombstonesByWorkspace.current.get(workspace)?.inFlightLoads.delete(loadId);
     };
   }, [enabled, workspace, attempt]);
 
   useEffect(() => {
     for (const session of live) seenLive.current.ids.add(session.id);
-  }, [live]);
+    if (!workspace) return;
+    const bucket = tombstonesByWorkspace.current.get(workspace);
+    if (!bucket) return;
+    bucket.liveSeq += 1;
+    const liveIds = new Set(live.map((session) => session.id));
+    for (const [id, entry] of bucket.entries) {
+      if (bucket.liveSeq > entry.recordedLiveSeq && !liveIds.has(id)) {
+        entry.absentFromLive = true;
+      }
+    }
+    pruneReconciledTombstones(bucket);
+  }, [workspace, live]);
 
   const ownFetched = fetched?.workspace === workspace ? fetched : null;
   // Run events replace the live window many times a second while a thread streams; a hidden tab skips the merge.
-  // SR-07: enforce SESSIONS_MAX and `capped` AFTER merging `ownFetched` with `live` so live additions
-  // never exceed 5,000 rows or hide truncation.
+  // SR-07 + R2-SOL-05: apply per-workspace tombstones to BOTH fetched AND live rows before merging,
+  // then enforce SESSIONS_MAX and `capped` AFTER merging so live additions never exceed 5,000 rows or
+  // resurrect deleted rows while bridge.state() is in flight or failed.
   const { sessions, capped } = useMemo(() => {
+    void tombstoneVersion;
     if (!enabled) return { sessions: [] as Session[], capped: false };
-    const merged = mergeSessions(ownFetched?.sessions ?? [], live, seenLive.current.ids, liveMore);
+    const bucket = workspace ? tombstonesByWorkspace.current.get(workspace) : undefined;
+    const hasTombstones = Boolean(bucket && bucket.entries.size > 0);
+    const visibleFetched = hasTombstones
+      ? (ownFetched?.sessions ?? []).filter((session) => !bucket!.entries.has(session.id))
+      : (ownFetched?.sessions ?? []);
+    const visibleLive = hasTombstones
+      ? live.filter((session) => !bucket!.entries.has(session.id))
+      : live;
+    const merged = mergeSessions(visibleFetched, visibleLive, seenLive.current.ids, liveMore);
     const overCap = merged.length > SESSIONS_MAX;
     return {
       sessions: overCap ? merged.slice(0, SESSIONS_MAX) : merged,
       capped: Boolean(ownFetched?.capped) || overCap,
     };
-  }, [enabled, ownFetched, live, liveMore]);
+  }, [enabled, workspace, ownFetched, live, liveMore, tombstoneVersion]);
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
-  const forget = useCallback((ids: readonly string[]) => {
+  const forget = useCallback((ids: readonly string[], targetWorkspace?: string) => {
     if (ids.length === 0) return;
+    const ws = targetWorkspace ?? activeWorkspaceRef.current;
     const gone = new Set(ids);
-    const nextGen = ++tombstones.current.gen;
-    for (const id of ids) tombstones.current.deletedAt.set(id, nextGen);
-    setFetched((current) => current && { ...current, sessions: current.sessions.filter((session) => !gone.has(session.id)) });
+    if (ws) {
+      const bucket = getOrCreateBucket(tombstonesByWorkspace.current, ws);
+      const nextGen = ++bucket.gen;
+      for (const id of ids) {
+        bucket.entries.set(id, {
+          gen: nextGen,
+          recordedLiveSeq: bucket.liveSeq,
+          absentFromLive: false,
+          absentFromFullLoad: false,
+        });
+      }
+      pruneReconciledTombstones(bucket);
+    }
+    setFetched((current) =>
+      current && (!ws || current.workspace === ws)
+        ? { ...current, sessions: current.sessions.filter((session) => !gone.has(session.id)) }
+        : current,
+    );
+    if (!ws || ws === activeWorkspaceRef.current) {
+      setTombstoneVersion((value) => value + 1);
+    }
   }, []);
 
   // A re-read keeps the rows it has on screen: only a first read is "loading".

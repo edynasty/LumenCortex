@@ -109,6 +109,9 @@ export function WorkspaceView(props: Props) {
         page.onSessionsDeleted(deletedSessionIds);
         props.onWorktreeCleanupCompleted(deletedSessionIds);
       }}
+      onCrossWorkspaceDeleted={(deletedSessionIds, targetWorkspace) => {
+        page.onSessionsDeleted(deletedSessionIds, targetWorkspace);
+      }}
       onClearError={props.onClearError}
       onDismissNotice={() => props.onNotice(null)}
     />

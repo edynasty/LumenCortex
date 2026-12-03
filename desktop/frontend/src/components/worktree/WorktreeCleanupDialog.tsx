@@ -9,17 +9,27 @@ import { Icon } from "../primitives/Icon";
 import { Dialog } from "../primitives/Dialog";
 import "./worktree-cleanup.css";
 
-export type WorktreeCleanupTarget = { mode: WorktreeCleanupMode; sessionId: string; workspace?: string };
+export type WorktreeCleanupTarget = {
+  mode: WorktreeCleanupMode;
+  sessionId: string;
+  workspace?: string;
+  workspaceGen?: number;
+  checkoutPath?: string;
+};
 
 type Props = {
-  /** Canonical open workspace path; isolates dialog state and post-close completion per workspace (SR-04). */
+  /** Canonical open workspace path; isolates dialog state and post-close completion per workspace (SR-04, R2-SOL-04). */
   workspace?: string;
+  /** Monotonic generation of the open workspace; distinguishes A -> B -> A switches (R3 C1/C2). */
+  workspaceGeneration?: number;
   target: WorktreeCleanupTarget | null;
   labels: AppCopy;
   onClose: () => void;
-  // Called after Core removed the worktree or deleted the session. deletedSessionIds
-  // lists the session and its deleted subagents for a deletion, and is empty otherwise.
+  // Called after Core removed the worktree or deleted the session for the active workspace.
   onCompleted: (deletedSessionIds: string[]) => void;
+  // Called when a committed deletion for an earlier workspace resolves AFTER switching away, so
+  // that earlier workspace's cache/tombstones update without touching the newly active workspace (R3 C3).
+  onCrossWorkspaceDeleted?: (deletedSessionIds: string[], targetWorkspace: string) => void;
 };
 
 const choiceLabel: Record<WorktreeCleanupMode, Record<WorktreeCleanupChoice["kind"] | "detach" | "retain", keyof AppCopy>> = {
@@ -39,6 +49,13 @@ const choiceLabel: Record<WorktreeCleanupMode, Record<WorktreeCleanupChoice["kin
   },
 };
 
+const refusalLabel: Record<string, keyof AppCopy> = {
+  busy: "errWorktreeBusy",
+  runHeld: "worktreeRefusalRunHeld",
+  dependents: "worktreeRefusalDependents",
+  refused: "worktreeRefusalRefused",
+};
+
 const dependentReason: Record<SessionDependent["reason"], keyof AppCopy> = {
   running: "dependentRunning",
   owns_worktree: "dependentOwnsWorktree",
@@ -50,38 +67,63 @@ const dependentReason: Record<SessionDependent["reason"], keyof AppCopy> = {
 // offer only what it allows (ADR-0005). Core decides again under its exclusive lease:
 // a refusal replaces the shown state with Core's fresh inspection, so the user always
 // chooses against what is actually on disk.
-export function WorktreeCleanupDialog({ workspace = "", target, labels, onClose, onCompleted }: Props) {
+export function WorktreeCleanupDialog({ workspace = "", workspaceGeneration, target, labels, onClose, onCompleted, onCrossWorkspaceDeleted }: Props) {
   const [inspection, setInspection] = useState<WorktreeInspection | null>(null);
   const [refusal, setRefusal] = useState<WorktreeRefusal | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const sessionId = target?.sessionId;
   const targetMode = target?.mode;
-  const effectiveWorkspace = target?.workspace ?? workspace;
-  // The dialog operation identity an answer belongs to (HB-D04, SR-04): workspace + sessionId + mode +
-  // instance generation + inspect request sequence. Switching mode on the same session, switching session,
-  // switching workspace, or closing the dialog starts a new identity so stale UI answers never bleed.
+  const targetWorkspace = target?.workspace ?? "";
+  const targetGen = target?.workspaceGen;
+  const targetCheckout = target?.checkoutPath;
+  // R2-SOL-04 / R3 C1: active workspace and generation MUST match the target's identity; switching
+  // workspace A -> B (even with an identical sessionId) immediately invalidates any stale confirmation.
+  const invalidated = Boolean(
+    (targetWorkspace && workspace && targetWorkspace !== workspace) ||
+    (targetGen !== undefined && workspaceGeneration !== undefined && targetGen !== workspaceGeneration),
+  );
+  // The dialog operation identity an answer belongs to (HB-D04, SR-04, R2-SOL-04): active workspace +
+  // workspace generation + target workspace + sessionId + checkout + mode + instance + inspectSeq.
   const instance = useRef(0);
   const inspectSeq = useRef(0);
   const inFlightRun = useRef<number | null>(null);
   const activeWorkspaceRef = useRef(workspace);
   activeWorkspaceRef.current = workspace;
+  const activeGenRef = useRef(workspaceGeneration);
+  activeGenRef.current = workspaceGeneration;
+  const inspectedOwnerRef = useRef<{ workspace: string; sessionId: string; checkoutPath: string } | null>(null);
   const onCompletedRef = useRef(onCompleted);
   onCompletedRef.current = onCompleted;
+  const onCrossWorkspaceDeletedRef = useRef(onCrossWorkspaceDeleted);
+  onCrossWorkspaceDeletedRef.current = onCrossWorkspaceDeleted;
+
+  // Dialog re-runs its focus trap when onOpenChange changes identity, and parents pass
+  // a fresh onClose on every render; route through a ref so focus stays put.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     const mine = ++instance.current;
     const reqId = ++inspectSeq.current;
     inFlightRun.current = null;
+    inspectedOwnerRef.current = null;
     setInspection(null);
     setRefusal(null);
     setError("");
     setBusy(false);
     if (!sessionId || !targetMode) return;
+    if (invalidated) {
+      closeRef.current();
+      return;
+    }
+    const reqWorkspace = workspace || targetWorkspace;
     bridge.inspectSessionWorktree(sessionId).then(
       (value) => {
         if (instance.current !== mine || inspectSeq.current !== reqId) return;
+        if (workspace && activeWorkspaceRef.current && activeWorkspaceRef.current !== workspace) return;
         if (value.sessionId && value.sessionId !== sessionId) return;
+        inspectedOwnerRef.current = { workspace: reqWorkspace, sessionId, checkoutPath: value.path ?? "" };
         setInspection(value);
       },
       (err) => {
@@ -92,28 +134,39 @@ export function WorktreeCleanupDialog({ workspace = "", target, labels, onClose,
     return () => {
       if (instance.current === mine) instance.current += 1;
     };
-  }, [effectiveWorkspace, sessionId, targetMode]);
+  }, [workspace, workspaceGeneration, targetWorkspace, targetGen, targetCheckout, sessionId, targetMode, invalidated]);
 
-  // Dialog re-runs its focus trap when onOpenChange changes identity, and parents pass
-  // a fresh onClose on every render; route through a ref so focus stays put.
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
   const onOpenChange = useCallback((open: boolean) => {
     if (!open) closeRef.current();
   }, []);
 
-  if (!target) return null;
+  if (!target || invalidated) return null;
   const { mode } = target;
 
   async function run(choice: WorktreeCleanupChoice) {
-    if (!target) return;
+    if (!target || invalidated) return;
     const mine = instance.current;
     if (inFlightRun.current === mine) return;
-    inFlightRun.current = mine;
-    const current = () => instance.current === mine;
     const targetSessionId = target.sessionId;
     const opMode = target.mode;
-    const targetWorkspace = target.workspace ?? activeWorkspaceRef.current;
+    const opWorkspace = target.workspace || activeWorkspaceRef.current;
+    // Final active-owner verification before issuing any mutating Host Delete / Remove call (R2-SOL-04).
+    if (target.workspace && activeWorkspaceRef.current && target.workspace !== activeWorkspaceRef.current) {
+      closeRef.current();
+      return;
+    }
+    if (target.workspaceGen !== undefined && activeGenRef.current !== undefined && target.workspaceGen !== activeGenRef.current) {
+      closeRef.current();
+      return;
+    }
+    const inspected = inspectedOwnerRef.current;
+    if (!inspected || inspected.sessionId !== targetSessionId) return;
+    if (inspected.workspace && activeWorkspaceRef.current && inspected.workspace !== activeWorkspaceRef.current) {
+      closeRef.current();
+      return;
+    }
+    inFlightRun.current = mine;
+    const current = () => instance.current === mine;
     setBusy(true);
     setError("");
     setRefusal(null);
@@ -121,24 +174,27 @@ export function WorktreeCleanupDialog({ workspace = "", target, labels, onClose,
       if (opMode === "delete") {
         const outcome = await bridge.deleteSession(targetSessionId, choice.cleanup);
         if (outcome.refusal) {
-          if (current()) refused(outcome.refusal, mine, targetSessionId);
+          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace);
           return;
         }
-        // SR-04: deletion committed on Core. Close the dialog only if still showing this operation, and
-        // ALWAYS notify the parent owner for the same workspace even if the dialog already closed.
+        // SR-04 + R3 C3: deletion committed on Core. Close the dialog only if still showing this operation.
+        // Same workspace: notify onCompleted. Switched workspace: notify onCrossWorkspaceDeleted so the
+        // departed workspace's tombstones update without mutating the newly active workspace.
         const deletedIds = [targetSessionId, ...(outcome.result?.deletedChildren ?? [])];
         if (current()) closeRef.current();
-        if (!targetWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === targetWorkspace) {
+        if (!opWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === opWorkspace) {
           onCompletedRef.current(deletedIds);
+        } else {
+          onCrossWorkspaceDeletedRef.current?.(deletedIds, opWorkspace);
         }
       } else {
         const outcome = await bridge.removeSessionWorktree(targetSessionId, choice.cleanup);
         if (outcome.refusal) {
-          if (current()) refused(outcome.refusal, mine, targetSessionId);
+          if (current()) refused(outcome.refusal, mine, targetSessionId, opWorkspace);
           return;
         }
         if (current()) closeRef.current();
-        if (!targetWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === targetWorkspace) {
+        if (!opWorkspace || !activeWorkspaceRef.current || activeWorkspaceRef.current === opWorkspace) {
           onCompletedRef.current([]);
         }
       }
@@ -150,20 +206,22 @@ export function WorktreeCleanupDialog({ workspace = "", target, labels, onClose,
     }
   }
 
-  function refused(value: WorktreeRefusal, mine: number, expectedSessionId: string) {
+  function refused(value: WorktreeRefusal, mine: number, expectedSessionId: string, expectedWorkspace: string) {
     setRefusal(value);
     if (value.inspection) {
+      inspectedOwnerRef.current = { workspace: expectedWorkspace, sessionId: expectedSessionId, checkoutPath: value.inspection.path ?? "" };
       setInspection(value.inspection);
       return;
     }
-    // A refusal without Core's inspection (the Host's generic refusal of a deletion): read it again,
-    // so the choices offered are still those of what is on disk now, for this dialog instance only.
     const reqId = ++inspectSeq.current;
+    inspectedOwnerRef.current = null;
     setInspection(null);
     bridge.inspectSessionWorktree(expectedSessionId).then(
       (next) => {
         if (instance.current !== mine || inspectSeq.current !== reqId) return;
+        if (expectedWorkspace && activeWorkspaceRef.current && activeWorkspaceRef.current !== expectedWorkspace) return;
         if (next.sessionId && next.sessionId !== expectedSessionId) return;
+        inspectedOwnerRef.current = { workspace: expectedWorkspace, sessionId: expectedSessionId, checkoutPath: next.path ?? "" };
         setInspection(next);
       },
       (err) => {
@@ -175,17 +233,7 @@ export function WorktreeCleanupDialog({ workspace = "", target, labels, onClose,
 
   const role = inspection?.role || "";
   const choices = inspection ? worktreeCleanupChoices(inspection, mode) : [];
-  const refusalText = refusal
-    ? refusal.code === "busy"
-      ? labels.errWorktreeBusy
-      : refusal.code === "runHeld"
-        ? labels.worktreeRefusalRunHeld
-        : refusal.code === "dependents"
-          ? labels.worktreeRefusalDependents
-          : refusal.code === "refused"
-            ? labels.worktreeRefusalRefused
-            : labels.worktreeRefusalChanged
-    : "";
+  const refusalText = refusal ? (labels[refusalLabel[refusal.code] ?? "worktreeRefusalChanged"] as string) : "";
 
   return (
     <Dialog

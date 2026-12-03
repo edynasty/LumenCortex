@@ -72,6 +72,7 @@ export default function App() {
       clearEvents();
       setInspectorOpen(false);
       setSidebarDrawerOpen(false);
+      setWorktreeCleanupTarget(null);
       // An Undo belongs to the project whose sessions it changed.
       setNotice(null);
     },
@@ -302,7 +303,7 @@ export default function App() {
       onInspectorOpenChange={setInspectorOpen}
       onInspectorTabChange={setInspectorTab}
       onWorktreeCleanupTargetChange={setWorktreeCleanupTarget}
-      onWorktreeCleanupCompleted={(deletedSessionIds) => void completeWorktreeCleanup(deletedSessionIds)}
+      onWorktreeCleanupCompleted={(deletedSessionIds, completedWorkspace) => void completeWorktreeCleanup(deletedSessionIds, completedWorkspace)}
       onNewTask={newTask}
       onNewPanelConversation={newPanelConversation}
       onAskAgent={targets.askAgent}

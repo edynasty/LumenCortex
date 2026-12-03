@@ -33,9 +33,14 @@ export function useSessionMaintenanceActions({
   refreshCurrent,
   resetSessionRuntime,
 }: Options) {
-  // The batch reads the project at each Core reply: the render's value is stale inside the loop.
+  // The batch reads the project and workspace generation at each Core reply: the render's value is
+  // stale inside async loops, and workspaceGen distinguishes A -> B -> A switches (R3 C2).
   const openWorkspace = useRef(workspace);
-  openWorkspace.current = workspace;
+  const workspaceGenRef = useRef(0);
+  if (openWorkspace.current !== workspace) {
+    openWorkspace.current = workspace;
+    workspaceGenRef.current += 1;
+  }
 
   // The session is the inspector's subject, which a pin can keep on a session other than the one in front.
   async function runShell(event: FormEvent<HTMLFormElement>, sessionId: string) {
@@ -54,13 +59,35 @@ export function useSessionMaintenanceActions({
   }
 
   // Core removed the worktree or deleted the session (and its finished subagents).
-  // The session list and every runtime binding are reloaded from Core, scoped to the workspace where
-  // the operation committed so a post-close completion cannot clobber a newer dialog or another project (SR-04).
-  async function completeWorktreeCleanup(deletedSessionIds: string[]) {
-    const project = openWorkspace.current;
+  // The session list and every runtime binding are reloaded from Core, scoped to the workspace and
+  // generation where the operation committed so a late receipt after A -> B never mutates B, and an
+  // A(gen 1) refresh returning after A -> B -> A(gen 3) never overwrites fresh A state (SR-04, R3 C2/C3).
+  async function completeWorktreeCleanup(deletedSessionIds: string[], completedWorkspace?: string) {
+    const project = completedWorkspace || openWorkspace.current;
+    // Late receipt for an earlier workspace after switching away: do not touch the active workspace's
+    // dialogs, tabs, live state, or error toast (All Sessions tombstones already recorded it for `project`).
+    if (project && openWorkspace.current && project !== openWorkspace.current) {
+      forgetPausePlans(deletedSessionIds);
+      return;
+    }
+    const opGen = workspaceGenRef.current;
     setWorktreeCleanupTarget((current) =>
       current && deletedSessionIds.includes(current.sessionId) ? null : current,
     );
+    if (deletedSessionIds.length > 0) {
+      const gone = new Set(deletedSessionIds);
+      // Immediately prune confirmed deletions from the active workspace's live window so even if
+      // bridge.state() is slow or fails, deleted rows never remain visible (R2-SOL-05 / R3 C3).
+      setWorkspaceState((current) =>
+        current.workspace === project
+          ? {
+              ...current,
+              sessions: current.sessions.filter((session) => !gone.has(session.id)),
+              activeRuns: current.activeRuns.filter((run) => !gone.has(run.sessionId)),
+            }
+          : current,
+      );
+    }
     closeSessionTabs(deletedSessionIds, "deleted");
     forgetPausePlans(deletedSessionIds);
     if (deletedSessionIds.includes(selectedSessionId)) {
@@ -68,11 +95,17 @@ export function useSessionMaintenanceActions({
     }
     try {
       const next = await bridge.state();
-      if (openWorkspace.current === project) {
+      if (
+        openWorkspace.current === project &&
+        workspaceGenRef.current === opGen &&
+        (!project || !next.workspace || next.workspace === project)
+      ) {
         setWorkspaceState(next);
       }
     } catch (err) {
-      if (openWorkspace.current === project) setError(String(err));
+      if (openWorkspace.current === project && workspaceGenRef.current === opGen) {
+        setError(String(err));
+      }
     }
   }
 
@@ -134,10 +167,19 @@ export function useSessionMaintenanceActions({
 
   async function reconcileWorkspaceState(sessionId: string) {
     const project = openWorkspace.current;
+    const opGen = workspaceGenRef.current;
     try {
       const next = await bridge.state();
-      if (openWorkspace.current === project) setWorkspaceState(next);
-      if (sessionId === selectedSessionId) await refreshCurrent(sessionId).catch(() => undefined);
+      if (
+        openWorkspace.current === project &&
+        workspaceGenRef.current === opGen &&
+        (!project || !next.workspace || next.workspace === project)
+      ) {
+        setWorkspaceState(next);
+      }
+      if (openWorkspace.current === project && workspaceGenRef.current === opGen && sessionId === selectedSessionId) {
+        await refreshCurrent(sessionId).catch(() => undefined);
+      }
     } catch {
       // Callers keep their existing error/unknown display when reconciliation cannot read Core.
     }

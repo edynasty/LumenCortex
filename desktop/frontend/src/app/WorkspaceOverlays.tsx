@@ -13,6 +13,7 @@ type Props = {
   labels: AppCopy;
   onWorktreeCleanupClose: () => void;
   onWorktreeCleanupCompleted: (deletedSessionIds: string[]) => void;
+  onCrossWorkspaceDeleted?: (deletedSessionIds: string[], targetWorkspace: string) => void;
   errorActionLabel?: string;
   onErrorAction?: () => void;
   onClearError: () => void;
@@ -27,6 +28,7 @@ export function WorkspaceOverlays({
   labels,
   onWorktreeCleanupClose,
   onWorktreeCleanupCompleted,
+  onCrossWorkspaceDeleted,
   errorActionLabel,
   onErrorAction,
   onClearError,
@@ -45,6 +47,7 @@ export function WorkspaceOverlays({
         labels={labels}
         onClose={onWorktreeCleanupClose}
         onCompleted={onWorktreeCleanupCompleted}
+        onCrossWorkspaceDeleted={onCrossWorkspaceDeleted}
       />
 
       {/* Both toasts share the main pane's bottom centre: the notice above, the error below (DESIGN §3.8). */}

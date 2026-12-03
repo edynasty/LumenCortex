@@ -50,7 +50,7 @@ export type SessionsPage = {
   sidebar: ReactNode;
   content: ReactNode;
   /** Sessions Core deleted (the delete dialog finished): drop them from what the page has read. */
-  forget: (sessionIds: readonly string[]) => void;
+  forget: (sessionIds: readonly string[], targetWorkspace?: string) => void;
 };
 
 const SKELETON_ROWS = 6;
