@@ -1,0 +1,50 @@
+{
+  "branch": "fix/exp002r-stage1-admission",
+  "commit": "8abcf46944d1cfc4fd372c354323b6c90959cc7d",
+  "tree": "084f4ae527552e6549a0c168bb273119fe4ecd9c",
+  "corpusManifest": "c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804",
+  "corpusFiles": 123,
+  "historicalAuditedFiles": 57,
+  "previousImmutableArtifacts": {
+    "docs/cognitive-evolution/experiments/EXP-002-R/stage1-corpus/MANIFEST.sha256": "c04d3e2f67d37e62e4d37547f3301343394d0063dc6393e9a5ca7cf35575d804",
+    "docs/cognitive-evolution/experiments/EXP-002-R/stage1-mock-e2e-drill.json": "0738593965f0ceec72fd279cbc1d8f842237016852756a71f4c542fccd0d79d7",
+    "docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run-phase7.json": "bb9577e6b95aaf6b03dd1faba63d66e0b0e50a9f22e7839b2aa5644cd2250e7a",
+    "docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run-phase6.json": "a12d2a0ddd32527b843f3fdab072939500823474bf9dbadeac301154b1b61f6e",
+    "docs/cognitive-evolution/experiments/EXP-002-R/offline-dry-run.json": "9bc30c51e087927ac4c1a4f8da0bcd21804392c7ec70ab874e5e5941f5c6e1cc",
+    "docs/cognitive-evolution/experiments/EXP-012/results/exp012-revised-phase7.json": "c7dacde0552a42b72b0878e64c55b0389b84459d828eb7cb4624014bbc22512a",
+    "docs/cognitive-evolution/experiments/EXP-012/results/exp012-results.json": "3495bc72e19052ec7d294819cf0dd8da682d3b6f5d1559305ccb19c1de2ecd1f",
+    "docs/cognitive-evolution/experiments/EXP-011/results/exp011-results.json": "20ba8ea238d0500833ce0107197d30611eab440a989b230afb712c3d7fbdc48e",
+    "docs/cognitive-evolution/experiments/EXP-010/results/exp010-results.json": "42de3b7f6205c8d7a0e101555e58c81efa60216092d438813bcb32f2019b0cb5"
+  },
+  "oldMockSha256": "41b88575a4b2ce2889f7134ca1ae350687379920e8bf553f8fce986879603a9a",
+  "packages": [
+    "github.com/edynasty/LumenCortex/internal/cogevo/attention 2 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/belief 2 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/attention-exp 1 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/belief-exp 2 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp 0 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp11 0 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp12 1 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner 4 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/lineage-exp 0 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/monitor-exp 0 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/cmd/retrieval-exp 2 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/corpus 4 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/eca 15 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/evindex 1 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/exp002r 15 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/monitor 4 0",
+    "github.com/edynasty/LumenCortex/internal/cogevo/sessionlog 4 0"
+  ],
+  "toolchain": "go version go1.26.5 darwin/arm64",
+  "platform": "26A434",
+  "implementerModels": {
+    "DomainImplement": "local/combo/gpt-6.2-sol:high",
+    "MeterImplement": "local/combo/gpt-6.2-sol:high",
+    "TurnImplement": "local/combo/gpt-6.2-sol:high"
+  },
+  "independentReviews": {
+    "Neon": "PENDING_NOT_RUN",
+    "Gemini Carbon": "PENDING_NOT_RUN"
+  }
+}

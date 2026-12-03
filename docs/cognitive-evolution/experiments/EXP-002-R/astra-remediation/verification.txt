@@ -1,0 +1,25 @@
+# Final validation — offline candidate at 13b8df5e68f84d139872cf047d7784207ef1faba (tree 47d9c222330a355151e9c0c7bda251f03886b564)
+Core research scope only. All commands ran on arm64 Darwin 26A434, Go 1.26.5, CGO=1, GOPROXY/GOSUMDB=off, GOWORK=off, -mod=readonly, local build/dependency caches, private HOME/TMPDIR, LC_ALL=C, TZ=UTC. Explicit binary and Python version manifest in frozen-baseline.json and the two v3 artifacts. No Provider credential in the test or CLI environment.
+
+$ go test -race -count=1 -timeout=420s -v ./internal/cogevo/...
+exit=0; see full race-all.txt. 17 packages; 13 tested, 4 no test files. No skipped test or race diagnostics. First integration attempt used a 120s total package deadline and timed out during the 20-task E2E after earlier assertions passed. The final aggregate timeout is test-runner-only; task/arm/verifier or provider limits were not changed.
+$ go vet ./internal/cogevo/...
+exit=0; no diagnostics.
+$ gofmt -l <all changed Go files>
+exit=0; empty output.
+$ python3.11 -I -B -c '...compile each Python source...' verifier_entry.py compare_replays.py
+exit=0; both parsed without writing bytecode.
+$ go build -o <private>/runner ./internal/cogevo/cmd/exp002r-runner
+exit=0.
+$ runner -mode=live
+expected exit 1: 2026/12/03 13:36:17 mode "live" blocked: EXP-002-R is NOT_READY (AllowPaidNetwork=false); only -mode=dry-run or -mode=mock-e2e is permitted
+$ runner -mode=dry-run -fixed-timestamp=2026-12-03T00:00:00Z -out <existing synthetic file>
+expected exit 1; O_EXCL refused and prior bytes kept SHA-256 70150032ee70c4d6b1db11678a5ff8df057524d4bbaa0b60dc65e8dc530bb606.
+$ (cd <frozen corpus> && shasum -a 256 -c MANIFEST.sha256)
+exit=0; 123 members verified; no modified historical input.
+$ (cd <historical Astra review> && shasum -a 256 -c <this>/original-audit.sha256)
+exit=0; 57 pinned historical files verified. Nine previous immutable artifact digests matched historic anchors, in addition to the old remediated JSON pinned separately.
+$ runner -mode=mock-e2e -fixed-timestamp=2026-12-03T00:00:00Z -seed=20261203 -corpus <frozen corpus> -out <fresh A or B>
+exit=0, twice. Separate temporary roots, no existing output opened for rewrite.
+$ python3.11 -I -B compare_replays.py ../stage1-mock-e2e-drill-remediated.json stage1-mock-e2e-v3-a.json stage1-mock-e2e-v3-b.json
+exit=0; historical-and-replay-diff.json contains all 20 paired/abstained task rows. Removing only effectiveTimeMs yields byte-equivalent JSON values in the two new reports. Historical identities intentionally change under the new hash schema: 17/17 changed; original pinned git workspace commits, fork/arm ordering, results and mock totals unchanged.

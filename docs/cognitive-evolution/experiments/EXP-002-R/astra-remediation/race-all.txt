@@ -1,0 +1,773 @@
+=== RUN   TestResolveFindsTheSuccessAndTheChangeBeforeIt
+--- PASS: TestResolveFindsTheSuccessAndTheChangeBeforeIt (0.01s)
+=== RUN   TestDesignPushesAResolvedPrecedentOfTheSameClass
+--- PASS: TestDesignPushesAResolvedPrecedentOfTheSameClass (0.00s)
+=== RUN   TestGatesSeparateTheArms
+--- PASS: TestGatesSeparateTheArms (0.01s)
+=== RUN   TestDeduplicationByClassAndPrecedent
+--- PASS: TestDeduplicationByClassAndPrecedent (0.02s)
+=== RUN   TestReplayShowsOnlySessionsThatEndedBeforeTheStart
+--- PASS: TestReplayShowsOnlySessionsThatEndedBeforeTheStart (0.00s)
+=== RUN   TestRenderIsBoundedAndValid
+--- PASS: TestRenderIsBoundedAndValid (0.16s)
+=== RUN   TestCueNeedsAFailureLine
+--- PASS: TestCueNeedsAFailureLine (0.00s)
+=== RUN   TestCueSkipsPlaceholdersAndCallsThatNeverRan
+--- PASS: TestCueSkipsPlaceholdersAndCallsThatNeverRan (0.00s)
+=== RUN   TestCueOfAPythonTracebackIsItsException
+--- PASS: TestCueOfAPythonTracebackIsItsException (0.00s)
+=== RUN   TestPushedNotesAreIndexedOnlyWithoutThePushLog
+--- PASS: TestPushedNotesAreIndexedOnlyWithoutThePushLog (0.00s)
+=== RUN   TestQueryPathsAddsBaseNames
+--- PASS: TestQueryPathsAddsBaseNames (0.00s)
+=== RUN   TestResolveExcludesSameBatchSiblingAndFailedChange
+--- PASS: TestResolveExcludesSameBatchSiblingAndFailedChange (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/attention	1.647s
+=== RUN   TestNotesVersions
+--- PASS: TestNotesVersions (0.00s)
+=== RUN   TestBinderPrefersRareAnchors
+--- PASS: TestBinderPrefersRareAnchors (0.00s)
+=== RUN   TestParseBinder
+--- PASS: TestParseBinder (0.00s)
+=== RUN   TestBaseNames
+--- PASS: TestBaseNames (0.00s)
+=== RUN   TestFirstTrigger
+--- PASS: TestFirstTrigger (0.00s)
+=== RUN   TestExcerpt
+--- PASS: TestExcerpt (0.00s)
+=== RUN   TestRecheckPropagatesTransitively
+--- PASS: TestRecheckPropagatesTransitively (0.00s)
+=== RUN   TestRecheckCycles
+--- PASS: TestRecheckCycles (0.00s)
+=== RUN   TestMarkerRevertAndUnobserved
+--- PASS: TestMarkerRevertAndUnobserved (0.00s)
+=== RUN   TestRecheckUnhashable
+--- PASS: TestRecheckUnhashable (0.00s)
+=== RUN   TestRecheckItemOutsideGraph
+--- PASS: TestRecheckItemOutsideGraph (0.00s)
+=== RUN   TestRecheckMatchesOracle
+--- PASS: TestRecheckMatchesOracle (0.86s)
+=== RUN   TestGeneratorCoversStatuses
+--- PASS: TestGeneratorCoversStatuses (0.20s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/belief	2.543s
+=== RUN   TestSearchLeavesOutTheTriggersOwnLineage
+--- PASS: TestSearchLeavesOutTheTriggersOwnLineage (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/attention-exp	1.485s
+=== RUN   TestScoreBindDev
+--- PASS: TestScoreBindDev (0.00s)
+=== RUN   TestScoreBindTestDecisions
+--- PASS: TestScoreBindTestDecisions (0.00s)
+=== RUN   TestChooseBinderFallback
+--- PASS: TestChooseBinderFallback (0.00s)
+=== RUN   TestWithoutEcho
+--- PASS: TestWithoutEcho (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/belief-exp	1.433s
+?   	github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp	[no test files]
+?   	github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp11	[no test files]
+=== RUN   TestEXP012Part2_CleanRoomOracleAndActiveEdges
+--- PASS: TestEXP012Part2_CleanRoomOracleAndActiveEdges (3.84s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp12	5.318s
+=== RUN   TestPhase6Exp002R_P5LOOP10_ADM09_PersistFailClosedAndEmptyState
+--- PASS: TestPhase6Exp002R_P5LOOP10_ADM09_PersistFailClosedAndEmptyState (0.01s)
+=== RUN   TestPhase6Exp002R_P5LOOP11_DuplicateAndCaseFoldedModelKeysRejected
+--- PASS: TestPhase6Exp002R_P5LOOP11_DuplicateAndCaseFoldedModelKeysRejected (0.03s)
+=== RUN   TestPhase6Exp002R_ADM10_ADM11_P5LOOP12_UniqueIDTagValidationGateway18080AndBudgetBounds
+--- PASS: TestPhase6Exp002R_ADM10_ADM11_P5LOOP12_UniqueIDTagValidationGateway18080AndBudgetBounds (0.03s)
+=== RUN   TestPhase6Exp002R_ADM21_SurvivesAmbientGitGPGSign
+--- PASS: TestPhase6Exp002R_ADM21_SurvivesAmbientGitGPGSign (4.04s)
+=== RUN   TestPhase6Exp002R_P5LOOP08_ADM03_UnconditionalPowerAndFullStudySizing
+    runner_phase6_test.go:207: Unconditional power (disc=0.30, pWin=0.75): N=20=0.0990 N=100=0.7466 N=120=0.8334 (alpha=0.025: 0.7607)
+--- PASS: TestPhase6Exp002R_P5LOOP08_ADM03_UnconditionalPowerAndFullStudySizing (0.05s)
+=== RUN   TestPhase6Exp002R_ADM05_ADM09_ADM12_StageMismatchBody413AuthToggleAndDeterministicOutput
+--- PASS: TestPhase6Exp002R_ADM05_ADM09_ADM12_StageMismatchBody413AuthToggleAndDeterministicOutput (11.09s)
+=== RUN   TestPhase7Exp002R_P6EXP002R04_NominalStepOutOfRangeRejected
+--- PASS: TestPhase7Exp002R_P6EXP002R04_NominalStepOutOfRangeRejected (0.03s)
+=== RUN   TestPhase7Exp002R_P6EXP002R05_RecoveryReserveZeroAndPerAttemptStepCap
+--- PASS: TestPhase7Exp002R_P6EXP002R05_RecoveryReserveZeroAndPerAttemptStepCap (0.29s)
+=== RUN   TestPhase7Exp002R_P6EXP002R06_LeadingZeroPort18080AndDialGuard
+--- PASS: TestPhase7Exp002R_P6EXP002R06_LeadingZeroPort18080AndDialGuard (0.00s)
+=== RUN   TestReadiness_P7EXP002R01_StateSnapshotDeepCopiesRecoveryAttemptSteps
+--- PASS: TestReadiness_P7EXP002R01_StateSnapshotDeepCopiesRecoveryAttemptSteps (0.02s)
+=== RUN   TestExp002RBudgetSingleAuthorityAndOfflineLock
+--- PASS: TestExp002RBudgetSingleAuthorityAndOfflineLock (0.00s)
+=== RUN   TestExp002RExactTwoSidedSignTestPower
+--- PASS: TestExp002RExactTwoSidedSignTestPower (0.00s)
+=== RUN   TestExp002RHardRequestCapLoopbackAndRestartPersistence
+--- PASS: TestExp002RHardRequestCapLoopbackAndRestartPersistence (0.38s)
+=== RUN   TestExp002RPairedForkV1V2V3IsolationAndDryRun
+--- PASS: TestExp002RPairedForkV1V2V3IsolationAndDryRun (5.65s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	23.157s
+?   	github.com/edynasty/LumenCortex/internal/cogevo/cmd/lineage-exp	[no test files]
+?   	github.com/edynasty/LumenCortex/internal/cogevo/cmd/monitor-exp	[no test files]
+=== RUN   TestSeparateRandomStreamsPerQueryType
+--- PASS: TestSeparateRandomStreamsPerQueryType (0.00s)
+=== RUN   TestSignalsCoverageOverAllTerms
+--- PASS: TestSignalsCoverageOverAllTerms (0.00s)
+=== RUN   TestChoose
+--- PASS: TestChoose (0.00s)
+=== RUN   TestHasCue
+--- PASS: TestHasCue (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/retrieval-exp	1.494s
+=== RUN   TestLoadDBRefusesAPendingWAL
+--- PASS: TestLoadDBRefusesAPendingWAL (0.01s)
+=== RUN   TestTrialResultSkipsTheAgentsOwnResult
+--- PASS: TestTrialResultSkipsTheAgentsOwnResult (0.00s)
+=== RUN   TestAmbiguousMultiProducerLineage
+--- PASS: TestAmbiguousMultiProducerLineage (0.00s)
+=== RUN   TestLineageAttributesCopiedCallsToTheEarliestSession
+--- PASS: TestLineageAttributesCopiedCallsToTheEarliestSession (0.00s)
+=== RUN   TestLineageKeepsIndependentCallsThatReuseAnID
+--- PASS: TestLineageKeepsIndependentCallsThatReuseAnID (0.00s)
+=== RUN   TestLineageKeepsIdenticalCallsEachSessionRan
+--- PASS: TestLineageKeepsIdenticalCallsEachSessionRan (0.00s)
+=== RUN   TestSplitSaltsAreIndependentAndBalanced
+--- PASS: TestSplitSaltsAreIndependentAndBalanced (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/corpus	1.507s
+=== RUN   TestL1GitBlobAndBoundedReadWindowFix
+--- PASS: TestL1GitBlobAndBoundedReadWindowFix (0.00s)
+=== RUN   TestL1ConcurrentFenceSwapRaceClean
+--- PASS: TestL1ConcurrentFenceSwapRaceClean (0.00s)
+=== RUN   TestL2PrivacyVsLogicalSupportSeparationAndCE09
+--- PASS: TestL2PrivacyVsLogicalSupportSeparationAndCE09 (0.00s)
+=== RUN   TestHintChannelInvariantsAndKVCacheCostParadox
+--- PASS: TestHintChannelInvariantsAndKVCacheCostParadox (0.00s)
+=== RUN   TestL4DiagnosticRepairSchemaClosedLoopAndConfounding
+--- PASS: TestL4DiagnosticRepairSchemaClosedLoopAndConfounding (0.01s)
+=== RUN   TestPhase6CoreDefect_COGExperienceStepDeadlockSpec
+--- PASS: TestPhase6CoreDefect_COGExperienceStepDeadlockSpec (0.08s)
+=== RUN   TestPhase6Hint_P5Mem12_ProjectRefusesLineageIncomplete
+--- PASS: TestPhase6Hint_P5Mem12_ProjectRefusesLineageIncomplete (0.00s)
+=== RUN   TestPhase6Hint_P5Mem10_CopiedProseInAppendOnlyRowNotPurgeSafe
+--- PASS: TestPhase6Hint_P5Mem10_CopiedProseInAppendOnlyRowNotPurgeSafe (0.00s)
+=== RUN   TestPhase6Hint_P5Mem13_AuditDiscriminatorsAreDynamicPerEnvelope
+--- PASS: TestPhase6Hint_P5Mem13_AuditDiscriminatorsAreDynamicPerEnvelope (0.00s)
+=== RUN   TestPhase6Hint_Owner8_LocatorOnlyAndSeqIdentity
+--- PASS: TestPhase6Hint_Owner8_LocatorOnlyAndSeqIdentity (0.00s)
+=== RUN   TestPhase6Hint_Owner8_RealSQLiteStoreLocatorResolveAndID10Provenance
+--- PASS: TestPhase6Hint_Owner8_RealSQLiteStoreLocatorResolveAndID10Provenance (0.09s)
+=== RUN   TestPhase7ID10_P601_L1DerivedOriginsAndEpisodeNoteFence
+--- PASS: TestPhase7ID10_P601_L1DerivedOriginsAndEpisodeNoteFence (0.00s)
+=== RUN   TestPhase7ID10_P603_P604_P605_EnvelopeHygieneAndStrictAudit
+--- PASS: TestPhase7ID10_P603_P604_P605_EnvelopeHygieneAndStrictAudit (0.00s)
+=== RUN   TestPhase7ID10_P602_P606_P607_P608_P609_RealSQLiteSixStages
+--- PASS: TestPhase7ID10_P602_P606_P607_P608_P609_RealSQLiteSixStages (0.26s)
+=== RUN   TestPhase7L1_AUD01_AUD02_AUD03_FailClosedDeleteOrdinalAndUTF8Align
+--- PASS: TestPhase7L1_AUD01_AUD02_AUD03_FailClosedDeleteOrdinalAndUTF8Align (0.00s)
+=== RUN   TestPhase5L1ByteAccountingCaseFoldAndMultiFragment
+--- PASS: TestPhase5L1ByteAccountingCaseFoldAndMultiFragment (0.01s)
+=== RUN   TestPhase5L1GenerationMonotoneAndAuthoritativeSourceRead
+--- PASS: TestPhase5L1GenerationMonotoneAndAuthoritativeSourceRead (0.00s)
+=== RUN   TestPhase5L1PartnerHeadPreservesNestedPathsEnvAndTimeoutMode
+--- PASS: TestPhase5L1PartnerHeadPreservesNestedPathsEnvAndTimeoutMode (0.00s)
+=== RUN   TestPhase5L1LongLogPassageRankingFlipsOX20AndBatchZero
+--- PASS: TestPhase5L1LongLogPassageRankingFlipsOX20AndBatchZero (0.03s)
+=== RUN   TestPhase6L1_P5Mem01_UnifiedIDFAndOX20AllDistances
+--- PASS: TestPhase6L1_P5Mem01_UnifiedIDFAndOX20AllDistances (0.21s)
+=== RUN   TestPhase6L1_P5Mem02_PartnerHeadUsesAuthoritativeRead
+--- PASS: TestPhase6L1_P5Mem02_PartnerHeadUsesAuthoritativeRead (0.00s)
+=== RUN   TestPhase6L1_P5Mem03_AuthoritativeReadRespectsOrdinal
+--- PASS: TestPhase6L1_P5Mem03_AuthoritativeReadRespectsOrdinal (0.00s)
+=== RUN   TestPhase6L1_P5Mem05_MultiFragmentExactBytesAndCount
+--- PASS: TestPhase6L1_P5Mem05_MultiFragmentExactBytesAndCount (0.01s)
+=== RUN   TestPhase6L1_P5Mem06_SmallBudgetIncludesPartner
+--- PASS: TestPhase6L1_P5Mem06_SmallBudgetIncludesPartner (0.04s)
+=== RUN   TestPhase6L1_P5Mem07_NestedExecKeysDoNotCrowdCommand
+--- PASS: TestPhase6L1_P5Mem07_NestedExecKeysDoNotCrowdCommand (0.00s)
+=== RUN   TestPhase5L2P0CoherentPrivacyAndLogicalSnapshotConsistency
+--- PASS: TestPhase5L2P0CoherentPrivacyAndLogicalSnapshotConsistency (0.02s)
+=== RUN   TestPhase5L2PrivacyObsDerivedEdgesOversizedMonotoneAndWithdrawn
+--- PASS: TestPhase5L2PrivacyObsDerivedEdgesOversizedMonotoneAndWithdrawn (0.00s)
+=== RUN   TestPhase5L2Graph33ProvesWellFoundedMatchesUniqueStableModel
+--- PASS: TestPhase5L2Graph33ProvesWellFoundedMatchesUniqueStableModel (0.00s)
+=== RUN   TestPhase5L2DF2IndependentStableOracle10000GraphsAndLinearChain
+    l2_oracle_test.go:520: OPUS-ECA-38 K=2000 committed in 1 round, elapsed=16.27475ms, evals=65991
+    l2_oracle_test.go:650: DF-2 vs Independent Brute-Force 2^K Stable Conflict Oracle (10000 random dense graphs): unsafeErrors=0, zeroModelOddCycles=3171, uniqueModel=6587, multiModel=242, skepticalGraphs=196 (301 items), orderErrors=0
+--- PASS: TestPhase5L2DF2IndependentStableOracle10000GraphsAndLinearChain (2.28s)
+=== RUN   TestPhase6L2_P5L201_P5L202_OracleA_NoEvalTruncation
+--- PASS: TestPhase6L2_P5L201_P5L202_OracleA_NoEvalTruncation (0.00s)
+=== RUN   TestPhase6L2_P5L204_Owner6_FencedOpponentInvisibleInConflict
+--- PASS: TestPhase6L2_P5L204_Owner6_FencedOpponentInvisibleInConflict (0.00s)
+=== RUN   TestPhase6L2_P5L205_BareWorldDoubleReadDetectsTornState
+--- PASS: TestPhase6L2_P5L205_BareWorldDoubleReadDetectsTornState (0.00s)
+=== RUN   TestPhase6L2_P5L206_OracleB_LinearStaleAndEffectiveSourcesScaling
+    l2_phase6_test.go:288: live chain 4x scaling: n=2000 7.343791ms (evals=28015) -> n=8000 34.139917ms (evals=112015), timeRatio=4.65x evalsRatio=4.00x
+--- PASS: TestPhase6L2_P5L206_OracleB_LinearStaleAndEffectiveSourcesScaling (1.18s)
+=== RUN   TestPhase6L2_P5L208_ValidateExposureCancelSemantics
+--- PASS: TestPhase6L2_P5L208_ValidateExposureCancelSemantics (0.00s)
+=== RUN   TestPhase6L2_Owner6_AsymmetricEvidenceRankAndCoreBridge
+--- PASS: TestPhase6L2_Owner6_AsymmetricEvidenceRankAndCoreBridge (0.00s)
+=== RUN   TestPhase6L2_P5L203_ClosedWorldContestedUnverified
+--- PASS: TestPhase6L2_P5L203_ClosedWorldContestedUnverified (0.00s)
+=== RUN   TestPhase6L2_IndependentAsymmetricFencedOracleAndOverBoundDifferential
+    l2_phase6_test.go:773: Phase 6 Independent Asymmetric+Fenced Oracle (1500 graphs): unsafe=0 exactCertViolations=0 zero=102 unique=1394 multi=4
+--- PASS: TestPhase6L2_IndependentAsymmetricFencedOracleAndOverBoundDifferential (0.48s)
+=== RUN   TestPhase6L2_P5L208_SQLiteNonTestAdapterFingerprintAndErrorFailClosed
+--- PASS: TestPhase6L2_P5L208_SQLiteNonTestAdapterFingerprintAndErrorFailClosed (0.06s)
+=== RUN   TestPhase7L2_P601_ColonSessionIDFenceBypass
+--- PASS: TestPhase7L2_P601_ColonSessionIDFenceBypass (0.00s)
+=== RUN   TestPhase7L2_P602_ExtendCoreAssessmentFiveDivergences
+--- PASS: TestPhase7L2_P602_ExtendCoreAssessmentFiveDivergences (0.00s)
+=== RUN   TestPhase7L2_P606_MixedCleanAndFencedOpponentClause
+--- PASS: TestPhase7L2_P606_MixedCleanAndFencedOpponentClause (0.00s)
+=== RUN   TestPhase7L2_P605_OPUSECA37StandardWFSAndCleanRoomOracle
+--- PASS: TestPhase7L2_P605_OPUSECA37StandardWFSAndCleanRoomOracle (0.44s)
+=== RUN   TestPhase7L2_P607_P608_ExposureGateCancelAndSQLiteEdges
+--- PASS: TestPhase7L2_P607_P608_ExposureGateCancelAndSQLiteEdges (0.08s)
+=== RUN   TestPhase7L2_P609_P610_OversizedGateDeepCopyNilWorldAndMinIntRank
+--- PASS: TestPhase7L2_P609_P610_OversizedGateDeepCopyNilWorldAndMinIntRank (0.00s)
+=== RUN   TestPhase7L2_P604_DerivedSessionSCCAndHonestEvals
+--- PASS: TestPhase7L2_P604_DerivedSessionSCCAndHonestEvals (0.06s)
+=== RUN   TestPhase5L2ExhaustiveSmallConflictGraphs
+    l2_sqlite_snapshot_test.go:77: Exhaustive 4,096 2-key conflict graphs: unsafe=0, zeroModel=256, multiModel=256, skepticalItemCases=192
+--- PASS: TestPhase5L2ExhaustiveSmallConflictGraphs (0.18s)
+=== RUN   TestPhase5L2RealSQLiteStoreSnapshotConsistency
+--- PASS: TestPhase5L2RealSQLiteStoreSnapshotConsistency (0.16s)
+=== RUN   TestPhase5L3EtiologyDF4SpecificityAndDF5CoreGrounding
+--- PASS: TestPhase5L3EtiologyDF4SpecificityAndDF5CoreGrounding (0.01s)
+=== RUN   TestPhase5HintChannelDF6InvariantsAndCacheEconomics
+--- PASS: TestPhase5HintChannelDF6InvariantsAndCacheEconomics (0.00s)
+=== RUN   TestPhase5L4ContrastiveProbeDisambiguationAndFailureModes
+--- PASS: TestPhase5L4ContrastiveProbeDisambiguationAndFailureModes (0.02s)
+=== RUN   TestPhase5DF3MinimalClosedLoopAndDF7TwoTaskPromotion
+--- PASS: TestPhase5DF3MinimalClosedLoopAndDF7TwoTaskPromotion (0.01s)
+=== RUN   TestPhase7L3_P6AUDL301_ReadOnlyShellBidirectionalAndL4Parity
+--- PASS: TestPhase7L3_P6AUDL301_ReadOnlyShellBidirectionalAndL4Parity (0.04s)
+=== RUN   TestPhase7L3_P6AUDL302_DeclaresUnresolvedBlockerAdversarial
+--- PASS: TestPhase7L3_P6AUDL302_DeclaresUnresolvedBlockerAdversarial (0.00s)
+=== RUN   TestPhase7L3_P6AUDL303_VerificationFingerprintSymmetryAndPendingStatus
+--- PASS: TestPhase7L3_P6AUDL303_VerificationFingerprintSymmetryAndPendingStatus (0.00s)
+=== RUN   TestPhase7Loop_P6AUDLOOP01_RunningSessionTemporalGuard
+--- PASS: TestPhase7Loop_P6AUDLOOP01_RunningSessionTemporalGuard (0.00s)
+=== RUN   TestPhase7L4_P6AUDL401_P6AUDL402_MidWord120BAndUTF8DiagSlice
+--- PASS: TestPhase7L4_P6AUDL401_P6AUDL402_MidWord120BAndUTF8DiagSlice (0.01s)
+=== RUN   TestPhase7L4_P6AUDL403_P6AUDL404_LineageAndTaskFingerprintGuards
+--- PASS: TestPhase7L4_P6AUDL403_P6AUDL404_LineageAndTaskFingerprintGuards (0.00s)
+=== RUN   TestPhase7L4_P6AUDL405_P6AUDL406_P6AUDL407_GuardsDestructiveAndCueCap
+--- PASS: TestPhase7L4_P6AUDL405_P6AUDL406_P6AUDL407_GuardsDestructiveAndCueCap (0.01s)
+=== RUN   TestPhase6L3_P5L301_P5L302_CoreRejectedRevalidatedEmptyFP
+--- PASS: TestPhase6L3_P5L301_P5L302_CoreRejectedRevalidatedEmptyFP (0.00s)
+=== RUN   TestPhase6L3_P5L305_F35_ReadOnlyShellPreservesTrailingFailure
+--- PASS: TestPhase6L3_P5L305_F35_ReadOnlyShellPreservesTrailingFailure (0.01s)
+=== RUN   TestPhase6L3_P5L307_RepeatFailScopedToDomain
+--- PASS: TestPhase6L3_P5L307_RepeatFailScopedToDomain (0.00s)
+=== RUN   TestPhase6L3_P5L311_NegatedBlockerNotMisclassified
+--- PASS: TestPhase6L3_P5L311_NegatedBlockerNotMisclassified (0.00s)
+=== RUN   TestPhase6Loop_P5Loop02_P5Loop04_Edge4PassingCallAndLineageRoot
+--- PASS: TestPhase6Loop_P5Loop02_P5Loop04_Edge4PassingCallAndLineageRoot (0.00s)
+=== RUN   TestPhase6Loop_P5Loop01_P5Loop03_P5Loop05_P5Loop06_ClosedFeedbackLoopAndTemporalGuard
+--- PASS: TestPhase6Loop_P5Loop01_P5Loop03_P5Loop05_P5Loop06_ClosedFeedbackLoopAndTemporalGuard (0.01s)
+=== RUN   TestPhase6L3_Owner7_SixStateSeparation
+--- PASS: TestPhase6L3_Owner7_SixStateSeparation (0.00s)
+=== RUN   TestPhase6L4_P5L401_F41_StructuredCueAndTokenBoundary
+--- PASS: TestPhase6L4_P5L401_F41_StructuredCueAndTokenBoundary (0.01s)
+=== RUN   TestPhase6L4_P5L403_RejectsSyntheticUnobservedProbe
+--- PASS: TestPhase6L4_P5L403_RejectsSyntheticUnobservedProbe (0.00s)
+=== RUN   TestPhase6L4_P5L404_SymmetricAbsolutePathSanitization
+--- PASS: TestPhase6L4_P5L404_SymmetricAbsolutePathSanitization (0.00s)
+=== RUN   TestPhase6L4_P5L405_F42_StateGateAndAvoidWhenNormalization
+--- PASS: TestPhase6L4_P5L405_F42_StateGateAndAvoidWhenNormalization (0.00s)
+=== RUN   TestPhase6L4_P5L406_HighRiskHostGateAndLineageDedupe
+--- PASS: TestPhase6L4_P5L406_HighRiskHostGateAndLineageDedupe (0.01s)
+=== RUN   TestPhase6L4_P5L408_F43_DestructiveRepairCoverage
+--- PASS: TestPhase6L4_P5L408_F43_DestructiveRepairCoverage (0.00s)
+=== RUN   TestPhase6L4_P5L410_RemovesAbsoluteLowUtilityCutoff
+--- PASS: TestPhase6L4_P5L410_RemovesAbsoluteLowUtilityCutoff (0.00s)
+=== RUN   TestPhase6L4_P5L415_RejectsReadOnlyBashAsRepair
+--- PASS: TestPhase6L4_P5L415_RejectsReadOnlyBashAsRepair (0.01s)
+=== RUN   TestPhase6L4_P5L403_P5L406_P5L407_P5L409_P5L410_ExtendedPolicies
+--- PASS: TestPhase6L4_P5L403_P5L406_P5L407_P5L409_P5L410_ExtendedPolicies (0.01s)
+=== RUN   TestPhase6L4_F44_P5L411_P5L413_PairedBetaUCBFailureModesAndITT
+    l4_phase6_test.go:444: Phase6 BetaUCB paired report: fixedZ_wrong=5/50 anytime_ok=50/50 adaptive_lift=0.2138(true=0.15) ns_share=0.4107[p5=0.2050,p95=0.6800] pp_placebo=0.8151 itt=-0.0007
+--- PASS: TestPhase6L4_F44_P5L411_P5L413_PairedBetaUCBFailureModesAndITT (0.01s)
+=== RUN   TestReadiness_P7L201_MultiHopWeakestPremiseAndStatusQualifiedAndExperienceOrigin
+--- PASS: TestReadiness_P7L201_MultiHopWeakestPremiseAndStatusQualifiedAndExperienceOrigin (0.00s)
+=== RUN   TestReadiness_P7L202_CleanNonStaleClauseUpstreamPrivacyWithheld
+--- PASS: TestReadiness_P7L202_CleanNonStaleClauseUpstreamPrivacyWithheld (0.00s)
+=== RUN   TestReadiness_L2P609_OversizedDiagnosticAndResourceBoundsFailClosed
+--- PASS: TestReadiness_L2P609_OversizedDiagnosticAndResourceBoundsFailClosed (0.04s)
+=== RUN   TestReadiness_L2P608_ExpandSessionKeysAndRevokedMissingObs
+--- PASS: TestReadiness_L2P608_ExpandSessionKeysAndRevokedMissingObs (0.00s)
+=== RUN   TestReadiness_P6AUDL403_MissingLineageFailClosed
+--- PASS: TestReadiness_P6AUDL403_MissingLineageFailClosed (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/eca	7.460s
+=== RUN   TestSearchMatchesMemoryIndex
+--- PASS: TestSearchMatchesMemoryIndex (8.71s)
+=== RUN   TestPurgeEqualsRebuildWithout
+--- PASS: TestPurgeEqualsRebuildWithout (0.93s)
+=== RUN   TestNoTokenText
+--- PASS: TestNoTokenText (0.00s)
+=== RUN   TestRepeatedLocatorFails
+--- PASS: TestRepeatedLocatorFails (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/evindex	11.057s
+=== RUN   TestAstraPublicUnittestKeepsActualOutput
+--- PASS: TestAstraPublicUnittestKeepsActualOutput (0.42s)
+=== RUN   TestAstraDirectoryContentsAndEmptyStateSurviveFork
+--- PASS: TestAstraDirectoryContentsAndEmptyStateSurviveFork (0.88s)
+=== RUN   TestAstraSnapshotBindsReturnedFileText
+--- PASS: TestAstraSnapshotBindsReturnedFileText (0.81s)
+=== RUN   TestAstraVerifierRequiresCompletedVerdict
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/crash
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/signal
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/zero_without_verdict
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/wrong_task
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/pass
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/declared_failure
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/ordinary_exit_one
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/repeat_verdict
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/system_error
+=== RUN   TestAstraVerifierRequiresCompletedVerdict/verdict_then_crash
+--- PASS: TestAstraVerifierRequiresCompletedVerdict (0.79s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/crash (0.07s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/signal (0.08s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/zero_without_verdict (0.09s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/wrong_task (0.09s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/pass (0.08s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/declared_failure (0.08s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/ordinary_exit_one (0.08s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/repeat_verdict (0.07s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/system_error (0.08s)
+    --- PASS: TestAstraVerifierRequiresCompletedVerdict/verdict_then_crash (0.07s)
+=== RUN   TestAstraInterpreterFingerprintAndITT
+--- PASS: TestAstraInterpreterFingerprintAndITT (0.00s)
+=== RUN   TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests
+--- PASS: TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests (0.75s)
+=== RUN   TestBatchA_S1F07_SnapshotRejectsLinksAndBindsAllExecutionInputs
+--- PASS: TestBatchA_S1F07_SnapshotRejectsLinksAndBindsAllExecutionInputs (1.77s)
+=== RUN   TestBatchB_ADM02_ADM03_ADM04_InterventionSemantics
+--- PASS: TestBatchB_ADM02_ADM03_ADM04_InterventionSemantics (0.39s)
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/missing_choices
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/model_mismatch
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/sse_stream_rejected
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/malformed_tool_args
+=== RUN   TestBatchB_OpenAIChatCompletionsStrictProtocol/reasoning_only_no_observable_output
+--- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol (0.01s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/missing_choices (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/model_mismatch (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/sse_stream_rejected (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/malformed_tool_args (0.00s)
+    --- PASS: TestBatchB_OpenAIChatCompletionsStrictProtocol/reasoning_only_no_observable_output (0.00s)
+=== RUN   TestBatchC_S1F04_ConcurrentTokenAndCostReservation
+--- PASS: TestBatchC_S1F04_ConcurrentTokenAndCostReservation (0.14s)
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_missing_usage
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_null_usage
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_total_only
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_partial
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_negative
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/oversized_response_halts
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/timeout_billing_unconfirmed_halts
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/finalize_fsync_failure_returns_503_and_halts
+=== RUN   TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/owner_stop_persists_and_tamper_rejected
+--- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop (0.73s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_missing_usage (0.08s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_null_usage (0.05s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_total_only (0.05s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_partial (0.06s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/bad_usage_negative (0.05s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/oversized_response_halts (0.06s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/timeout_billing_unconfirmed_halts (0.29s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/finalize_fsync_failure_returns_503_and_halts (0.04s)
+    --- PASS: TestBatchC_S1F04_UnknownUsageTimeoutFinalizeAndRestartPersistStop/owner_stop_persists_and_tamper_rejected (0.03s)
+=== RUN   TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery
+--- PASS: TestBatchC_S1F04_StageSharesLoweredCapsAndCrashRecovery (0.11s)
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (1.53s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (3.05s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (5.31s)
+=== RUN   TestBatchE_S1F02_OSKernelSandboxDeniesSyntheticOutOfScopeResources
+--- PASS: TestBatchE_S1F02_OSKernelSandboxDeniesSyntheticOutOfScopeResources (1.50s)
+=== RUN   TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility
+--- PASS: TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility (22.41s)
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/01_untriggered_fork
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/02_normal_fork
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/03_no_relevant_precedent
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/04_misleading_poisoned_precedent
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/05_tool_protocol_anomaly
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/06_budget_exhausted
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/07_concurrent_budget_race
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/08_missing_usage_persistent_halt
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/09_timeout_usage_unknown_halt
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/10_proxy_crash_and_restart
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/11_verifier_timeout
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/12_experiment_canceled
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/13_process_tree_cleanup
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/14_isolation_denial
+--- PASS: TestBatchG_All14OwnerSection10FaultScenarios (10.02s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/01_untriggered_fork (0.27s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/02_normal_fork (2.35s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/03_no_relevant_precedent (0.38s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/04_misleading_poisoned_precedent (2.38s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/05_tool_protocol_anomaly (2.18s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/06_budget_exhausted (0.04s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/07_concurrent_budget_race (0.21s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/08_missing_usage_persistent_halt (0.12s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/09_timeout_usage_unknown_halt (0.29s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/10_proxy_crash_and_restart (0.16s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/11_verifier_timeout (0.21s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/12_experiment_canceled (1.28s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/13_process_tree_cleanup (0.08s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/14_isolation_denial (0.08s)
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-01
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-02
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-03
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-04
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-05
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-06
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-07
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-08
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-09
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-10
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-11
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-12
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-13
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-14
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-15
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-16
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-17
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-18
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-19
+=== RUN   TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-20
+--- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation (31.77s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-01 (1.04s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-02 (1.05s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-03 (1.07s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-04 (1.18s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-05 (1.22s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-06 (0.99s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-07 (1.31s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-08 (5.19s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-09 (1.32s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-10 (1.26s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-11 (1.76s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-12 (1.28s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-13 (1.50s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-14 (1.22s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-15 (1.19s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-16 (1.86s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-17 (1.50s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-18 (1.33s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-19 (2.15s)
+    --- PASS: TestStage1Corpus_G3_ZeroModelReferenceValidation/S1-20 (2.30s)
+=== RUN   TestBudgetGates_All14OwnerSection8Invariants
+--- PASS: TestBudgetGates_All14OwnerSection8Invariants (1.15s)
+=== RUN   TestForkSnapshot_ZeroHiddenReasoningSandboxAndLiveFence
+--- PASS: TestForkSnapshot_ZeroHiddenReasoningSandboxAndLiveFence (0.94s)
+=== RUN   TestStage1MockE2E_All20TasksPairedForkDrill
+--- PASS: TestStage1MockE2E_All20TasksPairedForkDrill (86.35s)
+=== RUN   TestSandboxLaunchEvidence
+=== RUN   TestSandboxLaunchEvidence/empty_channel
+=== RUN   TestSandboxLaunchEvidence/kernel_event_without_trusted_setup
+=== RUN   TestSandboxLaunchEvidence/setup_interrupted_before_exec
+=== RUN   TestSandboxLaunchEvidence/profile_denied
+=== RUN   TestSandboxLaunchEvidence/payload_text_is_not_a_record
+=== RUN   TestSandboxLaunchEvidence/setup_and_exec
+--- PASS: TestSandboxLaunchEvidence (0.00s)
+    --- PASS: TestSandboxLaunchEvidence/empty_channel (0.00s)
+    --- PASS: TestSandboxLaunchEvidence/kernel_event_without_trusted_setup (0.00s)
+    --- PASS: TestSandboxLaunchEvidence/setup_interrupted_before_exec (0.00s)
+    --- PASS: TestSandboxLaunchEvidence/profile_denied (0.00s)
+    --- PASS: TestSandboxLaunchEvidence/payload_text_is_not_a_record (0.00s)
+    --- PASS: TestSandboxLaunchEvidence/setup_and_exec (0.00s)
+=== RUN   TestSandboxOwnedJobLifecycle
+--- PASS: TestSandboxOwnedJobLifecycle (0.69s)
+=== RUN   TestSandboxOwnedJobRejectsSecondaryWork
+=== RUN   TestSandboxOwnedJobRejectsSecondaryWork/ordinary
+=== RUN   TestSandboxOwnedJobRejectsSecondaryWork/background
+--- PASS: TestSandboxOwnedJobRejectsSecondaryWork (0.10s)
+    --- PASS: TestSandboxOwnedJobRejectsSecondaryWork/ordinary (0.05s)
+    --- PASS: TestSandboxOwnedJobRejectsSecondaryWork/background (0.04s)
+=== RUN   TestSandboxDescriptorIdentityAtBothEntries
+--- PASS: TestSandboxDescriptorIdentityAtBothEntries (0.15s)
+=== RUN   TestSandboxFileToolsStayRooted
+--- PASS: TestSandboxFileToolsStayRooted (0.02s)
+=== RUN   TestAstraResponseProjection
+=== RUN   TestAstraResponseProjection/successful_turn_and_followup
+=== RUN   TestAstraResponseProjection/nested_pollution_in_usage_is_not_metered
+=== RUN   TestAstraResponseProjection/2xx_error_envelope
+=== RUN   TestAstraResponseProjection/4xx_error_envelope
+=== RUN   TestAstraResponseProjection/429_error_envelope
+=== RUN   TestAstraResponseProjection/5xx_error_envelope
+=== RUN   TestAstraResponseProjection/sse
+=== RUN   TestAstraResponseProjection/mislabeled_sse
+=== RUN   TestAstraResponseProjection/malformed_response
+=== RUN   TestAstraResponseProjection/nested_429_in_arm_reports_and_sessions
+--- PASS: TestAstraResponseProjection (3.01s)
+    --- PASS: TestAstraResponseProjection/successful_turn_and_followup (0.55s)
+    --- PASS: TestAstraResponseProjection/nested_pollution_in_usage_is_not_metered (0.42s)
+    --- PASS: TestAstraResponseProjection/2xx_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/4xx_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/429_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/5xx_error_envelope (0.00s)
+    --- PASS: TestAstraResponseProjection/sse (0.00s)
+    --- PASS: TestAstraResponseProjection/mislabeled_sse (0.00s)
+    --- PASS: TestAstraResponseProjection/malformed_response (0.00s)
+    --- PASS: TestAstraResponseProjection/nested_429_in_arm_reports_and_sessions (2.02s)
+=== RUN   TestAstraStrictObservableResponses
+=== RUN   TestAstraStrictObservableResponses/hidden_with_public_content
+=== RUN   TestAstraStrictObservableResponses/reasoning_alias_with_public_content
+=== RUN   TestAstraStrictObservableResponses/missing_model
+=== RUN   TestAstraStrictObservableResponses/wrong_model
+=== RUN   TestAstraStrictObservableResponses/missing_index
+=== RUN   TestAstraStrictObservableResponses/untyped_index
+=== RUN   TestAstraStrictObservableResponses/wrong_index
+=== RUN   TestAstraStrictObservableResponses/multiple_choices
+=== RUN   TestAstraStrictObservableResponses/wrong_role
+=== RUN   TestAstraStrictObservableResponses/missing_role
+=== RUN   TestAstraStrictObservableResponses/typed_content_required
+=== RUN   TestAstraStrictObservableResponses/reasoning_content_only
+=== RUN   TestAstraStrictObservableResponses/reasoning_alias_only
+=== RUN   TestAstraStrictObservableResponses/thinking_alias_only
+=== RUN   TestAstraStrictObservableResponses/empty_public_action
+=== RUN   TestAstraStrictObservableResponses/stop_with_tool_calls
+=== RUN   TestAstraStrictObservableResponses/tool_finish_without_calls
+=== RUN   TestAstraStrictObservableResponses/unsupported_finish
+=== RUN   TestAstraStrictObservableResponses/legacy_finish
+=== RUN   TestAstraStrictObservableResponses/legacy_call_with_stop
+=== RUN   TestAstraStrictObservableResponses/length_with_visible_text
+=== RUN   TestAstraStrictObservableResponses/non_function_call
+=== RUN   TestAstraStrictObservableResponses/non_object_arguments
+=== RUN   TestAstraStrictObservableResponses/null_arguments
+=== RUN   TestAstraStrictObservableResponses/missing_argument
+=== RUN   TestAstraStrictObservableResponses/duplicate_argument
+=== RUN   TestAstraStrictObservableResponses/nested_unexpected_argument
+=== RUN   TestAstraStrictObservableResponses/nested_wrong_argument_type
+--- PASS: TestAstraStrictObservableResponses (9.44s)
+    --- PASS: TestAstraStrictObservableResponses/hidden_with_public_content (0.37s)
+    --- PASS: TestAstraStrictObservableResponses/reasoning_alias_with_public_content (0.34s)
+    --- PASS: TestAstraStrictObservableResponses/missing_model (0.38s)
+    --- PASS: TestAstraStrictObservableResponses/wrong_model (0.41s)
+    --- PASS: TestAstraStrictObservableResponses/missing_index (0.39s)
+    --- PASS: TestAstraStrictObservableResponses/untyped_index (0.39s)
+    --- PASS: TestAstraStrictObservableResponses/wrong_index (0.39s)
+    --- PASS: TestAstraStrictObservableResponses/multiple_choices (0.40s)
+    --- PASS: TestAstraStrictObservableResponses/wrong_role (0.32s)
+    --- PASS: TestAstraStrictObservableResponses/missing_role (0.31s)
+    --- PASS: TestAstraStrictObservableResponses/typed_content_required (0.32s)
+    --- PASS: TestAstraStrictObservableResponses/reasoning_content_only (0.31s)
+    --- PASS: TestAstraStrictObservableResponses/reasoning_alias_only (0.31s)
+    --- PASS: TestAstraStrictObservableResponses/thinking_alias_only (0.30s)
+    --- PASS: TestAstraStrictObservableResponses/empty_public_action (0.30s)
+    --- PASS: TestAstraStrictObservableResponses/stop_with_tool_calls (0.37s)
+    --- PASS: TestAstraStrictObservableResponses/tool_finish_without_calls (0.30s)
+    --- PASS: TestAstraStrictObservableResponses/unsupported_finish (0.37s)
+    --- PASS: TestAstraStrictObservableResponses/legacy_finish (0.46s)
+    --- PASS: TestAstraStrictObservableResponses/legacy_call_with_stop (0.37s)
+    --- PASS: TestAstraStrictObservableResponses/length_with_visible_text (0.32s)
+    --- PASS: TestAstraStrictObservableResponses/non_function_call (0.28s)
+    --- PASS: TestAstraStrictObservableResponses/non_object_arguments (0.28s)
+    --- PASS: TestAstraStrictObservableResponses/null_arguments (0.30s)
+    --- PASS: TestAstraStrictObservableResponses/missing_argument (0.30s)
+    --- PASS: TestAstraStrictObservableResponses/duplicate_argument (0.27s)
+    --- PASS: TestAstraStrictObservableResponses/nested_unexpected_argument (0.26s)
+    --- PASS: TestAstraStrictObservableResponses/nested_wrong_argument_type (0.32s)
+=== RUN   TestAstraOutgoingFullHistoryValidation
+=== RUN   TestAstraOutgoingFullHistoryValidation/incomplete
+=== RUN   TestAstraOutgoingFullHistoryValidation/orphan
+=== RUN   TestAstraOutgoingFullHistoryValidation/duplicate_result
+=== RUN   TestAstraOutgoingFullHistoryValidation/nonconsecutive_result
+=== RUN   TestAstraOutgoingFullHistoryValidation/duplicate_call_id_across_batches
+=== RUN   TestAstraOutgoingFullHistoryValidation/disabled_tool
+=== RUN   TestAstraOutgoingFullHistoryValidation/bad_result_name
+=== RUN   TestAstraOutgoingFullHistoryValidation/unsafe_role
+=== RUN   TestAstraOutgoingFullHistoryValidation/unsafe_origin
+=== RUN   TestAstraOutgoingFullHistoryValidation/hidden_nested_arg
+--- PASS: TestAstraOutgoingFullHistoryValidation (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/incomplete (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/orphan (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/duplicate_result (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/nonconsecutive_result (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/duplicate_call_id_across_batches (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/disabled_tool (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/bad_result_name (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/unsafe_role (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/unsafe_origin (0.00s)
+    --- PASS: TestAstraOutgoingFullHistoryValidation/hidden_nested_arg (0.00s)
+=== RUN   TestQuotaCanonicalParallelReservations
+=== RUN   TestQuotaCanonicalParallelReservations/237
+=== RUN   TestQuotaCanonicalParallelReservations/600
+--- PASS: TestQuotaCanonicalParallelReservations (0.29s)
+    --- PASS: TestQuotaCanonicalParallelReservations/237 (0.19s)
+    --- PASS: TestQuotaCanonicalParallelReservations/600 (0.10s)
+=== RUN   TestQuotaAstraSettlementPaths
+=== RUN   TestQuotaAstraSettlementPaths/4xx_with_usage
+=== RUN   TestQuotaAstraSettlementPaths/5xx_with_usage
+=== RUN   TestQuotaAstraSettlementPaths/4xx_unknown
+=== RUN   TestQuotaAstraSettlementPaths/429_no_usage
+=== RUN   TestQuotaAstraSettlementPaths/5xx_unknown
+=== RUN   TestQuotaAstraSettlementPaths/inconsistent_total
+=== RUN   TestQuotaAstraSettlementPaths/extra_usage
+=== RUN   TestQuotaAstraSettlementPaths/missing_usage
+=== RUN   TestQuotaAstraSettlementPaths/duplicate_usage_keys
+=== RUN   TestQuotaAstraSettlementPaths/cache_exceeds_prompt
+=== RUN   TestQuotaAstraSettlementPaths/cache_disagreement
+=== RUN   TestQuotaAstraSettlementPaths/invalid_cache
+=== RUN   TestQuotaAstraSettlementPaths/total_negative_zero
+=== RUN   TestQuotaAstraSettlementPaths/token_overflow
+=== RUN   TestQuotaAstraSettlementPaths/trailing_response_json
+=== RUN   TestQuotaAstraSettlementPaths/truncated_json
+=== RUN   TestQuotaAstraSettlementPaths/sse_reply
+--- PASS: TestQuotaAstraSettlementPaths (1.40s)
+    --- PASS: TestQuotaAstraSettlementPaths/4xx_with_usage (0.21s)
+    --- PASS: TestQuotaAstraSettlementPaths/5xx_with_usage (0.18s)
+    --- PASS: TestQuotaAstraSettlementPaths/4xx_unknown (0.12s)
+    --- PASS: TestQuotaAstraSettlementPaths/429_no_usage (0.12s)
+    --- PASS: TestQuotaAstraSettlementPaths/5xx_unknown (0.10s)
+    --- PASS: TestQuotaAstraSettlementPaths/inconsistent_total (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/extra_usage (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/missing_usage (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/duplicate_usage_keys (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/cache_exceeds_prompt (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/cache_disagreement (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/invalid_cache (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/total_negative_zero (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/token_overflow (0.05s)
+    --- PASS: TestQuotaAstraSettlementPaths/trailing_response_json (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/truncated_json (0.06s)
+    --- PASS: TestQuotaAstraSettlementPaths/sse_reply (0.06s)
+=== RUN   TestQuotaRefusalAndLocalDollars
+=== RUN   TestQuotaRefusalAndLocalDollars/sse_request
+=== RUN   TestQuotaRefusalAndLocalDollars/recovery_without_origin
+=== RUN   TestQuotaRefusalAndLocalDollars/unbound_route
+=== RUN   TestQuotaRefusalAndLocalDollars/ambiguous_limit
+=== RUN   TestQuotaRefusalAndLocalDollars/multiple_completions
+=== RUN   TestQuotaRefusalAndLocalDollars/local_$15
+--- PASS: TestQuotaRefusalAndLocalDollars (0.02s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/sse_request (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/recovery_without_origin (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/unbound_route (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/ambiguous_limit (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/multiple_completions (0.00s)
+    --- PASS: TestQuotaRefusalAndLocalDollars/local_$15 (0.00s)
+=== RUN   TestQuotaRealMockMinimumAndFrozenContract
+--- PASS: TestQuotaRealMockMinimumAndFrozenContract (0.06s)
+=== RUN   TestQuotaDurabilityFaultPaths
+=== RUN   TestQuotaDurabilityFaultPaths/response_lost
+=== RUN   TestQuotaDurabilityFaultPaths/read_timeout
+=== RUN   TestQuotaDurabilityFaultPaths/interrupted_body
+=== RUN   TestQuotaDurabilityFaultPaths/admission_fsync
+=== RUN   TestQuotaDurabilityFaultPaths/commit_fsync
+=== RUN   TestQuotaDurabilityFaultPaths/owner_stop
+=== RUN   TestQuotaDurabilityFaultPaths/owner_stop_fsync
+--- PASS: TestQuotaDurabilityFaultPaths (1.29s)
+    --- PASS: TestQuotaDurabilityFaultPaths/response_lost (0.05s)
+    --- PASS: TestQuotaDurabilityFaultPaths/read_timeout (1.04s)
+    --- PASS: TestQuotaDurabilityFaultPaths/interrupted_body (0.06s)
+    --- PASS: TestQuotaDurabilityFaultPaths/admission_fsync (0.03s)
+    --- PASS: TestQuotaDurabilityFaultPaths/commit_fsync (0.05s)
+    --- PASS: TestQuotaDurabilityFaultPaths/owner_stop (0.03s)
+    --- PASS: TestQuotaDurabilityFaultPaths/owner_stop_fsync (0.03s)
+=== RUN   TestQuotaIndependentBoundsAndNoFallback
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/output_only_overrun
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/extra_only_overrun
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/valid_extra_and_subsets
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/reported_bill_overflows_local_cost
+=== RUN   TestQuotaIndependentBoundsAndNoFallback/no_redirect_or_fallback
+--- PASS: TestQuotaIndependentBoundsAndNoFallback (0.28s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/output_only_overrun (0.05s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/extra_only_overrun (0.06s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/valid_extra_and_subsets (0.07s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/reported_bill_overflows_local_cost (0.05s)
+    --- PASS: TestQuotaIndependentBoundsAndNoFallback/no_redirect_or_fallback (0.05s)
+=== RUN   TestAstraPublicToolTurns
+=== RUN   TestAstraPublicToolTurns/normal_two
+=== RUN   TestAstraPublicToolTurns/first_triggers
+=== RUN   TestAstraPublicToolTurns/second_triggers
+=== RUN   TestAstraPublicToolTurns/first_failure
+=== RUN   TestAstraPublicToolTurns/second_failure
+=== RUN   TestAstraPublicToolTurns/partial_cancellation
+=== RUN   TestAstraPublicToolTurns/duplicate_id
+=== RUN   TestAstraPublicToolTurns/successive_rounds
+--- PASS: TestAstraPublicToolTurns (5.36s)
+    --- PASS: TestAstraPublicToolTurns/normal_two (0.34s)
+    --- PASS: TestAstraPublicToolTurns/first_triggers (1.83s)
+    --- PASS: TestAstraPublicToolTurns/second_triggers (1.54s)
+    --- PASS: TestAstraPublicToolTurns/first_failure (0.33s)
+    --- PASS: TestAstraPublicToolTurns/second_failure (0.32s)
+    --- PASS: TestAstraPublicToolTurns/partial_cancellation (0.39s)
+    --- PASS: TestAstraPublicToolTurns/duplicate_id (0.27s)
+    --- PASS: TestAstraPublicToolTurns/successive_rounds (0.33s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	194.263s
+=== RUN   TestAuditFixesReadOnlyResetAndGoPythonClass
+--- PASS: TestAuditFixesReadOnlyResetAndGoPythonClass (0.00s)
+=== RUN   TestNormArgsMasksVolatilePartsOnly
+--- PASS: TestNormArgsMasksVolatilePartsOnly (0.01s)
+=== RUN   TestClassFindsTheFirstErrorLineAndMasksNumbers
+--- PASS: TestClassFindsTheFirstErrorLineAndMasksNumbers (0.00s)
+=== RUN   TestClassReadsShellStreamSnapshots
+--- PASS: TestClassReadsShellStreamSnapshots (0.00s)
+=== RUN   TestMonitorLadderCountsSignaturesNotCalls
+--- PASS: TestMonitorLadderCountsSignaturesNotCalls (0.01s)
+=== RUN   TestJaccardModeMergesNearDuplicateArguments
+--- PASS: TestJaccardModeMergesNearDuplicateArguments (0.00s)
+=== RUN   TestCallsPairsResultsWithOutcomes
+--- PASS: TestCallsPairsResultsWithOutcomes (0.00s)
+=== RUN   TestCallsMarkCallsThatNeverRan
+--- PASS: TestCallsMarkCallsThatNeverRan (0.00s)
+=== RUN   TestCallsDropTheNarrationArgument
+--- PASS: TestCallsDropTheNarrationArgument (0.00s)
+=== RUN   TestPhase5ReplayHonorsResetOnOKAndIgnoreDenied
+--- PASS: TestPhase5ReplayHonorsResetOnOKAndIgnoreDenied (0.00s)
+=== RUN   TestPhase5ActionArgsLosslessLargeIntAndOneBasedBatch
+--- PASS: TestPhase5ActionArgsLosslessLargeIntAndOneBasedBatch (0.00s)
+=== RUN   TestReplayClassifiesWhatFollowsEachEvent
+--- PASS: TestReplayClassifiesWhatFollowsEachEvent (0.01s)
+=== RUN   TestReplayCountsRepeatsPairsAndLoopTime
+--- PASS: TestReplayCountsRepeatsPairsAndLoopTime (0.00s)
+=== RUN   TestReplayArmsDifferOnlyWhereTheyShould
+--- PASS: TestReplayArmsDifferOnlyWhereTheyShould (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/monitor	1.468s
+=== RUN   TestLosslessLargeIntegerIdentifiers
+--- PASS: TestLosslessLargeIntegerIdentifiers (0.00s)
+=== RUN   TestParallelCallExactLocatorAndSessionMaxSeq
+--- PASS: TestParallelCallExactLocatorAndSessionMaxSeq (0.00s)
+=== RUN   TestPhase5MixedProjectionKeepsEvidence
+--- PASS: TestPhase5MixedProjectionKeepsEvidence (0.00s)
+=== RUN   TestPhase5OriginCognitiveHintExcludedFromExtract
+--- PASS: TestPhase5OriginCognitiveHintExcludedFromExtract (0.00s)
+=== RUN   TestPhase5StreamSpansAndArgsLinesParity
+--- PASS: TestPhase5StreamSpansAndArgsLinesParity (0.00s)
+=== RUN   TestStreamLCMatchesThreadctx
+--- PASS: TestStreamLCMatchesThreadctx (0.00s)
+=== RUN   TestCodeTokensKeepCompoundIdentifiers
+--- PASS: TestCodeTokensKeepCompoundIdentifiers (0.00s)
+=== RUN   TestDecodeRowsDropsFieldsOutsideTheProtocol
+--- PASS: TestDecodeRowsDropsFieldsOutsideTheProtocol (0.00s)
+=== RUN   TestExtractPairsAToolCallWithItsResult
+--- PASS: TestExtractPairsAToolCallWithItsResult (0.00s)
+=== RUN   TestSearchRanksTheRareEvidenceFirstAndIsDeterministic
+--- PASS: TestSearchRanksTheRareEvidenceFirstAndIsDeterministic (0.00s)
+=== RUN   TestAddRanksAsOneBuild
+--- PASS: TestAddRanksAsOneBuild (0.00s)
+=== RUN   TestRRFFusesRanks
+--- PASS: TestRRFFusesRanks (0.00s)
+=== RUN   TestSnippetShowsTheDensestWindow
+--- PASS: TestSnippetShowsTheDensestWindow (0.00s)
+=== RUN   TestArgsTextRendersValuesNotJSONEscapes
+--- PASS: TestArgsTextRendersValuesNotJSONEscapes (0.00s)
+=== RUN   TestResultTextDropsTheRuntimeDeadlineReport
+--- PASS: TestResultTextDropsTheRuntimeDeadlineReport (0.00s)
+=== RUN   TestSupersedePrefersNewerRecordOfTheSameTerms
+--- PASS: TestSupersedePrefersNewerRecordOfTheSameTerms (0.00s)
+=== RUN   TestPhase6_P5Mem04_StreamSpansAreOffsetsIntoOriginalText
+--- PASS: TestPhase6_P5Mem04_StreamSpansAreOffsetsIntoOriginalText (0.00s)
+=== RUN   TestPhase6_P5Mem04_ArgsLinesMatchArgsTextWithKeys
+--- PASS: TestPhase6_P5Mem04_ArgsLinesMatchArgsTextWithKeys (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/sessionlog	1.415s
