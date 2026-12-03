@@ -67,10 +67,29 @@ function sameOwner(a: WorkspaceState, b: WorkspaceState): boolean {
 type RetainedPatch = { stamp: number; apply: (state: WorkspaceState) => WorkspaceState };
 const MAX_RETAINED_PATCHES = 64;
 
+/** Go time.Time JSON: compare whole UTC seconds and a separate, exact nanosecond fraction. */
+function sessionTimeParts(value: string | undefined): [seconds: number, nanos: number] | undefined {
+  const match = value && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:Z|([+-])([01]\d|2[0-3]):([0-5]\d))$/.exec(value);
+  if (!match) return undefined;
+  const [, local, fraction = "", sign, hours, minutes] = match;
+  const localMs = Date.parse(`${local}Z`);
+  // Date.parse may normalize invalid calendar dates or 24:00:00 instead of rejecting them.
+  if (!Number.isFinite(localMs) || !new Date(localMs).toISOString().startsWith(local)) return undefined;
+  const offsetSeconds = sign ? (sign === "+" ? 1 : -1) * (Number(hours) * 60 + Number(minutes)) * 60 : 0;
+  return [localMs / 1000 - offsetSeconds, Number(fraction.padEnd(9, "0"))];
+}
+
+/** Undefined means unknown, not equal. updatedAt is a wall-clock time, not a transaction version. */
+function compareSessionTimes(a: string | undefined, b: string | undefined): number | undefined {
+  const left = sessionTimeParts(a);
+  const right = sessionTimeParts(b);
+  if (!left || !right) return undefined;
+  return left[0] - right[0] || left[1] - right[1];
+}
+
 /**
- * next is a patch applied to base. A row the patch replaced keeps base's row when Core's version
- * (updatedAt; NaN when unknown) shows base's row is newer: completion order of two reads is not
- * Core's order (OPUS-R5-A01).
+ * Keep the base row only when its updatedAt is strictly later than the patch row's. Equal or
+ * unknown timestamps keep the patch, as before (OPUS-R5-A01).
  */
 function keepNewerRows(base: WorkspaceState, next: WorkspaceState): WorkspaceState {
   if (next.sessions === base.sessions) return next;
@@ -78,7 +97,9 @@ function keepNewerRows(base: WorkspaceState, next: WorkspaceState): WorkspaceSta
   let kept = false;
   const sessions = next.sessions.map((row) => {
     const was = known.get(row.id);
-    if (!was || was === row || !(Date.parse(was.updatedAt) > Date.parse(row.updatedAt))) return row;
+    if (!was || was === row) return row;
+    const order = compareSessionTimes(was.updatedAt, row.updatedAt);
+    if (order === undefined || order <= 0) return row;
     kept = true;
     return was;
   });

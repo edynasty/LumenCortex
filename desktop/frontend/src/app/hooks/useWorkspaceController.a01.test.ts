@@ -67,3 +67,63 @@ it("keeps at most 64 patches to apply again; an older snapshot is rejected rathe
   act(() => { expect(beyondCap({ ...running, activeRuns: [] })).toBe(false); });
   expect(result.current.state.sessions[0]?.status).toBe("q64");
 });
+
+it.each([
+  ["inside one millisecond", "2026-12-03T00:00:01.1231Z", "2026-12-03T00:00:01.1239Z"],
+  ["last nanosecond digit", "2026-12-03T00:00:01.123456788Z", "2026-12-03T00:00:01.123456789Z"],
+  ["whole second to first nanosecond", "2026-12-03T00:00:01Z", "2026-12-03T00:00:01.000000001Z"],
+  ["variable fraction width", "2026-12-03T00:00:01.1Z", "2026-12-03T00:00:01.12Z"],
+  ["second roll-over", "2026-12-03T00:00:01.999999999Z", "2026-12-03T00:00:02Z"],
+  ["minute roll-over", "2026-12-03T00:00:59.999999999Z", "2026-12-03T00:01:00Z"],
+  ["date roll-over", "2026-12-03T23:59:59.999999999Z", "2026-12-04T00:00:00Z"],
+  ["opposite offsets crossing UTC midnight", "2026-12-04T05:44:59.999999999+05:45", "2026-12-03T20:30:00-03:30"],
+  ["negative epoch", "1969-12-31T23:59:59.999999999Z", "1970-01-01T00:00:00Z"],
+])("compares newer and older rows in both directions: %s", async (_case, earlier, later) => {
+  const { result } = await mount();
+  const newest = row("running", later);
+  const earlierRow = row("waiting", earlier);
+  const snapshot = beginWorkspaceUpdate(result.current.setState);
+  act(() => { snapshot({ ...running, sessions: [earlierRow] }); });
+  expect(result.current.state.sessions[0]).toEqual(earlierRow);
+  act(() => result.current.setState(patchRow(newest)));
+  expect(result.current.state.sessions[0]).toEqual(newest);
+  act(() => result.current.setState(patchRow(row("interrupted", earlier))));
+  expect(result.current.state.sessions[0]).toEqual(newest);
+});
+
+it.each([
+  ["identical timestamps", "2026-12-03T00:00:01.123456789Z", "2026-12-03T00:00:01.123456789Z"],
+  ["trailing fractional zeros", "2026-12-03T00:00:01.1Z", "2026-12-03T00:00:01.100Z"],
+  ["offset and fraction spelling", "2026-12-03T00:00:01Z", "2026-12-02T20:30:01.000-03:30"],
+  ["explicit zero offset", "2026-12-03T00:00:01+00:00", "2026-12-03T00:00:01Z"],
+])("keeps the patch for equal instants: %s", async (_case, baseTime, patchTime) => {
+  const { result } = await mount();
+  const patch = row("interrupted", patchTime);
+  act(() => {
+    result.current.setState(patchRow(row("running", baseTime)));
+    result.current.setState(patchRow(patch));
+  });
+  expect(result.current.state.sessions[0]).toEqual(patch);
+});
+
+it.each([
+  ["missing", undefined],
+  ["empty", ""],
+  ["malformed", "not a timestamp"],
+  ["no offset", "2030-01-01T00:00:01"],
+  ["invalid calendar date", "2030-02-29T00:00:01Z"],
+  ["24:00 rolls into the next day in Date.parse", "2030-01-01T24:00:00Z"],
+  ["invalid offset minutes", "2030-01-01T00:00:01+00:60"],
+  ["invalid offset hours", "2030-01-01T00:00:01+24:00"],
+  ["fraction beyond Go DTO precision", "2030-01-01T00:00:01.1234567890Z"],
+])("preserves patch fallback for unordered timestamps: %s", async (_case, value) => {
+  const { result } = await mount();
+  // Model an omitted field at the bridge without changing the production Session DTO.
+  const unknown = row("waiting", value ?? "");
+  if (value === undefined) delete (unknown as Partial<Session>).updatedAt;
+  const valid = row("interrupted", "2026-12-02T23:59:59Z");
+  act(() => result.current.setState(patchRow(unknown)));
+  expect(result.current.state.sessions[0]).toEqual(unknown);
+  act(() => result.current.setState(patchRow(valid)));
+  expect(result.current.state.sessions[0]).toEqual(valid);
+});
