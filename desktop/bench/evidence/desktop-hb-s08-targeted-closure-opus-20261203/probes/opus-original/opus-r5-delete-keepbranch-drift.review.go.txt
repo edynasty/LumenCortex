@@ -1,0 +1,126 @@
+package backend
+
+// Opus Round 5 independent probe (DT04-CR-19 attribution). Real embedded Core 9ccc2007, temporary Git
+// repository, no model, no user workspace. Injected with `go test -overlay`; not part of the candidate.
+//
+// Question: after the user confirmed a KeepBranch cleanup against inspection I, an ignored file appears
+// in the owner checkout. Desktop already re-inspects before a Remove (worktreeIdentityDrift, status digest
+// covers ignored entries). Does the Delete path stop the same known drift before dispatch, or does the
+// confirmation reach Core, whose matrix accepts KeepBranch with ignored files and removes the directory?
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+func opusKeepBranchFixture(t *testing.T) (*Runtime, string, Session, SessionRuntime, WorktreeInspection) {
+	t.Helper()
+	useConfigDir(t)
+	r, root := worktreeRuntime(t) // .gitignore lists .env and node_modules/
+	ctx := context.Background()
+	session, identity := worktreeSession(t, r, "keep-branch drift")
+	commitFile(t, identity.Path, "feature.txt", "unapplied work\n") // unapplied, not dirty, nothing ignored
+	insp, err := r.InspectSessionWorktree(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insp.Role != lcx.WorktreeOwner || !insp.Exists || len(insp.UnappliedCommits) == 0 || len(insp.DirtyFiles) != 0 || len(insp.IgnoredFiles) != 0 {
+		t.Fatalf("fixture inspection = role %q exists %v unapplied %d dirty %d ignored %d", insp.Role, insp.Exists, len(insp.UnappliedCommits), len(insp.DirtyFiles), len(insp.IgnoredFiles))
+	}
+	return r, root, session, identity, insp
+}
+
+// The payload WorktreeCleanupDialog sends for the "keepBranch" choice (buildBoundWorktreeCleanup).
+func opusKeepBranchConfirmation(in WorktreeInspection, op string) WorktreeCleanup {
+	token := in.InspectionToken
+	if op == "remove" {
+		token = in.RemoveInspectionToken
+	}
+	return WorktreeCleanup{
+		KeepBranch:                  true,
+		ExpectedWorkspace:           in.Workspace,
+		ExpectedWorkspaceGeneration: in.WorkspaceGeneration,
+		ExpectedCheckoutPath:        in.Path,
+		ExpectedOperation:           op,
+		InspectionToken:             token,
+		ExpectedHead:                in.Head,
+		ExpectedStatusDigest:        in.StatusDigest,
+	}
+}
+
+func TestOpusR5DeleteKeepBranchIgnoredFileAfterInspection(t *testing.T) {
+	r, root, session, identity, insp := opusKeepBranchFixture(t)
+	ctx := context.Background()
+	secret := filepath.Join(identity.Path, ".env")
+	writeFile(t, secret, "LOCAL_SECRET=created-after-the-dialog-opened\n")
+
+	// The drift is observable through the same registered inspection seam Remove re-reads.
+	now, err := r.engine.InspectSessionWorktree(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("observable before dispatch: statusDigest changed=%v ignored=%v head same=%v path same=%v",
+		now.StatusDigest != insp.StatusDigest, now.IgnoredFiles, now.Head == insp.Head, now.Path == insp.Path)
+
+	dispatched := newDispatchCounter(r)
+	out, err := r.DeleteSessionBound(ctx, session.ID, opusKeepBranchConfirmation(insp, "delete"))
+	t.Logf("delete outcome: err=%v refusal=%+v result=%+v dispatch=%d", err, out.Refusal, out.Result, dispatched.Load())
+	t.Logf("after delete: checkout exists=%v .env exists=%v branch kept=%v", exists(identity.Path), exists(secret), identity.Branch != "" && hasBranch(root, identity.Branch))
+	if out.Result != nil && !exists(secret) {
+		t.Errorf("DELETE: the KeepBranch confirmation for inspection without ignored files reached Core (dispatch=%d) and removed %s, an ignored file the dialog never showed", dispatched.Load(), secret)
+	}
+}
+
+func TestOpusR5RemoveKeepBranchIgnoredFileAfterInspection(t *testing.T) {
+	r, _, session, identity, insp := opusKeepBranchFixture(t)
+	ctx := context.Background()
+	secret := filepath.Join(identity.Path, ".env")
+	writeFile(t, secret, "LOCAL_SECRET=created-after-the-dialog-opened\n")
+	dispatched := newDispatchCounter(r)
+	out, err := r.RemoveSessionWorktreeBound(ctx, session.ID, opusKeepBranchConfirmation(insp, "remove"))
+	t.Logf("remove outcome: err=%v refusal=%+v result=%+v dispatch=%d .env exists=%v", err, out.Refusal, out.Result, dispatched.Load(), exists(secret))
+	if err != nil || out.Refusal == nil || out.Refusal.Code != WorktreeRefusalStale || dispatched.Load() != 0 || !exists(secret) {
+		t.Fatalf("REMOVE control: want stale refusal before dispatch with .env intact")
+	}
+}
+
+// Boundary control: the default (no KeepBranch) confirmation with the same late ignored file is refused by
+// Core's matrix (ErrWorktreeIgnored), so the loss above is specific to KeepBranch.
+func TestOpusR5DeleteDefaultIgnoredFileAfterInspectionIsRefusedByCore(t *testing.T) {
+	useConfigDir(t)
+	r, _ := worktreeRuntime(t)
+	ctx := context.Background()
+	session, identity := worktreeSession(t, r, "default drift")
+	insp, err := r.InspectSessionWorktree(ctx, session.ID)
+	if err != nil || insp.Role != lcx.WorktreeOwner || len(insp.IgnoredFiles) != 0 || len(insp.UnappliedCommits) != 0 {
+		t.Fatalf("clean inspection = %+v, %v", insp, err)
+	}
+	secret := filepath.Join(identity.Path, ".env")
+	writeFile(t, secret, "LOCAL_SECRET=late\n")
+	cleanup := opusKeepBranchConfirmation(insp, "delete")
+	cleanup.KeepBranch = false
+	dispatched := newDispatchCounter(r)
+	out, err := r.DeleteSessionBound(ctx, session.ID, cleanup)
+	t.Logf("default delete outcome: err=%v refusal=%+v result=%+v dispatch=%d .env exists=%v", err, out.Refusal, out.Result, dispatched.Load(), exists(secret))
+	if out.Result != nil || !exists(secret) {
+		t.Fatalf("default confirmation removed a late ignored file")
+	}
+}
+
+// Scope control: a late untracked (not ignored) file is dirty work; Core's matrix refuses KeepBranch
+// with dirty files on its own, so it survives. The loss above is specific to ignored entries.
+func TestOpusR5DeleteKeepBranchUntrackedFileAfterInspectionIsRefusedByCore(t *testing.T) {
+	r, _, session, identity, insp := opusKeepBranchFixture(t)
+	ctx := context.Background()
+	draft := filepath.Join(identity.Path, "draft.txt")
+	writeFile(t, draft, "late untracked work\n")
+	dispatched := newDispatchCounter(r)
+	out, err := r.DeleteSessionBound(ctx, session.ID, opusKeepBranchConfirmation(insp, "delete"))
+	t.Logf("untracked delete outcome: err=%v refusal=%+v result=%+v dispatch=%d draft exists=%v", err, out.Refusal, out.Result, dispatched.Load(), exists(draft))
+	if out.Result != nil || !exists(draft) {
+		t.Fatalf("KeepBranch removed late untracked work")
+	}
+}

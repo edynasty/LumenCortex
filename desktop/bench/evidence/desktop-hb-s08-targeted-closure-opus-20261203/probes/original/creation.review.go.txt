@@ -1,0 +1,26 @@
+package main
+
+import "testing"
+
+// Run with go test -overlay, using a temporary project with no Git repository.
+func TestReviewWorktreeCreationFailureDoesNotLeaveAHiddenSession(t *testing.T) {
+	p := newScriptedProvider(t, "unused local answer")
+	baselineHome(t, p.catalog())
+	app, _ := baselineApp(t, canonicalTempDir(t))
+	before, err := app.GetState()
+	if err != nil || len(before.Sessions) != 0 {
+		t.Fatalf("seed state: sessions=%d, err=%v", len(before.Sessions), err)
+	}
+	row, createErr := app.CreateSessionWithRuntime("ordinary worktree task", nil, "worktree", "HEAD")
+	if createErr == nil {
+		t.Fatal("fixture did not exercise worktree provision failure")
+	}
+	after, err := app.GetState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("create returned id=%q; list after error has %d sessions; model requests=%d; create error=%v", row.ID, len(after.Sessions), p.requests.Load(), createErr)
+	if row.ID == "" && len(after.Sessions) != 0 {
+		t.Fatal("failed create persisted a session without returning its identity")
+	}
+}

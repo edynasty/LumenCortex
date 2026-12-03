@@ -1,0 +1,10 @@
+# 2026-12-03T08:47:29Z CR-19 supplemental probe, Desktop 975a1a51 + closure diff, Core 9ccc20075de0f07d472e2d250348a4cb66df616c; expected FAIL = Core blocker evidence
+$ go test -overlay=<cr19> -race -count=1 -v -run ^TestOpusTCResidualWindowAfterRereadIsCoreCR19$ ./internal/backend
+    z_opus_tc_cr19_test.go:33: delete outcome: err=<nil> refusal=<nil> result=&{SessionID:session_b933cdd2c9e88021315e1772 Worktree:{Action:removed Path: Branch: DirectoryRemoved:true BranchDeleted:false BranchKept:true Discarded:false Commits:[] IgnoredFiles:[]} DeletedChildren:[]}
+    z_opus_tc_cr19_test.go:34: after delete: checkout exists=false .env exists=false branch kept=true
+    z_opus_tc_cr19_test.go:36: CR-19 residual: an ignored file written after Desktop's last check reached Core with the KeepBranch confirmation and was removed; Core must compare the confirmed head/status digest (ignored entries included) under its own lease for every destructive cleanup, not only Discard
+--- FAIL: TestOpusTCResidualWindowAfterRereadIsCoreCR19 (1.07s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex-Desktop/internal/backend	1.749s
+FAIL
+CR19_RESIDUAL_EXIT=1
