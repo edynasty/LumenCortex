@@ -3,11 +3,14 @@ package exp002r
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,33 +34,43 @@ const (
 var (
 	ErrBudgetStateUncertain = errors.New("proxy budget state uncertain or corrupted; fail-closed")
 	ErrPaidNetworkDisabled  = errors.New("AllowPaidNetwork is false; live paid provider access is blocked")
+	ErrInvalidCostPolicy    = errors.New("cannot establish credible worst-case cost upper bound")
 )
 
-// StageBudgetSpec is the single reconciled budget authority for EXP-002-R (Owner §8).
-// Request budget, Token budget, and Provider USD billing are tracked strictly separately.
+// StageBudgetSpec is the single reconciled budget authority for EXP-002-R (Owner §6/§8).
+// Explicitly separates:
+//  1. Local Request Hard Cap (MaxRequests + stage shares Prefork/Branch/Recovery)
+//  2. Local Token Hard Cap (MaxTokens + MaxTokensPerBranch, enforced via pre-request reservation)
+//  3. Provider Billed Tokens (verified usage only)
+//  4. Actual Supplier Invoice (UNKNOWN locally; only from authorized Sub2API/provider billing records)
+//  5. Conservative Worst-Case Cost Reservation (MaxCostUSD + WorstCaseInput/OutputUSDPer1M)
 type StageBudgetSpec struct {
-	Stage                   string `json:"stage"`
-	ForkCount               int    `json:"forkCount"`
-	ForklessAllowance       int    `json:"forklessAllowance"`
-	PreforkMaxSteps         int    `json:"preforkMaxSteps"`
-	BranchCount             int    `json:"branchCount"`
-	MaxStepsPerBranch       int    `json:"maxStepsPerBranch"`
-	RecoveryTaskAllowance   int    `json:"recoveryTaskAllowance"`
-	MaxRecoveryRetries      int    `json:"maxRecoveryRetries"`
-	PreforkMaxRequests      int    `json:"preforkMaxRequests"`
-	BranchMaxRequests       int    `json:"branchMaxRequests"`
-	RecoveryReserveRequests int    `json:"recoveryReserveRequests"`
-	MaxRequests             int    `json:"maxRequests"`
-	MaxRequestsPerTask      int    `json:"maxRequestsPerTask"`
-	MaxTokens               int64  `json:"maxTokens"`
-	MaxTokensPerBranch      int64  `json:"maxTokensPerBranch"`
-	MaxConcurrency          int    `json:"maxConcurrency"`
-	TrialTimeoutSeconds     int    `json:"trialTimeoutSeconds"`
-	RequestTimeoutSeconds   int    `json:"requestTimeoutSeconds"`
-	AllowPaidNetwork        bool   `json:"allowPaidNetwork"`
+	Stage                   string  `json:"stage"`
+	ForkCount               int     `json:"forkCount"`
+	ForklessAllowance       int     `json:"forklessAllowance"`
+	PreforkMaxSteps         int     `json:"preforkMaxSteps"`
+	BranchCount             int     `json:"branchCount"`
+	MaxStepsPerBranch       int     `json:"maxStepsPerBranch"`
+	RecoveryTaskAllowance   int     `json:"recoveryTaskAllowance"`
+	MaxRecoveryRetries      int     `json:"maxRecoveryRetries"`
+	PreforkMaxRequests      int     `json:"preforkMaxRequests"`
+	BranchMaxRequests       int     `json:"branchMaxRequests"`
+	RecoveryReserveRequests int     `json:"recoveryReserveRequests"`
+	MaxRequests             int     `json:"maxRequests"`
+	MaxRequestsPerTask      int     `json:"maxRequestsPerTask"`
+	MaxTokens               int64   `json:"maxTokens"`
+	MaxTokensPerBranch      int64   `json:"maxTokensPerBranch"`
+	MaxCostUSD              float64 `json:"maxCostUsd"`
+	WorstCaseInputUSDPer1M  float64 `json:"worstCaseInputUsdPer1m"`
+	WorstCaseOutputUSDPer1M float64 `json:"worstCaseOutputUsdPer1m"`
+	MaxConcurrency          int     `json:"maxConcurrency"`
+	TrialTimeoutSeconds     int     `json:"trialTimeoutSeconds"`
+	RequestTimeoutSeconds   int     `json:"requestTimeoutSeconds"`
+	AllowPaidNetwork        bool    `json:"allowPaidNetwork"`
 }
 
-// DefaultStage1BudgetSpec returns the audited Stage 1 engineering pilot budget (1,300 requests, 12M tokens, AllowPaidNetwork=false).
+// DefaultStage1BudgetSpec returns the audited Stage 1 engineering pilot budget
+// (1,300 requests, 12M tokens, $15.00 conservative USD reservation cap, AllowPaidNetwork=false).
 func DefaultStage1BudgetSpec() StageBudgetSpec {
 	return StageBudgetSpec{
 		Stage:                   "paired_fork_pilot",
@@ -75,6 +88,9 @@ func DefaultStage1BudgetSpec() StageBudgetSpec {
 		MaxRequestsPerTask:      85, // 10 prefork + 3*15 branch + 2*15 recovery
 		MaxTokens:               12_000_000,
 		MaxTokensPerBranch:      120_000,
+		MaxCostUSD:              15.00, // conservative pre-request USD reservation hard cap (2x safety margin rates)
+		WorstCaseInputUSDPer1M:  0.56,  // 2x reference list price ($0.28/1M) conservative upper bound
+		WorstCaseOutputUSDPer1M: 0.84,  // 2x reference list price ($0.42/1M) conservative upper bound
 		MaxConcurrency:          2,
 		TrialTimeoutSeconds:     900,
 		RequestTimeoutSeconds:   120,
@@ -82,7 +98,7 @@ func DefaultStage1BudgetSpec() StageBudgetSpec {
 	}
 }
 
-// DefaultStage2BudgetSpec returns the audited Stage 2 formal study budget (7,500 requests, 72M tokens, AllowPaidNetwork=false).
+// DefaultStage2BudgetSpec returns the Stage 2 formal study budget specification (deferred per Owner §11).
 func DefaultStage2BudgetSpec() StageBudgetSpec {
 	return StageBudgetSpec{
 		Stage:                   "paired_fork_formal",
@@ -100,6 +116,9 @@ func DefaultStage2BudgetSpec() StageBudgetSpec {
 		MaxRequestsPerTask:      85,
 		MaxTokens:               72_000_000,
 		MaxTokensPerBranch:      120_000,
+		MaxCostUSD:              90.00,
+		WorstCaseInputUSDPer1M:  0.56,
+		WorstCaseOutputUSDPer1M: 0.84,
 		MaxConcurrency:          2,
 		TrialTimeoutSeconds:     900,
 		RequestTimeoutSeconds:   120,
@@ -134,6 +153,9 @@ func (b StageBudgetSpec) Validate() error {
 	if b.MaxTokens <= 0 || b.MaxTokensPerBranch <= 0 {
 		return errors.New("maxTokens and maxTokensPerBranch must be positive")
 	}
+	if b.MaxCostUSD <= 0 || b.WorstCaseInputUSDPer1M <= 0 || b.WorstCaseOutputUSDPer1M <= 0 {
+		return ErrInvalidCostPolicy
+	}
 	if b.TrialTimeoutSeconds <= 0 || b.TrialTimeoutSeconds > 900 {
 		return fmt.Errorf("trialTimeoutSeconds %d out of (0,900]", b.TrialTimeoutSeconds)
 	}
@@ -143,10 +165,14 @@ func (b StageBudgetSpec) Validate() error {
 	return nil
 }
 
-// ProxyConfig configures the fail-closed local AdmissionProxy with separate Request & Token budgets.
+// ProxyConfig configures the fail-closed local AdmissionProxy with conservative pre-request
+// Request, Token, and Cost reservations.
 type ProxyConfig struct {
+	RunID                   string
 	Stage                   string
 	MaxRequests             int
+	PreforkMaxRequests      int // optional stage share cap (0 = unrestricted beyond normal cap)
+	BranchMaxRequests       int // optional stage share cap (0 = unrestricted beyond normal cap)
 	MaxRequestsPerTask      int
 	RecoveryReserveRequests int
 	MaxStepsPerBranch       int
@@ -154,6 +180,10 @@ type ProxyConfig struct {
 	MaxRecoveryRetries      int
 	MaxTokens               int64
 	MaxTokensPerBranch      int64
+	ThinkingReserveTokens   int64   // extra conservative per-request output/thinking token reserve
+	MaxCostUSD              float64 // conservative worst-case USD reservation hard cap (>0 required if cost rates set)
+	WorstCaseInputUSDPer1M  float64
+	WorstCaseOutputUSDPer1M float64
 	MaxConcurrency          int
 	RequestTimeout          time.Duration
 	AllowedModel            string
@@ -163,31 +193,39 @@ type ProxyConfig struct {
 }
 
 // LedgerEntry records one durably persisted admission event.
-// Lifecycle: written as status="in_flight" BEFORE forwarding to upstream, then finalized to
-// "completed" or "upstream_error". Any "in_flight" entry found on restart triggers fail-closed!
+// Lifecycle: written as status="in_flight" with ReservedTokens/ReservedCostUSD BEFORE dialing upstream,
+// then finalized to "completed" (settled usage + unused reserve released) or "uncertain_usage_halted"
+// (worst-case reserve retained, proxy durably halted!).
 type LedgerEntry struct {
-	Seq              int    `json:"seq"`
-	TimestampUTC     string `json:"timestampUtc"`
-	RequestID        string `json:"requestId"`
-	ExpTag           string `json:"expTag"`
-	Stage            string `json:"stage"`
-	Branch           string `json:"branch"`
-	TaskID           string `json:"taskId"`
-	Step             int    `json:"step"`
-	RecoveryAttempt  int    `json:"recoveryAttempt,omitempty"`
-	Model            string `json:"model"`
-	Status           string `json:"status"` // "in_flight" | "completed" | "upstream_error"
-	UpstreamStatus   int    `json:"upstreamStatus"`
-	PromptTokens     int64  `json:"promptTokens"`
-	CachedTokens     int64  `json:"cachedTokens"`
-	CompletionTokens int64  `json:"completionTokens"`
-	TotalTokens      int64  `json:"totalTokens"`
+	Seq               int     `json:"seq"`
+	TimestampUTC      string  `json:"timestampUtc"`
+	RequestID         string  `json:"requestId"`
+	ExpTag            string  `json:"expTag"`
+	Stage             string  `json:"stage"`
+	Branch            string  `json:"branch"`
+	TaskID            string  `json:"taskId"`
+	Step              int     `json:"step"`
+	RecoveryAttempt   int     `json:"recoveryAttempt,omitempty"`
+	Model             string  `json:"model"`
+	Status            string  `json:"status"` // "in_flight" | "completed" | "upstream_error" | "uncertain_usage_halted"
+	UpstreamStatus    int     `json:"upstreamStatus"`
+	ReservedTokens    int64   `json:"reservedTokens"`
+	ReservedCostUSD   float64 `json:"reservedCostUsd"`
+	PromptTokens      int64   `json:"promptTokens"`
+	CachedTokens      int64   `json:"cachedTokens"`
+	CompletionTokens  int64   `json:"completionTokens"`
+	TotalTokens       int64   `json:"totalTokens"`
+	SettledEstCostUSD float64 `json:"settledEstCostUsd"`
+	HaltNote          string  `json:"haltNote,omitempty"`
 }
 
-// ProxyState is the durably persisted state of AdmissionProxy.
+// ProxyState is the durably persisted state of AdmissionProxy with SHA-256 integrity binding.
 type ProxyState struct {
+	RunID                   string           `json:"runId"`
 	Stage                   string           `json:"stage"`
 	MaxRequests             int              `json:"maxRequests"`
+	PreforkMaxRequests      int              `json:"preforkMaxRequests"`
+	BranchMaxRequests       int              `json:"branchMaxRequests"`
 	MaxRequestsPerTask      int              `json:"maxRequestsPerTask"`
 	RecoveryReserveRequests int              `json:"recoveryReserveRequests"`
 	MaxStepsPerBranch       int              `json:"maxStepsPerBranch"`
@@ -195,26 +233,41 @@ type ProxyState struct {
 	MaxRecoveryRetries      int              `json:"maxRecoveryRetries"`
 	MaxTokens               int64            `json:"maxTokens"`
 	MaxTokensPerBranch      int64            `json:"maxTokensPerBranch"`
+	MaxCostUSD              float64          `json:"maxCostUsd"`
+	WorstCaseInputUSDPer1M  float64          `json:"worstCaseInputUsdPer1m"`
+	WorstCaseOutputUSDPer1M float64          `json:"worstCaseOutputUsdPer1m"`
+	Halted                  bool             `json:"halted"`
+	OwnerStopped            bool             `json:"ownerStopped"`
+	HaltReason              string           `json:"haltReason,omitempty"`
 	NextSeq                 int              `json:"nextSeq"`
 	TotalForwarded          int              `json:"totalForwarded"`
 	NormalForwarded         int              `json:"normalForwarded"`
+	PreforkForwarded        int              `json:"preforkForwarded"`
+	BranchForwarded         int              `json:"branchForwarded"`
 	RecoveryForwarded       int              `json:"recoveryForwarded"`
 	TotalPromptTokens       int64            `json:"totalPromptTokens"`
 	TotalCachedTokens       int64            `json:"totalCachedTokens"`
 	TotalCompletionTokens   int64            `json:"totalCompletionTokens"`
 	TotalTokens             int64            `json:"totalTokens"`
+	InFlightReservedTokens  int64            `json:"inFlightReservedTokens"`
+	UncertainLockedTokens   int64            `json:"uncertainLockedTokens"`
+	SettledEstCostUSD       float64          `json:"settledEstCostUsd"`
+	InFlightReservedCostUSD float64          `json:"inFlightReservedCostUsd"`
+	UncertainLockedCostUSD  float64          `json:"uncertainLockedCostUsd"`
 	ActualCostStatus        string           `json:"actualCostStatus"`
 	SeenRequestIDs          map[string]bool  `json:"seenRequestIds"`
 	BranchSteps             map[string]int   `json:"branchSteps"`
 	BranchTokens            map[string]int64 `json:"branchTokens"`
+	InFlightBranchTokens    map[string]int64 `json:"inFlightBranchTokens"`
 	TaskRequests            map[string]int   `json:"taskRequests"`
 	TaskRecoveryRetries     map[string]int   `json:"taskRecoveryRetries"`
 	RecoveryAttemptSteps    map[string]int   `json:"recoveryAttemptSteps"`
 	Ledger                  []LedgerEntry    `json:"ledger"`
+	StateChecksumSHA256     string           `json:"stateChecksumSha256"`
 }
 
-// AdmissionProxy enforces all 14 budget, model-lock, network-isolation, crash-recovery, and
-// fail-closed persistence gates for EXP-002-R (Owner §8).
+// AdmissionProxy enforces all budget, token/cost reservation, model-lock, network-isolation,
+// crash-recovery, and persistent fail-closed stop gates for EXP-002-R (Owner §6 & §8 / S1-F04).
 type AdmissionProxy struct {
 	mu          sync.Mutex
 	cfg         ProxyConfig
@@ -226,7 +279,6 @@ type AdmissionProxy struct {
 	inFlight    atomic.Int64
 	maxInFlight atomic.Int64
 	stopped     atomic.Bool
-	stopReason  string
 }
 
 // NewAdmissionProxy creates a fail-closed loopback-only AdmissionProxy.
@@ -237,14 +289,32 @@ func NewAdmissionProxy(upstreamRawURL, statePath string, cfg ProxyConfig) (*Admi
 	if cfg.Stage == "" {
 		cfg.Stage = "paired_fork_pilot"
 	}
+	if cfg.RunID == "" {
+		cfg.RunID = "exp002r-run-default"
+	}
 	if cfg.MaxRequests <= 0 {
 		return nil, errors.New("maxRequests must be > 0")
+	}
+	if cfg.RecoveryReserveRequests < 0 || cfg.RecoveryReserveRequests > cfg.MaxRequests {
+		return nil, errors.New("invalid recoveryReserveRequests")
 	}
 	if cfg.MaxTokens <= 0 {
 		cfg.MaxTokens = 12_000_000
 	}
 	if cfg.MaxTokensPerBranch <= 0 {
 		cfg.MaxTokensPerBranch = 120_000
+	}
+	if cfg.MaxCostUSD == 0 {
+		cfg.MaxCostUSD = 15.0
+		if cfg.WorstCaseInputUSDPer1M == 0 {
+			cfg.WorstCaseInputUSDPer1M = 0.56
+		}
+		if cfg.WorstCaseOutputUSDPer1M == 0 {
+			cfg.WorstCaseOutputUSDPer1M = 0.84
+		}
+	}
+	if cfg.MaxCostUSD < 0 || cfg.WorstCaseInputUSDPer1M <= 0 || cfg.WorstCaseOutputUSDPer1M <= 0 {
+		return nil, ErrInvalidCostPolicy
 	}
 	if cfg.MaxConcurrency < 1 || cfg.MaxConcurrency > 2 {
 		return nil, fmt.Errorf("maxConcurrency %d must be in [1,2]", cfg.MaxConcurrency)
@@ -345,8 +415,18 @@ func validateLoopbackTarget(raw string, rejectGatewayPort bool) (*url.URL, error
 	return u, nil
 }
 
+func computeStateChecksum(st ProxyState) (string, error) {
+	cp := st
+	cp.StateChecksumSHA256 = ""
+	raw, err := json.Marshal(cp)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func (p *AdmissionProxy) loadOrInitState() error {
-	// Fail closed if an orphaned temp file exists alongside missing/stale state (abnormal crash indicator).
 	if _, tmpErr := os.Stat(p.statePath + ".tmp"); tmpErr == nil {
 		return fmt.Errorf("%w: orphaned temp state file %s.tmp detected from abnormal exit", ErrBudgetStateUncertain, p.statePath)
 	}
@@ -354,8 +434,11 @@ func (p *AdmissionProxy) loadOrInitState() error {
 	raw, err := os.ReadFile(p.statePath)
 	if errors.Is(err, os.ErrNotExist) {
 		p.state = ProxyState{
+			RunID:                   p.cfg.RunID,
 			Stage:                   p.cfg.Stage,
 			MaxRequests:             p.cfg.MaxRequests,
+			PreforkMaxRequests:      p.cfg.PreforkMaxRequests,
+			BranchMaxRequests:       p.cfg.BranchMaxRequests,
 			MaxRequestsPerTask:      p.cfg.MaxRequestsPerTask,
 			RecoveryReserveRequests: p.cfg.RecoveryReserveRequests,
 			MaxStepsPerBranch:       p.cfg.MaxStepsPerBranch,
@@ -363,10 +446,14 @@ func (p *AdmissionProxy) loadOrInitState() error {
 			MaxRecoveryRetries:      p.cfg.MaxRecoveryRetries,
 			MaxTokens:               p.cfg.MaxTokens,
 			MaxTokensPerBranch:      p.cfg.MaxTokensPerBranch,
+			MaxCostUSD:              p.cfg.MaxCostUSD,
+			WorstCaseInputUSDPer1M:  p.cfg.WorstCaseInputUSDPer1M,
+			WorstCaseOutputUSDPer1M: p.cfg.WorstCaseOutputUSDPer1M,
 			ActualCostStatus:        ActualCostUnknown,
 			SeenRequestIDs:          map[string]bool{},
 			BranchSteps:             map[string]int{},
 			BranchTokens:            map[string]int64{},
+			InFlightBranchTokens:    map[string]int64{},
 			TaskRequests:            map[string]int{},
 			TaskRecoveryRetries:     map[string]int{},
 			RecoveryAttemptSteps:    map[string]int{},
@@ -384,21 +471,51 @@ func (p *AdmissionProxy) loadOrInitState() error {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return fmt.Errorf("%w: corrupt state file %s: %v", ErrBudgetStateUncertain, p.statePath, err)
 	}
+	// Verify SHA-256 state integrity checksum (catches counter tampering / truncation).
+	wantSum, sumErr := computeStateChecksum(st)
+	if sumErr != nil || st.StateChecksumSHA256 == "" || st.StateChecksumSHA256 != wantSum {
+		return fmt.Errorf("%w: state checksum mismatch or missing (tampered/corrupt ledger)", ErrBudgetStateUncertain)
+	}
 	if st.Stage != p.cfg.Stage {
 		return fmt.Errorf("%w: stage mismatch persisted=%q config=%q", ErrBudgetStateUncertain, st.Stage, p.cfg.Stage)
 	}
-	// Never allow restart to raise caps above persisted caps!
+	if st.RunID != "" && p.cfg.RunID != "" && st.RunID != p.cfg.RunID {
+		return fmt.Errorf("%w: runId mismatch persisted=%q config=%q", ErrBudgetStateUncertain, st.RunID, p.cfg.RunID)
+	}
+	// Never allow restart to raise caps above persisted caps; DO honor lowered caps!
 	if st.MaxRequests > 0 && p.cfg.MaxRequests > st.MaxRequests {
 		return fmt.Errorf("%w: cannot raise maxRequests across restart (%d -> %d)", ErrBudgetStateUncertain, st.MaxRequests, p.cfg.MaxRequests)
 	}
 	if st.MaxTokens > 0 && p.cfg.MaxTokens > st.MaxTokens {
 		return fmt.Errorf("%w: cannot raise maxTokens across restart (%d -> %d)", ErrBudgetStateUncertain, st.MaxTokens, p.cfg.MaxTokens)
 	}
-	// Abnormal crash detection: any unresolved in_flight entry means budget/upstream state is uncertain -> fail closed!
+	if st.MaxCostUSD > 0 && p.cfg.MaxCostUSD > st.MaxCostUSD+1e-9 {
+		return fmt.Errorf("%w: cannot raise maxCostUsd across restart (%.4f -> %.4f)", ErrBudgetStateUncertain, st.MaxCostUSD, p.cfg.MaxCostUSD)
+	}
+	// Verify internal ledger-vs-counter consistency and detect unresolved in_flight crashes!
+	if st.TotalForwarded != len(st.Ledger) || st.NormalForwarded+st.RecoveryForwarded != st.TotalForwarded {
+		return fmt.Errorf("%w: ledger length (%d) != totalForwarded (%d)", ErrBudgetStateUncertain, len(st.Ledger), st.TotalForwarded)
+	}
+	var sumTok int64
 	for _, entry := range st.Ledger {
 		if entry.Status == "in_flight" {
 			return fmt.Errorf("%w: unresolved in_flight request seq=%d id=%s from abnormal proxy exit", ErrBudgetStateUncertain, entry.Seq, entry.RequestID)
 		}
+		sumTok += entry.TotalTokens
+	}
+	if sumTok != st.TotalTokens {
+		return fmt.Errorf("%w: ledger token sum (%d) != totalTokens (%d)", ErrBudgetStateUncertain, sumTok, st.TotalTokens)
+	}
+
+	// Apply lowered config caps if requested (never raises!).
+	if p.cfg.MaxRequests < st.MaxRequests {
+		st.MaxRequests = p.cfg.MaxRequests
+	}
+	if p.cfg.MaxTokens < st.MaxTokens {
+		st.MaxTokens = p.cfg.MaxTokens
+	}
+	if p.cfg.MaxCostUSD < st.MaxCostUSD {
+		st.MaxCostUSD = p.cfg.MaxCostUSD
 	}
 	if st.SeenRequestIDs == nil {
 		st.SeenRequestIDs = map[string]bool{}
@@ -408,6 +525,9 @@ func (p *AdmissionProxy) loadOrInitState() error {
 	}
 	if st.BranchTokens == nil {
 		st.BranchTokens = map[string]int64{}
+	}
+	if st.InFlightBranchTokens == nil {
+		st.InFlightBranchTokens = map[string]int64{}
 	}
 	if st.TaskRequests == nil {
 		st.TaskRequests = map[string]int{}
@@ -420,6 +540,10 @@ func (p *AdmissionProxy) loadOrInitState() error {
 	}
 	st.ActualCostStatus = ActualCostUnknown
 	p.state = st
+	// NEVER auto-clear Halted or OwnerStopped on restart!
+	if st.Halted || st.OwnerStopped {
+		p.stopped.Store(true)
+	}
 	return nil
 }
 
@@ -427,6 +551,11 @@ func (p *AdmissionProxy) persistLocked() error {
 	if err := os.MkdirAll(filepath.Dir(p.statePath), 0o755); err != nil {
 		return err
 	}
+	sum, err := computeStateChecksum(p.state)
+	if err != nil {
+		return err
+	}
+	p.state.StateChecksumSHA256 = sum
 	raw, err := json.MarshalIndent(p.state, "", "  ")
 	if err != nil {
 		return err
@@ -456,20 +585,27 @@ func (p *AdmissionProxy) persistLocked() error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, p.statePath)
+	if err := os.Rename(tmp, p.statePath); err != nil {
+		_ = os.Remove(tmp) // Clean up orphan .tmp on rename failure (fixes Astra P07c!)
+		return err
+	}
+	return nil
 }
 
-// Stop triggers immediate fail-closed mid-run halt on all subsequent proxy requests (Owner §8 gate #14).
+// Stop triggers immediate AND durably persisted mid-run halt (survives restart — fixes Astra Gate 14).
 func (p *AdmissionProxy) Stop(reason string) {
 	p.mu.Lock()
-	if p.stopReason == "" {
-		p.stopReason = reason
+	defer p.mu.Unlock()
+	p.state.OwnerStopped = true
+	p.state.Halted = true
+	if p.state.HaltReason == "" {
+		p.state.HaltReason = reason
 	}
 	p.stopped.Store(true)
-	p.mu.Unlock()
+	_ = p.persistLocked()
 }
 
-// IsStopped reports whether mid-run stop has been activated.
+// IsStopped reports whether persistent halt or mid-run Owner stop is active.
 func (p *AdmissionProxy) IsStopped() bool {
 	return p.stopped.Load()
 }
@@ -479,7 +615,7 @@ func (p *AdmissionProxy) MaxObservedInFlight() int64 {
 	return p.maxInFlight.Load()
 }
 
-// StateSnapshot returns a full deep copy of proxy state (including RecoveryAttemptSteps, BranchTokens, TaskRequests).
+// StateSnapshot returns a full deep copy of proxy state.
 func (p *AdmissionProxy) StateSnapshot() ProxyState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -488,6 +624,7 @@ func (p *AdmissionProxy) StateSnapshot() ProxyState {
 	cp.SeenRequestIDs = maps.Clone(p.state.SeenRequestIDs)
 	cp.BranchSteps = maps.Clone(p.state.BranchSteps)
 	cp.BranchTokens = maps.Clone(p.state.BranchTokens)
+	cp.InFlightBranchTokens = maps.Clone(p.state.InFlightBranchTokens)
 	cp.TaskRequests = maps.Clone(p.state.TaskRequests)
 	cp.TaskRecoveryRetries = maps.Clone(p.state.TaskRecoveryRetries)
 	cp.RecoveryAttemptSteps = maps.Clone(p.state.RecoveryAttemptSteps)
@@ -521,58 +658,85 @@ func parseExpTag(tag string) (parsedTag, error) {
 	return parsedTag{Stage: parts[1], Branch: parts[2], TaskID: parts[3], Step: step}, nil
 }
 
-// parseStrictModelBody rejects duplicate/case-folded keys and returns canonical JSON bytes.
-func parseStrictModelBody(raw []byte) (model string, canonical []byte, err error) {
+// parseStrictModelBody validates top-level JSON keys, model lock, and mandatory explicit max_tokens
+// upper bound (Owner §6: reject any request for which a credible token/cost upper bound cannot be built).
+func parseStrictModelBody(raw []byte, allowedModel string) (model string, maxOutTokens int64, canonical []byte, err error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	tok, err := dec.Token()
 	if err != nil {
-		return "", nil, errors.New("INVALID_JSON_BODY")
+		return "", 0, nil, errors.New("INVALID_JSON_BODY")
 	}
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return "", nil, errors.New("JSON_BODY_MUST_BE_OBJECT")
+		return "", 0, nil, errors.New("JSON_BODY_MUST_BE_OBJECT")
 	}
 	obj := make(map[string]any)
 	seenLower := make(map[string]string)
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
-			return "", nil, errors.New("INVALID_JSON_KEY")
+			return "", 0, nil, errors.New("INVALID_JSON_KEY")
 		}
 		key, ok := kt.(string)
 		if !ok {
-			return "", nil, errors.New("NON_STRING_JSON_KEY")
+			return "", 0, nil, errors.New("NON_STRING_JSON_KEY")
 		}
 		lk := strings.ToLower(key)
 		if prev, dup := seenLower[lk]; dup {
-			return "", nil, fmt.Errorf("DUPLICATE_OR_CASE_COLLIDING_KEY:%s:%s", prev, key)
+			return "", 0, nil, fmt.Errorf("DUPLICATE_OR_CASE_COLLIDING_KEY:%s:%s", prev, key)
 		}
 		seenLower[lk] = key
 		var val any
 		if err := dec.Decode(&val); err != nil {
-			return "", nil, errors.New("INVALID_JSON_VALUE")
+			return "", 0, nil, errors.New("INVALID_JSON_VALUE")
 		}
 		obj[key] = val
 	}
 	if _, err := dec.Token(); err != nil {
-		return "", nil, errors.New("TRUNCATED_JSON_OBJECT")
+		return "", 0, nil, errors.New("TRUNCATED_JSON_OBJECT")
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return "", nil, errors.New("TRAILING_JSON_DATA")
+		return "", 0, nil, errors.New("TRAILING_JSON_DATA")
 	}
 	mv, ok := obj["model"]
 	if !ok {
-		return "", nil, errors.New("MISSING_MODEL_FIELD")
+		return "", 0, nil, errors.New("MISSING_MODEL_FIELD")
 	}
 	ms, ok := mv.(string)
 	if !ok || strings.TrimSpace(ms) == "" {
-		return "", nil, errors.New("INVALID_MODEL_FIELD")
+		return "", 0, nil, errors.New("INVALID_MODEL_FIELD")
+	}
+	if allowedModel != "" && ms != allowedModel {
+		return "", 0, nil, errors.New("MODEL_LOCK_VIOLATION")
+	}
+	// Reject stream=true explicitly (Stage 1 non-streaming JSON only; streaming billing cannot be safely bounded).
+	if sv, hasStream := obj["stream"]; hasStream {
+		if sb, ok := sv.(bool); !ok || sb {
+			return "", 0, nil, errors.New("STREAMING_REQUEST_BLOCKED")
+		}
+	}
+	// Require explicit positive integer max_tokens (or max_completion_tokens) to compute conservative upper bound!
+	var mtRaw any
+	if v, ok := obj["max_tokens"]; ok {
+		mtRaw = v
+	} else if v, ok := obj["max_completion_tokens"]; ok {
+		mtRaw = v
+	} else {
+		return "", 0, nil, errors.New("MISSING_MAX_TOKENS_BOUND")
+	}
+	num, ok := mtRaw.(json.Number)
+	if !ok {
+		return "", 0, nil, errors.New("INVALID_MAX_TOKENS_BOUND")
+	}
+	mt, err := num.Int64()
+	if err != nil || mt <= 0 || mt > 65536 {
+		return "", 0, nil, errors.New("OUT_OF_RANGE_MAX_TOKENS_BOUND")
 	}
 	canon, err := json.Marshal(obj)
 	if err != nil {
-		return "", nil, err
+		return "", 0, nil, err
 	}
-	return ms, canon, nil
+	return ms, mt, canon, nil
 }
 
 func writeProxyError(w http.ResponseWriter, code int, reason string) {
@@ -605,8 +769,6 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusBadRequest, "STAGE_MISMATCH")
 		return
 	}
-
-	// Enforce nominal step range BEFORE budget reservation.
 	if pt.Branch == "prefork" && pt.Step > p.cfg.PreforkMaxSteps {
 		writeProxyError(w, http.StatusBadRequest, "STEP_OUT_OF_RANGE")
 		return
@@ -637,17 +799,26 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE")
 		return
 	}
-	model, canonicalBody, err := parseStrictModelBody(rawBody)
+	model, maxOutTokens, canonicalBody, err := parseStrictModelBody(rawBody, p.cfg.AllowedModel)
 	if err != nil {
+		if err.Error() == "MODEL_LOCK_VIOLATION" {
+			writeProxyError(w, http.StatusForbidden, "MODEL_LOCK_VIOLATION")
+			return
+		}
 		writeProxyError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if model != p.cfg.AllowedModel {
-		writeProxyError(w, http.StatusForbidden, "MODEL_LOCK_VIOLATION")
-		return
-	}
 
-	// Acquire bounded concurrency slot (respecting request context cancellation / stop).
+	// Conservative provable worst-case per-request token & USD cost upper bound BEFORE dialing!
+	// For any byte-level BPE tokenizer, 1 token consumes >= 1 UTF-8 byte, so len(canonicalBody)
+	// is a strict upper bound on prompt tokens (+32 framing overhead).
+	inputUpperBound := int64(len(canonicalBody)) + 32
+	outputUpperBound := maxOutTokens + max(0, p.cfg.ThinkingReserveTokens)
+	reqReserveTokens := inputUpperBound + outputUpperBound
+	reqReserveCostUSD := (float64(inputUpperBound)/1e6)*p.cfg.WorstCaseInputUSDPer1M +
+		(float64(outputUpperBound)/1e6)*p.cfg.WorstCaseOutputUSDPer1M
+
+	// Acquire bounded concurrency slot.
 	select {
 	case p.sem <- struct{}{}:
 		defer func() { <-p.sem }()
@@ -656,18 +827,16 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Re-check stop after acquiring slot.
 	if p.stopped.Load() {
 		writeProxyError(w, http.StatusServiceUnavailable, "RUN_STOPPED")
 		return
 	}
 
-	// Reserve request + token + step gates atomically and persist "in_flight" BEFORE dialing upstream!
 	branchKey := fmt.Sprintf("%s/%s/%s", pt.Stage, pt.Branch, pt.TaskID)
 	recAttKey := fmt.Sprintf("%s/%s/attempt:%d", pt.Stage, pt.TaskID, recoveryAttempt)
 
 	p.mu.Lock()
-	if p.stopped.Load() {
+	if p.stopped.Load() || p.state.Halted || p.state.OwnerStopped {
 		p.mu.Unlock()
 		writeProxyError(w, http.StatusServiceUnavailable, "RUN_STOPPED")
 		return
@@ -682,14 +851,26 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusTooManyRequests, "REQUEST_BUDGET_EXHAUSTED")
 		return
 	}
-	if p.state.TotalTokens >= p.state.MaxTokens {
+	// Atomic pre-request Token hard cap check INCLUDING all concurrent in-flight + uncertain locked tokens!
+	committedTokens := p.state.TotalTokens + p.state.InFlightReservedTokens + p.state.UncertainLockedTokens
+	if committedTokens+reqReserveTokens > p.state.MaxTokens {
 		p.mu.Unlock()
 		writeProxyError(w, http.StatusTooManyRequests, "TOKEN_BUDGET_EXHAUSTED")
 		return
 	}
-	if p.state.MaxTokensPerBranch > 0 && p.state.BranchTokens[branchKey] >= p.state.MaxTokensPerBranch {
+	if p.state.MaxTokensPerBranch > 0 {
+		branchCommitted := p.state.BranchTokens[branchKey] + p.state.InFlightBranchTokens[branchKey]
+		if branchCommitted+reqReserveTokens > p.state.MaxTokensPerBranch {
+			p.mu.Unlock()
+			writeProxyError(w, http.StatusTooManyRequests, "BRANCH_TOKEN_BUDGET_EXHAUSTED")
+			return
+		}
+	}
+	// Atomic pre-request worst-case USD Cost hard cap check!
+	committedCostUSD := p.state.SettledEstCostUSD + p.state.InFlightReservedCostUSD + p.state.UncertainLockedCostUSD
+	if p.state.MaxCostUSD > 0 && committedCostUSD+reqReserveCostUSD > p.state.MaxCostUSD+1e-12 {
 		p.mu.Unlock()
-		writeProxyError(w, http.StatusTooManyRequests, "BRANCH_TOKEN_BUDGET_EXHAUSTED")
+		writeProxyError(w, http.StatusTooManyRequests, "COST_BUDGET_EXHAUSTED")
 		return
 	}
 	if p.state.MaxRequestsPerTask > 0 && p.state.TaskRequests[pt.TaskID] >= p.state.MaxRequestsPerTask {
@@ -717,6 +898,16 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeProxyError(w, http.StatusTooManyRequests, "NORMAL_BUDGET_EXHAUSTED")
 			return
 		}
+		if pt.Branch == "prefork" && p.state.PreforkMaxRequests > 0 && p.state.PreforkForwarded >= p.state.PreforkMaxRequests {
+			p.mu.Unlock()
+			writeProxyError(w, http.StatusTooManyRequests, "PREFORK_SHARE_EXHAUSTED")
+			return
+		}
+		if pt.Branch != "prefork" && p.state.BranchMaxRequests > 0 && p.state.BranchForwarded >= p.state.BranchMaxRequests {
+			p.mu.Unlock()
+			writeProxyError(w, http.StatusTooManyRequests, "BRANCH_SHARE_EXHAUSTED")
+			return
+		}
 		stepCap := p.state.MaxStepsPerBranch
 		if pt.Branch == "prefork" {
 			stepCap = p.state.PreforkMaxSteps
@@ -728,12 +919,15 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Mutate state optimistically under lock, persist durably, and rollback 100% if persist/fsync fails!
+	// Atomically reserve request + token + cost slots and persist "in_flight" BEFORE dialing upstream!
 	p.state.NextSeq++
 	seq := p.state.NextSeq
 	p.state.TotalForwarded++
 	p.state.TaskRequests[pt.TaskID]++
 	p.state.SeenRequestIDs[reqID] = true
+	p.state.InFlightReservedTokens += reqReserveTokens
+	p.state.InFlightReservedCostUSD += reqReserveCostUSD
+	p.state.InFlightBranchTokens[branchKey] += reqReserveTokens
 	if pt.Branch == "recovery" {
 		p.state.RecoveryForwarded++
 		p.state.RecoveryAttemptSteps[recAttKey]++
@@ -742,6 +936,11 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		p.state.NormalForwarded++
+		if pt.Branch == "prefork" {
+			p.state.PreforkForwarded++
+		} else {
+			p.state.BranchForwarded++
+		}
 		p.state.BranchSteps[branchKey]++
 	}
 	entryIdx := len(p.state.Ledger)
@@ -757,14 +956,25 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		RecoveryAttempt: recoveryAttempt,
 		Model:           model,
 		Status:          "in_flight",
+		ReservedTokens:  reqReserveTokens,
+		ReservedCostUSD: reqReserveCostUSD,
 	})
 
 	if err := p.persistLocked(); err != nil {
-		// Full rollback on fsync/write failure!
+		// 100% clean rollback (including zero-value map key cleanup — fixes Astra P07a!).
 		p.state.NextSeq--
 		p.state.TotalForwarded--
 		p.state.TaskRequests[pt.TaskID]--
+		if p.state.TaskRequests[pt.TaskID] == 0 {
+			delete(p.state.TaskRequests, pt.TaskID)
+		}
 		delete(p.state.SeenRequestIDs, reqID)
+		p.state.InFlightReservedTokens -= reqReserveTokens
+		p.state.InFlightReservedCostUSD = maxFloat0(p.state.InFlightReservedCostUSD - reqReserveCostUSD)
+		p.state.InFlightBranchTokens[branchKey] -= reqReserveTokens
+		if p.state.InFlightBranchTokens[branchKey] == 0 {
+			delete(p.state.InFlightBranchTokens, branchKey)
+		}
 		if pt.Branch == "recovery" {
 			p.state.RecoveryForwarded--
 			p.state.RecoveryAttemptSteps[recAttKey]--
@@ -778,6 +988,11 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			p.state.NormalForwarded--
+			if pt.Branch == "prefork" {
+				p.state.PreforkForwarded--
+			} else {
+				p.state.BranchForwarded--
+			}
 			p.state.BranchSteps[branchKey]--
 			if p.state.BranchSteps[branchKey] == 0 {
 				delete(p.state.BranchSteps, branchKey)
@@ -800,13 +1015,12 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer p.inFlight.Add(-1)
 
-	// Forward canonical JSON to loopback upstream (stripping any Authorization header in offline mode).
 	targetURL := *p.upstreamURL
 	targetURL.Path = r.URL.Path
 	targetURL.RawQuery = r.URL.RawQuery
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL.String(), bytes.NewReader(canonicalBody))
 	if err != nil {
-		p.finalizeLedger(entryIdx, 0, "upstream_error", 0, 0, 0, branchKey)
+		p.haltUncertainLedger(entryIdx, 0, "UPSTREAM_BUILD_FAILED", reqReserveTokens, reqReserveCostUSD, branchKey)
 		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_BUILD_FAILED")
 		return
 	}
@@ -816,28 +1030,77 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := p.client.Do(upReq)
 	if err != nil {
-		p.finalizeLedger(entryIdx, 0, "upstream_error", 0, 0, 0, branchKey)
 		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			// Timeout where upstream may have billed -> persistent fail-closed halt!
+			p.haltUncertainLedger(entryIdx, 0, "TIMEOUT_BILLING_UNCONFIRMED", reqReserveTokens, reqReserveCostUSD, branchKey)
 			writeProxyError(w, http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT")
 			return
 		}
+		p.haltUncertainLedger(entryIdx, 0, "UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED", reqReserveTokens, reqReserveCostUSD, branchKey)
 		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_ERROR")
 		return
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes))
-	if err != nil {
-		p.finalizeLedger(entryIdx, resp.StatusCode, "upstream_error", 0, 0, 0, branchKey)
-		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_READ_ERROR")
+
+	// Detect unexpected streaming responses immediately (billing cannot be settled reliably).
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		p.haltUncertainLedger(entryIdx, resp.StatusCode, "STREAMING_USAGE_UNSUPPORTED", reqReserveTokens, reqReserveCostUSD, branchKey)
+		writeProxyError(w, http.StatusBadGateway, "STREAMING_USAGE_UNSUPPORTED")
 		return
 	}
 
-	promptTok, cachedTok, compTok := extractTokenUsage(respBody)
-	status := "completed"
-	if resp.StatusCode >= 400 {
-		status = "upstream_error"
+	// Read MaxBodyBytes+1 so oversized responses are NEVER silently truncated and returned as 200 (fixes Astra P05!).
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
+	if err != nil {
+		p.haltUncertainLedger(entryIdx, resp.StatusCode, "UPSTREAM_READ_INTERRUPTED_USAGE_UNKNOWN", reqReserveTokens, reqReserveCostUSD, branchKey)
+		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_READ_ERROR")
+		return
 	}
-	p.finalizeLedger(entryIdx, resp.StatusCode, status, promptTok, cachedTok, compTok, branchKey)
+	if len(respBody) > MaxBodyBytes {
+		p.haltUncertainLedger(entryIdx, resp.StatusCode, "UPSTREAM_RESPONSE_OVERSIZED_USAGE_UNKNOWN", reqReserveTokens, reqReserveCostUSD, branchKey)
+		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_RESPONSE_OVERSIZED")
+		return
+	}
+
+	// For non-2xx upstream errors: if valid usage is absent, halt conservatively on 5xx (potential billing),
+	// or settle 0 on deterministic client-side 4xx if clearly unbilled; to be maximally safe, halt on 5xx!
+	if resp.StatusCode >= 500 {
+		p.haltUncertainLedger(entryIdx, resp.StatusCode, fmt.Sprintf("UPSTREAM_5XX_%d_BILLING_UNCONFIRMED", resp.StatusCode), reqReserveTokens, reqReserveCostUSD, branchKey)
+		writeProxyError(w, resp.StatusCode, "UPSTREAM_5XX_HALTED")
+		return
+	}
+	if resp.StatusCode >= 400 {
+		// Upstream 4xx error: persist status="upstream_error", release unused reserve; fail-closed if persist fails!
+		if err := p.settleLedger(entryIdx, resp.StatusCode, "upstream_error", 0, 0, 0, reqReserveTokens, reqReserveCostUSD, branchKey); err != nil {
+			writeProxyError(w, http.StatusServiceUnavailable, "FINALIZE_PERSISTENCE_FAILED")
+			return
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(respBody)
+		return
+	}
+
+	// 2xx response: strictly verify usage and response model (NEVER treat missing/invalid usage as 0!).
+	promptTok, cachedTok, compTok, respModel, uErr := parseStrictUsageAndModel(respBody)
+	if uErr != nil {
+		p.haltUncertainLedger(entryIdx, resp.StatusCode, "USAGE_MISSING_OR_INVALID:"+uErr.Error(), reqReserveTokens, reqReserveCostUSD, branchKey)
+		writeProxyError(w, http.StatusBadGateway, "USAGE_MISSING_OR_INVALID")
+		return
+	}
+	if respModel != "" && respModel != p.cfg.AllowedModel {
+		p.haltUncertainLedger(entryIdx, resp.StatusCode, "UPSTREAM_MODEL_MISMATCH:"+respModel, reqReserveTokens, reqReserveCostUSD, branchKey)
+		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_MODEL_MISMATCH")
+		return
+	}
+
+	// Settle verified usage & persist durably; if finalize persist/fsync fails -> 503 + persistent halt (NEVER 200!).
+	if err := p.settleLedger(entryIdx, resp.StatusCode, "completed", promptTok, cachedTok, compTok, reqReserveTokens, reqReserveCostUSD, branchKey); err != nil {
+		writeProxyError(w, http.StatusServiceUnavailable, "FINALIZE_PERSISTENCE_FAILED")
+		return
+	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
@@ -846,15 +1109,35 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(respBody)
 }
 
-func (p *AdmissionProxy) finalizeLedger(idx, statusCode int, status string, promptTok, cachedTok, compTok int64, branchKey string) {
-	// Never double-count cached tokens: TotalTokens = PromptTokens + CompletionTokens (cached <= prompt).
+func maxFloat0(v float64) float64 {
+	if v < 0 || math.IsNaN(v) {
+		return 0
+	}
+	return v
+}
+
+// settleLedger releases the in-flight reservation and commits verified settled usage & cost durably.
+// If finalize persist/fsync fails, enters immediate fail-closed halt and returns an error so the caller NEVER sends HTTP 200!
+func (p *AdmissionProxy) settleLedger(idx, statusCode int, status string, promptTok, cachedTok, compTok, reservedTok int64, reservedCost float64, branchKey string) error {
 	if cachedTok > promptTok {
 		cachedTok = promptTok
 	}
 	totalTok := promptTok + compTok
+	settledCost := (float64(promptTok)/1e6)*p.cfg.WorstCaseInputUSDPer1M +
+		(float64(compTok)/1e6)*p.cfg.WorstCaseOutputUSDPer1M
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.state.InFlightReservedTokens -= reservedTok
+	if p.state.InFlightReservedTokens < 0 {
+		p.state.InFlightReservedTokens = 0
+	}
+	p.state.InFlightReservedCostUSD = maxFloat0(p.state.InFlightReservedCostUSD - reservedCost)
+	p.state.InFlightBranchTokens[branchKey] -= reservedTok
+	if p.state.InFlightBranchTokens[branchKey] <= 0 {
+		delete(p.state.InFlightBranchTokens, branchKey)
+	}
+
 	if idx >= 0 && idx < len(p.state.Ledger) {
 		p.state.Ledger[idx].Status = status
 		p.state.Ledger[idx].UpstreamStatus = statusCode
@@ -862,31 +1145,117 @@ func (p *AdmissionProxy) finalizeLedger(idx, statusCode int, status string, prom
 		p.state.Ledger[idx].CachedTokens = cachedTok
 		p.state.Ledger[idx].CompletionTokens = compTok
 		p.state.Ledger[idx].TotalTokens = totalTok
+		p.state.Ledger[idx].SettledEstCostUSD = settledCost
 	}
 	p.state.TotalPromptTokens += promptTok
 	p.state.TotalCachedTokens += cachedTok
 	p.state.TotalCompletionTokens += compTok
 	p.state.TotalTokens += totalTok
-	p.state.BranchTokens[branchKey] += totalTok
+	p.state.SettledEstCostUSD += settledCost
+	if totalTok > 0 {
+		p.state.BranchTokens[branchKey] += totalTok
+	}
+	// If upstream ever billed more than our conservative pre-request reserve and pushed settled totals
+	// above configured hard caps (e.g., undisclosed server-side thinking tokens), halt persistently!
+	if (p.state.MaxTokens > 0 && p.state.TotalTokens > p.state.MaxTokens) ||
+		(p.state.MaxCostUSD > 0 && p.state.SettledEstCostUSD > p.state.MaxCostUSD+1e-9) {
+		p.state.Halted = true
+		if p.state.HaltReason == "" {
+			p.state.HaltReason = "UPSTREAM_BILLED_EXCEEDED_CONSERVATIVE_RESERVE"
+		}
+		p.stopped.Store(true)
+	}
+	if err := p.persistLocked(); err != nil {
+		// Finalize fsync/persist failed -> fail closed immediately (NEVER return 200)!
+		p.state.Halted = true
+		p.state.HaltReason = "FINALIZE_PERSISTENCE_FAILED"
+		p.stopped.Store(true)
+		return err
+	}
+	return nil
+}
+
+// haltUncertainLedger transitions the proxy into a durably persisted HALTED state while locking
+// the worst-case reserved tokens & cost (NEVER crediting unknown usage as 0!).
+func (p *AdmissionProxy) haltUncertainLedger(idx, statusCode int, reason string, reservedTok int64, reservedCost float64, branchKey string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.state.InFlightReservedTokens -= reservedTok
+	if p.state.InFlightReservedTokens < 0 {
+		p.state.InFlightReservedTokens = 0
+	}
+	p.state.InFlightReservedCostUSD = maxFloat0(p.state.InFlightReservedCostUSD - reservedCost)
+	p.state.InFlightBranchTokens[branchKey] -= reservedTok
+	if p.state.InFlightBranchTokens[branchKey] <= 0 {
+		delete(p.state.InFlightBranchTokens, branchKey)
+	}
+	// Lock conservative worst-case reserve permanently until audited reconciliation!
+	p.state.UncertainLockedTokens += reservedTok
+	p.state.UncertainLockedCostUSD += reservedCost
+	p.state.Halted = true
+	if p.state.HaltReason == "" {
+		p.state.HaltReason = reason
+	}
+	p.stopped.Store(true)
+	if idx >= 0 && idx < len(p.state.Ledger) {
+		p.state.Ledger[idx].Status = "uncertain_usage_halted"
+		p.state.Ledger[idx].UpstreamStatus = statusCode
+		p.state.Ledger[idx].HaltNote = reason
+	}
 	_ = p.persistLocked()
 }
 
-func extractTokenUsage(raw []byte) (promptTok, cachedTok, compTok int64) {
-	var envelope struct {
-		Usage struct {
-			PromptTokens        int64 `json:"prompt_tokens"`
-			CompletionTokens    int64 `json:"completion_tokens"`
-			CachedTokens        int64 `json:"cached_tokens"`
-			PromptTokensDetails struct {
-				CachedTokens int64 `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-		} `json:"usage"`
+// parseStrictUsageAndModel requires an explicit, valid, non-negative prompt_tokens and completion_tokens
+// pair in the JSON response (rejects missing, null, partial, negative, wrong-type, or total_only usage!).
+func parseStrictUsageAndModel(raw []byte) (promptTok, cachedTok, compTok int64, model string, err error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var top map[string]any
+	if err := dec.Decode(&top); err != nil {
+		return 0, 0, 0, "", errors.New("invalid_response_json")
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return 0, 0, 0
+	if mv, ok := top["model"].(string); ok {
+		model = mv
 	}
-	promptTok = max(0, envelope.Usage.PromptTokens)
-	compTok = max(0, envelope.Usage.CompletionTokens)
-	cachedTok = max(0, max(envelope.Usage.CachedTokens, envelope.Usage.PromptTokensDetails.CachedTokens))
-	return promptTok, cachedTok, compTok
+	uRaw, hasUsage := top["usage"]
+	if !hasUsage || uRaw == nil {
+		return 0, 0, 0, model, errors.New("missing_or_null_usage")
+	}
+	uMap, ok := uRaw.(map[string]any)
+	if !ok {
+		return 0, 0, 0, model, errors.New("usage_not_object")
+	}
+	parseNonNegInt := func(m map[string]any, key string) (int64, bool) {
+		v, ok := m[key]
+		if !ok || v == nil {
+			return 0, false
+		}
+		num, ok := v.(json.Number)
+		if !ok {
+			return 0, false
+		}
+		n, err := num.Int64()
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return n, true
+	}
+	pt, okP := parseNonNegInt(uMap, "prompt_tokens")
+	ct, okC := parseNonNegInt(uMap, "completion_tokens")
+	if !okP || !okC {
+		return 0, 0, 0, model, errors.New("incomplete_or_invalid_prompt_or_completion_tokens")
+	}
+	var cached int64
+	if cTop, ok := parseNonNegInt(uMap, "cached_tokens"); ok && cTop > cached {
+		cached = cTop
+	}
+	if det, ok := uMap["prompt_tokens_details"].(map[string]any); ok {
+		if cDet, ok := parseNonNegInt(det, "cached_tokens"); ok && cDet > cached {
+			cached = cDet
+		}
+	}
+	if cached > pt {
+		cached = pt
+	}
+	return pt, cached, ct, model, nil
 }

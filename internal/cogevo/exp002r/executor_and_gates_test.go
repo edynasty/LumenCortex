@@ -99,8 +99,11 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 		MaxStepsPerBranch:       2,
 		PreforkMaxSteps:         2,
 		MaxRecoveryRetries:      2,
-		MaxTokens:               1000,
-		MaxTokensPerBranch:      500,
+		MaxTokens:               10000,
+		MaxTokensPerBranch:      5000,
+		MaxCostUSD:              10.0,
+		WorstCaseInputUSDPer1M:  0.56,
+		WorstCaseOutputUSDPer1M: 0.84,
 		MaxConcurrency:          2,
 		RequestTimeout:          200 * time.Millisecond,
 		AllowedModel:            FixedModelID,
@@ -119,7 +122,7 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 	srv := httptest.NewServer(proxy)
 	defer srv.Close()
 
-	validBody := fmt.Sprintf(`{"model":%q}`, FixedModelID)
+	validBody := fmt.Sprintf(`{"model":%q,"max_tokens":100}`, FixedModelID)
 
 	// Gate 11: Model lock (wrong model 403, duplicate/case-folded key 400, 0 upstream hits).
 	resp, _ := doProxyReq(t, srv.URL, "m-bad-1", "exp002r/paired_fork_pilot/prefork/S1-01/s1", "", `{"model":"gpt-4o"}`)
@@ -212,14 +215,6 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 			snap.TotalForwarded, snap.TotalTokens, snap.TotalCachedTokens, snap.ActualCostStatus)
 	}
 
-	// Gate 13: Timeout test (slow upstream > 200ms returns 504 without leaking concurrency slot).
-	delayMs.Store(350)
-	resp, _ = doProxyReq(t, srv2.URL, "timeout-req", "exp002r/paired_fork_pilot/inject_hint/S1-02/s1", "", validBody)
-	if resp.StatusCode != http.StatusGatewayTimeout {
-		t.Fatalf("Gate 13 timeout: expected 504, got %d", resp.StatusCode)
-	}
-	delayMs.Store(0)
-
 	// Gate 2: Concurrency burst test (4 parallel requests -> MaxObservedInFlight <= 2).
 	delayMs.Store(50)
 	var wg sync.WaitGroup
@@ -254,11 +249,27 @@ func TestBudgetGates_All14OwnerSection8Invariants(t *testing.T) {
 		t.Fatalf("Gate 14 mid-run stop expected 503 RUN_STOPPED, got %d %s", resp.StatusCode, body)
 	}
 
+	// Gate 13: Timeout on dedicated proxy -> 504 + persistent halt!
+	toState := filepath.Join(t.TempDir(), "timeout_state.json")
+	pTimeout, err := NewAdmissionProxy(up.URL, toState, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvTimeout := httptest.NewServer(pTimeout)
+	defer srvTimeout.Close()
+	delayMs.Store(350)
+	resp, _ = doProxyReq(t, srvTimeout.URL, "timeout-req", "exp002r/paired_fork_pilot/inject_hint/S1-02/s1", "", validBody)
+	if resp.StatusCode != http.StatusGatewayTimeout || !pTimeout.IsStopped() {
+		t.Fatalf("Gate 13 timeout: expected 504 + persistent halt, got %d stopped=%v", resp.StatusCode, pTimeout.IsStopped())
+	}
+	delayMs.Store(0)
+
 	// Gate 7b: Token hard budget exhaustion (independent of Request cap!).
 	tokState := filepath.Join(t.TempDir(), "tok_state.json")
 	tokPerReq.Store(500) // 500 prompt + 20 completion = 520 tokens/req
 	pTok, err := NewAdmissionProxy(up.URL, tokState, ProxyConfig{
-		Stage: "paired_fork_pilot", MaxRequests: 100, MaxTokens: 500, MaxTokensPerBranch: 1000,
+		Stage: "paired_fork_pilot", MaxRequests: 100, MaxTokens: 690, MaxTokensPerBranch: 1000,
+		MaxCostUSD: 10.0, WorstCaseInputUSDPer1M: 0.56, WorstCaseOutputUSDPer1M: 0.84,
 		MaxConcurrency: 2, AllowedModel: FixedModelID, RejectLocalGatewayPort: true,
 	})
 	if err != nil {

@@ -52,9 +52,10 @@ const MaxRequestBodyBytes = 2 << 20
 
 // FrozenPhase5DryRunBasename & FrozenPhase6DryRunBasename are protected from accidental overwrite (Astra ADM-20).
 const (
-	FrozenPhase5DryRunBasename = "offline-dry-run.json"
-	FrozenPhase6DryRunBasename = "offline-dry-run-phase6.json"
-	FrozenPhase7DryRunBasename = "offline-dry-run-phase7.json"
+	FrozenPhase5DryRunBasename          = "offline-dry-run.json"
+	FrozenPhase6DryRunBasename          = "offline-dry-run-phase6.json"
+	FrozenPhase7DryRunBasename          = "offline-dry-run-phase7.json"
+	FrozenPreRemediationMockE2EBasename = "stage1-mock-e2e-drill.json"
 )
 
 // BudgetConfig is the SINGLE unified budget authority for EXP-002-R (fixing P5-LOOP-08/09 and
@@ -1818,7 +1819,8 @@ func main() {
 	}
 	if outFile != "" {
 		base := filepath.Base(outFile)
-		if base == FrozenPhase5DryRunBasename || base == FrozenPhase6DryRunBasename || base == FrozenPhase7DryRunBasename {
+		if base == FrozenPhase5DryRunBasename || base == FrozenPhase6DryRunBasename ||
+			base == FrozenPhase7DryRunBasename || base == FrozenPreRemediationMockE2EBasename {
 			log.Fatalf("refusing to overwrite frozen artifact %q (ADM-20); write to a separate path", outFile)
 		}
 	}
@@ -1879,6 +1881,8 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, erro
 	proxy, err := exp002r.NewAdmissionProxy(mockSrv.URL, filepath.Join(workTmp, "proxy_state.json"), exp002r.ProxyConfig{
 		Stage:                   budget.Stage,
 		MaxRequests:             budget.MaxRequests,
+		PreforkMaxRequests:      budget.PreforkMaxRequests,
+		BranchMaxRequests:       budget.BranchMaxRequests,
 		MaxRequestsPerTask:      budget.MaxRequestsPerTask,
 		RecoveryReserveRequests: budget.RecoveryReserveRequests,
 		MaxStepsPerBranch:       budget.MaxStepsPerBranch,
@@ -1886,6 +1890,9 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, erro
 		MaxRecoveryRetries:      budget.MaxRecoveryRetries,
 		MaxTokens:               budget.MaxTokens,
 		MaxTokensPerBranch:      budget.MaxTokensPerBranch,
+		MaxCostUSD:              budget.MaxCostUSD,
+		WorstCaseInputUSDPer1M:  budget.WorstCaseInputUSDPer1M,
+		WorstCaseOutputUSDPer1M: budget.WorstCaseOutputUSDPer1M,
 		MaxConcurrency:          budget.MaxConcurrency,
 		RequestTimeout:          time.Duration(budget.RequestTimeoutSeconds) * time.Second,
 		AllowedModel:            exp002r.FixedModelID,
