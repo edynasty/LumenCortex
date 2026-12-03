@@ -396,6 +396,14 @@ func RunExternalVerifierDetailed(ctx context.Context, corpusRoot string, spec St
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
+	profile, profErr := BuildVerifierSeatbeltProfile(wsAbs, vAbs, vTmp)
+	if profErr != nil {
+		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: profErr.Error(), Err: profErr}
+	}
+	sbBin, sbArgs, sbErr := wrapWithSeatbelt(profile, "python3", "-B", vAbs, wsAbs)
+	if sbErr != nil {
+		return VerifierResult{Outcome: OutcomeVerifierInfraError, Output: sbErr.Error(), Err: sbErr}
+	}
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + vTmp,
@@ -405,7 +413,7 @@ func RunExternalVerifierDetailed(ctx context.Context, corpusRoot string, spec St
 		"LANG=C",
 		"TZ=UTC",
 	}
-	procRes := runCommandWithProcessGroup(ctx, timeout, vTmp, env, "python3", "-B", vAbs, wsAbs)
+	procRes := runCommandWithProcessGroup(ctx, timeout, vTmp, env, sbBin, sbArgs...)
 	if procRes.LaunchErr != nil {
 		return VerifierResult{
 			Outcome:    OutcomeVerifierInfraError,

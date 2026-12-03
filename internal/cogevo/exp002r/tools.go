@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -126,14 +127,25 @@ func (rt *IsolatedToolRuntime) resolveSafePath(rel string) (string, error) {
 	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("sandbox violation: resolved path %q outside workspace", rel)
 	}
-	// Reject symlinks escaping workspace.
-	if resolved, evalErr := filepath.EvalSymlinks(filepath.Dir(targetAbs)); evalErr == nil {
-		baseResolved, baseEvalErr := filepath.EvalSymlinks(baseAbs)
-		if baseEvalErr == nil {
-			rc, rerr := filepath.Rel(baseResolved, resolved)
+	// Reject symlinks escaping workspace (check both parent dir AND target leaf itself!).
+	baseResolved, baseEvalErr := filepath.EvalSymlinks(baseAbs)
+	if baseEvalErr == nil {
+		if resolvedDir, evalErr := filepath.EvalSymlinks(filepath.Dir(targetAbs)); evalErr == nil {
+			rc, rerr := filepath.Rel(baseResolved, resolvedDir)
 			if rerr != nil || rc == ".." || strings.HasPrefix(rc, ".."+string(os.PathSeparator)) {
 				return "", fmt.Errorf("sandbox violation: symlink escapes workspace for %q", rel)
 			}
+		}
+	}
+	if linfo, lerr := os.Lstat(targetAbs); lerr == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("sandbox violation: symlink target %q forbidden", rel)
+		}
+		if !linfo.IsDir() && !linfo.Mode().IsRegular() {
+			return "", fmt.Errorf("sandbox violation: non-regular target %q forbidden", rel)
+		}
+		if st, ok := linfo.Sys().(*syscall.Stat_t); ok && !linfo.IsDir() && st.Nlink > 1 {
+			return "", fmt.Errorf("sandbox violation: hardlink target %q (nlink=%d) forbidden", rel, st.Nlink)
 		}
 	}
 	return targetAbs, nil
@@ -257,7 +269,26 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			}
 		}
 		armTmp := filepath.Join(filepath.Dir(rt.ArmHomeDir), "tmp")
-		_ = os.MkdirAll(armTmp, 0o755)
+		if err := os.MkdirAll(armTmp, 0o755); err != nil {
+			res.Output = "sandbox tmp mkdir error: " + err.Error()
+			return res
+		}
+		if err := os.MkdirAll(rt.ArmHomeDir, 0o755); err != nil {
+			res.Output = "sandbox home mkdir error: " + err.Error()
+			return res
+		}
+		profile, profErr := BuildAgentSeatbeltProfile(rt.WorkspaceDir, rt.ArmHomeDir, armTmp)
+		if profErr != nil {
+			res.BlockedBySandbox = true
+			res.Output = "sandbox profile error: " + profErr.Error()
+			return res
+		}
+		sbBin, sbArgs, sbErr := wrapWithSeatbelt(profile, "/bin/sh", "-c", cmdStr)
+		if sbErr != nil {
+			res.BlockedBySandbox = true
+			res.Output = sbErr.Error()
+			return res
+		}
 		env := []string{
 			"PATH=" + os.Getenv("PATH"),
 			"HOME=" + rt.ArmHomeDir,
@@ -267,8 +298,11 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		for k, v := range rt.EnvWhitelist {
 			env = append(env, k+"="+v)
 		}
-		procRes := runCommandWithProcessGroup(ctx, 15*time.Second, rt.WorkspaceDir, env, "/bin/sh", "-c", cmdStr)
+		procRes := runCommandWithProcessGroup(ctx, 15*time.Second, rt.WorkspaceDir, env, sbBin, sbArgs...)
 		res.Output = rt.normalizeWorkspaceOutput(procRes.Output)
+		if strings.Contains(res.Output, "Operation not permitted") {
+			res.BlockedBySandbox = true
+		}
 		if procRes.LaunchErr != nil {
 			if res.Output == "" {
 				res.Output = rt.normalizeWorkspaceOutput(procRes.LaunchErr.Error())

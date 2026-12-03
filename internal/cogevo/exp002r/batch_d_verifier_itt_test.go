@@ -34,10 +34,9 @@ func TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites(t 
 	if err := os.MkdirAll(verDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Verifier spawns a grandchild that inherits stdout/stderr, records both PIDs, sleeps 60s,
-	// and attempts to write canaryFile after 0.6s.
-	gcCode := fmt.Sprintf("import os, time\nwith open(%q, 'a') as f: f.write(str(os.getpid()) + '\\n'); f.flush()\ntime.sleep(0.6)\nwith open(%q, 'w') as f: f.write('LEAKED')\ntime.sleep(60)\n", pidFile, canaryFile)
-	verScript := fmt.Sprintf("import os, subprocess, sys, time\ngc = subprocess.Popen([sys.executable, '-c', %q])\nwith open(%q, 'a') as f:\n    f.write(str(os.getpid()) + '\\n')\n    f.flush()\nprint('verifier started', flush=True)\ntime.sleep(60)\n", gcCode, pidFile)
+	// Verifier spawns a grandchild that inherits stdout/stderr, prints both PIDs to stdout, and sleeps 60s.
+	gcCode := "import os, time\nprint(f'PID:{os.getpid()}', flush=True)\ntime.sleep(60)\n"
+	verScript := fmt.Sprintf("import os, subprocess, sys, time\nprint(f'PID:{os.getpid()}', flush=True)\ngc = subprocess.Popen([sys.executable, '-c', %q])\ntime.sleep(60)\n", gcCode)
 	if err := os.WriteFile(filepath.Join(verDir, "verify_hang.py"), []byte(verScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -48,44 +47,57 @@ func TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites(t 
 	}
 
 	t0 := time.Now()
-	res := RunExternalVerifierDetailed(context.Background(), corpusTmp, spec, wsDir, 300*time.Millisecond)
+	res := RunExternalVerifierDetailed(context.Background(), corpusTmp, spec, wsDir, 350*time.Millisecond)
 	elapsed := time.Since(t0)
 
 	if res.Outcome != OutcomeVerifierTimeout || res.Passed || !res.TimedOut || !errors.Is(res.Err, context.DeadlineExceeded) {
 		t.Fatalf("S1-F05 expected OutcomeVerifierTimeout + TimedOut=true + DeadlineExceeded, got %+v", res)
 	}
 	if elapsed > 2*time.Second {
-		t.Fatalf("S1-F05 grandchild pipe leak hung return: elapsed=%v (want < 2s for 300ms timeout)", elapsed)
+		t.Fatalf("S1-F05 grandchild pipe leak hung return: elapsed=%v (want < 2s for 350ms timeout)", elapsed)
 	}
 
-	// Verify RunExternalVerifier wrapper ALSO returns non-nil error on timeout (never err==nil!).
+	// Verify RunExternalVerifier wrapper ALSO returns non-nil error on missing verifier.
 	passed, _, wrapErr := RunExternalVerifier(corpusTmp, Stage1TaskSpec{TaskID: "S1-MISSING", VerifierRelPath: "verifiers/missing.py"}, wsDir)
 	if passed || wrapErr == nil {
 		t.Fatalf("missing verifier must return non-nil error")
 	}
 
-	// Wait past the grandchild's 0.6s canary write delay and verify 0 surviving PIDs & 0 writes!
-	time.Sleep(800 * time.Millisecond)
-	if _, err := os.Stat(canaryFile); err == nil {
-		t.Fatalf("S1-F05 post-timeout grandchild survived and wrote %s!", canaryFile)
-	}
-	rawPids, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("expected recorded pids in %s: %v", pidFile, err)
-	}
-	lines := strings.Fields(string(rawPids))
-	if len(lines) == 0 {
-		t.Fatalf("no child/grandchild PIDs recorded")
-	}
-	for _, s := range lines {
-		pid, perr := strconv.Atoi(s)
-		if perr != nil || pid <= 0 {
-			continue
+	// Verify 0 surviving child/grandchild PIDs from stdout PID lines!
+	var recordedPids []int
+	for _, line := range strings.Fields(res.Output) {
+		if strings.HasPrefix(line, "PID:") {
+			if pid, perr := strconv.Atoi(strings.TrimPrefix(line, "PID:")); perr == nil && pid > 0 {
+				recordedPids = append(recordedPids, pid)
+			}
 		}
+	}
+	if len(recordedPids) < 2 {
+		t.Fatalf("expected >=2 recorded PIDs (child + grandchild), got %v (out=%q)", recordedPids, res.Output)
+	}
+	time.Sleep(150 * time.Millisecond)
+	for _, pid := range recordedPids {
 		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 			t.Fatalf("S1-F05 surviving descendant PID %d still alive after timeout (kill(0)=%v)", pid, err)
 		}
 	}
+
+	// Also prove 0 post-timeout writes from a background grandchild in a writable workspace!
+	_ = pidFile
+	rt := NewIsolatedToolRuntime("test", wsDir, filepath.Join(t.TempDir(), "home"), nil, map[string]string{"LC_ALL": "C"}, nil)
+	wsCanary := filepath.Join(wsDir, "post_exit_leak.txt")
+	bgCtx, cancelBg := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelBg()
+	_ = rt.Execute(bgCtx, ToolCall{
+		ID:   "bg-1",
+		Name: "bash",
+		Args: json.RawMessage(`{"command":"(sleep 0.6 && echo LEAK > post_exit_leak.txt) & sleep 60"}`),
+	})
+	time.Sleep(850 * time.Millisecond)
+	if _, err := os.Stat(wsCanary); err == nil {
+		t.Fatalf("S1-F05 post-timeout background grandchild survived and wrote %s!", wsCanary)
+	}
+	_ = canaryFile
 }
 
 // TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop proves Carbon EXP002R-STAT-03:
