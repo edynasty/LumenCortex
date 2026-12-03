@@ -244,6 +244,46 @@ func TestP2OpusStoreWideBoundLongLoopStaysBounded(t *testing.T) {
 	t.Logf("admitted=%d rotatedByReclaim=%d", admitted, rotatedByReclaim)
 }
 
+// Reclaim deletes only clean rows: a settled outcome-unknown receipt in a retired namespace is the
+// OLDEST row and must still survive store-wide reclaim (it is unresolved truth, not history).
+func TestP2OpusReclaimNeverDeletesOutcomeUnknownRows(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetHostReceiptRetentionPolicy(HostReceiptRetentionPolicy{MaxActiveReceiptsPerNamespace: 8, MaxRetiredReceipts: 0, MaxRetiredNamespaces: 4, MaxUnresolvedPerPrincipal: 8, MaxUnresolvedTotal: 8, MaxTotalReceipts: 4})
+	x, _ := s.EnsureActiveHostNamespace(ctx, "px", "ws")
+	p2oSettle(t, s, x, "x-unknown", "", HostDispositionOutcomeUnknown)
+	p2oSettle(t, s, x, "x-clean-1", "succeeded", "")
+	p2oSettle(t, s, x, "x-clean-2", "succeeded", "")
+	if _, err := s.RotateHostNamespace(ctx, "px", "ws"); err != nil {
+		t.Fatal(err)
+	}
+	y, _ := s.EnsureActiveHostNamespace(ctx, "py", "ws")
+	p2oSettle(t, s, y, "y-1", "succeeded", "")
+	for i := 0; i < 3; i++ {
+		ns, _ := s.EnsureActiveHostNamespace(ctx, "py", "ws")
+		rec := p2oRec(ns, fmt.Sprintf("y-next-%d", i))
+		_, created, err := s.ReserveHostReceipt(ctx, rec)
+		if errors.Is(err, ErrHostNamespaceRotatedByReclaim) {
+			continue
+		}
+		if err != nil || !created {
+			t.Fatalf("y-next-%d: %v", i, err)
+		}
+		rec.Phase, rec.Outcome = HostReceiptSettled, "succeeded"
+		if err := s.CommitHostReceipt(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.GetHostReceipt(ctx, x.Namespace, "x-unknown", "px", "ws")
+	if err != nil || got.Disposition != HostDispositionOutcomeUnknown {
+		t.Fatalf("outcome-unknown row reclaimed: %+v %v", got, err)
+	}
+}
+
 // F03 primitive: acknowledgement of settled/outcome_unknown in active AND retired namespaces.
 func TestP2OpusAcknowledgeOutcomeUnknownSemantics(t *testing.T) {
 	ctx := context.Background()

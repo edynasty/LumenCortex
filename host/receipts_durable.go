@@ -477,9 +477,14 @@ func (f *WorkspaceFacade) reclaimDaemonNamespace(ctx context.Context, cc *CallCo
 		if !strings.HasPrefix(c.Namespace, "gns_") || c.WorkspaceID != f.workspaceID {
 			continue
 		}
-		_, active, _, rerr := cc.ReclaimDaemonNamespace(bg, c.Namespace)
+		_, active, rotated, rerr := cc.ReclaimDaemonNamespace(bg, c.Namespace)
 		if rerr != nil {
 			return false, "", false, rerr
+		}
+		if !rotated {
+			// Already retired (or unknown) in the authority: a stale mirror, which is SOL-P2-INC-02
+			// reconciliation's job (it ran before this step). Never duplicate it here.
+			continue
 		}
 		if _, rerr := f.engine.RetireHostNamespaces(bg, f.workspaceID, []string{c.Namespace}); rerr != nil {
 			return false, "", false, rerr
