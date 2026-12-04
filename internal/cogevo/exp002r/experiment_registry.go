@@ -20,8 +20,6 @@ package exp002r
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,11 +90,6 @@ type authorizationClaim struct {
 }
 
 type anchorFiles struct{ created, complete string }
-
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
 
 func hermeticAnchor(statePath string) anchorFiles {
 	return anchorFiles{statePath + ".created", statePath + ".complete"}
