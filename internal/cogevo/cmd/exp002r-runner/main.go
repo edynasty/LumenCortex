@@ -1806,12 +1806,17 @@ func main() {
 		fixedTimestamp string
 		corpusDir      string
 		seed           int64
+		ledger         mockE2ELedger
 	)
 	flag.StringVar(&mode, "mode", "dry-run", "execution mode: dry-run or mock-e2e (live is strictly blocked while EXP-002-R is NOT_READY)")
 	flag.StringVar(&outFile, "out", "", "path to write JSON artifact (refuses overwriting frozen Phase 5/6/7 dry-run artifacts)")
 	flag.StringVar(&fixedTimestamp, "fixed-timestamp", "", "optional RFC3339 timestamp for deterministic reproducible output (ADM-20)")
 	flag.StringVar(&corpusDir, "corpus", "docs/cognitive-evolution/experiments/EXP-002-R/stage1-corpus", "path to frozen Stage 1 20-task corpus for -mode=mock-e2e")
 	flag.Int64Var(&seed, "seed", 20261203, "deterministic random seed for arm permutation in -mode=mock-e2e")
+	flag.StringVar(&ledger.StateRoot, "state-root", "", "absolute, existing operator-held directory holding the experiment registry for a persistent -mode=mock-e2e budget ledger; empty = ephemeral drill (temp dir deleted on exit, budget NOT persistent)")
+	flag.StringVar(&ledger.RunDir, "run-dir", "", "absolute ledger directory for -state-root runs (default <state-root>/runs/<run-id>)")
+	flag.StringVar(&ledger.RunID, "run-id", "", "experiment RunID for -state-root runs (required with -state-root)")
+	flag.StringVar(&ledger.Experiment, "experiment", "", "create or resume (required with -state-root): create refuses any existing RunID; resume refuses an unknown, mismatching, incomplete or halted experiment")
 	flag.Parse()
 
 	if mode != "dry-run" && mode != "mock-e2e" {
@@ -1827,11 +1832,15 @@ func main() {
 
 	var raw []byte
 	var err error
+	var halted bool
+	var haltReason string
 	if mode == "mock-e2e" {
-		raw, err = runMockE2EDrill(corpusDir, fixedTimestamp, seed)
+		var report exp002r.PairedForkRunReport
+		report, raw, err = runMockE2EDrill(corpusDir, fixedTimestamp, seed, ledger)
 		if err != nil {
 			log.Fatalf("mock-e2e drill failed: %v", err)
 		}
+		halted, haltReason = report.ProxyHalted, report.ProxyHaltReason
 	} else {
 		rep, derr := buildDryRunReport(fixedTimestamp)
 		if derr != nil {
@@ -1868,26 +1877,59 @@ func main() {
 	} else {
 		fmt.Println(string(raw))
 	}
+	if halted {
+		// The report is written first as evidence; a halted drill is never a success.
+		log.Fatalf("mock-e2e drill halted by the admission proxy (%s); budget ledger is durably halted", haltReason)
+	}
 }
 
-func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, error) {
-	corpusAbs, err := filepath.Abs(corpusDir)
-	if err != nil {
-		return nil, err
-	}
-	mockProv, err := exp002r.NewMockProvider(corpusAbs)
-	if err != nil {
-		return nil, err
-	}
+// mockE2ELedger selects where the mock-e2e budget ledger and its experiment
+// registry live (OPUS-FINAL-BUDGET-01).
+type mockE2ELedger struct {
+	StateRoot  string // operator-held registry root; "" = ephemeral drill
+	RunDir     string // ledger directory; default <StateRoot>/runs/<RunID>
+	RunID      string
+	Experiment string // "create" or "resume"; required with StateRoot
+}
 
-	workTmp, err := os.MkdirTemp("", "exp002r-mock-e2e-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(workTmp)
+const (
+	ledgerScopeEphemeral  = "EPHEMERAL_MOCK_DRILL: ledger and registry live in a temp dir deleted on exit; budget and halt do NOT persist across invocations"
+	ledgerScopePersistent = "PERSISTENT_OPERATOR_STATE_ROOT: registry-anchored ledger; a RunID cannot be re-created, and an unknown, mismatching or halted experiment cannot be resumed"
+	ephemeralMockRunID    = "exp002r-mock-e2e-ephemeral"
+)
 
+var mockRunIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+func (l mockE2ELedger) validate() error {
+	if l.StateRoot == "" {
+		if l.RunDir != "" || l.RunID != "" || l.Experiment != "" {
+			return errors.New("-run-dir, -run-id and -experiment require -state-root")
+		}
+		return nil
+	}
+	if !filepath.IsAbs(l.StateRoot) {
+		return fmt.Errorf("-state-root %q must be absolute", l.StateRoot)
+	}
+	if info, err := os.Stat(l.StateRoot); err != nil || !info.IsDir() {
+		return fmt.Errorf("-state-root %q must be an existing operator-held directory", l.StateRoot)
+	}
+	if !mockRunIDPattern.MatchString(l.RunID) {
+		return fmt.Errorf("-run-id %q is required with -state-root and must match %s", l.RunID, mockRunIDPattern)
+	}
+	if l.Experiment != "create" && l.Experiment != "resume" {
+		return fmt.Errorf("-experiment must be create or resume with -state-root, got %q", l.Experiment)
+	}
+	if l.RunDir != "" && !filepath.IsAbs(l.RunDir) {
+		return fmt.Errorf("-run-dir %q must be absolute", l.RunDir)
+	}
+	return nil
+}
+
+// openMockE2EProxy opens the in-process mock proxy with an explicit create or
+// resume intent. tmp is the invocation's temp dir, used only when ephemeral.
+func openMockE2EProxy(mockProv *exp002r.MockProvider, l mockE2ELedger, tmp string) (*exp002r.AdmissionProxy, string, error) {
 	budget := exp002r.DefaultStage1BudgetSpec()
-	proxy, err := exp002r.NewInProcessMockAdmissionProxy(mockProv, filepath.Join(workTmp, "proxy_state.json"), exp002r.ProxyConfig{
+	cfg := exp002r.ProxyConfig{
 		Stage:                   budget.Stage,
 		MaxRequests:             budget.MaxRequests,
 		PreforkMaxRequests:      budget.PreforkMaxRequests,
@@ -1906,9 +1948,56 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, erro
 		RequestTimeout:          time.Duration(budget.RequestTimeoutSeconds) * time.Second,
 		AllowedModel:            exp002r.FixedModelID,
 		RejectLocalGatewayPort:  true,
-	})
+	}
+	if err := l.validate(); err != nil {
+		return nil, "", err
+	}
+	if l.StateRoot == "" {
+		cfg.Open, cfg.RunID = exp002r.OpenCreate, ephemeralMockRunID
+		cfg.RegistryDir, cfg.AuthorizationRef = filepath.Join(tmp, "registry"), "mock-e2e-synthetic/ephemeral"
+		proxy, err := exp002r.NewInProcessMockAdmissionProxy(mockProv, filepath.Join(tmp, "ledger", "proxy_state.json"), cfg)
+		return proxy, ledgerScopeEphemeral, err
+	}
+	runDir := l.RunDir
+	if runDir == "" {
+		runDir = filepath.Join(l.StateRoot, "runs", l.RunID)
+	}
+	cfg.RunID, cfg.RegistryDir = l.RunID, filepath.Join(l.StateRoot, "registry")
+	cfg.Open = exp002r.OpenResume
+	if l.Experiment == "create" {
+		// No paid authorization exists for a mock stage: the synthetic
+		// reference is single-use per RunID like a real authorization.
+		cfg.Open, cfg.AuthorizationRef = exp002r.OpenCreate, "mock-e2e-synthetic/"+l.RunID
+	}
+	proxy, err := exp002r.NewInProcessMockAdmissionProxy(mockProv, filepath.Join(runDir, "proxy_state.json"), cfg)
+	return proxy, ledgerScopePersistent, err
+}
+
+func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64, ledger mockE2ELedger) (exp002r.PairedForkRunReport, []byte, error) {
+	var none exp002r.PairedForkRunReport
+	if err := ledger.validate(); err != nil {
+		return none, nil, err
+	}
+	corpusAbs, err := filepath.Abs(corpusDir)
 	if err != nil {
-		return nil, err
+		return none, nil, err
+	}
+	mockProv, err := exp002r.NewMockProvider(corpusAbs)
+	if err != nil {
+		return none, nil, err
+	}
+
+	// Task workspaces are always temporary; the ledger is temporary only for
+	// an ephemeral drill (no -state-root), which the report labels as such.
+	workTmp, err := os.MkdirTemp("", "exp002r-mock-e2e-*")
+	if err != nil {
+		return none, nil, err
+	}
+	defer os.RemoveAll(workTmp)
+
+	proxy, scope, err := openMockE2EProxy(mockProv, ledger, workTmp)
+	if err != nil {
+		return none, nil, err
 	}
 	proxySrv := httptest.NewServer(proxy)
 	defer proxySrv.Close()
@@ -1918,16 +2007,18 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64) ([]byte, erro
 		ProxyBaseURL:   proxySrv.URL,
 		Proxy:          proxy,
 		WorkRootDir:    filepath.Join(workTmp, "tasks"),
-		Budget:         budget,
+		Budget:         exp002r.DefaultStage1BudgetSpec(),
 		RandomSeed:     seed,
 		FixedTimestamp: fixedTimestamp,
 	})
 	if err != nil {
-		return nil, err
+		return none, nil, err
 	}
+	report.ProxyLedgerScope = scope
 	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || !report.AllHiddenReasoningExcl {
-		return nil, fmt.Errorf("mock-e2e invariants failed: isolated=%v placeboEq=%v noHidden=%v",
+		return none, nil, fmt.Errorf("mock-e2e invariants failed: isolated=%v placeboEq=%v noHidden=%v",
 			report.AllCrossArmIsolated, report.AllPlaceboEqualBytes, report.AllHiddenReasoningExcl)
 	}
-	return json.MarshalIndent(report, "", "  ")
+	raw, err := json.MarshalIndent(report, "", "  ")
+	return report, raw, err
 }

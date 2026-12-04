@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,6 +187,17 @@ type ProxyConfig struct {
 	RequestTimeout          time.Duration
 	AllowedModel            string
 	RejectLocalGatewayPort  bool // compatibility field; mock transports always reject the gateway port
+	// Open declares whether this constructor creates a new experiment or
+	// resumes an existing one (OPUS-FINAL-BUDGET-01). The zero value
+	// OpenHermetic is for caller-owned hermetic fixtures only; see OpenMode.
+	Open OpenMode
+	// RegistryDir is the operator-held experiment registry (creation records
+	// and authorization claims). It must be absolute and must not be a per-run
+	// directory. Required by OpenCreate/OpenResume; forbidden with OpenHermetic.
+	RegistryDir string
+	// AuthorizationRef is the single-use reference that authorizes OpenCreate
+	// to mint a fresh budget (mock stages pass a synthetic reference).
+	AuthorizationRef string
 	// SyncHook optionally overrides temporary state image Sync in tests.
 	SyncHook func(f *os.File) error
 }
@@ -291,6 +303,10 @@ func newMockProxy(statePath string, cfg ProxyConfig, version, upstreamID string,
 	if cfg.Stage == "" {
 		cfg.Stage = DefaultStage1BudgetSpec().Stage
 	}
+	if cfg.Open != OpenHermetic && (cfg.RunID == "" || cfg.RegistryDir == "" || !filepath.IsAbs(cfg.RegistryDir) ||
+		(cfg.Open == OpenCreate && cfg.AuthorizationRef == "")) {
+		return nil, fmt.Errorf("%w: explicit create/resume requires an explicit RunID, an absolute RegistryDir and (create) an AuthorizationRef", ErrBudgetStateUncertain)
+	}
 	if cfg.RunID == "" {
 		cfg.RunID = "exp002r-run-default"
 	}
@@ -331,7 +347,7 @@ func newMockProxy(statePath string, cfg ProxyConfig, version, upstreamID string,
 	meter := MeterContract{Version: version, Model: cfg.AllowedModel, Route: mockChatRoute,
 		InputPicosPerToken: tariff.input, OutputPicosPerToken: tariff.output, ExtraTokenMax: cfg.ThinkingReserveTokens}
 	p := &AdmissionProxy{cfg: cfg, statePath: statePath, meter: meter, upstream: upstream, sem: make(chan struct{}, cfg.MaxConcurrency)}
-	if err := p.loadOrInitState(newProxyState(cfg, meter, upstreamID, tariff.cap)); err != nil {
+	if err := p.openExperiment(newProxyState(cfg, meter, upstreamID, tariff.cap)); err != nil {
 		return nil, err
 	}
 	return p, nil

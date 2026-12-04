@@ -151,11 +151,19 @@ type PairedForkRunReport struct {
 	ProxyUncertainLockedTokens      int64                   `json:"proxyUncertainLockedTokens"`
 	ProxyUncertainLockedCostUSD     float64                 `json:"proxyUncertainLockedCostUsd"`
 	ProxyObservedOverrunTokens      int64                   `json:"proxyObservedOverrunTokens"` // provider-reported overrun tokens strictly separate from settled & locked reservations (never double-counted)
-	ProxyMaxInFlight                int64                   `json:"proxyMaxObservedInFlight"`
-	ActualCostStatus                string                  `json:"actualCostStatus"`
-	PrimaryContrast                 PairedContrastStats     `json:"primaryContrastInjectVsSilent"`
-	SecondaryContrast               PairedContrastStats     `json:"secondaryContrastInjectVsPlacebo"`
-	Tasks                           []PairedTaskResult      `json:"tasks"`
+	// ProxyObservedOverrunCostUSD prices ProxyObservedOverrunTokens at the local worst-case tariff. It is NOT a bill
+	// (supplier spend stays ActualCostStatus=UNKNOWN); it saturates at the int64 picos limit if an observation overflows.
+	ProxyObservedOverrunCostUSD float64 `json:"proxyObservedOverrunCostUsdLocalTariffNotBill"`
+	// ProxyUnconfirmedRequests counts admitted requests whose usage was never confirmed (timeout, transport error,
+	// truncated or invalid response); for them ProxyObservedOverrunTokens=0 means unknown, not "no anomaly".
+	ProxyUnconfirmedRequests int `json:"proxyUnconfirmedRequests"`
+	// ProxyLedgerScope is set by the caller that owns the ledger location (e.g. ephemeral mock drill vs persistent registry).
+	ProxyLedgerScope  string              `json:"proxyLedgerScope,omitempty"`
+	ProxyMaxInFlight  int64               `json:"proxyMaxObservedInFlight"`
+	ActualCostStatus  string              `json:"actualCostStatus"`
+	PrimaryContrast   PairedContrastStats `json:"primaryContrastInjectVsSilent"`
+	SecondaryContrast PairedContrastStats `json:"secondaryContrastInjectVsPlacebo"`
+	Tasks             []PairedTaskResult  `json:"tasks"`
 }
 
 // ExecutorConfig controls the research-mode paired-fork runner (ADM-06).
@@ -467,12 +475,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.SecondaryContrast = secondaryStats
 
 	snap := cfg.Proxy.StateSnapshot()
-	var observedOverrunTokens int64
-	for _, entry := range snap.Ledger {
-		if entry.Status == ledgerOverrun && entry.ObservedUsage != nil {
-			observedOverrunTokens += entry.ObservedUsage.Total
-		}
-	}
+	observedOverrunTokens, observedOverrunPicos, unconfirmed := snap.ledgerAnomalies()
 	report.ProxyTotalRequests = snap.TotalForwarded
 	report.ProxyTotalPromptTokens = snap.TotalPromptTokens
 	report.ProxyTotalCachedTokens = snap.TotalCachedTokens
@@ -484,6 +487,8 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.ProxyUncertainLockedTokens = snap.UncertainLockedTokens
 	report.ProxyUncertainLockedCostUSD = snap.UncertainLockedCostUSD
 	report.ProxyObservedOverrunTokens = observedOverrunTokens
+	report.ProxyObservedOverrunCostUSD = dollars(observedOverrunPicos)
+	report.ProxyUnconfirmedRequests = unconfirmed
 	report.ProxyMaxInFlight = cfg.Proxy.MaxObservedInFlight()
 	return report, nil
 }
