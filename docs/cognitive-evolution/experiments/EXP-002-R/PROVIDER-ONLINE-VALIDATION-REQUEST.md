@@ -1,3 +1,117 @@
+# EXP-002-R — 独立 Haiku Preflight 在线验证申请（Gate B 规范 Owner 请求）
+
+> [!CAUTION]
+> **当前状态：`GATE_B = AWAITING_OWNER_AUTHORIZATION`；Stage 1 `AllowPaidNetwork=false`；Gate A 归档锚点 `b840a8f0`。**
+> 本文件是 **Gate B 唯一新增集成**的规范 Owner 请求：一个隔离的 Haiku Preflight，只验证候选原生 Anthropic Messages 接线本身。
+> **当前事实：0 次真实模型请求；未读取任何凭据/Key；未采集任何真实 Provider 证据；未 push。**
+> Owner 未书面接受 §6 的两项声明并单独授权前，只可运行离线 `describe` 和本地夹具；不可运行 `run`、访问真实 Provider 或读取 Key。
+> 本文件**不构成** Grant、PASS、费用结论或 Stage 1（20 题）授权；SYS-01 与 20 题试点均在 Preflight 之后**另行**处理。
+
+## 0. 目的、候选与非目标
+
+- **目的**：在 Gate A 归档 `b840a8f0` 之上，新增唯一一个隔离的在线 Preflight，验证候选**原生 Anthropic Messages** 接线在真实路由上的最小协议形状、字面模型别名回显、Usage 观测与停机行为。
+- **候选**：`POST` 完整 Operator 配置的认证 HTTPS `/v1/messages`，非流式，最多两笔串行请求，单例合成工具 `read_file`，路径固定 `PREFLIGHT.txt`。
+- **非目标（明确不做）**：
+  - 不证明上游供应商身份、权重来源或渠道归属；不要求响应头或模型字段“强制断言”某上游供应商；
+  - 不做费用/价目调研，不给出供应商侧费用上界或 `$` 硬顶；
+  - 不建立真实运行的最坏 Token/费用上界，不解除 `ErrUntrustedUpstream`，不解锁 SYS-01 或 Stage 1；
+  - 不修改 Gate A 归档、SYS-01、Core runtime、Stage 1 runner 或 `NewAdmissionProxy`；
+  - 不读取历史任务、用户文件、隐藏推理或任何既有 Key 以外的凭据。
+
+## 1. 冻结的请求契约
+
+| 项目 | 约定 |
+|---|---|
+| 端点 | Operator 在 approval 中给出的**完整**认证 HTTPS URL；path 必须精确为 `/v1/messages`，禁止 userinfo、query、fragment、原始路径改写；仅 `https`。 |
+| 方法/流式 | `POST`；非流式；`Content-Type: application/json`、`Accept: application/json`、`Anthropic-Version: 2023-06-01`、`X-Api-Key`、`X-Request-ID`。 |
+| 模型 | 请求固定 `combo/claude-haiku-5-5`；授权须预先指定 `expected_response_model` 为 `combo/claude-haiku-5-5` 或 `claude-haiku-5-5` 之一，两笔均须精确一致。不把响应字符串当实际模型证明。 |
+| 输出上限 | `max_tokens = 256`。 |
+| 采样与思考 | `thinking: {"type":"disabled"}`；**省略** `temperature`、`top_p`、`top_k` 及任何 effort 字段。 |
+| 工具 | 仅一个合成只读工具 `read_file`；唯一合成路径 `PREFLIGHT.txt`；第一笔须恰好一个工具调用，第二笔只回传该工具结果并取得非空公开文本结束。 |
+| 客户端字节上限 | 第一笔请求体 ≤ `1,024` 字节；第二笔请求体 ≤ `8,192` 字节；超限即拒发。 |
+| 响应与超时 | 每笔响应 ≤ `2 MiB`、超时 ≤ `120s`，并受授权截止时间约束；TLS ≥ 1.2、正常校验证书与主机名；响应须为 `application/json`。 |
+| 网络行为 | **无**客户端自动重试、无模型 fallback、不跟随重定向、不使用代理、不保持连接/不复用连接、不重放请求体；每逻辑请求一条新连接。 |
+| 请求数/并发 | 最多 `2` 笔，严格串行，同一授权只消费一次；任何失败即停止，**不恢复、不补发、不重跑**。 |
+| 缓存 | 记录 cache read / cache write；缺失桶为未知而非零。**98% 是优化目标，不是历史实测或首次在线验证门槛**。 |
+
+## 2. 真实 CLI、固定控制目录与 approval 绑定
+
+1. **入口**：真实 CLI 为 `exp002r-haiku-preflight`，来自新增命令包 `internal/cogevo/cmd/exp002r-haiku-preflight`。`describe` 只报告程序自身 SHA-256 与冻结请求摘要，不读取 approval、不读取凭据、不打开套接字；只有 `run` 会执行下述流程。
+2. **固定目录**：`run` 只从**实际 OS 账户**的 home（`os/user.Current().HomeDir`）下的 `$HOME/.lumen-exp002r-haiku-preflight` 读取 Owner 编写的 `approval.json`；不接受 CLI 参数、环境变量、工作区或“替代运行时根”覆盖。目录权限必须为 `0700`，`approval.json` 必须为普通文件、`0600`、≤ `4,096` 字节。
+3. **approval 已知 schema/字段**（`schema = "exp002r-haiku-preflight-approval-v1"`，拒绝未知字段、重复键、`null`）：
+   - `schema`
+   - `authorization_id`（唯一；`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`）
+   - `risk_acceptance`（必须精确为 `LOCAL_RESERVE_NOT_SUPPLIER_CAP`）
+   - `executable_sha256`（必须等于当前运行程序的 SHA-256）
+   - `endpoint`（精确 HTTPS `/v1/messages`，规则见 §1）
+   - `expected_response_model`（从 §1 的两个值中选一个；不可为空）
+   - `issued_at` / `expires_at`（有效区间；当前时间须在区间内，且跨度 ≤ `24h`）
+   - `reserve_usd_cents`（长度 2 的正整数数组，逐笔本地预留）
+   - `budget_usd_cents`（本地总预算，须 ≥ 两笔预留之和）
+   - `observed_input_stop_tokens`（长度 2 的正整数数组，逐笔观测停止阈值）
+4. **绑定与拒绝**：程序在读取凭据或拨号前校验上述全部字段、程序 SHA、端点、有效期与预算；任一不匹配即拒绝。历史明文 `:18080`、旧 v2 授权、临时直连或配置漂移均不获豁免。
+5. **一次性认领**：以 `sha256(authorization_id)` 为名排他新建并同步认领目录，持久写入 `claim.json`（有效审批字段及原文件摘要）。目录已存在即拒绝，删除目录内记录不会重新开放授权。认领、预留或上一笔结果未成功落盘均不得继续发送；不能删除消费目录或另发授权来代替账务对账。
+6. **凭据**：仅在 approval 校验通过**且**认领持久化之后，从既有环境变量 `SUB2API_API_KEY` 读取现有凭据；**不新建、不轮换、不修改任何 Key/配额/权限**。凭据不得进入命令输出、日志、证据或 Git；响应中出现凭据即停机。
+
+## 3. 本地 USD 预留、观测阈值与持久停机
+
+1. **整数美分本地预留**：每笔请求发送前，先持久写入 `N-reserved.json`（请求 ID、请求体 SHA-256、输入字节数、输出上限 256、该笔本地预留美分），再发送。两笔预留之和不得超过 `budget_usd_cents`。
+2. **建议的本地许可额度**：每笔 `10` 美分、合计 `20` 美分。这是 **Owner 可自行调整的本地许可额度**，不是供应商侧 cap，不是价格估算，也不构成数学上有界的最坏风险。
+3. **观测停止阈值**：每笔响应须给出合法 `usage`；`output_tokens > 256`，或 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` 超过该笔 `observed_input_stop_tokens`，即持久停机；缺失/非法 Usage、非 `200`、非 JSON、重定向、响应丢失、凭据反射均停机，且**不发下一笔**。
+4. **预留不释放**：无论成功、错误或不确定，已写预留都保留到完成；`ActualCostStatus` 始终为 `UNKNOWN_PENDING_RECONCILIATION`，不以 `usage_observed` 冒充账单，不按零结算、不释放、不重跑。完成后仍须按请求 ID 逐笔对账；未对账即没有费用结论。
+5. **证据边界**：保留 `claim.json`、逐笔 `reserved`/`result`、`terminal.json` 等脱敏记录；只记录白名单字段与单值安全响应头。`PROTOCOL_PASS` 仅表示本地协议观测完成，**不是** Gate B PASS、Grant 或费用结论。
+
+## 4. 路由响应头：只作观测，不作证明
+
+- 仅当响应头 `Request-Id`、`X-Request-Id`、`X-Channel-Id`、`X-Upstream-Model` 恰好单值、匹配安全字符集且不含凭据时，才作为 `response_metadata` 记录。
+- 这些头**只是观测**，不是认证、不是渠道证明、不是上游供应商归属证明；不得据此断言权重来源、供应商身份或“无静默路由改写”。
+- 不强制要求任何上游供应商响应头或模型断言；真实渠道归属仍须由 Owner/服务方另行提供的权威证据决定，本 Preflight 不采集、不补证。
+
+## 5. 离线准备与授权后执行
+
+从本候选 worktree 离线构建并识别**同一个**可执行文件（不读取批准文件或凭据）：
+
+```sh
+BIN_DIR="$(mktemp -d)"
+GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go build -trimpath -buildvcs=false -o "$BIN_DIR/exp002r-haiku-preflight" ./internal/cogevo/cmd/exp002r-haiku-preflight
+"$BIN_DIR/exp002r-haiku-preflight" describe
+```
+
+`describe` 给出可执行文件 SHA-256、首笔精确哈希/大小和示例次笔哈希/大小。实际次笔仅使用已校验的工具调用 ID，实发哈希进入预留日志。Owner 根据 §2 提供**既有** HTTPS Messages 网关 URL、一个精确响应模型名、一次性 ID、最长 24 小时有效 RFC 3339 起止时间、预留和观测阈值，以及该二进制哈希；示例额度 `[10,10]` / `20` 美分，建议观测阈值 `[2048,4096]` Token（事后停止阈值，不是上界）。不提供 Key 内容，不把实际批准文件入库。本任务不创建授权文件。
+
+仅在 Owner 接受 §6 两项并在固定私有目录安装批准文件后，由获授权的现有凭据环境启动同一文件：`"$BIN_DIR/exp002r-haiku-preflight" run`。不具备既有兼容 HTTPS 端点时不执行，不降级至历史明文地址或改走直连。按 `request_id` 和可见关联头核对账单；不能归因则保持 `UNKNOWN_PENDING_RECONCILIATION`，不补发。
+
+**离线验证证据（实施者自验，不是独立签发）**：本地 TLS 夹具下，授权并发认领只成功一次、正常流程恰好两笔，第二笔发送前首笔结果已落盘。255/256 可继续，257、输入超阈值、首笔异常计量/响应、重定向或落盘失败不发第二笔；次笔续要工具不通过且没有第三笔。证书不受信时应用层收到零请求。对旧 Preflight 入口的无授权及不匹配授权零拨号回归亦通过。真实启用前只对新增接线做非作者定向复验，不重开 Gate A。
+
+```sh
+export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
+go test -race -count=1 ./internal/cogevo/exp002r ./internal/cogevo/cmd/exp002r-preflight -run 'Test(Haiku|CLILockedByDefaultAndSingleEvidenceFile|CLIWellFormedAuthorizationCannotUnlockOnlineAdmission|PreflightLockedAndMismatchedAuthorizationRefuseWithZeroDials)'
+go vet ./internal/cogevo/exp002r ./internal/cogevo/cmd/exp002r-haiku-preflight
+```
+
+本机离线构建身份：二进制 SHA-256 `ac738b773195e4e64bab3ce174f36a358ff40b5a558a45b16271754ce25d62bf`；首笔 655 字节，SHA-256 `8aa0787372103ac666e194e5639772d8fa9d227c9d961b81113619547e1c3b07`；示例次笔（`toolu_preflight_template`）1,006 字节，SHA-256 `88d9b1abaa86141271ac39efbaef1b5757163beff73b7560639dc227e2cdb837`。如在另一环境重新构建，审批须绑定实际使用的二进制哈希，不沿用旧值。
+
+## 6. Owner 必须接受的两项声明
+
+> 以下两项须由 Owner **分别、明确**书面接受；缺一不可执行。
+
+1. **有限取代 D-3**：仅就本 Preflight 的两笔请求，Owner 接受以“本地整数美分预留 + 观测 Usage 阈值停机 + 预留保留待逐笔对账”取代 D-3 对“可信成本上界”的要求。Owner 同时明确知悉：该机制**不是供应商侧费用上限，也不是数学上有界的最坏风险**；实际费用在逐笔对账前未知。
+2. **单独授权 ≤2 笔真实请求**：Owner 单独授权最多两笔、串行、一次性、无重试/回退/重定向/恢复的真实请求；仅复用既有 `SUB2API_API_KEY`，不新建或修改 Key；不发起任何其他模型请求。任何失败即终止，不补发。
+
+**当前事实**：本申请编写与更新期间**未读取任何 Key、未发起任何模型请求、未采集真实 Provider 证据**。本地离线测试不计为在线证据。
+
+## 7. 审批签字栏
+
+- [ ] Owner 接受 §6 第 1 项（有限取代 D-3，且不声称供应商 cap/数学上界）
+- [ ] Owner 接受 §6 第 2 项（单独授权 ≤2 笔真实串行请求）
+- [ ] approval 绑定：一次性 ID、二进制 SHA-256、既有 HTTPS `/v1/messages`、精确 `expected_response_model`、有效区间、逐笔及总本地预留、两笔观测停止阈值与 `LOCAL_RESERVE_NOT_SUPPLIER_CAP`
+
+---
+
+## 附录 A — 历史存档：旧 DeepSeek 在线验证申请（已被上方规范请求取代，仅供审计）
+
+> 以下为 Gate A 归档 `b840a8f0` 时点的旧申请原文，保留用于历史追溯；其状态、预算、参数与结论均**不再有效**，不得据此执行任何请求。当前唯一规范请求是上方 Haiku Preflight 申请。
+
 # EXP-002-R — 独立 Provider 在线验证申请（Stage 1 解锁前置门禁）
 
 > [!CAUTION]

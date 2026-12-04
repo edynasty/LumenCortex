@@ -1,5 +1,7 @@
 # EXP-002-R Stage 1（20 题工程试点）Owner 书面授权申请（G4 — Final Local Admission Closure 版）
 
+> **现行范围：** 本文保留 Gate A 的历史 Stage 1 候选与护栏，不是现行在线配置。新候选为 `combo/claude-haiku-5-5`；[独立 Haiku Preflight](PROVIDER-ONLINE-VALIDATION-REQUEST.md) 的 D-3 调整提案仅覆盖最多两笔合成请求，不能推广到 SYS-01 或本申请。Preflight 通过后，再按实测协议实施 SYS-01，并在预分叉与三臂固定相同的模型、参数、缓存策略、工具权限和预算。完整试点须重新审定实际配置并单独授权。
+
 > [!CAUTION]
 > **当前准入状态：`EXP-002-R = NOT_READY` ｜ `AllowPaidNetwork = false`（硬锁定） ｜ `NewAdmissionProxy` 真实上游返回 `ErrUntrustedUpstream`**
 > **当前状态：**[Gate A 本地工程及 Carbon 科学准入已签发](../../35-exp002r-gate-a-final-acceptance.md)，不构成本申请的在线或支出授权。
@@ -117,6 +119,6 @@
 
 - [x] **1a. 独立工程复验**：Sol 前轮独立复验 19 项与 Astra 矩阵；Opus、Neon 对同一最终候选完成定向复验，Owner 接受 Gate A（精确锚点及独立签发见 [35](../../35-exp002r-gate-a-final-acceptance.md)）。
 - [x] **2a. Gemini Carbon 受影响科学协议定向复验**：`22feeeed` 签发 `STAGE1_SCIENTIFIC_ADMISSION = PASS`，相关实现与工件未被后续修复改变，见 [35](../../35-exp002r-gate-a-final-acceptance.md)。
-- [ ] **3a. Owner 单独批准并执行在线验证预检（Gate B）**：先满足 [36](../../36-exp002r-provider-admission-prerequisites.md) 的外部证据与真实接线独立复验；授权绑定实际审定的 Commit/Tree、二进制、配置与请求模板、端点/TLS/渠道、可信费用、有效期和单次授权认领。
+- [ ] **3a. Owner 单独批准并完成在线验证预检（Gate B）**：见 [Haiku 独立申请](PROVIDER-ONLINE-VALIDATION-REQUEST.md)。先完成接线的离线验证；Owner 明确接受这两笔的本地预留不构成供应商硬封顶，并授权精确二进制、目标端点和一次性执行窗口。此项不解锁 Stage 1。
 - [ ] **3b. `OPUS-FINAL-SYS-01` 本地 live 路径实现与独立审核**（见 §4 末尾）：签字绑定审核过的提交 SHA。
 - [ ] 第 4 项只能在 1a、2a、3a、3b 都完成后签署。

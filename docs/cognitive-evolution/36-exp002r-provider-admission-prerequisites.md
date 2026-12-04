@@ -1,6 +1,8 @@
 # 36 — EXP-002-R Gate B：Provider 准入前置
 
-**`GATE_A = PASS`；`GATE_B = BLOCKED_EXTERNAL_PREREQUISITES`；`OPUS-FINAL-SYS-01 = OPEN_HARD_LOCKED`。** 本清单不是执行授权。目前没有经过独立审核的真实 Preflight 接线；公开入口即使收到格式正确的授权文件也会拒绝。不得访问真实网关或 Provider、读取 Key、修改 Sub2API 或绕过硬锁。[Gate A 冻结与证据](35-exp002r-gate-a-final-acceptance.md)；[独立在线申请](experiments/EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md)；[冻结本地契约及 v2 授权格式](experiments/EXP-002-R/PROVIDER-PREFLIGHT-RUNBOOK.md)。
+**`GATE_A = PASS`；`GATE_B = AWAITING_OWNER_AUTHORIZATION`；`OPUS-FINAL-SYS-01 = OPEN_HARD_LOCKED`。** 现行候选、离线证据与授权材料见 [Haiku Preflight 申请](experiments/EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md)。Owner 须先明确同意就这两笔将 D-3 调整为本地预留、实际 Usage、异常停机及事后对账，再单独批准执行。没有供应商美元硬顶，不声称已证唯一账号或网关无内部重试。未授权不读 Key、不请求；旧 CLI 及 Stage 1 硬锁未改。
+
+下文是 Gate A 归档时的**历史外部前置**，不继续取证；若 Owner 批准上述窄范围调整，不以这些旧条目阻塞这两笔。它们不代表完整 Stage 1 的新决定。[Gate A 冻结与证据](35-exp002r-gate-a-final-acceptance.md)。
 
 ## 1. 首笔发送前须取得的外部证据
 

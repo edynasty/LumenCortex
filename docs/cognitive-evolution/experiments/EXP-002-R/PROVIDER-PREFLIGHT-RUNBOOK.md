@@ -1,5 +1,7 @@
 # EXP-002-R Provider Preflight 执行手册（默认锁定）
 
+> **历史 Gate A 夹具手册。** 本文不用于 Haiku 真实验证。现行独立入口及准入申请：[Haiku Preflight](PROVIDER-ONLINE-VALIDATION-REQUEST.md)。
+
 - 当前候选：**`LOCKED_NO_TRUSTED_ROUTE_OR_COST_ADMISSION`**。CLI 不提供在线准入配置源；即使授权文件格式正确，也在读取 Key 或拨号前拒绝。只允许测试代码注入本地 TLS 夹具。
 - EXP-002-R 仍为 `NOT_READY`；`AllowPaidNetwork=false`；Stage 1 live 仍禁用。Preflight 的任何结果都**不**解锁 Stage 1。
 

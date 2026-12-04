@@ -1,0 +1,412 @@
+package exp002r
+
+// Native Anthropic Messages wire for the independent EXP-002-R Haiku
+// preflight. It builds at most two frozen synthetic bodies and projects only
+// the public, observable response surface. It never performs I/O: no tool
+// access, no credential use, no dial. The request name is the approved alias;
+// the canonical first-party ID is the only alternative spelling a response may
+// be authenticated against, and it must be chosen before the dial.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const (
+	// haikuPreflightModel is the approved request alias. The canonical
+	// first-party model ID is haikuCanonicalModel; neither is derived at runtime.
+	haikuPreflightModel = "combo/claude-haiku-5-5"
+	haikuCanonicalModel = "claude-haiku-5-5"
+
+	// haikuPreflightRoute is the native Messages entry point.
+	haikuPreflightRoute = "/v1/messages"
+
+	haikuPreflightMaxOutput = 256
+	haikuRequest1MaxBytes   = 1024
+	haikuRequest2MaxBytes   = 8192
+
+	haikuPreflightToolPath = "PREFLIGHT.txt"
+
+	haikuCheckOK                = ""
+	haikuCheckRequestIndex      = "REQUEST_INDEX_INVALID"
+	haikuCheckJSON              = "JSON_INVALID"
+	haikuCheckErrorEnvelope     = "ERROR_ENVELOPE"
+	haikuCheckType              = "TYPE_NOT_MESSAGE"
+	haikuCheckRole              = "ROLE_NOT_ASSISTANT"
+	haikuCheckExpectedModel     = "EXPECTED_MODEL_NOT_APPROVED"
+	haikuCheckModel             = "MODEL_MISMATCH"
+	haikuCheckUsage             = "USAGE_MISSING_OR_INVALID"
+	haikuCheckStop              = "STOP_REASON_UNEXPECTED"
+	haikuCheckContent           = "CONTENT_PROTOCOL_INVALID"
+	haikuCheckPrivate           = "PRIVATE_CONTENT_PRESENT"
+	haikuCheckTextNotBlank      = "TEXT_NOT_BLANK"
+	haikuCheckToolCount         = "TOOL_CALL_NOT_EXACTLY_ONE"
+	haikuCheckToolName          = "TOOL_NAME_NOT_READ_FILE"
+	haikuCheckToolInput         = "TOOL_INPUT_NOT_CANONICAL"
+	haikuCheckToolID            = "TOOL_CALL_ID_UNSAFE"
+	haikuCheckUnexpectedToolUse = "UNEXPECTED_TOOL_CALL"
+	haikuCheckFinalText         = "FINAL_TEXT_MISSING"
+)
+
+// haikuApprovedModels is the closed identifier allowlist. A response model is
+// projected only when it equals the approved spelling chosen before the dial;
+// arbitrary model text is never returned.
+var haikuApprovedModels = []string{haikuPreflightModel, haikuCanonicalModel}
+
+// HaikuPreflightUsage is the numeric Messages usage projection. Input and
+// Output are mandatory on a successful response; CacheRead and CacheWrite are
+// optional and nil means unknown/omitted, never zero. An explicit zero is
+// preserved as a non-nil pointer to 0.
+type HaikuPreflightUsage struct {
+	Input      *int64 `json:"input_tokens,omitempty"`
+	Output     *int64 `json:"output_tokens,omitempty"`
+	CacheRead  *int64 `json:"cache_read_input_tokens,omitempty"`
+	CacheWrite *int64 `json:"cache_creation_input_tokens,omitempty"`
+}
+
+type haikuThinking struct {
+	Type string `json:"type"`
+}
+
+type haikuWireTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"input_schema"`
+}
+
+type haikuWireMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
+// haikuMessagesRequest is the exact native Messages body. The struct fixes the
+// field set: no temperature, top_p, top_k, effort, cache_control or metadata.
+type haikuMessagesRequest struct {
+	Model     string             `json:"model"`
+	MaxTokens int                `json:"max_tokens"`
+	Stream    bool               `json:"stream"`
+	Thinking  haikuThinking      `json:"thinking"`
+	System    string             `json:"system"`
+	Messages  []haikuWireMessage `json:"messages"`
+	Tools     []haikuWireTool    `json:"tools"`
+}
+
+type haikuToolUseBlock struct {
+	Type  string            `json:"type"`
+	ID    string            `json:"id"`
+	Name  string            `json:"name"`
+	Input map[string]string `json:"input"`
+}
+
+type haikuToolResultBlock struct {
+	Type      string `json:"type"`
+	ToolUseID string `json:"tool_use_id"`
+	Content   string `json:"content"`
+}
+
+// haikuRequest returns request 1 when callID is empty, otherwise request 2:
+// request 1 plus the normalized public assistant tool use and one fixed tool
+// result. The call ID is validated as control-safe before it is emitted and is
+// never persisted here.
+func haikuRequest(callID string) ([]byte, error) {
+	defs := StandardOpenAITools([]string{preflightTool})
+	if len(defs) != 1 || defs[0].Function.Name != preflightTool {
+		return nil, errors.New("haiku preflight: read_file tool definition unavailable")
+	}
+	def := defs[0].Function
+
+	messages := []haikuWireMessage{{Role: "user", Content: preflightUserPrompt}}
+	limit := haikuRequest1MaxBytes
+	if callID != "" {
+		if !toolCallIDPattern.MatchString(callID) {
+			return nil, errors.New("haiku preflight: tool call id is not control-safe")
+		}
+		messages = append(messages,
+			haikuWireMessage{Role: "assistant", Content: []haikuToolUseBlock{{
+				Type: "tool_use", ID: callID, Name: preflightTool,
+				Input: map[string]string{"path": haikuPreflightToolPath},
+			}}},
+			haikuWireMessage{Role: "user", Content: []haikuToolResultBlock{{
+				Type: "tool_result", ToolUseID: callID, Content: preflightToolResult,
+			}}},
+		)
+		limit = haikuRequest2MaxBytes
+	}
+
+	body, err := json.Marshal(haikuMessagesRequest{
+		Model:     haikuPreflightModel,
+		MaxTokens: haikuPreflightMaxOutput,
+		Stream:    false,
+		Thinking:  haikuThinking{Type: ThinkingDisabled},
+		System:    preflightSystemPrompt,
+		Messages:  messages,
+		Tools: []haikuWireTool{{
+			Name:        def.Name,
+			Description: def.Description,
+			InputSchema: def.Parameters,
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("haiku preflight: marshal request: %w", err)
+	}
+	if len(body) > limit {
+		return nil, fmt.Errorf("haiku preflight: request is %d bytes, cap %d", len(body), limit)
+	}
+	return body, nil
+}
+
+func haikuModelApproved(model string) bool {
+	for _, approved := range haikuApprovedModels {
+		if model == approved {
+			return true
+		}
+	}
+	return false
+}
+
+// haikuUsage projects only well-formed non-negative integer counters. It is
+// the error/non-2xx view: malformed or missing counters stay nil, and unknown
+// fields are ignored because the body is not a successful message.
+func haikuUsage(raw []byte) *HaikuPreflightUsage {
+	top, err := parseObject(raw)
+	if err != nil {
+		return nil
+	}
+	return haikuUsageProjection(top["usage"])
+}
+
+func haikuUsageProjection(raw json.RawMessage) *HaikuPreflightUsage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	obj, err := parseObject(raw)
+	if err != nil {
+		return nil
+	}
+	usage := &HaikuPreflightUsage{}
+	if n, ok := nonNegInt(obj["input_tokens"]); ok {
+		usage.Input = &n
+	}
+	if n, ok := nonNegInt(obj["output_tokens"]); ok {
+		usage.Output = &n
+	}
+	if n, ok := nonNegInt(obj["cache_read_input_tokens"]); ok {
+		usage.CacheRead = &n
+	}
+	if n, ok := nonNegInt(obj["cache_creation_input_tokens"]); ok {
+		usage.CacheWrite = &n
+	}
+	return usage
+}
+
+// haikuUsageStrict is the success-path view. It requires both mandatory
+// counters and rejects any malformed or unknown counter instead of letting a
+// malformed optional counter look like an omission. The returned projection
+// still carries the counters that were individually valid.
+func haikuUsageStrict(raw json.RawMessage) (*HaikuPreflightUsage, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false
+	}
+	obj, err := parseObject(raw)
+	if err != nil {
+		return nil, false
+	}
+	usage := &HaikuPreflightUsage{}
+	ok := true
+	for key := range obj {
+		switch key {
+		case "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens":
+		case "service_tier", "inference_geo":
+			var value *string
+			if json.Unmarshal(obj[key], &value) != nil {
+				ok = false
+			}
+		case "cache_creation":
+			// Native Messages may include a redundant breakdown by TTL.
+			// Check it against the aggregate without double-counting it.
+			if v := obj[key]; string(v) != "null" {
+				parts, err := parseObject(v)
+				short, shortOK := nonNegInt(parts["ephemeral_5m_input_tokens"])
+				long, longOK := nonNegInt(parts["ephemeral_1h_input_tokens"])
+				total, totalOK := checkedAdd(short, long)
+				aggregate, aggregateOK := nonNegInt(obj["cache_creation_input_tokens"])
+				if err != nil || len(parts) != 2 || !shortOK || !longOK || !totalOK || !aggregateOK || total != aggregate {
+					ok = false
+				}
+			}
+		default:
+			ok = false
+		}
+	}
+	if n, valid := nonNegInt(obj["input_tokens"]); valid {
+		usage.Input = &n
+	} else {
+		ok = false
+	}
+	if n, valid := nonNegInt(obj["output_tokens"]); valid {
+		usage.Output = &n
+	} else {
+		ok = false
+	}
+	if v, present := obj["cache_read_input_tokens"]; present {
+		if n, valid := nonNegInt(v); valid {
+			usage.CacheRead = &n
+		} else {
+			ok = false
+		}
+	}
+	if v, present := obj["cache_creation_input_tokens"]; present {
+		if n, valid := nonNegInt(v); valid {
+			usage.CacheWrite = &n
+		} else {
+			ok = false
+		}
+	}
+	return usage, ok
+}
+
+// haikuResponse is the single public response rule set for both preflight
+// requests. A success returns an empty check; every fault returns a stable
+// non-empty check and only safe projections (approved model, control-safe ID,
+// numeric usage).
+func haikuResponse(raw []byte, request int, expectedModel string) (model, callID string, usage *HaikuPreflightUsage, check string) {
+	if request != 1 && request != 2 {
+		return "", "", nil, haikuCheckRequestIndex
+	}
+	top, err := parseObject(raw)
+	if err != nil {
+		return "", "", nil, haikuCheckJSON
+	}
+	usage, usageOK := haikuUsageStrict(top["usage"])
+
+	if envelope, present := top["error"]; present && string(envelope) != "null" {
+		return "", "", usage, haikuCheckErrorEnvelope
+	}
+	for _, name := range preflightHiddenFieldNames {
+		if _, present := top[name]; present {
+			return "", "", usage, haikuCheckPrivate
+		}
+	}
+	if _, present := top["signature"]; present {
+		return "", "", usage, haikuCheckPrivate
+	}
+	if !haikuModelApproved(expectedModel) {
+		return "", "", usage, haikuCheckExpectedModel
+	}
+
+	var messageType string
+	if json.Unmarshal(top["type"], &messageType) != nil || messageType != "message" {
+		return "", "", usage, haikuCheckType
+	}
+	var role string
+	if json.Unmarshal(top["role"], &role) != nil || role != "assistant" {
+		return "", "", usage, haikuCheckRole
+	}
+	var reportedModel string
+	if json.Unmarshal(top["model"], &reportedModel) != nil || reportedModel != expectedModel {
+		return "", "", usage, haikuCheckModel
+	}
+	if !usageOK {
+		return "", "", usage, haikuCheckUsage
+	}
+
+	wantStop := "tool_use"
+	if request == 2 {
+		wantStop = "end_turn"
+	}
+	var stopReason string
+	if json.Unmarshal(top["stop_reason"], &stopReason) != nil || stopReason != wantStop {
+		return "", "", usage, haikuCheckStop
+	}
+
+	var blocks []json.RawMessage
+	if json.Unmarshal(top["content"], &blocks) != nil || blocks == nil {
+		return "", "", usage, haikuCheckContent
+	}
+
+	var text strings.Builder
+	textBlocks, toolCalls := 0, 0
+	var safeCallID string
+	for _, rawBlock := range blocks {
+		block, err := parseObject(rawBlock)
+		if err != nil {
+			return "", "", usage, haikuCheckContent
+		}
+		for _, name := range preflightHiddenFieldNames {
+			if _, present := block[name]; present {
+				return "", "", usage, haikuCheckPrivate
+			}
+		}
+		if _, present := block["signature"]; present {
+			return "", "", usage, haikuCheckPrivate
+		}
+		var blockType string
+		if json.Unmarshal(block["type"], &blockType) != nil {
+			return "", "", usage, haikuCheckContent
+		}
+		switch blockType {
+		case "text":
+			if len(block) != 2 {
+				return "", "", usage, haikuCheckContent
+			}
+			var textValue string
+			if json.Unmarshal(block["text"], &textValue) != nil {
+				return "", "", usage, haikuCheckContent
+			}
+			textBlocks++
+			text.WriteString(textValue)
+			// Request 2 replays no assistant text, so a nonblank text block in
+			// request 1 would make the round trip non-canonical.
+			if request == 1 && strings.TrimSpace(textValue) != "" {
+				return "", "", usage, haikuCheckTextNotBlank
+			}
+		case "tool_use":
+			if request != 1 {
+				return "", "", usage, haikuCheckUnexpectedToolUse
+			}
+			if len(block) != 4 {
+				return "", "", usage, haikuCheckContent
+			}
+			var id, name string
+			if json.Unmarshal(block["id"], &id) != nil || json.Unmarshal(block["name"], &name) != nil {
+				return "", "", usage, haikuCheckContent
+			}
+			if name != preflightTool {
+				return "", "", usage, haikuCheckToolName
+			}
+			if !toolCallIDPattern.MatchString(id) {
+				return "", "", usage, haikuCheckToolID
+			}
+			input, err := parseObject(block["input"])
+			if err != nil || len(input) != 1 {
+				return "", "", usage, haikuCheckToolInput
+			}
+			var path string
+			if json.Unmarshal(input["path"], &path) != nil || path != haikuPreflightToolPath {
+				return "", "", usage, haikuCheckToolInput
+			}
+			toolCalls++
+			safeCallID = id
+		case "thinking", "redacted_thinking":
+			return "", "", usage, haikuCheckPrivate
+		default:
+			return "", "", usage, haikuCheckContent
+		}
+	}
+
+	if request == 1 {
+		if toolCalls != 1 {
+			return "", "", usage, haikuCheckToolCount
+		}
+		return reportedModel, safeCallID, usage, haikuCheckOK
+	}
+	if toolCalls != 0 {
+		return "", "", usage, haikuCheckUnexpectedToolUse
+	}
+	if textBlocks == 0 || strings.TrimSpace(text.String()) == "" {
+		return "", "", usage, haikuCheckFinalText
+	}
+	return reportedModel, "", usage, haikuCheckOK
+}
