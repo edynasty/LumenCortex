@@ -202,6 +202,9 @@ func spawnOwnedBootstrap(dir string, env, payload []string, profile string, stdi
 
 func runOwnedSandboxJob(ctx context.Context, dir string, env []string, profile, executable string, args []string) ProcessRunResult {
 	r := ProcessRunResult{ExitCode: -1, JobEmpty: true}
+	if testHookSandboxLaunch != nil {
+		testHookSandboxLaunch(ctx, sandboxLaunchEvent{Phase: sandboxLaunchBeforeSpawn, Dir: dir})
+	}
 	if ctx.Err() != nil {
 		r.TimedOut = true
 		r.LaunchErr = ctx.Err()
@@ -262,6 +265,9 @@ func runOwnedSandboxJob(ctx context.Context, dir string, env []string, profile, 
 	r.JobEmpty = false
 	_ = outW.Close()
 	_ = statusW.Close()
+	if testHookSandboxLaunch != nil {
+		testHookSandboxLaunch(ctx, sandboxLaunchEvent{Phase: sandboxLaunchBootstrapSuspended, PID: pid})
+	}
 	watch := unix.Kevent_t{Ident: uint64(pid), Filter: unix.EVFILT_PROC,
 		Flags: unix.EV_ADD | unix.EV_ENABLE | unix.EV_CLEAR, Fflags: unix.NOTE_EXEC | unix.NOTE_EXIT | unix.NOTE_FORK}
 	if _, err := unix.Kevent(kq, []unix.Kevent_t{watch}, nil, nil); err != nil {
@@ -282,6 +288,9 @@ func monitorOwnedSandboxJob(ctx context.Context, r ProcessRunResult, pid, kq, ou
 		ts := unix.NsecToTimespec(int64(delay))
 		n, err := unix.Kevent(kq, nil, events[:], &ts)
 		if n == 1 {
+			if events[0].Fflags&unix.NOTE_EXEC != 0 && !execObserved && testHookSandboxLaunch != nil {
+				testHookSandboxLaunch(ctx, sandboxLaunchEvent{Phase: sandboxLaunchPayloadExec, PID: pid})
+			}
 			execObserved = execObserved || events[0].Fflags&unix.NOTE_EXEC != 0
 			forkObserved = forkObserved || events[0].Fflags&unix.NOTE_FORK != 0
 			if events[0].Flags&unix.EV_ERROR != 0 {
