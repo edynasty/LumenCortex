@@ -128,3 +128,10 @@
 2. **复用 Preflight #3 `PROTOCOL_PASS` 证据**：`haikuRequest` 产出字节与 SHA-256（655 B，`8aa07873…`）100% 不变；Stage 1 省略 `temperature` 后顶层参数信封与 Preflight #3（`haiku-preflight-0b03ecb8a379c3de2a5e571cdccfb1c1`）完全一致，无需重复付费发送 Haiku Preflight。
 3. **同步 `ModelConfig`、快照身份与报告**：新增 `Stage1HaikuModelConfig()`（`TemperatureOmitted=true`），自定义 JSON 序列化在省略温度时输出 `temperatureOmitted:true` + `temperatureMode:"provider_default_omitted"` 且不输出 `"temperature"`，保证 `ForkSnapshot` 哈希与 `report.json` 诚实反映模型默认温度；Gate A DeepSeek/Mock（`TemperatureOmitted=false`）序列化字节 100% 不变。
 4. **防错编译消耗授权与最终二进制预检**：`stage1-describe` 强制调用 `CurrentSandboxInfo()`、`VerifyCorpusManifest`（123/123）及 `stage1HaikuSampleRequest()`；`RunHaikuStage1` 在认领单次授权目录前先校验 `CurrentSandboxInfo()`，杜绝 `CGO_ENABLED=0` 误建二进制消费授权。
+
+
+## 11. 本轮实测收尾与统一报告索引（2026-12-04）
+
+- **Haiku Stage 1 单次授权实测**（`22daf566` / 二进制 `2f20ab7e` / Sol 独立复验 `PASS_WITH_NON_BLOCKING` / 授权 `haiku-stage1-50a5f669a7fc1169746829fa0e7a6346`）：20/20 题尝试、51/51 笔上游 `HTTP 200` 结算（`154,317` tokens，本地最坏预留 `$0.189273`，目录阶梯估算 `$0.061810`，整体缓存命中 `60.94%`、热缓存 `88.20%`），但 15/20 题因 `HAIKU_CONTENT_PROTOCOL_INVALID`（本地 `HTTP 502`）在 prefork 终止，5/20 题 `forkless_task`，产出 `0` 有效分叉、`0` 实验臂。按 §3/§8 停止继续修补 Haiku。
+- **DeepSeek 独立备用路径**（`5cb9c2f4` / 二进制 `c377d8d8` / Sol 独立复验 `PASS` / 授权 `deepseek-preflight-60a0a050710498224af1b1413946c899`）：Preflight 首笔（`exp002r-deepseek-361e28c08c473b9030c3381ca7b54981-1`）返回 `HTTP 200` 但 `NON_JSON_RESPONSE`，立即停机（0 重试、0 第 2 笔、0 Stage 1 请求、`$0.10` 本地预留锁定）。按 §9 停止全部付费操作，不切换第三个模型。
+- **完整 16 项统一执行报告**：见 [`docs/cognitive-evolution/experiments/EXP-002-R/EXP002R_STAGE1_EXECUTION_REPORT.md`](experiments/EXP-002-R/EXP002R_STAGE1_EXECUTION_REPORT.md)。
