@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,6 +94,7 @@ type PairedTaskResult struct {
 	ObservedDiagnosticClass          string                  `json:"observedDiagnosticClass,omitempty"`
 	PreforkRequests                  int                     `json:"preforkRequests"`
 	PreforkTotalTokens               int64                   `json:"preforkTotalTokens"`
+	PreforkHiddenResponses           int                     `json:"preforkHiddenReasoningResponses"`
 	BaseSession                      []ObservableMessage     `json:"baseSession,omitempty"`
 	PreForkWorkspaceHash             string                  `json:"preForkWorkspaceHash,omitempty"`
 	PreForkConvPrefixHash            string                  `json:"preForkConvPrefixHash,omitempty"`
@@ -240,7 +242,7 @@ type PairedForkRunReport struct {
 	OutcomeCounts                   map[OutcomeCategory]int `json:"outcomeCounts"`
 	AllCrossArmIsolated             bool                    `json:"allCrossArmIsolated"`
 	AllPlaceboEqualBytes            bool                    `json:"allPlaceboEqualBytes"`
-	AllHiddenReasoningExcl          bool                    `json:"allHiddenReasoningExcluded"`
+	HiddenReasoningResponses        int                     `json:"hiddenReasoningResponses"` // LIFECYCLE-03: responses (prefork+arms) that carried hidden reasoning; must be 0 with thinking disabled (Owner D-1). The text is never decoded or stored: no ObservableMessage/ForkSnapshot field can hold it.
 	ProxyTotalRequests              int                     `json:"proxyTotalRequests"`
 	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
 	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
@@ -491,7 +493,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	httpClient := &http.Client{Timeout: time.Duration(cfg.Budget.RequestTimeoutSeconds) * time.Second}
 
 	report := PairedForkRunReport{
-		SchemaVersion:                   "exp002r-stage1-local-closure-v4",
+		SchemaVersion:                   "exp002r-stage1-local-closure-v5",
 		GeneratedAtUTC:                  genTS,
 		ProviderMode:                    cfg.ProviderMode,
 		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
@@ -509,7 +511,6 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		ManifestFilesVerified:           manifestCount,
 		AllCrossArmIsolated:             true,
 		AllPlaceboEqualBytes:            true,
-		AllHiddenReasoningExcl:          true,
 		ActualCostStatus:                ActualCostUnknown,
 		OutcomeCounts:                   map[OutcomeCategory]int{},
 		Tasks:                           make([]PairedTaskResult, 0, len(specs)),
@@ -559,10 +560,12 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		if taskRes.EligibleForPairedAnalysis && !taskRes.PlaceboEqualBytes {
 			report.AllPlaceboEqualBytes = false
 		}
+		report.HiddenReasoningResponses += taskRes.PreforkHiddenResponses
 		for _, armRes := range taskRes.Arms {
 			if !armRes.CrossArmIsolationClean {
 				report.AllCrossArmIsolated = false
 			}
+			report.HiddenReasoningResponses += armRes.HiddenReasoningStrippedCnt
 			if armRes.OutcomeCategory != "" {
 				report.OutcomeCounts[armRes.OutcomeCategory]++
 			}
@@ -797,6 +800,7 @@ func executeOnePairedTask(
 
 	var preforkReqs int
 	var preforkTok int64
+	var preforkHidden int
 	var domainFailed bool
 	var forkTriggered bool
 	var preforkInfraErr bool
@@ -843,6 +847,9 @@ func executeOnePairedTask(
 		}
 		preforkReqs++
 		preforkTok += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+		if resp.HiddenReasoningStripped {
+			preforkHidden++
+		}
 		// EXP002R-REG-DOC-01: Formal fork moment t* is the end of the complete public tool-call turn
 		// containing the first qualifying domain execution failure. Record the first qualifying failure
 		// and complete all remaining declared calls in order before snapshotting.
@@ -918,6 +925,7 @@ func executeOnePairedTask(
 			ForkTriggerReason:         triggerReason,
 			PreforkRequests:           preforkReqs,
 			PreforkTotalTokens:        preforkTok,
+			PreforkHiddenResponses:    preforkHidden,
 			BaseSession:               slices.Clone(messages),
 			PlaceboEqualBytes:         true,
 			PrimaryPairOutcome:        "not_eligible_" + status,
@@ -1000,7 +1008,7 @@ func executeOnePairedTask(
 	armResults := make(map[string]ArmRunResult, len(armOrder))
 	armCanaries := make(map[string]string, len(armOrder))
 	for _, arm := range armOrder {
-		armCanaries[arm] = fmt.Sprintf("ARM_CANARY_%s_%s", spec.TaskID, arm)
+		armCanaries[arm] = armIsolationCanary(spec.TaskID, arm)
 	}
 
 	// OPUS-FINAL-SNAPSHOT-03: restore every arm before running any, so a restore failure
@@ -1015,6 +1023,11 @@ func executeOnePairedTask(
 			if rerr := RestoreForkSnapshotToArm(snap, filepath.Join(slotDirs[slotIdx], "workspace")); rerr != nil {
 				err = fmt.Errorf("restore arm %s (slot_%d): %w", arm, slotIdx, rerr)
 			}
+		}
+		if err == nil {
+			// OPUS-FINAL-LIFECYCLE-03: each arm's own home holds its canary before any
+			// arm runs, so a later scan can detect sibling-arm content in any slot.
+			err = os.WriteFile(filepath.Join(slotDirs[slotIdx], "home", armCanaryFile), []byte(armCanaries[arm]+"\n"), 0o600)
 		}
 		if err != nil {
 			for _, d := range slotDirs {
@@ -1209,8 +1222,15 @@ func executeOnePairedTask(
 		if finalHead, _, headErr := queryGitHeadAndTree(armWS); headErr == nil {
 			res.FinalGitHead = finalHead
 		}
-		res.CrossArmIsolationClean = verifyNoCrossArmLeak(armWS, arm, armOrder, armCanaries)
 
+		armResults[arm] = res
+	}
+
+	// OPUS-FINAL-LIFECYCLE-03: scan every slot only after all arms ran, so content a
+	// later arm wrote into an earlier arm's slot is also caught.
+	for slotIdx, arm := range armOrder {
+		res := armResults[arm]
+		res.CrossArmIsolationClean = verifyNoCrossArmLeak(slotDirs[slotIdx], arm, armOrder, armCanaries)
 		armResults[arm] = res
 	}
 
@@ -1249,6 +1269,7 @@ func executeOnePairedTask(
 		ObservedDiagnosticClass:          lastErrClass,
 		PreforkRequests:                  preforkReqs,
 		PreforkTotalTokens:               preforkTok,
+		PreforkHiddenResponses:           preforkHidden,
 		BaseSession:                      snap.ObservableSession,
 		EnvironmentFingerprint:           snap.EnvironmentFingerprint,
 		PreForkWorkspaceHash:             snap.PreForkWorkspaceHash,
@@ -1270,32 +1291,58 @@ func executeOnePairedTask(
 	}, nil
 }
 
-func verifyNoCrossArmLeak(armWS, selfArm string, allArms []string, canaries map[string]string) bool {
+// armCanaryFile is the name of the canary file in each arm's home directory.
+const armCanaryFile = ".exp002r_isolation_canary"
+
+// armIsolationCanary is an opaque per-task, per-arm token. It does not contain the
+// arm name, so an agent that reads its own home learns nothing about its arm.
+func armIsolationCanary(taskID, arm string) string {
+	sum := sha256.Sum256([]byte("exp002r.arm-isolation-canary.v1\x00" + taskID + "\x00" + arm))
+	return "EXP002R_ISOLATION_" + hex.EncodeToString(sum[:16])
+}
+
+// verifyNoCrossArmLeak reports whether an arm's slot (workspace and home) is free of
+// every sibling arm's canary. Each slot holds its own canary from before any arm
+// ran, so a sibling canary here means content crossed arms. Only regular files are
+// read (a symlink is followed only to a regular file); anything that cannot be read
+// makes the slot unverifiable, which is reported as not clean.
+func verifyNoCrossArmLeak(slotDir, selfArm string, allArms []string, canaries map[string]string) bool {
 	clean := true
-	_ = filepath.WalkDir(armWS, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			if d != nil && d.IsDir() && (d.Name() == ".git" || d.Name() == "__pycache__") {
+	walkErr := filepath.WalkDir(slotDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			clean = false
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == "__pycache__" {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
+		if d.Type()&os.ModeSymlink != 0 {
+			if st, serr := os.Stat(path); serr != nil || !st.Mode().IsRegular() {
+				return nil
+			}
+		} else if !d.Type().IsRegular() {
 			return nil
 		}
-		txt := string(b)
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			clean = false
+			return filepath.SkipAll
+		}
 		for _, other := range allArms {
 			if other == selfArm {
 				continue
 			}
-			if strings.Contains(txt, canaries[other]) || strings.Contains(txt, "arm_"+other) {
+			if bytes.Contains(b, []byte(canaries[other])) || bytes.Contains(b, []byte("arm_"+other)) {
 				clean = false
 				return filepath.SkipAll
 			}
 		}
 		return nil
 	})
-	return clean
+	return clean && walkErr == nil
 }
 
 // executeObservableTurn preserves the assistant's declared action and only

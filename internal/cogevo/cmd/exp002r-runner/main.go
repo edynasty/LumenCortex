@@ -2021,9 +2021,9 @@ func runMockE2EDrill(corpusDir, fixedTimestamp string, seed int64, ledger mockE2
 		return none, nil, err
 	}
 	report.ProxyLedgerScope = scope
-	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || !report.AllHiddenReasoningExcl {
-		return none, nil, fmt.Errorf("mock-e2e invariants failed: isolated=%v placeboEq=%v noHidden=%v",
-			report.AllCrossArmIsolated, report.AllPlaceboEqualBytes, report.AllHiddenReasoningExcl)
+	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || report.HiddenReasoningResponses != 0 {
+		return none, nil, fmt.Errorf("mock-e2e invariants failed: isolated=%v placeboEq=%v hiddenReasoningResponses=%d",
+			report.AllCrossArmIsolated, report.AllPlaceboEqualBytes, report.HiddenReasoningResponses)
 	}
 	raw, err := json.MarshalIndent(report, "", "  ")
 	return report, raw, err

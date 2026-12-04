@@ -426,9 +426,9 @@ func TestStage1MockE2E_All20TasksPairedForkDrill(t *testing.T) {
 		t.Fatalf("expected 20 attempted / 17 eligible forks / 3 unmatched abstentions, got attempted=%d eligible=%d unmatched=%d",
 			report.TotalTasksAttempted, report.TotalEligibleForks, report.TotalUnmatchedNoPrecedentTasks)
 	}
-	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || !report.AllHiddenReasoningExcl {
-		t.Fatalf("isolation/channel invariant failed: isolated=%v placeboEq=%v noHidden=%v",
-			report.AllCrossArmIsolated, report.AllPlaceboEqualBytes, report.AllHiddenReasoningExcl)
+	if !report.AllCrossArmIsolated || !report.AllPlaceboEqualBytes || report.HiddenReasoningResponses != 0 {
+		t.Fatalf("isolation/channel invariant failed: isolated=%v placeboEq=%v hiddenReasoningResponses=%d",
+			report.AllCrossArmIsolated, report.AllPlaceboEqualBytes, report.HiddenReasoningResponses)
 	}
 	if report.AllowPaidNetwork || report.EXP002RStatus != "NOT_READY" {
 		t.Fatalf("status boundary violated: paid=%v status=%s", report.AllowPaidNetwork, report.EXP002RStatus)
