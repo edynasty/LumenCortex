@@ -169,6 +169,30 @@ func (s *ProxyState) displayCosts() {
 	s.UncertainLockedCostUSD = dollars(s.UncertainLockedCostPicos)
 }
 
+// ledgerAnomalies returns provider-reported overrun tokens, their local-tariff
+// cost in picos (not a bill; saturates at MaxInt64 if an observation
+// overflows), and the number of requests whose usage was never confirmed.
+func (s ProxyState) ledgerAnomalies() (overrunTokens, overrunPicos int64, unconfirmed int) {
+	for _, e := range s.Ledger {
+		switch {
+		case e.Status == ledgerOverrun && e.ObservedUsage != nil:
+			overrunTokens += e.ObservedUsage.Total
+			c := int64(math.MaxInt64)
+			if e.ObservedCostPicos != nil {
+				c = *e.ObservedCostPicos
+			}
+			if overrunPicos > math.MaxInt64-c {
+				overrunPicos = math.MaxInt64
+			} else {
+				overrunPicos += c
+			}
+		case e.Status == ledgerUncertain:
+			unconfirmed++
+		}
+	}
+	return overrunTokens, overrunPicos, unconfirmed
+}
+
 func (e LedgerEntry) branchKey() string { return e.Stage + "/" + e.Branch + "/" + e.TaskID }
 
 func fits(cap, settled, flight, uncertain, next int64) bool {
@@ -396,16 +420,28 @@ func readProxyState(path string) (ProxyState, error) {
 
 func quotaStateErr(reason string) error { return fmt.Errorf("%w: %s", ErrBudgetStateUncertain, reason) }
 
-func (p *AdmissionProxy) loadOrInitState(want ProxyState) error {
+// loadOrInitState publishes a fresh ledger only when create is true (the
+// caller has already recorded the experiment's creation intent); otherwise a
+// missing ledger is a lost experiment and fails closed, never a fresh budget.
+func (p *AdmissionProxy) loadOrInitState(want ProxyState, create bool) error {
 	for _, suffix := range []string{".pending", ".tmp"} {
 		if _, err := os.Lstat(p.statePath + suffix); !errors.Is(err, os.ErrNotExist) {
 			return quotaStateErr("unfinished state transaction")
 		}
 	}
+	if create {
+		if _, err := os.Lstat(p.statePath); !errors.Is(err, os.ErrNotExist) {
+			return quotaStateErr("ledger already exists; a new experiment needs an unused ledger path")
+		}
+		p.state = want
+		if err := p.persistLocked(); err != nil {
+			return quotaStateErr("cannot publish first ledger image: " + err.Error())
+		}
+		return nil
+	}
 	s, err := readProxyState(p.statePath)
 	if errors.Is(err, os.ErrNotExist) {
-		p.state = want
-		return p.persistLocked()
+		return quotaStateErr("ledger missing for an existing experiment")
 	}
 	if err != nil {
 		return quotaStateErr("cannot read verified ledger: " + err.Error())

@@ -144,7 +144,7 @@ func TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop(t *testing.
 		SystemPrompt:       DefaultSystemPrompt,
 		ArmTimeoutOverride: 600 * time.Millisecond,
 	}
-	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
+	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 	toolsCfg := ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: []string{"../", "verifiers/", "reference_patches/"}}
 	envWL := map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
 	activeStart := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)

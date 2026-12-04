@@ -72,7 +72,7 @@ func runTurnBoundaryTask(t *testing.T, ctx context.Context, configure func(Stage
 	}
 	srv := httptest.NewServer(proxy)
 	defer srv.Close()
-	res, err := executeOnePairedTask(ctx, &http.Client{Timeout: 6 * time.Second}, ExecutorConfig{CorpusRoot: corpus, WorkRootDir: work, ProxyBaseURL: srv.URL, Proxy: proxy, Budget: b, SystemPrompt: "PUBLIC PROMPT"}, spec, ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048}, ToolConfig{EnabledTools: StandardToolNames()}, map[string]string{"TZ": "UTC"}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	res, err := executeOnePairedTask(ctx, &http.Client{Timeout: 6 * time.Second}, ExecutorConfig{CorpusRoot: corpus, WorkRootDir: work, ProxyBaseURL: srv.URL, Proxy: proxy, Budget: b, SystemPrompt: "PUBLIC PROMPT"}, spec, ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}, ToolConfig{EnabledTools: StandardToolNames()}, map[string]string{"TZ": "UTC"}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}

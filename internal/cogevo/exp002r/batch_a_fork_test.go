@@ -76,7 +76,7 @@ func TestBatchA_S1F01_ForkFalseProducesZeroBranchRequests(t *testing.T) {
 			SystemPrompt: DefaultSystemPrompt,
 		},
 		specs[0],
-		ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048},
+		ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048},
 		ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: specs[0].ForbiddenPaths},
 		map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"},
 		time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC),
