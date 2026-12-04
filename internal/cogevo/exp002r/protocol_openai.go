@@ -122,16 +122,24 @@ func StandardOpenAITools(enabled []string) []OpenAIToolDefinition {
 			Type: "function",
 			Function: OpenAIFunctionDef{
 				Name: "bash",
-				Description: "Execute a single-process shell command inside the isolated /workspace directory " +
-					"(Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: threads are allowed, " +
-					"but pipes '|', background jobs '&', child subprocesses, and compound chains '&&'/';' are NOT supported; " +
-					"working directory is already set to /workspace, so do NOT use 'cd /workspace && ...').",
+				Description: "Run one shell command with /bin/bash -c. Each call starts in the task workspace root " +
+					"(the repository checkout; cd does not persist between calls); use paths relative to it, e.g. tests/test_public.py. " +
+					"Test tracebacks show this root as /workspace, but no /workspace directory exists: drop that prefix and use the relative path. " +
+					"Files can be written only inside the workspace, $HOME and $TMPDIR; there is no network access. " +
+					"Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: the command must run as one process (threads are allowed). " +
+					"The sandbox refuses anything that needs a second process: pipes '|', background jobs '&', compound chains '&&'/';'/'||', " +
+					"redirections such as '2>&1' or '> file' on a plain command, command substitution '$(...)' or backticks, subshells, " +
+					"nested shells (bash -c, sh -c), xargs, and the /usr/bin developer-tool wrappers such as git and make; " +
+					"child subprocesses started by a program (e.g. Python subprocess) fail with 'Operation not permitted'. " +
+					"A refused command is reported as a sandbox refusal, not a task failure; it still counts toward the step budget and the task continues, " +
+					"so rerun it as one simple command. To redirect output, prefix the command with exec, " +
+					"e.g. 'exec python3 -m unittest discover -s tests 2>&1'.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"command": map[string]any{
 							"type":        "string",
-							"description": "Single-process command to run directly in /workspace (no pipes, background jobs, subprocesses, or 'cd /workspace && ...')",
+							"description": "One simple command run from the task workspace root with relative paths (no pipes, lists, substitutions, subshells, background jobs, or redirections without a leading exec)",
 						},
 					},
 					"required":             []string{"command"},
@@ -143,11 +151,11 @@ func StandardOpenAITools(enabled []string) []OpenAIToolDefinition {
 			Type: "function",
 			Function: OpenAIFunctionDef{
 				Name:        "read_file",
-				Description: "Read a UTF-8 file relative to /workspace.",
+				Description: "Read a UTF-8 file by its path relative to the task workspace root.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"path": map[string]any{"type": "string", "description": "Relative file path inside /workspace"},
+						"path": map[string]any{"type": "string", "description": "Path relative to the task workspace root (no leading /workspace)"},
 					},
 					"required":             []string{"path"},
 					"additionalProperties": false,
@@ -158,7 +166,7 @@ func StandardOpenAITools(enabled []string) []OpenAIToolDefinition {
 			Type: "function",
 			Function: OpenAIFunctionDef{
 				Name:        "write_file",
-				Description: "Write complete file contents relative to /workspace.",
+				Description: "Write complete file contents to a path relative to the task workspace root.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -174,7 +182,7 @@ func StandardOpenAITools(enabled []string) []OpenAIToolDefinition {
 			Type: "function",
 			Function: OpenAIFunctionDef{
 				Name:        "edit_file",
-				Description: "Replace an exact substring inside a file relative to /workspace.",
+				Description: "Replace an exact substring inside a file given by a path relative to the task workspace root.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
