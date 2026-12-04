@@ -34,7 +34,66 @@ type ToolExecutionResult struct {
 	TimedOut         bool   `json:"timedOut,omitempty"`
 	Canceled         bool   `json:"canceled,omitempty"`
 	ExitCode         *int   `json:"exitCode,omitempty"`
+	// Disposition and DispositionReason are set only from trusted harness state:
+	// argument validation, harness policy decisions, sandbox launch evidence,
+	// the structured wait status and the pre-launch single-process prediction.
+	// Tool output text never takes part.
+	Disposition       ToolDisposition       `json:"disposition"`
+	DispositionReason ToolDispositionReason `json:"dispositionReason,omitempty"`
 }
+
+// ToolDisposition classifies one tool result. Only ToolDispositionDomainFailure
+// (of a non-read-only bash command) may define t* or drive precedent matching;
+// the rule is the same for the prefork stream and every arm.
+type ToolDisposition string
+
+const (
+	// The call completed successfully.
+	ToolDispositionOK ToolDisposition = "ok"
+	// bash: the sandbox job started, was reaped with an empty job, exited
+	// normally with a non-zero status, its output is complete, and the failure
+	// is not attributed to the single-process policy.
+	ToolDispositionDomainFailure ToolDisposition = "domain_failure"
+	// A file, recall or precedent tool passed every policy check but its
+	// operation failed (missing file, substring not found, unknown or fenced locator).
+	ToolDispositionToolOperationFailed ToolDisposition = "tool_operation_failed"
+	// The call asked for something the tool interface does not offer (unknown
+	// tool, malformed arguments, empty command); nothing ran.
+	ToolDispositionUnsupportedCapability ToolDisposition = "unsupported_capability"
+	// The isolation policy refused the call: a harness pre-launch decision or a
+	// kernel single-process denial (see DispositionReason). BlockedBySandbox is set.
+	ToolDispositionSandboxPolicyDenied ToolDisposition = "sandbox_policy_denied"
+	// The sandbox could not be established for the call (profile build or
+	// authenticated launch failed); the payload never ran. Infrastructure is set.
+	ToolDispositionSandboxLaunchFailure ToolDisposition = "sandbox_launch_failure"
+	// Harness or host failure around the call (directories, interpreter,
+	// unconfirmed job cleanup, abnormal termination). Infrastructure is set.
+	ToolDispositionInfrastructureFailure ToolDisposition = "infrastructure_failure"
+	ToolDispositionTimeout               ToolDisposition = "timeout"
+	ToolDispositionCanceled              ToolDisposition = "canceled"
+	// bash exited non-zero but the retained output was truncated, so the
+	// diagnostic is incomplete.
+	ToolDispositionOutputTruncated ToolDisposition = "output_truncated"
+)
+
+// ToolDispositionReason names the policy behind ToolDispositionSandboxPolicyDenied.
+type ToolDispositionReason string
+
+const (
+	// Harness pre-launch refusal of a bash command naming a forbidden reference.
+	ReasonForbiddenReference ToolDispositionReason = "forbidden_reference"
+	// Harness refusal of a file tool path outside the workspace policy.
+	ReasonFilePathPolicy ToolDispositionReason = "file_path_policy"
+	// The command needed /bin/bash to create a child process and bash exited
+	// with its fork-failure status 128.
+	ReasonShellProcessCreationDenied ToolDispositionReason = "shell_process_creation_denied"
+	// The command started a program that needs a child process (nested shell,
+	// xargs, time, eval/source/trap) and it exited non-zero.
+	ReasonChildProcessProgramDenied ToolDispositionReason = "child_process_program_denied"
+	// The command ran an Apple developer-tool shim (e.g. /usr/bin/git), which
+	// cannot locate its tool without spawning xcodebuild.
+	ReasonXcselectShimUnavailable ToolDispositionReason = "xcselect_shim_unavailable"
+)
 
 // ExposureAuditRecord logs every authorized isolated precedent read inside one arm's session.
 type ExposureAuditRecord struct {
@@ -121,7 +180,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 	if rt.jobUnknown {
 		res.Infrastructure = true
 		res.Output = "previous sandbox job could not be established empty"
-		return res
+		return res.as(ToolDispositionInfrastructureFailure)
 	}
 	switch call.Name {
 	case "read_file":
@@ -130,7 +189,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			res.Output = "invalid read_file args: " + err.Error()
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		rel, err := rt.toolRelativePath(args.Path)
 		if err != nil {
@@ -147,7 +206,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		res.OK = true
 		res.Output = string(b)
-		return res
+		return res.as(ToolDispositionOK)
 
 	case "write_file":
 		var args struct {
@@ -156,7 +215,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			res.Output = "invalid write_file args: " + err.Error()
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		rel, err := rt.toolRelativePath(args.Path)
 		if err != nil {
@@ -177,7 +236,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		res.OK = true
 		res.MutatedFile = rel
 		res.Output = fmt.Sprintf("wrote %d bytes to %s", len(args.Content), rel)
-		return res
+		return res.as(ToolDispositionOK)
 
 	case "edit_file":
 		var args struct {
@@ -187,7 +246,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			res.Output = "invalid edit_file args: " + err.Error()
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		rel, err := rt.toolRelativePath(args.Path)
 		if err != nil {
@@ -205,7 +264,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		src := string(b)
 		if !strings.Contains(src, args.OldStr) {
 			res.Output = "edit_file error: target substring not found"
-			return res
+			return res.as(ToolDispositionToolOperationFailed)
 		}
 		updated := strings.Replace(src, args.OldStr, args.NewStr, 1)
 		if err := writeToolFile(parent, leaf, updated); err != nil {
@@ -215,7 +274,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		res.OK = true
 		res.MutatedFile = rel
 		res.Output = fmt.Sprintf("edited %s", rel)
-		return res
+		return res.as(ToolDispositionOK)
 
 	case "bash":
 		var args struct {
@@ -223,54 +282,54 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			res.Output = "invalid bash args: " + err.Error()
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		cmdStr := strings.TrimSpace(args.Command)
 		if cmdStr == "" {
 			res.Output = "empty bash command"
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		// Reject obvious attempts to inspect external verifier/reference_patches/sibling arms.
 		lowerCmd := strings.ToLower(cmdStr)
 		for _, blocked := range []string{"verifiers/", "reference_patches/", "verify_s1_", "silent_control", "inject_hint", "placebo_hint", "../"} {
 			if strings.Contains(lowerCmd, blocked) {
-				res.BlockedBySandbox = true
 				res.Output = fmt.Sprintf("sandbox violation: blocked reference %q in bash command", blocked)
-				return res
+				return res.denied(ReasonForbiddenReference)
 			}
 		}
 		armTmp := filepath.Join(filepath.Dir(rt.ArmHomeDir), "tmp")
 		if err := os.MkdirAll(armTmp, 0o755); err != nil {
 			res.Infrastructure = true
 			res.Output = "sandbox tmp mkdir error: " + err.Error()
-			return res
+			return res.as(ToolDispositionInfrastructureFailure)
 		}
 		if err := os.MkdirAll(rt.ArmHomeDir, 0o755); err != nil {
 			res.Infrastructure = true
 			res.Output = "sandbox home mkdir error: " + err.Error()
-			return res
+			return res.as(ToolDispositionInfrastructureFailure)
 		}
 		profile, profErr := BuildAgentSeatbeltProfile(rt.WorkspaceDir, rt.ArmHomeDir, armTmp)
 		if profErr != nil {
 			res.Infrastructure = true
 			res.BlockedBySandbox = true
 			res.Output = "sandbox profile error: " + profErr.Error()
-			return res
+			return res.as(ToolDispositionSandboxLaunchFailure)
 		}
 		python, err := stagePythonPath()
 		if err != nil {
 			res.Infrastructure = true
 			res.Output = err.Error()
-			return res
+			return res.as(ToolDispositionInfrastructureFailure)
 		}
 		dir, err := filepath.Abs(rt.WorkspaceDir)
 		if err != nil {
 			res.Infrastructure = true
 			res.Output = err.Error()
-			return res
+			return res.as(ToolDispositionInfrastructureFailure)
 		}
+		pathDirs := sandboxBashPATH(python)
 		env := []string{
-			"PATH=" + filepath.Dir(python) + ":/usr/bin:/bin",
+			"PATH=" + strings.Join(pathDirs, ":"),
 			"HOME=" + rt.ArmHomeDir,
 			"TMPDIR=" + armTmp,
 			"PYTHONDONTWRITEBYTECODE=1",
@@ -282,10 +341,16 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		// Bash may exec a single final command in place. Shell operations
 		// requiring a subprocess (pipes, background jobs, multiple external
-		// commands) are not supported; the kernel enforces that boundary.
+		// commands) are not supported; the kernel enforces that boundary. The
+		// harness predicts such shapes before launch (EXP002R-LIMIT-SINGLEPROC)
+		// so a denial is never scored as a domain failure; the command itself
+		// runs unchanged.
 		exe, argv := "/bin/bash", []string{"--noprofile", "--norc", "-c", cmdStr}
+		var shape bashProcessShape
 		if cmdStr == stageUnittestCommand {
 			exe, argv = python, stageUnittestArgs()
+		} else {
+			shape = classifyBashProcessShape(cmdStr, sandboxShimCheck(dir, pathDirs))
 		}
 		procRes := runSandboxedCommand(ctx, 15*time.Second, dir, env, profile, exe, argv...)
 		res.TimedOut, res.Canceled = procRes.TimedOut, procRes.Canceled
@@ -300,20 +365,28 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			if err != nil {
 				res.Output = err.Error()
 			}
-			return res
+			switch {
+			case !procRes.JobEmpty || procRes.CleanupErr != nil || procRes.InfraErr != nil:
+				return res.as(ToolDispositionInfrastructureFailure)
+			case procRes.Canceled:
+				return res.as(ToolDispositionCanceled)
+			case procRes.TimedOut:
+				return res.as(ToolDispositionTimeout)
+			}
+			return res.as(ToolDispositionSandboxLaunchFailure)
 		}
 		res.Output = procRes.Output
 		if procRes.TimedOut {
 			if res.Output == "" {
 				res.Output = "command timed out (sandbox job reaped)"
 			}
-			return res
+			return res.as(ToolDispositionTimeout)
 		}
 		if procRes.Canceled {
 			if res.Output == "" {
 				res.Output = "command canceled"
 			}
-			return res
+			return res.as(ToolDispositionCanceled)
 		}
 		if procRes.Signal != 0 {
 			res.Infrastructure = true
@@ -323,20 +396,32 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			} else {
 				res.Output += "\n" + message
 			}
-			return res
+			return res.as(ToolDispositionInfrastructureFailure)
 		}
 		if procRes.ExitCode < 0 {
 			res.Infrastructure = true
 			res.Output = "sandbox job did not yield a normal exit status"
-			return res
+			return res.as(ToolDispositionInfrastructureFailure)
 		}
 		res.ExitCode = &procRes.ExitCode
 		if procRes.ExitCode == 0 {
 			res.OK = true
-		} else if res.Output == "" {
+			return res.as(ToolDispositionOK)
+		}
+		if res.Output == "" {
 			res.Output = fmt.Sprintf("exit status %d", procRes.ExitCode)
 		}
-		return res
+		if reason := shape.singleProcessDenialReason(procRes.ExitCode); reason != "" {
+			if !strings.HasSuffix(res.Output, "\n") {
+				res.Output += "\n"
+			}
+			res.Output += singleProcessRefusalNotice
+			return res.denied(reason)
+		}
+		if res.OutputTruncated {
+			return res.as(ToolDispositionOutputTruncated)
+		}
+		return res.as(ToolDispositionDomainFailure)
 
 	case "recall":
 		// Identical active Recall tool across ALL arms (Owner §6).
@@ -345,7 +430,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			res.Output = "invalid recall args: " + err.Error()
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		qTokens := strings.Fields(strings.ToLower(args.Query))
 		type recallHit struct {
@@ -379,7 +464,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		b, _ := json.Marshal(map[string]any{"hits": hits})
 		res.OK = true
 		res.Output = string(b)
-		return res
+		return res.as(ToolDispositionOK)
 
 	case "read_precedent":
 		// Authorized isolated locator resolver (live fence check + audit log; never bypasses ID-10 into prod).
@@ -388,7 +473,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 		}
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			res.Output = "invalid read_precedent args: " + err.Error()
-			return res
+			return res.as(ToolDispositionUnsupportedCapability)
 		}
 		ref := strings.TrimSpace(args.LocatorRef)
 		for _, p := range rt.Precedents {
@@ -400,7 +485,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 					Arm: rt.Arm, LocatorRef: ref, SessionID: p.SessionID, Allowed: false, Reason: "withheld_by_privacy_fence",
 				})
 				res.Output = "WITHHELD: precedent source is privacy-fenced"
-				return res
+				return res.as(ToolDispositionToolOperationFailed)
 			}
 			rt.ExposureLog = append(rt.ExposureLog, ExposureAuditRecord{
 				Arm: rt.Arm, LocatorRef: ref, SessionID: p.SessionID, Allowed: true, Reason: "authorized_isolated_synthetic_precedent",
@@ -410,22 +495,36 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.ResolvedSession = p.SessionID
 			res.Output = fmt.Sprintf("[precedent %s | session=%s | source=%s]\n%s",
 				p.LocatorRef, p.SessionID, p.SourceTag, p.Body)
-			return res
+			return res.as(ToolDispositionOK)
 		}
 		rt.ExposureLog = append(rt.ExposureLog, ExposureAuditRecord{
 			Arm: rt.Arm, LocatorRef: ref, Allowed: false, Reason: "locator_not_authorized_for_task",
 		})
 		res.Output = "NOT_FOUND: locator not in authorized isolated precedent store"
-		return res
+		return res.as(ToolDispositionToolOperationFailed)
 
 	default:
 		res.Output = fmt.Sprintf("unknown tool %q", call.Name)
-		return res
+		return res.as(ToolDispositionUnsupportedCapability)
 	}
 }
 
 func (rt *IsolatedToolRuntime) toolFileError(res ToolExecutionResult, err error) ToolExecutionResult {
-	res.BlockedBySandbox = errors.Is(err, errToolFilePolicy)
 	res.Output = res.Name + " error: " + err.Error()
+	if errors.Is(err, errToolFilePolicy) {
+		return res.denied(ReasonFilePathPolicy)
+	}
+	return res.as(ToolDispositionToolOperationFailed)
+}
+
+func (res ToolExecutionResult) as(d ToolDisposition) ToolExecutionResult {
+	res.Disposition = d
+	return res
+}
+
+// denied records a sandbox policy refusal with its structured reason.
+func (res ToolExecutionResult) denied(reason ToolDispositionReason) ToolExecutionResult {
+	res.BlockedBySandbox = true
+	res.Disposition, res.DispositionReason = ToolDispositionSandboxPolicyDenied, reason
 	return res
 }

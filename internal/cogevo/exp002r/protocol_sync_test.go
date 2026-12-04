@@ -1,6 +1,7 @@
 package exp002r
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -29,10 +30,32 @@ func TestProtocolSync_EXP002R_REG_OBS_01_SingleProcessBashDescription(t *testing
 		"background jobs",
 		"child subprocesses",
 		"compound chains",
-		"cd /workspace &&",
+		// OPUS-FINAL-SANDBOX-01: every refused shell form and the refusal rule.
+		"'||'",
+		"'2>&1'",
+		"'$(...)'",
+		"backticks",
+		"subshells",
+		"nested shells",
+		"git",
+		"sandbox refusal, not a task failure",
+		"exec python3",
+		// OPUS-FINAL-SANDBOX-02: real cwd, relative paths, writable areas.
+		"task workspace root",
+		"no /workspace directory exists",
+		"$HOME and $TMPDIR",
 	} {
 		if !strings.Contains(desc, want) {
 			t.Fatalf("bash tool description missing required disclosure %q: %q", want, desc)
+		}
+	}
+	// No tool may claim a non-existent absolute working directory.
+	for _, def := range tools {
+		raw, _ := json.Marshal(def)
+		for _, claim := range []string{"set to /workspace", "inside /workspace", "relative to /workspace", "in /workspace", "cd /workspace"} {
+			if strings.Contains(string(raw), claim) {
+				t.Fatalf("tool %s claims a /workspace cwd (%q): %s", def.Function.Name, claim, raw)
+			}
 		}
 	}
 	h1, err := computeToolSchemasSHA256(StandardToolNames())

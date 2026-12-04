@@ -565,8 +565,8 @@ func executeOnePairedTask(
 		toolInfraFailure := false
 		complete := executeObservableTurn(ctx, rt, &messages, resp, func(tc ToolCall, result ToolExecutionResult) {
 			toolInfraFailure = toolInfraFailure || result.Infrastructure || result.Canceled
-			if domainFailed || tc.Name != "bash" || result.ExitCode == nil || *result.ExitCode == 0 ||
-				result.BlockedBySandbox || result.Infrastructure || result.TimedOut || result.Canceled || result.OutputTruncated {
+			// Only a trusted domain_failure disposition qualifies (EXP002R-LIMIT-SINGLEPROC).
+			if domainFailed || tc.Name != "bash" || result.Disposition != ToolDispositionDomainFailure {
 				return
 			}
 			var args struct {
