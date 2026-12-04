@@ -212,6 +212,7 @@ type AdmissionProxy struct {
 	checksum      string        // most recent durably published state, under mu
 	upstream      func(*http.Request) (*http.Response, error)
 	sem           chan struct{}
+	credential    string // native Messages path only: in-memory, never persisted
 	inFlight      atomic.Int64
 	maxInFlight   atomic.Int64
 	stopped       atomic.Bool
@@ -297,10 +298,14 @@ func newLoopbackMockProxy(raw, statePath string, cfg ProxyConfig, version string
 }
 
 func newMockProxy(statePath string, cfg ProxyConfig, version, upstreamID string, upstream func(*http.Request) (*http.Response, error)) (*AdmissionProxy, error) {
+	return openFixtureProxy(statePath, cfg, version, mockChatRoute, FixedModelID, upstreamID, upstream)
+}
+
+func openFixtureProxy(statePath string, cfg ProxyConfig, version, route, model, upstreamID string, upstream func(*http.Request) (*http.Response, error)) (*AdmissionProxy, error) {
 	if cfg.AllowedModel == "" {
-		cfg.AllowedModel = FixedModelID
+		cfg.AllowedModel = model
 	}
-	if cfg.AllowedModel != FixedModelID {
+	if cfg.AllowedModel != model {
 		return nil, ErrUntrustedUpstream
 	}
 	if cfg.Stage == "" {
@@ -347,7 +352,7 @@ func newMockProxy(statePath string, cfg ProxyConfig, version, upstreamID string,
 	if cfg.RequestTimeout <= 0 {
 		cfg.RequestTimeout = 30 * time.Second
 	}
-	meter := MeterContract{Version: version, Model: cfg.AllowedModel, Route: mockChatRoute,
+	meter := MeterContract{Version: version, Model: cfg.AllowedModel, Route: route,
 		InputPicosPerToken: tariff.input, OutputPicosPerToken: tariff.output, ExtraTokenMax: cfg.ThinkingReserveTokens}
 	p := &AdmissionProxy{cfg: cfg, statePath: statePath, meter: meter, upstream: upstream, sem: make(chan struct{}, cfg.MaxConcurrency)}
 	if err := p.openExperiment(newProxyState(cfg, meter, upstreamID, tariff.cap)); err != nil {
@@ -492,7 +497,13 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meter := p.meter
-	canonical, bound, err := meter.request(raw)
+	var canonical []byte
+	var bound TokenBounds
+	if isHaikuMessagesMeter(meter.Version) {
+		canonical, bound, err = buildStage1HaikuRequest(raw, meter)
+	} else {
+		canonical, bound, err = meter.request(raw)
+	}
 	if err != nil {
 		code := http.StatusBadRequest
 		if err.Error() == "MODEL_LOCK_VIOLATION" {
@@ -525,7 +536,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), p.cfg.RequestTimeout)
 	defer cancel()
-	upReq := (&http.Request{Method: http.MethodPost, URL: &url.URL{Path: mockChatRoute},
+	upReq := (&http.Request{Method: http.MethodPost, URL: &url.URL{Path: meter.Route},
 		Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(canonical)), ContentLength: int64(len(canonical))}).WithContext(ctx)
 	upReq.Header.Set("Content-Type", "application/json")
 	upReq.Header.Set("X-Request-ID", reqID)
@@ -571,6 +582,22 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(body) > MaxBodyBytes {
 		p.uncertain(idx, resp.StatusCode, "UPSTREAM_RESPONSE_OVERSIZED")
 		writeProxyError(w, http.StatusBadGateway, "UPSTREAM_RESPONSE_OVERSIZED")
+		return
+	}
+	if isHaikuMessagesMeter(meter.Version) {
+		var usage *ProviderUsage
+		body, usage, err = projectStage1HaikuResponse(resp.StatusCode, resp.Header.Get("Content-Type"), body, meter.Model, p.credential)
+		if err != nil {
+			p.stopHaikuResponse(idx, resp.StatusCode, usage, err.Error())
+			writeProxyError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
+			writeProxyError(w, code, reason)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
 		return
 	}
 	success := resp.StatusCode >= 200 && resp.StatusCode < 300

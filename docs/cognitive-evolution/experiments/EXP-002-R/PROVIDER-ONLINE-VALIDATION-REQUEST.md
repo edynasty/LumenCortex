@@ -1,11 +1,10 @@
 # EXP-002-R — 独立 Haiku Preflight 在线验证申请（Gate B 规范 Owner 请求）
 
 > [!CAUTION]
-> **当前状态：`GATE_B = AWAITING_OWNER_AUTHORIZATION`；Stage 1 `AllowPaidNetwork=false`；Gate A 归档锚点 `b840a8f0`。**
+> **当前状态：`GATE_B=BLOCKED_PREFLIGHT_USAGE`；Stage 1 `AllowPaidNetwork=false`；Gate A 归档锚点 `b840a8f0`。**
 > 本文件是 **Gate B 唯一新增集成**的规范 Owner 请求：一个隔离的 Haiku Preflight，只验证候选原生 Anthropic Messages 接线本身。
-> **当前事实：0 次真实模型请求；未读取任何凭据/Key；未采集任何真实 Provider 证据；未 push。**
-> Owner 未书面接受 §6 的两项声明并单独授权前，只可运行离线 `describe` 和本地夹具；不可运行 `run`、访问真实 Provider 或读取 Key。
-> 本文件**不构成** Grant、PASS、费用结论或 Stage 1（20 题）授权；SYS-01 与 20 题试点均在 Preflight 之后**另行**处理。
+> **真实实测：只发首笔，HTTP 200，模型回显匹配，但 Usage 契约未通过；未发第二笔，已消费的一次性授权不重跑。** 逐笔费用尚未核实，保留首笔预留。结果见 §8。
+> 本次授权不覆盖 SYS-01 或 Stage 1（20 题）。
 
 ## 0. 目的、候选与非目标
 
@@ -77,9 +76,9 @@ GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go build -trimpath -buildvcs=false -o 
 "$BIN_DIR/exp002r-haiku-preflight" describe
 ```
 
-`describe` 给出可执行文件 SHA-256、首笔精确哈希/大小和示例次笔哈希/大小。实际次笔仅使用已校验的工具调用 ID，实发哈希进入预留日志。Owner 根据 §2 提供**既有** HTTPS Messages 网关 URL、一个精确响应模型名、一次性 ID、最长 24 小时有效 RFC 3339 起止时间、预留和观测阈值，以及该二进制哈希；示例额度 `[10,10]` / `20` 美分，建议观测阈值 `[2048,4096]` Token（事后停止阈值，不是上界）。不提供 Key 内容，不把实际批准文件入库。本任务不创建授权文件。
+`describe` 给出可执行文件 SHA-256、首笔精确哈希/大小和示例次笔哈希/大小。实际次笔仅使用已校验的工具调用 ID，实发哈希进入预留日志。根据 Owner 明确授权，由执行者从既有启动配置核实 HTTPS Messages 网关、模型和普通推理认证入口，绑定一次性 ID、二进制摘要、RFC 3339 时窗（最长 24 小时）、预留和观测停止阈值，再将批准文件独占写入固定私有目录。文件不含凭据，不入库。
 
-仅在 Owner 接受 §6 两项并在固定私有目录安装批准文件后，由获授权的现有凭据环境启动同一文件：`"$BIN_DIR/exp002r-haiku-preflight" run`。不具备既有兼容 HTTPS 端点时不执行，不降级至历史明文地址或改走直连。按 `request_id` 和可见关联头核对账单；不能归因则保持 `UNKNOWN_PENDING_RECONCILIATION`，不补发。
+仅在 Owner 授权、定向复验均已通过，且批准文件和进程内凭据已就绪时启动同一文件。按请求 ID 或可唯一匹配的关联证据核对账单；不能归因则保持 `UNKNOWN_PENDING_RECONCILIATION`。**§8 所记授权已消费，本节不得用于重跑。**
 
 **离线验证证据（实施者自验，不是独立签发）**：本地 TLS 夹具下，授权并发认领只成功一次、正常流程恰好两笔，第二笔发送前首笔结果已落盘。255/256 可继续，257、输入超阈值、首笔异常计量/响应、重定向或落盘失败不发第二笔；次笔续要工具不通过且没有第三笔。证书不受信时应用层收到零请求。对旧 Preflight 入口的无授权及不匹配授权零拨号回归亦通过。真实启用前只对新增接线做非作者定向复验，不重开 Gate A。
 
@@ -98,13 +97,39 @@ go vet ./internal/cogevo/exp002r ./internal/cogevo/cmd/exp002r-haiku-preflight
 1. **有限取代 D-3**：仅就本 Preflight 的两笔请求，Owner 接受以“本地整数美分预留 + 观测 Usage 阈值停机 + 预留保留待逐笔对账”取代 D-3 对“可信成本上界”的要求。Owner 同时明确知悉：该机制**不是供应商侧费用上限，也不是数学上有界的最坏风险**；实际费用在逐笔对账前未知。
 2. **单独授权 ≤2 笔真实请求**：Owner 单独授权最多两笔、串行、一次性、无重试/回退/重定向/恢复的真实请求；仅复用既有 `SUB2API_API_KEY`，不新建或修改 Key；不发起任何其他模型请求。任何失败即终止，不补发。
 
-**当前事实**：本申请编写与更新期间**未读取任何 Key、未发起任何模型请求、未采集真实 Provider 证据**。本地离线测试不计为在线证据。
+**证据边界**：申请及独立离线复验期间无真实请求；随后仅执行 §8 记录的一次性实测。离线夹具不计作在线证据。
 
 ## 7. 审批签字栏
 
-- [ ] Owner 接受 §6 第 1 项（有限取代 D-3，且不声称供应商 cap/数学上界）
-- [ ] Owner 接受 §6 第 2 项（单独授权 ≤2 笔真实串行请求）
-- [ ] approval 绑定：一次性 ID、二进制 SHA-256、既有 HTTPS `/v1/messages`、精确 `expected_response_model`、有效区间、逐笔及总本地预留、两笔观测停止阈值与 `LOCAL_RESERVE_NOT_SUPPLIER_CAP`
+- [x] Owner 接受 §6 第 1 项：仅本次 Preflight 每笔 USD 0.10、合计 USD 0.20 为本地预留，实际扣费可能超出。
+- [x] Owner 接受 §6 第 2 项：`abdcbc7de6` 新增接线经非作者定向复验通过后，授权一次最多两笔真实串行请求，不再申请同一授权。
+- [x] 一次性批准已绑定实际二进制 SHA-256、现有 HTTPS `/v1/messages`、精确响应模型、30 分钟有效区间、`[10, 10]` 美分逐笔 / `20` 美分合计、`[2048, 4096]` 观测输入停止阈值及 `LOCAL_RESERVE_NOT_SUPPLIER_CAP`；已消费。
+
+## 8. 独立复验与当前执行状态
+
+**候选**：`abdcbc7de6f2b035aac256c37ae26d0ddecea1ef`，Tree `e90eef3f5fab5175d1b2c1a26052d2da91fb57b3`。Gate A 冻结代码和旧 Preflight 未变。
+
+| 检查 | 裁决 | 证据 |
+|---|---|---|
+| 独立准入与账本差量 | PASS | 非作者 PreflightGuardReview（Opus 5.5）检查 `loadApproval`、`run`、`request`：凭据读取前验证并认领，逐笔预留与回执持久化，无客户端重放或第三笔；无阻塞项。 |
+| 独立协议与计量差量 | PASS | 非作者 PreflightProtocolReview（Opus 5.5）重建 655 / 1,006 字节请求，哈希与 §5 一致；核验公开工具往返、模型校验、计量和账务未知状态。首笔带正文、额外字段或回执模型拼写不同可能安全停机，登记为研究限制，不作发前阻塞。 |
+| 定向离线检查 | PASS | 主会话复跑 §5 的 `go test -race`、`go vet`，重新构建并核对可执行文件及两个请求摘要。独立 reviewer 的结果来自源码审阅与字节重建，不冒称他们运行了 Go 测试。 |
+| 真实执行 | **STOPPED，1/2 笔** | 从 OMP `local-anthropic` 的既有 Anthropic Messages 配置绑定 `https://ai.edynasty.asia/v1/messages`；TLS 主机名校验通过，既有普通推理认证只注入执行进程。首笔于 `2026-12-04T12:02:11.162044Z` 持久预留，`12:02:16.565122Z` 记录结果。无第二笔预留或结果，无重试。 |
+| 协议与模型 | **未通过** | 首笔 HTTP 200，`response.model=combo/claude-haiku-5-5` 字面匹配；这不证明实际渠道或上游模型。`USAGE_MISSING_OR_INVALID` 在公开工具形状、结束原因的验收之前返回；工具往返及非思考模式生效未验证。 |
+| 响应 Usage | **部分观测，整体验收失败** | 非缓存输入 `493`，输出 `55`，缓存读 `0`、写 `0`。这四个计数合法且未超观测阈值；`haikuUsageStrict` 同时检查额外字段、元数据类型及缓存细分一致性。持久投影不保存导致拒绝的字段及类型，不能从四个计数反推具体失败字段，也不能据此放宽校验。 |
+| 实际扣费 | **`UNKNOWN_PENDING_RECONCILIATION`** | 请求 ID `exp002r-haiku-43d830a8fd7d5c798f0045aef450d5ab-1`；回执未带可用的网关请求 ID 或渠道头。现有只读管理用量接口返回 HTTP 401；DBX 无已登记 Sub2API 连接，已知账务主机 SSH 在握手阶段超时。没有权威逐笔账单行；本地 `10` 美分预留继续锁定，不按零结算。 |
+
+**对账定位**：Sub2API 本地源码的管理用量查询按账本 `request_id` 精确匹配；`RequestLogger` 可能把客户端 `X-Request-ID` 记为入口日志 ID，而 `resolveUsageBillingRequestID` 优先使用 `client:<网关关联 ID>`。现存回执未保存这个网关关联 ID，故账本直接按客户端 ID 查不到也不能认定零消费。恢复只读入口后，先按上述客户端 ID 关联入口日志，再按日志中的网关关联 ID 查账本；若只能按 UTC 时间、Messages 路径、模型及四个 Token 桶缩小候选，不据此单独确认扣费。保留原回执和终态，确认金额后另记对账证据。此映射来自本地源码，尚未由本次实测确认。
+
+**最小只读查询**（以下参数由本地 Sub2API 源码核实，尚未在该部署取得结果）：用已有授权会话访问 `GET /api/v1/admin/ops/system-logs`，令 `request_id` 等于表中的客户端 ID，窗口 `start_time=2026-12-04T12:02:00Z`、`end_time=2026-12-04T12:03:00Z`。若得到唯一匹配，取该日志的 `client_request_id`，再查 `GET /api/v1/admin/usage`，令 `request_id=client:<该关联 ID>`。对账只需关联 ID、时间、模型、四个 Token 桶与 `actual_cost`；不需要整条日志、凭据或正文。日志不存在、关联不唯一或账单无匹配时，保留 `UNKNOWN_PENDING_RECONCILIATION`，不释放预留。该查询不会补发任何模型请求。
+
+原始私有账本保留在固定控制目录的本次已认领子目录 `43d830a8fd7d5c798f0045aef450d5ab498fe0554a20c95ae610da866b006f6b`；文件权限 `0600`。逐笔回执 SHA-256 `89d63d8a570458bced7cd7f8b1543d3a7b7e30f100e1d7b1c43d0bf32b10dbda`；`terminal.json` SHA-256 `165279735dd602838acb5e1290a2391e6d30358bca70753f98b2c0b2362bd32a`。账单对账与协议打通是两件事：账单行缺失或超期仍标未知；即使补齐账单，也不能把本次 `STOPPED` 改成通过。
+
+**在线协议阻塞 `GATEB-HAIKU-USAGE-01`（P1，Sol）**：首笔 HTTP 200 在 `haiku_preflight_wire.go` 的 `haikuUsageStrict` 校验失败；尚不能区分合法扩展未被客户端识别与上游格式错误。按 Owner 最新决定，不再查询 SSH、数据库或管理接口，不复用已消费的批准，不补发请求。原始请求 ID、回执、扣费未知状态和 $0.10 预留保留。历史对账不阻塞 SYS-01 离线开发，也不能替代真实协议验收。
+
+**已确认的兼容性边界，不是本次根因**：[Anthropic 官方 SDK 的 Messages `Usage` 类型](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/types/usage.py) 声明了 `speed`、`server_tool_use` 和 `output_tokens_details` 等可选字段；本候选会把这些键归类为未知字段。原回执未保留字段结构，不能证明 Sub2API 在这笔请求中返回了其中任何字段；也不能用官方类型替代该路由的实际计量或扣费证据。若该次日志仍在，只需提供关联的网关请求 ID、逐笔实际扣费，以及可用的脱敏 Usage 结构；无需响应正文或凭据。
+
+**离线诊断修订（未用于实测）**：回执新增固定 `usage_faults` 分类；不记录未知字段名、字段值或正文。`X-Client-Request-Id` 仅在单值、字符安全且不包含凭据时记录，供 Sub2API 逐笔关联，不作身份或账单证明。沿用同一个严格计量验证器，不放宽字段、类型、缓存细分关系或阈值。`TestHaikuPreflightDiagnosesUsageStopWithoutStoringUnknownFields` 在旧实现上因缺诊断和关联 ID 失败，修订后通过；TLS 夹具断言只命中首笔、无第二笔预留、原异常 Usage 和账务未知状态保留。Haiku/旧入口硬锁定向 `go test -race` 与两个受影响包的 `go vet` 通过。此修订不能恢复已丢弃的首笔字段，也不构成 Gate B 或独立验收 PASS；没有再次执行。
 
 ---
 

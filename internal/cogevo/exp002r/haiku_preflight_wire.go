@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -41,6 +42,7 @@ const (
 	haikuCheckStop              = "STOP_REASON_UNEXPECTED"
 	haikuCheckContent           = "CONTENT_PROTOCOL_INVALID"
 	haikuCheckPrivate           = "PRIVATE_CONTENT_PRESENT"
+	haikuCheckThinkingActive    = "THINKING_NOT_DISABLED"
 	haikuCheckTextNotBlank      = "TEXT_NOT_BLANK"
 	haikuCheckToolCount         = "TOOL_CALL_NOT_EXACTLY_ONE"
 	haikuCheckToolName          = "TOOL_NAME_NOT_READ_FILE"
@@ -58,12 +60,15 @@ var haikuApprovedModels = []string{haikuPreflightModel, haikuCanonicalModel}
 // HaikuPreflightUsage is the numeric Messages usage projection. Input and
 // Output are mandatory on a successful response; CacheRead and CacheWrite are
 // optional and nil means unknown/omitted, never zero. An explicit zero is
-// preserved as a non-nil pointer to 0.
+// preserved as a non-nil pointer to 0. Thinking is the optional
+// output_tokens_details.thinking_tokens breakdown: a subset of Output, never
+// added to it.
 type HaikuPreflightUsage struct {
 	Input      *int64 `json:"input_tokens,omitempty"`
 	Output     *int64 `json:"output_tokens,omitempty"`
 	CacheRead  *int64 `json:"cache_read_input_tokens,omitempty"`
 	CacheWrite *int64 `json:"cache_creation_input_tokens,omitempty"`
+	Thinking   *int64 `json:"thinking_tokens,omitempty"`
 }
 
 type haikuThinking struct {
@@ -201,70 +206,163 @@ func haikuUsageProjection(raw json.RawMessage) *HaikuPreflightUsage {
 	return usage
 }
 
-// haikuUsageStrict is the success-path view. It requires both mandatory
-// counters and rejects any malformed or unknown counter instead of letting a
-// malformed optional counter look like an omission. The returned projection
-// still carries the counters that were individually valid.
-func haikuUsageStrict(raw json.RawMessage) (*HaikuPreflightUsage, bool) {
+// haikuUsageStrict returns the valid numeric projection and fixed diagnostic
+// codes. Diagnostics never contain names or values taken from the response.
+//
+// Billing counters are the four Messages buckets. Documented extensions are
+// validated against them (Anthropic SDK types/usage.py; Sub2API
+// apicompat.AnthropicUsage): cache_creation is a TTL breakdown that must sum to
+// cache_creation_input_tokens, output_tokens_details is a breakdown of
+// output_tokens, server_tool_use counts separately billed server tools that
+// this client never offers (so any non-zero count is unmetered spend), and
+// service_tier/inference_geo/speed are labels. An unknown field whose value is
+// a string, boolean or null is a label and cannot carry a count; it is
+// ignored. An unknown number, object or array could be an unmetered billing
+// dimension and fails closed.
+func haikuUsageStrict(raw json.RawMessage) (*HaikuPreflightUsage, []string) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil, false
+		return nil, []string{"USAGE_ABSENT"}
 	}
 	obj, err := parseObject(raw)
 	if err != nil {
-		return nil, false
+		return nil, []string{"USAGE_OBJECT_INVALID"}
 	}
 	usage := &HaikuPreflightUsage{}
-	ok := true
-	for key := range obj {
+	var faults []string
+	unknownCounter := false
+	for key, value := range obj {
 		switch key {
 		case "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens":
-		case "service_tier", "inference_geo":
-			var value *string
-			if json.Unmarshal(obj[key], &value) != nil {
-				ok = false
+		case "service_tier", "inference_geo", "speed":
+			var label *string
+			if json.Unmarshal(value, &label) != nil {
+				faults = append(faults, strings.ToUpper(key)+"_INVALID")
 			}
 		case "cache_creation":
-			// Native Messages may include a redundant breakdown by TTL.
-			// Check it against the aggregate without double-counting it.
-			if v := obj[key]; string(v) != "null" {
-				parts, err := parseObject(v)
-				short, shortOK := nonNegInt(parts["ephemeral_5m_input_tokens"])
-				long, longOK := nonNegInt(parts["ephemeral_1h_input_tokens"])
-				total, totalOK := checkedAdd(short, long)
-				aggregate, aggregateOK := nonNegInt(obj["cache_creation_input_tokens"])
-				if err != nil || len(parts) != 2 || !shortOK || !longOK || !totalOK || !aggregateOK || total != aggregate {
-					ok = false
-				}
+			if string(value) != "null" && !haikuCacheBreakdownMatches(value, obj["cache_creation_input_tokens"]) {
+				faults = append(faults, "CACHE_CREATION_BREAKDOWN_INVALID")
+			}
+		case "output_tokens_details":
+			if string(value) == "null" {
+				continue
+			}
+			n, ok := haikuOutputDetails(value, obj["output_tokens"])
+			if !ok {
+				faults = append(faults, "OUTPUT_TOKENS_DETAILS_INVALID")
+			} else if n != nil {
+				usage.Thinking = n
+			}
+		case "server_tool_use":
+			if string(value) != "null" && !haikuZeroCounters(value) {
+				faults = append(faults, "SERVER_TOOL_USE_UNMETERED")
 			}
 		default:
-			ok = false
+			var label any
+			if json.Unmarshal(value, &label) != nil {
+				unknownCounter = true
+				break
+			}
+			switch label.(type) {
+			case nil, string, bool:
+			default:
+				unknownCounter = true
+			}
 		}
+	}
+	if unknownCounter {
+		faults = append(faults, "UNKNOWN_USAGE_COUNTER")
 	}
 	if n, valid := nonNegInt(obj["input_tokens"]); valid {
 		usage.Input = &n
 	} else {
-		ok = false
+		faults = append(faults, "INPUT_TOKENS_MISSING_OR_INVALID")
 	}
 	if n, valid := nonNegInt(obj["output_tokens"]); valid {
 		usage.Output = &n
 	} else {
-		ok = false
+		faults = append(faults, "OUTPUT_TOKENS_MISSING_OR_INVALID")
 	}
 	if v, present := obj["cache_read_input_tokens"]; present {
 		if n, valid := nonNegInt(v); valid {
 			usage.CacheRead = &n
 		} else {
-			ok = false
+			faults = append(faults, "CACHE_READ_TOKENS_INVALID")
 		}
 	}
 	if v, present := obj["cache_creation_input_tokens"]; present {
 		if n, valid := nonNegInt(v); valid {
 			usage.CacheWrite = &n
 		} else {
-			ok = false
+			faults = append(faults, "CACHE_WRITE_TOKENS_INVALID")
 		}
 	}
-	return usage, ok
+	return usage, faults
+}
+
+// haikuCacheBreakdownMatches checks a TTL breakdown such as
+// {"ephemeral_5m_input_tokens":a,"ephemeral_1h_input_tokens":b}. Every key must
+// be an ephemeral_*_input_tokens bucket and the buckets must sum exactly to the
+// aggregate cache write, so the breakdown is never double-counted.
+func haikuCacheBreakdownMatches(raw, aggregateRaw json.RawMessage) bool {
+	parts, err := parseObject(raw)
+	aggregate, aggregateOK := nonNegInt(aggregateRaw)
+	if err != nil || len(parts) == 0 || !aggregateOK {
+		return false
+	}
+	var total int64
+	for key, v := range parts {
+		n, ok := nonNegInt(v)
+		if !ok || !strings.HasPrefix(key, "ephemeral_") || !strings.HasSuffix(key, "_input_tokens") {
+			return false
+		}
+		if total, ok = checkedAdd(total, n); !ok {
+			return false
+		}
+	}
+	return total == aggregate
+}
+
+// haikuOutputDetails validates a breakdown of output_tokens: every entry is a
+// non-negative count no larger than output_tokens. It returns thinking_tokens
+// when present.
+func haikuOutputDetails(raw, outputRaw json.RawMessage) (*int64, bool) {
+	parts, err := parseObject(raw)
+	output, outputOK := nonNegInt(outputRaw)
+	if err != nil || !outputOK {
+		return nil, false
+	}
+	var thinking *int64
+	for key, v := range parts {
+		n, ok := nonNegInt(v)
+		if !ok || n > output {
+			return nil, false
+		}
+		if key == "thinking_tokens" {
+			thinking = &n
+		}
+	}
+	return thinking, true
+}
+
+func haikuZeroCounters(raw json.RawMessage) bool {
+	parts, err := parseObject(raw)
+	if err != nil {
+		return false
+	}
+	for _, v := range parts {
+		if n, ok := nonNegInt(v); !ok || n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// haikuUsageStopDetails is called only for a response rejected by the Usage
+// check. Use the same validator so the journal cannot disagree with admission.
+func haikuUsageStopDetails(top map[string]json.RawMessage) []string {
+	_, faults := haikuUsageStrict(top["usage"])
+	sort.Strings(faults)
+	return faults
 }
 
 // haikuResponse is the single public response rule set for both preflight
@@ -279,7 +377,7 @@ func haikuResponse(raw []byte, request int, expectedModel string) (model, callID
 	if err != nil {
 		return "", "", nil, haikuCheckJSON
 	}
-	usage, usageOK := haikuUsageStrict(top["usage"])
+	usage, usageFaults := haikuUsageStrict(top["usage"])
 
 	if envelope, present := top["error"]; present && string(envelope) != "null" {
 		return "", "", usage, haikuCheckErrorEnvelope
@@ -308,8 +406,13 @@ func haikuResponse(raw []byte, request int, expectedModel string) (model, callID
 	if json.Unmarshal(top["model"], &reportedModel) != nil || reportedModel != expectedModel {
 		return "", "", usage, haikuCheckModel
 	}
-	if !usageOK {
+	if len(usageFaults) != 0 {
 		return "", "", usage, haikuCheckUsage
+	}
+	// Both requests send thinking:{type:disabled}; billed thinking means the
+	// setting did not take effect on this route.
+	if usage.Thinking != nil && *usage.Thinking != 0 {
+		return "", "", usage, haikuCheckThinkingActive
 	}
 
 	wantStop := "tool_use"

@@ -1,8 +1,10 @@
 # 36 — EXP-002-R Gate B：Provider 准入前置
 
-**`GATE_A = PASS`；`GATE_B = AWAITING_OWNER_AUTHORIZATION`；`OPUS-FINAL-SYS-01 = OPEN_HARD_LOCKED`。** 现行候选、离线证据与授权材料见 [Haiku Preflight 申请](experiments/EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md)。Owner 须先明确同意就这两笔将 D-3 调整为本地预留、实际 Usage、异常停机及事后对账，再单独批准执行。没有供应商美元硬顶，不声称已证唯一账号或网关无内部重试。未授权不读 Key、不请求；旧 CLI 及 Stage 1 硬锁未改。
+**`GATE_A=PASS`；`GATE_B=BLOCKED_PREFLIGHT_USAGE`；`OPUS-FINAL-SYS-01=OPEN_HARD_LOCKED`。** Owner 批准的一次性 Haiku Preflight 已执行：首笔 HTTP 200，模型回显匹配，但 Usage 契约未通过；未发第二笔，未核实实际扣费。原授权已消费，不补发。见 [实际回执与对账状态](experiments/EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md#8-独立复验与当前执行状态)。旧 CLI 与 Stage 1 硬锁未改。
 
-下文是 Gate A 归档时的**历史外部前置**，不继续取证；若 Owner 批准上述窄范围调整，不以这些旧条目阻塞这两笔。它们不代表完整 Stage 1 的新决定。[Gate A 冻结与证据](35-exp002r-gate-a-final-acceptance.md)。
+Owner 后续决定：首笔历史扣费保留待对账，不阻塞 SYS-01 离线开发，不继续访问 SSH、数据库或管理接口。真实 Usage 拒绝仍是该在线验证的失败结果。SYS-01 离线接线与 G4 在线门禁分开；详见 [Stage 1 §0.1](experiments/EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md#01-sys-01-离线验证)。
+
+下文是 Gate A 归档时的**历史外部前置**，不继续取证，不以这些旧条目阻塞这两笔。它们不代表完整 Stage 1 的新决定。[Gate A 冻结与证据](35-exp002r-gate-a-final-acceptance.md)。
 
 ## 1. 首笔发送前须取得的外部证据
 

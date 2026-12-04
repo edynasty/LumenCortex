@@ -1,6 +1,6 @@
 # EXP-002-R Stage 1（20 题工程试点）Owner 书面授权申请（G4 — Final Local Admission Closure 版）
 
-> **现行范围：** 本文保留 Gate A 的历史 Stage 1 候选与护栏，不是现行在线配置。新候选为 `combo/claude-haiku-5-5`；[独立 Haiku Preflight](PROVIDER-ONLINE-VALIDATION-REQUEST.md) 的 D-3 调整提案仅覆盖最多两笔合成请求，不能推广到 SYS-01 或本申请。Preflight 通过后，再按实测协议实施 SYS-01，并在预分叉与三臂固定相同的模型、参数、缓存策略、工具权限和预算。完整试点须重新审定实际配置并单独授权。
+> **现行范围：** [§0 是 20 题 Haiku 试点的当前审批草案](#0-现行拟签范围未授权)；其余各节保留 Gate A 历史基线，不能用来启动 Haiku。Preflight 的 D-3 有限例外仅覆盖已授权的最多两笔合成请求，不延伸至 SYS-01 或 Stage 1。
 
 > [!CAUTION]
 > **当前准入状态：`EXP-002-R = NOT_READY` ｜ `AllowPaidNetwork = false`（硬锁定） ｜ `NewAdmissionProxy` 真实上游返回 `ErrUntrustedUpstream`**
@@ -8,6 +8,29 @@
 > 在 [Gate B](../../36-exp002r-provider-admission-prerequisites.md) 单独获批并完成验证、`OPUS-FINAL-SYS-01`（G4 3b）独立验收、且 Owner 书面批准本试点前，**Stage 1 不解锁 `AllowPaidNetwork`，不发起真实付费请求**。Gate B 经单独授权的最多两笔请求不使用 Stage 1 live runner；历史明文 `:18080` 不是已批准的端点。
 >
 > 同时持续维持：`ID-10 = PRODUCTION_BLOCKER_OPEN`（`IDEP-P5-2`）、`COG-EXPERIENCE-STEP-DEADLOCK = OPEN`（`IDEP-P5-5`）、生产集成 = `BLOCKED`。
+
+## 0. 现行拟签范围（未授权）
+
+**状态：审批草案已备；未提交签发。** Haiku Preflight 首笔因 Usage 校验失败停机，未发第二笔，实际扣费待对账。按 Owner 最新决定，历史对账不阻塞 SYS-01 离线实现和定向验证；真实协议未通过，不解锁 Stage 1，也不补发或重批旧请求。见 [Gate B 原始回执](PROVIDER-ONLINE-VALIDATION-REQUEST.md#8-独立复验与当前执行状态)。
+
+| 签发时须绑定 | 当前草案与验收条件 |
+|---|---|
+| 候选和运行身份 | [Gate A](../../35-exp002r-gate-a-final-acceptance.md) 继续冻结。绑定独立复验通过的 SYS-01 Commit、Tree、执行程序 SHA-256、一次性 RunID、配置摘要和授权窗口；当前均未签发。 |
+| 任务与设计 | 只运行 `S1-01`–`S1-20` 冻结队列一次；[123 项任务仓清单](stage1-corpus/MANIFEST.sha256)。沿用预注册的分叉纳入、$t^*$、三臂、Verifier、ITT 和主终点（`inject_hint` 对 `silent_control`）；`placebo_hint` 仅作次要诊断。不增加对照运行、不从缓存指标推断认知收益。 |
+| Provider 与对称性 | 固定 `combo/claude-haiku-5-5`，端点、非流式 Messages 参数和响应模型约定以 Gate B 实测和 SYS-01 候选为准；显式关闭 thinking，无客户端重试或 fallback，复用现有普通推理 Key。预分叉与三臂固定同一模型、工具权限、缓存策略与预算规则；未知的网关内部行为如实记录，不把回显当成上游身份认证。 |
+| 拟定请求范围 | 不扩大本地历史护栏：单题预分叉最多 10 笔，分叉后每臂最多 15 笔、最多三臂。按 20 题和该步数约束推得最多 `20 × (10 + 3 × 15) = 1,100` 笔客户端请求；不是实际请求数或供应商尝试数。历史全局 `1,300` 包含禁止使用的恢复预留，不能当作可用额度。最终客户端请求上限单独写入 G4 授权。 |
+| 拟定预算与停止 | 历史 `12M` Token／`$15.00` 仅作本地护栏参照，不是 Haiku 的已批准预算或供应商硬上限。提交时填写实际请求计量、预留、逐笔/累计预算、适用的计费依据及不确定账务停止规则。未知、超报或持久化失败时锁定预留并停机；不补发、不恢复，保留未运行任务/臂及原因。Preflight 的 `$0.10`/笔、`$0.20` 合计例外不沿用。 |
+| 报告及验收 | 按任务、实验臂、请求 ID 分别记录成功/失败、时间、非缓存输入、缓存读取、缓存写入、输出、合计 Token 和逐笔实际扣费；区分冷启动、热缓存、分叉首轮与后续轮次。缺失维度及不可归属扣费保持未知。缓存命中用供应商读取 Token ÷ 完整输入 Token，并同时列绝对非缓存输入和总输入；98% 是优化目标，不是准入条件。`StatisticalClaimAllowed=false`，不宣称统计显著性。 |
+
+**在线签发顺序：** 真实协议和计量兼容 → SYS-01 真实准入差量定向复验 → Owner 单独批准实际请求范围、费用预算及正式执行。历史账单待对账不阻塞离线工作。此前保持 `SYS-01=OPEN_HARD_LOCKED`、`EXP-002-R=NOT_READY`、`AllowPaidNetwork=false`，Stage 1 禁用恢复，生产集成 `BLOCKED`。
+
+### 0.1 SYS-01 离线验证
+
+本地夹具使用数值回环 HTTPS、固定证书和合成凭据，完整经过 Stage 1 执行器、请求预留、原生 Messages 工具往返、持久结算和三臂报告。请求固定为 `combo/claude-haiku-5-5`、非流式、显式关闭 thinking、输出上限 2,048；不读取真实凭据，不接受远程端点，无 CLI 付费入口。原子账本在发送前记录预留，异常回包及不具结算权威的 HTTP 错误保留预留并停止。分开报告非缓存输入、缓存读、缓存写、输出和本地估算；夹具预算不是供应商限额，夹具命中也不是上游缓存证据。
+
+**离线实证（实施者自验）**：`TestStage1HaikuOfflinePairedFork` 完成冻结 20 题队列，夹具触发 1 次符合协议的分叉、覆盖全部三臂；实际收到 23 笔回环请求，与落盘账本逐笔一致。结算为 2,300 非缓存输入、1,610 缓存读取、690 缓存写入、575 输出，合计 5,175 Token，实际扣费仍标未知。夹具同时验证首笔缺失或错误 Usage、超报、429/500 携带 Usage、模型失配、私有块及重定向均不重放；落盘失败时保留停机或事务护栏；全局停机时明确列出 19 道未启动任务。Haiku、预算持久化、Lifecycle 和原 Preflight 锁的定向 `go test -race`、受影响包的 `go vet`、任务仓 SHA-256 123/123 均通过；构建的 Stage 1 CLI 拒绝 `-mode=live`。此处不签发独立验收。
+
+该路径不改分叉定义、任务仓、ITT 或历史工件。真实 Usage 兼容、正式授权和独立在线准入仍未签发；本节不授权补发历史 Preflight。
 
 ---
 
@@ -119,6 +142,6 @@
 
 - [x] **1a. 独立工程复验**：Sol 前轮独立复验 19 项与 Astra 矩阵；Opus、Neon 对同一最终候选完成定向复验，Owner 接受 Gate A（精确锚点及独立签发见 [35](../../35-exp002r-gate-a-final-acceptance.md)）。
 - [x] **2a. Gemini Carbon 受影响科学协议定向复验**：`22feeeed` 签发 `STAGE1_SCIENTIFIC_ADMISSION = PASS`，相关实现与工件未被后续修复改变，见 [35](../../35-exp002r-gate-a-final-acceptance.md)。
-- [ ] **3a. Owner 单独批准并完成在线验证预检（Gate B）**：见 [Haiku 独立申请](PROVIDER-ONLINE-VALIDATION-REQUEST.md)。先完成接线的离线验证；Owner 明确接受这两笔的本地预留不构成供应商硬封顶，并授权精确二进制、目标端点和一次性执行窗口。此项不解锁 Stage 1。
-- [ ] **3b. `OPUS-FINAL-SYS-01` 本地 live 路径实现与独立审核**（见 §4 末尾）：签字绑定审核过的提交 SHA。
+- [ ] **3a. Gate B 单独在线验证完成**：一次性授权已消费；首笔 Usage 校验失败，未发第二笔，实际扣费待核。不补发，不解锁 Stage 1。见 [实测与账务证据](PROVIDER-ONLINE-VALIDATION-REQUEST.md#8-独立复验与当前执行状态)。
+- [ ] **3b. `OPUS-FINAL-SYS-01` 真实准入路径与独立审核**：回环离线路径及自验见 §0.1；真实接线未启用，正式签字仍须绑定独立审核过的提交 SHA。
 - [ ] 第 4 项只能在 1a、2a、3a、3b 都完成后签署。

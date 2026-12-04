@@ -59,6 +59,7 @@ type haikuReceipt struct {
 	ReportedModel    string               `json:"reported_model,omitempty"`
 	ResponseMetadata map[string]string    `json:"response_metadata,omitempty"`
 	Usage            *HaikuPreflightUsage `json:"usage,omitempty"`
+	UsageFaults      []string             `json:"usage_faults,omitempty"`
 	ActualCostStatus string               `json:"actual_cost_status"`
 	Check            string               `json:"check"`
 }
@@ -278,7 +279,7 @@ func (p haikuPreflight) request(ctx context.Context, a haikuApproval, key, id st
 	}
 	defer resp.Body.Close()
 	r.HTTPStatus = resp.StatusCode
-	for _, header := range []string{"Request-Id", "X-Request-Id", "X-Channel-Id", "X-Upstream-Model"} {
+	for _, header := range []string{"Request-Id", "X-Request-Id", "X-Client-Request-Id", "X-Channel-Id", "X-Upstream-Model"} {
 		values := resp.Header.Values(header)
 		for _, value := range values {
 			if strings.Contains(value, key) {
@@ -318,6 +319,9 @@ func (p haikuPreflight) request(ctx context.Context, a haikuApproval, key, id st
 			var reported string
 			if json.Unmarshal(obj["model"], &reported) == nil && haikuSafeMetadata.MatchString(reported) {
 				model = reported
+			}
+			if check == haikuCheckUsage {
+				r.UsageFaults = haikuUsageStopDetails(obj)
 			}
 		}
 	}

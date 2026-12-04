@@ -47,6 +47,7 @@ type TokenBounds struct {
 type ProviderUsage struct {
 	Prompt     int64 `json:"prompt"`
 	Cached     int64 `json:"cached"`
+	CacheWrite int64 `json:"cacheWrite,omitempty"` // native Messages only; a disjoint subset of Prompt from Cached (cache reads)
 	Completion int64 `json:"completion"`
 	Reasoning  int64 `json:"reasoning"`
 	Extra      int64 `json:"extra"`

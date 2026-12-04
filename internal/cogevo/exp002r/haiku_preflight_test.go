@@ -244,6 +244,52 @@ func TestHaikuPreflightStopsAndKeepsObservedOrUnknownUsage(t *testing.T) {
 	}
 }
 
+func TestHaikuPreflightDiagnosesUsageStopWithoutStoringUnknownFields(t *testing.T) {
+	var hits atomic.Int32
+	p, a := haikuFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Client-Request-Id", "gateway-request-123")
+		w.Header().Set("X-Request-Id", "ambiguous-one")
+		w.Header().Add("X-Request-Id", "ambiguous-two")
+		body := haikuFixtureResponse(1, 55)
+		body = strings.Replace(body, `"input_tokens":20`, `"input_tokens":493`, 1)
+		body = strings.Replace(body, `"cache_creation_input_tokens":0`, `"cache_creation_input_tokens":0,"sensitive-field-name":"sensitive-value","service_tier":42,"cache_creation":{"ephemeral_5m_input_tokens":1,"ephemeral_1h_input_tokens":0}`, 1)
+		fmt.Fprint(w, body)
+	})
+	a.ObservedInputStopTokens[0] = 2048
+	putHaikuApproval(t, p, a)
+	dir, err := p.run(context.Background())
+	if err == nil || err.Error() != haikuCheckUsage || hits.Load() != 1 {
+		t.Fatalf("expected one request and a Usage stop: hits=%d err=%v", hits.Load(), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "2-reserved.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("second reservation must not exist: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "1-result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"sensitive-field-name", "sensitive-value", "ambiguous-one", "ambiguous-two"} {
+		if strings.Contains(string(b), forbidden) {
+			t.Fatal("unexpected untrusted field persisted")
+		}
+	}
+	var evidence struct {
+		haikuReceipt
+		Faults []string `json:"usage_faults"`
+	}
+	if err := json.Unmarshal(b, &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(evidence.Faults, ",") != "CACHE_CREATION_BREAKDOWN_INVALID,SERVICE_TIER_INVALID" ||
+		evidence.ResponseMetadata["X-Client-Request-Id"] != "gateway-request-123" ||
+		evidence.Usage == nil || evidence.Usage.Input == nil || *evidence.Usage.Input != 493 ||
+		evidence.ActualCostStatus != "UNKNOWN_PENDING_RECONCILIATION" {
+		t.Fatalf("incomplete stop evidence: %+v", evidence)
+	}
+}
+
 func TestHaikuPreflightAbortsOnDurabilityOrTLSFailure(t *testing.T) {
 	for _, s := range []struct {
 		name, fail string

@@ -386,6 +386,29 @@ func (p *AdmissionProxy) markUncertain(idx, upstreamCode int, reason string) {
 	p.state.moveReservation(*e)
 }
 
+// A malformed exchange or non-200 may still have reported usage. It is not a
+// trusted settlement; preserve the observation and lock the whole reservation.
+func (p *AdmissionProxy) stopHaikuResponse(idx, code int, usage *ProviderUsage, reason string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e := &p.state.Ledger[idx]
+	if usage != nil {
+		e.ObservedUsage = usage
+		if cost, ok := p.meter.cost(usage.Prompt, usage.Completion, usage.Extra); ok {
+			e.ObservedCostPicos = &cost
+		}
+		if e.exceedsReservation() {
+			e.UpstreamStatus, e.Status, e.HaltNote = code, ledgerOverrun, "UPSTREAM_REPORTED_USAGE_EXCEEDS_RESERVATION"
+			p.stopLocked(e.HaltNote)
+			p.state.moveReservation(*e)
+			_ = p.persistLocked()
+			return
+		}
+	}
+	p.markUncertain(idx, code, reason)
+	_ = p.persistLocked()
+}
+
 func (p *AdmissionProxy) uncertain(idx, upstreamCode int, reason string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -519,7 +542,8 @@ func validLedgerEntry(e LedgerEntry, meter MeterContract, halted bool) bool {
 	if u := e.ObservedUsage; u != nil {
 		n, ok := sumTokens(u.Prompt, u.Completion, u.Extra)
 		cost, costOK := meter.cost(u.Prompt, u.Completion, u.Extra)
-		if !ok || n != u.Total || u.Cached < 0 || u.Cached > u.Prompt || u.Reasoning < 0 || u.Reasoning > u.Completion ||
+		if !ok || n != u.Total || u.Cached < 0 || u.Cached > u.Prompt || u.CacheWrite < 0 || u.CacheWrite > u.Prompt-u.Cached ||
+			(!isHaikuMessagesMeter(meter.Version) && u.CacheWrite != 0) || u.Reasoning < 0 || u.Reasoning > u.Completion ||
 			costOK != (e.ObservedCostPicos != nil) || (costOK && cost != *e.ObservedCostPicos) {
 			return false
 		}

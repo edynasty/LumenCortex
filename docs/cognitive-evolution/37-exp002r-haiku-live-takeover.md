@@ -1,0 +1,63 @@
+# 37 — EXP-002-R Haiku 实施接管：Usage 修复、SYS-01 在线入口与一次性 Owner 决策包
+
+状态：`SYS-01 = IMPLEMENTED_OFFLINE_VERIFIED`；在线执行等待本文件 §5 的 Owner 授权。Gate A 冻结结论不变，不重新审核 ECA 或 Stage 1 科学协议。
+
+## 1. Haiku Preflight 首笔失败原因与修复
+
+| 事实（回执 `~/.lumen-exp002r-haiku-preflight/43d830a8…/1-result.json`） | 值 |
+|---|---|
+| HTTP / 报告模型 | 200 / `combo/claude-haiku-5-5`（与批准别名一致） |
+| 核心计量 | input 493，output 55，cache_read 0，cache_creation 0：四项均为合法非负整数 |
+| 判定 | `USAGE_MISSING_OR_INVALID`；第二笔未发送；旧版本未落盘具体故障码 |
+
+**原因（推断，原始响应体按设计未保留）：** 旧校验器对四个计量字段以外的任意 Usage 键一律拒绝。经同一网关的 OMP 会话 Usage 实际包含 `cache_creation`、`service_tier`、`inference_geo`、`speed`、`output_tokens_details`；Sub2API `apicompat.AnthropicUsage` 与 Anthropic SDK 均定义这些字段。合法扩展字段因此拒绝了整个 Usage。
+
+**修复（`haiku_preflight_wire.go` `haikuUsageStrict`）：**
+
+- 四个计量桶：input/output 必须存在且为非负整数；cache_read/cache_creation 可省略（记为未知，不填 0），出现即须合法。
+- `cache_creation`：TTL 分解，必须求和等于 `cache_creation_input_tokens`。
+- `output_tokens_details`：output 的子集，`thinking_tokens ≤ output_tokens`，不重复计数。
+- `server_tool_use`：本客户端不提供服务器工具，任何非零计数=未计量支出 → 停机。
+- `service_tier`/`inference_geo`/`speed` 及未知字符串/布尔/null：标签，忽略。
+- 未知数值/对象/数组：可能是未计量维度 → `UNKNOWN_USAGE_COUNTER` 停机。
+- 新增：请求显式关闭 thinking；Usage 报告 `thinking_tokens > 0` → `THINKING_NOT_DISABLED`（Preflight）/`HAIKU_THINKING_NOT_DISABLED`（Stage 1）停机并锁定预留。
+- 停机回执记录排序后的固定故障码，不记录响应中的字段名或值。
+
+## 2. 历史首笔扣费：待对账，不阻塞
+
+授权 `haiku-one-shot-8111f91a…` 已消费，永不复用。首笔实际扣费未知，登记为 `PENDING_RECONCILIATION`，保留原始回执与 `$0.10` 本地锁定预留；该笔不进入 Stage 1 统计或预算。对账来源只能是 Sub2API/上游账单记录（按 request id `exp002r-haiku-43d830a8fd7d5c798f0045aef450d5ab-1` 和时间 `2026-12-04T12:02:16Z` 定位）。
+
+## 3. SYS-01 在线入口（实施）
+
+| 组件 | 内容 |
+|---|---|
+| `stage1_haiku.go` `newStage1HaikuLiveProxy` | 仅接受 `https://<host>/v1/messages`；系统根证书+主机名认证 TLS；拒绝 userinfo、query、fragment、`:18080`、其他路径；拨号只允许批准主机；每次预留一条新连接，禁止重定向、压缩协商、环境代理、自动重试 |
+| 同上 `openStage1HaikuProxy` | 夹具与在线共用同一份请求翻译、计量、结算与停机规则；凭据只在内存，作为 `X-Api-Key` 发送并用于回显检测，绝不落盘 |
+| 提示缓存 | 每个请求在最后一个块放一个 `cache_control: ephemeral` 断点；预分叉与三臂同一规则，只改变计费桶，不改变模型所见 Token；98% 为优化目标，非门禁 |
+| `stage1_haiku_live.go` `RunHaikuStage1` | 一次性 Owner approval（`~/.lumen-exp002r-haiku-stage1/approval.json`，目录 0700、文件 0600）必须绑定：执行程序 SHA-256、端点、模型、任务仓 `MANIFEST.sha256` 摘要、所依赖 Preflight 授权 ID、≤24h 窗口、Token 上限、本地 USD 预留上限与最坏单价（输入 ≥ $0.625/1M 缓存写入价、输出 ≥ $2.5/1M）。依赖的 Preflight 必须为 `PROTOCOL_PASS`。认领在读取凭据前持久化；任何结果都不能复用；授权到期即取消运行 |
+| CLI | `exp002r-haiku-preflight stage1-describe <corpus>` 输出需绑定的值；`stage1-run <corpus>` 执行。同一二进制承载 Preflight 与 Stage 1，单一 SHA-256 |
+| 不变 | `NewAdmissionProxy` 仍拒绝任意真实上游；`StageBudgetSpec.AllowPaidNetwork` 通用开关仍拒绝；`exp002r-runner -mode=live` 仍拒绝；Stage 1 恢复禁用；分叉定义、任务仓、ITT、三臂与 Verifier 不变 |
+
+报告：在线运行 `providerMode=live_haiku_messages_owner_approved`、`allowPaidNetwork=true`、`referenceFixtureDriven=false`、`actualCostStatus=UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`、`supplierBillCapVerified=false`、`statisticalClaimAllowed=false`。
+
+## 4. 验证（实施者自验）
+
+见 §6 运行记录。夹具覆盖：20 题完整执行、分叉三臂、Usage 扩展字段接受、未知计数器/超报/thinking 计费/429/500/重定向/模型失配停机且不重放、在线入口端点拒绝矩阵、非信任证书零命中、approval 九类失配与缺少 Preflight PASS 均在读取凭据和拨号前拒绝、一次运行后再次运行 `STAGE1_AUTHORIZATION_ALREADY_CLAIMED` 且零新增请求、凭据不出现在任何落盘文件。
+
+## 5. Owner 一次性决策包
+
+| 编号 | 决策 | 推荐值 |
+|---|---|---|
+| A | 新 Haiku Preflight（新授权 ID，旧授权不复用） | 最多 2 笔串行合成请求；本地预留每笔 $0.10、合计 $0.20；30 分钟窗口；端点 `https://ai.edynasty.asia/v1/messages`；模型 `combo/claude-haiku-5-5`；thinking 关闭；零重试/fallback |
+| B | Stage 1 20 题试点（仅在 A 为 `PROTOCOL_PASS` 后自动开始） | 冻结 `S1-01`–`S1-20` 一次；客户端请求 ≤1,100（预分叉 ≤10/题，每臂 ≤15，≤3 臂）；Token 上限 12M、每分支 120k；本地 USD 预留上限 $15，按最坏单价输入 $1.0/1M、输出 $5.0/1M（Haiku 目录价约 2 倍，故按目录价实际 ≤约 $7.5 即停）；24h 窗口；串行；单次 approval |
+| C | 凭据 | 复用 OMP `local-anthropic` 现有 Key，仅以进程环境变量 `SUB2API_API_KEY` 注入，不打印、不落盘、不改 Key/渠道/额度 |
+| D | 风险声明 | 本地预留不是供应商账单硬上限（`LOCAL_RESERVE_NOT_SUPPLIER_CAP`）；实际扣费以 Sub2API 账单对账；网关内部路由/重试不可由客户端证明，如实记录 |
+
+**预期花费（估算，非上限）：** Mock 参照 246 请求 / 29.4 万 Token；真实 Haiku 轨迹可能更长。按 300–600 请求、平均 6–10k 输入 Token、缓存命中 50–80% 估算 $1–4。
+
+**停止条件：** 任何 Usage 缺失/非法/超报、thinking 计费、HTTP 非 200、模型失配、持久化失败 → 全局停机、锁定预留、不重放；未运行任务与臂逐一登记原因。
+
+## 6. 运行记录
+
+- 实施者自验（基线 `abdcbc7d` + 本次修改）：`gofmt -l internal/cogevo/` 无输出；`go vet ./internal/cogevo/...` exit 0；`go test -race -count=1 ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/...` 全部 ok（`exp002r` 443.9s）。
+- 独立定向复验、Preflight、Stage 1 结果与对账：待填。

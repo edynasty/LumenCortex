@@ -246,6 +246,7 @@ type PairedForkRunReport struct {
 	ProxyTotalRequests              int                     `json:"proxyTotalRequests"`
 	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
 	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
+	ProxyMessagesInput              *MessagesInputTotals    `json:"proxyMessagesInput,omitempty"`
 	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
 	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
 	ProxySettledEstCostUSD          float64                 `json:"proxySettledEstCostUsd"`
@@ -440,8 +441,8 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if err := cfg.Budget.Validate(); err != nil {
 		return PairedForkRunReport{}, fmt.Errorf("invalid budget spec: %w", err)
 	}
-	if cfg.Proxy == nil || cfg.ProxyBaseURL == "" {
-		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required")
+	if cfg.Proxy == nil || (cfg.ProxyBaseURL == "" && !isHaikuMessagesMeter(cfg.Proxy.meter.Version)) {
+		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Haiku Messages path")
 	}
 	if cfg.SystemPrompt == "" {
 		cfg.SystemPrompt = DefaultSystemPrompt
@@ -449,11 +450,19 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if cfg.ProviderMode == "" {
 		cfg.ProviderMode = "offline_reference_fixture_mock_engineering_drill_only"
 	}
+	haikuMessages := isHaikuMessagesMeter(cfg.Proxy.meter.Version)
+	haikuLive := cfg.Proxy.meter.Version == haikuLiveMeter
 	if cfg.RefInputUSDPer1M <= 0 {
 		cfg.RefInputUSDPer1M = 0.28 // reference catalog estimate only; NEVER actual provider spend
+		if haikuMessages {
+			cfg.RefInputUSDPer1M = 0.5 // Haiku 5.5 catalog input rate (OMP models.yml); estimate only
+		}
 	}
 	if cfg.RefOutputUSDPer1M <= 0 {
 		cfg.RefOutputUSDPer1M = 0.42
+		if haikuMessages {
+			cfg.RefOutputUSDPer1M = 2.5
+		}
 	}
 
 	sandboxInfo, err := CurrentSandboxInfo()
@@ -474,6 +483,15 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	}
 
 	modelCfg := Stage1ModelConfig()
+	if haikuMessages {
+		modelCfg.Model = haikuPreflightModel
+		modelCfg.MaxOutputTokens = haikuFixtureMaxOutput
+		cfg.ProviderMode = haikuFixtureMode
+		if haikuLive {
+			cfg.ProviderMode = haikuLiveMode
+		}
+		cfg.ProxyBaseURL = "http://exp002r-in-process-proxy.invalid"
+	}
 	toolsCfg := ToolConfig{
 		EnabledTools:   StandardToolNames(),
 		ForbiddenPaths: []string{"../", ".git/hooks", "verifiers/", "reference_patches/", "precedents_admin/"},
@@ -491,6 +509,13 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	}
 
 	httpClient := &http.Client{Timeout: time.Duration(cfg.Budget.RequestTimeoutSeconds) * time.Second}
+	if haikuMessages {
+		httpClient.Transport = stage1FixtureTransport{proxy: cfg.Proxy}
+	}
+	status := "NOT_READY"
+	if haikuLive {
+		status = "STAGE1_LIVE_OWNER_APPROVED"
+	}
 
 	report := PairedForkRunReport{
 		SchemaVersion:                   "exp002r-stage1-local-closure-v5",
@@ -498,8 +523,8 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		ProviderMode:                    cfg.ProviderMode,
 		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
 		Cohort:                          idx.Cohort,
-		AllowPaidNetwork:                false,
-		EXP002RStatus:                   "NOT_READY",
+		AllowPaidNetwork:                haikuLive,
+		EXP002RStatus:                   status,
 		RandomSeed:                      cfg.RandomSeed,
 		ModelConfig:                     modelCfg,
 		SandboxInfo:                     sandboxInfo,
@@ -620,6 +645,15 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.ProxyTotalPromptTokens = snap.TotalPromptTokens
 	report.ProxyTotalCachedTokens = snap.TotalCachedTokens
 	report.ProxyTotalCompletionTok = snap.TotalCompletionTokens
+	if haikuMessages {
+		report.ProxyMessagesInput = &MessagesInputTotals{CacheRead: snap.TotalCachedTokens}
+		for _, e := range snap.Ledger {
+			if e.Status == ledgerCompleted {
+				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
+			}
+		}
+		report.ProxyMessagesInput.Uncached = snap.TotalPromptTokens - report.ProxyMessagesInput.CacheRead - report.ProxyMessagesInput.CacheWrite
+	}
 	report.ProxyTotalTokens = snap.TotalTokens
 	report.ProxySettledEstCostUSD = snap.SettledEstCostUSD
 	report.ProxyHalted = snap.Halted
