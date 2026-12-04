@@ -278,11 +278,11 @@ func TestCR19Authority_ControlMetaWriteNeverOverwritesOrFollowsSymlinks(t *testi
 	}
 	id := "qv-20261204T120000Z-abcdef0123456789"
 	meta := QuarantinedWorktree{ID: id, State: QuarantineStateQuarantined, Workspace: e.workspace}
-	if err := e.writeControlMetaLocked(meta); err != nil {
+	if _, err := e.writeControlMetaLocked(meta); err != nil {
 		t.Fatalf("initial writeControlMetaLocked: %v", err)
 	}
 	// Second write for the same ID must fail closed (atomic no-replace; never overwrites).
-	if err := e.writeControlMetaLocked(meta); err == nil {
+	if _, err := e.writeControlMetaLocked(meta); err == nil {
 		t.Fatal("writeControlMetaLocked overwrote an existing control metadata file")
 	}
 
@@ -293,7 +293,7 @@ func TestCR19Authority_ControlMetaWriteNeverOverwritesOrFollowsSymlinks(t *testi
 	if err := os.Symlink(victim, filepath.Join(metaDir, id2+".json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.writeControlMetaLocked(QuarantinedWorktree{ID: id2, State: QuarantineStateQuarantined}); err == nil {
+	if _, err := e.writeControlMetaLocked(QuarantinedWorktree{ID: id2, State: QuarantineStateQuarantined}); err == nil {
 		t.Fatal("writeControlMetaLocked overwrote a symlink target")
 	}
 	if got := readFile(t, victim); got != "UNTOUCHED" {
@@ -306,7 +306,7 @@ func TestCR19Authority_ControlMetaWriteNeverOverwritesOrFollowsSymlinks(t *testi
 	if err := os.Symlink(outsideDir, e2.quarantineMetaDir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := e2.writeControlMetaLocked(QuarantinedWorktree{ID: id, State: QuarantineStateQuarantined}); err == nil {
+	if _, err := e2.writeControlMetaLocked(QuarantinedWorktree{ID: id, State: QuarantineStateQuarantined}); err == nil {
 		t.Fatal("writeControlMetaLocked followed symlinked quarantine-meta directory")
 	}
 }
@@ -396,7 +396,7 @@ func TestCR19Authority_RevokedHostGuardRefusesBeforeRecoveryMove(t *testing.T) {
 		if err := renameNoReplace(qPath, stagingPath); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.writeControlMetaLocked(QuarantinedWorktree{
+		if _, err := e.writeControlMetaLocked(QuarantinedWorktree{
 			ID:               entryID,
 			State:            QuarantineStateQuarantined,
 			Workspace:        e.workspace,

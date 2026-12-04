@@ -793,7 +793,7 @@ func (e *Engine) executeCleanup(ctx context.Context, plan *cleanupPlan) error {
 	}
 	path := e.worktreeResourcePath(plan.result.Path)
 	if plan.remove {
-		if err := e.checkVaultNoReplaceSupport(path); err != nil {
+		if err := e.checkVaultNoReplaceSupport(); err != nil {
 			if errors.Is(err, ErrQuarantineRestoreUnsupported) || errors.Is(err, ErrQuarantineRestoreConflict) {
 				return wrapPreflightError(&WorktreeRefusal{Err: err, Inspection: plan.inspected})
 			}

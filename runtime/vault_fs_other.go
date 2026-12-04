@@ -16,14 +16,20 @@ func sameDeviceFD(int, int) (bool, error) { return false, errNoReplaceUnsupporte
 
 func fdInsideDirFD(int, int) (bool, error) { return true, errNoReplaceUnsupported }
 
-func readRegularFileAtNoFollow(int, string, int64) ([]byte, error) {
-	return nil, errNoReplaceUnsupported
+func entryIdentityAt(int, string) (string, error) { return "", errNoReplaceUnsupported }
+
+func readRegularFileAtNoFollow(int, string, int64) ([]byte, string, error) {
+	return nil, "", errNoReplaceUnsupported
 }
 
-func writeFileExclusiveNoReplaceAt(int, string, []byte, func(int, string, int, string, string, string) error, string) error {
-	return errNoReplaceUnsupported
+func writeFileExclusiveNoReplaceAt(int, string, []byte, func(int, string, int, string, string, string) error, string) (string, error) {
+	return "", errNoReplaceUnsupported
 }
 
-func unlinkRegularAt(int, string) error { return errNoReplaceUnsupported }
+func unlinkRegularAtIfSame(int, string, string) error { return errNoReplaceUnsupported }
+
+func ensurePrivateDirAt(int, string) (int, error) { return -1, errNoReplaceUnsupported }
+
+func openPrivateDir(string, bool) (int, error) { return -1, errNoReplaceUnsupported }
 
 func readDirNamesFromFD(int) ([]string, error) { return nil, errNoReplaceUnsupported }

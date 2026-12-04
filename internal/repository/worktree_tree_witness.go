@@ -60,6 +60,13 @@ func CheckoutRootIdentity(root string) string {
 	return opaqueRootIdentity(checkoutRootIdentity(root))
 }
 
+// CheckoutIdentityOf returns the opaque identity of the directory with device dev and inode ino: the digest
+// CheckoutRootIdentity derives from a path to it. A caller holding a pinned parent descriptor binds an fstatat result
+// to a recorded identity with it, without resolving a path again.
+func CheckoutIdentityOf(dev, ino uint64) string {
+	return opaqueRootIdentity(fmt.Sprintf("%d:%d", dev, ino))
+}
+
 type treeWitnessStats struct {
 	entries int
 	bytes   int64

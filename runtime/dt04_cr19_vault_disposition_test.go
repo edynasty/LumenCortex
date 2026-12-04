@@ -496,9 +496,10 @@ func TestCR19VDConcurrentRestoresMoveExactlyOnce(t *testing.T) {
 }
 
 // Principle D4: maintenance NEVER deletes any file or directory inside the user-data quarantine vault (even if it
-// has a qv- prefix and only contains meta.json). It keeps every vault item and sweeps only orphaned control-state
-// metadata files in <repoDir>/quarantine-meta/ whose vault item no longer exists.
-func TestCR19VDMaintenanceNeverDeletesVaultDataAndSweepsOrphanControlMeta(t *testing.T) {
+// has a qv- prefix and only contains meta.json), and it never ends a control record whose vault item is not visible
+// right now (DT04-CR-19 AC04, Planner-approved contract correction: the previous assertion that maintenance sweeps
+// such a record encoded OPUS-AC-02; an item moved aside and back would lose its restore authority).
+func TestCR19VDMaintenanceNeverDeletesVaultDataOrUnprovenControlMeta(t *testing.T) {
 	engine, _ := worktreeEngine(t)
 	vault := engine.quarantineVaultDir()
 	mk := func(name string, files map[string]string) {
@@ -517,7 +518,7 @@ func TestCR19VDMaintenanceNeverDeletesVaultDataAndSweepsOrphanControlMeta(t *tes
 	mk("qv-20261204T000000Z-0000000000000002", map[string]string{quarantineMetaName: meta("qv-20261204T000000Z-0000000000000002"), "user.txt": "KEEP\n"})
 	mk("someone-elses-dir", map[string]string{"data.txt": "KEEP\n"})
 
-	// Create an orphaned control-state metadata file whose vault item does not exist.
+	// A control-state record whose vault item is not visible now (moved aside, unmounted, or restored outside Core).
 	orphanID := "qv-20261204T000000Z-0000000000009999"
 	if err := os.MkdirAll(engine.quarantineMetaDir(), 0o700); err != nil {
 		t.Fatal(err)
@@ -533,8 +534,8 @@ func TestCR19VDMaintenanceNeverDeletesVaultDataAndSweepsOrphanControlMeta(t *tes
 	if len(prune.Reclaimed) != 0 || len(prune.Kept) != 3 {
 		t.Fatalf("maintenance must never delete vault entries: %+v", prune)
 	}
-	if _, err := os.Lstat(orphanMetaPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("orphan control-state metadata was not swept: %v", err)
+	if got := readFile(t, orphanMetaPath); got != meta(orphanID) {
+		t.Fatalf("maintenance ended a control record whose obligation was never proven fulfilled: %q", got)
 	}
 	rep, err := engine.QuarantineVault(ctx)
 	if err != nil || rep.Usage.Entries != 3 {
