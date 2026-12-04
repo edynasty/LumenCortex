@@ -24,7 +24,7 @@
 | `max_requests` / `concurrency` | `2` / `1` | 必须严格等于这两个值（串行） |
 | `stream` / `temperature` / `thinking` | `false` / `0` / `"disabled"` | 必须严格等于这三个值 |
 | `max_tokens` | `256` | 取值范围 `[1,256]`，两次请求使用同一个值 |
-| `request1_max_input_bytes` | `1024` | 请求 1 的完整请求体字节上限（当前 663 字节） |
+| `request1_max_input_bytes` | `1024` | 请求 1 的完整请求体字节上限（当前 716 字节） |
 | `request2_max_input_bytes` | `8192` | 请求 2 的完整请求体字节上限，发送前检查 |
 | `max_response_bytes` | `2097152` | 响应体上限（2 MiB），超出记为 `RESPONSE_TOO_LARGE` |
 | `timeout_seconds` | `120` | 取值范围 `[1,120]`；作用于客户端总超时、拨号、TLS 握手和等待响应头 |
@@ -39,14 +39,14 @@
 
 请求 1 和请求 2 都由 Stage 1 的投影代码 `BuildOpenAIChatRequest` 生成，再经过 `AdmissionProxy` 使用的同一套计量白名单规范化（键排序、`thinking` 只能是 `{"type":"disabled"}`、拒绝任何 effort 字段）。因此 Preflight 验证的是执行器的线上形状。与 Stage 1 只有三处差异：`max_tokens=256`（Stage 1 为 2048）、只带一个标准公开工具 `read_file`（Stage 1 带 6 个）、消息是合成的非敏感文本。
 
-请求 1（663 字节，`request1_sha256 = 5f1ac291ec11ed3d62e666a2b820cba8efdc084aef9723ef207a8af1d56ab423`）：
+请求 1（716 字节，`request1_sha256 = b4c380a277281f880bb764e7ba89442c0ca7a9ec505520cfa97bcf6a393fcfab`；集成分支合并 sandbox 切片的工具描述后重新计算）：
 
 ```json
-{"max_tokens":256,"messages":[{"role":"system","content":"EXP-002-R provider preflight. This is a synthetic, non-sensitive protocol check with no task data."},{"role":"user","content":"Call the read_file tool exactly once with path \"PREFLIGHT.txt\". Do not reply with text."}],"model":"deepseek-v4.1-flash","stream":false,"temperature":0,"thinking":{"type":"disabled"},"tools":[{"type":"function","function":{"name":"read_file","description":"Read a UTF-8 file relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"path":{"description":"Relative file path inside /workspace","type":"string"}},"required":["path"],"type":"object"}}}]}
+{"max_tokens":256,"messages":[{"role":"system","content":"EXP-002-R provider preflight. This is a synthetic, non-sensitive protocol check with no task data."},{"role":"user","content":"Call the read_file tool exactly once with path \"PREFLIGHT.txt\". Do not reply with text."}],"model":"deepseek-v4.1-flash","stream":false,"temperature":0,"thinking":{"type":"disabled"},"tools":[{"type":"function","function":{"name":"read_file","description":"Read a UTF-8 file by its path relative to the task workspace root.","parameters":{"additionalProperties":false,"properties":{"path":{"description":"Path relative to the task workspace root (no leading /workspace)","type":"string"}},"required":["path"],"type":"object"}}}]}
 ```
 
-- `template_sha256 = 75bc487c1abed4be0c314c89525d81b9090192040b3b97ce27067f9f47e3bc64`。模板绑定以下内容：请求 1 的哈希、工具名 `read_file`、固定工具结果文本 `PREFLIGHT.txt: synthetic non-sensitive fixture line for protocol validation. Reply with the single word DONE.`，以及请求 2 的生成规则。
-- `config_sha256 = 2dccae2014bc09f0510b98dead202402358a55c77f48880e8298dd69ec1635a9`（上述配置文件对应的值）。
+- `template_sha256 = ae37f91125f93bcc5fd7ac85eba168231e931577d72cd5822e54ef6f1b945853`。模板绑定以下内容：请求 1 的哈希、工具名 `read_file`、固定工具结果文本 `PREFLIGHT.txt: synthetic non-sensitive fixture line for protocol validation. Reply with the single word DONE.`，以及请求 2 的生成规则。
+- `config_sha256 = ffb7b92215f22014aacf827c693938ffb325adc019733455efb30c474ed88009`（把程序重新计算出的两个哈希代入配置后序列化再取 SHA-256；因此工具描述或配置字段变化会改变它，而配置文件里写错的 pin 不会改变它，只会让 `pins_match=false` 并拒绝运行）。
 - **请求 2 的生成规则**：请求 2 是请求 1 的副本，`messages` 末尾追加两条消息：一条是响应 1 的 assistant 消息（公开 `content` 与 `tool_calls` 原样保留，不含任何隐藏推理），另一条是 `role:"tool"` 消息（`tool_call_id` 为响应 1 中唯一调用的 ID，`name` 为 `read_file`，`content` 为固定工具结果）。除 `messages` 外，其他字段与请求 1 逐字节相同；请求 1 的消息前缀也逐字节相同。发送前程序会独立再核对一遍，违反时记为 `REQUEST2_TEMPLATE_VIOLATION`，超出字节上限时记为 `REQUEST2_INPUT_CAP_EXCEEDED`，两种情况都不发送请求 2。
 - 工具描述由 sandbox 切片维护。工具描述一旦变化，上述哈希都会变化。合并后必须重新运行 `-print-frozen`，用输出值更新配置文件中钉住的哈希，并同步更新在线验证申请。
 
