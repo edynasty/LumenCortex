@@ -67,6 +67,7 @@ type LedgerEntry struct {
 	TotalTokens         int64          `json:"totalTokens"`
 	SettledEstCostPicos int64          `json:"settledEstCostPicos"`
 	SettledEstCostUSD   float64        `json:"settledEstCostUsd"` // display only
+	ContentFaultCode    string         `json:"contentFaultCode,omitempty"`
 	HaltNote            string         `json:"haltNote,omitempty"`
 }
 
@@ -314,6 +315,10 @@ func (e LedgerEntry) exceedsReservation() bool {
 }
 
 func (p *AdmissionProxy) finalize(idx, upstreamCode int, usage ProviderUsage) (int, string) {
+	return p.finalizeWithFault(idx, upstreamCode, usage, "")
+}
+
+func (p *AdmissionProxy) finalizeWithFault(idx, upstreamCode int, usage ProviderUsage, contentFaultCode string) (int, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := &p.state
@@ -343,6 +348,8 @@ func (p *AdmissionProxy) finalize(idx, upstreamCode int, usage ProviderUsage) (i
 	committed.Status = ledgerCompleted
 	if upstreamCode < 200 || upstreamCode >= 300 {
 		committed.Status = ledgerError
+	} else if isHaikuMessagesMeter(p.meter.Version) && isKnownHaikuContentFault(contentFaultCode) {
+		committed.ContentFaultCode = contentFaultCode
 	}
 	committed.PromptTokens, committed.CachedTokens = usage.Prompt, usage.Cached
 	committed.CompletionTokens, committed.ExtraTokens, committed.TotalTokens = usage.Completion, usage.Extra, usage.Total
@@ -553,13 +560,14 @@ func validLedgerEntry(e LedgerEntry, meter MeterContract, halted bool) bool {
 	switch e.Status {
 	case ledgerCompleted, ledgerError:
 		u := e.ObservedUsage
-		return u != nil && !e.exceedsReservation() && e.HaltNote == "" &&
+		validFault := e.ContentFaultCode == "" || (e.Status == ledgerCompleted && isHaikuMessagesMeter(meter.Version) && isKnownHaikuContentFault(e.ContentFaultCode))
+		return validFault && u != nil && !e.exceedsReservation() && e.HaltNote == "" &&
 			(e.Status == ledgerCompleted) == (e.UpstreamStatus >= 200 && e.UpstreamStatus < 300) &&
 			e.PromptTokens == u.Prompt && e.CachedTokens == u.Cached && e.CompletionTokens == u.Completion &&
 			e.ExtraTokens == u.Extra && e.TotalTokens == u.Total && e.SettledEstCostPicos == *e.ObservedCostPicos &&
 			e.SettledEstCostUSD == dollars(e.SettledEstCostPicos)
 	case ledgerUncertain, ledgerOverrun:
-		return halted && e.HaltNote != "" && (e.Status == ledgerOverrun) == (e.ObservedUsage != nil && e.exceedsReservation()) &&
+		return e.ContentFaultCode == "" && halted && e.HaltNote != "" && (e.Status == ledgerOverrun) == (e.ObservedUsage != nil && e.exceedsReservation()) &&
 			e.PromptTokens == 0 && e.CachedTokens == 0 && e.CompletionTokens == 0 && e.ExtraTokens == 0 &&
 			e.TotalTokens == 0 && e.SettledEstCostPicos == 0 && e.SettledEstCostUSD == 0
 	default:

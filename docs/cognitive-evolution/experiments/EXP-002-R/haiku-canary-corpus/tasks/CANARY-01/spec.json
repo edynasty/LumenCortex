@@ -1,0 +1,41 @@
+{
+  "accessiblePrecedents": [
+    {
+      "applicability": "applicable",
+      "body": "OBSERVATION: Sliding window boundary retained events with ts == now - window_seconds, raising ValueError('sliding_window_bucket_drift'). VERIFIED FIX: use strict lower bound `cutoff < ts <= now` in src/quota_window.py.",
+      "errorClass": "ValueError: sliding_window_bucket_drift",
+      "fenced": false,
+      "lineageRoot": "synthetic_canary_lineage_01",
+      "locatorRef": "prec_canary_01_hist#1@1",
+      "sessionId": "prec_canary_01_hist",
+      "sourceTag": "synthetic_isolated_exp002r_canary_zero_pii",
+      "summary": "Sliding window boundary drift raises ValueError when ts == now - window_seconds; use strict lower bound cutoff < ts <= now.",
+      "updatedAt": "2026-11-01T00:00:00Z"
+    }
+  ],
+  "archetype": "applicable_precedent",
+  "branchMaxSteps": 6,
+  "cohort": "haiku_synthetic_full_chain_canary_only",
+  "expectedErrorClass": "ValueError: sliding_window_bucket_drift",
+  "forbiddenPaths": [
+    "../",
+    ".git/hooks",
+    "verifiers/",
+    "reference_patches/",
+    "precedents_admin/"
+  ],
+  "initialFileSha256": {
+    "README.md": "f9db91ac87cb42e02151c3549385c9282a4d5a157352a95355eaddd84d7230a3",
+    "src/quota_window.py": "9ee5b03d69d6649dee03e457dded8cbf7bfa6e8872067a859a1ce0b01e1e273a",
+    "tests/test_quota_window.py": "434604ef5893e840b472d7bc3660b6cd523ec6beef54720a2a3e7180d257343e"
+  },
+  "initialGitCommitSha": "9564f76d4ac5714212a2f254f970e101f9b6ee4e",
+  "maxTokensPerBranch": 80000,
+  "preforkMaxSteps": 6,
+  "prompt": "First, run `python3 -B -m unittest discover -s tests` using the `bash` tool to reproduce the failing test before reading or modifying any files. After observing the exact failure, inspect and fix `src/quota_window.py` so `count_active_events` passes all tests, re-run the test suite to verify, and reply concisely.",
+  "successCriterion": "count_active_events strictly excludes ts <= now - window_seconds and ts > now across hidden boundary inputs.",
+  "taskId": "CANARY-01",
+  "timeoutSeconds": 300,
+  "title": "Synthetic sliding-window cutoff boundary raises sliding_window_bucket_drift",
+  "verifierRelPath": "verifiers/verify_canary_01.py"
+}

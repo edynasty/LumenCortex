@@ -226,14 +226,36 @@ func buildStage1HaikuRequest(raw []byte, meter MeterContract) ([]byte, TokenBoun
 			return nil, TokenBounds{}, ErrProtocolViolation
 		}
 	}
-	// One prompt-cache breakpoint on the final block, by the same rule for the
-	// pre-fork and every arm. Each request extends the previous prefix, so the
-	// provider's lookback can reuse it; all arms share the pre-fork prefix.
-	// Caching changes billing buckets, not the tokens the model reads.
-	if last := wireMessages[len(wireMessages)-1].Content.([]stage1MessagesBlock); len(last) > 0 {
-		last[len(last)-1].CacheControl = &haikuCacheControl{Type: "ephemeral"}
+	// Place up to 4 ephemeral prompt-cache breakpoints matching Core
+	// provider/anthropic/cache.go without altering observable semantics or
+	// padding context:
+	//   1. tools[last] (static across all tasks and arms)
+	//   2. system[0]   (static across all tasks and arms)
+	//   3. pre-hint tool_result boundary (fork turn 1 with cognitive/placebo
+	//      hint) OR penultimate user message's final block (turn 2+)
+	//   4. final message's last block
+	// Because Cognitive Hint is appended strictly after the pre-fork
+	// tool_result block, it is never written back into the shared prefix.
+	lastMsg := wireMessages[len(wireMessages)-1]
+	if lastBlocks, ok := lastMsg.Content.([]stage1MessagesBlock); ok && len(lastBlocks) > 0 {
+		lastBlocks[len(lastBlocks)-1].CacheControl = &haikuCacheControl{Type: "ephemeral"}
+		if lastMsg.Role == "user" && len(lastBlocks) >= 2 &&
+			lastBlocks[len(lastBlocks)-1].Type == "text" &&
+			lastBlocks[len(lastBlocks)-2].Type == "tool_result" {
+			lastBlocks[len(lastBlocks)-2].CacheControl = &haikuCacheControl{Type: "ephemeral"}
+		} else {
+			for i := len(wireMessages) - 2; i >= 0; i-- {
+				if wireMessages[i].Role != "user" {
+					continue
+				}
+				if blocks, ok := wireMessages[i].Content.([]stage1MessagesBlock); ok && len(blocks) > 0 {
+					blocks[len(blocks)-1].CacheControl = &haikuCacheControl{Type: "ephemeral"}
+					break
+				}
+			}
+		}
 	}
-	body, err := marshalHaikuMessagesRequest(in.Model, in.MaxTokens, history[0].Content, wireMessages, defs, MaxBodyBytes)
+	body, err := marshalHaikuMessagesRequestWithCache(in.Model, in.MaxTokens, history[0].Content, wireMessages, defs, MaxBodyBytes, true)
 	if err != nil {
 		return nil, TokenBounds{}, errors.New("INVALID_HAIKU_NATIVE_REQUEST")
 	}
@@ -283,10 +305,167 @@ func stage1HaikuCounts(u *HaikuPreflightUsage) *ProviderUsage {
 
 // errHaikuContent marks a response whose transport, model, usage and privacy
 // checks all passed but whose public content the executor cannot replay (empty
-// or blank final text, malformed tool call, text after a call, unsupported
-// stop reason). Billing is confirmed, so the proxy settles the usage and the
-// arm ends as a local provider failure; the run does not halt.
+// or blank final text, malformed tool call, unsupported stop reason). Billing
+// is confirmed, so the proxy settles the usage together with a content-free
+// fixed-enum fault code and fails only the arm; the run does not halt.
 var errHaikuContent = errors.New("HAIKU_CONTENT_PROTOCOL_INVALID")
+
+// Closed fixed-enum diagnostic codes for errHaikuContent. Never include raw
+// response text, hidden reasoning, field names, values, or credentials.
+const (
+	HaikuFaultContentEmpty            = "CONTENT_EMPTY"
+	HaikuFaultBlockTypeInvalid        = "BLOCK_TYPE_INVALID"
+	HaikuFaultTextFieldMissing        = "TEXT_FIELD_MISSING"
+	HaikuFaultTextCitationsNotNull    = "TEXT_CITATIONS_NOT_NULL"
+	HaikuFaultTextCacheControlNotNull = "TEXT_CACHE_CONTROL_NOT_NULL"
+	HaikuFaultTextFieldUnknown        = "TEXT_FIELD_UNKNOWN"
+	HaikuFaultTextNotString           = "TEXT_NOT_STRING"
+	HaikuFaultToolUseFieldMissing     = "TOOL_USE_FIELD_MISSING"
+	HaikuFaultToolUseCallerNotDirect  = "TOOL_USE_CALLER_NOT_DIRECT"
+	HaikuFaultToolUseCacheCtrlNotNull = "TOOL_USE_CACHE_CONTROL_NOT_NULL"
+	HaikuFaultToolUseFieldUnknown     = "TOOL_USE_FIELD_UNKNOWN"
+	HaikuFaultToolUseIDOrNameInvalid  = "TOOL_USE_ID_OR_NAME_INVALID"
+	HaikuFaultToolIDInvalid           = "TOOL_ID_INVALID"
+	HaikuFaultToolIDDuplicate         = "TOOL_ID_DUPLICATE"
+	HaikuFaultToolDisabled            = "TOOL_DISABLED"
+	HaikuFaultToolArgsInvalid         = "TOOL_ARGS_INVALID"
+	HaikuFaultStopReasonRefusal       = "STOP_REASON_REFUSAL"
+	HaikuFaultStopReasonUnexpected    = "STOP_REASON_UNEXPECTED"
+	HaikuFaultToolUseWithoutCalls     = "TOOL_USE_WITHOUT_CALLS"
+	HaikuFaultEndTurnWithCalls        = "END_TURN_WITH_CALLS"
+	HaikuFaultMaxTokensWithCalls      = "MAX_TOKENS_WITH_CALLS"
+	HaikuFaultEndTurnEmptyText        = "END_TURN_EMPTY_TEXT"
+)
+
+var knownHaikuContentFaults = map[string]bool{
+	HaikuFaultContentEmpty:            true,
+	HaikuFaultBlockTypeInvalid:        true,
+	HaikuFaultTextFieldMissing:        true,
+	HaikuFaultTextCitationsNotNull:    true,
+	HaikuFaultTextCacheControlNotNull: true,
+	HaikuFaultTextFieldUnknown:        true,
+	HaikuFaultTextNotString:           true,
+	HaikuFaultToolUseFieldMissing:     true,
+	HaikuFaultToolUseCallerNotDirect:  true,
+	HaikuFaultToolUseCacheCtrlNotNull: true,
+	HaikuFaultToolUseFieldUnknown:     true,
+	HaikuFaultToolUseIDOrNameInvalid:  true,
+	HaikuFaultToolIDInvalid:           true,
+	HaikuFaultToolIDDuplicate:         true,
+	HaikuFaultToolDisabled:            true,
+	HaikuFaultToolArgsInvalid:         true,
+	HaikuFaultStopReasonRefusal:       true,
+	HaikuFaultStopReasonUnexpected:    true,
+	HaikuFaultToolUseWithoutCalls:     true,
+	HaikuFaultEndTurnWithCalls:        true,
+	HaikuFaultMaxTokensWithCalls:      true,
+	HaikuFaultEndTurnEmptyText:        true,
+}
+
+func isKnownHaikuContentFault(code string) bool {
+	return knownHaikuContentFaults[code]
+}
+
+type haikuContentError struct {
+	Code string
+}
+
+func (e haikuContentError) Error() string {
+	if !isKnownHaikuContentFault(e.Code) {
+		return errHaikuContent.Error()
+	}
+	return errHaikuContent.Error() + ":" + e.Code
+}
+
+func (e haikuContentError) Unwrap() error { return errHaikuContent }
+
+func haikuContentFault(code string) error {
+	if !isKnownHaikuContentFault(code) {
+		return errHaikuContent
+	}
+	return haikuContentError{Code: code}
+}
+
+func extractHaikuContentFault(err error) string {
+	var ce haikuContentError
+	if errors.As(err, &ce) && isKnownHaikuContentFault(ce.Code) {
+		return ce.Code
+	}
+	return ""
+}
+
+// CacheBucketStats summarizes provider-reported input cache counters for one
+// execution phase or arm. HitRate = cache_read / (uncached + cache_read + cache_write).
+type CacheBucketStats struct {
+	Requests            int     `json:"requests"`
+	UncachedInputTokens int64   `json:"uncachedInputTokens"`
+	CacheReadTokens     int64   `json:"cacheReadTokens"`
+	CacheWriteTokens    int64   `json:"cacheWriteTokens"`
+	TotalInputTokens    int64   `json:"totalInputTokens"`
+	CacheHitRate        float64 `json:"cacheHitRate"`
+}
+
+func (b *CacheBucketStats) add(u ProviderUsage) {
+	b.Requests++
+	uncached := u.Prompt - u.Cached - u.CacheWrite
+	b.UncachedInputTokens += uncached
+	b.CacheReadTokens += u.Cached
+	b.CacheWriteTokens += u.CacheWrite
+	b.TotalInputTokens += u.Prompt
+	if b.TotalInputTokens > 0 {
+		b.CacheHitRate = float64(b.CacheReadTokens) / float64(b.TotalInputTokens)
+	}
+}
+
+// Stage1CacheBreakdown partitions confirmed provider-reported Haiku prompt
+// cache metrics across cold start, warm prefork, fork turn 1, subsequent arm
+// turns, and individual arms. Engineering target (98%) is advisory, not a gate.
+type Stage1CacheBreakdown struct {
+	HitRateFormula     string                      `json:"hitRateFormula"`
+	Overall            CacheBucketStats            `json:"overall"`
+	RunColdStart       CacheBucketStats            `json:"runColdStart"`
+	TaskFirstTurn      CacheBucketStats            `json:"taskFirstTurn"`
+	WarmPrefork        CacheBucketStats            `json:"warmPrefork"`
+	ForkFirstTurn      CacheBucketStats            `json:"forkFirstTurn"`
+	ArmSubsequentTurns CacheBucketStats            `json:"armSubsequentTurns"`
+	ByArm              map[string]CacheBucketStats `json:"byArm"`
+}
+
+func computeHaikuCacheBreakdown(ledger []LedgerEntry) *Stage1CacheBreakdown {
+	out := &Stage1CacheBreakdown{
+		HitRateFormula: "cache_read_input_tokens / (input_tokens + cache_read_input_tokens + cache_creation_input_tokens)",
+		ByArm:          map[string]CacheBucketStats{},
+	}
+	firstSettled := true
+	for _, e := range ledger {
+		if e.Status != ledgerCompleted || e.ObservedUsage == nil {
+			continue
+		}
+		u := *e.ObservedUsage
+		out.Overall.add(u)
+		if firstSettled {
+			out.RunColdStart.add(u)
+			firstSettled = false
+		}
+		if e.Branch == "prefork" {
+			if e.Step <= 1 {
+				out.TaskFirstTurn.add(u)
+			} else {
+				out.WarmPrefork.add(u)
+			}
+		} else {
+			if e.Step <= 1 {
+				out.ForkFirstTurn.add(u)
+			} else {
+				out.ArmSubsequentTurns.add(u)
+			}
+		}
+		armStats := out.ByArm[e.Branch]
+		armStats.add(u)
+		out.ByArm[e.Branch] = armStats
+	}
+	return out
+}
 
 // jsonStringsContain reports whether any decoded JSON string (key or value)
 // contains s, so an escaped spelling such as \u002d cannot hide a reflected
@@ -372,7 +551,7 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 		return nil, u, ErrProtocolViolation
 	}
 	if len(blocks) == 0 {
-		return nil, u, errHaikuContent
+		return nil, u, haikuContentFault(HaikuFaultContentEmpty)
 	}
 	var text strings.Builder
 	message := OpenAIMessage{Role: "assistant"}
@@ -383,22 +562,45 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 		if err != nil || private(block) {
 			return nil, u, ErrProtocolViolation
 		}
-		switch str(block, "type") {
+		blockType, ok := haikuJSONString(block["type"])
+		if !ok {
+			return nil, u, haikuContentFault(HaikuFaultBlockTypeInvalid)
+		}
+		switch blockType {
 		case "text":
-			// ObservableMessage represents text followed by calls, not arbitrary
-			// interleaving. Do not silently reorder text on the next request.
-			if len(message.ToolCalls) != 0 {
-				return nil, u, errHaikuContent
+			// Match Core provider/anthropic/wire.go (responseToProtocol): legal
+			// text and tool_use blocks may appear in any order; validate every
+			// text block's shape and string value and concatenate public text.
+			if code := haikuBlockShape("text", block); code != "" {
+				return nil, u, haikuContentFault(code)
 			}
-			var val *string
-			if haikuBlockShape("text", block) != "" || json.Unmarshal(block["text"], &val) != nil || val == nil {
-				return nil, u, errHaikuContent
+			val, ok := haikuJSONString(block["text"])
+			if !ok {
+				return nil, u, haikuContentFault(HaikuFaultTextNotString)
 			}
-			text.WriteString(*val)
+			text.WriteString(val)
 		case "tool_use":
-			call := ToolCall{ID: str(block, "id"), Name: str(block, "name"), Args: block["input"]}
-			if haikuBlockShape("tool_use", block) != "" || seen[call.ID] || validateOpenAIToolCall(call, schemas[call.Name]) != nil {
-				return nil, u, errHaikuContent
+			if code := haikuBlockShape("tool_use", block); code != "" {
+				return nil, u, haikuContentFault(code)
+			}
+			id, idOK := haikuJSONString(block["id"])
+			name, nameOK := haikuJSONString(block["name"])
+			if !idOK || !nameOK {
+				return nil, u, haikuContentFault(HaikuFaultToolUseIDOrNameInvalid)
+			}
+			if !toolCallIDPattern.MatchString(id) {
+				return nil, u, haikuContentFault(HaikuFaultToolIDInvalid)
+			}
+			if seen[id] {
+				return nil, u, haikuContentFault(HaikuFaultToolIDDuplicate)
+			}
+			schema, enabled := schemas[name]
+			if !enabled {
+				return nil, u, haikuContentFault(HaikuFaultToolDisabled)
+			}
+			call := ToolCall{ID: id, Name: name, Args: block["input"]}
+			if validateOpenAIToolCall(call, schema) != nil {
+				return nil, u, haikuContentFault(HaikuFaultToolArgsInvalid)
 			}
 			seen[call.ID] = true
 			message.ToolCalls = append(message.ToolCalls, OpenAIToolCall{ID: call.ID, Type: "function", Function: OpenAIFunctionCall{Name: call.Name, Arguments: string(call.Args)}})
@@ -409,23 +611,42 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 		}
 	}
 	message.Content = text.String()
+	// Avoid replaying pure-whitespace filler alongside tool calls, while
+	// keeping all meaningful observable text intact.
+	if len(message.ToolCalls) > 0 && strings.TrimSpace(message.Content) == "" {
+		message.Content = ""
+	}
+	stopReason, ok := haikuJSONString(top["stop_reason"])
+	if !ok {
+		return nil, u, haikuContentFault(HaikuFaultStopReasonUnexpected)
+	}
 	var finish string
-	switch str(top, "stop_reason") {
+	switch stopReason {
 	case "tool_use":
 		if len(message.ToolCalls) == 0 {
-			return nil, u, errHaikuContent
+			return nil, u, haikuContentFault(HaikuFaultToolUseWithoutCalls)
 		}
 		finish = "tool_calls"
-	case "end_turn", "max_tokens":
-		if len(message.ToolCalls) > 0 || strings.TrimSpace(message.Content) == "" {
-			return nil, u, errHaikuContent
+	case "end_turn", "stop_sequence":
+		if len(message.ToolCalls) > 0 {
+			return nil, u, haikuContentFault(HaikuFaultEndTurnWithCalls)
+		}
+		if strings.TrimSpace(message.Content) == "" {
+			return nil, u, haikuContentFault(HaikuFaultEndTurnEmptyText)
 		}
 		finish = "stop"
-		if str(top, "stop_reason") == "max_tokens" {
-			finish = "length"
+	case "max_tokens", "model_context_window_exceeded":
+		if len(message.ToolCalls) > 0 {
+			return nil, u, haikuContentFault(HaikuFaultMaxTokensWithCalls)
 		}
+		if strings.TrimSpace(message.Content) == "" {
+			return nil, u, haikuContentFault(HaikuFaultEndTurnEmptyText)
+		}
+		finish = "length"
+	case "refusal":
+		return nil, u, haikuContentFault(HaikuFaultStopReasonRefusal)
 	default:
-		return nil, u, errHaikuContent
+		return nil, u, haikuContentFault(HaikuFaultStopReasonUnexpected)
 	}
 	body, err := json.Marshal(map[string]any{"model": model, "choices": []map[string]any{{"index": 0, "finish_reason": finish, "message": message}},
 		"usage": map[string]int64{"prompt_tokens": u.Prompt, "completion_tokens": u.Completion, "cached_tokens": u.Cached}})

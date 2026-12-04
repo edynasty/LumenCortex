@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "exp002r-haiku-canary-corpus-v1",
+  "cohort": "haiku_synthetic_full_chain_canary_only",
+  "purpose": "Independent small-scale full-chain synthetic canary validating Haiku Messages projection, tool call/failure round-trip, paired fork snapshot restore, 3-arm execution, external verifier, durable ledger, and cache metering. NEVER used for Cognitive efficacy claims.",
+  "disjointFromTb2": true,
+  "disjointFromStage2Holdout": true,
+  "zeroPiiAuthorized": true,
+  "totalTasks": 1,
+  "archetypeCounts": {
+    "applicable_precedent": 1
+  },
+  "taskIds": [
+    "CANARY-01"
+  ],
+  "defaultTimeoutSeconds": 300,
+  "defaultPreforkMaxSteps": 6,
+  "defaultBranchMaxSteps": 6,
+  "defaultMaxTokensPerBranch": 80000,
+  "stage1RequestHardCap": 24,
+  "stage1TokenHardCap": 250000,
+  "allowPaidNetwork": false
+}

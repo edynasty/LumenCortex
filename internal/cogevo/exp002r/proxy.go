@@ -592,9 +592,10 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, usage, err = projectStage1HaikuResponse(resp.StatusCode, resp.Header.Get("Content-Type"), body, meter.Model, p.credential)
 		if errors.Is(err, errHaikuContent) && usage != nil {
 			// Billing is confirmed (HTTP 200, right model, valid usage): settle
-			// it, then fail only this arm. Overrun and persistence rules still
-			// apply inside finalize.
-			if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
+			// it together with the content-free fixed-enum fault code, then fail
+			// only this arm. Overrun and persistence rules still apply inside
+			// finalizeWithFault.
+			if code, reason := p.finalizeWithFault(idx, resp.StatusCode, *usage, extractHaikuContentFault(err)); code != 0 {
 				writeProxyError(w, code, reason)
 				return
 			}

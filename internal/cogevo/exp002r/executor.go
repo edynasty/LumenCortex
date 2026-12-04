@@ -247,6 +247,8 @@ type PairedForkRunReport struct {
 	ProxyTotalPromptTokens          int64                   `json:"proxyTotalPromptTokens"`
 	ProxyTotalCachedTokens          int64                   `json:"proxyTotalCachedTokens"`
 	ProxyMessagesInput              *MessagesInputTotals    `json:"proxyMessagesInput,omitempty"`
+	CacheBreakdown                  *Stage1CacheBreakdown   `json:"cacheBreakdown,omitempty"`
+	ContentFaultCounts              map[string]int          `json:"contentFaultCounts,omitempty"`
 	ProxyTotalCompletionTok         int64                   `json:"proxyTotalCompletionTokens"`
 	ProxyTotalTokens                int64                   `json:"proxyTotalTokens"` // confirmed settled tokens ONLY; 0 does NOT mean zero spend when ProxyHalted/ProxyUncertainLockedTokens/ProxyObservedOverrunTokens > 0
 	ProxySettledEstCostUSD          float64                 `json:"proxySettledEstCostUsd"`
@@ -444,6 +446,24 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if cfg.Proxy == nil {
 		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Stage 1 proxy path")
 	}
+	manifestCount, err := VerifyCorpusManifest(cfg.CorpusRoot)
+	if err != nil {
+		return PairedForkRunReport{}, fmt.Errorf("corpus manifest verification failed: %w", err)
+	}
+	idx, specs, err := LoadStage1Corpus(cfg.CorpusRoot)
+	if err != nil {
+		return PairedForkRunReport{}, fmt.Errorf("load stage1 corpus: %w", err)
+	}
+	return runPairedForkTasks(ctx, cfg, idx, specs, manifestCount)
+}
+
+func runPairedForkTasks(ctx context.Context, cfg ExecutorConfig, idx Stage1CorpusIndex, specs []Stage1TaskSpec, manifestCount int) (PairedForkRunReport, error) {
+	if err := cfg.Budget.Validate(); err != nil {
+		return PairedForkRunReport{}, fmt.Errorf("invalid budget spec: %w", err)
+	}
+	if cfg.Proxy == nil {
+		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Stage 1 proxy path")
+	}
 	haikuMessages := isHaikuMessagesMeter(cfg.Proxy.meter.Version)
 	haikuLive := cfg.Proxy.meter.Version == haikuLiveMeter
 	deepseekOpenAI := isDeepSeekOpenAIMeter(cfg.Proxy.meter.Version)
@@ -479,14 +499,6 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	environment, err := frozenStageEnvironment()
 	if err != nil {
 		return PairedForkRunReport{}, err
-	}
-	manifestCount, err := VerifyCorpusManifest(cfg.CorpusRoot)
-	if err != nil {
-		return PairedForkRunReport{}, fmt.Errorf("corpus manifest verification failed: %w", err)
-	}
-	idx, specs, err := LoadStage1Corpus(cfg.CorpusRoot)
-	if err != nil {
-		return PairedForkRunReport{}, fmt.Errorf("load stage1 corpus: %w", err)
 	}
 
 	modelCfg := Stage1ModelConfig()
@@ -660,12 +672,20 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.ProxyTotalCompletionTok = snap.TotalCompletionTokens
 	if haikuMessages {
 		report.ProxyMessagesInput = &MessagesInputTotals{CacheRead: snap.TotalCachedTokens}
+		faults := map[string]int{}
 		for _, e := range snap.Ledger {
 			if e.Status == ledgerCompleted {
 				report.ProxyMessagesInput.CacheWrite += e.ObservedUsage.CacheWrite
+				if e.ContentFaultCode != "" {
+					faults[e.ContentFaultCode]++
+				}
 			}
 		}
 		report.ProxyMessagesInput.Uncached = snap.TotalPromptTokens - report.ProxyMessagesInput.CacheRead - report.ProxyMessagesInput.CacheWrite
+		report.CacheBreakdown = computeHaikuCacheBreakdown(snap.Ledger)
+		if len(faults) > 0 {
+			report.ContentFaultCounts = faults
+		}
 	}
 	report.ProxyTotalTokens = snap.TotalTokens
 	report.ProxySettledEstCostUSD = snap.SettledEstCostUSD

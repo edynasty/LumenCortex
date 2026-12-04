@@ -53,25 +53,26 @@ func TestStage1HaikuOfflinePairedFork(t *testing.T) {
 		}
 		body, err := io.ReadAll(r.Body)
 		var wire struct {
-			Model     string          `json:"model"`
-			MaxOutput int             `json:"max_tokens"`
-			Stream    *bool           `json:"stream"`
-			Thinking  haikuThinking   `json:"thinking"`
-			System    string          `json:"system"`
-			Tools     []haikuWireTool `json:"tools"`
+			Model     string             `json:"model"`
+			MaxOutput int                `json:"max_tokens"`
+			Stream    *bool              `json:"stream"`
+			Thinking  haikuThinking      `json:"thinking"`
+			System    []haikuSystemBlock `json:"system"`
+			Tools     []haikuWireTool    `json:"tools"`
 			Messages  []struct {
 				Role    string
 				Content []stage1MessagesBlock
 			} `json:"messages"`
 		}
 		st, stateErr := readProxyState(ledgerPath)
-		if err != nil || json.Unmarshal(body, &wire) != nil || wire.Model != haikuPreflightModel || wire.MaxOutput != haikuFixtureMaxOutput || wire.Stream == nil || *wire.Stream || wire.Thinking.Type != ThinkingDisabled || wire.System != DefaultSystemPrompt || len(wire.Tools) != len(StandardToolNames()) || bytes.Contains(body, []byte(`"temperature"`)) || bytes.Contains(body, []byte(`"top_p"`)) || bytes.Contains(body, []byte(`"top_k"`)) || bytes.Contains(body, []byte(`"reasoning_effort"`)) || stateErr != nil || len(st.Ledger) == 0 {
+		if err != nil || json.Unmarshal(body, &wire) != nil || wire.Model != haikuPreflightModel || wire.MaxOutput != haikuFixtureMaxOutput || wire.Stream == nil || *wire.Stream || wire.Thinking.Type != ThinkingDisabled || len(wire.System) != 1 || wire.System[0].Text != DefaultSystemPrompt || wire.System[0].CacheControl == nil || wire.System[0].CacheControl.Type != "ephemeral" || len(wire.Tools) != len(StandardToolNames()) || wire.Tools[len(wire.Tools)-1].CacheControl == nil || wire.Tools[len(wire.Tools)-1].CacheControl.Type != "ephemeral" || bytes.Contains(body, []byte(`"temperature"`)) || bytes.Contains(body, []byte(`"top_p"`)) || bytes.Contains(body, []byte(`"top_k"`)) || bytes.Contains(body, []byte(`"reasoning_effort"`)) || stateErr != nil || len(st.Ledger) == 0 {
 			t.Error("wire contract or durable reservation missing")
 			http.Error(w, "unexpected request", 400)
 			return
 		}
-		if last := wire.Messages[len(wire.Messages)-1].Content; bytes.Count(body, []byte(`"cache_control"`)) != 1 || last[len(last)-1].CacheControl == nil || last[len(last)-1].CacheControl.Type != "ephemeral" {
-			t.Error("exactly one ephemeral cache breakpoint must sit on the final block")
+		ccCount := bytes.Count(body, []byte(`"cache_control"`))
+		if last := wire.Messages[len(wire.Messages)-1].Content; ccCount < 3 || ccCount > 4 || last[len(last)-1].CacheControl == nil || last[len(last)-1].CacheControl.Type != "ephemeral" {
+			t.Errorf("expected 3..4 ephemeral cache breakpoints ending on final block, got %d", ccCount)
 		}
 		e := st.Ledger[len(st.Ledger)-1]
 		if e.RequestID != r.Header.Get("X-Request-ID") || e.Status != ledgerInFlight || e.Bounds.Input != int64(len(body))+32 || e.Bounds.Output != int64(wire.MaxOutput) {

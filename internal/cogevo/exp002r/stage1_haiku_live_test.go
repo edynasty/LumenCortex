@@ -34,8 +34,9 @@ func newStage1LiveHarness(t *testing.T) *stage1LiveHarness {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		body, _ := io.ReadAll(r.Body)
+		ccCount := bytes.Count(body, []byte(`"cache_control"`))
 		if r.URL.Path != haikuPreflightRoute || r.Header.Get("X-Api-Key") != stage1LiveTestKey ||
-			!bytes.Contains(body, []byte(`"thinking":{"type":"disabled"}`)) || bytes.Contains(body, []byte(`"temperature"`)) || bytes.Count(body, []byte(`"cache_control"`)) != 1 {
+			!bytes.Contains(body, []byte(`"thinking":{"type":"disabled"}`)) || bytes.Contains(body, []byte(`"temperature"`)) || ccCount < 3 || ccCount > 4 {
 			t.Error("live request does not match the frozen wire contract")
 		}
 		w.Header().Set("Content-Type", "application/json")

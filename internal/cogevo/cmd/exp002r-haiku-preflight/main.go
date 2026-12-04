@@ -15,7 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/cogevo/exp002r"
 )
 
-const usage = "usage: exp002r-haiku-preflight describe|run|stage1-describe <corpus-root>|stage1-run <corpus-root>"
+const usage = "usage: exp002r-haiku-preflight describe|run|stage1-canary-describe <canary-corpus-root>|stage1-canary-run <canary-corpus-root>|stage1-describe <corpus-root>|stage1-run <corpus-root>"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -42,6 +42,20 @@ func run(args []string) int {
 			return 1
 		}
 		fmt.Fprintf(os.Stdout, "PROTOCOL_PASS; actual cost pending reconciliation; journal=%q\n", dir)
+		return 0
+	case args[0] == "stage1-canary-describe" && len(args) == 2:
+		if err := exp002r.DescribeHaikuCanary(os.Stdout, args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "cannot describe Haiku canary: %v\n", err)
+			return 1
+		}
+		return 0
+	case args[0] == "stage1-canary-run" && len(args) == 2:
+		dir, err := exp002r.RunHaikuCanary(ctx, args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%v; journal=%q\n", err, dir)
+			return 1
+		}
+		fmt.Fprintf(os.Stdout, "CANARY_FULL_CHAIN_PASS; actual cost pending reconciliation; journal=%q\n", dir)
 		return 0
 	case args[0] == "stage1-describe" && len(args) == 2:
 		if err := exp002r.DescribeHaikuStage1(os.Stdout, args[1]); err != nil {

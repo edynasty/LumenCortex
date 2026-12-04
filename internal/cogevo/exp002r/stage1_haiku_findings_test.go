@@ -18,16 +18,23 @@ import (
 // Regression tests for the independent review of 0f46a219 (doc 37 §7).
 
 // A response with confirmed billing (HTTP 200, approved model, valid usage)
-// whose public content cannot be replayed settles its usage and fails only the
-// arm; it neither halts the run nor locks the reservation as uncertain.
+// whose public content cannot be replayed settles its usage with a fixed-enum
+// contentFaultCode and fails only the arm; it neither halts the run nor locks
+// the reservation as uncertain.
 func TestStage1HaikuContentFaultSettlesWithoutHalt(t *testing.T) {
-	for name, c := range map[string]struct{ stop, content string }{
-		"empty end_turn":         {"end_turn", `[]`},
-		"blank text":             {"end_turn", `[{"type":"text","text":"  \n"}]`},
-		"tool arg not string":    {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":1}}]`},
-		"text after tool_use":    {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}},{"type":"text","text":"done"}]`},
-		"max_tokens with a call": {"max_tokens", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`},
-		"refusal":                {"refusal", `[{"type":"text","text":"no"}]`},
+	for name, c := range map[string]struct{ stop, content, fault string }{
+		"empty end_turn":         {"end_turn", `[]`, HaikuFaultContentEmpty},
+		"blank text":             {"end_turn", `[{"type":"text","text":"  \n"}]`, HaikuFaultEndTurnEmptyText},
+		"tool arg not string":    {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":1}}]`, HaikuFaultToolArgsInvalid},
+		"duplicate tool id":      {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}},{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"pwd"}}]`, HaikuFaultToolIDDuplicate},
+		"disabled tool":          {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"web_search","input":{"query":"x"}}]`, HaikuFaultToolDisabled},
+		"max_tokens with a call": {"max_tokens", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`, HaikuFaultMaxTokensWithCalls},
+		"end_turn with a call":   {"end_turn", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"}}]`, HaikuFaultEndTurnWithCalls},
+		"tool_use without calls": {"tool_use", `[{"type":"text","text":"oops"}]`, HaikuFaultToolUseWithoutCalls},
+		"refusal":                {"refusal", `[{"type":"text","text":"no"}]`, HaikuFaultStopReasonRefusal},
+		"unknown tool_use field": {"tool_use", `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"},"secret_key":"secret_val"}]`, HaikuFaultToolUseFieldUnknown},
+		"nonempty citations":     {"end_turn", `[{"type":"text","text":"hi","citations":[{"type":"char_location"}]}]`, HaikuFaultTextCitationsNotNull},
+		"non-null cache_control": {"end_turn", `[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]`, HaikuFaultTextCacheControlNotNull},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var hits atomic.Int64
@@ -39,9 +46,11 @@ func TestStage1HaikuContentFaultSettlesWithoutHalt(t *testing.T) {
 			}))
 			defer s.Close()
 			p, _, path := stage1NativeFixture(t, s)
+			wantErr := errHaikuContent.Error() + ":" + c.fault
 			for _, id := range []string{"a", "b"} {
-				if res := sendStage1Fixture(t, p, id); res.Code != http.StatusBadGateway || !strings.Contains(res.Body.String(), errHaikuContent.Error()) {
-					t.Fatalf("request %s: status=%d body=%s", id, res.Code, res.Body.String())
+				res := sendStage1Fixture(t, p, id)
+				if res.Code != http.StatusBadGateway || !strings.Contains(res.Body.String(), wantErr) || strings.Contains(res.Body.String(), "secret_key") || strings.Contains(res.Body.String(), "secret_val") {
+					t.Fatalf("request %s: status=%d body=%s want=%s", id, res.Code, res.Body.String(), wantErr)
 				}
 			}
 			st, err := readProxyState(path)
@@ -49,9 +58,14 @@ func TestStage1HaikuContentFaultSettlesWithoutHalt(t *testing.T) {
 				t.Fatalf("err=%v hits=%d halted=%v reason=%s settled=%d uncertain=%d", err, hits.Load(), st.Halted, st.HaltReason, st.TotalTokens, st.UncertainLockedTokens)
 			}
 			for _, e := range st.Ledger {
-				if e.Status != ledgerCompleted || e.ObservedUsage == nil || e.ObservedUsage.Total != 225 {
-					t.Fatalf("entry not settled: %+v", e)
+				if e.Status != ledgerCompleted || e.ObservedUsage == nil || e.ObservedUsage.Total != 225 || e.ContentFaultCode != c.fault {
+					t.Fatalf("entry not settled with fault=%s: %+v", c.fault, e)
 				}
+			}
+			replay := newProxyState(ProxyConfig{RunID: st.RunID, Stage: st.Stage, MaxRequests: st.MaxRequests, PreforkMaxRequests: st.PreforkMaxRequests, BranchMaxRequests: st.BranchMaxRequests, MaxRequestsPerTask: st.MaxRequestsPerTask, RecoveryReserveRequests: st.RecoveryReserveRequests, MaxStepsPerBranch: st.MaxStepsPerBranch, PreforkMaxSteps: st.PreforkMaxSteps, MaxRecoveryRetries: st.MaxRecoveryRetries, MaxConcurrency: st.MaxConcurrency, RequestTimeout: st.RequestTimeout, MaxTokens: st.MaxTokens, MaxTokensPerBranch: st.MaxTokensPerBranch, WorstCaseInputUSDPer1M: st.WorstCaseInputUSDPer1M, WorstCaseOutputUSDPer1M: st.WorstCaseOutputUSDPer1M}, st.Meter, st.UpstreamID, st.MaxCostPicos)
+			replay.AuthorizationRefSHA256 = st.AuthorizationRefSHA256
+			if !validLedger(st, replay) {
+				t.Fatalf("validLedger rejected entry with known ContentFaultCode %s", c.fault)
 			}
 		})
 	}
@@ -316,6 +330,163 @@ func TestStage1HaikuOmitsTemperatureAndUnifiesWireWithPreflight(t *testing.T) {
 	}
 	if desc.CorpusFilesVerified != 123 || !desc.ModelConfig.TemperatureOmitted || desc.SandboxInfo.Backend == "" || !desc.SandboxInfo.DefaultDeny || !desc.SandboxInfo.NetworkBlocked || strings.Contains(string(desc.SampleRequestJSON), `"temperature"`) {
 		t.Fatalf("DescribeHaikuStage1 precheck mismatch: %+v sample=%s", desc, desc.SampleRequestJSON)
+	}
+}
+
+// Regression test for Provider Compatibility Consolidation (§3-§5):
+//   - Legal interleaved/trailing text + tool_use blocks and inert documented
+//     extensions (citations:[], caller:null, cache_control:null, stop_sequence,
+//     model_context_window_exceeded) project cleanly matching Core provider/anthropic.
+//   - Static prefix prompt cache breakpoints stay <= 4, freeze tools[last] and
+//     system, place a fork-boundary breakpoint on pre-hint tool_result without
+//     writing Cognitive Hint into the shared prefix, and leave legacy preflight
+//     wire bytes untouched.
+func TestStage1HaikuProjectionCompatibilityAndStaticCacheBreakpoints(t *testing.T) {
+	// 1. Legal block orderings and inert extensions accepted cleanly.
+	for name, tc := range map[string]struct {
+		stop        string
+		content     string
+		wantFinish  string
+		wantContent string
+		wantCalls   int
+	}{
+		"text after tool_use": {
+			stop:        "tool_use",
+			content:     `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"},"caller":null},{"type":"text","text":"running ls","citations":[]}]`,
+			wantFinish:  "tool_calls",
+			wantContent: "running ls",
+			wantCalls:   1,
+		},
+		"interleaved text and multi tool_use with whitespace tail": {
+			stop:        "tool_use",
+			content:     `[{"type":"text","text":"Step 1. ","citations":null,"cache_control":null},{"type":"tool_use","id":"toolu_a","name":"read_file","input":{"path":"README.md"},"caller":{"type":"direct"},"cache_control":null},{"type":"text","text":"Step 2."},{"type":"tool_use","id":"toolu_b","name":"bash","input":{"command":"pwd"}},{"type":"text","text":"   \n"}]`,
+			wantFinish:  "tool_calls",
+			wantContent: "Step 1. Step 2.   \n",
+			wantCalls:   2,
+		},
+		"whitespace only text alongside tool_use normalized to empty": {
+			stop:        "tool_use",
+			content:     `[{"type":"tool_use","id":"toolu_a","name":"bash","input":{"command":"ls"}},{"type":"text","text":"  \n"}]`,
+			wantFinish:  "tool_calls",
+			wantContent: "",
+			wantCalls:   1,
+		},
+		"stop_sequence end": {
+			stop:        "stop_sequence",
+			content:     `[{"type":"text","text":"Fixed.","citations":[]}]`,
+			wantFinish:  "stop",
+			wantContent: "Fixed.",
+			wantCalls:   0,
+		},
+		"model_context_window_exceeded end": {
+			stop:        "model_context_window_exceeded",
+			content:     `[{"type":"text","text":"Truncated answer."}]`,
+			wantFinish:  "length",
+			wantContent: "Truncated answer.",
+			wantCalls:   0,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, usage, err := projectStage1HaikuResponse(200, "application/json", []byte(stage1NativeResponse(tc.stop, tc.content, stage1FixtureUsage)), haikuPreflightModel, stage1LiveTestKey)
+			if err != nil || usage == nil || usage.Total != 225 {
+				t.Fatalf("err=%v usage=%+v", err, usage)
+			}
+			var projected struct {
+				Choices []struct {
+					FinishReason string        `json:"finish_reason"`
+					Message      OpenAIMessage `json:"message"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal(raw, &projected); err != nil || len(projected.Choices) != 1 {
+				t.Fatalf("unmarshal projected: err=%v body=%s", err, raw)
+			}
+			ch := projected.Choices[0]
+			if ch.FinishReason != tc.wantFinish || ch.Message.Content != tc.wantContent || len(ch.Message.ToolCalls) != tc.wantCalls {
+				t.Fatalf("got finish=%q content=%q calls=%d, want %q %q %d", ch.FinishReason, ch.Message.Content, len(ch.Message.ToolCalls), tc.wantFinish, tc.wantContent, tc.wantCalls)
+			}
+			if strings.Contains(string(raw), "citations") || strings.Contains(string(raw), "caller") || strings.Contains(string(raw), "cache_control") {
+				t.Fatalf("inert extras leaked into projected body: %s", raw)
+			}
+		})
+	}
+
+	// 2. Static prefix & fork-aware cache breakpoints: always <= 4, tools[last] + system[0] + dynamic.
+	meter := MeterContract{Version: haikuLiveMeter, Model: haikuPreflightModel, Route: haikuPreflightRoute}
+	buildWire := func(msgs []ObservableMessage) (raw []byte, wire struct {
+		System   []haikuSystemBlock `json:"system"`
+		Tools    []haikuWireTool    `json:"tools"`
+		Messages []struct {
+			Role    string                `json:"role"`
+			Content []stage1MessagesBlock `json:"content"`
+		} `json:"messages"`
+	}) {
+		t.Helper()
+		payload, err := BuildOpenAIChatRequest(Stage1HaikuModelConfig(), msgs, StandardToolNames())
+		if err != nil {
+			t.Fatalf("BuildOpenAIChatRequest: %v", err)
+		}
+		inRaw, _ := json.Marshal(payload)
+		raw, _, err = buildStage1HaikuRequest(inRaw, meter)
+		if err != nil {
+			t.Fatalf("buildStage1HaikuRequest: %v", err)
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatalf("unmarshal wire: %v", err)
+		}
+		return raw, wire
+	}
+
+	// Turn 1: tools[last] + system[0] + messages[0].last = 3 breakpoints.
+	t1Raw, t1 := buildWire([]ObservableMessage{
+		{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+		{Seq: 2, Role: "user", Content: "Task CANARY-01"},
+	})
+	if got := strings.Count(string(t1Raw), `"cache_control"`); got != 3 {
+		t.Fatalf("turn 1 cache_control count = %d, want 3", got)
+	}
+	if len(t1.Tools) != len(StandardToolNames()) || t1.Tools[len(t1.Tools)-1].CacheControl == nil || t1.Tools[len(t1.Tools)-1].CacheControl.Type != "ephemeral" {
+		t.Fatalf("tools[last] missing ephemeral cache_control")
+	}
+	for i := 0; i < len(t1.Tools)-1; i++ {
+		if t1.Tools[i].CacheControl != nil {
+			t.Fatalf("only tools[last] may carry cache_control, found on tools[%d]", i)
+		}
+	}
+	if len(t1.System) != 1 || t1.System[0].Text != DefaultSystemPrompt || t1.System[0].CacheControl == nil || t1.System[0].CacheControl.Type != "ephemeral" {
+		t.Fatalf("system block missing ephemeral cache_control: %+v", t1.System)
+	}
+
+	// Fork turn 1 across silent_control vs inject_hint vs placebo_hint:
+	baseFork := []ObservableMessage{
+		{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+		{Seq: 2, Role: "user", Content: "Task CANARY-01"},
+		{Seq: 3, Role: "assistant", Content: "Running tests.", ToolCalls: []ToolCall{{ID: "toolu_1", Name: "bash", Args: json.RawMessage(`{"command":"python3 -B -m unittest"}`)}}},
+		{Seq: 4, Role: "tool", ToolCallID: "toolu_1", ToolName: "bash", Content: "ValueError: drift"},
+	}
+	silentRaw, silent := buildWire(baseFork)
+	injectRaw, inject := buildWire(append(append([]ObservableMessage(nil), baseFork...), ObservableMessage{Seq: 5, Role: "user", Origin: "cognitive_hint", Content: "[cognitive_hint:v1 locator=prec_1#1@1]"}))
+	placeboRaw, placebo := buildWire(append(append([]ObservableMessage(nil), baseFork...), ObservableMessage{Seq: 5, Role: "user", Origin: "cognitive_hint", Content: "[cognitive_hint:placebo_neutral ......]"}))
+	for name, raw := range map[string][]byte{"silent": silentRaw, "inject": injectRaw, "placebo": placeboRaw} {
+		if got := strings.Count(string(raw), `"cache_control"`); got != 4 {
+			t.Fatalf("%s fork turn 1 cache_control count = %d, want 4", name, got)
+		}
+	}
+	// Shared tools, system, and pre-fork tool_result block (with breakpoint!) must match across all 3 arms.
+	silentToolsJSON, _ := json.Marshal(silent.Tools)
+	injectToolsJSON, _ := json.Marshal(inject.Tools)
+	placeboToolsJSON, _ := json.Marshal(placebo.Tools)
+	if string(silentToolsJSON) != string(injectToolsJSON) || string(silentToolsJSON) != string(placeboToolsJSON) {
+		t.Fatal("tools differ across 3 arms")
+	}
+	if len(inject.Messages[2].Content) != 2 || inject.Messages[2].Content[0].Type != "tool_result" || inject.Messages[2].Content[0].CacheControl == nil || inject.Messages[2].Content[1].Type != "text" || inject.Messages[2].Content[1].CacheControl == nil {
+		t.Fatalf("inject_hint fork turn 1 must mark pre-hint tool_result and trailing hint block: %+v", inject.Messages[2].Content)
+	}
+	if len(placebo.Messages[2].Content) != 2 || placebo.Messages[2].Content[0].CacheControl == nil || placebo.Messages[2].Content[1].CacheControl == nil {
+		t.Fatalf("placebo_hint fork turn 1 must mark pre-hint tool_result and trailing hint block: %+v", placebo.Messages[2].Content)
+	}
+	silentMsgsJSON, _ := json.Marshal(silent.Messages)
+	if strings.Contains(string(silentMsgsJSON), "[cognitive_hint:") {
+		t.Fatal("silent_control messages must never contain a cognitive_hint block")
 	}
 }
 

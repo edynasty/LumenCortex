@@ -78,9 +78,16 @@ type haikuThinking struct {
 }
 
 type haikuWireTool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"input_schema"`
+	Name         string             `json:"name"`
+	Description  string             `json:"description"`
+	InputSchema  map[string]any     `json:"input_schema"`
+	CacheControl *haikuCacheControl `json:"cache_control,omitempty"`
+}
+
+type haikuSystemBlock struct {
+	Type         string             `json:"type"`
+	Text         string             `json:"text"`
+	CacheControl *haikuCacheControl `json:"cache_control,omitempty"`
 }
 
 type haikuWireMessage struct {
@@ -97,7 +104,7 @@ type haikuMessagesRequest struct {
 	MaxTokens int                `json:"max_tokens"`
 	Stream    bool               `json:"stream"`
 	Thinking  haikuThinking      `json:"thinking"`
-	System    string             `json:"system"`
+	System    any                `json:"system"`
 	Messages  []haikuWireMessage `json:"messages"`
 	Tools     []haikuWireTool    `json:"tools"`
 }
@@ -106,6 +113,13 @@ type haikuMessagesRequest struct {
 // Haiku preflight and Haiku Stage 1 so both entry points emit an identical
 // parameter envelope and tool definition structure without temperature.
 func marshalHaikuMessagesRequest(model string, maxTokens int, system string, messages []haikuWireMessage, defs []OpenAIToolDefinition, maxBytes int) ([]byte, error) {
+	return marshalHaikuMessagesRequestWithCache(model, maxTokens, system, messages, defs, maxBytes, false)
+}
+
+// marshalHaikuMessagesRequestWithCache optionally places static ephemeral prompt
+// cache breakpoints on tools[last] and system (mirroring Core provider/anthropic/cache.go),
+// while keeping legacy preflight wire bytes unchanged when staticCache is false.
+func marshalHaikuMessagesRequestWithCache(model string, maxTokens int, system string, messages []haikuWireMessage, defs []OpenAIToolDefinition, maxBytes int, staticCache bool) ([]byte, error) {
 	if model != haikuPreflightModel || maxTokens < 1 || maxTokens > haikuFixtureMaxOutput || len(messages) == 0 || len(defs) == 0 {
 		return nil, errors.New("INVALID_HAIKU_NATIVE_REQUEST")
 	}
@@ -118,12 +132,21 @@ func marshalHaikuMessagesRequest(model string, maxTokens int, system string, mes
 			InputSchema: d.Parameters,
 		})
 	}
+	var sys any = system
+	if staticCache {
+		tools[len(tools)-1].CacheControl = &haikuCacheControl{Type: "ephemeral"}
+		sys = []haikuSystemBlock{{
+			Type:         "text",
+			Text:         system,
+			CacheControl: &haikuCacheControl{Type: "ephemeral"},
+		}}
+	}
 	body, err := json.Marshal(haikuMessagesRequest{
 		Model:     model,
 		MaxTokens: maxTokens,
 		Stream:    false,
 		Thinking:  haikuThinking{Type: ThinkingDisabled},
-		System:    system,
+		System:    sys,
 		Messages:  messages,
 		Tools:     tools,
 	})
@@ -387,10 +410,11 @@ var haikuBlockRequired = map[string][]string{
 
 // haikuBlockShape checks the field set of a public text or tool_use block and
 // returns "" or a fixed fault code. Documented output-only extras are accepted
-// only in their inert form: text.citations null (no documents are offered)
-// and tool_use.caller {"type":"direct"} (no programmatic tool calling). Any
-// other field fails closed. Extras are never replayed: requests rebuild blocks
-// from the required fields only.
+// only in their inert form: text.citations null or empty array [] (no documents
+// are offered), tool_use.caller null or {"type":"direct"} (no programmatic tool
+// calling), and cache_control null. Any other field or non-inert value fails
+// closed. Extras are never replayed: requests rebuild blocks from required
+// fields only.
 func haikuBlockShape(kind string, block map[string]json.RawMessage) string {
 	required := haikuBlockRequired[kind]
 	for _, key := range required {
@@ -399,13 +423,25 @@ func haikuBlockShape(kind string, block map[string]json.RawMessage) string {
 		}
 	}
 	for key, value := range block {
+		trimmed := bytes.TrimSpace(value)
 		switch {
 		case slices.Contains(required, key):
+		case key == "cache_control":
+			if !bytes.Equal(trimmed, []byte("null")) {
+				return strings.ToUpper(kind) + "_CACHE_CONTROL_NOT_NULL"
+			}
 		case kind == "text" && key == "citations":
-			if string(bytes.TrimSpace(value)) != "null" {
+			if bytes.Equal(trimmed, []byte("null")) {
+				continue
+			}
+			var arr []json.RawMessage
+			if json.Unmarshal(trimmed, &arr) != nil || len(arr) != 0 {
 				return "TEXT_CITATIONS_NOT_NULL"
 			}
 		case kind == "tool_use" && key == "caller":
+			if bytes.Equal(trimmed, []byte("null")) {
+				continue
+			}
 			caller, err := parseObject(value)
 			var callerType string
 			if err != nil || len(caller) != 1 || json.Unmarshal(caller["type"], &callerType) != nil || callerType != "direct" {
