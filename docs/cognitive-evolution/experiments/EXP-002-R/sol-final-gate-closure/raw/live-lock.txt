@@ -1,0 +1,3 @@
+2026/12/04 16:02:12 mode "live" blocked: EXP-002-R is NOT_READY (AllowPaidNetwork=false); only -mode=dry-run or -mode=mock-e2e is permitted
+exit status 1
+go run exit=1

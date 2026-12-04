@@ -1,0 +1,313 @@
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (4.89s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (10.49s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.87s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenCancelInterrupts
+--- PASS: TestBatchD_S1F05_StartupBarrierThenCancelInterrupts (0.13s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut
+--- PASS: TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut (5.00s)
+=== RUN   TestBudgetIdentity_ResumeKeepsCumulativeBudget
+--- PASS: TestBudgetIdentity_ResumeKeepsCumulativeBudget (0.12s)
+=== RUN   TestBudgetIdentity_FailClosedMatrix
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_truncated
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_checksum_bad
+=== RUN   TestBudgetIdentity_FailClosedMatrix/crash_between_creation_phases
+=== RUN   TestBudgetIdentity_FailClosedMatrix/completion_record_lost
+=== RUN   TestBudgetIdentity_FailClosedMatrix/registry_anchor_deleted_ledger_present
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_side_anchor_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/creation_record_edited
+=== RUN   TestBudgetIdentity_FailClosedMatrix/runid_mismatch
+=== RUN   TestBudgetIdentity_FailClosedMatrix/stage_changed
+=== RUN   TestBudgetIdentity_FailClosedMatrix/budget_lowered
+=== RUN   TestBudgetIdentity_FailClosedMatrix/budget_raised
+=== RUN   TestBudgetIdentity_FailClosedMatrix/meter_version_changed
+=== RUN   TestBudgetIdentity_FailClosedMatrix/overrun_halted_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/owner_stopped_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/create_existing_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/create_after_ledger_and_run_dir_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/resume_unknown_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/resume_new_run_dir_same_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/authorization_reused_for_new_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/authorization_mismatch_on_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/registry_unreadable
+=== RUN   TestBudgetIdentity_FailClosedMatrix/hermetic_open_of_registry_experiment
+=== RUN   TestBudgetIdentity_FailClosedMatrix/implicit_run_id_or_relative_registry
+=== RUN   TestBudgetIdentity_FailClosedMatrix/hermetic_creation_never_completed
+--- PASS: TestBudgetIdentity_FailClosedMatrix (2.26s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_deleted (0.07s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_truncated (0.23s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_checksum_bad (0.10s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/crash_between_creation_phases (0.10s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/completion_record_lost (0.21s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/registry_anchor_deleted_ledger_present (0.13s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_side_anchor_deleted (0.09s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/creation_record_edited (0.09s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/runid_mismatch (0.11s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/stage_changed (0.11s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/budget_lowered (0.07s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/budget_raised (0.10s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/meter_version_changed (0.09s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/overrun_halted_resume (0.12s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/owner_stopped_resume (0.11s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/create_existing_runid (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/create_after_ledger_and_run_dir_deleted (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/resume_unknown_runid (0.00s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/resume_new_run_dir_same_runid (0.10s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/authorization_reused_for_new_runid (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/authorization_mismatch_on_resume (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/registry_unreadable (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/hermetic_open_of_registry_experiment (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/implicit_run_id_or_relative_registry (0.00s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/hermetic_creation_never_completed (0.01s)
+=== RUN   TestBudgetGates_All14OwnerSection8Invariants
+--- PASS: TestBudgetGates_All14OwnerSection8Invariants (0.74s)
+=== RUN   TestStage1MockE2E_All20TasksPairedForkDrill
+--- PASS: TestStage1MockE2E_All20TasksPairedForkDrill (66.60s)
+=== RUN   TestLifecycleITT_ArmTimeoutDuringToolIsArmLocal
+    lifecycle_itt_test.go:138: silent: stop=agent_arm_timeout outcome=agent_arm_timeout infra=false requests=1 timeMs=8005; halted=false runHalt="" primary=n10_inject_win
+--- PASS: TestLifecycleITT_ArmTimeoutDuringToolIsArmLocal (10.35s)
+=== RUN   TestLifecycleITT_InFlightArmDeadlineSettlesUsage
+    lifecycle_itt_test.go:178: silent: stop=agent_arm_timeout requests=1 tokens=764 toolCalls=0 timeMs=2546; ledger=&{Seq:2 TimestampUTC:2026-12-04T07:55:40.262852Z RequestID:S1-01-silent_control-s1 ExpTag:exp002r/paired_fork_pilot/silent_control/S1-01/s1 Stage:paired_fork_pilot Branch:silent_control TaskID:S1-01 Step:1 Model:deepseek-v4.1-flash Status:completed UpstreamStatus:200 Bounds:{Input:4962 Output:2048 Extra:0} ReservedTokens:7010 ReservedCostPicos:4499040000 ReservedCostUSD:0.00449904 ObservedUsage:0xc00037b0b0 ObservedCostPicos:0xc0002e3488 PromptTokens:700 CachedTokens:590 CompletionTokens:64 ExtraTokens:0 TotalTokens:764 SettledEstCostPicos:445760000 SettledEstCostUSD:0.00044576 HaltNote:}
+--- PASS: TestLifecycleITT_InFlightArmDeadlineSettlesUsage (4.73s)
+=== RUN   TestLifecycleITT_CanceledInFlightRequestFailsClosed
+panic: test timed out after 2m0s
+	running tests:
+		TestLifecycleITT_CanceledInFlightRequestFailsClosed (2s)
+
+goroutine 1398 [running]:
+testing.(*M).startAlarm.func1()
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2802 +0x498
+created by time.goFunc
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/time/sleep.go:215 +0x44
+
+goroutine 1 [chan receive]:
+testing.(*T).Run(0xc00015e6c8, {0x10156f281, 0x33}, 0x101aa8a90)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2109 +0x7dc
+testing.runTests.func1(0xc00015e6c8)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2585 +0x78
+testing.tRunner(0xc00015e6c8, 0xc00029fab8)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2036 +0x168
+testing.runTests({0x10155d74f, 0x1f}, {0x101571dba, 0x37}, 0xc0001501c8, {0x101b29e40, 0x7b, 0x7b}, {0xc0000bc240?, 0xc0002e99e0?, ...})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2583 +0x7a4
+testing.(*M).Run(0xc000199900)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2443 +0xb3c
+main.main()
+	_testmain.go:290 +0x104
+
+goroutine 1194 [IO wait]:
+internal/poll.runtime_pollWait(0x151626c00, 0x72)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0xc00045e0a0, 0x72, 0x0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:84 +0xb8
+internal/poll.(*pollDesc).waitRead(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Read(0xc00045e080, {0xc000304000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_unix.go:165 +0x34c
+net.(*netFD).Read(0xc00045e080, {0xc000304000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/fd_posix.go:68 +0x48
+net.(*conn).Read(0xc000322288, {0xc000304000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/net.go:196 +0x88
+net/http.(*persistConn).Read(0xc0005b0780, {0xc000304000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2174 +0x1d0
+bufio.(*Reader).fill(0xc000445260)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/bufio/bufio.go:113 +0x210
+bufio.(*Reader).Peek(0xc000445260, 0x1)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/bufio/bufio.go:152 +0xac
+net/http.(*persistConn).readLoop(0xc0005b0780)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2330 +0x22c
+created by net/http.(*Transport).dialConn in goroutine 1395
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:1994 +0x2238
+
+goroutine 1310 [IO wait]:
+internal/poll.runtime_pollWait(0x15162c800, 0x72)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0xc0000e1720, 0x72, 0x0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:84 +0xb8
+internal/poll.(*pollDesc).waitRead(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Accept(0xc0000e1700)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_unix.go:613 +0x35c
+net.(*netFD).accept(0xc0000e1700)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/fd_unix.go:150 +0x38
+net.(*TCPListener).accept(0xc00076ab80)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/tcpsock_posix.go:159 +0x40
+net.(*TCPListener).Accept(0xc00076ab80)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/tcpsock.go:387 +0x68
+net/http.(*Server).Serve(0xc000144200, {0x101ab2bb0, 0xc00076ab80})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:3434 +0x404
+net/http/httptest.(*Server).goServe.func1()
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/httptest/server.go:341 +0x9c
+created by net/http/httptest.(*Server).goServe in goroutine 1364
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/httptest/server.go:339 +0x98
+
+goroutine 1311 [IO wait]:
+internal/poll.runtime_pollWait(0x151c5a200, 0x72)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0xc0000e17a0, 0x72, 0x0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:84 +0xb8
+internal/poll.(*pollDesc).waitRead(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Accept(0xc0000e1780)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_unix.go:613 +0x35c
+net.(*netFD).accept(0xc0000e1780)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/fd_unix.go:150 +0x38
+net.(*TCPListener).accept(0xc00076ac40)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/tcpsock_posix.go:159 +0x40
+net.(*TCPListener).Accept(0xc00076ac40)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/tcpsock.go:387 +0x68
+net/http.(*Server).Serve(0xc000144300, {0x101ab2bb0, 0xc00076ac40})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:3434 +0x404
+net/http/httptest.(*Server).goServe.func1()
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/httptest/server.go:341 +0x9c
+created by net/http/httptest.(*Server).goServe in goroutine 1364
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/httptest/server.go:339 +0x98
+
+goroutine 1364 [select]:
+net/http.(*persistConn).roundTrip(0xc0000c2780, 0xc0001a61e0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2911 +0xa30
+net/http.(*Transport).roundTrip(0x101b26320, 0xc0000c23c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:704 +0xf28
+net/http.(*Transport).RoundTrip(0x101b26320, 0xc0000c23c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/roundtrip.go:33 +0x38
+net/http.send(0xc0000c2140, {0x101aae980, 0x101b26320}, {0x8?, 0xc000200808?, 0x101b382e0?})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/client.go:264 +0x61c
+net/http.(*Client).send(0xc0003a1e00, 0xc0000c2140, {0x0?, 0x101a88a20?, 0x101b382e0?})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/client.go:185 +0x2fc
+net/http.(*Client).do(0xc0003a1e00, 0xc0000c2140)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/client.go:733 +0xd94
+net/http.(*Client).Do(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/client.go:592
+github.com/edynasty/LumenCortex/internal/cogevo/exp002r.sendProviderRequest({0x101ab3138, 0x102aa6a40}, 0xc0003a1e00, {0xc00002c6f0, 0x16}, {0xc00002c348, 0x17}, {0xc0002f6a00, 0x31}, {{0x1015520bb, ...}, ...}, ...)
+	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-sol-final-gate-closure/internal/cogevo/exp002r/executor.go:1450 +0x4e4
+github.com/edynasty/LumenCortex/internal/cogevo/exp002r.executeOnePairedTask({_, _}, _, {{0xc000582000, 0x8e}, {0xc00002c6f0, 0x16}, 0xc000424408, {0xc000221600, 0x78}, ...}, ...)
+	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-sol-final-gate-closure/internal/cogevo/exp002r/executor.go:1122 +0x3048
+github.com/edynasty/LumenCortex/internal/cogevo/exp002r.TestLifecycleITT_CanceledInFlightRequestFailsClosed(0xc00016e248)
+	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-sol-final-gate-closure/internal/cogevo/exp002r/lifecycle_itt_test.go:219 +0x78c
+testing.tRunner(0xc00016e248, 0x101aa8a90)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2036 +0x168
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2101 +0x7c0
+
+goroutine 1397 [IO wait]:
+internal/poll.runtime_pollWait(0x151c59a00, 0x72)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0xc00045e120, 0x72, 0x0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:84 +0xb8
+internal/poll.(*pollDesc).waitRead(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Read(0xc00045e100, {0xc00047e221, 0x1, 0x1})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_unix.go:165 +0x34c
+net.(*netFD).Read(0xc00045e100, {0xc00047e221, 0x1, 0x1})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/fd_posix.go:68 +0x48
+net.(*conn).Read(0xc0000020c0, {0xc00047e221, 0x1, 0x1})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/net.go:196 +0x88
+net/http.(*connReader).backgroundRead(0xc00047e200)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:702 +0x50
+created by net/http.(*connReader).startBackgroundRead in goroutine 1396
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:698 +0x130
+
+goroutine 1394 [IO wait]:
+internal/poll.runtime_pollWait(0x151c59800, 0x72)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0xc00045e020, 0x72, 0x0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:84 +0xb8
+internal/poll.(*pollDesc).waitRead(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Read(0xc00045e000, {0xc0001181e1, 0x1, 0x1})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_unix.go:165 +0x34c
+net.(*netFD).Read(0xc00045e000, {0xc0001181e1, 0x1, 0x1})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/fd_posix.go:68 +0x48
+net.(*conn).Read(0xc000322098, {0xc0001181e1, 0x1, 0x1})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/net.go:196 +0x88
+net/http.(*connReader).backgroundRead(0xc0001181c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:702 +0x50
+created by net/http.(*connReader).startBackgroundRead in goroutine 1368
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:698 +0x130
+
+goroutine 1368 [select]:
+net/http.(*persistConn).roundTrip(0xc0005b0780, 0xc0003a6280)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2911 +0xa30
+net/http.(*Transport).roundTrip(0xc0000b61a0, 0xc0005b03c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:704 +0xf28
+net/http.(*Transport).RoundTrip(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/roundtrip.go:33
+github.com/edynasty/LumenCortex/internal/cogevo/exp002r.newLoopbackMockProxy.func2(0xc0005b03c0)
+	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-sol-final-gate-closure/internal/cogevo/exp002r/proxy.go:295 +0x7c
+github.com/edynasty/LumenCortex/internal/cogevo/exp002r.(*AdmissionProxy).ServeHTTP(0xc000424408, {0x101ab2898, 0xc0000f0000}, 0xc0005b0000)
+	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-sol-final-gate-closure/internal/cogevo/exp002r/proxy.go:543 +0x1464
+net/http.serverHandler.ServeHTTP({0x101ab1040?}, {0x101ab2898, 0xc0000f0000}, 0xc0005b0000)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:3311 +0x26c
+net/http.(*conn).serve(0xc00015a5a0, {0x101ab3260, 0xc0002240c0})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:2073 +0x9b8
+created by net/http.(*Server).Serve in goroutine 1311
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:3464 +0x5ec
+
+goroutine 1195 [select]:
+net/http.(*persistConn).writeLoop(0xc0005b0780)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2652 +0x118
+created by net/http.(*Transport).dialConn in goroutine 1395
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:1995 +0x22a0
+
+goroutine 1396 [select]:
+github.com/edynasty/LumenCortex/internal/cogevo/exp002r.TestLifecycleITT_CanceledInFlightRequestFailsClosed.func1({0x101ab2898, 0xc0000f00f0}, 0xc0005b08c0)
+	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-sol-final-gate-closure/internal/cogevo/exp002r/lifecycle_itt_test.go:205 +0x21c
+net/http.HandlerFunc.ServeHTTP(0xc0002e8ca0, {0x101ab2898, 0xc0000f00f0}, 0xc0005b08c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:2286 +0x4c
+net/http.serverHandler.ServeHTTP({0x101ab1040?}, {0x101ab2898, 0xc0000f00f0}, 0xc0005b08c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:3311 +0x26c
+net/http.(*conn).serve(0xc00015a750, {0x101ab3260, 0xc00033a0c0})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:2073 +0x9b8
+created by net/http.(*Server).Serve in goroutine 1310
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/server.go:3464 +0x5ec
+
+goroutine 1380 [IO wait]:
+internal/poll.runtime_pollWait(0x151972200, 0x72)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/runtime/netpoll.go:351 +0xa0
+internal/poll.(*pollDesc).wait(0xc0000e1920, 0x72, 0x0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:84 +0xb8
+internal/poll.(*pollDesc).waitRead(...)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Read(0xc0000e1900, {0xc000302000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/internal/poll/fd_unix.go:165 +0x34c
+net.(*netFD).Read(0xc0000e1900, {0xc000302000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/fd_posix.go:68 +0x48
+net.(*conn).Read(0xc0001863c0, {0xc000302000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/net.go:196 +0x88
+net/http.(*persistConn).Read(0xc0000c2780, {0xc000302000, 0x1000, 0x1000})
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2174 +0x1d0
+bufio.(*Reader).fill(0xc0004446c0)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/bufio/bufio.go:113 +0x210
+bufio.(*Reader).Peek(0xc0004446c0, 0x1)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/bufio/bufio.go:152 +0xac
+net/http.(*persistConn).readLoop(0xc0000c2780)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2330 +0x22c
+created by net/http.(*Transport).dialConn in goroutine 1379
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:1994 +0x2238
+
+goroutine 1381 [select]:
+net/http.(*persistConn).writeLoop(0xc0000c2780)
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:2652 +0x118
+created by net/http.(*Transport).dialConn in goroutine 1379
+	/opt/homebrew/Cellar/go/1.26.5/libexec/src/net/http/transport.go:1995 +0x22a0
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	120.813s
+=== RUN   TestCLILockedByDefaultAndSingleEvidenceFile
+--- PASS: TestCLILockedByDefaultAndSingleEvidenceFile (0.02s)
+=== RUN   TestCLIWellFormedAuthorizationCannotUnlockOnlineAdmission
+--- PASS: TestCLIWellFormedAuthorizationCannotUnlockOnlineAdmission (0.03s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-preflight	1.838s
+=== RUN   TestExp002RBudgetSingleAuthorityAndOfflineLock
+--- PASS: TestExp002RBudgetSingleAuthorityAndOfflineLock (0.00s)
+=== RUN   TestExp002RExactTwoSidedSignTestPower
+--- PASS: TestExp002RExactTwoSidedSignTestPower (0.00s)
+=== RUN   TestExp002RHardRequestCapLoopbackAndRestartPersistence
+--- PASS: TestExp002RHardRequestCapLoopbackAndRestartPersistence (0.41s)
+=== RUN   TestExp002RPairedForkV1V2V3IsolationAndDryRun
+--- PASS: TestExp002RPairedForkV1V2V3IsolationAndDryRun (5.79s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	7.998s
+FAIL

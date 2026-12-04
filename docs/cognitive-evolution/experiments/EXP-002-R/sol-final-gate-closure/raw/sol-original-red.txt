@@ -1,0 +1,20 @@
+=== RUN   TestSolOfflinePreflightContract
+=== RUN   TestSolOfflinePreflightContract/first_reports_257_output_tokens
+    zz_sol_offline_test.go:33: hits=2 verdict=PASS stop="" error=<nil>
+    zz_sol_offline_test.go:35: expected STOPPED after 1 requests
+=== RUN   TestSolOfflinePreflightContract/second_requests_another_tool
+    zz_sol_offline_test.go:33: hits=2 verdict=PASS stop="" error=<nil>
+    zz_sol_offline_test.go:35: expected STOPPED after 2 requests
+--- FAIL: TestSolOfflinePreflightContract (0.04s)
+    --- FAIL: TestSolOfflinePreflightContract/first_reports_257_output_tokens (0.02s)
+    --- FAIL: TestSolOfflinePreflightContract/second_requests_another_tool (0.02s)
+=== RUN   TestSolOfflinePartialRegistry
+    zz_sol_offline_test.go:51: resume error=<nil>; loopback upstream hits=0
+    zz_sol_offline_test.go:53: resumed even though the authorization claim is missing
+--- FAIL: TestSolOfflinePartialRegistry (0.06s)
+=== RUN   TestSolOfflineModelInputIdentity
+--- PASS: TestSolOfflineModelInputIdentity (0.00s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	0.663s
+FAIL
+exit=1

@@ -1,0 +1,63 @@
+package exp002r
+
+import (
+ "bytes"
+ "context"
+ "encoding/json"
+ "net/http"
+ "os"
+ "strings"
+ "testing"
+)
+
+// Independent documentary-contract checks. Uses the package's loopback fixture
+// and injected synthetic credential; never uses a real endpoint or os.Getenv.
+func TestSolOfflinePreflightContract(t *testing.T) {
+ for _, c:=range []struct{name string; first, second string; wantHits int64}{
+  {"first_reports_257_output_tokens", strings.Replace(pfToolCallResponse, `"completion_tokens":12,"total_tokens":132`, `"completion_tokens":257,"total_tokens":377`, 1), pfFinalResponse, 1},
+  {"second_requests_another_tool",pfToolCallResponse,pfToolCallResponse,2},
+ } {
+  t.Run(c.name,func(t *testing.T){
+   p:=newPFProvider(t,true,func(n int64,_ *http.Request) pfReply { if n==1{return pfReply{body:c.first}};return pfReply{body:c.second} })
+   cfg:=pfConfig(t,p.srv.URL)
+   ev,err:=runProviderPreflight(context.Background(),cfg,pfAuth(t,cfg),pfEnv(p,cfg))
+   t.Logf("hits=%d verdict=%s stop=%q error=%v",p.hits.Load(),ev.Verdict,ev.StopReason,err)
+   if p.hits.Load()!=c.wantHits || ev.Verdict!=PreflightVerdictStopped { t.Errorf("expected STOPPED after %d requests",c.wantHits) }
+  })
+ }
+}
+
+func TestSolOfflinePartialRegistry(t *testing.T) {
+ f:=newIdentityFixture(t,opusBUsage(500,100))
+ f.t=t
+ f.create()
+ // A single missing registry record is partial loss, not an administrator
+ // reconstructing or tampering with the complete trusted store.
+ if err:=os.Remove(authorizationPath(f.registry,"auth-"+f.runID));err!=nil { t.Fatal(err) }
+ _,err:=NewLoopbackMockAdmissionProxy(f.url,f.ledger,f.cfg(OpenResume,""))
+ t.Logf("resume error=%v; loopback upstream hits=%d",err,f.hits.Load())
+ if err==nil {t.Fatal("resumed even though the authorization claim is missing")}
+}
+
+func TestSolOfflineModelInputIdentity(t *testing.T) {
+ base:=Stage1ModelConfig()
+ h:=[]ObservableMessage{{Seq:1,Role:"user",Content:"literal /workspace/slot_0 and 600ms"}}
+ alt:=[]ObservableMessage{{Seq:1,Role:"user",Content:"literal /workspace/slot_1 and 601ms"}}
+ a,err:=BuildOpenAIChatRequest(base,h,StandardToolNames());if err!=nil{t.Fatal(err)}
+ b,err:=BuildOpenAIChatRequest(base,alt,StandardToolNames());if err!=nil{t.Fatal(err)}
+ aw,err:=json.Marshal(a);if err!=nil{t.Fatal(err)}
+ bw,err:=json.Marshal(b);if err!=nil{t.Fatal(err)}
+ if bytes.Equal(aw,bw){t.Fatal("different public model input collapsed on the wire")}
+ ha,err:=json.Marshal(h);if err!=nil{t.Fatal(err)}
+ hb,err:=json.Marshal(alt);if err!=nil{t.Fatal(err)}
+ if sha256Hex(ha)==sha256Hex(hb){t.Fatal("different conversation bytes collapsed")}
+ s:=ForkSnapshot{Model:base,ToolSchemasSHA256:"frozen-example"}
+ f1,l1,err:=computeSnapshotHashes(s);if err!=nil{t.Fatal(err)}
+ s.Model.MaxOutputTokens--
+ f2,l2,err:=computeSnapshotHashes(s);if err!=nil{t.Fatal(err)}
+ if f1==f2||l1==l2{t.Fatal("different ModelConfig collapsed in snapshot identity")}
+ s.Model=base
+ s.ToolSchemasSHA256="changed-description-example"
+ f3,l3,err:=computeSnapshotHashes(s);if err!=nil{t.Fatal(err)}
+ if f1==f3||l1==l3{t.Fatal("different tool schema digest collapsed in snapshot identity")}
+}

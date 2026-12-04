@@ -1,0 +1,206 @@
+=== RUN   TestBudgetIdentity_ResumeKeepsCumulativeBudget
+--- PASS: TestBudgetIdentity_ResumeKeepsCumulativeBudget (0.11s)
+=== RUN   TestBudgetIdentity_FailClosedMatrix
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_truncated
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_checksum_bad
+=== RUN   TestBudgetIdentity_FailClosedMatrix/crash_between_creation_phases
+=== RUN   TestBudgetIdentity_FailClosedMatrix/completion_record_lost
+=== RUN   TestBudgetIdentity_FailClosedMatrix/registry_anchor_deleted_ledger_present
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_side_anchor_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/creation_record_edited
+=== RUN   TestBudgetIdentity_FailClosedMatrix/runid_mismatch
+=== RUN   TestBudgetIdentity_FailClosedMatrix/stage_changed
+=== RUN   TestBudgetIdentity_FailClosedMatrix/budget_lowered
+=== RUN   TestBudgetIdentity_FailClosedMatrix/budget_raised
+=== RUN   TestBudgetIdentity_FailClosedMatrix/meter_version_changed
+=== RUN   TestBudgetIdentity_FailClosedMatrix/overrun_halted_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/owner_stopped_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/create_existing_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/create_after_ledger_and_run_dir_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/resume_unknown_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/resume_new_run_dir_same_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/authorization_reused_for_new_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/authorization_mismatch_on_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/registry_unreadable
+=== RUN   TestBudgetIdentity_FailClosedMatrix/hermetic_open_of_registry_experiment
+=== RUN   TestBudgetIdentity_FailClosedMatrix/implicit_run_id_or_relative_registry
+=== RUN   TestBudgetIdentity_FailClosedMatrix/hermetic_creation_never_completed
+--- PASS: TestBudgetIdentity_FailClosedMatrix (1.47s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_deleted (0.07s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_truncated (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_checksum_bad (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/crash_between_creation_phases (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/completion_record_lost (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/registry_anchor_deleted_ledger_present (0.07s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_side_anchor_deleted (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/creation_record_edited (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/runid_mismatch (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/stage_changed (0.04s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/budget_lowered (0.07s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/budget_raised (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/meter_version_changed (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/overrun_halted_resume (0.09s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/owner_stopped_resume (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/create_existing_runid (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/create_after_ledger_and_run_dir_deleted (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/resume_unknown_runid (0.00s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/resume_new_run_dir_same_runid (0.07s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/authorization_reused_for_new_runid (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/authorization_mismatch_on_resume (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/registry_unreadable (0.09s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/hermetic_open_of_registry_experiment (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/implicit_run_id_or_relative_registry (0.00s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/hermetic_creation_never_completed (0.02s)
+=== RUN   TestPreflightHappyPathExactlyTwoSerialRequestsOverTLS
+--- PASS: TestPreflightHappyPathExactlyTwoSerialRequestsOverTLS (0.12s)
+=== RUN   TestPreflightLockedAndMismatchedAuthorizationRefuseWithZeroDials
+--- PASS: TestPreflightLockedAndMismatchedAuthorizationRefuseWithZeroDials (0.01s)
+=== RUN   TestPreflightConfigAndByteDriftRefusedBeforeDial
+--- PASS: TestPreflightConfigAndByteDriftRefusedBeforeDial (0.01s)
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/http_500
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/http_400
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/http_429
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/redirect
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/model_mismatch
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/usage_missing
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/usage_unknown_key
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/reasoning_tokens
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/hidden_reasoning
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/no_tool_call
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/two_tool_calls
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/disabled_tool
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/sse
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/error_envelope_200
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/route_identity
+=== RUN   TestPreflightRequest1FailureStopsBeforeRequest2/drop
+--- PASS: TestPreflightRequest1FailureStopsBeforeRequest2 (0.68s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/http_500 (0.05s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/http_400 (0.04s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/http_429 (0.04s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/redirect (0.05s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/model_mismatch (0.05s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/usage_missing (0.05s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/usage_unknown_key (0.06s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/reasoning_tokens (0.05s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/hidden_reasoning (0.04s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/no_tool_call (0.05s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/two_tool_calls (0.04s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/disabled_tool (0.03s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/sse (0.03s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/error_envelope_200 (0.04s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/route_identity (0.04s)
+    --- PASS: TestPreflightRequest1FailureStopsBeforeRequest2/drop (0.03s)
+=== RUN   TestPreflightNoRetryOnTimeoutOrRequest2Failure
+--- PASS: TestPreflightNoRetryOnTimeoutOrRequest2Failure (1.10s)
+=== RUN   TestPreflightRequest2InputCapRefusedBeforeSend
+--- PASS: TestPreflightRequest2InputCapRefusedBeforeSend (0.06s)
+=== RUN   TestPreflightCredentialEchoIsRedacted
+--- PASS: TestPreflightCredentialEchoIsRedacted (0.03s)
+=== RUN   TestPreflightEvidenceTamperingFailsOfflineVerification
+--- PASS: TestPreflightEvidenceTamperingFailsOfflineVerification (0.10s)
+=== RUN   TestPreflightHiddenFieldNamesMatchParser
+--- PASS: TestPreflightHiddenFieldNamesMatchParser (0.00s)
+=== RUN   TestSolGateBudgetClaim
+=== RUN   TestSolGateBudgetClaim/missing
+=== RUN   TestSolGateBudgetClaim/truncated
+=== RUN   TestSolGateBudgetClaim/changed_schema
+=== RUN   TestSolGateBudgetClaim/other_run
+=== RUN   TestSolGateBudgetClaim/other_authorization
+=== RUN   TestSolGateBudgetClaim/other_ledger
+=== RUN   TestSolGateBudgetClaim/partial_publish
+=== RUN   TestSolGateBudgetClaim/lost_consumption
+=== RUN   TestSolGateBudgetClaim/stopped
+=== RUN   TestSolGateBudgetClaim/valid
+--- PASS: TestSolGateBudgetClaim (0.96s)
+    --- PASS: TestSolGateBudgetClaim/missing (0.11s)
+    --- PASS: TestSolGateBudgetClaim/truncated (0.10s)
+    --- PASS: TestSolGateBudgetClaim/changed_schema (0.11s)
+    --- PASS: TestSolGateBudgetClaim/other_run (0.10s)
+    --- PASS: TestSolGateBudgetClaim/other_authorization (0.10s)
+    --- PASS: TestSolGateBudgetClaim/other_ledger (0.12s)
+    --- PASS: TestSolGateBudgetClaim/partial_publish (0.03s)
+    --- PASS: TestSolGateBudgetClaim/lost_consumption (0.10s)
+    --- PASS: TestSolGateBudgetClaim/stopped (0.11s)
+    --- PASS: TestSolGateBudgetClaim/valid (0.09s)
+=== RUN   TestSolGatePreflightAccountingAndFinal
+=== RUN   TestSolGatePreflightAccountingAndFinal/255
+    sol_gate_closure_test.go:150: hits=2 verdict=PASS reason=
+=== RUN   TestSolGatePreflightAccountingAndFinal/256
+    sol_gate_closure_test.go:150: hits=2 verdict=PASS reason=
+=== RUN   TestSolGatePreflightAccountingAndFinal/257
+    sol_gate_closure_test.go:150: hits=1 verdict=STOPPED reason=USAGE_EXCEEDS_RESERVATION
+=== RUN   TestSolGatePreflightAccountingAndFinal/missing
+    sol_gate_closure_test.go:150: hits=1 verdict=STOPPED reason=USAGE_MISSING_OR_INVALID
+=== RUN   TestSolGatePreflightAccountingAndFinal/invalid
+    sol_gate_closure_test.go:150: hits=1 verdict=STOPPED reason=USAGE_MISSING_OR_INVALID
+=== RUN   TestSolGatePreflightAccountingAndFinal/429_usage
+    sol_gate_closure_test.go:150: hits=1 verdict=STOPPED reason=HTTP_STATUS_NOT_200
+=== RUN   TestSolGatePreflightAccountingAndFinal/503_overrun
+    sol_gate_closure_test.go:150: hits=1 verdict=STOPPED reason=USAGE_EXCEEDS_RESERVATION
+=== RUN   TestSolGatePreflightAccountingAndFinal/lost
+    sol_gate_closure_test.go:150: hits=1 verdict=STOPPED reason=TRANSPORT_ERROR
+=== RUN   TestSolGatePreflightAccountingAndFinal/again
+    sol_gate_closure_test.go:150: hits=2 verdict=STOPPED reason=FINAL_COMPLETION_NOT_TERMINAL_TEXT
+=== RUN   TestSolGatePreflightAccountingAndFinal/abnormal_stop
+    sol_gate_closure_test.go:150: hits=2 verdict=STOPPED reason=FINAL_COMPLETION_NOT_TERMINAL_TEXT
+=== RUN   TestSolGatePreflightAccountingAndFinal/blank
+    sol_gate_closure_test.go:150: hits=2 verdict=STOPPED reason=RESPONSE_PROTOCOL_INVALID
+=== RUN   TestSolGatePreflightAccountingAndFinal/wrong_model
+    sol_gate_closure_test.go:150: hits=2 verdict=STOPPED reason=MODEL_MISMATCH
+=== RUN   TestSolGatePreflightAccountingAndFinal/final_bad_usage
+    sol_gate_closure_test.go:150: hits=2 verdict=STOPPED reason=USAGE_MISSING_OR_INVALID
+=== RUN   TestSolGatePreflightAccountingAndFinal/invalid_protocol
+    sol_gate_closure_test.go:150: hits=2 verdict=STOPPED reason=RESPONSE_PROTOCOL_INVALID
+--- PASS: TestSolGatePreflightAccountingAndFinal (0.72s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/255 (0.06s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/256 (0.06s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/257 (0.04s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/missing (0.04s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/invalid (0.04s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/429_usage (0.04s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/503_overrun (0.03s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/lost (0.04s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/again (0.06s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/abnormal_stop (0.06s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/blank (0.05s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/wrong_model (0.06s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/final_bad_usage (0.07s)
+    --- PASS: TestSolGatePreflightAccountingAndFinal/invalid_protocol (0.07s)
+=== RUN   TestSolGatePreflightConsumption
+=== RUN   TestSolGatePreflightConsumption/concurrent
+=== RUN   TestSolGatePreflightConsumption/settlement_failure
+    sol_gate_closure_test.go:262: hits=1 stop=ACCOUNTING_PERSISTENCE_FAILED error=PREFLIGHT_STOPPED: ACCOUNTING_PERSISTENCE_FAILED after request 1
+=== RUN   TestSolGatePreflightConsumption/claim_failure
+    sol_gate_closure_test.go:262: hits=0 stop= error=injected durable write failure
+=== RUN   TestSolGatePreflightConsumption/reservation_failure
+    sol_gate_closure_test.go:262: hits=0 stop= error=PREFLIGHT_STOPPED: reservation before first request: injected durable write failure
+=== RUN   TestSolGatePreflightConsumption/lost_claim
+    sol_gate_closure_test.go:262: hits=2 stop= error=<nil>
+=== RUN   TestSolGatePreflightConsumption/identity_changed
+    sol_gate_closure_test.go:262: hits=0 stop= error=PREFLIGHT_AUTHORIZATION_MISMATCH
+=== RUN   TestSolGatePreflightConsumption/tls_changed
+2026/12/04 15:57:33 http: TLS handshake error from 127.0.0.1:54109: remote error: tls: bad certificate
+    sol_gate_closure_test.go:262: hits=0 stop=TRANSPORT_ERROR error=PREFLIGHT_STOPPED: TRANSPORT_ERROR after request 1
+=== RUN   TestSolGatePreflightConsumption/no_cost
+    sol_gate_closure_test.go:262: hits=0 stop= error=PREFLIGHT_AUTHORIZATION_MISMATCH
+--- PASS: TestSolGatePreflightConsumption (0.62s)
+    --- PASS: TestSolGatePreflightConsumption/concurrent (0.05s)
+    --- PASS: TestSolGatePreflightConsumption/settlement_failure (0.03s)
+    --- PASS: TestSolGatePreflightConsumption/claim_failure (0.02s)
+    --- PASS: TestSolGatePreflightConsumption/reservation_failure (0.02s)
+    --- PASS: TestSolGatePreflightConsumption/lost_claim (0.44s)
+    --- PASS: TestSolGatePreflightConsumption/identity_changed (0.01s)
+    --- PASS: TestSolGatePreflightConsumption/tls_changed (0.05s)
+    --- PASS: TestSolGatePreflightConsumption/no_cost (0.01s)
+=== RUN   TestSolGateGitInertControlBoundary
+--- PASS: TestSolGateGitInertControlBoundary (5.04s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	12.982s
+=== RUN   TestCLILockedByDefaultAndSingleEvidenceFile
+--- PASS: TestCLILockedByDefaultAndSingleEvidenceFile (0.01s)
+=== RUN   TestCLIWellFormedAuthorizationCannotUnlockOnlineAdmission
+--- PASS: TestCLIWellFormedAuthorizationCannotUnlockOnlineAdmission (0.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-preflight	1.912s
