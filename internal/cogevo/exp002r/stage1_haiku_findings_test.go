@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -137,5 +139,74 @@ func TestStage1HaikuEscapedCredentialReflectionHalts(t *testing.T) {
 		if _, _, err := projectStage1HaikuResponse(200, "application/json", []byte(stage1NativeResponse(stop, blocks, stage1FixtureUsage)), haikuPreflightModel, key); err == nil || err.Error() != "HAIKU_RESPONSE_CREDENTIAL_REFLECTION" {
 			t.Errorf("%s: escaped credential not detected (%v)", name, err)
 		}
+	}
+}
+
+// Live preflight afc793f8 (2026-12-04) stopped with CONTENT_PROTOCOL_INVALID on
+// a billed 200 response. Documented output-only block fields are accepted in
+// their inert form only, by both preflight and Stage 1; anything else stops
+// with fixed diagnostic codes and no response field names or values.
+func TestHaikuDocumentedBlockExtras(t *testing.T) {
+	const usage = `{"input_tokens":20,"output_tokens":25,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}`
+	msg := func(stop, content string) []byte {
+		return []byte(fmt.Sprintf(`{"type":"message","role":"assistant","model":%q,"stop_reason":%q,"content":%s,"usage":%s}`, haikuCanonicalModel, stop, content, usage))
+	}
+	callDirect := `{"type":"tool_use","id":"toolu_fixture","name":"read_file","input":{"path":"PREFLIGHT.txt"},"caller":{"type":"direct"}}`
+	if _, id, _, check := haikuResponse(msg("tool_use", `[`+callDirect+`]`), 1, haikuCanonicalModel); check != haikuCheckOK || id != "toolu_fixture" {
+		t.Fatalf("direct caller rejected: %q", check)
+	}
+	if _, _, _, check := haikuResponse(msg("end_turn", `[{"type":"text","text":"DONE","citations":null}]`), 2, haikuCanonicalModel); check != haikuCheckOK {
+		t.Fatalf("null citations rejected: %q", check)
+	}
+	stage1Call := `{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":"ls"},"caller":{"type":"direct"}}`
+	data, _, err := projectStage1HaikuResponse(200, "application/json", []byte(stage1NativeResponse("tool_use", `[{"type":"text","text":"ok","citations":null},`+stage1Call+`]`, stage1FixtureUsage)), haikuPreflightModel, stage1LiveTestKey)
+	if err != nil || strings.Contains(string(data), "caller") || strings.Contains(string(data), "citations") {
+		t.Fatalf("Stage 1 documented extras: err=%v body=%s", err, data)
+	}
+	for name, tc := range map[string]struct {
+		content string
+		code    string
+	}{
+		"caller not direct":  {`[{"type":"tool_use","id":"toolu_fixture","name":"read_file","input":{"path":"PREFLIGHT.txt"},"caller":{"type":"code_execution_20250825","tool_id":"srvtoolu_1"}}]`, "TOOL_USE_CALLER_NOT_DIRECT"},
+		"unknown tool field": {`[{"type":"tool_use","id":"toolu_fixture","name":"read_file","input":{"path":"PREFLIGHT.txt"},"secret_name_x":1}]`, "TOOL_USE_FIELD_UNKNOWN"},
+		"tool field missing": {`[{"type":"tool_use","id":"toolu_fixture","name":"read_file"}]`, "TOOL_USE_FIELD_MISSING"},
+		"citations present":  {`[{"type":"text","text":"","citations":[{"type":"x"}]},{"type":"tool_use","id":"toolu_fixture","name":"read_file","input":{"path":"PREFLIGHT.txt"}}]`, "TEXT_CITATIONS_NOT_NULL"},
+		"unknown block":      {`[{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}]`, "BLOCK_TYPE_UNKNOWN"},
+		// JSON null must not decode as "": preflight and Stage 1 must agree.
+		"text null":      {`[{"type":"text","text":null},{"type":"tool_use","id":"toolu_fixture","name":"read_file","input":{"path":"PREFLIGHT.txt"}}]`, "TEXT_NOT_STRING"},
+		"tool id null":   {`[{"type":"tool_use","id":null,"name":"read_file","input":{"path":"PREFLIGHT.txt"}}]`, "TOOL_USE_ID_OR_NAME_INVALID"},
+		"tool name null": {`[{"type":"tool_use","id":"toolu_fixture","name":null,"input":{"path":"PREFLIGHT.txt"}}]`, "TOOL_USE_ID_OR_NAME_INVALID"},
+		"type null":      {`[{"type":null,"text":""}]`, "BLOCK_TYPE_INVALID"},
+	} {
+		raw := msg("tool_use", tc.content)
+		if _, _, _, check := haikuResponse(raw, 1, haikuCanonicalModel); check != haikuCheckContent {
+			t.Errorf("%s: check=%q", name, check)
+		}
+		top, _ := parseObject(raw)
+		if got := strings.Join(haikuContentStopDetails(top), ","); got != tc.code {
+			t.Errorf("%s: codes=%q want %q", name, got, tc.code)
+		}
+	}
+	if _, _, _, check := haikuResponse(msg("end_turn", `[{"type":"text","text":null},{"type":"text","text":"DONE"}]`), 2, haikuCanonicalModel); check != haikuCheckContent {
+		t.Errorf("request 2 null text: check=%q", check)
+	}
+	if _, _, err := projectStage1HaikuResponse(200, "application/json", []byte(stage1NativeResponse("end_turn", `[{"type":"text","text":null}]`, stage1FixtureUsage)), haikuPreflightModel, stage1LiveTestKey); !errors.Is(err, errHaikuContent) {
+		t.Errorf("Stage 1 null text: err=%v", err)
+	}
+	// End to end: the receipt names the fault by fixed code only.
+	var hits atomic.Int32
+	p, a := haikuFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, strings.Replace(haikuFixtureResponse(1, 25), `"input":{"path":"PREFLIGHT.txt"}}`, `"input":{"path":"PREFLIGHT.txt"},"secret_name_x":"secret-value-x"}`, 1))
+	})
+	putHaikuApproval(t, p, a)
+	dir, err := p.run(context.Background())
+	if err == nil || err.Error() != haikuCheckContent || hits.Load() != 1 {
+		t.Fatalf("expected one request and a content stop: hits=%d err=%v", hits.Load(), err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "1-result.json"))
+	if err != nil || !strings.Contains(string(b), `"TOOL_USE_FIELD_UNKNOWN"`) || strings.Contains(string(b), "secret_name_x") || strings.Contains(string(b), "secret-value-x") {
+		t.Fatalf("receipt: %s %v", b, err)
 	}
 }

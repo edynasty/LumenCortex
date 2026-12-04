@@ -83,3 +83,21 @@
 独立复验（Antigravity 子代理，Gemini Pro，未参与实现）：**PASS**，0 阻断；7 项全部确认关闭，另含真实回执形状兼容、内容故障路径的超报/持久化失败/步数与任务上限、Preflight 请求字节不变（655 B，SHA-256 `8aa07873…`）。3 项非阻断延后为 P3：REV3-01 Preflight 回显检测仅字节匹配（Preflight 不落盘文本，Stage 1 已深度扫描）；REV3-02 内容故障块后接 thinking 块时按内容故障处理（thinking 计费已另行停机）；REV3-03 重复键遮蔽的未投影字段（投影结构拒绝重复键，无法到达执行器或磁盘）。全量 `go test -race ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/...` ok（`exp002r` 430.5s），`go vet`、`gofmt` 无输出。
 
 红/绿证据：`stage1_haiku_findings_test.go` 在 `0f46a219`（仅加 `errHaikuContent` 测试垫片）上全部失败——含“第 1 题后 `provider_billing_unconfirmed` 停机，attempted=1/20”；修复后 `go test -run 'Haiku|Stage1Haiku'` ok。
+
+## 8. 在线 Preflight #2（Owner 授权 A+B，2026-12-04）
+
+| 项 | 值 |
+|---|---|
+| 二进制 | `e0818dbf`，SHA-256 `37897ef8…4028` |
+| 授权 | `haiku-preflight-0194f41aac2beddefbe132b83a41aa02`（已消费，永不复用） |
+| 第 1 笔 | request id `exp002r-haiku-afc793f8004bc741e97f52b3d1d97e0b-1`，`2026-12-04T14:51:23Z`，HTTP 200，模型 `combo/claude-haiku-5-5`，Usage 493/55/0/0（新校验器通过），`X-Client-Request-Id` `303f94f1-3612-448f-9ae1-cc798a6bde06` |
+| 判定 | `CONTENT_PROTOCOL_INVALID` → `STOPPED`；第 2 笔未发送；Stage 1（B）因无 `PROTOCOL_PASS` 未启动、未认领 |
+| 扣费 | `PENDING_RECONCILIATION`（预留 $0.10 锁定）；按 request id/时间与 Sub2API 账单对账 |
+
+**原因（推断，响应体按设计未保留）：** 本地 Sub2API 源码（`gateway_upstream_response.go`）对原生 Anthropic 响应只改写 `model`，内容块为上游原样。旧校验要求 text 块恰 2 键、tool_use 块恰 4 键；Anthropic 文档化的仅输出字段（`tool_use.caller`、`text.citations`）会使合法块被拒。两次真实失败（Usage、Content）同属“严格解析 vs 真实网关形状”，按两次失败规则改为受约束方案：
+
+- `haikuBlockShape`：必需字段之外仅接受惰性形态（`text` 块的 `citations:null`、`tool_use` 块的 `caller:{"type":"direct"}`），其他一律失败关闭——Preflight 以 `CONTENT_PROTOCOL_INVALID` 停机；Stage 1 结算 Usage 后记 `errHaikuContent`，仅该臂 `provider_failure`（未知/私有块类型仍全局停机）。响应扩展字段从不回放（下一轮请求只用必需字段重建；Stage 1 末块 `cache_control` 见 §3）。
+- 必需字符串字段（`type`、`text`、`id`、`name`）为 JSON `null` 时一律拒绝（`haikuJSONString`），与 Stage 1 `*string` 投影一致，避免 Preflight 放行而 Stage 1 拒绝（复验 REV4-01）。
+
+独立复验（Antigravity 子代理，Gemini Pro，未参与实现）：首轮 0 阻断、2 项非阻断（REV4-01 null 字符串，评分 58；§8 措辞，评分 36），均已修复；复核 **PASS**（scratch 覆盖测试 20/20）。本 delta 验证：修复前全量 `go test -race ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/...` ok；REV4-01 修复后定向 `go test -run 'Haiku|Stage1Haiku'` ok，`go vet`、`gofmt` 无输出。
+- 新增 `content_faults` 固定故障码诊断（不记录字段名/值），若再次失败可直接定位规则。

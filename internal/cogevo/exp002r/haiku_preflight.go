@@ -60,6 +60,7 @@ type haikuReceipt struct {
 	ResponseMetadata map[string]string    `json:"response_metadata,omitempty"`
 	Usage            *HaikuPreflightUsage `json:"usage,omitempty"`
 	UsageFaults      []string             `json:"usage_faults,omitempty"`
+	ContentFaults    []string             `json:"content_faults,omitempty"`
 	ActualCostStatus string               `json:"actual_cost_status"`
 	Check            string               `json:"check"`
 }
@@ -322,6 +323,9 @@ func (p haikuPreflight) request(ctx context.Context, a haikuApproval, key, id st
 			}
 			if check == haikuCheckUsage {
 				r.UsageFaults = haikuUsageStopDetails(obj)
+			}
+			if check == haikuCheckContent {
+				r.ContentFaults = haikuContentStopDetails(obj)
 			}
 		}
 	}

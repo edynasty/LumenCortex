@@ -8,9 +8,11 @@ package exp002r
 // be authenticated against, and it must be chosen before the dial.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -365,6 +367,104 @@ func haikuZeroCounters(raw json.RawMessage) bool {
 	return true
 }
 
+var haikuBlockRequired = map[string][]string{
+	"text":     {"type", "text"},
+	"tool_use": {"type", "id", "name", "input"},
+}
+
+// haikuBlockShape checks the field set of a public text or tool_use block and
+// returns "" or a fixed fault code. Documented output-only extras are accepted
+// only in their inert form: text.citations null (no documents are offered)
+// and tool_use.caller {"type":"direct"} (no programmatic tool calling). Any
+// other field fails closed. Extras are never replayed: requests rebuild blocks
+// from the required fields only.
+func haikuBlockShape(kind string, block map[string]json.RawMessage) string {
+	required := haikuBlockRequired[kind]
+	for _, key := range required {
+		if _, present := block[key]; !present {
+			return strings.ToUpper(kind) + "_FIELD_MISSING"
+		}
+	}
+	for key, value := range block {
+		switch {
+		case slices.Contains(required, key):
+		case kind == "text" && key == "citations":
+			if string(bytes.TrimSpace(value)) != "null" {
+				return "TEXT_CITATIONS_NOT_NULL"
+			}
+		case kind == "tool_use" && key == "caller":
+			caller, err := parseObject(value)
+			var callerType string
+			if err != nil || len(caller) != 1 || json.Unmarshal(caller["type"], &callerType) != nil || callerType != "direct" {
+				return "TOOL_USE_CALLER_NOT_DIRECT"
+			}
+		default:
+			return strings.ToUpper(kind) + "_FIELD_UNKNOWN"
+		}
+	}
+	return ""
+}
+
+// haikuJSONString decodes a required JSON string. Unlike json.Unmarshal into a
+// string, it rejects JSON null (and a missing field) instead of yielding "",
+// matching Stage 1's *string projection.
+func haikuJSONString(raw json.RawMessage) (string, bool) {
+	var value *string
+	if json.Unmarshal(raw, &value) != nil || value == nil {
+		return "", false
+	}
+	return *value, true
+}
+
+// haikuContentStopDetails is called only for a response rejected with
+// CONTENT_PROTOCOL_INVALID. It returns sorted fixed codes naming which content
+// rule failed; it never records field names or values from the response.
+func haikuContentStopDetails(top map[string]json.RawMessage) []string {
+	var blocks []json.RawMessage
+	if json.Unmarshal(top["content"], &blocks) != nil || blocks == nil {
+		return []string{"CONTENT_NOT_ARRAY"}
+	}
+	codes := make(map[string]bool)
+	for _, rawBlock := range blocks {
+		block, err := parseObject(rawBlock)
+		if err != nil {
+			codes["BLOCK_NOT_OBJECT"] = true
+			continue
+		}
+		blockType, ok := haikuJSONString(block["type"])
+		if !ok {
+			codes["BLOCK_TYPE_INVALID"] = true
+			continue
+		}
+		switch blockType {
+		case "text":
+			if code := haikuBlockShape("text", block); code != "" {
+				codes[code] = true
+			} else if _, ok := haikuJSONString(block["text"]); !ok {
+				codes["TEXT_NOT_STRING"] = true
+			}
+		case "tool_use":
+			if code := haikuBlockShape("tool_use", block); code != "" {
+				codes[code] = true
+			} else if _, idOK := haikuJSONString(block["id"]); !idOK {
+				codes["TOOL_USE_ID_OR_NAME_INVALID"] = true
+			} else if _, nameOK := haikuJSONString(block["name"]); !nameOK {
+				codes["TOOL_USE_ID_OR_NAME_INVALID"] = true
+			}
+		case "thinking", "redacted_thinking":
+			codes["BLOCK_PRIVATE"] = true
+		default:
+			codes["BLOCK_TYPE_UNKNOWN"] = true
+		}
+	}
+	out := make([]string, 0, len(codes))
+	for code := range codes {
+		out = append(out, code)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // haikuUsageStopDetails is called only for a response rejected by the Usage
 // check. Use the same validator so the journal cannot disagree with admission.
 func haikuUsageStopDetails(top map[string]json.RawMessage) []string {
@@ -453,17 +553,17 @@ func haikuResponse(raw []byte, request int, expectedModel string) (model, callID
 		if _, present := block["signature"]; present {
 			return "", "", usage, haikuCheckPrivate
 		}
-		var blockType string
-		if json.Unmarshal(block["type"], &blockType) != nil {
+		blockType, ok := haikuJSONString(block["type"])
+		if !ok {
 			return "", "", usage, haikuCheckContent
 		}
 		switch blockType {
 		case "text":
-			if len(block) != 2 {
+			if haikuBlockShape("text", block) != "" {
 				return "", "", usage, haikuCheckContent
 			}
-			var textValue string
-			if json.Unmarshal(block["text"], &textValue) != nil {
+			textValue, ok := haikuJSONString(block["text"])
+			if !ok {
 				return "", "", usage, haikuCheckContent
 			}
 			textBlocks++
@@ -477,11 +577,12 @@ func haikuResponse(raw []byte, request int, expectedModel string) (model, callID
 			if request != 1 {
 				return "", "", usage, haikuCheckUnexpectedToolUse
 			}
-			if len(block) != 4 {
+			if haikuBlockShape("tool_use", block) != "" {
 				return "", "", usage, haikuCheckContent
 			}
-			var id, name string
-			if json.Unmarshal(block["id"], &id) != nil || json.Unmarshal(block["name"], &name) != nil {
+			id, idOK := haikuJSONString(block["id"])
+			name, nameOK := haikuJSONString(block["name"])
+			if !idOK || !nameOK {
 				return "", "", usage, haikuCheckContent
 			}
 			if name != preflightTool {

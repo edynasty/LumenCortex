@@ -365,13 +365,13 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 				return nil, u, errHaikuContent
 			}
 			var val *string
-			if len(block) != 2 || json.Unmarshal(block["text"], &val) != nil || val == nil {
+			if haikuBlockShape("text", block) != "" || json.Unmarshal(block["text"], &val) != nil || val == nil {
 				return nil, u, errHaikuContent
 			}
 			text.WriteString(*val)
 		case "tool_use":
 			call := ToolCall{ID: str(block, "id"), Name: str(block, "name"), Args: block["input"]}
-			if len(block) != 4 || seen[call.ID] || validateOpenAIToolCall(call, schemas[call.Name]) != nil {
+			if haikuBlockShape("tool_use", block) != "" || seen[call.ID] || validateOpenAIToolCall(call, schemas[call.Name]) != nil {
 				return nil, u, errHaikuContent
 			}
 			seen[call.ID] = true
