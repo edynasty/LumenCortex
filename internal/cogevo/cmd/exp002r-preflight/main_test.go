@@ -56,6 +56,8 @@ func cliFiles(t *testing.T, endpoint string) (cfgPath, authPath string) {
 	auth := exp002r.ProviderPreflightAuthorization{SchemaVersion: exp002r.PreflightAuthorizationSchema, AuthorizationID: "CLI-TEST-1",
 		Endpoint: cfg.Endpoint, Model: cfg.Model, ConfigSHA256: f.ConfigSHA256, Request1SHA256: f.Request1SHA256, TemplateSHA256: f.TemplateSHA256,
 		MaxRequests: cfg.MaxRequests, MaxTokens: cfg.MaxTokens, IssuedAt: now.Add(-time.Hour).Format(time.RFC3339),
+		Binding: exp002r.PreflightBinding{ExecutableSHA256: strings.Repeat("a", 64), CandidateCommit: strings.Repeat("b", 40), CandidateTree: strings.Repeat("c", 40),
+			ChannelID: "fixture", TLSSPKISHA256: strings.Repeat("d", 64), CostEvidenceSHA256: strings.Repeat("e", 64), PromptTokenCaps: [2]int64{1024, 2048}, RequestCostCapsPicos: [2]int64{1, 2}, TotalCostCapPicos: 3},
 		ExpiresAt: now.Add(time.Hour).Format(time.RFC3339), Signer: "cli-test"}
 	dir := t.TempDir()
 	cfgPath, authPath = filepath.Join(dir, "config.json"), filepath.Join(dir, "auth.json")
@@ -92,25 +94,21 @@ func TestCLILockedByDefaultAndSingleEvidenceFile(t *testing.T) {
 	}
 }
 
-func TestCLIRunThenOfflineVerifyWithoutCredentialLeak(t *testing.T) {
+func TestCLIWellFormedAuthorizationCannotUnlockOnlineAdmission(t *testing.T) {
 	srv, hits := cliProvider(t)
 	t.Setenv("EXP002R_PREFLIGHT_API_KEY", cliCanary)
 	cfgPath, authPath := cliFiles(t, srv.URL)
-	evidence := filepath.Join(t.TempDir(), "evidence.json")
-	code, out := cliRun("-config", cfgPath, "-authorization", authPath, "-evidence-out", evidence)
-	if code != exitOK || hits.Load() != 2 || !strings.Contains(out, "verdict=PASS") {
-		t.Fatalf("authorized loopback run: code=%d hits=%d %s", code, hits.Load(), out)
+	for range 2 {
+		evidence := filepath.Join(t.TempDir(), "evidence.json")
+		code, out := cliRun("-config", cfgPath, "-authorization", authPath, "-evidence-out", evidence)
+		if code != exitRefused || !strings.Contains(out, "PREFLIGHT_LOCKED_NO_TRUSTED_ROUTE_OR_COST_ADMISSION") || strings.Contains(out, cliCanary) {
+			t.Fatalf("previously allowed CLI entry must remain offline: code=%d hits=%d %s", code, hits.Load(), out)
+		}
+		if _, err := os.Stat(evidence); !os.IsNotExist(err) {
+			t.Fatalf("unexpected evidence file: %v", err)
+		}
 	}
-	t.Setenv("EXP002R_PREFLIGHT_API_KEY", "")
-	vcode, vout := cliRun("-config", cfgPath, "-verify-evidence", evidence)
-	if vcode != exitOK || !strings.Contains(vout, "EVIDENCE_VERIFIED verdict=PASS") {
-		t.Fatalf("offline verification: %d %s", vcode, vout)
-	}
-	ev, _ := os.ReadFile(evidence)
-	if strings.Contains(out+vout+string(ev), cliCanary) {
-		t.Fatal("credential canary appeared in CLI output or evidence")
-	}
-	if hits.Load() != 2 {
-		t.Fatalf("offline verification dialed the provider")
+	if hits.Load() != 0 {
+		t.Fatalf("blocked admission sent %d requests", hits.Load())
 	}
 }

@@ -84,9 +84,10 @@ type experimentCompletionRecord struct {
 }
 
 type authorizationClaim struct {
-	Schema             string `json:"schema"`
-	RunID              string `json:"runId"`
-	BudgetConfigSHA256 string `json:"budgetConfigSha256"`
+	Schema                 string `json:"schema"`
+	RunID                  string `json:"runId"`
+	BudgetConfigSHA256     string `json:"budgetConfigSha256"`
+	AuthorizationRefSHA256 string `json:"authorizationRefSha256,omitempty"`
 }
 
 type anchorFiles struct{ created, complete string }
@@ -101,7 +102,11 @@ func registryAnchor(registry, runID string) anchorFiles {
 }
 
 func authorizationPath(registry, ref string) string {
-	return filepath.Join(registry, "authorizations", sha256Hex([]byte(ref))+".claim")
+	return authorizationPathByDigest(registry, sha256Hex([]byte(ref)))
+}
+
+func authorizationPathByDigest(registry, digest string) string {
+	return filepath.Join(registry, "authorizations", digest+".claim")
 }
 
 func canonicalRecord(v any) ([]byte, error) {
@@ -185,6 +190,7 @@ func (p *AdmissionProxy) openExperiment(want ProxyState) error {
 	case OpenCreate:
 		rec.Scope = scopeRegistry
 		rec.AuthorizationRefSHA256 = sha256Hex([]byte(p.cfg.AuthorizationRef))
+		want.AuthorizationRefSHA256 = rec.AuthorizationRefSHA256
 		return p.createExperiment(want, rec)
 	case OpenResume:
 		rec.Scope = scopeRegistry
@@ -236,17 +242,60 @@ func (p *AdmissionProxy) createExperiment(want ProxyState, rec ExperimentCreatio
 	// The authorization is claimed first and never released: a crash at any
 	// later point leaves an experiment that can neither be re-created with the
 	// same authorization nor resumed, which is fail-closed by construction.
-	claim, err := canonicalRecord(authorizationClaim{Schema: authorizationSchema, RunID: want.RunID, BudgetConfigSHA256: rec.BudgetConfigSHA256})
+	claim, err := canonicalRecord(authorizationClaim{Schema: authorizationSchema, RunID: want.RunID,
+		BudgetConfigSHA256: rec.BudgetConfigSHA256, AuthorizationRefSHA256: rec.AuthorizationRefSHA256})
 	if err != nil {
 		return quotaStateErr(err.Error())
 	}
-	if err := writeExclusiveRecord(authorizationPath(p.cfg.RegistryDir, p.cfg.AuthorizationRef), claim); err != nil {
+	claimPath := authorizationPath(p.cfg.RegistryDir, p.cfg.AuthorizationRef)
+	if err := p.requireUnusedAuthorization(claimPath, rec.AuthorizationRefSHA256); err != nil {
+		return err
+	}
+	if err := writeExclusiveRecord(claimPath+".used", claim); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: %w", ErrBudgetStateUncertain, ErrAuthorizationUsed)
+		}
+		return quotaStateErr("cannot reserve authorization identity: " + err.Error())
+	}
+	if err := writeExclusiveRecord(claimPath, claim); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: %w", ErrBudgetStateUncertain, ErrAuthorizationUsed)
 		}
 		return quotaStateErr("cannot claim authorization: " + err.Error())
 	}
 	return p.recordCreation(rec, func() error { return p.loadOrInitState(want, true) }, reg, sib)
+}
+
+func (p *AdmissionProxy) requireUnusedAuthorization(claimPath, digest string) error {
+	used := fmt.Errorf("%w: %w", ErrBudgetStateUncertain, ErrAuthorizationUsed)
+	if exists, err := pathExists(claimPath); err != nil {
+		return quotaStateErr("cannot inspect authorization claim: " + err.Error())
+	} else if exists {
+		return used
+	}
+	// v1 may have a creation anchor but no surviving claim or consumption marker.
+	// Do not let a new run claim that authorization even if the old ledger is lost.
+	runs := filepath.Join(p.cfg.RegistryDir, "runs")
+	entries, err := os.ReadDir(runs)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return quotaStateErr("cannot inspect registered runs: " + err.Error())
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".created" {
+			continue
+		}
+		var rec ExperimentCreationRecord
+		if _, err := readRecord(filepath.Join(runs, e.Name()), &rec); err != nil {
+			return quotaStateErr("unreadable registered creation record: " + err.Error())
+		}
+		if rec.AuthorizationRefSHA256 == digest {
+			return used
+		}
+	}
+	return nil
 }
 
 func (p *AdmissionProxy) resumeExperiment(want ProxyState, rec ExperimentCreationRecord) error {
@@ -262,11 +311,42 @@ func (p *AdmissionProxy) resumeExperiment(want ProxyState, rec ExperimentCreatio
 	if !bytes.Equal(regCreated, sibCreated) || !bytes.Equal(regComplete, sibComplete) {
 		return quotaStateErr("registry and ledger-side creation records differ")
 	}
-	if p.cfg.AuthorizationRef != "" {
-		var got ExperimentCreationRecord
-		if err := json.Unmarshal(regCreated, &got); err != nil || got.AuthorizationRefSHA256 != sha256Hex([]byte(p.cfg.AuthorizationRef)) {
-			return quotaStateErr("authorization reference does not match the experiment's creation record")
+	var created ExperimentCreationRecord
+	if err := json.Unmarshal(regCreated, &created); err != nil || !preflightSHAPattern.MatchString(created.AuthorizationRefSHA256) {
+		return quotaStateErr("invalid authorization digest in the experiment's creation record")
+	}
+	if p.cfg.AuthorizationRef != "" && created.AuthorizationRefSHA256 != sha256Hex([]byte(p.cfg.AuthorizationRef)) {
+		return quotaStateErr("authorization reference does not match the experiment's creation record")
+	}
+	// Lookup is derived from the completed experiment's immutable identity, not
+	// from the optional caller reference. The digest-addressed claim binds
+	// the exact RunID and budget configuration.
+	claimPath := authorizationPathByDigest(p.cfg.RegistryDir, created.AuthorizationRefSHA256)
+	var claim authorizationClaim
+	if _, err := readRecord(claimPath, &claim); err != nil {
+		return quotaStateErr("cannot verify authorization claim: " + err.Error())
+	}
+	if claim.Schema != authorizationSchema || claim.RunID != want.RunID || claim.BudgetConfigSHA256 != rec.BudgetConfigSHA256 {
+		return quotaStateErr("authorization claim does not match experiment and budget identity")
+	}
+	want.AuthorizationRefSHA256 = created.AuthorizationRefSHA256
+	var complete experimentCompletionRecord
+	if err := json.Unmarshal(regComplete, &complete); err != nil {
+		return quotaStateErr("cannot decode verified completion record")
+	}
+	firstChecksum, err := computeStateChecksum(want)
+	if err == nil && complete.FirstLedgerChecksumSHA256 != firstChecksum && claim.AuthorizationRefSHA256 == "" {
+		// Preserve existing v1 registry assemblies without mutating their ledger.
+		want.AuthorizationRefSHA256 = ""
+		firstChecksum, err = computeStateChecksum(want)
+	} else {
+		var used authorizationClaim
+		if _, err := readRecord(claimPath+".used", &used); err != nil || used != claim || claim.AuthorizationRefSHA256 != created.AuthorizationRefSHA256 {
+			return quotaStateErr("authorization consumption marker is absent or inconsistent")
 		}
+	}
+	if err != nil || complete.FirstLedgerChecksumSHA256 != firstChecksum {
+		return quotaStateErr("completion record does not match the initial ledger for this authorization")
 	}
 	if err := p.loadOrInitState(want, false); err != nil {
 		return err

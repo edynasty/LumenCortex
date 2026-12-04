@@ -4,8 +4,8 @@ package exp002r
 // locked-by-default entry that can send at most two serial, non-streaming,
 // thinking-disabled Chat Completions requests whose bytes are frozen and bound
 // to an Owner authorization record. It is NOT the Stage 1 live runner: it
-// shares no network path with AdmissionProxy/NewAdmissionProxy, has no budget
-// ledger, and proves nothing about a billing upper bound.
+// shares no network path with AdmissionProxy/NewAdmissionProxy and proves
+// nothing about a supplier billing upper bound.
 
 import (
 	"bytes"
@@ -22,7 +22,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,8 +30,8 @@ import (
 
 const (
 	PreflightConfigSchema        = "exp002r-provider-preflight-config-v1"
-	PreflightAuthorizationSchema = "exp002r-provider-preflight-authorization-v1"
-	PreflightEvidenceSchema      = "exp002r-provider-preflight-evidence-v1"
+	PreflightAuthorizationSchema = "exp002r-provider-preflight-authorization-v2"
+	PreflightEvidenceSchema      = "exp002r-provider-preflight-evidence-v2"
 	preflightTemplateSchema      = "exp002r-provider-preflight-template-v1"
 
 	PreflightMaxOutputTokens     = 256
@@ -128,22 +127,23 @@ var preflightConfigKeys = []string{"schema_version", "endpoint", "model", "api_k
 // auditable, exact-match record (not a cryptographic signature): the run is
 // refused unless every field equals the frozen config and plan.
 type ProviderPreflightAuthorization struct {
-	SchemaVersion   string `json:"schema_version"`
-	AuthorizationID string `json:"authorization_id"`
-	Endpoint        string `json:"endpoint"`
-	Model           string `json:"model"`
-	ConfigSHA256    string `json:"config_sha256"`
-	Request1SHA256  string `json:"request1_sha256"`
-	TemplateSHA256  string `json:"template_sha256"`
-	MaxRequests     int    `json:"max_requests"`
-	MaxTokens       int    `json:"max_tokens"`
-	IssuedAt        string `json:"issued_at"`
-	ExpiresAt       string `json:"expires_at"`
-	Signer          string `json:"signer"`
+	SchemaVersion   string           `json:"schema_version"`
+	AuthorizationID string           `json:"authorization_id"`
+	Endpoint        string           `json:"endpoint"`
+	Model           string           `json:"model"`
+	ConfigSHA256    string           `json:"config_sha256"`
+	Request1SHA256  string           `json:"request1_sha256"`
+	TemplateSHA256  string           `json:"template_sha256"`
+	MaxRequests     int              `json:"max_requests"`
+	MaxTokens       int              `json:"max_tokens"`
+	IssuedAt        string           `json:"issued_at"`
+	ExpiresAt       string           `json:"expires_at"`
+	Signer          string           `json:"signer"`
+	Binding         PreflightBinding `json:"binding"`
 }
 
 var preflightAuthorizationKeys = []string{"schema_version", "authorization_id", "endpoint", "model", "config_sha256",
-	"request1_sha256", "template_sha256", "max_requests", "max_tokens", "issued_at", "expires_at", "signer"}
+	"request1_sha256", "template_sha256", "max_requests", "max_tokens", "issued_at", "expires_at", "signer", "binding"}
 
 // ProviderPreflightFrozen is the offline-computable identity of a config.
 type ProviderPreflightFrozen struct {
@@ -183,6 +183,9 @@ type PreflightRequestEvidence struct {
 	ToolCallCount         int                      `json:"tool_call_count"`
 	Usage                 *ProviderUsage           `json:"usage"`
 	UsageKeys             []string                 `json:"usage_keys"`
+	AccountingStatus      string                   `json:"accounting_status"`
+	ReservedCostPicos     int64                    `json:"reserved_cost_picos"`
+	LockedCostPicos       int64                    `json:"locked_cost_picos"`
 	Check                 string                   `json:"check"`
 }
 
@@ -202,6 +205,7 @@ type ProviderPreflightEvidence struct {
 	StopReason            string                     `json:"stop_reason"`
 	StopAfterRequest      int                        `json:"stop_after_request"`
 	RouteIdentityVerified bool                       `json:"route_identity_verified"`
+	Binding               PreflightBinding           `json:"binding"`
 }
 
 type preflightPlan struct {
@@ -213,9 +217,10 @@ type preflightPlan struct {
 }
 
 type preflightEnv struct {
-	now     func() time.Time
-	getenv  func(string) string
-	rootCAs *x509.CertPool
+	now       func() time.Time
+	getenv    func(string) string
+	rootCAs   *x509.CertPool
+	admission *preflightAdmission
 }
 
 func sha256Hex(b []byte) string {
@@ -266,6 +271,10 @@ func LoadProviderPreflightAuthorization(raw []byte) (ProviderPreflightAuthorizat
 	var a ProviderPreflightAuthorization
 	if err := decodeExactObject(raw, preflightAuthorizationKeys, &a); err != nil {
 		return ProviderPreflightAuthorization{}, fmt.Errorf("%w: %v", ErrPreflightAuthorizationMismatch, err)
+	}
+	obj, _ := parseObject(raw)
+	if err := decodeExactObject(obj["binding"], preflightBindingKeys, &a.Binding); err != nil || !validPreflightBinding(a.Binding) {
+		return ProviderPreflightAuthorization{}, fmt.Errorf("%w: invalid execution binding", ErrPreflightAuthorizationMismatch)
 	}
 	return a, nil
 }
@@ -557,36 +566,98 @@ func validatePreflightRequest2(p *preflightPlan, resp1 ProviderChatResponse, bod
 	return ""
 }
 
-// stripPreflightHiddenReasoning removes message-level hidden reasoning fields
-// and keeps only their names and sizes. Bodies without them are returned verbatim.
-func stripPreflightHiddenReasoning(raw []byte) ([]byte, []PreflightStrippedField) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var top map[string]any
-	if dec.Decode(&top) != nil {
-		return raw, nil
+// projectPreflightResponse persists only fields needed to re-derive the
+// protocol and accounting decisions. Malformed, truncated and error payloads
+// are never preserved as raw bodies.
+func projectPreflightResponse(raw []byte, includeChoices bool) ([]byte, []PreflightStrippedField) {
+	top, err := parseObject(raw)
+	if err != nil {
+		return nil, nil
 	}
-	choices, _ := top["choices"].([]any)
 	var stripped []PreflightStrippedField
-	for _, c := range choices {
-		choice, _ := c.(map[string]any)
-		msg, _ := choice["message"].(map[string]any)
-		for _, name := range preflightHiddenFieldNames {
-			if v, ok := msg[name]; ok {
-				b, _ := json.Marshal(v)
-				stripped = append(stripped, PreflightStrippedField{Name: name, Bytes: len(b)})
-				delete(msg, name)
+	project := func(src map[string]json.RawMessage, keys ...string) map[string]json.RawMessage {
+		out := make(map[string]json.RawMessage)
+		for _, key := range keys {
+			if v, ok := src[key]; ok {
+				var s *string
+				var i int
+				if key == "index" && json.Unmarshal(v, &i) == nil {
+					out[key] = v
+				} else if key != "index" && json.Unmarshal(v, &s) == nil {
+					out[key], _ = json.Marshal(s)
+				} else {
+					out[key] = json.RawMessage(`false`)
+				}
+			}
+		}
+		return out
+	}
+	out := make(map[string]json.RawMessage)
+	if v := top["model"]; v != nil {
+		var model string
+		if json.Unmarshal(v, &model) == nil {
+			out["model"], _ = json.Marshal(model)
+		} else {
+			out["model"] = json.RawMessage(`false`)
+		}
+	}
+	if v := top["error"]; len(v) != 0 && string(v) != "null" {
+		out["error"] = json.RawMessage(`{}`)
+	}
+	if v := top["usage"]; v != nil {
+		// Only a validated numeric observation may be retained. An invalid
+		// object is deliberately represented as missing, never zero usage.
+		u, err := (MeterContract{Model: FixedModelID}).usage(raw, false)
+		if err == nil {
+			out["usage"], _ = json.Marshal(map[string]any{"prompt_tokens": u.Prompt, "completion_tokens": u.Completion, "cached_tokens": u.Cached,
+				"total_tokens": u.Total, "extra_tokens": u.Extra, "completion_tokens_details": map[string]int64{"reasoning_tokens": u.Reasoning}})
+		}
+	}
+	if includeChoices && out["error"] == nil {
+		var choices []json.RawMessage
+		if json.Unmarshal(top["choices"], &choices) == nil && len(choices) == 1 {
+			if choice, err := parseObject(choices[0]); err == nil {
+				if m, err := parseObject(choice["message"]); err == nil {
+					for _, name := range preflightHiddenFieldNames {
+						if v, ok := m[name]; ok {
+							stripped = append(stripped, PreflightStrippedField{Name: name, Bytes: len(v)})
+						}
+					}
+					pub := project(m, "role", "content")
+					if v := m["function_call"]; len(v) != 0 && string(v) != "null" {
+						pub["function_call"] = json.RawMessage(`{}`)
+					}
+					var calls []json.RawMessage
+					if v := m["tool_calls"]; v != nil {
+						if json.Unmarshal(v, &calls) != nil {
+							calls = []json.RawMessage{json.RawMessage(`{}`)}
+						}
+						for i, c := range calls {
+							obj, e := parseObject(c)
+							if e != nil {
+								calls[i] = json.RawMessage(`{}`)
+								continue
+							}
+							f, e := parseObject(obj["function"])
+							if e != nil {
+								calls[i] = json.RawMessage(`{}`)
+								continue
+							}
+							call := project(obj, "id", "type")
+							call["function"], _ = json.Marshal(project(f, "name", "arguments"))
+							calls[i], _ = json.Marshal(call)
+						}
+						pub["tool_calls"], _ = json.Marshal(calls)
+					}
+					c := project(choice, "index", "finish_reason")
+					c["message"], _ = json.Marshal(pub)
+					out["choices"], _ = json.Marshal([]any{c})
+				}
 			}
 		}
 	}
-	if len(stripped) == 0 {
-		return raw, nil
-	}
-	out, err := json.Marshal(top)
-	if err != nil {
-		return []byte("{}"), stripped
-	}
-	return out, stripped
+	b, _ := json.Marshal(out)
+	return b, stripped
 }
 
 type preflightEvaluation struct {
@@ -601,7 +672,7 @@ type preflightEvaluation struct {
 
 // evaluatePreflightResponse is the single response rule set, used live and by
 // offline re-verification on the stored evidence bytes.
-func evaluatePreflightResponse(p *preflightPlan, index, status int, headers map[string]string, body []byte, stripped int) preflightEvaluation {
+func evaluatePreflightResponse(p *preflightPlan, binding PreflightBinding, index, status int, headers map[string]string, body []byte, stripped int) preflightEvaluation {
 	var ev preflightEvaluation
 	var loose struct {
 		Model   string `json:"model"`
@@ -619,6 +690,17 @@ func evaluatePreflightResponse(p *preflightPlan, index, status int, headers map[
 			ev.usageKeys = append(ev.usageKeys, k)
 		}
 		slices.Sort(ev.usageKeys)
+	}
+	if usage, err := (MeterContract{Model: p.cfg.Model}).usage(body, status == http.StatusOK); err == nil {
+		ev.usage = &usage
+		if usage.Prompt > binding.PromptTokenCaps[index-1] || usage.Completion > int64(p.cfg.MaxTokens) || usage.Extra != 0 {
+			ev.check = "USAGE_EXCEEDS_RESERVATION"
+			return ev
+		}
+		if usage.Reasoning > 0 {
+			ev.check = "REASONING_TOKENS_NONZERO"
+			return ev
+		}
 	}
 	if status != http.StatusOK {
 		ev.check = "HTTP_STATUS_NOT_200"
@@ -645,22 +727,21 @@ func evaluatePreflightResponse(p *preflightPlan, index, status int, headers map[
 		return ev
 	}
 	ev.parsed, ev.toolCalls = parsed, len(parsed.ToolCalls)
-	usage, err := MeterContract{Model: p.cfg.Model}.usage(body, true)
-	if err != nil {
+	if ev.usage == nil {
 		ev.check = "USAGE_MISSING_OR_INVALID"
 		return ev
 	}
-	ev.usage = &usage
-	if usage.Reasoning > 0 {
-		ev.check = "REASONING_TOKENS_NONZERO"
-		return ev
-	}
 	if p.routeHeader != "" && headers[p.routeHeader] != p.cfg.RouteIdentity.Expected {
+		// An unverified channel cannot release an observed reservation.
 		ev.check = "ROUTE_IDENTITY_MISMATCH"
 		return ev
 	}
 	if index == 1 && (parsed.StopReason != "tool_calls" || len(parsed.ToolCalls) != 1) {
 		ev.check = "TOOL_CALL_NOT_EXACTLY_ONE"
+		return ev
+	}
+	if index == 2 && (parsed.StopReason != "stop" || len(parsed.ToolCalls) != 0 || strings.TrimSpace(parsed.Content) == "") {
+		ev.check = "FINAL_COMPLETION_NOT_TERMINAL_TEXT"
 		return ev
 	}
 	ev.check = preflightCheckOK
@@ -676,14 +757,22 @@ func (p *preflightPlan) capturedHeaders() []string {
 	return slices.Compact(names)
 }
 
-func preflightClient(cfg ProviderPreflightConfig, rootCAs *x509.CertPool) *http.Client {
+func preflightClient(cfg ProviderPreflightConfig, env preflightEnv) *http.Client {
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
+	endpoint, _ := url.Parse(cfg.Endpoint) // numeric TLS loopback validated before claim
+	dialer := &net.Dialer{Timeout: timeout}
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			Proxy:                  nil, // never route through an environment proxy
-			DialContext:            (&net.Dialer{Timeout: timeout}).DialContext,
-			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: rootCAs},
+			Proxy: nil, // never route through an environment proxy
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if network != "tcp" || addr != endpoint.Host {
+					return nil, ErrPreflightExternalGate
+				}
+				return dialer.DialContext(ctx, network, addr)
+			},
+			DisableCompression:     true,
+			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: env.rootCAs, VerifyConnection: env.admission.pin},
 			TLSHandshakeTimeout:    timeout,
 			ResponseHeaderTimeout:  timeout,
 			DisableKeepAlives:      true,
@@ -743,9 +832,24 @@ func (p *preflightPlan) send(ctx context.Context, client *http.Client, env prefl
 		raw = raw[:p.cfg.MaxResponseBytes]
 		rec.ResponseBodyTruncated = true
 	}
-	text, red := redactKey(string(raw), key)
-	rec.CredentialRedacted = rec.CredentialRedacted || red
-	stored, stripped := stripPreflightHiddenReasoning([]byte(text))
+	var stored []byte
+	var stripped []PreflightStrippedField
+	if readErr == nil && !rec.ResponseBodyTruncated {
+		stored, stripped = projectPreflightResponse(raw, resp.StatusCode == http.StatusOK && strings.HasPrefix(strings.ToLower(rec.ResponseHeaders["Content-Type"]), "application/json"))
+		// Detect credential echoes before projecting away private/error fields.
+		rec.CredentialRedacted = rec.CredentialRedacted || bytes.Contains(raw, []byte(key))
+		text, red := redactKey(string(stored), key)
+		rec.CredentialRedacted = rec.CredentialRedacted || red
+		stored = []byte(text)
+		if rec.CredentialRedacted {
+			// Retain only non-content fields so a credential echo does not
+			// discard numeric billing observations.
+			stored, _ = projectPreflightResponse(raw, false)
+			if bytes.Contains(stored, []byte(key)) {
+				stored = nil
+			}
+		}
+	}
 	rec.ResponseBody, rec.ResponseBodySHA256 = string(stored), sha256Hex(stored)
 	if stripped != nil {
 		rec.StrippedHiddenFields = stripped
@@ -755,16 +859,19 @@ func (p *preflightPlan) send(ctx context.Context, client *http.Client, env prefl
 		rec.TransportError, rec.Check = msg, "TRANSPORT_ERROR"
 		return rec, preflightEvaluation{check: rec.Check}
 	}
-	ev := p.evaluateRecord(rec)
+	ev := p.evaluateRecord(rec, env.admission.binding)
 	rec.Check = ev.check
 	return rec, ev
 }
 
-func (p *preflightPlan) evaluateRecord(rec PreflightRequestEvidence) preflightEvaluation {
+func (p *preflightPlan) evaluateRecord(rec PreflightRequestEvidence, binding PreflightBinding) preflightEvaluation {
 	if rec.ResponseBodyTruncated {
 		return preflightEvaluation{check: "RESPONSE_TOO_LARGE"}
 	}
-	ev := evaluatePreflightResponse(p, rec.Index, rec.HTTPStatus, rec.ResponseHeaders, []byte(rec.ResponseBody), len(rec.StrippedHiddenFields))
+	ev := evaluatePreflightResponse(p, binding, rec.Index, rec.HTTPStatus, rec.ResponseHeaders, []byte(rec.ResponseBody), len(rec.StrippedHiddenFields))
+	if rec.CredentialRedacted && rec.HTTPStatus == http.StatusOK && ev.check != "USAGE_EXCEEDS_RESERVATION" && ev.check != "REASONING_TOKENS_NONZERO" {
+		ev.check = "RESPONSE_CREDENTIAL_ECHO"
+	}
 	return ev
 }
 
@@ -775,11 +882,10 @@ func fillEvaluation(rec *PreflightRequestEvidence, ev preflightEvaluation) {
 	}
 }
 
-// RunProviderPreflight is the locked-by-default entry. Without a matching
-// Owner authorization record it refuses with zero dials. All config, byte,
-// authorization and credential checks happen before the first dial.
+// RunProviderPreflight has no trusted online admission source in this release.
+// No CLI-supplied document can authorize a credential lookup or a dial.
 func RunProviderPreflight(ctx context.Context, cfg ProviderPreflightConfig, auth *ProviderPreflightAuthorization) (ProviderPreflightEvidence, error) {
-	return runProviderPreflight(ctx, cfg, auth, preflightEnv{now: time.Now, getenv: os.Getenv})
+	return runProviderPreflight(ctx, cfg, auth, preflightEnv{now: time.Now})
 }
 
 func runProviderPreflight(ctx context.Context, cfg ProviderPreflightConfig, auth *ProviderPreflightAuthorization, env preflightEnv) (ProviderPreflightEvidence, error) {
@@ -796,35 +902,62 @@ func runProviderPreflight(ctx context.Context, cfg ProviderPreflightConfig, auth
 	if err := checkPreflightWire(cfg, p.frozen.Request1Body, cfg.Request1MaxInputBytes); err != nil {
 		return ProviderPreflightEvidence{}, fmt.Errorf("%w: request 1: %v", ErrPreflightRequestBytesRefused, err)
 	}
+	if err := env.admission.check(cfg, auth); err != nil {
+		return ProviderPreflightEvidence{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return ProviderPreflightEvidence{}, err
+	}
 	key := env.getenv(cfg.APIKeyEnv)
 	if key == "" || strings.IndexFunc(key, func(r rune) bool { return r <= 0x20 || r >= 0x7f }) >= 0 {
 		return ProviderPreflightEvidence{}, fmt.Errorf("%w: environment variable %s is unset or not a single printable token", ErrPreflightCredentialUnavailable, cfg.APIKeyEnv)
 	}
+	dir, err := env.admission.claim(auth)
+	if err != nil {
+		return ProviderPreflightEvidence{}, err
+	}
 	ev := ProviderPreflightEvidence{SchemaVersion: PreflightEvidenceSchema, AuthorizationID: auth.AuthorizationID,
 		Endpoint: cfg.Endpoint, Model: cfg.Model, ConfigSHA256: p.frozen.ConfigSHA256, Request1SHA256: p.frozen.Request1SHA256,
-		TemplateSHA256: p.frozen.TemplateSHA256, StartedAt: env.now().UTC().Format(time.RFC3339Nano), Requests: []PreflightRequestEvidence{}}
-	client := preflightClient(cfg, env.rootCAs)
+		TemplateSHA256: p.frozen.TemplateSHA256, Binding: auth.Binding, StartedAt: env.now().UTC().Format(time.RFC3339Nano), Requests: []PreflightRequestEvidence{}}
+	client := preflightClient(cfg, env)
 	stop := func(after int, reason string) {
 		ev.Verdict, ev.StopReason, ev.StopAfterRequest = PreflightVerdictStopped, reason, after
 	}
-	rec1, eval1 := p.send(ctx, client, env, key, 1, p.frozen.Request1Body)
-	fillEvaluation(&rec1, eval1)
-	ev.Requests = append(ev.Requests, rec1)
-	if rec1.Check != preflightCheckOK {
-		stop(1, rec1.Check)
-	} else if body2, err := preflightRequest2(p, eval1.parsed); err != nil {
-		stop(1, "REQUEST2_TEMPLATE_VIOLATION")
-	} else if reason := validatePreflightRequest2(p, eval1.parsed, body2); reason != "" {
-		stop(1, reason)
-	} else {
-		rec2, eval2 := p.send(ctx, client, env, key, 2, body2)
-		fillEvaluation(&rec2, eval2)
-		ev.Requests = append(ev.Requests, rec2)
-		if rec2.Check != preflightCheckOK {
-			stop(2, rec2.Check)
-		} else {
-			ev.Verdict, ev.StopAfterRequest = PreflightVerdictPass, 2
-			ev.RouteIdentityVerified = p.routeHeader != ""
+	body := p.frozen.Request1Body
+	for index := 1; index <= preflightRequests; index++ {
+		if err := env.admission.reserve(dir, auth, env.now(), index, body); err != nil {
+			if index == 1 {
+				return ProviderPreflightEvidence{}, fmt.Errorf("%w: reservation before first request: %v", ErrPreflightStopped, err)
+			}
+			stop(index-1, "ADMISSION_RESERVATION_REFUSED")
+			break
+		}
+		rec, eval := p.send(ctx, client, env, key, index, body)
+		fillEvaluation(&rec, eval)
+		rec.account(auth.Binding, rec.ResponseHeaders[p.routeHeader] == p.cfg.RouteIdentity.Expected)
+		ev.Requests = append(ev.Requests, rec)
+		if err := env.admission.settle(dir, rec); err != nil {
+			r := &ev.Requests[len(ev.Requests)-1]
+			r.AccountingStatus, r.LockedCostPicos = "persistence_failed", r.ReservedCostPicos
+			stop(index, "ACCOUNTING_PERSISTENCE_FAILED")
+			break
+		}
+		if rec.Check != preflightCheckOK {
+			stop(index, rec.Check)
+			break
+		}
+		if index == preflightRequests {
+			ev.Verdict, ev.StopAfterRequest, ev.RouteIdentityVerified = PreflightVerdictPass, index, true
+			break
+		}
+		body, err = preflightRequest2(p, eval.parsed)
+		if err != nil {
+			stop(index, "REQUEST2_TEMPLATE_VIOLATION")
+			break
+		}
+		if reason := validatePreflightRequest2(p, eval.parsed, body); reason != "" {
+			stop(index, reason)
+			break
 		}
 	}
 	ev.FinishedAt = env.now().UTC().Format(time.RFC3339Nano)
@@ -859,7 +992,8 @@ func VerifyProviderPreflightEvidence(cfg ProviderPreflightConfig, raw []byte) (P
 	}
 	if ev.SchemaVersion != PreflightEvidenceSchema || ev.Endpoint != cfg.Endpoint || ev.Model != cfg.Model ||
 		ev.ConfigSHA256 != p.frozen.ConfigSHA256 || ev.Request1SHA256 != p.frozen.Request1SHA256 || ev.TemplateSHA256 != p.frozen.TemplateSHA256 ||
-		!preflightAuthIDPattern.MatchString(ev.AuthorizationID) {
+		!preflightAuthIDPattern.MatchString(ev.AuthorizationID) || !validPreflightBinding(ev.Binding) ||
+		p.routeHeader == "" || ev.Binding.ChannelID != cfg.RouteIdentity.Expected {
 		return fail("identity fields do not match the frozen config")
 	}
 	if len(ev.Requests) < 1 || len(ev.Requests) > cfg.MaxRequests {
@@ -897,12 +1031,21 @@ func VerifyProviderPreflightEvidence(cfg ProviderPreflightConfig, raw []byte) (P
 				return fail("request %d transport error with check %q", i+1, check)
 			}
 		} else {
-			e := p.evaluateRecord(rec)
+			e := p.evaluateRecord(rec, ev.Binding)
 			if e.check != check || e.model != rec.ResponseModel || e.finishReason != rec.FinishReason || e.toolCalls != rec.ToolCallCount ||
-				(e.usage == nil) != (rec.Usage == nil) || (e.usage != nil && *e.usage != *rec.Usage) {
+				!slices.Equal(e.usageKeys, rec.UsageKeys) || (e.usage == nil) != (rec.Usage == nil) || (e.usage != nil && *e.usage != *rec.Usage) {
 				return fail("request %d recorded decision %q differs from re-derived %q", i+1, check, e.check)
 			}
 			resp1 = e.parsed
+		}
+		expected := rec
+		expected.account(ev.Binding, rec.ResponseHeaders[p.routeHeader] == cfg.RouteIdentity.Expected)
+		if rec.AccountingStatus == "persistence_failed" && i == len(ev.Requests)-1 {
+			expected.AccountingStatus, expected.LockedCostPicos = rec.AccountingStatus, expected.ReservedCostPicos
+			check = "ACCOUNTING_PERSISTENCE_FAILED"
+		}
+		if expected.AccountingStatus != rec.AccountingStatus || expected.LockedCostPicos != rec.LockedCostPicos || expected.ReservedCostPicos != rec.ReservedCostPicos {
+			return fail("request %d accounting inconsistent", i+1)
 		}
 		if check != preflightCheckOK && i != len(ev.Requests)-1 {
 			return fail("request %d failed (%s) but a later request was sent", i+1, check)
@@ -921,7 +1064,10 @@ func VerifyProviderPreflightEvidence(cfg ProviderPreflightConfig, raw []byte) (P
 			wantReason = validatePreflightRequest2(p, resp1, body2)
 		}
 		if wantReason == "" {
-			return fail("request 2 was valid but not sent")
+			if ev.StopReason != "ADMISSION_RESERVATION_REFUSED" {
+				return fail("request 2 was valid but not sent")
+			}
+			wantReason = "ADMISSION_RESERVATION_REFUSED"
 		}
 	}
 	if ev.Verdict != wantVerdict || ev.StopReason != wantReason || ev.StopAfterRequest != wantAfter || ev.RouteIdentityVerified != wantRoute {

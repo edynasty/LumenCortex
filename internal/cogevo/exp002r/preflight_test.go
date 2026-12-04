@@ -46,7 +46,7 @@ type pfProvider struct {
 	auth     []string
 }
 
-func newPFProvider(t *testing.T, useTLS bool, reply func(n int64, r *http.Request) pfReply) *pfProvider {
+func newPFProvider(t *testing.T, _ bool, reply func(n int64, r *http.Request) pfReply) *pfProvider {
 	t.Helper()
 	p := &pfProvider{}
 	p.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +73,7 @@ func newPFProvider(t *testing.T, useTLS bool, reply func(n int64, r *http.Reques
 			_ = c.Close()
 			return
 		}
+		w.Header().Set("X-Route", "fixture-channel")
 		for k, v := range rep.headers {
 			w.Header().Set(k, v)
 		}
@@ -93,11 +94,7 @@ func newPFProvider(t *testing.T, useTLS bool, reply func(n int64, r *http.Reques
 			p.conns.Add(1)
 		}
 	}
-	if useTLS {
-		p.srv.StartTLS()
-	} else {
-		p.srv.Start()
-	}
+	p.srv.StartTLS()
 	t.Cleanup(p.srv.Close)
 	return p
 }
@@ -121,6 +118,7 @@ func pfConfig(t *testing.T, endpoint string) ProviderPreflightConfig {
 	}
 	cfg.Endpoint = endpoint + mockChatRoute
 	cfg.TimeoutSeconds = 5
+	cfg.RouteIdentity = PreflightRouteIdentity{Mode: RouteIdentityHeaderEquals, Header: "X-Route", Expected: "fixture-channel"}
 	return cfg
 }
 
@@ -137,13 +135,30 @@ func pfAuth(t *testing.T, cfg ProviderPreflightConfig) *ProviderPreflightAuthori
 		IssuedAt: now.Add(-time.Hour).Format(time.RFC3339), ExpiresAt: now.Add(time.Hour).Format(time.RFC3339), Signer: "test-owner"}
 }
 
-func pfEnv(p *pfProvider, cfg ProviderPreflightConfig) preflightEnv {
-	var pool *x509.CertPool
-	if c := p.srv.Certificate(); c != nil {
-		pool = x509.NewCertPool()
-		pool.AddCert(c)
+func pfEnv(t *testing.T, p *pfProvider, cfg ProviderPreflightConfig, auth *ProviderPreflightAuthorization) preflightEnv {
+	t.Helper()
+	c := p.srv.Certificate()
+	pool := x509.NewCertPool()
+	pool.AddCert(c)
+	executable, err := preflightExecutableSHA256()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return preflightEnv{now: time.Now, rootCAs: pool, getenv: func(k string) string {
+	if auth != nil {
+		auth.Binding = PreflightBinding{ExecutableSHA256: executable, CandidateCommit: strings.Repeat("a", 40), CandidateTree: strings.Repeat("b", 40),
+			ChannelID: cfg.RouteIdentity.Expected, TLSSPKISHA256: sha256Hex(c.RawSubjectPublicKeyInfo), CostEvidenceSHA256: strings.Repeat("c", 64),
+			PromptTokenCaps: [2]int64{2048, 8192}, RequestCostCapsPicos: [2]int64{10, 20}, TotalCostCapPicos: 30}
+	}
+	raw, _ := canonicalRecord(auth)
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	d := &preflightAdmission{root: root, authorizationSHA256: sha256Hex(raw)}
+	if auth != nil {
+		d.binding = auth.Binding
+	}
+	return preflightEnv{now: time.Now, rootCAs: pool, admission: d, getenv: func(k string) string {
 		if k == cfg.APIKeyEnv {
 			return preflightCanary
 		}
@@ -155,7 +170,8 @@ func pfEnv(p *pfProvider, cfg ProviderPreflightConfig) preflightEnv {
 // invariants: no canary anywhere in error/evidence, evidence re-verifies offline.
 func pfRun(t *testing.T, p *pfProvider, cfg ProviderPreflightConfig) (ProviderPreflightEvidence, []byte, error) {
 	t.Helper()
-	ev, err := runProviderPreflight(context.Background(), cfg, pfAuth(t, cfg), pfEnv(p, cfg))
+	a := pfAuth(t, cfg)
+	ev, err := runProviderPreflight(context.Background(), cfg, a, pfEnv(t, p, cfg, a))
 	b, _ := json.Marshal(ev)
 	if strings.Contains(string(b), preflightCanary) || (err != nil && strings.Contains(err.Error(), preflightCanary)) {
 		t.Fatalf("credential canary leaked: err=%v evidence=%s", err, b)
@@ -200,7 +216,7 @@ func TestPreflightHappyPathExactlyTwoSerialRequestsOverTLS(t *testing.T) {
 		string(r2.Messages[3]["tool_call_id"]) != `"call_pf_1"` || strings.Contains(string(p.bodies[1]), "reasoning") {
 		t.Fatalf("request 2 must replay public tool_calls verbatim with the tool result and no hidden reasoning: %s", p.bodies[1])
 	}
-	if ev.Requests[1].Usage == nil || ev.Requests[1].Usage.Prompt != 180 || ev.Requests[0].ResponseModel != FixedModelID || ev.RouteIdentityVerified {
+	if ev.Requests[1].Usage == nil || ev.Requests[1].Usage.Prompt != 180 || ev.Requests[0].ResponseModel != FixedModelID || !ev.RouteIdentityVerified {
 		t.Fatalf("evidence fields: %+v", ev.Requests)
 	}
 }
@@ -208,7 +224,7 @@ func TestPreflightHappyPathExactlyTwoSerialRequestsOverTLS(t *testing.T) {
 func TestPreflightLockedAndMismatchedAuthorizationRefuseWithZeroDials(t *testing.T) {
 	p := newPFProvider(t, false, pfHappy)
 	cfg := pfConfig(t, p.srv.URL)
-	if _, err := runProviderPreflight(context.Background(), cfg, nil, pfEnv(p, cfg)); !errors.Is(err, ErrPreflightLocked) {
+	if _, err := runProviderPreflight(context.Background(), cfg, nil, preflightEnv{now: time.Now}); !errors.Is(err, ErrPreflightLocked) {
 		t.Fatalf("no authorization record must lock the entry: %v", err)
 	}
 	now := time.Now().UTC()
@@ -231,13 +247,14 @@ func TestPreflightLockedAndMismatchedAuthorizationRefuseWithZeroDials(t *testing
 	} {
 		a := pfAuth(t, cfg)
 		mutate(a)
-		if _, err := runProviderPreflight(context.Background(), cfg, a, pfEnv(p, cfg)); !errors.Is(err, ErrPreflightAuthorizationMismatch) {
+		if _, err := runProviderPreflight(context.Background(), cfg, a, preflightEnv{now: time.Now}); !errors.Is(err, ErrPreflightAuthorizationMismatch) {
 			t.Errorf("%s: mismatched authorization not refused: %v", name, err)
 		}
 	}
-	env := pfEnv(p, cfg)
+	a := pfAuth(t, cfg)
+	env := pfEnv(t, p, cfg, a)
 	env.getenv = func(string) string { return "" }
-	if _, err := runProviderPreflight(context.Background(), cfg, pfAuth(t, cfg), env); !errors.Is(err, ErrPreflightCredentialUnavailable) {
+	if _, err := runProviderPreflight(context.Background(), cfg, a, env); !errors.Is(err, ErrPreflightCredentialUnavailable) {
 		t.Fatalf("missing credential not refused: %v", err)
 	}
 	if p.hits.Load() != 0 || p.conns.Load() != 0 {
@@ -263,7 +280,7 @@ func TestPreflightConfigAndByteDriftRefusedBeforeDial(t *testing.T) {
 		"model":             func(c *ProviderPreflightConfig) { c.Model = "deepseek-v4-pro" },
 		"plain_http_remote": func(c *ProviderPreflightConfig) { c.Endpoint = "http://example.invalid/v1/chat/completions" },
 		"userinfo": func(c *ProviderPreflightConfig) {
-			c.Endpoint = strings.Replace(c.Endpoint, "http://", "http://u:p@", 1)
+			c.Endpoint = strings.Replace(c.Endpoint, "https://", "https://u:p@", 1)
 		},
 		"query": func(c *ProviderPreflightConfig) { c.Endpoint += "?key=x" },
 		"other_path": func(c *ProviderPreflightConfig) {
@@ -281,7 +298,7 @@ func TestPreflightConfigAndByteDriftRefusedBeforeDial(t *testing.T) {
 		cfg.EvidenceResponseHeaders = append([]string(nil), base.EvidenceResponseHeaders...)
 		auth := pfAuth(t, base)
 		mutate(&cfg)
-		if _, err := runProviderPreflight(context.Background(), cfg, auth, pfEnv(p, base)); err == nil ||
+		if _, err := runProviderPreflight(context.Background(), cfg, auth, preflightEnv{now: time.Now}); err == nil ||
 			!(errors.Is(err, ErrPreflightConfigInvalid) || errors.Is(err, ErrPreflightRequestBytesRefused)) {
 			t.Errorf("%s: drifted config not refused before dial: %v", name, err)
 		}
@@ -408,7 +425,7 @@ func TestPreflightCredentialEchoIsRedacted(t *testing.T) {
 	})
 	cfg := pfConfig(t, p.srv.URL)
 	ev, b, err := pfRun(t, p, cfg)
-	if !errors.Is(err, ErrPreflightStopped) || !ev.Requests[0].CredentialRedacted || !strings.Contains(string(b), preflightRedacted) {
+	if !errors.Is(err, ErrPreflightStopped) || !ev.Requests[0].CredentialRedacted || strings.Contains(string(b), "invalid key") {
 		t.Fatalf("echoed credential not redacted: %s", b)
 	}
 }
@@ -430,7 +447,7 @@ func TestPreflightEvidenceTamperingFailsOfflineVerification(t *testing.T) {
 		"response1": func(e *ProviderPreflightEvidence) { e.Requests[0].ResponseBody = pfFinalResponse },
 		"check":     func(e *ProviderPreflightEvidence) { e.Requests[1].Check = "HTTP_STATUS_NOT_200" },
 		"config":    func(e *ProviderPreflightEvidence) { e.ConfigSHA256 = strings.Repeat("0", 64) },
-		"route":     func(e *ProviderPreflightEvidence) { e.RouteIdentityVerified = true },
+		"route":     func(e *ProviderPreflightEvidence) { e.RouteIdentityVerified = false },
 	} {
 		var ev ProviderPreflightEvidence
 		_ = json.Unmarshal(raw, &ev)
@@ -450,7 +467,7 @@ func TestPreflightHiddenFieldNamesMatchParser(t *testing.T) {
 		if err != nil || !out.HiddenReasoningStripped {
 			t.Errorf("%s: parser does not treat it as hidden reasoning (%v)", name, err)
 		}
-		if stored, stripped := stripPreflightHiddenReasoning([]byte(body)); len(stripped) != 1 || strings.Contains(string(stored), `"`+name+`"`) {
+		if stored, stripped := projectPreflightResponse([]byte(body), true); len(stripped) != 1 || strings.Contains(string(stored), `"`+name+`"`) {
 			t.Errorf("%s: not stripped from evidence", name)
 		}
 	}

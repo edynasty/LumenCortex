@@ -75,6 +75,7 @@ type LedgerEntry struct {
 // unknown: no invoice or proof of spend is available to the proxy.
 type ProxyState struct {
 	RunID                     string           `json:"runId"`
+	AuthorizationRefSHA256    string           `json:"authorizationRefSha256,omitempty"`
 	Stage                     string           `json:"stage"`
 	Meter                     MeterContract    `json:"meter"`
 	UpstreamID                string           `json:"upstreamId"`
@@ -446,12 +447,15 @@ func (p *AdmissionProxy) loadOrInitState(want ProxyState, create bool) error {
 	if err != nil {
 		return quotaStateErr("cannot read verified ledger: " + err.Error())
 	}
-	if s.Meter != want.Meter || s.UpstreamID != want.UpstreamID || s.Stage != want.Stage || s.RunID != want.RunID ||
+	if s.AuthorizationRefSHA256 != want.AuthorizationRefSHA256 || s.Meter != want.Meter || s.UpstreamID != want.UpstreamID || s.Stage != want.Stage || s.RunID != want.RunID ||
 		s.MaxTokensPerBranch != want.MaxTokensPerBranch || s.PreforkMaxRequests != want.PreforkMaxRequests || s.BranchMaxRequests != want.BranchMaxRequests ||
 		s.MaxRequestsPerTask != want.MaxRequestsPerTask || s.RecoveryReserveRequests != want.RecoveryReserveRequests || s.MaxRecoveryRetries != want.MaxRecoveryRetries ||
 		s.MaxStepsPerBranch != want.MaxStepsPerBranch || s.PreforkMaxSteps != want.PreforkMaxSteps ||
 		s.MaxConcurrency != want.MaxConcurrency || s.RequestTimeout != want.RequestTimeout {
 		return quotaStateErr("run, route, meter, or fixed limits changed")
+	}
+	if p.cfg.Open == OpenResume && (want.MaxRequests != s.MaxRequests || want.MaxTokens != s.MaxTokens || want.MaxCostPicos != s.MaxCostPicos) {
+		return quotaStateErr("ledger quota differs from registered budget")
 	}
 	if want.MaxRequests > s.MaxRequests || want.MaxTokens > s.MaxTokens || want.MaxCostPicos > s.MaxCostPicos {
 		return quotaStateErr("quota cannot increase on restart")
