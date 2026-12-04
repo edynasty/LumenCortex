@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -91,14 +90,20 @@ type Stage1CorpusIndex struct {
 	AllowPaidNetwork       bool           `json:"allowPaidNetwork"`
 }
 
-// FixedGitEnv returns a deterministic, isolated Git environment immune to host gpgsign/hooks/user config.
+// FixedGitEnv returns a deterministic, fully pinned Git environment (nothing inherited except PATH)
+// immune to host gpgsign/hooks/user/system config and system attributes. Repository-level
+// configuration is NOT covered here: host git on agent-writable repositories must go through
+// gitControlView (OPUS-FINAL-SNAPSHOT-01).
 func FixedGitEnv(tmpHome string) []string {
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + tmpHome,
+		"XDG_CONFIG_HOME=" + tmpHome,
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_ATTR_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
 		"GIT_AUTHOR_NAME=LumenCortex EXP002R",
 		"GIT_AUTHOR_EMAIL=exp002r@lumencortex.local",
 		"GIT_COMMITTER_NAME=LumenCortex EXP002R",
@@ -119,7 +124,17 @@ func MaterializeTaskWorkspace(corpusRoot string, spec Stage1TaskSpec, destDir st
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return "", err
 	}
-	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+	absDest, err := filepath.Abs(destDir)
+	if err != nil {
+		return "", err
+	}
+	// Host git below trusts destDir/.git as harness-written. Refuse any pre-existing entry
+	// rather than re-initialising (and honouring) a foreign repository.
+	gitDir := filepath.Join(absDest, ".git")
+	if _, err := os.Lstat(gitDir); !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%w: materialize destination %s already contains .git (lstat err=%v)", ErrUntrustedGitMetadata, destDir, err)
+	}
+	err = filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -130,9 +145,15 @@ func MaterializeTaskWorkspace(corpusRoot string, spec Stage1TaskSpec, destDir st
 		if rel == "." {
 			return nil
 		}
+		if slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"), isGitControlComponent) {
+			return fmt.Errorf("%w: corpus workspace entry %s", ErrUntrustedGitMetadata, filepath.ToSlash(rel))
+		}
 		dst := filepath.Join(destDir, rel)
 		if d.IsDir() {
 			return os.MkdirAll(dst, 0o755)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%w: corpus workspace entry %s (mode %s)", ErrUnsupportedSnapshotObject, filepath.ToSlash(rel), d.Type())
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -153,21 +174,13 @@ func MaterializeTaskWorkspace(corpusRoot string, spec Stage1TaskSpec, destDir st
 	}
 	defer os.RemoveAll(tmpHome)
 	env := FixedGitEnv(tmpHome)
-
-	runGit := func(args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = destDir
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-
-	if _, err := runGit("init", "-b", "main"); err != nil {
+	// `git init` targets the working directory and reads no repository config (none exists).
+	if _, err := runTrustedGit(absDest, env, "init", "-b", "main"); err != nil {
 		return "", err
 	}
+	// Every later call names the repository explicitly; no discovery, harness-written config only.
+	repoEnv := append(slices.Clone(env), "GIT_DIR="+gitDir, "GIT_WORK_TREE="+absDest)
+	runGit := func(args ...string) (string, error) { return runTrustedGit(absDest, repoEnv, args...) }
 	if _, err := runGit("config", "commit.gpgsign", "false"); err != nil {
 		return "", err
 	}
