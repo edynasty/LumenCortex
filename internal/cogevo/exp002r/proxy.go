@@ -215,6 +215,9 @@ type AdmissionProxy struct {
 	inFlight      atomic.Int64
 	maxInFlight   atomic.Int64
 	stopped       atomic.Bool
+	// localDenials maps request ID -> the proxy's own pre-dispatch refusal code
+	// (OPUS-FINAL-LIFECYCLE-02). In-process harness state, never upstream bytes.
+	localDenials sync.Map
 }
 
 // NewAdmissionProxy refuses unknown providers before touching the ledger or
@@ -417,8 +420,30 @@ func writeProxyError(w http.ResponseWriter, code int, reason string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": reason, "status": code})
 }
 
+// noteLocalDenial records that the proxy itself refused reqID before any
+// upstream dial. Only the executor that owns this proxy object can read it.
+func (p *AdmissionProxy) noteLocalDenial(reqID, reason string) {
+	if reqID = strings.TrimSpace(reqID); reqID != "" {
+		p.localDenials.Store(reqID, reason)
+	}
+}
+
+// LocalDenialReason reports the proxy's own pre-dispatch refusal code for
+// reqID (e.g. BRANCH_TOKEN_BUDGET_EXHAUSTED, RUN_STOPPED). ok=false means the
+// proxy did not refuse reqID locally: any failure then came from the upstream
+// exchange. This is a structured harness-side decision, never parsed from a
+// response body, and upstream headers are never relayed to the executor.
+func (p *AdmissionProxy) LocalDenialReason(reqID string) (string, bool) {
+	v, ok := p.localDenials.Load(reqID)
+	if !ok {
+		return "", false
+	}
+	return v.(string), true
+}
+
 func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.IsStopped() {
+		p.noteLocalDenial(r.Header.Get("X-Request-ID"), "RUN_STOPPED")
 		writeProxyError(w, http.StatusServiceUnavailable, "RUN_STOPPED")
 		return
 	}
@@ -494,6 +519,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Model: meter.Model, Status: ledgerInFlight, Bounds: bound, ReservedTokens: tokens, ReservedCostPicos: cost, ReservedCostUSD: dollars(cost)}
 	idx, code, reason := p.reserve(entry)
 	if code != 0 {
+		p.noteLocalDenial(reqID, reason)
 		writeProxyError(w, code, reason)
 		return
 	}
@@ -506,6 +532,7 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	upReq.Header.Set("X-Exp-Tag", expTag)
 	if p.IsStopped() {
 		p.uncertain(idx, 0, "STOPPED_BEFORE_UPSTREAM")
+		p.noteLocalDenial(reqID, "RUN_STOPPED")
 		writeProxyError(w, http.StatusServiceUnavailable, "RUN_STOPPED")
 		return
 	}
