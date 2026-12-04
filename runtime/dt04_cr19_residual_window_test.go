@@ -385,7 +385,10 @@ func TestCR19DeterministicDriftAtJobDrainAndServiceStop(t *testing.T) {
 		defer lock.Release()
 		// Even under bare Default (no Expect/Discard), if the checkout drifts during drain
 		// (for instance a clean commit that was already applied or a file edit), replan must catch it.
-		_, lease, err := engine.cleanupOwnedWorktree(ctx, handle.ID, WorktreeCleanup{}, func(worktree func(context.Context) error) error {
+		_, lease, err := engine.cleanupOwnedWorktree(ctx, handle.ID, WorktreeCleanup{}, func(prepare func(context.Context) error, worktree func(context.Context) error) error {
+			if err := prepare(ctx); err != nil {
+				return err
+			}
 			// Advance main and worktree to a brand-new commit during drain so UnappliedCommits stays empty,
 			// proving inspectionDrifted itself catches HEAD/digest drift even when safe-default checks pass.
 			commitIn(t, identity.Path, "during-drain.txt", "drain commit\n")

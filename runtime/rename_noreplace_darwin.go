@@ -9,15 +9,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// renameNoReplace renames from to to in one renamex_np(RENAME_EXCL) call: the kernel refuses an existing destination,
-// including one created after any check the caller made, so nothing is ever replaced.
-func renameNoReplace(from, to string) error {
-	err := unix.RenamexNp(from, to, unix.RENAME_EXCL)
-	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) {
+// renameAtNoReplace renames fromName inside fromDirFD to toName inside toDirFD in one renameatx_np(RENAME_EXCL)
+// syscall: the kernel pins both parent directories and refuses any existing destination, including one created
+// concurrently. Filesystems without RENAME_EXCL report errNoReplaceUnsupported; there is no fallback to plain rename.
+func renameAtNoReplace(fromDirFD int, fromName string, toDirFD int, toName string, fromPath, toPath string) error {
+	err := unix.RenameatxNp(fromDirFD, fromName, toDirFD, toName, unix.RENAME_EXCL)
+	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
 		return errNoReplaceUnsupported
 	}
 	if err != nil {
-		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+		return &os.LinkError{Op: "rename", Old: fromPath, New: toPath, Err: err}
 	}
 	return nil
+}
+
+// renameNoReplace renames from to to in one renameatx_np(RENAME_EXCL) call relative to AT_FDCWD.
+func renameNoReplace(from, to string) error {
+	return renameAtNoReplace(unix.AT_FDCWD, from, unix.AT_FDCWD, to, from, to)
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -19,38 +20,48 @@ import (
 	"github.com/edynasty/LumenCortex/internal/runlock"
 )
 
-// The recoverable worktree quarantine vault (ADR-0005, DT04-CR-19) is a data retention area, not a deferred
-// deletion queue. A removed checkout is renamed into it, and Core never unlinks a byte of it again: an external
-// process may still hold a file descriptor or a working directory inside the checkout, and no check Core can run
-// (witness, rename, lock, delay) excludes such a writer from an unlink. The only ways out are a restore (the payload
-// is renamed back out, never replaced over an existing path) and the reclamation of an item whose only content is
-// Core's own metadata.
+// The recoverable worktree quarantine vault (ADR-0005, DT04-CR-19) is a pure data retention area, never a deferred
+// deletion queue. A removed checkout is atomically renamed (no-replace) directly into .lc-quarantine-vault/<id>
+// without wrapper directories or in-vault metadata files; Core's authoritative metadata lives separately in Core's
+// private control-state directory (<repoDir>/quarantine-meta/<id>.json), written once via O_CREAT|O_EXCL|O_NOFOLLOW
+// and atomic no-replace publish. Core never unlinks, truncates, or overwrites any file inside .lc-quarantine-vault:
+// an external process may still hold a file descriptor or working directory inside a checkout, and filename, type,
+// prefix, or parseable JSON inside the vault never grants deletion or overwrite authority (Principle D4).
+//
+// The only way data leaves the vault is an atomic dirfd-pinned no-replace rename out (restore or interrupted-admission
+// recovery). Legacy wrapper items written by earlier builds (<vault>/<id>/{checkout/, meta.json} or .purging-<id>)
+// remain discoverable read-only, counted in usage, untouched by maintenance, and restorable as whole items.
 const (
 	quarantineVaultDirName    = ".lc-quarantine-vault"
+	quarantineMetaDirName     = "quarantine-meta"
 	quarantineVaultLockID     = "wt_quarantine_vault"
 	quarantineStagingPrefix   = ".staging-"
-	quarantinePurgingPrefix   = ".purging-" // written only by earlier candidates; recognised, never created
+	quarantinePurgingPrefix   = ".purging-" // written only by earlier candidates; recognised read-only, never created
 	quarantineEntryPrefix     = "qv-"
 	quarantineRecoveredPrefix = "recovered-"
-	quarantineMetaName        = "meta.json"
-	quarantineMetaTmpName     = "meta.json.tmp"
-	quarantineCheckoutName    = "checkout"
+	quarantineMetaName        = "meta.json"     // legacy in-vault metadata name; read-only compatibility only
+	quarantineMetaTmpName     = "meta.json.tmp" // legacy temp name; never written or deleted by Core
+	quarantineCheckoutName    = "checkout"      // legacy wrapper checkout subdir; read-only compatibility only
+
+	quarantineMetaMaxBytes = 1 << 20 // 1 MiB upper bound on reading any metadata JSON file
 
 	QuarantineStateStaging     = "staging"
 	QuarantineStateQuarantined = "quarantined"
 	QuarantineStateDrifted     = "drifted"
 	// QuarantineStateInterruptedAdmission is a `.staging-` item: a crash or failure between the move into the vault
-	// and its commit. The owner's next cleanup returns it to its bound path; a restore takes it out at any time.
+	// and its publish. The owner's next authorized cleanup returns it to its bound path; a restore takes it out at
+	// any time.
 	QuarantineStateInterruptedAdmission = "interrupted_admission"
 	// QuarantineStateInterruptedDisposal is a `.purging-` item an earlier candidate's Purge or GC left behind.
 	QuarantineStateInterruptedDisposal = "interrupted_disposal"
-	// QuarantineStateUnrecognized is an item whose metadata is missing, unreadable or names another item, or a
-	// vault entry Core did not create. It is retained, counted and restorable to a recovery path only.
+	// QuarantineStateUnrecognized is an item whose control metadata is missing, unreadable, mismatched in directory
+	// identity, or a vault entry Core did not create. It is retained, counted and restorable to a recovery path only.
 	QuarantineStateUnrecognized = "unrecognized"
 
-	// QuarantinePayloadCheckout: a restore moves the item's checkout directory and drops the item's metadata.
+	// QuarantinePayloadCheckout: the vault item itself is a control-verified checkout directory that restores cleanly
+	// in one atomic no-replace move with zero leftover residue in the vault.
 	QuarantinePayloadCheckout = "checkout"
-	// QuarantinePayloadItem: a restore moves the whole item as it is.
+	// QuarantinePayloadItem: a restore moves the whole vault entry as it is (legacy wrapper or unrecognized entry).
 	QuarantinePayloadItem = "item"
 
 	quarantineVaultLockWait = 30 * time.Second
@@ -70,7 +81,7 @@ var (
 	// ErrQuarantineRestoreConflict: the restore destination exists, appeared during the restore, is on another
 	// filesystem, or is inside the vault. Nothing was moved.
 	ErrQuarantineRestoreConflict = errors.New("quarantine restore destination is unusable")
-	// ErrQuarantineRestoreUnsupported: the platform or filesystem has no atomic no-replace rename, so a restore could
+	// ErrQuarantineRestoreUnsupported: the platform or filesystem has no atomic no-replace rename, so a move could
 	// replace a destination created concurrently. Nothing was moved.
 	ErrQuarantineRestoreUnsupported = errors.New("quarantine restore needs an atomic no-replace rename, which this platform or filesystem does not provide")
 )
@@ -108,8 +119,9 @@ func (e *Engine) vaultLimits() (maxEntries int, maxBytes int64, reminder time.Du
 	return maxEntries, maxBytes, reminder, now
 }
 
-// QuarantinedWorktree describes one vault item. The fields up to CurrentWitness are the persisted metadata of an
-// item Core created; the rest are measured each time the vault is read.
+// QuarantinedWorktree describes one vault item. The persisted metadata fields live in Core's trusted control-state
+// directory (<repoDir>/quarantine-meta/<id>.json); drift, current size/entries, reminder, payload, and restore target
+// are computed read-only each time the vault is read.
 type QuarantinedWorktree struct {
 	ID                string     `json:"id"`
 	State             string     `json:"state"`
@@ -144,6 +156,10 @@ type QuarantinedWorktree struct {
 	Payload string `json:"payload,omitempty"`
 	// RestoreTarget is where a restore without an explicit destination moves the payload.
 	RestoreTarget string `json:"restoreTarget,omitempty"`
+
+	// controlVerified is true only when authoritative metadata came from Core's trusted control-state directory
+	// AND matched the vault item's live OS root directory identity. Never serialized.
+	controlVerified bool
 }
 
 // QuarantineVaultUsage is the vault's measured usage against its configured admission limits. Usage can exceed the
@@ -164,8 +180,9 @@ type QuarantineVaultReport struct {
 	Usage QuarantineVaultUsage  `json:"usage"`
 }
 
-// QuarantinePruneResult summarizes one maintenance pass. Maintenance deletes no user data: it only reclaims items
-// whose sole content is Core's metadata (a restore that finished moving the payload out).
+// QuarantinePruneResult summarizes one maintenance pass. Maintenance never deletes any file or directory inside the
+// user-data quarantine vault; it reports items due for disposition, drifted items, and all kept items while sweeping
+// only orphaned control-state metadata files outside the vault.
 type QuarantinePruneResult struct {
 	Reclaimed []string `json:"reclaimed,omitempty"`
 	Due       []string `json:"due,omitempty"`
@@ -175,6 +192,10 @@ type QuarantinePruneResult struct {
 
 func (e *Engine) quarantineVaultDir() string {
 	return filepath.Join(e.worktreeRoot, quarantineVaultDirName)
+}
+
+func (e *Engine) quarantineMetaDir() string {
+	return filepath.Join(e.repoDir, quarantineMetaDirName)
 }
 
 // validVaultItemName accepts any single path element: an item is addressed by its directory name, whatever its state.
@@ -212,36 +233,135 @@ func (e *Engine) acquireQuarantineVaultLock(ctx context.Context) (*runlock.Lock,
 	}
 }
 
-func writeQuarantineMeta(dir string, meta QuarantinedWorktree) error {
-	raw, err := json.MarshalIndent(meta, "", "  ")
+// persistedMeta drops the measured/projection fields so they are never persisted.
+func persistedMeta(m QuarantinedWorktree) QuarantinedWorktree {
+	m.CurrentEntries, m.CurrentBytes, m.Unaccountable, m.MetadataError = 0, 0, "", ""
+	m.DispositionDue, m.Payload, m.RestoreTarget = false, "", ""
+	m.DriftedAt, m.CurrentWitness = nil, ""
+	m.controlVerified = false
+	return m
+}
+
+func controlMetaFileName(metaID string) (string, bool) {
+	if !strings.HasPrefix(metaID, quarantineEntryPrefix) || len(metaID) <= len(quarantineEntryPrefix) || !validVaultItemName(metaID) {
+		return "", false
+	}
+	return metaID + ".json", true
+}
+
+// writeControlMetaLocked writes one authoritative control-state metadata file into <repoDir>/quarantine-meta/ using
+// dirfd-pinned O_CREAT|O_EXCL|O_NOFOLLOW temp creation and atomic no-replace publish. It never writes inside the
+// user-data vault and never overwrites an existing control file.
+func (e *Engine) writeControlMetaLocked(meta QuarantinedWorktree) error {
+	fileName, ok := controlMetaFileName(meta.ID)
+	if !ok {
+		return fmt.Errorf("invalid quarantine control metadata id %q", meta.ID)
+	}
+	raw, err := json.MarshalIndent(persistedMeta(meta), "", "  ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
-	tmp := filepath.Join(dir, quarantineMetaTmpName)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	metaDir := e.quarantineMetaDir()
+	if err := os.MkdirAll(metaDir, 0o700); err != nil {
+		return err
+	}
+	dirFD, err := openDirNoFollow(metaDir)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, quarantineMetaName))
+	defer closeDirFD(dirFD)
+	return writeFileExclusiveNoReplaceAt(dirFD, fileName, raw, e.renameAtNoReplace, metaDir)
 }
 
-func readQuarantineMeta(dir string) (QuarantinedWorktree, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, quarantineMetaName))
+// readControlMetaLocked reads one authoritative control-state metadata file without following symlinks.
+// found==false && err==nil means no control-state record exists for metaID (e.g., a legacy or unknown vault entry).
+// found==false && err!=nil means a control-state record exists (or the control directory itself is compromised) and
+// failed validation — callers must fail closed to unrecognized rather than falling back to untrusted in-vault data.
+func (e *Engine) readControlMetaLocked(metaID string) (QuarantinedWorktree, bool, error) {
+	fileName, ok := controlMetaFileName(metaID)
+	if !ok {
+		return QuarantinedWorktree{}, false, nil
+	}
+	metaDir := e.quarantineMetaDir()
+	dirFD, err := openDirNoFollow(metaDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return QuarantinedWorktree{}, false, nil
+		}
+		return QuarantinedWorktree{}, false, err
+	}
+	defer closeDirFD(dirFD)
+
+	raw, err := readRegularFileAtNoFollow(dirFD, fileName, quarantineMetaMaxBytes)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return QuarantinedWorktree{}, false, nil
+		}
+		return QuarantinedWorktree{}, false, err
+	}
+	var meta QuarantinedWorktree
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return QuarantinedWorktree{}, false, err
+	}
+	if meta.ID != metaID {
+		return QuarantinedWorktree{}, false, errors.New("control metadata names another item")
+	}
+	return meta, true, nil
+}
+
+// deleteControlMetaLocked removes one control-state file from Core's private <repoDir>/quarantine-meta/ directory.
+// It never touches .lc-quarantine-vault.
+func (e *Engine) deleteControlMetaLocked(metaID string) {
+	fileName, ok := controlMetaFileName(metaID)
+	if !ok {
+		return
+	}
+	dirFD, err := openDirNoFollow(e.quarantineMetaDir())
+	if err != nil {
+		return
+	}
+	defer closeDirFD(dirFD)
+	_ = unlinkRegularAt(dirFD, fileName)
+}
+
+// sweepOrphanControlMetaLocked removes control-state metadata files (and crashed .tmp-* files) inside Core's private
+// <repoDir>/quarantine-meta/ directory whose vault entry no longer exists on disk. It never touches the vault itself.
+func (e *Engine) sweepOrphanControlMetaLocked(presentMetaIDs map[string]bool) {
+	dirFD, err := openDirNoFollow(e.quarantineMetaDir())
+	if err != nil {
+		return
+	}
+	defer closeDirFD(dirFD)
+	names, err := readDirNamesFromFD(dirFD)
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, ".tmp-") {
+			_ = unlinkRegularAt(dirFD, name)
+			continue
+		}
+		id, ok := strings.CutSuffix(name, ".json")
+		if !ok || !strings.HasPrefix(id, quarantineEntryPrefix) || !validVaultItemName(id) {
+			continue
+		}
+		if !presentMetaIDs[id] {
+			_ = unlinkRegularAt(dirFD, name)
+		}
+	}
+}
+
+// readLegacyVaultMetaReadOnly attempts a strictly read-only, no-symlink read of a legacy meta.json inside dir for
+// backward compatibility with items written by earlier builds. Returned metadata is never trusted for deletion,
+// Host workspace ownership, or OriginalPath restoration.
+func readLegacyVaultMetaReadOnly(dir string) (QuarantinedWorktree, error) {
+	dirFD, err := openDirNoFollow(dir)
+	if err != nil {
+		return QuarantinedWorktree{}, err
+	}
+	defer closeDirFD(dirFD)
+	raw, err := readRegularFileAtNoFollow(dirFD, quarantineMetaName, quarantineMetaMaxBytes)
 	if err != nil {
 		return QuarantinedWorktree{}, err
 	}
@@ -250,13 +370,6 @@ func readQuarantineMeta(dir string) (QuarantinedWorktree, error) {
 		return QuarantinedWorktree{}, err
 	}
 	return meta, nil
-}
-
-// persistedMeta drops the measured fields so they never reach meta.json.
-func persistedMeta(m QuarantinedWorktree) QuarantinedWorktree {
-	m.CurrentEntries, m.CurrentBytes, m.Unaccountable, m.MetadataError = 0, 0, "", ""
-	m.DispositionDue, m.Payload, m.RestoreTarget = false, "", ""
-	return m
 }
 
 func cleanupModeLabel(plan *cleanupPlan) string {
@@ -268,38 +381,6 @@ func cleanupModeLabel(plan *cleanupPlan) string {
 	default:
 		return "default"
 	}
-}
-
-// removeVaultMetadataDir removes dir only when its whole content is Core's metadata files. It never removes anything
-// else: rmdir fails on a directory something else appeared in, and the item is then kept.
-func removeVaultMetadataDir(dir string) error {
-	if !vaultMetadataOnly(dir) {
-		return fmt.Errorf("%s holds more than quarantine metadata", filepath.Base(dir))
-	}
-	for _, name := range []string{quarantineMetaTmpName, quarantineMetaName} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return os.Remove(dir)
-}
-
-// vaultMetadataOnly reports whether dir is a directory whose entries are only Core's regular metadata files.
-func vaultMetadataOnly(dir string) bool {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, ent := range entries {
-		if (ent.Name() != quarantineMetaName && ent.Name() != quarantineMetaTmpName) || !ent.Type().IsRegular() {
-			return false
-		}
-	}
-	return true
 }
 
 // vaultItemMetaID is the entry id an item's metadata must name, "" for a name Core never creates.
@@ -356,8 +437,24 @@ func measureVaultPath(path string, budget *int) (entries, bytes int64, unaccount
 	return entries, bytes, ""
 }
 
-// describeVaultItemLocked reads one vault item whatever its state. budget nil skips the measurement. refresh
-// re-verifies a committed checkout's tree witness and records a drift in its metadata.
+// refreshEntryWitnessReadOnly computes the live witness of checkoutDir and projects drift purely in memory.
+// It never writes or mutates any file in the vault or control state.
+func refreshEntryWitnessReadOnly(checkoutDir string, meta *QuarantinedWorktree, now time.Time) {
+	live, err := repository.ComputeWorktreeTreeWitness(checkoutDir)
+	if err != nil || live.Unverifiable != "" || live.Digest != meta.TreeWitnessDigest {
+		meta.State = QuarantineStateDrifted
+		meta.CurrentWitness = live.Digest
+		if meta.DriftedAt == nil {
+			t := now.UTC()
+			meta.DriftedAt = &t
+		}
+		return
+	}
+	meta.CurrentWitness = live.Digest
+}
+
+// describeVaultItemLocked reads one vault item whatever its state without writing to disk. budget nil skips the
+// disk usage measurement. refresh re-verifies a committed checkout's tree witness as a read-only projection.
 func (e *Engine) describeVaultItemLocked(name string, now time.Time, reminder time.Duration, budget *int, refresh bool) (QuarantinedWorktree, error) {
 	path := filepath.Join(e.quarantineVaultDir(), name)
 	info, err := os.Lstat(path)
@@ -367,7 +464,12 @@ func (e *Engine) describeVaultItemLocked(name string, now time.Time, reminder ti
 	if err != nil {
 		return QuarantinedWorktree{}, err
 	}
-	item := QuarantinedWorktree{ID: name, State: QuarantineStateUnrecognized, Payload: QuarantinePayloadItem, QuarantinedAt: info.ModTime().UTC()}
+	item := QuarantinedWorktree{
+		ID:            name,
+		State:         QuarantineStateUnrecognized,
+		Payload:       QuarantinePayloadItem,
+		QuarantinedAt: info.ModTime().UTC(),
+	}
 	metaID := vaultItemMetaID(name)
 	switch {
 	case !info.IsDir():
@@ -375,28 +477,60 @@ func (e *Engine) describeVaultItemLocked(name string, now time.Time, reminder ti
 	case metaID == "":
 		item.MetadataError = "not a name Core creates"
 	default:
-		meta, err := readQuarantineMeta(path)
+		ctrlMeta, found, ctrlErr := e.readControlMetaLocked(metaID)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-			item.MetadataError = "metadata missing"
-		case err != nil:
-			item.MetadataError = "metadata unreadable: " + err.Error()
-		case meta.ID != metaID:
-			item.MetadataError = "metadata names another item"
-		default:
-			switch {
-			case strings.HasPrefix(name, quarantineStagingPrefix):
-				meta.State = QuarantineStateInterruptedAdmission
-			case strings.HasPrefix(name, quarantinePurgingPrefix):
-				meta.State = QuarantineStateInterruptedDisposal
-			case refresh && (meta.State == QuarantineStateQuarantined || meta.State == QuarantineStateDrifted):
-				e.refreshEntryWitnessLocked(path, &meta, now)
-			}
-			item = meta
-			item.ID = name
-			item.Payload = QuarantinePayloadItem
-			if vaultCheckoutPayload(path) {
+		case ctrlErr != nil:
+			item.MetadataError = "control metadata unreadable: " + ctrlErr.Error()
+		case found:
+			liveRootID := repository.CheckoutRootIdentity(path)
+			if ctrlMeta.CheckoutIdentity == "" || liveRootID == "" || liveRootID != ctrlMeta.CheckoutIdentity {
+				item.MetadataError = "checkout identity does not match control metadata"
+			} else {
+				switch {
+				case strings.HasPrefix(name, quarantineStagingPrefix):
+					ctrlMeta.State = QuarantineStateInterruptedAdmission
+				case strings.HasPrefix(name, quarantinePurgingPrefix):
+					ctrlMeta.State = QuarantineStateInterruptedDisposal
+				case refresh && (ctrlMeta.State == QuarantineStateQuarantined || ctrlMeta.State == QuarantineStateDrifted):
+					refreshEntryWitnessReadOnly(path, &ctrlMeta, now)
+				}
+				item = ctrlMeta
+				item.ID = name
 				item.Payload = QuarantinePayloadCheckout
+				item.controlVerified = true
+			}
+		default:
+			// Legacy compatibility: read-only inspection of an older wrapper item (<vault>/<name>/meta.json).
+			// Legacy items are never trusted for deletion, OriginalPath, or Host workspace authority; they are
+			// always restored whole-item to a recovery path or explicit CLI destination.
+			legacyMeta, lerr := readLegacyVaultMetaReadOnly(path)
+			switch {
+			case errors.Is(lerr, os.ErrNotExist):
+				item.MetadataError = "metadata missing"
+			case lerr != nil:
+				item.MetadataError = "metadata unreadable: " + lerr.Error()
+			case legacyMeta.ID != metaID:
+				item.MetadataError = "metadata names another item"
+			default:
+				switch {
+				case strings.HasPrefix(name, quarantineStagingPrefix):
+					legacyMeta.State = QuarantineStateInterruptedAdmission
+				case strings.HasPrefix(name, quarantinePurgingPrefix):
+					legacyMeta.State = QuarantineStateInterruptedDisposal
+				case refresh && (legacyMeta.State == QuarantineStateQuarantined || legacyMeta.State == QuarantineStateDrifted):
+					legacyCheckout := filepath.Join(path, quarantineCheckoutName)
+					if cInfo, cErr := os.Lstat(legacyCheckout); cErr == nil && cInfo.IsDir() {
+						refreshEntryWitnessReadOnly(legacyCheckout, &legacyMeta, now)
+					} else {
+						legacyMeta.State = QuarantineStateDrifted
+						t := now.UTC()
+						legacyMeta.DriftedAt = &t
+					}
+				}
+				item = legacyMeta
+				item.ID = name
+				item.Payload = QuarantinePayloadItem
+				item.controlVerified = false
 			}
 		}
 	}
@@ -408,29 +542,11 @@ func (e *Engine) describeVaultItemLocked(name string, now time.Time, reminder ti
 	return item, nil
 }
 
-// vaultCheckoutPayload reports whether the item is a checkout directory beside Core's metadata and nothing else.
-func vaultCheckoutPayload(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	checkout := false
-	for _, ent := range entries {
-		switch {
-		case ent.Name() == quarantineCheckoutName && ent.IsDir():
-			checkout = true
-		case (ent.Name() == quarantineMetaName || ent.Name() == quarantineMetaTmpName) && ent.Type().IsRegular():
-		default:
-			return false
-		}
-	}
-	return checkout
-}
-
-// defaultRestoreTarget is the item's original bound path when its metadata names one directly under the worktree root,
-// otherwise a recovery path there. It never names a path outside Core's worktree root.
+// defaultRestoreTarget is the item's original bound path only when control-verified metadata proves ownership of a
+// flat checkout under Core's worktree root; otherwise a recovery path under the worktree root. It never names a path
+// outside Core's worktree root.
 func (e *Engine) defaultRestoreTarget(item QuarantinedWorktree) string {
-	if item.Payload == QuarantinePayloadCheckout && item.OriginalPath != "" {
+	if item.controlVerified && item.Payload == QuarantinePayloadCheckout && item.OriginalPath != "" {
 		orig := filepath.Clean(item.OriginalPath)
 		if filepath.IsAbs(orig) && !strings.HasPrefix(filepath.Base(orig), ".") && sameDirectory(filepath.Dir(orig), e.worktreeRoot) {
 			return orig
@@ -439,7 +555,7 @@ func (e *Engine) defaultRestoreTarget(item QuarantinedWorktree) string {
 	return filepath.Join(e.worktreeRoot, quarantineRecoveredPrefix+strings.TrimLeft(item.ID, "."))
 }
 
-// scanVaultLocked describes and measures every vault item under one accounting budget.
+// scanVaultLocked describes and measures every vault item under one accounting budget without modifying the vault.
 func (e *Engine) scanVaultLocked(refresh bool) (QuarantineVaultReport, error) {
 	maxEntries, maxBytes, reminder, nowFn := e.vaultLimits()
 	now := nowFn().UTC()
@@ -494,36 +610,95 @@ func (e *Engine) vaultUsageLocked() (entries int, totalBytes int64, err error) {
 	return rep.Usage.Entries, rep.Usage.Bytes, err
 }
 
-func (e *Engine) markEntryDriftedLocked(entryDir string, meta *QuarantinedWorktree, liveDigest string, now time.Time) {
-	changed := meta.State != QuarantineStateDrifted || meta.CurrentWitness != liveDigest
-	meta.State = QuarantineStateDrifted
-	meta.CurrentWitness = liveDigest
-	if meta.DriftedAt == nil {
-		t := now.UTC()
-		meta.DriftedAt = &t
+// openPinnedVaultDirs opens e.worktreeRoot and its direct child .lc-quarantine-vault without following symlinks and
+// verifies both reside on the same filesystem device.
+func (e *Engine) openPinnedVaultDirs(createVault bool) (worktreeRootFD, vaultFD int, err error) {
+	vaultDir := e.quarantineVaultDir()
+	if createVault {
+		if err := os.MkdirAll(vaultDir, 0o700); err != nil {
+			return -1, -1, fmt.Errorf("create quarantine vault: %w", err)
+		}
 	}
-	if changed {
-		_ = writeQuarantineMeta(entryDir, persistedMeta(*meta))
+	worktreeRootFD, err = openDirNoFollow(e.worktreeRoot)
+	if err != nil {
+		return -1, -1, err
+	}
+	vaultFD, err = openDirAtNoFollow(worktreeRootFD, quarantineVaultDirName)
+	if err != nil {
+		closeDirFD(worktreeRootFD)
+		return -1, -1, err
+	}
+	sameDev, err := sameDeviceFD(worktreeRootFD, vaultFD)
+	if err != nil {
+		closeDirFD(vaultFD)
+		closeDirFD(worktreeRootFD)
+		return -1, -1, err
+	}
+	if !sameDev {
+		closeDirFD(vaultFD)
+		closeDirFD(worktreeRootFD)
+		return -1, -1, fmt.Errorf("%w: quarantine vault is on a different filesystem from worktree root", ErrQuarantineRestoreConflict)
+	}
+	return worktreeRootFD, vaultFD, nil
+}
+
+// checkVaultNoReplaceSupport verifies on the actual worktree/vault filesystem that atomic no-replace rename is
+// supported before removeQuarantined moves a bound checkout. It creates and deletes zero files by probing with two
+// existing directories (vaultDir -> non-empty boundPath): a supporting kernel refuses with EEXIST/ENOTEMPTY without
+// modifying anything, whereas an unsupported platform/kernel reports errNoReplaceUnsupported.
+func (e *Engine) checkVaultNoReplaceSupport(boundPath string) error {
+	worktreeRootFD, vaultFD, err := e.openPinnedVaultDirs(true)
+	if err != nil {
+		if errors.Is(err, errNoReplaceUnsupported) {
+			return ErrQuarantineRestoreUnsupported
+		}
+		return err
+	}
+	defer closeDirFD(vaultFD)
+	defer closeDirFD(worktreeRootFD)
+
+	vaultDir := e.quarantineVaultDir()
+	err = e.renameAtNoReplace(worktreeRootFD, quarantineVaultDirName, worktreeRootFD, filepath.Base(boundPath), vaultDir, boundPath)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: no-replace probe unexpectedly replaced existing directory", ErrQuarantineRestoreUnsupported)
+	case errors.Is(err, errNoReplaceUnsupported):
+		return ErrQuarantineRestoreUnsupported
+	case errors.Is(err, syscall.EXDEV):
+		return fmt.Errorf("%w: %v", ErrQuarantineRestoreConflict, err)
+	case isRenameConflict(err):
+		return nil
+	default:
+		return err
 	}
 }
 
-// stageAndCommitToVault moves a verified quarantined checkout into the recoverable quarantine vault, performs
-// post-move witness verification to catch late external-process writes (open FD or cwd), and commits the entry
-// before git prunes the detached registration. Admission is refused when the measured vault cannot take the
-// checkout within the configured limits, or when its usage cannot be measured.
+// stageAndCommitToVault moves a verified quarantined checkout directly into the recoverable quarantine vault using
+// dirfd-pinned atomic no-replace renames at every stage (staging, rollback, publish), performs post-move witness
+// verification to catch late external-process writes (open FD or cwd), and commits the entry before git prunes the
+// detached registration. Authoritative metadata is written once into Core's private control-state directory.
 func (e *Engine) stageAndCommitToVault(ctx context.Context, boundPath, quarantine string, plan *cleanupPlan, status repository.WorktreeStatus) (string, error) {
-	if status.TreeWitness == "" || status.Unverifiable != "" {
+	if status.TreeWitness == "" || status.Unverifiable != "" || status.RootIdentity == "" {
 		return "", &WorktreeRefusal{Err: ErrWorktreeUnbindable, Inspection: plan.inspected}
 	}
-	vaultDir := e.quarantineVaultDir()
-	if err := os.MkdirAll(vaultDir, 0o700); err != nil {
-		return "", fmt.Errorf("create quarantine vault: %w", err)
+	if !sameDirectory(filepath.Dir(quarantine), e.worktreeRoot) {
+		return "", fmt.Errorf("%w: quarantine path is outside worktree root", ErrWorktreeOwnership)
 	}
 	lock, err := e.acquireQuarantineVaultLock(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer lock.Release()
+
+	worktreeRootFD, vaultFD, err := e.openPinnedVaultDirs(true)
+	if err != nil {
+		if errors.Is(err, errNoReplaceUnsupported) {
+			return "", &WorktreeRefusal{Err: ErrQuarantineRestoreUnsupported, Inspection: plan.inspected}
+		}
+		return "", err
+	}
+	defer closeDirFD(vaultFD)
+	defer closeDirFD(worktreeRootFD)
 
 	rep, err := e.scanVaultLocked(false)
 	if err != nil {
@@ -542,13 +717,17 @@ func (e *Engine) stageAndCommitToVault(ctx context.Context, boundPath, quarantin
 	if err != nil {
 		return "", err
 	}
-	stagingDir := filepath.Join(vaultDir, quarantineStagingPrefix+entryID)
-	if err := os.Mkdir(stagingDir, 0o700); err != nil {
-		return "", fmt.Errorf("stage quarantine entry: %w", err)
-	}
+	vaultDir := e.quarantineVaultDir()
+	stagingName := quarantineStagingPrefix + entryID
+	stagingPath := filepath.Join(vaultDir, stagingName)
+	quarantineBase := filepath.Base(quarantine)
+
+	// Persist authoritative control-state metadata once in <repoDir>/quarantine-meta/<entryID>.json. While the
+	// directory on disk is named .staging-<entryID>, readers project QuarantineStateInterruptedAdmission; once the
+	// atomic publish rename succeeds, the same immutable record reflects QuarantineStateQuarantined without overwrite.
 	meta := QuarantinedWorktree{
 		ID:                entryID,
-		State:             QuarantineStateStaging,
+		State:             QuarantineStateQuarantined,
 		Workspace:         e.workspace,
 		SessionID:         plan.inspected.SessionID,
 		Owner:             plan.inspected.Owner,
@@ -565,32 +744,42 @@ func (e *Engine) stageAndCommitToVault(ctx context.Context, boundPath, quarantin
 		SizeBytes:         status.TotalBytes,
 		QuarantinedAt:     now,
 	}
-	if err := writeQuarantineMeta(stagingDir, meta); err != nil {
-		_ = removeVaultMetadataDir(stagingDir)
-		return "", fmt.Errorf("write staging metadata: %w", err)
+	if err := e.writeControlMetaLocked(meta); err != nil {
+		if errors.Is(err, errNoReplaceUnsupported) {
+			return "", &WorktreeRefusal{Err: ErrQuarantineRestoreUnsupported, Inspection: plan.inspected}
+		}
+		return "", fmt.Errorf("write quarantine control metadata: %w", err)
 	}
 	if e.testHookBeforeVaultMove != nil {
-		e.testHookBeforeVaultMove(quarantine, stagingDir)
+		e.testHookBeforeVaultMove(quarantine, stagingPath)
 	}
-	stagingCheckout := filepath.Join(stagingDir, quarantineCheckoutName)
-	if err := os.Rename(quarantine, stagingCheckout); err != nil {
-		_ = removeVaultMetadataDir(stagingDir)
+	if err := e.renameAtNoReplace(worktreeRootFD, quarantineBase, vaultFD, stagingName, quarantine, stagingPath); err != nil {
+		e.deleteControlMetaLocked(entryID)
+		if errors.Is(err, errNoReplaceUnsupported) {
+			return "", &WorktreeRefusal{Err: ErrQuarantineRestoreUnsupported, Inspection: plan.inspected}
+		}
 		return "", fmt.Errorf("move checkout into quarantine vault: %w", err)
 	}
 	if e.testHookAfterVaultMove != nil {
-		e.testHookAfterVaultMove(stagingCheckout)
+		e.testHookAfterVaultMove(stagingPath)
 	}
-	// rollback returns the checkout to its quarantine name for moveBack. It never replaces a path that appeared
-	// there meanwhile: the checkout then stays in the vault as an interrupted admission, listed and restorable.
+
+	// rollback returns the checkout to its quarantine name for moveBack using atomic dirfd no-replace rename. It
+	// never replaces a path that appeared there meanwhile: the checkout then stays in the vault as an interrupted
+	// admission, listed, counted, and restorable.
 	rollback := func(cause error) error {
-		if rerr := renameNoReplace(stagingCheckout, quarantine); rerr != nil {
-			return fmt.Errorf("%w: %v; the checkout stays in the quarantine vault as %s: %v", ErrWorktreeOwnership, cause, filepath.Base(stagingDir), rerr)
+		if e.testHookBeforeVaultRollback != nil {
+			e.testHookBeforeVaultRollback(quarantine)
 		}
-		_ = removeVaultMetadataDir(stagingDir)
+		if rerr := e.renameAtNoReplace(vaultFD, stagingName, worktreeRootFD, quarantineBase, stagingPath, quarantine); rerr != nil {
+			return fmt.Errorf("%w: %v; the checkout stays in the quarantine vault as %s: %v", ErrWorktreeOwnership, cause, stagingName, rerr)
+		}
+		e.deleteControlMetaLocked(entryID)
 		return nil
 	}
-	afterWitness, werr := repository.ComputeWorktreeTreeWitness(stagingCheckout)
-	if werr != nil || afterWitness.Unverifiable != "" || afterWitness.Digest != status.TreeWitness {
+
+	afterWitness, werr := repository.ComputeWorktreeTreeWitness(stagingPath)
+	if werr != nil || afterWitness.Unverifiable != "" || afterWitness.Digest != status.TreeWitness || afterWitness.RootIdentity != status.RootIdentity {
 		// An external writer (open FD or cwd) modified the checkout after verifyQuarantine.
 		changed := plan.inspected
 		if afterWitness.Unverifiable != "" {
@@ -610,16 +799,12 @@ func (e *Engine) stageAndCommitToVault(ctx context.Context, boundPath, quarantin
 		return "", refusal
 	}
 
-	meta.State = QuarantineStateQuarantined
-	if err := writeQuarantineMeta(stagingDir, meta); err != nil {
-		cause := fmt.Errorf("commit quarantine metadata: %w", err)
-		if rerr := rollback(cause); rerr != nil {
-			return "", rerr
-		}
-		return "", cause
-	}
-	if err := os.Rename(stagingDir, filepath.Join(vaultDir, entryID)); err != nil {
+	finalPath := filepath.Join(vaultDir, entryID)
+	if err := e.renameAtNoReplace(vaultFD, stagingName, vaultFD, entryID, stagingPath, finalPath); err != nil {
 		cause := fmt.Errorf("publish quarantine entry: %w", err)
+		if errors.Is(err, errNoReplaceUnsupported) {
+			cause = &WorktreeRefusal{Err: ErrQuarantineRestoreUnsupported, Inspection: plan.inspected}
+		}
 		if rerr := rollback(cause); rerr != nil {
 			return "", rerr
 		}
@@ -628,10 +813,9 @@ func (e *Engine) stageAndCommitToVault(ctx context.Context, boundPath, quarantin
 	return entryID, nil
 }
 
-// recoverStagedVaultEntries returns the checkout of every interrupted `.staging-` admission for boundPath to its
-// quarantine name, so recoverQuarantine can move it back to boundPath without deleting a byte. It reports whether it
-// moved anything: that is a filesystem effect of the request that triggered the recovery.
-func (e *Engine) recoverStagedVaultEntries(ctx context.Context, boundPath string) (bool, error) {
+// hasPendingStagedVaultEntry reports read-only whether any control-verified interrupted `.staging-` admission exists
+// for boundPath, without performing any filesystem mutation.
+func (e *Engine) hasPendingStagedVaultEntry(ctx context.Context, boundPath string) (bool, error) {
 	vaultDir := e.quarantineVaultDir()
 	if _, err := os.Lstat(vaultDir); errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -646,40 +830,99 @@ func (e *Engine) recoverStagedVaultEntries(ctx context.Context, boundPath string
 
 	items, err := os.ReadDir(vaultDir)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
 		return false, err
 	}
-	moved := false
 	for _, item := range items {
 		if !item.IsDir() || !strings.HasPrefix(item.Name(), quarantineStagingPrefix) {
 			continue
 		}
-		stagingDir := filepath.Join(vaultDir, item.Name())
-		meta, err := readQuarantineMeta(stagingDir)
-		if err != nil || meta.ID != vaultItemMetaID(item.Name()) {
-			continue // listed as unrecognized; a restore takes it out
+		metaID := vaultItemMetaID(item.Name())
+		meta, found, err := e.readControlMetaLocked(metaID)
+		if err != nil || !found {
+			continue
 		}
 		if meta.OriginalPath == "" || !sameDirectory(meta.OriginalPath, boundPath) {
 			continue
 		}
-		stagingCheckout := filepath.Join(stagingDir, quarantineCheckoutName)
-		if _, statErr := os.Lstat(stagingCheckout); statErr == nil {
-			if meta.QuarantineSource == "" {
-				return moved, fmt.Errorf("%w: staged checkout %s has no quarantine source", ErrWorktreeOwnership, item.Name())
-			}
-			if err := renameNoReplace(stagingCheckout, meta.QuarantineSource); err != nil {
-				return moved, fmt.Errorf("%w: recover staged checkout %s: %v", ErrWorktreeOwnership, item.Name(), err)
-			}
-			moved = true
-		} else if !errors.Is(statErr, os.ErrNotExist) {
-			return moved, statErr
+		stagingPath := filepath.Join(vaultDir, item.Name())
+		if meta.CheckoutIdentity == "" || repository.CheckoutRootIdentity(stagingPath) != meta.CheckoutIdentity {
+			continue
 		}
-		_ = removeVaultMetadataDir(stagingDir)
+		return true, nil
+	}
+	return false, nil
+}
+
+// recoverStagedVaultEntries returns the checkout of every control-verified interrupted `.staging-` admission for
+// boundPath to its validated quarantine name under e.worktreeRoot via atomic dirfd no-replace rename, so
+// recoverQuarantine can move it back to boundPath without deleting a byte. It reports whether it moved anything:
+// that is a filesystem effect of the authorized request that triggered recovery.
+func (e *Engine) recoverStagedVaultEntries(ctx context.Context, boundPath string) (bool, error) {
+	vaultDir := e.quarantineVaultDir()
+	if _, err := os.Lstat(vaultDir); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	lock, err := e.acquireQuarantineVaultLock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Release()
+
+	worktreeRootFD, vaultFD, err := e.openPinnedVaultDirs(false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer closeDirFD(vaultFD)
+	defer closeDirFD(worktreeRootFD)
+
+	names, err := readDirNamesFromFD(vaultFD)
+	if err != nil {
+		return false, err
+	}
+	sort.Strings(names)
+	moved := false
+	for _, name := range names {
+		if !strings.HasPrefix(name, quarantineStagingPrefix) {
+			continue
+		}
+		stagingPath := filepath.Join(vaultDir, name)
+		info, statErr := os.Lstat(stagingPath)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		metaID := vaultItemMetaID(name)
+		meta, found, err := e.readControlMetaLocked(metaID)
+		if err != nil || !found {
+			continue // listed as unrecognized/legacy; a restore takes it out
+		}
+		if meta.OriginalPath == "" || !sameDirectory(meta.OriginalPath, boundPath) {
+			continue
+		}
+		if meta.CheckoutIdentity == "" || repository.CheckoutRootIdentity(stagingPath) != meta.CheckoutIdentity {
+			continue // directory identity mismatch; stays unrecognized and restorable
+		}
+		if meta.QuarantineSource == "" || !isQuarantineOf(filepath.Base(meta.QuarantineSource), boundPath) || !sameDirectory(filepath.Dir(meta.QuarantineSource), e.worktreeRoot) {
+			return moved, fmt.Errorf("%w: staged checkout %s has an invalid quarantine source", ErrWorktreeOwnership, name)
+		}
+		if err := e.renameAtNoReplace(vaultFD, name, worktreeRootFD, filepath.Base(meta.QuarantineSource), stagingPath, meta.QuarantineSource); err != nil {
+			return moved, fmt.Errorf("%w: recover staged checkout %s: %v", ErrWorktreeOwnership, name, err)
+		}
+		moved = true
+		e.deleteControlMetaLocked(metaID)
 	}
 	return moved, nil
 }
 
 // QuarantineVault reports every vault item in any state and the vault's measured usage. Committed checkouts are
-// re-verified, so late external-process writes show as drifted.
+// re-verified read-only, so late external-process writes show as drifted without mutating any file on disk.
 func (e *Engine) QuarantineVault(ctx context.Context) (QuarantineVaultReport, error) {
 	if _, err := os.Lstat(e.quarantineVaultDir()); errors.Is(err, os.ErrNotExist) {
 		rep, err := e.scanVaultLocked(false)
@@ -704,9 +947,9 @@ func (e *Engine) ListQuarantinedWorktrees(ctx context.Context) ([]QuarantinedWor
 	return rep.Items, nil
 }
 
-// WorkspaceQuarantineVault reports the vault items this workspace's Engine admitted, and the usage of the whole vault
-// (its limits are shared by every workspace of the repository). Items another workspace admitted and items whose
-// metadata cannot be read are left out: the local CLI lists those.
+// WorkspaceQuarantineVault reports the control-verified vault items this workspace's Engine admitted, and the usage
+// of the whole vault (its limits are shared across the vault). Items another workspace admitted, legacy items without
+// control-state verification, and unrecognized items are left out: the local CLI lists and restores those.
 func (e *Engine) WorkspaceQuarantineVault(ctx context.Context) (QuarantineVaultReport, error) {
 	rep, err := e.QuarantineVault(ctx)
 	if err != nil {
@@ -714,7 +957,7 @@ func (e *Engine) WorkspaceQuarantineVault(ctx context.Context) (QuarantineVaultR
 	}
 	own := rep.Items[:0]
 	for _, item := range rep.Items {
-		if item.Workspace == e.workspace {
+		if item.controlVerified && item.Workspace == e.workspace {
 			own = append(own, item)
 		}
 	}
@@ -722,20 +965,20 @@ func (e *Engine) WorkspaceQuarantineVault(ctx context.Context) (QuarantineVaultR
 	return rep, nil
 }
 
-// InspectWorkspaceQuarantinedWorktree is InspectQuarantinedWorktree for an item this workspace's Engine admitted; any
-// other id is ErrQuarantineItemNotFound.
+// InspectWorkspaceQuarantinedWorktree is InspectQuarantinedWorktree for a control-verified item this workspace's
+// Engine admitted; any other id is ErrQuarantineItemNotFound.
 func (e *Engine) InspectWorkspaceQuarantinedWorktree(ctx context.Context, id string) (QuarantinedWorktree, error) {
 	item, err := e.InspectQuarantinedWorktree(ctx, id)
 	if err != nil {
 		return QuarantinedWorktree{}, err
 	}
-	if item.Workspace != e.workspace {
+	if !item.controlVerified || item.Workspace != e.workspace {
 		return QuarantinedWorktree{}, ErrQuarantineItemNotFound
 	}
 	return item, nil
 }
 
-// InspectQuarantinedWorktree describes and measures one vault item in any state.
+// InspectQuarantinedWorktree describes and measures one vault item in any state purely read-only.
 func (e *Engine) InspectQuarantinedWorktree(ctx context.Context, id string) (QuarantinedWorktree, error) {
 	if !validVaultItemName(id) {
 		return QuarantinedWorktree{}, fmt.Errorf("%w: invalid quarantine id %q", ErrInvalidCleanupOptions, id)
@@ -750,33 +993,79 @@ func (e *Engine) InspectQuarantinedWorktree(ctx context.Context, id string) (Qua
 	return e.describeVaultItemLocked(id, nowFn().UTC(), reminder, &budget, true)
 }
 
-func (e *Engine) refreshEntryWitnessLocked(entryDir string, meta *QuarantinedWorktree, now time.Time) {
-	checkout := filepath.Join(entryDir, quarantineCheckoutName)
-	live, err := repository.ComputeWorktreeTreeWitness(checkout)
-	if err != nil || live.Unverifiable != "" || live.Digest != meta.TreeWitnessDigest {
-		e.markEntryDriftedLocked(entryDir, meta, live.Digest, now)
-		return
-	}
-	meta.CurrentWitness = live.Digest
-}
-
-// RestoreQuarantinedWorktree moves an item's payload out of the vault: to destPath, or to the item's RestoreTarget
-// when destPath is empty. The move is one atomic no-replace rename, so a destination that exists or appears during
-// the restore is never replaced, and a writer still inside the checkout keeps writing into the restored files.
+// RestoreQuarantinedWorktree moves an item out of the vault: to destPath, or to the item's RestoreTarget when
+// destPath is empty. The move is one dirfd-pinned atomic no-replace rename, so a destination that exists or appears
+// during the restore is never replaced, a symlink parent cannot redirect the restore back into the vault, zero bytes
+// are deleted in the vault, and a writer still inside the checkout keeps writing into the restored files.
 // It restores files only: the Git worktree registration, the session and a deleted branch are not recreated.
 func (e *Engine) RestoreQuarantinedWorktree(ctx context.Context, id, destPath string) (string, error) {
 	return e.restoreQuarantined(ctx, id, destPath, "")
 }
 
-// RestoreWorkspaceQuarantinedWorktree restores an item this workspace's Engine admitted. It is the Host path: the
-// destination is always Core's choice under its worktree root, the item's original location when it is free, else a
-// recovery directory. recovery reports the latter.
+// RestoreWorkspaceQuarantinedWorktree restores a control-verified item this workspace's Engine admitted. It is the
+// Host path: the destination is always Core's choice under its worktree root, the item's original location when it is
+// free, else a recovery directory. recovery reports the latter.
 func (e *Engine) RestoreWorkspaceQuarantinedWorktree(ctx context.Context, id string) (restored string, recovery bool, err error) {
 	restored, err = e.restoreQuarantined(ctx, id, "", e.workspace)
 	if err != nil {
 		return "", false, err
 	}
 	return restored, strings.HasPrefix(filepath.Base(restored), quarantineRecoveredPrefix), nil
+}
+
+// resolveViaExistingAncestor resolves symlinks on the longest existing ancestor of path and reattaches the remaining
+// non-existent suffix components. Used before MkdirAll so creating parent directories never traverses a symlink back
+// into the quarantine vault.
+func resolveViaExistingAncestor(path string) (string, error) {
+	clean := filepath.Clean(path)
+	var tail []string
+	cur := clean
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func pathLexicallyInside(base, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// destInsideVaultPreCheck rejects any destination that is inside vaultDir lexically OR after resolving existing
+// symlink ancestors, preventing MkdirAll from ever creating directories inside the vault through a symlink parent.
+func destInsideVaultPreCheck(vaultDir, dest string) (bool, error) {
+	if pathLexicallyInside(vaultDir, dest) {
+		return true, nil
+	}
+	resolvedVault, err := filepath.EvalSymlinks(vaultDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return true, err
+	}
+	resolvedDest, err := resolveViaExistingAncestor(dest)
+	if err != nil {
+		return true, err
+	}
+	return pathLexicallyInside(resolvedVault, resolvedDest), nil
 }
 
 func (e *Engine) restoreQuarantined(ctx context.Context, id, destPath, workspace string) (string, error) {
@@ -793,42 +1082,95 @@ func (e *Engine) restoreQuarantined(ctx context.Context, id, destPath, workspace
 	if err != nil {
 		return "", err
 	}
-	if workspace != "" && item.Workspace != workspace {
+	if workspace != "" && (!item.controlVerified || item.Workspace != workspace) {
 		return "", ErrQuarantineItemNotFound
 	}
 	vaultDir := e.quarantineVaultDir()
+	worktreeRootFD, vaultFD, err := e.openPinnedVaultDirs(false)
+	if err != nil {
+		if errors.Is(err, errNoReplaceUnsupported) {
+			return "", ErrQuarantineRestoreUnsupported
+		}
+		return "", err
+	}
+	defer closeDirFD(vaultFD)
+	defer closeDirFD(worktreeRootFD)
+
 	// Without an explicit destination Core tries the item's restore target, then a recovery directory: a restore
 	// never fails only because the original location was recreated meanwhile.
+	explicitDest := strings.TrimSpace(destPath) != ""
 	candidates := []string{item.RestoreTarget}
 	if recovery := filepath.Join(e.worktreeRoot, quarantineRecoveredPrefix+strings.TrimLeft(id, ".")); recovery != item.RestoreTarget {
 		candidates = append(candidates, recovery)
 	}
-	if strings.TrimSpace(destPath) != "" {
+	if explicitDest {
 		dest := filepath.Clean(strings.TrimSpace(destPath))
 		if !filepath.IsAbs(dest) {
 			return "", fmt.Errorf("%w: restore destination must be an absolute path", ErrInvalidCleanupOptions)
 		}
+		if dest == filepath.Dir(dest) || !validVaultItemName(filepath.Base(dest)) {
+			return "", fmt.Errorf("%w: restore destination must name a child path", ErrInvalidCleanupOptions)
+		}
 		candidates = []string{dest}
 	}
+
 	itemPath := filepath.Join(vaultDir, id)
-	src := itemPath
-	if item.Payload == QuarantinePayloadCheckout {
-		src = filepath.Join(itemPath, quarantineCheckoutName)
-	}
 	var conflict error
 	for _, dest := range candidates {
-		if rel, err := filepath.Rel(vaultDir, dest); err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
+		// Step 1: Reject lexical or symlink-ancestor containment BEFORE MkdirAll so no directory is ever created
+		// inside .lc-quarantine-vault through a symlink parent.
+		inside, cerr := destInsideVaultPreCheck(vaultDir, dest)
+		if cerr != nil {
+			return "", fmt.Errorf("%w: cannot verify destination containment: %v", ErrQuarantineRestoreConflict, cerr)
+		}
+		if inside {
 			return "", fmt.Errorf("%w: the destination is inside the quarantine vault", ErrQuarantineRestoreConflict)
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+
+		destParent := filepath.Dir(dest)
+		destBase := filepath.Base(dest)
+		if err := os.MkdirAll(destParent, 0o755); err != nil {
 			return "", err
 		}
-		err := renameNoReplace(src, dest)
+
+		// Step 2: Pin the destination parent directory descriptor and verify containment on kernel vnodes before
+		// executing the dirfd-pinned atomic no-replace rename. A concurrent parent symlink swap after this point
+		// cannot redirect the rename back into the vault or outside the worktree root.
+		var destParentFD int
+		if !explicitDest {
+			destParentFD, err = openDirNoFollow(destParent)
+			if err != nil {
+				return "", err
+			}
+			sameRoot, serr := sameDirFD(destParentFD, worktreeRootFD)
+			if serr != nil || !sameRoot {
+				closeDirFD(destParentFD)
+				return "", fmt.Errorf("%w: implicit restore destination parent changed", ErrQuarantineRestoreConflict)
+			}
+		} else {
+			destParentFD, err = openDirResolve(destParent)
+			if err != nil {
+				return "", err
+			}
+		}
+
+		inVaultFD, fdErr := fdInsideDirFD(destParentFD, vaultFD)
+		if fdErr != nil || inVaultFD {
+			closeDirFD(destParentFD)
+			return "", fmt.Errorf("%w: the destination is inside the quarantine vault", ErrQuarantineRestoreConflict)
+		}
+		// Also refuse targeting .lc-quarantine-vault itself (e.g. destParentFD == worktreeRootFD && destBase == vaultName).
+		if sameRoot, serr := sameDirFD(destParentFD, worktreeRootFD); serr == nil && sameRoot && destBase == quarantineVaultDirName {
+			closeDirFD(destParentFD)
+			return "", fmt.Errorf("%w: the destination is the quarantine vault itself", ErrQuarantineRestoreConflict)
+		}
+
+		err = e.renameAtNoReplace(vaultFD, id, destParentFD, destBase, itemPath, dest)
+		closeDirFD(destParentFD)
 		switch {
 		case err == nil:
-			if item.Payload == QuarantinePayloadCheckout {
-				// What is left is Core's metadata; if anything else appeared, the item stays and maintenance keeps it.
-				_ = removeVaultMetadataDir(itemPath)
+			if metaID := vaultItemMetaID(id); metaID != "" {
+				e.deleteControlMetaLocked(metaID)
 			}
 			return dest, nil
 		case errors.Is(err, errNoReplaceUnsupported):
@@ -859,32 +1201,36 @@ func (e *Engine) PurgeQuarantinedWorktree(ctx context.Context, id, _ string) err
 	return ErrQuarantinePurgeRefused
 }
 
-// PruneQuarantinedWorktrees runs vault maintenance. It reports items due for the user's disposition and drifted
-// ones, and reclaims items whose only content is Core's metadata. It never deletes or moves user data: age, capacity
-// pressure and a matching witness are not authority to destroy a checkout.
+// PruneQuarantinedWorktrees runs read-only vault maintenance. It reports items due for the user's disposition and
+// drifted ones, keeps every vault item untouched on disk (never deleting any file or directory inside
+// .lc-quarantine-vault), and sweeps only orphaned control-state metadata files in <repoDir>/quarantine-meta/ whose
+// vault entry has already been moved out.
 func (e *Engine) PruneQuarantinedWorktrees(ctx context.Context) (QuarantinePruneResult, error) {
 	var res QuarantinePruneResult
-	if _, err := os.Lstat(e.quarantineVaultDir()); errors.Is(err, os.ErrNotExist) {
-		return res, nil
-	} else if err != nil {
-		return res, err
-	}
 	lock, err := e.acquireQuarantineVaultLock(ctx)
 	if err != nil {
 		return res, err
 	}
 	defer lock.Release()
+
+	if _, err := os.Lstat(e.quarantineVaultDir()); errors.Is(err, os.ErrNotExist) {
+		e.sweepOrphanControlMetaLocked(nil)
+		return res, nil
+	} else if err != nil {
+		return res, err
+	}
+
 	rep, err := e.scanVaultLocked(true)
 	if err != nil {
 		return res, err
 	}
+	presentMetaIDs := make(map[string]bool, len(rep.Items))
 	for _, item := range rep.Items {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		if vaultMetadataOnly(filepath.Join(e.quarantineVaultDir(), item.ID)) && removeVaultMetadataDir(filepath.Join(e.quarantineVaultDir(), item.ID)) == nil {
-			res.Reclaimed = append(res.Reclaimed, item.ID)
-			continue
+		if metaID := vaultItemMetaID(item.ID); metaID != "" {
+			presentMetaIDs[metaID] = true
 		}
 		res.Kept = append(res.Kept, item.ID)
 		if item.DispositionDue {
@@ -894,5 +1240,6 @@ func (e *Engine) PruneQuarantinedWorktrees(ctx context.Context) (QuarantinePrune
 			res.Drifted = append(res.Drifted, item.ID)
 		}
 	}
+	e.sweepOrphanControlMetaLocked(presentMetaIDs)
 	return res, nil
 }

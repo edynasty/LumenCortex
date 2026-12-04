@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,65 +114,121 @@ func TestCR19VDExternalWritersAfterEveryDispositionAreRetained(t *testing.T) {
 
 // FAR-01 / FAR-04 / SOL-CR19-02: a `.purging-` item an earlier candidate's interrupted Purge or GC left (a read-only
 // directory it could not unlink, or a SIGKILL) stays listed, counted and restorable after a restart, and maintenance
-// never resumes its deletion.
+// never resumes its deletion. Tested for both control-backed flat layout and authentic 4ea710e1 wrapper layout.
 func TestCR19VDLegacyPurgingItemIsListedCountedAndRestorable(t *testing.T) {
-	engine, root, id, _ := vaultedIgnored(t)
-	vault := engine.quarantineVaultDir()
-	// The literal on-disk name 4ea710e1 created: a compatibility format, not whatever the constant says today.
-	legacy := ".purging-" + id
-	if err := os.Rename(filepath.Join(vault, id), filepath.Join(vault, legacy)); err != nil {
-		t.Fatal(err)
-	}
-	locked := filepath.Join(vault, legacy, quarantineCheckoutName, "node_modules", "pkg")
-	if err := os.Chmod(locked, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	unlockTreeOnCleanup(t, filepath.Dir(engine.worktreeRoot))
-	engine.Close()
-	reopened, err := Open(Options{Workspace: root, Budget: Budget{MaxAgents: 8}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	ctx := context.Background()
+	t.Run("flat_purging_prefix", func(t *testing.T) {
+		engine, root, id, _ := vaultedIgnored(t)
+		vault := engine.quarantineVaultDir()
+		// The literal on-disk prefix 4ea710e1 created: a compatibility format, not whatever the constant says today.
+		legacy := ".purging-" + id
+		if err := os.Rename(filepath.Join(vault, id), filepath.Join(vault, legacy)); err != nil {
+			t.Fatal(err)
+		}
+		locked := filepath.Join(vault, legacy, "node_modules", "pkg")
+		if err := os.Chmod(locked, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		unlockTreeOnCleanup(t, filepath.Dir(engine.worktreeRoot))
+		engine.Close()
+		reopened, err := Open(Options{Workspace: root, Budget: Budget{MaxAgents: 8}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		ctx := context.Background()
 
-	prune, err := reopened.PruneQuarantinedWorktrees(ctx)
-	if err != nil || len(prune.Reclaimed) != 0 {
-		t.Fatalf("maintenance touched the interrupted item: %+v %v", prune, err)
-	}
-	rep, err := reopened.QuarantineVault(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	item := vaultItem(t, rep, legacy)
-	if item.State != QuarantineStateInterruptedDisposal || item.Payload != QuarantinePayloadCheckout || item.CurrentEntries == 0 || item.CurrentBytes == 0 {
-		t.Fatalf("interrupted item: %+v", item)
-	}
-	if rep.Usage.Entries != 1 || rep.Usage.Bytes != item.CurrentBytes {
-		t.Fatalf("usage does not count the interrupted item: %+v", rep.Usage)
-	}
-	if _, err := reopened.InspectQuarantinedWorktree(ctx, legacy); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := reopened.RestoreQuarantinedWorktree(ctx, legacy, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, filepath.Join(restored, ".env")); got != "TOKEN=local\n" {
-		t.Fatalf("restored .env %q", got)
-	}
-	if rep, err = reopened.QuarantineVault(ctx); err != nil || rep.Usage.Entries != 0 {
-		t.Fatalf("vault after restore: %+v %v", rep, err)
-	}
+		prune, err := reopened.PruneQuarantinedWorktrees(ctx)
+		if err != nil || len(prune.Reclaimed) != 0 {
+			t.Fatalf("maintenance touched the interrupted item: %+v %v", prune, err)
+		}
+		rep, err := reopened.QuarantineVault(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := vaultItem(t, rep, legacy)
+		if item.State != QuarantineStateInterruptedDisposal || item.Payload != QuarantinePayloadCheckout || item.CurrentEntries == 0 || item.CurrentBytes == 0 {
+			t.Fatalf("interrupted item: %+v", item)
+		}
+		if rep.Usage.Entries != 1 || rep.Usage.Bytes != item.CurrentBytes {
+			t.Fatalf("usage does not count the interrupted item: %+v", rep.Usage)
+		}
+		if _, err := reopened.InspectQuarantinedWorktree(ctx, legacy); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := reopened.RestoreQuarantinedWorktree(ctx, legacy, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, filepath.Join(restored, ".env")); got != "TOKEN=local\n" {
+			t.Fatalf("restored .env %q", got)
+		}
+		if rep, err = reopened.QuarantineVault(ctx); err != nil || rep.Usage.Entries != 0 {
+			t.Fatalf("vault after restore: %+v %v", rep, err)
+		}
+	})
+
+	t.Run("authentic_legacy_wrapper_without_control_meta", func(t *testing.T) {
+		engine, root := worktreeEngine(t)
+		vault := engine.quarantineVaultDir()
+		legacyID := "qv-20261203T000000Z-4ea710e100000001"
+		legacyName := ".purging-" + legacyID
+		legacyDir := filepath.Join(vault, legacyName)
+		locked := filepath.Join(legacyDir, quarantineCheckoutName, "node_modules", "pkg")
+		if err := os.MkdirAll(locked, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(legacyDir, quarantineCheckoutName, ".env"), "TOKEN=legacy-4ea710e1\n")
+		raw, _ := json.Marshal(QuarantinedWorktree{ID: legacyID, State: QuarantineStateQuarantined, Workspace: root})
+		writeFile(t, filepath.Join(legacyDir, quarantineMetaName), string(raw))
+		if err := os.Chmod(locked, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		unlockTreeOnCleanup(t, filepath.Dir(engine.worktreeRoot))
+		engine.Close()
+
+		reopened, err := Open(Options{Workspace: root, Budget: Budget{MaxAgents: 8}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		ctx := context.Background()
+
+		prune, err := reopened.PruneQuarantinedWorktrees(ctx)
+		if err != nil || len(prune.Reclaimed) != 0 {
+			t.Fatalf("maintenance touched legacy wrapper item: %+v %v", prune, err)
+		}
+		rep, err := reopened.QuarantineVault(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := vaultItem(t, rep, legacyName)
+		if item.State != QuarantineStateInterruptedDisposal || item.Payload != QuarantinePayloadItem || item.CurrentEntries == 0 || item.CurrentBytes == 0 {
+			t.Fatalf("legacy wrapper item: %+v", item)
+		}
+		restored, err := reopened.RestoreQuarantinedWorktree(ctx, legacyName, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, filepath.Join(restored, quarantineCheckoutName, ".env")); got != "TOKEN=legacy-4ea710e1\n" {
+			t.Fatalf("restored legacy .env %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(restored, quarantineMetaName)); err != nil {
+			t.Fatalf("legacy meta.json was deleted instead of preserved with whole item: %v", err)
+		}
+		if rep, err = reopened.QuarantineVault(ctx); err != nil || rep.Usage.Entries != 0 {
+			t.Fatalf("vault after legacy restore: %+v %v", rep, err)
+		}
+	})
 }
 
-// FAR-01 (R3): an item whose metadata is corrupt or missing is listed as unrecognized and counted; it is restorable
-// only to a recovery directory under the worktree root, never to a path guessed from metadata.
+// FAR-01 (R3) / Principle D4: an item whose control metadata is corrupt, missing, foreign, or whose vault directory
+// identity no longer matches is listed as unrecognized and counted; it is restorable only to a recovery directory
+// under the worktree root, never to a path guessed from metadata.
 func TestCR19VDCorruptOrMissingMetadataRestoresToRecoveryOnly(t *testing.T) {
-	for _, mode := range []string{"corrupt", "missing", "foreign_id"} {
+	for _, mode := range []string{"corrupt", "missing", "foreign_id", "swapped_dir_identity"} {
 		t.Run(mode, func(t *testing.T) {
 			engine, _, id, identity := vaultedIgnored(t)
-			metaPath := filepath.Join(engine.quarantineVaultDir(), id, quarantineMetaName)
+			metaPath := filepath.Join(engine.quarantineMetaDir(), id+".json")
 			switch mode {
 			case "corrupt":
 				if err := os.WriteFile(metaPath, []byte(`{"id":`), 0o600); err != nil {
@@ -189,6 +244,17 @@ func TestCR19VDCorruptOrMissingMetadataRestoresToRecoveryOnly(t *testing.T) {
 				if err := os.WriteFile(metaPath, raw, 0o600); err != nil {
 					t.Fatal(err)
 				}
+			case "swapped_dir_identity":
+				// Replace the vaulted directory with a freshly created directory holding a different inode.
+				vaultItemPath := filepath.Join(engine.quarantineVaultDir(), id)
+				movedAside := filepath.Join(t.TempDir(), "orig")
+				if err := os.Rename(vaultItemPath, movedAside); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(vaultItemPath, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(vaultItemPath, ".env"), "TOKEN=local\n")
 			}
 			ctx := context.Background()
 			rep, err := engine.QuarantineVault(ctx)
@@ -207,7 +273,7 @@ func TestCR19VDCorruptOrMissingMetadataRestoresToRecoveryOnly(t *testing.T) {
 			if err != nil || restored != wantTarget {
 				t.Fatalf("restore: %q %v", restored, err)
 			}
-			if got := readFile(t, filepath.Join(restored, quarantineCheckoutName, ".env")); got != "TOKEN=local\n" {
+			if got := readFile(t, filepath.Join(restored, ".env")); got != "TOKEN=local\n" {
 				t.Fatalf("restored .env %q", got)
 			}
 			if _, err := os.Lstat(identity.Path); !errors.Is(err, os.ErrNotExist) {
@@ -221,7 +287,7 @@ func TestCR19VDCorruptOrMissingMetadataRestoresToRecoveryOnly(t *testing.T) {
 // restore of that item makes admission possible again.
 func TestCR19VDUnaccountableVaultRefusesAdmissionUntilRestored(t *testing.T) {
 	engine, _, id, _ := vaultedIgnored(t)
-	locked := filepath.Join(engine.quarantineVaultDir(), id, quarantineCheckoutName, "node_modules", "locked")
+	locked := filepath.Join(engine.quarantineVaultDir(), id, "node_modules", "locked")
 	if err := os.MkdirAll(locked, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +325,7 @@ func TestCR19VDUnaccountableVaultRefusesAdmissionUntilRestored(t *testing.T) {
 func TestCR19VDExternalGrowthCountsAgainstAdmission(t *testing.T) {
 	engine, _, id, _ := vaultedIgnored(t)
 	engine.quarantineVault.MaxBytes = 2 << 20
-	grown := filepath.Join(engine.quarantineVaultDir(), id, quarantineCheckoutName, "node_modules", "grown.bin")
+	grown := filepath.Join(engine.quarantineVaultDir(), id, "node_modules", "grown.bin")
 	if err := os.WriteFile(grown, make([]byte, 3<<20), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -429,9 +495,10 @@ func TestCR19VDConcurrentRestoresMoveExactlyOnce(t *testing.T) {
 	}
 }
 
-// Maintenance reclaims only an item whose whole content is Core's metadata; any other content, or a directory Core
-// did not create, is kept, listed and counted.
-func TestCR19VDMaintenanceReclaimsOnlyMetadataOnlyItems(t *testing.T) {
+// Principle D4: maintenance NEVER deletes any file or directory inside the user-data quarantine vault (even if it
+// has a qv- prefix and only contains meta.json). It keeps every vault item and sweeps only orphaned control-state
+// metadata files in <repoDir>/quarantine-meta/ whose vault item no longer exists.
+func TestCR19VDMaintenanceNeverDeletesVaultDataAndSweepsOrphanControlMeta(t *testing.T) {
 	engine, _ := worktreeEngine(t)
 	vault := engine.quarantineVaultDir()
 	mk := func(name string, files map[string]string) {
@@ -449,24 +516,40 @@ func TestCR19VDMaintenanceReclaimsOnlyMetadataOnlyItems(t *testing.T) {
 	mk("qv-20261204T000000Z-0000000000000001", map[string]string{quarantineMetaName: meta("qv-20261204T000000Z-0000000000000001")})
 	mk("qv-20261204T000000Z-0000000000000002", map[string]string{quarantineMetaName: meta("qv-20261204T000000Z-0000000000000002"), "user.txt": "KEEP\n"})
 	mk("someone-elses-dir", map[string]string{"data.txt": "KEEP\n"})
+
+	// Create an orphaned control-state metadata file whose vault item does not exist.
+	orphanID := "qv-20261204T000000Z-0000000000009999"
+	if err := os.MkdirAll(engine.quarantineMetaDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orphanMetaPath := filepath.Join(engine.quarantineMetaDir(), orphanID+".json")
+	writeFile(t, orphanMetaPath, meta(orphanID))
+
 	ctx := context.Background()
 	prune, err := engine.PruneQuarantinedWorktrees(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(prune.Reclaimed, ",") != "qv-20261204T000000Z-0000000000000001" || len(prune.Kept) != 2 {
-		t.Fatalf("maintenance: %+v", prune)
+	if len(prune.Reclaimed) != 0 || len(prune.Kept) != 3 {
+		t.Fatalf("maintenance must never delete vault entries: %+v", prune)
+	}
+	if _, err := os.Lstat(orphanMetaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphan control-state metadata was not swept: %v", err)
 	}
 	rep, err := engine.QuarantineVault(ctx)
-	if err != nil || rep.Usage.Entries != 2 {
+	if err != nil || rep.Usage.Entries != 3 {
 		t.Fatalf("report: %+v %v", rep, err)
 	}
 	if vaultItem(t, rep, "someone-elses-dir").State != QuarantineStateUnrecognized {
 		t.Fatalf("foreign directory not reported as unrecognized: %+v", rep.Items)
 	}
-	for _, f := range []string{"qv-20261204T000000Z-0000000000000002/user.txt", "someone-elses-dir/data.txt"} {
-		if got := readFile(t, filepath.Join(vault, f)); got != "KEEP\n" {
-			t.Fatalf("%s: %q", f, got)
+	for _, f := range []string{
+		"qv-20261204T000000Z-0000000000000001/meta.json",
+		"qv-20261204T000000Z-0000000000000002/user.txt",
+		"someone-elses-dir/data.txt",
+	} {
+		if _, err := os.Stat(filepath.Join(vault, f)); err != nil {
+			t.Fatalf("%s lost: %v", f, err)
 		}
 	}
 }
@@ -499,68 +582,76 @@ func TestCR19VDRecoveryMoveThenRefusalIsNotPreEffect(t *testing.T) {
 	}
 }
 
-// Host path isolation: the workspace-scoped vault calls see and restore only items this workspace admitted.
+// Host path isolation: the workspace-scoped vault calls see and restore only control-verified items this workspace
+// admitted; neither another workspace's control metadata nor an untrusted in-vault meta.json grants Host access.
 func TestCR19VDWorkspaceScopedCallsHideOtherWorkspacesItems(t *testing.T) {
 	engine, _, id, _ := vaultedIgnored(t)
 	ctx := context.Background()
 	if rep, err := engine.WorkspaceQuarantineVault(ctx); err != nil || len(rep.Items) != 1 {
 		t.Fatalf("own item not listed: %+v %v", rep, err)
 	}
-	metaPath := filepath.Join(engine.quarantineVaultDir(), id, quarantineMetaName)
-	meta, err := readQuarantineMeta(filepath.Dir(metaPath))
-	if err != nil {
-		t.Fatal(err)
+	meta, found, err := engine.readControlMetaLocked(id)
+	if err != nil || !found {
+		t.Fatalf("readControlMetaLocked: found=%v err=%v", found, err)
 	}
 	meta.Workspace = "/some/other/workspace"
-	if err := writeQuarantineMeta(filepath.Dir(metaPath), meta); err != nil {
+	raw, _ := json.MarshalIndent(meta, "", "  ")
+	writeFile(t, filepath.Join(engine.quarantineMetaDir(), id+".json"), string(raw))
+
+	// Also drop a spoofed legacy in-vault item claiming this workspace: Host API must NOT trust untrusted vault JSON.
+	spoofID := "qv-20261204T000000Z-5900f00000000001"
+	spoofDir := filepath.Join(engine.quarantineVaultDir(), spoofID)
+	if err := os.MkdirAll(filepath.Join(spoofDir, quarantineCheckoutName), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	spoofRaw, _ := json.Marshal(QuarantinedWorktree{ID: spoofID, State: QuarantineStateQuarantined, Workspace: engine.workspace})
+	writeFile(t, filepath.Join(spoofDir, quarantineMetaName), string(spoofRaw))
+
 	rep, err := engine.WorkspaceQuarantineVault(ctx)
-	if err != nil || len(rep.Items) != 0 || rep.Usage.Entries != 1 {
-		t.Fatalf("foreign item visible or not counted: %+v %v", rep, err)
+	if err != nil || len(rep.Items) != 0 || rep.Usage.Entries != 2 {
+		t.Fatalf("foreign/spoofed item visible or not counted: %+v %v", rep, err)
 	}
-	if _, err := engine.InspectWorkspaceQuarantinedWorktree(ctx, id); !errors.Is(err, ErrQuarantineItemNotFound) {
-		t.Fatalf("inspect foreign item: %v", err)
+	for _, hidden := range []string{id, spoofID} {
+		if _, err := engine.InspectWorkspaceQuarantinedWorktree(ctx, hidden); !errors.Is(err, ErrQuarantineItemNotFound) {
+			t.Fatalf("inspect foreign/spoofed item %s: %v", hidden, err)
+		}
+		if _, _, err := engine.RestoreWorkspaceQuarantinedWorktree(ctx, hidden); !errors.Is(err, ErrQuarantineItemNotFound) {
+			t.Fatalf("restore foreign/spoofed item %s: %v", hidden, err)
+		}
 	}
-	if _, _, err := engine.RestoreWorkspaceQuarantinedWorktree(ctx, id); !errors.Is(err, ErrQuarantineItemNotFound) {
-		t.Fatalf("restore foreign item: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(engine.quarantineVaultDir(), id, quarantineCheckoutName, ".env")); err != nil {
+	if _, err := os.Stat(filepath.Join(engine.quarantineVaultDir(), id, ".env")); err != nil {
 		t.Fatalf("foreign item moved: %v", err)
 	}
 }
 
-// The only removal Core performs in the vault deletes its own regular metadata files and then the directory with
-// rmdir. Any other content (a file a writer added beside the metadata, a payload that was not moved out) makes it fail
-// and stays; a pure metadata directory is removed.
-func TestCR19VDMetadataRemovalNeverRemovesOtherContent(t *testing.T) {
-	dir := t.TempDir()
-	mixed := filepath.Join(dir, "mixed")
-	if err := os.MkdirAll(filepath.Join(mixed, quarantineCheckoutName), 0o755); err != nil {
-		t.Fatal(err)
+// Principle D4: Core never deletes any file or directory inside the user-data vault; restoring a control-verified
+// checkout moves the entire directory out atomically with zero residue and frees 100% of its vault quota.
+func TestCR19VDRestoreMovesFlatCheckoutOutWithZeroVaultResidue(t *testing.T) {
+	engine, _, id, identity := vaultedIgnored(t)
+	vaultItemPath := filepath.Join(engine.quarantineVaultDir(), id)
+	// Even if the checkout contains user files named meta.json or meta.json.tmp, Core never touches or deletes them.
+	writeFile(t, filepath.Join(vaultItemPath, quarantineMetaName), "USER_META_JSON\n")
+	writeFile(t, filepath.Join(vaultItemPath, quarantineMetaTmpName), "USER_META_TMP\n")
+
+	ctx := context.Background()
+	restored, err := engine.RestoreQuarantinedWorktree(ctx, id, "")
+	if err != nil || restored != identity.Path {
+		t.Fatalf("restore: %q %v", restored, err)
 	}
-	writeFile(t, filepath.Join(mixed, quarantineMetaName), "{}")
-	writeFile(t, filepath.Join(mixed, quarantineCheckoutName, ".env"), "TOKEN=local\n")
-	writeFile(t, filepath.Join(mixed, "late.txt"), "LATE\n")
-	if err := removeVaultMetadataDir(mixed); err == nil {
-		t.Fatal("a directory holding more than metadata was removed")
+	if got := readFile(t, filepath.Join(restored, quarantineMetaName)); got != "USER_META_JSON\n" {
+		t.Fatalf("user meta.json altered: %q", got)
 	}
-	for _, keep := range []string{filepath.Join(quarantineCheckoutName, ".env"), "late.txt"} {
-		if _, err := os.Stat(filepath.Join(mixed, keep)); err != nil {
-			t.Fatalf("%s lost: %v", keep, err)
-		}
+	if got := readFile(t, filepath.Join(restored, quarantineMetaTmpName)); got != "USER_META_TMP\n" {
+		t.Fatalf("user meta.json.tmp altered: %q", got)
 	}
-	pure := filepath.Join(dir, "pure")
-	if err := os.Mkdir(pure, 0o755); err != nil {
-		t.Fatal(err)
+	if _, err := os.Lstat(vaultItemPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("vault item still present after restore: %v", err)
 	}
-	writeFile(t, filepath.Join(pure, quarantineMetaName), "{}")
-	writeFile(t, filepath.Join(pure, quarantineMetaTmpName), "{}")
-	if err := removeVaultMetadataDir(pure); err != nil {
-		t.Fatal(err)
+	if _, err := os.Lstat(filepath.Join(engine.quarantineMetaDir(), id+".json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("control-state metadata still present after restore: %v", err)
 	}
-	if _, err := os.Lstat(pure); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("metadata-only directory kept: %v", err)
+	if rep, err := engine.QuarantineVault(ctx); err != nil || rep.Usage.Entries != 0 {
+		t.Fatalf("vault quota not freed after restore: %+v %v", rep, err)
 	}
 }
 
@@ -590,29 +681,47 @@ func TestCR19VDRestoreNeverReplacesAnExistingFile(t *testing.T) {
 	}
 }
 
-// An item with valid metadata whose content is not exactly checkout + metadata (here a file a writer added at the item
-// root) is restored as a whole item, and only to the recovery path: never to the original bound path its metadata
-// names, which would put Core's metadata and a nested checkout where the user's checkout used to be.
+// A legacy wrapper item (<vault>/<id>/{checkout/, meta.json, late.txt}) without trusted control-state metadata is
+// always restored as a whole item to the recovery path only — never to an OriginalPath claimed by untrusted in-vault
+// metadata — preserving every byte including late.txt and meta.json without unlinking anything in the vault.
 func TestCR19VDItemWithExtraContentRestoresToRecoveryOnly(t *testing.T) {
-	engine, _, id, identity := vaultedIgnored(t)
-	writeFile(t, filepath.Join(engine.quarantineVaultDir(), id, "late.txt"), "LATE\n")
+	engine, _ := worktreeEngine(t)
+	legacyID := "qv-20261203T120000Z-1e9ac70000000001"
+	claimedOriginal := filepath.Join(engine.worktreeRoot, "claimed-session")
+	legacyDir := filepath.Join(engine.quarantineVaultDir(), legacyID)
+	if err := os.MkdirAll(filepath.Join(legacyDir, quarantineCheckoutName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(legacyDir, quarantineCheckoutName, ".env"), "TOKEN=local\n")
+	writeFile(t, filepath.Join(legacyDir, "late.txt"), "LATE\n")
+	raw, _ := json.Marshal(QuarantinedWorktree{
+		ID:           legacyID,
+		State:        QuarantineStateQuarantined,
+		Workspace:    engine.workspace,
+		OriginalPath: claimedOriginal,
+	})
+	writeFile(t, filepath.Join(legacyDir, quarantineMetaName), string(raw))
+
 	ctx := context.Background()
-	item, err := engine.InspectQuarantinedWorktree(ctx, id)
+	item, err := engine.InspectQuarantinedWorktree(ctx, legacyID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovery := filepath.Join(engine.worktreeRoot, quarantineRecoveredPrefix+id)
+	recovery := filepath.Join(engine.worktreeRoot, quarantineRecoveredPrefix+legacyID)
 	if item.Payload != QuarantinePayloadItem || item.OriginalPath == "" || item.RestoreTarget != recovery {
 		t.Fatalf("item: payload=%s original=%q target=%q, want whole item to %q", item.Payload, item.OriginalPath, item.RestoreTarget, recovery)
 	}
-	restored, err := engine.RestoreQuarantinedWorktree(ctx, id, "")
+	restored, err := engine.RestoreQuarantinedWorktree(ctx, legacyID, "")
 	if err != nil || restored != recovery {
 		t.Fatalf("restore: %q %v", restored, err)
 	}
-	if _, err := os.Lstat(identity.Path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("original bound path was used: %v", err)
+	if _, err := os.Lstat(claimedOriginal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claimed original bound path was used: %v", err)
 	}
 	if got := readFile(t, filepath.Join(restored, quarantineCheckoutName, ".env")); got != "TOKEN=local\n" {
 		t.Fatalf("restored .env %q", got)
+	}
+	if got := readFile(t, filepath.Join(restored, "late.txt")); got != "LATE\n" {
+		t.Fatalf("restored late.txt %q", got)
 	}
 }

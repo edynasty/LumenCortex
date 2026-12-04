@@ -115,23 +115,25 @@ type Engine struct {
 	closeErr      error
 	jobAdmissions int
 	// jobAdmissionRevision changes whenever an admission starts or finishes, under runsMu.
-	jobAdmissionRevision      uint64
-	workspace                 string
-	repoDir                   string
-	state                     StateInfo
-	protected                 toolset.Protected
-	worktreeRoot              string
-	quarantineVault           QuarantineVaultConfig
-	testHookBeforeVaultMove   func(quarantine, stagingDir string)
-	testHookAfterVaultMove    func(stagingCheckout string)
-	testHookAfterStopServices func(path string)
-	afterEffectSample         func() // per-Engine fault-injection boundary, before the receipt transaction
-	store                     *session.Store
-	resources                 *resource.Manager
-	repo                      *repository.Service
-	events                    *eventBus
-	plugins                   *PluginRegistry
-	hooks                     *hookDispatcher
+	jobAdmissionRevision        uint64
+	workspace                   string
+	repoDir                     string
+	state                       StateInfo
+	protected                   toolset.Protected
+	worktreeRoot                string
+	quarantineVault             QuarantineVaultConfig
+	renameAtNoReplaceFn         func(fromDirFD int, fromName string, toDirFD int, toName string, fromPath, toPath string) error
+	testHookBeforeVaultMove     func(quarantine, stagingDir string)
+	testHookAfterVaultMove      func(stagingCheckout string)
+	testHookBeforeVaultRollback func(quarantine string)
+	testHookAfterStopServices   func(path string)
+	afterEffectSample           func() // per-Engine fault-injection boundary, before the receipt transaction
+	store                       *session.Store
+	resources                   *resource.Manager
+	repo                        *repository.Service
+	events                      *eventBus
+	plugins                     *PluginRegistry
+	hooks                       *hookDispatcher
 	// lifecycleHooks are separate from plugin hooks and never grant authority.
 	lifecycleHooksMu sync.RWMutex
 	lifecycleHooks   *verify.Registry

@@ -54,6 +54,12 @@ func opaqueRootIdentity(raw string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// CheckoutRootIdentity returns the opaque directory identity digest for root, or "" when the platform
+// provides no reliable directory identity or root cannot be inspected.
+func CheckoutRootIdentity(root string) string {
+	return opaqueRootIdentity(checkoutRootIdentity(root))
+}
+
 type treeWitnessStats struct {
 	entries int
 	bytes   int64
