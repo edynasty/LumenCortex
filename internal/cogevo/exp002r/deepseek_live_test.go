@@ -94,8 +94,13 @@ func TestDeepSeekUsageParserStrict(t *testing.T) {
 			wantOK: false,
 		},
 		{
+			name:   "missing_cache_counters_refused",
+			raw:    `{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}`,
+			wantOK: false,
+		},
+		{
 			name:       "nonzero_reasoning_parsed_for_rejection",
-			raw:        `{"prompt_tokens":100,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":5}}`,
+			raw:        `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":5}}`,
 			wantOK:     true,
 			wantReason: 5,
 		},
@@ -129,10 +134,22 @@ func TestDeepSeekProjectionHandlesHiddenReasoningAndReflection(t *testing.T) {
 		t.Fatalf("ParseOpenAIChatResponse unexpected: %+v err=%v", parsed, err)
 	}
 
-	// Non-empty reasoning_content MUST halt.
+	// Non-empty reasoning_content on message MUST halt.
 	hiddenResp := strings.Replace(cleanResp, `"reasoning_content":""`, `"reasoning_content":"secret thought"`, 1)
 	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(hiddenResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
 		t.Fatalf("expected DEEPSEEK_HIDDEN_REASONING_DETECTED, got %v", err)
+	}
+
+	// Non-empty reasoning_content directly under choices[0] MUST halt.
+	choiceHiddenResp := strings.Replace(cleanResp, `"index":0,`, `"index":0,"reasoning_content":"choice secret",`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(choiceHiddenResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected choice-level DEEPSEEK_HIDDEN_REASONING_DETECTED, got %v", err)
+	}
+
+	// Missing cache counters MUST refuse without fabricating cached=0.
+	noCacheResp := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}`
+	if _, uNoCache, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(noCacheResp), deepseekPreflightModel, deepseekPreflightModel, cred); err != errMeterUsage || uNoCache != nil {
+		t.Fatalf("expected errMeterUsage and nil usage on missing cache counters, got err=%v usage=%+v", err, uNoCache)
 	}
 
 	// Non-zero reasoning_tokens MUST halt.

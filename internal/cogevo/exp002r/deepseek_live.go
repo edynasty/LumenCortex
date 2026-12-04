@@ -448,6 +448,9 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 		}
 	}
 
+	if resolvedCached == nil {
+		addFault("cache_counter_missing")
+	}
 	if !hasPrompt || !hasComp || !sumOK {
 		return nil, nil, keys, faults
 	}
@@ -461,16 +464,16 @@ func parseDeepSeekUsageStrict(raw json.RawMessage) (*DeepSeekPreflightUsage, *Pr
 		Reasoning:           reasoningTokens,
 		CacheCounterPresent: resolvedCached != nil,
 	}
-	var cachedVal, reasoningVal int64
-	if resolvedCached != nil {
-		cachedVal = *resolvedCached
+	if resolvedCached == nil {
+		return obs, nil, keys, faults
 	}
+	var reasoningVal int64
 	if reasoningTokens != nil {
 		reasoningVal = *reasoningTokens
 	}
 	pu := &ProviderUsage{
 		Prompt:     prompt,
-		Cached:     cachedVal,
+		Cached:     *resolvedCached,
 		Completion: completion,
 		Reasoning:  reasoningVal,
 		Total:      sumTotal,
@@ -539,6 +542,9 @@ func projectStage1DeepSeekResponse(status int, contentType string, raw []byte, e
 	choiceObj, err := parseObject(rawChoices[0])
 	if err != nil {
 		return nil, u, errDeepSeekContent
+	}
+	if len(inspectDeepSeekHiddenFields(choiceObj)) > 0 {
+		return nil, u, errors.New("DEEPSEEK_HIDDEN_REASONING_DETECTED")
 	}
 	idx, idxOK := nonNegInt(choiceObj["index"])
 	if !idxOK || idx != 0 {
@@ -950,6 +956,11 @@ func (p deepseekPreflight) request(ctx context.Context, a deepseekPreflightAppro
 	if err != nil {
 		receipt.ContentFaults = []string{"choice_not_object"}
 		receipt.Check = "CONTENT_PROTOCOL_INVALID"
+		return receipt, "", ""
+	}
+	if hidden := inspectDeepSeekHiddenFields(choiceObj); len(hidden) > 0 {
+		receipt.StrippedHiddenFields = hidden
+		receipt.Check = "HIDDEN_REASONING_DETECTED"
 		return receipt, "", ""
 	}
 	idx, idxOK := nonNegInt(choiceObj["index"])
