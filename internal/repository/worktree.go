@@ -188,7 +188,7 @@ func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error)
 	out.Unverifiable = reason
 	out.Digest = "sha256:" + hex.EncodeToString(hash.Sum(nil))
 	out.TreeWitness = "sha256:" + hex.EncodeToString(treeHash.Sum(nil))
-	out.RootIdentity = opaqueRootIdentity(rootEntryIdentity(s.workspace))
+	out.RootIdentity = opaqueRootIdentity(checkoutRootIdentity(s.workspace))
 	out.EntryCount = stats.entries
 	out.TotalBytes = stats.bytes
 	return out, nil

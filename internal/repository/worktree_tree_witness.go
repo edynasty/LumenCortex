@@ -37,7 +37,7 @@ func ComputeWorktreeTreeWitness(root string) (WorktreeTreeWitness, error) {
 	}
 	return WorktreeTreeWitness{
 		Digest:       "sha256:" + hex.EncodeToString(h.Sum(nil)),
-		RootIdentity: opaqueRootIdentity(rootEntryIdentity(root)),
+		RootIdentity: opaqueRootIdentity(checkoutRootIdentity(root)),
 		EntryCount:   stats.entries,
 		TotalBytes:   stats.bytes,
 		Unverifiable: reason,
@@ -69,8 +69,17 @@ func writeTreeWitness(root string, h io.Writer) (string, error) {
 	return reason, err
 }
 
+// checkoutIdentityUnavailable is the unbindable reason of a checkout whose directory has no reliable OS identity (a
+// platform without device and inode numbers, or an unreadable root). A digest of path, size and mtime alone cannot
+// tell a replaced checkout from the inspected one, so no destructive confirmation may bind to it (SOL-CR19-05).
+const checkoutIdentityUnavailable = "the platform provides no reliable checkout identity"
+
+// checkoutRootIdentity is rootEntryIdentity; a test replaces it to model a platform without directory identity.
+var checkoutRootIdentity = rootEntryIdentity
+
 func writeTreeWitnessStats(root string, h io.Writer) (treeWitnessStats, string, error) {
-	fmt.Fprintf(h, "\x00tree\x00root=%s\x00", rootEntryIdentity(root))
+	rootID := checkoutRootIdentity(root)
+	fmt.Fprintf(h, "\x00tree\x00root=%s\x00", rootID)
 	var stats treeWitnessStats
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -113,6 +122,9 @@ func writeTreeWitnessStats(root string, h io.Writer) (treeWitnessStats, string, 
 	})
 	if errors.Is(err, errTreeWitnessLimit) {
 		return stats, fmt.Sprintf("the worktree holds more than %d entries or is deeper than %d levels", worktreeTreeEntryLimit, worktreeTreeDepthLimit), nil
+	}
+	if err == nil && opaqueRootIdentity(rootID) == "" {
+		return stats, checkoutIdentityUnavailable, nil
 	}
 	return stats, "", err
 }

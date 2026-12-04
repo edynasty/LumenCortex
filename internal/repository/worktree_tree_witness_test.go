@@ -103,3 +103,20 @@ func TestWorktreeDigestPastTheBoundIsUnverifiable(t *testing.T) {
 		t.Fatalf("status=%+v, want unverifiable", st)
 	}
 }
+
+// SOL-CR19-05: on a platform without a reliable directory identity the checkout cannot be bound to a confirmation.
+// The witness and the status report it unverifiable with an empty identity instead of falling back to path, size
+// and mtime, so every destructive confirmation is refused.
+func TestWorktreeWithoutCheckoutIdentityIsUnverifiable(t *testing.T) {
+	_, wt := witnessRepo(t)
+	old := checkoutRootIdentity
+	checkoutRootIdentity = func(string) string { return "" }
+	t.Cleanup(func() { checkoutRootIdentity = old })
+	w, err := ComputeWorktreeTreeWitness(wt)
+	if err != nil || w.Unverifiable != checkoutIdentityUnavailable || w.RootIdentity != "" {
+		t.Fatalf("witness=%+v err=%v, want unverifiable without identity", w, err)
+	}
+	if st := statusOf(t, wt); st.Unverifiable == "" || st.RootIdentity != "" {
+		t.Fatalf("status=%+v, want unverifiable without identity", st)
+	}
+}
