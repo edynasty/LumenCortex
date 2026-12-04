@@ -1,0 +1,389 @@
+package exp002r
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestDeepSeekWireUnifiedWithStage1AndPreflight(t *testing.T) {
+	req1, err := buildDeepSeekPreflightRequest("", "")
+	if err != nil {
+		t.Fatalf("buildDeepSeekPreflightRequest(1): %v", err)
+	}
+	sample, err := stage1DeepSeekSampleRequest()
+	if err != nil {
+		t.Fatalf("stage1DeepSeekSampleRequest: %v", err)
+	}
+	for name, body := range map[string][]byte{"preflight_req1": req1, "stage1_sample": sample} {
+		obj, err := parseObject(body)
+		if err != nil {
+			t.Fatalf("%s parseObject: %v", name, err)
+		}
+		if string(obj["model"]) != `"`+deepseekPreflightModel+`"` {
+			t.Fatalf("%s model = %s", name, obj["model"])
+		}
+		if string(obj["temperature"]) != "0" {
+			t.Fatalf("%s temperature = %s, want 0", name, obj["temperature"])
+		}
+		if string(obj["stream"]) != "false" {
+			t.Fatalf("%s stream = %s, want false", name, obj["stream"])
+		}
+		thinking, err := parseObject(obj["thinking"])
+		if err != nil || string(thinking["type"]) != `"disabled"` {
+			t.Fatalf("%s thinking = %s", name, obj["thinking"])
+		}
+		for _, forbidden := range []string{"reasoning_effort", "thinking_effort", "top_p", "top_k"} {
+			if _, ok := obj[forbidden]; ok {
+				t.Fatalf("%s contains forbidden key %s", name, forbidden)
+			}
+		}
+	}
+}
+
+func TestDeepSeekUsageParserStrict(t *testing.T) {
+	cases := []struct {
+		name       string
+		raw        string
+		wantOK     bool
+		wantCached int64
+		wantReason int64
+	}{
+		{
+			name:       "openai_prompt_tokens_details",
+			raw:        `{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":60,"audio_tokens":0},"completion_tokens_details":{"reasoning_tokens":0,"audio_tokens":0}}`,
+			wantOK:     true,
+			wantCached: 60,
+		},
+		{
+			name:       "deepseek_native_hit_miss",
+			raw:        `{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_cache_hit_tokens":75,"prompt_cache_miss_tokens":25}`,
+			wantOK:     true,
+			wantCached: 75,
+		},
+		{
+			name:       "consistent_native_and_details",
+			raw:        `{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_cache_hit_tokens":75,"prompt_cache_miss_tokens":25,"prompt_tokens_details":{"cached_tokens":75}}`,
+			wantOK:     true,
+			wantCached: 75,
+		},
+		{
+			name:   "conflicting_cache_aliases",
+			raw:    `{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":75,"prompt_tokens_details":{"cached_tokens":50}}`,
+			wantOK: false,
+		},
+		{
+			name:   "hit_plus_miss_mismatch",
+			raw:    `{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":75,"prompt_cache_miss_tokens":10}`,
+			wantOK: false,
+		},
+		{
+			name:   "unknown_top_level_key",
+			raw:    `{"prompt_tokens":100,"completion_tokens":20,"surprise_tokens":5}`,
+			wantOK: false,
+		},
+		{
+			name:       "nonzero_reasoning_parsed_for_rejection",
+			raw:        `{"prompt_tokens":100,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":5}}`,
+			wantOK:     true,
+			wantReason: 5,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			obs, pu, _, faults := parseDeepSeekUsageStrict(json.RawMessage(tc.raw))
+			ok := len(faults) == 0 && obs != nil && pu != nil
+			if ok != tc.wantOK {
+				t.Fatalf("ok=%v want=%v faults=%v", ok, tc.wantOK, faults)
+			}
+			if ok {
+				if pu.Cached != tc.wantCached || pu.Reasoning != tc.wantReason {
+					t.Fatalf("got cached=%d reason=%d, want cached=%d reason=%d", pu.Cached, pu.Reasoning, tc.wantCached, tc.wantReason)
+				}
+			}
+		})
+	}
+}
+
+func TestDeepSeekProjectionHandlesHiddenReasoningAndReflection(t *testing.T) {
+	const cred = "sk-deepseek-test-secret-0123456789"
+	// Empty reasoning_content with reasoning_tokens=0 is stripped cleanly.
+	cleanResp := `{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done.","reasoning_content":""}}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":80},"completion_tokens_details":{"reasoning_tokens":0}}}`
+	body, u, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(cleanResp), deepseekPreflightModel, deepseekPreflightModel, cred)
+	if err != nil || u == nil || u.Cached != 80 {
+		t.Fatalf("expected clean projection, got err=%v usage=%+v", err, u)
+	}
+	parsed, err := ParseOpenAIChatResponse("application/json", body, deepseekPreflightModel, StandardOpenAITools(nil))
+	if err != nil || parsed.HiddenReasoningStripped || parsed.Usage.PromptTokensDetails.CachedTokens != 80 {
+		t.Fatalf("ParseOpenAIChatResponse unexpected: %+v err=%v", parsed, err)
+	}
+
+	// Non-empty reasoning_content MUST halt.
+	hiddenResp := strings.Replace(cleanResp, `"reasoning_content":""`, `"reasoning_content":"secret thought"`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(hiddenResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_HIDDEN_REASONING_DETECTED" {
+		t.Fatalf("expected DEEPSEEK_HIDDEN_REASONING_DETECTED, got %v", err)
+	}
+
+	// Non-zero reasoning_tokens MUST halt.
+	reasonTokResp := strings.Replace(cleanResp, `"reasoning_tokens":0`, `"reasoning_tokens":3`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(reasonTokResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_THINKING_NOT_DISABLED" {
+		t.Fatalf("expected DEEPSEEK_THINKING_NOT_DISABLED, got %v", err)
+	}
+
+	// Reflected credential MUST halt.
+	reflectedResp := strings.Replace(cleanResp, `"Done."`, `"`+cred+`"`, 1)
+	if _, _, err := projectStage1DeepSeekResponse(http.StatusOK, "application/json", []byte(reflectedResp), deepseekPreflightModel, deepseekPreflightModel, cred); err == nil || err.Error() != "DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION" {
+		t.Fatalf("expected DEEPSEEK_RESPONSE_CREDENTIAL_REFLECTION, got %v", err)
+	}
+}
+
+func TestDeepSeekPreflightAndStage1LiveGuards(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		if r.URL.Path != deepseekPreflightRoute || r.Header.Get("Authorization") != "Bearer sk-deepseek-live-fixture-0123456789" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Client-Request-Id", "req-ds-fixture-01")
+		if n == 1 {
+			_, _ = w.Write([]byte(`{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_ds_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"PREFLIGHT.txt\"}"}}]}}],"usage":{"prompt_tokens":320,"completion_tokens":24,"total_tokens":344,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":320,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"combo/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"DONE"}}],"usage":{"prompt_tokens":380,"completion_tokens":4,"total_tokens":384,"prompt_cache_hit_tokens":300,"prompt_cache_miss_tokens":80,"prompt_tokens_details":{"cached_tokens":300},"completion_tokens_details":{"reasoning_tokens":0}}}`))
+	}))
+	defer srv.Close()
+
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	binSHA, err := preflightExecutableSHA256()
+	if err != nil {
+		t.Fatalf("preflightExecutableSHA256: %v", err)
+	}
+	now := time.Now().UTC()
+	pfRoot := filepath.Join(t.TempDir(), "ds-pf")
+	if err := os.Mkdir(pfRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pfApproval := deepseekPreflightApproval{
+		Schema:                  deepseekPreflightApprovalSchema,
+		AuthorizationID:         "ds-pf-fixture-001",
+		RiskAcceptance:          haikuRiskAcceptance,
+		ExecutableSHA256:        binSHA,
+		Endpoint:                srv.URL + deepseekPreflightRoute,
+		ExpectedResponseModel:   deepseekPreflightModel,
+		IssuedAt:                now.Add(-time.Minute),
+		ExpiresAt:               now.Add(time.Hour),
+		ReserveUSDCents:         [2]int64{10, 10},
+		BudgetUSDCents:          20,
+		ObservedInputStopTokens: [2]int64{4096, 8192},
+	}
+	rawPF, _ := json.Marshal(pfApproval)
+	if err := os.WriteFile(filepath.Join(pfRoot, "approval.json"), rawPF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pf := deepseekPreflight{
+		root:   pfRoot,
+		now:    func() time.Time { return now },
+		key:    func() string { return "sk-deepseek-live-fixture-0123456789" },
+		roots:  &tls.Config{RootCAs: roots},
+		record: writeExclusiveRecord,
+	}
+	dir, err := pf.run(context.Background())
+	if err != nil {
+		t.Fatalf("deepseek preflight run failed: %v (dir=%s)", err, dir)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected exactly 2 preflight requests, got %d", hits.Load())
+	}
+	// Replay of same authorization MUST be refused with zero additional dials.
+	if _, err := pf.run(context.Background()); err != ErrPreflightAuthorizationConsumed {
+		t.Fatalf("expected ErrPreflightAuthorizationConsumed, got %v", err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("replay must make zero dials, got %d", hits.Load())
+	}
+
+	// Stage 1 refusal without valid approval / preflight mismatch.
+	s1Root := filepath.Join(t.TempDir(), "ds-s1")
+	if err := os.Mkdir(s1Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s1 := deepseekStage1{
+		root:          s1Root,
+		preflightRoot: pfRoot,
+		now:           func() time.Time { return now },
+		key:           func() string { return "sk-deepseek-live-fixture-0123456789" },
+		roots:         roots,
+		record:        writeExclusiveRecord,
+	}
+	if _, err := s1.run(context.Background(), locateStage1CorpusRoot(t)); err != ErrHaikuStage1Locked {
+		t.Fatalf("expected ErrHaikuStage1Locked without approval, got %v", err)
+	}
+
+	// Stage 1 describe succeeds cleanly on CGO_ENABLED=1.
+	var descBuf bytes.Buffer
+	if err := DescribeDeepSeekStage1(&descBuf, locateStage1CorpusRoot(t)); err != nil {
+		t.Fatalf("DescribeDeepSeekStage1: %v", err)
+	}
+	if !strings.Contains(descBuf.String(), `"corpus_files_verified":123`) {
+		t.Fatalf("DescribeDeepSeekStage1 missing corpus count: %s", descBuf.String())
+	}
+
+	// Verify Gate A NewAdmissionProxy remains strictly locked.
+	if _, err := NewAdmissionProxy(srv.URL, filepath.Join(t.TempDir(), "state.json"), ProxyConfig{}); err != ErrUntrustedUpstream {
+		t.Fatalf("NewAdmissionProxy must stay locked, got %v", err)
+	}
+}
+
+func TestDeepSeekPreflightStopsOnRequest1Failure(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad request"}}`))
+	}))
+	defer srv.Close()
+
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	binSHA, err := preflightExecutableSHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	pfRoot := filepath.Join(t.TempDir(), "ds-pf-fail")
+	if err := os.Mkdir(pfRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pfApproval := deepseekPreflightApproval{
+		Schema:                  deepseekPreflightApprovalSchema,
+		AuthorizationID:         "ds-pf-fail-001",
+		RiskAcceptance:          haikuRiskAcceptance,
+		ExecutableSHA256:        binSHA,
+		Endpoint:                srv.URL + deepseekPreflightRoute,
+		ExpectedResponseModel:   deepseekPreflightModel,
+		IssuedAt:                now.Add(-time.Minute),
+		ExpiresAt:               now.Add(time.Hour),
+		ReserveUSDCents:         [2]int64{10, 10},
+		BudgetUSDCents:          20,
+		ObservedInputStopTokens: [2]int64{4096, 8192},
+	}
+	rawPF, _ := json.Marshal(pfApproval)
+	if err := os.WriteFile(filepath.Join(pfRoot, "approval.json"), rawPF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pf := deepseekPreflight{
+		root:   pfRoot,
+		now:    func() time.Time { return now },
+		key:    func() string { return "sk-deepseek-live-fixture-0123456789" },
+		roots:  &tls.Config{RootCAs: roots},
+		record: writeExclusiveRecord,
+	}
+	dir, err := pf.run(context.Background())
+	if err == nil || err.Error() != "HTTP_400" {
+		t.Fatalf("expected HTTP_400 stop, got %v (dir=%s)", err, dir)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("must stop immediately after req 1 failure, got %d hits", hits.Load())
+	}
+}
+
+func TestStage1DeepSeekOfflinePairedFork(t *testing.T) {
+	corpusRoot := locateStage1CorpusRoot(t)
+	mock, err := NewMockProvider(corpusRoot)
+	if err != nil {
+		t.Fatalf("NewMockProvider: %v", err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != deepseekPreflightRoute || r.Header.Get("Authorization") != "Bearer "+haikuFixtureCredential {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body bytes.Buffer
+		_, _ = body.ReadFrom(r.Body)
+		if !bytes.Contains(body.Bytes(), []byte(`"model":"`+deepseekPreflightModel+`"`)) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		rewritten := bytes.Replace(body.Bytes(), []byte(`"model":"`+deepseekPreflightModel+`"`), []byte(`"model":"`+FixedModelID+`"`), 1)
+		r2 := r.Clone(r.Context())
+		r2.Body = io.NopCloser(bytes.NewReader(rewritten))
+		rec := httptest.NewRecorder()
+		mock.ServeHTTP(rec, r2)
+		for k, vs := range rec.Header() {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(rec.Code)
+		respBytes := bytes.Replace(rec.Body.Bytes(), []byte(`"model":"`+FixedModelID+`"`), []byte(`"model":"`+deepseekPreflightModel+`"`), 1)
+		_, _ = w.Write(respBytes)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	b := DefaultStage1BudgetSpec()
+	b.RecoveryTaskAllowance, b.MaxRecoveryRetries, b.RecoveryReserveRequests = 0, 0, 0
+	b.MaxRequests = b.PreforkMaxRequests + b.BranchMaxRequests
+	b.MaxConcurrency = 1
+	cfg := ProxyConfig{
+		Open:                    OpenCreate,
+		RunID:                   "exp002r-ds-offline-test",
+		RegistryDir:             filepath.Join(dir, "registry"),
+		AuthorizationRef:        "ds-offline-auth-001",
+		AllowedModel:            deepseekPreflightModel,
+		Stage:                   b.Stage,
+		MaxRequests:             b.MaxRequests,
+		MaxRequestsPerTask:      b.MaxRequestsPerTask,
+		RecoveryReserveRequests: 0,
+		PreforkMaxRequests:      b.PreforkMaxRequests,
+		BranchMaxRequests:       b.BranchMaxRequests,
+		PreforkMaxSteps:         b.PreforkMaxSteps,
+		MaxStepsPerBranch:       b.MaxStepsPerBranch,
+		MaxTokens:               b.MaxTokens,
+		MaxTokensPerBranch:      b.MaxTokensPerBranch,
+		MaxCostUSD:              b.MaxCostUSD,
+		WorstCaseInputUSDPer1M:  b.WorstCaseInputUSDPer1M,
+		WorstCaseOutputUSDPer1M: b.WorstCaseOutputUSDPer1M,
+		MaxConcurrency:          1,
+		RequestTimeout:          30 * time.Second,
+	}
+	proxy, err := newStage1DeepSeekFixtureProxy(srv.URL, srv.Certificate(), deepseekPreflightModel, filepath.Join(dir, "ledger.json"), cfg)
+	if err != nil {
+		t.Fatalf("newStage1DeepSeekFixtureProxy: %v", err)
+	}
+	// Run on a 2-task mini-check? RunStage1PairedFork runs full 20-task mock fast (<15s) with real Seatbelt!
+	rep, err := RunStage1PairedFork(context.Background(), ExecutorConfig{
+		CorpusRoot:  locateStage1CorpusRoot(t),
+		Proxy:       proxy,
+		WorkRootDir: filepath.Join(dir, "work"),
+		Budget:      b,
+		RandomSeed:  deepseekStage1Seed,
+	})
+	if err != nil {
+		t.Fatalf("RunStage1PairedFork(DeepSeek fixture): %v", err)
+	}
+	if rep.RunStatus != RunStatusCompleted || rep.TotalTasksAttempted != 20 || rep.TotalEligibleForks == 0 {
+		t.Fatalf("unexpected report: status=%s tasks=%d forks=%d", rep.RunStatus, rep.TotalTasksAttempted, rep.TotalEligibleForks)
+	}
+	if !rep.AllCrossArmIsolated || !rep.AllPlaceboEqualBytes || rep.HiddenReasoningResponses != 0 {
+		t.Fatalf("invariants failed: iso=%v placebo=%v hidden=%d", rep.AllCrossArmIsolated, rep.AllPlaceboEqualBytes, rep.HiddenReasoningResponses)
+	}
+	if rep.ModelConfig.Model != deepseekPreflightModel || rep.ModelConfig.Temperature != 0 || rep.ModelConfig.TemperatureOmitted {
+		t.Fatalf("unexpected ModelConfig: %+v", rep.ModelConfig)
+	}
+}

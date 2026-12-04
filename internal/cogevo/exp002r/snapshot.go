@@ -163,6 +163,12 @@ func Stage1HaikuModelConfig() ModelConfig {
 	return ModelConfig{Model: haikuPreflightModel, TemperatureOmitted: true, Thinking: ThinkingDisabled, MaxOutputTokens: haikuFixtureMaxOutput}
 }
 
+// Stage1DeepSeekModelConfig is the frozen model configuration shared identically
+// by pre-fork and all three arms for live DeepSeek OpenAI Chat Completions runs.
+func Stage1DeepSeekModelConfig() ModelConfig {
+	return ModelConfig{Model: deepseekPreflightModel, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: deepseekStage1MaxOutput}
+}
+
 // ToolConfig captures identical tool availability & sandbox rules shared across all arms (Owner §6).
 type ToolConfig struct {
 	EnabledTools   []string `json:"enabledTools"`

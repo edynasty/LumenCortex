@@ -441,8 +441,17 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if err := cfg.Budget.Validate(); err != nil {
 		return PairedForkRunReport{}, fmt.Errorf("invalid budget spec: %w", err)
 	}
-	if cfg.Proxy == nil || (cfg.ProxyBaseURL == "" && !isHaikuMessagesMeter(cfg.Proxy.meter.Version)) {
-		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Haiku Messages path")
+	if cfg.Proxy == nil {
+		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Stage 1 proxy path")
+	}
+	haikuMessages := isHaikuMessagesMeter(cfg.Proxy.meter.Version)
+	haikuLive := cfg.Proxy.meter.Version == haikuLiveMeter
+	deepseekOpenAI := isDeepSeekOpenAIMeter(cfg.Proxy.meter.Version)
+	deepseekLive := cfg.Proxy.meter.Version == deepseekLiveMeter
+	inProcessLiveProxy := haikuMessages || deepseekOpenAI
+	liveApproved := haikuLive || deepseekLive
+	if cfg.ProxyBaseURL == "" && !inProcessLiveProxy {
+		return PairedForkRunReport{}, errors.New("AdmissionProxy and ProxyBaseURL are required outside the in-process Stage 1 proxy path")
 	}
 	if cfg.SystemPrompt == "" {
 		cfg.SystemPrompt = DefaultSystemPrompt
@@ -450,8 +459,6 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	if cfg.ProviderMode == "" {
 		cfg.ProviderMode = "offline_reference_fixture_mock_engineering_drill_only"
 	}
-	haikuMessages := isHaikuMessagesMeter(cfg.Proxy.meter.Version)
-	haikuLive := cfg.Proxy.meter.Version == haikuLiveMeter
 	if cfg.RefInputUSDPer1M <= 0 {
 		cfg.RefInputUSDPer1M = 0.28 // reference catalog estimate only; NEVER actual provider spend
 		if haikuMessages {
@@ -490,6 +497,13 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 			cfg.ProviderMode = haikuLiveMode
 		}
 		cfg.ProxyBaseURL = "http://exp002r-in-process-proxy.invalid"
+	} else if deepseekOpenAI {
+		modelCfg = Stage1DeepSeekModelConfig()
+		cfg.ProviderMode = deepseekFixtureMode
+		if deepseekLive {
+			cfg.ProviderMode = deepseekLiveMode
+		}
+		cfg.ProxyBaseURL = "http://exp002r-in-process-proxy.invalid"
 	}
 	toolsCfg := ToolConfig{
 		EnabledTools:   StandardToolNames(),
@@ -508,11 +522,11 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	}
 
 	httpClient := &http.Client{Timeout: time.Duration(cfg.Budget.RequestTimeoutSeconds) * time.Second}
-	if haikuMessages {
+	if inProcessLiveProxy {
 		httpClient.Transport = stage1FixtureTransport{proxy: cfg.Proxy}
 	}
 	status := "NOT_READY"
-	if haikuLive {
+	if liveApproved {
 		status = "STAGE1_LIVE_OWNER_APPROVED"
 	}
 
@@ -522,7 +536,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		ProviderMode:                    cfg.ProviderMode,
 		ReferenceFixtureDriven:          strings.Contains(cfg.ProviderMode, "mock") || strings.Contains(cfg.ProviderMode, "fixture"),
 		Cohort:                          idx.Cohort,
-		AllowPaidNetwork:                haikuLive,
+		AllowPaidNetwork:                liveApproved,
 		EXP002RStatus:                   status,
 		RandomSeed:                      cfg.RandomSeed,
 		ModelConfig:                     modelCfg,

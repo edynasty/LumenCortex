@@ -203,19 +203,20 @@ type ProxyConfig struct {
 }
 
 type AdmissionProxy struct {
-	mu            sync.Mutex
-	cfg           ProxyConfig
-	statePath     string
-	state         ProxyState
-	meter         MeterContract // immutable after construction
-	storageFailed bool          // once a transaction fails, never clear its restart guard
-	checksum      string        // most recent durably published state, under mu
-	upstream      func(*http.Request) (*http.Response, error)
-	sem           chan struct{}
-	credential    string // native Messages path only: in-memory, never persisted
-	inFlight      atomic.Int64
-	maxInFlight   atomic.Int64
-	stopped       atomic.Bool
+	mu                    sync.Mutex
+	cfg                   ProxyConfig
+	statePath             string
+	state                 ProxyState
+	meter                 MeterContract // immutable after construction
+	storageFailed         bool          // once a transaction fails, never clear its restart guard
+	checksum              string        // most recent durably published state, under mu
+	upstream              func(*http.Request) (*http.Response, error)
+	sem                   chan struct{}
+	credential            string // live Owner-approved path only: in-memory, never persisted
+	expectedResponseModel string // live DeepSeek path only: approved response.model literal
+	inFlight              atomic.Int64
+	maxInFlight           atomic.Int64
+	stopped               atomic.Bool
 	// localDenials maps request ID -> the proxy's own pre-dispatch refusal code
 	// (OPUS-FINAL-LIFECYCLE-02). In-process harness state, never upstream bytes.
 	localDenials sync.Map
@@ -501,6 +502,8 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var bound TokenBounds
 	if isHaikuMessagesMeter(meter.Version) {
 		canonical, bound, err = buildStage1HaikuRequest(raw, meter)
+	} else if isDeepSeekOpenAIMeter(meter.Version) {
+		canonical, bound, err = buildStage1DeepSeekRequest(raw, meter)
 	} else {
 		canonical, bound, err = meter.request(raw)
 	}
@@ -591,6 +594,34 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Billing is confirmed (HTTP 200, right model, valid usage): settle
 			// it, then fail only this arm. Overrun and persistence rules still
 			// apply inside finalize.
+			if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
+				writeProxyError(w, code, reason)
+				return
+			}
+			writeProxyError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if err != nil {
+			p.stopHaikuResponse(idx, resp.StatusCode, usage, err.Error())
+			writeProxyError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
+			writeProxyError(w, code, reason)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+		return
+	}
+	if isDeepSeekOpenAIMeter(meter.Version) {
+		var usage *ProviderUsage
+		expectedModel := p.expectedResponseModel
+		if expectedModel == "" {
+			expectedModel = meter.Model
+		}
+		body, usage, err = projectStage1DeepSeekResponse(resp.StatusCode, resp.Header.Get("Content-Type"), body, expectedModel, meter.Model, p.credential)
+		if errors.Is(err, errDeepSeekContent) && usage != nil {
 			if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
 				writeProxyError(w, code, reason)
 				return
