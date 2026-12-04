@@ -1,0 +1,23 @@
+{
+  "schema_version": "exp002r-provider-preflight-config-v1",
+  "endpoint": "http://127.0.0.1:18080/v1/chat/completions",
+  "model": "deepseek-v4.1-flash",
+  "api_key_env": "EXP002R_PREFLIGHT_API_KEY",
+  "max_requests": 2,
+  "concurrency": 1,
+  "stream": false,
+  "temperature": 0,
+  "thinking": "disabled",
+  "max_tokens": 256,
+  "request1_max_input_bytes": 1024,
+  "request2_max_input_bytes": 8192,
+  "max_response_bytes": 2097152,
+  "timeout_seconds": 120,
+  "max_retries": 0,
+  "fallback": "none",
+  "recovery": "none",
+  "route_identity": {"mode": "declared_unavailable", "header": "", "expected": ""},
+  "evidence_response_headers": ["Date", "X-Request-Id"],
+  "request1_sha256": "5f1ac291ec11ed3d62e666a2b820cba8efdc084aef9723ef207a8af1d56ab423",
+  "template_sha256": "75bc487c1abed4be0c314c89525d81b9090192040b3b97ce27067f9f47e3bc64"
+}

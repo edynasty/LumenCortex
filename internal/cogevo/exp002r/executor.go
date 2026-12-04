@@ -27,16 +27,6 @@ const (
 	ArmPlaceboHint   = "placebo_hint"
 )
 
-// ProviderChatRequest is the canonical HTTP request sent exclusively through AdmissionProxy.
-type ProviderChatRequest struct {
-	Model          string              `json:"model"`
-	Temperature    float64             `json:"temperature"`
-	ThinkingEffort string              `json:"thinking_effort"`
-	MaxTokens      int                 `json:"max_tokens"`
-	Messages       []ObservableMessage `json:"messages"`
-	Tools          []string            `json:"tools"`
-}
-
 // ProviderChatResponse is the parsed observable response from standard OpenAI Chat Completions.
 type ProviderChatResponse struct {
 	Model                   string     `json:"model"`
@@ -372,12 +362,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 		return PairedForkRunReport{}, fmt.Errorf("load stage1 corpus: %w", err)
 	}
 
-	modelCfg := ModelConfig{
-		Model:           FixedModelID,
-		Temperature:     0.0,
-		ThinkingEffort:  "medium",
-		MaxOutputTokens: 2048,
-	}
+	modelCfg := Stage1ModelConfig()
 	toolsCfg := ToolConfig{
 		EnabledTools:   StandardToolNames(),
 		ForbiddenPaths: []string{"../", ".git/hooks", "verifiers/", "reference_patches/", "precedents_admin/"},

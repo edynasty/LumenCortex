@@ -74,12 +74,25 @@ type TaskRuntimeState struct {
 	MutatedFiles    []string `json:"mutatedFiles,omitempty"`
 }
 
+// ThinkingDisabled is the only DeepSeek thinking mode Stage 1 supports (Owner D-1).
+// It is sent explicitly as "thinking":{"type":"disabled"}: the vendor default is
+// thinking ON, so omitting the field would not disable it.
+const ThinkingDisabled = "disabled"
+
 // ModelConfig captures identical model & reasoning settings shared across all arms (Owner §6).
+// There is no effort field: any thinking-effort setting conflicts with disabled thinking.
 type ModelConfig struct {
 	Model           string  `json:"model"`
 	Temperature     float64 `json:"temperature"`
-	ThinkingEffort  string  `json:"thinkingEffort"`
+	Thinking        string  `json:"thinking"`
 	MaxOutputTokens int     `json:"maxOutputTokens"`
+}
+
+// Stage1ModelConfig is the single frozen model configuration shared by all three
+// arms of the Stage 1 engineering pilot. The provider preflight never uses it; it
+// has its own explicit ProviderPreflightConfig.
+func Stage1ModelConfig() ModelConfig {
+	return ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 }
 
 // ToolConfig captures identical tool availability & sandbox rules shared across all arms (Owner §6).

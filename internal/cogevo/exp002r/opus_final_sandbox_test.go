@@ -686,7 +686,7 @@ func opusFinalProxy(t *testing.T, upstream string) *AdmissionProxy {
 
 // Exact wire bytes the runner would forward upstream (after proxy canonicalization).
 func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
-	payload, err := BuildOpenAIChatRequest(ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}, opusFinalHistory(), StandardToolNames())
+	payload, err := BuildOpenAIChatRequest(ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}, opusFinalHistory(), StandardToolNames())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,14 +710,16 @@ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
 	t.Logf("WIRE_TOP_KEYS %v", keys)
 	t.Logf("WIRE_CANONICAL_WITHOUT_TOOLS %s", trimmed)
 	t.Logf("WIRE_TOOLS %s", top["tools"])
-	if !slices.Equal(keys, []string{"max_tokens", "messages", "model", "reasoning_effort", "stream", "temperature", "tools"}) {
+	// Defect-pinning inverted (OPUS-FINAL-SANDBOX-03, Owner D-1): the wire carries
+	// thinking:{"type":"disabled"} and no reasoning_effort.
+	if !slices.Equal(keys, []string{"max_tokens", "messages", "model", "stream", "temperature", "thinking", "tools"}) {
 		t.Errorf("unexpected top-level wire keys: %v", keys)
 	}
-	if string(top["stream"]) != "false" || string(top["reasoning_effort"]) != `"medium"` || string(top["model"]) != `"deepseek-v4.1-flash"` {
+	if string(top["stream"]) != "false" || string(top["thinking"]) != `{"type":"disabled"}` || string(top["model"]) != `"deepseek-v4.1-flash"` {
 		t.Errorf("unexpected wire values: %s", trimmed)
 	}
-	if strings.Contains(string(canonical), "reasoning_content") || strings.Contains(string(canonical), "thinking") {
-		t.Errorf("hidden reasoning or thinking field on wire")
+	if strings.Contains(string(canonical), "reasoning_content") || strings.Contains(string(canonical), "reasoning_effort") {
+		t.Errorf("hidden reasoning or effort field on wire")
 	}
 	var tools []map[string]any
 	_ = json.Unmarshal(top["tools"], &tools)
@@ -726,9 +728,9 @@ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
 			t.Errorf("tool type %v", tl["type"])
 		}
 	}
-	// The proxy request allowlist (meter_contract.go:155-160) refuses any
-	// thinking-mode control other than reasoning_effort low/medium/high.
-	for _, extra := range []string{`"thinking":{"type":"disabled"}`, `"thinking_effort":"medium"`, `"tool_choice":"auto"`} {
+	// The proxy request allowlist refuses every thinking-effort control and
+	// accepts the thinking toggle only as exactly {"type":"disabled"}.
+	for _, extra := range []string{`"reasoning_effort":"medium"`, `"thinking_effort":"medium"`, `"tool_choice":"auto"`} {
 		body := strings.Replace(string(raw), `{"model"`, `{`+extra+`,"model"`, 1)
 		_, _, err := p.meter.request([]byte(body))
 		t.Logf("METER_ALLOWLIST extra=%s err=%v", extra, err)
@@ -736,10 +738,19 @@ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
 			t.Errorf("meter accepted %s: %v", extra, err)
 		}
 	}
-	for _, effort := range []string{"none", "max"} {
-		body := strings.Replace(string(raw), `"reasoning_effort":"medium"`, `"reasoning_effort":"`+effort+`"`, 1)
+	for _, thinking := range []string{`{"type":"enabled"}`, `{"type":"disabled","budget_tokens":1}`, `{}`, `"disabled"`, `null`} {
+		body := strings.Replace(string(raw), `"thinking":{"type":"disabled"}`, `"thinking":`+thinking, 1)
 		_, _, err := p.meter.request([]byte(body))
-		t.Logf("METER_ALLOWLIST reasoning_effort=%s err=%v", effort, err)
+		t.Logf("METER_ALLOWLIST thinking=%s err=%v", thinking, err)
+		if err == nil || err.Error() != "UNSUPPORTED_THINKING_MODE" {
+			t.Errorf("meter accepted thinking=%s: %v", thinking, err)
+		}
+	}
+	missing := strings.Replace(string(raw), `"thinking":{"type":"disabled"},`, ``, 1)
+	_, _, err = p.meter.request([]byte(missing))
+	t.Logf("METER_ALLOWLIST thinking=<absent> err=%v", err)
+	if err == nil || err.Error() != "THINKING_MODE_NOT_DISABLED" {
+		t.Errorf("meter accepted a tool-bearing body without thinking disabled: %v", err)
 	}
 }
 
@@ -819,7 +830,7 @@ func TestOpusFinalSandbox_Holds_ToolHistoryIntegrity(t *testing.T) {
 			"tool_calls": []any{wireTool("call_a", "bash", map[string]string{"command": "ls"})}}))
 	}))
 	defer srv.Close()
-	_, _, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "r", "exp002r/x/prefork/S1-01/s2", ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048}, h, names)
+	_, _, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "r", "exp002r/x/prefork/S1-01/s2", ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}, h, names)
 	if !errors.Is(err, ErrProtocolViolation) {
 		t.Errorf("reused provider tool_call id accepted: %v", err)
 	}
@@ -828,7 +839,7 @@ func TestOpusFinalSandbox_Holds_ToolHistoryIntegrity(t *testing.T) {
 // One client call == one upstream hit for 5xx, 429 and a dropped connection,
 // both on the direct client and through the admission proxy.
 func TestOpusFinalSandbox_Holds_NoRetryNoFallback(t *testing.T) {
-	model := ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048}
+	model := ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 	for _, mode := range []string{"500", "429", "drop"} {
 		var hits atomic.Int64
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -922,7 +933,7 @@ func TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip(t *testing.T) {
 		writeTurnJSON(w, responseEnvelope(reason, msg))
 	}))
 	defer up.Close()
-	model := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
+	model := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 	msgs := opusFinalHistory()[:2]
 	client := &http.Client{Timeout: 5 * time.Second}
 	r1, _, err := sendProviderRequest(context.Background(), client, up.URL, "r1", "exp002r/x/prefork/S1-01/s1", model, msgs, StandardToolNames())

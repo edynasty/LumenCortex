@@ -164,7 +164,7 @@ func TestBatchB_OpenAIChatCompletionsStrictProtocol(t *testing.T) {
 	defer strictSrv.Close()
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
+	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 	msgs := []ObservableMessage{
 		{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
 		{Seq: 2, Role: "user", Content: "Inspect workspace"},

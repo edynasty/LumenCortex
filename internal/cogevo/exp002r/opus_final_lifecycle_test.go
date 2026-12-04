@@ -37,7 +37,7 @@ func opusLifecycleProxy(t *testing.T, upstreamURL string, maxTokensPerBranch int
 
 func opusLifecycleRunTask(t *testing.T, cfg ExecutorConfig, spec Stage1TaskSpec) PairedTaskResult {
 	t.Helper()
-	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
+	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 	toolsCfg := ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: []string{"../", ".git/hooks", "verifiers/", "reference_patches/", "precedents_admin/"}}
 	envWL := map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
 	activeStart := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
