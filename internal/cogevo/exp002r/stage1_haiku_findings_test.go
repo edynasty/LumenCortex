@@ -488,6 +488,37 @@ func TestStage1HaikuProjectionCompatibilityAndStaticCacheBreakpoints(t *testing.
 	if strings.Contains(string(silentMsgsJSON), "[cognitive_hint:") {
 		t.Fatal("silent_control messages must never contain a cognitive_hint block")
 	}
+
+	// 3. Whole-response fail-closed pre-scan (Sol P1 regression): an earlier
+	// malformed block must NEVER mask a later hidden-reasoning, private-field,
+	// or unknown semantic block and allow settlement.
+	for name, content := range map[string]string{
+		"null type before thinking":       `[{"type":null},{"type":"thinking","thinking":"synthetic-private"}]`,
+		"bad tool args before thinking":   `[{"type":"tool_use","id":"toolu_x1","name":"bash","input":{"command":1}},{"type":"thinking","thinking":"synthetic-private"}]`,
+		"unknown field before signature":  `[{"type":"text","text":"hi","unknown_x":1},{"type":"text","text":"ok","signature":"sig-private"}]`,
+		"bad text before server_tool_use": `[{"type":"text","text":null},{"type":"server_tool_use","id":"srv_1","name":"web_search","input":{}}]`,
+	} {
+		t.Run("prescan/"+name, func(t *testing.T) {
+			var hits atomic.Int64
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				_, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, stage1NativeResponse("tool_use", content, stage1FixtureUsage))
+			}))
+			defer s.Close()
+			p, _, path := stage1NativeFixture(t, s)
+			res1 := sendStage1Fixture(t, p, "req-1")
+			res2 := sendStage1Fixture(t, p, "req-2")
+			if res1.Code != http.StatusBadGateway || res2.Code != http.StatusServiceUnavailable || strings.Contains(res1.Body.String(), "synthetic-private") || strings.Contains(res1.Body.String(), "sig-private") {
+				t.Fatalf("expected halt without leak: res1=%d %s res2=%d", res1.Code, res1.Body.String(), res2.Code)
+			}
+			st, err := readProxyState(path)
+			if err != nil || hits.Load() != 1 || !st.Halted || st.HaltReason != ErrProtocolViolation.Error() || st.TotalTokens != 0 || st.UncertainLockedTokens == 0 || len(st.Ledger) != 1 || st.Ledger[0].Status != ledgerUncertain {
+				t.Fatalf("expected protocol violation halt with zero settlement: err=%v hits=%d halted=%v reason=%s settled=%d ledger=%+v", err, hits.Load(), st.Halted, st.HaltReason, st.TotalTokens, st.Ledger)
+			}
+		})
+	}
 }
 
 func initSyntheticRepoForTest(t *testing.T, dir string) {

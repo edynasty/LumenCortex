@@ -314,7 +314,6 @@ var errHaikuContent = errors.New("HAIKU_CONTENT_PROTOCOL_INVALID")
 // response text, hidden reasoning, field names, values, or credentials.
 const (
 	HaikuFaultContentEmpty            = "CONTENT_EMPTY"
-	HaikuFaultBlockTypeInvalid        = "BLOCK_TYPE_INVALID"
 	HaikuFaultTextFieldMissing        = "TEXT_FIELD_MISSING"
 	HaikuFaultTextCitationsNotNull    = "TEXT_CITATIONS_NOT_NULL"
 	HaikuFaultTextCacheControlNotNull = "TEXT_CACHE_CONTROL_NOT_NULL"
@@ -339,7 +338,6 @@ const (
 
 var knownHaikuContentFaults = map[string]bool{
 	HaikuFaultContentEmpty:            true,
-	HaikuFaultBlockTypeInvalid:        true,
 	HaikuFaultTextFieldMissing:        true,
 	HaikuFaultTextCitationsNotNull:    true,
 	HaikuFaultTextCacheControlNotNull: true,
@@ -553,20 +551,34 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 	if len(blocks) == 0 {
 		return nil, u, haikuContentFault(HaikuFaultContentEmpty)
 	}
-	var text strings.Builder
-	message := OpenAIMessage{Role: "assistant"}
-	seen := make(map[string]bool)
-	schemas := openAIToolSchemas(StandardOpenAITools(nil))
-	for _, rawBlock := range blocks {
+	// Pass 1 (whole-response fail-closed pre-scan): inspect EVERY block before
+	// any arm-local haikuContentFault can settle. A malformed earlier block
+	// (e.g. bad discriminator, unknown field, invalid tool args) must NEVER
+	// mask a hidden reasoning block, private field, signature, or unknown
+	// semantic block later in the same response.
+	parsedBlocks := make([]map[string]json.RawMessage, len(blocks))
+	blockTypes := make([]string, len(blocks))
+	for i, rawBlock := range blocks {
 		block, err := parseObject(rawBlock)
 		if err != nil || private(block) {
 			return nil, u, ErrProtocolViolation
 		}
 		blockType, ok := haikuJSONString(block["type"])
-		if !ok {
-			return nil, u, haikuContentFault(HaikuFaultBlockTypeInvalid)
+		if !ok || (blockType != "text" && blockType != "tool_use") {
+			// Invalid discriminator, thinking, redacted_thinking, server-tool,
+			// and any unknown block types are not public replayable content
+			// and may carry hidden reasoning or unmetered work: halt.
+			return nil, u, ErrProtocolViolation
 		}
-		switch blockType {
+		parsedBlocks[i] = block
+		blockTypes[i] = blockType
+	}
+	var text strings.Builder
+	message := OpenAIMessage{Role: "assistant"}
+	seen := make(map[string]bool)
+	schemas := openAIToolSchemas(StandardOpenAITools(nil))
+	for i, block := range parsedBlocks {
+		switch blockTypes[i] {
 		case "text":
 			// Match Core provider/anthropic/wire.go (responseToProtocol): legal
 			// text and tool_use blocks may appear in any order; validate every
@@ -604,10 +616,6 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 			}
 			seen[call.ID] = true
 			message.ToolCalls = append(message.ToolCalls, OpenAIToolCall{ID: call.ID, Type: "function", Function: OpenAIFunctionCall{Name: call.Name, Arguments: string(call.Args)}})
-		default:
-			// Thinking, server-tool and any unknown block types are not public
-			// replayable content and may carry unmetered work: halt.
-			return nil, u, ErrProtocolViolation
 		}
 	}
 	message.Content = text.String()
