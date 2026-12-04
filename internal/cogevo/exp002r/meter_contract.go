@@ -154,8 +154,10 @@ func (m MeterContract) request(raw []byte) ([]byte, TokenBounds, error) {
 	}
 	for key := range obj {
 		switch key {
-		case "model", "max_tokens", "messages", "tools", "temperature", "stream", "reasoning_effort":
+		case "model", "max_tokens", "messages", "tools", "temperature", "stream", "thinking":
 		default:
+			// Includes reasoning_effort/thinking_effort: any effort setting
+			// conflicts with the frozen disabled thinking mode (Owner D-1).
 			return nil, TokenBounds{}, errors.New("UNSUPPORTED_REQUEST_FIELD")
 		}
 	}
@@ -169,11 +171,18 @@ func (m MeterContract) request(raw []byte) ([]byte, TokenBounds, error) {
 	if !ok || out < 1 || out > 65_536 || (m.Version == researchMeter && out < 64) {
 		return nil, TokenBounds{}, errors.New("OUT_OF_RANGE_MAX_TOKENS_BOUND")
 	}
-	if encoded, present := obj["reasoning_effort"]; present {
-		var effort string
-		if json.Unmarshal(encoded, &effort) != nil || (effort != "low" && effort != "medium" && effort != "high") {
-			return nil, TokenBounds{}, errors.New("UNSUPPORTED_REASONING_EFFORT")
+	// Thinking must be exactly {"type":"disabled"}. The vendor default is
+	// thinking ON, and with `tools` it requires replaying hidden reasoning (else
+	// HTTP 400), so a tool-bearing body without the explicit toggle is refused.
+	// Tool-less fixture bodies may omit it; the only Stage 1 builder
+	// (BuildOpenAIChatRequest) always emits it.
+	if encoded, present := obj["thinking"]; present {
+		thinking, err := parseObject(encoded)
+		if err != nil || len(thinking) != 1 || string(thinking["type"]) != `"disabled"` {
+			return nil, TokenBounds{}, errors.New("UNSUPPORTED_THINKING_MODE")
 		}
+	} else if _, hasTools := obj["tools"]; hasTools {
+		return nil, TokenBounds{}, errors.New("THINKING_MODE_NOT_DISABLED")
 	}
 	canonical, err := json.Marshal(obj)
 	if err != nil || len(canonical) > MaxBodyBytes {

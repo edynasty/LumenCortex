@@ -101,7 +101,7 @@ func TestAstraResponseProjection(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body())
 			}))
 			defer srv.Close()
-			out, status, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "projection", "fixture", ModelConfig{Model: FixedModelID}, []ObservableMessage{{Role: "user", Content: "Inspect."}}, nil)
+			out, status, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "projection", "fixture", Stage1ModelConfig(), []ObservableMessage{{Role: "user", Content: "Inspect."}}, nil)
 			if err == nil || status != tc.status || err.Error() != tc.projection || out.Content != "" || len(out.ToolCalls) != 0 {
 				t.Errorf("expected only safe %s at status %d, got status=%d err=%v response=%+v", tc.projection, tc.status, status, err, out)
 			}
@@ -295,14 +295,14 @@ func TestAstraOutgoingFullHistoryValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			previous := hits.Load()
-			_, status, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "history", "fixture", ModelConfig{Model: FixedModelID}, tc.history, tc.tools)
+			_, status, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "history", "fixture", Stage1ModelConfig(), tc.history, tc.tools)
 			if err == nil || status != 0 || hits.Load() != previous || strings.Contains(err.Error(), projectionMarker) {
 				t.Errorf("unsafe validation result: status=%d, err=%v, forwarded=%d", status, err, hits.Load()-previous)
 			}
 		})
 	}
 	previous := hits.Load()
-	_, status, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "valid-history", "fixture", ModelConfig{Model: FixedModelID}, []ObservableMessage{user, assistant, result}, nil)
+	_, status, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "valid-history", "fixture", Stage1ModelConfig(), []ObservableMessage{user, assistant, result}, nil)
 	if err != nil || status != 200 || hits.Load() != previous+1 {
 		t.Fatalf("valid history was denied: status=%d err=%v", status, err)
 	}

@@ -32,7 +32,7 @@ func TestBatchF_S1F07_CanonicalLogicalSnapshotReproducibility(t *testing.T) {
 	if _, err := MaterializeTaskWorkspace(corpusRoot, specs[0], wsB); err != nil {
 		t.Fatal(err)
 	}
-	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
+	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
 	toolsCfg := ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: []string{"../", "verifiers/"}}
 	envWL := map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
 	bb := BranchBudgetAllocation{MaxStepsPerBranch: 15, MaxTokensPerBranch: 120_000, TimeoutSeconds: 900}

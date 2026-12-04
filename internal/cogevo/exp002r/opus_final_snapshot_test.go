@@ -64,7 +64,7 @@ func opusSnapCapture(spec Stage1TaskSpec, ws, backup string) (ForkSnapshot, erro
 		spec.TaskID, ws, backup, opusSnapValidMsgs(),
 		TaskRuntimeState{TaskID: spec.TaskID, PreforkSteps: 1, LastErrorClass: "keyerror", TrailingFailure: true},
 		ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: slices.Clone(spec.ForbiddenPaths)},
-		ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048},
+		ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048},
 		DefaultSystemPrompt, spec.AccessiblePrecedents,
 		BranchBudgetAllocation{MaxStepsPerBranch: 15, MaxTokensPerBranch: 120_000, TimeoutSeconds: 900},
 		map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}, 20261203, PermuteArms(20261203, spec.TaskID),
@@ -620,7 +620,7 @@ func opusSnapRunTask(t *testing.T, prepare func(work, taskID string, armOrder []
 	defer srv.Close()
 	res, runErr := executeOnePairedTask(context.Background(), &http.Client{Timeout: 6 * time.Second},
 		ExecutorConfig{CorpusRoot: corpus, WorkRootDir: work, ProxyBaseURL: srv.URL, Proxy: proxy, Budget: b, SystemPrompt: "PUBLIC PROMPT"},
-		spec, ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048},
+		spec, ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048},
 		ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: slices.Clone(spec.ForbiddenPaths)},
 		map[string]string{"TZ": "UTC"}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
 	mu.Lock()

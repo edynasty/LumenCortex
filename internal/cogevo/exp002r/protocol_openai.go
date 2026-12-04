@@ -17,6 +17,7 @@ var (
 	ErrModelMismatch                     = errors.New("provider response model did not match locked model")
 	ErrStreamingNotSupported             = errors.New("unexpected streaming text/event-stream response in non-streaming Stage 1 mode")
 	ErrHiddenReasoningProtocolDependency = errors.New("provider returned only hidden reasoning with no observable action")
+	ErrUnsupportedModelConfig            = errors.New("model config must lock the model, disable thinking explicitly, and bound max output tokens")
 	errProviderErrorEnvelope             = errors.New("provider returned an error envelope")
 )
 
@@ -55,15 +56,21 @@ type OpenAIMessage struct {
 	Name       string           `json:"name,omitempty"`
 }
 
+// OpenAIThinking is DeepSeek's thinking-mode toggle. Stage 1 only ever sends
+// {"type":"disabled"}; there is no effort field (Owner D-1).
+type OpenAIThinking struct {
+	Type string `json:"type"`
+}
+
 // OpenAIChatRequest is the standard non-streaming OpenAI Chat Completions request payload.
 type OpenAIChatRequest struct {
-	Model           string                 `json:"model"`
-	Temperature     float64                `json:"temperature"`
-	MaxTokens       int                    `json:"max_tokens"`
-	ReasoningEffort string                 `json:"reasoning_effort,omitempty"`
-	Stream          bool                   `json:"stream"`
-	Messages        []OpenAIMessage        `json:"messages"`
-	Tools           []OpenAIToolDefinition `json:"tools,omitempty"`
+	Model       string                 `json:"model"`
+	Temperature float64                `json:"temperature"`
+	MaxTokens   int                    `json:"max_tokens"`
+	Thinking    OpenAIThinking         `json:"thinking"`
+	Stream      bool                   `json:"stream"`
+	Messages    []OpenAIMessage        `json:"messages"`
+	Tools       []OpenAIToolDefinition `json:"tools,omitempty"`
 }
 
 // Only fields used by the public protocol are decoded. Unknown metadata at
@@ -335,8 +342,12 @@ func validateCompleteObservableHistory(messages []ObservableMessage, schemas map
 	return nil
 }
 
-// BuildOpenAIChatRequest projects only valid complete observable history onto the non-streaming wire.
+// BuildOpenAIChatRequest projects only valid complete observable history onto the
+// non-streaming wire. The model config is used verbatim: no implicit defaults.
 func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, enabledTools []string) (OpenAIChatRequest, error) {
+	if modelCfg.Model == "" || modelCfg.Thinking != ThinkingDisabled || modelCfg.MaxOutputTokens <= 0 {
+		return OpenAIChatRequest{}, ErrUnsupportedModelConfig
+	}
 	tools := StandardOpenAITools(enabledTools)
 	if err := validateCompleteObservableHistory(messages, openAIToolSchemas(tools)); err != nil {
 		return OpenAIChatRequest{}, err
@@ -352,23 +363,22 @@ func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, 
 		}
 		wireMsgs = append(wireMsgs, om)
 	}
-	maxTok := modelCfg.MaxOutputTokens
-	if maxTok <= 0 {
-		maxTok = 2048
-	}
 	return OpenAIChatRequest{
-		Model:           modelCfg.Model,
-		Temperature:     modelCfg.Temperature,
-		MaxTokens:       maxTok,
-		ReasoningEffort: modelCfg.ThinkingEffort,
-		Stream:          false,
-		Messages:        wireMsgs,
-		Tools:           tools,
+		Model:       modelCfg.Model,
+		Temperature: modelCfg.Temperature,
+		MaxTokens:   modelCfg.MaxOutputTokens,
+		Thinking:    OpenAIThinking{Type: modelCfg.Thinking},
+		Stream:      false,
+		Messages:    wireMsgs,
+		Tools:       tools,
 	}, nil
 }
 
 // ParseOpenAIChatResponse projects a non-streaming response onto typed observable
 // actions for the locked model. Stage 1 uses exactly one choice (index zero).
+// With thinking disabled a hidden-reasoning field is unexpected; it is never
+// decoded or projected, only flagged (HiddenReasoningStripped, counted per arm).
+// The provider preflight treats any such field as a stop condition.
 func ParseOpenAIChatResponse(contentType string, raw []byte, expectedModel string, tools []OpenAIToolDefinition) (ProviderChatResponse, error) {
 	if strings.Contains(strings.ToLower(contentType), "text/event-stream") ||
 		bytes.HasPrefix(bytes.TrimSpace(raw), []byte("data:")) {

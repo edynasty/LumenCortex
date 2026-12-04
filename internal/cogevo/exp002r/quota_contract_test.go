@@ -266,7 +266,7 @@ func TestQuotaRealMockMinimumAndFrozenContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := strings.Replace(quotaSmall, `"stream":false`, `"stream":false,"tools":[{"type":"function","function":{"name":"bash"}}]`, 1)
+	body := strings.Replace(quotaSmall, `"stream":false`, `"stream":false,"thinking":{"type":"disabled"},"tools":[{"type":"function","function":{"name":"bash"}}]`, 1)
 	short := strings.Replace(body, `"max_tokens":100`, `"max_tokens":63`, 1)
 	if w := quotaPost(proxy, "short", mockChatRoute, quotaTag, short); w.Code != 400 || m.Hits() != 0 {
 		t.Fatalf("mock does not enforce max_tokens=63: %d %s", w.Code, w.Body)
