@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +89,12 @@ const maxToolFileBytes = 1 << 20
 
 var errToolFilePolicy = errors.New("sandbox file policy violation")
 
-func (rt *IsolatedToolRuntime) toolRelativePath(rel string) (string, error) {
+// toolRelativePath validates a model-supplied workspace path. Writers (write_file, edit_file)
+// additionally may not touch Git control metadata: any component naming .git (case-folded, HFS+
+// ignorable code points removed) is refused (OPUS-FINAL-SNAPSHOT-01). Aliases cannot bypass this:
+// openToolParent refuses symlinked directories and writeToolFile refuses symlinked, hardlinked or
+// special leaves and replaces only the directory entry.
+func (rt *IsolatedToolRuntime) toolRelativePath(rel string, write bool) (string, error) {
 	if strings.TrimSpace(rel) == "" || strings.IndexByte(rel, 0) >= 0 || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("%w: expected a relative workspace path", errToolFilePolicy)
 	}
@@ -109,6 +115,9 @@ func (rt *IsolatedToolRuntime) toolRelativePath(rel string) (string, error) {
 		if strings.Contains(cleaned, nf) {
 			return "", fmt.Errorf("%w: path %q matches forbidden %q", errToolFilePolicy, rel, forb)
 		}
+	}
+	if write && slices.ContainsFunc(strings.Split(cleaned, "/"), isGitControlComponent) {
+		return "", fmt.Errorf("%w: path %q is Git control metadata (.git is read-only to agent tools)", errToolFilePolicy, rel)
 	}
 	return cleaned, nil
 }
@@ -132,7 +141,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.Output = "invalid read_file args: " + err.Error()
 			return res
 		}
-		rel, err := rt.toolRelativePath(args.Path)
+		rel, err := rt.toolRelativePath(args.Path, false)
 		if err != nil {
 			return rt.toolFileError(res, err)
 		}
@@ -158,7 +167,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.Output = "invalid write_file args: " + err.Error()
 			return res
 		}
-		rel, err := rt.toolRelativePath(args.Path)
+		rel, err := rt.toolRelativePath(args.Path, true)
 		if err != nil {
 			return rt.toolFileError(res, err)
 		}
@@ -189,7 +198,7 @@ func (rt *IsolatedToolRuntime) Execute(ctx context.Context, call ToolCall) ToolE
 			res.Output = "invalid edit_file args: " + err.Error()
 			return res
 		}
-		rel, err := rt.toolRelativePath(args.Path)
+		rel, err := rt.toolRelativePath(args.Path, true)
 		if err != nil {
 			return rt.toolFileError(res, err)
 		}

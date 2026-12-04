@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -226,42 +225,33 @@ func CaptureForkSnapshot(
 	}
 	slices.SortFunc(files, func(a, b FrozenFile) int { return strings.Compare(a.RelPath, b.RelPath) })
 
-	// Capture exact Git state (HEAD, index tree, porcelain status, branch).
-	tmpHome, err := os.MkdirTemp("", "exp002r-snap-home-*")
+	// Capture exact Git state (HEAD, index tree, porcelain status, branch) through a trusted
+	// control view: host git never reads the agent-writable .git as configuration (SNAPSHOT-01).
+	view, err := openGitControlView(workspaceDir)
+	if err != nil {
+		return ForkSnapshot{}, fmt.Errorf("open git control view: %w", err)
+	}
+	defer view.Close()
+	headSHA, err := view.git("rev-parse", "HEAD")
 	if err != nil {
 		return ForkSnapshot{}, err
 	}
-	defer os.RemoveAll(tmpHome)
-	env := FixedGitEnv(tmpHome)
-	runGit := func(args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = workspaceDir
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-	headSHA, err := runGit("rev-parse", "HEAD")
+	treeSHA, err := view.git("write-tree")
 	if err != nil {
 		return ForkSnapshot{}, err
 	}
-	treeSHA, err := runGit("write-tree")
+	branch, err := view.git("rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return ForkSnapshot{}, err
 	}
-	branch, err := runGit("rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return ForkSnapshot{}, err
-	}
-	statusOut, err := runGit("status", "--porcelain")
+	statusOut, err := view.git("status", "--porcelain", "--ignore-submodules=all")
 	if err != nil {
 		return ForkSnapshot{}, err
 	}
 
-	// Copy .git directory into immutable backup dir so each restored arm gets a clean independent clone.
-	if err := copyDirRecursive(filepath.Join(workspaceDir, ".git"), gitSnapshotBackupDir); err != nil {
+	// Copy .git directory into immutable backup dir so each restored arm gets a clean independent
+	// clone; symlinks, hardlinks, special files and foreign control files fail closed (SNAPSHOT-02).
+	if err := copyGitTree(filepath.Join(workspaceDir, ".git"), gitSnapshotBackupDir, gitVerbatimTarget); err != nil {
 		return ForkSnapshot{}, fmt.Errorf("backup .git dir: %w", err)
 	}
 
@@ -487,7 +477,7 @@ func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
 	if err := os.MkdirAll(armWorkspaceDir, 0o755); err != nil {
 		return err
 	}
-	if err := copyDirRecursive(snap.sourceGitDir, filepath.Join(armWorkspaceDir, ".git")); err != nil {
+	if err := copyGitTree(snap.sourceGitDir, filepath.Join(armWorkspaceDir, ".git"), gitVerbatimTarget); err != nil {
 		return fmt.Errorf("restore .git: %w", err)
 	}
 	for _, d := range snap.Directories {
@@ -582,65 +572,21 @@ func RestoreForkSnapshotToArm(snap ForkSnapshot, armWorkspaceDir string) error {
 	return nil
 }
 
+// queryGitHeadAndTree reads HEAD and the index tree of an agent-writable workspace through a
+// trusted control view (never the workspace's own Git configuration).
 func queryGitHeadAndTree(dir string) (headSHA, treeSHA string, err error) {
-	tmpHome, err := os.MkdirTemp("", "exp002r-gitq-*")
+	view, err := openGitControlView(dir)
 	if err != nil {
 		return "", "", err
 	}
-	defer os.RemoveAll(tmpHome)
-	env := FixedGitEnv(tmpHome)
-	run := func(args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-	headSHA, err = run("rev-parse", "HEAD")
+	defer view.Close()
+	headSHA, err = view.git("rev-parse", "HEAD")
 	if err != nil {
 		return "", "", err
 	}
-	treeSHA, err = run("write-tree")
+	treeSHA, err = view.git("write-tree")
 	if err != nil {
 		return "", "", err
 	}
 	return headSHA, treeSHA, nil
-}
-
-func copyDirRecursive(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			return os.Symlink(link, target)
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, raw, info.Mode().Perm())
-	})
 }

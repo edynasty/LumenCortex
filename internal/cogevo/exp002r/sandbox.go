@@ -90,6 +90,9 @@ const seatbeltCommonHeader = `(version 1)
 
 // BuildAgentSeatbeltProfile generates a default-deny macOS Seatbelt profile for ONE arm's bash tool:
 //   - Read+write ONLY inside the arm's own WorkspaceDir, ArmHomeDir, and ArmTmpDir;
+//   - WorkspaceDir/.git is read-only (OPUS-FINAL-SNAPSHOT-01): no create, write, rename, unlink,
+//     link or chmod of the .git entry or anything under it, so the agent cannot plant Git
+//     configuration, hooks, alternates or links that host-side tooling might later consume;
 //   - Zero read/list/write access to verifiers/, reference_patches/, sibling arms, proxy state, or host /Users;
 //   - (deny network*) enforced at the OS kernel level (blocks external AND loopback sockets!).
 func BuildAgentSeatbeltProfile(workspaceDir, armHomeDir, armTmpDir string) (string, error) {
@@ -112,6 +115,8 @@ func BuildAgentSeatbeltProfile(workspaceDir, armHomeDir, armTmpDir string) (stri
 	b.WriteString("  (subpath " + quoteSeatbeltPath(homeReal) + ")\n")
 	b.WriteString("  (subpath " + quoteSeatbeltPath(tmpReal) + ")\n")
 	b.WriteString(")\n")
+	// Must follow the workspace allow: the last matching rule wins.
+	b.WriteString("(deny file-write* (subpath " + quoteSeatbeltPath(filepath.Join(wsReal, ".git")) + "))\n")
 	b.WriteString("(deny network*)\n")
 	return b.String(), nil
 }
