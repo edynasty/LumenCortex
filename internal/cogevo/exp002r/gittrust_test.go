@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func gtMaterialize(t *testing.T) (Stage1TaskSpec, string, string) {
@@ -103,11 +104,25 @@ func gtVectors() []gtVector {
 				gtWrite(t, filepath.Join(w, ".gitattributes"), "* filter=x diff=x\n", 0o644)
 			}
 		}},
-		{name: "hooks_and_hooksPath", armedBy: []string{"status"}, plant: func(t *testing.T, g, _, m, _ string) {
+		{name: "hooks_and_hooksPath", armedBy: []string{"status"}, plant: func(t *testing.T, g, w, m, _ string) {
 			for _, h := range []string{"post-index-change", "pre-commit", "reference-transaction", "post-checkout"} {
 				gtWrite(t, filepath.Join(g, "hooks", h), "#!/bin/sh\n"+fmt.Sprintf("printf x >> '%s'\n", m), 0o755)
 			}
 			gtAppend(t, filepath.Join(g, "config"), "[core]\n\thooksPath = "+filepath.Join(g, "hooks")+"\n")
+			if w != "" {
+				// `git status` rewrites the index (and so runs post-index-change) only when an entry's
+				// stat data is stale or racily clean. Moving the mtime of an unmodified tracked file
+				// makes that rewrite certain, so the canary does not depend on when the index was written.
+				f := filepath.Join(w, "src", "ledger.py")
+				st, err := os.Stat(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stale := st.ModTime().Add(-time.Hour)
+				if err := os.Chtimes(f, stale, stale); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}},
 		{name: "misc_command_keys_and_worktree_redirect", armedBy: []string{"diff", "HEAD"}, plant: func(t *testing.T, g, _, m, aux string) {
 			c := sh(m)
