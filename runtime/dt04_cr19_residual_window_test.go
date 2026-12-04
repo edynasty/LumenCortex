@@ -184,8 +184,8 @@ func (p *helperProc) send(t *testing.T, line string) {
 //   - If it writes before vault commit, post-move witness verification catches it, rolls the
 //     checkout back to its bound path, and refuses cleanup with ErrWorktreeChanged.
 //   - If it writes after detach into the vault, the bytes land intact in the vault, Inspect
-//     marks the entry drifted, safe GC NEVER auto-deletes it even past retention, witness-CAS
-//     purge with the old witness refuses it, and RestoreQuarantinedWorktree recovers every byte.
+//     marks the entry drifted, maintenance NEVER deletes it even past the reminder age, purge is
+//     refused for every item, and RestoreQuarantinedWorktree recovers every byte.
 func TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved(t *testing.T) {
 	t.Run("write_before_vault_commit_rolls_back", func(t *testing.T) {
 		for _, entry := range cleanupEntries {
@@ -258,19 +258,21 @@ func TestCR19RealProcessOpenFDWriteAfterVerifyQuarantineIsCaughtAndPreserved(t *
 			t.Fatalf("late FD write into vault was not detected as drifted: %+v", meta)
 		}
 
-		// Advance clock well past retention: safe GC MUST NOT delete the drifted entry.
+		// Advance clock well past the reminder age: maintenance reports, never deletes.
 		now = now.Add(30 * 24 * time.Hour)
 		pruneRes, err := engine.PruneQuarantinedWorktrees(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(pruneRes.Pruned) != 0 || !slices.Contains(pruneRes.Drifted, qid) {
-			t.Fatalf("safe GC must never delete drifted entry: %+v", pruneRes)
+		if len(pruneRes.Reclaimed) != 0 || !slices.Contains(pruneRes.Drifted, qid) || !slices.Contains(pruneRes.Due, qid) {
+			t.Fatalf("maintenance must keep and report the drifted entry: %+v", pruneRes)
 		}
 
-		// Witness-CAS purge with the stale quarantined witness must refuse.
-		if err := engine.PurgeQuarantinedWorktree(ctx, qid, meta.TreeWitnessDigest); !errors.Is(err, ErrWorktreeChanged) {
-			t.Fatalf("stale-witness purge must refuse ErrWorktreeChanged, got %v", err)
+		// Purge is refused whatever witness is supplied (DT04-CR-19 D3).
+		for _, w := range []string{meta.TreeWitnessDigest, meta.CurrentWitness} {
+			if err := engine.PurgeQuarantinedWorktree(ctx, qid, w); !errors.Is(err, ErrQuarantinePurgeRefused) {
+				t.Fatalf("purge must be refused, got %v", err)
+			}
 		}
 
 		// Restore recovers every byte written by the external process!
@@ -340,8 +342,8 @@ func TestCR19RealProcessCWDCreateFileAfterVerifyQuarantineIsCaughtAndPreserved(t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(pruneRes.Pruned) != 0 || !slices.Contains(pruneRes.Drifted, res.QuarantineID) {
-			t.Fatalf("safe GC must preserve cwd-drifted vault entry: %+v", pruneRes)
+		if len(pruneRes.Reclaimed) != 0 || !slices.Contains(pruneRes.Drifted, res.QuarantineID) {
+			t.Fatalf("maintenance must preserve the cwd-drifted vault entry: %+v", pruneRes)
 		}
 		restoreDir := filepath.Join(filepath.Dir(identity.Path), "restored-cwd")
 		if _, err := engine.RestoreQuarantinedWorktree(ctx, res.QuarantineID, restoreDir); err != nil {
@@ -453,9 +455,10 @@ func TestCR19RealProcessSIGKILLDuringQuarantineAndVaultStagingRecoversWithoutRep
 	}
 }
 
-// Workpack C (5): Recovery and vault restore NEVER overwrite or nest into a recreated original path.
+// Workpack C (5): Recovery and vault restore NEVER overwrite or nest into a recreated original path. A restore
+// without a destination falls back to a recovery directory; an explicit occupied destination is refused.
 func TestCR19RecoveryNeverOverwritesRecreatedOriginalPath(t *testing.T) {
-	engine, root, handle, identity := ignoredWorktree(t)
+	engine, _, handle, identity := ignoredWorktree(t)
 	in := inspect(t, engine, handle.ID)
 	res, err := engine.DeleteSession(context.Background(), handle.ID, confirmed(in))
 	if err != nil || !res.Worktree.Quarantined {
@@ -471,31 +474,25 @@ func TestCR19RecoveryNeverOverwritesRecreatedOriginalPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Restore to default (original) path must refuse ErrWorktreeOwnership without overwriting or nesting!
 	ctx := context.Background()
-	if _, err := engine.RestoreQuarantinedWorktree(ctx, res.Worktree.QuarantineID, ""); !errors.Is(err, ErrWorktreeOwnership) {
-		t.Fatalf("restore over recreated original path: %v, want ErrWorktreeOwnership", err)
+	if _, err := engine.RestoreQuarantinedWorktree(ctx, res.Worktree.QuarantineID, identity.Path); !errors.Is(err, ErrQuarantineRestoreConflict) {
+		t.Fatalf("restore onto the recreated original path: %v, want ErrQuarantineRestoreConflict", err)
+	}
+	restored, err := engine.RestoreQuarantinedWorktree(ctx, res.Worktree.QuarantineID, "")
+	if err != nil || filepath.Base(restored) != quarantineRecoveredPrefix+res.Worktree.QuarantineID {
+		t.Fatalf("restore without a destination: %q %v, want the recovery directory", restored, err)
 	}
 	if got := readFile(t, recreatedFile); got != "NEW_USER_WORK\n" {
 		t.Fatalf("recreated original path was altered: %q", got)
 	}
-
-	// Restore to an unoccupied path succeeds cleanly!
-	altDest := filepath.Join(filepath.Dir(identity.Path), "recovered-alt")
-	restored, err := engine.RestoreQuarantinedWorktree(ctx, res.Worktree.QuarantineID, altDest)
-	if err != nil || restored != altDest {
-		t.Fatalf("restore to free path failed: %q %v", restored, err)
+	if got := readFile(t, filepath.Join(restored, ".env")); got != "TOKEN=local\n" {
+		t.Fatalf("restored checkout lost .env: %q", got)
 	}
-	if got := readFile(t, filepath.Join(altDest, ".env")); got != "TOKEN=local\n" {
-		t.Fatalf("restored alt checkout lost .env: %q", got)
-	}
-	_ = root
 }
 
-// Workpack C (6): Hard vault capacity limits (MaxEntries & MaxBytes), safe GC reclaiming ONLY
-// expired witness-unchanged entries (never drifted or unexpired), fail-closed ErrQuarantineVaultFull,
-// and explicit witness-CAS PurgeQuarantinedWorktree.
-func TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge(t *testing.T) {
+// Workpack C (6): configurable admission limits (MaxEntries & MaxBytes) fail closed with ErrQuarantineVaultFull;
+// age never frees capacity; a non-destructive restore does; purge is refused.
+func TestCR19QuarantineVaultBoundsRestoreFreesCapacityPurgeRefused(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	engine, _ := worktreeEngine(t)
 	engine.quarantineVault = QuarantineVaultConfig{
@@ -506,7 +503,6 @@ func TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Quarantine entry #1 and entry #2 (filling MaxEntries=2).
 	h1, _ := attachedSession(t, engine, "vault 1")
 	r1, err := engine.DeleteSession(ctx, h1.ID, WorktreeCleanup{})
 	if err != nil || !r1.Worktree.Quarantined {
@@ -518,55 +514,46 @@ func TestCR19QuarantineVaultBoundsSafeGCAndWitnessCASPurge(t *testing.T) {
 		t.Fatalf("quarantine #2 failed: %+v %v", r2, err)
 	}
 
-	// 3rd cleanup BEFORE retention expires: vault is full -> fail closed with ErrQuarantineVaultFull
-	// and restore checkout #3 intact to its bound path!
+	// The vault is full: the 3rd cleanup fails closed and checkout #3 stays at its bound path.
 	h3, id3 := attachedSession(t, engine, "vault 3")
 	_, err = engine.DeleteSession(ctx, h3.ID, WorktreeCleanup{})
 	refusal(t, err, ErrQuarantineVaultFull)
 	if _, statErr := os.Stat(id3.Path); statErr != nil {
-		t.Fatalf("vault-full refusal did not restore checkout #3: %v", statErr)
+		t.Fatalf("vault-full refusal did not keep checkout #3: %v", statErr)
 	}
 
-	// Mutate entry #1 inside the vault so its witness drifts, then advance clock past retention.
-	entry1Checkout := filepath.Join(engine.quarantineVaultDir(), r1.Worktree.QuarantineID, "checkout")
-	if err := os.WriteFile(filepath.Join(entry1Checkout, "late-drift.txt"), []byte("KEEP_ME\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Age is a reminder, not a deletion: past the reminder age the vault is still full.
 	now = now.Add(48 * time.Hour)
+	_, err = engine.DeleteSession(ctx, h3.ID, WorktreeCleanup{})
+	refusal(t, err, ErrQuarantineVaultFull)
+	rep, err := engine.QuarantineVault(ctx)
+	if err != nil || rep.Usage.Entries != 2 || rep.Usage.DispositionDue != 2 {
+		t.Fatalf("vault report: %+v %v", rep.Usage, err)
+	}
 
-	// Now 3rd cleanup runs safe GC: entry #2 (expired & witness-unchanged) is reclaimed,
-	// entry #1 (drifted!) is NEVER evicted, and cleanup #3 succeeds!
+	// Purge is refused; the user's disposition is a restore, which frees the slot.
+	if err := engine.PurgeQuarantinedWorktree(ctx, r2.Worktree.QuarantineID, ""); !errors.Is(err, ErrQuarantinePurgeRefused) {
+		t.Fatalf("purge: %v, want ErrQuarantinePurgeRefused", err)
+	}
+	if _, err := engine.RestoreQuarantinedWorktree(ctx, r2.Worktree.QuarantineID, ""); err != nil {
+		t.Fatalf("restore #2: %v", err)
+	}
 	r3, err := engine.DeleteSession(ctx, h3.ID, WorktreeCleanup{})
 	if err != nil || !r3.Worktree.Quarantined {
-		t.Fatalf("cleanup #3 after safe GC failed: %+v %v", r3, err)
+		t.Fatalf("cleanup #3 after restore failed: %+v %v", r3, err)
 	}
 	list, err := engine.ListQuarantinedWorktrees(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 2 {
-		t.Fatalf("expected 2 entries (drifted #1 + new #3), got %d: %+v", len(list), list)
-	}
-	m1, err := engine.InspectQuarantinedWorktree(ctx, r1.Worktree.QuarantineID)
-	if err != nil || m1.State != QuarantineStateDrifted {
-		t.Fatalf("drifted entry #1 must remain protected: %+v %v", m1, err)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected entries #1 and #3, got %+v %v", list, err)
 	}
 
-	// Explicit witness-CAS purge: wrong witness fails, live CurrentWitness succeeds!
-	if err := engine.PurgeQuarantinedWorktree(ctx, m1.ID, m1.TreeWitnessDigest); !errors.Is(err, ErrWorktreeChanged) {
-		t.Fatalf("purge with stale witness: %v, want ErrWorktreeChanged", err)
-	}
-	if err := engine.PurgeQuarantinedWorktree(ctx, m1.ID, m1.CurrentWitness); err != nil {
-		t.Fatalf("purge with live witness failed: %v", err)
-	}
-
-	// MaxBytes bound: set tiny MaxBytes=1 byte so any non-empty checkout fails closed.
+	// MaxBytes bound: a tiny MaxBytes makes any non-empty checkout fail closed.
 	engine.quarantineVault.MaxEntries = 10
 	engine.quarantineVault.MaxBytes = 1
 	h4, id4 := attachedSession(t, engine, "vault bytes bound")
 	_, err = engine.DeleteSession(ctx, h4.ID, WorktreeCleanup{})
 	refusal(t, err, ErrQuarantineVaultFull)
 	if _, statErr := os.Stat(id4.Path); statErr != nil {
-		t.Fatalf("MaxBytes refusal did not restore checkout #4: %v", statErr)
+		t.Fatalf("MaxBytes refusal did not keep checkout #4: %v", statErr)
 	}
 }

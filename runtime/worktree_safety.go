@@ -925,13 +925,29 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 			}
 		}
 	}
+	// recovered: this request itself moved an interrupted cleanup's checkout back to its bound path. That is a
+	// filesystem effect, so no later refusal of the same request can be classified as provably pre-effect.
+	recovered := false
+	preflight := func(err error) error {
+		if !recovered {
+			return wrapPreflightError(err)
+		}
+		var ce *CleanupEffectError
+		if errors.As(err, &ce) {
+			ce.SideEffectStarted = true
+			return err
+		}
+		return &CleanupEffectError{Stage: DeleteStagePreflight, SideEffectStarted: true, Err: err}
+	}
 	fail := func(err error) (cleanupPlan, *runlock.Lock, error) {
 		_ = lease.Release()
 		return cleanupPlan{}, nil, err
 	}
 	if lease != nil {
 		// An interrupted cleanup can leave the checkout under its quarantine name; it goes back before inspection.
-		if err := e.recoverQuarantine(ctx, identity.Path); err != nil {
+		moved, err := e.recoverQuarantine(ctx, identity.Path)
+		recovered = moved
+		if err != nil {
 			return fail(&CleanupEffectError{
 				Stage:             DeleteStagePreflight,
 				SideEffectStarted: true,
@@ -961,27 +977,27 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 	}
 	inspection, err := inspect(ctx)
 	if err != nil {
-		return fail(wrapPreflightError(err))
+		return fail(preflight(err))
 	}
 	plan, err := planCleanup(inspection, opts)
 	if err != nil {
-		return fail(wrapPreflightError(err))
+		return fail(preflight(err))
 	}
 	worktree := func(ctx context.Context) error {
 		if lease != nil && plan.touchesDisk() {
 			if err := e.checkWorkspaceJobs(ctx, identity.Path); err != nil {
-				return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: false, Err: err}
+				return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
 			}
 			if apply != nil {
 				// A job's last write can land during the drain. Replan under the same lease so a
 				// cleanup authorized against the old state cannot destroy that write.
 				reinspected, err := inspect(ctx)
 				if err != nil {
-					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: false, Err: err}
+					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
 				}
 				replan, err := planCleanup(reinspected, opts)
 				if err != nil {
-					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: false, Err: err}
+					return &CleanupEffectError{Stage: DeleteStageReplan, SideEffectStarted: recovered, Err: err}
 				}
 				if inspectionDrifted(inspection, reinspected) {
 					stale := ErrWorktreeChanged
@@ -990,7 +1006,7 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 					}
 					return &CleanupEffectError{
 						Stage:             DeleteStageReplan,
-						SideEffectStarted: false,
+						SideEffectStarted: recovered,
 						Err:               &WorktreeRefusal{Err: stale, Inspection: reinspected},
 					}
 				}
@@ -1341,16 +1357,17 @@ func (e *Engine) moveBack(ctx context.Context, quarantine, path string) error {
 	return nil
 }
 
-// recoverQuarantine returns a checkout an interrupted removal left in quarantine. The caller holds the worktree's
-// exclusive lease, so no cleanup of this checkout is in flight.
-func (e *Engine) recoverQuarantine(ctx context.Context, bound string) error {
+// recoverQuarantine returns a checkout an interrupted removal left in quarantine and reports whether it moved one.
+// The caller holds the worktree's exclusive lease, so no cleanup of this checkout is in flight.
+func (e *Engine) recoverQuarantine(ctx context.Context, bound string) (bool, error) {
 	path := e.worktreeResourcePath(bound)
-	if err := e.recoverStagedVaultEntries(ctx, path); err != nil {
-		return err
+	moved, err := e.recoverStagedVaultEntries(ctx, path)
+	if err != nil {
+		return moved, err
 	}
 	worktrees, err := e.repo.GitWorktrees(ctx)
 	if err != nil {
-		return err
+		return moved, err
 	}
 	for _, w := range worktrees {
 		if !isQuarantineOf(filepath.Base(w.Path), path) || !sameDirectory(filepath.Dir(w.Path), e.worktreeRoot) {
@@ -1360,10 +1377,11 @@ func (e *Engine) recoverQuarantine(ctx context.Context, bound string) error {
 			continue // a removed quarantine's registration; prune drops it
 		}
 		if err := e.moveBack(ctx, w.Path, path); err != nil {
-			return err
+			return moved, err
 		}
+		moved = true
 	}
-	return nil
+	return moved, nil
 }
 
 // checkBranchNotCheckedOut refuses to delete a branch another registered worktree has checked out: deleting the ref

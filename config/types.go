@@ -126,17 +126,19 @@ const (
 // "absent". Failover and ProviderSettings.Headers are the exceptions: a non-nil empty value is
 // written as [] or {} and replaces the global list or header set with none.
 type File struct {
-	Schema            string              `json:"$schema,omitempty"`
-	Model             ModelRef            `json:"model,omitempty"`
-	Failover          []ModelRef          `json:"failover,omitempty"`
-	Effort            *EffortPolicy       `json:"effort,omitempty"`
-	Agents            map[string]Agent    `json:"agents,omitempty"`
-	Concurrency       *Concurrency        `json:"concurrency,omitempty"`
-	Execution         *Execution          `json:"execution,omitempty"`
-	LSP               *LSP                `json:"lsp,omitempty"`
-	Providers         map[string]Provider `json:"providers,omitempty"`
-	Checks            map[string]Check    `json:"checks,omitempty"`
-	TrustedWorkspaces []string            `json:"trustedWorkspaces,omitempty"`
+	Schema      string           `json:"$schema,omitempty"`
+	Model       ModelRef         `json:"model,omitempty"`
+	Failover    []ModelRef       `json:"failover,omitempty"`
+	Effort      *EffortPolicy    `json:"effort,omitempty"`
+	Agents      map[string]Agent `json:"agents,omitempty"`
+	Concurrency *Concurrency     `json:"concurrency,omitempty"`
+	Execution   *Execution       `json:"execution,omitempty"`
+	// WorktreeQuarantine bounds the recoverable worktree quarantine vault (ADR-0005). Global file only.
+	WorktreeQuarantine *WorktreeQuarantine `json:"worktreeQuarantine,omitempty"`
+	LSP                *LSP                `json:"lsp,omitempty"`
+	Providers          map[string]Provider `json:"providers,omitempty"`
+	Checks             map[string]Check    `json:"checks,omitempty"`
+	TrustedWorkspaces  []string            `json:"trustedWorkspaces,omitempty"`
 }
 
 // MarshalJSON keeps an explicit empty failover list, which omitempty would drop.
@@ -358,6 +360,49 @@ func (e *Execution) Limits() Execution {
 	if e.Retry != nil {
 		r := *e.Retry
 		out.Retry = &r
+	}
+	return out
+}
+
+// WorktreeQuarantine bounds Core's recoverable worktree quarantine vault (ADR-0005, DT04-CR-19). Core never
+// destroys vaulted data on its own: the vault holds every removed checkout until the user takes it back out, so
+// these limits decide when a new removal is refused, not when old data is deleted. Read from the global file
+// only, at every admission. A zero field means "absent": the default applies.
+type WorktreeQuarantine struct {
+	// MaxEntries is the number of retained items the vault may hold, interrupted and unrecognized ones included.
+	MaxEntries int `json:"maxEntries,omitempty"`
+	// MaxBytes is the regular-file bytes the vault may hold, measured on disk at admission (external growth included).
+	MaxBytes int64 `json:"maxBytes,omitempty"`
+	// ReminderDays is the age after which an item is reported as due for the user's disposition. It never deletes.
+	ReminderDays int `json:"reminderDays,omitempty"`
+}
+
+// Worktree quarantine vault defaults and schema bounds. The vault is a rename on the same filesystem: it adds no
+// disk use of its own, it delays the release of the space a removed checkout already used.
+const (
+	DefaultQuarantineMaxEntries   = 64
+	DefaultQuarantineMaxBytes     = int64(16 << 30)
+	DefaultQuarantineReminderDays = 7
+	MaxQuarantineMaxEntries       = 4096
+	MinQuarantineMaxBytes         = int64(1 << 20)
+	MaxQuarantineMaxBytes         = int64(1 << 44)
+	MaxQuarantineReminderDays     = 365
+)
+
+// Limits returns q with its defaults applied; a nil q is all defaults.
+func (q *WorktreeQuarantine) Limits() WorktreeQuarantine {
+	out := WorktreeQuarantine{MaxEntries: DefaultQuarantineMaxEntries, MaxBytes: DefaultQuarantineMaxBytes, ReminderDays: DefaultQuarantineReminderDays}
+	if q == nil {
+		return out
+	}
+	if q.MaxEntries > 0 {
+		out.MaxEntries = q.MaxEntries
+	}
+	if q.MaxBytes > 0 {
+		out.MaxBytes = q.MaxBytes
+	}
+	if q.ReminderDays > 0 {
+		out.ReminderDays = q.ReminderDays
 	}
 	return out
 }

@@ -440,18 +440,18 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 
 func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: lcx-go worktree quarantine <list|inspect|restore|purge|prune> ...")
+		return fmt.Errorf("usage: lcx-go worktree quarantine <list|inspect|restore|prune> ...")
 	}
 	switch args[0] {
 	case "list":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: lcx-go worktree quarantine list")
 		}
-		items, err := engine.ListQuarantinedWorktrees(ctx)
+		report, err := engine.QuarantineVault(ctx)
 		if err != nil {
 			return err
 		}
-		return printJSON(items)
+		return printJSON(report)
 	case "inspect":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id>")
@@ -475,13 +475,11 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 		}
 		return printJSON(map[string]string{"id": args[1], "restoredPath": restored})
 	case "purge":
-		if len(args) != 3 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine purge <quarantine-id> <tree-witness-digest>")
+		// Kept so an old script gets the reason rather than "unknown command": Core never destroys vaulted data.
+		if len(args) < 2 {
+			return fmt.Errorf("usage: lcx-go worktree quarantine restore <quarantine-id> [dest-path] (purge is not supported)")
 		}
-		if err := engine.PurgeQuarantinedWorktree(ctx, args[1], args[2]); err != nil {
-			return err
-		}
-		return printJSON(map[string]any{"id": args[1], "purged": true})
+		return engine.PurgeQuarantinedWorktree(ctx, args[1], "")
 	case "prune":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: lcx-go worktree quarantine prune")
@@ -492,7 +490,7 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 		}
 		return printJSON(res)
 	default:
-		return fmt.Errorf("unknown worktree quarantine command %q (supported: list, inspect, restore, purge, prune)", args[0])
+		return fmt.Errorf("unknown worktree quarantine command %q (supported: list, inspect, restore, prune)", args[0])
 	}
 }
 

@@ -101,6 +101,15 @@ func (c *Config) merge() error {
 		})
 	}
 	c.eff.Execution = g.Execution.Limits()
+	// The worktree quarantine vault lives under this machine's state: global file only.
+	if w.WorktreeQuarantine != nil {
+		c.eff.Warnings = append(c.eff.Warnings, Warning{
+			Code: WarnGlobalOnly, Path: c.workspace.Path, Key: "worktreeQuarantine",
+			Message: fmt.Sprintf("ignored worktreeQuarantine in %s: quarantine vault limits are read from the global file %s only",
+				c.workspace.Path, c.global.Path),
+		})
+	}
+	c.eff.WorktreeQuarantine = g.WorktreeQuarantine.Limits()
 	// Language servers are processes on this machine too, and a workspace file must not name a
 	// command: global file only.
 	if w.LSP != nil {
@@ -351,6 +360,10 @@ func cloneFile(f File) File {
 			execution.Retry = &r
 		}
 		out.Execution = &execution
+	}
+	if f.WorktreeQuarantine != nil {
+		q := *f.WorktreeQuarantine
+		out.WorktreeQuarantine = &q
 	}
 	out.Providers = cloneProviders(f.Providers)
 	out.Checks = cloneChecks(f.Checks)
