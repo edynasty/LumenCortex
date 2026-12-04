@@ -80,11 +80,72 @@ const ThinkingDisabled = "disabled"
 
 // ModelConfig captures identical model & reasoning settings shared across all arms (Owner §6).
 // There is no effort field: any thinking-effort setting conflicts with disabled thinking.
+// When TemperatureOmitted is true, no temperature field is sent on the wire and JSON output
+// omits "temperature" in favor of "temperatureOmitted":true and
+// "temperatureMode":"provider_default_omitted" so reports and snapshot hashes never claim 0.
 type ModelConfig struct {
-	Model           string  `json:"model"`
-	Temperature     float64 `json:"temperature"`
-	Thinking        string  `json:"thinking"`
-	MaxOutputTokens int     `json:"maxOutputTokens"`
+	Model              string  `json:"model"`
+	Temperature        float64 `json:"temperature"`
+	TemperatureOmitted bool    `json:"temperatureOmitted,omitempty"`
+	Thinking           string  `json:"thinking"`
+	MaxOutputTokens    int     `json:"maxOutputTokens"`
+}
+
+func (m ModelConfig) MarshalJSON() ([]byte, error) {
+	if m.TemperatureOmitted {
+		return json.Marshal(struct {
+			Model              string `json:"model"`
+			TemperatureOmitted bool   `json:"temperatureOmitted"`
+			TemperatureMode    string `json:"temperatureMode"`
+			Thinking           string `json:"thinking"`
+			MaxOutputTokens    int    `json:"maxOutputTokens"`
+		}{
+			Model:              m.Model,
+			TemperatureOmitted: true,
+			TemperatureMode:    "provider_default_omitted",
+			Thinking:           m.Thinking,
+			MaxOutputTokens:    m.MaxOutputTokens,
+		})
+	}
+	return json.Marshal(struct {
+		Model           string  `json:"model"`
+		Temperature     float64 `json:"temperature"`
+		Thinking        string  `json:"thinking"`
+		MaxOutputTokens int     `json:"maxOutputTokens"`
+	}{
+		Model:           m.Model,
+		Temperature:     m.Temperature,
+		Thinking:        m.Thinking,
+		MaxOutputTokens: m.MaxOutputTokens,
+	})
+}
+
+func (m *ModelConfig) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Model              string   `json:"model"`
+		Temperature        *float64 `json:"temperature"`
+		TemperatureOmitted bool     `json:"temperatureOmitted"`
+		TemperatureMode    string   `json:"temperatureMode"`
+		Thinking           string   `json:"thinking"`
+		MaxOutputTokens    int      `json:"maxOutputTokens"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	omitted := raw.TemperatureOmitted || (raw.Temperature == nil && raw.TemperatureMode == "provider_default_omitted")
+	if omitted && raw.Temperature != nil {
+		return errors.New("contradictory modelConfig: temperature and temperatureOmitted both set")
+	}
+	*m = ModelConfig{
+		Model:              raw.Model,
+		TemperatureOmitted: omitted,
+		Thinking:           raw.Thinking,
+		MaxOutputTokens:    raw.MaxOutputTokens,
+	}
+	if raw.Temperature != nil {
+		m.Temperature = *raw.Temperature
+	}
+	return nil
 }
 
 // Stage1ModelConfig is the single frozen model configuration shared by all three
@@ -92,6 +153,14 @@ type ModelConfig struct {
 // has its own explicit ProviderPreflightConfig.
 func Stage1ModelConfig() ModelConfig {
 	return ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
+}
+
+// Stage1HaikuModelConfig is the frozen model configuration shared identically by
+// pre-fork and all three arms for native Haiku Messages runs. Temperature is
+// explicitly omitted (model default) to match Sub2API validateClaude55Request
+// and the verified Haiku preflight wire contract.
+func Stage1HaikuModelConfig() ModelConfig {
+	return ModelConfig{Model: haikuPreflightModel, TemperatureOmitted: true, Thinking: ThinkingDisabled, MaxOutputTokens: haikuFixtureMaxOutput}
 }
 
 // ToolConfig captures identical tool availability & sandbox rules shared across all arms (Owner §6).

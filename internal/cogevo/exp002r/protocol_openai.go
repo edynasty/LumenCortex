@@ -65,7 +65,7 @@ type OpenAIThinking struct {
 // OpenAIChatRequest is the standard non-streaming OpenAI Chat Completions request payload.
 type OpenAIChatRequest struct {
 	Model       string                 `json:"model"`
-	Temperature float64                `json:"temperature"`
+	Temperature *float64               `json:"temperature,omitempty"`
 	MaxTokens   int                    `json:"max_tokens"`
 	Thinking    OpenAIThinking         `json:"thinking"`
 	Stream      bool                   `json:"stream"`
@@ -345,7 +345,8 @@ func validateCompleteObservableHistory(messages []ObservableMessage, schemas map
 // BuildOpenAIChatRequest projects only valid complete observable history onto the
 // non-streaming wire. The model config is used verbatim: no implicit defaults.
 func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, enabledTools []string) (OpenAIChatRequest, error) {
-	if modelCfg.Model == "" || modelCfg.Thinking != ThinkingDisabled || modelCfg.MaxOutputTokens <= 0 {
+	if modelCfg.Model == "" || modelCfg.Thinking != ThinkingDisabled || modelCfg.MaxOutputTokens <= 0 ||
+		(modelCfg.TemperatureOmitted && modelCfg.Temperature != 0) {
 		return OpenAIChatRequest{}, ErrUnsupportedModelConfig
 	}
 	tools := StandardOpenAITools(enabledTools)
@@ -363,9 +364,14 @@ func BuildOpenAIChatRequest(modelCfg ModelConfig, messages []ObservableMessage, 
 		}
 		wireMsgs = append(wireMsgs, om)
 	}
+	var temp *float64
+	if !modelCfg.TemperatureOmitted {
+		t := modelCfg.Temperature
+		temp = &t
+	}
 	return OpenAIChatRequest{
 		Model:       modelCfg.Model,
-		Temperature: modelCfg.Temperature,
+		Temperature: temp,
 		MaxTokens:   modelCfg.MaxOutputTokens,
 		Thinking:    OpenAIThinking{Type: modelCfg.Thinking},
 		Stream:      false,

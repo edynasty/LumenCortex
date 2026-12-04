@@ -88,19 +88,52 @@ type haikuWireMessage struct {
 	Content any    `json:"content"`
 }
 
-// haikuMessagesRequest is the exact native Messages body. The struct fixes the
-// field set: no top_p, top_k, effort or metadata. The preflight leaves
-// Temperature nil (its frozen bytes carry no temperature); Stage 1 sets it to
-// the frozen protocol value (0) so the report's modelConfig is what was sent.
+// haikuMessagesRequest is the single canonical native Messages body shared by
+// both preflight and Stage 1. The struct fixes the field set: no temperature,
+// top_p, top_k, effort or metadata (Sub2API rejects non-default temperature for
+// claude-haiku-5-5; both entry points omit temperature and use model defaults).
 type haikuMessagesRequest struct {
-	Model       string             `json:"model"`
-	MaxTokens   int                `json:"max_tokens"`
-	Stream      bool               `json:"stream"`
-	Temperature *float64           `json:"temperature,omitempty"`
-	Thinking    haikuThinking      `json:"thinking"`
-	System      string             `json:"system"`
-	Messages    []haikuWireMessage `json:"messages"`
-	Tools       []haikuWireTool    `json:"tools"`
+	Model     string             `json:"model"`
+	MaxTokens int                `json:"max_tokens"`
+	Stream    bool               `json:"stream"`
+	Thinking  haikuThinking      `json:"thinking"`
+	System    string             `json:"system"`
+	Messages  []haikuWireMessage `json:"messages"`
+	Tools     []haikuWireTool    `json:"tools"`
+}
+
+// marshalHaikuMessagesRequest is the unified request serializer shared by
+// Haiku preflight and Haiku Stage 1 so both entry points emit an identical
+// parameter envelope and tool definition structure without temperature.
+func marshalHaikuMessagesRequest(model string, maxTokens int, system string, messages []haikuWireMessage, defs []OpenAIToolDefinition, maxBytes int) ([]byte, error) {
+	if model != haikuPreflightModel || maxTokens < 1 || maxTokens > haikuFixtureMaxOutput || len(messages) == 0 || len(defs) == 0 {
+		return nil, errors.New("INVALID_HAIKU_NATIVE_REQUEST")
+	}
+	tools := make([]haikuWireTool, 0, len(defs))
+	for _, def := range defs {
+		d := def.Function
+		tools = append(tools, haikuWireTool{
+			Name:        d.Name,
+			Description: d.Description,
+			InputSchema: d.Parameters,
+		})
+	}
+	body, err := json.Marshal(haikuMessagesRequest{
+		Model:     model,
+		MaxTokens: maxTokens,
+		Stream:    false,
+		Thinking:  haikuThinking{Type: ThinkingDisabled},
+		System:    system,
+		Messages:  messages,
+		Tools:     tools,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("haiku messages: marshal request: %w", err)
+	}
+	if len(body) > maxBytes {
+		return nil, fmt.Errorf("haiku messages: request is %d bytes, cap %d", len(body), maxBytes)
+	}
+	return body, nil
 }
 
 type haikuToolUseBlock struct {
@@ -125,7 +158,6 @@ func haikuRequest(callID string) ([]byte, error) {
 	if len(defs) != 1 || defs[0].Function.Name != preflightTool {
 		return nil, errors.New("haiku preflight: read_file tool definition unavailable")
 	}
-	def := defs[0].Function
 
 	messages := []haikuWireMessage{{Role: "user", Content: preflightUserPrompt}}
 	limit := haikuRequest1MaxBytes
@@ -145,26 +177,7 @@ func haikuRequest(callID string) ([]byte, error) {
 		limit = haikuRequest2MaxBytes
 	}
 
-	body, err := json.Marshal(haikuMessagesRequest{
-		Model:     haikuPreflightModel,
-		MaxTokens: haikuPreflightMaxOutput,
-		Stream:    false,
-		Thinking:  haikuThinking{Type: ThinkingDisabled},
-		System:    preflightSystemPrompt,
-		Messages:  messages,
-		Tools: []haikuWireTool{{
-			Name:        def.Name,
-			Description: def.Description,
-			InputSchema: def.Parameters,
-		}},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("haiku preflight: marshal request: %w", err)
-	}
-	if len(body) > limit {
-		return nil, fmt.Errorf("haiku preflight: request is %d bytes, cap %d", len(body), limit)
-	}
-	return body, nil
+	return marshalHaikuMessagesRequest(haikuPreflightModel, haikuPreflightMaxOutput, preflightSystemPrompt, messages, defs, limit)
 }
 
 func haikuModelApproved(model string) bool {

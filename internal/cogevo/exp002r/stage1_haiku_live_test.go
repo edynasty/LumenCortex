@@ -35,7 +35,7 @@ func newStage1LiveHarness(t *testing.T) *stage1LiveHarness {
 		hits.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != haikuPreflightRoute || r.Header.Get("X-Api-Key") != stage1LiveTestKey ||
-			!bytes.Contains(body, []byte(`"thinking":{"type":"disabled"}`)) || bytes.Count(body, []byte(`"cache_control"`)) != 1 {
+			!bytes.Contains(body, []byte(`"thinking":{"type":"disabled"}`)) || bytes.Contains(body, []byte(`"temperature"`)) || bytes.Count(body, []byte(`"cache_control"`)) != 1 {
 			t.Error("live request does not match the frozen wire contract")
 		}
 		w.Header().Set("Content-Type", "application/json")

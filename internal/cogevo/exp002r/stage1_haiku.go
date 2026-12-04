@@ -174,6 +174,9 @@ func buildStage1HaikuRequest(raw []byte, meter MeterContract) ([]byte, TokenBoun
 	if json.Unmarshal(raw, &in) != nil || in.MaxTokens > haikuFixtureMaxOutput || in.Thinking.Type != ThinkingDisabled {
 		return nil, TokenBounds{}, errors.New("INVALID_HAIKU_FIXTURE_REQUEST")
 	}
+	if in.Temperature != nil {
+		return nil, TokenBounds{}, errors.New("HAIKU_TEMPERATURE_NOT_SUPPORTED")
+	}
 	var history []ObservableMessage
 	for _, m := range in.Messages {
 		obs := ObservableMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID, ToolName: m.Name}
@@ -192,22 +195,17 @@ func buildStage1HaikuRequest(raw []byte, meter MeterContract) ([]byte, TokenBoun
 	if len(history) < 2 || history[0].Role != "system" || history[1].Role != "user" {
 		return nil, TokenBounds{}, ErrProtocolViolation
 	}
-	wire := haikuMessagesRequest{Model: in.Model, MaxTokens: in.MaxTokens, Temperature: &in.Temperature,
-		Thinking: haikuThinking{Type: ThinkingDisabled}, System: history[0].Content}
-	for _, def := range defs {
-		d := def.Function
-		wire.Tools = append(wire.Tools, haikuWireTool{Name: d.Name, Description: d.Description, InputSchema: d.Parameters})
-	}
+	var wireMessages []haikuWireMessage
 	// Tool results are contiguous user blocks, before any cognitive hint or
 	// ordinary user text. Group adjacent roles without reordering their blocks.
 	appendBlocks := func(role string, blocks []stage1MessagesBlock) {
-		n := len(wire.Messages)
-		if n > 0 && wire.Messages[n-1].Role == role {
-			m := &wire.Messages[n-1]
+		n := len(wireMessages)
+		if n > 0 && wireMessages[n-1].Role == role {
+			m := &wireMessages[n-1]
 			m.Content = append(m.Content.([]stage1MessagesBlock), blocks...)
 			return
 		}
-		wire.Messages = append(wire.Messages, haikuWireMessage{Role: role, Content: blocks})
+		wireMessages = append(wireMessages, haikuWireMessage{Role: role, Content: blocks})
 	}
 	for _, m := range history[1:] {
 		switch m.Role {
@@ -232,14 +230,42 @@ func buildStage1HaikuRequest(raw []byte, meter MeterContract) ([]byte, TokenBoun
 	// pre-fork and every arm. Each request extends the previous prefix, so the
 	// provider's lookback can reuse it; all arms share the pre-fork prefix.
 	// Caching changes billing buckets, not the tokens the model reads.
-	if last := wire.Messages[len(wire.Messages)-1].Content.([]stage1MessagesBlock); len(last) > 0 {
+	if last := wireMessages[len(wireMessages)-1].Content.([]stage1MessagesBlock); len(last) > 0 {
 		last[len(last)-1].CacheControl = &haikuCacheControl{Type: "ephemeral"}
 	}
-	body, err := json.Marshal(wire)
-	if err != nil || len(body) > MaxBodyBytes {
+	body, err := marshalHaikuMessagesRequest(in.Model, in.MaxTokens, history[0].Content, wireMessages, defs, MaxBodyBytes)
+	if err != nil {
 		return nil, TokenBounds{}, errors.New("INVALID_HAIKU_NATIVE_REQUEST")
 	}
 	return body, TokenBounds{Input: int64(len(body)) + 32, Output: int64(in.MaxTokens)}, nil
+}
+
+// stage1HaikuSampleRequest runs a canonical synthetic prompt through the exact
+// Stage 1 OpenAI-to-Haiku request translation pipeline so precheck tooling and
+// stage1-describe inspect the true outgoing native wire JSON of this binary.
+func stage1HaikuSampleRequest() ([]byte, error) {
+	payload, err := BuildOpenAIChatRequest(
+		Stage1HaikuModelConfig(),
+		[]ObservableMessage{
+			{Seq: 1, Role: "system", Content: DefaultSystemPrompt},
+			{Seq: 2, Role: "user", Content: "Stage 1 binary precheck synthetic probe."},
+		},
+		StandardToolNames(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	meter := MeterContract{
+		Version: haikuLiveMeter,
+		Model:   haikuPreflightModel,
+		Route:   haikuPreflightRoute,
+	}
+	body, _, err := buildStage1HaikuRequest(raw, meter)
+	return body, err
 }
 
 func stage1HaikuCounts(u *HaikuPreflightUsage) *ProviderUsage {

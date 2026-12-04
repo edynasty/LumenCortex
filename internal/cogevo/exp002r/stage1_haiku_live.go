@@ -65,10 +65,21 @@ type haikuStage1 struct {
 	record        func(string, []byte) error
 }
 
-// DescribeHaikuStage1 prints what an approval must bind, without reading any
+// DescribeHaikuStage1 prints what an approval must bind, verifies that this
+// binary was built with the real OS kernel sandbox (CGO_ENABLED=1 on macOS),
+// verifies the corpus MANIFEST.sha256 (123/123), and emits a canonical
+// synthetic native request JSON from this binary — without reading any
 // approval, credential or network state.
 func DescribeHaikuStage1(w io.Writer, corpusRoot string) error {
 	executable, err := preflightExecutableSHA256()
+	if err != nil {
+		return err
+	}
+	sandboxInfo, err := CurrentSandboxInfo()
+	if err != nil {
+		return err
+	}
+	verifiedFiles, err := VerifyCorpusManifest(corpusRoot)
 	if err != nil {
 		return err
 	}
@@ -76,20 +87,46 @@ func DescribeHaikuStage1(w io.Writer, corpusRoot string) error {
 	if err != nil {
 		return err
 	}
+	sampleReq, err := stage1HaikuSampleRequest()
+	if err != nil {
+		return err
+	}
 	b := DefaultStage1BudgetSpec()
 	return json.NewEncoder(w).Encode(struct {
-		Schema                string `json:"schema"`
-		Model                 string `json:"model"`
-		ExecutableSHA256      string `json:"executable_sha256"`
-		CorpusManifestSHA256  string `json:"corpus_manifest_sha256"`
-		MaxOutputTokens       int    `json:"max_output_tokens"`
-		MaxRequests           int    `json:"max_requests"`
-		UsableRequests        int    `json:"usable_requests"`
-		PreforkMaxSteps       int    `json:"prefork_max_steps"`
-		MaxStepsPerBranch     int    `json:"max_steps_per_branch"`
-		RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
-	}{haikuStage1ApprovalSchema, haikuPreflightModel, executable, sha256Hex(manifest), haikuFixtureMaxOutput,
-		b.MaxRequests, b.MaxRequests - b.RecoveryReserveRequests, b.PreforkMaxSteps, b.MaxStepsPerBranch, b.RequestTimeoutSeconds})
+		Schema                string          `json:"schema"`
+		Model                 string          `json:"model"`
+		ModelConfig           ModelConfig     `json:"model_config"`
+		ExecutableSHA256      string          `json:"executable_sha256"`
+		CorpusManifestSHA256  string          `json:"corpus_manifest_sha256"`
+		CorpusFilesVerified   int             `json:"corpus_files_verified"`
+		SandboxInfo           SandboxInfo     `json:"sandbox_info"`
+		SampleRequestSHA256   string          `json:"sample_request_sha256"`
+		SampleRequestBytes    int             `json:"sample_request_bytes"`
+		SampleRequestJSON     json.RawMessage `json:"sample_request_json"`
+		MaxOutputTokens       int             `json:"max_output_tokens"`
+		MaxRequests           int             `json:"max_requests"`
+		UsableRequests        int             `json:"usable_requests"`
+		PreforkMaxSteps       int             `json:"prefork_max_steps"`
+		MaxStepsPerBranch     int             `json:"max_steps_per_branch"`
+		RequestTimeoutSeconds int             `json:"request_timeout_seconds"`
+	}{
+		Schema:                haikuStage1ApprovalSchema,
+		Model:                 haikuPreflightModel,
+		ModelConfig:           Stage1HaikuModelConfig(),
+		ExecutableSHA256:      executable,
+		CorpusManifestSHA256:  sha256Hex(manifest),
+		CorpusFilesVerified:   verifiedFiles,
+		SandboxInfo:           sandboxInfo,
+		SampleRequestSHA256:   sha256Hex(sampleReq),
+		SampleRequestBytes:    len(sampleReq),
+		SampleRequestJSON:     json.RawMessage(sampleReq),
+		MaxOutputTokens:       haikuFixtureMaxOutput,
+		MaxRequests:           b.MaxRequests,
+		UsableRequests:        b.MaxRequests - b.RecoveryReserveRequests,
+		PreforkMaxSteps:       b.PreforkMaxSteps,
+		MaxStepsPerBranch:     b.MaxStepsPerBranch,
+		RequestTimeoutSeconds: b.RequestTimeoutSeconds,
+	})
 }
 
 // RunHaikuStage1 runs the frozen 20-task Stage 1 queue once against the
@@ -213,6 +250,12 @@ func (s haikuStage1) run(ctx context.Context, corpusRoot string) (dir string, er
 	}
 	if !s.preflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel) {
 		return "", ErrHaikuStage1PreflightNotMet
+	}
+	// Verify the OS kernel sandbox is compiled in and available BEFORE claiming
+	// the single-use Owner authorization, so a misbuilt binary (e.g. CGO_ENABLED=0)
+	// can never consume an approval.
+	if _, err := CurrentSandboxInfo(); err != nil {
+		return "", err
 	}
 	claim := sha256Hex([]byte(a.AuthorizationID))
 	dir = filepath.Join(s.root, claim)

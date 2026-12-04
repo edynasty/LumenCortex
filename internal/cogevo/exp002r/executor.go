@@ -484,8 +484,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 
 	modelCfg := Stage1ModelConfig()
 	if haikuMessages {
-		modelCfg.Model = haikuPreflightModel
-		modelCfg.MaxOutputTokens = haikuFixtureMaxOutput
+		modelCfg = Stage1HaikuModelConfig()
 		cfg.ProviderMode = haikuFixtureMode
 		if haikuLive {
 			cfg.ProviderMode = haikuLiveMode

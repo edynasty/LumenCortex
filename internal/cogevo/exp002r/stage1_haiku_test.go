@@ -65,7 +65,7 @@ func TestStage1HaikuOfflinePairedFork(t *testing.T) {
 			} `json:"messages"`
 		}
 		st, stateErr := readProxyState(ledgerPath)
-		if err != nil || json.Unmarshal(body, &wire) != nil || wire.Model != haikuPreflightModel || wire.MaxOutput != haikuFixtureMaxOutput || wire.Stream == nil || *wire.Stream || wire.Thinking.Type != ThinkingDisabled || wire.System != DefaultSystemPrompt || len(wire.Tools) != len(StandardToolNames()) || !bytes.Contains(body, []byte(`"temperature":0,`)) || bytes.Contains(body, []byte(`"reasoning_effort"`)) || stateErr != nil || len(st.Ledger) == 0 {
+		if err != nil || json.Unmarshal(body, &wire) != nil || wire.Model != haikuPreflightModel || wire.MaxOutput != haikuFixtureMaxOutput || wire.Stream == nil || *wire.Stream || wire.Thinking.Type != ThinkingDisabled || wire.System != DefaultSystemPrompt || len(wire.Tools) != len(StandardToolNames()) || bytes.Contains(body, []byte(`"temperature"`)) || bytes.Contains(body, []byte(`"top_p"`)) || bytes.Contains(body, []byte(`"top_k"`)) || bytes.Contains(body, []byte(`"reasoning_effort"`)) || stateErr != nil || len(st.Ledger) == 0 {
 			t.Error("wire contract or durable reservation missing")
 			http.Error(w, "unexpected request", 400)
 			return
@@ -107,8 +107,9 @@ func TestStage1HaikuOfflinePairedFork(t *testing.T) {
 		t.Fatalf("fixture E2E: err=%v completion=%v attempted=%d eligible=%d branches=%d status=%s reason=%s", err, report.CompletionErr(), report.TotalTasksAttempted, report.TotalEligibleForks, branches.Load(), report.RunStatus, report.ProxyHaltReason)
 	}
 	settled, err := readProxyState(path)
-	if err != nil || hits.Load() != 23 || settled.TotalForwarded != 23 || settled.TotalTokens != 23*225 || report.ProxyMessagesInput == nil || *report.ProxyMessagesInput != (MessagesInputTotals{Uncached: 23 * 100, CacheRead: 23 * 70, CacheWrite: 23 * 30}) || report.ProxyTotalCompletionTok != 23*25 || report.ProxyTotalTokens != settled.TotalTokens || !report.AllCrossArmIsolated || report.AllowPaidNetwork || report.ActualCostStatus != ActualCostUnknown || report.SupplierBillCapVerified || report.ModelConfig.Model != haikuPreflightModel || report.ProviderMode != haikuFixtureMode || report.ManifestFilesVerified != 123 {
-		t.Fatalf("fixture report/ledger mismatch: err=%v hits=%d ledger=%d report tokens=%d input=%+v", err, hits.Load(), settled.TotalForwarded, report.ProxyTotalTokens, report.ProxyMessagesInput)
+	modelCfgJSON, _ := json.Marshal(report.ModelConfig)
+	if err != nil || hits.Load() != 23 || settled.TotalForwarded != 23 || settled.TotalTokens != 23*225 || report.ProxyMessagesInput == nil || *report.ProxyMessagesInput != (MessagesInputTotals{Uncached: 23 * 100, CacheRead: 23 * 70, CacheWrite: 23 * 30}) || report.ProxyTotalCompletionTok != 23*25 || report.ProxyTotalTokens != settled.TotalTokens || !report.AllCrossArmIsolated || report.AllowPaidNetwork || report.ActualCostStatus != ActualCostUnknown || report.SupplierBillCapVerified || report.ModelConfig.Model != haikuPreflightModel || !report.ModelConfig.TemperatureOmitted || bytes.Contains(modelCfgJSON, []byte(`"temperature":`)) || !bytes.Contains(modelCfgJSON, []byte(`"provider_default_omitted"`)) || report.ProviderMode != haikuFixtureMode || report.ManifestFilesVerified != 123 {
+		t.Fatalf("fixture report/ledger mismatch: err=%v hits=%d ledger=%d report tokens=%d input=%+v modelCfg=%s", err, hits.Load(), settled.TotalForwarded, report.ProxyTotalTokens, report.ProxyMessagesInput, modelCfgJSON)
 	}
 }
 
@@ -167,9 +168,7 @@ func TestStage1HaikuOfflineStopsWithoutReplay(t *testing.T) {
 
 func sendStage1Fixture(t *testing.T, p *AdmissionProxy, id string) *httptest.ResponseRecorder {
 	t.Helper()
-	cfg := Stage1ModelConfig()
-	cfg.Model = haikuPreflightModel
-	payload, err := BuildOpenAIChatRequest(cfg, []ObservableMessage{{Role: "system", Content: "system"}, {Role: "user", Content: "synthetic"}}, StandardToolNames())
+	payload, err := BuildOpenAIChatRequest(Stage1HaikuModelConfig(), []ObservableMessage{{Role: "system", Content: "system"}, {Role: "user", Content: "synthetic"}}, StandardToolNames())
 	if err != nil {
 		t.Fatal(err)
 	}

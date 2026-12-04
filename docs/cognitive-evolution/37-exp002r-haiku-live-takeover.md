@@ -36,7 +36,7 @@
 | 提示缓存 | 每个请求在最后一个块放一个 `cache_control: ephemeral` 断点；预分叉与三臂同一规则，只改变计费桶，不改变模型所见 Token；98% 为优化目标，非门禁 |
 | `stage1_haiku_live.go` `RunHaikuStage1` | 一次性 Owner approval（`~/.lumen-exp002r-haiku-stage1/approval.json`，目录 0700、文件 0600）必须绑定：执行程序 SHA-256、端点、模型、任务仓 `MANIFEST.sha256` 摘要、所依赖 Preflight 授权 ID、≤24h 窗口、Token 上限、本地 USD 预留上限与最坏单价（输入 ≥ $0.625/1M 缓存写入价、输出 ≥ $2.5/1M）。端点格式在认领前校验。依赖的 Preflight 必须为 `PROTOCOL_PASS`，且其 claim 中批准的端点与模型必须与 Stage 1 相同。认领在读取凭据前持久化；任何结果都不能复用；授权到期即取消运行 |
 | 内容故障 | HTTP 200、模型正确、Usage 合法但内容不可回放（空/空白终止文本、工具参数不合 schema、tool_use 后接文本、`max_tokens` 带工具调用、`refusal` 等非常规 stop_reason）→ 结算该笔 Usage，仅该臂记 `provider_failure`，不全局停机。thinking/私有块/未知块类型、Usage/模型/凭据/HTTP 故障仍全局停机 |
-| 温度 | Stage 1 原生请求显式发送 `temperature:0`（冻结协议值，与报告 `modelConfig.temperature` 一致）；Preflight 字节不变 |
+| 温度 | Haiku Stage 1 与 Preflight 共用统一构造器 `marshalHaikuMessagesRequest`，**均省略 `temperature`**（使用模型默认值，满足 Sub2API `validateClaude55Request`）；报告 `modelConfig` 与 `ForkSnapshot` 哈希同步编码 `temperatureOmitted:true` / `temperatureMode:"provider_default_omitted"`，绝不声称 `temperature:0`；若调用方注入 `temperature` 则 `HAIKU_TEMPERATURE_NOT_SUPPORTED` 失败关闭 |
 | CLI | `exp002r-haiku-preflight stage1-describe <corpus>` 输出需绑定的值；`stage1-run <corpus>` 执行。同一二进制承载 Preflight 与 Stage 1，单一 SHA-256 |
 | 不变 | `NewAdmissionProxy` 仍拒绝任意真实上游；`StageBudgetSpec.AllowPaidNetwork` 通用开关仍拒绝；`exp002r-runner -mode=live` 仍拒绝；Stage 1 恢复禁用；分叉定义、任务仓、ITT、三臂与 Verifier 不变 |
 
@@ -119,3 +119,12 @@
 **Stage 1 #2 根因（源码确认）：** 本地 Sub2API `service/gateway_request.go` `validateClaude55Request` 对 `claude-haiku-5-5` 拒绝 `temperature` ≠ 1（"does not support non-default temperature"），亦拒绝 `top_k`、非 0.99 的 `top_p` 及 temperature 与 top_p 并存。Stage 1 自 `e0818dbf` 起发送 `temperature:0`；Preflight 不发送 temperature，故通过。该校验在 `gateway_forward.go:145` 转发上游之前执行，推断未产生上游计费（以部署版本与本地源码一致为前提，待账单对账确认）。
 
 按两次失败规则（Usage → Content → 请求参数，第三次在线失败），停止自主修补，交 Owner 决定：省略 temperature（模型默认值，报告须如实披露“温度未设定/模型默认”，不再声称 0），或更换支持 `temperature:0` 的模型。
+
+## 10. Overnight 自主执行接管：Haiku 温度参数统一与最终二进制预检（2026-12-05）
+
+依据 Owner 2026-12-05 自主执行任务书（首选 `combo/claude-haiku-5-5` 最多一次新 Stage 1 正式运行；若有效实验开始前再现上游兼容性故障则切换 `combo/deepseek-v4.1-flash`；共享本轮新增预算上限 1,300 请求 / 12,000,000 Token / $15 本地预留阈值）：
+
+1. **删除 Haiku `temperature` 并统一请求构造**：从 `haikuMessagesRequest` 移除 `Temperature` 字段，引入 Preflight 与 Stage 1 共用的 `marshalHaikuMessagesRequest`；`buildStage1HaikuRequest` 对非空 `temperature` 失败关闭（`HAIKU_TEMPERATURE_NOT_SUPPORTED`）。
+2. **复用 Preflight #3 `PROTOCOL_PASS` 证据**：`haikuRequest` 产出字节与 SHA-256（655 B，`8aa07873…`）100% 不变；Stage 1 省略 `temperature` 后顶层参数信封与 Preflight #3（`haiku-preflight-0b03ecb8a379c3de2a5e571cdccfb1c1`）完全一致，无需重复付费发送 Haiku Preflight。
+3. **同步 `ModelConfig`、快照身份与报告**：新增 `Stage1HaikuModelConfig()`（`TemperatureOmitted=true`），自定义 JSON 序列化在省略温度时输出 `temperatureOmitted:true` + `temperatureMode:"provider_default_omitted"` 且不输出 `"temperature"`，保证 `ForkSnapshot` 哈希与 `report.json` 诚实反映模型默认温度；Gate A DeepSeek/Mock（`TemperatureOmitted=false`）序列化字节 100% 不变。
+4. **防错编译消耗授权与最终二进制预检**：`stage1-describe` 强制调用 `CurrentSandboxInfo()`、`VerifyCorpusManifest`（123/123）及 `stage1HaikuSampleRequest()`；`RunHaikuStage1` 在认领单次授权目录前先校验 `CurrentSandboxInfo()`，杜绝 `CGO_ENABLED=0` 误建二进制消费授权。

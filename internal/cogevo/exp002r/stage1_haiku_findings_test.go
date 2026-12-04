@@ -2,6 +2,7 @@ package exp002r
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -208,5 +209,130 @@ func TestHaikuDocumentedBlockExtras(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(dir, "1-result.json"))
 	if err != nil || !strings.Contains(string(b), `"TOOL_USE_FIELD_UNKNOWN"`) || strings.Contains(string(b), "secret_name_x") || strings.Contains(string(b), "secret-value-x") {
 		t.Fatalf("receipt: %s %v", b, err)
+	}
+}
+
+// Regression test for Stage 1 #2 HTTP 400 (Sub2API rejects temperature!=1 on
+// claude-haiku-5-5): Stage 1 Haiku omits temperature, rejects any caller that
+// supplies one, shares the exact top-level wire envelope with Haiku preflight,
+// and binds temperatureOmitted into ForkSnapshot and report JSON identity.
+func TestStage1HaikuOmitsTemperatureAndUnifiesWireWithPreflight(t *testing.T) {
+	// 1. Sample Stage 1 request omits temperature and matches Preflight top-level keys.
+	stage1Body, err := stage1HaikuSampleRequest()
+	if err != nil {
+		t.Fatalf("stage1HaikuSampleRequest: %v", err)
+	}
+	preflightBody, err := haikuRequest("")
+	if err != nil {
+		t.Fatalf("haikuRequest: %v", err)
+	}
+	stage1Obj, err := parseObject(stage1Body)
+	if err != nil {
+		t.Fatalf("parse stage1 body: %v", err)
+	}
+	preflightObj, err := parseObject(preflightBody)
+	if err != nil {
+		t.Fatalf("parse preflight body: %v", err)
+	}
+	if len(stage1Obj) != len(preflightObj) {
+		t.Fatalf("top-level key count mismatch: stage1=%d preflight=%d", len(stage1Obj), len(preflightObj))
+	}
+	for k := range preflightObj {
+		if _, ok := stage1Obj[k]; !ok {
+			t.Fatalf("stage1 missing preflight key %q", k)
+		}
+	}
+	for _, banned := range []string{"temperature", "top_p", "top_k", "effort", "reasoning_effort", "metadata"} {
+		if _, present := stage1Obj[banned]; present {
+			t.Fatalf("stage1 wire request must omit %q: %s", banned, stage1Body)
+		}
+	}
+
+	// 2. Any caller that injects temperature into buildStage1HaikuRequest fails closed.
+	cfgWithTemp := ModelConfig{Model: haikuPreflightModel, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: haikuFixtureMaxOutput}
+	payloadWithTemp, err := BuildOpenAIChatRequest(cfgWithTemp, []ObservableMessage{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "hi"},
+	}, StandardToolNames())
+	if err != nil {
+		t.Fatalf("BuildOpenAIChatRequest(temp=0): %v", err)
+	}
+	rawWithTemp, _ := json.Marshal(payloadWithTemp)
+	if _, _, err := buildStage1HaikuRequest(rawWithTemp, MeterContract{Version: haikuLiveMeter, Model: haikuPreflightModel, Route: haikuPreflightRoute}); err == nil || err.Error() != "HAIKU_TEMPERATURE_NOT_SUPPORTED" {
+		t.Fatalf("expected HAIKU_TEMPERATURE_NOT_SUPPORTED, got %v", err)
+	}
+
+	// 3. ModelConfig JSON omits "temperature" when TemperatureOmitted=true, preserves
+	// exact Gate A JSON when false, rejects contradictions, and changes snapshot hashes.
+	haikuCfg := Stage1HaikuModelConfig()
+	haikuRaw, err := json.Marshal(haikuCfg)
+	if err != nil {
+		t.Fatalf("marshal Stage1HaikuModelConfig: %v", err)
+	}
+	if strings.Contains(string(haikuRaw), `"temperature":`) || !strings.Contains(string(haikuRaw), `"temperatureOmitted":true`) || !strings.Contains(string(haikuRaw), `"temperatureMode":"provider_default_omitted"`) {
+		t.Fatalf("unexpected Haiku ModelConfig JSON: %s", haikuRaw)
+	}
+	var roundTrip ModelConfig
+	if err := json.Unmarshal(haikuRaw, &roundTrip); err != nil || roundTrip != haikuCfg {
+		t.Fatalf("round-trip mismatch: err=%v got=%+v want=%+v", err, roundTrip, haikuCfg)
+	}
+	if err := json.Unmarshal([]byte(`{"model":"combo/claude-haiku-5-5","temperature":0,"temperatureOmitted":true,"thinking":"disabled","maxOutputTokens":2048}`), &roundTrip); err == nil {
+		t.Fatal("contradictory ModelConfig JSON must be rejected")
+	}
+	dsRaw, err := json.Marshal(Stage1ModelConfig())
+	if err != nil || string(dsRaw) != `{"model":"deepseek-v4.1-flash","temperature":0,"thinking":"disabled","maxOutputTokens":2048}` {
+		t.Fatalf("Gate A DeepSeek ModelConfig JSON drifted: err=%v json=%s", err, dsRaw)
+	}
+
+	// 4. ForkSnapshot hashes bind TemperatureOmitted distinctly from Temperature:0.
+	ws := t.TempDir()
+	initSyntheticRepoForTest(t, ws)
+	msgs := []ObservableMessage{{Seq: 1, Role: "system", Content: "sys"}, {Seq: 2, Role: "user", Content: "u"}}
+	snapDefault, err := CaptureForkSnapshot("S1-01", ws, filepath.Join(t.TempDir(), "g1"), msgs, TaskRuntimeState{}, ToolConfig{EnabledTools: StandardToolNames()}, haikuCfg, "sys", nil, BranchBudgetAllocation{}, map[string]string{"TZ": "UTC"}, 1, PermuteArms(1, "S1-01"), "trigger", nil)
+	if err != nil {
+		t.Fatalf("CaptureForkSnapshot(haiku): %v", err)
+	}
+	snapZero, err := CaptureForkSnapshot("S1-01", ws, filepath.Join(t.TempDir(), "g2"), msgs, TaskRuntimeState{}, ToolConfig{EnabledTools: StandardToolNames()}, cfgWithTemp, "sys", nil, BranchBudgetAllocation{}, map[string]string{"TZ": "UTC"}, 1, PermuteArms(1, "S1-01"), "trigger", nil)
+	if err != nil {
+		t.Fatalf("CaptureForkSnapshot(temp0): %v", err)
+	}
+	if snapDefault.PreForkFullSnapshotHash == snapZero.PreForkFullSnapshotHash || snapDefault.CanonicalLogicalSnapshotHash == snapZero.CanonicalLogicalSnapshotHash {
+		t.Fatal("snapshot hashes must distinguish omitted temperature from temperature:0")
+	}
+
+	// 5. DescribeHaikuStage1 verifies sandbox, 123/123 corpus manifest, and sample wire JSON.
+	var descBuf strings.Builder
+	if err := DescribeHaikuStage1(&descBuf, locateStage1CorpusRoot(t)); err != nil {
+		t.Fatalf("DescribeHaikuStage1: %v", err)
+	}
+	var desc struct {
+		CorpusFilesVerified int             `json:"corpus_files_verified"`
+		ModelConfig         ModelConfig     `json:"model_config"`
+		SandboxInfo         SandboxInfo     `json:"sandbox_info"`
+		SampleRequestJSON   json.RawMessage `json:"sample_request_json"`
+	}
+	if err := json.Unmarshal([]byte(descBuf.String()), &desc); err != nil {
+		t.Fatalf("unmarshal DescribeHaikuStage1: %v", err)
+	}
+	if desc.CorpusFilesVerified != 123 || !desc.ModelConfig.TemperatureOmitted || desc.SandboxInfo.Backend == "" || !desc.SandboxInfo.DefaultDeny || !desc.SandboxInfo.NetworkBlocked || strings.Contains(string(desc.SampleRequestJSON), `"temperature"`) {
+		t.Fatalf("DescribeHaikuStage1 precheck mismatch: %+v sample=%s", desc, desc.SampleRequestJSON)
+	}
+}
+
+func initSyntheticRepoForTest(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte("x = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "test"},
+		{"config", "user.email", "test@example.invalid"},
+		{"add", "app.py"},
+		{"commit", "-m", "init"},
+	} {
+		if _, err := runTrustedGit(dir, nil, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
 	}
 }
