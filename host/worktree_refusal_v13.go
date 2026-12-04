@@ -8,7 +8,20 @@ import (
 )
 
 func isV13OnlyAddedCapability(name string) bool {
-	return name == hostapi.CapSessionDeleteConfirm
+	switch name {
+	case hostapi.CapSessionDeleteConfirm, hostapi.CapQuarantineRead, hostapi.CapQuarantineRestore:
+		return true
+	}
+	return false
+}
+
+// negotiatedMinor is the minor of the version a handshake answered.
+func negotiatedMinor(version string) int {
+	_, minor, err := hostapi.ParseVersion(version)
+	if err != nil {
+		return 0
+	}
+	return minor
 }
 
 // worktreeRefusalDetails refines an already-sanitized session.delete error into structured
@@ -38,7 +51,10 @@ func worktreeRefusalDetails(err error, code hostapi.Code) (hostapi.WorktreeRefus
 			reason = hostapi.WorktreeRefusalDependents
 		}
 	case hostapi.CodeCapacityExceeded:
-		if errors.Is(err, runtime.ErrQuarantineVaultFull) {
+		switch {
+		case errors.Is(err, runtime.ErrQuarantineVaultUnaccountable):
+			reason = hostapi.WorktreeRefusalVaultUnaccountable
+		case errors.Is(err, runtime.ErrQuarantineVaultFull):
 			reason = hostapi.WorktreeRefusalVaultFull
 		}
 	}

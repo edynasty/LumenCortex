@@ -640,6 +640,9 @@
           },
           "type": "array"
         },
+        "quarantineId": {
+          "type": "string"
+        },
         "quarantined": {
           "type": "boolean"
         },
@@ -1699,6 +1702,180 @@
       },
       "required": [
         "scope"
+      ],
+      "type": "object"
+    },
+    "QuarantineItemRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "quarantineId": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "quarantineId",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "QuarantineItemView": {
+      "properties": {
+        "admittedBytes": {
+          "type": "integer"
+        },
+        "admittedEntries": {
+          "type": "integer"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkoutIdentity": {
+          "type": "string"
+        },
+        "currentBytes": {
+          "type": "integer"
+        },
+        "currentEntries": {
+          "type": "integer"
+        },
+        "dispositionDue": {
+          "type": "boolean"
+        },
+        "driftedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "ignoredCount": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "quarantineId": {
+          "type": "string"
+        },
+        "quarantinedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "statusDigest": {
+          "type": "string"
+        },
+        "treeWitnessDigest": {
+          "type": "string"
+        },
+        "unaccountable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "admittedBytes",
+        "admittedEntries",
+        "currentBytes",
+        "currentEntries",
+        "quarantineId",
+        "quarantinedAt",
+        "state"
+      ],
+      "type": "object"
+    },
+    "QuarantineListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "QuarantineRestoreResult": {
+      "properties": {
+        "filesOnly": {
+          "type": "boolean"
+        },
+        "quarantineId": {
+          "type": "string"
+        },
+        "recovery": {
+          "type": "boolean"
+        },
+        "restoredPath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "filesOnly",
+        "quarantineId",
+        "restoredPath"
+      ],
+      "type": "object"
+    },
+    "QuarantineUsageView": {
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "dispositionDue": {
+          "type": "integer"
+        },
+        "entries": {
+          "type": "integer"
+        },
+        "maxBytes": {
+          "type": "integer"
+        },
+        "maxEntries": {
+          "type": "integer"
+        },
+        "reminderDays": {
+          "type": "integer"
+        },
+        "unaccountable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bytes",
+        "entries",
+        "maxBytes",
+        "maxEntries",
+        "reminderDays"
+      ],
+      "type": "object"
+    },
+    "QuarantineVaultView": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/QuarantineItemView"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "usage": {
+          "$ref": "#/$defs/QuarantineUsageView"
+        }
+      },
+      "required": [
+        "items",
+        "usage"
       ],
       "type": "object"
     },
@@ -3389,7 +3566,9 @@
       "workflows.approve.v1",
       "workflows.read.v1",
       "workspace.active-runs.read.v1",
-      "workspace.describe.v1"
+      "workspace.describe.v1",
+      "worktrees.quarantine.read.v1",
+      "worktrees.quarantine.restore.v1"
     ],
     "unsupported": [
       {
@@ -3997,6 +4176,33 @@
       "response": "SessionPresentationPatched",
       "idempotent": true,
       "since": "1.2"
+    },
+    {
+      "name": "worktree.quarantine.list",
+      "kind": "query",
+      "capability": "worktrees.quarantine.read.v1",
+      "request": "QuarantineListRequest",
+      "response": "QuarantineVaultView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "worktree.quarantine.inspect",
+      "kind": "query",
+      "capability": "worktrees.quarantine.read.v1",
+      "request": "QuarantineItemRequest",
+      "response": "QuarantineItemView",
+      "idempotent": true,
+      "since": "1.3"
+    },
+    {
+      "name": "worktree.quarantine.restore",
+      "kind": "command",
+      "capability": "worktrees.quarantine.restore.v1",
+      "request": "QuarantineItemRequest",
+      "response": "QuarantineRestoreResult",
+      "idempotent": false,
+      "since": "1.3"
     }
   ],
   "receiptDurability": [

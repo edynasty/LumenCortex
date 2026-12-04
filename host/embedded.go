@@ -93,6 +93,10 @@ type Embedded struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	closed atomic.Bool
+	// negotiated is the lowest Host API minor any handshake on this server agreed to, -1 before the first one. A
+	// request that needs a newer minor is refused and a response never carries a newer minor's fields, whatever a
+	// client sends: version binding is the server's, not the client library's (SOL-CR19-03).
+	negotiated atomic.Int32
 }
 
 var _ hostapi.Transport = (*Embedded)(nil)
@@ -147,6 +151,7 @@ func NewEmbedded(cfg Config) (*Embedded, error) {
 		grantsSignal: make(chan struct{}),
 	}
 	h.grantsDrained.L = &h.grantsMu
+	h.negotiated.Store(-1)
 	h.receipts.init(h.instanceID)
 	h.SetGrants(cfg.Grants)
 	return h, nil
@@ -275,6 +280,9 @@ var handlers = map[string]handler{
 	hostapi.MethodApproveChecks:        handleApproveChecks,
 	hostapi.MethodPlugins:              handlePlugins,
 	hostapi.MethodSubagentTree:         handleSubagentTree,
+	hostapi.MethodQuarantineList:       handleQuarantineList,
+	hostapi.MethodQuarantineInspect:    handleQuarantineInspect,
+	hostapi.MethodQuarantineRestore:    handleQuarantineRestore,
 }
 
 // Call implements hostapi.Transport.
@@ -334,6 +342,9 @@ func (h *Embedded) admit(ctx context.Context, method string, kinds ...hostapi.Me
 	}
 	if !kindOK {
 		return hostapi.Method{}, hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("method %q is a %s method", method, m.Kind))
+	}
+	if m.Since == "1.3" && !h.negotiatedAtLeast(3) {
+		return hostapi.Method{}, hostapi.NewError(hostapi.CodeNotSupported, fmt.Sprintf("method %q requires a negotiated Host API 1.3", method))
 	}
 	if !h.permitted(m.Capability) {
 		return hostapi.Method{}, hostapi.NewError(hostapi.CodePermissionDenied, fmt.Sprintf("capability %s is not granted", m.Capability))
@@ -552,4 +563,23 @@ func (h *Embedded) scope(s hostapi.Scope, session bool) error {
 		return hostapi.NewError(hostapi.CodeInvalidArgument, "scope.sessionId is required")
 	}
 	return nil
+}
+
+// recordNegotiated lowers the server's negotiated minor to minor. It never raises it: one Embedded serves one
+// consumer, and a server shared by clients of different minors serves the oldest one's contract to all of them.
+func (h *Embedded) recordNegotiated(minor int) {
+	for {
+		cur := h.negotiated.Load()
+		if cur >= 0 && cur <= int32(minor) {
+			return
+		}
+		if h.negotiated.CompareAndSwap(cur, int32(minor)) {
+			return
+		}
+	}
+}
+
+// negotiatedAtLeast reports whether a handshake agreed to at least Host API 1.<minor> and none to an older one.
+func (h *Embedded) negotiatedAtLeast(minor int) bool {
+	return h.negotiated.Load() >= int32(minor)
 }

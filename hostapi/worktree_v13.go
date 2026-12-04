@@ -37,6 +37,8 @@ const (
 	WorktreeRefusalUnbindable   WorktreeRefusalReason = "worktree_unbindable"
 	WorktreeRefusalDependents   WorktreeRefusalReason = "session_has_dependents"
 	WorktreeRefusalVaultFull    WorktreeRefusalReason = "quarantine_vault_full"
+	// WorktreeRefusalVaultUnaccountable: some vault data cannot be measured, so no new admission is granted.
+	WorktreeRefusalVaultUnaccountable WorktreeRefusalReason = "quarantine_vault_unaccountable"
 )
 
 // WorktreeRefusalDetails refines a session.delete refusal when the caller expressly opts into

@@ -228,6 +228,8 @@ type DeleteSessionResult struct {
 	Discarded        bool     `json:"discarded,omitempty"`
 	IgnoredFiles     []string `json:"ignoredFiles,omitempty"`
 	Quarantined      bool     `json:"quarantined,omitempty"`
+	// QuarantineID (1.3) names the vault item holding the removed checkout; worktree.quarantine.* addresses it.
+	QuarantineID string `json:"quarantineId,omitempty"`
 }
 
 // ---- pages shared by several domains ----

@@ -216,6 +216,9 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 		hostapi.MethodTaskResult:           `{"scope":` + foreignSess + `,"notificationId":"n"}`,
 		hostapi.MethodToolPolicyGet:        `{"scope":` + foreignWS + `}`,
 		hostapi.MethodToolPolicyUpdate:     `{"scope":` + foreignWS + `,"expectedRevision":0,"disabledToolIds":[]}`,
+		hostapi.MethodQuarantineList:       `{"scope":` + foreignWS + `}`,
+		hostapi.MethodQuarantineInspect:    `{"scope":` + foreignWS + `,"quarantineId":"qv-x"}`,
+		hostapi.MethodQuarantineRestore:    `{"scope":` + foreignWS + `,"quarantineId":"qv-x"}`,
 	}
 	for _, m := range hostapi.Catalog() {
 		if m.Kind == hostapi.KindStream || m.Name == hostapi.MethodHandshake {

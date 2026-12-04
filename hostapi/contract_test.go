@@ -89,7 +89,9 @@ func init() {
 		hostapi.ToolPolicyRequest{}, hostapi.ToolPolicyView{}, hostapi.UpdateToolPolicyRequest{},
 	)
 	registerV12(hostapi.SessionRow{}, hostapi.SessionRowPage{}, hostapi.SessionPresentationPatched{}, hostapi.StartRefusalDetails{})
-	registerV13(hostapi.WorktreeExpectation{}, hostapi.WorktreeRefusalDetails{})
+	registerV13(hostapi.WorktreeExpectation{}, hostapi.WorktreeRefusalDetails{},
+		hostapi.QuarantineListRequest{}, hostapi.QuarantineItemRequest{}, hostapi.QuarantineItemView{},
+		hostapi.QuarantineUsageView{}, hostapi.QuarantineVaultView{}, hostapi.QuarantineRestoreResult{})
 	codes := hostapi.Codes()
 	names := make([]string, len(codes))
 	for i, c := range codes {
@@ -461,7 +463,7 @@ func isV13Field(dto, name string) bool {
 	case "DeleteSessionRequest":
 		return name == "expect" || name == "requiredCapabilities"
 	case "DeleteSessionResult":
-		return name == "ignoredFiles" || name == "quarantined"
+		return name == "ignoredFiles" || name == "quarantined" || name == "quarantineId"
 	}
 	return false
 }

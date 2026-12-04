@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "quarantineId": "string-3",
+      "state": "string-3",
+      "sessionId": "string-3",
+      "branch": "string-3",
+      "head": "string-3",
+      "mode": "string-3",
+      "statusDigest": "string-3",
+      "treeWitnessDigest": "string-3",
+      "checkoutIdentity": "string-3",
+      "ignoredCount": 4,
+      "admittedEntries": 4,
+      "admittedBytes": 4,
+      "currentEntries": 4,
+      "currentBytes": 4,
+      "unaccountable": true,
+      "quarantinedAt": "2026-12-01T00:00:00Z",
+      "driftedAt": "2026-12-01T00:00:00Z",
+      "dispositionDue": true
+    }
+  ],
+  "truncated": true,
+  "usage": {
+    "entries": 3,
+    "bytes": 3,
+    "maxEntries": 3,
+    "maxBytes": 3,
+    "reminderDays": 3,
+    "unaccountable": true,
+    "dispositionDue": 3
+  }
+}

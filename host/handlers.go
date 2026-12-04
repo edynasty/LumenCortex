@@ -73,6 +73,7 @@ func handleHandshake(ctx context.Context, h *Embedded, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	h.recordNegotiated(negotiatedMinor(version))
 	return hostapi.HandshakeResponse{
 		HostAPI: version, WireProtocol: "", ProductVersion: h.product, Transport: hostapi.TransportEmbedded,
 		ServerInstanceID: h.instanceID, CommandNamespace: h.receipts.current(), Workspace: ws, Capabilities: caps,
@@ -314,6 +315,10 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	if (req.Expect != nil || len(req.RequiredCapabilities) > 0) && !h.negotiatedAtLeast(3) {
+		// expect and requiredCapabilities are 1.3 fields: a consumer on an older contract cannot opt into them.
+		return nil, hostapi.NewError(hostapi.CodeNotSupported, "delete confirmation requires a negotiated Host API 1.3")
+	}
 	wantConfirm := req.Expect != nil || slices.Contains(req.RequiredCapabilities, hostapi.CapSessionDeleteConfirm)
 	required := slices.Clone(req.RequiredCapabilities)
 	if req.Expect != nil && !slices.Contains(required, hostapi.CapSessionDeleteConfirm) {
@@ -364,12 +369,15 @@ func handleDeleteSession(ctx context.Context, h *Embedded, raw json.RawMessage) 
 		}
 		return nil, err
 	}
-	return hostapi.DeleteSessionResult{
+	out := hostapi.DeleteSessionResult{
 		SessionID: res.SessionID, DeletedChildren: res.DeletedChildren, WorktreeAction: res.Worktree.Action,
 		DirectoryRemoved: res.Worktree.DirectoryRemoved, BranchKept: res.Worktree.BranchKept,
 		BranchDeleted: res.Worktree.BranchDeleted, Discarded: res.Worktree.Discarded,
-		IgnoredFiles: res.Worktree.IgnoredFiles, Quarantined: res.Worktree.Quarantined,
-	}, nil
+	}
+	if h.negotiatedAtLeast(3) {
+		out.IgnoredFiles, out.Quarantined, out.QuarantineID = res.Worktree.IgnoredFiles, res.Worktree.Quarantined, res.Worktree.QuarantineID
+	}
+	return out, nil
 }
 
 // ---- execution ----
