@@ -1834,6 +1834,7 @@ func main() {
 	var err error
 	var halted bool
 	var haltReason string
+	var incomplete error
 	if mode == "mock-e2e" {
 		var report exp002r.PairedForkRunReport
 		report, raw, err = runMockE2EDrill(corpusDir, fixedTimestamp, seed, ledger)
@@ -1841,6 +1842,7 @@ func main() {
 			log.Fatalf("mock-e2e drill failed: %v", err)
 		}
 		halted, haltReason = report.ProxyHalted, report.ProxyHaltReason
+		incomplete = report.CompletionErr()
 	} else {
 		rep, derr := buildDryRunReport(fixedTimestamp)
 		if derr != nil {
@@ -1879,7 +1881,11 @@ func main() {
 	}
 	if halted {
 		// The report is written first as evidence; a halted drill is never a success.
-		log.Fatalf("mock-e2e drill halted by the admission proxy (%s); budget ledger is durably halted", haltReason)
+		log.Fatalf("mock-e2e drill halted by the admission proxy (%s); budget ledger is durably halted; %v", haltReason, incomplete)
+	}
+	if incomplete != nil {
+		// OPUS-FINAL-LIFECYCLE-04: a partial run (tasks not attempted) is never a success.
+		log.Fatalf("mock-e2e drill incomplete: %v", incomplete)
 	}
 }
 

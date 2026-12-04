@@ -137,12 +137,29 @@ const (
 	RunHaltHarnessError               = "harness_error"                // executeOnePairedTask returned an error
 )
 
-// Arm stop reasons added by OPUS-FINAL-LIFECYCLE-02. A branch-local cap ends the arm
-// like max_branch_steps_reached: the verifier runs and the arm stays in ITT.
+// Arm stop reasons (OPUS-FINAL-LIFECYCLE-01/02). The six lifecycle causes stay distinct:
+//  1. own arm time budget exhausted -> StopReason agent_arm_timeout (ITT failure, arm-local);
+//  2. verifier timeout              -> OutcomeCategory verifier_timeout (infra, arm-local);
+//  3. in-flight provider request canceled/never observed to finish
+//     -> provider_request_canceled + run halt provider_billing_unconfirmed;
+//  4. provider possibly billed, usage unknown (proxy booked the request uncertain)
+//     -> provider_billing_unconfirmed + run halt provider_billing_unconfirmed;
+//  5. budget state untrusted (ledger persistence failure, usage above reservation)
+//     -> run halt budget_state_untrusted; later arms run_stopped;
+//  6. active experiment stop -> run halt owner_stop / experiment_interrupted.
+//
+// Only 3-6 (and a run-level budget-cap refusal) halt the run. The arm deadline never
+// cancels an in-flight provider request: an arm can overrun its own time budget by at
+// most one provider request (ExecutorConfig.Budget.RequestTimeoutSeconds) plus the
+// verifier; tool execution stays bounded by the arm deadline.
+// A branch-local cap ends the arm like max_branch_steps_reached: the verifier runs and
+// the arm stays in ITT.
 const (
 	StopBranchTokenBudgetExhausted = "branch_token_budget_exhausted"
 	StopRunBudgetCapReached        = "run_budget_cap_reached"
 	StopProxyLocalRefusal          = "proxy_local_refusal"
+	StopProviderRequestCanceled    = "provider_request_canceled"
+	StopProviderBillingUnconfirmed = "provider_billing_unconfirmed"
 )
 
 // OutcomeRunBudgetExhausted marks an arm cut by a run-level budget refusal (infra, not ITT).
@@ -550,10 +567,18 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 				report.OutcomeCounts[armRes.OutcomeCategory]++
 			}
 		}
+		// Arms of an attempted task that never got a model response because the run
+		// stopped are listed explicitly; their results stay in Tasks as infra.
 		for _, arm := range taskRes.ArmOrder {
-			if a := taskRes.Arms[arm]; a.Requests == 0 && (a.StopReason == "run_stopped" || a.StopReason == "experiment_interrupted") {
-				report.ArmsNotRun = append(report.ArmsNotRun, ArmNotRun{TaskID: taskRes.TaskID, Arm: arm, Reason: a.FailureReason})
+			a := taskRes.Arms[arm]
+			if a.Requests != 0 || (a.StopReason != "run_stopped" && a.StopReason != "experiment_interrupted" && a.StopReason != StopRunBudgetCapReached) {
+				continue
 			}
+			reason := taskRes.RunHaltObserved
+			if reason == "" {
+				reason = a.StopReason
+			}
+			report.ArmsNotRun = append(report.ArmsNotRun, ArmNotRun{TaskID: taskRes.TaskID, Arm: arm, Reason: reason})
 		}
 
 		// S1-F01: ONLY tasks meeting the frozen pre-registered t* fork condition enter paired analysis!
@@ -640,17 +665,27 @@ func runHaltReason(ctx context.Context, p *AdmissionProxy) string {
 	return ""
 }
 
-// classifyProxyHalt maps the proxy's own durable halt record to a run halt reason.
-// Every proxy halt path other than ledger persistence failure and Owner Stop marks a
-// dispatched request uncertain or overrun (proxy.go ServeHTTP, meter_ledger.go
-// finalize), so the default is billing-unconfirmed.
+// classifyProxyHalt maps the proxy's own durable halt record to a run halt reason:
+//   - ledger persistence failure, or provider-reported usage above the pre-request
+//     reservation (the local upper bound no longer holds) -> budget_state_untrusted;
+//   - a dispatched request whose usage was never confirmed (timeout, transport error,
+//     canceled in flight, truncated/invalid response) -> provider_billing_unconfirmed;
+//   - Owner Stop with no such ledger event -> owner_stop.
+//
+// Unknown halt records default to billing-unconfirmed (fail-closed).
 func classifyProxyHalt(st ProxyState) string {
 	switch st.HaltReason {
 	case "PERSISTENCE_FAILED_CLOSED", "FINALIZE_PERSISTENCE_FAILED":
 		return RunHaltBudgetStateUntrusted
 	}
 	for _, e := range st.Ledger {
-		if (e.Status == ledgerUncertain || e.Status == ledgerOverrun) && e.HaltNote == st.HaltReason {
+		if e.HaltNote != st.HaltReason {
+			continue
+		}
+		switch e.Status {
+		case ledgerOverrun:
+			return RunHaltBudgetStateUntrusted
+		case ledgerUncertain:
 			return RunHaltProviderBillingUnconfirmed
 		}
 	}
@@ -660,22 +695,75 @@ func classifyProxyHalt(st ProxyState) string {
 	return RunHaltProviderBillingUnconfirmed
 }
 
-// classifyLocalDenial maps a proxy pre-dispatch refusal code to the arm stop reason.
-// Branch-local caps end only this arm (verified, ITT); run-level caps halt the run.
-func classifyLocalDenial(code string) string {
-	switch code {
-	case "BRANCH_TOKEN_BUDGET_EXHAUSTED":
-		return StopBranchTokenBudgetExhausted
-	case "BRANCH_STEP_CAP_REACHED":
-		return "max_branch_steps_reached"
-	case "RUN_STOPPED", "PERSISTENCE_FAILED_CLOSED":
-		return "run_stopped"
-	case "REQUEST_BUDGET_EXHAUSTED", "TOKEN_BUDGET_EXHAUSTED", "COST_BUDGET_EXHAUSTED", "TASK_REQUEST_CAP_REACHED",
-		"NORMAL_BUDGET_EXHAUSTED", "PREFORK_SHARE_EXHAUSTED", "BRANCH_SHARE_EXHAUSTED":
-		return StopRunBudgetCapReached
-	default:
-		return StopProxyLocalRefusal
+// requestBillingUnconfirmed reports whether the proxy booked reqID as dispatched with
+// unconfirmed usage (uncertain/overrun): the request may have been billed.
+func requestBillingUnconfirmed(p *AdmissionProxy, reqID string) bool {
+	st := p.StateSnapshot()
+	for i := len(st.Ledger) - 1; i >= 0; i-- {
+		if e := st.Ledger[i]; e.RequestID == reqID {
+			return e.Status == ledgerUncertain || e.Status == ledgerOverrun
+		}
 	}
+	return false
+}
+
+// requestFailure is the structured disposition of a failed provider exchange. It is
+// derived from harness state only: the proxy's own refusal record, the proxy ledger
+// entry for the request ID, the parent context, and whether the exchange was ever
+// observed to finish; response bodies are never parsed for it.
+type requestFailure struct {
+	StopReason  string
+	Outcome     OutcomeCategory
+	Verify      bool   // the arm reached a pre-registered end: run the verifier, keep in ITT
+	RunHalt     string // run-level halt implied by this failure; "" = arm-local only
+	LocalDenial string // proxy refusal code when the proxy refused before any dial
+}
+
+func classifyRequestFailure(ctx context.Context, p *AdmissionProxy, reqID string, status int, callErr error) requestFailure {
+	if code, local := p.LocalDenialReason(reqID); local {
+		f := requestFailure{LocalDenial: code}
+		switch code {
+		case "BRANCH_TOKEN_BUDGET_EXHAUSTED":
+			// Pre-registered per-branch cap: ends this arm like max_branch_steps_reached.
+			f.StopReason, f.Verify = StopBranchTokenBudgetExhausted, true
+		case "BRANCH_STEP_CAP_REACHED":
+			f.StopReason, f.Verify = "max_branch_steps_reached", true
+		case "RUN_STOPPED", "PERSISTENCE_FAILED_CLOSED":
+			f.StopReason, f.Outcome = "run_stopped", OutcomeExperimentInterrupted
+			if f.RunHalt = runHaltReason(ctx, p); f.RunHalt == "" {
+				f.RunHalt = RunHaltBudgetStateUntrusted
+			}
+		case "REQUEST_BUDGET_EXHAUSTED", "TOKEN_BUDGET_EXHAUSTED", "COST_BUDGET_EXHAUSTED", "TASK_REQUEST_CAP_REACHED",
+			"NORMAL_BUDGET_EXHAUSTED", "PREFORK_SHARE_EXHAUSTED", "BRANCH_SHARE_EXHAUSTED":
+			// A run-level cap is a budget stop: never continue the run around it.
+			f.StopReason, f.Outcome, f.RunHalt = StopRunBudgetCapReached, OutcomeRunBudgetExhausted, RunHaltBudgetCapReached
+		default:
+			f.StopReason, f.Outcome = StopProxyLocalRefusal, OutcomeInfrastructureFailure
+		}
+		return f
+	}
+	var pe providerRequestError
+	// dispatchUnobserved: the request may have reached the provider, but its end was
+	// never observed (client timeout, cancellation, broken connection), so billing is
+	// unknown even if the proxy has not booked the entry as uncertain yet.
+	dispatchUnobserved := errors.As(callErr, &pe) && pe.dispatchUnobserved && status == 0
+	if requestBillingUnconfirmed(p, reqID) || dispatchUnobserved {
+		// Fail closed for the whole run, whatever ended this arm.
+		f := requestFailure{StopReason: StopProviderBillingUnconfirmed, Outcome: OutcomeProviderFailure, RunHalt: RunHaltProviderBillingUnconfirmed}
+		switch {
+		case ctx.Err() != nil:
+			f.StopReason, f.Outcome = "experiment_interrupted", OutcomeExperimentInterrupted
+		case dispatchUnobserved && (errors.Is(callErr, context.Canceled) || errors.Is(callErr, context.DeadlineExceeded)):
+			f.StopReason = StopProviderRequestCanceled
+		}
+		return f
+	}
+	if ctx.Err() != nil {
+		return requestFailure{StopReason: "experiment_interrupted", Outcome: OutcomeExperimentInterrupted, RunHalt: RunHaltExperimentInterrupted}
+	}
+	// A completed exchange with settled usage (e.g. a real upstream 429/5xx) or a
+	// protocol rejection: arm-local provider failure, infra, no run halt.
+	return requestFailure{StopReason: "provider_failure", Outcome: OutcomeProviderFailure, RunHalt: runHaltReason(ctx, p)}
 }
 
 func executeOnePairedTask(
@@ -715,17 +803,20 @@ func executeOnePairedTask(
 	var triggerReason string
 	var lastErrClass string
 	var matchedPrec *HistoricalPrecedent
-	// runBudgetCap latches a proxy refusal on a run-level cap; the proxy stays open for
-	// accounting, but the executor must not keep spending around a budget stop.
-	var runBudgetCap bool
+	// localHalt latches a run-level halt that the executor derived itself (a request
+	// whose billing it cannot confirm, a run-level budget refusal). The proxy may not
+	// have recorded it yet; the executor never spends around it.
+	var localHalt string
+	// Precedence: durable proxy halt > executor-derived halt > operator interrupt, so a
+	// billing-unconfirmed stop is never relabeled as a mere interrupt.
 	taskHalt := func() string {
-		if h := runHaltReason(ctx, cfg.Proxy); h != "" {
-			return h
+		if cfg.Proxy.IsStopped() {
+			return classifyProxyHalt(cfg.Proxy.StateSnapshot())
 		}
-		if runBudgetCap {
-			return RunHaltBudgetCapReached
+		if localHalt != "" {
+			return localHalt
 		}
-		return ""
+		return runHaltReason(ctx, cfg.Proxy)
 	}
 
 	// Phase A: Pre-fork execution up to formal fork point t* (max PreforkMaxSteps).
@@ -737,13 +828,16 @@ func executeOnePairedTask(
 		}
 		reqID := fmt.Sprintf("%s-prefork-s%d", spec.TaskID, step)
 		expTag := fmt.Sprintf("exp002r/%s/prefork/%s/s%d", cfg.Budget.Stage, spec.TaskID, step)
-		resp, _, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
+		resp, status, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, messages, toolsCfg.EnabledTools)
 		if callErr != nil {
 			preforkInfraErr = true
 			triggerReason = callErr.Error()
-			if code, local := cfg.Proxy.LocalDenialReason(reqID); local {
-				triggerReason = "prefork_local_denial_" + strings.ToLower(code)
-				runBudgetCap = classifyLocalDenial(code) == StopRunBudgetCapReached
+			f := classifyRequestFailure(ctx, cfg.Proxy, reqID, status, callErr)
+			if f.LocalDenial != "" {
+				triggerReason = "prefork_local_denial_" + strings.ToLower(f.LocalDenial)
+			}
+			if localHalt == "" {
+				localHalt = f.RunHalt
 			}
 			break
 		}
@@ -909,17 +1003,32 @@ func executeOnePairedTask(
 		armCanaries[arm] = fmt.Sprintf("ARM_CANARY_%s_%s", spec.TaskID, arm)
 	}
 
+	// OPUS-FINAL-SNAPSHOT-03: restore every arm before running any, so a restore failure
+	// cannot void requests already spent on earlier arms; on failure remove all slots.
+	slotDirs := make([]string, len(armOrder))
+	for slotIdx := range armOrder {
+		slotDirs[slotIdx] = filepath.Join(taskDir, fmt.Sprintf("slot_%d", slotIdx))
+	}
 	for slotIdx, arm := range armOrder {
-		blindSlot := fmt.Sprintf("slot_%d", slotIdx)
-		armDir := filepath.Join(taskDir, blindSlot)
-		armWS := filepath.Join(armDir, "workspace")
-		armHome := filepath.Join(armDir, "home")
-		if err := os.MkdirAll(armHome, 0o755); err != nil {
+		err := os.MkdirAll(filepath.Join(slotDirs[slotIdx], "home"), 0o755)
+		if err == nil {
+			if rerr := RestoreForkSnapshotToArm(snap, filepath.Join(slotDirs[slotIdx], "workspace")); rerr != nil {
+				err = fmt.Errorf("restore arm %s (slot_%d): %w", arm, slotIdx, rerr)
+			}
+		}
+		if err != nil {
+			for _, d := range slotDirs {
+				_ = os.RemoveAll(d)
+			}
 			return PairedTaskResult{}, err
 		}
-		if err := RestoreForkSnapshotToArm(snap, armWS); err != nil {
-			return PairedTaskResult{}, fmt.Errorf("restore arm %s (%s): %w", arm, blindSlot, err)
-		}
+	}
+
+	for slotIdx, arm := range armOrder {
+		blindSlot := fmt.Sprintf("slot_%d", slotIdx)
+		armDir := slotDirs[slotIdx]
+		armWS := filepath.Join(armDir, "workspace")
+		armHome := filepath.Join(armDir, "home")
 
 		// Clone observable pre-fork session messages (strictly zero hidden reasoning).
 		armMsgs := slices.Clone(snap.ObservableSession)
@@ -952,6 +1061,9 @@ func executeOnePairedTask(
 		if cfg.ArmTimeoutOverride > 0 {
 			armTimeout = cfg.ArmTimeoutOverride
 		}
+		// armCtx bounds the arm's own work (tool execution, starting new steps). It never
+		// cancels an in-flight provider request (OPUS-FINAL-LIFECYCLE-01): see the stop
+		// reason contract above for the bounded overrun.
 		armCtx, cancelArm := context.WithTimeout(ctx, armTimeout)
 
 		res := ArmRunResult{
@@ -965,60 +1077,51 @@ func executeOnePairedTask(
 			HintLocator:      armHintLocator,
 		}
 
-		var armInterrupted bool
-		var armTimedOut bool
-		var armProviderFailed bool
+		// evaluate: the arm reached a pre-registered end (completed, step cap, branch token
+		// cap) and is scored by the verifier. Every other stop sets OutcomeCategory itself.
+		evaluate := true
+		stopArm := func(stop string, outcome OutcomeCategory, reason string) {
+			res.StopReason, res.OutcomeCategory, res.FailureReason = stop, outcome, reason
+			evaluate = false
+		}
+		armTimedOut := func() {
+			// EXP002R-STAT-03 (Carbon): the arm's own time budget is an ITT failure
+			// (VerifierPassed=false, InfraIncomplete=false), NEVER dropped from the paired contrast.
+			stopArm("agent_arm_timeout", OutcomeAgentArmTimeout, context.DeadlineExceeded.Error())
+		}
 
 		for step := 1; step <= spec.BranchMaxSteps; step++ {
-			if ctx.Err() != nil {
-				res.StopReason = "experiment_interrupted"
-				res.FailureReason = ctx.Err().Error()
-				res.OutcomeCategory = OutcomeExperimentInterrupted
-				res.InfraIncomplete = true
-				armInterrupted = true
+			if h := taskHalt(); h != "" {
+				if ctx.Err() != nil {
+					stopArm("experiment_interrupted", OutcomeExperimentInterrupted, ctx.Err().Error())
+				} else {
+					stopArm("run_stopped", OutcomeExperimentInterrupted, h)
+				}
 				break
 			}
 			if armCtx.Err() != nil {
-				// EXP002R-STAT-03 (Carbon): Arm-level timeout with active parent ctx is an ITT failure
-				// (VerifierPassed=false, InfraIncomplete=false), NEVER dropped from paired contrast!
-				res.StopReason = "agent_arm_timeout"
-				res.FailureReason = armCtx.Err().Error()
-				res.OutcomeCategory = OutcomeAgentArmTimeout
-				res.VerifierPassed = false
-				res.InfraIncomplete = false
-				armTimedOut = true
-				break
-			}
-			if cfg.Proxy.IsStopped() {
-				res.StopReason = "run_stopped"
-				res.FailureReason = "proxy_stopped"
-				res.OutcomeCategory = OutcomeExperimentInterrupted
-				res.InfraIncomplete = true
-				armInterrupted = true
+				armTimedOut()
 				break
 			}
 			reqID := fmt.Sprintf("%s-%s-s%d", spec.TaskID, arm, step)
 			expTag := fmt.Sprintf("exp002r/%s/%s/%s/s%d", cfg.Budget.Stage, arm, spec.TaskID, step)
-			resp, _, callErr := sendProviderRequest(armCtx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, armMsgs, toolsCfg.EnabledTools)
+			// Sent under the parent ctx, bounded by the per-request client timeout.
+			resp, status, callErr := sendProviderRequest(ctx, httpClient, cfg.ProxyBaseURL, reqID, expTag, modelCfg, armMsgs, toolsCfg.EnabledTools)
 			if callErr != nil {
-				if ctx.Err() != nil {
-					res.StopReason = "experiment_interrupted"
-					res.OutcomeCategory = OutcomeExperimentInterrupted
-					res.InfraIncomplete = true
-					armInterrupted = true
-				} else if armCtx.Err() == context.DeadlineExceeded || errors.Is(callErr, context.DeadlineExceeded) {
-					res.StopReason = "agent_arm_timeout"
-					res.OutcomeCategory = OutcomeAgentArmTimeout
-					res.VerifierPassed = false
-					res.InfraIncomplete = false // ITT failure — stays in paired denominator!
-					armTimedOut = true
-				} else {
-					res.StopReason = "provider_failure"
-					res.OutcomeCategory = OutcomeProviderFailure
-					res.InfraIncomplete = true
-					armProviderFailed = true
+				f := classifyRequestFailure(ctx, cfg.Proxy, reqID, status, callErr)
+				if localHalt == "" {
+					localHalt = f.RunHalt
 				}
-				res.FailureReason = callErr.Error()
+				reason := callErr.Error()
+				if f.LocalDenial != "" {
+					// The proxy's own refusal, never a provider event.
+					reason = "proxy_local_denial:" + f.LocalDenial
+				}
+				if f.Verify {
+					res.StopReason, res.FailureReason = f.StopReason, reason
+				} else {
+					stopArm(f.StopReason, f.Outcome, reason)
+				}
 				break
 			}
 			res.Requests++
@@ -1033,6 +1136,8 @@ func executeOnePairedTask(
 			res.CompletionTokens += compTok
 			res.TotalTokens += pTok + compTok
 
+			// The response is recorded even when it arrived after the arm deadline; an
+			// expired armCtx then runs none of its tool calls.
 			toolInfraFailure := false
 			complete := executeObservableTurn(armCtx, armRT, &armMsgs, resp, func(tc ToolCall, execRes ToolExecutionResult) {
 				toolInfraFailure = toolInfraFailure || execRes.Infrastructure || execRes.Canceled
@@ -1048,28 +1153,15 @@ func executeOnePairedTask(
 				}
 			})
 			if ctx.Err() != nil {
-				res.StopReason = "experiment_interrupted"
-				res.FailureReason = ctx.Err().Error()
-				res.OutcomeCategory = OutcomeExperimentInterrupted
-				res.InfraIncomplete = true
-				armInterrupted = true
+				stopArm("experiment_interrupted", OutcomeExperimentInterrupted, ctx.Err().Error())
 				break
 			}
 			if !complete || armCtx.Err() != nil {
-				res.StopReason = "agent_arm_timeout"
-				res.FailureReason = context.DeadlineExceeded.Error()
-				res.OutcomeCategory = OutcomeAgentArmTimeout
-				res.VerifierPassed = false
-				res.InfraIncomplete = false
-				armTimedOut = true
+				armTimedOut()
 				break
 			}
 			if toolInfraFailure {
-				res.StopReason = "tool_infrastructure_failure"
-				res.FailureReason = "tool_infrastructure_failure"
-				res.OutcomeCategory = OutcomeInfrastructureFailure
-				res.InfraIncomplete = true
-				armInterrupted = true
+				stopArm("tool_infrastructure_failure", OutcomeInfrastructureFailure, "tool_infrastructure_failure")
 				break
 			}
 			if len(resp.ToolCalls) == 0 {
@@ -1092,7 +1184,7 @@ func executeOnePairedTask(
 		}
 
 		// Run identical external behavioral Verifier strictly OUTSIDE armWS when arm reached evaluation!
-		if !armInterrupted && !armTimedOut && !armProviderFailed {
+		if evaluate {
 			vTimeout := 30 * time.Second
 			if cfg.VerifierTimeoutOverride > 0 {
 				vTimeout = cfg.VerifierTimeoutOverride
@@ -1174,6 +1266,7 @@ func executeOnePairedTask(
 		Arms:                             armResults,
 		PrimaryPairOutcome:               classifyPair(iPass, sPass, iInfra || sInfra),
 		PlaceboPairOutcome:               classifyPair(iPass, pPass, iInfra || pInfra),
+		RunHaltObserved:                  taskHalt(),
 	}, nil
 }
 
@@ -1238,6 +1331,9 @@ type providerRequestError struct {
 	category string
 	status   int
 	cause    error
+	// dispatchUnobserved: the HTTP exchange with the proxy failed after the request
+	// may have been sent, so its outcome (and billing) was never observed.
+	dispatchUnobserved bool
 }
 
 func (e providerRequestError) Error() string {
@@ -1306,7 +1402,9 @@ func sendProviderRequest(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return ProviderChatResponse{}, 0, projectProviderError(0, err)
+		pe := projectProviderError(0, err).(providerRequestError)
+		pe.dispatchUnobserved = true
+		return ProviderChatResponse{}, 0, pe
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode

@@ -146,9 +146,10 @@ func TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms
 	}
 }
 
-// Holds (impact on the whole pilot): the same single event during task 1 ends the entire
-// 20-task run; RunStage1PairedFork returns err=nil with TotalTasksAttempted=1 and the report
-// has no field enumerating the unattempted tasks (executor.go:440-442, 501-503).
+// Holds (impact on the whole pilot): the same single event during task 1 must no longer end
+// the 20-task run. Defect-pinning assertion inverted by OPUS-FINAL-LIFECYCLE-01/04 (it used to
+// require err=nil, TotalTasksAttempted=1, ProxyHalted=true): the arm deadline is an arm-local
+// ITT failure, every planned task is attempted, and the report reconciles all 20 tasks.
 func TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError(t *testing.T) {
 	corpusRoot := locateStage1CorpusRoot(t)
 	_, specs, err := LoadStage1Corpus(corpusRoot)
@@ -175,8 +176,16 @@ func TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError(t *t
 	t.Logf("err=%v corpusTasks=%d attempted=%d reportTasks=%d halted=%v reason=%s primary{total=%d infra=%d}",
 		err, len(specs), rep.TotalTasksAttempted, len(rep.Tasks), rep.ProxyHalted, rep.ProxyHaltReason,
 		rep.PrimaryContrast.TotalPairs, rep.PrimaryContrast.InfraIncompletePairs)
-	if err != nil || rep.TotalTasksAttempted != 1 || !rep.ProxyHalted || len(specs) != 20 {
-		t.Fatalf("expected silent early termination after task 1; err=%v attempted=%d halted=%v", err, rep.TotalTasksAttempted, rep.ProxyHalted)
+	if len(rep.Tasks) == 0 {
+		t.Fatalf("no task attempted: err=%v status=%s halt=%s", err, rep.RunStatus, rep.RunHaltReason)
+	}
+	s := rep.Tasks[0].Arms[ArmSilentControl]
+	t.Logf("runStatus=%s runHalt=%q notAttempted=%d armsNotRun=%d task0 silent=%s/%s infra=%v primaryPair=%s",
+		rep.RunStatus, rep.RunHaltReason, len(rep.TasksNotAttempted), len(rep.ArmsNotRun), s.StopReason, s.OutcomeCategory, s.InfraIncomplete, rep.Tasks[0].PrimaryPairOutcome)
+	if err != nil || rep.TotalTasksAttempted != 20 || rep.ProxyHalted || len(specs) != 20 ||
+		rep.RunStatus != RunStatusCompleted || rep.CorpusTasks != 20 || len(rep.TasksNotAttempted) != 0 || !rep.TasksReconciled || rep.CompletionErr() != nil ||
+		s.OutcomeCategory != OutcomeAgentArmTimeout || s.InfraIncomplete || rep.Tasks[0].PrimaryPairOutcome == "infra_incomplete" {
+		t.Fatalf("arm deadline must not end the pilot; err=%v attempted=%d halted=%v status=%s", err, rep.TotalTasksAttempted, rep.ProxyHalted, rep.RunStatus)
 	}
 }
 
@@ -342,7 +351,7 @@ func TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint(t *tes
 		return m
 	}
 	sMsgs, iMsgs, pMsgs := decode(ArmSilentControl), decode(ArmInjectHint), decode(ArmPlaceboHint)
-	for _, k := range []string{"model", "tools", "temperature", "max_tokens", "reasoning_effort", "stream"} {
+	for _, k := range []string{"model", "tools", "temperature", "max_tokens", "thinking", "stream"} {
 		a, b, c := string(first[ArmSilentControl][k]), string(first[ArmInjectHint][k]), string(first[ArmPlaceboHint][k])
 		if a != b || a != c {
 			t.Fatalf("field %q differs across arms", k)
