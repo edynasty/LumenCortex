@@ -101,3 +101,21 @@
 
 独立复验（Antigravity 子代理，Gemini Pro，未参与实现）：首轮 0 阻断、2 项非阻断（REV4-01 null 字符串，评分 58；§8 措辞，评分 36），均已修复；复核 **PASS**（scratch 覆盖测试 20/20）。本 delta 验证：修复前全量 `go test -race ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/...` ok；REV4-01 修复后定向 `go test -run 'Haiku|Stage1Haiku'` ok，`go vet`、`gofmt` 无输出。
 - 新增 `content_faults` 固定故障码诊断（不记录字段名/值），若再次失败可直接定位规则。
+
+## 9. 在线 Preflight #3 与 Stage 1 两次启动（Owner 授权，2026-12-04）
+
+| 项 | 值 |
+|---|---|
+| 提交 | `53aeeb02`（树 `40e5cca5`），已推送 |
+| Preflight A' | 二进制 `CGO_ENABLED=0`，SHA-256 `3fa26289…e006`；授权 `haiku-preflight-0b03ecb8a379c3de2a5e571cdccfb1c1`；**`PROTOCOL_PASS`** |
+| A' 第 1 笔 | `exp002r-haiku-f4b14a0a5fd21305bc46e109727114bb-1`，`2026-12-04T16:15:33Z`，HTTP 200，Usage 493/55/0/0，`X-Client-Request-Id` `64d0de00-4be6-4190-ba6f-4f8e5e38832d` |
+| A' 第 2 笔 | `exp002r-haiku-f4b14a0a5fd21305bc46e109727114bb-2`，`2026-12-04T16:15:35Z`，HTTP 200，Usage 600/6/0/0，`X-Client-Request-Id` `60b18112-9b08-437c-abe1-fcb9ef9512d4` |
+| Stage 1 #1 | 同一 `CGO_ENABLED=0` 二进制；授权 `haiku-stage1-58c7478173aa4e69ee64e74e63aab422`（已消费）；`STOPPED`：`OS kernel sandbox unavailable`；**0 请求、0 Token** |
+| Stage 1 #2 | `CGO_ENABLED=1` 重建同一提交，SHA-256 `f2f041b6…5af9`；授权 `haiku-stage1-8b4ad393c641e687fb81de1b825ded19`（已消费）；`halted_incomplete`，`provider_billing_unconfirmed`，attempted 1/20 |
+| #2 唯一请求 | `S1-01-prefork-s1`，`2026-12-04T16:19:40Z`，**HTTP 400**，Usage 无；本地不确定锁定 6004 Token / $0.014196（本地预留，非账单） |
+
+**Stage 1 #1 根因（接管方构建错误）：** `launch_darwin.go` 为 `//go:build darwin && cgo`；以 `CGO_ENABLED=0` 构建时编入 `launch_unsupported.go` 桩，恒返回 `ErrSandboxUnavailable`。执行器按设计失败关闭，未发送请求。今后 Stage 1 二进制必须用 cgo 构建（`go version -m` 显示 `CGO_ENABLED=1`，`nm` 可见 `spawn_bootstrap`）。
+
+**Stage 1 #2 根因（源码确认）：** 本地 Sub2API `service/gateway_request.go` `validateClaude55Request` 对 `claude-haiku-5-5` 拒绝 `temperature` ≠ 1（"does not support non-default temperature"），亦拒绝 `top_k`、非 0.99 的 `top_p` 及 temperature 与 top_p 并存。Stage 1 自 `e0818dbf` 起发送 `temperature:0`；Preflight 不发送 temperature，故通过。该校验在 `gateway_forward.go:145` 转发上游之前执行，推断未产生上游计费（以部署版本与本地源码一致为前提，待账单对账确认）。
+
+按两次失败规则（Usage → Content → 请求参数，第三次在线失败），停止自主修补，交 Owner 决定：省略 temperature（模型默认值，报告须如实披露“温度未设定/模型默认”，不再声称 0），或更换支持 `temperature:0` 的模型。
