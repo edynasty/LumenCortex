@@ -482,12 +482,7 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.SecondaryContrast = secondaryStats
 
 	snap := cfg.Proxy.StateSnapshot()
-	var observedOverrunTokens int64
-	for _, entry := range snap.Ledger {
-		if entry.Status == ledgerOverrun && entry.ObservedUsage != nil {
-			observedOverrunTokens += entry.ObservedUsage.Total
-		}
-	}
+	observedOverrunTokens, observedOverrunPicos, unconfirmed := snap.ledgerAnomalies()
 	report.ProxyTotalRequests = snap.TotalForwarded
 	report.ProxyTotalPromptTokens = snap.TotalPromptTokens
 	report.ProxyTotalCachedTokens = snap.TotalCachedTokens
@@ -499,6 +494,8 @@ func RunStage1PairedFork(ctx context.Context, cfg ExecutorConfig) (PairedForkRun
 	report.ProxyUncertainLockedTokens = snap.UncertainLockedTokens
 	report.ProxyUncertainLockedCostUSD = snap.UncertainLockedCostUSD
 	report.ProxyObservedOverrunTokens = observedOverrunTokens
+	report.ProxyObservedOverrunCostUSD = dollars(observedOverrunPicos)
+	report.ProxyUnconfirmedRequests = unconfirmed
 	report.ProxyMaxInFlight = cfg.Proxy.MaxObservedInFlight()
 	return report, nil
 }
