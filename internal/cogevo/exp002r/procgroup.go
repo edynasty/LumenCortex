@@ -65,6 +65,30 @@ func (r *ProcessRunResult) applyLaunchEvidence(record []byte, execObserved bool)
 	}
 }
 
+// sandboxLaunchPhase names a trusted launcher event in one owned sandbox job.
+type sandboxLaunchPhase int
+
+const (
+	// Before the job deadline is checked and before anything is spawned.
+	sandboxLaunchBeforeSpawn sandboxLaunchPhase = iota
+	// The trusted bootstrap exists but is still suspended; no payload code can have run.
+	sandboxLaunchBootstrapSuspended
+	// First kernel NOTE_EXEC from the owned child: the bootstrap wrote its profile-loaded
+	// record and replaced itself with the payload image (the launch evidence Started uses).
+	sandboxLaunchPayloadExec
+)
+
+type sandboxLaunchEvent struct {
+	Phase sandboxLaunchPhase
+	Dir   string // job working directory; set for sandboxLaunchBeforeSpawn only
+	PID   int    // owned child; 0 for sandboxLaunchBeforeSpawn
+}
+
+// testHookSandboxLaunch is a test-only synchronization point on the launcher's trusted
+// events; ctx is the job context carrying the job deadline. It is nil in production and
+// only assigned from _test.go files, so it never changes runtime behavior.
+var testHookSandboxLaunch func(ctx context.Context, ev sandboxLaunchEvent)
+
 func runSandboxedCommand(ctx context.Context, timeout time.Duration, dir string, env []string, profile, executable string, args ...string) ProcessRunResult {
 	start := time.Now()
 	if timeout <= 0 {
