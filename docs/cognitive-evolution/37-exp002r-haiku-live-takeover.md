@@ -135,3 +135,14 @@
 - **Haiku Stage 1 单次授权实测**（`22daf566` / 二进制 `2f20ab7e` / Sol 独立复验 `PASS_WITH_NON_BLOCKING` / 授权 `haiku-stage1-50a5f669a7fc1169746829fa0e7a6346`）：20/20 题尝试、51/51 笔上游 `HTTP 200` 结算（`154,317` tokens，本地最坏预留 `$0.189273`，目录阶梯估算 `$0.061810`，整体缓存命中 `60.94%`、热缓存 `88.20%`），但 15/20 题因 `HAIKU_CONTENT_PROTOCOL_INVALID`（本地 `HTTP 502`）在 prefork 终止，5/20 题 `forkless_task`，产出 `0` 有效分叉、`0` 实验臂。按 §3/§8 停止继续修补 Haiku。
 - **DeepSeek 独立备用路径**（`5cb9c2f4` / 二进制 `c377d8d8` / Sol 独立复验 `PASS` / 授权 `deepseek-preflight-60a0a050710498224af1b1413946c899`）：Preflight 首笔（`exp002r-deepseek-361e28c08c473b9030c3381ca7b54981-1`）返回 `HTTP 200` 但 `NON_JSON_RESPONSE`，立即停机（0 重试、0 第 2 笔、0 Stage 1 请求、`$0.10` 本地预留锁定）。按 §9 停止全部付费操作，不切换第三个模型。
 - **完整 16 项统一执行报告**：见 [`docs/cognitive-evolution/experiments/EXP-002-R/EXP002R_STAGE1_EXECUTION_REPORT.md`](experiments/EXP-002-R/EXP002R_STAGE1_EXECUTION_REPORT.md)。
+
+---
+
+## 12. 2026-12-05 Haiku Provider 兼容性整合与合并授权申请（零新增线上调用）
+
+- **代码提交**：
+  - `c48217331dea6966cf2601399d8f3c3a96ae2dcc`：对照只读 Core `provider/anthropic/`（未改 Core 共享代码）整合 Haiku 内容投影、21 项无敏感内容固定枚举诊断（写入 `LedgerEntry.ContentFaultCode` 与 `report.ContentFaultCounts`）、4 断点静态前缀与分叉边界 Prompt Cache 及 `Stage1CacheBreakdown`、独立 1 题合成全链路 Canary（`haiku-canary-corpus/`，`stage1-canary-describe` / `stage1-canary-run`，9 链路硬核验）。
+  - `2c44b14fbaacdeb520f54cbc4c798d496af749e1`：修复 Codex GPT-6.2 Sol 发现的 1 项 P1 阻塞项（在 `projectStage1HaikuResponse` 前置全响应 Pass 1 fail-closed 预扫，防止前序畸形内容块遮蔽后续隐藏推理/私有字段/未知语义块）。
+- **已验收二进制**：`/tmp/exp002r-haiku-preflight-2c44b14f`（SHA-256 `075d44d24ce002a38cb27a801e08215818c3a6ead54ec2fa34b19c219b10272f`，`CGO_ENABLED=1`，`darwin/arm64`，含 `spawn_bootstrap`；`describe` 保持 655 B `8aa07873…`；Canary 6/6；Stage 1 123/123）。
+- **独立复核裁决**：OMP `local/combo/gpt-6.2-sol`（Agent `b57fdc7b-0633-4189-b080-10ce7f5220fa`）增量复核 **`PASS`**（6/6 定向离线 `-race` 测试 6.509s 通过；0 项未闭环 P0/P1；1 项 P3 非阻塞观测登记跟踪）。
+- **合并授权申请（Part A 合成 Canary + 条件放行 Part B 新一轮 20 题 Stage 1）**：见 [`EXP002R_HAIKU_CONSOLIDATION_AND_AUTH_REQUEST.md`](experiments/EXP-002-R/EXP002R_HAIKU_CONSOLIDATION_AND_AUTH_REQUEST.md)。当前保持 **0 笔新增线上调用**，等待 Owner 签批。
