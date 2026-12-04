@@ -1,0 +1,7 @@
+HEAD 1dabb8b8a1178304f39fefe3b0437065ed4679ac
+== run a
+2026/12/04 14:53:15 Wrote EXP-002-R mock-e2e report (137709 bytes) to docs/cognitive-evolution/experiments/EXP-002-R/opus-final-fixes/mock-e2e-v5/stage1-mock-e2e-v5-a.json
+exit_a=0
+== run b
+2026/12/04 14:53:57 Wrote EXP-002-R mock-e2e report (137709 bytes) to docs/cognitive-evolution/experiments/EXP-002-R/opus-final-fixes/mock-e2e-v5/stage1-mock-e2e-v5-b.json
+exit_b=0

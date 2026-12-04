@@ -38,3 +38,13 @@
 | [`v3-vs-v4-diff.json`](experiments/EXP-002-R/final-local-closure/v3-vs-v4-diff.json) | `0e501f7455e58b67dc1d7b650778bed631b78b435a405aa111e1740edca16fc5` | `compare_replays.py` 生成的 v3 vs v4 逐题与计量对比（20/17/3/246/293,869 全不变；ws=0/conv=0/full=17/logical=17） |
 
 > 完整定向复验入口与一键复现命令见 [`32-exp002r-final-local-closure-handoff.md`](32-exp002r-final-local-closure-handoff.md)。
+
+---
+
+## 3. Opus 最终系统审查补注（2026-12-04，`OPUS-FINAL-SYS-01`）
+
+本台账第 1 节最后一行只登记了**外部**在线前置。Opus 最终系统审查（`ae94b2b9`）核实，真实上游运行路径在代码中尚不存在（`NewAdmissionProxy` 无条件拒绝；计量契约只有 `loopback-fixture-v1`/`research-mock-v1`；代理仅明文 HTTP、无认证头；runner 无 live 模式）。因此补登一项**本地**前置：
+
+| ID | 来源 | 分类 | 内容 | 当前状态 |
+|---|---|---|---|---|
+| **`OPUS-FINAL-SYS-01`** | Opus 最终系统审查 | 本地前置（`BLOCKS_STAGE1_LIVE`） | Stage 1 live 路径（真实计量契约版本、带认证 TLS 传输、执行器 live 模式与 Key 处理、持久账本）作为独立差异实现并经独立审核；G4 签字绑定该提交 SHA。按 Owner D-3，live 路径还须给出可信成本上界依据（本地护栏 + 事后对账不算）。 | **`OPEN_LOCAL_PREREQUISITE`**（本轮不实现 live 路径；本地准入修复与处置见 [33](33-exp002r-opus-final-findings-disposition-ledger.md)） |

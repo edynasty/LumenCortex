@@ -118,3 +118,11 @@ go run ./internal/cogevo/cmd/exp002r-runner -mode=live
 1. Astra & Carbon 对本交接候选独立签发最终定向复验 PASS；
 2. Owner 书面批准并完成独立 [`PROVIDER-ONLINE-VALIDATION-REQUEST.md`](experiments/EXP-002-R/PROVIDER-ONLINE-VALIDATION-REQUEST.md)（最多 2 次非敏感短请求，核验协议、真实路由溯源、Usage/真实账单与可信最坏 Token 上界依据）；
 3. Owner 书面批准 [`STAGE1-OWNER-AUTHORIZATION-REQUEST.md`](experiments/EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md) 解锁 Stage 1（20 题工程试点）。
+
+### 6.1 Opus 最终系统审查补注（2026-12-04，`OPUS-FINAL-SYS-01`）
+
+上述三项只是**外部**前置，并不完整。Opus 最终系统审查（`review/exp002r-opus-final-acceptance-dc4d48ee` @ `ae94b2b9`）核实：当前代码**没有任何真实上游运行路径**——`NewAdmissionProxy` 无条件拒绝（`proxy.go`）、计量契约只有 `loopback-fixture-v1` 与 `research-mock-v1`、代理只支持明文 HTTP 且不带认证头、`exp002r-runner` 没有 live 模式。因此还存在一项**本地**前置：
+
+0. **Stage 1 live 路径实现 + 独立审核（本地前置，先于第 3 项）**：真实计量契约版本（把在线验证申请的“依据 A/B”写成代码）、带认证的 TLS 上游传输、执行器 live 模式与 Key 处理（只读引用既有授权 Key，不打印、不落盘），以及跨重启持久账本（`OPUS-FINAL-BUDGET-01`，已在 `fix/exp002r-opus-final-findings` 修复，待复验）。这些代码直接经手凭据和真实费用，必须作为独立差异提交并经过独立审核；G4 签字绑定到该经审核的 live 路径提交 SHA。
+
+另按 Owner D-3（2026-12-04）：本地请求/Token 护栏 + 事后账单对账**不被接受**为真实运行的可信成本上界。live 路径的审核必须同时给出可信成本上界依据（供应商侧硬限，或经验证的最坏 Token 上界），否则 `ErrUntrustedUpstream` 不得解除。本补注之后的统一处置台账见 [33](33-exp002r-opus-final-findings-disposition-ledger.md)。

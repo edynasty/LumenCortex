@@ -1,0 +1,28 @@
+=== RUN   TestOpusFinalSandbox_Holds_WireShape
+    opus_final_sandbox_test.go:710: WIRE_TOP_KEYS [max_tokens messages model reasoning_effort stream temperature tools]
+    opus_final_sandbox_test.go:711: WIRE_CANONICAL_WITHOUT_TOOLS {"max_tokens":2048,"messages":[{"role":"system","content":"sys"},{"role":"user","content":"Task S1-01 (t): fix"},{"role":"assistant","content":"","tool_calls":[{"id":"call_a","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}},{"id":"call_b","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"README.md\"}"}}]},{"role":"tool","content":"README.md\n","tool_call_id":"call_a","name":"bash"},{"role":"tool","content":"# readme","tool_call_id":"call_b","name":"read_file"}],"model":"deepseek-v4.1-flash","reasoning_effort":"medium","stream":false,"temperature":0}
+    opus_final_sandbox_test.go:712: WIRE_TOOLS [{"type":"function","function":{"name":"bash","description":"Execute a single-process shell command inside the isolated /workspace directory (Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: threads are allowed, but pipes '|', background jobs '\u0026', child subprocesses, and compound chains '\u0026\u0026'/';' are NOT supported; working directory is already set to /workspace, so do NOT use 'cd /workspace \u0026\u0026 ...').","parameters":{"additionalProperties":false,"properties":{"command":{"description":"Single-process command to run directly in /workspace (no pipes, background jobs, subprocesses, or 'cd /workspace \u0026\u0026 ...')","type":"string"}},"required":["command"],"type":"object"}}},{"type":"function","function":{"name":"edit_file","description":"Replace an exact substring inside a file relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"new_str":{"type":"string"},"old_str":{"type":"string"},"path":{"type":"string"}},"required":["path","old_str","new_str"],"type":"object"}}},{"type":"function","function":{"name":"read_file","description":"Read a UTF-8 file relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"path":{"description":"Relative file path inside /workspace","type":"string"}},"required":["path"],"type":"object"}}},{"type":"function","function":{"name":"read_precedent","description":"Read an authorized historical precedent by its exact locator_ref token.","parameters":{"additionalProperties":false,"properties":{"locator_ref":{"description":"Exact locator_ref from recall or cognitive_hint","type":"string"}},"required":["locator_ref"],"type":"object"}}},{"type":"function","function":{"name":"recall","description":"Actively search authorized historical precedent summaries and obtain locator_ref tokens.","parameters":{"additionalProperties":false,"properties":{"query":{"description":"Error keywords or topic to search","type":"string"}},"required":["query"],"type":"object"}}},{"type":"function","function":{"name":"write_file","description":"Write complete file contents relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"content":{"type":"string"},"path":{"type":"string"}},"required":["path","content"],"type":"object"}}}]
+    opus_final_sandbox_test.go:734: METER_ALLOWLIST extra="thinking":{"type":"disabled"} err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:734: METER_ALLOWLIST extra="thinking_effort":"medium" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:734: METER_ALLOWLIST extra="tool_choice":"auto" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:742: METER_ALLOWLIST reasoning_effort=none err=UNSUPPORTED_REASONING_EFFORT
+    opus_final_sandbox_test.go:742: METER_ALLOWLIST reasoning_effort=max err=UNSUPPORTED_REASONING_EFFORT
+--- PASS: TestOpusFinalSandbox_Holds_WireShape (0.02s)
+=== RUN   TestOpusFinalSandbox_Holds_ResponseLocksAndEnvelopes
+--- PASS: TestOpusFinalSandbox_Holds_ResponseLocksAndEnvelopes (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_ToolHistoryIntegrity
+--- PASS: TestOpusFinalSandbox_Holds_ToolHistoryIntegrity (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_NoRetryNoFallback
+    opus_final_sandbox_test.go:855: NO_RETRY mode=500 direct_hits=1 direct_err=provider_server_error_http_500 proxy_upstream_hits=1 proxy_err=provider_server_error_http_500
+    opus_final_sandbox_test.go:855: NO_RETRY mode=429 direct_hits=1 direct_err=provider_rate_limited_http_429 proxy_upstream_hits=1 proxy_err=provider_server_error_http_502
+    opus_final_sandbox_test.go:855: NO_RETRY mode=drop direct_hits=1 direct_err=provider_transport_error proxy_upstream_hits=1 proxy_err=provider_server_error_http_502
+--- PASS: TestOpusFinalSandbox_Holds_NoRetryNoFallback (0.17s)
+=== RUN   TestOpusFinalSandbox_Holds_NewAdmissionProxyRefusesUpstream
+--- PASS: TestOpusFinalSandbox_Holds_NewAdmissionProxyRefusesUpstream (0.00s)
+=== RUN   TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip
+    opus_final_sandbox_test.go:935: THINKING_ROUNDTRIP turn1_hidden_stripped=true turn2_status=400 turn2_err=provider_client_error_http_400 hits=2
+    opus_final_sandbox_test.go:937: runner wire cannot complete a tool round trip on the documented thinking-mode contract: status=400 err=provider_client_error_http_400
+--- FAIL: TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip (0.00s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	0.465s
+FAIL

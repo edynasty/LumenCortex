@@ -1,0 +1,14 @@
+--- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/exp002r-ofx-matrix/internal/cogevo/exp002r/procgroup.go	2026-12-04 10:00:25.502512256 +0800
++++ ov-ported/procgroup.go	2026-12-04 10:08:45.956888080 +0800
+@@ -96,6 +96,11 @@
+ 	}
+ 	jobCtx, cancel := context.WithTimeout(ctx, timeout)
+ 	defer cancel()
++	// REVIEW OVERLAY ONLY (Astra startup-delay.diff, ported): same mechanism, hold S1-14's start until its
++	// deadline, but for every short (<15s) verifier deadline instead of only the old [600ms,2s] window.
++	if timeout < 15*time.Second && len(args) != 0 && args[len(args)-1] == "S1-14" {
++		<-jobCtx.Done()
++	}
+ 	r := runOwnedSandboxJob(jobCtx, dir, env, profile, executable, args)
+ 	if r.TimedOut && ctx.Err() != nil {
+ 		r.TimedOut, r.Canceled = false, true

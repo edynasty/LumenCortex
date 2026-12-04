@@ -1,0 +1,21 @@
+## 2026-12-04T02:24:36Z head=0affb599+worktree loadavg { 234.76 240.02 177.87 }
+$ gofmt -l internal/cogevo
+gofmt_exit=0
+$ go vet ./internal/cogevo/...
+vet_exit=0
+$ go test -race -count=1 ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/exp002r-runner/
+--- FAIL: TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms (3.31s)
+--- FAIL: TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure (4.18s)
+--- FAIL: TestPreflightHappyPathExactlyTwoSerialRequestsOverTLS (0.01s)
+--- FAIL: TestPreflightLockedAndMismatchedAuthorizationRefuseWithZeroDials (0.00s)
+--- FAIL: TestPreflightConfigAndByteDriftRefusedBeforeDial (0.00s)
+--- FAIL: TestPreflightRequest1FailureStopsBeforeRequest2 (0.06s)
+--- FAIL: TestPreflightNoRetryOnTimeoutOrRequest2Failure (0.00s)
+--- FAIL: TestPreflightRequest2InputCapRefusedBeforeSend (0.00s)
+--- FAIL: TestPreflightCredentialEchoIsRedacted (0.00s)
+--- FAIL: TestPreflightEvidenceTamperingFailsOfflineVerification (0.00s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	247.532s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	20.179s
+FAIL
+test_exit=1

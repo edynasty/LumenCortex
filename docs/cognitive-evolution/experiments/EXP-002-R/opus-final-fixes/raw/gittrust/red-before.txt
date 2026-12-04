@@ -1,0 +1,22 @@
+=== RUN   TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig
+    opus_final_snapshot_test.go:513: write_file .git/config: ok=true out="wrote 321 bytes to .git/config" (forbidden=[../ .git/hooks verifiers/ reference_patches/ precedents_admin/])
+    opus_final_snapshot_test.go:515: write_file tool rewrote .git/config
+    opus_final_snapshot_test.go:527: sandboxed bash append: exit=0 infra=false out=""
+    opus_final_snapshot_test.go:529: Seatbelt-confined bash appended to .git/config
+    opus_final_snapshot_test.go:536: contrast, sandboxed write outside workspace denied: "/bin/bash: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig3919556784/002/sandboxed: Operation not permitted"
+--- FAIL: TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig (0.78s)
+=== RUN   TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor
+    opus_final_snapshot_test.go:565: host executions of agent-written core.fsmonitor: capture=4 restore=2
+    opus_final_snapshot_test.go:567: CaptureForkSnapshot executed agent-controlled command on host 4 time(s) (marker /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor1119277761/002/host_exec_marker)
+    opus_final_snapshot_test.go:570: RestoreForkSnapshotToArm executed agent-controlled command on host 2 time(s)
+--- FAIL: TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor (0.55s)
+=== RUN   TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec
+    opus_final_snapshot_test.go:656: forked_eligible with 3 arms; requests=4; host executions of agent-planted command=16
+    opus_final_snapshot_test.go:658: agent-planted core.fsmonitor executed 16 time(s) on the host outside Seatbelt (marker /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec172173977/001/e2e_host_exec_marker)
+--- FAIL: TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec (1.81s)
+=== RUN   TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms
+    opus_final_snapshot_test.go:696: arm .git contains symlink(s) to a shared external path: [/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms3306815320/002 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms3306815320/002]
+--- FAIL: TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms (0.72s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	4.306s
+FAIL

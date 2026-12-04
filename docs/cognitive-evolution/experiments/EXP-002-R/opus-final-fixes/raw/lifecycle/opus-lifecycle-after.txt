@@ -1,0 +1,28 @@
+=== RUN   TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms
+    opus_final_lifecycle_test.go:118: armOrder=[silent_control inject_hint placebo_hint] seed=1
+    opus_final_lifecycle_test.go:119: silent: outcome=agent_arm_timeout itt=agent_arm_timeout infra=false stop=agent_arm_timeout fail=context deadline exceeded
+    opus_final_lifecycle_test.go:122: inject_hint: outcome=verifier_passed itt=model_success infra=false stop=completed fail= requests=4
+    opus_final_lifecycle_test.go:122: placebo_hint: outcome=verifier_failed itt=model_failure infra=false stop=completed fail=verifier_failed requests=4
+    opus_final_lifecycle_test.go:125: proxy: halted=false reason= uncertainLockedTokens=0 primaryPair=n10_inject_win placeboPair=n10_inject_win
+--- PASS: TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms (5.30s)
+=== RUN   TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError
+    opus_final_lifecycle_test.go:176: err=<nil> corpusTasks=20 attempted=20 reportTasks=20 halted=false reason= primary{total=17 infra=0}
+    opus_final_lifecycle_test.go:183: runStatus=completed runHalt="" notAttempted=0 armsNotRun=0 task0 silent=agent_arm_timeout/agent_arm_timeout infra=false primaryPair=n10_inject_win
+--- PASS: TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError (59.98s)
+=== RUN   TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure
+    opus_final_lifecycle_test.go:240: cap=7994 prefork=6132 s1res=7010 s1settled=764 s2res=7486
+    opus_final_lifecycle_test.go:243: silent_control: outcome=verifier_failed itt=model_failure infra=false stop=branch_token_budget_exhausted fail=proxy_local_denial:BRANCH_TOKEN_BUDGET_EXHAUSTED requests=1 verifierOutput="VERIFIER_FAIL:S1-01"
+    opus_final_lifecycle_test.go:243: placebo_hint: outcome=verifier_failed itt=model_failure infra=false stop=branch_token_budget_exhausted fail=proxy_local_denial:BRANCH_TOKEN_BUDGET_EXHAUSTED requests=1 verifierOutput="VERIFIER_FAIL:S1-01"
+    opus_final_lifecycle_test.go:243: inject_hint: outcome=verifier_failed itt=model_failure infra=false stop=branch_token_budget_exhausted fail=proxy_local_denial:BRANCH_TOKEN_BUDGET_EXHAUSTED requests=1 verifierOutput="VERIFIER_FAIL:S1-01"
+    opus_final_lifecycle_test.go:245: proxy halted=false primaryPair=n00
+--- PASS: TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure (4.36s)
+=== RUN   TestOpusFinalLifecycle_Holds_NoMatchedPrecedentNoArmsNoBranchRequests
+    opus_final_lifecycle_test.go:296: forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent preforkReqs=1 ledger=1 branchReqs=0 mockHits=1 slots=[] arms=0
+--- PASS: TestOpusFinalLifecycle_Holds_NoMatchedPrecedentNoArmsNoBranchRequests (0.65s)
+=== RUN   TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint
+    opus_final_lifecycle_test.go:369: tools=3342 bytes identical; prefixMsgs=4; inject(user,159B)="[cognitive_hint:precedent_locator hint_id=hint_5af659a465f3d62e2e79133b5504da50 locators=prec_s1_01_hist#4@1 read_via=read_precedent] diagnostic_class=keyerror"
+    opus_final_lifecycle_test.go:370: placebo(user,159B)="[cognitive_hint:placebo_neutral note=.........................................................................................................................]"
+    opus_final_lifecycle_test.go:387: arm position counts over 20 tasks (seed 20261203): map[inject_hint:map[0:7 1:8 2:5] placebo_hint:map[0:4 1:7 2:9] silent_control:map[0:9 1:5 2:6]]
+--- PASS: TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint (2.46s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	74.237s

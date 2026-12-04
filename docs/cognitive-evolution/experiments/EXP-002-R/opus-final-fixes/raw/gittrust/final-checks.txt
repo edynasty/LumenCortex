@@ -1,0 +1,40 @@
+gofmt:
+gofmt-exit=0
+vet-exit=0
+--- FAIL: TestOpusFinalBudget_Red_DeletedLedgerSilentlyResetsBudget (0.12s)
+    opus_final_budget_test.go:736: deleted ledger re-initialised a fresh budget for RunID "exp002r-opus-budget-run": haltedAfterReopen=false forwardedAfterReopen=0 nextRequestCode=502 upstreamHits=2 (2nd dial admitted)
+--- FAIL: TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms (3.75s)
+    opus_final_lifecycle_test.go:118: armOrder=[silent_control inject_hint placebo_hint] seed=1
+    opus_final_lifecycle_test.go:119: silent: outcome=agent_arm_timeout itt=agent_arm_timeout infra=false stop=agent_arm_timeout fail=provider_timeout
+    opus_final_lifecycle_test.go:122: inject_hint: outcome=experiment_interrupted itt=infra_incomplete infra=true stop=run_stopped fail=proxy_stopped requests=0
+    opus_final_lifecycle_test.go:122: placebo_hint: outcome=experiment_interrupted itt=infra_incomplete infra=true stop=run_stopped fail=proxy_stopped requests=0
+    opus_final_lifecycle_test.go:125: proxy: halted=true reason=UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED uncertainLockedTokens=5943 primaryPair=infra_incomplete placeboPair=infra_incomplete
+    opus_final_lifecycle_test.go:145: arm deadline coupled to global halt: proxy durably halted by an arm-local deadline: UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED; inject_hint dropped as infra_incomplete (run_stopped/proxy_stopped); placebo_hint dropped as infra_incomplete (run_stopped/proxy_stopped); primary pair excluded although silent_control is a pre-registered ITT failure
+--- FAIL: TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure (5.11s)
+    opus_final_lifecycle_test.go:231: cap=6927 prefork=5065 s1res=5943 s1settled=764 s2res=6419
+    opus_final_lifecycle_test.go:234: silent_control: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:234: placebo_hint: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:234: inject_hint: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:236: proxy halted=false primaryPair=infra_incomplete
+    opus_final_lifecycle_test.go:248: branch token cap lifecycle: local branch token cap reported as provider failure: provider_rate_limited_http_429; budget-exhausted arm dropped as infra_incomplete without verification (step-cap analogue is verified as ITT)
+--- FAIL: TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves (0.42s)
+    opus_final_sandbox_test.go:609: pwd="/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves1182507388/001/S1-01/slot_0/workspace\n" abs_exit=2 abs_out="/Library/Frameworks/Python.framework/Versions/3.11/Resources/Python.app/Contents/MacOS/Python: can't open file '/workspace/tests/test_public.py': [Errno 2] No such file or directory\n" primes_tstar=true
+    opus_final_sandbox_test.go:611: described cwd /workspace does not exist for the agent: pwd="/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves1182507388/001/S1-01/slot_0/workspace\n"; python3 /workspace/... -> "/Library/Frameworks/Python.framework/Versions/3.11/Resources/Python.app/Contents/MacOS/Python: can't open file '/workspace/tests/test_public.py': [Errno 2] No such file or directory\n"
+--- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure (2.44s)
+    --- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/stderr_redirect (0.32s)
+        opus_final_sandbox_test.go:648: TSTAR variant=stderr_redirect forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent requests=1 firstToolOutput="/bin/bash: fork: Operation not permitted"
+        opus_final_sandbox_test.go:650: sandbox-limitation failure defined t*: status=unmatched_no_precedent reason=domain_failure_no_matching_precedent first tool output="/bin/bash: fork: Operation not permitted\n"
+    --- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/pipe_tail (0.29s)
+        opus_final_sandbox_test.go:648: TSTAR variant=pipe_tail forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent requests=1 firstToolOutput="/bin/bash: fork: Operation not permitted"
+        opus_final_sandbox_test.go:650: sandbox-limitation failure defined t*: status=unmatched_no_precedent reason=domain_failure_no_matching_precedent first tool output="/bin/bash: fork: Operation not permitted\n"
+    --- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/cd_chain (0.30s)
+        opus_final_sandbox_test.go:648: TSTAR variant=cd_chain forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent requests=1 firstToolOutput="/bin/bash: fork: Operation not permitted"
+        opus_final_sandbox_test.go:650: sandbox-limitation failure defined t*: status=unmatched_no_precedent reason=domain_failure_no_matching_precedent first tool output="/bin/bash: fork: Operation not permitted\n"
+--- FAIL: TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip (0.00s)
+    opus_final_sandbox_test.go:935: THINKING_ROUNDTRIP turn1_hidden_stripped=true turn2_status=400 turn2_err=provider_client_error_http_400 hits=2
+    opus_final_sandbox_test.go:937: runner wire cannot complete a tool round trip on the documented thinking-mode contract: status=400 err=provider_client_error_http_400
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	215.129s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	19.588s
+FAIL
+race-exit=1

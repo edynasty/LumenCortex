@@ -1,0 +1,119 @@
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint
+    opus_final_snapshot_test.go:304: refused: snapshot missing environmentFingerprint; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot missing environmentFingerprint; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint
+    opus_final_snapshot_test.go:304: refused: snapshot environmentFingerprint 0000000000000000000000000000000000000000000000000000000000000000 != current runtime 3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot environmentFingerprint 0000000000000000000000000000000000000000000000000000000000000000 != current runtime 3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/mismatched_fingerprint_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot environmentFingerprint 12d821a367d1c8afe493e537fc97e6ef269370b6efc938a856686bb21b8d66f9 != current runtime 3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/incomplete_turn_no_results_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: incomplete tool result batch
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/missing_one_result_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: incomplete tool result batch
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/duplicate_tool_call_id_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: repeated tool call ID
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/orphan_tool_result_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: unexpected or mismatched tool result
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/result_name_mismatch_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: unexpected or mismatched tool result
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot file README.md content hash mismatch: got 398bdc995785d9b1aa50d8d4560d475e91d4a19b93e6f636d80b836004877e60 want bb96c108e4223b2d67f598a565e222fbe6a057aa12eace9f45671d6b3a5f5847
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_and_file_sha_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot workspace hash mismatch: got c6901011e3efb531f12dfacc7ab7eeb14adb994a168be1f5e0f3f4afcf9a2ee9 want 07645fe59437a5a80927108bb64c3c044780b2f9130bcbb8be635b0fa61c31e4
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_mode_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot workspace hash mismatch: got eb8ad6df7a0bf284d8761cd0b892b0146e89c5acc73a2ae3e5a759a4745196c7 want 07645fe59437a5a80927108bb64c3c044780b2f9130bcbb8be635b0fa61c31e4
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot systemPrompt hash mismatch: got 155f1458a120e5ba7b9a8919161718c774b4f4ddb02d1ee7589f98eb4638d737 want ca41b35c898ba8c66479194ec27a8d5263f5eec0422c208254a36835eae9ac0d
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_and_sha_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got b36483e820c70f7b2cdc1629d2f21bbfb324201c971d8afdd0ca9497ed7e8b13 want 7ee45f2001abfc0c19213443cfebfa1fc35e884213a13eeb3bce89db94e7814d
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/enabled_tools_dropped_recall
+    opus_final_snapshot_test.go:304: refused: snapshot toolSchemas hash mismatch: got c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007 want 43f0c1783fcecbf781cf67ca25b7b9484c0ce2dbbab423ed98e823fc88c42790
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_changed
+    opus_final_snapshot_test.go:304: refused: snapshot toolSchemas hash mismatch: got aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa want c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_empty_outer_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot toolSchemas hash mismatch: got  want c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/forbidden_paths_changed
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got b36483e820c70f7b2cdc1629d2f21bbfb324201c971d8afdd0ca9497ed7e8b13 want 138138caeb28be27441836879883c0e1a13c8562df9a31b0808c7285e2cab501
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/git_head_field_changed
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got b36483e820c70f7b2cdc1629d2f21bbfb324201c971d8afdd0ca9497ed7e8b13 want 10b8a50baee478f8bad03240ffbddc545369a09e46c200970e46a9a6512df6fb
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/full_hash_missing
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got  want b36483e820c70f7b2cdc1629d2f21bbfb324201c971d8afdd0ca9497ed7e8b13
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/traversal_file_path_resealed
+    opus_final_snapshot_test.go:304: refused: invalid snapshot file path "../escape.txt"
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/absolute_dir_path_resealed
+    opus_final_snapshot_test.go:304: refused: invalid snapshot directory path "/tmp/opus_abs"
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/json_roundtrip_drops_source_git_dir
+    opus_final_snapshot_test.go:304: refused: snapshot missing sourceGitDir backup
+--- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects (1.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/mismatched_fingerprint_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/incomplete_turn_no_results_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/missing_one_result_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/duplicate_tool_call_id_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/orphan_tool_result_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/result_name_mismatch_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_and_file_sha_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_mode_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_and_sha_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/enabled_tools_dropped_recall (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_changed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_empty_outer_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/forbidden_paths_changed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/git_head_field_changed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/full_hash_missing (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/traversal_file_path_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/absolute_dir_path_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/json_roundtrip_drops_source_git_dir (0.00s)
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_contents_resealed_restore_succeeds
+    opus_final_snapshot_test.go:356: resealed forgery accepted; identity changed b36483e820c7 -> 12f7b1b3f494
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_git_fields_resealed_refused_only_after_side_effects
+    opus_final_snapshot_test.go:369: refused by post-copy check (restored git HEAD 232d893657319211a04876931c087d27f3da8ab4 != frozen 1111111111111111111111111111111111111111); arm residue present=true
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/backup_git_dir_not_hash_bound
+    opus_final_snapshot_test.go:385: mutation of sourceGitDir between capture and restore propagates undetected (HEAD/tree unchanged)
+--- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance (0.83s)
+    --- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_contents_resealed_restore_succeeds (0.13s)
+    --- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_git_fields_resealed_refused_only_after_side_effects (0.13s)
+    --- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/backup_git_dir_not_hash_bound (0.13s)
+=== RUN   TestOpusFinalSnapshot_Holds_ThreeArmsByteIdenticalAndPhysicallyIndependent
+    opus_final_snapshot_test.go:460: arm .git vs backup byte differences: [] (objects in arm=66)
+--- PASS: TestOpusFinalSnapshot_Holds_ThreeArmsByteIdenticalAndPhysicallyIndependent (1.69s)
+=== RUN   TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig
+    opus_final_snapshot_test.go:513: write_file .git/config: ok=false out="write_file error: sandbox file policy violation: path \".git/config\" is Git control metadata (.git is read-only to agent tools)" (forbidden=[../ .git/hooks verifiers/ reference_patches/ precedents_admin/])
+    opus_final_snapshot_test.go:527: sandboxed bash append: exit=1 infra=false out="/bin/bash: .git/config: Operation not permitted\n"
+    opus_final_snapshot_test.go:536: contrast, sandboxed write outside workspace denied: "/bin/bash: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig4228514194/002/sandboxed: Operation not permitted"
+--- PASS: TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig (0.27s)
+=== RUN   TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor
+    opus_final_snapshot_test.go:554: agent write_file .git/config refused (write_file error: sandbox file policy violation: path ".git/config" is Git control metadata (.git is read-only to agent tools)); host git cannot see agent config
+    opus_final_snapshot_test.go:565: host executions of agent-written core.fsmonitor: capture=0 restore=0
+--- PASS: TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor (0.46s)
+=== RUN   TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec
+    opus_final_snapshot_test.go:656: forked_eligible with 3 arms; requests=4; host executions of agent-planted command=0
+--- PASS: TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec (1.38s)
+=== RUN   TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms
+    opus_final_snapshot_test.go:677: agent path closed: sandboxed bash could not create .git symlink (infra=false out="ln: .git/opus_shared: Operation not permitted\n")
+--- PASS: TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms (0.23s)
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_worktree_residue_detected
+    opus_final_snapshot_test.go:716: refused: restored arm workspace hash 159d8c2a0bad77fdcf7e0732a5a12076f993bec82fabd4797331e4b9610df125 != frozen 07645fe59437a5a80927108bb64c3c044780b2f9130bcbb8be635b0fa61c31e4
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_git_residue_observed
+    opus_final_snapshot_test.go:729: pre-existing .git residue: restore err=<nil>, residue kept=true (not reachable: executor uses fresh slot dirs)
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/midway_failure_leaves_residue_and_errors
+    opus_final_snapshot_test.go:743: midway failure: open /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailCl563315860/001/arm/README.md: is a directory; .git residue present=true
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/executor_refuses_arm_and_aborts_task
+    opus_final_snapshot_test.go:769: executor err=restore arm placebo_hint (slot_1): open /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailCl1068151753/001/S1-01/slot_1/workspace/README.md: is a directory; tags=[exp002r/paired_fork_pilot/prefork/S1-01/s1 exp002r/paired_fork_pilot/silent_control/S1-01/s1]; slot_1 residue present=true; result discarded (empty ForkStatus="")
+--- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed (1.30s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_worktree_residue_detected (0.02s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_git_residue_observed (0.13s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/midway_failure_leaves_residue_and_errors (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/executor_refuses_arm_and_aborts_task (0.75s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	8.130s

@@ -1,0 +1,5 @@
+--- PASS: TestStage1MockE2E_All20TasksPairedForkDrill (40.51s)
+--- PASS: TestLifecycleCanary_SiblingCanaryInAnySlotIsDetected (1.93s)
+--- PASS: TestLifecycleCanary_HiddenReasoningResponsesAreCounted (1.92s)
+--- PASS: TestLifecycleCanary_RunReportCountsHiddenReasoning (44.80s)
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	89.435s

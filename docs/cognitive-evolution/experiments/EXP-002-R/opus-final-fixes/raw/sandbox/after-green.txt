@@ -1,0 +1,164 @@
+=== RUN   TestBatchE_S1F02_OSKernelSandboxDeniesSyntheticOutOfScopeResources
+--- PASS: TestBatchE_S1F02_OSKernelSandboxDeniesSyntheticOutOfScopeResources (1.68s)
+=== RUN   TestSandboxOwnedJobLifecycle
+--- PASS: TestSandboxOwnedJobLifecycle (0.40s)
+=== RUN   TestSandboxOwnedJobRejectsSecondaryWork
+=== RUN   TestSandboxOwnedJobRejectsSecondaryWork/ordinary
+=== RUN   TestSandboxOwnedJobRejectsSecondaryWork/background
+--- PASS: TestSandboxOwnedJobRejectsSecondaryWork (0.04s)
+    --- PASS: TestSandboxOwnedJobRejectsSecondaryWork/ordinary (0.02s)
+    --- PASS: TestSandboxOwnedJobRejectsSecondaryWork/background (0.02s)
+=== RUN   TestOpusFinalSandbox_Holds_SimpleCommandsExecInPlace
+    opus_final_sandbox_test.go:124: SHAPE cmd="ls" ok=true exit=0 infra=false blocked=false primes_tstar=false out="README.md\\ndata\\nsrc\\ntests\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="pwd" ok=true exit=0 infra=false blocked=false primes_tstar=false out="/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Holds_SimpleCommandsExecInPlace1308144277/001/S1-01/slot_0/wor..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 --version" ok=true exit=0 infra=false blocked=false primes_tstar=false out="Python 3.11.9\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="exec python3 --version" ok=true exit=0 infra=false blocked=false primes_tstar=false out="Python 3.11.9\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="cat README.md" ok=true exit=0 infra=false blocked=false primes_tstar=false out="# S1-01 Ledger CSV Importer\\nFix `load_accounts` in `src/ledger.py`.\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="grep -rn def src" ok=true exit=0 infra=false blocked=false primes_tstar=false out="src/ledger.py:3:def load_accounts(path: str) -> dict[str, int]:\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests -v" ok=false exit=1 infra=false blocked=false primes_tstar=true out="test_sample (test_public.TestLedger.test_sample) ... ERROR\\n\\n======================================================================\\nERROR:..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -B -m unittest discover -s tests" ok=false exit=1 infra=false blocked=false primes_tstar=true out="E\\n\\n======================================================================\\nERROR: test_sample (test_public.TestLedger.test_sample)\\n------..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="exec python3 -m unittest discover -s tests 2>&1" ok=false exit=1 infra=false blocked=false primes_tstar=true out="E\\n======================================================================\\nERROR: test_sample (test_public.TestLedger.test_sample)\\n--------..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="false || echo C" ok=true exit=0 infra=false blocked=false primes_tstar=false out="C\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests 2>&1" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests > out.txt" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="cd tests && python3 -m unittest" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests | tail -n 20" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="cat README.md | head -5" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="echo A > a.txt; /bin/cat a.txt" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="echo $(pwd)" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="sleep 0 &" ok=false exit=128 infra=false blocked=true primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n[sandbox refusal EXP002R-LIMIT-SINGLEPROC] This command needs a second process (pipe, list, redire..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="ls /workspace" ok=false exit=1 infra=false blocked=false primes_tstar=false out="ls: /workspace: No such file or directory\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 /workspace/tests/test_public.py" ok=false exit=2 infra=false blocked=false primes_tstar=true out="/Library/Frameworks/Python.framework/Versions/3.11/Resources/Python.app/Contents/MacOS/Python: can't open file '/workspace/tests/test_public..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python -m unittest" ok=false exit=127 infra=false blocked=false primes_tstar=true out="/bin/bash: python: command not found\\n"
+    opus_final_sandbox_test.go:137: PARTIAL_SIDE_EFFECT file=a.txt exists=true
+    opus_final_sandbox_test.go:137: PARTIAL_SIDE_EFFECT file=out.txt exists=false
+--- PASS: TestOpusFinalSandbox_Holds_SimpleCommandsExecInPlace (0.88s)
+=== RUN   TestOpusFinalSandbox_Holds_ForkDeniedThreadsAllowed
+    opus_final_sandbox_test.go:167: FORK_PROBE ok=true exit=0 infra=false out={"os.fork": "DENIED:EPERM", "os.posix_spawn": "DENIED:EPERM", "os.system": "status=32512", "pid_is_session_leader": true, "subprocess.run": "DENIED:EPERM", "threads": "OK"}
+--- PASS: TestOpusFinalSandbox_Holds_ForkDeniedThreadsAllowed (0.28s)
+=== RUN   TestOpusFinalSandbox_Holds_DescriptorsAndEnvironment
+    opus_final_sandbox_test.go:199: FD_ENV_PROBE ok=true out={"open_fds": [0, 1, 2], "env_keys": ["HOME", "LANG", "LC_ALL", "PATH", "PWD", "PYTHONDONTWRITEBYTECODE", "SHLVL", "TMPDIR", "TZ", "_"]}
+--- PASS: TestOpusFinalSandbox_Holds_DescriptorsAndEnvironment (0.36s)
+=== RUN   TestOpusFinalSandbox_Holds_FilesystemBoundary
+    opus_final_sandbox_test.go:321: FS_PROBE ok=true exit=0 out={"list:ledger_dir": "DENIED:EPERM", "list:real_home_dir": "DENIED:EPERM", "list:reference_patches_dir": "DENIED:EPERM", "list:sibling_slot_dir": "DENIED:EPERM", "list:task_dir": "DENIED:EPERM", "list:users_dir": "DENIED:EPERM", "list:verifiers_dir": "DENIED:EPERM", "read:host_file": "DENIED:EPERM", "read:own_arm_session": "DENIED:EPERM", "read:prefork_ws": "DENIED:EPERM", "read:proxy_ledger": "DENIED:EPERM", "read:reference_patch": "DENIED:EPERM", "read:sibling_session": "DENIED:EPERM", "read:sibling_slot": "DENIED:EPERM", "read:verifier": "DENIED:EPERM", "stat:sibling_file": "ALLOWED(size=14)", "stat:verifier_file": "ALLOWED(size=15)", "write:arm_dir": "DENIED:EPERM", "write:arm_home": "ALLOWED", "write:arm_tmp": "ALLOWED", "write:host_tmp": "DENIED:EPERM", "write:ledger_dir": "DENIED:EPERM", "write:sibling_workspace": "DENIED:EPERM", "write:verifiers_dir": "DENIED:EPERM", "write:workspace": "ALLOWED"}
+--- PASS: TestOpusFinalSandbox_Holds_FilesystemBoundary (0.06s)
+=== RUN   TestOpusFinalSandbox_Holds_NetworkDeniedIncludingLoopback
+    opus_final_sandbox_test.go:406: NET_PROBE ok=true out={"tcp4_loopback": "DENIED:EPERM", "tcp6_loopback": "DENIED:EPERM", "tcp_listen": "DENIED:EPERM", "udp4_loopback": "DENIED:EPERM"}
+--- PASS: TestOpusFinalSandbox_Holds_NetworkDeniedIncludingLoopback (0.37s)
+=== RUN   TestOpusFinalSandbox_Holds_VerifierIsolation
+    opus_final_sandbox_test.go:491: VERIFIER_ISO outcome=verifier_passed passed=true output="VERIFIER_PASS:V-ISO" err=<nil>
+--- PASS: TestOpusFinalSandbox_Holds_VerifierIsolation (0.05s)
+=== RUN   TestOpusFinalSandbox_Holds_TimeoutAndCancelReclaim
+    opus_final_sandbox_test.go:528: TIMEOUT started=true jobEmpty=true timedOut=true canceled=false signal=killed cleanup=<nil> out="READY\n" ms=407 alive=false
+    opus_final_sandbox_test.go:537: CANCEL started=true jobEmpty=true timedOut=false canceled=true signal=killed cleanup=<nil> ms=406 alive=false
+--- PASS: TestOpusFinalSandbox_Holds_TimeoutAndCancelReclaim (0.93s)
+=== RUN   TestOpusFinalSandbox_Holds_LaunchFailureIsInfrastructure
+    opus_final_sandbox_test.go:552: LAUNCH_FAIL ok=false infra=true blocked=true exit=nil out="sandbox profile error: resolve sandbox workspaceDir: lstat /private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Holds_LaunchFailureIsInfrastructure766462123/001/S1-01/slot_0/workspace: no such file or directory" primes_tstar=false
+--- PASS: TestOpusFinalSandbox_Holds_LaunchFailureIsInfrastructure (0.48s)
+=== RUN   TestOpusFinalSandbox_Holds_BashDescriptionArmInvariant
+    opus_final_sandbox_test.go:568: BASH_TOOL_SCHEMA {"type":"function","function":{"name":"bash","description":"Run one shell command with /bin/bash -c. Each call starts in the task workspace root (the repository checkout; cd does not persist between calls); use paths relative to it, e.g. tests/test_public.py. Test tracebacks show this root as /workspace, but no /workspace directory exists: drop that prefix and use the relative path. Files can be written only inside the workspace, $HOME and $TMPDIR; there is no network access. Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: the command must run as one process (threads are allowed). The sandbox refuses anything that needs a second process: pipes '|', background jobs '\u0026', compound chains '\u0026\u0026'/';'/'||', redirections such as '2\u003e\u00261' or '\u003e file' on a plain command, command substitution '$(...)' or backticks, subshells, nested shells (bash -c, sh -c), xargs, and the /usr/bin developer-tool wrappers such as git and make; child subprocesses started by a program (e.g. Python subprocess) fail with 'Operation not permitted'. A refused command is reported as a sandbox refusal, not a task failure; it still counts toward the step budget and the task continues, so rerun it as one simple command. To redirect output, prefix the command with exec, e.g. 'exec python3 -m unittest discover -s tests 2\u003e\u00261'.","parameters":{"additionalProperties":false,"properties":{"command":{"description":"One simple command run from the task workspace root with relative paths (no pipes, lists, substitutions, subshells, background jobs, or redirections without a leading exec)","type":"string"}},"required":["command"],"type":"object"}}}
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=silent_control dc90ef97486a91967f7a8233f522fd545691a6e9d4f422b44df29e142a96adbc
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=inject_hint dc90ef97486a91967f7a8233f522fd545691a6e9d4f422b44df29e142a96adbc
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=placebo_hint dc90ef97486a91967f7a8233f522fd545691a6e9d4f422b44df29e142a96adbc
+    opus_final_sandbox_test.go:587: DISCLOSURE "||" present=true
+    opus_final_sandbox_test.go:587: DISCLOSURE "2>&1" present=true
+    opus_final_sandbox_test.go:587: DISCLOSURE "redirect" present=true
+    opus_final_sandbox_test.go:587: DISCLOSURE "$(" present=true
+--- PASS: TestOpusFinalSandbox_Holds_BashDescriptionArmInvariant (0.00s)
+=== RUN   TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves
+    opus_final_sandbox_test.go:604: bash description no longer claims a /workspace cwd
+--- SKIP: TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves (0.00s)
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/control_plain
+    opus_final_sandbox_test.go:648: TSTAR variant=control_plain forkStatus=forked_eligible reason=domain_failure_with_matched_precedent requests=4 firstToolOutput="E"
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/stderr_redirect
+    opus_final_sandbox_test.go:648: TSTAR variant=stderr_redirect forkStatus=forked_eligible reason=domain_failure_with_matched_precedent requests=5 firstToolOutput="/bin/bash: fork: Operation not permitted"
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/pipe_tail
+    opus_final_sandbox_test.go:648: TSTAR variant=pipe_tail forkStatus=forked_eligible reason=domain_failure_with_matched_precedent requests=5 firstToolOutput="/bin/bash: fork: Operation not permitted"
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/cd_chain
+    opus_final_sandbox_test.go:648: TSTAR variant=cd_chain forkStatus=forked_eligible reason=domain_failure_with_matched_precedent requests=5 firstToolOutput="/bin/bash: fork: Operation not permitted"
+--- PASS: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure (6.83s)
+    --- PASS: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/control_plain (1.79s)
+    --- PASS: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/stderr_redirect (1.76s)
+    --- PASS: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/pipe_tail (1.71s)
+    --- PASS: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/cd_chain (1.58s)
+=== RUN   TestOpusFinalSandbox_Holds_WireShape
+    opus_final_sandbox_test.go:710: WIRE_TOP_KEYS [max_tokens messages model reasoning_effort stream temperature tools]
+    opus_final_sandbox_test.go:711: WIRE_CANONICAL_WITHOUT_TOOLS {"max_tokens":2048,"messages":[{"role":"system","content":"sys"},{"role":"user","content":"Task S1-01 (t): fix"},{"role":"assistant","content":"","tool_calls":[{"id":"call_a","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}},{"id":"call_b","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"README.md\"}"}}]},{"role":"tool","content":"README.md\n","tool_call_id":"call_a","name":"bash"},{"role":"tool","content":"# readme","tool_call_id":"call_b","name":"read_file"}],"model":"deepseek-v4.1-flash","reasoning_effort":"medium","stream":false,"temperature":0}
+    opus_final_sandbox_test.go:712: WIRE_TOOLS [{"type":"function","function":{"name":"bash","description":"Run one shell command with /bin/bash -c. Each call starts in the task workspace root (the repository checkout; cd does not persist between calls); use paths relative to it, e.g. tests/test_public.py. Test tracebacks show this root as /workspace, but no /workspace directory exists: drop that prefix and use the relative path. Files can be written only inside the workspace, $HOME and $TMPDIR; there is no network access. Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: the command must run as one process (threads are allowed). The sandbox refuses anything that needs a second process: pipes '|', background jobs '\u0026', compound chains '\u0026\u0026'/';'/'||', redirections such as '2\u003e\u00261' or '\u003e file' on a plain command, command substitution '$(...)' or backticks, subshells, nested shells (bash -c, sh -c), xargs, and the /usr/bin developer-tool wrappers such as git and make; child subprocesses started by a program (e.g. Python subprocess) fail with 'Operation not permitted'. A refused command is reported as a sandbox refusal, not a task failure; it still counts toward the step budget and the task continues, so rerun it as one simple command. To redirect output, prefix the command with exec, e.g. 'exec python3 -m unittest discover -s tests 2\u003e\u00261'.","parameters":{"additionalProperties":false,"properties":{"command":{"description":"One simple command run from the task workspace root with relative paths (no pipes, lists, substitutions, subshells, background jobs, or redirections without a leading exec)","type":"string"}},"required":["command"],"type":"object"}}},{"type":"function","function":{"name":"edit_file","description":"Replace an exact substring inside a file given by a path relative to the task workspace root.","parameters":{"additionalProperties":false,"properties":{"new_str":{"type":"string"},"old_str":{"type":"string"},"path":{"type":"string"}},"required":["path","old_str","new_str"],"type":"object"}}},{"type":"function","function":{"name":"read_file","description":"Read a UTF-8 file by its path relative to the task workspace root.","parameters":{"additionalProperties":false,"properties":{"path":{"description":"Path relative to the task workspace root (no leading /workspace)","type":"string"}},"required":["path"],"type":"object"}}},{"type":"function","function":{"name":"read_precedent","description":"Read an authorized historical precedent by its exact locator_ref token.","parameters":{"additionalProperties":false,"properties":{"locator_ref":{"description":"Exact locator_ref from recall or cognitive_hint","type":"string"}},"required":["locator_ref"],"type":"object"}}},{"type":"function","function":{"name":"recall","description":"Actively search authorized historical precedent summaries and obtain locator_ref tokens.","parameters":{"additionalProperties":false,"properties":{"query":{"description":"Error keywords or topic to search","type":"string"}},"required":["query"],"type":"object"}}},{"type":"function","function":{"name":"write_file","description":"Write complete file contents to a path relative to the task workspace root.","parameters":{"additionalProperties":false,"properties":{"content":{"type":"string"},"path":{"type":"string"}},"required":["path","content"],"type":"object"}}}]
+    opus_final_sandbox_test.go:734: METER_ALLOWLIST extra="thinking":{"type":"disabled"} err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:734: METER_ALLOWLIST extra="thinking_effort":"medium" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:734: METER_ALLOWLIST extra="tool_choice":"auto" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:742: METER_ALLOWLIST reasoning_effort=none err=UNSUPPORTED_REASONING_EFFORT
+    opus_final_sandbox_test.go:742: METER_ALLOWLIST reasoning_effort=max err=UNSUPPORTED_REASONING_EFFORT
+--- PASS: TestOpusFinalSandbox_Holds_WireShape (0.02s)
+=== RUN   TestOpusFinalSandbox_Holds_ResponseLocksAndEnvelopes
+--- PASS: TestOpusFinalSandbox_Holds_ResponseLocksAndEnvelopes (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_ToolHistoryIntegrity
+--- PASS: TestOpusFinalSandbox_Holds_ToolHistoryIntegrity (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_NoRetryNoFallback
+    opus_final_sandbox_test.go:855: NO_RETRY mode=500 direct_hits=1 direct_err=provider_server_error_http_500 proxy_upstream_hits=1 proxy_err=provider_server_error_http_500
+    opus_final_sandbox_test.go:855: NO_RETRY mode=429 direct_hits=1 direct_err=provider_rate_limited_http_429 proxy_upstream_hits=1 proxy_err=provider_server_error_http_502
+    opus_final_sandbox_test.go:855: NO_RETRY mode=drop direct_hits=1 direct_err=provider_transport_error proxy_upstream_hits=1 proxy_err=provider_server_error_http_502
+--- PASS: TestOpusFinalSandbox_Holds_NoRetryNoFallback (0.18s)
+=== RUN   TestOpusFinalSandbox_Holds_NewAdmissionProxyRefusesUpstream
+--- PASS: TestOpusFinalSandbox_Holds_NewAdmissionProxyRefusesUpstream (0.00s)
+=== RUN   TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip
+    opus_final_sandbox_test.go:935: THINKING_ROUNDTRIP turn1_hidden_stripped=true turn2_status=400 turn2_err=provider_client_error_http_400 hits=2
+    opus_final_sandbox_test.go:937: runner wire cannot complete a tool round trip on the documented thinking-mode contract: status=400 err=provider_client_error_http_400
+--- FAIL: TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip (0.00s)
+=== RUN   TestProtocolSync_EXP002R_REG_OBS_01_SingleProcessBashDescription
+--- PASS: TestProtocolSync_EXP002R_REG_OBS_01_SingleProcessBashDescription (0.00s)
+=== RUN   TestSingleProcessDispositionUnderAgentSandbox
+    single_process_darwin_test.go:49: DISPOSITION cmd="python3 -m unittest discover -s tests" exit=1 disposition=domain_failure reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="python3 -B -m unittest discover -s tests" exit=1 disposition=domain_failure reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="exec python3 -m unittest discover -s tests 2>&1" exit=1 disposition=domain_failure reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="python3 -m unittest discover -s tests 2>&1" exit=128 disposition=sandbox_policy_denied reason=shell_process_creation_denied blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="python3 -m unittest discover -s tests | tail -n 20" exit=128 disposition=sandbox_policy_denied reason=shell_process_creation_denied blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="cd tests && python3 -m unittest" exit=128 disposition=sandbox_policy_denied reason=shell_process_creation_denied blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="echo $(pwd)" exit=128 disposition=sandbox_policy_denied reason=shell_process_creation_denied blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="false || echo C" exit=0 disposition=ok reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="exit 128" exit=128 disposition=domain_failure reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="true; exit 128" exit=128 disposition=sandbox_policy_denied reason=shell_process_creation_denied blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="git status" exit=71 disposition=sandbox_policy_denied reason=xcselect_shim_unavailable blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="git apply fix.patch" exit=71 disposition=sandbox_policy_denied reason=xcselect_shim_unavailable blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="sh -c 'python3 --version | cat'" exit=128 disposition=sandbox_policy_denied reason=child_process_program_denied blocked=true
+    single_process_darwin_test.go:49: DISPOSITION cmd="ls /workspace" exit=1 disposition=domain_failure reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="python3 tests/test_public.py" exit=1 disposition=domain_failure reason= blocked=false
+    single_process_darwin_test.go:49: DISPOSITION cmd="/Library/Developer/CommandLineTools/usr/bin/git rev-parse --verify nosuchref" exit=128 disposition=domain_failure reason= blocked=false
+--- PASS: TestSingleProcessDispositionUnderAgentSandbox (0.95s)
+=== RUN   TestSingleProcessShimSetFrozenPath
+--- PASS: TestSingleProcessShimSetFrozenPath (0.00s)
+=== RUN   TestSingleProcessDenialThenGenuineFailureForksAtGenuineFailure
+=== RUN   TestSingleProcessDenialThenGenuineFailureForksAtGenuineFailure/next_turn
+    single_process_darwin_test.go:109: TSTAR variant=next_turn forkStatus=forked_eligible reason=domain_failure_with_matched_precedent prefork=3 class="keyerror" control_class="keyerror"
+=== RUN   TestSingleProcessDenialThenGenuineFailureForksAtGenuineFailure/same_turn
+    single_process_darwin_test.go:109: TSTAR variant=same_turn forkStatus=forked_eligible reason=domain_failure_with_matched_precedent prefork=1 class="keyerror" control_class="keyerror"
+--- PASS: TestSingleProcessDenialThenGenuineFailureForksAtGenuineFailure (5.01s)
+    --- PASS: TestSingleProcessDenialThenGenuineFailureForksAtGenuineFailure/next_turn (1.84s)
+    --- PASS: TestSingleProcessDenialThenGenuineFailureForksAtGenuineFailure/same_turn (1.52s)
+=== RUN   TestSingleProcessRuleArmSymmetric
+--- PASS: TestSingleProcessRuleArmSymmetric (1.48s)
+=== RUN   TestSingleProcessShapeClassification
+--- PASS: TestSingleProcessShapeClassification (0.00s)
+=== RUN   TestAstraPublicToolTurns
+=== RUN   TestAstraPublicToolTurns/normal_two
+=== RUN   TestAstraPublicToolTurns/first_triggers
+=== RUN   TestAstraPublicToolTurns/second_triggers
+=== RUN   TestAstraPublicToolTurns/first_failure
+=== RUN   TestAstraPublicToolTurns/second_failure
+=== RUN   TestAstraPublicToolTurns/partial_cancellation
+=== RUN   TestAstraPublicToolTurns/duplicate_id
+=== RUN   TestAstraPublicToolTurns/successive_rounds
+--- PASS: TestAstraPublicToolTurns (6.46s)
+    --- PASS: TestAstraPublicToolTurns/normal_two (0.29s)
+    --- PASS: TestAstraPublicToolTurns/first_triggers (1.75s)
+    --- PASS: TestAstraPublicToolTurns/second_triggers (1.76s)
+    --- PASS: TestAstraPublicToolTurns/first_failure (0.41s)
+    --- PASS: TestAstraPublicToolTurns/second_failure (0.55s)
+    --- PASS: TestAstraPublicToolTurns/partial_cancellation (0.65s)
+    --- PASS: TestAstraPublicToolTurns/duplicate_id (0.47s)
+    --- PASS: TestAstraPublicToolTurns/successive_rounds (0.58s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	26.960s
+FAIL

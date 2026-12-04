@@ -1,0 +1,39 @@
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (5.03s)
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/01_untriggered_fork
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/02_normal_fork
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/03_no_relevant_precedent
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/04_misleading_poisoned_precedent
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/05_tool_protocol_anomaly
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/06_budget_exhausted
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/07_concurrent_budget_race
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/08_missing_usage_persistent_halt
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/09_timeout_usage_unknown_halt
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/10_proxy_crash_and_restart
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/11_verifier_timeout
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/12_experiment_canceled
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/13_process_tree_cleanup
+=== RUN   TestBatchG_All14OwnerSection10FaultScenarios/14_isolation_denial
+--- PASS: TestBatchG_All14OwnerSection10FaultScenarios (12.80s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/01_untriggered_fork (0.33s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/02_normal_fork (3.33s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/03_no_relevant_precedent (0.53s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/04_misleading_poisoned_precedent (3.28s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/05_tool_protocol_anomaly (2.59s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/06_budget_exhausted (0.04s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/07_concurrent_budget_race (0.11s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/08_missing_usage_persistent_halt (0.08s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/09_timeout_usage_unknown_halt (0.25s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/10_proxy_crash_and_restart (0.07s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/11_verifier_timeout (0.20s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/12_experiment_canceled (1.80s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/13_process_tree_cleanup (0.09s)
+    --- PASS: TestBatchG_All14OwnerSection10FaultScenarios/14_isolation_denial (0.10s)
+=== RUN   TestSandboxOwnedJobLifecycle
+--- PASS: TestSandboxOwnedJobLifecycle (0.72s)
+=== RUN   TestLifecycleITT_CanceledInFlightRequestFailsClosed
+    lifecycle_itt_test.go:227: first(silent_control): stop=provider_request_canceled outcome=provider_failure fail=provider_timeout; runHalt=provider_billing_unconfirmed
+--- PASS: TestLifecycleITT_CanceledInFlightRequestFailsClosed (4.77s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	24.992s

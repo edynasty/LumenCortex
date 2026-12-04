@@ -1,0 +1,119 @@
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/config_fsmonitor
+    gittrust_test.go:254: prefork status="M README.md" tree=5607114dec338742b733957a310eed0b72b778ba
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/config_include_and_includeIf
+    gittrust_test.go:254: prefork status="M README.md" tree=5607114dec338742b733957a310eed0b72b778ba
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/filter_and_diff_drivers_via_attributes
+    gittrust_test.go:254: prefork status="M README.md\n?? .gitattributes" tree=5607114dec338742b733957a310eed0b72b778ba
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/hooks_and_hooksPath
+    gittrust_test.go:254: prefork status="M README.md" tree=5607114dec338742b733957a310eed0b72b778ba
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/misc_command_keys_and_worktree_redirect
+    gittrust_test.go:254: prefork status="M README.md" tree=5607114dec338742b733957a310eed0b72b778ba
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/submodule_gitlink_with_hostile_nested_config
+    gittrust_test.go:254: prefork status="M README.md\n?? .gitmodules" tree=85a54b975a836652a7a4faa47532fadfacdbe2c3
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/commondir
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/commondir
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/commondir
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/commondir
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/commondir_case_variant
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/COMMONDIR
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/COMMONDIR
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/COMMONDIR
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/gitdir_file
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/gitdir
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/gitdir
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/gitdir
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/config_worktree
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/config.worktree
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/config.worktree
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/config.worktree
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/objects_info_alternates
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/objects/info/alternates
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/objects/info/alternates
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/objects/info/alternates
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/objects_info_http_alternates
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/objects/info/http-alternates
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/objects/info/http-alternates
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/objects/info/http-alternates
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/split_index_sharedindex
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/sharedindex.0000000000000000000000000000000000000000
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/sharedindex.0000000000000000000000000000000000000000
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/sharedindex.0000000000000000000000000000000000000000
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/submodule_gitdir_under_modules
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/modules
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/modules
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/modules
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/linked_worktrees
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: .git/worktrees
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: .git/worktrees
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: untrusted git metadata refused: .git/worktrees
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/symlink_inside_git
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: unsupported filesystem object in fork snapshot: symlink .git/info/link
+    gittrust_test.go:268: post-arm query: marker=0 err=unsupported filesystem object in fork snapshot: symlink .git/info/link
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: unsupported filesystem object in fork snapshot: symlink .git/info/link
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/symlinked_refs_dir
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: unsupported filesystem object in fork snapshot: symlink .git/refs
+    gittrust_test.go:268: post-arm query: marker=0 err=unsupported filesystem object in fork snapshot: symlink .git/refs
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: unsupported filesystem object in fork snapshot: symlink .git/refs
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/hardlink_inside_git
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: unsupported filesystem object in fork snapshot: hardlink .git/hl (nlink=2 > 1)
+    gittrust_test.go:268: post-arm query: marker=0 err=unsupported filesystem object in fork snapshot: hardlink .git/hl (nlink=2 > 1)
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: unsupported filesystem object in fork snapshot: hardlink .git/hl (nlink=2 > 1)
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/fifo_inside_git
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: unsupported filesystem object in fork snapshot: non-regular file .git/fifo (mode prw-r--r--)
+    gittrust_test.go:268: post-arm query: marker=0 err=unsupported filesystem object in fork snapshot: non-regular file .git/fifo (mode prw-r--r--)
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=restore .git: unsupported filesystem object in fork snapshot: non-regular file .git/fifo (mode prw-r--r--)
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/dotgit_replaced_by_symlink
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=walk workspace: unsupported filesystem object in fork snapshot: symlink .git
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestGitTrust_L2HostGitNeverExecutesAgentGitConfigdotgit_replace4009830842/004/slot_1/workspace/.git is not a real directory (mode Lrwxr-xr-x)
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/dotgit_replaced_by_gitfile
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=open git control view: untrusted git metadata refused: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestGitTrust_L2HostGitNeverExecutesAgentGitConfigdotgit_replace2899773147/002/prefork_workspace/.git is not a real directory (mode -rw-r--r--)
+    gittrust_test.go:268: post-arm query: marker=0 err=untrusted git metadata refused: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestGitTrust_L2HostGitNeverExecutesAgentGitConfigdotgit_replace2899773147/004/slot_1/workspace/.git is not a real directory (mode -rw-r--r--)
+--- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig (13.39s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/config_fsmonitor (0.97s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/config_include_and_includeIf (0.97s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/filter_and_diff_drivers_via_attributes (0.99s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/hooks_and_hooksPath (1.32s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/misc_command_keys_and_worktree_redirect (1.19s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/submodule_gitlink_with_hostile_nested_config (1.53s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/commondir (0.35s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/commondir_case_variant (0.34s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/gitdir_file (0.31s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/config_worktree (0.32s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/objects_info_alternates (0.39s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/objects_info_http_alternates (0.33s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/split_index_sharedindex (0.33s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/submodule_gitdir_under_modules (0.31s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/linked_worktrees (0.32s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/symlink_inside_git (0.30s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/symlinked_refs_dir (0.36s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/hardlink_inside_git (0.50s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/fifo_inside_git (0.57s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/dotgit_replaced_by_symlink (0.35s)
+    --- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/dotgit_replaced_by_gitfile (0.37s)
+=== RUN   TestGitTrust_MaterializeRefusesPreexistingGitDir
+--- PASS: TestGitTrust_MaterializeRefusesPreexistingGitDir (0.00s)
+=== RUN   TestGitTrust_L1AgentToolsCannotReachGitControlPlane
+--- PASS: TestGitTrust_L1AgentToolsCannotReachGitControlPlane (2.77s)
+=== RUN   TestGitTrust_EndToEndL2AloneHoldsWhenAgentConfigLands
+    gittrust_test.go:482: L1 bypassed: forked_eligible with 3 arms; requests=4; host executions=0
+--- PASS: TestGitTrust_EndToEndL2AloneHoldsWhenAgentConfigLands (1.63s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	18.286s

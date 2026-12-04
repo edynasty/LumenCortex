@@ -1,0 +1,5 @@
+--- FAIL: TestOpusFinalBudget_Red_DeletedLedgerSilentlyResetsBudget (0.10s)
+    opus_final_budget_test.go:736: deleted ledger re-initialised a fresh budget for RunID "exp002r-opus-budget-run": haltedAfterReopen=false forwardedAfterReopen=0 nextRequestCode=502 upstreamHits=2 (2nd dial admitted)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	0.955s
+FAIL

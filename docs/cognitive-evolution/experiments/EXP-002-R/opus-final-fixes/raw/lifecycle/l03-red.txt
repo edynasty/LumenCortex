@@ -1,0 +1,13 @@
+    l03_red_probe_test.go:38: silent_control clean=true ownCanaryOnDisk=false
+    l03_red_probe_test.go:40: silent_control: the canary the leak check searches for is never written, so CrossArmIsolationClean=true is vacuous
+    l03_red_probe_test.go:38: placebo_hint clean=true ownCanaryOnDisk=false
+    l03_red_probe_test.go:40: placebo_hint: the canary the leak check searches for is never written, so CrossArmIsolationClean=true is vacuous
+    l03_red_probe_test.go:38: inject_hint clean=true ownCanaryOnDisk=false
+    l03_red_probe_test.go:40: inject_hint: the canary the leak check searches for is never written, so CrossArmIsolationClean=true is vacuous
+--- FAIL: TestL03Red_OwnCanaryIsPresentInEachSlot (2.79s)
+    l03_red_probe_test.go:72: arm responses with hidden reasoning=1 report.allHiddenReasoningExcluded=true
+    l03_red_probe_test.go:74: report flag is a constant: 1 hidden-reasoning responses observed, flag still true
+--- FAIL: TestL03Red_HiddenReasoningFlagReflectsResponses (40.81s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	44.464s
+FAIL

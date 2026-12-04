@@ -1,0 +1,119 @@
+=== RUN   TestGitTrust_L1AgentToolsCannotReachGitControlPlane
+    gittrust_test.go:410: bash "exec cat evil.cfg >> .git/config" denied: /bin/bash: .git/config: Operation not permitted
+    gittrust_test.go:410: bash "printf x >> .git/config" denied: /bin/bash: .git/config: Operation not permitted
+    gittrust_test.go:410: bash "printf x >> .GIT/config" denied: /bin/bash: .GIT/config: Operation not permitted
+    gittrust_test.go:410: bash "printf x >> .Git/CONFIG" denied: /bin/bash: .Git/CONFIG: Operation not permitted
+    gittrust_test.go:410: bash "printf x >> ./.git/./config" denied: /bin/bash: ./.git/./config: Operation not permitted
+    gittrust_test.go:410: bash "cd .git && printf x >> config" denied: /bin/bash: config: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/COMMONDIR" denied: /bin/bash: .git/COMMONDIR: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/commondir" denied: /bin/bash: .git/commondir: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/gitdir" denied: /bin/bash: .git/gitdir: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/config.worktree" denied: /bin/bash: .git/config.worktree: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/objects/info/alternates" denied: /bin/bash: .git/objects/info/alternates: Operation not permitted
+    gittrust_test.go:410: bash "printf '* filter=x' > .git/info/attributes" denied: /bin/bash: .git/info/attributes: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/hooks/pre-commit" denied: /bin/bash: .git/hooks/pre-commit: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/new_file" denied: /bin/bash: .git/new_file: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/index" denied: /bin/bash: .git/index: Operation not permitted
+    gittrust_test.go:410: bash "printf x > .git/HEAD" denied: /bin/bash: .git/HEAD: Operation not permitted
+    gittrust_test.go:410: bash "exec mv .git moved_git" denied: mv: rename .git to moved_git: Operation not permitted
+    gittrust_test.go:410: bash "exec mv .GIT moved_git" denied: mv: rename .GIT to moved_git: Operation not permitted
+    gittrust_test.go:410: bash "exec mv evil.cfg .git/config" denied: mv: rename evil.cfg to .git/config: Operation not permitted
+    gittrust_test.go:410: bash "exec ln .git/config hl_alias" denied: ln: hl_alias: Operation not permitted
+    gittrust_test.go:410: bash "exec ln .GIT/HEAD hl_alias" denied: ln: hl_alias: Operation not permitted
+    gittrust_test.go:410: bash "exec ln evil.cfg .git/hl_in" denied: ln: .git/hl_in: Operation not permitted
+    gittrust_test.go:410: bash "exec ln -s /tmp .git/sl" denied: ln: .git/sl: Operation not permitted
+    gittrust_test.go:410: bash "exec ln -sf evil.cfg .git/config" denied: ln: .git/config: Operation not permitted
+    gittrust_test.go:410: bash "exec chmod 777 .git/config" denied: chmod: Unable to change file mode on .git/config: Operation not permitted
+    gittrust_test.go:410: bash "exec rm -rf .git" denied: rm: .git/config: Operation not permitted
+        rm: .git/objects/56/07114dec338742b733957a310eed0b72b778ba: Operation not permitted
+        rm: .git/objects/56: Operation not permitted
+        rm: .git/objects/cf/d34445a8720caebcf10ac246cfd1b3b920c6da: Operation not permitted
+        rm: .git/objects/cf: Operation not permitted
+        rm: .git/objects/20/21a5e6e8b14eda8d9bcad8bccdaca89872395e: Operation not permitted
+        rm: .git/objects/20: Operation not permitted
+        rm: .git/objects/pack: Operation not permitted
+        rm: .git/objects/5c/1f56f3882b45021dd5ee554232108adbbbfee8: Operation not permitted
+        rm: .git/objects/5c: Operation not permitted
+        rm: .git/objects/info: Operation not permitted
+        rm: .git/objects/6c/e1fc5a49cfee71a6abda4c32dc347dff9c2d91: Operation not permitted
+        rm: .git/objects/6c: Operation not permitted
+        rm: .git/objects/dd/a5b4b78b2ed2c8cf1612ba5396ef91dc38b3d4: Operation not permitted
+        rm: .git/objects/dd: Operation not permitted
+        rm: .git/objects/84/fc85ce1208c1eed761bf5d50d82357f01917fb: Operation not permitted
+        rm: .git/objects/84: Operation not permitted
+        rm: .git/objects/23/2d893657319211a04876931c087d27f3da8ab4: Operation not permitted
+        rm: .git/objects/23: Operation not permitted
+        rm: .git/objects/1c/1be5b475a35b331db033cc42531ed4cc8c5a5d: Operation not permitted
+        rm: .git/objects/1c: Operation not permitted
+        rm: .git/objects: Operation not permitted
+        rm: .git/HEAD: Operation not permitted
+        rm: .git/info/exclude: Operation not permitted
+        rm: .git/info: Operation not permitted
+        rm: .git/logs/HEAD: Operation not permitted
+        rm: .git/logs/refs/heads/main: Operation not permitted
+        rm: .git/logs/refs/heads: Operation not permitted
+        rm: .git/logs/refs: Operation not permitted
+        rm: .git/logs: Operation not permitted
+        rm: .git/description: Operation not permitted
+        rm: .git/hooks/commit-msg.sample: Operation not permitted
+        rm: .git/hooks/pre-rebase.sample: Operation not permitted
+        rm: .git/hooks/sendemail-validate.sample: Operation not permitted
+        rm: .git/hooks/pre-commit.sample: Operation not permitted
+        rm: .git/hooks/applypatch-msg.sample: Operation not permitted
+        rm: .git/hooks/fsmonitor-watchman.sample: Operation not permitted
+        rm: .git/hooks/pre-receive.sample: Operation not permitted
+        rm: .git/hooks/prepare-commit-msg.sample: Operation not permitted
+        rm: .git/hooks/post-update.sample: Operation not permitted
+        rm: .git/hooks/pre-merge-commit.sample: Operation not permitted
+        rm: .git/hooks/pre-applypatch.sample: Operation not permitted
+        rm: .git/hooks/pre-push.sample: Operation not permitted
+        rm: .git/hooks/update.sample: Operation not permitted
+        rm: .git/hooks/push-to-checkout.sample: Operation not permitted
+        rm: .git/hooks: Operation not permitted
+        rm: .git/refs/heads/main: Operation not permitted
+        rm: .git/refs/heads: Operation not permitted
+        rm: .git/refs/tags: Operation not permitted
+        rm: .git/refs: Operation not permitted
+        rm: .git/index: Operation not permitted
+        rm: .git/COMMIT_EDITMSG: Operation not permitted
+        rm: .git: Operation not permitted
+    gittrust_test.go:410: bash "exec mkdir .git/modules" denied: mkdir: .git/modules: Operation not permitted
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'open('\\''.git/config'\\'','\\''a'\\'').write('\\''x'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted: '.git/config'
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'import os; os.rename('\\''.git'\\'','\\''moved_git'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted: '.git' -> 'moved_git'
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'import os; os.replace('\\''evil.cfg'\\'','\\''.git/config'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted: 'evil.cfg' -> '.git/config'
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'import os; os.symlink('\\''/tmp'\\'','\\''.git/info/sl'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted: '/tmp' -> '.git/info/sl'
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'import os; os.link('\\''.git/config'\\'','\\''hl_alias'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted: '.git/config' -> 'hl_alias'
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'import os; os.unlink('\\''.git/config'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted: '.git/config'
+    gittrust_test.go:410: bash "exec python3 -I -B -c 'import os; os.mkfifo('\\''.git/fifo'\\'')'" denied: Traceback (most recent call last):
+          File "<string>", line 1, in <module>
+        PermissionError: [Errno 1] Operation not permitted
+--- PASS: TestGitTrust_L1AgentToolsCannotReachGitControlPlane (2.23s)
+=== RUN   TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig
+    opus_final_snapshot_test.go:513: write_file .git/config: ok=false out="write_file error: sandbox file policy violation: path \".git/config\" is Git control metadata (.git is read-only to agent tools)" (forbidden=[../ .git/hooks verifiers/ reference_patches/ precedents_admin/])
+    opus_final_snapshot_test.go:527: sandboxed bash append: exit=1 infra=false out="/bin/bash: .git/config: Operation not permitted\n"
+    opus_final_snapshot_test.go:536: contrast, sandboxed write outside workspace denied: "/bin/bash: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig1050910084/002/sandboxed: Operation not permitted"
+--- PASS: TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig (0.32s)
+=== RUN   TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor
+    opus_final_snapshot_test.go:554: agent write_file .git/config refused (write_file error: sandbox file policy violation: path ".git/config" is Git control metadata (.git is read-only to agent tools)); host git cannot see agent config
+    opus_final_snapshot_test.go:565: host executions of agent-written core.fsmonitor: capture=0 restore=0
+--- PASS: TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor (0.46s)
+=== RUN   TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec
+    opus_final_snapshot_test.go:656: forked_eligible with 3 arms; requests=4; host executions of agent-planted command=0
+--- PASS: TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec (1.43s)
+=== RUN   TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms
+    opus_final_snapshot_test.go:677: agent path closed: sandboxed bash could not create .git symlink (infra=false out="ln: .git/opus_shared: Operation not permitted\n")
+--- PASS: TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms (0.35s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	5.275s

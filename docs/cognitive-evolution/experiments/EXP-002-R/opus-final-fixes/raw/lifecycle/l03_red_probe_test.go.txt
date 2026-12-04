@@ -1,0 +1,76 @@
+package exp002r
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Red probe for OPUS-FINAL-LIFECYCLE-03 on the pre-fix base. Not committed.
+
+func TestL03Red_OwnCanaryIsPresentInEachSlot(t *testing.T) {
+	root, specs, mp := lcCorpus(t)
+	spec := specs[0]
+	up := httptest.NewServer(mp)
+	defer up.Close()
+	proxy := lcProxy(t, up.URL, nil)
+	srv := httptest.NewServer(proxy)
+	defer srv.Close()
+	work := filepath.Join(t.TempDir(), "tasks")
+	res := opusLifecycleRunTask(t, ExecutorConfig{CorpusRoot: root, ProxyBaseURL: srv.URL, Proxy: proxy, WorkRootDir: work,
+		Budget: DefaultStage1BudgetSpec(), RandomSeed: 7, SystemPrompt: DefaultSystemPrompt, ArmTimeoutOverride: 60 * time.Second}, spec)
+	for i, arm := range res.ArmOrder {
+		token := []byte("ARM_CANARY_" + spec.TaskID + "_" + arm)
+		found := false
+		_ = filepath.Walk(filepath.Join(work, spec.TaskID, "slot_"+string(rune('0'+i))), func(p string, info os.FileInfo, err error) error {
+			if err == nil && info.Mode().IsRegular() {
+				if b, _ := os.ReadFile(p); bytes.Contains(b, token) {
+					found = true
+				}
+			}
+			return nil
+		})
+		t.Logf("%s clean=%v ownCanaryOnDisk=%v", arm, res.Arms[arm].CrossArmIsolationClean, found)
+		if !found {
+			t.Errorf("%s: the canary the leak check searches for is never written, so CrossArmIsolationClean=%v is vacuous", arm, res.Arms[arm].CrossArmIsolationClean)
+		}
+	}
+}
+
+func TestL03Red_HiddenReasoningFlagReflectsResponses(t *testing.T) {
+	root, specs, mp := lcCorpus(t)
+	id := specs[0].TaskID + "-" + ArmInjectHint + "-s1"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		mp.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		if r.Header.Get("X-Request-ID") == id {
+			var doc map[string]any
+			_ = json.Unmarshal(body, &doc)
+			doc["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["reasoning_content"] = "HIDDEN"
+			body, _ = json.Marshal(doc)
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	}))
+	defer up.Close()
+	rep := lcRunAll(t, root, lcProxy(t, up.URL, nil), 20261203)
+	stripped := 0
+	for _, tr := range rep.Tasks {
+		for _, a := range tr.Arms {
+			stripped += a.HiddenReasoningStrippedCnt
+		}
+	}
+	t.Logf("arm responses with hidden reasoning=%d report.allHiddenReasoningExcluded=%v", stripped, rep.AllHiddenReasoningExcl)
+	if stripped > 0 && rep.AllHiddenReasoningExcl {
+		t.Errorf("report flag is a constant: %d hidden-reasoning responses observed, flag still true", stripped)
+	}
+}

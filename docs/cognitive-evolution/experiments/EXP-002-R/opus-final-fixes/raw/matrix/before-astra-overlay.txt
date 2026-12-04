@@ -1,0 +1,8 @@
+$ go test -race -count=1 -timeout=120s -overlay /tmp/exp002r-fix/matrix/ov-base.json -v -run '^TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix$' ./internal/cogevo/exp002r  # base=0affb599 (pre-fix) + Astra startup-delay.diff
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:283: S1-14 timeout injection expected verifier_timeout, got infrastructure_failure (passed=false timedOut=false dur=601ms out=infrastructure_failure)
+--- FAIL: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (7.15s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	7.664s
+FAIL
+EXIT 1

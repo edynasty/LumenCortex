@@ -1,0 +1,174 @@
+diff --git a/internal/cogevo/exp002r/opus_final_lifecycle_test.go b/internal/cogevo/exp002r/opus_final_lifecycle_test.go
+index 31dd2d49..9801fbad 100644
+--- a/internal/cogevo/exp002r/opus_final_lifecycle_test.go
++++ b/internal/cogevo/exp002r/opus_final_lifecycle_test.go
+@@ -37,7 +37,7 @@ func opusLifecycleProxy(t *testing.T, upstreamURL string, maxTokensPerBranch int
+ 
+ func opusLifecycleRunTask(t *testing.T, cfg ExecutorConfig, spec Stage1TaskSpec) PairedTaskResult {
+ 	t.Helper()
+-	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
++	modelCfg := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
+ 	toolsCfg := ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: []string{"../", ".git/hooks", "verifiers/", "reference_patches/", "precedents_admin/"}}
+ 	envWL := map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
+ 	activeStart := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+@@ -146,9 +146,10 @@ func TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms
+ 	}
+ }
+ 
+-// Holds (impact on the whole pilot): the same single event during task 1 ends the entire
+-// 20-task run; RunStage1PairedFork returns err=nil with TotalTasksAttempted=1 and the report
+-// has no field enumerating the unattempted tasks (executor.go:440-442, 501-503).
++// Holds (impact on the whole pilot): the same single event during task 1 must no longer end
++// the 20-task run. Defect-pinning assertion inverted by OPUS-FINAL-LIFECYCLE-01/04 (it used to
++// require err=nil, TotalTasksAttempted=1, ProxyHalted=true): the arm deadline is an arm-local
++// ITT failure, every planned task is attempted, and the report reconciles all 20 tasks.
+ func TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError(t *testing.T) {
+ 	corpusRoot := locateStage1CorpusRoot(t)
+ 	_, specs, err := LoadStage1Corpus(corpusRoot)
+@@ -175,8 +176,16 @@ func TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError(t *t
+ 	t.Logf("err=%v corpusTasks=%d attempted=%d reportTasks=%d halted=%v reason=%s primary{total=%d infra=%d}",
+ 		err, len(specs), rep.TotalTasksAttempted, len(rep.Tasks), rep.ProxyHalted, rep.ProxyHaltReason,
+ 		rep.PrimaryContrast.TotalPairs, rep.PrimaryContrast.InfraIncompletePairs)
+-	if err != nil || rep.TotalTasksAttempted != 1 || !rep.ProxyHalted || len(specs) != 20 {
+-		t.Fatalf("expected silent early termination after task 1; err=%v attempted=%d halted=%v", err, rep.TotalTasksAttempted, rep.ProxyHalted)
++	if len(rep.Tasks) == 0 {
++		t.Fatalf("no task attempted: err=%v status=%s halt=%s", err, rep.RunStatus, rep.RunHaltReason)
++	}
++	s := rep.Tasks[0].Arms[ArmSilentControl]
++	t.Logf("runStatus=%s runHalt=%q notAttempted=%d armsNotRun=%d task0 silent=%s/%s infra=%v primaryPair=%s",
++		rep.RunStatus, rep.RunHaltReason, len(rep.TasksNotAttempted), len(rep.ArmsNotRun), s.StopReason, s.OutcomeCategory, s.InfraIncomplete, rep.Tasks[0].PrimaryPairOutcome)
++	if err != nil || rep.TotalTasksAttempted != 20 || rep.ProxyHalted || len(specs) != 20 ||
++		rep.RunStatus != RunStatusCompleted || rep.CorpusTasks != 20 || len(rep.TasksNotAttempted) != 0 || !rep.TasksReconciled || rep.CompletionErr() != nil ||
++		s.OutcomeCategory != OutcomeAgentArmTimeout || s.InfraIncomplete || rep.Tasks[0].PrimaryPairOutcome == "infra_incomplete" {
++		t.Fatalf("arm deadline must not end the pilot; err=%v attempted=%d halted=%v status=%s", err, rep.TotalTasksAttempted, rep.ProxyHalted, rep.RunStatus)
+ 	}
+ }
+ 
+@@ -342,7 +351,7 @@ func TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint(t *tes
+ 		return m
+ 	}
+ 	sMsgs, iMsgs, pMsgs := decode(ArmSilentControl), decode(ArmInjectHint), decode(ArmPlaceboHint)
+-	for _, k := range []string{"model", "tools", "temperature", "max_tokens", "reasoning_effort", "stream"} {
++	for _, k := range []string{"model", "tools", "temperature", "max_tokens", "thinking", "stream"} {
+ 		a, b, c := string(first[ArmSilentControl][k]), string(first[ArmInjectHint][k]), string(first[ArmPlaceboHint][k])
+ 		if a != b || a != c {
+ 			t.Fatalf("field %q differs across arms", k)
+diff --git a/internal/cogevo/exp002r/opus_final_sandbox_test.go b/internal/cogevo/exp002r/opus_final_sandbox_test.go
+index 9abc27fc..c346e49c 100644
+--- a/internal/cogevo/exp002r/opus_final_sandbox_test.go
++++ b/internal/cogevo/exp002r/opus_final_sandbox_test.go
+@@ -686,7 +686,7 @@ func opusFinalProxy(t *testing.T, upstream string) *AdmissionProxy {
+ 
+ // Exact wire bytes the runner would forward upstream (after proxy canonicalization).
+ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
+-	payload, err := BuildOpenAIChatRequest(ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}, opusFinalHistory(), StandardToolNames())
++	payload, err := BuildOpenAIChatRequest(ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}, opusFinalHistory(), StandardToolNames())
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -710,14 +710,16 @@ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
+ 	t.Logf("WIRE_TOP_KEYS %v", keys)
+ 	t.Logf("WIRE_CANONICAL_WITHOUT_TOOLS %s", trimmed)
+ 	t.Logf("WIRE_TOOLS %s", top["tools"])
+-	if !slices.Equal(keys, []string{"max_tokens", "messages", "model", "reasoning_effort", "stream", "temperature", "tools"}) {
++	// Defect-pinning inverted (OPUS-FINAL-SANDBOX-03, Owner D-1): the wire carries
++	// thinking:{"type":"disabled"} and no reasoning_effort.
++	if !slices.Equal(keys, []string{"max_tokens", "messages", "model", "stream", "temperature", "thinking", "tools"}) {
+ 		t.Errorf("unexpected top-level wire keys: %v", keys)
+ 	}
+-	if string(top["stream"]) != "false" || string(top["reasoning_effort"]) != `"medium"` || string(top["model"]) != `"deepseek-v4.1-flash"` {
++	if string(top["stream"]) != "false" || string(top["thinking"]) != `{"type":"disabled"}` || string(top["model"]) != `"deepseek-v4.1-flash"` {
+ 		t.Errorf("unexpected wire values: %s", trimmed)
+ 	}
+-	if strings.Contains(string(canonical), "reasoning_content") || strings.Contains(string(canonical), "thinking") {
+-		t.Errorf("hidden reasoning or thinking field on wire")
++	if strings.Contains(string(canonical), "reasoning_content") || strings.Contains(string(canonical), "reasoning_effort") {
++		t.Errorf("hidden reasoning or effort field on wire")
+ 	}
+ 	var tools []map[string]any
+ 	_ = json.Unmarshal(top["tools"], &tools)
+@@ -726,9 +728,9 @@ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
+ 			t.Errorf("tool type %v", tl["type"])
+ 		}
+ 	}
+-	// The proxy request allowlist (meter_contract.go:155-160) refuses any
+-	// thinking-mode control other than reasoning_effort low/medium/high.
+-	for _, extra := range []string{`"thinking":{"type":"disabled"}`, `"thinking_effort":"medium"`, `"tool_choice":"auto"`} {
++	// The proxy request allowlist refuses every thinking-effort control and
++	// accepts the thinking toggle only as exactly {"type":"disabled"}.
++	for _, extra := range []string{`"reasoning_effort":"medium"`, `"thinking_effort":"medium"`, `"tool_choice":"auto"`} {
+ 		body := strings.Replace(string(raw), `{"model"`, `{`+extra+`,"model"`, 1)
+ 		_, _, err := p.meter.request([]byte(body))
+ 		t.Logf("METER_ALLOWLIST extra=%s err=%v", extra, err)
+@@ -736,10 +738,19 @@ func TestOpusFinalSandbox_Holds_WireShape(t *testing.T) {
+ 			t.Errorf("meter accepted %s: %v", extra, err)
+ 		}
+ 	}
+-	for _, effort := range []string{"none", "max"} {
+-		body := strings.Replace(string(raw), `"reasoning_effort":"medium"`, `"reasoning_effort":"`+effort+`"`, 1)
++	for _, thinking := range []string{`{"type":"enabled"}`, `{"type":"disabled","budget_tokens":1}`, `{}`, `"disabled"`, `null`} {
++		body := strings.Replace(string(raw), `"thinking":{"type":"disabled"}`, `"thinking":`+thinking, 1)
+ 		_, _, err := p.meter.request([]byte(body))
+-		t.Logf("METER_ALLOWLIST reasoning_effort=%s err=%v", effort, err)
++		t.Logf("METER_ALLOWLIST thinking=%s err=%v", thinking, err)
++		if err == nil || err.Error() != "UNSUPPORTED_THINKING_MODE" {
++			t.Errorf("meter accepted thinking=%s: %v", thinking, err)
++		}
++	}
++	missing := strings.Replace(string(raw), `"thinking":{"type":"disabled"},`, ``, 1)
++	_, _, err = p.meter.request([]byte(missing))
++	t.Logf("METER_ALLOWLIST thinking=<absent> err=%v", err)
++	if err == nil || err.Error() != "THINKING_MODE_NOT_DISABLED" {
++		t.Errorf("meter accepted a tool-bearing body without thinking disabled: %v", err)
+ 	}
+ }
+ 
+@@ -819,7 +830,7 @@ func TestOpusFinalSandbox_Holds_ToolHistoryIntegrity(t *testing.T) {
+ 			"tool_calls": []any{wireTool("call_a", "bash", map[string]string{"command": "ls"})}}))
+ 	}))
+ 	defer srv.Close()
+-	_, _, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "r", "exp002r/x/prefork/S1-01/s2", ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048}, h, names)
++	_, _, err := sendProviderRequest(context.Background(), srv.Client(), srv.URL, "r", "exp002r/x/prefork/S1-01/s2", ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}, h, names)
+ 	if !errors.Is(err, ErrProtocolViolation) {
+ 		t.Errorf("reused provider tool_call id accepted: %v", err)
+ 	}
+@@ -828,7 +839,7 @@ func TestOpusFinalSandbox_Holds_ToolHistoryIntegrity(t *testing.T) {
+ // One client call == one upstream hit for 5xx, 429 and a dropped connection,
+ // both on the direct client and through the admission proxy.
+ func TestOpusFinalSandbox_Holds_NoRetryNoFallback(t *testing.T) {
+-	model := ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048}
++	model := ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
+ 	for _, mode := range []string{"500", "429", "drop"} {
+ 		var hits atomic.Int64
+ 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+@@ -922,7 +933,7 @@ func TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip(t *testing.T) {
+ 		writeTurnJSON(w, responseEnvelope(reason, msg))
+ 	}))
+ 	defer up.Close()
+-	model := ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048}
++	model := ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048}
+ 	msgs := opusFinalHistory()[:2]
+ 	client := &http.Client{Timeout: 5 * time.Second}
+ 	r1, _, err := sendProviderRequest(context.Background(), client, up.URL, "r1", "exp002r/x/prefork/S1-01/s1", model, msgs, StandardToolNames())
+diff --git a/internal/cogevo/exp002r/opus_final_snapshot_test.go b/internal/cogevo/exp002r/opus_final_snapshot_test.go
+index a8b450e2..fead082e 100644
+--- a/internal/cogevo/exp002r/opus_final_snapshot_test.go
++++ b/internal/cogevo/exp002r/opus_final_snapshot_test.go
+@@ -64,7 +64,7 @@ func opusSnapCapture(spec Stage1TaskSpec, ws, backup string) (ForkSnapshot, erro
+ 		spec.TaskID, ws, backup, opusSnapValidMsgs(),
+ 		TaskRuntimeState{TaskID: spec.TaskID, PreforkSteps: 1, LastErrorClass: "keyerror", TrailingFailure: true},
+ 		ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: slices.Clone(spec.ForbiddenPaths)},
+-		ModelConfig{Model: FixedModelID, Temperature: 0, ThinkingEffort: "medium", MaxOutputTokens: 2048},
++		ModelConfig{Model: FixedModelID, Temperature: 0, Thinking: ThinkingDisabled, MaxOutputTokens: 2048},
+ 		DefaultSystemPrompt, spec.AccessiblePrecedents,
+ 		BranchBudgetAllocation{MaxStepsPerBranch: 15, MaxTokensPerBranch: 120_000, TimeoutSeconds: 900},
+ 		map[string]string{"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}, 20261203, PermuteArms(20261203, spec.TaskID),
+@@ -620,7 +620,7 @@ func opusSnapRunTask(t *testing.T, prepare func(work, taskID string, armOrder []
+ 	defer srv.Close()
+ 	res, runErr := executeOnePairedTask(context.Background(), &http.Client{Timeout: 6 * time.Second},
+ 		ExecutorConfig{CorpusRoot: corpus, WorkRootDir: work, ProxyBaseURL: srv.URL, Proxy: proxy, Budget: b, SystemPrompt: "PUBLIC PROMPT"},
+-		spec, ModelConfig{Model: FixedModelID, ThinkingEffort: "medium", MaxOutputTokens: 2048},
++		spec, ModelConfig{Model: FixedModelID, Thinking: ThinkingDisabled, MaxOutputTokens: 2048},
+ 		ToolConfig{EnabledTools: StandardToolNames(), ForbiddenPaths: slices.Clone(spec.ForbiddenPaths)},
+ 		map[string]string{"TZ": "UTC"}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+ 	mu.Lock()

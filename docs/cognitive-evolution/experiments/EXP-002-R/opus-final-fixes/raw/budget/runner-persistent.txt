@@ -1,0 +1,26 @@
+2026/12/04 09:29:06 Wrote EXP-002-R mock-e2e report (136557 bytes) to /tmp/exp002r-fix/budget/mock-e2e-persistent.json
+persistent-create exit=0
+2026/12/04 09:29:06 mock-e2e drill failed: proxy budget state uncertain or corrupted; fail-closed: experiment already exists or was partially created; create refused: /tmp/exp002r-fix/budget/stateroot.5bcI/registry/runs/13c5c5cf52c333fe1fcbfb104d876c8cf0e251efca061a6682f08faa32c66017.created
+persistent-recreate exit=1
+/tmp/exp002r-fix/budget/stateroot.5bcI:
+registry
+runs
+
+/tmp/exp002r-fix/budget/stateroot.5bcI/registry:
+authorizations
+runs
+
+/tmp/exp002r-fix/budget/stateroot.5bcI/registry/authorizations:
+4611c3068baeb85c0a1f34cbe97d320b6d50f7fcd9cc0e5888670f97b422ce3b.claim
+
+/tmp/exp002r-fix/budget/stateroot.5bcI/registry/runs:
+13c5c5cf52c333fe1fcbfb104d876c8cf0e251efca061a6682f08faa32c66017.complete
+13c5c5cf52c333fe1fcbfb104d876c8cf0e251efca061a6682f08faa32c66017.created
+
+/tmp/exp002r-fix/budget/stateroot.5bcI/runs:
+exp002r-budget-drill
+
+/tmp/exp002r-fix/budget/stateroot.5bcI/runs/exp002r-budget-drill:
+proxy_state.json
+proxy_state.json.complete
+proxy_state.json.created

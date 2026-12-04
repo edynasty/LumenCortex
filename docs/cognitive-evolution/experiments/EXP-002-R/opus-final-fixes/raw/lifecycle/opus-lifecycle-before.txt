@@ -1,0 +1,32 @@
+=== RUN   TestOpusFinalBudget_Holds_UntrustedUpstreamAndRecoveryRefused
+--- PASS: TestOpusFinalBudget_Holds_UntrustedUpstreamAndRecoveryRefused (0.02s)
+=== RUN   TestOpusFinalBudget_Holds_LocalCostThresholdNonBindingUnderTokenCap
+    opus_final_budget_test.go:814: 12M tokens at output rate = $10.08 < $15.00 local threshold
+--- PASS: TestOpusFinalBudget_Holds_LocalCostThresholdNonBindingUnderTokenCap (0.00s)
+=== RUN   TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms
+    opus_final_lifecycle_test.go:118: armOrder=[silent_control inject_hint placebo_hint] seed=1
+    opus_final_lifecycle_test.go:119: silent: outcome=agent_arm_timeout itt=agent_arm_timeout infra=false stop=agent_arm_timeout fail=provider_timeout
+    opus_final_lifecycle_test.go:122: inject_hint: outcome=experiment_interrupted itt=infra_incomplete infra=true stop=run_stopped fail=proxy_stopped requests=0
+    opus_final_lifecycle_test.go:122: placebo_hint: outcome=experiment_interrupted itt=infra_incomplete infra=true stop=run_stopped fail=proxy_stopped requests=0
+    opus_final_lifecycle_test.go:125: proxy: halted=true reason=UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED uncertainLockedTokens=5943 primaryPair=infra_incomplete placeboPair=infra_incomplete
+    opus_final_lifecycle_test.go:145: arm deadline coupled to global halt: proxy durably halted by an arm-local deadline: UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED; inject_hint dropped as infra_incomplete (run_stopped/proxy_stopped); placebo_hint dropped as infra_incomplete (run_stopped/proxy_stopped); primary pair excluded although silent_control is a pre-registered ITT failure
+--- FAIL: TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms (4.46s)
+=== RUN   TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError
+    opus_final_lifecycle_test.go:175: err=<nil> corpusTasks=20 attempted=1 reportTasks=1 halted=true reason=UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED primary{total=1 infra=1}
+--- PASS: TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError (3.47s)
+=== RUN   TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure
+    opus_final_lifecycle_test.go:231: cap=6927 prefork=5065 s1res=5943 s1settled=764 s2res=6419
+    opus_final_lifecycle_test.go:234: silent_control: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:234: placebo_hint: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:234: inject_hint: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:236: proxy halted=false primaryPair=infra_incomplete
+    opus_final_lifecycle_test.go:248: branch token cap lifecycle: local branch token cap reported as provider failure: provider_rate_limited_http_429; budget-exhausted arm dropped as infra_incomplete without verification (step-cap analogue is verified as ITT)
+--- FAIL: TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure (5.79s)
+=== RUN   TestOpusFinalLifecycle_Holds_NoMatchedPrecedentNoArmsNoBranchRequests
+    opus_final_lifecycle_test.go:287: forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent preforkReqs=1 ledger=1 branchReqs=0 mockHits=1 slots=[] arms=0
+--- PASS: TestOpusFinalLifecycle_Holds_NoMatchedPrecedentNoArmsNoBranchRequests (0.52s)
+=== RUN   TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint
+    opus_final_lifecycle_test.go:360: tools=2278 bytes identical; prefixMsgs=4; inject(user,159B)="[cognitive_hint:precedent_locator hint_id=hint_5af659a465f3d62e2e79133b5504da50 locators=prec_s1_01_hist#4@1 read_via=read_precedent] diagnostic_class=keyerror"
+    opus_final_lifecycle_test.go:361: placebo(user,159B)="[cognitive_hint:placebo_neutral note=.........................................................................................................................]"
+    opus_final_lifecycle_test.go:378: arm position counts over 20 tasks (seed 20261203): map[inject_hint:map[0:7 1:8 2:5] placebo_hint:map[0:4 1:7 2:9] silent_control:map[0:9 1:5 2:6]]
+--- PASS: TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint (3.50s)

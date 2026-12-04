@@ -1,0 +1,7 @@
+{
+  "config_sha256": "2dccae2014bc09f0510b98dead202402358a55c77f48880e8298dd69ec1635a9",
+  "request1_sha256": "5f1ac291ec11ed3d62e666a2b820cba8efdc084aef9723ef207a8af1d56ab423",
+  "request1_bytes": 663,
+  "template_sha256": "75bc487c1abed4be0c314c89525d81b9090192040b3b97ce27067f9f47e3bc64",
+  "pins_match": true
+}

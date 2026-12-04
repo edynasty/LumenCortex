@@ -1,0 +1,83 @@
+# host Darwin 27.0.0 arm64 go go1.26.5 cores=10 busy_loops=10 head=0affb599+worktree
+## run 1 2026-12-04T02:19:36Z loadavg: { 233.35 272.20 160.36 }
+$ go test -race -count=1 -timeout=300s -v -run '^(TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix|TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut|TestBatchD_S1F05_StartupBarrierThenCancelInterrupts|TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop|TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites)$' ./internal/cogevo/exp002r/
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (2.93s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (10.28s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (13.32s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenCancelInterrupts
+--- PASS: TestBatchD_S1F05_StartupBarrierThenCancelInterrupts (0.10s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut
+--- PASS: TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut (5.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	33.312s
+exit=0
+## run 2 2026-12-04T02:20:15Z loadavg: { 210.96 261.10 161.40 }
+$ go test -race -count=1 -timeout=300s -v -run '^(TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix|TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut|TestBatchD_S1F05_StartupBarrierThenCancelInterrupts|TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop|TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites)$' ./internal/cogevo/exp002r/
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (2.89s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (10.34s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.93s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenCancelInterrupts
+--- PASS: TestBatchD_S1F05_StartupBarrierThenCancelInterrupts (0.13s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut
+--- PASS: TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut (5.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	32.704s
+exit=0
+## run 3 2026-12-04T02:20:51Z loadavg: { 226.14 259.30 164.76 }
+$ go test -race -count=1 -timeout=300s -v -run '^(TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix|TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut|TestBatchD_S1F05_StartupBarrierThenCancelInterrupts|TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop|TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites)$' ./internal/cogevo/exp002r/
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (2.95s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (10.56s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.81s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenCancelInterrupts
+--- PASS: TestBatchD_S1F05_StartupBarrierThenCancelInterrupts (0.10s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut
+--- PASS: TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut (5.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	32.784s
+exit=0
+## run 4 2026-12-04T02:21:26Z loadavg: { 229.30 256.33 167.48 }
+$ go test -race -count=1 -timeout=300s -v -run '^(TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix|TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut|TestBatchD_S1F05_StartupBarrierThenCancelInterrupts|TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop|TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites)$' ./internal/cogevo/exp002r/
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (2.78s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (10.39s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.23s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenCancelInterrupts
+--- PASS: TestBatchD_S1F05_StartupBarrierThenCancelInterrupts (0.10s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut
+--- PASS: TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut (5.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	31.949s
+exit=0
+## run 5 2026-12-04T02:22:01Z loadavg: { 230.54 253.56 170.04 }
+$ go test -race -count=1 -timeout=300s -v -run '^(TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix|TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut|TestBatchD_S1F05_StartupBarrierThenCancelInterrupts|TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop|TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites)$' ./internal/cogevo/exp002r/
+=== RUN   TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites
+--- PASS: TestBatchD_S1F05_VerifierTimeoutProcessTreeCleanupAndNoPostTimeoutWrites (2.78s)
+=== RUN   TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop
+--- PASS: TestBatchD_STAT03_AgentArmTimeoutCountsAsITTFailureNotInfraDrop (10.42s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.78s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenCancelInterrupts
+--- PASS: TestBatchD_S1F05_StartupBarrierThenCancelInterrupts (0.14s)
+=== RUN   TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut
+--- PASS: TestBatchD_S1F05_StartupBarrierThenDeadlineTimesOut (5.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	32.497s
+exit=0
+exit=0
+## finished 2026-12-04T02:22:35Z

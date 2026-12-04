@@ -1,0 +1,30 @@
+# stress: 10 busy loops; loadavg { 203.34 244.61 170.65 }
+$ go test -race -count=8 -timeout=600s -v -run '^TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix$' ./internal/cogevo/exp002r/
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.98s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (13.08s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.55s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (13.49s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (12.67s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (13.82s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (13.75s)
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (13.01s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	106.685s
+exit=0
+# end loadavg { 250.23 243.11 178.58 }

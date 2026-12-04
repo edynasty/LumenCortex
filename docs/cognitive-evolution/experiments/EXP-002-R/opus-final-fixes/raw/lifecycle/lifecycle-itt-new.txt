@@ -1,0 +1,32 @@
+=== RUN   TestLifecycleITT_ArmTimeoutDuringToolIsArmLocal
+    lifecycle_itt_test.go:137: silent: stop=agent_arm_timeout outcome=agent_arm_timeout infra=false requests=1 timeMs=8006; halted=false runHalt="" primary=n10_inject_win
+--- PASS: TestLifecycleITT_ArmTimeoutDuringToolIsArmLocal (10.78s)
+=== RUN   TestLifecycleITT_InFlightArmDeadlineSettlesUsage
+    lifecycle_itt_test.go:177: silent: stop=agent_arm_timeout requests=1 tokens=764 toolCalls=0 timeMs=2555; ledger=&{Seq:2 TimestampUTC:2026-12-04T02:08:44.11791Z RequestID:S1-01-silent_control-s1 ExpTag:exp002r/paired_fork_pilot/silent_control/S1-01/s1 Stage:paired_fork_pilot Branch:silent_control TaskID:S1-01 Step:1 Model:deepseek-v4.1-flash Status:completed UpstreamStatus:200 Bounds:{Input:4962 Output:2048 Extra:0} ReservedTokens:7010 ReservedCostPicos:4499040000 ReservedCostUSD:0.00449904 ObservedUsage:0xc000460930 ObservedCostPicos:0xc000332fa8 PromptTokens:700 CachedTokens:590 CompletionTokens:64 ExtraTokens:0 TotalTokens:764 SettledEstCostPicos:445760000 SettledEstCostUSD:0.00044576 HaltNote:}
+--- PASS: TestLifecycleITT_InFlightArmDeadlineSettlesUsage (4.60s)
+=== RUN   TestLifecycleITT_CanceledInFlightRequestFailsClosed
+    lifecycle_itt_test.go:221: first(silent_control): stop=provider_request_canceled outcome=provider_failure fail=provider_timeout; runHalt=provider_billing_unconfirmed
+2026/12/04 10:08:57 httptest.Server blocked in Close after 5 seconds, waiting for connections:
+  *net.TCPConn 0xc000102090 127.0.0.1:58043 in state active
+--- PASS: TestLifecycleITT_CanceledInFlightRequestFailsClosed (61.08s)
+=== RUN   TestLifecycleITT_UnconfirmedBillingHaltsRunAndListsUnattemptedTasks
+    lifecycle_itt_test.go:263: runStatus=halted_incomplete runHalt=provider_billing_unconfirmed proxyHalted=true proxyReason=UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED attempted=1 notAttempted=19 armsNotRun=[{S1-01 placebo_hint provider_billing_unconfirmed} {S1-01 inject_hint provider_billing_unconfirmed}] scope="partial_run_stopped_by_provider_billing_unconfirmed: contrasts cover only the 1 eligible pairs attempted before the stop (complete pairs only; pairs cut by the stop are infra_incomplete); 19 planned tasks not attempted; not a pilot result"
+--- PASS: TestLifecycleITT_UnconfirmedBillingHaltsRunAndListsUnattemptedTasks (1.32s)
+=== RUN   TestLifecycleITT_RealUpstream429IsProviderFailure
+    lifecycle_itt_test.go:305: inject: stop=provider_failure outcome=provider_failure fail=provider_rate_limited_http_429 infra=true; halted=false runHalt=""
+--- PASS: TestLifecycleITT_RealUpstream429IsProviderFailure (1.92s)
+=== RUN   TestLifecycleITT_OwnerStopHaltsRunExplicitly
+    lifecycle_itt_test.go:341: runStatus=halted_incomplete runHalt=owner_stop proxyHalted=true proxyReason=owner_manual_halt attempted=1 notAttempted=19 armsNotRun=[{S1-01 placebo_hint owner_stop} {S1-01 inject_hint owner_stop}] scope="partial_run_stopped_by_owner_stop: contrasts cover only the 1 eligible pairs attempted before the stop (complete pairs only; pairs cut by the stop are infra_incomplete); 19 planned tasks not attempted; not a pilot result"
+--- PASS: TestLifecycleITT_OwnerStopHaltsRunExplicitly (1.28s)
+=== RUN   TestLifecycleITT_BudgetStateUntrustedHaltsRun
+    lifecycle_itt_test.go:367: runStatus=halted_incomplete runHalt=budget_state_untrusted proxyHalted=true proxyReason=PERSISTENCE_FAILED_CLOSED attempted=1 notAttempted=19 armsNotRun=[{S1-01 placebo_hint budget_state_untrusted} {S1-01 inject_hint budget_state_untrusted}] scope="partial_run_stopped_by_budget_state_untrusted: contrasts cover only the 1 eligible pairs attempted before the stop (complete pairs only; pairs cut by the stop are infra_incomplete); 19 planned tasks not attempted; not a pilot result"
+--- PASS: TestLifecycleITT_BudgetStateUntrustedHaltsRun (1.27s)
+=== RUN   TestLifecycleITT_RunBudgetCapStopsRun
+    lifecycle_itt_test.go:383: runStatus=halted_incomplete runHalt=run_budget_cap_reached proxyHalted=false proxyReason= attempted=1 notAttempted=19 armsNotRun=[{S1-01 inject_hint run_budget_cap_reached}] scope="partial_run_stopped_by_run_budget_cap_reached: contrasts cover only the 1 eligible pairs attempted before the stop (complete pairs only; pairs cut by the stop are infra_incomplete); 19 planned tasks not attempted; not a pilot result"
+--- PASS: TestLifecycleITT_RunBudgetCapStopsRun (1.55s)
+=== RUN   TestLifecycleITT_RestoreAllArmsBeforeRunning
+--- PASS: TestLifecycleITT_RestoreAllArmsBeforeRunning (0.74s)
+=== RUN   TestLifecycleITT_CompletionErrRejectsPartialRuns
+--- PASS: TestLifecycleITT_CompletionErrRejectsPartialRuns (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	86.221s

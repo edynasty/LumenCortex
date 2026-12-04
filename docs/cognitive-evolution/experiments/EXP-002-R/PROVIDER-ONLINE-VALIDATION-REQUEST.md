@@ -23,9 +23,10 @@
 
 验证目标路由能否 100% 满足 `internal/cogevo/exp002r/protocol_openai.go` 与 `ParseOpenAIChatResponse` 的 fail-closed 契约：
 
-1. **端点与非流式强约束**：`POST /v1/chat/completions` 携带 `"stream": false`、`max_tokens <= 256`、`temperature: 0.0`、`thinking_effort: "medium"`，响应须为 `HTTP 200` + `application/json`（严禁返回 `text/event-stream` SSE）。
+1. **端点与非流式强约束**：`POST /v1/chat/completions` 携带 `"stream": false`、`max_tokens = 256`、`temperature: 0`、`"thinking": {"type": "disabled"}`（Owner D-1；**不携带任何 effort 字段**），响应须为 `HTTP 200` + `application/json`（严禁返回 `text/event-stream` SSE）。两次请求的精确字节由冻结的预检程序生成并钉住哈希，见 §6.3。
 2. **工具声明与多轮回传**：请求 1 声明标准 OpenAI `tools` JSON Schema（`type: "function"`）并诱导单个最小只读/纯计算合成工具调用；核验响应 `choices[0].message.tool_calls` 具备合法非空 `id`、`type == "function"`、`function.name` 与合法 JSON `function.arguments`；请求 2 回传 `role: "tool"` + 对应 `tool_call_id` 后能正常返回非空公开 `content` 结束。
-3. **隐藏推理字段剥离边界**：若上游返回 `reasoning_content` / `reasoning` / 别名字段，验证本地解析器在不落盘、不回传隐藏文本的前提下能正常提取公开 `tool_calls` / `content`；若出现“仅返回隐藏推理而无任何公开 `content` 或 `tool_calls`”，记录为协议不兼容并立即终止。
+3. **隐藏推理字段**：思考模式已显式关闭，因此响应中**不应**出现 `reasoning_content` / `reasoning` / 别名字段，`completion_tokens_details.reasoning_tokens` 应为 `0` 或缺省。预检把出现任何隐藏推理字段或 `reasoning_tokens > 0` 视为停机条件（说明 `thinking` 未生效）；留存证据只保存剥离后的响应，并记录被剥离字段的名称与字节数，绝不落盘隐藏文本、绝不回传。
+4. **usage 字段形状（只读历史证据，2026-12-04 核对）**：`bench/evidence/bench001-smoke-preparation-20261031/preserved-metering-before-smoke/bodies/*.resp.txt`（2026-10-26，同一模型 `deepseek-v4.1-flash`，**流式**）中观测到的 usage 键为 `prompt_tokens`、`completion_tokens`、`total_tokens`、`prompt_tokens_details.cached_tokens`，未见 DeepSeek 原生的 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`；与冻结计量契约接受的键集合一致。**非流式响应与当前路由配置未观测过**：如果路由返回计量契约不认识的键，预检请求 1 会以 `USAGE_MISSING_OR_INVALID` 停机，不发请求 2；这本身是需要修订真实计量契约（`OPUS-FINAL-SYS-01`）的结论，不是预检故障。
 
 ---
 
@@ -35,6 +36,7 @@
 2. **明确披露诚实溯源边界**：
    - 仅靠上游 JSON 返回 `response.model == "deepseek-v4.1-flash"` 字符串别名，**本身不能密码学证明后端权重必为 DeepSeek V4.1 Flash 1017 且未发生静默路由改写**；
    - 因此本维度须**同步核对 Sub2API 网关侧/路由配置的实际目标渠道与请求记录**（不改配置、不导出密钥），确认无 fallback 规则、无跨模型降级路由。若无法从既有路由记录确认目标模型渠道，标为 `ROUTE_PROVENANCE_UNVERIFIED` 并中止解锁。
+3. **网关侧重试与故障转移（`OPUS-FINAL-PREFLIGHT-02`）**：本地“0 重试”只约束客户端。须从 Sub2API 既有路由与渠道配置中**只读**核实该路由的网关侧自动重试次数、跨账号/跨渠道故障转移目标与超时设置（不改配置、不导出密钥）。存在同模型网关重试或故障转移而无法逐请求定位实际渠道时，标为 `ROUTE_PROVENANCE_UNVERIFIED`。
 
 ---
 
@@ -47,6 +49,7 @@
    - 在 2 次验证请求完成后，核对授权 Sub2API / 上游账单流水中的实际记录（请求 ID/时间窗口、计费输入 Token、缓存命中 Token、计费输出/推理 Token、实际扣费 `ACTUAL COST USD`）；
    - 将响应体 `usage` 与账单流水逐项比对，确认：`cached_tokens` 未被双计、`reasoning_tokens` 是否计入 `completion_tokens` 或单独计费、以及 `https://models.dev/` 目录参考价与实际账单单价的偏差方向。
    - **硬纪律**：本地参考价估算绝不可冒充 `ACTUAL COST USD`；若无法获取对应请求的真实账单对账记录，标为 `BILLING_RECONCILIATION_UNVERIFIED`。
+   - **逐请求计数（`OPUS-FINAL-PREFLIGHT-02`）**：对账时检查每次客户端请求是否**恰好**对应一条计费记录；出现零条、多条或无法区分（网关重试/故障转移导致的重复计费）时，标为 `BILLING_RECONCILIATION_UNVERIFIED`。
 
 ---
 
@@ -85,7 +88,7 @@
 |---|---|
 | **最大请求总数** | **最多 `2` 次**真实请求（请求 1：触发 1 个合成工具调用；请求 2：回传该工具结果并获取最终文本） |
 | **并发数** | **`1`**（严格串行） |
-| **模型与参数** | `model = "deepseek-v4.1-flash"`、`stream = false`、`max_tokens <= 256`、`temperature = 0.0`、`thinking_effort = "medium"` |
+| **模型与参数** | `model = "deepseek-v4.1-flash"`、`stream = false`、`max_tokens = 256`（Stage 1 为 `2048`）、`temperature = 0`、`thinking = {"type":"disabled"}`、只带一个公开工具 `read_file` |
 | **输入内容** | **100% 非敏感极短合成提示**（不含项目代码、不含 PII、不含真实任务仓、不含任何密钥） |
 | **重试与回退** | **`0` 自动重试、`0` 模型 fallback、`0` 正式 Stage 1 任务执行** |
 | **预估参考费用** | `< $0.01 USD`（仍以实际 Sub2API 账单为准） |
@@ -93,14 +96,32 @@
 ### 6.2 立即停止条件（触发任一条即立刻终止并留存原始脱敏证据，绝不补发第 2 次或重试）
 
 1. **HTTP / 网络异常**：连接失败、超时、非 `200` 状态码（4xx/429/5xx）或响应超过 `2 MiB`；
-2. **协议 / 流式违约**：返回 `text/event-stream`、非法 JSON、缺失 `choices[0].message`、非法工具 JSON 参数或仅含隐藏推理无公开动作；
+2. **协议 / 流式违约**：返回 `text/event-stream`、非法 JSON、缺失 `choices[0].message`、请求 1 的工具调用数不为 1 或工具名不是 `read_file`、非法工具 JSON 参数、**出现任何隐藏推理字段**（思考关闭后不应出现）；
 3. **模型 / 路由违约**：响应缺失 `model`、`response.model != "deepseek-v4.1-flash"`、或既有 Sub2API 路由记录显示存在 fallback/非 1017 渠道；
-4. **计量 / 账单异常**：缺失或非法 `usage.prompt_tokens` / `usage.completion_tokens`、`cached_tokens > prompt_tokens`、发现 `completion_tokens` 不受 `max_tokens` 约束且无明确可信上界、或无法在 Sub2API/上游账单中定位对应消费记录；
+4. **计量 / 账单异常**：缺失或非法 `usage.prompt_tokens` / `usage.completion_tokens`、出现计量契约不认识的 usage 键、`cached_tokens > prompt_tokens`、`reasoning_tokens > 0`（思考未关闭）、发现 `completion_tokens` 不受 `max_tokens` 约束且无明确可信上界、或无法在 Sub2API/上游账单中定位对应消费记录；
 5. **凭据 / 边界异常**：任何凭据有暴露风险、或被要求新建/轮换/修改现有 Sub2API Key 配额权限；
 6. **Owner 随时叫停**。
+
+### 6.3 执行方法（`OPUS-FINAL-PREFLIGHT-01` / `OPUS-FINAL-SANDBOX-04`）
+
+完整操作手册：[`PROVIDER-PREFLIGHT-RUNBOOK.md`](PROVIDER-PREFLIGHT-RUNBOOK.md)。要点：
+
+1. **执行器**：独立的最小程序 `internal/cogevo/cmd/exp002r-preflight`（源码随本申请提交审阅）。它不修改、不复用 `NewAdmissionProxy`、`AllowPaidNetwork` 或实验执行器的网络路径；`exp002r-runner` 仍没有 live 模式。
+2. **默认锁定**：没有逐项匹配的 Owner 授权记录（`exp002r-provider-preflight-authorization-v1`）时，程序在**零连接**下拒绝运行。授权记录是精确匹配记录，不是密码学签名；“一次授权只运行一次”只在本地以拒绝覆盖已有证据文件来保证。
+3. **冻结配置**：`internal/cogevo/cmd/exp002r-preflight/preflight-config.json`（无默认值，拒绝重复键/未知字段/null）：2 次、并发 1、非流式、`max_tokens=256`、思考关闭、0 重试、无 fallback/恢复、超时 120 秒、响应上限 2 MiB；远端地址必须为 https，只有数字 loopback 允许 http。
+4. **冻结字节与哈希**（集成分支，合并 sandbox 工具描述后用 `-print-frozen` 重新计算，`pins_match=true`）：
+   - `request1_sha256 = b4c380a277281f880bb764e7ba89442c0ca7a9ec505520cfa97bcf6a393fcfab`（716 字节）
+   - `template_sha256 = ae37f91125f93bcc5fd7ac85eba168231e931577d72cd5822e54ef6f1b945853`
+   - `config_sha256 = ffb7b92215f22014aacf827c693938ffb325adc019733455efb30c474ed88009`
+   - 请求 1 字节由 Stage 1 的 `BuildOpenAIChatRequest` 生成并按代理同一套计量白名单规范化；请求 2 = 请求 1 + 响应 1 的公开 assistant 消息 + 一条固定 `role:"tool"` 结果，发送前再次逐项核对模板。
+5. **端点（Owner 确认项）**：配置写的是 `http://127.0.0.1:18080/v1/chat/completions`。它与 TB2 适配器在容器内访问的 `host.docker.internal:18080` 是否为同一路由属于**推断，未核实**；本地实验代码禁止 `:18080`，授权记录是这两次请求的唯一豁免。改端点只改变 `config_sha256`。
+6. **凭据**：Key 只从环境变量 `EXP002R_PREFLIGHT_API_KEY` 读入进程，只放进 `Authorization` 头；响应中回显的 Key 会被替换；证据写盘前检查不含 Key。禁止 `curl -v`、`set -x`、记录请求头或写入 shell 历史。
+7. **留存与离线核验**：每次运行写一份证据文件（请求体、HTTP 状态、`Content-Type`、剥离后的响应体、上游请求 ID 与 UTC 时间窗口），可用 `-verify-evidence` 离线复核：重新运行冻结的 `ParseOpenAIChatResponse` 和计量 usage 规则，不需要联网。
+8. **本地测试证据**：上述行为只在本地 loopback/TLS 模拟服务上测试过（`preflight_test.go`、`cmd/exp002r-preflight/main_test.go`），**0 次真实 Provider 请求**。
+9. **不是成本上界**：按 Owner D-3，预检结果不构成真实运行的可信成本上界。
 
 ---
 
 ## 7. 审批签字栏
 
-- [ ] **Owner 书面批准执行上述独立 Provider 在线验证（最多 2 次非敏感短请求，复用现有授权 Sub2API Key，零 Key 改动，零 Stage 1 解锁）**：待批准（批准前严格保持 `AllowPaidNetwork = false`、0 次真实网络请求）
+- [ ] **Owner 书面批准执行上述独立 Provider 在线验证（最多 2 次非敏感短请求，复用现有授权 Sub2API Key，零 Key 改动，零 Stage 1 解锁）**：待批准（批准前严格保持 `AllowPaidNetwork = false`、0 次真实网络请求）。授权记录须绑定 §6.3 的 `config_sha256`、`request1_sha256`、`template_sha256`、确认后的端点，以及经独立复验的预检程序提交 SHA（待复验后填写）。

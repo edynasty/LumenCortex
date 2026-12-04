@@ -1,0 +1,17 @@
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/filter_and_diff_drivers_via_attributes
+    gittrust_test.go:254: prefork status="M README.md\n?? .gitattributes" tree=5607114dec338742b733957a310eed0b72b778ba
+    gittrust_test.go:256: prefork capture+restore: marker=0 err=<nil>
+    gittrust_test.go:268: post-arm query: marker=0 err=<nil>
+    gittrust_test.go:280: restore from tampered backup: marker=0 err=<nil>
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/hooks_and_hooksPath
+    gittrust_test.go:239: canary not live: old-trust `git [status]` did not execute the planted command (On branch main
+        Changes not staged for commit:
+          (use "git add <file>..." to update what will be committed)
+          (use "git restore <file>..." to discard changes in working directory)
+        	modified:   README.md
+        
+        no changes added to commit (use "git add" and/or "git commit -a")
+        )
+=== RUN   TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/misc_command_keys_and_worktree_redirect
+    gittrust_test.go:254: prefork status="M README.md" tree=5607114dec338742b733957a310eed0b72b778ba

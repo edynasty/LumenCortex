@@ -1,0 +1,9 @@
+=== RUN   TestZZProviderIdentityProbe
+    zz_provider_probe_test.go:37: MODELCONFIG_JSON {"model":"deepseek-v4.1-flash","temperature":0,"thinkingEffort":"medium","maxOutputTokens":2048} sha256=7d029733deb37de8c1258c28c2de17f6947f7daca7bf50268db643f119e8b086
+    zz_provider_probe_test.go:38: EXECUTOR_MARSHAL len=2898 sha256=f8ce414e977bc3a991292ca36a2197b1344d9060adcfbd19b25882908ae9f06b
+    zz_provider_probe_test.go:39: UPSTREAM_CANONICAL len=2898 sha256=a40887954c936c88b3b36a5e64b0a19c2ec1bedf827da96590d987ab5923c4c5 bounds={Input:2930 Output:2048 Extra:0}
+    zz_provider_probe_test.go:40: FIXED_SNAPSHOT full=693209211597e3fd99d45782075fcf138d472385c7988ca2991b65cdc3a7b15e logical=73591cce28aa9d8afd94a0618d788111a8aba02fbdb2c20ded4ec68fd6caed19
+    zz_provider_probe_test.go:41: TOOL_SCHEMAS_SHA256 c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+--- PASS: TestZZProviderIdentityProbe (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	0.786s

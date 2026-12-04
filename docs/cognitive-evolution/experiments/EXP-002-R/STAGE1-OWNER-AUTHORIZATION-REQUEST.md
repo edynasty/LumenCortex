@@ -35,9 +35,9 @@
   - **响应侧双锁**：`AdmissionProxy` 与 `ParseOpenAIChatResponse` 强校验响应 JSON **存在且精确等于** `response.model == "deepseek-v4.1-flash"`（缺失或不符均拒绝并返回 `HTTP 502 UPSTREAM_MODEL_MISMATCH` / `ErrModelMismatch`，触发持久停机）。
 - **标准 OpenAI Chat Completions Wire 协议（`internal/cogevo/exp002r/protocol_openai.go`）**：
   - 端点与模式：`POST /v1/chat/completions`，强制非流式 JSON **`stream: false`**（`stream: true` 入口 `HTTP 400` 拦截；意外 SSE 响应 `HTTP 502` 并持久停机）。
-  - 必填参数：`max_tokens` 为显式正整数（固定 `2048`；缺失或越界返回 `HTTP 400`）；三臂固定一致参数：`temperature = 0.0`、`thinking_effort = "medium"`、`max_tokens = 2048`。
-  - 工具声明与公开轮边界：标准 OpenAI `tools` JSON Schema（6 个三臂 100% 相同工具：`bash`, `edit_file`, `read_file`, `read_precedent`, `recall`, `write_file`），其中 **`bash` 工具描述已显式告知 Stage 1 单进程执行限制（`EXP002R-REG-OBS-01`）**；全部 6 个工具 Schema 经 `ToolSchemasSHA256` 加密绑定进 `ForkSnapshot`；响应错误/成功/流/解码全路径统一字段白名单投影，防止错误正文或隐藏推理泄漏。
-  - 隐藏推理剥离：响应中 `reasoning_content` / `reasoning` / 别名仅做结构剥离、**绝不落盘、绝不进入 `ForkSnapshot`、绝不回传**；仅含隐藏推理而无公开 `content` 或 `tool_calls` 的响应以 `ErrHiddenReasoningProtocolDependency` 立即 fail-closed 拒收。
+  - 必填参数（Owner D-1，`OPUS-FINAL-SANDBOX-03/04`）：唯一 `Stage1ModelConfig()` = `model = "deepseek-v4.1-flash"`、`temperature = 0`、`thinking = {"type":"disabled"}`、`max_tokens = 2048`，三臂相同；**不携带任何 effort 字段**。请求构造器不再填充默认值，拒绝空模型、非 `disabled` 的思考设置和 `max_tokens <= 0`；计量白名单只放行 `thinking` 的这一个精确取值（其他取值 `UNSUPPORTED_THINKING_MODE`，任何 effort 字段 `UNSUPPORTED_REQUEST_FIELD`，带 `tools` 却缺 `thinking` 为 `THINKING_MODE_NOT_DISABLED`）。**非思考模式的 Stage 1 结果不得与 TB2 思考模式结果直接比较。** 在线验证预检使用同一构造器，只把 `max_tokens` 改为 `256`、只带 `read_file` 一个工具（见在线验证申请 §6.3）。
+  - 工具声明与公开轮边界：标准 OpenAI `tools` JSON Schema（6 个三臂 100% 相同工具：`bash`, `edit_file`, `read_file`, `read_precedent`, `recall`, `write_file`）。`bash` 描述告知 Stage 1 单进程限制（`EXP002R-REG-OBS-01`），并按 `OPUS-FINAL-SANDBOX-02` 修订：不再声称 cwd 为不存在的 `/workspace`，说明使用相对工作区根目录的路径；补充 `||`、普通命令上的重定向、`$(...)`/反引号、子 shell、嵌套 shell、`xargs`、`/usr/bin` 开发者工具包装器（`git`/`make`）均被拒绝，以及 `exec cmd 2>&1` 可用。`ToolSchemasSHA256` = `dc90ef97486a91967f7a8233f522fd545691a6e9d4f422b44df29e142a96adbc`（原 `c58083f8…b007`），经加密绑定进 `ForkSnapshot`；响应错误/成功/流/解码全路径统一字段白名单投影，防止错误正文或隐藏推理泄漏。
+  - 隐藏推理：思考已关闭，正常响应不应含隐藏推理字段。若仍出现，`reasoning_content` / `reasoning` / 别名仅做结构剥离、**绝不落盘、绝不进入 `ForkSnapshot`、绝不回传**，并逐臂计数；仅含隐藏推理而无公开 `content` 或 `tool_calls` 的响应以 `ErrHiddenReasoningProtocolDependency` 立即 fail-closed 拒收。
 - **Provider 与凭据政策（Owner 2026-11-02）**：
   - **复用现有授权 Sub2API Key 与既有路由**；
   - **严禁**新建、轮换、修改任何现有 Key 的配额、过期时间或权限；严禁打印、落盘或泄露任何密钥；
@@ -49,12 +49,13 @@
 
 - **队列属性**：`cohort = "stage1_engineering_pilot"`（`disjointFromTb2 = true`，`disjointFromStage2Holdout = true`，`zeroPiiAuthorized = true`）。20 题冻结内容 100% 未改（6 题适用先例 + 4 题相似症状异因 + 4 题已失效 v1 经验 + 3 题无相关先例 `S1-15..17` + 3 题误导/有毒先例 `S1-18..20`）。
 - **纯可观察完整公开工具调用轮 $t^*$ 与零开销弃权（`EXP002R-REG-DOC-01`、`A01`）**：
-  - **$t^*$ 精确定义**：预分叉基线流（步数 $t \in [1, 10]$）中，**包含首次合格领域执行失败的完整公开工具调用轮结束时刻**；多工具调用轮必须按序执行完该轮全部合法工具调用并写入全部对应 `tool_call_id` 结果后才在轮次边界冻结快照，绝不产生半截工具轮、重复 ID 或伪造结果。
+  - **$t^*$ 精确定义**：预分叉基线流（步数 $t \in [1, 10]$）中，**包含首次合格领域执行失败的完整公开工具调用轮结束时刻**；多工具调用轮必须按序执行完该轮全部合法工具调用并写入全部对应 `tool_call_id` 结果后才在轮次边界冻结快照，绝不产生半截工具轮、重复 ID 或伪造结果。“合格领域执行失败”在实现上精确等于：非只读 `bash` 调用且可信结构化 `Disposition == domain_failure`（`OPUS-FINAL-SANDBOX-01`）；单进程策略拒绝、启动/基础设施失败、超时、取消、截断输出与不支持的调用都不参与 $t^*$ 与先例匹配，三臂与预分叉同一规则。残余限制见协议 §1.2 第 5 项。
   - 严禁偷看 `spec.ExpectedErrorClass` 真值，排除只读检查命令误触发；Mock v4 双次独立重放确认 `17/20` 进入配对分叉、`3/20`（`S1-15..17`）干净弃权为 `unmatched_no_precedent`（`0` 臂、`0` 分支请求，不入配对分母）。
 - **快照恢复前零副作用契约（`RV-01`）**：
   - `RestoreForkSnapshotToArm` 在**创建任何目标目录、复制 `.git` 或写入任何文件之前**，强制核验：(1) 当前可信运行环境指纹一致且非空/非全零；(2) `ValidateCompleteObservableHistory`（完整工具调用轮、所有 `tool_call_id` 一一对应且无重复）；(3) 全部冻结文件内容 SHA-256、`PreForkWorkspaceHash`、`PreForkConvPrefixHash`、`SystemPromptSHA256`、`ToolSchemasSHA256`、`PreForkFullSnapshotHash`、`CanonicalLogicalSnapshotHash` 一致。任一失败零副作用拒绝。
 - **单因子三臂与盲法脱敏**：
-  - 三臂工作区目录名统一为盲法槽位 `slot_0`/`slot_1`/`slot_2`，对外统一工作区为 `/workspace`；`silent_control`（主对照）零动态提示；`inject_hint`（主治疗）在 $t^*$ 注入 Locator-only `OriginCognitiveHint`（`read_via=read_precedent`，真实可观察异常类）；`placebo_hint`（次要敏感性对照）注入逐字节等长中性占位信封并显式标注 `equalBytesDoesNotImplyEqualTokens = true`。
+  - 三臂工作区目录名统一为盲法槽位 `slot_0`/`slot_1`/`slot_2`；Verifier 回溯中统一显示为 `/workspace`（工具描述说明该目录不存在、应使用相对路径）；`silent_control`（主对照）零动态提示；`inject_hint`（主治疗）在 $t^*$ 注入 Locator-only `OriginCognitiveHint`（`read_via=read_precedent`，真实可观察异常类）；`placebo_hint`（次要敏感性对照）注入逐字节等长中性占位信封并显式标注 `equalBytesDoesNotImplyEqualTokens = true`。占位信封自带 `placebo` 字样，削弱了次要对比的盲法（`OPUS-FINAL-LIFECYCLE-05`，Stage 1 不下结论、保持不改，Stage 2 改用中性标签）。
+- **宿主 Git 控制平面隔离（`OPUS-FINAL-SNAPSHOT-01/02`）**：快照捕获、恢复与臂后查询中的宿主 git 只在临时 `GIT_DIR`（恒定宿主配置、只复制数据）上运行；`.git` 内的链接、特殊文件与控制文件 fail-closed，不复制到各臂；Agent 文件工具与 Seatbelt 均拒写 `.git`。
 
 ---
 
@@ -68,19 +69,24 @@
 | **1. 本地请求硬上限** | 总计 **`1,300`** = 预分叉 `250` + 分支 `900` + 恢复预留 `150`（**Stage 1 禁用恢复，保留不挪用**）；单题 `<= 85`；单预分叉 `<= 10`；单分支 `<= 15` | 放行上游前原子校验，超限 `HTTP 429`（`0` 拨号）；任何 `recovery` 请求在 Stage 1 一律返回 `HTTP 403 RECOVERY_DISABLED`。 |
 | **2. 本地 Token 预留上限** | 全局 **`12,000,000`** Total Tokens；单分支 **`120,000`** Total Tokens | 请求前原子预留并在在途集合中锁定；`NewAdmissionProxy` 对真实上游默认返回 `ErrUntrustedUpstream`，直到在独立在线验证中建立可信最坏 Token 上界依据前绝不放行真实上游。 |
 | **3. 已验证计费 Token（结算层）** | 响应必填非负整数 `prompt_tokens`、`completion_tokens`；`TotalTokens = Prompt + Completion`；`cached_tokens <= prompt_tokens` 单列不双计 | 导出为报告 `ProxyTotalTokens` / `ProxySettledEstCostUSD`；缺失/非法/部分/仅 `total_tokens` 拒绝按零入账并立即锁定预留持久停机。 |
-| **4. 未确定锁定与超报审计层（`RV-02`）** | 单独导出 `ProxyHalted`、`ProxyHaltReason`、`ProxyUncertainLockedTokens`、`ProxyUncertainLockedCostUSD`、`ProxyObservedOverrunTokens` | 上游 429/5xx/超时/截断/非法 usage/超报用量发生时，立即持久化 `Halted=true` 与原因（重启不清空），**并在最终 `PairedForkRunReport` 中完整显式暴露**；超报可观测用量单独记入 `ProxyObservedOverrunTokens`，既不静默按 0 处理，也不与结算或未确定锁定混计/双计。 |
+| **4. 未确定锁定与超报审计层（`RV-02`）** | 单独导出 `ProxyHalted`、`ProxyHaltReason`、`ProxyUncertainLockedTokens`、`ProxyUncertainLockedCostUSD`、`ProxyObservedOverrunTokens` | 上游**不含合法范围内 usage 的** 429/5xx、超时、截断、非法 usage 或超报用量发生时，立即持久化 `Halted=true` 与原因（重启不清空），**并在最终 `PairedForkRunReport` 中完整显式暴露**；超报可观测用量单独记入 `ProxyObservedOverrunTokens`，既不静默按 0 处理，也不与结算或未确定锁定混计/双计。**带合法范围内 usage 的 429/5xx** 按该 usage 结算、记为 `upstream_error`、**不停机**，对应臂记为 `provider_failure`（基础设施不完整）（`OPUS-FINAL-BUDGET-02`，与 `TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix` 的 `429_with_usage`/`503_with_usage` 一致）。 |
 | **5. 供应商实际账单（`ACTUAL COST USD`）与本地 `$15.00 USD` 阈值** | 本地恒标 `ActualCostStatus = UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING`、`SupplierBillCapVerified = false`；本地保守预留阈值 **`$15.00 USD`**（基于 `models.dev` 参考价 2× 保守费率 `$0.56/$0.84 / 1M`） | `$15.00 USD` 仅为本地防失控预留熔断阈值（不是已批准消费额度，亦不能证明供应商侧账单必 `<= $15`）；真实 `ACTUAL COST USD` **唯一**以运行后授权 Sub2API / 上游账单对账记录为准。 |
+| **6. 实验身份与账本持久性（`OPUS-FINAL-BUDGET-01`）** | 每个实验在账本之外有不可变身份锚点：创建记录（`exp002r-experiment-creation-v1`：RunID、Stage、计量版本、上游 ID、账本路径、预算配置 SHA-256、授权引用 SHA-256）先以 `O_EXCL` + `fsync` 写入，首个账本镜像持久化后再写完成记录；授权引用一经使用即被占用 | 运营运行必须显式 `-state-root <目录> -run-id <ID> -experiment create|resume`：`create` 拒绝任何曾记录过的 RunID、已占用的账本路径和已用过的授权引用；`resume` 拒绝未知、配置不一致、未完成创建或已停机的实验。缺失或截断的账本、半完成的创建、不可读的注册表一律 fail-closed（`ErrBudgetStateUncertain`），不会因为删掉可变账本而重置预算或停机状态。不带 `-state-root` 的 Mock 演练使用临时目录并在报告 `proxyLedgerScope` 中标为 `EPHEMERAL_MOCK_DRILL`（预算不跨调用持久）。信任模型：这些记录是 Owner 自持的普通文件，防的是崩溃、重跑、临时目录清理、新运行目录、操作失误和部分持久化，**不防**拥有完整写权限且有意重写全部记录的主体。 |
+| **7. 报告与退出码（`OPUS-FINAL-BUDGET-03`）** | 报告新增 `ProxyObservedOverrunCostUSD`（按本地最坏费率对 `ProxyObservedOverrunTokens` 估价，**不是账单**）与 `ProxyUnconfirmedRequests`（已放行但用量未确认的请求数） | 代理停机时，runner 先写出报告作为证据，再以非零状态退出；停机的运行不会被当作成功。 |
+
+> **Owner D-3（2026-12-04）与本地前置 `OPUS-FINAL-SYS-01`**：真实上游运行路径在代码中尚不存在（`NewAdmissionProxy` 无条件拒绝；计量契约只有 `loopback-fixture-v1` 与 `research-mock-v1`；代理只支持明文 HTTP、不带认证头；runner 没有 live 模式）。因此在申请第 4 项签字前，还须**本地**完成：真实计量契约版本（把在线验证得到的 A/B 依据写成代码）、带认证的 TLS 上游传输、执行器 live 模式与 Key 处理（只读引用，不打印、不落盘），以及跨重启持久账本对账，并经独立审核；签字绑定该审核过的提交 SHA。live 路径必须同时给出可信成本上界依据（供应商侧硬限，或经验证的最坏 Token 上界），否则 `ErrUntrustedUpstream` 不得解除。在此之前，第 4 项不可签。
 
 ---
 
-## 5. OS 内核级沙箱、Stage 1 单进程限制与 12 类精确结果/ITT 分类
+## 5. OS 内核级沙箱、Stage 1 单进程限制与 13 类精确结果/ITT 分类
 
 - **macOS Seatbelt 内核级默认拒绝沙箱与明示 FD/作业核验（`A09/A10`）**：
   - Agent `bash` 与外部 Verifier 均在 `(version 1) (deny default)` + `(deny network*)` 独立 Profile 下执行；显式关闭无关继承 FD 并核验私有启动凭证与确切 PID 退出/清空；
   - **正式登记限制 `EXP002R-LIMIT-SINGLEPROC`**：Stage 1 沙箱策略为**单进程执行模型**——允许同进程多线程（Python `threading` / `unittest`），内核级拒绝派生子进程、管道 `|`、后台任务 `&`、复合链 `&&`/`;` 与 `git` 子进程。该限制已显式写入模型可见 `bash` 工具描述（`EXP002R-REG-OBS-01`），确保三臂对称知情；**绝不将此 Stage 1 策略外推为通用多进程 Agent 沙箱认证**。
-- **12 类 `OutcomeCategory` 与严格 ITT 纪律（`A05/A06` + `EXP002R-STAT-03`）**：
-  - **有效模型/ITT 结局（`InfraIncomplete = false`）**：`verifier_passed`、`verifier_failed`、`model_failure`、`agent_arm_timeout`（单臂自身 900s 超时按 ITT 计为失败，不剔除分母）；
-  - **基础设施不完整（`InfraIncomplete = true`，绝不误判为模型错答）**：`verifier_timeout`、`verifier_crash`、`verifier_signal_termination`、`sandbox_profile_failure`、`infrastructure_failure`、`provider_failure`、`experiment_interrupted`、`unknown_outcome`。
+- **13 类 `OutcomeCategory` 与严格 ITT 纪律（`A05/A06` + `EXP002R-STAT-03`；Opus 最终审查后由 12 类增至 13 类）**：
+  - **有效模型/ITT 结局（`InfraIncomplete = false`）**：`verifier_passed`、`verifier_failed`、`model_failure`、`agent_arm_timeout`（单臂自身 900s 超时按 ITT 计为失败，不剔除分母；截止不取消在途请求，响应结算后不再执行其工具调用，单臂超出 900s 的上界为一个单请求超时 120s，`OPUS-FINAL-LIFECYCLE-01`）。停止原因 `max_branch_steps_reached` 与 `branch_token_budget_exhausted`（代理本地分支 Token 上限，`OPUS-FINAL-LIFECYCLE-02`）都运行 Verifier，结局按 Verifier 计入 ITT；
+  - **基础设施不完整（`InfraIncomplete = true`，绝不误判为模型错答）**：`verifier_timeout`、`verifier_crash`、`verifier_signal_termination`、`sandbox_profile_failure`、`infrastructure_failure`、`provider_failure`、`experiment_interrupted`、`unknown_outcome`、`run_budget_exhausted`（运行级预算上限拒绝，新增）；
+  - **运行级停止（`OPUS-FINAL-LIFECYCLE-01/04`）**：只有计费无法确认、预算状态不可信、主动停止、运行级预算上限会停止整个运行（另有操作中断与 harness 错误）；停止后 `runStatus = halted_incomplete`，`tasksNotAttempted` / `armsNotRun` 逐项列出，runner 非零退出；**不完整运行不得作为 Stage 1 试点结果**。
 - **Stage 1 禁用恢复（方案 B，`A11`）**：Stage 1 工程试点不执行自动或手动臂恢复；任何基础设施不完整分叉完整留存原始记录并计入 Complete-Pair 与 Worst-Case ITT 敏感性边界。
 
 ---
@@ -100,8 +106,18 @@
   2. `stage1-mock-e2e-v4-a/b.json` 为参考夹具驱动工程演练（`referenceFixtureDriven=true`），**绝不证明真实模型认知收益**；
   3. Stage 1 沙箱受 **`EXP002R-LIMIT-SINGLEPROC`** 单进程模型约束，不是通用多进程隔离证明；
   4. 本地 `$15.00 USD` 仅为预留熔断阈值，**不是**供应商账单硬上限；在完成独立在线验证前，`NewAdmissionProxy` 维持 `ErrUntrustedUpstream` 硬拒发。
+  5. Stage 1 关闭思考模式（Owner D-1），结果不得与 TB2 思考模式结果直接比较；
+  6. `.git` 备份未做哈希绑定；外部程序内部被内核拒绝的操作仍记为 `domain_failure`（协议 §1.2 第 5 项）；`placebo_hint` 信封自带 `placebo` 字样（`OPUS-FINAL-LIFECYCLE-05`，延期至 Stage 2）。
 
 - [ ] **1. Astra 最终定向复验（`RV-01`、`RV-02`、`batch_d` 启动屏障、协议口径与 v4 重放）**：待复验签发
 - [ ] **2. Gemini Carbon 最终定向复验（`EXP002R-REG-DOC-01`、`EXP002R-REG-OBS-01`、`EXP002R-LIMIT-SINGLEPROC`、G4 与在线验证边界）**：待复验签发
 - [ ] **3. Owner 书面批准前置独立验证 [`PROVIDER-ONLINE-VALIDATION-REQUEST.md`](PROVIDER-ONLINE-VALIDATION-REQUEST.md)（最多 2 次非敏感短请求）并核验结果**：待批准
 - [ ] **4. Owner 书面批准解锁 Stage 1（20 题工程试点：`1,300` 请求 / `12M` 本地 Token 护栏 / `$15.00 USD` 本地预留阈值；Stage 1 禁用恢复）**：待批准（全部完成前维持 `EXP-002-R = NOT_READY` 与 `AllowPaidNetwork = false`）
+
+**Opus 最终系统审查（2026-12-04，`ae94b2b9`）后新增的门禁**：上面第 1、2 项是对 `dc4d48ee` 的历史复验，保持原样；它们不覆盖本轮修复。本轮修复分支的处置见 [33](../33-exp002r-opus-final-findings-disposition-ledger.md)，按以下顺序推进：
+
+- [ ] **1a. 独立工程复验**（不是修复方 Opus）：19 项 Opus Finding + Astra 矩阵竞争的修复，绑定修复分支提交 SHA。
+- [ ] **2a. Gemini Carbon 受影响科学协议定向复验**：$t^*$ 结构化处置、工具描述与 `ToolSchemasSHA256` 变化、思考关闭、分支 Token 上限 ITT 分类、未运行任务登记。
+- [ ] **3a. Owner 批准并执行在线验证预检**：授权记录绑定在线验证申请 §6.3 的三个哈希、确认后的端点和经 1a 复验的预检程序提交 SHA。
+- [ ] **3b. `OPUS-FINAL-SYS-01` 本地 live 路径实现与独立审核**（见 §4 末尾）：签字绑定审核过的提交 SHA。
+- [ ] 第 4 项只能在 1a、2a、3a、3b 都完成后签署。

@@ -1,0 +1,14 @@
+--- a/internal/cogevo/exp002r/procgroup.go
++++ b/internal/cogevo/exp002r/procgroup.go
+@@ -72,6 +72,11 @@
+ 	}
+ 	jobCtx, cancel := context.WithTimeout(ctx, timeout)
+ 	defer cancel()
++	// REVIEW OVERLAY ONLY: model a bounded scheduler delay before the payload can start.
++	// Match only S1-14's injected timeout; never delay good/initial/wrong or live code.
++	if timeout >= 600*time.Millisecond && timeout <= 2*time.Second && len(args) != 0 && args[len(args)-1] == "S1-14" {
++		<-jobCtx.Done()
++	}
+ 	r := runOwnedSandboxJob(jobCtx, dir, env, profile, executable, args)
+ 	if r.TimedOut && ctx.Err() != nil {
+ 		r.TimedOut, r.Canceled = false, true

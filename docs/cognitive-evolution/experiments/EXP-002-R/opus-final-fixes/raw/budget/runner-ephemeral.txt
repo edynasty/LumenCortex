@@ -1,0 +1,6 @@
+2026/12/04 09:28:31 Wrote EXP-002-R mock-e2e report (136530 bytes) to /tmp/exp002r-fix/budget/mock-e2e-ephemeral.json
+
+real	0m38.786s
+user	1m24.850s
+sys	0m52.550s
+ephemeral exit=0

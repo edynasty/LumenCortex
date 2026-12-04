@@ -1,0 +1,40 @@
+package exp002r
+
+// Throwaway probe (not committed): the hooks_and_hooksPath liveness canary must fire even when the
+// index is not racily clean, i.e. when `git status` has no reason to rewrite the index.
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestGTProbe_HooksCanaryLiveWithNonRacyIndex(t *testing.T) {
+	_, ws, _ := gtMaterialize(t)
+	old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, f := range []string{"README.md", "src/ledger.py", "tests/test_public.py", "data/sample.csv"} {
+		if err := os.Chtimes(filepath.Join(ws, f), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh := exec.Command("git", "update-index", "-q", "--refresh")
+	refresh.Dir, refresh.Env = ws, FixedGitEnv(t.TempDir())
+	_ = refresh.Run() // README.md is modified, so the exit code is 1 by design
+	time.Sleep(1100 * time.Millisecond)
+	var hooks gtVector
+	for _, v := range gtVectors() {
+		if v.name == "hooks_and_hooksPath" {
+			hooks = v
+		}
+	}
+	marker := filepath.Join(t.TempDir(), "host_exec_marker")
+	hooks.plant(t, filepath.Join(ws, ".git"), ws, marker, t.TempDir())
+	cmd := exec.Command("git", hooks.armedBy...)
+	cmd.Dir, cmd.Env = ws, FixedGitEnv(t.TempDir())
+	out, _ := cmd.CombinedOutput()
+	if n := opusMarkerCount(marker); n == 0 {
+		t.Fatalf("canary not live with a non-racy index: `git %v` ran no hook (%s)", hooks.armedBy, out)
+	}
+}

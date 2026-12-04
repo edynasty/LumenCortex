@@ -1,0 +1,155 @@
+=== RUN   TestBudgetIdentity_ResumeKeepsCumulativeBudget
+--- PASS: TestBudgetIdentity_ResumeKeepsCumulativeBudget (0.13s)
+=== RUN   TestBudgetIdentity_FailClosedMatrix
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_truncated
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_checksum_bad
+=== RUN   TestBudgetIdentity_FailClosedMatrix/crash_between_creation_phases
+=== RUN   TestBudgetIdentity_FailClosedMatrix/completion_record_lost
+=== RUN   TestBudgetIdentity_FailClosedMatrix/registry_anchor_deleted_ledger_present
+=== RUN   TestBudgetIdentity_FailClosedMatrix/ledger_side_anchor_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/creation_record_edited
+=== RUN   TestBudgetIdentity_FailClosedMatrix/runid_mismatch
+=== RUN   TestBudgetIdentity_FailClosedMatrix/stage_changed
+=== RUN   TestBudgetIdentity_FailClosedMatrix/budget_lowered
+=== RUN   TestBudgetIdentity_FailClosedMatrix/budget_raised
+=== RUN   TestBudgetIdentity_FailClosedMatrix/meter_version_changed
+=== RUN   TestBudgetIdentity_FailClosedMatrix/overrun_halted_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/owner_stopped_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/create_existing_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/create_after_ledger_and_run_dir_deleted
+=== RUN   TestBudgetIdentity_FailClosedMatrix/resume_unknown_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/resume_new_run_dir_same_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/authorization_reused_for_new_runid
+=== RUN   TestBudgetIdentity_FailClosedMatrix/authorization_mismatch_on_resume
+=== RUN   TestBudgetIdentity_FailClosedMatrix/registry_unreadable
+=== RUN   TestBudgetIdentity_FailClosedMatrix/hermetic_open_of_registry_experiment
+=== RUN   TestBudgetIdentity_FailClosedMatrix/implicit_run_id_or_relative_registry
+=== RUN   TestBudgetIdentity_FailClosedMatrix/hermetic_creation_never_completed
+--- PASS: TestBudgetIdentity_FailClosedMatrix (1.21s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_deleted (0.04s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_truncated (0.04s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_checksum_bad (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/crash_between_creation_phases (0.03s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/completion_record_lost (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/registry_anchor_deleted_ledger_present (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/ledger_side_anchor_deleted (0.04s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/creation_record_edited (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/runid_mismatch (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/stage_changed (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/budget_lowered (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/budget_raised (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/meter_version_changed (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/overrun_halted_resume (0.11s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/owner_stopped_resume (0.08s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/create_existing_runid (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/create_after_ledger_and_run_dir_deleted (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/resume_unknown_runid (0.00s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/resume_new_run_dir_same_runid (0.05s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/authorization_reused_for_new_runid (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/authorization_mismatch_on_resume (0.04s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/registry_unreadable (0.04s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/hermetic_open_of_registry_experiment (0.06s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/implicit_run_id_or_relative_registry (0.00s)
+    --- PASS: TestBudgetIdentity_FailClosedMatrix/hermetic_creation_never_completed (0.01s)
+=== RUN   TestBudgetReport_OverrunLocalTariffCostAndUnconfirmedCount
+=== RUN   TestBudgetReport_OverrunLocalTariffCostAndUnconfirmedCount/rv02_two_concurrent_overruns
+=== RUN   TestBudgetReport_OverrunLocalTariffCostAndUnconfirmedCount/timeout_is_unconfirmed_not_zero_anomaly
+--- PASS: TestBudgetReport_OverrunLocalTariffCostAndUnconfirmedCount (0.76s)
+    --- PASS: TestBudgetReport_OverrunLocalTariffCostAndUnconfirmedCount/rv02_two_concurrent_overruns (0.58s)
+    --- PASS: TestBudgetReport_OverrunLocalTariffCostAndUnconfirmedCount/timeout_is_unconfirmed_not_zero_anomaly (0.18s)
+=== RUN   TestOpusFinalBudget_Holds_RV02ReportEqualsDurableLedger
+    opus_final_budget_test.go:208: RV02 settled=0 locked=474 lockedUSD=0.00032144 overrunTok=1200 overrunLocalTariffPicos=728000000 (not exported in report) halt=UPSTREAM_REPORTED_USAGE_EXCEEDS_RESERVATION
+--- PASS: TestOpusFinalBudget_Holds_RV02ReportEqualsDurableLedger (0.11s)
+=== RUN   TestOpusFinalBudget_Holds_ReportTakenAfterLastRequest
+    opus_final_budget_test.go:291: mid-run overrun: fwd=5 settledEntries=4 settledTok=3436 lockedTok=7103 overrunTok=71270 tasks=1 halt=UPSTREAM_REPORTED_USAGE_EXCEEDS_RESERVATION
+--- PASS: TestOpusFinalBudget_Holds_ReportTakenAfterLastRequest (1.34s)
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/tokens
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/cost
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/requests
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/branchTokens
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/normalReserve
+--- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency (0.64s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/tokens (0.17s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/cost (0.13s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/requests (0.11s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/branchTokens (0.10s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/normalReserve (0.13s)
+=== RUN   TestOpusFinalBudget_Holds_CrashWithInFlightReservationFailsClosed
+--- PASS: TestOpusFinalBudget_Holds_CrashWithInFlightReservationFailsClosed (0.07s)
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/timeout
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/connection_drop_after_send
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/truncated_body
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/client_cancel_mid_request
+--- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt (0.40s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/timeout (0.17s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/connection_drop_after_send (0.09s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/truncated_body (0.07s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/client_cancel_mid_request (0.07s)
+=== RUN   TestOpusFinalBudget_Holds_DuplicateRequestIDRejected
+--- PASS: TestOpusFinalBudget_Holds_DuplicateRequestIDRejected (0.09s)
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_with_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_with_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_usage_over_reservation
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_no_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/500_empty_body
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_missing_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_float_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_negative_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_total_only
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_null_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_wrong_model
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_string_usage
+--- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix (0.72s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_with_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_with_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_usage_over_reservation (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_no_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/500_empty_body (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_missing_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_float_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_negative_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_total_only (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_null_usage (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_wrong_model (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_string_usage (0.06s)
+=== RUN   TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed
+=== RUN   TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/1
+=== RUN   TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/2
+--- PASS: TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed (0.08s)
+    --- PASS: TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/1 (0.03s)
+    --- PASS: TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/2 (0.05s)
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/edited_number_stale_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/unhalt_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/lower_settled_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/release_locked_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/relabel_overrun_completed_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/drop_seen_request_id_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/truncated
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/empty
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/guard_left_behind
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/tmp_left_behind
+--- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed (0.20s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/edited_number_stale_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/unhalt_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/lower_settled_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/release_locked_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/relabel_overrun_completed_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/drop_seen_request_id_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/truncated (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/empty (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/guard_left_behind (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/tmp_left_behind (0.00s)
+=== RUN   TestOpusFinalBudget_Red_DeletedLedgerSilentlyResetsBudget
+--- PASS: TestOpusFinalBudget_Red_DeletedLedgerSilentlyResetsBudget (0.06s)
+=== RUN   TestOpusFinalBudget_Holds_UntrustedUpstreamAndRecoveryRefused
+--- PASS: TestOpusFinalBudget_Holds_UntrustedUpstreamAndRecoveryRefused (0.03s)
+=== RUN   TestOpusFinalBudget_Holds_LocalCostThresholdNonBindingUnderTokenCap
+    opus_final_budget_test.go:814: 12M tokens at output rate = $10.08 < $15.00 local threshold
+--- PASS: TestOpusFinalBudget_Holds_LocalCostThresholdNonBindingUnderTokenCap (0.00s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	7.377s

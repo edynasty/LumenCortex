@@ -1,0 +1,13 @@
+--- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig (16.27s)
+--- PASS: TestGitTrust_MaterializeRefusesPreexistingGitDir (0.01s)
+--- PASS: TestGitTrust_L1AgentToolsCannotReachGitControlPlane (4.14s)
+--- PASS: TestGitTrust_EndToEndL2AloneHoldsWhenAgentConfigLands (1.68s)
+--- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig (13.88s)
+--- PASS: TestGitTrust_MaterializeRefusesPreexistingGitDir (0.01s)
+--- PASS: TestGitTrust_L1AgentToolsCannotReachGitControlPlane (2.79s)
+--- PASS: TestGitTrust_EndToEndL2AloneHoldsWhenAgentConfigLands (1.56s)
+--- PASS: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig (13.30s)
+--- PASS: TestGitTrust_MaterializeRefusesPreexistingGitDir (0.01s)
+--- PASS: TestGitTrust_L1AgentToolsCannotReachGitControlPlane (2.54s)
+--- PASS: TestGitTrust_EndToEndL2AloneHoldsWhenAgentConfigLands (1.55s)
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	59.759s

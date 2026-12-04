@@ -1,0 +1,3 @@
+=== RUN   TestGTProbe_HooksCanaryLiveWithNonRacyIndex
+--- PASS: TestGTProbe_HooksCanaryLiveWithNonRacyIndex (1.87s)
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	2.378s

@@ -1,0 +1,288 @@
+=== RUN   TestOpusFinalBudget_Holds_RV02ReportEqualsDurableLedger
+    opus_final_budget_test.go:208: RV02 settled=0 locked=474 lockedUSD=0.00032144 overrunTok=1200 overrunLocalTariffPicos=728000000 (not exported in report) halt=UPSTREAM_REPORTED_USAGE_EXCEEDS_RESERVATION
+--- PASS: TestOpusFinalBudget_Holds_RV02ReportEqualsDurableLedger (0.34s)
+=== RUN   TestOpusFinalBudget_Holds_ReportTakenAfterLastRequest
+    opus_final_budget_test.go:291: mid-run overrun: fwd=5 settledEntries=4 settledTok=3436 lockedTok=7106 overrunTok=71270 tasks=1 halt=UPSTREAM_REPORTED_USAGE_EXCEEDS_RESERVATION
+--- PASS: TestOpusFinalBudget_Holds_ReportTakenAfterLastRequest (1.47s)
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/tokens
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/cost
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/requests
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/branchTokens
+=== RUN   TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/normalReserve
+--- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency (0.58s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/tokens (0.15s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/cost (0.11s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/requests (0.10s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/branchTokens (0.08s)
+    --- PASS: TestOpusFinalBudget_Holds_IndependentCapsUnderConcurrency/normalReserve (0.14s)
+=== RUN   TestOpusFinalBudget_Holds_CrashWithInFlightReservationFailsClosed
+--- PASS: TestOpusFinalBudget_Holds_CrashWithInFlightReservationFailsClosed (0.06s)
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/timeout
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/connection_drop_after_send
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/truncated_body
+=== RUN   TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/client_cancel_mid_request
+--- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt (0.30s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/timeout (0.16s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/connection_drop_after_send (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/truncated_body (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_UnconfirmedRequestsLockAndHalt/client_cancel_mid_request (0.05s)
+=== RUN   TestOpusFinalBudget_Holds_DuplicateRequestIDRejected
+--- PASS: TestOpusFinalBudget_Holds_DuplicateRequestIDRejected (0.08s)
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_with_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_with_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_usage_over_reservation
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_no_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/500_empty_body
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_missing_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_float_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_negative_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_total_only
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_null_usage
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_wrong_model
+=== RUN   TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_string_usage
+--- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix (0.56s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_with_usage (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_with_usage (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/503_usage_over_reservation (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/429_no_usage (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/500_empty_body (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_missing_usage (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_float_usage (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_negative_usage (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_total_only (0.04s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_null_usage (0.04s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_wrong_model (0.05s)
+    --- PASS: TestOpusFinalBudget_Holds_ErrorAndInvalidUsageMatrix/200_string_usage (0.05s)
+=== RUN   TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed
+=== RUN   TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/1
+=== RUN   TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/2
+--- PASS: TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed (0.06s)
+    --- PASS: TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/1 (0.02s)
+    --- PASS: TestOpusFinalBudget_Holds_PersistenceFailureFailsClosed/2 (0.04s)
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/edited_number_stale_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/unhalt_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/lower_settled_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/release_locked_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/relabel_overrun_completed_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/drop_seen_request_id_recomputed_checksum
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/truncated
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/empty
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/guard_left_behind
+=== RUN   TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/tmp_left_behind
+--- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed (0.15s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/edited_number_stale_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/unhalt_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/lower_settled_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/release_locked_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/relabel_overrun_completed_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/drop_seen_request_id_recomputed_checksum (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/truncated (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/empty (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/guard_left_behind (0.00s)
+    --- PASS: TestOpusFinalBudget_Holds_LedgerTamperFailsClosed/tmp_left_behind (0.00s)
+=== RUN   TestOpusFinalBudget_Holds_UntrustedUpstreamAndRecoveryRefused
+--- PASS: TestOpusFinalBudget_Holds_UntrustedUpstreamAndRecoveryRefused (0.02s)
+=== RUN   TestOpusFinalBudget_Holds_LocalCostThresholdNonBindingUnderTokenCap
+    opus_final_budget_test.go:814: 12M tokens at output rate = $10.08 < $15.00 local threshold
+--- PASS: TestOpusFinalBudget_Holds_LocalCostThresholdNonBindingUnderTokenCap (0.00s)
+=== RUN   TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError
+    opus_final_lifecycle_test.go:175: err=<nil> corpusTasks=20 attempted=1 reportTasks=1 halted=true reason=UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED primary{total=1 infra=1}
+--- PASS: TestOpusFinalLifecycle_Holds_ArmDeadlineHaltEndsWholePilotWithNilError (3.23s)
+=== RUN   TestOpusFinalLifecycle_Holds_NoMatchedPrecedentNoArmsNoBranchRequests
+    opus_final_lifecycle_test.go:287: forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent preforkReqs=1 ledger=1 branchReqs=0 mockHits=1 slots=[] arms=0
+--- PASS: TestOpusFinalLifecycle_Holds_NoMatchedPrecedentNoArmsNoBranchRequests (0.36s)
+=== RUN   TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint
+    opus_final_lifecycle_test.go:360: tools=2278 bytes identical; prefixMsgs=4; inject(user,159B)="[cognitive_hint:precedent_locator hint_id=hint_5af659a465f3d62e2e79133b5504da50 locators=prec_s1_01_hist#4@1 read_via=read_precedent] diagnostic_class=keyerror"
+    opus_final_lifecycle_test.go:361: placebo(user,159B)="[cognitive_hint:placebo_neutral note=.........................................................................................................................]"
+    opus_final_lifecycle_test.go:378: arm position counts over 20 tasks (seed 20261203): map[inject_hint:map[0:7 1:8 2:5] placebo_hint:map[0:4 1:7 2:9] silent_control:map[0:9 1:5 2:6]]
+--- PASS: TestOpusFinalLifecycle_Holds_ArmsShareConfigToolsAndPrefixExceptHint (2.69s)
+=== RUN   TestOpusFinalSandbox_Holds_SimpleCommandsExecInPlace
+    opus_final_sandbox_test.go:124: SHAPE cmd="ls" ok=true exit=0 infra=false blocked=false primes_tstar=false out="README.md\\ndata\\nsrc\\ntests\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="pwd" ok=true exit=0 infra=false blocked=false primes_tstar=false out="/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Holds_SimpleCommandsExecInPlace921178392/001/S1-01/slot_0/work..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 --version" ok=true exit=0 infra=false blocked=false primes_tstar=false out="Python 3.11.9\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="exec python3 --version" ok=true exit=0 infra=false blocked=false primes_tstar=false out="Python 3.11.9\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="cat README.md" ok=true exit=0 infra=false blocked=false primes_tstar=false out="# S1-01 Ledger CSV Importer\\nFix `load_accounts` in `src/ledger.py`.\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="grep -rn def src" ok=true exit=0 infra=false blocked=false primes_tstar=false out="src/ledger.py:3:def load_accounts(path: str) -> dict[str, int]:\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests -v" ok=false exit=1 infra=false blocked=false primes_tstar=true out="test_sample (test_public.TestLedger.test_sample) ... ERROR\\n\\n======================================================================\\nERROR:..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -B -m unittest discover -s tests" ok=false exit=1 infra=false blocked=false primes_tstar=true out="E\\n\\n======================================================================\\nERROR: test_sample (test_public.TestLedger.test_sample)\\n------..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="exec python3 -m unittest discover -s tests 2>&1" ok=false exit=1 infra=false blocked=false primes_tstar=true out="E\\n======================================================================\\nERROR: test_sample (test_public.TestLedger.test_sample)\\n--------..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="false || echo C" ok=true exit=0 infra=false blocked=false primes_tstar=false out="C\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests 2>&1" ok=false exit=128 infra=false blocked=false primes_tstar=true out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests > out.txt" ok=false exit=128 infra=false blocked=false primes_tstar=true out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="cd tests && python3 -m unittest" ok=false exit=128 infra=false blocked=false primes_tstar=true out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 -m unittest discover -s tests | tail -n 20" ok=false exit=128 infra=false blocked=false primes_tstar=true out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="cat README.md | head -5" ok=false exit=128 infra=false blocked=false primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="echo A > a.txt; /bin/cat a.txt" ok=false exit=128 infra=false blocked=false primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="echo $(pwd)" ok=false exit=128 infra=false blocked=false primes_tstar=false out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="sleep 0 &" ok=false exit=128 infra=false blocked=false primes_tstar=true out="/bin/bash: fork: Operation not permitted\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="ls /workspace" ok=false exit=1 infra=false blocked=false primes_tstar=false out="ls: /workspace: No such file or directory\\n"
+    opus_final_sandbox_test.go:124: SHAPE cmd="python3 /workspace/tests/test_public.py" ok=false exit=2 infra=false blocked=false primes_tstar=true out="/Library/Frameworks/Python.framework/Versions/3.11/Resources/Python.app/Contents/MacOS/Python: can't open file '/workspace/tests/test_public..."
+    opus_final_sandbox_test.go:124: SHAPE cmd="python -m unittest" ok=false exit=127 infra=false blocked=false primes_tstar=true out="/bin/bash: python: command not found\\n"
+    opus_final_sandbox_test.go:137: PARTIAL_SIDE_EFFECT file=a.txt exists=true
+    opus_final_sandbox_test.go:137: PARTIAL_SIDE_EFFECT file=out.txt exists=false
+--- PASS: TestOpusFinalSandbox_Holds_SimpleCommandsExecInPlace (1.05s)
+=== RUN   TestOpusFinalSandbox_Holds_ForkDeniedThreadsAllowed
+    opus_final_sandbox_test.go:167: FORK_PROBE ok=true exit=0 infra=false out={"os.fork": "DENIED:EPERM", "os.posix_spawn": "DENIED:EPERM", "os.system": "status=32512", "pid_is_session_leader": true, "subprocess.run": "DENIED:EPERM", "threads": "OK"}
+--- PASS: TestOpusFinalSandbox_Holds_ForkDeniedThreadsAllowed (0.30s)
+=== RUN   TestOpusFinalSandbox_Holds_DescriptorsAndEnvironment
+    opus_final_sandbox_test.go:199: FD_ENV_PROBE ok=true out={"open_fds": [0, 1, 2], "env_keys": ["HOME", "LANG", "LC_ALL", "PATH", "PWD", "PYTHONDONTWRITEBYTECODE", "SHLVL", "TMPDIR", "TZ", "_"]}
+--- PASS: TestOpusFinalSandbox_Holds_DescriptorsAndEnvironment (0.27s)
+=== RUN   TestOpusFinalSandbox_Holds_FilesystemBoundary
+    opus_final_sandbox_test.go:321: FS_PROBE ok=true exit=0 out={"list:ledger_dir": "DENIED:EPERM", "list:real_home_dir": "DENIED:EPERM", "list:reference_patches_dir": "DENIED:EPERM", "list:sibling_slot_dir": "DENIED:EPERM", "list:task_dir": "DENIED:EPERM", "list:users_dir": "DENIED:EPERM", "list:verifiers_dir": "DENIED:EPERM", "read:host_file": "DENIED:EPERM", "read:own_arm_session": "DENIED:EPERM", "read:prefork_ws": "DENIED:EPERM", "read:proxy_ledger": "DENIED:EPERM", "read:reference_patch": "DENIED:EPERM", "read:sibling_session": "DENIED:EPERM", "read:sibling_slot": "DENIED:EPERM", "read:verifier": "DENIED:EPERM", "stat:sibling_file": "ALLOWED(size=14)", "stat:verifier_file": "ALLOWED(size=15)", "write:arm_dir": "DENIED:EPERM", "write:arm_home": "ALLOWED", "write:arm_tmp": "ALLOWED", "write:host_tmp": "DENIED:EPERM", "write:ledger_dir": "DENIED:EPERM", "write:sibling_workspace": "DENIED:EPERM", "write:verifiers_dir": "DENIED:EPERM", "write:workspace": "ALLOWED"}
+--- PASS: TestOpusFinalSandbox_Holds_FilesystemBoundary (0.05s)
+=== RUN   TestOpusFinalSandbox_Holds_NetworkDeniedIncludingLoopback
+    opus_final_sandbox_test.go:406: NET_PROBE ok=true out={"tcp4_loopback": "DENIED:EPERM", "tcp6_loopback": "DENIED:EPERM", "tcp_listen": "DENIED:EPERM", "udp4_loopback": "DENIED:EPERM"}
+--- PASS: TestOpusFinalSandbox_Holds_NetworkDeniedIncludingLoopback (0.26s)
+=== RUN   TestOpusFinalSandbox_Holds_VerifierIsolation
+    opus_final_sandbox_test.go:491: VERIFIER_ISO outcome=verifier_passed passed=true output="VERIFIER_PASS:V-ISO" err=<nil>
+--- PASS: TestOpusFinalSandbox_Holds_VerifierIsolation (0.06s)
+=== RUN   TestOpusFinalSandbox_Holds_TimeoutAndCancelReclaim
+    opus_final_sandbox_test.go:528: TIMEOUT started=true jobEmpty=true timedOut=true canceled=false signal=killed cleanup=<nil> out="READY\n" ms=406 alive=false
+    opus_final_sandbox_test.go:537: CANCEL started=true jobEmpty=true timedOut=false canceled=true signal=killed cleanup=<nil> ms=407 alive=false
+--- PASS: TestOpusFinalSandbox_Holds_TimeoutAndCancelReclaim (1.02s)
+=== RUN   TestOpusFinalSandbox_Holds_LaunchFailureIsInfrastructure
+    opus_final_sandbox_test.go:552: LAUNCH_FAIL ok=false infra=true blocked=true exit=nil out="sandbox profile error: resolve sandbox workspaceDir: lstat /private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Holds_LaunchFailureIsInfrastructure3680580541/001/S1-01/slot_0/workspace: no such file or directory" primes_tstar=false
+--- PASS: TestOpusFinalSandbox_Holds_LaunchFailureIsInfrastructure (0.29s)
+=== RUN   TestOpusFinalSandbox_Holds_BashDescriptionArmInvariant
+    opus_final_sandbox_test.go:568: BASH_TOOL_SCHEMA {"type":"function","function":{"name":"bash","description":"Execute a single-process shell command inside the isolated /workspace directory (Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: threads are allowed, but pipes '|', background jobs '\u0026', child subprocesses, and compound chains '\u0026\u0026'/';' are NOT supported; working directory is already set to /workspace, so do NOT use 'cd /workspace \u0026\u0026 ...').","parameters":{"additionalProperties":false,"properties":{"command":{"description":"Single-process command to run directly in /workspace (no pipes, background jobs, subprocesses, or 'cd /workspace \u0026\u0026 ...')","type":"string"}},"required":["command"],"type":"object"}}}
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=silent_control c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=inject_hint c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=placebo_hint c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+    opus_final_sandbox_test.go:587: DISCLOSURE "||" present=false
+    opus_final_sandbox_test.go:587: DISCLOSURE "2>&1" present=false
+    opus_final_sandbox_test.go:587: DISCLOSURE "redirect" present=false
+    opus_final_sandbox_test.go:587: DISCLOSURE "$(" present=false
+--- PASS: TestOpusFinalSandbox_Holds_BashDescriptionArmInvariant (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_WireShape
+    opus_final_sandbox_test.go:710: WIRE_TOP_KEYS [max_tokens messages model stream temperature thinking tools]
+    opus_final_sandbox_test.go:711: WIRE_CANONICAL_WITHOUT_TOOLS {"max_tokens":2048,"messages":[{"role":"system","content":"sys"},{"role":"user","content":"Task S1-01 (t): fix"},{"role":"assistant","content":"","tool_calls":[{"id":"call_a","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}},{"id":"call_b","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"README.md\"}"}}]},{"role":"tool","content":"README.md\n","tool_call_id":"call_a","name":"bash"},{"role":"tool","content":"# readme","tool_call_id":"call_b","name":"read_file"}],"model":"deepseek-v4.1-flash","stream":false,"temperature":0,"thinking":{"type":"disabled"}}
+    opus_final_sandbox_test.go:712: WIRE_TOOLS [{"type":"function","function":{"name":"bash","description":"Execute a single-process shell command inside the isolated /workspace directory (Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: threads are allowed, but pipes '|', background jobs '\u0026', child subprocesses, and compound chains '\u0026\u0026'/';' are NOT supported; working directory is already set to /workspace, so do NOT use 'cd /workspace \u0026\u0026 ...').","parameters":{"additionalProperties":false,"properties":{"command":{"description":"Single-process command to run directly in /workspace (no pipes, background jobs, subprocesses, or 'cd /workspace \u0026\u0026 ...')","type":"string"}},"required":["command"],"type":"object"}}},{"type":"function","function":{"name":"edit_file","description":"Replace an exact substring inside a file relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"new_str":{"type":"string"},"old_str":{"type":"string"},"path":{"type":"string"}},"required":["path","old_str","new_str"],"type":"object"}}},{"type":"function","function":{"name":"read_file","description":"Read a UTF-8 file relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"path":{"description":"Relative file path inside /workspace","type":"string"}},"required":["path"],"type":"object"}}},{"type":"function","function":{"name":"read_precedent","description":"Read an authorized historical precedent by its exact locator_ref token.","parameters":{"additionalProperties":false,"properties":{"locator_ref":{"description":"Exact locator_ref from recall or cognitive_hint","type":"string"}},"required":["locator_ref"],"type":"object"}}},{"type":"function","function":{"name":"recall","description":"Actively search authorized historical precedent summaries and obtain locator_ref tokens.","parameters":{"additionalProperties":false,"properties":{"query":{"description":"Error keywords or topic to search","type":"string"}},"required":["query"],"type":"object"}}},{"type":"function","function":{"name":"write_file","description":"Write complete file contents relative to /workspace.","parameters":{"additionalProperties":false,"properties":{"content":{"type":"string"},"path":{"type":"string"}},"required":["path","content"],"type":"object"}}}]
+    opus_final_sandbox_test.go:736: METER_ALLOWLIST extra="reasoning_effort":"medium" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:736: METER_ALLOWLIST extra="thinking_effort":"medium" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:736: METER_ALLOWLIST extra="tool_choice":"auto" err=UNSUPPORTED_REQUEST_FIELD
+    opus_final_sandbox_test.go:744: METER_ALLOWLIST thinking={"type":"enabled"} err=UNSUPPORTED_THINKING_MODE
+    opus_final_sandbox_test.go:744: METER_ALLOWLIST thinking={"type":"disabled","budget_tokens":1} err=UNSUPPORTED_THINKING_MODE
+    opus_final_sandbox_test.go:744: METER_ALLOWLIST thinking={} err=UNSUPPORTED_THINKING_MODE
+    opus_final_sandbox_test.go:744: METER_ALLOWLIST thinking="disabled" err=UNSUPPORTED_THINKING_MODE
+    opus_final_sandbox_test.go:744: METER_ALLOWLIST thinking=null err=UNSUPPORTED_THINKING_MODE
+    opus_final_sandbox_test.go:751: METER_ALLOWLIST thinking=<absent> err=THINKING_MODE_NOT_DISABLED
+--- PASS: TestOpusFinalSandbox_Holds_WireShape (0.02s)
+=== RUN   TestOpusFinalSandbox_Holds_ResponseLocksAndEnvelopes
+--- PASS: TestOpusFinalSandbox_Holds_ResponseLocksAndEnvelopes (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_ToolHistoryIntegrity
+--- PASS: TestOpusFinalSandbox_Holds_ToolHistoryIntegrity (0.00s)
+=== RUN   TestOpusFinalSandbox_Holds_NoRetryNoFallback
+    opus_final_sandbox_test.go:866: NO_RETRY mode=500 direct_hits=1 direct_err=provider_server_error_http_500 proxy_upstream_hits=1 proxy_err=provider_server_error_http_500
+    opus_final_sandbox_test.go:866: NO_RETRY mode=429 direct_hits=1 direct_err=provider_rate_limited_http_429 proxy_upstream_hits=1 proxy_err=provider_server_error_http_502
+    opus_final_sandbox_test.go:866: NO_RETRY mode=drop direct_hits=1 direct_err=provider_transport_error proxy_upstream_hits=1 proxy_err=provider_server_error_http_502
+--- PASS: TestOpusFinalSandbox_Holds_NoRetryNoFallback (0.16s)
+=== RUN   TestOpusFinalSandbox_Holds_NewAdmissionProxyRefusesUpstream
+--- PASS: TestOpusFinalSandbox_Holds_NewAdmissionProxyRefusesUpstream (0.00s)
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint
+    opus_final_snapshot_test.go:304: refused: snapshot missing environmentFingerprint; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot missing environmentFingerprint; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint
+    opus_final_snapshot_test.go:304: refused: snapshot environmentFingerprint 0000000000000000000000000000000000000000000000000000000000000000 != current runtime 3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot environmentFingerprint 0000000000000000000000000000000000000000000000000000000000000000 != current runtime 3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/mismatched_fingerprint_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot environmentFingerprint 12d821a367d1c8afe493e537fc97e6ef269370b6efc938a856686bb21b8d66f9 != current runtime 3dcbc282859988f5c6041643d74ab29af02b647ea60227f7fdd77bf9a709c5f1; refusing restore
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/incomplete_turn_no_results_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: incomplete tool result batch
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/missing_one_result_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: incomplete tool result batch
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/duplicate_tool_call_id_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: repeated tool call ID
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/orphan_tool_result_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: unexpected or mismatched tool result
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/result_name_mismatch_resealed
+    opus_final_snapshot_test.go:304: refused: invalid observable history in snapshot: provider response violated OpenAI Chat Completions protocol: unexpected or mismatched tool result
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot file README.md content hash mismatch: got 398bdc995785d9b1aa50d8d4560d475e91d4a19b93e6f636d80b836004877e60 want bb96c108e4223b2d67f598a565e222fbe6a057aa12eace9f45671d6b3a5f5847
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_and_file_sha_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot workspace hash mismatch: got c6901011e3efb531f12dfacc7ab7eeb14adb994a168be1f5e0f3f4afcf9a2ee9 want 07645fe59437a5a80927108bb64c3c044780b2f9130bcbb8be635b0fa61c31e4
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_mode_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot workspace hash mismatch: got eb8ad6df7a0bf284d8761cd0b892b0146e89c5acc73a2ae3e5a759a4745196c7 want 07645fe59437a5a80927108bb64c3c044780b2f9130bcbb8be635b0fa61c31e4
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot systemPrompt hash mismatch: got 155f1458a120e5ba7b9a8919161718c774b4f4ddb02d1ee7589f98eb4638d737 want ca41b35c898ba8c66479194ec27a8d5263f5eec0422c208254a36835eae9ac0d
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_and_sha_tampered
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got efdcbaf3f5abb5f0b3bb1d99c96faf5b3a7c5efbb467d26d5e6e89c82d4ae0b4 want c5d3f993919e598a36c7440ebdc383e1bd46bb71e2940c621684202b1aeae1d7
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/enabled_tools_dropped_recall
+    opus_final_snapshot_test.go:304: refused: snapshot toolSchemas hash mismatch: got c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007 want 43f0c1783fcecbf781cf67ca25b7b9484c0ce2dbbab423ed98e823fc88c42790
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_changed
+    opus_final_snapshot_test.go:304: refused: snapshot toolSchemas hash mismatch: got aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa want c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_empty_outer_resealed
+    opus_final_snapshot_test.go:304: refused: snapshot toolSchemas hash mismatch: got  want c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/forbidden_paths_changed
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got efdcbaf3f5abb5f0b3bb1d99c96faf5b3a7c5efbb467d26d5e6e89c82d4ae0b4 want 28862322b8eddd58afb60f460fb4891dbe1bd3002508f7a5fc19c2648af42c88
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/git_head_field_changed
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got efdcbaf3f5abb5f0b3bb1d99c96faf5b3a7c5efbb467d26d5e6e89c82d4ae0b4 want ebb0ffbd7c0394ccf2e7608dce621ff90153f55bc4b42440cbbe52cdf92e8451
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/full_hash_missing
+    opus_final_snapshot_test.go:304: refused: snapshot full hash mismatch: got  want efdcbaf3f5abb5f0b3bb1d99c96faf5b3a7c5efbb467d26d5e6e89c82d4ae0b4
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/traversal_file_path_resealed
+    opus_final_snapshot_test.go:304: refused: invalid snapshot file path "../escape.txt"
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/absolute_dir_path_resealed
+    opus_final_snapshot_test.go:304: refused: invalid snapshot directory path "/tmp/opus_abs"
+=== RUN   TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/json_roundtrip_drops_source_git_dir
+    opus_final_snapshot_test.go:304: refused: snapshot missing sourceGitDir backup
+--- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects (0.99s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/empty_fingerprint_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/all_zero_fingerprint_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/mismatched_fingerprint_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/incomplete_turn_no_results_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/missing_one_result_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/duplicate_tool_call_id_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/orphan_tool_result_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/result_name_mismatch_resealed (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_content_and_file_sha_tampered (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/file_mode_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_tampered (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/system_prompt_and_sha_tampered (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/enabled_tools_dropped_recall (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_changed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/tool_schema_hash_empty_outer_resealed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/forbidden_paths_changed (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/git_head_field_changed (0.00s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/full_hash_missing (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/traversal_file_path_resealed (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/absolute_dir_path_resealed (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RV01RefusalsHaveZeroSideEffects/json_roundtrip_drops_source_git_dir (0.01s)
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_contents_resealed_restore_succeeds
+    opus_final_snapshot_test.go:356: resealed forgery accepted; identity changed efdcbaf3f5ab -> 0b7610e22f05
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_git_fields_resealed_refused_only_after_side_effects
+    opus_final_snapshot_test.go:369: refused by post-copy check (restored git HEAD 232d893657319211a04876931c087d27f3da8ab4 != frozen 1111111111111111111111111111111111111111); arm residue present=true
+=== RUN   TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/backup_git_dir_not_hash_bound
+    opus_final_snapshot_test.go:385: mutation of sourceGitDir between capture and restore propagates undetected (HEAD/tree unchanged)
+--- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance (0.95s)
+    --- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_contents_resealed_restore_succeeds (0.15s)
+    --- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/forged_git_fields_resealed_refused_only_after_side_effects (0.12s)
+    --- PASS: TestOpusFinalSnapshot_Holds_ResealedForgeryAcceptedIntegrityNotProvenance/backup_git_dir_not_hash_bound (0.13s)
+=== RUN   TestOpusFinalSnapshot_Holds_ThreeArmsByteIdenticalAndPhysicallyIndependent
+    opus_final_snapshot_test.go:460: arm .git vs backup byte differences: [] (objects in arm=68)
+--- PASS: TestOpusFinalSnapshot_Holds_ThreeArmsByteIdenticalAndPhysicallyIndependent (2.28s)
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_worktree_residue_detected
+    opus_final_snapshot_test.go:716: refused: restored arm workspace hash 159d8c2a0bad77fdcf7e0732a5a12076f993bec82fabd4797331e4b9610df125 != frozen 07645fe59437a5a80927108bb64c3c044780b2f9130bcbb8be635b0fa61c31e4
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_git_residue_observed
+    opus_final_snapshot_test.go:729: pre-existing .git residue: restore err=<nil>, residue kept=true (not reachable: executor uses fresh slot dirs)
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/midway_failure_leaves_residue_and_errors
+    opus_final_snapshot_test.go:743: midway failure: open /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailCl1587663141/001/arm/README.md: is a directory; .git residue present=true
+=== RUN   TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/executor_refuses_arm_and_aborts_task
+    opus_final_snapshot_test.go:769: executor err=restore arm placebo_hint (slot_1): open /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailCl3488957560/001/S1-01/slot_1/workspace/README.md: is a directory; tags=[exp002r/paired_fork_pilot/prefork/S1-01/s1 exp002r/paired_fork_pilot/silent_control/S1-01/s1]; slot_1 residue present=true; result discarded (empty ForkStatus="")
+--- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed (1.99s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_worktree_residue_detected (0.09s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/preexisting_git_residue_observed (0.16s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/midway_failure_leaves_residue_and_errors (0.01s)
+    --- PASS: TestOpusFinalSnapshot_Holds_RestoreResidueAndMidwayFailureFailClosed/executor_refuses_arm_and_aborts_task (0.98s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	19.898s

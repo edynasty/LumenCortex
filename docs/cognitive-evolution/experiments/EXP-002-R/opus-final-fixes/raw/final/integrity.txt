@@ -1,0 +1,9 @@
+HEAD 1dabb8b8a1178304f39fefe3b0437065ed4679ac
+== 1. diff outside internal/cogevo + docs/cognitive-evolution since dc4d48ee
+(end)
+== 2. corpus manifest
+    123 OK
+== 3. frozen artifacts diff vs dc4d48ee (working tree incl.)
+(end)
+== 4. review/history trees
+(end)

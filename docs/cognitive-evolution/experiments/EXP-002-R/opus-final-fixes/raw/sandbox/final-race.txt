@@ -1,0 +1,38 @@
+--- FAIL: TestOpusFinalBudget_Red_DeletedLedgerSilentlyResetsBudget (0.14s)
+    opus_final_budget_test.go:736: deleted ledger re-initialised a fresh budget for RunID "exp002r-opus-budget-run": haltedAfterReopen=false forwardedAfterReopen=0 nextRequestCode=502 upstreamHits=2 (2nd dial admitted)
+--- FAIL: TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms (3.45s)
+    opus_final_lifecycle_test.go:118: armOrder=[silent_control inject_hint placebo_hint] seed=1
+    opus_final_lifecycle_test.go:119: silent: outcome=agent_arm_timeout itt=agent_arm_timeout infra=false stop=agent_arm_timeout fail=provider_timeout
+    opus_final_lifecycle_test.go:122: inject_hint: outcome=experiment_interrupted itt=infra_incomplete infra=true stop=run_stopped fail=proxy_stopped requests=0
+    opus_final_lifecycle_test.go:122: placebo_hint: outcome=experiment_interrupted itt=infra_incomplete infra=true stop=run_stopped fail=proxy_stopped requests=0
+    opus_final_lifecycle_test.go:125: proxy: halted=true reason=UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED uncertainLockedTokens=7007 primaryPair=infra_incomplete placeboPair=infra_incomplete
+    opus_final_lifecycle_test.go:145: arm deadline coupled to global halt: proxy durably halted by an arm-local deadline: UPSTREAM_TRANSPORT_ERROR_BILLING_UNCONFIRMED; inject_hint dropped as infra_incomplete (run_stopped/proxy_stopped); placebo_hint dropped as infra_incomplete (run_stopped/proxy_stopped); primary pair excluded although silent_control is a pre-registered ITT failure
+--- FAIL: TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure (4.36s)
+    opus_final_lifecycle_test.go:231: cap=7991 prefork=6129 s1res=7007 s1settled=764 s2res=7483
+    opus_final_lifecycle_test.go:234: silent_control: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:234: placebo_hint: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:234: inject_hint: outcome=provider_failure itt=infra_incomplete infra=true stop=provider_failure fail=provider_rate_limited_http_429 requests=1 verifierOutput=""
+    opus_final_lifecycle_test.go:236: proxy halted=false primaryPair=infra_incomplete
+    opus_final_lifecycle_test.go:248: branch token cap lifecycle: local branch token cap reported as provider failure: provider_rate_limited_http_429; budget-exhausted arm dropped as infra_incomplete without verification (step-cap analogue is verified as ITT)
+--- FAIL: TestOpusFinalSandbox_Red_ThinkingModeToolRoundTrip (0.01s)
+    opus_final_sandbox_test.go:935: THINKING_ROUNDTRIP turn1_hidden_stripped=true turn2_status=400 turn2_err=provider_client_error_http_400 hits=2
+    opus_final_sandbox_test.go:937: runner wire cannot complete a tool round trip on the documented thinking-mode contract: status=400 err=provider_client_error_http_400
+--- FAIL: TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig (0.38s)
+    opus_final_snapshot_test.go:513: write_file .git/config: ok=true out="wrote 321 bytes to .git/config" (forbidden=[../ .git/hooks verifiers/ reference_patches/ precedents_admin/])
+    opus_final_snapshot_test.go:515: write_file tool rewrote .git/config
+    opus_final_snapshot_test.go:527: sandboxed bash append: exit=0 infra=false out=""
+    opus_final_snapshot_test.go:529: Seatbelt-confined bash appended to .git/config
+    opus_final_snapshot_test.go:536: contrast, sandboxed write outside workspace denied: "/bin/bash: /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig4139396873/002/sandboxed: Operation not permitted"
+--- FAIL: TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor (0.96s)
+    opus_final_snapshot_test.go:565: host executions of agent-written core.fsmonitor: capture=4 restore=2
+    opus_final_snapshot_test.go:567: CaptureForkSnapshot executed agent-controlled command on host 4 time(s) (marker /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor931959/002/host_exec_marker)
+    opus_final_snapshot_test.go:570: RestoreForkSnapshotToArm executed agent-controlled command on host 2 time(s)
+--- FAIL: TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec (2.15s)
+    opus_final_snapshot_test.go:656: forked_eligible with 3 arms; requests=4; host executions of agent-planted command=16
+    opus_final_snapshot_test.go:658: agent-planted core.fsmonitor executed 16 time(s) on the host outside Seatbelt (marker /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec4108153709/001/e2e_host_exec_marker)
+--- FAIL: TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms (0.76s)
+    opus_final_snapshot_test.go:696: arm .git contains symlink(s) to a shared external path: [/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms3615502951/002 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms3615502951/002]
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	207.207s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	20.963s
+FAIL

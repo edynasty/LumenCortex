@@ -1,0 +1,22 @@
+HEAD 7d280dfb3787cf8a878171a3ccfd04768b6985a1 tree 71c62b1ee71818b0f7dd553f955c897b359f5600
+gofmt_exit=0
+vet_exit=0
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/attention	1.695s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/belief	2.520s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/attention-exp	1.449s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/belief-exp	1.515s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/eca-exp12	8.602s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-preflight	1.688s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	21.649s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/retrieval-exp	1.450s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/corpus	1.508s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/eca	8.051s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/evindex	11.018s
+--- FAIL: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig (12.42s)
+    --- FAIL: TestGitTrust_L2HostGitNeverExecutesAgentGitConfig/hooks_and_hooksPath (0.27s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	392.415s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/monitor	1.550s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/sessionlog	1.455s
+FAIL
+race_exit=1

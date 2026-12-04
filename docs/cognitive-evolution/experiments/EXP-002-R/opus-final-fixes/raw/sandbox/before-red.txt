@@ -1,0 +1,34 @@
+=== RUN   TestOpusFinalSandbox_Holds_BashDescriptionArmInvariant
+    opus_final_sandbox_test.go:568: BASH_TOOL_SCHEMA {"type":"function","function":{"name":"bash","description":"Execute a single-process shell command inside the isolated /workspace directory (Stage 1 single-process restriction EXP002R-LIMIT-SINGLEPROC: threads are allowed, but pipes '|', background jobs '\u0026', child subprocesses, and compound chains '\u0026\u0026'/';' are NOT supported; working directory is already set to /workspace, so do NOT use 'cd /workspace \u0026\u0026 ...').","parameters":{"additionalProperties":false,"properties":{"command":{"description":"Single-process command to run directly in /workspace (no pipes, background jobs, subprocesses, or 'cd /workspace \u0026\u0026 ...')","type":"string"}},"required":["command"],"type":"object"}}}
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=silent_control c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=inject_hint c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+    opus_final_sandbox_test.go:576: ToolSchemasSHA256 arm=placebo_hint c58083f8fe3250f6554cc85324f2b5eb100304dac4f761f245ca25ec8a4eb007
+    opus_final_sandbox_test.go:587: DISCLOSURE "||" present=false
+    opus_final_sandbox_test.go:587: DISCLOSURE "2>&1" present=false
+    opus_final_sandbox_test.go:587: DISCLOSURE "redirect" present=false
+    opus_final_sandbox_test.go:587: DISCLOSURE "$(" present=false
+--- PASS: TestOpusFinalSandbox_Holds_BashDescriptionArmInvariant (0.00s)
+=== RUN   TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves
+    opus_final_sandbox_test.go:609: pwd="/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves3615501870/001/S1-01/slot_0/workspace\n" abs_exit=2 abs_out="/Library/Frameworks/Python.framework/Versions/3.11/Resources/Python.app/Contents/MacOS/Python: can't open file '/workspace/tests/test_public.py': [Errno 2] No such file or directory\n" primes_tstar=true
+    opus_final_sandbox_test.go:611: described cwd /workspace does not exist for the agent: pwd="/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves3615501870/001/S1-01/slot_0/workspace\n"; python3 /workspace/... -> "/Library/Frameworks/Python.framework/Versions/3.11/Resources/Python.app/Contents/MacOS/Python: can't open file '/workspace/tests/test_public.py': [Errno 2] No such file or directory\n"
+--- FAIL: TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves (0.72s)
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/control_plain
+    opus_final_sandbox_test.go:648: TSTAR variant=control_plain forkStatus=forked_eligible reason=domain_failure_with_matched_precedent requests=4 firstToolOutput="E"
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/stderr_redirect
+    opus_final_sandbox_test.go:648: TSTAR variant=stderr_redirect forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent requests=1 firstToolOutput="/bin/bash: fork: Operation not permitted"
+    opus_final_sandbox_test.go:650: sandbox-limitation failure defined t*: status=unmatched_no_precedent reason=domain_failure_no_matching_precedent first tool output="/bin/bash: fork: Operation not permitted\n"
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/pipe_tail
+    opus_final_sandbox_test.go:648: TSTAR variant=pipe_tail forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent requests=1 firstToolOutput="/bin/bash: fork: Operation not permitted"
+    opus_final_sandbox_test.go:650: sandbox-limitation failure defined t*: status=unmatched_no_precedent reason=domain_failure_no_matching_precedent first tool output="/bin/bash: fork: Operation not permitted\n"
+=== RUN   TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/cd_chain
+    opus_final_sandbox_test.go:648: TSTAR variant=cd_chain forkStatus=unmatched_no_precedent reason=domain_failure_no_matching_precedent requests=1 firstToolOutput="/bin/bash: fork: Operation not permitted"
+    opus_final_sandbox_test.go:650: sandbox-limitation failure defined t*: status=unmatched_no_precedent reason=domain_failure_no_matching_precedent first tool output="/bin/bash: fork: Operation not permitted\n"
+--- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure (2.42s)
+    --- PASS: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/control_plain (1.44s)
+    --- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/stderr_redirect (0.34s)
+    --- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/pipe_tail (0.33s)
+    --- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure/cd_chain (0.32s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	3.937s
+FAIL

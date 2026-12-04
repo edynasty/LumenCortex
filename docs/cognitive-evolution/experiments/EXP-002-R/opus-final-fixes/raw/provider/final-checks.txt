@@ -1,0 +1,20 @@
+== gofmt
+internal/cogevo/exp002r/preflight_test.go
+== vet
+VET_OK
+== race
+--- FAIL: TestOpusFinalBudget_Red_DeletedLedgerSilentlyResetsBudget (0.09s)
+--- FAIL: TestOpusFinalLifecycle_Red_ArmDeadlineDuringInFlightRequestHaltsSiblingArms (3.40s)
+--- FAIL: TestOpusFinalLifecycle_Red_BranchTokenCapMisreportedAsProviderFailure (3.55s)
+--- FAIL: TestOpusFinalSandbox_Red_DescribedWorkspacePathResolves (0.30s)
+--- FAIL: TestOpusFinalSandbox_Red_ForkDenialNotDomainFailure (2.33s)
+--- FAIL: TestOpusFinalSnapshot_Red_AgentToolsCanRewriteGitConfig (0.28s)
+--- FAIL: TestOpusFinalSnapshot_Red_HostGitExecutesAgentFsmonitor (0.48s)
+--- FAIL: TestOpusFinalSnapshot_Red_EndToEndPreforkFsmonitorHostExec (1.49s)
+--- FAIL: TestOpusFinalSnapshot_Red_GitDirSymlinkReplicatedIntoArms (0.58s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	193.864s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-runner	22.091s
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/cmd/exp002r-preflight	1.572s
+FAIL
+gofmt_after_fix=0

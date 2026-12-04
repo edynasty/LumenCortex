@@ -1,0 +1,7 @@
+$ go test -race -count=1 -timeout=120s -overlay /tmp/exp002r-fix/matrix/ov-fixed.json -v -run '^TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix$' ./internal/cogevo/exp002r  # fix branch + overlay fixed
+=== RUN   TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix
+    batch_d_verifier_itt_test.go:340: deadline rows by trusted start event: map[deadline_after_payload_exec(execObserved=true)=verifier_timeout:20 deadline_before_spawn(execObserved=false)=infrastructure_failure:20 deadline_while_bootstrap_suspended(execObserved=false)=infrastructure_failure:20]; open fds before=6
+--- PASS: TestBatchD_S1F05_All20TasksInitialGoodWrongCheatTimeoutMatrix (14.20s)
+PASS
+ok  	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	15.755s
+EXIT 0

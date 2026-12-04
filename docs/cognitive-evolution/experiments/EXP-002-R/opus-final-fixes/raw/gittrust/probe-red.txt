@@ -1,0 +1,6 @@
+=== RUN   TestGTProbe_HooksCanaryLiveWithNonRacyIndex
+    gt_hooks_canary_probe_test.go:38: canary not live with a non-racy index: `git [status]` ran no hook (On branch main
+--- FAIL: TestGTProbe_HooksCanaryLiveWithNonRacyIndex (1.48s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex/internal/cogevo/exp002r	1.926s
+FAIL
