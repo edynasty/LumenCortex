@@ -2,17 +2,16 @@
 
 > [!CAUTION]
 > **当前准入状态：`EXP-002-R = NOT_READY` ｜ `AllowPaidNetwork = false`（硬锁定） ｜ `NewAdmissionProxy` 真实上游返回 `ErrUntrustedUpstream`**
-> 本申请文件呈交 **Astra & Carbon 最终定向复验** 及 **Owner 书面审批**。
-> 在以下三项前置条件全部完成前，**绝不解锁 `AllowPaidNetwork`，绝不发起任何真实付费模型请求或连接 `:18080`**：
-> 1. Astra 与 Carbon 分别对 `fix/exp002r-final-local-closure` 完成最终定向复验并签发 PASS；
-> 2. Owner 书面批准并完成独立前置验证申请 [**`PROVIDER-ONLINE-VALIDATION-REQUEST.md`**](PROVIDER-ONLINE-VALIDATION-REQUEST.md)（核实真实 Sub2API 路由兼容性、实际模型路由、Usage/真实账单记录与可信最坏 Token 上界依据）；
-> 3. Owner 书面批准本 Stage 1 工程试点授权申请。
+> **当前状态：**[Gate A 本地工程及 Carbon 科学准入已签发](../../35-exp002r-gate-a-final-acceptance.md)，不构成本申请的在线或支出授权。
+> 在 [Gate B](../../36-exp002r-provider-admission-prerequisites.md) 单独获批并完成验证、`OPUS-FINAL-SYS-01`（G4 3b）独立验收、且 Owner 书面批准本试点前，**Stage 1 不解锁 `AllowPaidNetwork`，不发起真实付费请求**。Gate B 经单独授权的最多两笔请求不使用 Stage 1 live runner；历史明文 `:18080` 不是已批准的端点。
 >
 > 同时持续维持：`ID-10 = PRODUCTION_BLOCKER_OPEN`（`IDEP-P5-2`）、`COG-EXPERIENCE-STEP-DEADLOCK = OPEN`（`IDEP-P5-5`）、生产集成 = `BLOCKED`。
 
 ---
 
 ## 1. 精确代码与数据锚点
+
+当前 Gate A 的最终 Commit/Tree、冻结代码及 v5 锚点见 [35 §§1–2](../../35-exp002r-gate-a-final-acceptance.md)。下表列前轮本地收尾及 v4 的历史锚点，不是未来获准的 live 候选。
 
 | 锚点项 | 精确值 |
 |---|---|
@@ -99,7 +98,7 @@
 
 ---
 
-## 7. 公开限制与四阶段审批签字栏（`PENDING_DUAL_FINAL_REVERIFY_AND_OWNER_APPROVAL`）
+## 7. 公开限制与四阶段审批签字栏（`PENDING_GATE_B_SYS01_AND_OWNER_G4`）
 
 - **持续公开的限制**：
   1. 生产 `ID-10` 保持 `PRODUCTION_BLOCKER_OPEN`（Stage 1 仅用隔离零 PII 合成先例）；Core `COG-EXPERIENCE-STEP-DEADLOCK` 保持 `OPEN`；生产集成保持 `BLOCKED`；
@@ -116,8 +115,8 @@
 
 **Opus 最终系统审查（2026-12-04，`ae94b2b9`）后新增的门禁**：上面第 1、2 项是对 `dc4d48ee` 的历史复验，保持原样；它们不覆盖本轮修复。本轮修复分支的处置见 [33](../33-exp002r-opus-final-findings-disposition-ledger.md)，按以下顺序推进：
 
-- [ ] **1a. 独立工程复验**（不是修复方 Opus）：19 项 Opus Finding + Astra 矩阵竞争的修复，绑定修复分支提交 SHA。
-- [ ] **2a. Gemini Carbon 受影响科学协议定向复验**：$t^*$ 结构化处置、工具描述与 `ToolSchemasSHA256` 变化、思考关闭、分支 Token 上限 ITT 分类、未运行任务登记。
-- [ ] **3a. Owner 批准并执行在线验证预检**：授权记录绑定在线验证申请 §6.3 的三个哈希、确认后的端点和经 1a 复验的预检程序提交 SHA。
+- [x] **1a. 独立工程复验**：Sol 前轮独立复验 19 项与 Astra 矩阵；Opus、Neon 对同一最终候选完成定向复验，Owner 接受 Gate A（精确锚点及独立签发见 [35](../../35-exp002r-gate-a-final-acceptance.md)）。
+- [x] **2a. Gemini Carbon 受影响科学协议定向复验**：`22feeeed` 签发 `STAGE1_SCIENTIFIC_ADMISSION = PASS`，相关实现与工件未被后续修复改变，见 [35](../../35-exp002r-gate-a-final-acceptance.md)。
+- [ ] **3a. Owner 单独批准并执行在线验证预检（Gate B）**：先满足 [36](../../36-exp002r-provider-admission-prerequisites.md) 的外部证据与真实接线独立复验；授权绑定实际审定的 Commit/Tree、二进制、配置与请求模板、端点/TLS/渠道、可信费用、有效期和单次授权认领。
 - [ ] **3b. `OPUS-FINAL-SYS-01` 本地 live 路径实现与独立审核**（见 §4 末尾）：签字绑定审核过的提交 SHA。
 - [ ] 第 4 项只能在 1a、2a、3a、3b 都完成后签署。

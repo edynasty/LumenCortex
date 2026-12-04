@@ -1,7 +1,7 @@
 # 33 — EXP-002-R Opus 最终系统审查 Finding 统一处置台账
 
-- **状态**：`FIXED_PENDING_INDEPENDENT_REVERIFY`（修复方不自行关闭任何 Finding；关闭由 GPT-6.2 Sol 独立工程复验 + Gemini Carbon 受影响科学协议定向复验决定）
-- **候选**：`fix/exp002r-opus-final-findings` @ `1dabb8b8a1178304f39fefe3b0437065ed4679ac`（Tree `c0a5650072998cca15340e6bb3d586f393f1d9f1`）+ 本台账与证据所在的文档提交（交接见 [34](34-exp002r-opus-final-fixes-handoff.md)）。工作树 `wt/exp002r-opus-final-fixes`
+- **当前状态**：Owner 已接受 [`GATE_A = PASS`](35-exp002r-gate-a-final-acceptance.md)。见 [§7 最终 Finding Register](#7-最终-finding-registerowner-验收)；§1–§6 是 `22feeeed` 时的实施历史，不覆盖最终处置。
+- **历史候选**：`fix/exp002r-opus-final-findings` @ `1dabb8b8a1178304f39fefe3b0437065ed4679ac`（Tree `c0a5650072998cca15340e6bb3d586f393f1d9f1`）+ 文档交付 `22feeeed8e98d63d9783c828cd870c9255f80453`（交接见 [34](34-exp002r-opus-final-fixes-handoff.md)）。工作树 `wt/exp002r-opus-final-fixes`。
 - **基线**：`fix/exp002r-final-local-closure` @ `dc4d48eefc91e2ac7a474e41fccab609b64da063`（Tree `72c42e492ba7f80359dc9be0134b848cede79388`）；Opus 探针作为回归基线提交为 `288d0d51`
 - **审核来源**：Opus 5.5 最终系统审查 `review/exp002r-opus-final-acceptance-dc4d48ee` @ `ae94b2b9`（`FINAL_FINDING_LEDGER.md` 19 项原始编号，逐字保留）；Astra 最终定向复验（20 题 Verifier 超时矩阵启动竞争）；Carbon 最终科学回归签发（参照，不改写）
 - **Finding Owner / 实施者（实际执行模型）**：集成方与全部 6 个切片代理（`GitTrustFix`、`SandboxDenialFix`、`ProviderWireFix`、`BudgetLedgerFix`、`LifecycleIttFix`、`VerifierMatrixSync`）均为 `local-anthropic/combo/claude-opus-5-5:high`（按 Owner D-2）。本轮没有任何 GPT-6.2 Sol 或 Gemini 调用参与实现，因此二者仍是未参与方。
@@ -86,3 +86,35 @@
 ## 6. 仍未解除的门禁
 
 见 [G4 §7](experiments/EXP-002-R/STAGE1-OWNER-AUTHORIZATION-REQUEST.md) 新增门禁 1a / 2a / 3a / 3b。`OPUS-FINAL-SYS-01`（#10）未实现，Stage 1 live 运行在代码上仍不可能（`NewAdmissionProxy` 返回 `ErrUntrustedUpstream`，runner 无 live 模式）。
+
+## 7. 最终 Finding Register（Owner 验收）
+
+最终候选 `da4155f546109aa58da871f8c50657250448c63c`，代码 `8240daa33359890326de8216410eed95d48a53b1`。独立报告的精确锚点、路径与校验清单见 [35 §2](35-exp002r-gate-a-final-acceptance.md#2-独立签发与历史证据)。`CLOSED_VERIFIED` 仅关闭所列契约，不代表任何真实渠道验证。历史证据不改写。
+
+| Finding | 最终处置 | 独立证据与边界 |
+|---|---|---|
+| `OPUS-FINAL-SANDBOX-03` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Carbon 非思考配置签发：本地公开工具多轮 wire 明确关闭 thinking；真实透传仍属 Gate B。 |
+| `OPUS-FINAL-SANDBOX-04` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Opus `3e6470c6` §3：配置、模板与本地实际请求匹配；最终线上候选须重新绑定实际端点与配置。 |
+| `OPUS-FINAL-PREFLIGHT-01` | `CLOSED_VERIFIED`（离线入口与契约） | Sol 矩阵记录独立入口已交付；Opus `3e6470c6` §§3–4 验证失败停止、授权绑定和持久单次消费。线上接线和外部证据不关闭。 |
+| `OPUS-FINAL-LIFECYCLE-01` | `CLOSED_VERIFIED` | Sol 矩阵同 ID：臂超时、控载 STAT03 与继续其他任务；Carbon 签发 Lifecycle/ITT。 |
+| `OPUS-FINAL-SNAPSHOT-01` | `CLOSED_VERIFIED` | Neon `FINAL_GIT_TRUST_ACCEPTANCE.md` §§1、3–6：独立端到端信任边界签发，补齐 Sol 未执行的证据。 |
+| `OPUS-FINAL-SANDBOX-01` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Carbon 分叉纳入签发：结构化拒绝不参与领域失败或分叉，三臂能力一致。 |
+| `OPUS-FINAL-LIFECYCLE-02` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Carbon Lifecycle/ITT：本地分支限额保留 ITT；上游 429 不冒充本地限额。 |
+| `OPUS-FINAL-SANDBOX-02` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Carbon 工具说明核验：相对路径行为和描述一致。原 RED 为条件 `SKIP`，不计 `PASS`。 |
+| `OPUS-FINAL-BUDGET-01` | `CLOSED_VERIFIED` | Sol 矩阵同 ID：原账本丢失/截断、部分创建与停机回归；Opus `3e6470c6` §2 补齐认领、消费及账本绑定。 |
+| `OPUS-FINAL-SYS-01` | `OPEN_HARD_LOCKED` | Opus `3e6470c6` §§1、4；仍无真实 Stage 1 路径，独立 G4 3b，不列为 Gate A 缺陷。 |
+| `OPUS-FINAL-PREFLIGHT-02` | `CLOSED_VERIFIED`（文档） | Sol 矩阵同 ID：申请已要求只读核对重试/故障转移及逐请求对账；实际网关行为仍属 Gate B。 |
+| `OPUS-FINAL-LIFECYCLE-03` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Carbon v5 签发：跨臂隔离金丝雀及隐藏推理响应计数来自实测，不是固定布尔值。 |
+| `OPUS-FINAL-LIFECYCLE-04` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Carbon Lifecycle/ITT：未运行任务和实验臂有原因，停机运行不会正常结束。 |
+| `OPUS-FINAL-LIFECYCLE-05` | `DEFERRED_STAGE2` | Sol 矩阵同 ID、Carbon 科学签发：Stage 1 已公开次要对比盲法限制，不作机制归因；Stage 2 改中性标签。 |
+| `OPUS-FINAL-LIFECYCLE-06` | `CLOSED_VERIFIED` | Sol 矩阵同 ID：控载验证启动后取消/截止分类、退出清理与无后续写入。 |
+| `OPUS-FINAL-BUDGET-02` | `CLOSED_VERIFIED`（本地文档） | Sol 矩阵同 ID：独立核对本地错误计量及 G4；本次同步主协议 §3.2 的限定。Opus `3e6470c6` §5 O-2 保留为真实错误响应的外部前置，不宣称供应商结算已证。 |
+| `OPUS-FINAL-BUDGET-03` | `CLOSED_VERIFIED` | Sol 矩阵同 ID、Astra `RV-02`：结算、异常观测、未确认预留及停机在报告分列。 |
+| `OPUS-FINAL-SNAPSHOT-02` | `CLOSED_VERIFIED` | Neon `FINAL_GIT_TRUST_ACCEPTANCE.md` §§1、3–6：快照恢复、控制视图和非普通 Git 元数据拒绝的独立签发。 |
+| `OPUS-FINAL-SNAPSHOT-03` | `CLOSED_VERIFIED` | Sol 矩阵同 ID：任一槽位恢复失败，零分支请求且清理已建槽位。 |
+| `SOL-BUDGET-01` | `CLOSED_VERIFIED` | Opus `3e6470c6` §2：原始 RED→GREEN；非法恢复零转发、原记录不改，合法恢复保留累计账务。 |
+| `SOL-PREFLIGHT-01` | `CLOSED_VERIFIED` | Opus `3e6470c6` §3.1：255/256 各两次命中；257 仅一次，持久保留超报和未确认预留。 |
+| `SOL-PREFLIGHT-02` | `CLOSED_VERIFIED` | Opus `3e6470c6` §3.2：末笔再次要求工具时停止，恰好两次命中，不发送第三笔。 |
+| `ASTRA-MATRIX-01` / `LOCAL-TIME-01` | `CLOSED_VERIFIED` | Sol 矩阵同 ID：20 题矩阵本体采用本次可信启动事件；未启动为基础设施失败，已启动截止才是 Verifier 超时。 |
+
+继承：`RV-01` / `RV-02` 维持 `CLOSED_VERIFIED`（Astra `ACCEPTANCE.md` 裁决及 Neon/Sol 回归）；`EXP002R-REG-DOC-01` / `EXP002R-REG-OBS-01` 维持 `CLOSED_VERIFIED`（Carbon `dc4d48ee` 科学签发 §一，`22feeeed` 定向复验继承，以最终工具描述为准）；`EXP002R-LIMIT-SINGLEPROC` 为已接受能力限制。Astra 原 14 子项不重开，历史锚点见 [30](30-exp002r-stage1-astra-finding-register.md)、[31](31-exp002r-final-local-closure-ledger.md) 及 [35 §2](35-exp002r-gate-a-final-acceptance.md#2-独立签发与历史证据)；其中 `A14` 只接受未知费用拒发，真实费用上界仍开放。其余外部门禁、Stage 2 和生产阻塞见 [35](35-exp002r-gate-a-final-acceptance.md)、[36](36-exp002r-provider-admission-prerequisites.md)。

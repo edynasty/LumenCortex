@@ -139,7 +139,7 @@ $$\text{MaxRequests} = \underbrace{(N_{\text{fork}} + N_{\text{forkless}})\cdot 
 - **预算、停机与真实账单分离硬原则（`A07/A08/A14` + `RV-02`）**：
   1. **请求数 != Token 数 != 供应商美元账单**：`AdmissionProxy` 与 `PairedForkRunReport` 严格分离 `ProxyTotalRequests`、`ProxyTotalTokens`（已验证结算：`Prompt + Completion`，`CachedTokens` 单列绝不双计）、`ProxySettledEstCostUSD`（参考估算）、`ProxyUncertainLockedTokens` / `ProxyUncertainLockedCostUSD`（未决/故障/超报锁定预留）、`ProxyObservedOverrunTokens`（上游超报可观测用量，仅审计不混入结算或双计锁定）、`ProxyHalted` / `ProxyHaltReason`；
   2. **本地代理计数 != 供应商实际账单**：`ActualCostStatus` 恒标 `UNKNOWN_LOCAL_PROXY_NOT_PROVIDER_BILLING` 且 `SupplierBillCapVerified = false`；Stage 1 的 `$15.00 USD` 仅为**本地保守预留熔断阈值**，**不是**供应商侧美元账单硬上限；实际 `ACTUAL COST USD` 仅来自运行后授权 Sub2API / 上游账单记录；
-  3. **无可信最坏上界不拨号 & 不确定状态 fail-closed**：`NewAdmissionProxy` 对真实上游当前硬返回 `ErrUntrustedUpstream`；任何缺失/非法/部分 `usage`、响应超 2 MiB、流式响应、上游 5xx/超时、模型不符、结算 `fsync` 失败或上游回报用量超预留，均立刻锁定最坏预留并将 `Halted=true` 持久化落盘（重启不清空），且完整透传至最终运行报告；
+  3. **无可信最坏上界不拨号 & 不确定状态 fail-closed**：`NewAdmissionProxy` 当前硬返回 `ErrUntrustedUpstream`。本地夹具中，429/5xx 携带完整、合法且在预留范围内的 `usage` 时按观测用量记账，仍记录 `upstream_error`，不因该状态码单独触发全局停机。缺失/非法/部分 `usage`、响应超 2 MiB、流式响应、超时、模型不符、结算 `fsync` 失败或用量超预留时，锁定预留、持久化 `Halted=true`（重启不清空），并在顶层报告暴露。真实渠道的错误响应 `usage` 须先证明具有最终结算权威；不能证明时按未确认计费锁定并停机，见 [Gate B 前置](../36-exp002r-provider-admission-prerequisites.md)。
   4. **Stage 1 禁用恢复（`A11`）**：Stage 1 代理对所有 `recovery` 请求硬返回 `HTTP 403 RECOVERY_DISABLED`，`RecoveryReserveRequests=150` 保留不挪用至正常实验臂；Stage 2 如需启用恢复另行立项审查。
 - **逐分支步数防失控（`ADM-10`）**：`AdmissionProxy` 解析五段标签并按 `BranchSteps[stage/branch/fork]` 强制单分支 $\le 15$ 步（预分叉 $\le 10$ 步），杜绝单一失控分支耗尽全局预算；
 - **Owner 2026-11-02 / 2026-11-03 成本与密钥原则**：复用现有授权 Sub2API Key，全程绝不新建、轮换或修改任何现有 Key 的配额/权限/过期时间；上述上限为防失控工程护栏，**不是已批准消费额度**。

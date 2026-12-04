@@ -1,5 +1,7 @@
 # 34 — EXP-002-R Opus 最终审查修复：独立复验交接包（Sol 工程复验 & Carbon 科学协议定向复验）
 
+**归档索引（当前状态）**：[35 — Gate A 最终验收](35-exp002r-gate-a-final-acceptance.md)已取代本历史交接的待复验状态；[33 §7 — 最终台账](33-exp002r-opus-final-findings-disposition-ledger.md#7-最终-finding-registerowner-验收)与 [36 — Gate B 外部前置](36-exp002r-provider-admission-prerequisites.md)分别记录关闭项与尚缺的在线门禁。以下保留 `22feeeed` 的交接原貌。
+
 > [!IMPORTANT]
 > **候选状态：`FIXED_PENDING_INDEPENDENT_REVERIFY`。实验状态不变：`EXP-002-R = NOT_READY`，`AllowPaidNetwork = false`，`NewAdmissionProxy` 对真实上游返回 `ErrUntrustedUpstream`，runner 无 live 模式。**
 > - 修复方（全部为 `claude-opus-5-5:high`）不关闭任何 Finding，也不给出独立 PASS；
