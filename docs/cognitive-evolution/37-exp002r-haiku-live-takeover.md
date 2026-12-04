@@ -14,9 +14,9 @@
 
 **修复（`haiku_preflight_wire.go` `haikuUsageStrict`）：**
 
-- 四个计量桶：input/output 必须存在且为非负整数；cache_read/cache_creation 可省略（记为未知，不填 0），出现即须合法。
-- `cache_creation`：TTL 分解，必须求和等于 `cache_creation_input_tokens`。
-- `output_tokens_details`：output 的子集，`thinking_tokens ≤ output_tokens`，不重复计数。
+- 四个计量桶：input/output/cache_read/cache_creation 必须全部存在且为非负整数（复审后收紧：Preflight 与 Stage 1 同一规则，PASS 即证明 Stage 1 计量兼容；停机回执中缺失的桶记为未知，不填 0）。
+- `cache_creation`：仅允许 `ephemeral_5m_input_tokens`/`ephemeral_1h_input_tokens`，必须求和等于 `cache_creation_input_tokens`；`ephemeral_1h` 非零 → `CACHE_WRITE_1H_UNPRICED` 停机（请求从不申请 1h 缓存，本地费率按 5m 计价）。
+- `output_tokens_details`：仅允许 `thinking_tokens`（output 的子集，`≤ output_tokens`，不重复计数）；其他键视为未计量维度 → 停机。
 - `server_tool_use`：本客户端不提供服务器工具，任何非零计数=未计量支出 → 停机。
 - `service_tier`/`inference_geo`/`speed` 及未知字符串/布尔/null：标签，忽略。
 - 未知数值/对象/数组：可能是未计量维度 → `UNKNOWN_USAGE_COUNTER` 停机。
@@ -34,7 +34,9 @@
 | `stage1_haiku.go` `newStage1HaikuLiveProxy` | 仅接受 `https://<host>/v1/messages`；系统根证书+主机名认证 TLS；拒绝 userinfo、query、fragment、`:18080`、其他路径；拨号只允许批准主机；每次预留一条新连接，禁止重定向、压缩协商、环境代理、自动重试 |
 | 同上 `openStage1HaikuProxy` | 夹具与在线共用同一份请求翻译、计量、结算与停机规则；凭据只在内存，作为 `X-Api-Key` 发送并用于回显检测，绝不落盘 |
 | 提示缓存 | 每个请求在最后一个块放一个 `cache_control: ephemeral` 断点；预分叉与三臂同一规则，只改变计费桶，不改变模型所见 Token；98% 为优化目标，非门禁 |
-| `stage1_haiku_live.go` `RunHaikuStage1` | 一次性 Owner approval（`~/.lumen-exp002r-haiku-stage1/approval.json`，目录 0700、文件 0600）必须绑定：执行程序 SHA-256、端点、模型、任务仓 `MANIFEST.sha256` 摘要、所依赖 Preflight 授权 ID、≤24h 窗口、Token 上限、本地 USD 预留上限与最坏单价（输入 ≥ $0.625/1M 缓存写入价、输出 ≥ $2.5/1M）。依赖的 Preflight 必须为 `PROTOCOL_PASS`。认领在读取凭据前持久化；任何结果都不能复用；授权到期即取消运行 |
+| `stage1_haiku_live.go` `RunHaikuStage1` | 一次性 Owner approval（`~/.lumen-exp002r-haiku-stage1/approval.json`，目录 0700、文件 0600）必须绑定：执行程序 SHA-256、端点、模型、任务仓 `MANIFEST.sha256` 摘要、所依赖 Preflight 授权 ID、≤24h 窗口、Token 上限、本地 USD 预留上限与最坏单价（输入 ≥ $0.625/1M 缓存写入价、输出 ≥ $2.5/1M）。端点格式在认领前校验。依赖的 Preflight 必须为 `PROTOCOL_PASS`，且其 claim 中批准的端点与模型必须与 Stage 1 相同。认领在读取凭据前持久化；任何结果都不能复用；授权到期即取消运行 |
+| 内容故障 | HTTP 200、模型正确、Usage 合法但内容不可回放（空/空白终止文本、工具参数不合 schema、tool_use 后接文本、`max_tokens` 带工具调用、`refusal` 等非常规 stop_reason）→ 结算该笔 Usage，仅该臂记 `provider_failure`，不全局停机。thinking/私有块/未知块类型、Usage/模型/凭据/HTTP 故障仍全局停机 |
+| 温度 | Stage 1 原生请求显式发送 `temperature:0`（冻结协议值，与报告 `modelConfig.temperature` 一致）；Preflight 字节不变 |
 | CLI | `exp002r-haiku-preflight stage1-describe <corpus>` 输出需绑定的值；`stage1-run <corpus>` 执行。同一二进制承载 Preflight 与 Stage 1，单一 SHA-256 |
 | 不变 | `NewAdmissionProxy` 仍拒绝任意真实上游；`StageBudgetSpec.AllowPaidNetwork` 通用开关仍拒绝；`exp002r-runner -mode=live` 仍拒绝；Stage 1 恢复禁用；分叉定义、任务仓、ITT、三臂与 Verifier 不变 |
 
@@ -51,7 +53,7 @@
 | A | 新 Haiku Preflight（新授权 ID，旧授权不复用） | 最多 2 笔串行合成请求；本地预留每笔 $0.10、合计 $0.20；30 分钟窗口；端点 `https://ai.edynasty.asia/v1/messages`；模型 `combo/claude-haiku-5-5`；thinking 关闭；零重试/fallback |
 | B | Stage 1 20 题试点（仅在 A 为 `PROTOCOL_PASS` 后自动开始） | 冻结 `S1-01`–`S1-20` 一次；客户端请求 ≤1,100（预分叉 ≤10/题，每臂 ≤15，≤3 臂）；Token 上限 12M、每分支 120k；本地 USD 预留上限 $15，按最坏单价输入 $1.0/1M、输出 $5.0/1M（Haiku 目录价约 2 倍，故按目录价实际 ≤约 $7.5 即停）；24h 窗口；串行；单次 approval |
 | C | 凭据 | 复用 OMP `local-anthropic` 现有 Key，仅以进程环境变量 `SUB2API_API_KEY` 注入，不打印、不落盘、不改 Key/渠道/额度 |
-| D | 风险声明 | 本地预留不是供应商账单硬上限（`LOCAL_RESERVE_NOT_SUPPLIER_CAP`）；实际扣费以 Sub2API 账单对账；网关内部路由/重试不可由客户端证明，如实记录 |
+| D | 风险声明 | 本地预留不是供应商账单硬上限（`LOCAL_RESERVE_NOT_SUPPLIER_CAP`）；实际扣费以 Sub2API 账单对账；网关内部路由/重试不可由客户端证明，如实记录。Preflight 不覆盖 Stage 1 新增的 `temperature:0` 与 `cache_control` 字段；若网关拒绝，首笔 Stage 1 请求即非 200 全局停机（最多锁定 1 笔预留） |
 
 **预期花费（估算，非上限）：** Mock 参照 246 请求 / 29.4 万 Token；真实 Haiku 轨迹可能更长。按 300–600 请求、平均 6–10k 输入 Token、缓存命中 50–80% 估算 $1–4。
 
@@ -60,4 +62,24 @@
 ## 6. 运行记录
 
 - 实施者自验（基线 `abdcbc7d` + 本次修改）：`gofmt -l internal/cogevo/` 无输出；`go vet ./internal/cogevo/...` exit 0；`go test -race -count=1 ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/...` 全部 ok（`exp002r` 443.9s）。
-- 独立定向复验、Preflight、Stage 1 结果与对账：待填。
+- 独立定向复验、Preflight、Stage 1 结果与对账：见 §7；在线结果待填。
+
+## 7. `0f46a219` 独立复审发现与修复（接管后）
+
+复审来源：OMP `TakeoverDiffReview` 复现测试（7 项失败）与 `TakeoverReviewOpusFresh`（结论 DEFECTS，2 项缺陷 + 5 项备注）。DeepSeek/Kimi 复审未产出结论。
+
+| # | 发现 | 分类 | 处理 |
+|---|---|---|---|
+| B | 内容形状故障全局停机并按全额预留锁定，单次授权在第 1 题即耗尽 | 阻断（结果完整性/单次授权） | `errHaikuContent`：结算 Usage，仅该臂 `provider_failure` |
+| A | 原生请求丢弃 `temperature`，报告却记录 0 | 阻断（报告真实性） | 显式发送 `temperature:0` |
+| R3 | 转义（`\u002d`）后的凭据回显绕过字节检测 | 阻断（凭据） | 解码后逐字符串深度扫描 |
+| R4/R5 | 1h 缓存写入按 5m 计价；`output_tokens_details`/`cache_creation` 未知键被接受 | 阻断（计费准确） | 闭合键集，1h 非零停机 |
+| R2 | Preflight 接受缺失缓存桶，Stage 1 拒绝 | 修复（成本低） | 四桶统一必填 |
+| R1 | 其他端点/模型的 Preflight PASS 可解锁 Stage 1 | 修复（成本低） | 校验 Preflight claim 的端点与模型 |
+| N3 | 端点非法在认领后才拒绝，白耗授权 | 修复（成本低） | 认领前校验 |
+| R6 | 摘要校验与执行器读取之间替换任务仓目录（TOCTOU） | 非阻断，P3（V1 R2 T1 E2 = 32） | 本机单用户、需人为换目录；延后 |
+| R7 | 首个分叉请求缓存断点位置在三臂间不同 | 非阻断，P3（V2 R1 T2 E3 = 38） | 仅影响计费桶，不影响模型所见 Token；如实披露 |
+
+独立复验（Antigravity 子代理，Gemini Pro，未参与实现）：**PASS**，0 阻断；7 项全部确认关闭，另含真实回执形状兼容、内容故障路径的超报/持久化失败/步数与任务上限、Preflight 请求字节不变（655 B，SHA-256 `8aa07873…`）。3 项非阻断延后为 P3：REV3-01 Preflight 回显检测仅字节匹配（Preflight 不落盘文本，Stage 1 已深度扫描）；REV3-02 内容故障块后接 thinking 块时按内容故障处理（thinking 计费已另行停机）；REV3-03 重复键遮蔽的未投影字段（投影结构拒绝重复键，无法到达执行器或磁盘）。全量 `go test -race ./internal/cogevo/exp002r/ ./internal/cogevo/cmd/...` ok（`exp002r` 430.5s），`go vet`、`gofmt` 无输出。
+
+红/绿证据：`stage1_haiku_findings_test.go` 在 `0f46a219`（仅加 `errHaikuContent` 测试垫片）上全部失败——含“第 1 题后 `provider_billing_unconfirmed` 停机，attempted=1/20”；修复后 `go test -run 'Haiku|Stage1Haiku'` ok。

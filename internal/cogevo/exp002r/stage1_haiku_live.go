@@ -140,20 +140,36 @@ func (s haikuStage1) loadApproval() (haikuStage1Approval, []byte, error) {
 		a.WorstCaseInputUSDPer1M < haikuCatalogCacheWriteUSDPer1M || a.WorstCaseOutputUSDPer1M < haikuCatalogOutputUSDPer1M {
 		return a, nil, ErrHaikuStage1ApprovalInvalid
 	}
+	if _, err := parseStage1LiveEndpoint(a.Endpoint); err != nil {
+		return a, nil, ErrHaikuStage1ApprovalInvalid
+	}
 	return a, b, nil
 }
 
 // preflightPassed accepts only a PROTOCOL_PASS terminal record written by the
-// preflight run of the named authorization.
-func (s haikuStage1) preflightPassed(id string) bool {
-	b, err := os.ReadFile(filepath.Join(s.preflightRoot, sha256Hex([]byte(id)), "terminal.json"))
+// preflight run of the named authorization, and only if that preflight was
+// approved for the same endpoint and response model as this Stage 1 run.
+func (s haikuStage1) preflightPassed(id, endpoint, model string) bool {
+	dir := filepath.Join(s.preflightRoot, sha256Hex([]byte(id)))
+	b, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
 	if err != nil {
 		return false
 	}
 	var t struct {
 		Verdict string `json:"verdict"`
 	}
-	return json.Unmarshal(b, &t) == nil && t.Verdict == "PROTOCOL_PASS"
+	if json.Unmarshal(b, &t) != nil || t.Verdict != "PROTOCOL_PASS" {
+		return false
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "claim.json"))
+	if err != nil {
+		return false
+	}
+	var c struct {
+		Approval haikuApproval `json:"approval"`
+	}
+	return json.Unmarshal(b, &c) == nil && c.Approval.AuthorizationID == id &&
+		c.Approval.Endpoint == endpoint && c.Approval.ExpectedResponseModel == model
 }
 
 func (s haikuStage1) budget(a haikuStage1Approval) (StageBudgetSpec, ProxyConfig, error) {
@@ -195,7 +211,7 @@ func (s haikuStage1) run(ctx context.Context, corpusRoot string) (dir string, er
 	if err != nil || sha256Hex(manifest) != a.CorpusManifestSHA256 {
 		return "", ErrHaikuStage1ApprovalInvalid
 	}
-	if !s.preflightPassed(a.PreflightAuthorizationID) {
+	if !s.preflightPassed(a.PreflightAuthorizationID, a.Endpoint, a.ExpectedResponseModel) {
 		return "", ErrHaikuStage1PreflightNotMet
 	}
 	claim := sha256Hex([]byte(a.AuthorizationID))

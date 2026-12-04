@@ -65,7 +65,7 @@ func TestStage1HaikuOfflinePairedFork(t *testing.T) {
 			} `json:"messages"`
 		}
 		st, stateErr := readProxyState(ledgerPath)
-		if err != nil || json.Unmarshal(body, &wire) != nil || wire.Model != haikuPreflightModel || wire.MaxOutput != haikuFixtureMaxOutput || wire.Stream == nil || *wire.Stream || wire.Thinking.Type != ThinkingDisabled || wire.System != DefaultSystemPrompt || len(wire.Tools) != len(StandardToolNames()) || bytes.Contains(body, []byte(`"temperature"`)) || bytes.Contains(body, []byte(`"reasoning_effort"`)) || stateErr != nil || len(st.Ledger) == 0 {
+		if err != nil || json.Unmarshal(body, &wire) != nil || wire.Model != haikuPreflightModel || wire.MaxOutput != haikuFixtureMaxOutput || wire.Stream == nil || *wire.Stream || wire.Thinking.Type != ThinkingDisabled || wire.System != DefaultSystemPrompt || len(wire.Tools) != len(StandardToolNames()) || !bytes.Contains(body, []byte(`"temperature":0,`)) || bytes.Contains(body, []byte(`"reasoning_effort"`)) || stateErr != nil || len(st.Ledger) == 0 {
 			t.Error("wire contract or durable reservation missing")
 			http.Error(w, "unexpected request", 400)
 			return

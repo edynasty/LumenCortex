@@ -587,6 +587,17 @@ func (p *AdmissionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isHaikuMessagesMeter(meter.Version) {
 		var usage *ProviderUsage
 		body, usage, err = projectStage1HaikuResponse(resp.StatusCode, resp.Header.Get("Content-Type"), body, meter.Model, p.credential)
+		if errors.Is(err, errHaikuContent) && usage != nil {
+			// Billing is confirmed (HTTP 200, right model, valid usage): settle
+			// it, then fail only this arm. Overrun and persistence rules still
+			// apply inside finalize.
+			if code, reason := p.finalize(idx, resp.StatusCode, *usage); code != 0 {
+				writeProxyError(w, code, reason)
+				return
+			}
+			writeProxyError(w, http.StatusBadGateway, err.Error())
+			return
+		}
 		if err != nil {
 			p.stopHaikuResponse(idx, resp.StatusCode, usage, err.Error())
 			writeProxyError(w, http.StatusBadGateway, err.Error())

@@ -57,10 +57,10 @@ const (
 // arbitrary model text is never returned.
 var haikuApprovedModels = []string{haikuPreflightModel, haikuCanonicalModel}
 
-// HaikuPreflightUsage is the numeric Messages usage projection. Input and
-// Output are mandatory on a successful response; CacheRead and CacheWrite are
-// optional and nil means unknown/omitted, never zero. An explicit zero is
-// preserved as a non-nil pointer to 0. Thinking is the optional
+// HaikuPreflightUsage is the numeric Messages usage projection. All four
+// buckets are mandatory on a successful response (the strict view), so a
+// preflight PASS proves the same metering Stage 1 requires. In the lenient
+// error view a missing bucket is nil (unknown), never zero. Thinking is the optional
 // output_tokens_details.thinking_tokens breakdown: a subset of Output, never
 // added to it.
 type HaikuPreflightUsage struct {
@@ -87,15 +87,18 @@ type haikuWireMessage struct {
 }
 
 // haikuMessagesRequest is the exact native Messages body. The struct fixes the
-// field set: no temperature, top_p, top_k, effort, cache_control or metadata.
+// field set: no top_p, top_k, effort or metadata. The preflight leaves
+// Temperature nil (its frozen bytes carry no temperature); Stage 1 sets it to
+// the frozen protocol value (0) so the report's modelConfig is what was sent.
 type haikuMessagesRequest struct {
-	Model     string             `json:"model"`
-	MaxTokens int                `json:"max_tokens"`
-	Stream    bool               `json:"stream"`
-	Thinking  haikuThinking      `json:"thinking"`
-	System    string             `json:"system"`
-	Messages  []haikuWireMessage `json:"messages"`
-	Tools     []haikuWireTool    `json:"tools"`
+	Model       string             `json:"model"`
+	MaxTokens   int                `json:"max_tokens"`
+	Stream      bool               `json:"stream"`
+	Temperature *float64           `json:"temperature,omitempty"`
+	Thinking    haikuThinking      `json:"thinking"`
+	System      string             `json:"system"`
+	Messages    []haikuWireMessage `json:"messages"`
+	Tools       []haikuWireTool    `json:"tools"`
 }
 
 type haikuToolUseBlock struct {
@@ -209,16 +212,19 @@ func haikuUsageProjection(raw json.RawMessage) *HaikuPreflightUsage {
 // haikuUsageStrict returns the valid numeric projection and fixed diagnostic
 // codes. Diagnostics never contain names or values taken from the response.
 //
-// Billing counters are the four Messages buckets. Documented extensions are
-// validated against them (Anthropic SDK types/usage.py; Sub2API
-// apicompat.AnthropicUsage): cache_creation is a TTL breakdown that must sum to
-// cache_creation_input_tokens, output_tokens_details is a breakdown of
-// output_tokens, server_tool_use counts separately billed server tools that
-// this client never offers (so any non-zero count is unmetered spend), and
-// service_tier/inference_geo/speed are labels. An unknown field whose value is
-// a string, boolean or null is a label and cannot carry a count; it is
-// ignored. An unknown number, object or array could be an unmetered billing
-// dimension and fails closed.
+// Billing counters are the four Messages buckets; all four must be present.
+// Documented extensions are validated against them (Anthropic SDK
+// types/usage.py; Sub2API apicompat.AnthropicUsage): cache_creation is a
+// 5m/1h TTL breakdown that must sum to cache_creation_input_tokens, and the
+// 1h bucket must be zero because no request asks for it and the local tariff
+// prices cache writes at the 5m rate; output_tokens_details may carry only
+// thinking_tokens, a subset of output_tokens; server_tool_use counts
+// separately billed server tools that this client never offers (so any
+// non-zero count is unmetered spend); service_tier/inference_geo/speed are
+// labels. An unknown top-level field whose value is a string, boolean or null
+// is a label and cannot carry a count; it is ignored. An unknown number,
+// object or array, or any unknown key inside a known breakdown, could be an
+// unmetered billing dimension and fails closed.
 func haikuUsageStrict(raw json.RawMessage) (*HaikuPreflightUsage, []string) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, []string{"USAGE_ABSENT"}
@@ -239,8 +245,13 @@ func haikuUsageStrict(raw json.RawMessage) (*HaikuPreflightUsage, []string) {
 				faults = append(faults, strings.ToUpper(key)+"_INVALID")
 			}
 		case "cache_creation":
-			if string(value) != "null" && !haikuCacheBreakdownMatches(value, obj["cache_creation_input_tokens"]) {
+			if string(value) == "null" {
+				continue
+			}
+			if valid, longTTL := haikuCacheBreakdown(value, obj["cache_creation_input_tokens"]); !valid {
 				faults = append(faults, "CACHE_CREATION_BREAKDOWN_INVALID")
+			} else if longTTL {
+				faults = append(faults, "CACHE_WRITE_1H_UNPRICED")
 			}
 		case "output_tokens_details":
 			if string(value) == "null" {
@@ -282,49 +293,48 @@ func haikuUsageStrict(raw json.RawMessage) (*HaikuPreflightUsage, []string) {
 	} else {
 		faults = append(faults, "OUTPUT_TOKENS_MISSING_OR_INVALID")
 	}
-	if v, present := obj["cache_read_input_tokens"]; present {
-		if n, valid := nonNegInt(v); valid {
-			usage.CacheRead = &n
-		} else {
-			faults = append(faults, "CACHE_READ_TOKENS_INVALID")
-		}
+	if n, valid := nonNegInt(obj["cache_read_input_tokens"]); valid {
+		usage.CacheRead = &n
+	} else {
+		faults = append(faults, "CACHE_READ_TOKENS_MISSING_OR_INVALID")
 	}
-	if v, present := obj["cache_creation_input_tokens"]; present {
-		if n, valid := nonNegInt(v); valid {
-			usage.CacheWrite = &n
-		} else {
-			faults = append(faults, "CACHE_WRITE_TOKENS_INVALID")
-		}
+	if n, valid := nonNegInt(obj["cache_creation_input_tokens"]); valid {
+		usage.CacheWrite = &n
+	} else {
+		faults = append(faults, "CACHE_WRITE_TOKENS_MISSING_OR_INVALID")
 	}
 	return usage, faults
 }
 
-// haikuCacheBreakdownMatches checks a TTL breakdown such as
-// {"ephemeral_5m_input_tokens":a,"ephemeral_1h_input_tokens":b}. Every key must
-// be an ephemeral_*_input_tokens bucket and the buckets must sum exactly to the
-// aggregate cache write, so the breakdown is never double-counted.
-func haikuCacheBreakdownMatches(raw, aggregateRaw json.RawMessage) bool {
+// haikuCacheBreakdown checks the TTL breakdown
+// {"ephemeral_5m_input_tokens":a,"ephemeral_1h_input_tokens":b}. Only these
+// two keys are known; they must sum exactly to the aggregate cache write, so
+// the breakdown is never double-counted. longTTL reports b > 0.
+func haikuCacheBreakdown(raw, aggregateRaw json.RawMessage) (valid, longTTL bool) {
 	parts, err := parseObject(raw)
 	aggregate, aggregateOK := nonNegInt(aggregateRaw)
 	if err != nil || len(parts) == 0 || !aggregateOK {
-		return false
+		return false, false
 	}
 	var total int64
 	for key, v := range parts {
 		n, ok := nonNegInt(v)
-		if !ok || !strings.HasPrefix(key, "ephemeral_") || !strings.HasSuffix(key, "_input_tokens") {
-			return false
+		if !ok || (key != "ephemeral_5m_input_tokens" && key != "ephemeral_1h_input_tokens") {
+			return false, false
+		}
+		if key == "ephemeral_1h_input_tokens" && n > 0 {
+			longTTL = true
 		}
 		if total, ok = checkedAdd(total, n); !ok {
-			return false
+			return false, false
 		}
 	}
-	return total == aggregate
+	return total == aggregate, longTTL
 }
 
-// haikuOutputDetails validates a breakdown of output_tokens: every entry is a
-// non-negative count no larger than output_tokens. It returns thinking_tokens
-// when present.
+// haikuOutputDetails validates a breakdown of output_tokens. The only known
+// entry is thinking_tokens, a non-negative count no larger than output_tokens;
+// any other key could be an unmetered dimension and is rejected.
 func haikuOutputDetails(raw, outputRaw json.RawMessage) (*int64, bool) {
 	parts, err := parseObject(raw)
 	output, outputOK := nonNegInt(outputRaw)
@@ -334,12 +344,10 @@ func haikuOutputDetails(raw, outputRaw json.RawMessage) (*int64, bool) {
 	var thinking *int64
 	for key, v := range parts {
 		n, ok := nonNegInt(v)
-		if !ok || n > output {
+		if !ok || n > output || key != "thinking_tokens" {
 			return nil, false
 		}
-		if key == "thinking_tokens" {
-			thinking = &n
-		}
+		thinking = &n
 	}
 	return thinking, true
 }

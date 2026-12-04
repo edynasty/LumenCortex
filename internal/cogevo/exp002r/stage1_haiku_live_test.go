@@ -85,8 +85,21 @@ func (h *stage1LiveHarness) writeApproval(t *testing.T, a haikuStage1Approval) {
 
 func (h *stage1LiveHarness) passPreflight(t *testing.T, verdict string) {
 	t.Helper()
+	h.recordPreflight(t, verdict, h.approval.Endpoint, h.approval.ExpectedResponseModel)
+}
+
+// recordPreflight writes the preflight claim (its approved endpoint and model)
+// and terminal verdict, as the preflight run would.
+func (h *stage1LiveHarness) recordPreflight(t *testing.T, verdict, endpoint, model string) {
+	t.Helper()
 	dir := filepath.Join(h.s.preflightRoot, sha256Hex([]byte(h.approval.PreflightAuthorizationID)))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claim, _ := json.Marshal(struct {
+		Approval haikuApproval `json:"approval"`
+	}{haikuApproval{AuthorizationID: h.approval.PreflightAuthorizationID, Endpoint: endpoint, ExpectedResponseModel: model}})
+	if err := os.WriteFile(filepath.Join(dir, "claim.json"), claim, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "terminal.json"), []byte(`{"verdict":"`+verdict+`"}`), 0o600); err != nil {
@@ -112,6 +125,8 @@ func TestStage1HaikuLiveRefusesWithoutValidApproval(t *testing.T) {
 		"input under catalog":  func(a *haikuStage1Approval) { a.WorstCaseInputUSDPer1M = 0.5 },
 		"output under catalog": func(a *haikuStage1Approval) { a.WorstCaseOutputUSDPer1M = 2 },
 		"plain http":           func(a *haikuStage1Approval) { a.Endpoint = "http://127.0.0.1:1" + haikuPreflightRoute },
+		"endpoint query":       func(a *haikuStage1Approval) { a.Endpoint += "?x=1" },
+		"endpoint other path":  func(a *haikuStage1Approval) { a.Endpoint = h.server.URL + "/v1/chat/completions" },
 	}
 	for name, m := range mutate {
 		a := h.approval
@@ -128,6 +143,15 @@ func TestStage1HaikuLiveRefusesWithoutValidApproval(t *testing.T) {
 	h.passPreflight(t, "STOPPED")
 	if _, err := h.s.run(context.Background(), h.corpus); !errors.Is(err, ErrHaikuStage1PreflightNotMet) {
 		t.Fatalf("stopped preflight: %v", err)
+	}
+	// A PASS approved for another endpoint or model does not unlock Stage 1.
+	h.recordPreflight(t, "PROTOCOL_PASS", "https://other.invalid"+haikuPreflightRoute, h.approval.ExpectedResponseModel)
+	if _, err := h.s.run(context.Background(), h.corpus); !errors.Is(err, ErrHaikuStage1PreflightNotMet) {
+		t.Fatalf("preflight for another endpoint: %v", err)
+	}
+	h.recordPreflight(t, "PROTOCOL_PASS", h.approval.Endpoint, haikuCanonicalModel)
+	if _, err := h.s.run(context.Background(), h.corpus); !errors.Is(err, ErrHaikuStage1PreflightNotMet) {
+		t.Fatalf("preflight for another model: %v", err)
 	}
 	if keyReads != 0 || h.hits.Load() != 0 {
 		t.Fatalf("refusal read the credential %d times / dialled %d times", keyReads, h.hits.Load())

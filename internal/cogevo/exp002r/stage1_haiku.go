@@ -76,10 +76,8 @@ func newStage1HaikuFixtureProxy(raw string, cert *x509.Certificate, statePath st
 // and hostname. The credential stays in memory: it is sent as X-Api-Key and
 // used only to detect reflection, never persisted.
 func newStage1HaikuLiveProxy(raw, credential string, roots *x509.CertPool, statePath string, cfg ProxyConfig) (*AdmissionProxy, error) {
-	endpoint, err := url.Parse(raw)
-	if err != nil || cfg.Open != OpenCreate || cfg.ThinkingReserveTokens != 0 || len(credential) < 16 || !haikuCredential.MatchString(credential) ||
-		endpoint.Scheme != "https" || endpoint.User != nil || endpoint.Hostname() == "" || endpoint.Path != haikuPreflightRoute || endpoint.RawPath != "" ||
-		endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(raw, "#") || endpoint.Port() == strconv.Itoa(LocalGatewayPort) {
+	endpoint, err := parseStage1LiveEndpoint(raw)
+	if err != nil || cfg.Open != OpenCreate || cfg.ThinkingReserveTokens != 0 || len(credential) < 16 || !haikuCredential.MatchString(credential) {
 		return nil, ErrUntrustedUpstream
 	}
 	host := endpoint.Host
@@ -88,6 +86,19 @@ func newStage1HaikuLiveProxy(raw, credential string, roots *x509.CertPool, state
 	}
 	transport := stage1HaikuTransport(host, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: endpoint.Hostname()})
 	return openStage1HaikuProxy(endpoint, transport, credential, haikuLiveMeter, endpoint.String(), statePath, cfg)
+}
+
+// parseStage1LiveEndpoint accepts only https://<host>[:port]/v1/messages with
+// no userinfo, query, fragment, escaped path or local-gateway port. The
+// approval loader calls it before the claim, so a bad endpoint never consumes
+// an authorization.
+func parseStage1LiveEndpoint(raw string) (*url.URL, error) {
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Scheme != "https" || endpoint.User != nil || endpoint.Hostname() == "" || endpoint.Path != haikuPreflightRoute || endpoint.RawPath != "" ||
+		endpoint.RawQuery != "" || endpoint.ForceQuery || strings.Contains(raw, "#") || endpoint.Port() == strconv.Itoa(LocalGatewayPort) {
+		return nil, ErrUntrustedUpstream
+	}
+	return endpoint, nil
 }
 
 // One POST per reservation: a fresh HTTP/1.1 connection, no environment
@@ -181,7 +192,7 @@ func buildStage1HaikuRequest(raw []byte, meter MeterContract) ([]byte, TokenBoun
 	if len(history) < 2 || history[0].Role != "system" || history[1].Role != "user" {
 		return nil, TokenBounds{}, ErrProtocolViolation
 	}
-	wire := haikuMessagesRequest{Model: in.Model, MaxTokens: in.MaxTokens,
+	wire := haikuMessagesRequest{Model: in.Model, MaxTokens: in.MaxTokens, Temperature: &in.Temperature,
 		Thinking: haikuThinking{Type: ThinkingDisabled}, System: history[0].Content}
 	for _, def := range defs {
 		d := def.Function
@@ -244,6 +255,46 @@ func stage1HaikuCounts(u *HaikuPreflightUsage) *ProviderUsage {
 	return &ProviderUsage{Prompt: prompt, Cached: *u.CacheRead, CacheWrite: *u.CacheWrite, Completion: *u.Output, Total: total}
 }
 
+// errHaikuContent marks a response whose transport, model, usage and privacy
+// checks all passed but whose public content the executor cannot replay (empty
+// or blank final text, malformed tool call, text after a call, unsupported
+// stop reason). Billing is confirmed, so the proxy settles the usage and the
+// arm ends as a local provider failure; the run does not halt.
+var errHaikuContent = errors.New("HAIKU_CONTENT_PROTOCOL_INVALID")
+
+// jsonStringsContain reports whether any decoded JSON string (key or value)
+// contains s, so an escaped spelling such as \u002d cannot hide a reflected
+// credential from a raw byte search.
+func jsonStringsContain(raw []byte, s string) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return false
+	}
+	var walk func(any) bool
+	walk = func(v any) bool {
+		switch t := v.(type) {
+		case string:
+			return strings.Contains(t, s)
+		case []any:
+			for _, e := range t {
+				if walk(e) {
+					return true
+				}
+			}
+		case map[string]any:
+			for k, e := range t {
+				if strings.Contains(k, s) || walk(e) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(v)
+}
+
 // Project only public blocks and trusted fixture usage; the native envelope
 // never reaches the executor, and HTTP errors never authorize settlement.
 func projectStage1HaikuResponse(status int, contentType string, raw []byte, model, credential string) ([]byte, *ProviderUsage, error) {
@@ -251,7 +302,7 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 	if err != nil || media != "application/json" {
 		return nil, nil, errors.New("HAIKU_RESPONSE_NOT_JSON")
 	}
-	if credential == "" || bytes.Contains(raw, []byte(credential)) {
+	if credential == "" || bytes.Contains(raw, []byte(credential)) || jsonStringsContain(raw, credential) {
 		return nil, nil, errors.New("HAIKU_RESPONSE_CREDENTIAL_REFLECTION")
 	}
 	top, err := parseObject(raw)
@@ -291,8 +342,11 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 		return nil, u, ErrProtocolViolation
 	}
 	var blocks []json.RawMessage
-	if json.Unmarshal(top["content"], &blocks) != nil || len(blocks) == 0 {
+	if json.Unmarshal(top["content"], &blocks) != nil {
 		return nil, u, ErrProtocolViolation
+	}
+	if len(blocks) == 0 {
+		return nil, u, errHaikuContent
 	}
 	var text strings.Builder
 	message := OpenAIMessage{Role: "assistant"}
@@ -308,21 +362,23 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 			// ObservableMessage represents text followed by calls, not arbitrary
 			// interleaving. Do not silently reorder text on the next request.
 			if len(message.ToolCalls) != 0 {
-				return nil, u, ErrProtocolViolation
+				return nil, u, errHaikuContent
 			}
 			var val *string
-			if len(block) != 2 || json.Unmarshal(block["text"], &val) != nil || val == nil || strings.Contains(*val, credential) {
-				return nil, u, ErrProtocolViolation
+			if len(block) != 2 || json.Unmarshal(block["text"], &val) != nil || val == nil {
+				return nil, u, errHaikuContent
 			}
 			text.WriteString(*val)
 		case "tool_use":
 			call := ToolCall{ID: str(block, "id"), Name: str(block, "name"), Args: block["input"]}
 			if len(block) != 4 || seen[call.ID] || validateOpenAIToolCall(call, schemas[call.Name]) != nil {
-				return nil, u, ErrProtocolViolation
+				return nil, u, errHaikuContent
 			}
 			seen[call.ID] = true
 			message.ToolCalls = append(message.ToolCalls, OpenAIToolCall{ID: call.ID, Type: "function", Function: OpenAIFunctionCall{Name: call.Name, Arguments: string(call.Args)}})
 		default:
+			// Thinking, server-tool and any unknown block types are not public
+			// replayable content and may carry unmetered work: halt.
 			return nil, u, ErrProtocolViolation
 		}
 	}
@@ -331,19 +387,19 @@ func projectStage1HaikuResponse(status int, contentType string, raw []byte, mode
 	switch str(top, "stop_reason") {
 	case "tool_use":
 		if len(message.ToolCalls) == 0 {
-			return nil, u, ErrProtocolViolation
+			return nil, u, errHaikuContent
 		}
 		finish = "tool_calls"
 	case "end_turn", "max_tokens":
 		if len(message.ToolCalls) > 0 || strings.TrimSpace(message.Content) == "" {
-			return nil, u, ErrProtocolViolation
+			return nil, u, errHaikuContent
 		}
 		finish = "stop"
 		if str(top, "stop_reason") == "max_tokens" {
 			finish = "length"
 		}
 	default:
-		return nil, u, ErrProtocolViolation
+		return nil, u, errHaikuContent
 	}
 	body, err := json.Marshal(map[string]any{"model": model, "choices": []map[string]any{{"index": 0, "finish_reason": finish, "message": message}},
 		"usage": map[string]int64{"prompt_tokens": u.Prompt, "completion_tokens": u.Completion, "cached_tokens": u.Cached}})

@@ -220,11 +220,13 @@ func TestHaikuWireResponseSuccess(t *testing.T) {
 			t.Fatalf("check=%q", check)
 		}
 	})
-	t.Run("omitted optional cache counters", func(t *testing.T) {
+	// Cache buckets are mandatory so a PASS proves Stage 1 metering; omitted
+	// buckets stay unknown (nil), never zero, in the stop evidence.
+	t.Run("omitted cache counters stop", func(t *testing.T) {
 		raw := haikuWireFixtureResponse(haikuCanonicalModel, "tool_use", `[`+haikuWireToolUse+`]`,
 			`{"input_tokens":1,"output_tokens":0}`)
 		_, _, usage, check := haikuResponse(raw, 1, haikuCanonicalModel)
-		if check != haikuCheckOK || usage == nil || usage.CacheRead != nil || usage.CacheWrite != nil {
+		if check != haikuCheckUsage || usage == nil || usage.CacheRead != nil || usage.CacheWrite != nil {
 			t.Fatalf("usage=%+v check=%q", usage, check)
 		}
 		if usage.Output == nil || *usage.Output != 0 {
@@ -235,8 +237,8 @@ func TestHaikuWireResponseSuccess(t *testing.T) {
 		for _, tc := range []struct {
 			split int
 			want  string
-		}{{3, haikuCheckOK}, {4, haikuCheckUsage}} {
-			usage := fmt.Sprintf(`{"input_tokens":10,"output_tokens":1,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":%d},"service_tier":"standard","inference_geo":"global"}`, tc.split)
+		}{{5, haikuCheckOK}, {4, haikuCheckUsage}} {
+			usage := fmt.Sprintf(`{"input_tokens":10,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":0},"service_tier":"standard","inference_geo":"global"}`, tc.split)
 			_, _, observed, check := haikuResponse(haikuWireFixtureResponse(haikuCanonicalModel, "tool_use", `[`+haikuWireToolUse+`]`, usage), 1, haikuCanonicalModel)
 			if check != tc.want || observed == nil || observed.CacheWrite == nil || *observed.CacheWrite != 5 {
 				t.Fatalf("split=%d check=%q usage=%+v", tc.split, check, observed)
@@ -391,13 +393,19 @@ func TestHaikuWireUsageProjection(t *testing.T) {
 	})
 }
 
-// A malformed optional counter is a fault on success, while an omitted one is
-// a valid unknown. The two must not collapse into the same check.
-func TestHaikuWireUsageOptionalDistinctFromOmitted(t *testing.T) {
+// Omitted and malformed cache buckets both stop a successful response; an
+// omitted bucket is recorded as unknown (nil), never as zero. A 1h cache
+// write, which the 5m local tariff cannot price, also stops.
+func TestHaikuWireUsageCacheBucketsMandatory(t *testing.T) {
 	omitted := haikuWireFixtureResponse(haikuCanonicalModel, "tool_use", `[`+haikuWireToolUse+`]`,
 		`{"input_tokens":1,"output_tokens":1}`)
-	if _, _, usage, check := haikuResponse(omitted, 1, haikuCanonicalModel); check != haikuCheckOK || usage.CacheRead != nil {
+	if _, _, usage, check := haikuResponse(omitted, 1, haikuCanonicalModel); check != haikuCheckUsage || usage == nil || usage.CacheRead != nil {
 		t.Fatalf("omitted: usage=%+v check=%q", usage, check)
+	}
+	longTTL := haikuWireFixtureResponse(haikuCanonicalModel, "tool_use", `[`+haikuWireToolUse+`]`,
+		`{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}`)
+	if _, _, _, check := haikuResponse(longTTL, 1, haikuCanonicalModel); check != haikuCheckUsage {
+		t.Fatalf("1h cache write: check=%q", check)
 	}
 	malformed := haikuWireFixtureResponse(haikuCanonicalModel, "tool_use", `[`+haikuWireToolUse+`]`,
 		`{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":null}`)
